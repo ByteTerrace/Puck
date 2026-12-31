@@ -81,7 +81,36 @@ export struct Repository {
   store: GitStores.Store
   room: Supplies.Supply
   user: User = User()
+  // Of one that is only just made ([begin_new]): where it goes at the end, and the folder that it lies in until then.
+  place: [u8] = ""
+  draft: [u8] = ""
+  made: [u8] = ""              // The first folder on the way to it that was not there.
+  /// What a caller should hear of although it was done: a change of which the disk does not say that it outlasts a loss
+  /// of power, a log that could not be written, or something that should have gone and is still there.
+  notes: Lists.List(GitTroubles.Trouble)
 }
+
+/// Puts into [Repository.notes] that the disk refused [disk], if it did, and [what] that means.
+export positional fn note(r: &Repository, what: [u8], disk: SystemErrors.Failure) {
+  if disk.kind == .nothing { return }
+  let own = stack(disk)
+  own.path = r.room.copy(disk.path)
+  let why = GitTroubles.Trouble(kind = .disk, what = what, at = own.path, disk = own)
+  r.room.push(&r.notes, why)
+}
+
+/// Does the same with what stands in [trouble], if anything does.
+export positional fn note_trouble(r: &Repository, what: [u8], trouble: &GitTroubles.Trouble) {
+  if trouble.kind == .none { return }
+  let own = stack(trouble)
+  own.what = what
+  own.at = r.room.copy(trouble.at)
+  own.disk.path = own.at
+  r.room.push(&r.notes, own)
+}
+
+/// What [note] says of a change that is done and may not last.
+export const may_not_last = "this is done, but the disk does not say that it would outlast a loss of power"
 
 /// Opens the repository that the folder [at] belongs to: the first with one from there up. The path has to go from the
 /// root on. The memory comes from [from], which [close] gives nothing back to.
@@ -101,11 +130,15 @@ positional fn begin(r: &Repository, user: User, from: &Memory.Source) {
   r.room.open(&from)
   r.config.open(&from)
   r.user = user
+  r.notes = Lists.List(memory = [])
   r.top = ""
   r.git = ""
   r.common = ""
   r.naming = .sha1
   r.form = .files
+  r.place = ""
+  r.draft = ""
+  r.made = ""
 }
 
 /// Closes the files of [r].
@@ -125,17 +158,22 @@ positional fn discover(r: &Repository, at: [u8], why: &GitTroubles.Trouble) -> b
   } {
     let git = r.room.joined(stack([folder, if Texts.ends_with(text = folder, end = "/") then "" else "/", ".git"]))
     if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", at) }
-    if FileSystem.is_folder(git) and is_git(&r.room, git) {
+    // One that cannot be looked at may be the one: a repository above it is another.
+    let there = GitFiles.kind_at(git, &why) else { return false }
+    var is_it = there == .folder
+    if is_it { is_it = is_git(&r.room, git, &why) else { return false } }
+    if is_it {
       r.top = folder
       r.git = git
       r.common = git
       return true
     }
-    if FileSystem.is_file(git) {
+    if there == .file {
       r.top = folder
       return r.follow(git, &why)
     }
-    if is_git(&r.room, folder) {
+    let is_bare = is_git(&r.room, folder, &why) else { return false }
+    if is_bare {
       r.git = folder
       r.common = folder
       return true
@@ -147,11 +185,14 @@ positional fn discover(r: &Repository, at: [u8], why: &GitTroubles.Trouble) -> b
   return GitTroubles.refuse(&why, .absent, "neither this folder nor one above it has a repository", at)
 }
 
-// Whether [folder] has what makes it the folder of a repository.
-positional fn is_git(room: &Supplies.Supply, folder: [u8]) -> bool {
-  return FileSystem.is_file(room.joined(stack([folder, "/HEAD"])))
-      and (FileSystem.is_folder(room.joined(stack([folder, "/objects"])))
-          or FileSystem.is_file(room.joined(stack([folder, "/commondir"]))))
+// Whether [folder] has what makes it the folder of a repository, or `none` if the system does not tell.
+positional fn is_git(room: &Supplies.Supply, folder: [u8], why: &GitTroubles.Trouble) -> bool? {
+  let head = GitFiles.kind_at(room.joined(stack([folder, "/HEAD"])), &why) else { return none }
+  if head != .file { return false }
+  let objects = GitFiles.kind_at(room.joined(stack([folder, "/objects"])), &why) else { return none }
+  if objects == .folder { return true }
+  let other = GitFiles.kind_at(room.joined(stack([folder, "/commondir"])), &why) else { return none }
+  return other == .file
 }
 
 // Goes where the file [path] leads, the `.git` of a worktree beside the first or of a part of another repository.
@@ -170,14 +211,21 @@ positional fn follow(r: &Repository, path: [u8], why: &GitTroubles.Trouble) -> b
     why = own
     return false
   }
-  if not is_git(&r.room, r.git) { return GitTroubles.refuse(&why, .absent, "there is no repository", r.git) }
+  let is_there = is_git(&r.room, r.git, &why) else { return false }
+  if not is_there { return GitTroubles.refuse(&why, .absent, "there is no repository", r.git) }
   return true
 }
 
 /// Returns [path] from the root on, where it is meant from [here].
 export positional fn whole(r: &Repository, path: [u8], here: [u8]) -> [u8] {
-  let to: &[u8] = r.room.zeros(length(path) + length(here) + 2)
-  return Paths.whole(path = path, here = here, to = to) else path
+  let there = GitFiles.whole(&r.room, path, here)
+  return if there == "" then path else there
+}
+
+/// Returns whether the first worktree is none, and only the repository itself lies there.
+export positional fn is_bare(r: &Repository) -> bool {
+  if r.config.get("core.bare") != "" { return r.config.is_on("core.bare", false) }
+  return r.git == r.common and r.top == ""
 }
 
 /// Returns the path of [name] in the folder for all worktrees.
@@ -188,13 +236,20 @@ export positional fn own(r: &Repository, name: [u8]) -> [u8] { return r.room.joi
 
 positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
   r.config.home = r.user.home
-  r.config.git = r.git
-  r.config.branch = r.branch()
+  r.config.follows = true
+  r.config.git = if r.place != "" then r.place else r.git
+  r.config.branch = r.branch(&why) else { return false }
   if not r.read_settings(&why) { return false }
   let version = r.config.number("core.repositoryformatversion") else 0
   if version > 1 { return GitTroubles.refuse(&why, .not_supported, "the repository has a newer format", r.common) }
   for one in r.config.settings.used() {
     let name = stack(Texts.Cursor(rest = one.name))
+    let is_partial = Texts.starts_with(text = one.name, front = "remote.")
+        and (Texts.ends_with(text = one.name, end = ".partialclonefilter")
+            or (Texts.ends_with(text = one.name, end = ".promisor") and r.config.is_on(one.name, false)))
+    if is_partial {
+      return GitTroubles.refuse(&why, .not_supported, "this is a partial clone, which lacks objects", one.name)
+    }
     if not name.consume_prefix("extensions.") { continue }
     if any(for known in stack(["noop", "preciousobjects", "worktreeconfig", "relativeworktrees"]) {
       name.rest == known
@@ -220,7 +275,7 @@ positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles
   // Settings can depend on the branch, which the tables tell only once it is known that there are any, and on the
   // addresses of servers, which are settings too.
   let has_branch = r.form == .tables and r.config.asks_for_branch
-  if has_branch { r.config.branch = r.branch_of_tables(&from) }
+  if has_branch { r.config.branch = r.branch_of_tables(&from, &why) else { return false } }
   let has_urls = r.config.asks_for_urls and r.config.urls_of()
   if (has_branch or has_urls) and not r.read_settings(&why) { return false }
   if not r.is_here(&why) { return false }
@@ -230,13 +285,18 @@ positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles
 // Whether the files of the repository lie where it was found. Git can be told that they lie elsewhere, and then what
 // lies here is something else.
 positional fn is_here(r: &Repository, why: &GitTroubles.Trouble) -> bool {
-  if r.top == "" { return true }
-  if r.git == r.common and r.config.is_on("core.bare", false) {
-    r.top = ""
-    return true
+  let is_bare = r.git == r.common and r.config.is_on("core.bare", false)
+  if is_bare { r.top = "" }
+  let sharing = r.config.get("core.sharedrepository")
+  if not any(for it in stack(["", "umask", "false", "no", "off", "0"]) { Texts.is_same_word(a = it, b = sharing) }) {
+    // Others could not change what is written here, and a folder of objects would be closed to them.
+    let what = "more than one user is to write into this repository (core.sharedRepository)"
+    return GitTroubles.refuse(&why, .not_supported, what, sharing)
   }
   let elsewhere = r.config.get("core.worktree")
-  if elsewhere == "" { return true }
+  if elsewhere == "" or r.top == "" { return true }
+  // Of a worktree beside the first, Git passes over what is said for that one.
+  if r.git != r.common and not r.config.is_on("extensions.worktreeconfig", false) { return true }
   let there = r.whole(elsewhere, r.git)
   let a = stack(Services.Seen)
   let b = stack(Services.Seen)
@@ -253,16 +313,19 @@ positional fn is_here(r: &Repository, why: &GitTroubles.Trouble) -> bool {
 /// Returns the folder with the tables of the references that belong to the folder [git].
 export positional fn tables_of(r: &Repository, git: [u8]) -> [u8] { return r.room.joined(stack([git, "/reftable"])) }
 
-positional fn branch_of_tables(r: &Repository, from: &Memory.Source) -> [u8] {
+positional fn branch_of_tables(r: &Repository, from: &Memory.Source, why: &GitTroubles.Trouble) -> [u8]? {
   let s = stack(GitStacks.Stack)
   let row = stack(GitStacks.Row)
   s.open(r.tables_of(r.git), r.naming, &from)
-  let is_there = s.find(GitTables.refs, "HEAD", &row, stack(GitTroubles.Trouble))
+  let own = stack(GitTroubles.Trouble)
+  let is_there = s.find(GitTables.refs, "HEAD", &row, &own)
   let c = stack(Texts.Cursor(rest = if is_there and row.kind == GitTables.a_reference then row.value else ""))
   let target = stack(Texts.Cursor(rest = GitTables.take_text(&c) else ""))
   let branch = if target.consume_prefix("refs/heads/") then r.room.copy(target.rest) else ""
   s.close()
-  return branch
+  if own.kind == .none or own.kind == .absent { return branch }
+  why = own
+  return none
 }
 
 // Reads the file `shallow`, a name in each line.
@@ -316,6 +379,7 @@ export positional fn set_shallow(r: &Repository, all: [GitIds.Id], why: &GitTrou
   }
   if length(all) != 0 {
     if not lock.replace(text.used(), .stored, &why) { return false }
+    r.note(may_not_last, lock.doubt)
   } else {
     let is_gone = FileSystem.remove(path, &disk) or disk.kind == .absent
     lock.drop()
@@ -325,9 +389,9 @@ export positional fn set_shallow(r: &Repository, all: [GitIds.Id], why: &GitTrou
 }
 
 // The branch that is checked out, for the settings that depend on it.
-positional fn branch(r: &Repository) -> [u8] {
+positional fn branch(r: &Repository, why: &GitTroubles.Trouble) -> [u8]? {
   let text = stack(Lists.List(u8))
-  if not GitFiles.read(r.own("HEAD"), &text, 0, &r.room, stack(GitTroubles.Trouble)) { return "" }
+  if not GitFiles.read(r.own("HEAD"), &text, 0, &r.room, &why) { return none }
   let c = stack(Texts.Cursor(rest = Texts.trimmed_end(text.used())))
   return if c.consume_prefix("ref: refs/heads/") then c.rest else ""
 }
@@ -365,7 +429,12 @@ export positional fn hook_of(r: &Repository, name: [u8]) -> [u8] {
   let own = r.config.path_from(r.config.get("core.hookspath"), if r.top != "" then r.top else r.git)
   let path = r.room.joined(stack([if own != "" then own else r.shared("hooks"), "/", name]))
   let seen = stack(Services.Seen)
-  if not FileSystem.look_at(path, true, &seen, stack(SystemErrors.Failure)) or seen.kind != .file { return "" }
+  let disk = stack(SystemErrors.Failure)
+  if not FileSystem.look_at(path, true, &seen, &disk) {
+    // One that cannot be looked at may have something to say.
+    return if disk.kind == .absent or disk.kind == .is_no_folder then "" else path
+  }
+  if seen.kind != .file { return "" }
   // One that nobody may run Git passes over too. Windows has no such mark.
   return if seen.runs or Startup.rules() == .windows then path else ""
 }
@@ -373,7 +442,7 @@ export positional fn hook_of(r: &Repository, name: [u8]) -> [u8] {
 // ---- A new one
 
 /// Makes a repository of this [shape] in the folder [top], and opens it. If one is there already, the kind is
-/// [GitTroubles.Kind.refused].
+/// [GitTroubles.Kind.refused]. Others find it only once it is whole ([begin_new]).
 export positional fn create(
   r: &Repository,
   top: [u8],
@@ -382,17 +451,151 @@ export positional fn create(
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
+  if not r.begin_new(top, shape, user, &from, &why) { return false }
+  if r.finish_new(&why) { return true }
+  r.drop_new()
+  return false
+}
+
+/// Makes a repository as [create] does, but in a folder beside its place, by a name that nobody else has, and opens it
+/// there. So it can be filled, and is no repository for others until [finish_new] puts it into its place, as the last
+/// step and as one. Whatever fails until then, [drop_new] takes away only what was made here. If it returns `false`,
+/// nothing is to follow.
+export positional fn begin_new(
+  r: &Repository,
+  top: [u8],
+  shape: Shape,
+  user: User,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
   let disk = stack(SystemErrors.Failure)
-  let is_bare = shape.is_bare
   r.begin(user, &from)
   if top == "" { return GitTroubles.refuse(&why, .refused, "it is not said where the repository goes", "") }
-  let git = if is_bare then top else r.room.joined(stack([top, "/.git"]))
-  if is_git(&r.room, git) { return GitTroubles.refuse(&why, .refused, "there is a repository already", git) }
+  let place = if shape.is_bare then top else r.room.joined(stack([top, "/.git"]))
+  var is_there = FileSystem.kind_of(place, &disk) != .absent
+  if shape.is_bare { is_there = is_git(&r.room, place, &why) else { return false } }
+  if is_there { return GitTroubles.refuse(&why, .refused, "there is a repository already", place) }
+  let chance = stack([u8; 8])
+  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
+  let draft = r.room.joined(stack([top, "/.git.puck-", r.room.hex(chance)]))
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", top) }
+  let _ = GitFiles.kind_at(top, &why) else { return false }
+  r.made = GitFiles.first_missing(r.room.copy(top))
+  r.draft = draft
+  if not FileSystem.create_folders(top, .stored, &disk) or not FileSystem.create_folder(draft, &disk) {
+    r.drop_new()
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  r.place = r.room.copy(place)
+  r.top = if shape.is_bare then "" else r.room.copy(top)
+  if r.fill_new(draft, shape, &from, &why) { return true }
+  r.drop_new()
+  return false
+}
+
+/// Puts what [begin_new] made where it belongs, unless something lies there now. No file of it may be open still but
+/// those of [Repository.store]. If it returns `false`, it is where it was, and [drop_new] can follow, unless
+/// [GitTroubles.is_open] says that nobody knows.
+export positional fn finish_new(r: &Repository, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let own = stack(GitTroubles.Trouble)
+  // Windows moves no folder in which a file is open.
+  r.store.close()
+  if r.top == "" {
+    if not r.move_up(&why) { return false }
+  } else if not FileSystem.move(r.draft, r.place, .stored, .nothing, &disk) {
+    if disk.left != .done { return GitTroubles.refuse_step(&why, &disk) }
+    r.note(may_not_last, disk)
+  }
+  r.git = r.place
+  r.common = r.place
+  r.draft = ""
+  r.place = ""
+  if not r.store.open(r.shared("objects"), r.naming, &r.room.from, &own) or not r.read_shallow(&own) {
+    r.note_trouble("the repository is made, but it could not be read", &own)
+  }
+  return true
+}
+
+// Moves all that lies in the draft into the folder above it, which is to be the repository. Its `HEAD` comes last:
+// until then it is none.
+positional fn move_up(r: &Repository, why: &GitTroubles.Trouble) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  let places = stack(Lists.List([u8]))
+  let disk = stack(SystemErrors.Failure)
+  if not FileSystem.list(r.draft, &r.room, &all, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  let head = r.room.joined(stack([r.draft, "/HEAD"]))
+  r.room.sort(items = all.used(), less = (a, b) { a.path != b.path and b.path == head })
+  for one in all.used() {
+    let name = one.path[length(r.draft)..] else ""
+    r.room.push(&places, r.room.joined(stack([r.place, name])))
+  }
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", r.place) }
+  for i in 0..all.count {
+    let from = (all.used()[i] else FileSystem.Entry()).path
+    let is_last = i + 1 == all.count
+    // The names of the others lie on the disk before that of `HEAD` does.
+    var is_moved = not is_last or FileSystem.store_folder(r.place, &disk)
+    if is_moved {
+      let lasts = if is_last then FileSystem.Lasts.stored else FileSystem.Lasts.visible
+      is_moved = FileSystem.move(from, places.used()[i] else "", lasts, .nothing, &disk)
+      if is_moved { continue }
+      if disk.left == .done {
+        r.note(may_not_last, disk)
+        continue
+      }
+    } else {
+      disk.left = .as_it_was
+    }
+    let _ = GitTroubles.refuse_step(&why, &disk)
+    if GitTroubles.is_open(&why) { return false }
+    // Nothing of others lies at these places: each was free, and nobody else had the name of what came there.
+    for nth in 0..i {
+      let own = i - 1 - nth
+      let back = (all.used()[own] else FileSystem.Entry()).path
+      let is_back = FileSystem.move(places.used()[own] else "", back, .visible, .nothing, &disk)
+      if not is_back {
+        r.note("this was moved into a new repository that is not whole, and could not be moved back", disk)
+      }
+    }
+    return false
+  }
+  if not FileSystem.remove_folder(r.draft, &disk) { r.note(stays, disk) }
+  return true
+}
+
+/// What [note] says of a file or a folder that should have gone.
+export const stays = "this is left over, and could not be taken away"
+
+/// Takes away what [begin_new] made, and the folder that was to have it, if that was not there before and nothing is in
+/// it. What the disk does not let go stands in [Repository.notes].
+export positional fn drop_new(r: &Repository) {
+  r.store.close()
+  if r.draft == "" { return }
+  let disk = stack(SystemErrors.Failure)
+  let is_gone = FileSystem.remove_all(r.draft, &r.room, &disk)
+  if not is_gone and disk.kind != .absent and disk.kind != .is_no_folder { r.note(stays, disk) }
+  if not GitFiles.drop_made(GitFiles.folder_of(r.draft), r.made, &disk) { r.note(stays, disk) }
+  r.draft = ""
+  r.place = ""
+}
+
+// Has the folder [git] have all that makes a repository, and opens it there.
+positional fn fill_new(
+  r: &Repository,
+  git: [u8],
+  shape: Shape,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let is_bare = shape.is_bare
   let has_tables = shape.form == .tables
   let own = if has_tables then "/reftable" else "/refs/heads"
   for name in stack(["/objects/pack", "/objects/info", "/info", own, if has_tables then "/refs" else "/refs/tags"]) {
     let path = r.room.joined(stack([git, name]))
-    if not FileSystem.create_folders(path, .visible, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+    if not FileSystem.create_folders(path, .stored, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   }
   let text = stack(Lists.List(u8))
   r.room.push_all(&text, "[core]\n")
@@ -413,23 +616,26 @@ export positional fn create(
   if shape.naming == .sha256 or has_tables { r.room.push_all(&text, "[extensions]\n") }
   if shape.naming == .sha256 { GitConfigs.put(&r.room, &text, "objectformat", "sha256") }
   if has_tables { GitConfigs.put(&r.room, &text, "refstorage", "reftable") }
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", top) }
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", git) }
   let how = FileSystem.How(over = .nothing)
   let config = r.room.joined(stack([git, "/config"]))
-  if not FileSystem.write(config, text.used(), .visible, how, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  if not FileSystem.write(config, text.used(), .stored, how, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   let exclude = r.room.joined(stack([git, "/info/exclude"]))
-  let _ = FileSystem.write(exclude, "# Patterns of files that only this repository ignores.\n", .visible, how, &disk)
+  let text_of_it = "# Patterns of files that only this repository ignores.\n"
+  let late = stack(SystemErrors.Failure)
+  if not FileSystem.write(exclude, text_of_it, .visible, how, &late) {
+    r.note("the repository is there, but without a file for patterns of its own", late)
+  }
   // With its `HEAD` it is a repository, so that comes last.
   let head = r.room.joined(stack(["refs/heads/", if shape.branch == "" then "main" else shape.branch]))
   if has_tables {
     if not r.begin_tables(git, shape.naming, head, &from, &why) { return false }
   } else {
     let line = r.room.joined(stack(["ref: ", head, "\n"]))
-    if not FileSystem.write(r.room.joined(stack([git, "/HEAD"])), line, .visible, how, &disk) {
+    if not FileSystem.write(r.room.joined(stack([git, "/HEAD"])), line, .stored, how, &disk) {
       return GitTroubles.refuse_disk(&why, &disk)
     }
   }
-  r.top = if is_bare then "" else top
   r.git = git
   r.common = git
   return r.open_found(&from, &why)
@@ -446,7 +652,7 @@ export positional fn begin_tables(
   why: &GitTroubles.Trouble,
 ) -> bool {
   let disk = stack(SystemErrors.Failure)
-  if not FileSystem.create_folders(r.tables_of(git), .visible, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  if not FileSystem.create_folders(r.tables_of(git), .stored, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if head != "" {
     let s = stack(GitStacks.Stack)
     let how = GitStacks.How()
@@ -455,6 +661,7 @@ export positional fn begin_tables(
     s.open(r.tables_of(git), naming, &from)
     let row = GitStacks.Row(key = "HEAD", kind = GitTables.a_reference, value = value.used())
     let is_right = s.begin(how, &why) and s.commit(stack([row]), how, &why)
+    r.note(may_not_last, s.doubt)
     s.close()
     if not is_right { return false }
   }
@@ -466,7 +673,7 @@ export positional fn begin_tables(
     "ref: refs/heads/.invalid\n"
   ])
   for i in 0..length(files) / 2 {
-    if not FileSystem.write(files[2 * i], files[2 * i + 1], .visible, FileSystem.How(), &disk) {
+    if not FileSystem.write(files[2 * i], files[2 * i + 1], .stored, FileSystem.How(), &disk) {
       return GitTroubles.refuse_disk(&why, &disk)
     }
   }

@@ -1,0 +1,8 @@
+module Twice
+struct T { before: u16 = 0 }
+state { n: [T; 4] }
+export fn f(own: &State, a: u32 in 0..4, b: u32 in 0..4) {
+  let t = &own.n[a]
+  // says N002 placeholder "`t` is already declared"
+  if let t = &own.n[b] { t.before = u16(a) }
+}

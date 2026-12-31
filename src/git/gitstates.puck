@@ -1,10 +1,11 @@
 /// What somebody has begun in a worktree and not ended: a merge, a row of commits that are made anew, a search for a
-/// fault. Git keeps that beside `HEAD`. This library begins none of it, and takes care not to end it by mistake.
+/// fault. Git keeps that beside `HEAD`. A merge can start here or in Git.
 module GitStates
 import FileSystem
 import Git
 import GitFiles
 import GitIds
+import GitObjects
 import GitRefs
 import GitTroubles
 import Lists
@@ -23,22 +24,49 @@ export enum State {
   searching        /// `git bisect`
 }
 
-/// Returns what is not ended in the worktree of [r].
-export positional fn state_of(r: &Git.Repository, refs: &GitRefs.Refs) -> State {
+/// Returns what is not ended in the worktree of [r], or `none` if the system does not tell.
+export positional fn state_of(r: &Git.Repository, refs: &GitRefs.Refs, why: &GitTroubles.Trouble) -> State? {
   // The first of these make use of the others.
-  if FileSystem.is_folder(r.own("rebase-merge")) { return .rebasing }
-  if FileSystem.is_folder(r.own("rebase-apply")) {
-    return if FileSystem.is_file(r.own("rebase-apply/applying")) then .applying else .rebasing
+  let rebase = GitFiles.kind_at(r.own("rebase-merge"), &why) else { return none }
+  if rebase == .folder { return .rebasing }
+  let patches = GitFiles.kind_at(r.own("rebase-apply"), &why) else { return none }
+  if patches == .folder {
+    let applying = GitFiles.kind_at(r.own("rebase-apply/applying"), &why) else { return none }
+    return if applying == .file then .applying else .rebasing
   }
-  if FileSystem.is_file(r.own("MERGE_HEAD")) { return .merging }
+  let merge = GitFiles.kind_at(r.own("MERGE_HEAD"), &why) else { return none }
+  if merge == .file and not is_ended(&r, &refs) { return .merging }
   if is_there(&r, &refs, "CHERRY_PICK_HEAD") { return .picking }
   if is_there(&r, &refs, "REVERT_HEAD") { return .reverting }
   // Between two commits of a longer row neither of these is there.
   let todo = stack(Lists.List(u8))
-  if GitFiles.read(r.own("sequencer/todo"), &todo, 0, &r.room, stack(GitTroubles.Trouble)) {
+  let own = stack(GitTroubles.Trouble)
+  if GitFiles.read(r.own("sequencer/todo"), &todo, 0, &r.room, &own) {
     return if Texts.starts_with(text = Texts.trimmed(todo.used()), front = "revert") then .reverting else .picking
   }
-  return if FileSystem.is_file(r.own("BISECT_LOG")) then .searching else .none
+  if own.kind != .absent {
+    why = own
+    return none
+  }
+  let search = GitFiles.kind_at(r.own("BISECT_LOG"), &why) else { return none }
+  return if search == .file then .searching else .none
+}
+
+// Whether the commit of the merge is made, and only what Git keeps of it could not be taken away ([end_merge]). To make
+// another commit then would bring the other side in twice.
+positional fn is_ended(r: &Git.Repository, refs: &GitRefs.Refs) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  let sides = stack(Lists.List(GitIds.Id))
+  let text = stack(Lists.List(u8))
+  let commit = stack(GitObjects.Commit)
+  if not heads_of(&r, &sides, &why) { return false }
+  let head = refs.resolve(&r, "HEAD", &why) else { return false }
+  if GitIds.is_nothing(head.id) or not r.store.read_as(head.id, .commit, &text, &r.room, &why) { return false }
+  if not commit.parse(text.used(), r.naming) { return false }
+  for id in sides.used() {
+    if not any(for i in 0..commit.parents { commit.parent(i).number == id.number }) { return false }
+  }
+  return true
 }
 
 positional fn is_there(r: &Git.Repository, refs: &GitRefs.Refs, name: [u8]) -> bool {
@@ -82,11 +110,15 @@ export positional fn has_aside(r: &Git.Repository, refs: &GitRefs.Refs) -> bool 
 }
 
 /// Takes away what a commit ends: the merge, and the message that was made ready for it. The commit is made, so that
-/// nothing of this can fail it.
+/// nothing of this can fail it, and what stays stands in [Git.Repository.notes].
 export positional fn end_merge(r: &Git.Repository, refs: &GitRefs.Refs) {
+  // `MERGE_RR` names files whose settled text Git wants to learn (`rerere`). At its next commit it would learn what
+  // stands in them then.
   // The other side goes last: until then a program that breaks off leaves a merge, and not a commit like any other.
-  for name in stack(["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "MERGE_HEAD"]) {
-    let _ = FileSystem.remove(r.own(name), stack(SystemErrors.Failure))
+  for name in stack(["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "MERGE_RR", "MERGE_HEAD"]) {
+    let disk = stack(SystemErrors.Failure)
+    if FileSystem.remove(r.own(name), &disk) or disk.kind == .absent { continue }
+    r.note("the commit is made, but this file of the merge could not be taken away", disk)
   }
   let made = refs.read(&r, "AUTO_MERGE", stack(GitTroubles.Trouble)) else { return }
   let change = GitRefs.Change(name = "AUTO_MERGE", before = made.id, goes = true)

@@ -88,9 +88,14 @@ struct Shown {
   ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
   screen_memory: [u8; screen_bytes]
   drawing: Drawings.Drawing(4096)
-  /// The capacity for part positions, the number of parts, and the position of each.
+  /// What [pixels] shows, its size and its background, so that only what differs is painted.
+  shown: Drawings.Drawing(4096)
+  shown_as: u32x4
+  /// The capacity for part positions, the number of parts, the areas of [pixels] that the last picture changed, and the
+  /// position of each part.
   room: u32
   count: u32
+  changed: Drawings.Areas
   places: [Place; parts]
   pixels: [u32; most_pixels]
 }
@@ -224,16 +229,35 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   let pixels = s.pixels[0..many] else { return 0 }
   let page = if Styles.is_night(theme, told.is_dark != 0) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
-  for i in 0..length(pixels) { pixels[i] = back }
-  Drawings.paint(
-    drawing = &drawing,
-    to = &pixels,
-    wide = wide,
-    scale = scale,
-    read = (n) { texel(n) },
-%pictures:    read_image = (n) { {Pictures}.pixels[n] else 0 },
-%!pictures:    read_image = (_) { 0 },
-  )
+  let high: u32 in 0..=16384 = clamp(length(pixels) / wide)
+  let shows_as: u32x4 = (wide, high, scale, back)
+  if s.shown_as == shows_as {
+    Drawings.changes(before = &s.shown, after = &drawing, scale = scale, wide = wide, high = high, to = &s.changed)
+  } else {
+    s.shown_as = shows_as
+    s.changed.count = 1
+    s.changed.all[0] = Drawings.Area(past = wide, below = high)
+  }
+  for k in 0..s.changed.count {
+    let area = s.changed.all[k]
+    if area.left >= area.past { continue }
+    for y in area.top..area.below {
+      let row = pixels[u64(y) * wide + area.left..][0..area.past - area.left] else { continue }
+      for x in 0..length(row) { row[x] = back }
+    }
+    Drawings.paint_area(
+      drawing = &drawing,
+      to = &pixels,
+      wide = wide,
+      scale = scale,
+      area = area,
+      read = (n) { texel(n) },
+%pictures:      read_image = (n) { {Pictures}.pixels[n] else 0 },
+%!pictures:      read_image = (_) { 0 },
+    )
+  }
+  s.shown.count = drawing.count
+  for k in 0..drawing.count { s.shown.marks[k] = drawing.marks[k] }
   var says: u32 = used | (if is_moving then 1 else 0)
   if let f = Gestures.find(&ui, &screen, s.touched.focused) {
     if ui.parts[f].kind == .field or ui.parts[f].kind == .area { says = says | 2 }

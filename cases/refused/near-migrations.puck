@@ -92,14 +92,14 @@ migrate { vault = 5 if old.x { return } purse = 4 }
 module LetInput
 input keys: u32
 state { n: u32 = 0 }
-// says N002 suggestion
+// says N002 placeholder
 migrate { let keys = 3 n = keys }
 
 module LetName
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
-// says N002 suggestion
+// says N002 placeholder
 migrate { let n = 1 k = n }
 
 module PackRead

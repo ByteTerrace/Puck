@@ -30,6 +30,8 @@ struct Ended {
   bytes: u64 = 0
   plain: u64 = 0
   suspended_at: u32? = none
+  // How many bytes lie from the address that it gave first to the end of a buffer or table, if it gave one.
+  room: u64? = none
 }
 
 positional fn ran(
@@ -71,6 +73,9 @@ positional fn ran(
   to.count = length(gives)
   if hands_over(to.stop) and length(gives) > length(to.gives) { to.stop = .unknown }
   for k in 0..length(to.gives) { to.gives[k] = gives[k] else 0 }
+  if to.stop == .done {
+    if let left_there = r.left_behind(0, wrap(u64(to.gives[0]))) { to.room = length(left_there) }
+  }
 }
 
 // Reads [source] into [m]. The verifier has to take it too, but for one that begins with a remark: a divisor or a shift
@@ -107,6 +112,7 @@ positional fn both(source: [u8], given: [u128], left: u64, to: &Ended) -> bool {
       and to.step == plain.step
       and to.left == plain.left
       and (not hands_over(to.stop) or (to.count == plain.count and to.gives == plain.gives))
+      and to.room == plain.room
       and memory == other
 }
 
@@ -193,6 +199,42 @@ fn @twice(%x: u64) -> (u64) effect pure {
 property(a: u64, b: u64, small: bool, left: u32 in 0..=160) {
   let to = stack(Ended)
   both(loops_and_calls, [base, a, if small then b % 12 else b], left, &to)
+}
+
+// A buffer ends where the run made it end: at its number, or at the length that was worked out. The call makes a longer
+// one in the same step, which says nothing of the one that is left.
+const leaves_buffers: [u8] = """
+module m
+
+fn @main(%which: u64, %n: u64, %inner: u64) -> (ptr) effect sim depth 2 calls 8 {
+  %zero = const u64 0
+  %fixed = stack 20
+  %k = prove %n, 0, 40
+  %worked = stack 40, %k
+  %deeper = ne %inner, %zero
+  if %deeper {
+    %ignored = call @main(%which, %inner, %zero) -> (ptr)
+    yield
+  } else {
+    yield
+  }
+  %is_fixed = eq %which, %zero
+  %from = select %is_fixed, %fixed, %worked
+  return %from
+}
+"""
+
+positional fn leaves(given: [u128], room: u64?) -> bool {
+  let to = stack(Ended)
+  return both(leaves_buffers, given, 1000, &to) and to.stop == .done and to.room == room
+}
+
+example {
+  leaves([0, 7, 0], 20)
+  leaves([1, 7, 0], 7)
+  leaves([1, 40, 0], 40)
+  leaves([1, 0, 0], none)
+  leaves([1, 7, 33], 7)
 }
 
 // Two numbers that a loop carries trade places in each turn, so neither can be made where the other still lies.

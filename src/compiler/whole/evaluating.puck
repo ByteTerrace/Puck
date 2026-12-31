@@ -141,7 +141,10 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
       ])
     }
     refused { "a check does not hold there" }
-    astray { "it reaches memory that is not there" }
+    astray {
+      if halt.is_past then "the view that it gives reaches past the end of its buffer or table"
+          else "it reaches memory that is not there"
+    }
     endless { "a loop passes its `bound`" }
     deep { "calls go deeper than their `depth`" }
     many { "there are more calls than their `bound`" }

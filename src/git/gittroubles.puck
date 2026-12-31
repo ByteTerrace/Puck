@@ -39,6 +39,10 @@ export struct Trouble {
   disk: SystemErrors.Failure = SystemErrors.Failure()
 }
 
+/// Whether what was refused may have been done all the same: then nothing may be taken back that would be wrong if it
+/// was, and nobody may say that nothing has changed.
+export positional fn is_open(why: &Trouble) -> bool { return why.kind == .disk and why.disk.left != .as_it_was }
+
 /// Says in [why] what was in the way. Returns `false`.
 export positional fn refuse(why: &Trouble, kind: Kind, what: [u8], at: [u8]) -> bool {
   why = Trouble(kind = kind, what = what, at = at)
@@ -51,8 +55,17 @@ export positional fn refuse_id(why: &Trouble, kind: Kind, what: [u8], id: GitIds
   return false
 }
 
-/// Says that the system refused a file. Returns `false`.
+/// Says that the system refused a file, before anything of the repository has changed. Returns `false`.
 export positional fn refuse_disk(why: &Trouble, disk: &SystemErrors.Failure) -> bool {
+  let _ = refuse_step(&why, &disk)
+  // The file that was refused may be half there. It is one that nobody goes by.
+  why.disk.left = .as_it_was
+  return false
+}
+
+/// Does [refuse_disk] for the very step by which something of the repository changes: it may be done all the same, if
+/// [disk] says so ([is_open]).
+export positional fn refuse_step(why: &Trouble, disk: &SystemErrors.Failure) -> bool {
   why = Trouble(kind = if disk.kind == .no_memory then .no_memory else .disk, at = disk.path, disk = disk)
   return false
 }
@@ -83,6 +96,7 @@ export positional fn said_of(why: &Trouble, naming: GitIds.Naming, to: &[u8; lon
   if why.kind == .disk {
     if w.used != 0 { w.write(": ") }
     w.write(SystemErrors.said_of(&why.disk, stack([u8; SystemErrors.longest])))
+    if why.disk.left == .unknown { w.write(". It may have been done all the same") }
   }
   let count = length(w.shortened())
   for i in 0..min(count, longest) { if to[i] < ' ' or to[i] == 127 { to[i] = '?' } }

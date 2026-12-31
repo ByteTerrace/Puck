@@ -1,0 +1,618 @@
+/// A house in the evening whose lamps have to go out. A press on a window switches its lamp and those beside, above and
+/// below it.
+///
+/// There is no picture in it: the house, the moon and the cat on the third floor are boxes with a style.
+module Bedtime
+import HtmlTexts
+import Parts
+import Random
+import Requests
+import Styles
+import Texts
+
+export const page = HtmlTexts.Document(
+  title = "Everyone to bed",
+  language = "en",
+  description = "A small puzzle: put a whole house to sleep, one window at a time.",
+)
+
+export const theme = Styles.Theme(
+  page = (0x1D2A52, 0x1D2A52),
+  surface = (0x131B36, 0x131B36),
+  raised = (0x24315C, 0x24315C),
+  text = (0xFBF1DC, 0xFBF1DC),
+  quiet = (0xB9C1DD, 0xB9C1DD),
+  line = (0x3A4879, 0x3A4879),
+  accent = (0xFFD074, 0xFFD074),
+  accent_strong = (0xFFE2A6, 0xFFE2A6),
+  on_accent = (0x2A1B14, 0x2A1B14),
+  times = .night,
+  text_font = "\"Young Serif\", Georgia, serif",
+)
+
+const wall: Styles.Paint = .rgb(0x8C4A3C)
+const stone: Styles.Paint = .rgb(0xC98B66)
+const slate: Styles.Paint = .rgb(0x3A2A3C)
+const night_glass: Styles.Paint = .rgb(0x2B2743)
+const lamp: Styles.Paint = .rgb(0xFFD074)
+const coral: Styles.Paint = .rgb(0xD9694F)
+const brown: Styles.Paint = .rgb(0x9A5A2C)
+const hedge: Styles.Paint = .rgb(0x2F5A4C)
+const moonlight: Styles.Paint = .rgb(0xF7E9C8)
+const moon_shadow: Styles.Paint = .rgb(0xE6D4AA)
+
+const thumb: Styles.Length = .rem(2.75)
+// From this width the words stand beside the house.
+const broad: Styles.Length = .rem(60)
+
+export enum Class: u8 {
+  page = 0 page_asleep = 1 evening = 2 sky = 3 cell = 4 star = 5 star_low = 6 star_far = 7 moon_small = 8
+  moon_large = 9 moon_face = 10 moon_disc = 11 moon_disc_large = 12 crater_left = 13 crater_right = 14
+  crater = 15 crater_small = 16 scene = 17 words = 18 title = 19 intro = 20 house = 21 chimneys = 22 chimney = 23
+  chimney_tall = 24 cornice = 25 front = 26 window = 27 window_shown = 28 glass = 29 curtain_left = 30
+  curtain_right = 31 blind = 32 bar_across = 33 bar_down = 34 on_the_sill = 35 leaves = 36 pot = 37 hanging = 38
+  cord = 39 shade = 40 books = 41 book = 42 book_low = 43 cat = 44 cat_ears = 45 cat_ear = 46 cat_head = 47
+  cat_face = 48 cat_body = 49 cat_foot = 50 cat_tail = 51 ground = 52 door = 53 door_number = 54 knob = 55
+  tree = 56 tree_top = 57 trunk = 58 tub = 59 street = 60 street_row = 61 state = 62 buttons = 63 next = 64
+  plain = 65
+}
+
+positional fn window_of(frame: Styles.Paint) -> Styles.Style {
+  return Styles.Style(
+    flow = .layers,
+    height = .window(7),
+    least_height = .rem(3.25),
+    most_height = .rem(4.5),
+    background = lamp,
+    border = frame,
+    border_width = 3,
+    round = .px(5),
+  )
+}
+
+export const styles: [Styles.Style; Class] = [
+  // A world clears with the usual night and not with that of the theme, so the page says its color itself.
+  page = Styles.Style(flow = .column, least_height = .window(100), background = .page),
+  page_asleep = Styles.Style(flow = .column, least_height = .window(100), background = .rgb(0x0E1630)),
+  // The sky lies behind the house.
+  evening = Styles.Style(flow = .layers, grows = 1),
+  sky = Styles.Style(flow = .grid, columns = .equal(8), padding = Styles.all(.rem(0.5))),
+  cell = Styles.Style(flow = .layers, height = .rem(4)),
+  star = Styles.Style(
+    own = .start,
+    own_down = .center,
+    width = .px(3),
+    height = .px(3),
+    background = moonlight,
+    round = .px(2),
+  ),
+  star_low = Styles.Style(
+    own = .center,
+    own_down = .end,
+    width = .px(2),
+    height = .px(2),
+    background = moonlight,
+    round = .px(1),
+  ),
+  star_far = Styles.Style(
+    own = .end,
+    own_down = .start,
+    width = .px(4),
+    height = .px(4),
+    background = moonlight,
+    round = .px(2),
+  ),
+  // A small moon on a phone and a large one elsewhere, because a style can change its width by the window but not its height.
+  moon_small = Styles.Style(
+    own = .end,
+    own_down = .start,
+    padding = Styles.all(.rem(1)),
+    wide = Styles.Change(from = broad, flow = .gone),
+  ),
+  moon_large = Styles.Style(
+    flow = .gone,
+    own = .end,
+    own_down = .start,
+    padding = Styles.all(.rem(3)),
+    wide = Styles.Change(from = broad, flow = .stack),
+  ),
+  moon_face = Styles.Style(flow = .layers),
+  moon_disc = Styles.Style(width = .rem(2), height = .rem(2), background = moonlight, round = .px(999)),
+  moon_disc_large = Styles.Style(width = .rem(5), height = .rem(5), background = moonlight, round = .px(999)),
+  crater_left = Styles.Style(
+    own = .start,
+    own_down = .start,
+    padding = Styles.Edges(top = .rem(1.375), left = .rem(1)),
+  ),
+  crater_right = Styles.Style(
+    own = .end,
+    own_down = .end,
+    padding = Styles.Edges(right = .rem(1.375), bottom = .rem(1)),
+  ),
+  crater = Styles.Style(width = .rem(1.25), height = .rem(1.25), background = moon_shadow, round = .px(999)),
+  crater_small = Styles.Style(width = .rem(0.75), height = .rem(0.75), background = moon_shadow, round = .px(999)),
+  scene = Styles.Style(
+    flow = .column,
+    gap = .rem(1.25),
+    own = .center,
+    own_down = .stretch,
+    width = .percent(100),
+    most_width = .rem(64),
+    padding = Styles.Edges(top = .rem(1.5), right = .rem(1), left = .rem(1)),
+    wide = Styles.Change(
+      from = broad,
+      flow = .row,
+      gap = .rem(3),
+      padding = Styles.Edges(top = .rem(2), right = .rem(2), left = .rem(2)),
+      align = .end,
+      spread = .between,
+    ),
+  ),
+  words = Styles.Style(
+    flow = .column,
+    gap = .rem(0.75),
+    grows = 1,
+    most_width = .rem(30),
+    wide = Styles.Change(from = broad, padding = Styles.Edges(bottom = .rem(10))),
+  ),
+  title = Styles.Style(
+    size = .rem(2.125),
+    line = 1.1,
+    tracking = -0.01,
+    wide = Styles.Change(from = broad, size = .rem(3.5)),
+  ),
+  // Room for two lines, so that the house stays where it is when the text gets shorter.
+  intro = Styles.Style(least_height = .rem(3), color = .quiet, wide = Styles.Change(from = broad, size = .rem(1.125))),
+  // The house.
+  house = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(23),
+  ),
+  chimneys = Styles.Style(flow = .row, spread = .between, align = .end, padding = Styles.sides(.px(0), .rem(3))),
+  chimney = Styles.Style(width = .rem(2), height = .rem(1.25), background = wall),
+  chimney_tall = Styles.Style(width = .rem(1.5), height = .rem(2), background = wall),
+  cornice = Styles.Style(height = .rem(0.875), background = stone, round = .px(3)),
+  front = Styles.Style(
+    flow = .grid,
+    gap = .rem(0.625),
+    columns = .equal(5),
+    padding = Styles.all(.rem(0.875)),
+    background = wall,
+  ),
+  // A window: the light of the room, what stands in it, and the glass. The glass is a button that hides both by night.
+  window = window_of(slate),
+  window_shown = window_of(.rgb(0x8FF0DC)),
+  glass = Styles.Style(
+    size = .rem(1.125),
+    color = .quiet,
+    background = night_glass,
+    border = night_glass,
+    border_width = 2,
+    hover = Styles.Look(border = moonlight),
+    pressed = Styles.Look(border = lamp),
+    chosen = Styles.Look(background = .clear, border = .clear),
+    motion = .calm,
+  ),
+  curtain_left = Styles.Style(own = .start, own_down = .stretch, width = .percent(28), background = coral),
+  curtain_right = Styles.Style(own = .end, own_down = .stretch, width = .percent(28), background = coral),
+  blind = Styles.Style(own_down = .start, height = .percent(45), background = .rgb(0xF3E3BD)),
+  bar_across = Styles.Style(own_down = .center, height = .px(3), background = slate),
+  bar_down = Styles.Style(own = .center, own_down = .stretch, width = .px(3), background = slate),
+  on_the_sill = Styles.Style(flow = .column, align = .center, own = .center, own_down = .end),
+  leaves = Styles.Style(width = .rem(1.5), height = .rem(1.25), background = .rgb(0x5F7A3C), round = .px(999)),
+  pot = Styles.Style(width = .rem(0.875), height = .rem(0.625), background = brown, round = .px(2)),
+  hanging = Styles.Style(flow = .column, align = .center, own = .center, own_down = .start),
+  cord = Styles.Style(width = .px(2), height = .rem(0.875), background = brown),
+  shade = Styles.Style(width = .rem(1.5), height = .rem(0.625), background = coral, round = .px(5)),
+  books = Styles.Style(flow = .row, align = .end, gap = .px(2), own = .center, own_down = .end),
+  book = Styles.Style(width = .px(6), height = .rem(1.25), background = brown),
+  book_low = Styles.Style(width = .px(6), height = .rem(0.875), background = hedge),
+  cat = Styles.Style(flow = .layers, own = .center, own_down = .end, width = .px(34), height = .px(32)),
+  cat_ears = Styles.Style(flow = .row, spread = .between, own = .center, own_down = .start, width = .px(14)),
+  cat_ear = Styles.Style(width = .px(4), height = .px(9), background = slate, round = .px(1)),
+  cat_head = Styles.Style(own = .center, own_down = .start, padding = Styles.Edges(top = .px(4))),
+  cat_face = Styles.Style(width = .px(16), height = .px(12), background = slate, round = .px(6)),
+  cat_body = Styles.Style(
+    own = .center,
+    own_down = .end,
+    width = .px(20),
+    height = .px(18),
+    background = slate,
+    round = .px(8),
+  ),
+  cat_foot = Styles.Style(
+    own = .end,
+    own_down = .end,
+    width = .px(17),
+    height = .px(4),
+    background = slate,
+    round = .px(2),
+  ),
+  cat_tail = Styles.Style(
+    own = .end,
+    own_down = .end,
+    width = .px(4),
+    height = .px(15),
+    background = slate,
+    round = .px(2),
+  ),
+  ground = Styles.Style(flow = .row, spread = .evenly, align = .end, height = .rem(4.5), background = .rgb(0x6E3830)),
+  door = Styles.Style(
+    flow = .column,
+    align = .center,
+    width = .rem(2.75),
+    height = .rem(3.75),
+    padding = Styles.all(.rem(0.375)),
+    background = .rgb(0x2C6E6A),
+    border = stone,
+    border_width = 3,
+    round = .px(4),
+  ),
+  door_number = Styles.Style(size = .rem(1.125), line = 1.25, color = moonlight),
+  knob = Styles.Style(own = .end, width = .px(5), height = .px(5), background = stone, round = .px(3)),
+  tree = Styles.Style(flow = .column, align = .center),
+  tree_top = Styles.Style(width = .rem(2.25), height = .rem(2.25), background = hedge, round = .px(999)),
+  trunk = Styles.Style(width = .px(4), height = .rem(0.5), background = slate),
+  tub = Styles.Style(width = .rem(1.25), height = .rem(0.75), background = stone, round = .px(2)),
+  // The street, with the state of the game and its buttons.
+  street = Styles.Style(background = .surface),
+  street_row = Styles.Style(
+    flow = .row,
+    wraps = true,
+    spread = .between,
+    align = .center,
+    gap = .rem(0.75),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(64),
+    padding = Styles.all(.rem(1)),
+    wide = Styles.Change(from = broad, padding = Styles.sides(.rem(1.5), .rem(2))),
+  ),
+  state = Styles.Style(color = .quiet),
+  buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.625)),
+  next = Styles.Style(
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(1.25)),
+    color = .on_accent,
+    background = .accent,
+    round = .px(8),
+    hover = Styles.Look(background = .accent_strong),
+    motion = .quick,
+  ),
+  plain = Styles.Style(
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(1)),
+    background = .raised,
+    round = .px(8),
+    hover = Styles.Look(background = .line),
+    disabled = Styles.Look(opacity = 0.5),
+    motion = .quick,
+  )
+]
+
+// ---- The puzzle
+
+const across: u32 = 5
+const windows: u32 = across * across
+const everyone: u32 = (1 << windows) - 1
+
+// Returns the windows that a press on [at] turns, one bit each.
+positional fn turned_by(at: u32 in 0..windows) -> u32 {
+  let one = 1u32 << at
+  var all = one
+  if at % across > 0 { all = all | (one >> 1) }
+  if at % across < across - 1 { all = all | (one << 1) }
+  if at >= across { all = all | (one >> across) }
+  return (all | (one << across)) & everyone
+}
+
+// Pressing all windows of one of these changes nothing, so each puzzle has four solutions.
+const quiet: [u32] = [0, 0x15A82B5, 0x1B06C1B, 0xEAEEAE]
+
+example {
+  for all in quiet {
+    var lit: u32 = 0
+    for at in 0..windows { if (all >> at) & 1 == 1 { lit = lit ^ (turned_by(at)) } }
+    lit == 0
+  }
+}
+
+// Returns the shortest way to do the same as [presses], one bit for each window.
+positional fn shortest(presses: u32) -> u32 {
+  var best = presses
+  for all in quiet { if popcount(presses ^ all) < popcount(best) { best = presses ^ all } }
+  return best
+}
+
+export struct Model {
+  night: u32 = 0
+  lit: u32 = 0
+  answer: u32 = 0          /// The windows that are left to press.
+  at_first: u32 = 0        /// What [answer] was at the start of the night.
+  presses: u32 = 0
+  least: u32 = 0
+  shown: u32 in 0..=windows = 0      /// The window to press next, counted from 1, or 0 if nobody asked.
+  floors: u32 in 0..=across = 0      /// How many floors have come home.
+}
+
+export enum Event { press(u8 in 0..windows) help again next home(u32) }
+
+positional fn is_over(model: Model) -> bool { return model.floors == across and model.lit == 0 }
+
+positional fn begin_night(model: &Model, answer: u32) {
+  model.answer = answer
+  model.at_first = answer
+  model.least = popcount(answer)
+  model.lit = 0
+  for at in 0..windows { if (answer >> at) & 1 == 1 { model.lit = model.lit ^ (turned_by(at)) } }
+  model.presses = 0
+  model.shown = 0
+}
+
+positional fn next_night(model: &Model) {
+  model.night = min(model.night + 1, 9999)
+  let order = stack([u32; windows])
+  for at in 0..windows { order[at] = at }
+  let many = min(model.night + 1, 12)
+  Random.deal(items = &order, count = many, seed = (model.night, 0xBED))
+  var answer: u32 = 0
+  for at in order[0..many] { if at < windows { answer = answer | (1 << at) } }
+  begin_night(&model, shortest(answer))
+}
+
+export fn begin(model: &Model, do: &Requests.Wants(Event)) {
+  next_night(&model)
+  model.floors = across
+}
+
+export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
+  match event {
+    press(at) {
+      if is_over(model) or model.floors < across { return }
+      model.lit = model.lit ^ (turned_by(at))
+      model.answer = model.answer ^ (1 << at)
+      model.presses = min(model.presses + 1, 9999)
+      model.shown = 0
+    }
+    help {
+      let way = shortest(model.answer)
+      if way != 0 { model.shown = clamp(tzcnt(way) + 1) }
+    }
+    again { begin_night(&model, model.at_first) }
+    next {
+      next_night(&model)
+      model.floors = 0
+      do.after(250, .home(model.night))
+    }
+    home(night) {
+      if night != model.night or model.floors >= across { return }
+      model.floors = min(model.floors + 1, across)
+      if model.floors < across { do.after(110, .home(night)) }
+    }
+  }
+}
+
+// ---- The house
+
+// What stands behind a window.
+enum Thing { bars cat plant curtains blind lamp books }
+const things: [Thing; windows] = [
+  .curtains, .bars, .lamp, .plant, .blind, .books, .plant, .curtains, .bars, .lamp, .bars, .blind, .cat, .books,
+  .curtains, .lamp, .curtains, .bars, .plant, .bars, .blind, .books, .plant, .curtains, .lamp
+]
+const floor_names: [[u8]; across] = ["Top floor", "Fourth floor", "Third floor", "Second floor", "First floor"]
+
+// The stars, in a grid of eight columns: `*`, `.` and `'` are three sizes, and the letters come out when everyone
+// sleeps. There are none where the words stand, on a phone or on a wide screen.
+const stars: [[u8]] = [
+  " ' ' b '",
+  "       a",
+  ".*  c. *",
+  "* . '*c.",
+  "     b *",
+  "    .c' ",
+  "   c * .",
+  "   .   *",
+  ".*b.*  c",
+]
+
+export const nodes: u32 = 400
+export const bytes: u32 = 2048
+
+positional fn box(ui: &Parts.Ui(Class, Event, nodes, bytes), class: Class) { ui.group(class, () { }) }
+
+positional fn show_thing(ui: &Parts.Ui(Class, Event, nodes, bytes), thing: Thing) {
+  match thing {
+    bars { box(&ui, .bar_across) box(&ui, .bar_down) }
+    curtains { box(&ui, .curtain_left) box(&ui, .curtain_right) }
+    blind { box(&ui, .blind) }
+    lamp { ui.group(.hanging, () { box(&ui, .cord) box(&ui, .shade) }) }
+    plant { ui.group(.on_the_sill, () { box(&ui, .leaves) box(&ui, .pot) }) }
+    books { ui.group(.books, () { for class in stack([Class.book, .book_low, .book, .book_low]) { box(&ui, class) } }) }
+    cat {
+      ui.group(.cat, () {
+        ui.group(.cat_ears, () { box(&ui, .cat_ear) box(&ui, .cat_ear) })
+        ui.group(.cat_head, () { box(&ui, .cat_face) })
+        box(&ui, .cat_body)
+        box(&ui, .cat_foot)
+        box(&ui, .cat_tail)
+      })
+    }
+  }
+}
+
+positional fn show_window(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, at: u32 in 0..windows) {
+  let is_home = at / across >= across - model.floors
+  let is_lit = is_home and (model.lit >> at) & 1 == 1
+  let name = stack(Texts.Writer(to = stack([u8; 64])))
+  name.write(floor_names[at / across])
+  name.write(", window ")
+  name.write_number(at % across + 1)
+  ui.group(if model.shown == at + 1 then Class.window_shown else Class.window, () {
+    show_thing(&ui, things[at])
+    ui.press_button(
+      .glass,
+      if is_over(model) and at % 3 == 1 then "z" else "",
+      .press(at),
+      Parts.Press(is_chosen = is_lit, label = name.shortened()),
+    )
+  })
+}
+
+positional fn show_tree(ui: &Parts.Ui(Class, Event, nodes, bytes)) {
+  ui.group(.tree, () { box(&ui, .tree_top) box(&ui, .trunk) box(&ui, .tub) })
+}
+
+positional fn show_sky(ui: &Parts.Ui(Class, Event, nodes, bytes), is_late: bool) {
+  ui.group(.sky, () {
+    for line in stars {
+      for sign in line {
+        ui.group(.cell, () {
+          match sign {
+            '*' { box(&ui, .star) }
+            '.' { box(&ui, .star_low) }
+            '\'' { box(&ui, .star_far) }
+            'a' { if is_late { box(&ui, .star) } }
+            'b' { if is_late { box(&ui, .star_low) } }
+            'c' { if is_late { box(&ui, .star_far) } }
+            else { }
+          }
+        })
+      }
+    }
+  })
+  ui.group(.moon_small, () { box(&ui, .moon_disc) })
+  ui.group(.moon_large, () {
+    ui.group(.moon_face, () {
+      box(&ui, .moon_disc_large)
+      ui.group(.crater_left, () { box(&ui, .crater) })
+      ui.group(.crater_right, () { box(&ui, .crater_small) })
+    })
+  })
+}
+
+const numbers: [[u8]] = [
+  "no",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
+  "seventeen",
+  "eighteen",
+  "nineteen",
+  "twenty",
+]
+positional fn write_count(to: &Texts.Writer, many: u32, is_first: bool) {
+  let word = numbers[many] else { to.write_number(many) return }
+  let first = word[0] else ' '
+  to.write(stack([if is_first then Texts.uppercase(c = first) else first]))
+  to.write(word[1..] else "")
+}
+
+// Says how the game stands, as in "Night two. Three presses will do." It fits a line of a phone, so nothing moves.
+positional fn write_state(to: &Texts.Writer, model: Model) {
+  if is_over(model) {
+    to.write("Asleep in ")
+    write_count(&to, model.presses, false)
+    to.write(" presses. ")
+    if model.presses <= model.least { to.write("Perfect.") return }
+    write_count(&to, model.least, true)
+    to.write(" will do.")
+    return
+  }
+  to.write("Night ")
+  write_count(&to, model.night, false)
+  to.write(". ")
+  if model.presses == 0 {
+    write_count(&to, model.least, true)
+    to.write(" presses will do.")
+    return
+  }
+  write_count(&to, model.presses, true)
+  to.write(" pressed of ")
+  write_count(&to, model.least, false)
+  to.write(".")
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  let over = is_over(model)
+  let state = stack(Texts.Writer(to = stack([u8; 96])))
+  write_state(&state, model)
+  let number = stack(Texts.Writer(to = stack([u8; 16])))
+  number.write_number(model.night)
+  ui.page(if over then Class.page_asleep else Class.page, () {
+    ui.main(.evening, () {
+      show_sky(&ui, over)
+      ui.group(.scene, () {
+        ui.group(.words, () {
+          ui.heading(.title, 1, if over then "Good night, all" else "Everyone to bed")
+          ui.paragraph(
+            .intro,
+            if over then "The whole house is asleep. Even the cat."
+                else "A press switches a lamp and the four around it. Put them all out.",
+          )
+        })
+        ui.group(.house, () {
+          ui.group(.chimneys, () { box(&ui, .chimney_tall) box(&ui, .chimney) })
+          box(&ui, .cornice)
+          ui.controls(.front, "The windows of the house", () {
+            for at in 0..windows { show_window(&ui, model, at) }
+          })
+          ui.group(.ground, () {
+            show_tree(&ui)
+            ui.group(.door, () { ui.text(.door_number, number.shortened()) box(&ui, .knob) })
+            show_tree(&ui)
+          })
+        })
+      })
+    })
+    ui.footer(.street, () {
+      ui.group(.street_row, () {
+        ui.status(.state, state.shortened())
+        ui.group(.buttons, () {
+          if over {
+            ui.button(.next, "Next night", .next)
+          } else {
+            ui.button(.plain, "Give me a hint", .help)
+            ui.press_button(.plain, "Start over", .again, Parts.Press(is_disabled = model.presses == 0))
+          }
+        })
+      })
+    })
+  })
+}
+
+// Pressing what is shown puts everyone to sleep in as few presses as the page says, on each of the first nights.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  begin(model = &model, do = &do)
+  for _ in 0..30 {
+    not is_over(model)
+    for _ in 0..model.least bound 25 {
+      update(model = &model, event = .help, value = "", do = &do)
+      let shown = model.shown
+      if shown == 0 { return false }
+      update(model = &model, event = .press(u8(shown - 1)), value = "", do = &do)
+    }
+    is_over(model) and model.presses == model.least
+    update(model = &model, event = .next, value = "", do = &do)
+    for _ in 0..across { update(model = &model, event = .home(model.night), value = "", do = &do) }
+  }
+  model.night == 31
+}

@@ -1,7 +1,7 @@
 /// Files and folders in memory on UEFI firmware ([Services.Disk]), backed by [MemoryFiles]. Paths follow Linux rules
 /// (`/`) and Linux `errno` numbers. Files live only in RAM and do not outlast a loss of power, so [flush], [flush_at],
-/// and durable [move] (`lasts = true`) refuse with `not_supported` (`ENOTSUP`). There are no links, permissions or file
-/// locks.
+/// and durable [move] (`lasts = true`) refuse with `not_supported` (`ENOTSUP`). There are no links, permissions, file
+/// locks or times of files.
 raw module Disk
 import MemoryFiles
 import Services
@@ -27,6 +27,11 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  look = look_at,
+  make_link = make_link,
+  read_link = read_link,
+  let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -214,6 +219,30 @@ export fn close_folder(folder: u64) -> u32 {
 
 export fn may_run(path: [u8]) -> u32 { return not_supported }
 
+/// Tells the kind and, of a file, its size. The files here have no numbers, times or owners, so those stay 0: whoever
+/// holds two of these against each other learns only whether the size is another one.
+export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
+  let own = kind_of(path = path, follows = follows)
+  if own.code != 0 { return own.code }
+  to = Services.Seen(kind = Services.Kind(u32(own.value) else 0) else .other)
+  if to.kind != .file { return 0 }
+  let file = open(path = path, use = .reads)
+  if file.code != 0 { return file.code }
+  let size = size_of(file = file.value)
+  let shut = close(file = file.value)
+  if size.code != 0 { return size.code }
+  to.size = size.value
+  return shut
+}
+
+export fn make_link(path: [u8], target: [u8]) -> u32 { return not_supported }
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return answer(not_supported) }
+
+/// Nothing here says who may run a file, so there is nothing to change.
+export fn let_run(path: [u8], runs: bool) -> u32 { return kind_of(path = path, follows = true).code }
+
+/// The files here have no times.
+export fn renew(path: [u8]) -> u32 { return kind_of(path = path, follows = true).code }
 export fn lock(path: [u8]) -> Services.Answer { return answer(not_supported) }
 
 export fn unlock(file: u64) -> u32 { return not_supported }

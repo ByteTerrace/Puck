@@ -116,6 +116,9 @@ export struct Size {
   lanes: u32           // How many lanes it takes.
   body: &[Pir.Body]    // Its code, one element.
   made: Runcode.Function
+  // By step, the bytes that a `stack` gave last in a call that no other was open around, 0 before it ran. Empty if the
+  // function has no `stack`. Not in [made], which several runs can read at once.
+  rooms: &[u32]
 }
 
 /// What a call handed over for a function that its callee leaves open. The lanes from [held] on in [Run.held] are the
@@ -275,6 +278,9 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
   let params = (b.regions[0] else Pir.Region()).params
   size.lanes = 0
   for v in params.at..params.end() { size.lanes = wrap(size.lanes + (b.values[v] else Pir.Value()).type.lanes) }
+  if any(for one in b.steps { one.op == .stack }) {
+    size.rooms = alloc([u32; length(b.steps)], &from) else { return false }
+  }
   let widest = max(max(for one in b.values { u32(one.type.lanes) }) else 1, 1)
   if widest > r.widest {
     r.scratch = alloc([u128; 4 * u64(widest) + 1], &from) else { return false }
@@ -395,14 +401,26 @@ positional fn write_8(r: &Run, there: u64, value: u64) -> bool {
   return true
 }
 
-// Clears a stack buffer and fills its unused tail with 0xCD, kept out of [fast].
-positional discrete fn clears_buffer(r: &Run, frame: &[u64], one: &Runcode.Code, low: u32) -> bool {
-  let at = buffers_at + u64(low) + one.c
+// Clears the stack buffer of the entry [one] of the function [own], which stands at [here], and fills its unused tail
+// with 0xCD, kept out of [fast].
+positional discrete fn clears_buffer(
+  r: &Run,
+  own: &Size,
+  frame: &[u64],
+  one: &Runcode.Code,
+  active: &Frame,
+  here: u32,
+) -> bool {
+  let at = buffers_at + u64(active.buffers) + one.c
   var used = one.number
   if one.each != 0 { used = frame[one.a] else { return false } }
   let all = r.bytes(at, one.number) else { return false }
   let target = &frame[one.to] else { return false }
   if used > length(all) { return false }
+  if active.low == 0 {
+    let place = own.made.steps[here] else { return false }
+    own.rooms[place.own] = sat(u32(used)) else { return false }
+  }
   Views.clear(of = &all[0..used])
   Views.fill(to = &all[used..], value = 0xCD)
   target = at
@@ -1570,7 +1588,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += one.c)
         }
         buffer {
-          if not r.clears_buffer(frame, &one, active.buffers) { break }
+          if not r.clears_buffer(&own, frame, &one, &active, wrap(u32(here & code_mask))) { break }
           wrap(here += 1)
         }
         other {
@@ -1947,18 +1965,38 @@ export positional fn bytes(r: &Run, at: u64, count: u64) -> &[u8]? {
   return part(r.memory, from, count)
 }
 
-/// The [count] bytes at the address [at] that a run of the function [function] left, which began while no call was open
-/// and came to its end: those of a buffer of that function itself, or of a table. `none` for any other address, such as
-/// one in a buffer of a function that it called. The next call writes over them.
+/// The bytes from the address [at] to the end of the one buffer or table that it lies in, as a run of the function
+/// [function] left them, which began while no call was open and came to its end. `none` for an address that lies in no
+/// table and in no buffer of that function itself, such as one in a buffer of a function that it called. The next call
+/// writes over them.
 ///
 /// A call that ends only counts its buffers as free, so what lay in them is there until then.
-export positional fn left_behind(r: &Run, function: u32, at: u64, count: u64) -> &[u8]? {
-  if r.frames.count != 0 { return none }
-  if at >= tables_at and at < cells_at { return part(r.module.data.used(), at - tables_at, count) }
-  if at < buffers_at or at >= tables_at { return none }
-  let size = r.sizes[function] else { return none }
-  let own = &r.buffers.memory[0..size.made.buffers] else { return none }
-  return part(own, at - buffers_at, count)
+///
+/// A buffer is as long as the run made it: one that no step made is none, and one whose length was worked out ends
+/// where that says. Behind the end lies what this interpreter puts there, up to the next 16 bytes or to the most that
+/// the buffer can take, and then another buffer or table. None of that is a number of the program.
+export positional fn left_behind(r: &Run, function: u32, at: u64) -> &[u8]? {
+  if r.frames.count != 0 or at < buffers_at or at >= cells_at { return none }
+  if at >= tables_at {
+    let place: u64 = wrap(at - tables_at)
+    for table in r.module.tables.used() {
+      if place < table.at or place - table.at >= Pir.table_bytes(of = table) { continue }
+      return &r.module.data.used()[place..table.at + Pir.table_bytes(of = table)] else none
+    }
+    return none
+  }
+  let place: u64 = wrap(at - buffers_at)
+  let size = &r.sizes[function] else { return none }
+  let body = &size.body[0] else { return none }
+  for k in 0..length(body.steps) {
+    if body.steps[k].op != .stack { continue }
+    let mark = size.made.marks[k] else { return none }
+    let first: u64 = mark.side
+    let room = size.rooms[k] else { return none }
+    if place < first or place - first >= room { continue }
+    return &r.buffers.memory[place..first + room] else none
+  }
+  return none
 }
 
 positional fn part(of: &[u8], at: u64, count: u64) -> &[u8]? {
@@ -2397,6 +2435,7 @@ positional fn reaches(r: &Run) -> Stop {
       r.asked = wrap(at + count)
       return .astray
     }
+    if r.now.low == 0 { size.rooms[r.now.at] = sat(u32(used)) else { return .unknown } }
     Views.fill(to = all[0..used] else all, value = 0)
     Views.fill(to = all[used..] else all[0..0], value = 0xCD)
     if step.operands.count != 0 and length(r.seen) != 0 { r.saw(r.now.at, (used + 15) / 16) }

@@ -56,7 +56,7 @@
 /// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
 ///   asked with `icacls` or `stat`.
 /// - Whether the code of a long constant is given back once it has run, and what it was read in before the next one is
-///   read, by the memory that `--memory` tells.
+///   read, by the memory that `--memory` tells. And whether the proof of a long chain of comparisons keeps to little.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
@@ -159,6 +159,7 @@ fn command(start: ptr) -> u32 {
   try_ended(&r)
   try_rights(&r)
   try_answered(&r)
+  try_seven(&r)
   try_profile(&r)
   Console.write_number(r.good)
   Console.write(" held, ")
@@ -1809,6 +1810,7 @@ positional fn try_names(r: &Run) {
   try_comments(&r)
   try_moved_comments(&r)
   try_clauses(&r)
+  try_open_types(&r)
   try_choices(&r)
   try_faces(&r)
 }
@@ -1977,6 +1979,33 @@ positional fn try_clauses(r: &Run) {
   let ids = said_of(&r, stack(["rename", "Shelves", "Racks", path(&r, "clauses/ids")]))
   let ids_now = text_of(&r, "clauses/ids/slots.puck")
   hold(&r, "  and a module behind `with`", ids.code == 0 and has(ids_now, "u16 with Racks"), ids.text)
+}
+
+// What stands in the brackets of a type is no member of that type, wherever it stands: a bracket, which is no name, a
+// constant, or a type that is called as one of the members.
+positional fn try_open_types(r: &Run) {
+  write(&r, "open/view/box.puck", "module Box\nexport struct Thing { one: T } where T in any\n")
+  let shelf_of_views = "module Shop\nimport Box\nstruct Shelf { of: Box.Thing([u8]) }\nfn price() -> u32 { return 1 }\n"
+  write(&r, "open/view/shop.puck", shelf_of_views)
+  let fee = said_of(&r, stack(["rename", "Shop.price", "fee", path(&r, "open/view")]))
+  let is_fee = fee.code == 0 and has(text_of(&r, "open/view/shop.puck"), "fn fee()")
+  hold(&r, "`rename` goes past a type of views", is_fee, fee.text)
+
+  write(&r, "open/count/box.puck", "module Box\nexport struct Row { all: [u32; N] } where N in 1..=8\n")
+  let shelf_of_most = "module Shop\nimport Box\nconst most: u32 = 4\nstruct Shelf { of: Box.Row(most) }\n"
+  write(&r, "open/count/shop.puck", r.program.room.joined([shelf_of_most, "fn price() -> u32 { return most }\n"]))
+  let uses = said_of(&r, stack(["ask", "Shop.most", path(&r, "open/count")]))
+  let has_both = uses.code == 0 and has(uses.text, "2 references") and has(uses.text, "Shelf 4; price 5")
+  hold(&r, "`ask` counts a constant that a type is given", has_both, uses.text)
+  let many = said_of(&r, stack(["rename", "Shop.most", "greatest_count", path(&r, "open/count")]))
+  let is_many = many.code == 0 and has(text_of(&r, "open/count/shop.puck"), "Box.Row(greatest_count)")
+  hold(&r, "  and `rename` writes it there", is_many, many.text)
+
+  write(&r, "open/type/box.puck", "module Box\nexport struct Thing { u8: u32 = 0 one: T } where T in any\n")
+  write(&r, "open/type/shop.puck", "module Shop\nimport Box\nstruct Shelf { of: Box.Thing(u8) }\n")
+  let none_of_it = said_of(&r, stack(["ask", "Box.Thing.u8", path(&r, "open/type")]))
+  let is_none = none_of_it.code == 0 and has(none_of_it.text, "No references")
+  hold(&r, "  and takes no type for the member that is called as it", is_none, none_of_it.text)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
@@ -2758,6 +2787,32 @@ positional fn try_answered(r: &Run) {
   hold(&r, "the code of a constant is given back once it has run", one.code == 0 and most <= most_bodies, one.text)
   let work = told_memory(one.text, "  what reading and proving work in:") else greatest(u64)
   hold(&r, "  and what it was read in before the next one is read", one.code == 0 and work <= most_work, one.text)
+}
+
+// Seven numbers, each held against all behind it, and a function that ends where two are one. Behind each comparison the
+// walk of a proof knows of all before it that they are not so.
+const seven: [u8] = """
+module Seven
+export fn alike(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32) -> u32 {
+  if a == b or a == c or a == d or a == e or a == f or a == g { return 1 }
+  if b == c or b == d or b == e or b == f or b == g { return 2 }
+  if c == d or c == e or c == f or c == g { return 3 }
+  if d == e or d == f or d == g { return 4 }
+  return 0
+}
+example { alike(a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7) == 0 }
+"""
+
+// The most MiB that the proof of [seven] may work in.
+const most_proof: u64 = 32
+
+positional fn try_seven(r: &Run) {
+  write(&r, "seven/seven.puck", seven)
+  let words = stack(["check", path(&r, "seven"), "--cache-at", path(&r, "seven/kept"), "--cores", "1", "--memory"])
+  let one = said_of(&r, words)
+  let work = told_memory(one.text, "  what reading and proving work in:") else greatest(u64)
+  let is_so = one.code == 0 and work <= most_proof
+  hold(&r, "what a proof knows does not double with each comparison", is_so, one.text)
 }
 
 positional fn try_profile(r: &Run) {

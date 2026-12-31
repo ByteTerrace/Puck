@@ -85,7 +85,7 @@ export positional fn matched(
     if f.role == .foreign and f.marks & .positional != .none {
       given_count(&c, args, due.count)
     } else {
-      too_many_or_few(&c, args, names, types)
+      too_many_or_few(&c, args, names, types, f.marks & .positional != .none or is_open)
     }
     return false
   }
@@ -456,16 +456,25 @@ positional fn order(c: &Writing.Writer, args: u32, places: [u32], is_struct: boo
   }
 }
 
-positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32], types: [u32]) {
+// Tells that [args] are not as many as the parameters [names] of the types [types]. Where the arguments are taken
+// [by_place], they say no names, and the first that lacks one is the one behind the last of them.
+positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32], types: [u32], by_place: bool) {
   let has = c.s.count(args)
   let end = sat(c.s.tree.span(args).end - 1)
   if length(names) > has {
-    let at = first_position(for one in names where not is_said(&c, args, one)) else length(names)
+    let at = if by_place then has
+        else (first_position(for one in names where not is_said(&c, args, one)) else length(names))
     let lacks = names[at] else 0
     if lacks != 0 {
       c.s.tell(.T018, args, "This call needs an argument for `{a}`", c.s.text(lacks), "")
       c.s.book.c = StandIns.value(&c.s, types[at] else 0)
-      c.s.book.more(end, end, if has == 0 then "\nplaceholder: {a} = {c}" else "\nplaceholder: , {a} = {c}")
+      c.s.book.more(
+        end,
+        end,
+        if by_place then (if has == 0 then "\nplaceholder: {c}" else "\nplaceholder: , {c}")
+            else if has == 0 then "\nplaceholder: {a} = {c}"
+            else "\nplaceholder: , {a} = {c}",
+      )
       return
     }
   }

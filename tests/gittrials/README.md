@@ -7,10 +7,19 @@ of the user:
 - [git_trials](git_trials.puck): a commit in a merge, a word that is empty, a lock that somebody else holds, an object that
   is missing in the middle, what a pack may bring, also as a long row of changes, and references that cannot be beside
   each other.
+- [git_merge_trials](git_merge_trials.puck) checks fast-forwards, two-parent commits, conflict stages and markers,
+  resolution, modes, links and line endings. It also blocks the final reference or merge state write to check rollback.
 - [git_checkout_trials](git_checkout_trials.puck): a checkout over a change that is not added, over a file that is to go,
   through a link, and to names that differ only in their letters. One that is ended in the middle and done again, one that
   is refused at the end and goes back, and one that cannot go back. Ends of lines, also in a merge that is settled, an
   index with paths that lead out, rules that stand for others, and a worktree that has only some of its files.
+- [git_loss_trials](git_loss_trials.puck): somebody else who takes the lock of a file, makes a repository in the same
+  place, moves the branch or puts a file into a worktree that is to go, all while the client is at work. Files that lie
+  where nothing should lie, and files that cannot be read. What a disk does that fails is in
+  [gitfaults](../gitfaults/README.md).
+- [git_finding_trials](git_finding_trials.puck): small states in which readers made an earlier client lose something: an
+  object that Git is about to clear away, a pack that nothing leads to yet, a reference that stands for another one, the
+  modes of a merge, worktrees with parts or without their folder, rules behind links, and paths up from a link.
 - [git_word_trials](git_word_trials.puck): the words of [the tool](../../tools/git/gitcommands.puck), above all the wrong
   ones, and under which name a word of a push goes to the server.
 

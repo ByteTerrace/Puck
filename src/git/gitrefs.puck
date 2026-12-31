@@ -6,7 +6,9 @@
 ///
 /// They are files, each with a name of an object in it or `ref: ` and the name of another one, and lines of
 /// `packed-refs`, or they are rows of tables ([GitStacks]), as [Git.Repository.form] says. Each change is made under a
-/// lock, goes through only if the reference is still what the caller took it for, and is written to its log.
+/// lock, goes through only if the reference is still what the caller took it for, and is written to its log. If one
+/// returns `false`, nothing has changed, unless [GitTroubles.is_open] says that nobody knows. What is done and has a
+/// fault stands in [Git.Repository.notes]: a log without its line, or a disk that does not say that the change lasts.
 module GitRefs
 import FileSystem
 import Git
@@ -19,6 +21,7 @@ import GitTables
 import GitTroubles
 import Lists
 import Memory
+import Paths
 import Services
 import Startup
 import Supplies
@@ -45,6 +48,7 @@ export struct Refs without == {
   packed: Lists.List(Ref)
   packed_seen: Services.Seen = Services.Seen()   // What the file looked like then.
   is_read: bool = false
+  is_peeled: bool = false           // Whether the packed ones say all that their tags lead to.
   text: Lists.List(u8)
   // What the disk calls the files in [base]: it can find that of `main` by `MAIN` too, and these are two branches.
   places: GitPlaces.Places
@@ -151,6 +155,7 @@ positional fn read_packed(s: &Refs, r: &Git.Repository, why: &GitTroubles.Troubl
   s.is_read = false
   s.packed_seen = now
   s.packed.clear()
+  s.is_peeled = false
   if not GitFiles.read(path, &text, 0, &s.room, &own) {
     if own.kind != .absent {
       why = own
@@ -162,6 +167,10 @@ positional fn read_packed(s: &Refs, r: &Git.Repository, why: &GitTroubles.Troubl
   let lines = stack(Texts.Cursor(rest = text.used()))
   while lines.rest != "" bound Views.most {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    if line.consume_prefix("# pack-refs with:") {
+      s.is_peeled = Texts.find(text = line.rest, part = " fully-peeled") != none
+      continue
+    }
     if line.rest == "" or line.consume_prefix("#") { continue }
     if line.consume_prefix("^") {
       let peeled = GitIds.parse(line.rest, r.naming) else { return damaged(&why, path) }
@@ -284,9 +293,16 @@ export positional fn read(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTro
 
 // The same where it is the file [path].
 positional fn read_file(s: &Refs, r: &Git.Repository, path: [u8], name: [u8], why: &GitTroubles.Trouble) -> Ref? {
-  if not FileSystem.is_file(path) {
+  let kind = GitFiles.kind_at(path, &why) else { return none }
+  if kind != .file {
     let _ = GitTroubles.refuse(&why, .absent, "there is no reference", name)
     return none
+  }
+  // Git once made links for these, and still does where `core.preferSymlinkRefs` says so.
+  let link = stack(SystemErrors.Failure)
+  if FileSystem.kind_of(path, &link) == Services.Kind.link {
+    let target = FileSystem.read_link(path, &s.room, &link) else ""
+    if is_name(target) { return Ref(name = name, target = target) }
   }
   if not GitFiles.read(path, &s.text, 0, &s.room, &why) { return none }
   let c = stack(Texts.Cursor(rest = Texts.trimmed_end(s.text.used())))
@@ -323,6 +339,26 @@ export positional fn resolve(s: &Refs, r: &Git.Repository, name: [u8], why: &Git
   return none
 }
 
+// What [name] stands at, and nothing if it is not there or leads nowhere. If the system does not tell, it is `none`.
+positional fn id_behind(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let own = stack(GitTroubles.Trouble)
+  let one = s.resolve(&r, name, &own) else Ref()
+  if own.kind != .disk and own.kind != .no_memory { return one.id }
+  why = own
+  return none
+}
+
+// The reference [name], and an empty one if it is not there or cannot be made out. If the system does not tell, it is
+// `none`: what may be there is not to be taken for free.
+positional fn there_is(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTroubles.Trouble) -> Ref? {
+  let own = stack(GitTroubles.Trouble)
+  let one = s.read(&r, name, &own) else Ref()
+  if own.kind == .damaged { return Ref(name = name) }
+  if own.kind != .disk and own.kind != .no_memory { return one }
+  why = own
+  return none
+}
+
 /// Puts all references whose name begins with [front] behind [to], in the order of their names. Symbolic ones keep
 /// their target, and have the object that it stands at.
 export positional fn list(
@@ -339,7 +375,7 @@ export positional fn list(
   let found = to.used()[from..] else []
   for i in 0..length(found) {
     if found[i].target == "" { continue }
-    found[i].id = (s.resolve(&r, found[i].target, stack(GitTroubles.Trouble)) else Ref()).id
+    found[i].id = s.id_behind(&r, found[i].target, &why) else { return false }
   }
   return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", front)
 }
@@ -457,13 +493,21 @@ positional fn who_of(s: &Refs, note: Note) -> [u8] {
 }
 
 // A failed join gives an empty view. Publishing that would leave a reference without a target.
-positional fn write_line(s: &Refs, lock: &GitFiles.Lock, parts: [[u8]], why: &GitTroubles.Trouble) -> bool {
+positional fn write_line(
+  s: &Refs,
+  r: &Git.Repository,
+  lock: &GitFiles.Lock,
+  parts: [[u8]],
+  why: &GitTroubles.Trouble,
+) -> bool {
   let line = s.room.joined(parts)
   if s.room.short {
     lock.drop()
     return GitTroubles.refuse(&why, .no_memory, "", lock.path)
   }
-  return lock.replace(line, .stored, &why)
+  if not lock.replace(line, .stored, &why) { return false }
+  r.note(Git.may_not_last, lock.doubt)
+  return true
 }
 
 /// Makes one [change], and writes it to the log of the reference, and to that of `HEAD` if this leads there. If the
@@ -494,15 +538,30 @@ export positional fn change(
     return true
   }
   let digits = GitIds.digits(change.after, r.naming, stack([u8; GitIds.most_digits]))
-  if not s.write_line(&lock, stack([digits, "\n"]), &why) { return false }
+  if not s.write_line(&r, &lock, stack([digits, "\n"]), &why) { return false }
   s.log(&r, name, before, change.after, note)
-  let head = s.read(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
-  if head.target == name { s.log(&r, "HEAD", before, change.after, note) }
+  for one in s.way_to(&r, name) { s.log(&r, one, before, change.after, note) }
   return true
 }
 
+// The references on the way from `HEAD` to [name], if it leads there: `HEAD` itself, and those that only stand for
+// another one. Their logs have what happens to that.
+positional fn way_to(s: &Refs, r: &Git.Repository, name: [u8]) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  var at: [u8] = "HEAD"
+  for _ in 0..most_steps {
+    let own = s.read(&r, at, stack(GitTroubles.Trouble)) else { return [] }
+    if own.target == "" { return [] }
+    s.room.push(&all, at)
+    if own.target == name { return all.used() }
+    at = own.target
+  }
+  return []
+}
+
 /// Makes all [changes], and returns how many it made, which are fewer than all only if something was in the way. With
-/// tables they are made in one step, all or none. With files each is a step of its own, and those before stay.
+/// tables they are made in one step, all or none, and all have to be those of every worktree or all those of one alone.
+/// With files each is a step of its own, and those before stay.
 export positional fn change_all(
   s: &Refs,
   r: &Git.Repository,
@@ -514,6 +573,9 @@ export positional fn change_all(
   for i in 0..length(changes) { if not s.change(&r, changes[i], note, &why) { return i } }
   return length(changes)
 }
+
+// Git writes through such a one. Who names it here may not know that it moves another one.
+const stands_for_another = "this reference only stands for another one"
 
 // What the reference of [change] stands at, which is locked, or `none` if that is not what the caller took it for.
 positional fn held(s: &Refs, r: &Git.Repository, change: Change, why: &GitTroubles.Trouble) -> GitIds.Id? {
@@ -528,6 +590,10 @@ positional fn held(s: &Refs, r: &Git.Repository, change: Change, why: &GitTroubl
     let _ = GitTroubles.refuse(&why, .changed, "somebody has changed this reference meanwhile", change.name)
     return none
   }
+  if now.target != "" and not change.goes {
+    let _ = GitTroubles.refuse(&why, .refused, stands_for_another, change.name)
+    return none
+  }
   return now.id
 }
 
@@ -536,13 +602,14 @@ positional fn has_place(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTroub
   if not s.read_packed(&r, &why) { return false }
   let under = s.room.joined(stack([name, "/"]))
   let next = s.packed.used()[s.packed_place(under)] else Ref()
-  if Texts.starts_with(text = next.name, front = under) and s.read(&r, next.name, stack(GitTroubles.Trouble)) != none {
-    return in_the_way(&why, next.name)
+  if Texts.starts_with(text = next.name, front = under) {
+    let there = s.there_is(&r, next.name, &why) else { return false }
+    if there.name != "" { return in_the_way(&why, next.name) }
   }
   for i in 5..length(name) {
     if name[i] != '/' { continue }
     let above = name[0..i]
-    let there = s.read(&r, above, stack(GitTroubles.Trouble)) else { continue }
+    let there = s.there_is(&r, above, &why) else { return false }
     if there.name == above { return in_the_way(&why, there.name) }
   }
   if not s.is_spelled_so(&r, name, &why) { return false }
@@ -559,6 +626,7 @@ positional fn is_spelled_so(s: &Refs, r: &Git.Repository, name: [u8], why: &GitT
     if i != length(name) and name[i] != '/' { continue }
     let part = name[0..i]
     let real = s.spelled(&r, part)
+    if s.places.is_unsure { return GitTroubles.refuse(&why, .refused, "the disk does not say how it spells", part) }
     if not s.places.folds or real == "" { return true }
     if real != part { return in_the_way(&why, real) }
   }
@@ -594,21 +662,43 @@ positional fn remove(s: &Refs, r: &Git.Repository, change: Change, why: &GitTrou
     packed.drop()
     return false
   }
-  var is_right = s.held(&r, change, &why) != none and s.read_packed(&r, &why)
+  var is_right = s.held(&r, change, &why) != none and s.is_left(&r, change.name, &why) and s.read_packed(&r, &why)
   let place = s.packed_place(change.name)
   if is_right and (s.packed.used()[place] else Ref()).name == change.name {
     let text = stack(Lists.List(u8))
-    s.room.push_all(&text, "# pack-refs with: peeled fully-peeled sorted \n")
+    // Without these words Git asks each tag itself what it leads to. They hold only if the file had them.
+    s.room.push_all(
+      &text,
+      if s.is_peeled then "# pack-refs with: peeled fully-peeled sorted \n" else "# pack-refs with: sorted \n",
+    )
     for one in s.packed.used() { if one.name != change.name { put_packed(&s.room, &text, one, r.naming) } }
     is_right = not s.room.short and packed.replace(text.used(), .stored, &why)
+    if s.room.short { let _ = GitTroubles.refuse(&why, .no_memory, "", packed_path) }
     s.refresh()
+    if is_right and packed.doubt.kind != .nothing {
+      if FileSystem.kind_of(path, &disk) != .absent {
+        // The old value of the packed one could come back, once the file does not stand for it any more.
+        is_right = GitTroubles.refuse_disk(&why, &packed.doubt)
+      } else {
+        r.note(Git.may_not_last, packed.doubt)
+      }
+    }
   }
   packed.drop()
   // Behind the name can lie the file of another reference. That stays, and so does its log.
   let real = s.spelled(&r, change.name)
   let is_ours = real == "" or real == change.name
-  if is_right and is_ours and FileSystem.is_file(path) and not FileSystem.remove(path, &disk) {
-    is_right = GitTroubles.refuse_disk(&why, &disk)
+  if is_right and is_ours {
+    let kind = GitFiles.kind_at(path, &why) else .other
+    is_right = kind == .absent
+        or (kind != .other and FileSystem.remove(path, &disk))
+        or FileSystem.kind_of(path, stack(SystemErrors.Failure)) == Services.Kind.absent
+    if not is_right and kind != .other { let _ = GitTroubles.refuse_disk(&why, &disk) }
+    // Or a loss of power brings it back.
+    let own_disk = stack(SystemErrors.Failure)
+    if is_right and kind != .absent and not FileSystem.store_folder(GitFiles.folder_of(path), &own_disk) {
+      r.note(Git.may_not_last, own_disk)
+    }
   }
   own.drop()
   if is_right and is_ours { let _ = FileSystem.remove(log_path(&r, change.name), &disk) }
@@ -637,7 +727,7 @@ export positional fn write_all(s: &Refs, r: &Git.Repository, refs: &[Ref], why: 
     let is_twice = i > 0 and refs[i - 1].name == name
     let under = s.room.joined(stack([name, "/"]))
     let place = Views.partition_point(items = refs, before = (it) { Views.is_less(a = it.name, b = under) })
-    refs[i].peeled = s.peeled(&r, name, refs[i].id)
+    refs[i].peeled = s.peeled(&r, name, refs[i].id, &why) else { return false }
     if is_twice or Texts.starts_with(text = (refs[place] else Ref()).name, front = under) {
       return in_the_way(&why, name)
     }
@@ -646,7 +736,11 @@ export positional fn write_all(s: &Refs, r: &Git.Repository, refs: &[Ref], why: 
     let rows = stack(Lists.List(GitStacks.Row))
     for one in refs { s.push_ref(&rows, one, r.naming) }
     let how = how_of(&r)
-    return s.sides[s.side_of(&r, "")].begin(how, &why) and s.sides[0].commit(rows.used(), how, &why)
+    if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if not s.sides[s.side_of(&r, "")].begin(how, &why) { return false }
+    if not s.sides[0].commit(rows.used(), how, &why) { return false }
+    r.note(Git.may_not_last, s.sides[0].doubt)
+    return true
   }
   let lock = stack(GitFiles.Lock)
   let text = stack(Lists.List(u8))
@@ -661,7 +755,9 @@ export positional fn write_all(s: &Refs, r: &Git.Repository, refs: &[Ref], why: 
     return is_new and GitTroubles.refuse(&why, .changed, "another program has made references meanwhile", "")
   }
   s.refresh()
-  return lock.replace(text.used(), .stored, &why)
+  if not lock.replace(text.used(), .stored, &why) { return false }
+  r.note(Git.may_not_last, lock.doubt)
+  return true
 }
 
 /// Has the symbolic reference [name], such as `refs/remotes/origin/HEAD`, lead to [target], which need not be there
@@ -678,15 +774,16 @@ export positional fn point(
     return GitTroubles.refuse(&why, .refused, "no reference can have this name", target)
   }
   if is_in_tables(&r, name) {
-    return s.set_row(&r, Ref(name = name, target = target), Ref(), false, note, &why)
+    return s.set_row(&r, Ref(name = name, target = target), Ref(), false, GitIds.Id(), note, &why)
   }
   let lock = stack(GitFiles.Lock)
   if not GitFiles.take_in(&lock, path_of(&r, name), patience, &s.room, &why) { return false }
-  return s.write_line(&lock, stack(["ref: ", target, "\n"]), &why)
+  return s.write_line(&r, &lock, stack(["ref: ", target, "\n"]), &why)
 }
 
 /// Has `HEAD` stand at the branch that is the [Ref.target] of [to], which need not be there yet, or without one at its
-/// object alone. If it is no longer what [read] said of it in [from], the kind is [GitTroubles.Kind.changed].
+/// object alone. If it is no longer what [read] said of it in [from], the kind is [GitTroubles.Kind.changed]. If [to]
+/// has a branch and an object, that is what the branch has to stand at, and nobody moves it until `HEAD` is there.
 export positional fn stand(
   s: &Refs,
   r: &Git.Repository,
@@ -702,26 +799,145 @@ export positional fn stand(
     return GitTroubles.refuse(&why, .refused, "it is not said where HEAD is to stand", "")
   }
   let own = Ref(name = "HEAD", id = if to.target == "" then to.id else GitIds.Id(), target = to.target)
-  if r.form == .tables { return s.set_row(&r, own, from, true, note, &why) }
+  let is_held = to.target != "" and not GitIds.is_nothing(to.id)
+  if r.form == .tables {
+    // With tables of its own a worktree has its `HEAD` in others than the branch.
+    let side = s.side_of(&r, to.target)
+    let is_beside = is_held and side != s.side_of(&r, "HEAD")
+    if is_beside and not s.sides[side].begin(how_of(&r), &why) { return false }
+    // In those of all worktrees [set_row] looks for itself.
+    if to.target != "" and s.side_of(&r, "HEAD") == 1 and not s.is_unused(&r, r.git, to.target, &why) {
+      if is_beside { s.sides[side].drop() }
+      return false
+    }
+    let is_right = s.set_row(&r, own, from, true, if is_held then to.id else GitIds.Id(), note, &why)
+    if is_beside { s.sides[side].drop() }
+    return is_right
+  }
   let lock = stack(GitFiles.Lock)
+  let branch = stack(GitFiles.Lock)
   if not GitFiles.take_in(&lock, r.own("HEAD"), patience, &s.room, &why) { return false }
-  s.refresh()
-  if not s.is_still(&r, from, &why) {
+  if is_held and not GitFiles.take_in(&branch, path_of(&r, to.target), patience, &s.room, &why) {
     lock.drop()
     return false
   }
-  let before = (s.resolve(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()).id
+  let is_right = s.stand_file(&r, &lock, own, from, if is_held then to.id else GitIds.Id(), note, &why)
+  lock.drop()
+  branch.drop()
+  return is_right
+}
+
+/// Returns whether no worktree but that of the folder [git] stands at the branch [name]. Another one that comes to it
+/// at the same time with [stand] is seen here, or sees this one, since both look while they hold the branch.
+export positional fn is_alone(s: &Refs, r: &Git.Repository, git: [u8], name: [u8], why: &GitTroubles.Trouble) -> bool {
+  if r.form == .tables {
+    let side = s.side_of(&r, name)
+    if not s.sides[side].begin(how_of(&r), &why) { return false }
+    let is_so = s.is_unused(&r, git, name, &why)
+    s.sides[side].drop()
+    return is_so
+  }
+  let lock = stack(GitFiles.Lock)
+  if not GitFiles.take_in(&lock, path_of(&r, name), patience, &s.room, &why) { return false }
+  let is_so = s.is_unused(&r, git, name, &why)
+  lock.drop()
+  return is_so
+}
+
+// Whether the reference [name], which is locked and is to go, is no branch that a worktree stands at.
+positional fn is_left(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTroubles.Trouble) -> bool {
+  return not Texts.starts_with(text = name, front = "refs/heads/") or s.has_no_user(&r, "", name, name, &why)
+}
+
+// Whether no `HEAD` but that in [git] leads to the branch [name], which is locked.
+positional fn is_unused(s: &Refs, r: &Git.Repository, git: [u8], name: [u8], why: &GitTroubles.Trouble) -> bool {
+  return s.has_no_user(
+    &r,
+    git,
+    name,
+    (s.resolve(&r, name, stack(GitTroubles.Trouble)) else Ref(name = name)).name,
+    &why,
+  )
+}
+
+// The same for one that stands for [real], or for itself alone if it is to go: the branch behind it stays then.
+positional fn has_no_user(
+  s: &Refs,
+  r: &Git.Repository,
+  git: [u8],
+  name: [u8],
+  real: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(r.shared("worktrees"), &s.room, &all, &disk) and disk.kind != .absent {
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  if not r.is_bare() { s.room.push(&all, FileSystem.Entry(path = r.common, kind = .folder)) }
+  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", name) }
+  let rules = Startup.rules()
+  for one in all.used() {
+    let is_own = if one.path == r.common then git == r.common
+        else git != r.common and Paths.name_by(one.path, rules) == Paths.name_by(git, rules)
+    if one.kind != .folder or is_own { continue }
+    let own = stack(GitTroubles.Trouble)
+    let head = s.read_in(&r, one.path, "HEAD", &own) else Ref()
+    if own.kind == .disk or own.kind == .no_memory {
+      why = own
+      return false
+    }
+    if head.target == "" { continue }
+    let last = (s.resolve(&r, head.target, &own) else Ref(name = head.target)).name
+    if own.kind == .disk or own.kind == .no_memory {
+      why = own
+      return false
+    }
+    if not s.is_same(&r, head.target, name) and not s.is_same(&r, last, real) { continue }
+    return GitTroubles.refuse(&why, .refused, "this branch is checked out already, in the worktree of", one.path)
+  }
+  return true
+}
+
+// Whether the branch [name] stands at [id].
+positional fn is_at(s: &Refs, r: &Git.Repository, name: [u8], id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  let now = s.read(&r, name, &why) else { return false }
+  if now.id.number == id.number { return true }
+  return GitTroubles.refuse(&why, .changed, "somebody has moved this branch meanwhile", name)
+}
+
+positional fn stand_file(
+  s: &Refs,
+  r: &Git.Repository,
+  lock: &GitFiles.Lock,
+  own: Ref,
+  from: Ref,
+  held: GitIds.Id,
+  note: Note,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  s.refresh()
+  if not s.is_still(&r, from, &why) { return false }
+  if not GitIds.is_nothing(held) and not s.is_at(&r, own.target, held, &why) { return false }
+  if own.target != "" and not s.is_unused(&r, r.git, own.target, &why) { return false }
+  let before = s.id_behind(&r, "HEAD", &why) else { return false }
   let digits = GitIds.digits(own.id, r.naming, stack([u8; GitIds.most_digits]))
-  let after = if own.target == "" then own.id else (s.resolve(&r, own.target, stack(GitTroubles.Trouble)) else Ref()).id
+  var after = own.id
+  if own.target != "" { after = s.id_behind(&r, own.target, &why) else { return false } }
   let line = if own.target == "" then stack([digits, "", "\n"]) else stack(["ref: ", own.target, "\n"])
-  if not s.write_line(&lock, line, &why) { return false }
+  if not s.write_line(&r, &lock, line, &why) { return false }
   if not GitIds.is_nothing(after) { s.log(&r, "HEAD", before, after, note) }
   return true
 }
 
 // Whether `HEAD`, which is locked, is what [from] says.
 positional fn is_still(s: &Refs, r: &Git.Repository, from: Ref, why: &GitTroubles.Trouble) -> bool {
-  let now = s.read(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
+  let own = stack(GitTroubles.Trouble)
+  let now = s.read(&r, "HEAD", &own) else Ref()
+  if own.kind != .none and own.kind != .absent {
+    why = own
+    return false
+  }
   if now.target == from.target and now.id.number == from.id.number { return true }
   return GitTroubles.refuse(&why, .changed, "somebody has checked out something else meanwhile", "")
 }
@@ -767,7 +983,7 @@ positional fn push_ref(s: &Refs, rows: &Lists.List(GitStacks.Row), one: Ref, nam
 }
 
 // What the tag [id] leads to at last, or nothing for another object. A branch is never at a tag.
-positional fn peeled(s: &Refs, r: &Git.Repository, name: [u8], id: GitIds.Id) -> GitIds.Id {
+positional fn peeled(s: &Refs, r: &Git.Repository, name: [u8], id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
   for front in stack(["refs/heads/", "refs/remotes/"]) {
     if Texts.starts_with(text = name, front = front) { return GitIds.Id() }
   }
@@ -775,7 +991,12 @@ positional fn peeled(s: &Refs, r: &Git.Repository, name: [u8], id: GitIds.Id) ->
   let tag = stack(GitObjects.Tag)
   var at = id
   for _ in 0..most_tags {
-    let kind = r.store.read(at, &text, &s.room, stack(GitTroubles.Trouble)) else { return GitIds.Id() }
+    let own = stack(GitTroubles.Trouble)
+    let kind = r.store.read(at, &text, &s.room, &own) else {
+      if own.kind != .disk and own.kind != .no_memory { return GitIds.Id() }
+      why = own
+      return none
+    }
     if kind != .tag { return if at == id then GitIds.Id() else at }
     if not tag.parse_tag(text.used(), r.naming) { return GitIds.Id() }
     at = tag.target
@@ -786,18 +1007,6 @@ positional fn peeled(s: &Refs, r: &Git.Repository, name: [u8], id: GitIds.Id) ->
 // So many tags may stand for each other in a row.
 const most_tags: u32 = 64
 
-// Begins a change of the tables [side], if none is begun yet.
-positional fn begin_side(
-  s: &Refs,
-  side: u32 in 0..2,
-  is_begun: &[bool; 2],
-  how: GitStacks.How,
-  why: &GitTroubles.Trouble,
-) -> bool {
-  if not is_begun[side] { is_begun[side] = s.sides[side].begin(how, &why) }
-  return is_begun[side]
-}
-
 positional fn change_rows(
   s: &Refs,
   r: &Git.Repository,
@@ -806,21 +1015,28 @@ positional fn change_rows(
   why: &GitTroubles.Trouble,
 ) -> bool {
   let how = how_of(&r)
-  let is_begun = stack([bool; 2])
   let rows = stack(Lists.List(GitStacks.Row))
-  let own_rows = stack(Lists.List(GitStacks.Row))
-  var is_right = true
+  let head_rows = stack(Lists.List(GitStacks.Row))
+  if length(changes) == 0 { return true }
+  let side = s.side_of(&r, changes[0].name)
   for one in changes {
     if not is_readable(one.name) {
-      is_right = GitTroubles.refuse(&why, .refused, "no reference can have this name", one.name)
+      return GitTroubles.refuse(&why, .refused, "no reference can have this name", one.name)
     }
-    is_right = is_right and is_said(one, &why) and s.begin_side(s.side_of(&r, one.name), is_begun, how, &why)
+    if not is_said(one, &why) { return false }
+    // Two folders of tables change in two steps, and a program can end between them.
+    if s.side_of(&r, one.name) != side {
+      let what = "references of one worktree and those of all cannot change in one step"
+      return GitTroubles.refuse(&why, .not_supported, what, one.name)
+    }
   }
-  // The log of `HEAD` goes with the branch that it leads to.
-  let head = s.read(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
-  if head.target != "" and any(for it in changes { it.name == head.target }) {
-    is_right = is_right and s.begin_side(s.side_of(&r, "HEAD"), is_begun, how, &why)
-  }
+  if not s.sides[side].begin(how, &why) { return false }
+  // The log of `HEAD` goes with the branch that it leads to. With tables of its own that is a second step: what is not
+  // yet refused of it then is only noted, since the branch has moved.
+  let head = s.resolve(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
+  let way = if any(for it in changes { it.name == head.name }) then s.way_to(&r, head.name) else []
+  let is_beside = side == 0 and s.side_of(&r, "HEAD") == 1 and length(way) != 0
+  var is_right = not is_beside or s.sides[1].begin(how, &why)
   is_right = is_right and s.is_room_for(&r, changes, &why)
   for one in changes {
     if not is_right { break }
@@ -835,47 +1051,50 @@ positional fn change_rows(
       is_right = GitTroubles.refuse(&why, .changed, "somebody has changed this reference meanwhile", one.name)
       break
     }
+    if now.target != "" and not one.goes {
+      is_right = GitTroubles.refuse(&why, .refused, stands_for_another, one.name)
+      break
+    }
     if now.target == "" and now.id.number == one.after.number { continue }
     let goes = one.goes
-    let next = Ref(
-      name = one.name,
-      id = one.after,
-      peeled = if goes then one.after else s.peeled(&r, one.name, one.after),
-    )
-    let is_ours = s.side_of(&r, one.name) == 1
-    s.push_ref(if is_ours then &own_rows else &rows, next, r.naming)
+    let next = stack(Ref(name = one.name, id = one.after))
+    if not goes {
+      next.peeled = s.peeled(&r, one.name, one.after, &why) else {
+        is_right = false
+        break
+      }
+    }
+    s.push_ref(&rows, next, r.naming)
     if goes {
-      is_right = s.push_end_of_log(&r, one.name, if is_ours then &own_rows else &rows, &why)
+      is_right = s.push_end_of_log(&r, one.name, &rows, &why)
     } else {
-      s.push_log(&r, one.name, if is_ours then &own_rows else &rows, now.id, one.after, note)
-      if head.target == one.name {
-        s.push_log(&r, "HEAD", if s.side_of(&r, "HEAD") == 1 then &own_rows else &rows, now.id, one.after, note)
+      s.push_log(&r, one.name, &rows, now.id, one.after, note)
+      if one.name != head.name { continue }
+      for name in way {
+        s.push_log(&r, name, if name == "HEAD" and is_beside then &head_rows else &rows, now.id, one.after, note)
       }
     }
   }
   if s.room.short { is_right = GitTroubles.refuse(&why, .no_memory, "", "") }
-  return s.end_change(is_begun, is_right, rows.used(), own_rows.used(), how, &why)
+  is_right = is_right and s.sides[side].prepare(rows.used(), how, &why)
+  if is_right and is_beside { is_right = s.sides[1].prepare(head_rows.used(), how, &why) }
+  // Only now is it asked who stands there: a Git that adds a worktree writes its `HEAD` into tables that it alone has,
+  // so our lock does not keep it out.
+  for one in changes { is_right = is_right and (not one.goes or s.is_left(&r, one.name, &why)) }
+  if is_right { is_right = s.sides[side].publish(how, &why) } else { s.sides[side].drop() }
+  if is_right { r.note(Git.may_not_last, s.sides[side].doubt) }
+  if not is_beside { return is_right }
+  if not is_right {
+    s.sides[1].drop()
+    return false
+  }
+  let own = stack(GitTroubles.Trouble)
+  if not s.sides[1].publish(how, &own) { r.note_trouble(no_line, &own) }
+  return true
 }
 
-// Writes the rows if all [is_right], and lets others go on.
-positional fn end_change(
-  s: &Refs,
-  is_begun: [bool; 2],
-  is_right: bool,
-  rows: &[GitStacks.Row],
-  own_rows: &[GitStacks.Row],
-  how: GitStacks.How,
-  why: &GitTroubles.Trouble,
-) -> bool {
-  var is_done = is_right
-  if is_begun[0] {
-    if is_done { is_done = s.sides[0].commit(&rows, how, &why) } else { s.sides[0].drop() }
-  }
-  if is_begun[1] {
-    if is_done { is_done = s.sides[1].commit(&own_rows, how, &why) } else { s.sides[1].drop() }
-  }
-  return is_done
-}
+// What is said of a change that is done and that a log does not have.
+const no_line = "this is done, but it could not be written into the log"
 
 // Whether no reference is in the way of those that [changes] makes: `a` and `a/b` are never both there, since the
 // other form could not have them, and neither could a Git on the other side.
@@ -890,9 +1109,8 @@ positional fn is_room_for(s: &Refs, r: &Git.Repository, changes: [Change], why: 
   }
   for one in changes {
     if one.goes or not is_name(one.name) { continue }
-    if s.read(&r, one.name, stack(GitTroubles.Trouble)) == none and not s.is_free(&r, one.name, names.used(), &why) {
-      return false
-    }
+    let there = s.there_is(&r, one.name, &why) else { return false }
+    if there.name == "" and not s.is_free(&r, one.name, names.used(), &why) { return false }
   }
   return true
 }
@@ -902,7 +1120,8 @@ positional fn is_free(s: &Refs, r: &Git.Repository, name: [u8], others: [[u8]], 
     if name[i] != '/' { continue }
     let above = name[0..i]
     let place = Views.partition_point(items = others, before = (it) { Views.is_less(a = it, b = above) })
-    if (others[place] else "") == above or s.read(&r, above, stack(GitTroubles.Trouble)) != none {
+    let there = s.there_is(&r, above, &why) else { return false }
+    if (others[place] else "") == above or there.name != "" {
       return in_the_way(&why, s.room.copy(above))
     }
   }
@@ -913,17 +1132,24 @@ positional fn is_free(s: &Refs, r: &Git.Repository, name: [u8], others: [[u8]], 
   let row = stack(GitStacks.Row)
   let side = s.side_of(&r, name)
   if not s.sides[side].walk(&w, GitTables.refs, under, &why) { return false }
-  let is_there = s.sides[side].next(&w, &row, stack(GitTroubles.Trouble))
+  let own = stack(GitTroubles.Trouble)
+  let is_there = s.sides[side].next(&w, &row, &own)
+  if own.kind != .none {
+    why = own
+    return false
+  }
   return not is_there or not Texts.starts_with(text = row.key, front = under) or in_the_way(&why, s.room.copy(row.key))
 }
 
-// Has the reference stand where [one] says, if `HEAD` is still what [from] says or that [is_checked] is not asked.
+// Has the reference stand where [one] says, if `HEAD` is still what [from] says or that [is_checked] is not asked, and
+// if what [one] leads to stands at [held], unless that is nothing.
 positional fn set_row(
   s: &Refs,
   r: &Git.Repository,
   one: Ref,
   from: Ref,
   is_checked: bool,
+  held: GitIds.Id,
   note: Note,
   why: &GitTroubles.Trouble,
 ) -> bool {
@@ -931,15 +1157,34 @@ positional fn set_row(
   let side = s.side_of(&r, one.name)
   let rows = stack(Lists.List(GitStacks.Row))
   if not s.sides[side].begin(how, &why) { return false }
-  if is_checked and not s.is_still(&r, from, &why) {
+  let is_branch = side == 0 and one.name == "HEAD" and one.target != ""
+  let is_still = (not is_branch or s.is_unused(&r, r.git, one.target, &why))
+      and (not is_checked or s.is_still(&r, from, &why))
+      and (GitIds.is_nothing(held) or s.is_at(&r, one.target, held, &why))
+  if not is_still {
     s.sides[side].drop()
     return false
   }
-  let before = (s.resolve(&r, one.name, stack(GitTroubles.Trouble)) else Ref()).id
-  let after = if one.target == "" then one.id else (s.resolve(&r, one.target, stack(GitTroubles.Trouble)) else Ref()).id
+  let before = s.id_behind(&r, one.name, &why) else {
+    s.sides[side].drop()
+    return false
+  }
+  var after = one.id
+  if one.target != "" {
+    after = s.id_behind(&r, one.target, &why) else {
+      s.sides[side].drop()
+      return false
+    }
+  }
   s.push_ref(&rows, one, r.naming)
   if not GitIds.is_nothing(after) { s.push_log(&r, one.name, &rows, before, after, note) }
-  return s.sides[side].commit(rows.used(), how, &why)
+  if s.room.short {
+    s.sides[side].drop()
+    return GitTroubles.refuse(&why, .no_memory, "", one.name)
+  }
+  if not s.sides[side].commit(rows.used(), how, &why) { return false }
+  r.note(Git.may_not_last, s.sides[side].doubt)
+  return true
 }
 
 // The key of a log has the change in it, so that a later one comes first.
@@ -1055,8 +1300,9 @@ export positional fn read_log(
     let lines = stack(Texts.Cursor(rest = text.used()))
     while lines.rest != "" bound greatest(u32) {
       let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-      let before = GitIds.parse(line.read_part(' '), r.naming) else { return damaged(&why, name) }
-      let after = GitIds.parse(line.read_part(' '), r.naming) else { return damaged(&why, name) }
+      // A full disk can have cut a line short. Git passes over such a one too.
+      let before = GitIds.parse(line.read_part(' '), r.naming) else { continue }
+      let after = GitIds.parse(line.read_part(' '), r.naming) else { continue }
       let who = GitObjects.person_of(line.read_part('\t'))
       s.room.push(&to, Line(before = before, after = after, who = who, what = line.rest))
     }
@@ -1106,9 +1352,12 @@ export positional fn begin_log(s: &Refs, r: &Git.Repository, id: GitIds.Id, note
   let how = how_of(&r)
   let side = s.side_of(&r, "HEAD")
   let rows = stack(Lists.List(GitStacks.Row))
-  if not s.sides[side].begin(how, stack(GitTroubles.Trouble)) { return }
-  s.push_log(&r, "HEAD", &rows, GitIds.Id(), id, note)
-  let _ = s.sides[side].commit(rows.used(), how, stack(GitTroubles.Trouble))
+  let own = stack(GitTroubles.Trouble)
+  if s.sides[side].begin(how, &own) {
+    s.push_log(&r, "HEAD", &rows, GitIds.Id(), id, note)
+    let _ = s.sides[side].commit(rows.used(), how, &own)
+  }
+  r.note_trouble(no_line, &own)
 }
 
 positional fn log_path(r: &Git.Repository, name: [u8]) -> [u8] {
@@ -1142,10 +1391,15 @@ positional fn log(s: &Refs, r: &Git.Repository, name: [u8], before: GitIds.Id, a
   for c in note.what { s.room.push(&text, if c == '\n' then ' ' else c) }
   s.room.push(&text, '\n')
   let file = stack(FileSystem.File)
-  if s.room.short or not FileSystem.create_folders(GitFiles.folder_of(path), .visible, &disk) { return }
   // Of a branch `a/b` that is gone the folder for the log of `a` can be left.
-  if FileSystem.is_folder(path) and not clear_folder(&s.room, path) { return }
-  if not FileSystem.open(&file, path, .appends, &disk) { return }
-  let _ = FileSystem.append(&file, text.used(), &disk)
-  let _ = FileSystem.close(&file, &disk)
+  if FileSystem.is_folder(path) { let _ = clear_folder(&s.room, path) }
+  if s.room.short {
+    disk.kind = .no_memory
+  } else if FileSystem.create_folders(GitFiles.folder_of(path), .visible, &disk)
+      and FileSystem.open(&file, path, .appends, &disk) {
+    let is_written = FileSystem.append(&file, text.used(), &disk)
+    let _ = FileSystem.close(&file, if is_written then &disk else stack(SystemErrors.Failure))
+  }
+  if disk.path == "" { disk.path = path }
+  r.note(no_line, disk)
 }

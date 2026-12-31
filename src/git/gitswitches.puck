@@ -59,9 +59,14 @@ export positional fn run(
     to = GitRefs.Ref(name = "HEAD", target = full)
     s.commit = own.id
   }
+  // The branch stays there until `HEAD` has moved.
+  if to.target != "" { to.id = s.commit }
   if not w.hold(&r, &why) { return false }
   // Asked only now: a merge that another program is about to end writes what it left before it gives the index back.
-  let state = GitStates.state_of(&r, &refs)
+  let state = GitStates.state_of(&r, &refs, &why) else {
+    w.let_go()
+    return false
+  }
   if state != .none {
     w.let_go()
     return GitTroubles.refuse(&why, .refused, GitStates.words_of(state), "end it or give it up with Git first")
@@ -96,29 +101,13 @@ positional fn go(
     " to ",
     if s.branch != "" then s.branch else short(&r, to)
   ]))
-  let is_right = s.is_still(&r, &refs, to, &why)
-      and refs.stand(&r, s.before, to, GitRefs.Note(who = who, what = what), &why)
-  if not is_right {
-    s.out.undo(&w, &r, &why)
+  if not refs.stand(&r, s.before, to, GitRefs.Note(who = who, what = what), &why) {
+    // If nobody knows where `HEAD` is, nobody knows which files belong to it: then both are left for somebody to look.
+    if not GitTroubles.is_open(&why) { s.out.undo(&w, &r, &why) }
     return false
   }
   if not was_kept and last.id.number != s.commit.number { s.left = last.id }
   return true
-}
-
-// Whether the branch still stands at the commit whose files came.
-positional fn is_still(
-  s: &Switch,
-  r: &Git.Repository,
-  refs: &GitRefs.Refs,
-  to: GitRefs.Ref,
-  why: &GitTroubles.Trouble,
-) -> bool {
-  if to.target == "" { return true }
-  refs.refresh()
-  let now = refs.read(&r, to.target, &why) else { return false }
-  if now.id.number == s.commit.number { return true }
-  return GitTroubles.refuse(&why, .changed, "somebody has moved this branch meanwhile", to.target)
 }
 
 // What Git calls the place that `HEAD` stands at: it finds the way back by these words.

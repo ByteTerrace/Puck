@@ -6,6 +6,9 @@
 ///
 ///     if s.begin(how, &why) { let is_done = s.commit(&rows, how, &why) }
 ///
+/// Who changes two folders of tables at once begins both, has both [prepare], which does all that a full disk can
+/// refuse, and then has both [publish].
+///
 /// A change adds one more table and puts the list of them in the place of the old one in a single step, so it is there
 /// whole or not at all, for any number of references. Nobody waits to read. Since each table is to be at least twice as
 /// large as the next newer one, there are few of them, and [commit] joins those that are too small ([tidy]).
@@ -52,6 +55,10 @@ export struct Stack without == {
   is_read: bool = false
   lock: GitFiles.Lock
   maker: GitTables.Maker
+  /// What the disk refused of the last change after that was done ([GitFiles.Lock.doubt]), or nothing.
+  doubt: SystemErrors.Failure = SystemErrors.Failure()
+  made: [u8] = ""              // The table that [prepare] wrote and that no list has yet.
+  is_made: bool = false        // Whether the lock has a list for [publish].
 }
 
 /// Has [s] stand for the tables in [folder], which need not be there yet. It reads them once they are asked for.
@@ -279,6 +286,9 @@ export positional fn next_change(s: &Stack) -> u64 {
 /// Keeps all others from changing the tables until [commit] or [drop], and reads what there is now.
 export positional fn begin(s: &Stack, how: How, why: &GitTroubles.Trouble) -> bool {
   if not GitFiles.take_in(&s.lock, s.list_path(), how.patience, &s.by.room, &why) { return false }
+  s.made = ""
+  s.is_made = false
+  s.doubt = SystemErrors.Failure()
   s.refresh()
   var is_right = s.load(&why)
   if is_right and s.next_change() == greatest(u64) {
@@ -289,17 +299,49 @@ export positional fn begin(s: &Stack, how: How, why: &GitTroubles.Trouble) -> bo
   return false
 }
 
-/// Lets the others go on, and changes nothing.
-export positional fn drop(s: &Stack) { s.lock.drop() }
+/// Lets the others go on, and changes nothing. What [prepare] wrote goes.
+export positional fn drop(s: &Stack) {
+  s.lock.drop()
+  s.remove_table(s.made)
+  s.made = ""
+  s.is_made = false
+}
 
-/// Adds [rows], which it puts in order, as one change, and lets the others go on, whatever comes. After [begin].
+/// Adds [rows], which it puts in order, as one change, and lets the others go on, whatever comes. After [begin]. If it
+/// returns `false`, nothing has changed, unless [GitTroubles.is_open] says that nobody knows. See [Stack.doubt] too.
 export positional fn commit(s: &Stack, rows: &[Row], how: How, why: &GitTroubles.Trouble) -> bool {
-  let is_right = s.add_table(&rows, how, &why)
+  if s.prepare(&rows, how, &why) { return s.publish(how, &why) }
   s.drop()
-  if not is_right { return false }
+  return false
+}
+
+/// Writes all that [publish] needs to add [rows], and changes nothing yet. After [begin], and before [publish] or
+/// [drop], also if it returns `false`.
+export positional fn prepare(s: &Stack, rows: &[Row], how: How, why: &GitTroubles.Trouble) -> bool {
+  if length(rows) == 0 { return true }
+  let number = s.next_change()
+  s.by.room.sort(items = rows, less = (a, b) { is_row_before(a, b) })
+  s.maker.begin(s.naming, number, number, how.table)
+  for one in rows { if not s.maker.add(one.part, one.key, one.kind, number, one.value, &why) { return false } }
+  s.made = s.write_table(number, number, &why) else { return false }
+  let text = stack(Lists.List(u8))
+  for one in s.tables.used() { s.put_line(&text, one.name) }
+  s.put_line(&text, s.made)
+  s.is_made = s.fill_list(text.used(), &why)
+  return s.is_made
+}
+
+/// Has everybody see what [prepare] wrote, and lets the others go on, whatever comes.
+export positional fn publish(s: &Stack, how: How, why: &GitTroubles.Trouble) -> bool {
+  if s.is_made and not s.publish_list(&why) { return false }
+  s.drop()
   s.refresh()
-  // What is joined or not makes no difference to what the tables say.
-  if s.load(&why) { let _ = s.join_small(how, stack(GitTroubles.Trouble)) }
+  // What is joined or not makes no difference to what the tables say. Nor does it whether they can be read here again:
+  // the change is made.
+  let own = stack(GitTroubles.Trouble)
+  let doubt = s.doubt
+  if s.load(&own) { let _ = s.join_small(how, &own) }
+  if doubt.kind != .nothing { s.doubt = doubt }
   return true
 }
 
@@ -308,30 +350,29 @@ positional fn is_row_before(a: Row, b: Row) -> bool {
   return Views.is_less(a = a.key, b = b.key)
 }
 
-positional fn add_table(s: &Stack, rows: &[Row], how: How, why: &GitTroubles.Trouble) -> bool {
-  if length(rows) == 0 { return true }
-  let number = s.next_change()
-  s.by.room.sort(items = rows, less = (a, b) { is_row_before(a, b) })
-  s.maker.begin(s.naming, number, number, how.table)
-  for one in rows { if not s.maker.add(one.part, one.key, one.kind, number, one.value, &why) { return false } }
-  let name = s.write_table(number, number, &why) else { return false }
-  let text = stack(Lists.List(u8))
-  for one in s.tables.used() { s.put_line(&text, one.name) }
-  s.put_line(&text, name)
-  return s.replace_list(text.used(), name, &why)
-}
-
 positional fn put_line(s: &Stack, to: &Lists.List(u8), name: [u8]) {
   s.by.room.push_all(&to, name)
   s.by.room.push(&to, '\n')
 }
 
-// Has the list hold [names], under the lock. If that fails, the new table [name] goes.
-positional fn replace_list(s: &Stack, names: [u8], name: [u8], why: &GitTroubles.Trouble) -> bool {
-  if not s.by.room.short and s.lock.replace(names, .stored, &why) { return true }
-  if s.by.room.short { let _ = GitTroubles.refuse(&why, .no_memory, "", s.folder) }
-  s.remove_table(name)
-  return false
+// Writes [names] for the list to hold, beside it.
+positional fn fill_list(s: &Stack, names: [u8], why: &GitTroubles.Trouble) -> bool {
+  if s.by.room.short { return GitTroubles.refuse(&why, .no_memory, "", s.folder) }
+  return s.lock.fill(names, .stored, &why)
+}
+
+// Puts what [fill_list] wrote in the place of the list. The new table goes only if the list is known to be the old one:
+// a list that names a table which is not there takes all references with it.
+positional fn publish_list(s: &Stack, why: &GitTroubles.Trouble) -> bool {
+  let is_done = s.lock.publish(.stored, &why)
+  if is_done {
+    s.doubt = s.lock.doubt
+  } else if not GitTroubles.is_open(&why) {
+    s.remove_table(s.made)
+  }
+  s.made = ""
+  s.is_made = false
+  return is_done
 }
 
 positional fn remove_table(s: &Stack, name: [u8]) {
@@ -357,6 +398,8 @@ positional fn write_table(s: &Stack, first: u64, last: u64, why: &GitTroubles.Tr
     return none
   }
   if FileSystem.write(path, s.maker.bytes.used(), .stored, FileSystem.How(over = .nothing), &disk) { return name }
+  // It can be there although it need not outlast a loss of power, and then no list may have it.
+  s.remove_table(name)
   let _ = GitTroubles.refuse_disk(&why, &disk)
   return none
 }
@@ -417,6 +460,11 @@ export positional fn tidy(s: &Stack, how: How, why: &GitTroubles.Trouble) -> boo
   if not s.load(&why) { return false }
   if s.tables.count > 1 and not s.join(Range(to = s.tables.count), false, how, &why) { return false }
   if not s.begin(how, &why) { return false }
+  // The list that is on the disk has to be this one before what it does not have goes.
+  if not s.is_kept(&why) {
+    s.drop()
+    return false
+  }
   let last = s.next_change()
   let all = stack(Lists.List(FileSystem.Entry))
   if FileSystem.list(s.folder, &s.by.room, &all, stack(SystemErrors.Failure)) {
@@ -440,6 +488,18 @@ export positional fn tidy(s: &Stack, how: How, why: &GitTroubles.Trouble) -> boo
   return true
 }
 
+// Whether the list lies on the disk, and not only where everybody finds it.
+positional fn is_kept(s: &Stack, why: &GitTroubles.Trouble) -> bool {
+  if s.tables.count == 0 { return true }
+  let disk = stack(SystemErrors.Failure)
+  let file = stack(FileSystem.File)
+  if not FileSystem.open(&file, s.list_path(), .goes_on, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  file.is_new = true
+  let is_right = FileSystem.store_file(&file, &disk)
+  let is_shut = FileSystem.close(&file, if is_right then &disk else stack(SystemErrors.Failure))
+  return (is_right and is_shut) or GitTroubles.refuse_disk(&why, &disk)
+}
+
 positional fn has_table(s: &Stack, name: [u8]) -> bool { return any(for it in s.tables.used() { it.name == name }) }
 
 // Joins the tables of [range] into one. Others can go on to add some meanwhile: it holds the list only at the start and
@@ -450,7 +510,9 @@ positional fn join(s: &Stack, range: Range, takes_less: bool, how: How, why: &Gi
   let names = stack(Lists.List([u8]))
   let locks = stack(Lists.List(GitFiles.Lock))
   for i in range.from..range.to { s.by.room.push(&names, (s.tables.used()[i] else GitTables.Table()).name) }
-  let is_as_it_was = s.is_list_the_same(&why)
+  // A lock that is taken and has no place here would stay.
+  s.by.room.reserve(&locks, sat(range.to - range.from))
+  let is_as_it_was = not s.by.room.short and s.is_list_the_same(&why)
   var from = range.to
   if is_as_it_was {
     // From the newest one on, so that who comes later can join what is new while the old is worked on.
@@ -495,20 +557,22 @@ positional fn replace_some(s: &Stack, range: Range, how: How, why: &GitTroubles.
   let place = Texts.find(text = text.used(), part = replaced.used()[0] else "\n") else length(text.used())
   let rest = stack(Texts.Cursor(rest = text.used()[place..] else ""))
   for one in replaced.used() { is_right = is_right and (rest.read_part('\n') == one or s.somebody_came(&why)) }
-  var name: [u8] = ""
+  s.made = ""
   // A new table goes to its place only now, since a tidier takes away what the list does not have.
   if is_right and s.maker.has_rows {
-    name = s.write_table(first, last, &why) else ""
-    is_right = name != ""
+    s.made = s.write_table(first, last, &why) else ""
+    is_right = s.made != ""
   }
   let now = stack(Lists.List(u8))
   let before: [u8] = text.used()[0..place] else ""
   s.by.room.push_all(&now, before)
-  if name != "" { s.put_line(&now, name) }
+  if s.made != "" { s.put_line(&now, s.made) }
   s.by.room.push_all(&now, rest.rest)
-  is_right = is_right and s.replace_list(now.used(), name, &why)
+  is_right = is_right and s.fill_list(now.used(), &why) and s.publish_list(&why)
   s.drop()
   if not is_right { return false }
+  // If a loss of power can bring the old list back, the tables that it names have to be there.
+  if s.doubt.kind != .nothing { return true }
   // Windows takes no file away that is open here.
   s.refresh()
   let is_read = s.load(&why)

@@ -118,8 +118,8 @@ export positional fn run(
   }
   if open_ones != 0 {
     if not send(&p, &r, &s, &j, &h, &can, &from, &why) { return false }
-    follow(&p, &r, &refs)
   }
+  follow(&p, &r, &refs)
   let lost = first(for it in p.moves.used() where not it.is_done) else Move(is_done = true)
   if lost.is_done { return true }
   let what = if lost.is_unknown then ": nobody knows whether it moved" else " did not move"
@@ -381,16 +381,18 @@ positional fn hear_report(
   return true
 }
 
-// Has the references that stand for those of the server here follow. The push is done, so nothing of it can fail.
+// Has the references that stand for those of the server here follow. The push is done, so nothing of it can fail. What
+// did not follow stands in [Git.Repository.notes], and the next fetch puts it right.
 positional fn follow(p: &Push, r: &Git.Repository, refs: &GitRefs.Refs) {
   for one in p.moves.used() {
-    if not one.is_done or one.before.number == one.after.number { continue }
+    if not one.is_done { continue }
     for spec in p.specs {
       let name = GitFetches.mapped(&r.room, spec, one.name)
       if name == "" { continue }
       let trouble = stack(GitTroubles.Trouble)
       let change = GitRefs.Change(name = name, is_checked = false, after = one.after, goes = one.goes)
       let _ = refs.change(&r, change, p.note, &trouble)
+      r.note_trouble("the push is done, but this does not follow it here", &trouble)
     }
   }
 }

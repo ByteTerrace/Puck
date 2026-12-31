@@ -8,6 +8,7 @@
 /// references lead to ([GitWholes]). Then they move, each one by itself.
 module GitFetches
 import Credentials
+import FileSystem
 import Git
 import GitHistory
 import GitIds
@@ -27,6 +28,7 @@ import Memory
 import Pages
 import Sets
 import Supplies
+import SystemErrors
 import Texts
 import Views
 
@@ -102,6 +104,9 @@ export struct Fetch {
   refused: Lists.List(Refusal)
   objects: u32 = 0
   bytes: u64 = 0
+  /// Whether it is the first of a repository that nobody knows yet. Then the references have no log, as Git has it.
+  is_clone: bool = false
+  keeps: Lists.List([u8])      // What keeps the packs until the references have moved ([GitReceives.Done.keep]).
   leans: bool = false          // Whether the pack leads to what was here already ([GitReceives.Done]).
 }
 
@@ -124,6 +129,26 @@ export positional fn run(
 
 /// Does [run] with a server that is open already.
 export positional fn go(
+  f: &Fetch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let is_right = fetch(&f, &r, &refs, &s, &j, &system, &from, &why)
+  for path in f.keeps.used() {
+    let disk = stack(SystemErrors.Failure)
+    if FileSystem.remove(path, &disk) or disk.kind == .absent { continue }
+    r.note(Git.stays, disk)
+  }
+  f.keeps.clear()
+  return is_right
+}
+
+positional fn fetch(
   f: &Fetch,
   r: &Git.Repository,
   refs: &GitRefs.Refs,
@@ -292,9 +317,9 @@ positional fn move_all(
     )
   }
   if not are_free(&r, &refs, moves, &why) { return false }
-  // Into an empty repository they go all at once.
-  if not refs.list(&r, "refs/", &all, &why) { return false }
-  if all.count == 0 and length(moves) != 0 {
+  // Into a new repository they go all at once.
+  if f.is_clone and not refs.list(&r, "refs/", &all, &why) { return false }
+  if f.is_clone and all.count == 0 and length(moves) != 0 {
     for one in moves { r.room.push(&all, GitRefs.Ref(name = one.name, id = one.id)) }
     let trouble = stack(GitTroubles.Trouble)
     if refs.write_all(&r, all.used(), &trouble) {
@@ -594,6 +619,7 @@ positional fn take_pack(
   // Git asks the first of these for a fetch, and the second one for whatever comes. Here they are on unless somebody
   // turns them off.
   let c = &r.config
+  limits.is_kept = true
   limits.takes_sloppy = not c.is_on("fetch.fsckobjects", c.is_on("transfer.fsckobjects", true))
   if not v.begin(&r.store, &system, f.threads, shallow, limits, &from, &why) { return false }
   while true bound greatest(u32) {
@@ -617,6 +643,7 @@ positional fn take_pack(
     }
   }
   let done = v.finish(&r.store, wants, &why) else { return false }
+  if done.keep != "" { r.room.push(&f.keeps, r.room.copy(done.keep)) }
   f.objects = sat(f.objects + done.objects)
   f.bytes = sat(f.bytes + done.bytes)
   f.leans = done.leans

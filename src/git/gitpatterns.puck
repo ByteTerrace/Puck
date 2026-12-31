@@ -90,12 +90,14 @@ export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool? {
 }
 
 // Where the pattern goes on behind `**/` at [at], or behind a `**` at its end, or 0 if none of them stands there as a
-// whole part.
+// whole part. More stars than two mean the same, as with Git.
 positional fn wide_behind(pattern: [u8], at: u64) -> u64 {
   if at != 0 and (pattern[at - 1] else 0) != '/' { return 0 }
-  let rest = pattern[at..] else { return 0 }
-  if rest == "**" { return length(pattern) }
-  return if Texts.starts_with(text = rest, front = "**/") then at + 3 else 0
+  var end = at
+  while (pattern[end] else 0) == '*' bound greatest(u32) { end += 1 }
+  if end < at + 2 { return 0 }
+  if end == length(pattern) { return end }
+  return if (pattern[end] else 0) == '/' then end + 1 else 0
 }
 
 positional fn is_same(a: u8, b: u8, how: How) -> bool {
@@ -104,53 +106,76 @@ positional fn is_same(a: u8, b: u8, how: How) -> bool {
 
 struct Set { is_in: bool = false end: u64 = 0 }
 
-// Whether [letter] is in the set that begins at [from], and where the pattern goes on behind it. Without an end it is
-// no set.
+// Whether [letter] is in the set that begins at [from], and where the pattern goes on behind it. Without an end, or
+// with a class that nobody knows, it is no set and fits nothing. As with Git, the first letter of a range is in the set
+// also where the range runs backwards, and where capitals do not count, one that stands alone is held against the small
+// letter.
 positional fn in_set(pattern: [u8], from: u64, letter: u8, how: How) -> Set {
   var at = sat(from + 1)
-  var is_not = false
   let first = pattern[at] else { return Set() }
-  if first == '!' or first == '^' {
-    is_not = true
-    at += 1
-  }
+  let is_not = first == '!' or first == '^'
+  if is_not { at += 1 }
+  let small = if how.folds then Texts.lowercase(c = letter) else letter
+  let other = if how.folds then Texts.uppercase(c = letter) else letter
   var found = false
+  // The letter before, from which a range can go.
+  var low: u8 = 0
   let start = at
   while true bound greatest(u32) {
-    var low = pattern[at] else { return Set() }
-    if low == ']' and at != start { return Set(is_in = found != is_not, end = at + 1) }
-    if low == '[' and (pattern[at + 1] else 0) == ':' {
+    var own = pattern[at] else { return Set() }
+    if own == ']' and at != start { return Set(is_in = found != is_not, end = at + 1) }
+    let next = pattern[at + 1] else { return Set() }
+    if own == '-' and low != 0 and next != ']' {
+      let is_escaped = next == '\\'
+      at += if is_escaped then 2 else 1
+      let high = pattern[at] else { return Set() }
+      if (small >= low and small <= high) or (other >= low and other <= high) { found = true }
+      own = 0
+    } else if own == '[' and next == ':' {
       let rest = pattern[at + 2..] else { return Set() }
-      let end = Texts.find(text = rest, part = ":]") else { return Set() }
-      if is_of_class(rest[0..end], letter) or (how.folds and is_of_class(rest[0..end], Texts.uppercase(c = letter))) {
+      var end: u64 = 0
+      while end < length(rest) and rest[end] != ']' bound greatest(u32) { end += 1 }
+      if end == length(rest) { return Set() }
+      if end != 0 and rest[end - 1] == ':' {
+        let name = rest[0..end - 1] else { return Set() }
+        if not is_class(name) { return Set() }
+        if is_of_class(name, small) or is_of_class(name, other) { found = true }
+        at += 2 + end
+        own = 0
+      } else if small == '[' {
         found = true
       }
-      at += 4 + end
-      continue
-    }
-    if low == '\\' {
-      at += 1
-      low = pattern[at] else { return Set() }
-    }
-    var high = low
-    at += 1
-    if (pattern[at] else 0) == '-' and (pattern[at + 1] else ']') != ']' {
-      at += 1
-      high = pattern[at] else { return Set() }
-      if high == '\\' {
+    } else {
+      if own == '\\' {
         at += 1
-        high = pattern[at] else { return Set() }
+        own = next
       }
-      at += 1
+      if small == own { found = true }
     }
-    if letter >= low and letter <= high { found = true }
-    if how.folds {
-      for other in stack([Texts.lowercase(c = letter), Texts.uppercase(c = letter)]) {
-        if other >= low and other <= high { found = true }
-      }
-    }
+    low = own
+    at += 1
   }
   return Set()
+}
+
+positional fn is_class(name: [u8]) -> bool {
+  for one in stack([
+    "alnum",
+    "alpha",
+    "blank",
+    "cntrl",
+    "digit",
+    "graph",
+    "lower",
+    "print",
+    "punct",
+    "space",
+    "upper",
+    "xdigit",
+  ]) {
+    if one == name { return true }
+  }
+  return false
 }
 
 positional fn is_of_class(name: [u8], c: u8) -> bool {
@@ -180,10 +205,15 @@ example {
   is("*[al]?", "ball") and not is("[ten]", "ten") and is("t[a-g]n", "ten") and not is("t[!a-g]n", "ten")
   is("t[!a-g]n", "ton") and is("t[^a-g]n", "ton") and is("a[]]b", "a]b") and is("a[]-]b", "a-b")
   not is("a[]-]b", "aab") and is("a[]a-]b", "aab") and is("]", "]")
+  // A range that runs backwards has its first letter, and behind a range a dash is itself.
+  is("[b-a]", "b") and not is("[b-a]", "a") and not is("[!b-a]", "b") and is("[z-a-c]", "z") and is("[a-c-z]", "-")
+  // What is no class is no set, and `[:` alone is two letters.
+  not is("[[:foo:]]", "a") and not is("[![:foo:]]", "a") and is("[[:a]", ":") and is("[[:a]", "[")
   not is("foo*bar", "foo/baz/bar") and not is("foo**bar", "foo/baz/bar") and is("foo**bar", "foobazbar")
   is("foo/**/bar", "foo/baz/bar") and is("foo/**/**/bar", "foo/baz/bar") and is("foo/**/bar", "foo/b/baz/bar")
   is("foo/**/bar", "foo/bar") and is("foo/**/**/bar", "foo/bar") and not is("foo?bar", "foo/bar")
   not is("foo[/]bar", "foo/bar") and is("f[^eiu][^eiu][^eiu][^eiu][^eiu]r", "foo-bar")
+  is("***/foo", "foo") and is("***/foo", "a/b/foo") and is("a/***/b", "a/x/y/b") and is("a/****", "a/b/c")
   is("**/foo", "foo") and is("**/foo", "XXX/foo") and is("**/foo", "bar/baz/foo") and not is("*/foo", "bar/baz/foo")
   not is("**/bar*", "foo/bar/baz") and is("**/bar/*", "deep/foo/bar/baz") and not is("**/bar/*", "deep/foo/bar/baz/")
   is("**/bar/**", "deep/foo/bar/baz/") and not is("**/bar/*", "deep/foo/bar") and is("**/bar/**", "deep/foo/bar/")

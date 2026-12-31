@@ -1,0 +1,173 @@
+/// The third number of whoever flies: how fast it goes up or down, and how it leans. It hovers when nobody asks for
+/// more, comes down gently however fast it falls, and leans into what it does.
+///
+/// Over the ground it goes as something else does. What hovers and turns on the spot, like a jetpack, a companion or a
+/// camera, goes as [Walkers] has it. What goes along its nose, like a ship or a plane, goes as [Drives] has it. So
+/// flying needs no more than this.
+module Flights
+import Angles
+import Brakes
+import Halvings
+import Turns
+import Vectors
+
+export const fastest = 256
+export const most_ticks = 240
+
+/// How it flies. The first values suit a jetpack.
+export struct Style {
+  rises: fixed64 in 0..=fastest = 10         /// The most it goes up, in m/s,
+  sinks: fixed64 in 0..=fastest = 10         /// and down.
+  lifts: fixed64 in 0..=10000 = 40           /// How fast that changes, in m/s².
+  flares: fixed64 in 0.01..=10000 = 20       /// Over the ground it brakes by so much, which is no more than [lifts],
+  lands: fixed64 in 0..=fastest = 1          /// and comes down on it with so many m/s.
+  leans: fixed64 in 0..=1 = 1                /// How much it leans: 1 as if it hung in a swing, and 0 not at all. A
+                                             /// plane doesn't hang: give it 0, and tilt its picture the way it goes.
+  soft: fixed64 in 0..=2 = 0.1               /// In so many seconds half of a change of that shows.
+}
+
+export struct Flight {
+  rise: fixed64 in -fastest..=fastest = 0    /// How fast it goes up, in m/s.
+  pitch: fixed64 in -0.25..=0.25 = 0         /// For the picture: in turns, its nose up,
+  bank: fixed64 in -0.25..=0.25 = 0          /// and its right side down.
+}
+
+/// What it is asked for in a tick.
+export struct Wish {
+  rise: fixed64 in -fastest..=fastest = 0    /// How fast it should go up, in m/s.
+  room: fixed64 in 0..=65536 = 65536         /// So much air is under it. Any number above some 100 m says the same.
+  gains: fixed64x2 in -65536..=65536 = (0, 0)  /// By how much what moves it over the ground changed its speed, in m/s²,
+  turn: fixed64 = 0                          /// and where its nose looks.
+}
+
+/// The flight, and how far it wants to go up in this tick.
+export struct Step { flight: Flight up: fixed64 }
+
+/// One tick on.
+export fn step(f: Flight, style: Style, asked: Wish, ticks_per_second: u32 in 1..=most_ticks) -> Step {
+  let hz = ticks_per_second
+  var next = f
+  // It sinks no faster than it can still take back over the ground.
+  let down = min(
+    style.sinks,
+    Brakes.speed(far = asked.room, brakes = style.flares, to = style.lands, ticks_per_second = hz),
+  )
+  let to = clamp(asked.rise, -down, style.rises)
+  let most = style.lifts / hz
+  next.rise = clamp(f.rise + clamp(to - f.rise, -most, most), -fastest, fastest)
+
+  // As if it hung in a swing: under it is where its weight pulls, and against that it speeds up.
+  let on = Turns.facing(turn = asked.turn)
+  let ahead = asked.gains.x * on.x + asked.gains.y * on.y
+  let right = asked.gains.y * on.x - asked.gains.x * on.y
+  let left = Halvings.left(seconds = style.soft, ticks_per_second = hz)
+  next.pitch = clamp(
+    Halvings.towards(from = f.pitch, to = -tilt(gain = clamp(ahead, -65536, 65536), leans = style.leans), left = left),
+    -0.25,
+    0.25,
+  )
+  next.bank = clamp(
+    Halvings.towards(from = f.bank, to = tilt(gain = clamp(right, -65536, 65536), leans = style.leans), left = left),
+    -0.25,
+    0.25,
+  )
+  return Step(flight = next, up = next.rise / hz)
+}
+
+fn tilt(gain: fixed64 in -65536..=65536, leans: fixed64 in 0..=1) -> fixed64 in -0.25..=0.25 {
+  let angle = Angles.from_vector(v = (9.81, abs(gain))) else { return 0 }
+  let is = clamp(fixed64(angle), 0, 0.25) * leans
+  return clamp(if gain < 0 then -is else is, -0.25, 0.25)
+}
+
+/// After it stands, or its head met something.
+export fn stopped(f: Flight) -> Flight {
+  var there = f
+  there.rise = 0
+  return there
+}
+
+/// The way along a view, for a camera or somebody weightless: [push] is to the right and ahead, and ahead goes up where
+/// the view looks up. The first two numbers are for what moves it over the ground, and the third is its [Wish.rise].
+export fn along(
+  turn: fixed64,
+  up: fixed64 in -0.25..=0.25,
+  push: fixed64x2 in -1..=1,
+  speed: fixed64 in 0..=fastest,
+) -> fixed64x3 in -512..=512 {
+  let on = Turns.facing(turn = turn)
+  let s = Angles.sincos(turns = unit64(up))
+  // A stick that can be pushed into a corner gives no more speed there.
+  let most = speed / max(Vectors.magnitude(v = push), 1)
+  let level = push.y * s.y
+  return clamp(
+    ((on.x * level - on.y * push.x) * most, (on.y * level + on.x * push.x) * most, push.y * s.x * most),
+    -512,
+    512,
+  )
+}
+
+/// How fast something may go over the ground with so much air under it: [slow] at the ground and [speed] from [near]
+/// on, so that it can land. Who flies low on purpose does without it.
+export fn low(
+  room: fixed64 in 0..=65536,
+  near: fixed64 in 0.1..=4096,
+  slow: fixed64 in 0..=fastest,
+  speed: fixed64 in 0..=fastest,
+) -> fixed64 in 0..=fastest {
+  return clamp(slow + (speed - slow) * clamp(room / near, 0, 1), 0, fastest)
+}
+
+const some_rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+example {
+  for hz in some_rates {
+    // It rises with 10 m/s, and hovers where it is left.
+    var f = Flight()
+    var at: fixed64 in 0..=100 = 0
+    for _ in 0..hz {
+      let s = f.step(style = Style(), asked = Wish(rise = 10, room = at), ticks_per_second = hz)
+      f = s.flight
+      at = clamp(at + s.up, 0, 100)
+    }
+    abs(at - 8.75) < 0.2
+    for _ in 0..hz {
+      let s = f.step(style = Style(), asked = Wish(room = at), ticks_per_second = hz)
+      f = s.flight
+      at = clamp(at + s.up, 0, 100)
+    }
+    f.rise == 0 and abs(at - 10) < 0.2
+    // Down at full speed it is on the ground soon, and comes down on it with 1 m/s, or what one tick takes away more.
+    var ticks: u32 = 0
+    var last: fixed64 = 0
+    for _ in 0..hz * 3 {
+      if at < 0.0001 { break }
+      let s = f.step(style = Style(), asked = Wish(rise = -10, room = at), ticks_per_second = hz)
+      f = s.flight
+      last = f.rise
+      at = clamp(at + s.up, 0, 100)
+      ticks = ticks + 1
+    }
+    at < 0.0001 and last >= -1.01 - 20 / fixed64(hz) and last <= -0.99
+    fixed64(ticks) / hz < 1.6
+  }
+}
+
+example {
+  // A turn to the right banks it to the right, and speeding up puts its nose down.
+  var f = Flight()
+  for _ in 0..60 { f = f.step(style = Style(), asked = Wish(gains = (9.81, -9.81)), ticks_per_second = 60).flight }
+  abs(f.bank - 0.125) < 0.001 and abs(f.pitch + 0.125) < 0.001
+  // Looking up and to the east, ahead is up and to the east.
+  let way = along(turn = 0.25, up = 0.125, push = (0, 1), speed = 10)
+  abs(way.x - 7.071) < 0.01 and abs(way.y) < 0.01 and abs(way.z - 7.071) < 0.01
+  let aside = along(turn = 0.25, up = 0.125, push = (1, 0), speed = 10)
+  abs(aside.x) < 0.01 and abs(aside.y - 10) < 0.01 and aside.z == 0
+  abs(along(turn = 0, up = 0, push = (1, 0), speed = 10).x - 10) < 0.01
+  var half = Flight()
+  for _ in 0..60 {
+    half = half.step(style = Style(leans = 0.5), asked = Wish(gains = (9.81, 0)), ticks_per_second = 60).flight
+  }
+  abs(half.bank - 0.0625) < 0.001
+  low(room = 7, near = 14, slow = 4, speed = 60) == 32
+}

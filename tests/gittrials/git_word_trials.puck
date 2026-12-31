@@ -55,8 +55,8 @@ positional fn says(
   return says_in(&t, &p, "words", words, &from, &why)
 }
 
-// Does [says] in another [folder] of this round.
-positional fn says_in(
+/// Runs [words] in [folder] of this round and saves the output in [GitRuns.Run.text].
+export positional fn says_in(
   t: &GitRuns.Run,
   p: &Program.Program,
   folder: [u8],
@@ -260,6 +260,16 @@ positional fn names(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) 
   t.holds("no worktree is made", not t.is_there("head"))
   t.holds("a log of nothing", not says(&t, &p, stack(["log-of", "refs/heads/none"]), &from, &why))
   why = GitTroubles.Trouble()
+  for zone in stack([" +0130", " -0230", " +0000"]) {
+    let odd = GitRefs.Note(who = t.room.joined(stack(["a <b> 1700000000", zone])), what = "odd")
+    let away = GitRefs.Change(name = "refs/heads/zones", after = head(&t))
+    t.goes("a branch from elsewhere", t.refs.change(&t.r, away, odd, &why), &why)
+    let line = t.room.joined(stack([zone, " odd\n"]))
+    let is_said = says(&t, &p, stack(["log-of", "refs/heads/zones"]), &from, &why)
+    t.holds("a zone as Git writes it", is_said and Texts.ends_with(text = t.text, end = line))
+    let goes = GitRefs.Change(name = away.name, is_checked = false, goes = true)
+    t.goes("and away", t.refs.change(&t.r, goes, odd, &why), &why)
+  }
   // Somebody else can have made a tag that is called like the branch.
   let twin = GitRefs.Change(name = "refs/tags/main", after = head(&t))
   t.goes("a tag like the branch", t.refs.change(&t.r, twin, GitRuns.note("tag"), &why), &why)

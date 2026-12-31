@@ -8,6 +8,7 @@ import GitCheckouts
 import GitCommits
 import GitIds
 import GitIndexes
+import GitPlaces
 import GitRefs
 import GitRevisions
 import GitRuns
@@ -60,8 +61,29 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   settling(&t, &from)
   thin(&t, &from)
   missing(&t, &from)
+  listings(&t, &from)
   t.refs.close()
   t.r.close()
+}
+
+// What a folder has been listed with holds until it is forgotten, also while a folder above it is asked for. Without
+// that a checkout lists a folder anew for each file in it.
+positional fn listings(t: &GitRuns.Run, from: &Memory.Source) {
+  let p = stack(GitPlaces.Places)
+  t.put("listed/at-top", "a")
+  t.put("listed/in/one", "a")
+  let top = t.path("listed")
+  GitPlaces.open(&p, top, "at-top", "AT-TOP", false, &from)
+  if not p.folds {
+    t.skips("how long a listing holds, on a disk that tells all names apart")
+    return
+  }
+  t.holds("the disk says how it spells a name", (p.real_of(top, "IN/ONE") else "") == "in/one")
+  t.holds("and one at the top", (p.real_of(top, "AT-TOP") else "") == "at-top")
+  t.put("listed/in/two", "a")
+  t.holds("a folder above leaves the listing of one below", p.real_of(top, "in/TWO") == none)
+  p.forget()
+  t.holds("until it is forgotten", (p.real_of(top, "in/TWO") else "") == "in/two")
 }
 
 // The blob is lost after staging, before the index becomes a tree.
@@ -269,9 +291,14 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   let aside = stack(Lists.List(FileSystem.Entry))
   let disk = stack(SystemErrors.Failure)
   let _ = c.aside != "" and FileSystem.list(c.aside, &t.room, &aside, &disk)
-  let first_one = (aside.used()[0] else FileSystem.Entry()).path
-  let text = FileSystem.read(first_one, 1 << 16, &t.room, &disk) else ""
-  t.holds("and the old file is aside", aside.count == 1 and text == "of main\n")
+  let list = t.room.joined(stack([c.aside, "/paths"]))
+  let own = first(for it in aside.used() where it.path != list) else FileSystem.Entry()
+  let text = FileSystem.read(own.path, 1 << 16, &t.room, &disk) else ""
+  t.holds("and the old file is aside", aside.count == 2 and text == "of main\n")
+  let number = own.path[length(c.aside) + 1..] else ""
+  let names = FileSystem.read(list, 1 << 16, &t.room, &disk) else ""
+  let line = t.room.joined(stack([number, " edit\n"]))
+  t.holds("and a list says which one it is", number != "" and Texts.find(text = names, part = line) != none)
   let _ = FileSystem.remove_all(c.aside, &t.room, &disk)
   t.put("disk/edit", "of main\n")
   why = GitTroubles.Trouble()
@@ -539,9 +566,12 @@ positional fn thin(t: &GitRuns.Run, from: &Memory.Source) {
   t.put("disk/far/a", "far\n")
 
   // What a checkout puts aside is nobody's file, also if it could not take it away.
-  t.put("disk/.puck-old-0/a", "x\n")
+  t.put("disk/.puck-old-0123456789abcdef/a", "x\n")
   t.holds("old files that were put aside are none", count_changes(&t, &from) == 0)
-  let _ = FileSystem.remove_all(t.path("disk/.puck-old-0"), &t.room, stack(SystemErrors.Failure))
+  t.put("disk/.puck-old-notes-of-mine-alone", "mine\n")
+  t.holds("but a name that only begins so is a file", count_changes(&t, &from) == 1)
+  t.drop("disk/.puck-old-notes-of-mine-alone")
+  let _ = FileSystem.remove_all(t.path("disk/.puck-old-0123456789abcdef"), &t.room, stack(SystemErrors.Failure))
   t.goes("back to main", t.goes_to("main", &from, &why), &why)
   t.holds("with all of its files", is_clean(&t, &from) and t.text_of("disk/both") == "in both\n")
 }
