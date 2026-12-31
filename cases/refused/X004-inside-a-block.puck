@@ -9,7 +9,7 @@ positional fn visit(skip: bool, body: fn()) {
 example {
   visit(false, () {
     visit(false, () {
-      3 == 4 // says X004 "Example failed"
+      3 == 4  // says X004 "Example failed"
     })
     5 == 6
   })
