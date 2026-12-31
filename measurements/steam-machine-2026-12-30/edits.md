@@ -59,3 +59,34 @@ From `--cache-report` and `--trace`, first run of each:
 
 The raw rows are in [edits](edits): `rows.jsonl` with time and peak of each run, and the reports of the first run of each. A script in Python and one for
 the shell ran the commands and took time and peak, since `puckc` has nothing that repeats a command and tells its peak in a file. The edits were planted with `sed`.
+
+## Only the sources that learned of a type that is read
+
+The same edits on the tree with landing 156 (776 files), before and after [Verdicts.decide] asks whose types a source learned of. Until then
+it read every source that had learned of any type, 165 of them, with all that these lead to. Three runs each, all of one compiler and then all of
+the other, least to greatest:
+
+| | nothing | comment | body | signature |
+|---|---|---|---|---|
+| before | 0.28 s | 7.93 to 8.11 s, 963 MiB | 31.6 to 32.1 s | 32.3 to 32.9 s |
+| after | 0.29 s | **0.82 to 0.83 s, 215 MiB** | 32.3 to 32.5 s | 32.7 to 33.0 s |
+| files read after | 0 | 13 of 776 | 722 | 727 |
+
+A body or a signature of `Texts` reaches 615 to 632 files that have to be checked again, so nothing is gained there. The same checks and the same runs of
+blocks are made as before; the one percent more is of the machine, since the runs were not in turns.
+
+**`Texts` is the good case.** A comment at the end of four other files, three runs in turns:
+
+| File | before | after | files read, before and after | of these for what they learned |
+|---|---|---|---|---|
+| `src/puckc/partings.puck` | 7.78 to 7.94 s | 7.67 to 7.86 s | 698, 659 | 165, 42 |
+| `src/compiler/checks/lifetimes.puck` | 7.87 to 7.91 s | 7.35 to 7.38 s | 698, 561 | 165, 35 |
+| `src/std/collections/supplies.puck` | 7.81 to 8.06 s | 7.43 to 7.47 s | 698, 561 | 165, 1 |
+| `src/std/maths/solver.puck` | 7.92 to 8.04 s | 7.31 to 7.47 s | 698, 561 | 165, 1 |
+
+One source that learned something is enough to read 561 files, since all that it leads to is read with it. What it learned is in the cache already, as
+the words of a row. A check that took these words in place of the source would not have to read it.
+
+Cached and cold say the same, byte for byte and with the same exit code, after nine edits one on top of the other: a comment, a comment lower
+down, a body, a signature, a member of `Supplies.Supply`, a new type, an import, the import gone again, and an import of nothing. What each
+read is in [decide](edits/decide).

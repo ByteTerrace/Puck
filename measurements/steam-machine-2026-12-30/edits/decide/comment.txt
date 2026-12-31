@@ -1,0 +1,3 @@
+cache: /home/deck/Source/Puck/.worktrees/reach-named/out/ks, 1 files to check, 775 known as right, 13 to read for that (0 for what they learn), 1 new texts
+cache: to check `src/std/text/texts.puck`
+cache: 0 runs of blocks known to hold, 200 made anew, 0 that cannot be kept

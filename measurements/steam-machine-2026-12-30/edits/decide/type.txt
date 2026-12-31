@@ -1,0 +1,20 @@
+cache: /home/deck/Source/Puck/.worktrees/reach-named/out/ks, 537 files to check, 239 known as right, 715 to read for that (2 for what they learn), 1 new texts
+cache: to check `src/puckc/cachefiles.puck`
+cache: to check `src/puckc/checkouts.puck`
+cache: to check `src/puckc/codebook.puck`
+cache: to check `src/puckc/commands.puck`
+cache: to check `src/puckc/completions.puck`
+cache: to check `src/puckc/consolelines.puck`
+cache: to check `src/puckc/datagramserving.puck`
+cache: to check `src/puckc/errands.puck`
+cache: to check `src/puckc/expectations.puck`
+cache: to check `src/puckc/fieldtimes.puck`
+cache: to check `src/puckc/filenames.puck`
+cache: to check `src/puckc/fitting.puck`
+cache: to check `src/puckc/fixes.puck`
+cache: to check `src/puckc/followed.puck`
+cache: to check `src/puckc/formats.puck`
+cache: to check `src/puckc/goals.puck`
+cache: and others
+cache: 126 lines with `=>` known to hold, 0 decided anew
+cache: 1938 runs of blocks known to hold, 0 made anew, 50 that cannot be kept
