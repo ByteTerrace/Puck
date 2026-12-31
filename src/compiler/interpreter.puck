@@ -138,7 +138,7 @@ export struct Row {
   c: u32
   to: u32              // the first lane of its results
   gives: u32           // and how many a call has
-  params: u32          // the first lane of what a loop carries
+  params: u32          // the first lane of what a loop carries, or the bytes that a `stack` gave last, 0 before it ran
   yes: u32             // the step where a loop begins a turn, or a branch goes on if its condition holds
   no: u32              // where a branch goes on if not, or a switch for a number past those in [sources]
   after: u32           // the step behind its regions
@@ -1682,18 +1682,37 @@ export positional fn bytes(r: &Run, at: u64, count: u64) -> &[u8]? {
   return part(r.memory, from, count)
 }
 
-/// The [count] bytes at the address [at] that a run of the function [function] left, which began while no call was open
-/// and came to its end: those of a buffer of that function itself, or of a table. `none` for any other address, such as
-/// one in a buffer of a function that it called. The next call writes over them.
+/// The bytes from the address [at] to the end of the one buffer or table that it lies in, as a run of the function
+/// [function] left them, which began while no call was open and came to its end. `none` for an address that lies in no
+/// table and in no buffer of that function itself, such as one in a buffer of a function that it called. The next call
+/// writes over them.
 ///
 /// A call that ends only counts its buffers as free, so what lay in them is there until then.
-export positional fn left_behind(r: &Run, function: u32, at: u64, count: u64) -> &[u8]? {
-  if r.frames.count != 0 { return none }
-  if at >= tables_at and at < cells_at { return part(r.module.data.used(), at - tables_at, count) }
-  if at < buffers_at or at >= tables_at { return none }
-  let size = r.sizes[function] else { return none }
-  let own = &r.buffers.memory[0..size.buffers] else { return none }
-  return part(own, at - buffers_at, count)
+///
+/// A buffer is as long as the run made it: one that no step made is none, and one whose length was worked out ends
+/// where that says. Behind the end lies what this interpreter puts there, up to the next 16 bytes or to the most that
+/// the buffer can take, and then another buffer or table. None of that is a number of the program.
+export positional fn left_behind(r: &Run, function: u32, at: u64) -> &[u8]? {
+  if r.frames.count != 0 or at < buffers_at or at >= cells_at { return none }
+  if at >= tables_at {
+    let place: u64 = wrap(at - tables_at)
+    for table in r.module.tables.used() {
+      if place < table.at or place - table.at >= Pir.table_bytes(of = table) { continue }
+      return &r.module.data.used()[place..table.at + Pir.table_bytes(of = table)] else none
+    }
+    return none
+  }
+  let place: u64 = wrap(at - buffers_at)
+  let size = &r.sizes[function] else { return none }
+  let body = &size.body[0] else { return none }
+  for k in 0..length(body.steps) {
+    if body.steps[k].op != .stack { continue }
+    let row = &size.rows[k] else { return none }
+    let first: u64 = row.number else { return none }
+    if place < first or place - first >= row.params { continue }
+    return &r.buffers.memory[place..first + row.params] else none
+  }
+  return none
 }
 
 positional fn part(of: &[u8], at: u64, count: u64) -> &[u8]? {
@@ -2180,6 +2199,7 @@ positional fn reaches(r: &Run) -> Stop {
       r.asked = wrap(at + count)
       return .astray
     }
+    row.params = sat(u32(used))
     Views.fill(to = all[0..used] else all, value = 0)
     Views.fill(to = all[used..] else all[0..0], value = 0xCD)
     if step.operands.count != 0 and length(r.seen) != 0 { r.saw(r.now.at, (used + 15) / 16) }

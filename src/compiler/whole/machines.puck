@@ -39,7 +39,13 @@ const most_words: u64 = 4096
 
 /// Where a run ended: the function [function] of the module [home], or [nowhere] for the code that was handed in, and
 /// the node of the source that its step comes from, or 0.
-export struct Halt { stop: Interpreter.Stop = .none home: u32 = nowhere function: u32 = nowhere node: u32 = 0 }
+export struct Halt {
+  stop: Interpreter.Stop = .none
+  home: u32 = nowhere
+  function: u32 = nowhere
+  node: u32 = 0
+  is_past: bool = false  /// Whether the view that it gave begins in a buffer or a table and ends behind it ([shows]).
+}
 
 export struct Machine {
   made: Versions.Versions
@@ -185,11 +191,16 @@ export positional fn reads(m: &Machine, type: u32, to: &[u8]) -> bool {
 }
 
 /// The [count] bytes that the view shows which the function in the row [row] gave in the last run, until the next one,
-/// or `none` where they are not there. It gave the view alone.
+/// or `none` where not all of them lie in one buffer of its own or in one table. It gave the view alone.
 export positional fn shows(m: &Machine, row: u32, count: u64) -> [u8]? {
   if count == 0 { return [] }
   let at = m.run.handed()[0] else { return none }
-  if let found = m.run.left_behind(row, wrap(u64(at)), count) { return found }
   m.halt = Halt(stop = .astray)
-  return none
+  let rest = m.run.left_behind(row, wrap(u64(at))) else { return none }
+  if count > length(rest) {
+    m.halt.is_past = true
+    return none
+  }
+  m.halt = Halt()
+  return rest[0..count]
 }

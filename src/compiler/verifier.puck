@@ -1315,7 +1315,7 @@ positional fn check_behind(c: &Check, g: Pir.Function) {
 
 positional fn table_bytes(c: &Check, symbol: u32) -> i256 {
   let table = c.module.tables.get(c.place(symbol).table - 1) else { return 0 }
-  return i256(u64(table.count) * max(table.type.lanes, 1) * table.type.kind.bytes())
+  return i256(Pir.table_bytes(of = table))
 }
 
 positional fn check_call(c: &Check) {
