@@ -49,10 +49,21 @@ export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> b
 // module is raw.
 positional fn is_same(a: [secret u8], b: [secret u8]) -> bool { return reveal(a == b) }
 
-property(key: [u8; 32], message: [u8], at: u32 in 0..32, change: u8 in 1..) {
+property(a: [u8], b: [u8]) { is_same(a, b) == (a == b) and is_same(a, a) }
+
+example {
+  let key = stack([u8; 32])
   let proof = stack([u8; 32])
-  Hmac.mac_revealed(key, message, &proof)
-  is_proof_of(key, message, proof) and not is_proof_of(key, message, proof[0..at]) and not is_proof_of(key, message, "")
-  proof[at] = proof[at] ^ change
-  not is_proof_of(key, message, proof)
+  key[3] = 9
+  Hmac.mac_revealed(key, "said by who has the key", &proof)
+  is_proof_of(key, "said by who has the key", proof) and not is_proof_of(key, "said by nobody", proof)
+  not is_proof_of(key, "said by who has the key", proof[0..31]) and not is_proof_of(key, "said by who has the key", "")
+  for i in 0..32 {
+    // One bit that is wrong, wherever it is, is enough.
+    proof[i] = proof[i] ^ 1
+    not is_proof_of(key, "said by who has the key", proof)
+    proof[i] = proof[i] ^ 1
+  }
+  key[3] = 8
+  not is_proof_of(key, "said by who has the key", proof)
 }
