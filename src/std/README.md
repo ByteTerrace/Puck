@@ -264,7 +264,8 @@ Which of two neighbours to take:
   [Durations](time/durations.puck) has lengths of elapsed time and readings of a timer. Use
   `at.plus(Durations.hours(24))` for 24 hours later. Two lengths are compared with `is_shorter` and combined with
   `longer_by`, `shorter_by` and `times`, which give `none` where no length holds the answer. A program gets moments
-  from [Time.now](../system/time.puck) and measures elapsed time with `Time.timer().since(start)`. Pass the moment to code that needs it.
+  from [Time.now](../system/time.puck) and measures elapsed time with `Time.timer().since(start)`. Pass the moment to
+  code that needs it.
   [TimeTexts](text/timetexts.puck) reads and writes calendar dates and RFC 3339 timestamps with an offset, writing UTC.
   For HTTP it writes IMF-fixdate and reads all three forms in years 1900 through 9999. Give `read_http` the current
   moment to resolve a two-digit year. A named time zone needs rules outside these modules.
