@@ -190,6 +190,13 @@ export positional fn let_run(path: [u8], runs: bool, why: &SystemErrors.Failure)
   return code == 0 or refused(&why, code, path)
 }
 
+/// Has the file at [path] look as if somebody had just written it, so that whoever clears old files away lets it lie.
+/// Somebody who may not write to it can be refused.
+export positional fn renew(path: [u8], why: &SystemErrors.Failure) -> bool {
+  let code = asked(asks = () { Services.Answer(code = Disk.renew(path = path)) }).code
+  return code == 0 or refused(&why, code, path)
+}
+
 /// Whether a file lies at [path], or behind a link there. It is `false` too where the system does not tell: whoever has
 /// to know which asks [kind_behind].
 export positional fn is_file(path: [u8]) -> bool { return kind_behind(path, stack(SystemErrors.Failure)) == .file }
@@ -363,10 +370,37 @@ export positional fn read_whole(path: [u8], room: &Supplies.Supply, why: &System
 /// If it returns `false`, [SystemErrors.Failure.left] says whether the old file is there, or the new one of which the
 /// system does not say that it lies on the disk.
 export positional fn write(path: [u8], bytes: [u8], lasts: Lasts, how: How, why: &SystemErrors.Failure) -> bool {
+  return write_any(path, bytes, lasts, how, stack(Services.Seen), false, &why)
+}
+
+/// Does [write], and has [seen] tell of the new file as [look_at] does. It is asked while the file still has a name
+/// that nobody else knows. So whatever lies at [path] later and has another number, size or time of writing is the work
+/// of somebody else: who wants to take the file back has to leave that. The time of [Services.Seen.changed] is another
+/// one behind the move.
+export positional fn write_seen(
+  path: [u8],
+  bytes: [u8],
+  lasts: Lasts,
+  how: How,
+  seen: &Services.Seen,
+  why: &SystemErrors.Failure,
+) -> bool {
+  return write_any(path, bytes, lasts, how, &seen, true, &why)
+}
+
+positional fn write_any(
+  path: [u8],
+  bytes: [u8],
+  lasts: Lasts,
+  how: How,
+  seen: &Services.Seen,
+  asks: bool,
+  why: &SystemErrors.Failure,
+) -> bool {
   if length(path) <= short {
-    return write_by(path, bytes, lasts, how, &why, stack([u8; short + draft_bytes]))
+    return write_by(path, bytes, lasts, how, &seen, asks, &why, stack([u8; short + draft_bytes]))
   }
-  return write_long(path, bytes, lasts, how, &why)
+  return write_long(path, bytes, lasts, how, &seen, asks, &why)
 }
 
 // The bytes of a path whose draft goes on a small stack.
@@ -376,9 +410,17 @@ const longest: u32 = 1 << 17
 // The most bytes of the name of a draft and a `/` before it.
 const draft_bytes: u32 = 32
 
-positional fn write_long(path: [u8], bytes: [u8], lasts: Lasts, how: How, why: &SystemErrors.Failure) -> bool {
+positional fn write_long(
+  path: [u8],
+  bytes: [u8],
+  lasts: Lasts,
+  how: How,
+  seen: &Services.Seen,
+  asks: bool,
+  why: &SystemErrors.Failure,
+) -> bool {
   if length(path) > longest { return refuse(&why, .too_long, path) }
-  return write_by(path, bytes, lasts, how, &why, stack([u8; longest + draft_bytes]))
+  return write_by(path, bytes, lasts, how, &seen, asks, &why, stack([u8; longest + draft_bytes]))
 }
 
 positional fn write_by(
@@ -386,6 +428,8 @@ positional fn write_by(
   bytes: [u8],
   lasts: Lasts,
   how: How,
+  seen: &Services.Seen,
+  asks: bool,
   why: &SystemErrors.Failure,
   room: &[u8],
 ) -> bool {
@@ -412,14 +456,20 @@ positional fn write_by(
     if nth != 0 or not is_gone(made.code) { break }
     if not make_all(folder, old_part, &why) { return false }
   }
+  // A disk that fails can have made it all the same.
+  if made.code != 0 and kind_from(made.code) == .other { let _ = Disk.remove(path = draft) }
   // What refuses a new file is its folder, or the file whose rights it is to have.
   if made.code != 0 { return refused(&why, made.code, if like == "" then folder else like) }
-  if not fill(made.value, bytes, lasts, path, &why) {
+  var is_filled = fill(made.value, bytes, lasts, path, &why)
+  if is_filled and asks {
+    let own = asked(asks = () { Services.Answer(code = Disk.look_at(path = draft, follows = false, to = &seen)) })
+    is_filled = own.code == 0 or refused(&why, own.code, path)
+  }
+  if not is_filled {
     let _ = Disk.remove(path = draft)
     return false
   }
   if not placed(draft, path, lasts, how.over, &why) {
-    // Also if the file has its name: where that takes two steps, the draft can still have its own.
     let _ = Disk.remove(path = draft)
     return false
   }
@@ -491,8 +541,18 @@ positional fn placed(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &Syste
     Time.pause(pause)
   }
   let _ = refused(&why, done.code, to)
-  // A disk that fails, or one whose server does not answer, may have done it.
-  why.left = if done.value != 0 then .done else if why.kind == .other then .unknown else .as_it_was
+  let had = look(from, false)
+  if done.value != 0 {
+    // Where a move takes two steps, only the second one was refused, and the old name is still there.
+    if had.code == 0 { let _ = Disk.remove(path = from) }
+    why.left = .done
+    return false
+  }
+  if why.kind != .other { return false }
+  // A disk that fails, or one whose server does not answer, may have done it. Then the old name is gone, which nobody
+  // else had to do with.
+  if is_gone(had.code) { return true }
+  why.left = if had.code == 0 then .as_it_was else .unknown
   return false
 }
 
@@ -544,6 +604,14 @@ export positional fn create_folders(path: [u8], lasts: Lasts, why: &SystemErrors
   if not make_all(path, old_part, &why) { return false }
   if lasts == .visible or old_part[0] >= length(path) { return true }
   if flush_folders(folder_of(path), old_part[0], &why) { return true }
+  why.left = .done
+  return false
+}
+
+/// Has the names in the folder at [path] lie on the disk: those of files and folders that came there or went. What is
+/// in them is for [store_file].
+export positional fn store_folder(path: [u8], why: &SystemErrors.Failure) -> bool {
+  if flush_folder(path, &why) { return true }
   why.left = .done
   return false
 }

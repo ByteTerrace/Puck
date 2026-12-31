@@ -55,6 +55,9 @@ export struct Change { back: u64 = 0 base: GitIds.Id = GitIds.Id() entry: u32 = 
 export struct Done {
   /// The path of the pack without `.pack`, or nothing if it had no object.
   path: [u8] = ""
+  /// The file that keeps everybody from packing it anew or clearing it away, if this was asked for and is new
+  /// ([Limits.is_kept]). Whoever asked for it takes it away, once something leads to the objects.
+  keep: [u8] = ""
   objects: u32 = 0
   bytes: u64 = 0
   /// Whether it leads to objects that were here already. Nobody has looked at what those lead to ([GitWholes]). All
@@ -75,6 +78,8 @@ export struct Limits {
   /// Whether objects are right that `git fsck --strict` has something against, if it harms nobody
   /// ([GitObjects.fault_of]). Histories from before 2010 can have some.
   takes_sloppy: bool = false
+  /// Whether nobody may clear the pack away yet ([Done.keep]).
+  is_kept: bool = false
 }
 
 // The history of Linux has 6 GiB. Who gets more than that knows it.
@@ -888,16 +893,27 @@ positional fn publish(v: &Receiver, sum: GitIds.Id, done: &Done, why: &GitTroubl
   done.path = v.room.joined(stack([v.folder, "/pack-", name]))
   let pack = v.room.joined(stack([done.path, ".pack"]))
   let index = v.room.joined(stack([done.path, ".idx"]))
+  let keep = v.room.joined(stack([done.path, ".keep"]))
   if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
   if not FileSystem.store_file(&v.file, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if not FileSystem.close(&v.file, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   // Who looks for packs goes by the index, so that comes last.
   let whole: [u8] = to[0..end + 2 * bytes]
+  if v.limits.is_kept {
+    // One that is there already is somebody else's, and stays.
+    if FileSystem.write(keep, "a fetch\n", .visible, FileSystem.How(over = .nothing), &disk) {
+      done.keep = keep
+    } else if disk.kind != .there_already {
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+  }
   if FileSystem.move(v.path, pack, .stored, .anything, &disk) {
     if FileSystem.write(index, whole, .stored, FileSystem.How(), &disk) { return true }
   } else {
     let _ = FileSystem.remove(v.path, stack(SystemErrors.Failure))
   }
+  if done.keep != "" { let _ = FileSystem.remove(done.keep, stack(SystemErrors.Failure)) }
+  done.keep = ""
   return GitTroubles.refuse_disk(&why, &disk)
 }
 

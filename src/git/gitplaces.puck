@@ -34,6 +34,8 @@ export struct Places {
   levels: Lists.List(Listing)      // The folder that was asked for last, and those above it, from the top on.
   odd: Lists.List(Odd)             // In the order of the real names.
   has_odd: bool = false
+  /// Whether the disk did not tell of a name how it spells it. Then two names can be one file without a word of it.
+  is_unsure: bool = false
 }
 
 /// Begins with the disk that the folder [top] lies on. It is asked for a file that lies there by its name [known] and
@@ -43,6 +45,7 @@ export positional fn open(p: &Places, top: [u8], known: [u8], other: [u8], usual
   p.levels = Lists.List(memory = [])
   p.odd = Lists.List(memory = [])
   p.has_odd = false
+  p.is_unsure = false
   p.folds = usual
   let one = stack(Services.Seen)
   let two = stack(Services.Seen)
@@ -57,7 +60,9 @@ positional fn look(p: &Places, parts: [[u8]], to: &Services.Seen) -> Look {
   let path = p.room.joined(parts)
   if p.room.short { return .unknown }
   if FileSystem.look_at(path, false, &to, &disk) { return .file_or_folder }
-  return if disk.kind == .absent or disk.kind == .is_no_folder then .absent else .unknown
+  if disk.kind == .absent or disk.kind == .is_no_folder { return .absent }
+  p.is_unsure = p.folds
+  return .unknown
 }
 
 // Whether both are one file. A disk that gives no numbers (0) cannot prove they are the same.
@@ -146,7 +151,10 @@ positional fn listing_of(p: &Places, top: [u8], folder: [u8]) -> Listing? {
   }
   let all = stack(Lists.List(FileSystem.Entry))
   let base = p.room.joined(stack([top, if folder == "" then "" else "/", folder[0..sat(length(folder) - 1)]]))
-  if p.room.short or not FileSystem.list(base, &p.room, &all, stack(SystemErrors.Failure)) { return none }
+  if p.room.short or not FileSystem.list(base, &p.room, &all, stack(SystemErrors.Failure)) {
+    p.is_unsure = true
+    return none
+  }
   let ends = Texts.ends_with(text = base, end = "/")
   let own = Listing(folder = p.room.copy(folder), all = all.used(), front = length(base) + (if ends then 0 else 1))
   p.room.push(&p.levels, own)

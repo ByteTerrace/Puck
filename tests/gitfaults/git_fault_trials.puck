@@ -1,0 +1,364 @@
+/// What the client of Git leaves behind if the disk fails at any step, or the power goes there. Each change is made on
+/// a disk of memory ([Disk.World]) as often as it makes calls, and each time another one is refused: once, once
+/// although it was done, or that one and all behind it. See the README.
+raw module GitFaultTrials
+import Arenas
+import Disk
+import FileSystem
+import Git
+import GitCommits
+import GitIds
+import GitObjects
+import GitRefs
+import GitStates
+import GitSwitches
+import GitTroubles
+import GitWorktrees
+import Lists
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+const who = "Ada <ada@example.org> 1700000000 +0100"
+
+// What the user does.
+enum Act { branch commit switch drop detach init }
+
+// How the disk fails.
+enum Way {
+  refuses     // One call is refused.
+  answers_ill  // The same, and a move is done all the same.
+  ends        // That call is refused, and all behind it.
+}
+
+// A repository on a disk of memory. [begin] makes it.
+struct Bench without == {
+  world: Disk.World
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  root: [u8] = ""
+  r: Git.Repository
+  refs: GitRefs.Refs
+  why: GitTroubles.Trouble
+}
+
+const room_bytes: u32 = 1 << 22
+const spare_bytes: u32 = 1 << 16
+
+positional fn open(b: &Bench, memory: &[u8]) -> bool {
+  b.arena.over(memory)
+  b.room.open(&b.arena.source)
+  b.why = GitTroubles.Trouble()
+  if not b.r.open(at(&b, "r"), Git.User(), &b.arena.source, &b.why) { return false }
+  b.refs.open(&b.arena.source)
+  return true
+}
+
+positional fn close(b: &Bench) {
+  b.refs.close()
+  b.r.close()
+}
+
+positional fn at(b: &Bench, path: [u8]) -> [u8] { return b.room.joined(stack([b.root, "/", path])) }
+
+positional fn put(b: &Bench, path: [u8], text: [u8]) {
+  let _ = FileSystem.write(at(&b, path), text, .stored, FileSystem.How(), stack(SystemErrors.Failure))
+}
+
+positional fn has(b: &Bench, path: [u8], text: [u8]) -> bool {
+  return (FileSystem.read(at(&b, path), 1024, &b.room, stack(SystemErrors.Failure)) else "") == text
+}
+
+positional fn is_absent(b: &Bench, path: [u8]) -> bool {
+  return FileSystem.kind_of(at(&b, path), stack(SystemErrors.Failure)) == .absent
+}
+
+positional fn commits(b: &Bench, what: [u8]) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  return w.open(&b.r, &b.arena.source, &b.why)
+      and GitCommits.add_all(&w, &b.r, &b.why)
+      and GitCommits.commit(&w, &b.r, &b.refs, what, who, who, [], false, &b.why) != none
+}
+
+positional fn moves(b: &Bench, name: [u8], goes: bool) -> bool {
+  let head = b.refs.resolve(&b.r, "HEAD", &b.why) else { return false }
+  let now = if goes then b.refs.read(&b.r, name, &b.why) else GitRefs.Ref() else { return false }
+  let change = GitRefs.Change(name = name, before = now.id, after = if goes then GitIds.Id() else head.id, goes = goes)
+  return b.refs.change(&b.r, change, GitRefs.Note(who = who, what = "branch"), &b.why)
+}
+
+positional fn switches(b: &Bench, branch: [u8]) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let s = stack(GitSwitches.Switch)
+  s.branch = branch
+  let other = b.refs.read(&b.r, "refs/heads/other", &b.why) else { return false }
+  if branch == "" { s.commit = other.id }
+  return w.open(&b.r, &b.arena.source, &b.why) and s.run(&w, &b.r, &b.refs, who, &b.arena.source, &b.why)
+}
+
+// Makes a repository in which `main` and `other` differ in three files, stands at `main`, and has a file of the user.
+positional fn begin(b: &Bench, memory: &[u8], form: Git.Form) -> bool {
+  b.world.at_once = Disk.most_bytes
+  b.root = Disk.begin(&b.world)
+  b.arena.over(memory)
+  b.room.open(&b.arena.source)
+  if not b.r.create(at(&b, "r"), Git.Shape(form = form), Git.User(), &b.arena.source, &b.why) { return false }
+  b.refs.open(&b.arena.source)
+  put(&b, "r/a", "one\n")
+  put(&b, "r/d/gone", "old\n")
+  var is_right = commits(&b, "one") and moves(&b, "refs/heads/other", false) and switches(&b, "other")
+  put(&b, "r/a", "two\n")
+  put(&b, "r/new", "new\n")
+  let _ = FileSystem.remove(at(&b, "r/d/gone"), stack(SystemErrors.Failure))
+  is_right = is_right and commits(&b, "two") and switches(&b, "main")
+  put(&b, "r/mine", "mine\n")
+  close(&b)
+  Disk.settle(&b.world)
+  return is_right
+}
+
+positional fn does(b: &Bench, act: Act) -> bool {
+  return match act {
+    branch { moves(&b, "refs/heads/fresh", false) }
+    commit { commits(&b, "mine") }
+    switch { switches(&b, "other") }
+    drop { moves(&b, "refs/heads/other", true) }
+    detach { switches(&b, "") }
+    init {
+      let other = stack(Git.Repository)
+      let is_made = other.create(at(&b, "n"), Git.Shape(form = b.r.form), Git.User(), &b.arena.source, &b.why)
+      other.close()
+      is_made
+    }
+  }
+}
+
+const ends_refs = '\0'
+
+// What can be seen of a repository from outside, in one text. It is empty if something of it cannot be read.
+positional fn told(b: &Bench, memory: &[u8], to: &Lists.List(u8), room: &Supplies.Supply) -> bool {
+  to.clear()
+  if not open(&b, memory) { return false }
+  let all = stack(Lists.List(GitRefs.Ref))
+  let head = b.refs.read(&b.r, "HEAD", &b.why) else { return false }
+  if not b.refs.list(&b.r, "refs/", &all, &b.why) { return false }
+  b.room.push(&all, head)
+  for one in all.used() {
+    room.push_all(&to, one.name)
+    room.push(&to, ' ')
+    room.push_all(&to, one.target)
+    if one.target == "" and not is_whole(&b, one.id, &to, &room) { return false }
+    room.push(&to, '\n')
+  }
+  let state = GitStates.state_of(&b.r, &b.refs, &b.why) else { return false }
+  if state != .none { return false }
+  // Up to here a change has to last. Then come the files, and what the index says of them.
+  room.push(&to, ends_refs)
+  let w = stack(GitWorktrees.Worktree)
+  if not w.open(&b.r, &b.arena.source, &b.why) { return false }
+  for one in w.index.entries.used() {
+    room.push_all(&to, one.path)
+    room.push(&to, if has_text(&b, one.id) then '+' else '-')
+  }
+  close(&b)
+  for name in stack(["r/a", "r/new", "r/d/gone", "r/mine"]) {
+    room.push(&to, '\n')
+    room.push_all(&to, FileSystem.read(at(&b, name), 1024, &b.room, stack(SystemErrors.Failure)) else "none")
+  }
+  room.push_all(&to, if is_absent(&b, "n") then " no n" else " n")
+  return not room.short and not b.room.short
+}
+
+positional fn has_text(b: &Bench, id: GitIds.Id) -> bool {
+  let text = stack(Lists.List(u8))
+  return b.r.store.read(id, &text, &b.room, &b.why) != none
+}
+
+// Whether the commit [id] can be read with all that it leads to. Puts its tree and the start of its message into [to]:
+// its own name has the time in it.
+positional fn is_whole(b: &Bench, id: GitIds.Id, to: &Lists.List(u8), room: &Supplies.Supply) -> bool {
+  let text = stack(Lists.List(u8))
+  let c = stack(GitObjects.Commit)
+  var at = id
+  for _ in 0..4 {
+    if not b.r.store.read_as(at, .commit, &text, &b.room, &b.why) or not c.parse(text.used(), b.r.naming) {
+      return false
+    }
+    room.push_all(&to, b.room.copy(c.message))
+    let tree = stack(Lists.List(u8))
+    if not b.r.store.read_as(c.tree, .tree, &tree, &b.room, &b.why) { return false }
+    if c.parents == 0 { return true }
+    at = c.parent(0)
+  }
+  return false
+}
+
+// Does [act] with each call failing in this [way], and returns the number of the first one behind which something was
+// wrong, or 0. If [is_dark], the power goes at the end.
+positional fn first_wrong(act: Act, way: Way, form: Git.Form, is_dark: bool, memory: &[u8], spare: &[u8]) -> u32 {
+  let base = stack(Bench)
+  let own = stack(Arenas.Arena)
+  let room = stack(Supplies.Supply)
+  own.over(spare)
+  room.open(&own.source)
+  let before = stack(Lists.List(u8))
+  let after = stack(Lists.List(u8))
+  if not begin(&base, memory, form) or not told_of(&base.world, memory, &before, &room) { return greatest(u32) }
+  let calls = calls_of(&base.world, act, memory, &after, &room)
+  for nth in 1..=calls {
+    if not holds(&base.world, act, way, nth, is_dark, memory, before.used(), after.used(), &room) { return nth }
+  }
+  return if calls == 0 then greatest(u32) else 0
+}
+
+// Does [told] of a copy of [world].
+positional fn told_of(world: &Disk.World, memory: &[u8], to: &Lists.List(u8), room: &Supplies.Supply) -> bool {
+  let b = stack(Bench)
+  b.root = Disk.begin(&b.world)
+  copy_world(&world, &b.world)
+  return told(&b, memory, &to, &room)
+}
+
+// How many calls [act] makes where nothing fails, and what is there [after] it.
+positional fn calls_of(
+  base: &Disk.World,
+  act: Act,
+  memory: &[u8],
+  after: &Lists.List(u8),
+  room: &Supplies.Supply,
+) -> u32 {
+  let b = stack(Bench)
+  b.root = Disk.begin(&b.world)
+  copy_world(&base, &b.world)
+  if not open(&b, memory) { return 0 }
+  let from = b.world.calls
+  if not does(&b, act) { return 0 }
+  let calls = sat(b.world.calls - from)
+  close(&b)
+  return if told_of(&b.world, memory, &after, &room) then calls else 0
+}
+
+// Whether all is right behind [act], of which the call [nth] fails.
+positional fn holds(
+  base: &Disk.World,
+  act: Act,
+  way: Way,
+  nth: u32 in 1..,
+  is_dark: bool,
+  memory: &[u8],
+  before: [u8],
+  after: [u8],
+  room: &Supplies.Supply,
+) -> bool {
+  let b = stack(Bench)
+  let now = stack(Lists.List(u8))
+  b.root = Disk.begin(&b.world)
+  copy_world(&base, &b.world)
+  if not open(&b, memory) { return false }
+  b.world.moves_all_the_same = way == .answers_ill
+  Disk.refuse(&b.world, nth, 5, if way == .ends then greatest(u32) else 1)
+  let is_done = does(&b, act)
+  let has_notes = b.r.notes.count != 0
+  b.world.refuses_for = 0
+  close(&b)
+  if is_dark { Disk.cut_power(&b.world) }
+  if not told_of(&b.world, memory, &now, &room) { return false }
+  let is_after = if is_dark then refs_in(now.used()) == refs_in(after) else now.used() == after
+  if is_done { return is_after or has_notes }
+  // What a loss of power leaves of the files is for the next look at them. A disk that takes nothing any more also
+  // takes nothing back.
+  return is_dark or way == .ends or now.used() == before
+}
+
+positional fn refs_in(text: [u8]) -> [u8] { return text[0..Texts.end_of_part(text, ends_refs)] }
+
+positional fn copy_world(from: &Disk.World, to: &Disk.World) {
+  let root = stack([u8; length(to.root)])
+  Views.copy(to = root, from = to.root)
+  to = from
+  Views.copy(to = to.root, from = root)
+}
+
+// Whether [act] holds in this [form], with one call refused at each step, with one that is done and reported as
+// refused, and with nothing done any more from there on, and the last two also if the power goes behind that.
+positional fn is_safe(act: Act, form: Git.Form, memory: &[u8], spare: &[u8]) -> bool {
+  for way in stack([Way.refuses, .answers_ill, .ends]) {
+    for is_dark in stack([false, true]) {
+      if first_wrong(act, way, form, is_dark, memory, spare) != 0 { return false }
+    }
+  }
+  return true
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.branch, .tables, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.branch, .files, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.commit, .tables, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.commit, .files, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.switch, .tables, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.switch, .files, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.drop, .tables, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.drop, .files, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.detach, .tables, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.detach, .files, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.init, .tables, memory, spare)
+}
+
+example {
+  let memory = stack([u8; room_bytes])
+  let spare = stack([u8; spare_bytes])
+  is_safe(.init, .files, memory, spare)
+}

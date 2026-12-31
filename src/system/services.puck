@@ -107,6 +107,9 @@ export struct Disk {
   /// Has the file at [path] be one that can be run by whoever can read it, or by nobody. Where only the name says so,
   /// it does nothing.
   let_run: fn(path: [u8], runs: bool) -> u32
+  /// Has the file at [path] look as if somebody had just written it ([Seen.written]). Where nothing tells the times of
+  /// files, it only says whether it is there.
+  renew: fn(path: [u8]) -> u32
   /// Opens a file for nobody else who asks the same, and makes it if none is there. If somebody has it, this is refused
   /// at once. The end of the process gives it back too.
   lock: fn(path: [u8]) -> Answer

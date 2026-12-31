@@ -32,6 +32,7 @@ foreign sysv "libc.so.6" {
   fn c_symlink(target: ptr, path: ptr) -> i32 as "symlink" version "GLIBC_2.2.5"
   fn c_readlink(path: ptr, to: ptr, room: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn c_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+  fn c_utimensat(folder: i32, path: ptr, times: ptr, flags: i32) -> i32 as "utimensat" version "GLIBC_2.6"
   fn c_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
   fn c_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn c_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
@@ -65,6 +66,7 @@ const holds: Services.Disk = Services.Disk(
   make_link = make_link,
   read_link = read_link,
   let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -255,6 +257,13 @@ export fn let_run(path: [u8], runs: bool) -> u32 {
   }).code
 }
 
+/// Whoever may write to the file or owns it can do this.
+export fn renew(path: [u8]) -> u32 {
+  return at_path(path = path, does = (name) {
+    Services.Answer(code = told(c_utimensat(folder = here, path = name, times = null, flags = 0)))
+  }).code
+}
+
 // ---- Files
 
 fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
@@ -406,11 +415,17 @@ fn renamed(from: ptr, to: ptr) -> Services.Answer {
 }
 
 // Not every disk can refuse a name that is taken (RENAME_NOREPLACE). There a second name for the file does it, which is
-// made in one step too, and only where nothing is.
+// made in one step too, and only where nothing is. A folder can have no second name, and needs none: another one takes
+// only the place of an empty one, and never that of a file.
 fn named(from: ptr, to: ptr) -> Services.Answer {
   let code = told(c_renameat2(from_folder = here, from = from, to_folder = here, to = to, flags = rename_noreplace))
   if code == 0 { return Services.Answer(value = 1) }
   if code != invalid and code != no_such_call { return Services.Answer(code = code) }
+  let folder = c_opendir(path = from)
+  if folder != null {
+    let _ = c_closedir(folder = folder)
+    return renamed(from = from, to = to)
+  }
   let linked = told(c_link(from = from, to = to))
   if linked != 0 { return Services.Answer(code = if linked == not_permitted then not_supported else linked) }
   return Services.Answer(code = told(c_unlink(path = from)), value = 1)

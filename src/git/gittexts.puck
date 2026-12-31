@@ -99,6 +99,15 @@ export positional fn to_repository(text: [u8], way: Way, has_cr: bool, room: &Su
   return to[0..count]
 }
 
+/// Whether [text] from the disk comes back with the same ends of lines, if the repository has [stored] for it, as Git
+/// asks it for `core.safecrlf`.
+export positional fn comes_back(text: [u8], stored: [u8], way: Way, room: &Supplies.Supply) -> bool {
+  if not way.is_text { return true }
+  let before = count_all(text)
+  let after = count_all(to_disk(stored, way, &room))
+  return (before.crlf == 0 or after.crlf != 0) and (before.lone_lf == 0 or after.lone_lf != 0)
+}
+
 /// Returns [text] without what Git has filled in between `$Id:` and `$` (`ident`), in memory of [room] if it differs.
 export positional fn without_ident(text: [u8], room: &Supplies.Supply) -> [u8] {
   let front = "$Id:"

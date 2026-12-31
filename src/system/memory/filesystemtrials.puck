@@ -108,10 +108,11 @@ example {
 // Has each of the first calls refused once, with every number that there is a kind of. A write that says yes is there,
 // also after a loss of power, and one that says no leaves the old file or, if it says so, the new one. What is left of
 // it otherwise is a draft that the system did not take away, and folders.
-fn hold(code: u32, lasts: FileSystem.Lasts, is_there: bool, path: [u8]) -> bool {
+fn hold(code: u32, lasts: FileSystem.Lasts, is_there: bool, path: [u8], moves_all_the_same: bool) -> bool {
   for nth in 1..=40u32 {
     let b = stack(Bench)
     begin(&b, stack([u8; room_bytes]))
+    b.world.moves_all_the_same = moves_all_the_same
     if is_there and not write(&b, path, old_text, .stored) { return false }
     let before = b.world.calls
     Disk.refuse(&b.world, nth, code, 1)
@@ -137,10 +138,26 @@ fn hold(code: u32, lasts: FileSystem.Lasts, is_there: bool, path: [u8]) -> bool 
 
 example {
   for code in stack([28u32, 13, 5, 95, 26]) {
-    hold(code = code, lasts = .stored, is_there = true, path = "a/b/c")
-    hold(code = code, lasts = .stored, is_there = false, path = "a/b/c")
-    hold(code = code, lasts = .visible, is_there = true, path = "c")
+    hold(code = code, lasts = .stored, is_there = true, path = "a/b/c", moves_all_the_same = false)
+    hold(code = code, lasts = .stored, is_there = false, path = "a/b/c", moves_all_the_same = false)
+    hold(code = code, lasts = .visible, is_there = true, path = "c", moves_all_the_same = false)
   }
+  // 5 says only that the disk failed. Whether the move was done is found out then.
+  hold(code = 5, lasts = .stored, is_there = true, path = "a/b/c", moves_all_the_same = true)
+  hold(code = 5, lasts = .visible, is_there = false, path = "c", moves_all_the_same = true)
+}
+
+// What a write tells of its file is so before the file has its name, and what somebody else puts there differs.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let path = at(&b, "f")
+  let own = stack(Services.Seen)
+  let now = stack(Services.Seen)
+  FileSystem.write_seen(path, old_text, .visible, FileSystem.How(), &own, &b.why)
+  FileSystem.look_at(path, false, &now, &b.why) and now == own and own.size == length(old_text) and own.number != 0
+  write(&b, "f", new_text, .visible)
+  FileSystem.look_at(path, false, &now, &b.why) and now.number != own.number
 }
 
 // A signal breaks a call off, and a file is held for a while: neither is a failure of the write.

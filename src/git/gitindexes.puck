@@ -102,6 +102,8 @@ export struct Index {
   /// The checksum at its end, which is nothing where a setting has Git leave it out.
   sum: GitIds.Id = GitIds.Id()
   text: Lists.List(u8)
+  /// The versions of files that somebody has settled, as Git writes them (`REUC`): `git checkout -m` brings them back.
+  settled: Lists.List(u8)
 }
 
 /// Begins with no files, and memory from [from].
@@ -109,6 +111,7 @@ export positional fn open(x: &Index, from: &Memory.Source) {
   x.room.open(&from)
   x.entries = Lists.List(memory = [])
   x.text = Lists.List(memory = [])
+  x.settled = Lists.List(memory = [])
   x.stamp = Stat()
   x.sum = GitIds.Id()
 }
@@ -137,6 +140,7 @@ export positional fn read(x: &Index, path: [u8], naming: GitIds.Naming, why: &Gi
   x.naming = naming
   x.sum = GitIds.Id()
   x.entries.clear()
+  x.settled.clear()
   // The time first: what is written behind that counts as new.
   if not FileSystem.look_at(path, true, &seen, stack(SystemErrors.Failure)) { seen = Services.Seen() }
   x.stamp = stat_of(&seen)
@@ -258,7 +262,9 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
     if first < 'A' or first > 'Z' {
       return GitTroubles.refuse(&why, .not_supported, "the index has a part that this library does not read", path)
     }
-    at = at + 8 + big(text, at + 4)
+    let next = at + 8 + big(text, at + 4)
+    if Texts.starts_with(text = text[at..], front = "REUC") { x.room.push_all(&x.settled, text[at + 8..next] else "") }
+    at = next
   }
   if at != end { return damaged(&why, path) }
   return not x.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
@@ -316,8 +322,41 @@ export positional fn find(x: &Index, path: [u8]) -> Entry? {
   return one
 }
 
+// Notes the versions of [path], which is not settled and is about to be, as Git does it: the modes in digits, and
+// behind them the names of the objects.
+positional fn keep_versions(x: &Index, path: [u8]) {
+  let from = x.place_of(path)
+  if (x.entries.used()[from] else Entry()).path != path or (x.entries.used()[from] else Entry()).stage == 0 { return }
+  x.room.push_all(&x.settled, path)
+  x.room.push(&x.settled, 0)
+  let ids = stack(Lists.List(u8))
+  let id = stack([u8; GitIds.most_bytes])
+  for stage in 1..4 {
+    var mode: u32 = 0
+    for i in 0..3 {
+      let one = x.entries.used()[from + i] else { break }
+      if one.path != path or one.stage != stage { continue }
+      mode = u32(one.mode)
+      GitIds.write(one.id, x.naming, id)
+      x.room.push_all(&ids, id[0..GitIds.bytes_of(x.naming)])
+    }
+    let digits = stack([u8; 6])
+    for i in 0..6 { digits[5 - i] = wrap('0' + u8((mode >> (3 * i)) & 7)) }
+    x.room.push_all(&x.settled, if mode == 0 then "0" else digits[..])
+    x.room.push(&x.settled, 0)
+  }
+  x.room.push_all(&x.settled, ids.used())
+}
+
+/// Takes the entries of the file [path] out, and nothing below it: in a merge that is not settled there can be both.
+export positional fn remove_file(x: &Index, path: [u8]) {
+  x.keep_versions(path)
+  let _ = x.entries.remove_where((it) { it.path == path })
+}
+
 /// Takes all entries of [path] out, and those below it if it is a folder here.
 export positional fn remove(x: &Index, path: [u8]) {
+  x.keep_versions(path)
   let _ = x.entries.remove_where((it) { it.path == path or is_below(it.path, path) })
 }
 
@@ -379,7 +418,7 @@ export positional fn is_in_doubt(x: &Index, entry: &Entry, now: i64) -> bool {
 /// Writes the index to the file that [lock] holds, and gives the lock back.
 export positional fn write(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Trouble) -> bool {
   let to = stack(Lists.List(u8))
-  if x.make(&to, lock.path, &why) and lock.replace(to.used(), .visible, &why) { return true }
+  if x.make(&to, lock.path, &why) and lock.replace(to.used(), .stored, &why) { return true }
   lock.drop()
   return false
 }
@@ -387,7 +426,7 @@ export positional fn write(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Tr
 /// Does [write] and keeps the lock: other programs find the new index, and none of them changes it yet.
 export positional fn write_held(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Trouble) -> bool {
   let to = stack(Lists.List(u8))
-  return x.make(&to, lock.path, &why) and lock.put(to.used(), .visible, &why)
+  return x.make(&to, lock.path, &why) and lock.put(to.used(), .stored, &why)
 }
 
 // Puts the bytes of the index at [path] behind [to].
@@ -442,6 +481,11 @@ positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles
     x.room.push_all(&to, own.path)
     let count = to.count - from
     for _ in 0..8 - count % 8 { x.room.push(&to, 0) }
+  }
+  if x.settled.count != 0 {
+    x.room.push_all(&to, "REUC")
+    put_big(&x.room, &to, x.settled.count)
+    x.room.push_all(&to, x.settled.used())
   }
   GitIds.write(GitIds.of_whole(x.naming, to.used()), x.naming, id)
   x.room.push_all(&to, id[0..bytes])

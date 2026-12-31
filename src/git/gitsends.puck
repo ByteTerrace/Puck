@@ -113,7 +113,12 @@ positional fn collect_commit(s: &Sender, store: &GitStores.Store, id: GitIds.Id,
   var before = GitIds.Id()
   let is_cut = c.parents != 0 and store.parents_of(id, &c) == 0
   if is_cut and not s.takes_cut {
-    return GitTroubles.refuse_id(&why, .not_supported, "this copy does not have what comes before", id)
+    return GitTroubles.refuse_id(
+      &why,
+      .not_supported,
+      "this copy does not have what comes before, and a fetch from there may bring it:",
+      id,
+    )
   }
   if c.parents != 0 and not is_cut {
     let parent = c.parent(0)

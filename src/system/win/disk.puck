@@ -29,6 +29,8 @@ foreign win64 "kernel32.dll" {
     kind: ptr,
     kind_size: u32,
   ) -> i32
+  fn GetSystemTimeAsFileTime(time: ptr)
+  fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
   fn GetFileAttributesW(path: ptr) -> u32
   fn SetFileAttributesW(path: ptr, attributes: u32) -> i32
   fn GetFileInformationByHandle(file: ptr, information: ptr) -> i32
@@ -77,6 +79,7 @@ const holds: Services.Disk = Services.Disk(
   make_link = make_link,
   read_link = read_link,
   let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -101,6 +104,7 @@ const file_attribute_reparse_point: u32 = 0x400
 const name_surrogate: u32 = 0x20000000         // of the tag of a reparse point (`IsReparseTagNameSurrogate`)
 const file_append_data: u32 = 0x4
 const file_read_attributes: u32 = 0x80
+const file_write_attributes: u32 = 0x100
 const synchronize: u32 = 0x100000
 const file_flag_open_reparse_point: u32 = 0x00200000
 const sddl_revision_1 = 1
@@ -800,3 +804,27 @@ export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.
 
 /// The name of a file says whether it can be run.
 export fn let_run(path: [u8], runs: bool) -> u32 { return 0 }
+
+/// Also a file that is only to be read can get another time.
+export fn renew(path: [u8]) -> u32 {
+  let done = at_path(path = path, does = (name, count) {
+    let own = opened(
+      name = name,
+      access = file_write_attributes,
+      share = everybody,
+      disposition = is_there,
+      flags = folder_too,
+      security = null,
+    )
+    if own.code == 0 {
+      let time = stack([u32; 2])
+      GetSystemTimeAsFileTime(time = address(time))
+      let code = told(SetFileTime(file = ptr(own.value), creation = null, access = null, write = address(time)))
+      let _ = close(file = own.value)
+      Services.Answer(code = code)
+    } else {
+      own
+    }
+  })
+  return done.code
+}
