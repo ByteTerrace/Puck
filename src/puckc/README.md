@@ -683,7 +683,8 @@ list is `unheld`. A program that the landing before did not check has nothing to
 as `unheld` and keeps its blocks, so that the next landing holds them. In the same way `worlds-1` names a world that
 the landing before did not run, whose state has no text there. One that ran both ways for all its inputs before and
 does for some now is noted by name and is no fault, since how many inputs the interpreter finishes moves with every
-change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is
+`BAD`, and one that fails no longer is noted.
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
