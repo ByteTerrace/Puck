@@ -1,0 +1,563 @@
+/// Where a picture is taken from, as a value: it looks at a [Shot.spot] from some way off. A camera of a game is a
+/// function that makes one, and what a game needs beside that takes one shot and gives another: [mix] goes over from
+/// one to the next, [fit] steps back until all of a group is in it, [glide] flies through several, [Follower] lags like
+/// a hand, and [Arm] keeps it out of walls.
+///
+/// The ground has two numbers, x to the east and y to the south, and height is the third. Turns are parts of a full
+/// one: [Shot.turn] 0 looks north and a quarter looks east, as in Cameras, whose `view` takes the members of a shot as
+/// they are.
+module Framings
+import Angles
+import Springs
+import Turns
+import Vectors
+
+export const farthest = 65536
+export const longest = 4096
+export const steepest: fixed64 = 0.24
+export const most_ticks = 240
+const looks_a_second = 120
+
+export struct Shot {
+  spot: fixed64x3 in -farthest..=farthest = (0, 0, 0)     /// What is in the middle of the picture.
+  turn: fixed64 in -farthest..=farthest = 0
+  tilt: fixed64 in -steepest..=steepest = 0.045           /// How far it looks down.
+  far: fixed64 in 0..=longest = 4.2                       /// How far off it stands.
+  field: fixed64 in 0.01..=8 = 0.51                       /// Half of what it sees up and down, at the distance 1.
+}
+
+fn lengths(of: unit64x2) -> fixed64x2 { return (fixed64(of.x), fixed64(of.y)) }
+
+/// The way from the spot to the camera, of length 1.
+export fn backwards(turn: fixed64, tilt: fixed64 in -0.25..=0.25) -> fixed64x3 in -1..=1 {
+  let on = lengths(of = Turns.facing(turn = turn))
+  let s = lengths(of = Angles.sincos(turns = unit64(tilt)))
+  return clamp((-on.x * s.y, -on.y * s.y, s.x), -1, 1)
+}
+
+/// Where the camera is.
+export fn eye(of: Shot) -> fixed64x3 { return of.spot + backwards(turn = of.turn, tilt = of.tilt) * of.far }
+
+/// The shot from the place [eye] at [spot], and `none` where they are one, or straight above each other.
+export fn between(
+  eye: fixed64x3 in -farthest..=farthest,
+  spot: fixed64x3 in -farthest..=farthest,
+  field: fixed64 in 0.01..=8,
+) -> Shot? {
+  let off = spot - eye
+  let flat = Vectors.magnitude(v = (off.x, off.y))
+  let turn = Turns.along(way = clamp((off.x, off.y), -65536, 65536)) else { return none }
+  let up = Angles.from_vector(v = (flat, -off.z)) else { return none }
+  return Shot(
+    spot = spot,
+    turn = clamp(turn, -1, 1),
+    tilt = clamp(fixed64(up), -steepest, steepest),
+    far = clamp(Vectors.magnitude(v = off), 0, longest),
+    field = field,
+  )
+}
+
+example {
+  let s = between(eye = (3, 4, 1.7), spot = (3, -1, 0.7), field = 0.5) else { return }
+  let back = eye(of = s)
+  abs(s.turn) < 0.0001 and s.tilt > 0
+  all(abs(back - (3, 4, 1.7)) < 0.01)
+}
+
+/// Goes over from [a] to [b]. It walks round what both look at, on the nearer side, and never through it.
+export fn mix(a: Shot, b: Shot, part: fixed64 in 0..=1) -> Shot {
+  return Shot(
+    spot = clamp(a.spot + (b.spot - a.spot) * part, -farthest, farthest),
+    turn = clamp(a.turn + Turns.nearest(from = a.turn, to = b.turn) * part, -farthest, farthest),
+    tilt = clamp(a.tilt + (b.tilt - a.tilt) * part, -steepest, steepest),
+    far = clamp(a.far + (b.far - a.far) * part, 0, longest),
+    field = clamp(a.field + (b.field - a.field) * part, 0.01, 8),
+  )
+}
+
+/// A slow start and a slow end.
+export fn eased(part: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(part * part * (3 - 2 * part)) }
+
+example {
+  // From one side of somebody to the other it stays as far away as it was.
+  let a = Shot(turn = 0)
+  let b = Shot(turn = 0.5)
+  let half = mix(a = a, b = b, part = 0.5)
+  half.far == 4.2 and abs(abs(half.turn) - 0.25) < 0.001
+  mix(a = a, b = b, part = 0) == a
+}
+
+// A cubic from b to c in the middle of four values, which leaves each as the values beside it lie.
+fn cubic(a: fixed64, b: fixed64, c: fixed64, d: fixed64, t: fixed64 in 0..=1) -> fixed64 {
+  return b + (c - a + (2 * a - 5 * b + 4 * c - d + (3 * (b - c) + d - a) * t) * t) * t / 2
+}
+
+/// The flight through [count] shots, at [part] of it, each of which [key] says. It passes through each of them, and
+/// rests at both ends.
+export fn glide(count: u32 in 1..=64, part: fixed64 in 0..=1, key: fn(i: u32 in 0..64) -> Shot) -> Shot {
+  let last: u32 in 0..64 = count - 1
+  let at: fixed64 in 0..=64 = clamp(eased(part = part) * last, 0, 64)
+  let i: u32 in 0..64 = min(u32(floor(at)), last)
+  let t: fixed64 in 0..=1 = clamp(at - i, 0, 1)
+  let a = key(i = min(sat(i - 1), last))
+  let b = key(i = i)
+  let c = key(i = min(i + 1, last))
+  let d = key(i = min(i + 2, last))
+  // Turns are taken from that of `b`, so that it never goes the long way round.
+  let ta = Turns.nearest(from = b.turn, to = a.turn)
+  let tc = Turns.nearest(from = b.turn, to = c.turn)
+  let td = tc + Turns.nearest(from = c.turn, to = d.turn)
+  return Shot(
+    spot = clamp(
+      (
+        cubic(a = a.spot.x, b = b.spot.x, c = c.spot.x, d = d.spot.x, t = t),
+        cubic(a = a.spot.y, b = b.spot.y, c = c.spot.y, d = d.spot.y, t = t),
+        cubic(a = a.spot.z, b = b.spot.z, c = c.spot.z, d = d.spot.z, t = t)
+      ),
+      -farthest,
+      farthest,
+    ),
+    turn = clamp(b.turn + cubic(a = ta, b = 0, c = tc, d = td, t = t), -farthest, farthest),
+    tilt = clamp(cubic(a = a.tilt, b = b.tilt, c = c.tilt, d = d.tilt, t = t), -steepest, steepest),
+    far = clamp(cubic(a = a.far, b = b.far, c = c.far, d = d.far, t = t), 0, longest),
+    field = clamp(cubic(a = a.field, b = b.field, c = c.field, d = d.field, t = t), 0.01, 8),
+  )
+}
+
+const flight: [Shot] = [
+  Shot(spot = (0, 0, 1), turn = 0.9, far = 8),
+  Shot(spot = (2, 1, 1), turn = 0.1, tilt = 0.1, far = 5),
+  Shot(spot = (5, 1, 2), turn = 0.3, far = 6)
+]
+
+example {
+  // It begins and ends at the first and the last one and is at the one between them in the middle of its way.
+  eye(of = glide(count = 3, part = 0, key = (i) { flight[min(i, 2)] })) == eye(of = flight[0])
+  let half = glide(count = 3, part = 0.5, key = (i) { flight[min(i, 2)] })
+  half.spot == (2, 1, 1) and half.far == 5
+  // From 0.9 to 0.1 it goes over 0 and not the long way over a half.
+  let early = glide(count = 3, part = 0.3, key = (i) { flight[min(i, 2)] })
+  abs(Turns.nearest(from = 0, to = early.turn)) <= 0.11
+}
+
+/// A thing that has to be in the picture: a ball around [at].
+export struct Ball { at: fixed64x3 in -farthest..=farthest = (0, 0, 0) radius: fixed64 in 0..=1024 = 0.5 }
+
+/// The nearest shot from the same side that has [count] balls in it, each of which [ball] says, in a screen that is
+/// [wide] times as wide as high. The spot goes to their middle.
+export fn fit(s: Shot, count: u32 in 0..=256, wide: fixed64 in 0.1..=16, ball: fn(i: u32 in 0..256) -> Ball) -> Shot {
+  if count == 0 { return s }
+  let back = backwards(turn = s.turn, tilt = s.tilt)
+  let on = lengths(of = Turns.facing(turn = s.turn))
+  let right: fixed64x3 = (-on.y, on.x, 0)
+  let up: fixed64x3 = (on.x * back.z, on.y * back.z, -(back.x * on.x + back.y * on.y))
+  let high: fixed64 in 0.01..=8 = s.field
+  let broad = high * wide
+  let slope_high = sqrt(1 + high * high)
+  let slope_broad = sqrt(1 + broad * broad)
+  // For each side of the picture, how much of the distance times its tangent the balls ask for.
+  var most: fixed64x4 = fixed64x4(-farthest * 4)
+  for i in 0..count {
+    let b = ball(i = i)
+    let off = b.at - s.spot
+    let x = Vectors.dot(a = off, b = right)
+    let y = Vectors.dot(a = off, b = up)
+    let near = Vectors.dot(a = off, b = back)
+    let h = b.radius * slope_broad + broad * near
+    let v = b.radius * slope_high + high * near
+    most = max(most, (h + x, h - x, v + y, v - y))
+  }
+  let shift: fixed64x2 = ((most.x - most.y) / 2, (most.z - most.w) / 2)
+  let far = max((most.x - shift.x) / max(broad, 0.001), (most.z - shift.y) / high)
+  var there = s
+  there.spot = clamp(s.spot + right * shift.x + up * shift.y, -farthest, farthest)
+  there.far = clamp(max(far, s.far), 0, longest)
+  return there
+}
+
+const two: [Ball] = [Ball(at = (-6, 0, 1), radius = 1), Ball(at = (6, 3, 1), radius = 1)]
+
+example {
+  let s = fit(s = Shot(far = 1), count = 2, wide = 1.6, ball = (i) { two[min(i, 1)] })
+  // Each ball is inside of both sides of the picture, and one of them touches it.
+  var least: fixed64 = 1000
+  for b in two {
+    let off = b.at - s.spot
+    let back = backwards(turn = s.turn, tilt = s.tilt)
+    let deep = s.far - Vectors.dot(a = off, b = back)
+    let room = (deep * s.field * 1.6 - abs(off.x)) / sqrt(1 + s.field * 1.6 * s.field * 1.6)
+    room >= b.radius - 0.01
+    least = min(least, room - b.radius)
+  }
+  least < 0.01
+}
+
+/// A camera that lags behind the shot that it is asked for, like a hand that holds it.
+export struct Follower {
+  spot: Springs.Spring(3)
+  /// The turn, the tilt and the distance.
+  pose: Springs.Spring(3)
+  field: fixed64 in 0.01..=8 = 0.51
+}
+
+/// The follower that has nothing left to catch up.
+export fn begun(at: Shot) -> Follower {
+  let pose: fixed64x3 = (at.turn, at.tilt, at.far)
+  return Follower(
+    spot = Springs.Spring(position = at.spot, target = at.spot),
+    pose = Springs.Spring(position = pose, target = pose),
+    field = at.field,
+  )
+}
+
+/// One tick nearer to [to]. Its springs would swing [quick] times a second.
+export fn follow(f: Follower, to: Shot, quick: fixed64 in 0..=64, ticks_per_second: u32 in 1..=most_ticks) -> Follower {
+  let now = f.pose.position
+  let turn = now.x + Turns.nearest(from = now.x, to = to.turn)
+  return Follower(
+    spot = f.spot.follow(
+      target = to.spot,
+      frequency_hz = quick,
+      bounce = 0,
+      response = 0,
+      ticks_per_second = ticks_per_second,
+    ),
+    pose = f.pose.follow(
+      target = (turn, to.tilt, to.far),
+      frequency_hz = quick,
+      bounce = 0,
+      response = 0,
+      ticks_per_second = ticks_per_second,
+    ),
+    field = clamp(f.field + (to.field - f.field) * min(quick * 4 / ticks_per_second, 1), 0.01, 8),
+  )
+}
+
+/// The shot of a follower.
+export fn shown_by(f: Follower) -> Shot {
+  return Shot(
+    spot = clamp(f.spot.position, -farthest, farthest),
+    turn = clamp(f.pose.position.x, -farthest, farthest),
+    tilt = clamp(f.pose.position.y, -steepest, steepest),
+    far = clamp(f.pose.position.z, 0, longest),
+    field = f.field,
+  )
+}
+
+/// How an arm gives way to walls.
+export struct Reach {
+  least: fixed64 in 0..=longest = 1.2       /// It would rather go up than come nearer than this,
+  rise: fixed64 in 0..=steepest = 0.17      /// by so much at most.
+  eye: fixed64 in 0..=4 = 0.3               /// The lens keeps so far from a wall,
+  skin: fixed64 in 0..=4 = 0.1              /// and never comes nearer than this.
+  quick: fixed64 in 0..=64 = 4              /// How often its springs would swing in a second as it comes in,
+  slow: fixed64 in 0..=64 = 1.2             /// and as it goes out again.
+  /// It looks for walls so many seconds ahead, and is near enough by the time that they come between. At 0 it does not.
+  ahead: fixed64 in 0..=2 = 0.5
+  /// It waits with that until it has to come in so fast, in meters a second. Much of what it sees coming never comes.
+  calm: fixed64 in 0..=256 = 4
+}
+
+/// How much of its length an arm has now, and how far it is up.
+export struct Arm {
+  part: Springs.Spring(1) = Springs.Spring(position = 1, target = 1)
+  rise: Springs.Spring(1)
+  is_new: bool = true                       /// It has shown nothing yet, so it begins where it would come to rest.
+}
+
+/// The arm after a tick, and its shot.
+export struct Held { arm: Arm shot: Shot }
+
+/// Something that will come between: how much of the arm there is room for then, and in how many seconds that is.
+export struct Soon {
+  part: fixed64 in 0..=1 = 1
+  after: fixed64 in 0..=2 = 0
+  /// Where it looks next, as a part of the time that it looks ahead.
+  next: fixed64 in 0..=1 = 0.5
+  rose: fixed64 = 0                         /// How far up the shot went in the last tick.
+}
+
+/// One tick. [room] says which part of a way from the spot a ball can go before it meets something, and [soon] what
+/// will come between, as [foreseen] tells it, or `Soon()`.
+export fn held(
+  a: Arm,
+  s: Shot,
+  soon: Soon,
+  reach: Reach,
+  ticks_per_second: u32 in 1..=most_ticks,
+  room: fn(by: fixed64x3 in -longest..=longest, radius: fixed64 in 0..=4) -> unit64 in 0..=1,
+) -> Held {
+  if s.far <= 0.01 { return Held(arm = a, shot = s) }
+  let enough = min(reach.least / s.far, 1)
+  let highest = clamp(steepest - s.tilt, 0, reach.rise)
+  // From what it met it keeps so far away on the arm, unless there is less room.
+  let keeps = max(reach.eye - reach.skin, 0) / s.far
+  let now = a.part.position
+  let straight = fixed64(room(by = backwards(turn = s.turn, tilt = s.tilt) * s.far, radius = reach.skin))
+  var part: fixed64 = straight
+  var up: fixed64 = 0
+  if part < enough {
+    // Goes up in six steps until there is room enough, and then halves the last step three times. Where there never is,
+    // it stays where there is the most.
+    var blocked: fixed64 = 0
+    var is_enough = false
+    for i in 1..=9u32 {
+      let tries = if i <= 6 then highest * i / 6 else (blocked + up) / 2
+      if i > 6 and not is_enough { break }
+      if i <= 6 and is_enough { continue }
+      let tilt = clamp(s.tilt + tries, -steepest, steepest)
+      let there = fixed64(room(by = backwards(turn = s.turn, tilt = tilt) * s.far, radius = reach.skin))
+      if there >= enough {
+        is_enough = true
+        up = tries
+        part = there
+      } else {
+        blocked = tries
+        if not is_enough and there > part {
+          up = tries
+          part = there
+        }
+      }
+    }
+  }
+  if part < 1 { part = max(part - keeps, 0) }
+  var next = Arm(
+    part = a.part.follow(
+      target = part,
+      frequency_hz = if part < now then reach.quick else reach.slow,
+      bounce = 0,
+      response = 0,
+      ticks_per_second = ticks_per_second,
+    ),
+    rise = a.rise.follow(
+      target = up,
+      frequency_hz = if up > a.rise.position then reach.quick else reach.slow,
+      bounce = 0,
+      response = 0,
+      ticks_per_second = ticks_per_second,
+    ),
+  )
+  if a.is_new {
+    next.part = Springs.Spring(position = part, target = part)
+    next.rise = Springs.Spring(position = up, target = up)
+  }
+  next.is_new = false
+  // It comes in evenly, and is there a little before what comes between.
+  let comes = (now - soon.part) / max(soon.after * ticks_per_second * 0.8, 1)
+  if comes * s.far * ticks_per_second > reach.calm and next.part.position > now - comes {
+    next.part.position = now - comes
+    next.part.drift = 0
+    next.part.rest = 0
+  }
+  var shot = s
+  shot.tilt = clamp(s.tilt + clamp(next.rise.position, 0, highest), -steepest, steepest)
+  // However it moves, the lens never goes into a wall.
+  let free = if shot.tilt == s.tilt then straight
+      else fixed64(room(by = backwards(turn = s.turn, tilt = shot.tilt) * s.far, radius = reach.skin))
+  if next.part.position > free {
+    next.part.position = free
+    next.part.drift = 0
+    next.part.rest = 0
+  }
+  shot.far = clamp(s.far * clamp(next.part.position, 0, 1), 0, longest)
+  return Held(arm = next, shot = shot)
+}
+
+// A shot that a hand holds, and how it goes on: what the hand follows, how far that goes in a second, and for how many
+// seconds, for the spot itself stops at walls.
+struct Course {
+  now: Shot
+  spot: fixed64x3
+  turn: fixed64
+  goes: fixed64x3
+  turns: fixed64
+  lag: fixed64 in 0.0001..=4
+  free: fixed64 in 0..=2
+}
+
+// The shot so many seconds later. By then the hand has caught up with what it follows, all but its lag.
+fn later(c: Course, after: fixed64 in 0..=4) -> Shot {
+  let settles = min(after / (2 * c.lag), 1)
+  let on = c.spot + c.goes * (min(after, c.free) - c.lag)
+  let to = c.turn + c.turns * (after - c.lag)
+  var s = c.now
+  s.spot = clamp(s.spot + (on - s.spot) * settles, -farthest, farthest)
+  s.turn = clamp(s.turn + clamp((to - s.turn) * settles, -0.5, 0.5), -farthest, farthest)
+  return s
+}
+
+/// What will come between the hand and what it shows, if the shot that it follows goes on as it went in the last tick.
+/// In each tick it looks at some moments of the time ahead, and once more at what it saw last. So nothing gets by
+/// unseen, and what does not come after all is forgotten.
+export fn foreseen(
+  soon: Soon,
+  was: Follower,
+  now: Follower,
+  part: fixed64 in 0..=1,
+  quick: fixed64 in 0..=64,
+  reach: Reach,
+  ticks_per_second: u32 in 1..=most_ticks,
+  room: fn(
+    from: fixed64x3 in -farthest..=farthest,
+    by: fixed64x3 in -longest..=longest,
+    radius: fixed64 in 0..=4,
+  ) -> unit64 in 0..=1,
+) -> Soon {
+  let s = now.shown_by()
+  let went = now.spot.target - was.spot.target
+  let turned = now.pose.target.x - was.pose.target.x
+  // What goes up in a jump or on a step does not go on like that. What rises evenly does, as a lift, and so does what falls.
+  let is_even = abs(went.z - soon.rose) * ticks_per_second * ticks_per_second < 1
+  let up = if is_even then went.z else min(went.z, 0)
+  // Who stands still is not told anything new.
+  if reach.ahead == 0 or s.far <= 0.01 or (turned == 0 and went.x == 0 and went.y == 0 and up == 0) {
+    return Soon(next = soon.next, rose = went.z)
+  }
+  let goes = clamp((went.x, went.y, up) * ticks_per_second, -longest, longest)
+  let c = Course(
+    now = s,
+    spot = now.spot.target,
+    turn = now.pose.target.x,
+    goes = goes,
+    turns = turned * ticks_per_second,
+    lag = clamp(1 / (3.14159 * max(quick, 0.1)), 0.0001, 4),
+    free = clamp(
+      fixed64(room(from = s.spot, by = clamp(goes * reach.ahead, -longest, longest), radius = reach.skin))
+          * reach.ahead,
+      0,
+      2,
+    ),
+  )
+  let keeps = max(reach.eye - reach.skin, 0) / s.far
+  var best = Soon(next = soon.next, rose = went.z)
+  var most: fixed64 = 0
+  // It looks some 120 times a second, however long a tick is, and each time at another moment.
+  for i in 0u32..=clamp(looks_a_second / ticks_per_second, 1, 4) {
+    var after: fixed64 in 0..=2 = max(soon.after - 1 / fixed64(ticks_per_second), 0)
+    if i > 0 {
+      after = best.next * reach.ahead
+      best.next = if best.next > 0.382 then clamp(best.next - 0.382, 0, 1) else best.next + 0.618
+    }
+    if after <= 0 { continue }
+    let there = fixed64(clear(s = later(c = c, after = after), radius = reach.skin, room = room))
+    if there == 1 { continue }
+    let kept = max(there - keeps, 0)
+    let presses = (part - kept) / after
+    if presses <= most { continue }
+    most = presses
+    best.part = kept
+    best.after = after
+  }
+  return best
+}
+
+// Which part of the way from the spot to the camera of a shot is free.
+fn clear(
+  s: Shot,
+  radius: fixed64 in 0..=4,
+  room: fn(
+    from: fixed64x3 in -farthest..=farthest,
+    by: fixed64x3 in -longest..=longest,
+    radius: fixed64 in 0..=4,
+  ) -> unit64 in 0..=1,
+) -> unit64 in 0..=1 {
+  return room(from = s.spot, by = backwards(turn = s.turn, tilt = s.tilt) * s.far, radius = radius)
+}
+
+/// A camera of a game: a hand that lags, and an arm that gives way to walls. The arm holds a share of the length that
+/// the hand asks for, so a new length has to go through the hand first, or the picture jumps. [film] does both in that
+/// order.
+export struct Rig { hand: Follower arm: Arm soon: Soon }
+
+/// A tick's rig, and its shot.
+export struct Filmed { rig: Rig shot: Shot }
+
+/// The rig that shows [to] in its first tick, and has nothing to catch up. Call it for a cut, and when what it shows is
+/// put elsewhere at once.
+export fn cut(to: Shot) -> Rig { return Rig(hand = begun(at = to), arm = Arm()) }
+
+/// One tick of a camera that wants the shot [to]. [room] says which part of a way a ball can go before it meets
+/// something, as [Touches.clear] tells it for a list of things.
+export fn film(
+  r: Rig,
+  to: Shot,
+  reach: Reach,
+  quick: fixed64 in 0..=64,
+  ticks_per_second: u32 in 1..=most_ticks,
+  room: fn(
+    from: fixed64x3 in -farthest..=farthest,
+    by: fixed64x3 in -longest..=longest,
+    radius: fixed64 in 0..=4,
+  ) -> unit64 in 0..=1,
+) -> Filmed {
+  var hand = r.hand.follow(to = to, quick = quick, ticks_per_second = ticks_per_second)
+  // Where it lags behind a corner, a wall stands between it and what it shows. Then it comes as near as it sees it.
+  let lags = clamp(hand.spot.position - to.spot, -longest, longest)
+  if any(abs(lags) > 0.01) {
+    let sees = fixed64(room(from = to.spot, by = lags, radius = reach.skin))
+    if sees < 1 { hand.spot.position = to.spot + lags * sees }
+  }
+  let wants = hand.shown_by()
+  let soon = r.soon.foreseen(
+    was = r.hand,
+    now = hand,
+    part = clamp(r.arm.part.position, 0, 1),
+    quick = quick,
+    reach = reach,
+    ticks_per_second = ticks_per_second,
+    room = room,
+  )
+  let kept = r.arm.held(
+    s = wants,
+    soon = soon,
+    reach = reach,
+    ticks_per_second = ticks_per_second,
+    room = (by, radius) { room(from = wants.spot, by = by, radius = radius) },
+  )
+  return Filmed(rig = Rig(hand = hand, arm = kept.arm, soon = soon), shot = kept.shot)
+}
+
+example {
+  // It asks for another length and another side at once, and no tick moves it faster than its springs would
+  // swing it, some 1.4 m. A wall five meters off holds it.
+  let near = Shot(far = 4)
+  var r = cut(to = near)
+  var was = eye(of = near)
+  for _ in 0..240 {
+    let one = r.film(
+      to = Shot(turn = 0.5, far = 12),
+      reach = Reach(),
+      quick = 1,
+      ticks_per_second = 60,
+      room = (from, by, radius) { if by.y < -5 + radius then unit64(clamp((5 - radius) / max(-by.y, 1), 0, 1)) else 1 },
+    )
+    r = one.rig
+    let now = eye(of = one.shot)
+    Vectors.distance(a = was, b = now) < 1.5
+    now.y > -4.95
+    was = now
+  }
+  was.y < -4.5
+}
+
+example {
+  // With a wall of 1.5 m close behind it the arm goes up and looks over it.
+  var r = cut(to = Shot(spot = (0, 0, 1.3), far = 4))
+  var shot = Shot()
+  for _ in 0..240 {
+    let one = r.film(
+      to = Shot(spot = (0, 0, 1.3), far = 4),
+      reach = Reach(),
+      quick = 4,
+      ticks_per_second = 60,
+      room = (from, by, radius) {
+        // The wall stands a meter behind, and the way crosses it below its top or above.
+        let share = if by.y > 1 then clamp(1 / max(by.y, 1), 0, 1) else 1fixed64
+        if share < 1 and from.z + by.z * share - radius < 1.5 then unit64(share) else 1
+      },
+    )
+    r = one.rig
+    shot = one.shot
+  }
+  shot.tilt > 0.03 and shot.far > 3.8
+}

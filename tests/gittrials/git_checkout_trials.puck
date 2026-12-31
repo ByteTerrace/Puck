@@ -8,6 +8,7 @@ import GitCheckouts
 import GitCommits
 import GitIds
 import GitIndexes
+import GitObjects
 import GitPlaces
 import GitRefs
 import GitRevisions
@@ -23,7 +24,7 @@ import SystemErrors
 import Texts
 
 // A file of a commit.
-struct File { path: [u8] = "" text: [u8] = "" }
+struct File { path: [u8] = "" text: [u8] = "" is_link: bool = false }
 
 /// Runs all of them, in the folder `disk` of this round.
 export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
@@ -64,6 +65,75 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   listings(&t, &from)
   t.refs.close()
   t.r.close()
+  kinds(&t, shape, &from)
+}
+
+// Windows has links to files and links to folders. What a checkout makes has to be the right one, in whatever order the
+// paths come, and also where the commit that comes puts another kind of thing at the target of a link that stays.
+positional fn kinds(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let disk = stack(SystemErrors.Failure)
+  let can = FileSystem.make_link(t.path("a-try"), "nowhere", &disk)
+  t.drop("a-try")
+  // Somebody who wants none gets none, whatever the disk can do.
+  t.put("no-links", "[core]\n\tsymlinks = false\n")
+  let unwilling = Git.User(own = t.path("no-links"))
+  t.goes("a repository without", t.r.create(t.path("unwilling"), shape, unwilling, &from, &why), &why)
+  t.holds("says so", not t.r.config.is_on("core.symlinks", true))
+  t.r.close()
+  t.goes("a repository with links", t.r.create(t.path("kinds"), shape, Git.User(), &from, &why), &why)
+  let says = t.r.config.is_on("core.symlinks", Startup.rules() != .windows)
+  t.holds("a new one says whether links can be made", says == can)
+  if not can {
+    t.skips("kinds of links: this user cannot make one")
+    t.r.close()
+    return
+  }
+  t.refs.open(&from)
+  let full = stack([
+    File(path = "a-later", text = "z-dir", is_link = true),
+    File(path = "b-chain", text = "c-chain", is_link = true),
+    File(path = "c-chain", text = "z-dir", is_link = true),
+    File(path = "d-through", text = "e-way/sub", is_link = true),
+    File(path = "e-way", text = "z-dir", is_link = true),
+    File(path = "f-none", text = "nowhere", is_link = true),
+    File(path = "g-round", text = "h-round", is_link = true),
+    File(path = "h-round", text = "g-round", is_link = true),
+    File(path = "z-dir/file", text = "of the folder\n"),
+    File(path = "z-dir/sub/file", text = "further in\n")
+  ])
+  branch(&t, "full", full, &from)
+  t.goes("links and what they lead to", t.goes_to("full", &from, &why), &why)
+  t.holds("a folder that comes later", lists(&t, "kinds/a-later"))
+  t.holds("a link to a link", lists(&t, "kinds/b-chain") and lists(&t, "kinds/c-chain"))
+  t.holds("a target through a link", lists(&t, "kinds/d-through"))
+  t.holds("one that leads nowhere is there", FileSystem.kind_of(t.path("kinds/f-none"), &disk) == .link)
+  t.holds("and a circle", FileSystem.kind_of(t.path("kinds/g-round"), &disk) == .link)
+  t.holds("nothing differs", count_changes(&t, &from) == 0)
+
+  let away = File(path = "l", text = "m", is_link = true)
+  let on = File(path = "m", text = "d", is_link = true)
+  branch(&t, "none", stack([away, on]), &from)
+  branch(&t, "folder", stack([File(path = "d/file", text = "in d\n"), away, on]), &from)
+  branch(&t, "plain", stack([File(path = "d", text = "d itself\n"), away, on]), &from)
+  t.goes("links that lead nowhere", t.goes_to("none", &from, &why), &why)
+  t.goes("then their folder comes", t.goes_to("folder", &from, &why), &why)
+  t.holds("and they lead into it", lists(&t, "kinds/l") and lists(&t, "kinds/m"))
+  t.goes("a file in its place", t.goes_to("plain", &from, &why), &why)
+  t.holds("they lead to that", t.text_of("kinds/l") == "d itself\n")
+  t.goes("the folder again", t.goes_to("folder", &from, &why), &why)
+  t.holds("and into it", lists(&t, "kinds/l"))
+  t.goes("without either", t.goes_to("none", &from, &why), &why)
+  t.goes("and the file from there", t.goes_to("plain", &from, &why), &why)
+  t.holds("once more that", t.text_of("kinds/l") == "d itself\n" and count_changes(&t, &from) == 0)
+  t.refs.close()
+  t.r.close()
+}
+
+// Whether [name] is listed as a folder that has something.
+positional fn lists(t: &GitRuns.Run, name: [u8]) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  return FileSystem.list(t.path(name), &t.room, &all, stack(SystemErrors.Failure)) and all.count != 0
 }
 
 // What a folder has been listed with holds until it is forgotten, also while a folder above it is asked for. Without
@@ -116,7 +186,8 @@ positional fn branch(t: &GitRuns.Run, name: [u8], files: [File], from: &Memory.S
   x.naming = t.r.naming
   for one in files {
     let id = t.r.store.write(.blob, one.text, &why) else GitIds.Id()
-    x.put(&stack(GitIndexes.Entry(path = x.room.copy(one.path), id = id, mode = .file)))
+    let mode: GitObjects.Mode = if one.is_link then .link else .file
+    x.put(&stack(GitIndexes.Entry(path = x.room.copy(one.path), id = id, mode = mode)))
   }
   let tree = GitTrees.write(&x, &t.r.store, &t.room, &why) else GitIds.Id()
   let digits = GitIds.digits(tree, t.r.naming, stack([u8; GitIds.most_digits]))

@@ -165,7 +165,8 @@ export positional fn look_at(path: [u8], follows: bool, to: &Services.Seen, why:
 }
 
 /// Makes a link at [path] that leads to [target], as that stands there. If anything is there, it is refused with
-/// `there_already`, and with `not_supported` where a system lets no user make one, as on Windows.
+/// `there_already`, and with `not_supported` where the system or the disk does not let this user make one: Windows lets
+/// only administrators, and everybody in its Developer Mode.
 export positional fn make_link(path: [u8], target: [u8], why: &SystemErrors.Failure) -> bool {
   if not may_name(path, &why) { return false }
   let code = Disk.make_link(path = path, target = target)

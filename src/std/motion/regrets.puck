@@ -1,0 +1,163 @@
+/// Forgives a press that comes a little early or a little late. An early one waits. A late one takes the time back: the
+/// body goes to where it last could jump, jumps there, and lives the ticks since then once more, all in one tick. So a
+/// late press and one in time end in the same place, to the last bit. It is how the hero of Undermoon does it.
+///
+/// It works for any body that a struct holds and a function moves. That function is told how many ticks ago the tick
+/// was that it plays, so that a world whose floors move can put them back to where they were.
+///
+/// Only what the function does is lived again. What else changed the body since, like a blow or a coin, is lost with
+/// the time, so a world calls [forget] as it does that, or keeps it outside of the body.
+module Regrets
+
+/// What a body can jump from.
+export enum Footing: u8 {
+  none = 0        /// Nothing. A press waits, or takes the time back.
+  spare = 1       /// Something that is there now and that it would not go back to, such as one more jump in the air.
+  firm = 2        /// The ground, or a wall.
+}
+
+/// What is kept of the last ticks. `T` is the body, `W` what it is asked for in a tick, and `N` the most ticks.
+export struct Regret {
+  left: T                             /// As it was before the tick in which it lost its footing without a jump.
+  since: u32 in 0..=N = 0             /// How many ticks ago that is, or 0 once it is too long ago.
+  early: u32 in 0..=N = 0             /// For how many ticks a press that came too early still counts.
+  wishes: [W; N]                      /// What it was asked for since.
+} where T in zeroed, W in zeroed, N in 1..=64
+
+/// One tick: the body after it, and what became of a press.
+export struct Step {
+  now: T
+  jumps: bool = false                 /// The body jumped, now or back then.
+  back: u32 in 0..=64 = 0             /// So many ticks were taken back.
+  /// As it was before they were taken back, and as it is once it has lived them again, both before the tick that is
+  /// now. A picture eases over from the one place to the other.
+  from: T
+  to: T
+} where T in zeroed
+
+/// Forgets what was, as for a body that is put somewhere.
+export fn forget(r: &Regret(T, W, N)) where T in zeroed, W in zeroed, N in 1..=64 {
+  r.since = 0
+  r.early = 0
+}
+
+/// One tick on for the body [now], which is asked for [wish] and has its button [pressed] in it. A press counts for
+/// [grace] ticks before and after. [footing] says what the body can jump from, and [go] moves it by one tick, in which
+/// it jumps if it is told to. Its `ago` is 0 for the tick that is now.
+export fn step(
+  r: &Regret(T, W, N),
+  now: T,
+  wish: W,
+  pressed: bool,
+  grace: u32,
+  footing: fn(of: T) -> Footing,
+  go: fn(of: T, wish: W, jumps: bool, ago: u32 in 0..=N) -> T,
+) -> Step(T) where T in zeroed, W in zeroed, N in 1..=64 {
+  let most: u32 in 0..=N = min(grace, N)
+  let has = footing(of = now)
+  var next = now
+  var told = Step(now = now, from = now, to = now)
+  var jumps = false
+  if has == .firm or (has == .spare and r.since == 0) {
+    jumps = pressed or r.early != 0
+    r.since = 0
+    if jumps { r.early = 0 }
+  } else if pressed {
+    if r.since != 0 {
+      next = r.left
+      let since = r.since
+      for k in 0..since { next = go(of = next, wish = r.wishes[k], jumps = k == 0, ago = since - k) }
+      told.back = since
+      told.to = next
+      told.jumps = true
+      r.since = 0
+    } else {
+      r.early = most
+    }
+  }
+  next = go(of = next, wish = wish, jumps = jumps, ago = 0)
+  told.now = next
+  if jumps { told.jumps = true }
+  if not pressed { r.early = sat(r.early - 1) }
+
+  if footing(of = next) == .firm or jumps {
+    r.since = 0
+  } else if has == .firm and most != 0 {
+    r.left = now
+    r.wishes[0] = wish
+    r.since = 1
+  } else if r.since != 0 {
+    if r.since < most {
+      r.wishes[r.since] = wish
+      r.since += 1
+    } else {
+      r.since = 0
+    }
+  }
+  return told
+}
+
+// Somebody who runs along a ledge that ends at 0, falls, and can jump off the ground or once more in the air.
+struct Runner {
+  x: fixed64 in -1000..=1000 = 0 y: fixed64 in -1000..=1000 = 0 rise: fixed64 in -100..=100 = 0 stands: bool = false
+  more: u32 = 0
+}
+fn runs(of: Runner, jumps: bool) -> Runner {
+  var r = of
+  if jumps {
+    if not r.stands and r.more != 0 { r.more -= 1 }
+    r.rise = 6
+    r.stands = false
+  }
+  r.x = clamp(r.x + 0.1, -1000, 1000)
+  r.rise = clamp(r.rise - 0.4, -100, 100)
+  r.y = clamp(r.y + r.rise / 60, -1000, 1000)
+  if r.x < 0 and r.y <= 0 {
+    r.y = 0
+    r.rise = 0
+    r.stands = true
+  } else {
+    r.stands = false
+  }
+  return r
+}
+fn after(presses: u32, more: u32) -> Runner {
+  return played(from = Runner(x = -2.05, stands = true, more = more), presses = presses)
+}
+fn played(from: Runner, presses: u32) -> Runner {
+  var now = from
+  let kept = stack(Regret(Runner, bool, 6))
+  for t in 0..50u32 {
+    now = step(
+      r = &kept,
+      now = now,
+      wish = false,
+      pressed = t == presses,
+      grace = 6,
+      footing = (of) { if of.stands then .firm else if of.more != 0 then .spare else .none },
+      go = (of, wish, jumps, ago) { runs(of = of, jumps = jumps) },
+    ).now
+  }
+  return now
+}
+
+example {
+  // It stands for 20 ticks. The last of them and the six after it are one and the same jump, and it keeps its spare one.
+  let best = after(presses = 20, more = 0)
+  best.y > after(presses = 99, more = 0).y
+  for late in 1..=6u32 {
+    after(presses = 20 + late, more = 0) == best
+    after(presses = 20 + late, more = 1).more == 1
+  }
+  after(presses = 27, more = 0) == after(presses = 99, more = 0)
+  after(presses = 27, more = 1).more == 0
+}
+
+example {
+  // It comes down in 6 ticks. A press in one of the six before is the one in time.
+  let falls = Runner(x = -3, y = 0.12)
+  let none = played(from = falls, presses = 99)
+  let best = played(from = falls, presses = 6)
+  best != none
+  for early in 0..=6u32 { played(from = falls, presses = 6 - early) == best }
+}

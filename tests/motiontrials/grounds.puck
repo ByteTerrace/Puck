@@ -1,0 +1,399 @@
+/// Ground that is not flat or not still: slopes, kerbs, stairs, carts, lifts, a wall that shoves, a wall with a bump.
+module Grounds
+import Bodies
+import Leaps
+import Regrets
+import Sweeps
+import Touches
+import Transforms
+import Vectors
+
+const wide: fixed64 = 0.3
+const tall: fixed64 = 1.75
+
+// A box, how far it goes in this tick, and whether hands hold it.
+export struct Box {
+  at: fixed64x3 half: fixed64x3 in 0..=60 goes: fixed64x3 in -16..=16 = (0, 0, 0) grips: bool = false
+}
+
+export fn boxed(
+  b: Box,
+  at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+  by: fixed64x3 in -Touches.longest..=Touches.longest,
+  thin: bool,
+) -> Touches.Touch {
+  return Touches.Thing(
+    solid = .box(b.half),
+    place = Transforms.Transform(position = b.at),
+    grips = b.grips,
+    goes = b.goes,
+  ).met_by(post = Touches.Post(wide = 2 * wide, tall = tall), at = at, by = by, thin = thin)
+}
+
+export const flat: Box = Box(at = (0, 0, -1), half = (60, 60, 1))
+
+// A slope that goes up to the east from the middle on, by the cosine and the sine of its angle.
+fn slope(
+  c: fixed64x2 in 0..=1,
+  at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+  by: fixed64x3 in -Touches.longest..=Touches.longest,
+  thin: bool,
+) -> Touches.Touch {
+  let r = if thin then Touches.thread else wide
+  let long = if thin then 0 else tall - 2 * wide
+  let p = clamp(at + (0, 0, r), -40, 40)
+  let t = Touches.swept(
+    result = Sweeps.sweep(
+      solid = .box((60, 60, 1)),
+      at = clamp((p.x * c.x + p.z * c.y, p.y, p.z * c.x - p.x * c.y + 1), -64, 64),
+      core = (long * c.y, 0, long * c.x),
+      radius = r,
+      by = clamp((by.x * c.x + by.z * c.y, by.y, by.z * c.x - by.x * c.y), -60, 60),
+    ),
+    grips = false,
+  )
+  let o = t.out
+  let here = Touches.Touch(part = t.part, out = clamp((o.x * c.x - o.z * c.y, o.y, o.x * c.y + o.z * c.x), -1, 1))
+  return here.nearer(b = boxed(b = flat, at = at, by = by, thin = thin))
+}
+
+const angles: [fixed64x2 in 0..=1] = [(0.99619, 0.08716), (0.96593, 0.25882), (0.86603, 0.5), (0.76604, 0.64279)]
+const rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+fn walks(own: &Bodies.Body, way: fixed64x2 in -1..=1, quick: fixed64 in 0..=8, hz: u32 in 1..=240, b: Box) {
+  Bodies.move(
+    own = &own,
+    style = Bodies.Style(),
+    wish = Bodies.Wish(way = way, quick = quick),
+    ticks_per_second = hz,
+    feel = (at, by, thin) {
+      boxed(b = flat, at = at, by = by, thin = thin).nearer(b = boxed(b = b, at = at, by = by, thin = thin))
+    },
+    deep = (at) { -1 },
+  )
+}
+
+example {
+  // Slopes of 5, 15, 30 and 40 degrees, up and down: 5 m/s over the ground, on its feet all the time.
+  for a in 0u32..4 {
+    for hz in rates {
+      for way in 0..2 {
+        let own = stack(Bodies.Body)
+        let c = angles[a]
+        let x: fixed64 = if way == 0 then 1 else 18
+        own.at = (x, 0, x * c.y / c.x + 0.05)
+        var was: fixed64 = 0
+        var air: u32 = 0
+        for i in 0..hz * 2 {
+          if i == hz { was = own.at.x }
+          Bodies.move(
+            own = &own,
+            style = Bodies.Style(),
+            wish = Bodies.Wish(way = (if way == 0 then 1 else -1, 0)),
+            ticks_per_second = hz,
+            feel = (at, by, thin) { slope(c = c, at = at, by = by, thin = thin) },
+            deep = (at) { -1 },
+          )
+          if i > hz / 10 and not own.stands { air += 1 }
+        }
+        abs(abs(own.at.x - was) - 5) < 0.02
+        air == 0
+      }
+    }
+  }
+}
+
+example {
+  // Down the steepest one with 15 m/s, at 30 ticks a second, it still keeps the ground.
+  let own = stack(Bodies.Body)
+  let c = angles[3]
+  own.at = (25, 0, 25 * c.y / c.x)
+  for i in 0..40 {
+    Bodies.move(
+      own = &own,
+      style = Bodies.Style(),
+      wish = Bodies.Wish(way = (-1, 0), quick = 3),
+      ticks_per_second = 30,
+      feel = (at, by, thin) { slope(c = c, at = at, by = by, thin = thin) },
+      deep = (at) { -1 },
+    )
+    own.stands
+  }
+}
+
+example {
+  // Kerbs of every height up to a step are walked over, up and down, and at the same pace. A higher one is a wall.
+  for hz in rates {
+    for k in 0u32..6 {
+      let high: fixed64 in 0..=60 = 0.05 + fixed64(k) * 0.07
+      let own = stack(Bodies.Body)
+      own.at = (-3, 0, 0)
+      let kerb = Box(at = (0, 0, high / 2), half = (1, 5, high / 2))
+      var top: fixed64 = 0
+      for _ in 0..2 * hz {
+        walks(own = &own, way = (1, 0), quick = 1, hz = hz, b = kerb)
+        top = max(top, own.at.z)
+      }
+      if high <= 0.3 {
+        abs(top - high) < 0.001
+        own.at.x > 6.65 and own.at.z < 0.001 and own.stands
+      } else {
+        top < 0.001 and own.at.x < -1.29
+      }
+    }
+  }
+}
+
+// Stairs of ten steps, each 0.17 m high and 0.28 m deep.
+fn stairs(
+  at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+  by: fixed64x3 in -Touches.longest..=Touches.longest,
+  thin: bool,
+) -> Touches.Touch {
+  var t = boxed(b = flat, at = at, by = by, thin = thin)
+  for i in 0u32..10 {
+    let high: fixed64 in 0..=60 = (fixed64(i) + 1) * 0.17
+    t = t.nearer(
+      b = boxed(
+        b = Box(at = (fixed64(i) * 0.28 + 10, 0, high / 2), half = (10, 2, high / 2)),
+        at = at,
+        by = by,
+        thin = thin,
+      ),
+    )
+  }
+  return t
+}
+
+example {
+  for hz in rates {
+    for way in 0..2 {
+      let own = stack(Bodies.Body)
+      own.at = if way == 0 then (-1, 0, 0) else (6, 0, 1.7)
+      var air: u32 = 0
+      for _ in 0..hz * 2 {
+        Bodies.move(
+          own = &own,
+          style = Bodies.Style(),
+          wish = Bodies.Wish(way = (if way == 0 then 1 else -1, 0), speed = 3),
+          ticks_per_second = hz,
+          feel = (at, by, thin) { stairs(at = at, by = by, thin = thin) },
+          deep = (at) { -1 },
+        )
+        if not own.stands { air += 1 }
+      }
+      air == 0
+      if way == 0 { own.at.x > 4.6 and abs(own.at.z - 1.7) < 0.001 } else { own.at.x < 0.4 }
+    }
+  }
+}
+
+example {
+  // It rides a cart that goes with 2 m/s, and jumps on it and comes down in the same place on it.
+  for hz in rates {
+    for jumps in 0..2 {
+      let own = stack(Bodies.Body)
+      own.at = (0.5, 0, 1)
+      for t in 0..hz * 2 {
+        let cart = Box(at = (fixed64(t + 1) * 2 / hz, 0, 0.5), half = (1.5, 1.5, 0.5), goes = (fixed64(2) / hz, 0, 0))
+        Bodies.move(
+          own = &own,
+          style = Bodies.Style(),
+          wish = Bodies.Wish(pressed = jumps == 1 and t == hz / 2, held = true),
+          ticks_per_second = hz,
+          feel = (at, by, thin) { boxed(b = cart, at = at, by = by, thin = thin) },
+          deep = (at) { -1 },
+        )
+      }
+      own.stands
+      Vectors.distance(a = own.at, b = (4.5, 0, 1)) < 0.05
+    }
+  }
+}
+
+example {
+  // A lift goes up with 1 m/s and down again, with it on top.
+  for hz in rates {
+    let own = stack(Bodies.Body)
+    own.at = (0, 0, 1)
+    for t in 0..hz * 2 {
+      let goes = if t < hz then fixed64(1) / hz else -fixed64(1) / hz
+      let high = if t < hz then 1 + fixed64(t + 1) / hz else 3 - fixed64(t + 1) / hz
+      let lift = Box(at = (0, 0, high - 0.5), half = (1.5, 1.5, 0.5), goes = (0, 0, goes))
+      walks(own = &own, way = (0, 0), quick = 1, hz = hz, b = lift)
+      own.stands and abs(own.at.z - high) < 0.02
+    }
+  }
+}
+
+example {
+  // A wall that comes with 1 m/s shoves whoever stands there.
+  for hz in rates {
+    let own = stack(Bodies.Body)
+    own.at = (2, 0, 0)
+    for t in 0..2 * hz {
+      let from: fixed64x3 = (fixed64(t) / hz, 0, 1.5)
+      let to: fixed64x3 = (fixed64(t + 1) / hz, 0, 1.5)
+      own.at = clamp(
+        own.at
+            + Touches.shoved(
+              result = Sweeps.sweep_moving(
+                solid = .box((1, 1.5, 1.5)),
+                from = Transforms.Transform(position = from),
+                to = Transforms.Transform(position = to),
+                at = own.at + (0, 0, wide),
+                core = (0, 0, tall - 2 * wide),
+                radius = wide,
+                by = (0, 0, 0),
+                since = 0,
+              ),
+            ),
+        -4096,
+        4096,
+      )
+      walks(own = &own, way = (0, 0), quick = 1, hz = hz, b = Box(at = to, half = (1, 1.5, 1.5)))
+    }
+    abs(own.at.x - 3.3) < 0.02
+  }
+}
+
+example {
+  // Ten blocks on each other, of which one stands out by up to 20 cm. Hands get up over it.
+  for hz in rates {
+    for out in 0u32..5 {
+      let own = stack(Bodies.Body)
+      own.at = (1.2, 0, 0)
+      var top: fixed64 = 0
+      for _ in 0..hz * 5 {
+        Bodies.move(
+          own = &own,
+          style = Bodies.Style(),
+          wish = Bodies.Wish(way = (1, 0), stick = (0, 1)),
+          ticks_per_second = hz,
+          feel = (at, by, thin) {
+            var t = boxed(b = flat, at = at, by = by, thin = thin)
+            for i in 0u32..10 {
+              let x = if i == 5 then 3 - fixed64(out) / 20 else 3fixed64
+              t = t.nearer(
+                b = boxed(
+                  b = Box(at = (x, 0, fixed64(i) + 0.5), half = (1, 3, 0.5), grips = true),
+                  at = at,
+                  by = by,
+                  thin = thin,
+                ),
+              )
+            }
+            t
+          },
+          deep = (at) { -1 },
+        )
+        top = max(top, own.at.z)
+      }
+      top > 9.9
+    }
+  }
+}
+
+example {
+  // Along a wall that it runs into at an angle it keeps the speed along it, and has none into it.
+  for hz in rates {
+    let own = stack(Bodies.Body)
+    let wall = Box(at = (3, 0, 1.5), half = (1, 50, 1.5))
+    for _ in 0..hz { walks(own = &own, way = (0.7, 0.7), quick = 1, hz = hz, b = wall) }
+    abs(own.at.x - 1.7) < 0.01
+    own.at.y > 3.2
+    own.walker.velocity.x < 0.01 and own.walker.velocity.y > 3.49
+  }
+}
+
+example {
+  // Under a low ceiling a jump ends there and does not hang.
+  for hz in rates {
+    let own = stack(Bodies.Body)
+    var top: fixed64 = 0
+    var ticks: u32 = 0
+    for t in 0..hz {
+      Bodies.move(
+        own = &own,
+        style = Bodies.Style(),
+        wish = Bodies.Wish(pressed = t == 0, held = true),
+        ticks_per_second = hz,
+        feel = (at, by, thin) {
+          let roof = Box(at = (0, 0, 2.75), half = (2, 2, 0.5))
+          boxed(b = flat, at = at, by = by, thin = thin).nearer(b = boxed(b = roof, at = at, by = by, thin = thin))
+        },
+        deep = (at) { -1 },
+      )
+      top = max(top, own.at.z)
+      if not own.stands { ticks += 1 }
+    }
+    abs(top - 0.5) < 0.001
+    fixed64(ticks) / hz < 0.35
+  }
+}
+
+// Off the edge of a lift that sinks, behind a wall that draws away: where it is after a second if it presses in the tick
+// [presses], and the last tick in which it stood.
+fn leaves(presses: u32) -> fixed64x4 {
+  var own = Bodies.Body(at = (0, 0, 9))
+  let kept = stack(Regrets.Regret(Bodies.Body, Bodies.Wish, 24))
+  var last: u32 = 0
+  var is_off = false
+  for t in 0u32..60 {
+    own = Bodies.act(
+      own = own,
+      kept = &kept,
+      style = Bodies.Style(leap = Leaps.Style(early = 0, late = 0)),
+      wish = Bodies.Wish(way = (1, 0), pressed = t == presses, held = t >= presses),
+      grace = 6,
+      ticks_per_second = 60,
+      feel = (at, by, thin, ago) {
+        let now = fixed64(t) + 1 - ago
+        let lift = Box(at = (0, 0, 8.5 - now / 20), half = (1.8, 2, 0.5), goes = (0, 0, -0.05))
+        let wall = Box(at = (2 + now / 20, 0, 9), half = (1, 9, 9))
+        boxed(b = lift, at = at, by = by, thin = thin).nearer(b = boxed(b = wall, at = at, by = by, thin = thin))
+      },
+      deep = (at, ago) { -1 },
+    ).now
+    if not own.stands { is_off = true }
+    if not is_off { last = t }
+  }
+  return (own.at, last)
+}
+
+example {
+  // A press that comes late ends where one in time does, for [Bodies.act] says how long ago it asks.
+  let last = clamp(leaves(presses = 999).w, 0, 50)
+  last > 5
+  let first = u32(floor(last)) + 1
+  let best = leaves(presses = first)
+  for late in 1u32..=6 { leaves(presses = first + late) == best }
+}
+
+const steeps: [fixed64x2 in 0..=1] = [(0.68200, 0.73135), (0.64279, 0.76604), (0.5, 0.86603), (0.34202, 0.93969)]
+
+example {
+  // On slopes of 47, 50, 60 and 70 degrees nobody stands: whoever is on one slides off, and running takes nobody up.
+  for a in 0u32..4 {
+    for hz in rates {
+      for way in 0..2 {
+        let own = stack(Bodies.Body)
+        let c = steeps[a]
+        let x: fixed64 = if way == 0 then 3 else -1
+        own.at = (x, 0, if way == 0 then x * c.y / c.x + wide / c.x - 0.28 else 0)
+        for i in 0..hz * 2 {
+          Bodies.move(
+            own = &own,
+            style = Bodies.Style(),
+            wish = Bodies.Wish(way = (fixed64(way), 0)),
+            ticks_per_second = hz,
+            feel = (at, by, thin) { slope(c = c, at = at, by = by, thin = thin) },
+            deep = (at) { -1 },
+          )
+        }
+        own.stands
+        own.at.z < 0.05
+      }
+    }
+  }
+}
