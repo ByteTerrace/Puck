@@ -221,6 +221,8 @@ export positional fn feed(v: &Receiver, bytes: [u8], why: &GitTroubles.Trouble) 
   return v.work(false, &why)
 }
 
+example { Limits().most_bytes == (8u64 << 30) }
+
 // Works on what has come. Until [is_all], only on what has its end among it.
 positional fn work(v: &Receiver, is_all: bool, why: &GitTroubles.Trouble) -> bool {
   let before = v.from
