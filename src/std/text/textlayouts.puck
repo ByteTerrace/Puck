@@ -779,7 +779,7 @@ property(
     wrap(n += 1)
   }
   if run.count != n or took.lines != lines or took.missing != missing or took.end != .whole { return false }
-  if took.left != wrap(left) or took.right != wrap(right) { return false }
+  if took.left != left or took.right != right { return false }
   if took.top != wrap(800 - up) or took.bottom != wrap(-200 - below - up) { return false }
 
   return true
