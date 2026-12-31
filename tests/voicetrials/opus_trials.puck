@@ -84,7 +84,7 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 20) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   if not own.decoder.open(rate = rate, channels = channels) { return 2 }
   let packets = Os.open_read(path = address(from))
   let _ = Os.remove(path = address(to))
@@ -135,7 +135,7 @@ positional fn lose(
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 20) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   if not own.decoder.open(rate = rate, channels = channels) { return 2 }
   let packets = Os.open_read(path = address(from))
   let missing = Os.open_read(path = address(losses))
@@ -189,7 +189,7 @@ positional fn encode(from: [u8; 1024], to: [u8; 1024], ask: Ask) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 20) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let e = &own.encoder
   if not e.open(rate = ask.rate, channels = ask.channels, use = ask.use) { return 2 }
   e.set(how = ask.how)

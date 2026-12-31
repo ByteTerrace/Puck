@@ -91,7 +91,9 @@ positional fn ec_laplace_encode_p0(enc: &OpusCoder.Coder, given_value: i32, p0: 
     let icdf = stack([u16; 8])
     icdf[0] = max(7, decay)
     for i in 1..7 {
-      icdf[i] = wrap(max(wrap(7 - i), wrap(icdf[i - 1] * i32(decay)) >> 15))
+      // As libopus has it, the product keeps its low 32 bits.
+      let product: i32 = wrap(i64(icdf[i - 1]) * i64(decay))
+      icdf[i] = wrap(max(wrap(7 - i), product >> 15))
     }
     icdf[7] = 0
     wrap(value -= 1)
@@ -116,7 +118,9 @@ positional fn ec_laplace_decode_p0(dec: &OpusCoder.Coder, p0: u16, decay: u16) -
     let icdf = stack([u16; 8])
     icdf[0] = max(7, decay)
     for i in 1..7 {
-      icdf[i] = wrap(max(wrap(7 - i), wrap(icdf[i - 1] * i32(decay)) >> 15))
+      // As libopus has it, the product keeps its low 32 bits.
+      let product: i32 = wrap(i64(icdf[i - 1]) * i64(decay))
+      icdf[i] = wrap(max(wrap(7 - i), product >> 15))
     }
     icdf[7] = 0
     var value: i32 = 1

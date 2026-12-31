@@ -147,7 +147,7 @@ export positional fn control_snr(ps_enc_c: &SilkStates.EncoderState, given_targe
   if id <= 0 {
     ps_enc_c.snr_d_b_q7 = 0
   } else {
-    ps_enc_c.snr_d_b_q7 = wrap(i32(snr_table[id]) * 21)
+    ps_enc_c.snr_d_b_q7 = wrap(i32(snr_table[id] else 0) * 21)
   }
   return 0
 }

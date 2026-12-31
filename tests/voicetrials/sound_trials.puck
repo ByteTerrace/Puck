@@ -93,7 +93,7 @@ entry(start: ptr) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   Spectra.begin(&own.turns)
   if kept[0][0] == 't' {
     let whole = read(kept[1], &own.spoken) / block

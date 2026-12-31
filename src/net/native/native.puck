@@ -147,7 +147,7 @@ fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 2 }
   let f = stack(FileSystem.File)
   let why = stack(SystemErrors.Failure)
-  if FileSystem.open(&f, own, .reads, why) {
+  if FileSystem.open(&f, own, .reads, &why) {
     store(u64, to, f.number)
     return 0
   }
@@ -161,7 +161,7 @@ fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 2 }
   let how = FileSystem.How(over = .nothing, rights = .private)
   let why = stack(SystemErrors.Failure)
-  if FileSystem.write(own, text(bytes, count), .stored, how, why) { return 0 }
+  if FileSystem.write(own, text(bytes, count), .stored, how, &why) { return 0 }
   store(u32, code, why.code)
   note(why.code)
   return if why.kind == .there_already then 1 else 2
@@ -169,7 +169,7 @@ fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
 
 fn size_of(file: u64) -> i64 {
   let why = stack(SystemErrors.Failure)
-  let count = FileSystem.size_of(&stack(file_of(file)), why) else {
+  let count = FileSystem.size_of(&stack(file_of(file)), &why) else {
     note(why.code)
     return -1
   }
@@ -179,7 +179,7 @@ fn size_of(file: u64) -> i64 {
 fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
   let to = &space_at(bytes, count)
   let why = stack(SystemErrors.Failure)
-  let got = FileSystem.read_at(&stack(file_of(file)), place, &to, why) else {
+  let got = FileSystem.read_at(&stack(file_of(file)), place, &to, &why) else {
     note(why.code)
     return -1
   }
@@ -189,7 +189,7 @@ fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
 fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
   let all = text(bytes, count)
   let why = stack(SystemErrors.Failure)
-  if not FileSystem.write_at(&stack(file_of(file)), place, all, why) {
+  if not FileSystem.write_at(&stack(file_of(file)), place, all, &why) {
     note(why.code)
     return -1
   }
@@ -208,7 +208,7 @@ fn move_file(from: ptr, to: ptr) -> u32 {
   let draft = Bytes.borrow_c_string(p = from) else { return 0 }
   let place = Bytes.borrow_c_string(p = to) else { return 0 }
   let why = stack(SystemErrors.Failure)
-  if FileSystem.move(draft, place, .stored, .anything, why) { return 1 }
+  if FileSystem.move(draft, place, .stored, .anything, &why) { return 1 }
   note(why.code)
   return 0
 }
@@ -218,7 +218,7 @@ fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
   let how = FileSystem.How(rights = .private)
   let own = Bytes.borrow_c_string(p = path) else { return 0 }
   let why = stack(SystemErrors.Failure)
-  if FileSystem.write(own, text(bytes, count), .stored, how, why) { return 1 }
+  if FileSystem.write(own, text(bytes, count), .stored, how, &why) { return 1 }
   note(why.code)
   return 0
 }

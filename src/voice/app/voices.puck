@@ -26,7 +26,7 @@ import Os
 import Pages
 import Painters
 import Parcels
-import Parts
+import Focus
 import Previews
 import Recorders
 import Scripts
@@ -43,7 +43,7 @@ struct Room {
   ui: Sights.Ui
   strip: Sights.Ui
   ring: Devices.Ring
-  mine: Parts.Parts                          // Only its table: what belongs to the person and to no part.
+  mine: Focus.Router                          // Only its table: what belongs to the person and to no part.
   keys: Keeps.Keep
   guests: Guests.Guests                      // The world that is in.
   looked: u64                                // When it was last looked for worlds that run here.
@@ -95,7 +95,7 @@ entry(start: ptr) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let words = stack([[u8; 1024]; 3])
   var folder: [u8] = Os.argument(start = start, index = 1, to = &words[0]) else ""
   let place = stack([u8; 1024])
@@ -166,19 +166,19 @@ positional fn begin_views(own: &Room) {
   v.sort = 2
   v.by = .mouse
   v.is_new = true
-  Parts.bind_as_usual(&own.mine)
+  Focus.bind_as_usual(&own.mine)
   // What lies where is the business of [Docks]. The table only has to know that there are two parts that can trade.
-  let two = stack([Parts.Part(id = 1, of = .view), Parts.Part(id = 2, of = .window, by_player = true)])
-  Parts.arrange(&own.mine, two)
+  let two = stack([Focus.Part(id = 1, of = .view), Focus.Part(id = 2, of = .window, by_player = true)])
+  Focus.arrange(&own.mine, two)
   own.first_part = 1
-  Parts.answers(
+  Focus.answers(
     &own.mine,
-    Parts.bit(.mute)
-        | Parts.bit(.deafen)
-        | Parts.bit(.talk)
-        | Parts.bit(.trade)
-        | Parts.bit(.arrange)
-        | Parts.bit(.back),
+    Focus.bit(.mute)
+        | Focus.bit(.deafen)
+        | Focus.bit(.talk)
+        | Focus.bit(.trade)
+        | Focus.bit(.arrange)
+        | Focus.bit(.back),
   )
 }
 
@@ -456,7 +456,7 @@ positional fn record(own: &Room) {
   var ahead = i64(min(here.hour, 23) * 3600 + min(here.minute, 59) * 60) - i64(now % 86400 / 60 * 60)
   if ahead > 14 * 3600 { ahead = ahead - 86400 } else if ahead < -12 * 3600 { ahead = ahead + 86400 }
   let own_time: i64 = max(i64(min(now, 1 << 37)) + ahead, 0)
-  let day = Dates.moment_of(u64(min(own_time, 1 << 37)))
+  let day = Dates.parts(Instants.utc_date(Instants.from_unix(min(own_time, 1 << 37))))
   var is_on = false
   Engines.take(&e.lock)
   for k in 0..100u32 {
@@ -682,7 +682,7 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   let g = &own.guests
   let now = Os.timer().nanoseconds
   // A button that is held long enough is a command without another event.
-  obey(&own, Parts.told_of(p = &own.mine, player = 0, from = own.ring.time_at(now), span = 1))
+  obey(&own, Focus.told_of(p = &own.mine, player = 0, from = own.ring.time_at(now), span = 1))
   for k in over_all { Guests.take_key(&g, &f, k.command, k.place, is_talking or v.world_there) }
   if f.hot != 0 {
     let hot = f.hot
@@ -791,9 +791,9 @@ positional fn talk_by_key(own: &Room) {
 positional fn hear(own: &Room) {
   let r = &own.ring
   let v = &own.ui
-  while r.read != r.written bound Devices.events_most + 1 {
-    let event = r.events[r.read % Devices.events_most]
-    wrap(r.read += 1)
+  while r.taken.value != r.written.read() bound Devices.events_most + 1 {
+    let event = r.events[r.taken.value % Devices.events_most]
+    r.taken.publish(wrap(r.taken.value + 1))
     match event.kind {
       key { key(&own, event.code, event.value, event.time) }
       text {
@@ -823,8 +823,8 @@ positional fn hear(own: &Room) {
         // same presses.
         let is_down = event.value != 0
         let control = 256 + u32(event.code & 31)
-        if Parts.takes(p = &own.mine, player = 0, control = control, down = is_down, time = event.time) {
-          obey(&own, Parts.told_of(p = &own.mine, player = 0, from = event.time, span = 1000))
+        if Focus.takes(p = &own.mine, player = 0, control = control, down = is_down, time = event.time) {
+          obey(&own, Focus.told_of(p = &own.mine, player = 0, from = event.time, span = 1000))
         } else if own.face.focused or own.script.is_on {
           pad(&own, event.code, is_down, event.time)
         }
@@ -964,8 +964,8 @@ positional fn key(own: &Room, code: u16, value: i32, time: u32) {
   if code == 56 or code == 100 { own.alt = down }
   // The table of the person stands above everything: no field and no part gets these.
   if value != 2 and code < Controls.most {
-    if Parts.takes(p = &own.mine, player = 0, control = code, down = down, time = time) {
-      let given = Parts.told_of(p = &own.mine, player = 0, from = time, span = 1000)
+    if Focus.takes(p = &own.mine, player = 0, control = code, down = down, time = time) {
+      let given = Focus.told_of(p = &own.mine, player = 0, from = time, span = 1000)
       obey(&own, given)
       return
     }
@@ -1027,7 +1027,7 @@ positional fn obey(own: &Room, given: Bindings.Given) {
   }
 }
 
-// Does what a command of the person says ([Parts.Mine]), whoever has the hands.
+// Does what a command of the person says ([Focus.Mine]), whoever has the hands.
 positional fn command(own: &Room, n: u32) {
   match n {
     4 { press(&own, Sights.Target(act = .mute)) }

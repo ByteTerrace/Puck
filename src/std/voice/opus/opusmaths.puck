@@ -268,7 +268,8 @@ export positional fn copy(to: &[T], from: [T], count: i32) where T in integer {
 /// Copies [count] numbers of [items] from [from] to [to] as they were before, also where the two overlap. Copies none
 /// if they do not all lie there.
 export positional fn move_within(items: &[T], to: i32, from: i32, count: i32) where T in integer {
-  let _ = Views.copy_within(items = &items, to = to, from = from, count = count)
+  if to < 0 or from < 0 or count < 0 { return }
+  Views.copy_within(items = &items, to = u64(to), from = u64(from), count = u64(count)) else { return }
 }
 
 /// Puts zeros into the first [count] of [to].

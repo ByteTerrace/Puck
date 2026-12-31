@@ -385,7 +385,7 @@ positional fn be_busy(folder: [u8], after: u64) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
-  let own = &room([Busy; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Busy; 1], &arena.source)[0] else { return 1 }
   let e = &own.engine
   if not Engines.open(&e, folder) { return 3 }
   if e.circle.name.count == 0 and (not Circles.begin(&e.circle, "Ada", 10, "") or not Engines.save(&e)) { return 4 }
@@ -541,7 +541,7 @@ entry(start: ptr) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let mine = Os.own_path(to = &words[0]) else { return 1 }
   own.folder_count = u32(min(length(first), 600))
   for i in 0..own.folder_count { own.folder[i] = first[i] else 0 }

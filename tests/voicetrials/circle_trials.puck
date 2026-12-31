@@ -63,7 +63,7 @@ entry(start: ptr) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let secret = stack([u8; Invitations.secret_bytes])
   let name = stack([u8; 16])
   let host = stack(Hpke.Pair)
@@ -560,7 +560,7 @@ positional fn files(own: &Room) {
 // ---- Who should not come in
 
 positional fn strangers(own: &Room, arena: &Arenas.Arena) {
-  let one = &room([Circles.Circle; 1], &arena.source)[0] else { return }
+  let one = &alloc([Circles.Circle; 1], &arena.source)[0] else { return }
   let before = people_of(own.all[0])
   for turn in 0..2 {
     one.has_invitation = true

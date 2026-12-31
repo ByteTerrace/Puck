@@ -8,6 +8,7 @@
 /// The module is raw because it calls functions by their addresses and takes messages.
 raw module Faces
 import Devices
+import GamepadModels
 import Gamepads
 import Instants
 import Os
@@ -593,7 +594,7 @@ positional fn read_pads(f: &Face, ring: &Devices.Ring) {
     if is_there != p.is_there {
       p.is_there = is_there
       p.packet = 0
-      let _ = ring.put(kind = .pad, code = 0, device = device, value = if is_there then 1 else 0, time = time)
+      let _ = ring.put(kind = .gamepad, code = u16(GamepadModels.Family.xbox), device = device, value = if is_there then 1 else 0, time = time)
     }
     if not is_there or s.packet == p.packet { continue }
     p.packet = s.packet

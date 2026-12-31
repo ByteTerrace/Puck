@@ -290,7 +290,7 @@ positional fn pitch_analysis_core(
   }
   var ccmax_new: i32
   for k in 0..length_d_srch {
-    d = d_srch[k]
+    d = d_srch[k] else { return 0 }
     for j in 0..nb_cbk_search {
       cc[j] = 0 else { return 0 }
       i = 0

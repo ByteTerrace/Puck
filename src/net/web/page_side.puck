@@ -198,7 +198,7 @@ fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 2 }
   let f = stack(FileSystem.File)
   let why = stack(SystemErrors.Failure)
-  if FileSystem.open(&f, own, .reads, why) {
+  if FileSystem.open(&f, own, .reads, &why) {
     store(u64, to, f.number)
     return 0
   }
@@ -211,7 +211,7 @@ fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 2 }
   let how = FileSystem.How(over = .nothing, rights = .private)
   let why = stack(SystemErrors.Failure)
-  if FileSystem.write(own, text(bytes, count), .visible, how, why) { return 0 }
+  if FileSystem.write(own, text(bytes, count), .visible, how, &why) { return 0 }
   store(u32, code, why.code)
   note(why.code)
   return if why.kind == .there_already then 1 else 2

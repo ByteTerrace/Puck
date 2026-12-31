@@ -70,7 +70,7 @@ entry(start: ptr) -> u32 {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
-  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let word = stack([u8; 1024])
   let folder = Os.argument(start = start, index = 1, to = &word) else { return 2 }
   let e = &own.engine
