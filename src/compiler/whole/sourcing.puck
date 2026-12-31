@@ -705,8 +705,9 @@ positional fn lies_said(p: &Program) -> [u8] {
 // say which one it is: `Rows(u8)` and `Rows(u32)` have both in common, and what is known of one does not hold for the
 // other.
 positional fn lie_said(p: &Program, t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
+  if p.digests.digests.count == 0 { p.digests.room.open(&p.room.from) }
   let said = stack(Lists.List(u8))
-  room.push_all(&said, Recalling.type_digest(&t, &p.room, &p.digests, one.type))
+  room.push_all(&said, Recalling.type_digest(&t, &p.digests, one.type))
   room.push(&said, u8(one.how))
   // Both are ways of 128 bits.
   for number in stack([one.view, one.source]) {
@@ -1583,6 +1584,8 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   let todo = stack(Lists.List(u32))
   let keys = stack(Lists.List([u8]))
   let made = stack(Recalling.Keys)
+  let has_keys = length(of) != 0 and made.begin(&by)
+  if not has_keys { of = "" }
   for n in 0..count {
     let key: [u8] = if length(of) == 0 or length(p.cache) == 0 then "" else Recalling.key(&c, &made, "check", of, n)
     if let store = &p.cache[0] {
@@ -1602,6 +1605,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     p.room.push(&todo, n)
     p.room.push(&keys, key)
   }
+  if has_keys { made.end() }
   let asked = stack(Vetting.Asked(
     effort = p.effort,
     types = p.types,

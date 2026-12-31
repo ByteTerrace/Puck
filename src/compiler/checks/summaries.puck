@@ -6,8 +6,10 @@
 module Summaries
 import Abodes
 import Core
+import Growable
 import Integers
 import Lists
+import Maps
 import Modules
 import Supplies
 import Types
@@ -363,7 +365,10 @@ export enum How: u8 {
 /// All that is known of that, for each type one chain: it is asked for every view that a function finds in a struct.
 export struct Shapes {
   rows: Lists.List(Lies)
-  heads: Lists.List(u32)  /// Of each type one more than the number of the first, or 0.
+  /// Of each type of which there is a row one more than the number of the first. Few types have one, and a process has
+  /// some ten thousands of types, of which each module has such a table.
+  heads: Maps.Map(u32, u32)
+  known: u64 = 0          // The [type_bit] of each of these, since nearly all that is asked is about none.
   /// The types that somebody asked about since this was last made 0, each by its [type_bit]. A summary that was made of
   /// what there is of a type has to be made again when that grows.
   asked: u64 = 0
@@ -374,8 +379,9 @@ export positional fn type_bit(type: u32) -> u64 { return u64(1) << (type % 64) }
 
 /// The first row of [type], as [row] takes it, or 0.
 export positional fn first(of: &Shapes, type: u32) -> u32 {
-  of.asked = of.asked | type_bit(type)
-  return of.heads.get(type) else 0
+  let bit = type_bit(type)
+  of.asked = of.asked | bit
+  return if of.known & bit == 0 then 0 else (of.heads.get(type) else 0)
 }
 
 /// The row [nth], counted from 1. [Lies.next] is the one behind it.
@@ -391,17 +397,16 @@ export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
     if had.view == made.view and had.source == made.source and had.how == made.how { return }
     nth = had.next
   }
-  while to.heads.count <= made.type and not room.short bound greatest(u32) { room.push(&to.heads, 0) }
   var one = made
   one.next = head
   room.push(&to.rows, one)
   // Whoever has the room asks it whether it was enough, and nobody goes on with half of this.
   if room.short { return }
-  to.heads.used()[made.type] = to.rows.count else { return }
+  to.known = to.known | type_bit(made.type)
+  if not Growable.put(into = &to.heads, key = made.type, value = to.rows.count, from = &room.from) { room.mark_short() }
 }
 
 /// Has [to], which holds nothing, hold what [of] does, in memory of [room].
 export positional fn copy(to: &Shapes, of: &Shapes, room: &Supplies.Supply) {
-  room.push_all(&to.rows, of.rows.used())
-  room.push_all(&to.heads, of.heads.used())
+  for one in of.rows.used() { to.note(&room, one) }
 }
