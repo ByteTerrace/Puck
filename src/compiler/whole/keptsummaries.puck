@@ -7,7 +7,7 @@
 ///     if length(had) == 0 { KeptSummaries.keep(&c, cache, key, learned) }
 ///
 /// **The key** has all that they hang on: the compiler, how hard the check looks, all tokens of the module with its
-/// bodies ([Recalling.tokens]), the stamps of the modules that it names, which have what the summaries of their
+/// bodies ([Recalling.whole]), the stamps of the modules that it names, which have what the summaries of their
 /// functions say and the stamps of those that they name, the files beside it, and what those that it sees learned of
 /// where views lie. A comment is in none of these, nor is a body of another module as long as what its summary says
 /// stays the same.
