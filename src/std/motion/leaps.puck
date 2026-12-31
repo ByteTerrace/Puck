@@ -1,0 +1,167 @@
+/// How a body jumps and falls, said in what one sees: how high, in how long, and how forgiving. The speeds follow, and
+/// they lead as high at 30 ticks a second as at 240.
+module Leaps
+
+export const most_ticks = 240
+
+export struct Style {
+  height: fixed64 in 0..=64 = 1.6           /// The feet come so high while the jump is held,
+  up: fixed64 in 0.05..=4 = 0.34            /// in so many seconds.
+  hop: fixed64 in 0..=64 = 0.45             /// Let go at once it goes no higher than about this.
+  heavy: fixed64 in 0.1..=16 = 1.64         /// On the way down it is so many times as heavy.
+  sink: fixed64 in 0..=256 = 40             /// It falls no faster than that, in m/s.
+  early: fixed64 in 0..=1 = 0.1             /// A press so many seconds before the ground still counts,
+  late: fixed64 in 0..=1 = 0.1              /// and one so many after its edge.
+  more: u32 in 0..=8 = 0                    /// How often it can jump again in the air.
+}
+
+export struct Leap {
+  rise: fixed64 in -256..=256 = 0           /// How fast it goes up now.
+  is_held: bool = false                     /// The jump has been held since it began.
+  early: u32 in 0..=most_ticks = 0
+  late: u32 in 0..=most_ticks = 0
+  more: u32 in 0..=8 = 0
+}
+
+/// What it is asked for in a tick.
+export struct Press {
+  pressed: bool = false                     /// The button went down in this tick,
+  held: bool = false                        /// and it is down.
+  stands: bool = false                      /// The feet have ground,
+  wall: bool = false                        /// or there is a wall to jump off.
+  sink: fixed64 in 0..=256 = 256            /// It falls no faster than that now, as in a glide or along a wall.
+}
+
+/// One tick: the leap, how far up it wants to go in it, and whether a jump began.
+export struct Step { leap: Leap up: fixed64 jumps: bool }
+
+fn ticks_of(seconds: fixed64 in 0..=1, hz: u32 in 1..=most_ticks) -> u32 in 0..=most_ticks {
+  return round(seconds * hz)
+}
+
+/// How heavy it is as it rises, in m/s², and how fast it leaves the ground.
+export fn weight(style: Style) -> fixed64 in 0..=60000 {
+  return clamp(2 * style.height / (style.up * style.up), 0, 60000)
+}
+export fn launch(style: Style) -> fixed64 in 0..=256 { return clamp(2 * style.height / style.up, 0, 256) }
+
+/// One tick on.
+export fn step(l: Leap, style: Style, press: Press, ticks_per_second: u32 in 1..=most_ticks) -> Step {
+  let pressed = press.pressed
+  let held = press.held
+  let stands = press.stands
+  let sink = press.sink
+  var next = l
+  next.early = if pressed then max(ticks_of(seconds = style.early, hz = ticks_per_second), 1) else l.early
+  if stands {
+    next.late = max(ticks_of(seconds = style.late, hz = ticks_per_second), 1)
+    next.more = style.more
+    next.rise = max(next.rise, 0)
+  }
+  var jumps = false
+  if next.early != 0 and next.late != 0 and next.rise <= 0 {
+    jumps = true
+    next.late = 0
+  } else if next.early != 0 and press.wall {
+    jumps = true
+  } else if pressed and next.late == 0 and next.more != 0 {
+    jumps = true
+    next.more -= 1
+  }
+  if jumps {
+    next.early = 0
+    next.rise = launch(style = style)
+    next.is_held = true
+  }
+  if not held { next.is_held = false }
+  let g = weight(style = style)
+  let before = next.rise
+  if stands and not jumps {
+    next.rise = 0
+  } else {
+    // Let go it brakes hard, so that a tap is a hop.
+    let brakes = before > 0 and not next.is_held
+    let times = if brakes then style.height / clamp(style.hop, 0.01, max(style.height, 0.01))
+        else if before <= 0 then style.heavy
+        else 1fixed64
+    let to = before - g * times / ticks_per_second
+    next.rise = clamp(if brakes then max(to, 0) else to, -min(style.sink, sink), 256)
+  }
+  next.early = sat(next.early - 1)
+  if not stands or jumps { next.late = sat(next.late - 1) }
+  // The mean of both speeds, so that it comes as high at each tick rate.
+  return Step(leap = next, up = (before + next.rise) / (2 * ticks_per_second), jumps = jumps)
+}
+
+/// The head has met a ceiling, or the feet the ground.
+export fn stopped(l: Leap) -> Leap {
+  var there = l
+  there.rise = 0
+  there.is_held = false
+  return there
+}
+
+// How high a jump goes that is held for so many ticks, over a flat ground, and for how many ticks it is in the air.
+fn flight(style: Style, hz: u32 in 1..=most_ticks, ticks: u32) -> fixed64x2 {
+  var l = Leap()
+  var at: fixed64 = 0
+  var top: fixed64 = 0
+  var stands = true
+  for t in 0..2000u32 {
+    let s = l.step(
+      style = style,
+      press = Press(pressed = t == 0, held = t < ticks, stands = stands),
+      ticks_per_second = hz,
+    )
+    l = s.leap
+    at = clamp(at + s.up, -1000, 1000)
+    stands = at <= 0
+    if stands { return (top, fixed64(t + 1) / hz) }
+    top = max(top, at)
+  }
+  return (top, 0)
+}
+
+const some_rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+example {
+  for hz in some_rates {
+    let whole = flight(style = Style(), hz = hz, ticks = 1000)
+    abs(whole.x - 1.6) < 0.02
+    // A tap of a thirtieth of a second comes as high at each rate, and is a good deal less than the whole.
+    let tap = flight(style = Style(), hz = hz, ticks = max(hz / 30, 1))
+    abs(tap.x - 0.655) < 0.05
+    // Whatever a hop is said to be, it is no higher than the whole.
+    flight(style = Style(height = 1, hop = 2), hz = hz, ticks = 1).x < 1.01
+  }
+  // However hard it brakes, it stops and does not shoot down.
+  Leap(rise = 9).step(style = Style(hop = 0.02), press = Press(), ticks_per_second = 30).leap.rise == 0
+  // Two more jumps in the air are two and no third.
+  var m = Leap()
+  m = m.step(style = Style(more = 2), press = Press(stands = true), ticks_per_second = 60).leap
+  for _ in 0..10 { m = m.step(style = Style(more = 2), press = Press(), ticks_per_second = 60).leap }
+  var jumps: u32 = 0
+  for _ in 0..5 {
+    let s = m.step(style = Style(more = 2), press = Press(pressed = true, held = true), ticks_per_second = 60)
+    m = s.leap
+    if s.jumps { jumps = jumps + 1 }
+  }
+  jumps == 2
+  // A press too early by five ticks, and one late by five, jump.
+  var l = Leap()
+  l = l.step(style = Style(), press = Press(pressed = false, held = false, stands = true), ticks_per_second = 60).leap
+  for _ in 0..4 {
+    l = l.step(
+      style = Style(),
+      press = Press(pressed = false, held = false, stands = false),
+      ticks_per_second = 60,
+    ).leap
+  }
+  l.step(style = Style(), press = Press(pressed = true, held = true, stands = false), ticks_per_second = 60).jumps
+  var e = Leap()
+  e = e.step(style = Style(), press = Press(pressed = true, held = true, stands = false), ticks_per_second = 60).leap
+  for _ in 0..4 {
+    e = e.step(style = Style(), press = Press(pressed = false, held = true, stands = false), ticks_per_second = 60).leap
+  }
+  e.step(style = Style(), press = Press(pressed = false, held = true, stands = true), ticks_per_second = 60).jumps
+}

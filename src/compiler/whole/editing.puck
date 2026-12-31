@@ -689,10 +689,10 @@ positional fn tell(e: &Work, m: &Shell.Shell, checked: [bool], wrong: [u8]) {
     if not e.own.is_edited(k) { continue }
     let was = t.sources.get(k) else { continue }
     let now = (e.own.next[k] else Symbols.Source()).text
-    let changes = stack(Lists.List(LineDiffs.Change))
-    LineDiffs.find(&m.room, was.text, now, &changes)
     m.room.push_all(&to, m.room.joined([was.path, "\n"]))
-    LineDiffs.put(&m.room, was.text, now, changes.used(), &to)
+    if not put_differences(&m.room, was.text, now, &to) {
+      Refactors.say("The system gives no memory to show the lines that differ; the files are written", "", "")
+    }
     files += 1
   }
   m.room.push_all(&to, wrong)
@@ -730,6 +730,21 @@ positional fn tell(e: &Work, m: &Shell.Shell, checked: [bool], wrong: [u8]) {
     )
   }
   Shell.say(to.used())
+}
+
+// Appends the lines that differ between two texts of a source, as `diff -U0` does. Returns `false` if the system gives
+// no memory.
+positional fn put_differences(room: &Supplies.Supply, was: [u8], now: [u8], to: &Lists.List(u8)) -> bool {
+  let a = LineDiffs.lines(ended(&room, was), &room)
+  let b = LineDiffs.lines(ended(&room, now), &room)
+  let edits = LineDiffs.changes(a, b, &room) else { return false }
+  LineDiffs.put(a, b, edits, &to, &room)
+  return not room.short
+}
+
+// To an author, whether the last line of a source has its end is no difference, so it gets one.
+positional fn ended(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  return if text == "" or Texts.ends_with(text = text, end = "\n") then text else room.joined([text, "\n"])
 }
 
 // Says of each declaration in the text of [one] the code that it has in the file that was written.
@@ -828,4 +843,25 @@ example {
   // Who leaves the code out gets it with the refusal, so that is no fault of the form.
   wrong_with(&b, "=== replace Shop.price\n") == ""
   wrong_with(&b, "=== add before Shop.price 4f0c21ab\n") == ""
+}
+
+positional fn differs(b: &Bench, was: [u8], now: [u8], want: [u8]) -> bool {
+  let to = stack(Lists.List(u8))
+  return put_differences(&b.room, was, now, &to) and to.used() == want
+}
+
+example {
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 1 << 16]))
+  b.room.open(&b.arena.source)
+  differs(&b, "a\nb\n", "a\nb\n", "")
+  differs(&b, "", "", "")
+  differs(&b, "a\nb", "a\nb\n", "")
+  differs(&b, "a\nb", "a\nc", "@@ -2 +2 @@\n-b\n+c\n")
+  differs(&b, "a\r\nb\r\n", "a\r\nc\r\n", "@@ -2 +2 @@\n-b\r\n+c\r\n")
+  differs(&b, "a\r\n", "a\n", "@@ -1 +1 @@\n-a\r\n+a\n")
+  differs(&b, "", "a\nb", "@@ -0,0 +1,2 @@\n+a\n+b\n")
+  differs(&b, "a\nb\n", "", "@@ -1,2 +0,0 @@\n-a\n-b\n")
+  differs(&b, "\n", "", "@@ -1 +0,0 @@\n-\n")
+  differs(&b, "f {\n}\n\nh {\n}\n", "f {\n}\n\ng {\n}\n\nh {\n}\n", "@@ -3,0 +4,3 @@\n+g {\n+}\n+\n")
 }

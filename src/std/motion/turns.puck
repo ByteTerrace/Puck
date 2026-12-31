@@ -1,0 +1,33 @@
+/// The turn of a body or a camera over the ground, which counts on and never wraps, so that it can be drawn between two
+/// ticks. It is in turns, 0 to the north and a quarter to the east. y goes to the south.
+module Turns
+import Angles
+
+/// The nearest way round from [from] to [to], from half a turn back to half a turn on.
+export fn nearest(from: fixed64, to: fixed64) -> fixed64 in -0.5..=0.5 {
+  let part: fixed64 in 0..1 = from_raw((raw(to) - raw(from) + raw(fixed64(0.5))) & greatest(u16)) else { return 0 }
+  return clamp(part - 0.5, -0.5, 0.5)
+}
+
+example {
+  nearest(from = 3.9, to = 0.1) == nearest(from = -0.1, to = 0.1)
+  abs(nearest(from = 0.1, to = 0.9) + 0.2) < 0.0001
+}
+
+/// The way that one looks who has turned so far.
+export fn facing(turn: fixed64) -> unit64x2 {
+  let part: fixed64 in 0..1 = from_raw(raw(turn) & greatest(u16)) else { return (0, -1) }
+  let s = Angles.sincos(turns = unit64(part))
+  return (s.x, -s.y)
+}
+
+/// Which turn looks along [way], and `none` for no way.
+export fn along(way: fixed64x2 in -65536..=65536) -> fixed64? {
+  let angle = Angles.from_vector(v = (-way.y, way.x)) else { return none }
+  return fixed64(angle)
+}
+
+example {
+  facing(turn = 0) == (0, -1) and facing(turn = 0.25) == (1, 0)
+  abs((along(way = (3, 0)) else 9) - 0.25) < 0.0001
+}

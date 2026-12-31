@@ -56,7 +56,7 @@
 /// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
 ///   asked with `icacls` or `stat`.
 /// - Whether the code of a long constant is given back once it has run, and what it was read in before the next one is
-///   read, by the memory that `--memory` tells.
+///   read, by the memory that `--memory` tells. And whether the proof of a long chain of comparisons keeps to little.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
@@ -159,6 +159,7 @@ fn command(start: ptr) -> u32 {
   try_ended(&r)
   try_rights(&r)
   try_answered(&r)
+  try_seven(&r)
   try_profile(&r)
   Console.write_number(r.good)
   Console.write(" held, ")
@@ -2786,6 +2787,32 @@ positional fn try_answered(r: &Run) {
   hold(&r, "the code of a constant is given back once it has run", one.code == 0 and most <= most_bodies, one.text)
   let work = told_memory(one.text, "  what reading and proving work in:") else greatest(u64)
   hold(&r, "  and what it was read in before the next one is read", one.code == 0 and work <= most_work, one.text)
+}
+
+// Seven numbers, each held against all behind it, and a function that ends where two are one. Behind each comparison the
+// walk of a proof knows of all before it that they are not so.
+const seven: [u8] = """
+module Seven
+export fn alike(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32) -> u32 {
+  if a == b or a == c or a == d or a == e or a == f or a == g { return 1 }
+  if b == c or b == d or b == e or b == f or b == g { return 2 }
+  if c == d or c == e or c == f or c == g { return 3 }
+  if d == e or d == f or d == g { return 4 }
+  return 0
+}
+example { alike(a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7) == 0 }
+"""
+
+// The most MiB that the proof of [seven] may work in.
+const most_proof: u64 = 32
+
+positional fn try_seven(r: &Run) {
+  write(&r, "seven/seven.puck", seven)
+  let words = stack(["check", path(&r, "seven"), "--cache-at", path(&r, "seven/kept"), "--cores", "1", "--memory"])
+  let one = said_of(&r, words)
+  let work = told_memory(one.text, "  what reading and proving work in:") else greatest(u64)
+  let is_so = one.code == 0 and work <= most_proof
+  hold(&r, "what a proof knows does not double with each comparison", is_so, one.text)
 }
 
 positional fn try_profile(r: &Run) {

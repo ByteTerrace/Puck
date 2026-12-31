@@ -110,6 +110,7 @@ export struct Held {
   lent: Lists.List(Lent)
   came: Came
   holds_plans: bool             // Whether the worlds and nodes were held against their modules.
+  is_ended: bool                // Whether only the syntax is told ([end_at_syntax]).
   messages: Lists.List(Message)
   unplaced: [u8]
   known: &[Known]               // By the units of the program.
@@ -178,10 +179,13 @@ export positional fn hold(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache
   let by = &system(&h)[0]
   p.keeps_names = true
   p.cache = cache
+  end_at_syntax(&h, "")
   let is_read = Sourcing.read(&p, true, own, &by)
   if not is_read { return stopped(&h, &watch, p.messages.used()) }
-  take_messages(&h, "")
-  h.unplaced = unplaced_of(&p)
+  if not h.is_ended {
+    take_messages(&h, "")
+    h.unplaced = unplaced_of(&p)
+  }
   let came = hold_plans(&h, own, cache, &watch)
   return if came == .whole then settled(&h) else came
 }
@@ -221,14 +225,31 @@ export positional fn look(
   var own = crew
   own.watch = u64(address(watch))
   p.cache = cache
+  end_at_syntax(&to, path)
   let is_read = Sourcing.read(&p, true, own, &by)
   if not is_read and not Crews.goes_on(own) { return ends(&to, .gave_way, "") }
   // Both are said of no place, so without this the text would look right.
   if p.goes_round or p.lacks_file { return ends(&to, .needs_whole, "") }
   if not is_read { return ends(&to, .failed, p.messages.used()) }
-  take_messages(&to, path)
-  to.unplaced = unplaced_of(&p)
+  if not to.is_ended {
+    take_messages(&to, path)
+    to.unplaced = unplaced_of(&p)
+  }
   return settled(&to)
+}
+
+// Where the syntax of a test is wrong, `puckc check` tells the syntax and nothing else, and so does [h]: its messages
+// of the file [path], or of all files for nothing, are taken here, in front of the reading. That still runs, so that
+// [names] and [worth] can be asked while somebody types a test.
+positional fn end_at_syntax(h: &Held, path: [u8]) {
+  let torn = Sourcing.torn_tests(&h.program)
+  if torn == "" { return }
+  Sourcing.end_at_syntax(&h.program)
+  take_messages(&h, path)
+  h.is_ended = true
+  h.unplaced = h.room.joined([
+    "puckc: the check ended at the syntax, which is wrong in a test of ", torn, ", so nothing else was judged\n"
+  ])
 }
 
 // Takes what the program of [h] says of the file [path], or of all files for nothing.
@@ -360,7 +381,7 @@ export positional fn unplaced(h: &Held) -> [u8] { return h.unplaced }
 /// file that nobody asked for, a world that was not held since something else is wrong, and before a check that came
 /// out [Came.whole] it is `false`, though no message says that something is wrong there.
 export positional fn is_right(h: &Held, path: [u8]) -> bool {
-  if h.came != .whole { return false }
+  if h.came != .whole or h.is_ended { return false }
   let p = &h.program
   if any(for one in h.messages.used() { one.path == path and not one.is_remark }) { return false }
   for k in 0..p.units.count {
