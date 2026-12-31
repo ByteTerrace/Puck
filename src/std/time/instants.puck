@@ -13,6 +13,8 @@ import TimesOfDay
 
 const seconds_of_day = TimesOfDay.seconds_of_day
 const nanoseconds_of_second = TimesOfDay.nanoseconds_of_second
+const milliseconds_of_second = 1000
+const nanoseconds_of_millisecond = nanoseconds_of_second / milliseconds_of_second
 const last_day = Dates.last_number
 // Behind the last second there is.
 const end_second: u64 = (last_day + 1) * seconds_of_day
@@ -34,6 +36,14 @@ export const last: Instant = Instant(second = end_second - 1, nanosecond = nanos
 export const first_unix: i64 = -62135596800
 /// The Unix second containing [last], the upper bound of [from_unix].
 export const last_unix: i64 = 253402300799
+/// The Unix millisecond at the start of year 1, the lower bound of [from_unix_milliseconds].
+export const first_unix_milliseconds: i64 = first_unix * milliseconds_of_second
+/// The Unix millisecond containing [last], the upper bound of [from_unix_milliseconds].
+export const last_unix_milliseconds: i64 = last_unix * milliseconds_of_second + (milliseconds_of_second - 1)
+/// The nanoseconds from the start of 1970 to [first], which are below zero: the lower bound of [unix_nanoseconds].
+export const first_unix_nanoseconds: i128 = i128(first_unix) * nanoseconds_of_second
+/// The nanoseconds from the start of 1970 to [last], the upper bound of [unix_nanoseconds].
+export const last_unix_nanoseconds: i128 = i128(last_unix) * nanoseconds_of_second + (nanoseconds_of_second - 1)
 
 /// Returns the moment at which it is [time] on [date] in UTC.
 export positional fn at_utc(date: Dates.Date, time: TimesOfDay.TimeOfDay) -> Instant {
@@ -76,6 +86,75 @@ export positional fn from_unix_nanoseconds(nanoseconds: u64) -> Instant {
 export positional fn unix_seconds(at: Instant) -> i64 in first_unix..=last_unix { return i64(at.second) - unix_start }
 
 property(seconds: i64 in first_unix..=last_unix) { unix_seconds(from_unix(seconds)) == seconds }
+
+/// Returns the start of a Unix millisecond from [first_unix_milliseconds] through [last_unix_milliseconds], as web
+/// pages, JSON and databases count them. Zero is midnight UTC on January 1, 1970. Negative counts go back from there.
+export positional fn from_unix_milliseconds(
+  milliseconds: i64 in first_unix_milliseconds..=last_unix_milliseconds,
+) -> Instant {
+  // Counted from [first], so that nothing below zero is divided.
+  let since_first: u64 = milliseconds - first_unix_milliseconds
+  return Instant(
+    second = since_first / milliseconds_of_second + seconds_of_day,
+    nanosecond = u32(since_first % milliseconds_of_second) * nanoseconds_of_millisecond,
+  )
+}
+
+workload(milliseconds: i64 in first_unix_milliseconds..=last_unix_milliseconds) { from_unix_milliseconds(milliseconds) }
+
+/// Returns the Unix millisecond containing [at], rounding down even before 1970. One nanosecond before the epoch gives
+/// -1.
+export positional fn unix_milliseconds(at: Instant) -> i64 in first_unix_milliseconds..=last_unix_milliseconds {
+  let since_first: u64 = (at.second - seconds_of_day) * milliseconds_of_second
+      + at.nanosecond / nanoseconds_of_millisecond
+  return i64(since_first) + first_unix_milliseconds
+}
+
+/// Returns the nanoseconds from the start of 1970 UTC to [at], below zero before it. An `i128` holds this for every
+/// moment there is, where a `u64` ends in 2554 and has nothing before 1970: narrow the result where one is wanted,
+/// which refuses what does not fit (`let count: u64 = at.unix_nanoseconds() else { .. }`). For a moment that
+/// [from_unix_nanoseconds] made it is the count that was given.
+export positional fn unix_nanoseconds(at: Instant) -> i128 in first_unix_nanoseconds..=last_unix_nanoseconds {
+  return i128(unix_seconds(at)) * nanoseconds_of_second + at.nanosecond
+}
+
+property(milliseconds: i64 in first_unix_milliseconds..=last_unix_milliseconds) {
+  let at = from_unix_milliseconds(milliseconds)
+  unix_milliseconds(at) == milliseconds
+  // The second and what is left of it, rounded down below zero too.
+  let seconds = (i128(milliseconds) - first_unix_milliseconds) / 1000 + first_unix
+  unix_seconds(at) == seconds and at.nanosecond == (i128(milliseconds) - seconds * 1000) * 1000000
+}
+
+property(at: Instant) {
+  let milliseconds = unix_milliseconds(at)
+  let start = from_unix_milliseconds(milliseconds)
+  // The millisecond holds the moment: it begins at or before it, and the next one begins behind it.
+  not is_before(at, start) and start.second == at.second and at.nanosecond - start.nanosecond < 1000000
+  unix_nanoseconds(at) == i128(unix_seconds(at)) * 1000000000 + at.nanosecond
+  unix_nanoseconds(start) == i128(milliseconds) * 1000000
+}
+
+property(nanoseconds: u64) {
+  unix_nanoseconds(from_unix_nanoseconds(nanoseconds)) == nanoseconds
+  unix_milliseconds(from_unix_nanoseconds(nanoseconds)) == nanoseconds / 1000000
+}
+
+example {
+  let epoch = from_unix(0)
+  from_unix_milliseconds(0) == epoch and unix_milliseconds(epoch) == 0 and unix_nanoseconds(epoch) == 0
+  from_unix_milliseconds(first_unix_milliseconds) == first and unix_milliseconds(first) == first_unix_milliseconds
+  unix_milliseconds(last) == last_unix_milliseconds
+  from_unix_milliseconds(last_unix_milliseconds) == Instant(second = last.second, nanosecond = 999000000)
+  unix_nanoseconds(first) == first_unix_nanoseconds and unix_nanoseconds(last) == last_unix_nanoseconds
+  first_unix_milliseconds == -62135596800000 and last_unix_milliseconds == 253402300799999
+  // One nanosecond before 1970 lies in the millisecond and in the second before it.
+  let before = epoch.minus(Durations.Duration(nanoseconds = 1)) else { return false }
+  unix_milliseconds(before) == -1 and unix_nanoseconds(before) == -1
+  from_unix_milliseconds(-1) == from_unix(-1).plus(Durations.milliseconds(999))
+  from_unix_milliseconds(1500).unix_seconds() == 1 and from_unix_milliseconds(-1500).unix_seconds() == -2
+  from_unix_milliseconds(-1500).nanosecond == 500000000
+}
 
 property(nanoseconds: u64) {
   let at = from_unix_nanoseconds(nanoseconds)
@@ -246,4 +325,32 @@ example {
 
 property(at: Instant, seconds: u64 in 0..=Durations.most_seconds) {
   at.plus_seconds(seconds) == at.plus(Durations.seconds(seconds))
+  at.minus_seconds(seconds) == at.minus(Durations.seconds(seconds))
+}
+
+/// Takes [seconds] whole seconds away from [at], preserving the fractional part, or returns `none` before [first]. Use
+/// this for counts too large to express in nanoseconds as a [Durations.Duration].
+export positional fn minus_seconds(at: Instant, seconds: u64) -> Instant? {
+  let start: u64 in seconds_of_day..end_second = i128(at.second) - seconds else { return none }
+  return Instant(second = start, nanosecond = at.nanosecond)
+}
+
+example {
+  let now = from_unix(0)
+  let long = Durations.most_seconds + 1
+  minus_seconds(from_unix(long), long) == now
+  let part = from_unix_nanoseconds(123456789)
+  minus_seconds(part.plus_seconds(long) else now, long) == part
+  minus_seconds(now, greatest(u64)) == none
+  minus_seconds(first, 0) == first and minus_seconds(first, 1) == none
+  minus_seconds(last, last_unix - first_unix) == Instant(second = first.second, nanosecond = last.nanosecond)
+  minus_seconds(last, last_unix - first_unix + 1) == none
+}
+
+property(at: Instant, seconds: u64) {
+  if let back = at.minus_seconds(seconds) {
+    back.plus_seconds(seconds) == at and back.nanosecond == at.nanosecond
+  } else {
+    i128(at.second) - seconds < first.second
+  }
 }

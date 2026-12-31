@@ -259,9 +259,12 @@ Which of two neighbours to take:
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole
   seconds since 1970 and `unix_seconds` rounds down to the containing second, even before 1970.
+  `from_unix_milliseconds` and `unix_milliseconds` do the same for the milliseconds of web pages and JSON, and
+  `unix_nanoseconds` gives every moment as an `i128`.
   [Durations](time/durations.puck) has lengths of elapsed time and readings of a timer. Use
-  `at.plus(Durations.hours(24))` for 24 hours later. A program gets moments from [Time.now](../system/time.puck)
-  and measures elapsed time with `Time.timer().since(start)`. Pass the moment to code that needs it.
+  `at.plus(Durations.hours(24))` for 24 hours later. Two lengths are compared with `is_shorter` and combined with
+  `longer_by`, `shorter_by` and `times`, which give `none` where no length holds the answer. A program gets moments
+  from [Time.now](../system/time.puck) and measures elapsed time with `Time.timer().since(start)`. Pass the moment to code that needs it.
   [TimeTexts](text/timetexts.puck) reads and writes calendar dates and RFC 3339 timestamps with an offset, writing UTC.
   For HTTP it writes IMF-fixdate and reads all three forms in years 1900 through 9999. Give `read_http` the current
   moment to resolve a two-digit year. A named time zone needs rules outside these modules.

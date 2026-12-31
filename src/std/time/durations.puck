@@ -9,6 +9,7 @@
 module Durations
 import TimesOfDay
 
+const nanoseconds_of_microsecond = 1000
 const nanoseconds_of_millisecond = 1000000
 const nanoseconds_of_second = TimesOfDay.nanoseconds_of_second
 
@@ -23,6 +24,8 @@ export struct Duration {
 export const most_seconds: u64 = greatest(u64) / nanoseconds_of_second
 /// The greatest whole count of milliseconds that fits in a [Duration].
 export const most_milliseconds: u64 = greatest(u64) / nanoseconds_of_millisecond
+/// The greatest whole count of microseconds that fits in a [Duration].
+export const most_microseconds: u64 = greatest(u64) / nanoseconds_of_microsecond
 
 /// The greatest whole count of minutes that fits in a [Duration].
 export const most_minutes: u32 = most_seconds / 60
@@ -30,6 +33,11 @@ export const most_minutes: u32 = most_seconds / 60
 export const most_hours: u32 = most_seconds / 3600
 /// The longest there is.
 export const longest: Duration = Duration(nanoseconds = greatest(u64))
+
+/// A length of [count] whole microseconds, from zero through [most_microseconds].
+export positional fn microseconds(count: u64 in 0..=most_microseconds) -> Duration {
+  return Duration(nanoseconds = count * nanoseconds_of_microsecond)
+}
 
 /// A length of [count] whole milliseconds, from zero through [most_milliseconds].
 export positional fn milliseconds(count: u64 in 0..=most_milliseconds) -> Duration {
@@ -57,16 +65,29 @@ export positional fn whole_milliseconds(of: Duration) -> u64 in 0..=most_millise
   return of.nanoseconds / nanoseconds_of_millisecond
 }
 
+/// Returns the microseconds of [of], without the part of one.
+export positional fn whole_microseconds(of: Duration) -> u64 in 0..=most_microseconds {
+  return of.nanoseconds / nanoseconds_of_microsecond
+}
+
 property(count: u64 in 0..=most_seconds) {
   seconds(count).whole_seconds() == count
   seconds(count).whole_milliseconds() == count * 1000
 }
 
-property(count: u64 in 0..=most_milliseconds) { milliseconds(count).whole_milliseconds() == count }
+property(count: u64 in 0..=most_milliseconds) {
+  milliseconds(count).whole_milliseconds() == count
+  milliseconds(count).whole_microseconds() == count * 1000
+}
+
+property(count: u64 in 0..=most_microseconds) { microseconds(count).whole_microseconds() == count }
 
 example {
   minutes(2) == seconds(120) and hours(24) == seconds(86400) and longest.whole_seconds() == most_seconds
-  longest.whole_milliseconds() == most_milliseconds
+  longest.whole_milliseconds() == most_milliseconds and longest.whole_microseconds() == most_microseconds
+  microseconds(0) == Duration() and microseconds(1000) == milliseconds(1)
+  microseconds(most_microseconds).nanoseconds == 18446744073709551000
+  Duration(nanoseconds = 999).whole_microseconds() == 0 and Duration(nanoseconds = 1000).whole_microseconds() == 1
 }
 
 /// What the timer showed. Two readings of one run of the machine can be compared. Alone, one says nothing.
@@ -125,4 +146,66 @@ property(count: u32 in 0..=most_hours) { hours(count).whole_seconds() == u64(cou
 property(of: Duration) {
   of.whole_seconds() == of.nanoseconds / nanoseconds_of_second
   of.whole_milliseconds() == of.nanoseconds / nanoseconds_of_millisecond
+  of.whole_microseconds() == of.nanoseconds / nanoseconds_of_microsecond
+}
+
+/// Whether [of] is shorter than [other].
+export positional fn is_shorter(of: Duration, other: Duration) -> bool { return of.nanoseconds < other.nanoseconds }
+
+/// Returns the shorter of [a] and [b].
+export positional fn shorter(a: Duration, b: Duration) -> Duration { return if is_shorter(b, a) then b else a }
+
+/// Returns the longer of [a] and [b].
+export positional fn longer(a: Duration, b: Duration) -> Duration { return if is_shorter(a, b) then b else a }
+
+/// Returns the length that is [more] longer than [of]: their sum. Returns `none` where that is longer than [longest],
+/// so that no length is cut without a word: `a.longer_by(b) else Durations.longest` is the sum that stays at the
+/// longest, for whoever wants that one. The deadline of a [Reading] ([plus]) stays at its end by itself, since a
+/// deadline that cannot be reached is still one.
+export positional fn longer_by(of: Duration, more: Duration) -> Duration? {
+  let sum: u64 = of.nanoseconds + more.nanoseconds else { return none }
+  return Duration(nanoseconds = sum)
+}
+
+/// Returns the length that is [less] shorter than [of]: what is left of it. Returns `none` where [less] is the longer
+/// one, as no length is below zero: `a.shorter_by(b) else Durations.Duration()` is what is left, or nothing.
+export positional fn shorter_by(of: Duration, less: Duration) -> Duration? {
+  let rest: u64 = of.nanoseconds - less.nanoseconds else { return none }
+  return Duration(nanoseconds = rest)
+}
+
+/// Returns [of] taken [count] times, or `none` where that is longer than [longest].
+export positional fn times(of: Duration, count: u64) -> Duration? {
+  let all: u64 = of.nanoseconds * count else { return none }
+  return Duration(nanoseconds = all)
+}
+
+property(a: Duration, b: Duration) {
+  let x = i128(a.nanoseconds)
+  let y = i128(b.nanoseconds)
+  a.is_shorter(b) == (x < y)
+  shorter(a, b).nanoseconds == min(x, y) and longer(a, b).nanoseconds == max(x, y)
+  if let sum = a.longer_by(b) { sum.nanoseconds == x + y } else { x + y > greatest(u64) }
+  if let rest = a.shorter_by(b) { rest.nanoseconds == x - y } else { x < y }
+}
+
+property(of: Duration, count: u64) {
+  let all = u256(of.nanoseconds) * count
+  if let made = of.times(count) { made.nanoseconds == all } else { all > greatest(u64) }
+}
+
+// What is added can be taken away again, and both ends of what a length can be.
+example {
+  let one = Duration(nanoseconds = 1)
+  let nothing = Duration()
+  seconds(2).longer_by(milliseconds(500)) == milliseconds(2500)
+  milliseconds(2500).shorter_by(seconds(2)) == milliseconds(500)
+  longest.longer_by(nothing) == longest and longest.longer_by(one) == none
+  longest.shorter_by(longest) == nothing and nothing.shorter_by(one) == none and one.shorter_by(one) == nothing
+  seconds(3).times(20) == minutes(1) and longest.times(1) == longest and longest.times(2) == none
+  one.times(greatest(u64)) == longest and longest.times(0) == nothing
+  one.is_shorter(longest)
+      and not one.is_shorter(one)
+      and shorter(one, longest) == one
+      and longer(one, longest) == longest
 }
