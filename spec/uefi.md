@@ -12,9 +12,14 @@ for it on x86-64 and on [ARM64](arm64.md). Each rule names the section that it r
 
 `puckc link <path>.. --platform uefi [--arch x86-64|arm64]` makes an application of the modules of the paths and
 those that they import (§2, §3). It reaches the firmware through the system table that its `entry` gets, and
-[`tests/processorsums`](../tests/processorsums/processorsums.puck) is such a program. There is no launcher, no node and
-no host of this system, so no world runs on it, and no module of [`src/system`](../src/system/README.md) is implemented
-for it.
+[`tests/processorsums`](../tests/processorsums/processorsums.puck) and
+[`tests/uefisystemtrials`](../tests/uefisystemtrials/uefisystemtrials.puck) are such programs. The UEFI target has
+[`src/system/uefi`](../src/system/README.md) (`Startup`, `Streams`, `Disk` over `MemoryFiles`, `Threads`, `Processes`),
+the launcher host ([`src/host/uefi/os.puck`](../src/host/uefi/os.puck) and
+[`src/host/uefi/firmware.puck`](../src/host/uefi/firmware.puck)), and the node (`os uefi` in
+[`src/os/uefi/node.puck`](../src/os/uefi/node.puck) with `Uefi`, `UefiUsb`, `UefiDatagramSockets`, and
+`SoftwareCard`). The launcher host currently targets x86-64; standalone UEFI applications link for both x86-64 and
+ARM64.
 
 A program for UEFI is refused where it imports a function of a library (`EXE03`), and where a chain of its calls takes
 more than the stack of a thread (`R008`, 16 MiB minus 64 KiB, with 8 MiB charged to a call into the firmware, as on
@@ -85,11 +90,16 @@ No document promises that.
 ## 4. Files in memory
 
 [`MemoryFiles`](../src/host/uefi/memoryfiles.puck) keeps files and folders in memory of who begins it, for a machine
-that writes to no disk. [`tests/memoryfiletrials`](../tests/memoryfiletrials/memoryfiletrials.puck) tries it under a
-system. Nothing on UEFI calls it.
+that writes to no disk. [`src/system/uefi/disk.puck`](../src/system/uefi/disk.puck) backs `Disk` with it, and
+[`src/host/uefi/os.puck`](../src/host/uefi/os.puck) uses it when a launcher boots over the network without `--volume`.
+[`tests/memoryfiletrials`](../tests/memoryfiletrials/memoryfiletrials.puck) tries it under a system.
 
 ## 5. Trying it
 
-No program for UEFI has been started by a firmware from this tree. `tests/processorsums` says on a machine or an
-emulator whether its processor does what the interpreter does: put its `.efi` where §2 names it on a FAT volume, and
-start the machine from that.
+`puckc run <world> --platform uefi` compiles the worlds with CPU shader stages, the `Uefi` node, and the UEFI host,
+lays out `<store>-uefi/EFI/BOOT/BOOTx64.EFI`, `arguments.txt`, and `/puck`, and boots it via `puckc emulate` (or
+`--emulator <command>`). Passing `--at 127.0.0.1:<port>` serves the boot medium, `/boot.ipxe`, and the unsigned `test`
+channel over HTTP while receiving UDP console lines on the same port. `puckc emulate <folder>` boots a FAT volume in
+`localhost/uefi-emulator:latest` (OVMF for x86-64, AAVMF for ARM64), and `puckc emulate --netboot --out <dir> -- <run
+args>` runs an HTTP netboot test inside the container. `puckc states --platform uefi` compares final world states
+against `spec/states.txt` and checks moving a store halfway between UEFI and the host in both directions.

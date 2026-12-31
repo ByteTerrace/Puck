@@ -26,6 +26,7 @@ import OneWorld
 import Os
 import Overwriting
 import Paths
+import Performing
 import ReplayFiles
 import Shell
 import Stores
@@ -70,6 +71,8 @@ positional fn stopped(m: &Shell.Shell) -> u32 {
 positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let keep = CommandLines.given(&typed, CommandLine.opt_keep)
   let only_one = CommandLines.given(&typed, CommandLine.opt_one)
+  let on_uefi = CommandLines.given(&typed, CommandLine.opt_platform_uefi)
+  let emulator = CommandLines.value(&typed, CommandLine.opt_emulator) else ""
   let names = stack(Lists.List(Shell.Path))
   for k in 0..typed.operands {
     let word = CommandLines.operand(&typed, k) else ""
@@ -119,6 +122,11 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "no folder of worlds/ with sources is called `", second = one.text, third = "`")
   }
   let whole = names.count == 0
+  let out = m.room.joined([home, "/out/states"])
+  if on_uefi {
+    m.shared = m.room.joined([out, "/cache"])
+    return compare_on_uefi(&m, home, folders.used(), m.room.joined([out, "/uefi"]), emulator, &wrong)
+  }
   let asked = OneWorld.Asked(reach = if whole then OneWorld.Reach.all else .these, names = names.used())
   if not OneWorld.has_plans(&m, &wrong, home, asked) {
     say_folder(&m)
@@ -127,7 +135,6 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return 1
   }
   let now = stack(Lists.List(Shell.Path))
-  let out = m.room.joined([home, "/out/states"])
   // All that follows has one build cache, whatever the folders of its stores, which each child run is told of: a plan is
   // made once and taken by each run with the same sources, and proofs and code of functions that two plans share are made
   // once. It begins empty, so the first world compiles from nothing. What comes behind it takes from the
@@ -507,6 +514,129 @@ positional fn keep_ends(m: &Shell.Shell, told: [u8], wrong: &Wrongs.Wrong, to: &
 // Whoever asks for the end with Ctrl+C means all the worlds, and one that ended early is no finding.
 positional fn ended() -> u32 {
   return Checkouts.refuse(first = "ended as asked, before every world was compared", second = "", third = "")
+}
+
+// Plays the worlds in [folders] on UEFI firmware and compares their final states against `spec/states.txt`, then tests
+// moving a store halfway between UEFI and this system in both directions.
+positional fn compare_on_uefi(
+  m: &Shell.Shell,
+  home: [u8],
+  folders: [Shell.Path],
+  out: [u8],
+  emulator: [u8],
+  wrong: &Wrongs.Wrong,
+) -> u32 {
+  let with_emulator = stack(["--platform", "uefi", "--emulator", emulator])
+  let more: [[u8]] = with_emulator[0..(if emulator == "" then 2 else 4)]
+  let now = stack(Lists.List(Shell.Path))
+  var is_whole = true
+  for folder in folders {
+    let mark = m.arena.mark()
+    let words = stack(Lists.List(Shell.Path))
+    m.room.push(&words, Shell.Path(text = folder.text))
+    for word in how { m.room.push(&words, Shell.Path(text = word)) }
+    m.room.push(&words, Shell.Path(text = out))
+    for word in more { m.room.push(&words, Shell.Path(text = word)) }
+    let told = stack(Lists.List(u8))
+    let code = Performing.play_watched(&m, words.used(), &told, null)
+    if Os.times_asked() != 0 { return ended() }
+    if code != 0 {
+      let _ = wrong.add(&m, [Paths.name_of(folder.text), " did not play to its end on UEFI"])
+      is_whole = false
+    } else {
+      keep_ends(&m, told.used(), &wrong, &now)
+    }
+    m.arena.reset(mark)
+  }
+  let file = m.room.joined([home, "/spec/states.txt"])
+  let states_text = m.read(file) else ""
+  var count: u32 = 0
+  for one in now.used() {
+    let world = Stores.world_of(one.text)
+    wrap(count += 1)
+    let was = find_state_line(states_text, world)
+    if was == one.text { continue }
+    if was == "" {
+      wrong.differs(&m, [world, " is new on UEFI: `", one.text, "`"])
+    } else {
+      wrong.differs(&m, [world, " ends on UEFI in another state: `", one.text, "`, not `", was, "`"])
+    }
+  }
+  let goes_on = moves(&m, folders, out, more, &wrong)
+  if Os.times_asked() != 0 { return ended() }
+  if wrong.differ != 0 or not is_whole or not goes_on {
+    wrong.say_again()
+    return 1
+  }
+  Shell.say("all ")
+  Shell.say_number(count)
+  Shell.say(" worlds end on UEFI in the state that spec/states.txt says\n")
+  return 0
+}
+
+// Finds the line for [world] in [states_text], or empty.
+positional fn find_state_line(states_text: [u8], world: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = states_text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if line == "" or (line[0] else '#') == '#' { continue }
+    if Stores.world_of(line) == world { return line }
+  }
+  return ""
+}
+
+// Plays the first world of [folders] in a store that changes its machine halfway, from UEFI to this system and from
+// this system to UEFI, and returns whether both end in the state of a run that never moved.
+positional fn moves(m: &Shell.Shell, folders: [Shell.Path], out: [u8], on_uefi: [[u8]], wrong: &Wrongs.Wrong) -> bool {
+  let folder = (folders[0] else Shell.Path(text = "")).text
+  if folder == "" { return true }
+  let never = held_uefi(&m, folder, m.room.joined([out, "/never-moved"]), "600", true, [], &wrong)
+  let from = m.room.joined([out, "/from-uefi"])
+  let to = m.room.joined([out, "/to-uefi"])
+  let _ = held_uefi(&m, folder, from, "300", true, on_uefi, &wrong)
+  let here = held_uefi(&m, folder, from, "300", false, [], &wrong)
+  let _ = held_uefi(&m, folder, to, "300", true, [], &wrong)
+  let there = held_uefi(&m, folder, to, "300", false, on_uefi, &wrong)
+  if Os.times_asked() != 0 { return false }
+  if never != "" and here == never and there == never {
+    Shell.say(
+      "a store that UEFI wrote goes on under this system, and one of this system on UEFI, to the state of a run that never moved\n",
+    )
+    return true
+  }
+  let name = Paths.name_of(folder)
+  if never == "" { return wrong.add(&m, [name, " did not play to tick 600 on this system"]) }
+  if here != never { let _ = wrong.add(&m, [name, " from UEFI to this system: `", here, "`, not `", never, "`"]) }
+  if there != never { let _ = wrong.add(&m, [name, " from this system to UEFI: `", there, "`, not `", never, "`"]) }
+  return false
+}
+
+// Plays [ticks] ticks of the world in [folder] with its store under [out], returning its final state line or empty.
+positional fn held_uefi(
+  m: &Shell.Shell,
+  folder: [u8],
+  out: [u8],
+  ticks: [u8],
+  is_fresh: bool,
+  more: [[u8]],
+  wrong: &Wrongs.Wrong,
+) -> [u8] {
+  let mark = m.arena.mark()
+  let all = stack(Lists.List(Shell.Path))
+  m.room.push(&all, Shell.Path(text = folder))
+  if is_fresh { m.room.push(&all, Shell.Path(text = "--fresh")) }
+  for word in stack(["--ticks", ticks, "--seed", "7", "--out", out]) { m.room.push(&all, Shell.Path(text = word)) }
+  for word in more { m.room.push(&all, Shell.Path(text = word)) }
+  let told = stack(Lists.List(u8))
+  var line: [u8] = ""
+  if Performing.play_watched(&m, all.used(), &told, null) == 0 {
+    let rest = stack(Texts.Cursor(rest = told.used()))
+    while length(rest.rest) > 0 bound greatest(u32) {
+      if let one = Stores.shortened(&m, rest.read_part('\n')) { line = wrong.kept.copy(one) }
+    }
+  }
+  m.arena.reset(mark)
+  return line
 }
 
 // What `puckc run` is given for the world in [folder], with its store under [out].

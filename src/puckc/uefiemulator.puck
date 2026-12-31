@@ -1,0 +1,458 @@
+/// Boots a folder or a network server under emulated UEFI firmware in podman (`spec/uefi.md` §5): `puckc emulate`.
+///
+/// Disk mode packages a folder into a FAT image with `mtools`, runs QEMU with EDK2 firmware (OVMF on x86-64, AAVMF on
+/// ARM64) inside the `localhost/uefi-emulator:latest` container without a network, streams the cleaned serial console
+/// to standard output and `<folder>-console.txt`, saves the final framebuffer to `<folder>/picture.ppm`, and copies
+/// `::puck` and `::console.txt` back to `<folder>`.
+///
+/// Network mode (`--netboot`) runs `puckc run --platform uefi --at 127.0.0.1:8080 --power-off` beside QEMU in the same
+/// container so OVMF fetches the launcher over HTTP from `10.0.2.2:8080` and runs with its store in memory.
+///
+/// The module is raw because [Os.run_program] takes C-string pointers.
+raw module UefiEmulator
+import Arenas
+import Checkouts
+import CommandLine
+import CommandLines
+import Lists
+import Os
+import Paths
+import Shell
+import Texts
+
+/// Container image that holds QEMU, EDK2 firmware (OVMF and AAVMF), mtools and Python 3.
+export const container_image: [u8] = "localhost/uefi-emulator:latest"
+
+/// Default timeout in seconds when `--seconds` is omitted.
+export const default_seconds: u64 = 60
+
+/// Default virtual CPU count when `--processors` is omitted.
+export const default_processors: u64 = 4
+
+/// Options for disk-booting a folder under emulated UEFI firmware.
+export struct DiskOrder {
+  arch: [u8] = ""
+  folder: [u8] = ""
+  seconds: u64 = default_seconds
+  cpu: [u8] = ""
+  processors: u64 = default_processors
+  usb: [u8] = ""
+  keys: [u8] = ""
+  mouse: [u8] = ""
+  unplug: [u8] = ""
+  plug: [u8] = ""
+}
+
+/// Runs `puckc emulate` from parsed command-line options. Returns the exit code.
+export positional fn emulate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  if CommandLines.given(&typed, CommandLine.opt_netboot) { return netboot(&m, &typed) }
+  let order = stack(DiskOrder(
+    arch = CommandLines.value(&typed, CommandLine.opt_arch) else "x86-64",
+    folder = CommandLines.operand(&typed, 0) else "",
+    seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else default_seconds,
+    cpu = CommandLines.value(&typed, CommandLine.opt_cpu) else "",
+    processors = CommandLines.number(&typed, CommandLine.opt_processors) else default_processors,
+    usb = CommandLines.value(&typed, CommandLine.opt_usb) else "",
+    keys = CommandLines.value(&typed, CommandLine.opt_keys) else "",
+    mouse = CommandLines.value(&typed, CommandLine.opt_mouse) else "",
+    unplug = CommandLines.value(&typed, CommandLine.opt_unplug) else "",
+    plug = CommandLines.value(&typed, CommandLine.opt_plug) else "",
+  ))
+  return boot_with(&m, &order)
+}
+
+/// Boots [folder] for [arch] (`x86-64` or `arm64`) with default emulator settings for at most [seconds].
+export positional fn boot_folder(m: &Shell.Shell, arch: [u8], folder: [u8], seconds: u64) -> u32 {
+  let order = stack(DiskOrder(arch = arch, folder = folder, seconds = seconds))
+  return boot_with(&m, &order)
+}
+
+/// Validates [order] and boots [DiskOrder.folder] under emulated UEFI firmware.
+export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
+  if order.arch != "x86-64" and order.arch != "arm64" {
+    return Checkouts.refuse(first = "no processor `", second = order.arch, third = "`")
+  }
+  let folder = m.whole(order.folder)
+  if not Shell.is_folder(folder) {
+    return Checkouts.refuse(first = "there is no folder at `", second = order.folder, third = "`")
+  }
+  if order.cpu != "" and not is_safe_word(order.cpu) {
+    return Checkouts.refuse(
+      first = "`--cpu` takes letters, digits and `_ : , . -`, not `",
+      second = order.cpu,
+      third = "`",
+    )
+  }
+  if not is_safe_word(order.keys)
+      or not is_safe_word(order.mouse)
+      or not is_safe_word(order.unplug)
+      or not is_safe_word(order.plug) {
+    return Checkouts.refuse(
+      first = "what is typed, moved and plugged is letters, digits and `_ : , . -`",
+      second = "",
+      third = "",
+    )
+  }
+  let devices = usb_devices(&m, order.usb) else {
+    return Checkouts.refuse(first = "unknown USB device in `", second = order.usb, third = "`")
+  }
+  let timeout_bin = find_tool(&m, "timeout") else {
+    return Checkouts.refuse(first = "cannot find `timeout` to run the UEFI emulator", second = "", third = "")
+  }
+  let podman_bin = find_tool(&m, "podman") else {
+    return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
+  }
+  let megabytes = folder_megabytes(&m, folder)
+  let script = build_boot_script(&m, &order, megabytes, devices)
+  // `Os.run_program` enforces `argument_room` (4096 bytes) per NUL-terminated argument.
+  if length(script) >= 4000 {
+    return Checkouts.refuse(first = "emulator arguments are too long", second = "", third = "")
+  }
+  let args = stack(Lists.List(u8))
+  push_arg(&m, &args, m.room.decimal(sat(order.seconds + 20)))
+  push_arg(&m, &args, podman_bin)
+  push_arg(&m, &args, "run")
+  push_arg(&m, &args, "-i")
+  push_arg(&m, &args, "--rm")
+  push_arg(&m, &args, "--network")
+  push_arg(&m, &args, "none")
+  if order.arch == "x86-64" {
+    push_arg(&m, &args, "--device")
+    push_arg(&m, &args, "/dev/kvm")
+  }
+  push_arg(&m, &args, "-v")
+  push_arg(&m, &args, m.room.joined([folder, ":/volume"]))
+  push_arg(&m, &args, container_image)
+  push_arg(&m, &args, "sh")
+  push_arg(&m, &args, "-c")
+  push_arg(&m, &args, script)
+  let code = Os.run_program(path = address(m.room.joined([timeout_bin, "\0"])), arguments = args.used())
+      else greatest(u32)
+  // Move the console log written inside the volume mount to `<folder>-console.txt` beside it.
+  let staging = m.room.joined([folder, "/.puck-console.txt"])
+  let console = m.room.joined([folder, "-console.txt"])
+  if let text = m.read(staging) {
+    let _ = m.write(console, text, false)
+    Shell.remove(staging)
+  }
+  if code == greatest(u32) {
+    return Checkouts.refuse(first = "cannot start `", second = timeout_bin, third = "`")
+  }
+  return code
+}
+
+// Boots a diskless UEFI machine over HTTP from `puckc run --platform uefi --at 127.0.0.1:8080`.
+positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  if length(typed.forwarded) == 0 {
+    return Checkouts.refuse(
+      first = "supply `puckc run` paths and options after `--` with `--netboot`",
+      second = "",
+      third = "",
+    )
+  }
+  let home = Checkouts.home(&m)
+  if home == "" {
+    return Checkouts.refuse(first = "`emulate --netboot` needs the checkout", second = "", third = "")
+  }
+  let out_arg = CommandLines.value(&typed, CommandLine.opt_out) else ""
+  let out = m.whole(out_arg)
+  let seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else default_seconds
+  let cpu = CommandLines.value(&typed, CommandLine.opt_cpu) else "host"
+  let processors = CommandLines.number(&typed, CommandLine.opt_processors) else default_processors
+  let disk_arg = CommandLines.value(&typed, CommandLine.opt_disk) else ""
+  let secure = CommandLines.given(&typed, CommandLine.opt_secure)
+  if not is_safe_word(cpu) {
+    return Checkouts.refuse(first = "`--cpu` takes letters, digits and `_ : , . -`, not `", second = cpu, third = "`")
+  }
+  let disk: [u8] = if disk_arg == "" then "" else m.whole(disk_arg)
+  if disk != "" and not Shell.is_file(disk) {
+    return Checkouts.refuse(first = "there is no disk image at `", second = disk_arg, third = "`")
+  }
+  let timeout_bin = find_tool(&m, "timeout") else {
+    return Checkouts.refuse(first = "cannot find `timeout` to run the UEFI emulator", second = "", third = "")
+  }
+  let podman_bin = find_tool(&m, "podman") else {
+    return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
+  }
+  Shell.make_folders(m.room.joined([out, "/"]))
+  let puckc = m.whole(m.own_path())
+  let puckc_dir = Paths.folder_of(puckc)
+  let cores: u64 = if m.most != 0 then u64(m.most) else 3
+  let script = build_netboot_script(
+    &m,
+    puckc,
+    out,
+    seconds,
+    cpu,
+    processors,
+    cores,
+    disk != "",
+    secure,
+    typed.forwarded,
+  )
+  if length(script) >= 4000 {
+    return Checkouts.refuse(first = "netboot arguments are too long", second = "", third = "")
+  }
+  let args = stack(Lists.List(u8))
+  push_arg(&m, &args, m.room.decimal(sat(seconds + 40)))
+  push_arg(&m, &args, podman_bin)
+  push_arg(&m, &args, "run")
+  push_arg(&m, &args, "--rm")
+  push_arg(&m, &args, "--network")
+  push_arg(&m, &args, "none")
+  push_arg(&m, &args, "--device")
+  push_arg(&m, &args, "/dev/kvm")
+  push_arg(&m, &args, "-v")
+  push_arg(&m, &args, m.room.joined([home, ":", home]))
+  push_arg(&m, &args, "-v")
+  push_arg(&m, &args, m.room.joined([out, ":", out]))
+  push_arg(&m, &args, "-v")
+  push_arg(&m, &args, m.room.joined([puckc_dir, ":", puckc_dir]))
+  if disk != "" {
+    push_arg(&m, &args, "-v")
+    push_arg(&m, &args, m.room.joined([disk, ":/disk.img"]))
+  }
+  push_arg(&m, &args, "-w")
+  push_arg(&m, &args, home)
+  push_arg(&m, &args, container_image)
+  push_arg(&m, &args, "sh")
+  push_arg(&m, &args, "-c")
+  push_arg(&m, &args, script)
+  let code = Os.run_program(path = address(m.room.joined([timeout_bin, "\0"])), arguments = args.used())
+      else greatest(u32)
+  if code == greatest(u32) {
+    return Checkouts.refuse(first = "cannot start `", second = timeout_bin, third = "`")
+  }
+  return code
+}
+
+// Locates [name] in standard POSIX binary folders since `Os.run_program` invokes `execv` without PATH lookup.
+positional fn find_tool(m: &Shell.Shell, name: [u8]) -> [u8]? {
+  for prefix in stack(["/usr/bin/", "/bin/", "/usr/local/bin/"]) {
+    let path = m.room.joined([prefix, name])
+    if Shell.is_file(path) { return path }
+  }
+  return none
+}
+
+positional fn push_arg(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
+  m.room.push_all(&to, word)
+  m.room.push(&to, 0)
+}
+
+// Returns whether every byte of [text] is safe inside the QEMU monitor schedule string and CLI flags.
+export positional fn is_safe_word(text: [u8]) -> bool {
+  return all(for c in text {
+    (c >= 'a' and c <= 'z')
+        or (c >= 'A' and c <= 'Z')
+        or (c >= '0' and c <= '9')
+        or c == '_'
+        or c == ':'
+        or c == ','
+        or c == '.'
+        or c == '-'
+  })
+}
+
+// Builds the QEMU xHCI and USB device arguments for comma-separated [spec] (`keyboard`, `mouse`), or `none`.
+export positional fn usb_devices(m: &Shell.Shell, spec: [u8]) -> [u8]? {
+  if spec == "" { return "" }
+  let out = stack(Lists.List(u8))
+  m.room.push_all(&out, "-device qemu-xhci")
+  let parts = stack(Texts.Cursor(rest = spec))
+  while parts.rest != "" bound 16 {
+    let one = parts.read_part(',')
+    if one == "keyboard" {
+      m.room.push_all(&out, " -device usb-kbd,id=keyboard")
+    } else if one == "mouse" {
+      m.room.push_all(&out, " -device usb-mouse,id=mouse")
+    } else {
+      return none
+    }
+  }
+  return out.used()
+}
+
+// Sizes the FAT image to hold [folder] plus room for runtime saves (at least 64 MiB).
+positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64 {
+  let files = stack(Lists.List(Shell.Path))
+  let _ = m.list_all(folder, "", &files)
+  var bytes: u64 = 0
+  for one in files.used() {
+    let content = m.read(one.text) else ""
+    bytes += length(content)
+  }
+  let mb = bytes / 1048576 + 1
+  return mb * 2 + 64
+}
+
+// Wraps [word] in POSIX single quotes, escaping embedded single quotes as `'\''`.
+export positional fn shell_quote(m: &Shell.Shell, word: [u8]) -> [u8] {
+  let out = stack(Lists.List(u8))
+  m.room.push(&out, '\'')
+  for c in word {
+    if c == '\'' {
+      m.room.push_all(&out, "'\\''")
+    } else {
+      m.room.push(&out, c)
+    }
+  }
+  m.room.push(&out, '\'')
+  return out.used()
+}
+
+// Builds the container shell script for disk-booting a UEFI folder.
+export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megabytes: u64, devices: [u8]) -> [u8] {
+  let is_arm64 = order.arch == "arm64"
+  let cpu: [u8] = if order.cpu != "" then order.cpu else if is_arm64 then "cortex-a72" else "host"
+  let machine = if is_arm64
+      then m.room.joined([
+        "qemu-system-aarch64 -machine virt -cpu ", cpu,
+        " -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd"
+      ])
+      else m.room.joined([
+        "qemu-system-x86_64 -machine q35 -enable-kvm -cpu ", cpu,
+        " -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
+      ])
+  let vars: [u8] = if is_arm64 then "/usr/share/AAVMF/AAVMF_VARS.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
+  let mb = m.room.decimal(megabytes)
+  let secs = m.room.decimal(order.seconds)
+  let procs = m.room.decimal(order.processors)
+  return m.room.joined([
+    "cp ", vars, " /tmp/vars.fd && truncate -s ", mb, "M /tmp/vol.img && ",
+    "mformat -i /tmp/vol.img -F :: && rm -f /volume/picture.ppm /volume/.puck-console.txt && ",
+    "mcopy -i /tmp/vol.img -s /volume/* ::\n", "python3 -c 'import socket,time\n", "t0=time.time();end=t0+", secs,
+    ";d=[]\n", "for x in \"", order.keys, "\".split(\",\"):\n", " p=x.split(\":\")\n",
+    " if len(p)>=2:d.append((float(p[0]),\"sendkey \"+p[1]+\" \"+(p[2] if len(p)>2 else \"100\")))\n", "for x in \"",
+    order.mouse, "\".split(\",\"):\n", " p=x.split(\":\")\n",
+    " if len(p)==4:d+=[(float(p[0]),\"mouse_move \"+p[1]+\" \"+p[2]),(float(p[0]),\"mouse_button \"+p[3])]\n",
+    "m={\"keyboard\":\"usb-kbd\",\"mouse\":\"usb-mouse\"}\n", "for x in \"", order.unplug, "\".split(\",\"):\n",
+    " p=x.split(\":\")\n", " if len(p)==2:d.append((float(p[0]),\"device_del \"+p[1]))\n", "for x in \"", order.plug,
+    "\".split(\",\"):\n", " p=x.split(\":\")\n",
+    " if len(p)==2 and p[1] in m:d.append((float(p[0]),\"device_add \"+m[p[1]]+\",id=\"+p[1]))\n",
+    "d.sort(key=lambda a:a[0]);s=socket.socket(socket.AF_UNIX)\n", "while True:\n",
+    " try:s.connect(\"/tmp/mon\");break\n", " except OSError:time.sleep(0.1)\n", "s.settimeout(0.5)\n",
+    "def ask(l,w=0.3):\n", " s.sendall((l+\"\\n\").encode());time.sleep(w)\n",
+    " try:return s.recv(65536).decode(errors=\"replace\")\n", " except OSError:return \"\"\n", "ask(\"\");q=0\n",
+    "while time.time()<end:\n", " while d and time.time()-t0>=d[0][0]:ask(d.pop(0)[1],0.02)\n",
+    " if time.time()-q>=0.3:\n", "  q=time.time()\n", "  if \"shutdown\" in ask(\"info status\",0.05):break\n",
+    " time.sleep(0.01)\n", "ask(\"screendump /volume/picture.ppm\");ask(\"quit\")' &\n", "( ", machine, " -smp ", procs,
+    " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ", "-drive format=raw,file=/tmp/vol.img ", devices,
+    " -device virtio-rng-pci -serial stdio -display none -netdev user,id=net0 -device virtio-net-pci,netdev=net0 ",
+    "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait; echo $? > /tmp/code ) | ",
+    "sed -u -e 's/\\x1b\\[[0-9;=?]*[A-Za-z]//g' -e 's/\\r//g' | tee /volume/.puck-console.txt\n",
+    "code=$(cat /tmp/code 2>/dev/null || echo 1)\n",
+    "mcopy -i /tmp/vol.img -s -n -o ::puck ::console.txt /volume/ >/dev/null 2>&1 || true\n", "exit $code"
+  ])
+}
+
+// Builds the container shell script for HTTP netbooting a diskless UEFI machine.
+export positional fn build_netboot_script(
+  m: &Shell.Shell,
+  puckc: [u8],
+  out: [u8],
+  seconds: u64,
+  cpu: [u8],
+  processors: u64,
+  cores: u64,
+  has_disk: bool,
+  secure: bool,
+  forwarded: [[u8]],
+) -> [u8] {
+  let words = stack(Lists.List(u8))
+  for word in forwarded {
+    m.room.push(&words, ' ')
+    m.room.push_all(&words, shell_quote(&m, word))
+  }
+  let code_fd: [u8] = if secure then "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd" else "/usr/share/OVMF/OVMF_CODE_4M.fd"
+  let vars_fd: [u8] = if secure then "/usr/share/OVMF/OVMF_VARS_4M.ms.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
+  let machine: [u8] = if secure then "q35,smm=on" else "q35"
+  let sec_flag: [u8] = if secure then " -global driver=cfi.pflash01,property=secure,value=on" else ""
+  let drive: [u8] = if has_disk then " -drive format=raw,file=/disk.img" else ""
+  let q_puckc = shell_quote(&m, puckc)
+  let q_out = shell_quote(&m, out)
+  let q_pic = shell_quote(&m, m.room.joined([out, "/picture.ppm"]))
+  let q_ser = shell_quote(&m, m.room.joined([out, "/serial.txt"]))
+  let secs = m.room.decimal(seconds)
+  let procs = m.room.decimal(processors)
+  let cores_text = m.room.decimal(cores)
+  return m.room.joined([
+    "rm -f ",
+    q_pic,
+    " ",
+    q_ser,
+    "\n",
+    q_puckc,
+    " run",
+    words.used(),
+    " --platform uefi --at 127.0.0.1:8080 --power-off --out ",
+    q_out,
+    " --cores ",
+    cores_text,
+    " &\nserver=$!\n",
+    "python3 -c 'import socket,time\ne=time.time()+120\nwhile time.time()<e:\n",
+    " try:socket.create_connection((\"127.0.0.1\",8080),1).close();break\n except OSError:time.sleep(0.2)'\n",
+    "cp ",
+    vars_fd,
+    " /tmp/vars.fd\n",
+    "python3 -c 'import socket,time\ne=time.time()+",
+    secs,
+    ";s=socket.socket(socket.AF_UNIX)\n",
+    "while True:\n try:s.connect(\"/tmp/mon\");break\n except OSError:time.sleep(0.1)\n",
+    "s.settimeout(0.5)\n",
+    "def ask(l):\n s.sendall((l+\"\\n\").encode());time.sleep(0.3)\n",
+    " try:return s.recv(65536).decode(errors=\"replace\")\n except OSError:return \"\"\n",
+    "ask(\"\")\nwhile time.time()<e and \"shutdown\" not in ask(\"info status\"):pass\n",
+    "ask(\"screendump \"+",
+    shell_quote(&m, m.room.joined([out, "/picture.ppm"])),
+    ");ask(\"quit\")' &\n",
+    "qemu-system-x86_64 -machine ",
+    machine,
+    " -enable-kvm -cpu ",
+    cpu,
+    " -smp ",
+    procs,
+    " -m 2G",
+    sec_flag,
+    " -drive if=pflash,format=raw,readonly=on,file=",
+    code_fd,
+    " -drive if=pflash,format=raw,file=/tmp/vars.fd",
+    drive,
+    " -fw_cfg name=opt/org.tianocore/IPv4PXESupport,string=n -fw_cfg name=opt/org.tianocore/IPv6PXESupport,string=n",
+    " -device virtio-rng-pci -serial file:",
+    q_ser,
+    " -display none",
+    " -netdev user,id=net0,ipv6=off,bootfile=http://10.0.2.2:8080/EFI/BOOT/BOOTx64.EFI",
+    " -device virtio-net-pci,netdev=net0,romfile=,bootindex=0",
+    " -no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait < /dev/null\n",
+    "( sleep 5; kill $server 2>/dev/null; sleep 1; kill $server 2>/dev/null; sleep 2; kill -9 $server 2>/dev/null ) &\n",
+    "wait $server"
+  ])
+}
+
+example {
+  is_safe_word("host") and is_safe_word("5:shift-a:100,6.5:ret")
+  not is_safe_word("a;rm") and not is_safe_word("a b") and not is_safe_word("a'b")
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  (usb_devices(&m, "") else "x") == ""
+  (usb_devices(&m, "keyboard,mouse")
+      else "") == "-device qemu-xhci -device usb-kbd,id=keyboard -device usb-mouse,id=mouse"
+  usb_devices(&m, "gamepad") == none
+  shell_quote(&m, "a'b") == "'a'\\''b'"
+  let x64 = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", seconds = 30)), 64, "")
+  let arm = build_boot_script(&m, &stack(DiskOrder(arch = "arm64", seconds = 30)), 64, "")
+  length(x64) < 4000 and length(arm) < 4000
+  Texts.find(text = x64, part = "qemu-system-x86_64") != none
+  Texts.find(text = arm, part = "qemu-system-aarch64") != none
+  let net = build_netboot_script(&m, "/bin/puckc", "/tmp/out", 60, "host", 4, 3, true, true, ["worlds/stroll"])
+  length(net) < 4000
+  Texts.find(text = net, part = "OVMF_CODE_4M.secboot.fd") != none
+  Texts.find(text = net, part = "--cores 3") != none
+  Texts.find(text = net, part = "PUCK_CORES") == none
+}

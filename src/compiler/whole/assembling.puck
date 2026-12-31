@@ -83,7 +83,7 @@ positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
   if let out = CommandLines.value(&typed, CommandLine.opt_out) { asked.out = out }
   let name = CommandLines.value(&typed, CommandLine.opt_platform) else ""
   if let system = Systems.named(name) {
-    asked.is_windows = system == .windows
+    asked.is_windows = system == .windows or system == .uefi
     asked.is_web = system == .web
   }
 }

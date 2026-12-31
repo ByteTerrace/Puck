@@ -484,6 +484,16 @@ export struct Options {
   // The names of machines whose addresses go into the words that are given.
   hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
   kept: Lists.List(Given) = Lists.List(memory = [])
+  // The system that plays: this one, or a machine with no system that an emulator boots.
+  system: Systems.System = Systems.own
+  // The command that boots a folder for such a machine, or nothing for `puckc emulate`.
+  emulator: [u8] = ""
+  // Where the boot files of such a machine are served and its console is heard, in the place of an emulator.
+  at: [u8] = ""
+  // Whether a machine that is served so is switched off when its launcher ends, and whether the script for iPXE lets
+  // its launcher keep the store on a volume of the machine.
+  powers_off: bool = false
+  volume: bool = false
 }
 
 // What plays: its store, and the program that runs it on a thread of its own.
@@ -1028,6 +1038,24 @@ export positional fn land(
   return if is_whole then 0 else 1
 }
 
+/// Checks replays and reports the final states written into the store of [p] by a UEFI run, returning 0 on success.
+export positional fn report_uefi(
+  m: &Shell.Shell,
+  o: &Options,
+  p: &Play,
+  played: [Shell.Path],
+  known: [Made],
+  told: &Lists.List(u8),
+) -> u32 {
+  let log = Saves.records_of(&m, p.root)
+  let is_held = hold(&m, &p, log, o.quiet, o.bytes, &told)
+  let stopped = if o.ticks == 0 then "" else stopped_in(&m, log)
+  if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
+  let is_whole = is_held and stopped == ""
+  if o.headless and not say_all(&m, &p, played, known, log, &told, not o.quiet) { return 1 }
+  return if is_whole then 0 else 1
+}
+
 /// Takes what the words of `puckc run` say into [to], and the paths that they name behind [paths].
 export positional fn read_options(
   m: &Shell.Shell,
@@ -1072,8 +1100,15 @@ export positional fn read_options(
     )
     if is_export { m.room.push(&to.kept, input) } else { m.room.push(&to.given, input) }
   }
+  to.powers_off = CommandLines.given(&typed, CommandLine.opt_power_off)
+  to.volume = CommandLines.given(&typed, CommandLine.opt_volume)
+  to.emulator = CommandLines.value(&typed, CommandLine.opt_emulator) else ""
+  to.at = CommandLines.value(&typed, CommandLine.opt_at) else ""
   let is_upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
-  if CommandLines.given(&typed, CommandLine.opt_platform_web_run) {
+  let platform = CommandLines.value(&typed, CommandLine.opt_platform_run) else ""
+  if platform == "uefi" {
+    to.system = .uefi
+  } else if platform == "web" {
     to.through = if is_upper then .wide else .web
   } else {
     to.low = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "baseline"

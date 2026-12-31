@@ -186,6 +186,96 @@ export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Run WebAssembly code on this machine.",
 )
+export const opt_platform_run: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "web|uefi",
+  kind = .choice,
+  says = "Run WebAssembly code on this machine, or play on a UEFI machine with no system.",
+)
+export const opt_platform_uefi: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "uefi",
+  kind = .choice,
+  says = "Play the worlds on a UEFI machine and compare their states with spec/states.txt.",
+)
+export const opt_emulator: CommandLines.Option = CommandLines.Option(
+  name = "--emulator",
+  value = "<command>",
+  kind = .text,
+  says = "Command that boots a UEFI medium folder. Without it, `puckc emulate` is used.",
+)
+export const opt_at: CommandLines.Option = CommandLines.Option(
+  name = "--at",
+  value = "<a.b.c.d:port>",
+  kind = .text,
+  says = "Serve the UEFI boot medium and channel `test` over HTTP here instead of starting an emulator.",
+)
+export const opt_power_off: CommandLines.Option = CommandLines.Option(
+  name = "--power-off",
+  says = "Have a netbooted UEFI machine power off when its launcher ends.",
+)
+export const opt_volume: CommandLines.Option = CommandLines.Option(
+  name = "--volume",
+  says = "Let an iPXE-booted UEFI launcher keep its store on a local volume instead of memory.",
+)
+export const opt_cpu: CommandLines.Option = CommandLines.Option(
+  name = "--cpu",
+  value = "<model>",
+  kind = .text,
+  says = "Select the QEMU CPU model for the emulated UEFI machine.",
+)
+export const opt_processors: CommandLines.Option = CommandLines.Option(
+  name = "--processors",
+  value = "<count>",
+  kind = .number,
+  low = 1,
+  high = 64,
+  says = "Select the number of virtual processors for the emulated UEFI machine. Defaults to 4.",
+)
+export const opt_usb: CommandLines.Option = CommandLines.Option(
+  name = "--usb",
+  value = "<devices>",
+  kind = .text,
+  says = "Attach comma-separated USB devices (`keyboard`, `mouse`) on an xHCI controller.",
+)
+export const opt_keys: CommandLines.Option = CommandLines.Option(
+  name = "--keys",
+  value = "<events>",
+  kind = .text,
+  says = "Schedule QEMU `sendkey` events as `<seconds>:<key>[:<ms>][,...]`.",
+)
+export const opt_mouse: CommandLines.Option = CommandLines.Option(
+  name = "--mouse",
+  value = "<events>",
+  kind = .text,
+  says = "Schedule QEMU mouse events as `<seconds>:<x>:<y>:<buttons>[,...]`.",
+)
+export const opt_unplug: CommandLines.Option = CommandLines.Option(
+  name = "--unplug",
+  value = "<events>",
+  kind = .text,
+  says = "Schedule USB unplug events as `<seconds>:<device>[,...]`.",
+)
+export const opt_plug: CommandLines.Option = CommandLines.Option(
+  name = "--plug",
+  value = "<events>",
+  kind = .text,
+  says = "Schedule USB plug events as `<seconds>:<device>[,...]`.",
+)
+export const opt_netboot: CommandLines.Option = CommandLines.Option(
+  name = "--netboot",
+  says = "Boot a diskless UEFI machine over HTTP from `puckc run --platform uefi --at` (pass run args after `--`).",
+)
+export const opt_disk: CommandLines.Option = CommandLines.Option(
+  name = "--disk",
+  value = "<file>",
+  kind = .text,
+  says = "Attach a raw disk image during `--netboot`.",
+)
+export const opt_secure: CommandLines.Option = CommandLines.Option(
+  name = "--secure",
+  says = "Boot with Secure Boot firmware during `--netboot`.",
+)
 export const opt_card: CommandLines.Option = CommandLines.Option(
   name = "--card",
   value = "software",
@@ -775,18 +865,19 @@ export const verb_language: [u8] = "language"
 export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_loops: [u8] = "loops"
+export const verb_emulate: [u8] = "emulate"
 
 /// The names of the commands, in the order of the general and compiler help pages.
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_language, verb_measure,
-  verb_loops
+  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
+  verb_measure, verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
 export positional fn is_compiler(name: [u8]) -> bool {
-  return name == verb_states or name == verb_seed or name == verb_land
+  return name == verb_states or name == verb_seed or name == verb_land or name == verb_emulate
 }
 
 /// Whether [name] names a command.
@@ -832,14 +923,21 @@ export positional fn with_command(
       name = verb_run,
       operands = "<path>...",
       summary = "Play worlds together and reload them when their sources change.",
-      details = "Resume from out/run by default. A fault exits with 1. Headless runs print a state summary and save state.txt. Use --platform web for WebAssembly and add --isa upper for wide arithmetic. Native runs use the host unless you request baseline. See spec/console.md for input lines.",
+      details = "Resume from out/run by default. A fault exits with 1. Headless runs print a state summary and save state.txt. Use --platform web for WebAssembly and add --isa upper for wide arithmetic. Use --platform uefi to boot in a UEFI emulator or serve with --at. Native runs use the host unless you request baseline. See spec/console.md for input lines.",
       least = 1,
       options = [
-        opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_web_run, opt_isa, opt_data,
+        opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_run, opt_isa, opt_data,
         opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay, opt_export,
-        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card
+        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card, opt_emulator, opt_at,
+        opt_power_off, opt_volume
       ],
-      notes = [noted(opt_isa, upper_on_web)],
+      notes = [
+        noted(opt_isa, upper_on_web),
+        noted(opt_emulator, "Requires --platform uefi."),
+        noted(opt_at, "Requires --platform uefi."),
+        noted(opt_power_off, "Requires --at."),
+        noted(opt_volume, "Requires --at.")
+      ],
     ))
     return does(command = command, shared = shared)
   }
@@ -1015,8 +1113,25 @@ export positional fn with_command(
       name = verb_states,
       operands = "[<world>...]",
       summary = "Compare world states, replays and live edits across targets.",
-      details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations.",
-      options = [opt_keep, opt_one, opt_states_part],
+      details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations. Use --platform uefi to compare against UEFI.",
+      options = [opt_keep, opt_one, opt_states_part, opt_platform_uefi, opt_emulator],
+      rules = [wants(opt_emulator, opt_platform_uefi)],
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_emulate {
+    let command = stack(CommandLines.Command(
+      name = verb_emulate,
+      operands = "[<folder>]",
+      summary = "Boot a UEFI medium folder or a netbooted world in QEMU inside podman.",
+      details = "Without --netboot, packages <folder> into a FAT volume, boots it in localhost/uefi-emulator:latest, writes <folder>-console.txt and <folder>/picture.ppm, and copies volume changes back. With --netboot, supply --out and pass `puckc run` paths and options after --.",
+      most = 1,
+      options = [
+        opt_arch, opt_seconds, opt_cpu, opt_processors, opt_usb, opt_keys, opt_mouse, opt_unplug, opt_plug, opt_netboot,
+        opt_out, opt_disk, opt_secure
+      ],
+      rules = [wants(opt_disk, opt_netboot), wants(opt_secure, opt_netboot), wants(opt_out, opt_netboot)],
+      forwards = true,
     ))
     return does(command = command, shared = shared)
   }
@@ -1291,6 +1406,66 @@ positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Pro
   return CommandLines.Problem()
 }
 
+// What `run` and `profile` refuse of their platform, card, and device options.
+positional fn run_combinations(name: [u8], parsed: &CommandLines.Parsed) -> CommandLines.Problem {
+  if CommandLines.given(&parsed, opt_frames) {
+    if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_frames, opt_ticks) }
+    if CommandLines.given(&parsed, opt_headless) { return conflict(opt_frames, opt_headless) }
+  }
+  let platform = CommandLines.value(&parsed, opt_platform_run) else ""
+  let is_upper = (CommandLines.value(&parsed, opt_isa) else "") == "upper"
+  if is_upper and platform != "web" { return needs(opt_isa, opt_platform) }
+  if name == verb_run {
+    if platform != "uefi" {
+      for o in stack([opt_emulator, opt_at, opt_power_off, opt_volume]) {
+        if CommandLines.given(&parsed, o) { return refused("requires --platform uefi for", o.name) }
+      }
+    }
+    if CommandLines.given(&parsed, opt_emulator) and CommandLines.given(&parsed, opt_at) {
+      return conflict(opt_emulator, opt_at)
+    }
+    if not CommandLines.given(&parsed, opt_at) {
+      for o in stack([opt_power_off, opt_volume]) {
+        if CommandLines.given(&parsed, o) { return needs(o, opt_at) }
+      }
+    }
+  }
+  if CommandLines.given(&parsed, opt_joins) and Os.system != "web" {
+    return refused("only the host of a page takes", opt_joins.name)
+  }
+  if let from = CommandLines.value(&parsed, opt_devices) {
+    if not GamepadSources.read(text = from, to = &stack(GamepadSources.Source)) {
+      return refused(GamepadSources.wanted, opt_devices.name)
+    }
+    // A run without a window has no gamepad, and a page has those that its browser gives it.
+    if CommandLines.given(&parsed, opt_headless) { return conflict(opt_devices, opt_headless) }
+    if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_devices, opt_ticks) }
+    if Os.system == "web" { return refused("a page does not take", opt_devices.name) }
+  }
+  // The card on the processors is drawn with in frames, by a node of this system whose window it takes away.
+  if CommandLines.given(&parsed, opt_card) {
+    for o in stack([opt_headless, opt_ticks, opt_devices, opt_platform_run]) {
+      if CommandLines.given(&parsed, o) { return conflict(opt_card, o) }
+    }
+    if Os.system == "web" { return refused("a page does not take", opt_card.name) }
+  }
+  return CommandLines.Problem()
+}
+
+// What `emulate` refuses of its disk-boot and netboot options. [n] counts the operands.
+positional fn emulate_combinations(parsed: &CommandLines.Parsed, n: u64) -> CommandLines.Problem {
+  if CommandLines.given(&parsed, opt_netboot) {
+    if n > 0 { return refused("omit folder with", opt_netboot.name) }
+    if not CommandLines.given(&parsed, opt_out) { return needs(opt_netboot, opt_out) }
+    for o in stack([opt_arch, opt_usb, opt_keys, opt_mouse, opt_unplug, opt_plug]) {
+      if CommandLines.given(&parsed, o) { return conflict(opt_netboot, o) }
+    }
+  } else if n != 1 {
+    return refused("supply a folder or", opt_netboot.name)
+  }
+  return CommandLines.Problem()
+}
+
 // What `puckc` asks of the options of a command beyond what one rule between two of them says.
 positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   let name = command.name
@@ -1326,31 +1501,11 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   }
   if name == verb_ask { return ask_combinations(&parsed) }
   if name == verb_link { return link_combinations(&parsed, n) }
-  if name == verb_run or name == verb_profile {
-    if CommandLines.given(&parsed, opt_frames) {
-      if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_frames, opt_ticks) }
-      if CommandLines.given(&parsed, opt_headless) { return conflict(opt_frames, opt_headless) }
-    }
-    let is_upper = (CommandLines.value(&parsed, opt_isa) else "") == "upper"
-    if is_upper and not CommandLines.given(&parsed, opt_platform) { return needs(opt_isa, opt_platform) }
-    if CommandLines.given(&parsed, opt_joins) and Os.system != "web" {
-      return refused("only the host of a page takes", opt_joins.name)
-    }
-    if let from = CommandLines.value(&parsed, opt_devices) {
-      if not GamepadSources.read(text = from, to = &stack(GamepadSources.Source)) {
-        return refused(GamepadSources.wanted, opt_devices.name)
-      }
-      // A run without a window has no gamepad, and a page has those that its browser gives it.
-      if CommandLines.given(&parsed, opt_headless) { return conflict(opt_devices, opt_headless) }
-      if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_devices, opt_ticks) }
-      if Os.system == "web" { return refused("a page does not take", opt_devices.name) }
-    }
-    // The card on the processors is drawn with in frames, by a node of this system whose window it takes away.
-    if CommandLines.given(&parsed, opt_card) {
-      for o in stack([opt_headless, opt_ticks, opt_devices, opt_platform_web_run]) {
-        if CommandLines.given(&parsed, o) { return conflict(opt_card, o) }
-      }
-      if Os.system == "web" { return refused("a page does not take", opt_card.name) }
+  if name == verb_run or name == verb_profile { return run_combinations(name, &parsed) }
+  if name == verb_emulate { return emulate_combinations(&parsed, n) }
+  if name == verb_states and CommandLines.given(&parsed, opt_platform_uefi) {
+    for o in stack([opt_keep, opt_one, opt_states_part]) {
+      if CommandLines.given(&parsed, o) { return conflict(opt_platform_uefi, o) }
     }
   }
   if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
@@ -1555,6 +1710,19 @@ positional fn accepts(name: [u8], words: [[u8]]) -> bool {
 example {
   accepts("help", ["compiler"])
   accepts("run", ["a", "--platform", "web", "--isa", "upper", "--ticks", "3"])
+  accepts("run", ["a", "--platform", "uefi", "--ticks", "3"])
+  accepts("run", ["a", "--platform", "uefi", "--at", "127.0.0.1:8080", "--power-off", "--volume"])
+  not accepts("run", ["a", "--platform", "uefi", "--isa", "upper"])
+  not accepts("run", ["a", "--emulator", "e"])
+  not accepts("run", ["a", "--platform", "uefi", "--power-off"])
+  not accepts("run", ["a", "--platform", "uefi", "--emulator", "e", "--at", "127.0.0.1:8080"])
+  accepts("states", ["--platform", "uefi", "stroll"])
+  not accepts("states", ["--platform", "uefi", "--keep"])
+  accepts("emulate", ["folder", "--arch", "arm64", "--seconds", "30", "--cpu", "cortex-a72"])
+  accepts("emulate", ["--netboot", "--out", "out/net", "--secure", "--", "worlds/stroll", "--ticks", "60"])
+  not accepts("emulate", [])
+  not accepts("emulate", ["--netboot"])
+  not accepts("emulate", ["folder", "--netboot", "--out", "out/net"])
   accepts("hand", ["a", "--ticks", "2", "--out-file", "a.replay"])
   accepts("replay", ["a.replay"])
   accepts("profile", ["a", "--", "--not-ours"])
