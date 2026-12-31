@@ -1,0 +1,202 @@
+/// Climbing a wall with one's hands. It holds on to what [Touches] says that it feels and follows it: along the wall,
+/// round a corner or a pillar, into the next wall, with no case of its own for any of them.
+///
+/// It stops where the wall ends above its hands. Whether it gets up on the top there is for [Ledges] to say.
+module Climbs
+import Touches
+import Vectors
+
+export const most_ticks = 240
+
+export struct Style {
+  speed: fixed64 in 0..=64 = 2.2            /// In m/s,
+  leaps: fixed64 in 0..=64 = 9              /// and so fast in a leap,
+  leap: fixed64 in 0..=1 = 0.2              /// which takes so many seconds.
+  after: fixed64 in 0..=1 = 0.2             /// It takes hold once it has pushed or flown for so many seconds,
+  lean: fixed64 in 0..=1 = 0.5              /// if it goes into the wall at least so straight,
+  rests: fixed64 in 0..=1 = 0.4             /// and once it has let go not before so many.
+  reach: fixed64 in 0..=4 = 0.8             /// It takes hold of a wall so far off,
+  gap: fixed64 in 0..=1 = 0.02              /// hangs so near to it,
+  pull: fixed64 in 0..=64 = 6               /// and comes to there so fast, in m/s.
+  steep: fixed64 in 0..=1 = 0.5             /// Up and down, a wall leans no more than this: the sine of the angle.
+  hands: fixed64 in 0..=8 = 1.4             /// Its hands are so high above its feet,
+  arms: fixed64 in 0..=4 = 0.8              /// and reach so far from its middle.
+}
+
+export struct Climb {
+  holds: bool = false
+  out: fixed64x3 in -1..=1 = (0, 0, 0)            /// The way from the wall to the body.
+  velocity: fixed64x3 in -256..=256 = (0, 0, 0)   /// How fast it goes, which it keeps as it lets go.
+  ready: u32 in 0..=most_ticks = 0
+  rest: u32 in 0..=most_ticks = 0
+  leap: u32 in 0..=most_ticks = 0
+  leaps: fixed64x2 in -1..=1 = (0, 0)
+}
+
+/// What it is asked for in a tick.
+export struct Wish {
+  way: fixed64x2 in -1..=1 = (0, 0)         /// Where it is pushed over the ground, which takes hold of a wall.
+  push: fixed64x2 in -1..=1 = (0, 0)        /// Where it is pushed on the wall: to its right and up.
+  quick: fixed64 in 0..=16 = 1              /// So many times as fast.
+  leaps: bool = false
+  lets_go: bool = false
+  stands: bool = false                      /// The feet have ground.
+  can: bool = true                          /// It has the strength.
+}
+
+/// One tick: the climb, how far it wants to go in it, how much of a tick's climbing that was, whether a leap began, and
+/// how far the wall went itself, which is part of its way.
+export struct Step {
+  climb: Climb way: fixed64x3 = (0, 0, 0) work: fixed64 = 0 leapt: bool = false goes: fixed64x3 in -16..=16 = (0, 0, 0)
+}
+
+fn ticks_of(seconds: fixed64 in 0..=1, hz: u32 in 1..=most_ticks) -> u32 in 0..=most_ticks {
+  return round(seconds * hz)
+}
+
+/// Whether it can hold on to that.
+export fn can_hold(style: Style, t: Touches.Touch) -> bool {
+  return t.part < 1 and t.grips and abs(t.out.z) <= style.steep + 0.001
+}
+
+/// The way up along a wall, and the way to the right of who looks at it.
+export fn upwards(out: fixed64x3 in -1..=1) -> fixed64x3 in -2..=2 {
+  let high: fixed64x3 = (0, 0, 1)
+  let off = high - out * out.z
+  return clamp(off / max(Vectors.magnitude(v = off), 0.1), -2, 2)
+}
+export fn rightwards(out: fixed64x3 in -1..=1) -> fixed64x3 in -2..=2 {
+  let far = max(Vectors.magnitude(v = (out.x, out.y)), 0.1)
+  return clamp((out.y / far, -out.x / far, 0), -2, 2)
+}
+
+example {
+  // Before a wall to the north, which is to the south of the wall, east is to the right.
+  rightwards(out = (0, 1, 0)) == (1, 0, 0)
+  upwards(out = (0, 1, 0)) == (0, 0, 1)
+}
+
+/// One tick on, for a body whose feet are at [at]. [feel] is asked about the whole body, or about a point there if
+/// [thin].
+export fn step(
+  c: Climb,
+  style: Style,
+  asked: Wish,
+  at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+  ticks_per_second: u32 in 1..=most_ticks,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Step {
+  var next = c
+  next.rest = sat(c.rest - 1)
+  if not c.holds {
+    next.velocity = (0, 0, 0)
+    next.leap = 0
+    let pushes = asked.way != (0, 0)
+    if not pushes or c.rest != 0 or not asked.can {
+      next.ready = if asked.stands then 0 else min(c.ready + 1, most_ticks)
+      return Step(climb = next)
+    }
+    let wall = feel(at = at, by = (asked.way * style.reach, 0), thin = false)
+    let far = max(Vectors.magnitude(v = asked.way), 0.01)
+    let on: fixed64x3 in -1..=1 = clamp((asked.way / far, 0), -1, 1)
+    let takes = style.can_hold(t = wall) and wall.into(way = on) >= style.lean
+    if not takes and asked.stands {
+      next.ready = 0
+      return Step(climb = next)
+    }
+    next.ready = min(c.ready + 1, most_ticks)
+    if not takes or next.ready < ticks_of(seconds = style.after, hz = ticks_per_second) { return Step(climb = next) }
+    next.holds = true
+    next.out = wall.out
+  }
+  // It holds on.
+  let free = Climb(velocity = next.velocity, rest = ticks_of(seconds = style.rests, hz = ticks_per_second))
+  if asked.lets_go or not asked.can { return Step(climb = free) }
+  if asked.stands and asked.push.y <= 0 and c.holds { return Step(climb = Climb()) }
+
+  let up = upwards(out = next.out)
+  let right = rightwards(out = next.out)
+  let starts = asked.leaps and next.leap == 0
+  if starts {
+    let far = Vectors.magnitude(v = asked.push)
+    next.leaps = if far < 0.1 then (0, 1) else clamp(asked.push / far, -1, 1)
+    next.leap = max(ticks_of(seconds = style.leap, hz = ticks_per_second), 1)
+  }
+  var goes: fixed64x2 = if next.leap != 0 then next.leaps * style.leaps else asked.push * style.speed * asked.quick
+  next.leap = sat(next.leap - 1)
+  // The hands feel level and from right above the feet, for an edge that the feet lean on says nothing of the wall up
+  // there. The more the wall seems to lean, the further they feel.
+  let far_out = max(Vectors.magnitude(v = (next.out.x, next.out.y)), 0.1)
+  let arms = style.arms + abs(next.out.z) * style.hands
+  let hold = clamp((-next.out.x / far_out, -next.out.y / far_out, 0) * arms, -8, 8)
+
+  // No higher than its hands find the wall.
+  if goes.y > 0 {
+    let hands = at + (0, 0, style.hands + goes.y / ticks_per_second)
+    let there = feel(at = clamp(hands, -Touches.farthest, Touches.farthest), by = hold, thin = true)
+    if not style.can_hold(t = there) { goes.y = 0 }
+  }
+  // Over an edge at its side only if the wall goes on behind it.
+  if goes.x != 0 {
+    let side: fixed64x3 in -2..=2 = if goes.x > 0 then right else -right
+    let there = clamp(at + right * (goes.x / ticks_per_second), -Touches.farthest, Touches.farthest)
+    if not feel(at = there, by = hold, thin = true).is_met() {
+      let behind = clamp(there + side * style.arms + hold, -Touches.farthest, Touches.farthest)
+      let round = feel(at = behind, by = clamp(-side * (style.arms * 1.5), -4, 4), thin = true)
+      if not style.can_hold(t = round) { goes.x = 0 }
+    }
+  }
+  if starts and goes == (0, 0) {
+    // Nothing to leap to.
+    next.leap = 0
+  }
+  var way: fixed64x3 in -8..=8 = clamp((right * goes.x + up * goes.y) / ticks_per_second, -8, 8)
+  let far = Vectors.magnitude(v = way)
+  if far > 0.0001 {
+    let ahead = feel(at = at, by = way, thin = false)
+    if ahead.is_met() {
+      // Another wall in its way, which it takes.
+      if style.can_hold(t = ahead) { next.out = ahead.out }
+      way = way * ahead.part
+    }
+  }
+  let pulls = next.out
+  let there = feel(at = clamp(at + way, -Touches.farthest, Touches.farthest), by = -pulls * style.reach, thin = false)
+  if style.can_hold(t = there) {
+    next.out = there.out
+  } else {
+    // The feet are on an edge, or the wall is gone. The hands tell which.
+    let grip = clamp(at + way + (0, 0, style.hands), -Touches.farthest, Touches.farthest)
+    let held = feel(at = grip, by = hold, thin = true)
+    if not style.can_hold(t = held) { return Step(climb = free) }
+  }
+  let off = style.reach * there.part - style.gap
+  way = clamp(way - pulls * min(off, style.pull / ticks_per_second), -8, 8)
+  // A wall that moves takes it along. If it goes away the pull has seen to it already, and if it comes it shoves.
+  let comes = Vectors.dot(a = there.goes, b = next.out)
+  let along = clamp(there.goes - next.out * (if there.part == 0 then min(comes, 0) else comes), -16, 16)
+  way = clamp(way + along, -8, 8)
+  next.velocity = clamp(way * ticks_per_second, -256, 256)
+  let most = max(style.speed / ticks_per_second, 0.0001)
+  return Step(
+    climb = next,
+    way = way,
+    work = if next.leap != 0 or starts then 0 else Vectors.magnitude(v = goes) / ticks_per_second / most,
+    leapt = starts and goes != (0, 0),
+    goes = there.goes,
+  )
+}
+
+example {
+  // Half a meter off the wall it is drawn there at no more than its pace.
+  let c = Climb(holds = true, out = (0, 1, 0))
+  let s = c.step(style = Style(), asked = Wish(), at = (0, 0, 5), ticks_per_second = 60, feel = (at, by, thin) {
+    if by.y < -0.5 then Touches.Touch(part = clamp(0.5 / max(-by.y, 0.5), 0, 1), out = (0, 1, 0), grips = true)
+        else Touches.Touch()
+  })
+  s.climb.holds and abs(s.way.y + 0.1) < 0.001
+}

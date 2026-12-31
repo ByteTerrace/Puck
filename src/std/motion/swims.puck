@@ -1,0 +1,56 @@
+/// Water that bears a body. It rises until it floats and bobs a little there. Over the ground it goes as [Walkers] has
+/// it, with a style of its own.
+module Swims
+import Halvings
+
+export const most_ticks = 240
+
+export struct Style {
+  floats: fixed64 in 0..=16 = 1.2           /// Its feet hang so deep as it floats.
+  drift: fixed64 in 0..=16 = 0.8            /// From below it rises so fast by itself, in m/s,
+  settles: fixed64 in 0..=16 = 2            /// and near there by so many times the way that is left, each second.
+  speed: fixed64 in 0..=64 = 2.5            /// It dives and rises so fast.
+  soft: fixed64 in 0..=2 = 0.06             /// In so many seconds the water takes half of any other speed.
+}
+
+/// Whether it swims with its feet [depth] under the water. In shallower water it wades.
+export fn is_swimming(style: Style, depth: fixed64) -> bool { return depth > style.floats * 0.75 }
+
+/// How fast it goes up after a tick, who went [rise] and pushes up by [push].
+export fn step(
+  rise: fixed64 in -256..=256,
+  style: Style,
+  depth: fixed64 in -4096..=4096,
+  push: fixed64 in -1..=1,
+  ticks_per_second: u32 in 1..=most_ticks,
+) -> fixed64 in -256..=256 {
+  let floats = clamp((depth - style.floats) * style.settles, -style.speed, style.drift)
+  let to = clamp(floats + push * style.speed, -style.speed, style.speed)
+  return clamp(
+    Halvings.towards(
+      from = rise,
+      to = to,
+      left = Halvings.left(seconds = style.soft, ticks_per_second = ticks_per_second),
+    ),
+    -256,
+    256,
+  )
+}
+
+const some_rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+example {
+  for hz in some_rates {
+    // It falls in with 8 m/s, comes up again and floats.
+    var rise: fixed64 in -256..=256 = -8
+    var depth: fixed64 in -64..=64 = 1
+    var deepest: fixed64 = 0
+    for _ in 0..hz * 6 {
+      rise = step(rise = rise, style = Style(), depth = depth, push = 0, ticks_per_second = hz)
+      depth = clamp(depth - rise / hz, -64, 64)
+      deepest = max(deepest, depth)
+    }
+    deepest > 1.4 and deepest < 1.9
+    abs(depth - 1.2) < 0.01
+  }
+}

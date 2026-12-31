@@ -1,0 +1,38 @@
+/// Limbs of two bones, such as an arm or a leg, that reach for a place.
+module Limbs
+import Vectors
+
+/// Where a limb bends and where it ends. The end is short of its goal where that is too far.
+export struct Limb { bend: float32x3 end: float32x3 }
+
+/// The limb from [from] to [goal], whose bones are as long as [bones] says. It bends towards [way].
+export fn reach(from: float32x3, goal: float32x3, bones: float32x2, way: float32x3) -> Limb {
+  let off = goal - from
+  let far = Vectors.magnitude(v = off)
+  let on: float32x3 = if far < 0.0001 then (0, 0, -1) else off / far
+  let long = clamp(far, abs(bones.x - bones.y) + 0.0001, bones.x + bones.y - 0.0001)
+  // How far along the way to the goal the bend stands, and how far off it.
+  let along = (bones.x * bones.x - bones.y * bones.y + long * long) / (2 * long)
+  let aside = sqrt(max(bones.x * bones.x - along * along, 0))
+  var across = way - on * Vectors.dot(a = way, b = on)
+  if Vectors.magnitude(v = across) < 0.001 {
+    // The way lies along the limb, so any way across it does.
+    across = if abs(on.x) < 0.7 then Vectors.cross3(a = on, b = (1, 0, 0)) else Vectors.cross3(a = on, b = (0, 1, 0))
+  }
+  let wide = Vectors.magnitude(v = across)
+  let out: float32x3 = if wide < 0.0001 then (0, 0, 0) else across / wide
+  return Limb(bend = from + on * along + out * aside, end = from + on * long)
+}
+
+example {
+  let l = reach(from = (0, 0, 1), goal = (0.3, 0, 0.2), bones = (0.5, 0.5), way = (1, 0, 0))
+  abs(Vectors.distance(a = l.bend, b = (0, 0, 1)) - 0.5) < 0.001
+  abs(Vectors.distance(a = l.bend, b = l.end) - 0.5) < 0.001
+  Vectors.distance(a = l.end, b = (0.3, 0, 0.2)) < 0.001 and l.bend.x > 0.2
+  // Asked to bend along itself it still keeps its bones.
+  let odd = reach(from = (0, 0, 1), goal = (0, 0, 0.5), bones = (0.5, 0.5), way = (0, 0, -1))
+  abs(Vectors.distance(a = odd.bend, b = (0, 0, 1)) - 0.5) < 0.001
+  // Too far away it is straight.
+  let far = reach(from = (0, 0, 1), goal = (9, 0, 1), bones = (0.5, 0.4), way = (0, 0, 1))
+  abs(far.end.x - 0.9) < 0.001
+}

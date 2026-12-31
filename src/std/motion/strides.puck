@@ -1,0 +1,236 @@
+/// What a body that goes shows of it: how far through its stride it is, how fast it goes, how it leans, and where its
+/// feet stand. It is told where the body went, whoever moved it, and it is the one place that legs, a camera, a sound
+/// of steps and a gamepad that shakes all ask, so that they agree.
+///
+/// A foot on the ground stays where it is. It leaves in time with the stride, or because the body has gone from over
+/// it.
+///
+/// The ground has two numbers, x to the east and y to the south, in meters.
+module Strides
+import Halvings
+import Lattices
+import Turns
+import Vectors
+import Walkers
+
+export const most_ticks = 240
+const farthest = 65536
+
+/// How it goes. The first values suit a body of 1.8 m that jogs.
+export struct Style {
+  steps: fixed64 in 0..=20 = 1.25             /// It takes so many steps a second as it hardly moves,
+  quicker: fixed64 in 0..=20 = 0.5            /// and so many more for each m/s.
+  walk: fixed64 in 0..=100 = 1                /// At this speed it walks,
+  run: fixed64 in 0..=100 = 4.5               /// and at this one it runs.
+  apart: fixed64 in 0..=16 = 0.15             /// How far each foot stands from the middle,
+  rests: fixed64 in 0..=16 = 0.09             /// and how far from there it may rest.
+  soft: fixed64 in 0..=4 = 0.05               /// In so many seconds half of a change shows.
+}
+
+/// A foot, on the ground or on its way to it.
+export struct Foot {
+  at: fixed64x2 in -farthest..=farthest = (0, 0)
+  from: fixed64x2 in -farthest..=farthest = (0, 0)
+  part: fixed64 in 0..=1 = 1                  /// How much of its way is done. It stands at 1.
+}
+
+export struct Stride {
+  gone: fixed64 = 0                           /// How many strides of two steps, which never wraps.
+  pace: fixed64 in 0..=256 = 0                /// How fast it goes over the ground, softened.
+  stands: fixed64 in 0..=1 = 1                /// How much it stands on the ground, softened.
+  leans: fixed64x2 in -512..=512 = (0, 0)     /// How its speed changes, on and to its right, in m/s², softened.
+  velocity: fixed64x2 in -256..=256 = (0, 0)
+  feet: [Foot; 2]
+  goes: bool = false
+  fell: u32 in 0..=2 = 0                      /// How many feet came down in this tick.
+}
+
+/// How much of a run it is, from a walk to a run.
+export fn running(s: Stride, style: Style) -> fixed64 in 0..=1 {
+  return clamp((s.pace - style.walk) / max(style.run - style.walk, 0.01), 0, 1)
+}
+
+/// For which part of a stride a foot is on the ground: more than a half in a walk, and less in a run.
+export fn on_ground(s: Stride, style: Style) -> fixed64 in 0.35..=0.62 {
+  return clamp(0.62 - 0.27 * running(s = s, style = style), 0.35, 0.62)
+}
+
+// Where a foot belongs under a body at [at] that looks along [on].
+fn place(
+  at: fixed64x2 in -farthest..=farthest,
+  on: fixed64x2,
+  foot: u32 in 0..2,
+  apart: fixed64 in 0..=16,
+) -> fixed64x2 {
+  let side = if foot == 0 then -apart else apart
+  return at + (-on.y, on.x) * side
+}
+
+/// What it is told in a tick.
+export struct Told {
+  at: fixed64x2 in -farthest..=farthest = (0, 0)     /// Where the body is now,
+  went: fixed64x2 in -64..=64 = (0, 0)               /// and how far it went in this tick.
+  turn: fixed64 = 0                                  /// Where it looks.
+  stands: bool = true
+}
+
+/// Puts both feet down under it.
+export fn begin(s: &Stride, style: Style, told: Told) {
+  s.gone = 0
+  s.pace = 0
+  s.stands = 1
+  s.leans = (0, 0)
+  s.velocity = (0, 0)
+  s.fell = 0
+  s.goes = false
+  let f = Turns.facing(turn = told.turn)
+  for i in 0u32..2 {
+    let p = clamp(
+      place(at = told.at, on = (fixed64(f.x), fixed64(f.y)), foot = i, apart = style.apart),
+      -farthest,
+      farthest,
+    )
+    s.feet[i] = Foot(at = p, from = p)
+  }
+}
+
+/// One tick on.
+export fn step(s: &Stride, style: Style, told: Told, ticks_per_second: u32 in 1..=most_ticks) {
+  let hz = ticks_per_second
+  let left = Halvings.left(seconds = style.soft, ticks_per_second = hz)
+  let velocity = clamp(told.went * hz, -256, 256)
+  let speed = clamp(Vectors.magnitude(v = velocity), 0, 256)
+  let change = (velocity - s.velocity) * hz
+  let f = Turns.facing(turn = told.turn)
+  let on: fixed64x2 = (fixed64(f.x), fixed64(f.y))
+  s.velocity = velocity
+  s.pace = clamp(speed + (s.pace - speed) * left, 0, 256)
+  let to: fixed64 = if told.stands then 1 else 0
+  s.stands = clamp(to + (s.stands - to) * left, 0, 1)
+  let lean: fixed64x2 = if told.stands then (change.x * on.x + change.y * on.y, change.y * on.x - change.x * on.y)
+      else (0, 0)
+  s.leans = clamp(lean + (s.leans - lean) * left, -512, 512)
+  let is_going = speed > 0.05
+  let rate = (style.steps + style.quicker * s.pace) / 2
+  let share = on_ground(s = s, style = style)
+  if is_going and told.stands {
+    if s.goes {
+      s.gone = s.gone + rate / hz
+    } else {
+      // From rest one foot stands right under it, and the other leaves the ground at once.
+      let half = Lattices.part(s.gone * 2)
+      s.gone = s.gone + Lattices.part(share - half) / 2
+    }
+  }
+  s.goes = is_going and told.stands
+  s.fell = 0
+  let seconds = 1 / max(rate, 0.05)
+  for i in 0u32..2 {
+    var foot = s.feet[i]
+    let home = clamp(place(at = told.at, on = on, foot = i, apart = style.apart), -farthest, farthest)
+    if not told.stands {
+      // In the air both hang under it, and come down as it does.
+      foot = Foot(at = home, from = home)
+      s.feet[i] = foot
+      continue
+    }
+    let phase = Lattices.part(s.gone + fixed64(i) / 2)
+    if foot.part >= 1 {
+      let strayed = Vectors.magnitude(v = foot.at - home)
+      let other = s.feet[1 - i].part >= 1
+      if (is_going and phase >= share) or (not is_going and other and strayed > style.rests) {
+        foot.from = foot.at
+        foot.part = 0
+      }
+    }
+    if foot.part < 1 {
+      // A step that begins late still takes a moment.
+      let due = max(if is_going and phase >= share then (1 - phase) * seconds else 0, 0.12fixed64 * (1 - foot.part))
+      let steps = max(due * hz, 1)
+      // It comes down as far before the body as it will leave behind it.
+      let there = if is_going then home + velocity * (due + share * seconds / 2) else home
+      foot.part = if steps <= 1.5 then 1 else clamp(foot.part + (1 - foot.part) / steps, 0, 1)
+      let part = foot.part * foot.part * (3 - 2 * foot.part)
+      foot.at = clamp(foot.from + (there - foot.from) * part, -farthest, farthest)
+      if foot.part >= 1 { s.fell = min(s.fell + 1, 2) }
+    }
+    s.feet[i] = foot
+  }
+}
+
+/// How high a foot is above the ground on its way, for a step that lifts it by [lift].
+export fn lift(of: Foot, lift: fixed64 in 0..=16) -> fixed64 in 0..=16 {
+  return clamp(4 * of.part * (1 - of.part) * lift, 0, 16)
+}
+
+// Somebody runs, turns a corner, goes back, stops and turns on the spot.
+fn asks(t: u32) -> fixed64x2 in -8..=8 {
+  if t < 60 { return (0, -4) }
+  if t < 110 { return (4, 0) }
+  if t < 160 { return (-7, 0) }
+  if t < 220 { return (0, 0) }
+  if t < 280 { return (1.2, 1.2) }
+  return (0, 0)
+}
+
+export struct Seen { slides: fixed64 = 0 reaches: fixed64 = 0 falls: u32 = 0 rests: fixed64 = 0 }
+
+export fn walked(hz: u32 in 30..=240) -> Seen {
+  let s = stack(Stride)
+  begin(s = &s, style = Style(), told = Told())
+  var w = Walkers.Walker()
+  var at: fixed64x2 in -1000..=1000 = (0, 0)
+  var seen = Seen()
+  for t in 0..360 * hz / 60 {
+    let one = w.step(style = Walkers.Style(), asked = Walkers.Wish(way = asks(t = t * 60 / hz)), ticks_per_second = hz)
+    w = one.walker
+    at = clamp(at + one.way, -1000, 1000)
+    let was = stack([Foot; 2])
+    for i in 0u32..2 { was[i] = s.feet[i] }
+    step(
+      s = &s,
+      style = Style(),
+      told = Told(at = at, went = clamp(one.way, -64, 64), turn = w.turn),
+      ticks_per_second = hz,
+    )
+    for i in 0u32..2 {
+      let f = s.feet[i]
+      if was[i].part >= 1 and f.part >= 1 { seen.slides = max(seen.slides, Vectors.distance(a = was[i].at, b = f.at)) }
+      if f.part >= 1 { seen.reaches = max(seen.reaches, Vectors.distance(a = f.at, b = at)) }
+    }
+    seen.falls = seen.falls + s.fell
+  }
+  for i in 0u32..2 { seen.rests = max(seen.rests, Vectors.distance(a = s.feet[i].at, b = at)) }
+  return seen
+}
+
+// What stands never slides, and at the end both feet rest where they belong.
+example {
+  let seen = walked(hz = 60)
+  seen.slides == 0
+  seen.reaches < 0.9
+  seen.rests < 0.25
+  seen.falls > 12 and seen.falls < 34
+}
+
+example {
+  // Turned a quarter where it stands it steps round, one foot and then the other.
+  let s = stack(Stride)
+  begin(s = &s, style = Style(), told = Told())
+  var falls: u32 = 0
+  for _ in 0..60 {
+    step(s = &s, style = Style(), told = Told(turn = 0.25), ticks_per_second = 60)
+    falls = falls + s.fell
+  }
+  falls == 2
+  Vectors.distance(a = s.feet[0].at, b = (0, -0.15)) < 0.1
+  // However it is pushed about, no foot is left far behind.
+  begin(s = &s, style = Style(), told = Told())
+  var at: fixed64x2 in -100..=100 = (0, 0)
+  for t in 0..60 {
+    let by: fixed64x2 = if t < 20 then (0, -0.02) else (0.12, 0)
+    at = clamp(at + by, -100, 100)
+    step(s = &s, style = Style(), told = Told(at = at, went = by), ticks_per_second = 60)
+    for i in 0u32..2 { Vectors.distance(a = s.feet[i].at, b = at) < 1.1 }
+  }
+}
