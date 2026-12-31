@@ -148,9 +148,9 @@ export const rows: [Row; Group] = [
     2,
     false,
     "run of each world for 60 ticks with seed 7 on one core, two at a time",
-    "worlds.txt w",
+    "worlds.txt worlds-changed.txt w",
     "the digests, and where they differ the text of the states, which has to be the same",
-    "a world that does not run, or whose state itself differs"
+    "a world that does not run, or whose state itself differs without a reason (`--changed`)"
   ),
   worlds_counted = (
     "worlds-counted",
@@ -2033,12 +2033,87 @@ export positional fn put_moves(
     if one.name == "" or counted_in(now, one.name) != none { continue }
     room.push_all(&to.told, room.joined([one.name, " was in t", landing, " and is not here\n"]))
   }
+  put_for_nothing(&room, "--moved", reasons, answered.used(), "moved", &to.told)
+}
+
+// Puts behind [to] a line for each reason of [reasons], which the option [option] gave, whose world is no line of
+// [answered]: it answers nothing, since no such world [did] what a reason is for.
+positional fn put_for_nothing(
+  room: &Supplies.Supply,
+  option: [u8],
+  reasons: [u8],
+  answered: [u8],
+  did: [u8],
+  to: &Lists.List(u8),
+) {
   let given = stack(Texts.Cursor(rest = reasons))
   while given.rest != "" bound greatest(u32) {
     let name = Texts.nth_part(given.read_part('\n'), '=', 0)
-    if name == "" or has_line(answered.used(), name) { continue }
-    room.push_all(&to.told, room.joined(["`--moved ", name, "` answers nothing: no such world moved\n"]))
+    if name == "" or has_line(answered, name) { continue }
+    room.push_all(&to, room.joined(["`", option, " ", name, "` answers nothing: no such world ", did, "\n"]))
   }
+}
+
+/// What the name of a world ends with where its state is held by no text, since a landing has none or the two have not
+/// as many. No reason answers such a world.
+export const no_text: [u8] = "(no text)"
+
+/// The file in which `worlds-1` keeps the reasons of `--changed` that answered a world.
+export const changed_file: [u8] = "worlds-changed.txt"
+
+example { Texts.find(text = rows[.worlds_1].keeps, part = changed_file) != none }
+
+/// What becomes of the worlds whose states are others than before.
+export struct Changes {
+  unanswered: Lists.List(u8)  /// Each that no reason answers, each with a blank in front.
+  told: Lists.List(u8)        /// Each that a reason answers, and each reason for nothing, one in a line.
+  kept: Lists.List(u8)        /// A line `<world>=<why>` for each that a reason answers.
+}
+
+/// Puts into [to] what becomes of the worlds [other], whose states are others than before by their text, each with a
+/// blank in front. [reasons] has a line `<world>=<why>` for each world whose state is another with intent, and the
+/// first line of a world counts. A name that ends with [no_text] stays unanswered: a reason says why a state is
+/// another, not why there is none.
+export positional fn put_changes(room: &Supplies.Supply, other: [u8], reasons: [u8], to: &Changes) {
+  let answered = stack(Lists.List(u8))
+  let names = stack(Texts.Cursor(rest = other))
+  while names.rest != "" bound greatest(u32) {
+    let name = names.read_part(' ')
+    if name == "" { continue }
+    let why = if Texts.ends_with(text = name, end = no_text) then "" else reason_of(reasons, name)
+    if why == "" {
+      room.push(&to.unanswered, ' ')
+      room.push_all(&to.unanswered, name)
+      continue
+    }
+    room.push_all(&to.kept, room.joined([name, "=", why, "\n"]))
+    room.push_all(&to.told, room.joined([name, " is another by its text: ", why, "\n"]))
+    room.push_all(&answered, room.joined([name, "\n"]))
+  }
+  put_for_nothing(&room, "--changed", reasons, answered.used(), "differs by its text", &to.told)
+}
+
+// A reason answers its world alone, one for a world that is as before answers nothing, and none answers a world that
+// has no text.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let found = stack(Changes)
+  put_changes(&room, " gloves harbor meadow(no text)", "gloves=draws signs\nshoal=x\nmeadow(no text)=z\n", &found)
+  found.unanswered.used() == " harbor meadow(no text)" and found.kept.used() == "gloves=draws signs\n"
+  found.told.used() == room.joined([
+        "gloves is another by its text: draws signs\n",
+        "`--changed shoal` answers nothing: no such world differs by its text\n",
+        "`--changed meadow(no text)` answers nothing: no such world differs by its text\n",
+      ])
+  let none_given = stack(Changes)
+  put_changes(&room, " gloves", "", &none_given)
+  none_given.unanswered.used() == " gloves" and none_given.told.count == 0 and none_given.kept.count == 0
+  let nothing = stack(Changes)
+  put_changes(&room, "", "", &nothing)
+  nothing.unanswered.count == 0 and nothing.told.count == 0 and nothing.kept.count == 0
 }
 
 // What became of the count of one world: what is said of it, or nothing.

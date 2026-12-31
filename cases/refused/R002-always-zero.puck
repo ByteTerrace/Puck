@@ -1,0 +1,15 @@
+// A divisor that is always 0 and has no `else` is refused, and is told that it is zero, not that it may be.
+module Made
+fn difference(p: i32 in 1..=9) -> i32 { return 9 / (p - p) }  // says R002 "The divisor is zero"
+fn product(p: i32 in 1..=9) -> i32 { return 9 / (p * 0) }  // says R002 "The divisor is zero"
+fn left_by_a_question(q: i32 in 0..=5) -> i32 {
+  if q > 0 { return 5 }
+  return 9 / q  // says R002 "The divisor is zero"
+}
+fn plain() -> i32 { return 9 / 0 }  // says R002 placeholder "The divisor is zero"
+fn rest() -> u32 { return 9 % 0 }  // says R002 placeholder "The divisor is zero"
+fn of_fixed(a: fixed64) -> fixed64 { return a / 0 }  // says R002 "The divisor is zero"
+fn past_a_range() -> u256 {
+  // says R002 placeholder "The divisor is zero"
+  return 115792089237316195423570985008687907853269984665640564039457584007913129639935 / 0
+}

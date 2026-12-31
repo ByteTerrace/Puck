@@ -1,7 +1,9 @@
 // Visits a page as a player does, in a Chrome that nobody sees and that has a profile of its own. The README beside it has
 // the commands. It takes nothing but node:
 //
-//     node tests/pagevisits/visits.mjs <puckc> <folder of the page> [<chrome>]
+//     node tests/pagevisits/visits.mjs <puckc> <folder of the page> [<chrome>] [<options of puckc> ...]
+//
+// The options go to each `puckc` that this starts, behind its own words: a landing hands the cache of its group so.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -10,7 +12,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const [,, puckc, folder, given, ...options] = process.argv;
+const [,, puckc, folder, ...options] = process.argv;
+// A first word that begins like an option is one, and Chrome is then where it usually is.
+const given = options.length !== 0 && !options[0].startsWith('--') ? options.shift() : undefined;
 const picture = options[0] === '--picture' ? options.splice(0, 2)[1] : null;
 if (picture !== null && !/^[a-z][a-z_0-9]*$/.test(picture ?? '')) throw new Error('expected --picture <module name>');
 const chrome = given ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
