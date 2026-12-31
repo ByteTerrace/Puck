@@ -681,6 +681,49 @@ export positional fn learn(b: &Book, m: &Shell.Shell, e: &Edition, marks: [bool]
 // Whether [one] says something against a program, and not of a comment.
 positional fn is_mistake(one: Sourcing.Told) -> bool { return not Sourcing.is_remark(one.said) }
 
+// Takes the mistakes that [p] told of the source [at] into [to]. The words stay with the edition.
+positional fn take_mistakes(p: &Sourcing.Program, e: &Edition, at: u32, to: &Known) {
+  let t = &e.table
+  let source = t.sources.get(at) else { return }
+  let said = stack(Lists.List([u8]))
+  for one in p.told.used() {
+    if one.path != source.path or not is_mistake(one) { continue }
+    sat(to.mistakes += 1)
+    t.room.push(&said, t.room.copy(one.shown))
+  }
+  to.said = said.used()
+}
+
+// Writes behind [to] what the store has of the names of the source [at], which [take_in] reads: those of each page, and
+// then the words of their types. [units] has the source of each unit of [p]. Returns whether all units of it are sound.
+positional fn put_names(
+  p: &Sourcing.Program,
+  e: &Edition,
+  units: &Lists.List(u32),
+  at: u32,
+  to: &Lists.List(u8),
+) -> bool {
+  let t = &e.table
+  let source = t.sources.get(at) else { return false }
+  var is_sound = true
+  let json = stack(Lists.List(u8))
+  for page in source.pages.at..source.pages.end() {
+    let own = t.pages.get(page) else { break }
+    var names: [u8] = ""
+    for k in 0..p.units.count {
+      let unit = p.units.get(k) else { break }
+      if units.get(k) != at or unit.node != own.node { continue }
+      names = unit.names
+      put_quoted(&e, unit.wrote, &json)
+      if not Sourcing.is_sound(&p, k) { is_sound = false }
+    }
+    t.room.push_leb(&to, length(names))
+    t.room.push_all(&to, names)
+  }
+  t.room.push_all(&to, json.used())
+  return is_sound
+}
+
 // Reads the names of the sources [asked] of the program [program], with all that they need.
 positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, asked: [u32], crew: Crews.Crew) -> bool {
   let t = &e.table
@@ -699,34 +742,14 @@ positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, ask
   let is_whole = Sourcing.read(&p, true, crew, &by)
   sat(b.read += u32(min(length(asked), nowhere)))
   for at in asked {
+    if at >= t.sources.count { continue }
     let to = &known_at(&e, program, at)[0] else { continue }
-    let source = t.sources.get(at) else { continue }
     to.is_read = true
     to.is_right = length(t.tree(at)[0].mistakes) == 0
-    let said = stack(Lists.List([u8]))
-    for one in p.told.used() {
-      if one.path != source.path or not is_mistake(one) { continue }
-      sat(to.mistakes += 1)
-      t.room.push(&said, t.room.copy(one.shown))
-    }
-    to.said = said.used()
+    take_mistakes(&p, &e, at, &to)
     if to.mistakes != 0 { to.is_right = false }
     let bytes = stack(Lists.List(u8))
-    let json = stack(Lists.List(u8))
-    for page in source.pages.at..source.pages.end() {
-      let own = t.pages.get(page) else { break }
-      var names: [u8] = ""
-      for k in 0..p.units.count {
-        let unit = p.units.get(k) else { break }
-        if units.get(k) != at or unit.node != own.node { continue }
-        names = unit.names
-        put_quoted(&e, unit.wrote, &json)
-        if not Sourcing.is_sound(&p, k) { to.is_right = false }
-      }
-      t.room.push_leb(&bytes, length(names))
-      t.room.push_all(&bytes, names)
-    }
-    t.room.push_all(&bytes, json.used())
+    if not put_names(&p, &e, &units, at, &bytes) { to.is_right = false }
     take_in(&e, at, bytes.used(), &to)
     if to.mistakes == 0 and not to.is_right {
       to.by = who_is_wrong(&p, &e, &g, at)
