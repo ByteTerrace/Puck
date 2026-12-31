@@ -160,7 +160,7 @@ number is one that never comes. `~` marks what may let other threads run.
 | `say(kind, text, count)` | shows text: 1 a report, 2 an error |
 | `now() -> i64`, `seconds() -> i64` | the clock of the page, and the seconds since 1970 |
 | `chance(to, count)` | random bytes |
-| `heap() -> i64`, `grow_to(end) -> i32` | where free memory begins, and whether it now reaches so far |
+| `heap_of_system() -> i64`, `grow_to(end) -> i32` | where free memory begins, and whether it now reaches so far. [`Startup`](../src/system/web/startup.puck) gives it out for all of a program. |
 | `argument_of(nth, to, room) -> i64`, `variable_of(name, to, room) -> i64` | writes a word of the command or a variable, and returns its bytes or −1 |
 | `~wait(at, expected, time) -> i32`, `wake_up(at, count)` | as a futex: 0 woken, 1 another value, 2 the time is over. A wait can end at any time, so whoever waited looks at the word again. |
 | `begin_thread(start, given, stack) -> i32`, `begin_helper(start, given, stack) -> i32` | runs the function at `start` with `given` and a stack that ends at `stack`, as §3 says |
@@ -182,10 +182,9 @@ number is one that never comes. `~` marks what may let other threads run.
 | `sound_give(from, count, rate, tick) -> i32`, `sound_collect(who, to, most, told) -> i32` | hands samples of a world to the page around this one, or returns 0 if that does not mix them; and takes those of the frame in this page |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over from the beginning, where what lies behind stays. 2 and 3 make a file that is not there. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
-| `disk_kind`, `disk_open`, `disk_size`, `disk_read`, `disk_write`, `disk_close`, `disk_move`, `disk_remove`, `disk_make`, `disk_unmake`, `disk_list`, `disk_next` | the same files for [`src/system`](../src/system/web/disk.puck). Each gives an `i64`, which below 0 is a number of Linux for why it is refused. A path comes as an address and a count of bytes, and has to be UTF-8. |
+| `disk_kind`, `disk_open`, `disk_size`, `disk_read`, `disk_write`, `disk_close`, `disk_move`, `disk_remove`, `disk_make`, `disk_unmake`, `disk_list`, `disk_next`, `disk_look`, `disk_link`, `disk_read_link`, `disk_let_run`, `disk_renew` | the same files for [`src/system`](../src/system/web/disk.puck). Each gives an `i64`, which below 0 is a number of Linux for why it is refused. A path comes as an address and a count of bytes, and has to be UTF-8. `disk_look(path, count, follows, to)` writes six `u64`: the kind, the size, when the bytes and when anything was changed last, a number that a file keeps, and whether it can be run. No two changes have one time. Only these functions make links and follow them. |
 | `~disk_store(path, count) -> i64`, `~disk_store_file(file) -> i64` | waits until the browser has kept all that changed before (§11), or says why not |
-| `word_at(nth, to, room) -> i64`, `variable_at(name, count, to, room) -> i64` | a word of the command or a variable, as many bytes as it has, also if there is less room |
-| `heap_of_system() -> i64` | as `heap`, for a program that takes its memory by `src/system`. One that asks for both is stopped. |
+| `word_at(nth, to, room) -> i64`, `variable_at(name, count, to, room) -> i64` | a word of the command or a variable, as many bytes as it has, also if there is less room. The variable `PWD` is the folder that the program works in, else that is the root. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `folder_remove`, `stamp_of`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
 
 ## 6. The picture

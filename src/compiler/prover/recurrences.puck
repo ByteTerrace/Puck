@@ -419,17 +419,11 @@ positional fn is_counted(k: &Proof.Knowledge, nth: u32) -> bool {
   return one.type.high.near() > 1 and one.first != nowhere
 }
 
-// Whether [a] and [b] are the same terms, in whichever order.
-positional fn is_one_sum(a: [Relations.Term], b: [Relations.Term]) -> bool {
-  if length(a) != length(b) { return false }
-  return all(for one in a { any(for it in b { it.atom == one.atom and it.times == one.times }) })
-}
-
 // Guesses that the sum of [terms] stays as it is before the first turn, as [Proof.Guess] has it.
 positional fn guess_at(k: &Proof.Knowledge, from: u32, terms: [Relations.Term]) {
   for nth in from..max(from, k.guesses.count) {
     let had = (k.guesses.get(nth) else Proof.Guess()).terms.view(k.parts.used()) else []
-    if is_one_sum(had, terms) { return }
+    if Relations.is_one_sum(had, terms) { return }
   }
   let s = stack(Relations.Sum)
   Relations.clear(&s)

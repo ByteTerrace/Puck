@@ -13,6 +13,7 @@ import GitHistory
 import GitIds
 import GitIndexes
 import GitLossTrials
+import GitMergeTrials
 import GitObjects
 import GitPacks
 import GitPushes
@@ -911,6 +912,7 @@ fn command(start: ptr) -> u32 {
       ]))
       let _ = FileSystem.create_folder(t.top, &disk)
       work(&t, shape, &heap.source)
+      GitMergeTrials.all(&t, &p, shape, &heap.source)
       GitWordTrials.all(&t, &p, shape, &heap.source)
     }
   }

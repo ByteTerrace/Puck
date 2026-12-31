@@ -170,6 +170,7 @@ export struct Program {
   page: Excerpts.Page      // Where a message is written before it goes behind the others.
   told: Lists.List(Told)   /// The same messages in their parts, for who holds them against something.
   settled: u32             // How many of [told] are put behind [messages].
+  complaint: [u8] = ""     /// The first line of [complain], or nothing: what could not be done or checked.
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List(Faulty)  /// The sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
@@ -2097,6 +2098,7 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
   p.room.push_all(&p.messages, what)
   p.room.push(&p.messages, '\n')
   p.wrong = sat(p.wrong + 1)
+  if p.complaint == "" { p.complaint = p.room.joined([at, ": ", what]) }
 }
 
 /// Gives back what of the front of the program nobody asks once all its steps are made: the bodies of all modules

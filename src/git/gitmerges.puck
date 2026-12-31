@@ -1,0 +1,618 @@
+/// Merges one commit into the checked-out branch or detached HEAD.
+module GitMerges
+import FileSystem
+import Git
+import GitCheckouts
+import GitCommits
+import GitFiles
+import GitHistory
+import GitIds
+import GitIndexes
+import GitMergeLines
+import GitObjects
+import GitRefs
+import GitRevisions
+import GitStates
+import GitTrees
+import GitTroubles
+import GitWholes
+import GitWorktrees
+import Lists
+import Services
+import SystemErrors
+import Texts
+import Views
+
+/// What the caller should report after a successful operation.
+export enum Outcome {
+  current       /// HEAD already contains the other commit.
+  advanced      /// HEAD moved directly to the other commit.
+  committed     /// HEAD moved to a two-parent commit.
+  conflicted    /// HEAD stayed in place. Resolve the listed paths, add them and commit.
+}
+
+/// Inputs and results for one merge. Start with a fresh value for each call.
+export struct Merge {
+  /// Revision as typed, also used in the conflict markers.
+  name: [u8] = ""
+  /// Require a merge commit even if HEAD could advance directly.
+  no_ff: bool = false
+  /// Commit message, or empty to describe the two branches.
+  message: [u8] = ""
+  /// Time of the merge in seconds since 1970.
+  seconds: i64 = 0
+  /// Local offset from UTC in minutes.
+  minutes: i32 = 0
+  /// Files that need resolution after a conflict.
+  conflicts: Lists.List([u8])
+  /// Checkout diagnostics, including any paths that could not be restored.
+  out: GitCheckouts.Checkout
+}
+
+struct Plan {
+  head: GitRefs.Ref = GitRefs.Ref()
+  other: GitIds.Id = GitIds.Id()
+  before: GitIds.Id = GitIds.Id()
+  tree: GitIds.Id = GitIds.Id()
+  author: [u8] = ""
+  who: [u8] = ""
+  message: [u8] = ""
+  stages: GitIndexes.Index
+  result: GitIndexes.Index
+  wrote_index: bool = false
+  has_type_conflict: bool = false
+}
+
+positional fn enough(r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+/// Merges [m] into HEAD, taking and releasing the index lock. Returns [Outcome.conflicted] for a merge that needs
+/// resolution. On failure returns `none` and restores the checkout unless [GitTroubles.is_open] holds. See [Merge.out]
+/// for failures during rollback.
+export positional fn run(
+  m: &Merge,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  why: &GitTroubles.Trouble,
+) -> Outcome? {
+  if not w.hold(&r, &why) { return none }
+  refs.refresh()
+  let result: Outcome? = m.held(&w, &r, &refs, &why)
+  w.let_go()
+  if result != none { m.out.settle() }
+  return result
+}
+
+positional fn held(
+  m: &Merge,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  why: &GitTroubles.Trouble,
+) -> Outcome? {
+  let state = GitStates.state_of(&r, &refs, &why) else { return none }
+  if state != .none {
+    let _ = GitTroubles.refuse(&why, .refused, GitStates.words_of(state), "end it first")
+    return none
+  }
+  for entry in w.index.entries.used() {
+    if entry.stage != 0 {
+      let _ = GitTroubles.refuse(&why, .refused, "resolve the conflicts first", entry.path)
+      return none
+    }
+  }
+  let p = stack(Plan)
+  p.head = refs.resolve(&r, "HEAD", &why) else { return none }
+  let id = GitRevisions.resolve(&refs, &r, m.name, &why) else { return none }
+  p.other = GitRevisions.peel(&r, id, .commit, &why) else { return none }
+  let h = stack(GitHistory.History)
+  h.open(&r.room.from)
+  let first = GitIds.is_nothing(p.head.id)
+  var base = GitIds.Id()
+  if not first {
+    base = h.merge_base(&r.store, p.head.id, p.other, &why) else { return none }
+    if base == p.other { return .current }
+    if not h.load(&r.store, p.head.id, &why) { return none }
+    p.before = h.commit.tree
+  }
+  let fast = first or (base == p.head.id and not m.no_ff)
+  return m.apply(&p, &w, &r, &refs, &h, base, fast, &why)
+}
+
+positional fn apply(
+  m: &Merge,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  h: &GitHistory.History,
+  base: GitIds.Id,
+  fast: bool,
+  why: &GitTroubles.Trouble,
+) -> Outcome? {
+  if not GitWholes.are_whole(&r, stack([p.head]), stack([p.other]), &r.room.from, &why) { return none }
+  if not h.load(&r.store, p.other, &why) { return none }
+  p.tree = h.commit.tree
+  if fast {
+    p.who = GitCommits.identity_of(&r, .committer, m.seconds, m.minutes, stack(GitTroubles.Trouble)) else ""
+  } else {
+    p.author = GitCommits.identity_of(&r, .author, m.seconds, m.minutes, &why) else { return none }
+    p.who = GitCommits.identity_of(&r, .committer, m.seconds, m.minutes, &why) else { return none }
+    for hook in stack(["pre-merge-commit", "prepare-commit-msg", "commit-msg"]) {
+      let path = r.hook_of(hook)
+      if path != "" {
+        let _ = GitTroubles.refuse(&why, .not_supported, "cannot run the merge hook", path)
+        return none
+      }
+    }
+    p.message = m.subject(&r, &refs, p.head.name, &why) else { return none }
+    if not h.load(&r.store, base, &why) or not m.combine(&p, &w, &r, h.commit.tree, &why) { return none }
+  }
+  return m.install(&p, &w, &r, &refs, fast, &why)
+}
+
+positional fn install(
+  m: &Merge,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  fast: bool,
+  why: &GitTroubles.Trouble,
+) -> Outcome? {
+  if not enough(&r, &why) or not r.store.flush(&why) { return none }
+  // A clean commit saves and restores the index itself. Otherwise retain the exact
+  // bytes, including extensions that a newly serialized index would omit.
+  let saved = stack(Lists.List(u8))
+  if (fast or m.conflicts.count != 0) and not w.keep_index(&r, &saved, &why) { return none }
+  if not m.out.bring_files(&w, &r, p.before, p.tree, &r.room.from, &why) { return none }
+  let result: Outcome? = m.finish(&p, &w, &r, &refs, fast, &why)
+  if result == none and not GitTroubles.is_open(&why) {
+    if p.wrote_index { w.put_index_back(&r, saved.used()) }
+    m.out.undo(&w, &r, &why)
+  }
+  return result
+}
+
+positional fn subject(
+  m: &Merge,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  head: [u8],
+  why: &GitTroubles.Trouble,
+) -> [u8]? {
+  if m.message != "" {
+    let words = GitCommits.message_of(&r.room, m.message)
+    if words == "" {
+      let _ = GitTroubles.refuse(&why, .refused, "the merge has no message", "")
+      return none
+    }
+    return words
+  }
+  let trouble = stack(GitTroubles.Trouble)
+  let ref = GitRevisions.expand(&refs, &r, m.name, &trouble) else GitRefs.Ref()
+  if trouble.kind != .none and trouble.kind != .absent {
+    why = trouble
+    return none
+  }
+  let from = stack(Texts.Cursor(rest = ref.name))
+  let kind = if from.consume_prefix("refs/heads/") then "branch"
+      else if from.consume_prefix("refs/remotes/") then "remote-tracking branch"
+      else if from.consume_prefix("refs/tags/") then "tag"
+      else "commit"
+  let dest = stack(Texts.Cursor(rest = head))
+  let branch = dest.consume_prefix("refs/heads/")
+  let into = if not branch or dest.rest == "master" or dest.rest == r.config.get("init.defaultbranch") then ""
+      else r.room.joined(stack([" into ", dest.rest]))
+  return r.room.joined(stack(["Merge ", kind, " '", if kind == "commit" then m.name else from.rest, "'", into, "\n"]))
+}
+
+positional fn finish(
+  m: &Merge,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  fast: bool,
+  why: &GitTroubles.Trouble,
+) -> Outcome? {
+  refs.refresh()
+  let now = refs.resolve(&r, "HEAD", &why) else { return none }
+  if now.name != p.head.name or now.id.number != p.head.id.number {
+    let _ = GitTroubles.refuse(&why, .changed, "HEAD changed during the merge", p.head.name)
+    return none
+  }
+  if fast {
+    let note = GitRefs.Note(who = p.who, what = r.room.joined(stack(["merge ", m.name, ": Fast-forward"])))
+    if not enough(&r, &why) { return none }
+    if not w.write_held(&r, &why) { return none }
+    p.wrote_index = true
+    r.note("the new index may not last", w.lock.doubt)
+    if now.name == "HEAD" {
+      if not refs.stand(&r, now, GitRefs.Ref(name = "HEAD", id = p.other), note, &why) { return none }
+    } else {
+      let move = GitRefs.Change(name = now.name, before = now.id, after = p.other)
+      if not refs.change(&r, move, note, &why) { return none }
+    }
+    return .advanced
+  }
+  if m.conflicts.count != 0 {
+    if not m.leave(&p, &w, &r, &why) { return none }
+    return .conflicted
+  }
+  let _ = GitCommits.merge_held(&w, &r, &refs, p.head, p.other, p.message, p.author, p.who, &why) else { return none }
+  return .committed
+}
+
+struct Files {
+  files: Lists.List(GitCheckouts.File)
+  at: u32 = 0
+}
+
+positional fn path(f: &Files) -> [u8] { return (f.files.used()[f.at] else GitCheckouts.File()).path }
+
+positional fn take(f: &Files, name: [u8]) -> GitCheckouts.File {
+  let one = f.files.used()[f.at] else { return GitCheckouts.File() }
+  if one.path != name { return GitCheckouts.File() }
+  f.at += 1
+  return one
+}
+
+positional fn same(a: GitCheckouts.File, b: GitCheckouts.File) -> bool {
+  return a.mode == b.mode and a.id.number == b.id.number
+}
+
+positional fn earlier(a: [u8], b: [u8]) -> [u8] {
+  return if a == "" or (b != "" and Views.is_less(a = b, b = a)) then b else a
+}
+
+positional fn combine(
+  m: &Merge,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  base: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let original = stack(Files)
+  let ours = stack(Files)
+  let theirs = stack(Files)
+  let c = &m.out
+  c.room.open(&r.room.from)
+  if not c.read_tree(&w, &r, base, true, &original.files, &why)
+      or not c.read_tree(&w, &r, p.before, true, &ours.files, &why)
+      or not c.read_tree(&w, &r, p.tree, true, &theirs.files, &why) {
+    return false
+  }
+  // A merge commit must not absorb unrelated changes from the index.
+  let staged = w.index.entries.used()
+  if length(staged) != ours.files.count { return GitTroubles.refuse(&why, .refused, "commit staged changes first", "") }
+  for i in 0..length(staged) {
+    let file = ours.files.used()[i] else GitCheckouts.File()
+    if staged[i].path != file.path
+        or staged[i].mode != file.mode
+        or staged[i].id.number != file.id.number
+        or staged[i].is_intended {
+      return GitTroubles.refuse(&why, .refused, "commit staged changes first", staged[i].path)
+    }
+  }
+  p.result.open(&r.room.from)
+  p.stages.open(&r.room.from)
+  p.result.naming = r.naming
+  while true bound greatest(u32) {
+    let path = earlier(original.path(), earlier(ours.path(), theirs.path()))
+    if path == "" { break }
+    let base_file = original.take(path)
+    let a = ours.take(path)
+    let b = theirs.take(path)
+    if not m.merge_file(&p, &r, path, base_file, a, b, &why) { return false }
+  }
+  if not enough(&r, &why) or not m.folders(&p, &r, &ours, &why) { return false }
+  p.stages.sort()
+  if p.stages.room.short or p.result.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  var last: [u8] = ""
+  for stage in p.stages.entries.used() {
+    if stage.path == last { continue }
+    last = stage.path
+    r.room.push(&m.conflicts, last)
+  }
+  if not enough(&r, &why) { return false }
+  p.tree = GitTrees.write(&p.result, &r.store, &r.room, &why) else { return false }
+  return true
+}
+
+positional fn stage(p: &Plan, r: &Git.Repository, path: [u8], one: GitCheckouts.File, n: u32 in 1..=3) {
+  if one.mode != .none {
+    r.room.push(&p.stages.entries, GitIndexes.Entry(path = path, id = one.id, mode = one.mode, stage = n))
+  }
+}
+
+positional fn binary(text: [u8]) -> bool {
+  // Git samples the first 8000 bytes.
+  return any(for c in text[0..min(length(text), 8000)] { c == '\0' })
+}
+
+// Decide modes independently of content. An executable-bit change on one side
+// can accompany a text change on the other.
+enum Action { use split read module }
+struct Choice {
+  action: Action = .use
+  id: GitIds.Id = GitIds.Id()
+  mode: GitObjects.Mode = .none
+  conflict: bool = false
+}
+
+positional fn choose(base: GitCheckouts.File, a: GitCheckouts.File, b: GitCheckouts.File) -> Choice {
+  if base.mode == .module or a.mode == .module or b.mode == .module { return Choice(action = .module) }
+  if same(a, base) { return Choice(id = b.id, mode = b.mode) }
+  if same(b, base) or same(a, b) { return Choice(id = a.id, mode = a.mode) }
+  if a.mode == .none { return Choice(id = b.id, mode = b.mode, conflict = true) }
+  if b.mode == .none { return Choice(id = a.id, mode = a.mode, conflict = true) }
+  if (a.mode == .link) != (b.mode == .link) { return Choice(action = .split) }
+  let mode = if a.mode == base.mode then b.mode else a.mode
+  let conflict = a.mode != b.mode and a.mode != base.mode and b.mode != base.mode
+  if a.id.number == base.id.number { return Choice(id = b.id, mode = mode, conflict = conflict) }
+  if b.id.number == base.id.number or a.id.number == b.id.number {
+    return Choice(id = a.id, mode = mode, conflict = conflict)
+  }
+  if mode == .link { return Choice(id = a.id, mode = mode, conflict = true) }
+  return Choice(action = .read, id = a.id, mode = mode, conflict = conflict)
+}
+
+example {
+  let absent = GitCheckouts.File()
+  let a = GitCheckouts.File(mode = .file, id = GitIds.Id(number = 1))
+  let b = GitCheckouts.File(mode = .file, id = GitIds.Id(number = 2))
+  let c = GitCheckouts.File(mode = .file, id = GitIds.Id(number = 3))
+  let executable = GitCheckouts.File(mode = .runnable, id = a.id)
+  let link = GitCheckouts.File(mode = .link, id = b.id)
+  let part = GitCheckouts.File(mode = .module, id = b.id)
+  choose(absent, absent, a) == Choice(id = a.id, mode = .file)
+  choose(a, a, absent) == Choice()
+  choose(a, absent, a) == Choice()
+  choose(a, b, b) == Choice(id = b.id, mode = .file)
+  choose(a, b, absent) == Choice(id = b.id, mode = .file, conflict = true)
+  choose(a, absent, b) == Choice(id = b.id, mode = .file, conflict = true)
+  choose(a, b, c) == Choice(action = .read, id = b.id, mode = .file)
+  choose(a, executable, b) == Choice(id = b.id, mode = .runnable)
+  choose(a, b, executable) == Choice(id = b.id, mode = .runnable)
+  choose(absent, executable, a) == Choice(id = a.id, mode = .runnable, conflict = true)
+  choose(absent, b, executable) == Choice(action = .read, id = b.id, mode = .file, conflict = true)
+  choose(absent, link, b).action == .split
+  choose(absent, b, link).action == .split
+  choose(absent, link, GitCheckouts.File(mode = .link, id = a.id)) == Choice(id = b.id, mode = .link, conflict = true)
+  choose(part, a, b).action == .module
+  choose(a, part, b).action == .module
+  choose(a, b, part).action == .module
+}
+
+positional fn merge_file(
+  m: &Merge,
+  p: &Plan,
+  r: &Git.Repository,
+  path: [u8],
+  base: GitCheckouts.File,
+  a: GitCheckouts.File,
+  b: GitCheckouts.File,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let file = stack(choose(base, a, b))
+  if file.action == .module { return GitTroubles.refuse(&why, .not_supported, "cannot merge a submodule", path) }
+  if file.action == .split {
+    // Git keeps the link at its path and moves the regular file alongside it.
+    p.has_type_conflict = true
+    let link = if a.mode == .link then a else b
+    let regular = if a.mode == .link then b else a
+    let aside = m.beside(&r, path, a.mode != .link)
+    p.stage(&r, if base.mode == .link then path else aside, base, 1)
+    p.stage(&r, if a.mode == .link then path else aside, a, 2)
+    p.stage(&r, if b.mode == .link then path else aside, b, 3)
+    r.room.push(&p.result.entries, GitIndexes.Entry(path = aside, id = regular.id, mode = regular.mode))
+    file.mode = link.mode
+    file.id = link.id
+  } else if file.action == .read {
+    let original = stack(Lists.List(u8))
+    let left = stack(Lists.List(u8))
+    let right = stack(Lists.List(u8))
+    if base.mode != .none and not r.store.read_as(base.id, .blob, &original, &r.room, &why) { return false }
+    if not r.store.read_as(a.id, .blob, &left, &r.room, &why)
+        or not r.store.read_as(b.id, .blob, &right, &r.room, &why) {
+      return false
+    }
+    if binary(original.used()) or binary(left.used()) or binary(right.used()) {
+      file.conflict = true
+    } else {
+      let result = GitMergeLines.merge(original.used(), left.used(), right.used(), m.name, &r.room) else {
+        return GitTroubles.refuse(&why, .no_memory, "cannot merge the lines of", path)
+      }
+      file.id = r.store.write(.blob, result.text, &why) else { return false }
+      file.conflict = file.conflict or result.conflicts
+    }
+  }
+  if file.conflict {
+    p.stage(&r, path, base, 1)
+    p.stage(&r, path, a, 2)
+    p.stage(&r, path, b, 3)
+  }
+  if file.mode != .none {
+    r.room.push(&p.result.entries, GitIndexes.Entry(path = path, id = file.id, mode = file.mode))
+  }
+  return enough(&r, &why)
+}
+
+positional fn beside(m: &Merge, r: &Git.Repository, path: [u8], ours: bool) -> [u8] {
+  let suffix = if ours then "HEAD" else m.name
+  let name = stack(Lists.List(u8))
+  r.room.push_all(&name, path)
+  r.room.push(&name, '~')
+  for c in suffix { r.room.push(&name, if c == '/' then '_' else c) }
+  return name.used()
+}
+
+// Only surviving children force a file aside. Search the sorted result before renaming anything.
+positional fn folders(m: &Merge, p: &Plan, r: &Git.Repository, ours: &Files, why: &GitTroubles.Trouble) -> bool {
+  let moves = stack(Lists.List(u32))
+  let x = &p.result
+  if p.has_type_conflict { x.sort() }
+  for i in 0..x.entries.count {
+    let one = x.entries.used()[i] else { break }
+    let prefix = r.room.joined(stack([one.path, "/"]))
+    let next = x.entries.used()[x.place_of(prefix)] else { continue }
+    if Texts.starts_with(text = next.path, front = prefix) { r.room.push(&moves, i) }
+  }
+  if not enough(&r, &why) { return false }
+  if moves.count != 0 { p.stages.sort() }
+  var at: u64 = 0
+  let stages = p.stages.entries.used()
+  let extra = stack(Lists.List(GitIndexes.Entry))
+  for i in moves.used() {
+    let slot = &x.entries.used()[i..] else { break }
+    if length(slot) == 0 { break }
+    let one = &slot[0]
+    let path = one.path
+    let a = GitCheckouts.find(ours.files.used(), path) else GitCheckouts.File()
+    one.path = m.beside(&r, path, a.mode != .none)
+    while at < length(stages) and Views.is_less(a = stages[at].path, b = path) bound greatest(u32) { at += 1 }
+    if at < length(stages) and stages[at].path == path {
+      while at < length(stages) and stages[at].path == path bound 3 {
+        stages[at].path = one.path
+        at += 1
+      }
+    } else {
+      r.room.push(
+        &extra,
+        GitIndexes.Entry(path = one.path, id = one.id, mode = one.mode, stage = if a.mode != .none then 2 else 3),
+      )
+    }
+  }
+  r.room.push_all(&p.stages.entries, extra.used())
+  if moves.count != 0 { x.sort() }
+  if moves.count != 0 or p.has_type_conflict {
+    var last: [u8] = ""
+    for one in x.entries.used() {
+      if last == one.path { return GitTroubles.refuse(&why, .refused, "conflict path already exists", one.path) }
+      last = one.path
+    }
+  }
+  return enough(&r, &why)
+}
+
+const names = ["MERGE_MSG", "MERGE_MODE", "MERGE_HEAD"]
+
+// Prepare all three files before publishing any. MERGE_HEAD tells other readers that
+// the next commit has two parents, so it must be last.
+positional fn leave(
+  m: &Merge,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let msg = stack(Lists.List(u8))
+  r.room.push_all(&msg, p.message)
+  r.room.push_all(&msg, "\n# Conflicts:\n")
+  for path in m.conflicts.used() {
+    r.room.push_all(&msg, "#\t")
+    r.room.push_all(&msg, path)
+    r.room.push(&msg, '\n')
+  }
+  let head = r.room.joined(stack([GitIds.digits(p.other, r.naming, stack([u8; GitIds.most_digits])), "\n"]))
+  let message: [u8] = msg.used()
+  let contents = stack([message, if m.no_ff then "no-ff" else "", head])
+  let locks = stack([GitFiles.Lock; 3])
+  var done: u32 = 0
+  var ready = enough(&r, &why)
+  for i in 0..length(names) {
+    let path = r.own(names[i])
+    if not ready
+        or not enough(&r, &why)
+        or not GitFiles.take(&locks[i], path, &r.room, &why)
+        or not locks[i].fill(contents[i], .stored, &why) {
+      ready = false
+      break
+    }
+  }
+  if ready {
+    let stages = p.stages.entries.used()
+    let next = stack(Lists.List(GitIndexes.Entry))
+    var at: u64 = 0
+    for file in w.index.entries.used() {
+      if at >= length(stages) or stages[at].path != file.path {
+        r.room.push(&next, file)
+        continue
+      }
+      while at < length(stages) and stages[at].path == file.path bound 3 {
+        r.room.push(&next, stages[at])
+        at += 1
+      }
+    }
+    if at != length(stages) {
+      ready = GitTroubles.refuse(&why, .refused, "a conflict has no file in the checkout", "")
+    } else if enough(&r, &why) {
+      w.index.entries = next
+      ready = w.write_held(&r, &why)
+      if ready {
+        p.wrote_index = true
+        r.note("the conflict stages may not last", w.lock.doubt)
+      }
+    } else {
+      ready = false
+    }
+  }
+  if ready {
+    for i in 0..length(locks) {
+      if not locks[i].publish_over(.stored, .nothing, &why) { break }
+      r.note("the merge state may not last", locks[i].doubt)
+      done += 1
+    }
+  }
+  for i in 0..length(locks) { locks[i].drop() }
+  if done == length(locks) { return true }
+  if not GitTroubles.is_open(&why) {
+    for i in 0..done {
+      let l = locks[i] else { break }
+      let seen = stack(Services.Seen)
+      let disk = stack(SystemErrors.Failure)
+      if FileSystem.look_at(l.path, false, &seen, &disk)
+          and seen.number == l.seen.number
+          and seen.disk == l.seen.disk
+          and seen.written == l.seen.written
+          and FileSystem.remove(l.path, &disk) {
+        continue
+      }
+      if disk.kind != .absent { m.out.room.push(&m.out.stuck, l.path) }
+    }
+  }
+  return false
+}
+
+example {
+  earlier("a", "b") == "a"
+  earlier("b", "a") == "a"
+  earlier("", "b") == "b"
+  earlier("b", "") == "b"
+  earlier("", "") == ""
+  not binary("")
+  not binary("text")
+  binary("a\0b")
+  let bytes = stack([u8; 8001])
+  for i in 0..8000 { bytes[i] = 'x' }
+  not binary(bytes)
+  bytes[7999] = 0
+  binary(bytes)
+  let a = GitCheckouts.File(path = "a", mode = .file, id = GitIds.Id(number = 1))
+  let b = GitCheckouts.File(path = "b", mode = .file, id = GitIds.Id(number = 2))
+  same(a, a)
+  not same(a, b)
+  not same(a, GitCheckouts.File(path = "a", mode = .runnable, id = a.id))
+  let files = stack(Files)
+  files.files = Lists.List(memory = stack([a, b]), count = 2)
+  files.path() == "a"
+  files.take("b").mode == .none
+  files.take("a").id.number == 1
+  files.take("b").id.number == 2
+  files.path() == ""
+  files.take("a").mode == .none
+}

@@ -8,6 +8,7 @@ import GitCheckouts
 import GitCommits
 import GitIds
 import GitIndexes
+import GitPlaces
 import GitRefs
 import GitRevisions
 import GitRuns
@@ -60,8 +61,29 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   settling(&t, &from)
   thin(&t, &from)
   missing(&t, &from)
+  listings(&t, &from)
   t.refs.close()
   t.r.close()
+}
+
+// What a folder has been listed with holds until it is forgotten, also while a folder above it is asked for. Without
+// that a checkout lists a folder anew for each file in it.
+positional fn listings(t: &GitRuns.Run, from: &Memory.Source) {
+  let p = stack(GitPlaces.Places)
+  t.put("listed/at-top", "a")
+  t.put("listed/in/one", "a")
+  let top = t.path("listed")
+  GitPlaces.open(&p, top, "at-top", "AT-TOP", false, &from)
+  if not p.folds {
+    t.skips("how long a listing holds, on a disk that tells all names apart")
+    return
+  }
+  t.holds("the disk says how it spells a name", (p.real_of(top, "IN/ONE") else "") == "in/one")
+  t.holds("and one at the top", (p.real_of(top, "AT-TOP") else "") == "at-top")
+  t.put("listed/in/two", "a")
+  t.holds("a folder above leaves the listing of one below", p.real_of(top, "in/TWO") == none)
+  p.forget()
+  t.holds("until it is forgotten", (p.real_of(top, "in/TWO") else "") == "in/two")
 }
 
 // The blob is lost after staging, before the index becomes a tree.

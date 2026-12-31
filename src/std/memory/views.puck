@@ -567,6 +567,25 @@ property(n: u32 in 0..=longest_tried) {
 
 example { not equals(a = "a", b = "ab") }
 
+// Against one byte after the other, past two turns of 64, with the two views at places of their own in a word, and one
+// byte that differs at each place up to one behind the end.
+property(n: u32 in 0..=longest_tried, from: u32 in 0..=8, other: u32 in 0..=8) {
+  let a = stack([u8; longest_tried + 9])
+  let b = stack([u8; longest_tried + 9])
+  for i in 0..longest_tried + 9 { a[i] = u8(i % period) }
+  let x = a[from..from + n]
+  for i in 0..n { b[other + i] = x[i] }
+  let y = b[other..other + n]
+  for wrong in 0..=n {
+    b[other + wrong] = u8((from + wrong) % period) ^ 1
+    var same = true
+    for i in 0..n { if x[i] != y[i] { same = false } }
+    equals(a = x, b = y) == same
+    same == (wrong == n)
+    b[other + wrong] = u8((from + wrong) % period)
+  }
+}
+
 // Two names, some of which begin alike, and two long texts that are the same.
 workload usual(n: u32 in 1..=31, same: u32 in 0..=31) {
   let a = stack([u8; 31])
@@ -582,9 +601,15 @@ workload long(n: u32 in 64..=1024) { let _ = equals(a = stack([u8; 1024])[0..n],
 // Finish with 64 bytes or, for views shorter than that, two overlapping 32-byte vectors.
 fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) == length(b) {
   let n = length(a)
-  for k in 0..(n - 1) / chunk {
-    if differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) { return false }
+  let turns = (n - 1) / chunk
+  var k: u64 = 0
+  // The question stands in the head of the loop. With a `return` in the body instead, the machine code chooses the
+  // number of the next turn by what this one loaded, so each turn waits for the loads of the one before it, and long
+  // views take about four times as long.
+  while k < turns and not differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) bound most {
+    k += 1
   }
+  if k < turns { return false }
   if n >= chunk { return not differ(a = a[n - chunk..n], b = b[n - chunk..n]) }
   let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - vector..n]) ^ load(u64x4, b[n - vector..n]))
   return d == 0

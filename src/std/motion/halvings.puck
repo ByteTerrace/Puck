@@ -1,0 +1,32 @@
+/// What is left of something that halves every so many seconds, whatever the tick rate is. It stands for the `x * 0.93`
+/// of a tick, which means another time at 30 ticks a second than at 120.
+module Halvings
+import Powers
+
+/// Which part of it is left after one tick. Half is left after [seconds], and nothing at once if they are 0.
+export fn left(seconds: fixed64 in 0..=1000, ticks_per_second: u32 in 1..=1000) -> unit64 in 0..=1 {
+  if seconds <= 0 { return 0 }
+  let ticks: i64 in 1..=1 << 40 = max(raw(seconds) * i64(ticks_per_second), 1)
+  // One tick is 2^16 of these over `ticks` halvings.
+  let log: i64 in ..=0 = -i64(min(((i128(Powers.one_log) << 16) + ticks / 2) / ticks, 64 * i128(Powers.one_log)))
+  return Powers.exp2(y = log)
+}
+
+/// [from] as it comes nearer to [to].
+export fn towards(from: fixed64xN, to: fixed64xN, left: unit64 in 0..=1) -> fixed64xN where N in 1..=4 {
+  return to + (from - to) * left
+}
+
+const some_rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+example {
+  left(seconds = 0, ticks_per_second = 60) == 0
+  abs(left(seconds = 1, ticks_per_second = 1) - 0.5) < 0.000001
+  // A second of ticks halves it as often as a second holds halvings, at each rate.
+  for hz in some_rates {
+    var x: unit64 = 1
+    let one = left(seconds = 0.25, ticks_per_second = hz)
+    for _ in 0..hz { x = x * one }
+    abs(x - 0.0625) < 0.00001
+  }
+}

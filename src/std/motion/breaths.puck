@@ -1,0 +1,35 @@
+/// Strength that runs out, for a climb, a run or a dive. Who has spent all of it has to wait until all of it is back,
+/// so that nobody hangs on by a last bit of it.
+module Breaths
+
+export struct Style {
+  most: fixed64 in 0..=1000 = 10
+  back: fixed64 in 0..=1000 = 3             /// So much comes back in a second.
+}
+
+export struct Breath { spent: fixed64 in 0..=1000 = 0 is_out: bool = false }
+
+/// How much is left.
+export fn left(b: Breath, style: Style) -> fixed64 { return max(style.most - b.spent, 0) }
+
+/// After it has spent so much.
+export fn spend(b: Breath, style: Style, amount: fixed64 in 0..=1000) -> Breath {
+  let spent = min(b.spent + amount, style.most)
+  return Breath(spent = spent, is_out = b.is_out or spent >= style.most)
+}
+
+/// After a tick of rest.
+export fn rest(b: Breath, style: Style, ticks_per_second: u32 in 1..=240) -> Breath {
+  let spent = max(b.spent - style.back / ticks_per_second, 0)
+  return Breath(spent = spent, is_out = b.is_out and spent > 0)
+}
+
+example {
+  var b = Breath()
+  b = b.spend(style = Style(), amount = 10)
+  b.is_out
+  for _ in 0..60 { b = b.rest(style = Style(), ticks_per_second = 60) }
+  b.is_out and abs(b.left(style = Style()) - 3) < 0.01
+  for _ in 0..150 { b = b.rest(style = Style(), ticks_per_second = 60) }
+  not b.is_out and b.left(style = Style()) == 10
+}

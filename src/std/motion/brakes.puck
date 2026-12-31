@@ -1,0 +1,84 @@
+/// How fast something may still go so that it can stop where it has to: at a line, at the ground under a ship, or
+/// before a bend. Whoever goes no faster than that in each tick comes to rest there at any tick rate, and never beyond
+/// it.
+module Brakes
+import Vectors
+
+export const fastest = 256
+
+/// The most speed with [far] still to go for one that brakes with [brakes] in m/s² and is to have the speed [to] there.
+/// In the last tick before a [to] above 0 it may have to lose up to twice as much as in the others.
+export fn speed(
+  far: fixed64 in 0..=65536,
+  brakes: fixed64 in 0.01..=10000,
+  to: fixed64 in 0..=fastest,
+  ticks_per_second: u32 in 1..=240,
+) -> fixed64 in 0..=fastest {
+  // It loses `less` in each tick. From speed v it goes v, v - less, v - 2 * less and so on for a tick each, and this is
+  // the v for which that comes to [far] as it reaches [to].
+  let less = max(brakes / ticks_per_second, 0.00005)
+  let ends = to / less
+  let v = less * (sqrt(0.25 + min(2 * far * ticks_per_second / less + ends * ends + ends, 1000000000000)) - 0.5)
+  return clamp(max(to, min(v, far * ticks_per_second)), 0, fastest)
+}
+
+/// The way to a place for a body on foot or in the air, in m/s: at full [speed], and slower in time to stand [short] of
+/// it by so many meters. The body has to be able to slow down by [brakes] while it still wants to go on, which
+/// [Walkers] does by its `starts` and not by its `stops`.
+export fn towards(
+  from: fixed64xN in -4096..=4096,
+  to: fixed64xN in -4096..=4096,
+  short: fixed64 in 0..=4096,
+  speed: fixed64 in 0..=fastest,
+  brakes: fixed64 in 0.01..=10000,
+  ticks_per_second: u32 in 1..=240,
+) -> fixed64xN in -fastest..=fastest where N in 2..=3 {
+  let off = to - from
+  let far = Vectors.magnitude(v = off)
+  if far < 0.001 { return clamp(off * 0, -fastest, fastest) }
+  let goes = min(speed, self_speed(far = clamp(far - short, 0, 65536), brakes = brakes, hz = ticks_per_second))
+  return clamp(off * (goes / max(far, 0.001)), -fastest, fastest)
+}
+
+fn self_speed(
+  far: fixed64 in 0..=65536,
+  brakes: fixed64 in 0.01..=10000,
+  hz: u32 in 1..=240,
+) -> fixed64 in 0..=fastest {
+  return speed(far = far, brakes = brakes, to = 0, ticks_per_second = hz)
+}
+
+const some_rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+example {
+  for hz in some_rates {
+    // From 20 m away it comes to stand on the spot. It brakes no harder than it may, but for an eighth
+    // in the last tick, and takes no longer than it must.
+    var at: fixed64 in 0..=21 = 0
+    var last: fixed64 = 12
+    var ticks: u32 = 0
+    for _ in 0..hz * 5 {
+      let v = min(speed(far = clamp(20 - at, 0, 20), brakes = 6, to = 0, ticks_per_second = hz), 12)
+      last - v <= 6.76 / fixed64(hz) + 0.01
+      last = v
+      if v > 0.01 { ticks = ticks + 1 }
+      at = clamp(at + v / hz, 0, 21)
+    }
+    abs(at - 20) < 0.001 and last < 0.01
+    abs(fixed64(ticks) / hz - 2.667) < 0.12
+    // Before a bend that allows 4 m/s it has 4 m/s.
+    abs(speed(far = 0, brakes = 6, to = 4, ticks_per_second = hz) - 4) < 0.0005
+    abs(speed(far = 9, brakes = 6, to = 4, ticks_per_second = hz) - 11.14) < 0.12
+  }
+}
+
+example {
+  for hz in some_rates {
+    var at: fixed64x3 in -64..=64 = (0, 0, 0)
+    for _ in 0..hz * 8 {
+      let v = towards(from = at, to = (12, -9, 20), short = 5, speed = 7.3, brakes = 60, ticks_per_second = hz)
+      at = clamp(at + v / hz, -64, 64)
+    }
+    abs(Vectors.distance(a = at, b = (12, -9, 20)) - 5) < 0.0002
+  }
+}

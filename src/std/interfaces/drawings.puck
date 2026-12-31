@@ -9,6 +9,7 @@ import DotFont
 import FontInks
 import Fonts
 import Parts
+import Pcg32
 import Placements
 import Screens
 import Styles
@@ -1139,6 +1140,14 @@ positional fn outside(from: Tx2, round: T) -> T where T in fixed64, float32 {
   return sqrt(max(past.x * past.x + past.y * past.y, 0)) + min(max(from.x, from.y), 0) - round
 }
 
+/// A rectangle of pixels, without the column [past] and the row [below].
+export struct Area {
+  left: u32 in 0..=16384 = 0
+  top: u32 in 0..=16384 = 0
+  past: u32 in 0..=16384 = 0
+  below: u32 in 0..=16384 = 0
+}
+
 /// Paints a drawing over the pixels in [to], row by row from the top, each as `0xAABBGGRR`. Use it in a program without
 /// a graphics card and in tests, because every machine produces the same bytes. Colors are blended in sRGB, as in a
 /// browser. Each pixel of the drawing covers [scale] × [scale] pixels in [to].
@@ -1150,38 +1159,170 @@ export fn paint(
   read: fn(n: u32) -> u32,
   read_image: fn(n: u32) -> u32,
 ) where M in 1..=65536 {
+  paint_area(
+    drawing = &drawing,
+    to = &to,
+    wide = wide,
+    scale = scale,
+    area = Area(past = wide, below = 16384),
+    read = (n) { read(n = n) },
+    read_image = (n) { read_image(n = n) },
+  )
+}
+
+// Returns the pixels that [mark] can change, in a picture of [wide] × [high].
+positional fn reaches(mark: Mark, scale: u32 in 1..=8, wide: u32 in 0..=16384, high: u32 in 0..=16384) -> Area {
+  return Area(
+    left = u32(clamp(i64(max(mark.at.x, mark.clip.x)) * scale / fine, 0, wide)),
+    top = u32(clamp(i64(max(mark.at.y, mark.clip.y)) * scale / fine, 0, high)),
+    past = u32(clamp((i64(min(mark.at.z, mark.clip.z)) * scale + fine - 1) / fine, 0, wide)),
+    below = u32(clamp((i64(min(mark.at.w, mark.clip.w)) * scale + fine - 1) / fine, 0, high)),
+  )
+}
+
+// Returns whether every pixel in [area] gets the opaque color of [mark].
+positional fn hides(mark: Mark, scale: u32 in 1..=8, area: Area) -> bool {
+  if mark.sort != .box or mark.fill >> 24 != 255 { return false }
+  let half = max(min(i64(mark.at.z) - mark.at.x, i64(mark.at.w) - mark.at.y), 0) / 2
+  let deep = max(min(i64(mark.round), half), i64(mark.border)) + fine
+  let from: i64x2 = (i64(area.left) * fine, i64(area.top) * fine)
+  let until: i64x2 = (i64(area.past) * fine, i64(area.below) * fine)
+  return from.x >= max((i64(mark.at.x) + deep) * scale, i64(mark.clip.x) * scale)
+      and from.y >= max((i64(mark.at.y) + deep) * scale, i64(mark.clip.y) * scale)
+      and until.x <= min((i64(mark.at.z) - deep) * scale, i64(mark.clip.z) * scale)
+      and until.y <= min((i64(mark.at.w) - deep) * scale, i64(mark.clip.w) * scale)
+}
+
+/// Paints like [paint], but only the pixels in [area]. They get the same colors as in the whole picture.
+export fn paint_area(
+  drawing: &Drawing(M),
+  to: &[u32],
+  wide: u32 in 1..=16384,
+  scale: u32 in 1..=8,
+  area: Area,
+  read: fn(n: u32) -> u32,
+  read_image: fn(n: u32) -> u32,
+) where M in 1..=65536 {
   let high = u32(min(length(to) / wide, 16384))
-  for n in 0..drawing.count {
+  // What lies under the last box that hides the whole area is not painted.
+  var first: u32 = 0
+  for n in 0..drawing.count { if hides(drawing.marks[n], scale, area) { first = n } }
+  for n in first..drawing.count {
     let mark = drawing.marks[n]
-    let left = u32(clamp(i64(max(mark.at.x, mark.clip.x)) * scale / fine, 0, wide))
-    let past = u32(clamp((i64(min(mark.at.z, mark.clip.z)) * scale + fine - 1) / fine, 0, wide))
-    let top = u32(clamp(i64(max(mark.at.y, mark.clip.y)) * scale / fine, 0, high))
-    let below = u32(clamp((i64(min(mark.at.w, mark.clip.w)) * scale + fine - 1) / fine, 0, high))
-    // Inside these edges a box has a uniform color, so no coverage is computed there.
-    let deep = i64(max(mark.round, mark.border)) + fine
+    let own = reaches(mark, scale, wide, high)
+    let left: u32 in 0..=16384 = clamp(max(own.left, area.left))
+    let past: u32 in 0..=16384 = clamp(min(own.past, area.past))
+    let top: u32 in 0..=16384 = clamp(max(own.top, area.top))
+    let below: u32 in 0..=16384 = clamp(min(own.below, area.below))
+    if left >= past { continue }
+    // Away from the left and right edges of a box a row has one color, so its coverage is computed once.
+    let half = max(min(i64(mark.at.z) - mark.at.x, i64(mark.at.w) - mark.at.y), 0) / 2
+    let deep = max(min(i64(mark.round), half), i64(mark.border)) + fine
     let all_top = (i64(mark.at.y) + deep) * scale / fine + 1
     let all_below = (i64(mark.at.w) - deep) * scale / fine - 1
-    let all_left = (i64(mark.at.x) + mark.border + fine) * scale / fine + 1
-    let all_past = (i64(mark.at.z) - mark.border - fine) * scale / fine - 1
-    let is_whole = mark.sort == .box and mark.fill >> 24 == 255
+    let is_box = mark.sort == .box
     for y in top..below {
-      let is_plain = is_whole and y >= all_top and y < all_below
-      for x in left..past {
-        if is_plain and x >= all_left and x < all_past {
-          to[u64(y) * wide + x] = mark.fill else { continue }
-          continue
+      // Between its corners the row is even up to the border.
+      let side = if y >= all_top and y < all_below then i64(mark.border) + fine else deep
+      let from: u32 in 0..=16384 = if is_box then clamp(clamp((i64(mark.at.x) + side) * scale / fine + 1, left, past))
+          else past
+      let until: u32 in 0..=16384 = if is_box then clamp(clamp((i64(mark.at.z) - side) * scale / fine - 1, from, past))
+          else past
+      let row = u64(y) * wide
+      // The pixels before and behind the even part.
+      for at_end in 0..2u32 {
+        let start = if at_end == 0 then left else until
+        let end = if at_end == 0 then from else past
+        for x in start..end {
+          let pos: fixed64x2 = ((fixed64(x) + 0.5) / scale, (fixed64(y) + 0.5) / scale)
+          let covers: fixed64x2 = cover(at = pos, pixel = fixed64(1) / scale, mark = mark, read = (at) { read(n = at) })
+          if covers.x <= 0 and covers.y <= 0 { continue }
+          let under = to[row + x] else 0
+          let fill = if mark.sort == .picture
+              then sample(at = pos, mark = mark, read_image = (idx) { read_image(n = idx) })
+              else mark.fill
+          to[row + x] = over(over(under, fill, covers.x), mark.edge, covers.y) else { continue }
         }
-        let pos: fixed64x2 = ((fixed64(x) + 0.5) / scale, (fixed64(y) + 0.5) / scale)
-        let covers: fixed64x2 = cover(at = pos, pixel = fixed64(1) / scale, mark = mark, read = (at) { read(n = at) })
-        if covers.x <= 0 and covers.y <= 0 { continue }
-        let at = u64(y) * wide + x
-        let under = to[at] else 0
-        let fill = if mark.sort == .picture
-            then sample(at = pos, mark = mark, read_image = (idx) { read_image(n = idx) })
-            else mark.fill
-        to[at] = over(over(under, fill, covers.x), mark.edge, covers.y) else { continue }
+      }
+      if from < until {
+        let pos: fixed64x2 = ((fixed64(from) + 0.5) / scale, (fixed64(y) + 0.5) / scale)
+        let covers: fixed64x2 = cover(at = pos, pixel = fixed64(1) / scale, mark = mark, read = (_) { 0 })
+        let run = to[row + from..][0..until - from] else { continue }
+        // What covers everything does not depend on what is under it.
+        let is_whole = (covers.x >= 1 and mark.fill >> 24 == 255) or (covers.y >= 1 and mark.edge >> 24 == 255)
+        if is_whole {
+          let color = over(over(0, mark.fill, covers.x), mark.edge, covers.y)
+          for k in 0..length(run) { run[k] = color }
+        } else if (covers.x > 0 and mark.fill >> 24 > 0) or (covers.y > 0 and mark.edge >> 24 > 0) {
+          for k in 0..length(run) { run[k] = over(over(run[k], mark.fill, covers.x), mark.edge, covers.y) }
+        }
       }
     }
+  }
+}
+
+/// The largest number of areas that [changes] tells apart.
+export const most_areas: u32 = 8
+
+/// The areas in which two pictures can differ.
+export struct Areas { count: u32 in 0..=most_areas = 0 all: [Area; most_areas] }
+
+positional fn size_of(a: Area) -> i64 in 0..=1 << 28 {
+  return i64(max(i32(a.past) - i32(a.left), 0)) * max(i32(a.below) - i32(a.top), 0)
+}
+positional fn both(a: Area, b: Area) -> Area {
+  return Area(
+    left = min(a.left, b.left),
+    top = min(a.top, b.top),
+    past = max(a.past, b.past),
+    below = max(a.below, b.below),
+  )
+}
+
+// Adds [area] to the one that it makes the least larger, or as one more if that saves pixels and there is room.
+positional fn add(to: &Areas, area: Area) {
+  if size_of(area) == 0 { return }
+  var best: u32 = 0
+  var least = greatest(i64)
+  for k in 0..to.count {
+    let more = size_of(both(to.all[k], area)) - size_of(to.all[k])
+    if more < least { least = more best = k }
+  }
+  if to.count < most_areas and least > size_of(area) {
+    to.all[to.count] = area
+    to.count += 1
+  } else if best < most_areas {
+    to.all[best] = both(to.all[best], area)
+  }
+}
+
+// How many marks ahead [changes] looks for one that it knows.
+const ahead: u32 = 48
+
+/// Finds the areas outside which the pictures of two drawings are the same, for [paint_area]. Both pictures have [wide]
+/// × [high] pixels and the same [scale] and background.
+export fn changes(
+  before: &Drawing(M),
+  after: &Drawing(M),
+  scale: u32 in 1..=8,
+  wide: u32 in 1..=16384,
+  high: u32 in 0..=16384,
+  to: &Areas,
+) where M in 1..=65536 {
+  to.count = 0
+  var i: u32 = 0
+  var j: u32 = 0
+  // Marks that both have, in the same order, look the same where no other mark is.
+  while i < before.count or j < after.count bound 131072 {
+    if i < before.count and j < after.count and before.marks[i] == after.marks[j] { i += 1 j += 1 continue }
+    var gone: u32 = 1
+    var come: u32 = 1
+    for k in 1..=ahead {
+      if j < after.count and i + k < before.count and before.marks[i + k] == after.marks[j] { gone = k come = 0 break }
+      if i < before.count and j + k < after.count and after.marks[j + k] == before.marks[i] { gone = 0 come = k break }
+    }
+    for _ in 0..gone { if i < before.count { add(&to, reaches(before.marks[i], scale, wide, high)) i += 1 } }
+    for _ in 0..come { if j < after.count { add(&to, reaches(after.marks[j], scale, wide, high)) j += 1 } }
   }
 }
 
@@ -1211,6 +1352,80 @@ example {
   paint(drawing = &drawing, to = &pixels, wide = 8, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
   pixels[0] == 0xFFFFFFFF and pixels[9] == blue and pixels[12] == blue and pixels[13] == 0xFFFFFFFF
   pixels[18] == red and pixels[27] == red and pixels[36] == blue
+}
+
+// Some mark within or across the edges of 40 x 40 pixels.
+positional fn some_mark(from: &Pcg32.Stream) -> Mark {
+  let x = i32(from.next_below(44)) * 48 - 128
+  let y = i32(from.next_below(44)) * 48 - 128
+  let colors = stack([0xFF2040A0u32, 0x80FF8020, 0xFFFFFFFF, 0, 0x40103050])
+  return Mark(
+    at = (x, y, x + 16 + i32(from.next_below(40)) * 48, y + 16 + i32(from.next_below(40)) * 48),
+    clip = if from.next_below(4) == 0 then (320, 256, 1600, 1984) else (0, 0, 2560, 2560),
+    fill = colors[from.next_below(5)],
+    edge = colors[from.next_below(5)],
+    sort = if from.next_below(6) == 0 then .shadow else if from.next_below(8) == 0 then .tick else .box,
+    round = from.next_below(4) * from.next_below(400),
+    border = from.next_below(3) * 64,
+  )
+}
+
+// Painting only what changed gives the same picture as painting everything, and every pixel of a box is what [cover]
+// says.
+property(seed: u32) {
+  let from = stack(Pcg32.stream(seed = seed, id = 7))
+  let before = stack(Drawing(12))
+  let after = stack(Drawing(12))
+  for _ in 0..from.next_below(12) { before.put(some_mark(&from)) }
+  for k in 0..before.count {
+    if from.next_below(6) == 0 { after.put(some_mark(&from)) }
+    if from.next_below(5) != 0 { after.put(before.marks[k]) }
+  }
+  let scale: u32 in 1..=8 = if from.next_below(2) == 0 then 1 else 2
+  let kept = stack([u32; 1600])
+  let whole = stack([u32; 1600])
+  let slow = stack([u32; 1600])
+  for i in 0..1600 {
+    kept[i] = 0xFF101010
+    whole[i] = 0xFF101010
+    slow[i] = 0xFF101010
+  }
+  paint(drawing = &before, to = &kept, wide = 40, scale = scale, read = (_) { 0 }, read_image = (_) { 0 })
+  paint(drawing = &after, to = &whole, wide = 40, scale = scale, read = (_) { 0 }, read_image = (_) { 0 })
+  let areas = stack(Areas)
+  changes(before = &before, after = &after, scale = scale, wide = 40, high = 40, to = &areas)
+  for k in 0..areas.count {
+    let area = areas.all[k]
+    for y in area.top..min(area.below, 40) {
+      for x in area.left..min(area.past, 40) { kept[y * 40 + x] = 0xFF101010 else { } }
+    }
+    paint_area(
+      drawing = &after,
+      to = &kept,
+      wide = 40,
+      scale = scale,
+      area = area,
+      read = (_) { 0 },
+      read_image = (_) { 0 },
+    )
+  }
+  for n in 0..after.count {
+    let mark = after.marks[n]
+    let own = reaches(mark, scale, 40, 40)
+    for i in 0..1600u32 {
+      let x = i % 40
+      let y = i / 40
+      let is_in = x >= own.left and x < own.past and y >= own.top and y < own.below
+      let is_hidden = hides(mark, scale, Area(left = x, top = y, past = x + 1, below = y + 1))
+      is_in or not is_hidden
+      if not is_in { continue }
+      let pos: fixed64x2 = ((fixed64(i % 40) + 0.5) / scale, (fixed64(i / 40) + 0.5) / scale)
+      let covers: fixed64x2 = cover(at = pos, pixel = fixed64(1) / scale, mark = mark, read = (_) { 0 })
+      not is_hidden or (covers.x == 1 and covers.y == 0)
+      slow[i] = over(over(slow[i], mark.fill, covers.x), mark.edge, covers.y)
+    }
+  }
+  all(for i in 0..1600 { kept[i] == whole[i] and whole[i] == slow[i] })
 }
 
 // A transition takes its time, starts from the current colors if it is reversed, and then stops.
