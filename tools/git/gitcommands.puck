@@ -16,6 +16,7 @@
 /// | `status` | `git status --porcelain --no-renames` |
 /// | `add [<file>] ...` | `git add`, of all without a file |
 /// | `commit <message> [no-hooks]` | `git commit -m`, and refused beside a hook that it does not run |
+/// | `merge <branch or commit> [no-ff] [<message>]` | `git merge`, optionally with `--no-ff` and `-m` |
 /// | `checkout <branch or commit>` | `git checkout`, which does nothing for `HEAD` |
 /// | `push <url> <branch or tag> ...` | `git push`, and `HEAD` is the branch that is checked out |
 /// | `push <url> <what>:<branch>` | the same with another name there, or `refs/tags/<name>` |
@@ -57,6 +58,7 @@ import GitFiles
 import GitHub
 import GitHistory
 import GitIds
+import GitMerges
 import GitObjects
 import GitPushes
 import GitPacks
@@ -158,6 +160,7 @@ const commands: [Takes] = [
   Takes(name = "status"),
   Takes(name = "add", most = any_number),
   Takes(name = "commit", least = 1, most = 2),
+  Takes(name = "merge", least = 1, most = 3),
   Takes(name = "checkout", least = 1, most = 1),
   Takes(name = "push", least = 2, most = any_number),
   Takes(name = "worktree", most = 4),
@@ -207,7 +210,7 @@ positional fn is_clear(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble)
   if count > own.most { return GitTroubles.refuse(&why, .refused, "this command takes fewer words", own.name) }
   let names = stack(Lists.List([u8]))
   for name in leads { p.room.push(&names, name) }
-  if own.name == "commit" { for name in dates { p.room.push(&names, name) } }
+  if own.name == "commit" or own.name == "merge" { for name in dates { p.room.push(&names, name) } }
   for name in names.used() {
     if p.environment.variable_or_empty(name, &p.room) == "" { continue }
     return GitTroubles.refuse(&why, .not_supported, "this variable is set, and this tool does not go by it", name)
@@ -231,6 +234,7 @@ positional fn act(p: &Program.Program, t: &Tool, heap: &Memory.Source, what: [u8
   if what == "log-of" { return log_of(&p, &t, &why) }
   if what == "worktree" { return worktree(&p, &t, t.here, &why) }
   if what == "commit" { return commit(&p, &t, &why) }
+  if what == "merge" { return merge(&p, &t, &why) }
   if what == "checkout" { return checkout(&p, &t, &why) }
   if what == "take" { return take(&p, &t, &heap, &why) }
   if what == "tree" {
@@ -739,6 +743,54 @@ positional fn has_switch(t: &Tool, at: u32, wanted: [u8], why: &GitTroubles.Trou
   if own == "" or own == wanted { return own != "" }
   let _ = GitTroubles.refuse(&why, .refused, "this command takes no such word", own)
   return none
+}
+
+positional fn merge(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let forced = word(&t, 2) == "no-ff"
+  if not forced and t.words.count > 3 {
+    return GitTroubles.refuse(&why, .refused, "expected no-ff before the message", word(&t, 2))
+  }
+  let now = Time.now()
+  let m = stack(GitMerges.Merge)
+  m.name = word(&t, 1)
+  m.no_ff = forced
+  m.message = word(&t, if forced then 3 else 2)
+  m.seconds = now.unix_seconds()
+  m.minutes = Time.minutes_ahead(now)
+  if not t.w.open(&t.r, &p.arena.source, &why) { return false }
+  t.w.keeps = t.w.name_of(t.here) else ""
+  let result: GitMerges.Outcome? = m.run(&t.w, &t.r, &t.refs, &why)
+  for path in m.out.in_the_way.used() {
+    say_path(&p, &t, path, false)
+    say(&p, &t, "\n")
+  }
+  for path in m.out.stuck.used() {
+    say(&p, &t, "Could not restore ")
+    say_path(&p, &t, path, false)
+    say(&p, &t, "\n")
+  }
+  if m.out.aside != "" {
+    say(&p, &t, "Old files remain in ")
+    say(&p, &t, m.out.aside)
+    say(&p, &t, "\n")
+  }
+  let outcome = result else { return false }
+  if outcome == .conflicted {
+    for path in m.conflicts.used() {
+      say(&p, &t, "CONFLICT in ")
+      say_path(&p, &t, path, false)
+      say(&p, &t, "\n")
+    }
+    return GitTroubles.refuse(&why, .refused, "resolve the conflicts, add the files and commit", "")
+  }
+  say(
+    &p,
+    &t,
+    if outcome == .current then "Already up to date.\n"
+        else if outcome == .advanced then "Fast-forward\n"
+        else "Merge made.\n",
+  )
+  return true
 }
 
 positional fn checkout(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {

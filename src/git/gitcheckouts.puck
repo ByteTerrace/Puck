@@ -142,19 +142,33 @@ export positional fn bring(
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
+  if not c.bring_files(&w, &r, before, tree, &from, &why) { return false }
+  // Also if it fails: the disk need not have said how far it came.
+  c.has_index = true
+  if w.write_held(&r, &why) { return true }
+  c.undo(&w, &r, &why)
+  return false
+}
+
+/// Performs [bring] up to the index write. On success the caller must write or discard the in-memory index and call
+/// [settle] or [undo]. Release the lock in either case.
+export positional fn bring_files(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  before: GitIds.Id,
+  tree: GitIds.Id,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
   c.begin(&from)
   if not w.hold(&r, &why) { return false }
   w.looks_at_all = true
   let is_planned = c.plan(&w, &r, before, tree, &why)
   w.looks_at_all = false
   if not is_planned { return false }
-  var is_right = c.apply(&w, &r, &why)
+  let is_right = c.apply(&w, &r, &why)
   w.give([])
-  if is_right {
-    // Also if it fails: the disk need not have said how far it came.
-    c.has_index = true
-    is_right = w.write_held(&r, &why)
-  }
   if not is_right { c.undo(&w, &r, &why) }
   return is_right
 }
@@ -237,8 +251,9 @@ positional fn refuse(c: &Checkout, why: &GitTroubles.Trouble, what: [u8]) -> boo
   return GitTroubles.refuse(&why, .refused, what, c.in_the_way.used()[0] else "")
 }
 
-// Puts the files of [tree] behind [to], in the order of their paths. Of one that [comes] each name is judged.
-positional fn read_tree(
+/// Appends the files of [tree] in path order, checking names if [comes]. Open the checkout supply first. On failure
+/// discard the partial list and inspect [why].
+export positional fn read_tree(
   c: &Checkout,
   w: &GitWorktrees.Worktree,
   r: &Git.Repository,
@@ -266,7 +281,8 @@ positional fn read_tree(
   return false
 }
 
-positional fn find(files: [File], path: [u8]) -> File? {
+/// Returns the file at [path] in a sorted list, or `none` if absent.
+export positional fn find(files: [File], path: [u8]) -> File? {
   let place = Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = path) })
   let one = files[place] else { return none }
   if one.path != path { return none }

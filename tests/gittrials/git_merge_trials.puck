@@ -1,0 +1,352 @@
+/// Compares merges with trees, stages, messages and worktree bytes from Git 2.47.
+raw module GitMergeTrials
+import Git
+import GitHistory
+import GitIds
+import GitIndexes
+import GitRefs
+import GitRuns
+import GitTroubles
+import GitWordTrials
+import GitWorktrees
+import Memory
+import Program
+import Texts
+
+const settings = "[user]\n\tname = Ada\n\temail = ada@example.org\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n\thooksPath =\n\tsymlinks = false\n\tfilemode = false\n"
+
+positional fn run(t: &GitRuns.Run, p: &Program.Program, words: [[u8]], why: &GitTroubles.Trouble) -> bool {
+  return GitWordTrials.says_in(&t, &p, "merge", words, &t.room.from, &why)
+}
+
+positional fn do_words(t: &GitRuns.Run, p: &Program.Program, words: [[u8]]) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes(words[0] else "command", run(&t, &p, words, &why), &why)
+}
+
+positional fn at(t: &GitRuns.Run, name: [u8]) -> GitIds.Id {
+  let why = stack(GitTroubles.Trouble)
+  let ref = t.refs.resolve(&t.r, name, &why) else GitRefs.Ref()
+  t.goes(name, not GitIds.is_nothing(ref.id), &why)
+  return ref.id
+}
+
+positional fn digits(t: &GitRuns.Run, id: GitIds.Id) -> [u8] {
+  return t.room.copy(GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
+}
+
+positional fn merged(t: &GitRuns.Run, a: GitIds.Id, b: GitIds.Id, message: [u8], tree: [u8]) {
+  let h = stack(GitHistory.History)
+  h.open(&t.room.from)
+  let why = stack(GitTroubles.Trouble)
+  t.goes("read merge", h.load(&t.r.store, at(&t, "HEAD"), &why), &why)
+  t.holds("two parents in order", h.commit.parents == 2 and h.commit.parent(0) == a and h.commit.parent(1) == b)
+  t.holds(message, h.commit.message == message)
+  t.holds(tree, digits(&t, h.commit.tree) == tree)
+}
+
+const initial = "1\n2\n3\n"
+const ours = "ours\n2\n3\n"
+const theirs = "1\n2\ntheirs\n"
+const left = "1\nleft\n3\n"
+const right = "1\nright\n3\n"
+
+/// Runs the merge histories in a new repository of [shape], without starting Git.
+export positional fn all(t: &GitRuns.Run, p: &Program.Program, shape: Git.Shape, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("repository for merges", t.r.create(t.path("merge"), shape, Git.User(), &from, &why), &why)
+  t.refs.open(&from)
+  t.put("merge/.git/config", t.room.joined(stack([t.text_of("merge/.git/config"), settings])))
+  t.put("merge/a", initial)
+  t.put("merge/gone", "remove")
+  let base = t.commit("base", &from)
+  t.holds("first tree", not GitIds.is_nothing(base))
+  for branch in stack(["us", "side", "back", "forced", "left", "right", "modes", "parts", "regular", "symbolic"]) {
+    do_words(&t, &p, stack(["branch", branch]))
+  }
+  do_words(&t, &p, stack(["checkout", "us"]))
+  t.put("merge/a", ours)
+  let a = t.commit("ours", &from)
+  do_words(&t, &p, stack(["branch", "before"]))
+  do_words(&t, &p, stack(["checkout", "side"]))
+  t.put("merge/a", theirs)
+  t.put("merge/add", "new")
+  t.drop("merge/gone")
+  let b = t.commit("theirs", &from)
+  t.holds("both histories", not GitIds.is_nothing(a) and not GitIds.is_nothing(b))
+  do_words(&t, &p, stack(["branch", "twin"]))
+  do_words(&t, &p, stack(["checkout", "back"]))
+  advances(&t, &p, base, b, shape.naming == .sha1)
+  diverged(&t, &p, a, b, shape.naming == .sha1)
+  special(&t, &p, &from, base)
+  types(&t, &p, &from)
+  conflicts(&t, &p, &from)
+  t.refs.close()
+  t.r.close()
+}
+
+positional fn advances(t: &GitRuns.Run, p: &Program.Program, base: GitIds.Id, b: GitIds.Id, short: bool) {
+  let why = stack(GitTroubles.Trouble)
+  for words in stack(["", "-x"]) { t.holds("wrong revision", not run(&t, &p, stack(["merge", words]), &why)) }
+  t.holds("missing revision", not run(&t, &p, stack(["merge"]), &why))
+  t.holds("wrong option", not run(&t, &p, stack(["merge", "side", "no-f", "message"]), &why))
+  t.holds("extra word", not run(&t, &p, stack(["merge", "side", "no-ff", "message", "more"]), &why))
+  t.holds("no word moved HEAD", at(&t, "HEAD") == base)
+  t.put("merge/a", "local")
+  t.holds("refuse unstaged edit", not run(&t, &p, stack(["merge", "side"]), &why))
+  t.holds("keep local edit", t.text_of("merge/a") == "local" and at(&t, "HEAD") == base)
+  t.put("merge/a", initial)
+  t.put("merge/add", "mine")
+  t.holds("refuse untracked file", not run(&t, &p, stack(["merge", "side"]), &why))
+  t.holds("keep untracked file", t.text_of("merge/add") == "mine" and t.is_there("merge/gone"))
+  t.drop("merge/add")
+  locked(&t, &p, "back", base, initial)
+  do_words(&t, &p, stack(["merge", digits(&t, b)]))
+  t.holds("fast-forward", t.text == "Fast-forward\n" and at(&t, "HEAD") == b)
+  t.holds("added and removed", t.text_of("merge/add") == "new" and not t.is_there("merge/gone"))
+  let saved = t.text_of("merge/.git/index")
+  do_words(&t, &p, stack(["merge", "main", "no-ff"]))
+  t.holds(
+    "ancestor changes nothing",
+    t.text == "Already up to date.\n" and at(&t, "HEAD") == b and t.text_of("merge/.git/index") == saved,
+  )
+  do_words(&t, &p, stack(["checkout", "forced"]))
+  do_words(&t, &p, stack(["merge", "side", "no-ff", "join them"]))
+  merged(
+    &t,
+    base,
+    b,
+    "join them\n",
+    if short then "1c87d4aed855ad0e6ec22aa94a647e270580741e"
+        else "09dda86a437fa8a686498f0241749e045e1d71d061b380d67f5fb77bfec881b6",
+  )
+}
+
+positional fn diverged(t: &GitRuns.Run, p: &Program.Program, a: GitIds.Id, b: GitIds.Id, short: bool) {
+  let why = stack(GitTroubles.Trouble)
+  do_words(&t, &p, stack(["checkout", "us"]))
+  t.put("merge/unrelated", "stage")
+  do_words(&t, &p, stack(["add", "unrelated"]))
+  t.holds("refuse staged changes", not run(&t, &p, stack(["merge", "side"]), &why) and at(&t, "HEAD") == a)
+  t.drop("merge/unrelated")
+  do_words(&t, &p, stack(["add", "unrelated"]))
+  locked(&t, &p, "us", a, ours)
+  do_words(&t, &p, stack(["merge", "side"]))
+  let clean = if short then "113fbad5df22aab5b65d8dea8b36522f3196ece7"
+      else "78045fff71c57a73fdaccd35d48db087009eb0a576dc27fdb470d14944aeaa13"
+  merged(&t, a, b, "Merge branch 'side' into us\n", clean)
+  t.holds("disjoint lines", t.text_of("merge/a") == "ours\n2\ntheirs\n")
+  do_words(&t, &p, stack(["status"]))
+  t.holds("clean index", t.text == "")
+  do_words(&t, &p, stack(["checkout", "twin"]))
+  do_words(&t, &p, stack(["merge", "before", "in reverse"]))
+  merged(&t, b, a, "in reverse\n", clean)
+  let twin = at(&t, "HEAD")
+  t.holds(
+    "refuse both best ancestors",
+    not run(&t, &p, stack(["merge", "us"]), &why)
+        and why.what == "multiple merge bases (criss-cross merge)"
+        and at(&t, "HEAD") == twin,
+  )
+}
+
+positional fn entry(t: &GitRuns.Run, w: &GitWorktrees.Worktree, i: u32, path: [u8], stage: u32, text: [u8]) {
+  let one = w.index.entries.used()[i] else GitIndexes.Entry()
+  let id = GitIds.of(t.r.naming, .blob, text) else GitIds.Id()
+  t.holds(path, one.path == path and one.stage == stage and one.mode == .file and one.id.number == id.number)
+}
+
+positional fn conflicts(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  do_words(&t, &p, stack(["checkout", "left"]))
+  t.put("merge/a", left)
+  t.put("merge/both", "L")
+  t.put("merge/gone", "kept")
+  t.put("merge/f", "file")
+  let a = t.commit("left", &from)
+  do_words(&t, &p, stack(["branch", "original"]))
+  do_words(&t, &p, stack(["checkout", "right"]))
+  t.put("merge/a", right)
+  t.put("merge/both", "R")
+  t.drop("merge/gone")
+  t.put("merge/f/b", "child")
+  let b = t.commit("right", &from)
+  do_words(&t, &p, stack(["checkout", "left"]))
+  t.put("merge/.git/MERGE_MODE.lock", "held")
+  t.holds("refuse a held merge file", not run(&t, &p, stack(["merge", "right"]), &why) and why.kind == .held)
+  t.holds(
+    "restore files and state",
+    t.text_of("merge/a") == left
+        and t.text_of("merge/f") == "file"
+        and not t.is_there("merge/f~HEAD")
+        and not t.is_there("merge/.git/MERGE_MSG")
+        and at(&t, "HEAD") == a,
+  )
+  t.drop("merge/.git/MERGE_MODE.lock")
+  do_words(&t, &p, stack(["status"]))
+  t.holds("restored index", t.text == "")
+  let saved = t.text_of("merge/.git/index")
+  t.put("merge/.git/MERGE_MODE", "keep")
+  t.holds(
+    "undo partial publication",
+    not run(&t, &p, stack(["merge", "right"]), &why)
+        and t.text_of("merge/.git/MERGE_MODE") == "keep"
+        and not t.is_there("merge/.git/MERGE_MSG")
+        and not t.is_there("merge/.git/MERGE_HEAD")
+        and t.text_of("merge/f") == "file",
+  )
+  t.holds("restore the exact index", t.text_of("merge/.git/index") == saved)
+  t.drop("merge/.git/MERGE_MODE")
+  t.holds(
+    "report conflicts",
+    not run(&t, &p, stack(["merge", "right", "no-ff"]), &why)
+        and t.text == "CONFLICT in a\nCONFLICT in both\nCONFLICT in f~HEAD\nCONFLICT in gone\n",
+  )
+  t.holds("HEAD has not moved", at(&t, "HEAD") == a)
+  t.holds("merge head", t.text_of("merge/.git/MERGE_HEAD") == t.room.joined(stack([digits(&t, b), "\n"])))
+  t.holds("merge mode", t.text_of("merge/.git/MERGE_MODE") == "no-ff")
+  t.holds(
+    "merge message",
+    t.text_of("merge/.git/MERGE_MSG") == "Merge branch 'right' into left\n\n# Conflicts:\n#\ta\n#\tboth\n#\tf~HEAD\n#\tgone\n",
+  )
+  t.holds("both modified", t.text_of("merge/a") == "1\n<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> right\n3\n")
+  t.holds("both added", t.text_of("merge/both") == "<<<<<<< HEAD\nL\n=======\nR\n>>>>>>> right\n")
+  t.holds("keep modified file", t.text_of("merge/gone") == "kept")
+  t.holds("keep file and folder", t.text_of("merge/f~HEAD") == "file" and t.text_of("merge/f/b") == "child")
+  let w = stack(GitWorktrees.Worktree)
+  t.goes("read conflict stages", w.open(&t.r, &from, &why), &why)
+  t.holds("nine entries", w.index.entries.count == 9)
+  entry(&t, &w, 0, "a", 1, initial)
+  entry(&t, &w, 1, "a", 2, left)
+  entry(&t, &w, 2, "a", 3, right)
+  entry(&t, &w, 3, "both", 2, "L")
+  entry(&t, &w, 4, "both", 3, "R")
+  entry(&t, &w, 5, "f/b", 0, "child")
+  entry(&t, &w, 6, "f~HEAD", 2, "file")
+  entry(&t, &w, 7, "gone", 1, "remove")
+  entry(&t, &w, 8, "gone", 2, "kept")
+  do_words(&t, &p, stack(["status"]))
+  t.holds("conflict letters", t.text == "UU a\nAA both\nD  f\nA  f/b\nAU f~HEAD\nUD gone\n")
+  t.holds("second merge refused", not run(&t, &p, stack(["merge", "side"]), &why))
+  t.holds("unresolved commit refused", not run(&t, &p, stack(["commit", "early"]), &why))
+  t.put("merge/a", "resolved\n")
+  t.put("merge/both", "ok\n")
+  do_words(&t, &p, stack(["add"]))
+  do_words(&t, &p, stack(["commit", "settled"]))
+  merged(
+    &t,
+    a,
+    b,
+    "settled\n",
+    if t.r.naming == .sha1 then "939cbbcfe0738a675a8737c52386617b13c8e58a"
+        else "c9b7f8ae1cec8e1529334a311370b7cc57d8f47df37d25e857c083c9480822ca",
+  )
+  for name in stack(["MERGE_MODE", "MERGE_MSG", "MERGE_HEAD"]) {
+    t.holds(name, not t.is_there(t.room.joined(stack(["merge/.git/", name]))))
+  }
+  do_words(&t, &p, stack(["checkout", "right"]))
+  t.holds("reverse conflicts", not run(&t, &p, stack(["merge", "original"]), &why))
+  do_words(&t, &p, stack(["status"]))
+  t.holds("other side deleted", t.text == "UU a\nAA both\nUA f~original\nDU gone\n")
+  t.holds("empty mode", t.text_of("merge/.git/MERGE_MODE") == "")
+}
+
+positional fn special(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source, base: GitIds.Id) {
+  let why = stack(GitTroubles.Trouble)
+  do_words(&t, &p, stack(["checkout", "modes"]))
+  t.put("merge/.gitattributes", "e text eol=crlf\n")
+  t.put("merge/e", "1\r\n2\r\n3\r\n")
+  let common = t.commit("attributes", &from)
+  t.holds("attributes", not GitIds.is_nothing(common))
+  do_words(&t, &p, stack(["branch", "links"]))
+  t.put("merge/e", "A\r\n2\r\n3\r\n")
+  t.put("merge/a", "changed\n")
+  let a = t.commit("content", &from)
+  do_words(&t, &p, stack(["checkout", "links"]))
+  t.put("merge/e", "1\r\n2\r\nB\r\n")
+  do_words(&t, &p, stack(["add", "e"]))
+  let changed = stack(t.entry_of("a", &from))
+  changed.mode = .runnable
+  t.mark(&changed, &from)
+  let target = t.r.store.write(.blob, "target", &why) else GitIds.Id()
+  t.mark(&stack(GitIndexes.Entry(path = "l", id = target, mode = .link)), &from)
+  do_words(&t, &p, stack(["commit", "mode and link"]))
+  let b = at(&t, "HEAD")
+  do_words(&t, &p, stack(["checkout", "modes"]))
+  do_words(&t, &p, stack(["merge", "links"]))
+  merged(
+    &t,
+    a,
+    b,
+    "Merge branch 'links' into modes\n",
+    if t.r.naming == .sha1 then "b84e957972005ab18f742a32c0776a07246b6065"
+        else "13769c80e481dac3261d6d058f65438a37f450e3586495fb68d3d1acddb7db41",
+  )
+  t.holds("mode and content", t.entry_of("a", &from).mode == .runnable and t.text_of("merge/a") == "changed\n")
+  t.holds("link in index", t.entry_of("l", &from).mode == .link and t.text_of("merge/l") == "target")
+  t.holds("converted after merging", t.text_of("merge/e") == "A\r\n2\r\nB\r\n")
+  do_words(&t, &p, stack(["checkout", "parts"]))
+  t.mark(&stack(GitIndexes.Entry(path = "part", id = base, mode = .module)), &from)
+  do_words(&t, &p, stack(["commit", "submodule"]))
+  let part = at(&t, "HEAD")
+  t.holds(
+    "name the submodule",
+    not run(&t, &p, stack(["merge", "side"]), &why)
+        and why.kind == .not_supported
+        and why.at == "part"
+        and Texts.find(text = why.what, part = "submodule") != none
+        and at(&t, "HEAD") == part,
+  )
+}
+
+positional fn locked(t: &GitRuns.Run, p: &Program.Program, branch: [u8], head: GitIds.Id, text: [u8]) {
+  let lock = if t.r.form == .files then t.room.joined(stack(["merge/.git/refs/heads/", branch, ".lock"]))
+      else "merge/.git/reftable/tables.list.lock"
+  let saved = t.text_of("merge/.git/index")
+  t.put(lock, "held")
+  let why = stack(GitTroubles.Trouble)
+  t.holds("branch locked after checkout", not run(&t, &p, stack(["merge", "side"]), &why) and why.kind == .held)
+  t.holds(
+    "restore after branch refusal",
+    t.text_of("merge/.git/index") == saved
+        and at(&t, "HEAD") == head
+        and t.text_of("merge/a") == text
+        and not t.is_there("merge/add")
+        and t.text_of("merge/gone") == "remove",
+  )
+  t.drop(lock)
+}
+
+positional fn types(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  do_words(&t, &p, stack(["checkout", "regular"]))
+  t.put("merge/z", "regular")
+  t.put("merge/bin", "ours\0")
+  t.holds("regular files", not GitIds.is_nothing(t.commit("regular", &from)))
+  do_words(&t, &p, stack(["checkout", "symbolic"]))
+  t.put("merge/bin", "theirs\0")
+  do_words(&t, &p, stack(["add", "bin"]))
+  let target = t.r.store.write(.blob, "target", &why) else GitIds.Id()
+  t.mark(&stack(GitIndexes.Entry(path = "z", id = target, mode = .link)), &from)
+  do_words(&t, &p, stack(["commit", "symbolic"]))
+  do_words(&t, &p, stack(["checkout", "regular"]))
+  t.holds("different types conflict", not run(&t, &p, stack(["merge", "symbolic", "keep both"]), &why))
+  t.holds("binary keeps our bytes", t.text_of("merge/bin") == "ours\0")
+  t.holds("move regular file", t.text_of("merge/z~HEAD") == "regular" and t.text_of("merge/z") == "target")
+  t.holds(
+    "message with conflicts",
+    t.text_of("merge/.git/MERGE_MSG") == "keep both\n\n# Conflicts:\n#\tbin\n#\tz\n#\tz~HEAD\n",
+  )
+  do_words(&t, &p, stack(["status"]))
+  t.holds("different types in status", t.text == "AA bin\nUA z\nAU z~HEAD\n")
+  let w = stack(GitWorktrees.Worktree)
+  t.goes("read separate types", w.open(&t.r, &from, &why), &why)
+  t.holds("six entries", w.index.entries.count == 6)
+  entry(&t, &w, 1, "bin", 2, "ours\0")
+  entry(&t, &w, 2, "bin", 3, "theirs\0")
+  let link = w.index.entries.used()[4] else GitIndexes.Entry()
+  t.holds("link stage", link.path == "z" and link.mode == .link and link.stage == 3 and link.id.number == target.number)
+  entry(&t, &w, 5, "z~HEAD", 2, "regular")
+  do_words(&t, &p, stack(["add"]))
+  do_words(&t, &p, stack(["commit", "settle types"]))
+}

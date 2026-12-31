@@ -7,6 +7,8 @@ of the user:
 - [git_trials](git_trials.puck): a commit in a merge, a word that is empty, a lock that somebody else holds, an object that
   is missing in the middle, what a pack may bring, also as a long row of changes, and references that cannot be beside
   each other.
+- [git_merge_trials](git_merge_trials.puck) checks fast-forwards, two-parent commits, conflict stages and markers,
+  resolution, modes, links and line endings. It also blocks the final reference or merge state write to check rollback.
 - [git_checkout_trials](git_checkout_trials.puck): a checkout over a change that is not added, over a file that is to go,
   through a link, and to names that differ only in their letters. One that is ended in the middle and done again, one that
   is refused at the end and goes back, and one that cannot go back. Ends of lines, also in a merge that is settled, an
