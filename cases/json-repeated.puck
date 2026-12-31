@@ -257,12 +257,12 @@ example {
   begin(&t, stack([u8; 8192]))
   let tree = stack(JsonTrees.Tree)
   tree.read(&stack(Json.Reader(text = text, allows = loose)), &t.more)
-  tree.find(0, "/0/p/x") == JsonTrees.nowhere and tree.whole(tree.find(0, "/0/p/y")) == 4
-  let all = tree.element(0, 0)
-  let first = tree.first_of(all)
-  let second = tree.next(all, first)
+  tree.find(0, "/0/p/x") == none and tree.whole(tree.find(0, "/0/p/y")) == 4
+  let all: u32? = tree.element(0, 0)
+  let first: u32? = tree.first_of(all)
+  let second: u32? = tree.next(all, first)
   tree.count_of(all) == 2 and tree.name_of(first) == "p" and tree.name_of(second) == "n"
-  tree.next(all, second) == JsonTrees.nowhere
+  tree.next(all, second) == none
 }
 
 // ---- What else a reader compares

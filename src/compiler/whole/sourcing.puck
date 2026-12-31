@@ -960,6 +960,14 @@ positional fn tell(
   for one in b.mistakes.used() { say(&p, path, source, one, b.edits.used(), b.words.used()) }
 }
 
+// The unit of [Relied.json_codecs] for one that names the unit [at], or [nowhere] if [at] asks for no code to be
+// written or the program has no such module.
+positional fn codecs_beside(p: &Program, names: &Names, t: &Types.Table, at: u32) -> u32 {
+  let named = t.run((p.units.get(at) else Unit()).name)
+  if not any(for face in Relied.json_faces where face == named) { return nowhere }
+  return names.modules.get(t.enter_run(Relied.json_codecs)) else nowhere
+}
+
 // The units that the unit [from] names, and those that they name, as far as what is read with it goes.
 positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   if let had = first(for one in names.closures.used() where one.from == from { one.seen }) { return had }
@@ -986,6 +994,11 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
       if at != nowhere and not (seen[at] else true) {
         seen[at] = true else { continue }
         p.room.push(&open, at)
+        let codecs = codecs_beside(&p, &names, &t, at)
+        if codecs != nowhere and not (seen[codecs] else true) {
+          seen[codecs] = true else { continue }
+          p.room.push(&open, codecs)
+        }
       }
       id += 1
     }
@@ -1107,6 +1120,12 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       let other = p.units.get(at) else Unit()
       if other.closes and other.state == 3 and other.read == 0 { unit.closes = true }
       need(&p, &needs, at)
+      // What is written behind this one calls that. It is not planned from within its own, as Json's faces are.
+      let codecs = codecs_beside(&p, &names, &t, at)
+      if codecs != nowhere and codecs != k and (p.units.get(codecs) else Unit()).state != 1 {
+        if not plan(&p, &names, codecs, sat(deep + 1)) { return false }
+        need(&p, &needs, codecs)
+      }
     }
     id += 1
   }

@@ -1,7 +1,7 @@
 /// Small documents, and what reading, checking and writing one takes. [Json] makes its code for the type that a caller
 /// names, so a `workload` for it needs a type, and these are of the sizes that messages have:
 ///
-///     puckc measure JsonMessages
+///     puckc measure tests/jsontrials
 module JsonMessages
 import Arenas
 import Json

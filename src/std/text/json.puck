@@ -1717,6 +1717,12 @@ export struct Writer without == {
   /// [most_names] of them at once. JsonRooms gives as much as it takes.
   names: &[u64] = []
   unroomed: u64 = 0             /// How many bytes the values have whose names had no room.
+  /// Room to sort the names of objects for the canonical form, or to find two alike, a place for each name of an object
+  /// that the frame has no places for ([most_sorted]). While it has too few, such names are sorted in batches, which
+  /// takes longer the more there are ([next_in_order]). `JsonRooms` gives as much as it takes.
+  order: &[u32] = []
+  taken: u64 = 0                /// How many places the objects written so far ask of it.
+  is_roomed: bool = false       /// Whether whoever made this writer gives more [order] and writes once more.
 }
 
 /// Returns what was written, or `none` if it did not fit or something could not be written.
@@ -1734,6 +1740,7 @@ export positional fn clear(w: &Writer) {
   w.deep = 0
   w.fault = .none
   w.unroomed = 0
+  w.taken = 0
 }
 
 /// Writes [piece] as it is at [at], and returns the place behind it. The pieces follow each other in the code that the
@@ -1912,6 +1919,11 @@ const always_exact = 100000000000000000
 // would else have one form, and one signature.
 positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let own = Decimals.read(digits, 0)
+  // What follows a number would be left out without a word.
+  if own.end != length(digits) {
+    w.fault = .number
+    return at
+  }
   let bits = Decimals.bits_of(digits, own, .double) else {
     w.fault = .outside
     return at
@@ -1926,6 +1938,15 @@ positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let is_short = own.digits < always_exact and not own.is_cut
   if not (is_rounded and is_short) and (own.is_cut or without_zeros(again) != without_zeros(own)) { w.fault = .outside }
   return put(&w, at, text)
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 40]), is_canonical = true))
+  w.used = w.put_number(0, "10.0")
+  w.written() == "10"
+  w.clear()
+  w.used = w.put_number(0, "10abc")
+  w.written() == none and w.fault == .number
 }
 
 struct Same { digits: u64 power: i32 }
@@ -2594,15 +2615,29 @@ positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
 ///     let id: u32 = v.member("id").whole() else { return none }
 export positional fn whole(v: Value) -> i128? {
   let own = Decimals.read(v.text, v.at)
+  // Nobody looked at the text before, so more may stick to the digits.
+  if past_value(v.text, own.end) != own.end { return none }
   let size: u128 = Decimals.whole_of(v.text, own) else { return none }
   let number: i128 = (if own.is_negative then 0 - i256(size) else i256(size)) else { return none }
   return number
 }
 
+example {
+  whole(look("12")) == 12 and whole(look("12 ")) == 12 and whole(look("[12]").element(0)) == 12
+  whole(look("12abc")) == none and whole(look("12\"")) == none and whole(look("12{}")) == none
+  whole(look("{\"a\":3600bad}").member("a")) == none
+}
+
 workload(value: u32) { whole(look(Texts.decimal(value, stack([u8; Texts.longest_number])))) }
 
 /// Returns the `fixed64` nearest to the number that [v] is, or `none` if it is none or lies outside.
-export positional fn fixed(v: Value) -> fixed64? { return Decimals.fixed64_of(v.text, Decimals.read(v.text, v.at)) }
+export positional fn fixed(v: Value) -> fixed64? {
+  let own = Decimals.read(v.text, v.at)
+  if past_value(v.text, own.end) != own.end { return none }
+  return Decimals.fixed64_of(v.text, own)
+}
+
+example { fixed(look("[1.5]").element(0)) == 1.5 and fixed(look("1.5x")) == none and fixed(look("2e1a")) == none }
 
 workload(value: fixed64 in -1000..=1000) {
   fixed(look(Texts.decimal_fixed64(value, stack([u8; Texts.longest_number]))))
@@ -2951,93 +2986,189 @@ property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
   is_name_before(x[0..one.length], y[0..other.length]) == is_before
 }
 
-/// So many names of one object are sorted. Of more, each place is found by a walk over all of them.
+/// So many names of one object are merged in the frame of the code that writes them, and twice as many are sorted there
+/// without a second half. More are sorted in batches, or in the room of a writer ([next_in_order]).
 export const most_sorted: u64 = 2048
 
 /// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It is asked
-/// for each [nth] from 0 on, with what it gave for the one before as [last], and with the same [order]. Up to half as
-/// many things as [order] has places are sorted at the first of these, in one half of it with the other one as room,
-/// and two that are alike are told there. Of more, each call walks over all of them, and tells of two where their turn
-/// comes.
+/// for each [nth] from 0 on, with what it gave for the one before as [last], and with the same [order], whose places it
+/// sorts them in. So it takes no other memory, for any count:
+///
+/// - Up to half as many things as there are places are merged, with the other half as room, at the first call: n log2 n
+///   comparisons at most.
+/// - Up to as many as there are places are sorted in them at the first call, in about n log2 n comparisons.
+/// - More of them come in batches of as many as there are places. Each batch takes a walk over all, so n things and m
+///   places take about 2n^2/m + n log2 m comparisons, and n^2 log2 m / m at most.
+///
+/// Two that are alike are told at the first call, or with batches where their turn comes. With no places at all the
+/// things are taken as they stand and nothing is asked: [order_room] gives that for a text that is written once more.
+///
+/// [count] is at most [Views.most], since the places are `u32`s.
 export positional fn next_in_order(
   order: &[u32],
-  count: u64,
+  count: u64 in 0..=Views.most,
   nth: u64,
   last: u64,
   is_before: fn(a: u64, b: u64) -> bool,
 ) -> u64? where result < count {
-  let half = length(order) / 2
-  if count > half {
-    var best: u64 = 0
-    var is_found = false
-    var is_alone = true
-    for i in 0..count bound Views.most {
-      if nth != 0 and not is_before(a = last, b = i) { continue }
-      if not is_found or is_before(a = i, b = best) {
-        best = i
-        is_found = true
-        is_alone = true
-      } else if not is_before(a = best, b = i) {
-        is_alone = false
-      }
+  let size = length(order)
+  let half = size / 2
+  if count <= half {
+    let places = &order[0..count]
+    if nth == 0 {
+      for i in 0..count { places[i] = u32(i) }
+      sort_places(places, &order[half..half + count], is_before)
+      // Those that are alike stand beside each other now.
+      for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
     }
-    if is_found and is_alone and best < count { return best }
-    return none
+    let one = places[nth] else { return none }
+    if one >= count { return none }
+    return one
   }
-  let places = &order[0..count]
-  if nth == 0 {
-    for i in 0..count { places[i] = wrap(u32(i)) }
-    sort_places(places, &order[half..half + count], is_before)
-    // Those that are alike stand beside each other now.
-    for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
+  if size == 0 { return if nth < count then nth else none }
+  let turn = nth % size
+  if turn == 0 {
+    // What the batches before did not take: nothing that comes before [last], and not that one itself. One that is
+    // alike with it comes first then, and is told.
+    let kept = Sorts.least_numbers(
+      to = order,
+      count = count,
+      is_wanted = (n) { nth == 0 or (n != last and not is_before(a = n, b = last)) },
+      is_before = (a, b) { is_before(a = a, b = b) },
+    )
+    if kept == 0 or (nth != 0 and not is_before(a = last, b = order[0] else 0)) { return none }
+    for k in 1..kept { if not is_before(a = order[k - 1] else 0, b = order[k] else 0) { return none } }
   }
-  let one = places[nth] else { return none }
+  let one = order[turn] else { return none }
   if one >= count { return none }
   return one
 }
 
+// Every count on both sides of each limit of 8 places, against a plain search, and with two that are alike.
+property(seed: u64, n: u32 in 0..=26, twice: bool) {
+  let keys = stack([u64; 26])
+  // Each key once, in an order that the seed makes.
+  for i in 0..n {
+    let at = hash(i, seed) % (u64(i) + 1)
+    keys[i] = keys[at] else 0
+    keys[at] = i
+  }
+  let from = hash(100u64, seed) % 26
+  let to = hash(101u64, seed) % 26
+  let is_twice = twice and n > 1 and from < n and to < n and from != to
+  if is_twice { keys[to] = keys[from] else 0 }
+  let order = stack([u32; 8])
+  var last: u64 = 0
+  for nth in 0..n {
+    let one = next_in_order(&order, n, nth, last, (a, b) { (keys[a] else 0) < (keys[b] else 0) }) else {
+      return is_twice
+    }
+    // What is given comes behind as many as have gone before.
+    if not is_twice and count(for k in 0..n where keys[k] < (keys[one] else 0)) != nth { return false }
+    last = one
+  }
+  return not is_twice
+}
+
+// Few names, sorted at once.
 workload(n: u32 in 1..=20, seed: u64) {
   let keys = stack([u64; 20])
   for i in 0..n { keys[i] = hash(i, seed) }
   next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
 }
 
-// Does that by holding each against each, for what has no room to be sorted.
-positional fn are_apart_in_pairs(count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
-  for i in 1..count bound Views.most {
-    for k in 0..i bound Views.most { if not is_before(a = k, b = i) and not is_before(a = i, b = k) { return false } }
+/// Returns whether no two of [count] things are alike by [is_before], which says of the places `a` and `b` whether that
+/// of `a` comes first. They are sorted in the frame as [next_in_order] does it, with places for twice [most_sorted].
+export positional fn are_all_apart(count: u64 in 0..=Views.most, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  if count < 2 { return true }
+  let order = stack([u32; 2 * min(count, most_sorted)])
+  return is_walked(order, count, is_before)
+}
+
+// Merged, sorted in place, and in batches, with two alike at both ends of a batch and across two.
+example {
+  let keys = stack([u64; 8193])
+  for i in 0..8193 { keys[i] = 8193 - u64(i) }
+  for n in stack([0u32, 1, 2, 3, 2048, 2049, 4096, 4097, 8192, 8193]) {
+    are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  }
+  // The two greatest of the first batch of 4096.
+  keys[4098] = keys[4097]
+  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  keys[4098] = 8193 - 4098
+  // One of the first batch and one of the second.
+  keys[4096] = keys[4097]
+  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  keys[4096] = 8193 - 4096
+  // The last of the second batch and the one name of the third.
+  keys[1] = keys[0]
+  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+/// Does what [are_all_apart] does for what [w] writes, with the room of [w] for more than the frame sorts
+/// ([order_room]).
+export positional fn are_apart_for(
+  w: &Writer,
+  count: u64 in 0..=Views.most,
+  is_before: fn(a: u64, b: u64) -> bool,
+) -> bool {
+  if count < 2 { return true }
+  let order = stack([u32; 2 * min(count, most_sorted)])
+  let room = order_room(&w, order, count)
+  return is_walked(room, count, is_before)
+}
+
+// Asks [next_in_order] for each of [count] things, and returns whether it gave all of them.
+positional fn is_walked(order: &[u32], count: u64 in 0..=Views.most, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  var last: u64 = 0
+  var nth: u64 = 0
+  while nth < count bound Views.most {
+    last = next_in_order(&order, count, nth, last, is_before) else { return false }
+    nth += 1
   }
   return true
 }
 
-example {
-  let keys: [u64] = [3, 1, 2, 1]
-  for n in stack([0u64, 1, 2, 3]) { are_apart_in_pairs(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) }) }
-  not are_apart_in_pairs(4, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+// All of 2,049 and of 100,000 names, by their digits, with the places that the written code has in its frame.
+workload many(n: u32 in 2049..=2049) {
+  is_walked(stack([u32; 2 * most_sorted]), n, (a, b) { is_number_before(a, b) })
 }
 
-/// Returns whether no two of [count] things are alike by [is_before], which says of the places `a` and `b` whether that
-/// of `a` comes first. Up to [most_sorted] of them are sorted, in the frame, which takes n log n comparisons for n of
-/// them. Of more, each is held against each.
-export positional fn are_all_apart(count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
-  if count > 1 and count <= most_sorted {
-    let order = stack([u32; 2 * min(count, most_sorted)])
-    return next_in_order(order, count, 0, 0, is_before) != none
-  }
-  return are_apart_in_pairs(count, is_before)
+workload very_many(n: u32 in 100000..=100000) {
+  is_walked(stack([u32; 2 * most_sorted]), n, (a, b) { is_number_before(a, b) })
+}
+
+// The same with a place for each, as a supply gives it.
+workload very_many_roomed(n: u32 in 100000..=100000) {
+  is_walked(stack([u32; 100000]), n, (a, b) { is_number_before(a, b) })
+}
+
+/// Returns the places in which [next_in_order] brings [count] names into order for [w]: [frame], if it has one for
+/// each, else as many of [Writer.order], which sorts them all at once. If that has too few, [frame] has to do it in
+/// batches, unless whoever made [w] gives more and writes once more ([Writer.is_roomed]). Then it returns no places, so
+/// that no time goes into an order that is thrown away, and notes the fault [Fault.many].
+export positional fn order_room(w: &Writer, frame: &[u32], count: u64 in 0..=Views.most) -> &[u32] {
+  if count <= length(frame) { return frame }
+  // The places of a list stay taken while what it holds is written, so each takes its own. Only more lists than a
+  // program has memory for would have the sum pass a `u64`; a sum past what a view holds is more than any room, so
+  // that the names are sorted in batches.
+  let from = w.taken
+  w.taken = sat(from + count)
+  if let room = w.order[from..][0..count] { return room }
+  if not w.is_roomed { return frame }
+  w.fault = .many
+  return frame[0..0]
 }
 
 example {
-  let keys = stack([u64; 2049])
-  for i in 0..2049 { keys[i] = 2049 - u64(i) }
-  for n in stack([0u64, 1, 2, 3, 2048]) {
-    are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  }
-  keys[1] = keys[0]
-  are_all_apart(1, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  for n in stack([2u64, 3, 2048, 2049]) {
-    not are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  }
+  let w = stack(Writer(to = stack([u8; 16]), order = stack([u32; 8])))
+  let frame = stack([u32; 2])
+  length(order_room(&w, frame, 2)) == 2 and w.taken == 0
+  length(order_room(&w, frame, 5)) == 5 and w.taken == 5
+  length(order_room(&w, frame, 4)) == 2 and w.taken == 9 and w.fault == .none
+  w.clear()
+  w.is_roomed = true
+  length(order_room(&w, frame, 9)) == 0 and w.fault == .many and w.taken == 9
 }
 
 // Sorts [places] by [is_before] with [room]. It stands by itself so that the memory check judges [next_in_order] whole,
