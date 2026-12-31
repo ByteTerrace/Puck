@@ -10,7 +10,7 @@ import Supplies
 struct Desk { heap: Heaps.Heap arena: Arenas.Arena room: Supplies.Supply calm: Supplies.Supply list: Lists.List(u32) }
 
 export fn begin(d: &Desk, by: &Pages.System) {
-  d.heap.open(&by)
+  if not d.heap.open(&by) { return }
   d.room.open(&d.heap.source)
   d.calm.open(&d.arena.source)
 }

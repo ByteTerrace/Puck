@@ -179,8 +179,11 @@ export struct Heap {
   after: [u64; cache_line / size(u64)]
 }
 
-/// Opens [of] as an empty heap without reserving any memory. Keep [by] at a fixed address until [close].
-export fn open(of: &Heap, by: &Pages.System) {
+/// Opens [of] as an empty heap without reserving any memory. Keep [by] at a fixed address until [close]. Returns
+/// `false`, and changes nothing, if [of] is open already: [close] it first. Takes constant time.
+export fn open(of: &Heap, by: &Pages.System) -> bool {
+  // Emptying an open heap would lose its segments and large blocks.
+  if of.by != null { return false }
   of.empty()
   of.by = address(by)
   of.source.take = address(take)
@@ -188,6 +191,17 @@ export fn open(of: &Heap, by: &Pages.System) {
   of.source.of = address(of)
   of.source.secret = by.secret
   of.source.frees = true
+  return true
+}
+
+example {
+  let by = stack(Pages.System)
+  let other = stack(Pages.System)
+  let heap = stack(Heap)
+  heap.open(by = &by)
+  heap.idle = 4096
+  not heap.open(by = &other)
+  heap.by == address(by) and heap.idle == 4096
 }
 
 fn empty(of: &Heap) {

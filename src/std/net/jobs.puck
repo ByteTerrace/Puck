@@ -128,7 +128,7 @@ export fn open_base() -> &[Base] {
 positional fn start_base(b: &Base) -> bool {
   if not Surroundings.give_memory(&b.system) or not b.arena.open(by = &b.system, first = first_block) { return false }
   b.room.open(&b.arena.source)
-  b.heap.open(&b.system)
+  if not b.heap.open(&b.system) { return false }
   b.shelf = Admissions.Shelf(rows = Lists.List(memory = []))
   b.settings = Lists.List(memory = [])
   b.spare = Lists.List(memory = [])

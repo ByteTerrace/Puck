@@ -64,8 +64,10 @@ export struct Reserve {
 
 /// Opens [of] with memory from [by], which has to stay at a fixed address until [close]. Each large block gets a range
 /// of [long] bytes, or more if [range_for] says so. A list that never fills its range never moves again, so choose more
-/// than any usually has, but no more than that times the lists that can be long at once. Returns `false` if the system
-/// gives no memory or [of] is already open.
+/// than any usually has, but no more than that times the lists that can be long at once.
+///
+/// Returns `false`, and changes nothing, if [of] is open already: [close] it first. Returns `false` too if the system
+/// gives no memory, and the reserve stays closed then.
 export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_bytes) -> bool {
   if of.by != null { return false }
   if not of.small.open(by = &by, first = small_first) { return false }
@@ -277,8 +279,7 @@ example {
     had = 124,
     bytes = 262144,
     start = (one, by, first) {
-      Arenas.Arena(one).over(block)
-      by == address(system) and first == 4194304
+      Arenas.Arena(one).over(block) and by == address(system) and first == 4194304
     },
     grow = system_widen,
   )
@@ -325,6 +326,9 @@ example {
   not r.open(by = &s, long = 65536)
   r.take(0) == null and r.holds(at = null, bytes = 0) and not r.holds(at = null, bytes = 1)
   r.by = address(s)
+  // An open one is refused before anything is asked of the system.
+  let lacked = s.lacks
+  not r.open(by = &s, long = 65536) and s.lacks == lacked
   r.ranges = []
   r.small.over(stack([u8; 262160]))
   let at = r.take(0)
@@ -346,7 +350,6 @@ example {
   r.small.over(stack([u8; 262160]))
   let at = allocate(of = &r, bytes = 262144, start = (one, _, _) {
     Arenas.Arena(one).over(block)
-    true
   })
   at == r.small.base and not slots[0].arena.is_open()
   r.close()
