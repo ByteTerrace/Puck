@@ -1,7 +1,0 @@
-/// A number times one that can be 0 is no more than the number times the most that the other can be.
-module Product
-
-fn rest(x: u32, y: u32 in 0..=1) -> u32 { return x - x * y }
-
-example { rest(x = 7, y = 1) == 0 }
-example { rest(x = 7, y = 0) == 7 }

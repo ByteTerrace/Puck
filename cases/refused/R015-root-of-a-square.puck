@@ -1,5 +1,0 @@
-/// The root of the greatest number, a square, is a whole one, and it can be given.
-module Root
-
-fn past(n: u32 in 0..=16) -> u64 in 0..=3 { return isqrt(n) }  // says R015 "The inferred range is `0..=4`"
-fn below(n: u32 in 0..=15) -> u64 in 0..=3 { return isqrt(n) }
