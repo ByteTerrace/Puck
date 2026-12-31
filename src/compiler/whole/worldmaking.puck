@@ -1035,6 +1035,7 @@ positional fn numbered_sheets(
   chosen: &Lists.List(u32),
   given: &[[u8]],
 ) -> bool {
+  if w.room.short { return refuse(&w, "puckc", no_memory) }
   // The sheets of the modules as they say themselves stand in front.
   let modules = sheets.count
   let keys = stack(Lists.List([u8]))
@@ -1048,17 +1049,35 @@ positional fn numbered_sheets(
     if w.room.short { return refuse(&w, "puckc", no_memory) }
     var at = first_position(for it in keys.used() where it == key) else length(keys.used())
     if at == length(keys.used()) {
-      w.room.push(&keys, key)
       let sheet = stack(Composing.Sheet)
       if not fill(&w, module, order, &sheet) { return false }
       if not numbered(&w, module, order, own, &sheet) { return false }
+      w.room.push(&keys, key)
       w.room.push(&sheets, sheet)
       w.room.push(&of_sheet, module)
       w.room.push(&numbers, key)
+      if w.room.short { return refuse(&w, "puckc", no_memory) }
     }
     let _ = chosen.set(index = n, item = clamp(u64(modules) + min(at, greatest(u32)), 0, greatest(u32)))
   }
   return true
+}
+
+example {
+  let w = stack(Maker)
+  w.kept.over(stack([u8; 1]))
+  w.room.open(&w.kept.source)
+  w.program.kept.over(stack([u8; 256]))
+  w.program.room.open(&w.program.kept.source)
+  let instances = stack([Worlds.Instance(key = "a", at = 0, was = [], module = 0, given = [])])
+  let given: &[[u8]] = w.room.zeros(length(instances))
+  let sheets = stack(Lists.List(Composing.Sheet))
+  let of_sheet = stack(Lists.List(u32))
+  let numbers = stack(Lists.List([u8]))
+  let chosen = stack(Lists.List(u32))
+  w.room.short and length(given) == 0
+  not numbered_sheets(&w, instances, [], Order(), &sheets, &of_sheet, &numbers, &chosen, given)
+  w.program.wrong == 1 and w.program.messages.used() == "puckc: out of memory\n"
 }
 
 // Fills the rest of [asked], which has the sheets, with what [order] and the sources say, composes the plan of it into
