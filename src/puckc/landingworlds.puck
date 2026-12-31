@@ -142,8 +142,14 @@ positional fn other_worlds(m: &Shell.Shell, before: [u8], now: [u8]) -> [u8] {
 }
 
 // Holds the states that the worlds wrote as text against those of the landing before. Where the bytes of a state are
-// laid out anew its digest differs and its text does not, and where a world does something else the text does.
-positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+// laid out anew its digest differs and its text does not, and where a world does something else the text does, which is
+// wrong unless a reason of `--changed` answers it. Puts into [found] what became of the worlds that differ.
+positional fn texts_as_before(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  found: &Landings.Changes,
+) {
   let worlds = stack(Lists.List(Shell.Path))
   if not worlds_of(&m, &of, &t, &worlds) { return }
   let other = stack(Lists.List(u8))
@@ -163,7 +169,7 @@ positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     let is_whole = m.list_all(of.in_baseline(&m, under), "state.txt", &was)
         and m.list_all(of.in_folder(&m, under), "state.txt", &now)
     if not is_whole or was.count == 0 or was.count != now.count {
-      m.room.push_all(&other, m.room.joined([" ", name, "(no text)"]))
+      m.room.push_all(&other, m.room.joined([" ", name, Landings.no_text]))
       continue
     }
     let before = was.used()
@@ -185,12 +191,29 @@ positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     wrap(same += 1)
   }
   if fresh.count != 0 { t.tells_unheld(&m, ["no state before:", fresh.used()]) }
+  Landings.put_changes(&m.room, other.used(), of.changed, &found)
   if same == 0 or lines == 0 {
     t.tells_bad(&m, ["the texts of the states: nothing to compare"])
     return
   }
-  if other.count != 0 {
-    t.tells_bad(&m, ["the state itself differs from t", of.before, ", by its text:", other.used()])
+  if found.unanswered.count != 0 {
+    t.tells_bad(&m, ["the state itself differs from t", of.before, ", by its text:", found.unanswered.used()])
+    return
+  }
+  // Where a reason answered a world, not every text is the same.
+  if found.kept.count != 0 {
+    t.tells(
+      &m,
+      [
+        "held the texts of the states of ",
+        m.room.decimal(same),
+        " worlds against t",
+        of.before,
+        " (",
+        m.room.decimal(lines),
+        " lines)"
+      ],
+    )
     return
   }
   t.tells(
@@ -634,12 +657,18 @@ export positional fn on_one_core(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
   let good = play(&m, &of, &t, "1", 2, "w", "worlds.txt")
   let now = of.text_in(&m, "worlds.txt")
   let before = m.read(of.in_baseline(&m, "worlds.txt")) else ""
+  let found = stack(Landings.Changes)
   if before != "" and now != "" and before != now {
     t.tells(&m, ["the digests differ from t", of.before, " for:", other_worlds(&m, before, now)])
-    texts_as_before(&m, &of, &t)
+    texts_as_before(&m, &of, &t, &found)
   } else {
     t.same_as_before(&m, &of, "the digests", "worlds.txt")
+    // No text is held against another here, so each reason answers nothing.
+    Landings.put_changes(&m.room, "", of.changed, &found)
   }
+  if found.told.count != 0 { t.tells(&m, [found.told.used()]) }
+  // It is written where it is empty too, since `landed` names it.
+  t.keeps_file(&m, &of, Landings.changed_file, found.kept.used())
   t.compared(&m, good)
 }
 
