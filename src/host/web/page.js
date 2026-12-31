@@ -5,19 +5,24 @@
 import { Card } from './card.js';
 import { Files, Program, isolated, unpack } from './system.js';
 
-const at = id => document.getElementById(id), log = at('log'), canvas = at('canvas');
+// What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
+const { page } = await import('./panel.js').catch(error => {
+  document.querySelector('[role=log]').textContent = String(error);
+  throw error;
+});
+const canvas = document.createElement('canvas');
+canvas.tabIndex = 0;
+canvas.setAttribute('aria-label', 'The world. The arrows or WASD move, the space bar, Enter, E, Q and Shift are buttons.');
+canvas.style.cssText = 'width:100%;height:100%;display:block;touch-action:none;outline:none';
+document.getElementById('world').append(canvas);
+// What the panel says is an event of its own (`Panel.Saying`).
+const hear = (name, does) => document.addEventListener(name, ({ detail }) => does(detail));
+
 const asks = new URLSearchParams(location.search), only = asks.get('play');
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 
 const report = 1, wrong = 2, own_word = 3;
-const say = (kind, text) => {
-  const line = document.createElement('span');
-  line.className = { [wrong]: 'wrong', [own_word]: 'own' }[kind] ?? '';
-  line.textContent = text;
-  log.append(line);
-  while (log.childNodes.length > 2000) log.firstChild.remove();
-  log.scrollTop = log.scrollHeight;
-};
+const say = (kind, text) => page.tell('line', kind, text);
 const say_error = error => say(wrong, `${error?.stack ?? error}\n`);
 
 // ---- What stays in the browser
@@ -514,53 +519,36 @@ async function give(files, root, name, bytes) {
   if (!asks.has('replay')) kept.write(all);
 }
 
-// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name. The fields
-// begin with the words that [offered] has for them. With [other] there is a second button to say no, for which this
-// resolves to null, and Enter presses that one.
+// Asks [text] with a field for each of [names], and resolves to what was chosen: bytes by name. The fields begin with the
+// words that [offered] has for them. With [other] there is a second button to say no, for which this resolves to null.
+const words = new Map();
+hear('words', ({ file, text }) => words.set(file, text));
 const ask = (text, names, press, offered = new Map(), other = '') => new Promise(done => {
-  const panel = at('panel'), form = document.createElement('form'), button = document.createElement('button');
-  const no = document.createElement('button');
-  const rows = names.map(name => {
-    const row = document.createElement('label'), file = document.createElement('input');
-    const words = document.createElement('input');
-    Object.assign(file, { type: 'file', name });
-    Object.assign(words, { name: name + '.words', placeholder: 'or words', value: offered.get(name) ?? '' });
-    row.append(name, file, words);
-    return { name, row, file, words };
-  });
-  button.textContent = press;
-  Object.assign(no, { type: 'button', textContent: other });
-  form.append(text, ...rows.map(one => one.row), button, ...(other ? [no] : []));
-  panel.replaceChildren(form);
-  panel.hidden = false;
-  (other ? no : button).focus();
-  const end = async (more, is_no = false) => {
-    const chosen = is_no ? null : new Map(more);
-    for (const { name, file, words } of is_no ? [] : rows) {
-      if (file.files[0]) chosen.set(name, new Uint8Array(await file.files[0].arrayBuffer()));
-      else if (words.value) chosen.set(name, encode(words.value));
+  page.files.clear();
+  page.tell('ask', text, press, other);
+  for (const name of names) page.tell('field', name, offered.get(name) ?? '');
+  document.addEventListener('answer', async ({ detail }) => {
+    speaker.wake();
+    const chosen = detail.is_yes ? new Map() : null;
+    for (const name of detail.is_yes ? names : []) {
+      const file = page.files.get(name);
+      if (file) chosen.set(name, new Uint8Array(await file.arrayBuffer()));
+      else if (words.get(name)) chosen.set(name, encode(words.get(name)));
     }
-    panel.hidden = true;
-    panel.ondrop = panel.ondragover = null;
     canvas.focus();
     done(chosen);
-  };
-  form.onsubmit = event => {
-    event.preventDefault();
-    speaker.wake();
-    end();
-  };
-  no.onclick = () => {
-    speaker.wake();
-    end([], true);
-  };
-  // A file that is dropped is the first one.
-  panel.ondragover = event => event.preventDefault();
-  panel.ondrop = async event => {
-    event.preventDefault();
-    const [file] = event.dataTransfer.files;
-    if (file && names.length) end([[names[0], new Uint8Array(await file.arrayBuffer())]]);
-  };
+  }, { once: true });
+});
+// A file that is dropped is the first one, and the answer.
+const first_file = () => page.root.querySelector('dialog input[type=file]');
+document.addEventListener('dragover', event => { if (first_file()) event.preventDefault(); });
+document.addEventListener('drop', event => {
+  const field = first_file();
+  if (!field || !event.dataTransfer.files.length) return;
+  event.preventDefault();
+  field.files = event.dataTransfer.files;
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  field.form.requestSubmit();
 });
 
 // ---- What a link says
@@ -609,7 +597,7 @@ async function start() {
   kept = await Kept.open();
   const [plays, version] = (await Promise.all([load('plays'), load('version')])).map(decode);
   const worlds = new Map(plays.trim().split('\n').map(line => line.split(' ')));
-  if (only) document.body.classList.add('only');
+  if (only) page.tell('alone');
   poll();
 
   // What an older release kept of its work says nothing to this one. The saves stay.
@@ -708,7 +696,7 @@ async function start() {
       for (const [one, bytes] of chosen) await give(files, root, one, bytes);
     }
     if (mine !== turn) return;
-    at('data').hidden = !names.length;
+    page.tell('data', names.length > 0);
     const own = player = new Player(name, files, true);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     // A replay plays apart from the world that the browser keeps, and leaves that as it is.
@@ -730,7 +718,7 @@ async function start() {
     const count = () => {
       if (mine !== turn) return;
       const now = performance.now(), frames = card?.frames ?? 0;
-      at('frames').textContent = `${name}: ${((frames - last) * 1000 / (now - before)).toFixed(0)} frames a second`;
+      page.tell('frames', `${name}: ${((frames - last) * 1000 / (now - before)).toFixed(0)} frames a second`);
       last = frames;
       before = now;
       setTimeout(count, 1000);
@@ -760,22 +748,22 @@ async function start() {
   // ---- What an author sees
 
   async function open_editor() {
-    const files = unpack(await load('worlds')), made_there = new Files(), lines = [];
+    const files = unpack(await load('worlds')), made_there = new Files();
+    let world = first, file;
     for (const [path, bytes] of edits) files.put(path, bytes);
-    for (const world of worlds.keys()) at('world').add(new Option(world));
-    const read = () => { at('text').value = decode(files.get(at('file').value) ?? new Uint8Array()); };
+    page.tell('worlds', [...worlds.keys()].join('\n'));
+    const read = () => page.tell('source', file, decode(files.get(file) ?? new Uint8Array()));
     const show = () => {
-      const front = `/worlds/${at('world').value}/`;
+      const front = `/worlds/${world}/`;
       const own = [...files.all.keys()].filter(path => path.startsWith(front) && path.endsWith('.puck')).sort();
-      const main = own.find(path => /^world /m.test(decode(files.get(path)))) ?? own[0];
-      at('file').replaceChildren(...own.map(path => new Option(path.split('/').pop(), path)));
-      at('file').value = main;
+      file = own.find(path => /^world /m.test(decode(files.get(path)))) ?? own[0] ?? '';
+      page.tell('files', own.join('\n'));
       read();
     };
 
     // An edit goes on to the world that plays, a moment after the last key.
     let waiting;
-    const soon = (work, time = 0) => { clearTimeout(waiting); waiting = setTimeout(work, time); };
+    const soon = work => { clearTimeout(waiting); waiting = setTimeout(work); };
     const edit = (path, bytes) => {
       files.put(path, bytes);
       edits.set(path, bytes);
@@ -783,19 +771,9 @@ async function start() {
       if (session) session.worker.postMessage({ files: [[path, bytes]] }); else soon(() => author().catch(say_error));
     };
 
-    // What was typed since the last edit and in which file, until it goes on as one. The box shows another file next, so its
-    // text is taken as it is typed.
-    let typed;
-    const settle = () => {
-      const [path, text] = typed ?? [];
-      typed = undefined;
-      if (path) edit(path, encode(text));
-    };
-
     // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
     // the next one. A run plays without a picture.
     const command = async line => {
-      settle();
       say(own_word, `puckc ${line}\n`);
       const words = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, ''));
       // The one word that is no command of `puckc`: it shows a file that one wrote.
@@ -812,7 +790,6 @@ async function start() {
           const is_source = path.startsWith('/worlds/') && bytes;
           if (is_source && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit(path, bytes);
         }
-        settle();
         read();
       });
       own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
@@ -821,29 +798,14 @@ async function start() {
       if (code !== 0) say(own_word, `ended with ${code}\n`);
     };
 
-    at('text').oninput = () => {
-      typed = [at('file').value, at('text').value];
-      soon(settle, 250);
-    };
-    at('text').onkeydown = event => {
-      if (event.key !== 'Tab' || event.shiftKey) return;
-      event.preventDefault();
-      document.execCommand('insertText', false, '  ');
-    };
-    at('world').onchange = () => { settle(); show(); play(at('world').value).catch(say_error); };
-    at('file').onchange = () => { settle(); read(); };
-    at('fresh').onclick = () => play(at('world').value, true).catch(say_error);
-    at('data').onclick = () => play(at('world').value, false, true).catch(say_error);
-    at('fix').onclick = () => command(`check --fix /worlds/${at('world').value}`).catch(say_error);
-    at('command').onkeydown = event => {
-      const box = at('command');
-      if (event.key === 'ArrowUp') { box.value = lines.at(-1) ?? ''; return; }
-      if (event.key !== 'Enter' || !box.value.trim()) return;
-      lines.push(box.value);
-      command(box.value.trim().replace(/^puckc /, '')).catch(say_error);
-      box.value = '';
-    };
-    at('world').value = first;
+    hear('plays', ({ text }) => { world = text; show(); play(world).catch(say_error); });
+    hear('shows', shown => { file = shown.file; read(); });
+    hear('edited', ({ file, text }) => edit(file, encode(text)));
+    hear('fresh', () => play(world, true).catch(say_error));
+    hear('data', () => play(world, false, true).catch(say_error));
+    hear('fix', () => command(`check --fix /worlds/${world}`).catch(say_error));
+    hear('command', ({ text }) => command(text.replace(/^puckc /, '')).catch(say_error));
+    page.tell('world', world);
     show();
   }
 }

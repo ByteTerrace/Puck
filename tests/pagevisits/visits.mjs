@@ -57,9 +57,9 @@ const connect = async () => {
 
 // What [code] gives in the page, or what comes of it later.
 const look = async code => (await command('Runtime.evaluate', { expression: code, returnByValue: true, awaitPromise: true })).result.value;
-const log = () => look(`document.getElementById('log').textContent`);
-const panel = () => look(`document.getElementById('panel').hidden ? '' : document.getElementById('panel').textContent`);
-const press = text => look(`[...document.querySelectorAll('#panel button')].find(one => one.textContent === '${text}').click()`);
+const log = () => look(`[...document.querySelectorAll('[role=log] p')].map(one => one.textContent + '\\n').join('')`);
+const panel = () => look(`document.querySelector('dialog')?.textContent ?? ''`);
+const press = text => look(`[...document.querySelectorAll('dialog button')].find(one => one.textContent === '${text}').click()`);
 
 // The files that the browser keeps for the page, each with its bytes as characters.
 const files_kept = async () => new Map(await look(`new Promise(done => {
@@ -187,7 +187,9 @@ const data = async () => {
     await look(`{
       const files = new DataTransfer();
       files.items.add(new File(['${bytes}'], 'given.bin'));
-      document.querySelector('#panel input[type=file]').files = files.files;
+      const field = document.querySelector('dialog input[type=file]');
+      field.files = files.files;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
     }`);
     await press('Play');
     await until('a world', async () => (await log()).includes(' accepted '));
@@ -216,14 +218,14 @@ const edits = async () => {
   await visit('');
   const before = await played();
   // The world begins anew, and has no save yet when the edit comes.
-  await look(`document.getElementById('fresh').click()`);
+  await look(`[...document.querySelectorAll('button')].find(one => one.textContent === 'Begin again').click()`);
   await until('another world', async () => (await log()).replaceAll(before.id, '').match(/world caller \w+: plan \w+ accepted 0/));
   for (const limit of [901, 902]) {
     const had = (await log()).length;
     await look(`{
-      const text = document.getElementById('text');
+      const text = document.querySelector('[aria-label=Source]');
       text.value = text.value.replace(/const limit = \\d+/, 'const limit = ${limit}');
-      text.dispatchEvent(new Event('input'));
+      text.dispatchEvent(new Event('input', { bubbles: true }));
     }`);
     const said = await until('the edit', async () => /plan \w+ (accepted|refused).*/.exec((await log()).slice(had))?.[0]);
     holds(`the world takes another type in its state: ${said}`, said.includes('accepted'));
@@ -235,11 +237,11 @@ const other_file = async () => {
   await visit('');
   await played();
   await look(`{
-    const text = document.getElementById('text'), world = document.getElementById('world');
+    const text = document.querySelector('[aria-label=Source]'), world = document.querySelector('[aria-label=World]');
     text.value += '// typed last\\n';
-    text.dispatchEvent(new Event('input'));
+    text.dispatchEvent(new Event('input', { bubbles: true }));
     world.value = 'reader';
-    world.dispatchEvent(new Event('change'));
+    world.dispatchEvent(new Event('change', { bubbles: true }));
   }`);
   await sleep(1000);
   const files = await files_kept(), typed = files.get('/worlds/caller/caller.puck') ?? '';

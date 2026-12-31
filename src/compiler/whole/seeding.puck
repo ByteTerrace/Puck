@@ -193,8 +193,13 @@ export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, 
   return true
 }
 
-// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.
-positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.System, lasting: &Supplies.Supply) -> [u8] {
+/// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.
+export positional fn linked(
+  m: &Shell.Shell,
+  paths: [Shell.Path],
+  system: Systems.System,
+  lasting: &Supplies.Supply,
+) -> [u8] {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths, &sources) { return "" }
   let h = stack(Making.Making)
