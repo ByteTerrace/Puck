@@ -12,6 +12,7 @@ import Os
 import SoundLinks
 import SoundRings
 import Stages
+import Timers
 
 /// What the two threads did. The space keeps that of one in other cache lines than that of the other.
 export struct Counts { written: u64 taken: u64 looks: u64 apart: [u64; 13] }
@@ -114,7 +115,7 @@ const left_by_filter: u64 = 16
 // After so many looks the samples are taken the other way.
 const looks_each_way: u32 = 256
 // The clock of [SoundLinks] stands still here, so nobody counts as gone.
-const link_time: u64 = 1
+const link_time: Timers.Reading = Timers.Reading(nanoseconds = 1)
 
 fn hear(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
