@@ -1,0 +1,284 @@
+/// How those who act by themselves get about in a level: this ties the paths, strolls and chases to whoever goes them,
+/// and hears what happens on the way.
+module Moves
+import Actors
+import Cartridges
+import Chases
+import Crafts
+import Frames
+import Levels
+import Minds
+import Paths
+import Routes
+import Singles
+import Stages
+import Strolls
+import Zones
+
+const zero = Singles.zero
+const nothing = Actors.nothing
+const most = Actors.actors_most
+
+// ---- The beginning
+
+/// Where on a path it begins: after so many seconds of it, and so far beside it.
+export struct Start without == {
+  speed: Singles.Single
+  after: Singles.Single = Singles.zero
+  lift: Singles.Single = Singles.zero
+  lift_roll: Singles.Single = Singles.zero
+  leaning: Singles.Single
+}
+/// Puts it on the path [n]. With [keeps] its swings go on as they are.
+export positional fn attach(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, n: u32, at: Start, keeps: bool) {
+  let m = &c.moves[slot]
+  m.how = .path
+  Paths.begin(
+    &m.follower,
+    Paths.Start(
+      path = n,
+      speed = at.speed,
+      after = at.after,
+      lift = at.lift,
+      lift_roll = at.lift_roll,
+      leaning = at.leaning,
+    ),
+    c.atlas.paths[..],
+    c.atlas.events[..],
+    &s.pool.actors[slot].on,
+    keeps,
+  )
+}
+/// Has it go after the player, within the area with this name if there is one. [skill] goes from 0 to 10.
+export positional fn begin_chase(
+  s: &Stages.Stage,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  area: [u8],
+  speed: Singles.Single,
+  turn_rate: Singles.Single,
+  skill: i32,
+) {
+  let m = &c.moves[slot]
+  let things = s.things[..]
+  m.how = .chase
+  var in_area = Chases.Area(at = nowhere, size = nowhere)
+  if length(area) > 0 {
+    if let found = Levels.find(things, area) {
+      let at = Cartridges.point_at(things, wrap(found.at + 0x10))
+      if found.shelf == .area {
+        in_area = Chases.Area(kind = .box, at = at, size = Cartridges.point_at(things, wrap(found.at + 0x28)))
+      }
+      if found.shelf == .zone {
+        in_area = Chases.Area(
+          kind = .ball,
+          at = at,
+          size = Frames.Point(x = Cartridges.single_at(things, wrap(found.at + 0x1C)), y = zero, z = zero),
+        )
+      }
+    }
+  }
+  Chases.begin(&m.chase, s.pool.actors[slot].on, in_area, speed, turn_rate, skill)
+}
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+/// How much it swings beside its path, how far it leans then, and how fast it can turn to where it swings.
+export positional fn set_swing(
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  swing: Singles.Single,
+  bank: Singles.Single,
+  turn_most: Singles.Single,
+) {
+  if c.moves[slot].how == .path { Paths.set_swing(&c.moves[slot].follower, swing, bank, turn_most) }
+}
+export positional fn set_ways(c: &Minds.Council, slot: u32 in 0..most, ways: Paths.Ways) { c.moves[slot].ways = ways }
+/// How high over the ground it stays that it follows.
+export positional fn set_high(c: &Minds.Council, slot: u32 in 0..most, high: Singles.Single) {
+  if c.moves[slot].how == .path { c.moves[slot].follower.high = high }
+}
+/// Has it wait as an event of its path says.
+export positional fn take_wait(c: &Minds.Council, slot: u32 in 0..most, h: Heard) {
+  if h.has_wait and c.moves[slot].how == .path { c.moves[slot].follower.wait = h.wait }
+}
+/// How fast it goes.
+export positional fn speed_of(c: Minds.Council, slot: u32 in 0..most) -> Singles.Single {
+  return match c.moves[slot].how {
+    path { c.moves[slot].follower.speed }
+    chase { c.moves[slot].chase.speed }
+    else { zero }
+  }
+}
+/// A blow pushes it off its path.
+export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, by: Frames.Point) {
+  if c.moves[slot].how == .path { Paths.push_away(&c.moves[slot].follower, s.pool.actors[slot].on, by) }
+}
+
+// ---- A step
+
+/// What it hears of while it goes on.
+export struct Heard without == {
+  goes_on: bool = false                       // There are two more parts of the step.
+  has_note: bool = false                      // Something for it to read is set off on the path, and where its record is.
+  note: u32 = 0
+  has_wait: bool = false
+  wait: Paths.Wait
+  has_target: bool = false                    // It has been told whom to go after.
+  is_told: bool = false                       // It is to follow somebody, but only once the step is over. [note] says whom.
+  has_crashed: bool = false                   // It has flown into the ground or into somebody,
+  struck: u16 = nothing                       // whom that harms so much.
+  harm: u16 = 0
+  is_down: bool = false                       // A push has thrown it on the ground.
+  said: Paths.Said
+}
+
+// Everybody whom one who chases looks out for, up to itself in each list.
+struct Around without == { which: [u8; 256] things: [Chases.Thing; 256] count: u32 in 0..=256 }
+positional fn gather(s: &Stages.Stage, self: u16, a: &Around) {
+  a.count = 0
+  let lists = stack([
+    Actors.List.friends_in_air, .player, .enemies_in_air, .enemy_buildings, .enemies_on_ground, .friendly_buildings,
+    .friends_on_ground
+  ])
+  for k in 0..7u32 {
+    let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+    var id = Actors.first_of(s.pool, u16(lists[k]), &w)
+    while id != nothing and id != self bound most else { } {
+      if let of = Stages.slot_of(s, id) {
+        let n = a.count
+        if s.pool.actors[of].has_body and n < 256 {
+          Stages.keep(&s, of)
+          a.which[n] = u8(of)
+          a.things[n] = Chases.Thing(id = id, list = u8(k), is_ball = k != 3 and k != 5)
+          a.count = n + 1
+        }
+      }
+      id = Actors.next_of(s.pool, &w)
+    }
+  }
+}
+
+/// The first part of a step. What it hears in it, it deals with before it asks for the next one.
+export positional fn begin_step(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, h: &Heard) {
+  let m = &c.moves[slot]
+  h = Heard(wait = Paths.Wait(left = zero), said = Paths.Said())
+  let a = &s.pool.actors[slot]
+  match m.how {
+    stays { }
+    path { follow(&s, &c, slot, &h) }
+    ball, box { Strolls.go(&m.stroll, &a.on, &a.way, s.ground, m.ways & .on_ground != .none, &s.dice, s.time) }
+    chase {
+      let around = stack(Around)
+      around.count = 0
+      if m.ways & .over_things == .none { gather(&s, a.id, &around) }
+      let of: u32? = Stages.slot_of(s, s.player)
+      let prey = stack(Chases.Prey(is_there = false, at = nowhere, way = nowhere, is_watched = s.is_watched))
+      if let n = of {
+        let p = min(n, most - 1)
+        prey.is_there = s.pool.actors[p].marks & .dead == .none
+        prey.at = s.pool.actors[p].on.at
+        prey.way = s.pool.actors[p].way
+      }
+      Chases.go(
+        &m.chase,
+        &a.on,
+        &a.way,
+        a.id,
+        prey,
+        s.ground,
+        s.bodies[..],
+        around.which[0..around.count],
+        around.things[0..around.count],
+        m.ways,
+        &s.dice,
+        s.time,
+      )
+      h.has_crashed = m.chase.did & .crashed != .none
+      h.struck = m.chase.struck
+      h.harm = m.chase.harm
+    }
+  }
+}
+positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, h: &Heard) {
+  let m = &c.moves[slot]
+  let mind = &c.all[slot]
+  let a = &s.pool.actors[slot]
+  let before = m.follower.path
+  h.goes_on = Paths.begin_step(
+    &m.follower,
+    &a.on,
+    &a.way,
+    c.atlas.paths[..],
+    c.atlas.events[..],
+    m.ways,
+    &s.mission,
+    &mind.target,
+    &mind.guns[0],
+    &s.dice,
+    s.time,
+    &h.said,
+  )
+  if m.follower.path != before { Crafts.forget(&s.crafts[slot]) }
+  let did = h.said.did
+  if did & .is_over != .none { mind.goes = true }
+  if did & .is_done != .none { mind.tells = true }
+  if did & .leaves != .none { mind.has_left = true }
+  if did & .has_event == .none { return }
+  let n = min(h.said.event, Routes.events_most - 1)
+  h.note = c.atlas.records[n]
+  match c.atlas.events[n].what {
+    note { h.has_note = true }
+    wait {
+      h.has_wait = true
+      h.wait = h.said.wait
+    }
+    target {
+      h.has_target = true
+      let name = Levels.text_of(s.things[..], h.note, Routes.about_at + 8)
+      mind.told = 0
+      if length(name) > 0 and (name[0] else 0) != '-' {
+        if let found = Levels.find(s.things[..], name) { mind.told = found.at }
+      }
+    }
+    tell { h.is_told = true }
+    speed, swing, leave, nose { }
+  }
+}
+/// The second one, of those on a path.
+export positional fn push_step(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, h: &Heard) {
+  if not h.goes_on { return }
+  Paths.push_step(&c.moves[slot].follower, &s.pool.actors[slot].on, s.ground, s.time, &h.said)
+  h.is_down = h.said.did & .hits_ground != .none
+}
+/// And the last one.
+export positional fn end_step(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, h: Heard) {
+  if not h.goes_on { return }
+  let a = &s.pool.actors[slot]
+  Paths.end_step(
+    &c.moves[slot].follower,
+    &a.on,
+    a.way,
+    c.atlas.paths[..],
+    c.atlas.events[..],
+    s.ground,
+    c.moves[slot].ways,
+    &s.dice,
+    s.time,
+    h.said,
+  )
+}
+
+/// All of a step, for whoever only waits when its path says so. It gives what it has heard.
+export positional fn go(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most) -> Heard {
+  let h = stack(Heard(wait = Paths.Wait(left = zero), said = Paths.Said()))
+  begin_step(&s, &c, slot, &h)
+  take_wait(&c, slot, h)
+  push_step(&s, &c, slot, &h)
+  end_step(&s, &c, slot, h)
+  return h
+}
+
+/// Looks whether it flies into one of its zones.
+export positional fn pass_zones(s: &Stages.Stage, slot: u32 in 0..most) {
+  Zones.pass_record(&s.things[..], &s.mission, s.records[slot], s.pool.actors[slot].on, s.pool.actors[slot].way, s.time)
+}

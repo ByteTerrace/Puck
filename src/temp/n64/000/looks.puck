@@ -1,0 +1,139 @@
+/// How a surface is drawn: what the graphics processor is told for a material on an object. The original has this in
+/// `dl_renderer.c`, `coldtbl_tex.c` and `rsp_othermode.c`, as words of commands.
+///
+/// How each of its ways mixes the texture with the colour of a corner, and how each of them mixes the result with the
+/// picture, stands in tables that only the cartridge has. So both are numbers here, [Look.mixes] and [Look.blends]. In
+/// those tables a surface is its texture times the colour of its corners, and what one sees through is always laid over
+/// what is there. Of [Look.blends], 1 keeps the depth as it was, 2 doesn't ask for it, and 8 is haze.
+module Looks
+import Textures
+
+export const materials_most: u32 = 1024
+
+/// What an object says about all its surfaces.
+export flags Rules: u32 {
+  none = 0
+  is_exact = 0x1                              // The original keeps its places as numbers with a point.
+  exact_normals = 0x2
+  coarse = 0x8000                             // A texture isn't smoothed.
+  clear_air = 0x10000                         // No fog.
+  first_kind = 0x20000                        // Two more things that choose how it is mixed into the picture.
+  second_kind = 0x40000
+  one_depth = 0x80000                         // It is as far away as its middle, all over.
+  unlit = 0x100000
+  flat = 0x200000                             // Its texture isn't drawn smaller in the distance within a triangle.
+  noise = 0x1C00000                           // Which noise goes on colours, and which on what is seen through.
+  clear_noise = 0xE000000
+  edges = 0x30000000                          // How edges are smoothed, if not as everywhere.
+}
+
+/// What a surface is made of. The light on it is [soft] of all that comes from everywhere, [lit] of what comes from
+/// lamps, and shine.
+export struct Material without == {
+  texture: u16 = Textures.nothing
+  soft: u32                                   // The bits of numbers with a point.
+  lit: u32
+  shine: u32
+  sharp: u8                                   // How small the shine is.
+}
+
+/// What holds for all that is drawn.
+export struct Air {
+  has_fog: bool = false
+  edges: u8 = 0                               // How edges are smoothed: 0 to 2.
+  noise: u8 = 0                               // The noise where an object names none.
+  clear_noise: u8 = 0
+  steps: [u8; 128]                            // How many steps each way to mix takes, which the cartridge knows.
+}
+
+/// Bits of a way to mix.
+export flags Way: u32 {
+  none = 0
+  is_seen_through = 0x1
+  has_alpha = 0x2
+  is_smaller = 0x4                            // With pictures for the distance.
+  second_grey = 0x10
+  is_cut = 0x40
+  in_two_steps = 0x80
+  is_sprite = 0x100
+}
+/// The two ways that go without a texture: the colour alone, and with that of the thing.
+export const plain: u16 = 0x1000
+export const plain_in_fog: u16 = 0x1001
+
+export struct Look {
+  mixes: u16                                  // Which of 512 ways, or one of the two above.
+  texture: u16
+  blends: u8 in 0..=63                        // Which of 64 ways.
+  is_seen_through: bool                       // Those have a table of their own.
+  is_cut: bool                                // What isn't there of the texture isn't drawn.
+  one_edge: bool                              // An edge isn't smoothed against what was there before.
+  in_two_steps: bool
+  has_fog: bool
+  one_depth: bool
+  is_flat: bool
+  is_smooth: bool                             // The texture.
+  noise: u8 in 0..=7
+  clear_noise: u8 in 0..=7
+}
+
+/// What a kind of thing asks for beside its material.
+export enum Kind: u8 { surface = 0 sprite = 4 turned = 0x14 }
+
+positional fn has(rules: Rules, rule: Rules) -> bool { return rules & rule != .none }
+
+/// How a surface with the texture [texture] is drawn on an object with [rules].
+export positional fn look_of(
+  s: Textures.Store,
+  a: Air,
+  texture: u16,
+  rules: Rules,
+  kind: Kind,
+  sees_through: bool,
+) -> Look {
+  let has_fog = a.has_fog and not has(rules, .clear_air)
+  let edges = u32(rules & .edges) >> 28
+  let smoothing: u32 = match edges { 0 { u32(a.edges) } 1 { 0 } 2 { 2 } else { 1 } }
+  let sprite: u32 = if kind == .surface then 0 else 0x100
+  var look = Look(
+    mixes = if has_fog and sees_through then plain_in_fog else plain,
+    texture = Textures.nothing,
+    blends = 0,
+    is_seen_through = sees_through,
+    is_cut = false,
+    one_edge = smoothing == 2 and not sees_through,
+    in_two_steps = has_fog,
+    has_fog = has_fog,
+    one_depth = has(rules, .one_depth),
+    is_flat = has(rules, .flat),
+    is_smooth = not has(rules, .coarse),
+    noise = noise_of(u32(rules & .noise) >> 22, a.noise),
+    clear_noise = noise_of(u32(rules & .clear_noise) >> 25, a.clear_noise),
+  )
+  if texture < Textures.textures_most { look = with_texture(look, s.textures[texture], a, texture, sprite) }
+  var blends: u32 = if kind == .sprite then 4 else 0
+  if has(rules, .first_kind) { blends = blends | 1 }
+  if has(rules, .second_kind) { blends = blends | 2 }
+  if has_fog { blends = blends | 8 }
+  if look.in_two_steps { blends = blends | 0x10 }
+  if smoothing != 0 { blends = blends | 0x20 }
+  look.blends = u8(blends)
+  return look
+}
+// With a texture there are many ways to mix.
+positional fn with_texture(plain_look: Look, t: Textures.Texture, a: Air, texture: u16, sprite: u32) -> Look {
+  var look = plain_look
+  let double: Textures.Marks = Textures.Marks(0xC00)
+  let clear: Textures.Marks = Textures.Marks(0xA000)
+  look.is_cut = t.marks & .has_key != .none
+  var way: u32 = sprite | (if t.count >= 2 then 4 else 0) | (if look.is_seen_through then 1 else 0)
+  if t.marks & clear != .none { way = way | 2 }
+  if t.marks & double != .none { way = way | 0x12 }
+  if look.is_cut { way = way | 0x40 }
+  let steps = u32(a.steps[way & 0x7F]) & 0x7F
+  look.in_two_steps = look.has_fog or steps == 2 or t.marks & double != .none
+  look.mixes = u16((way | (if look.in_two_steps then 0x80 else 0)) & 0x1FF)
+  look.texture = texture
+  return look
+}
+positional fn noise_of(own: u32, common: u8) -> u8 in 0..=7 { return u8(if own != 0 then own & 7 else u32(common) & 7) }

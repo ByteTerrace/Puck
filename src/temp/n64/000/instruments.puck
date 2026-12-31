@@ -1,0 +1,1695 @@
+/// The instruments of the game: little programs that start samples, wait, change how loud and how high they are, and
+/// start others. Each voice of the mixer runs one. The original has this in `synth.c`, `synthvoice.c`, `synthmacros.c`
+/// and `snd_midictrl.c`.
+///
+/// Notes of a song and effects start the same programs. Both come with controls, such as how loud a channel of the song
+/// is, which a program may use for anything. And there are 32 parts of the volumes, which music and effects are divided
+/// into and which can be faded one by one.
+module Instruments
+import Banks
+import Cartridges
+import Mixers
+import Singles
+
+const most: u32 = Mixers.voices_most
+/// The number that no note and no effect has.
+export const no_note: u32 = greatest(u32)
+/// No channel, no set of controls, no voice in a list.
+export const nobody: u32 = 0xFF
+const no_rank: u32 = 0xFFFF
+const full: u32 = 0x7F0000
+const sets: u32 = 8
+/// How many volumes there are to fade.
+export const parts: u32 = 32
+/// The volume of all music and that of all effects.
+export const music_part: u32 in 0..32 = 21
+export const effects_part: u32 in 0..32 = 22
+
+// Controls that aren't in MIDI, or that programs know under another number.
+const control_modulation: u32 = 1
+const control_volume: u32 = 7
+const control_side: u32 = 10
+const control_pedal: u32 = 0x40
+const control_glide: u32 = 0x41
+const control_echo: u32 = 0x5B
+const control_bend: u32 = 0x80
+const control_back: u32 = 0x83
+const control_doppler: u32 = 0x84
+const control_first_wave: u32 = 0xA0
+const control_second_wave: u32 = 0xA1
+const controls: u32 = 134
+const rows: u32 = sets * 16 + most
+const middle: i32 = 0x2000
+
+// What is true of a voice.
+const must_break: u32 = 0x1                   // Its sample still plays from what was there before.
+const is_new: u32 = 0x2
+const waits_for_end: u32 = 0x4                // Its wait ends when the key is let go of.
+const is_let_go: u32 = 0x8
+const has_sample: u32 = 0x10
+const starts_sample: u32 = 0x20
+const lets_go: u32 = 0x80
+const has_pitch: u32 = 0x100
+const has_shape: u32 = 0x200
+const glides: u32 = 0x800
+const glides_by_itself: u32 = 0x1000
+const wobbles: u32 = 0x2000
+const wobbles_by_control: u32 = 0x4000
+const moves_side: u32 = 0x8000
+const fades: u32 = 0x10000
+const bends_always: u32 = 0x20000
+const is_glided_to: u32 = 0x40000
+const waits_for_sample: u32 = 0x80000
+const pedal_is_down: u32 = 0x20000000
+
+/// Where a voice looks for one of its controls: which, how it goes with those before it, and how much of it counts, in
+/// 256th parts.
+export struct Source { control: u8 = 0 way: u8 = 0 scale: i16 = 0 }
+export struct Dial without == { sources: [Source; 4] count: u32 in 0..=4 = 0 }
+/// What a voice takes from controls.
+export enum Knob: u8 { loud = 0 side = 1 back = 2 bend = 3 doppler = 4 wobble = 5 pedal = 6 glide = 7 echo = 8 }
+const knobs: u32 = 9
+export struct Wave { time: u32 = 0 period: u32 = 0 value: i32 in -32768..=32767 = 0 }
+/// What a voice begins with once its program runs.
+export struct Setup { loud: u8 = 0 side: u8 = 0 channel: u8 = 0 set: u8 = 0 track: u8 = 0 part: u8 = 0 }
+
+export struct Player without == {
+  program: u32 = 0                            // Where its program begins, or 0 for none.
+  at: u32 = 0
+  back_program: u32 = 0
+  back_at: u32 = 0
+  child: u32 = no_note
+  parent: u32 = no_note
+  chain: u32 in 0..=most = most
+  trap_program: u32 = 0
+  trap_at: u32 = 0
+  flags: u32 = 0
+  age: i32 = 0                                // The least is the first to go when voices run out.
+  age_speed: u16 = 0
+  matters: u8 = 0
+  track: u8 = 0xFF
+  loud: u32 = 0
+  first_loud: u32 = 0
+  side: u32 = 0
+  side_step: u32 = 0
+  side_time: u32 = 0
+  side_goal: u32 = 0
+  sweeps: [i32; 2]
+  sweep_steps: [i32; 2]
+  sweep_long: [u8; 2]
+  sweep_left: [u8; 2]
+  channel: u8 = 0xFF
+  set: u8 = 0xFF
+  is_effect: bool = false
+  key: u32 in 0..=65535 = 0
+  note: u32 in 0..=65535 = 0
+  cents: i32 in -128..=127 = 0
+  last_key: u8 = 0
+  setup: Setup = Setup()
+  info: u32 = 0
+  id: u32 = no_note
+  loops: u32 in 0..=65535 = 0
+  bends_down: u8 = 0                          // By how many keys at most.
+  bends_up: u8 = 0
+  bend: u32 in 0..=65535 = 0
+  wobble: Wave = Wave()
+  wobble_keys: u8 = 0
+  wobble_cents: u8 = 0
+  waves: [Wave; 2]
+  loud_step: i32 = 0
+  loud_goal: u32 = 0
+  loud_time: i32 = 0
+  glide_time: u32 = 0
+  glide_long: u32 = 0
+  glide_note: u32 = 0
+  glide_way: u8 = 0
+  echo_scale: u8 = 0
+  echo_more: u8 = 0
+  wait: u32 = 0
+  waited: u32 = 0
+  time: u32 = 0
+  sort: u32 in 0..=65535 = 0                  // What it counts as when there may be only so many of a kind.
+  is_blocked: bool = false
+  part: u32 in 0..parts = 23
+  dials: [Dial; knobs]
+  numbers: [i16; 16]
+}
+
+// A place in a list of voices.
+export struct Link { next: u8 = 0xFF before: u8 = 0xFF is_in: bool = false }
+export struct Rank { next: u16 = 0xFFFF before: u16 = 0xFFFF }
+/// A sound of one or more voices, and the number that others know it by.
+export struct Chain { id: u32 = 0 root: u32 = 0 is_used: bool = false }
+
+/// What becomes of the song when a volume has faded.
+export enum After: u8 { nothing = 0 stop = 1 pause = 2 mute = 3 }
+export struct Level { loud: u32 = 0 goal: u32 = 0 step: i32 = 0 time: u32 = 0 }
+export struct Fader {
+  own: Level = Level()
+  held: Level = Level(loud = full)            // A second one, which speech makes lower for a while.
+  song: u32 = 0
+  sort: u8 = 4                                // 0 and 1 for music and effects, 2 and 3 for those of the game.
+  after: After = .nothing
+}
+export struct Ending { after: After = .nothing song: u32 = 0 }
+
+export struct Band without == {
+  players: [Player; most]
+  voices: u32 in 1..=most = 1                 // How many there are,
+  music_most: u32 in 0..=255 = 0              // and how many of them music and effects may have
+  effects_most: u32 in 0..=255 = 0
+  music_count: u32 in 0..=255 = 0
+  effects_count: u32 in 0..=255 = 0
+  free: [Link; most]
+  free_first: u8 = 0xFF
+  free_last: u8 = 0xFF
+  ranked: [Link; most]
+  rank_first: [u8; 256]                       // The first voice that matters so much.
+  ranks: [Rank; 256]
+  lowest: u32 in 0..=65535 = no_rank
+  chains: [Chain; most]
+  next_id: u32 = 0
+  dials: [[u8; controls]; rows]               // For 8 songs of 16 channels, and then for each voice.
+  last_keys: [u8; rows]
+  glides: [u8; rows]
+  started: [u8; rows]
+  shared: [i16; 16]
+  tempos: [u32; sets + 1]
+  faders: [Fader; parts]
+  is_mono: bool = false
+  random: u32 = 1
+  endings: [Ending; parts]
+  ending_count: u32 in 0..=parts = 0
+  // The game's own tables.
+  sines: [i16; 1024]
+  up: [Singles.Single; 128]
+  down: [Singles.Single; 128]
+  twelfths: [u32; 13]
+}
+
+/// How many samples there are between two ticks, and how long that is in 256th parts of 1/1000 of a second.
+export const samples_each: u32 = Mixers.block * 2
+export const stride: u32 = (samples_each * 32000 / Mixers.rate) << 3
+const rate: Singles.Single = Singles.of("22047")
+const semitone: Singles.Single = Singles.of("1.059463143")
+const whole_pitch: Singles.Single = Singles.of("4096")
+
+// ---- The beginning
+
+const up_at: u32 = 0x80095050
+const down_at: u32 = 0x80095250
+const sines_at: u32 = 0x80095674
+const twelfths_at: u32 = 0x80095E80
+
+/// Reads the tables and sets out with so many voices, of which only so many may be music and effects.
+export positional fn begin(s: &Band, rom: [u8], voices: u32, music: u32, effects: u32) {
+  for i in 0..1024 { s.sines[i] = i16(Cartridges.signed_half_at(rom, Cartridges.table_at(sines_at + i * 2))) }
+  for i in 0..128 {
+    s.up[i] = Cartridges.single_at(rom, Cartridges.table_at(up_at + i * 4))
+    s.down[i] = Cartridges.single_at(rom, Cartridges.table_at(down_at + i * 4))
+  }
+  for i in 0..13 { s.twelfths[i] = Cartridges.half_at(rom, Cartridges.table_at(twelfths_at + i * 2)) }
+  s.voices = clamp(voices, 1, most)
+  s.music_most = min(music, 255)
+  s.effects_most = min(effects, 255)
+  s.music_count = 0
+  s.effects_count = 0
+  s.is_mono = false
+  s.tempos[sets] = 0x1800
+  s.ending_count = 0
+  for i in 0..most {
+    // A wave goes on where the last one on this voice was, even that of an earlier part of the game.
+    let p = &s.players[i]
+    p.id = no_note
+    p.program = 0
+    p.flags = 0
+    p.age = 0
+    p.matters = 0
+    p.loops = 0
+    p.channel = 0xFF
+    p.loud = 0
+    p.echo_scale = 0x80
+    p.echo_more = 0
+    p.side = 0x3F0000
+    for k in 0..2 {
+      p.sweeps[k] = 0
+      p.sweep_long[k] = 0
+      p.waves[k].period = 0
+      p.waves[k].value = 0
+    }
+    p.is_blocked = false
+    p.part = 23
+    p.glide_time = 500
+    p.glide_way = 0
+    s.ranked[i] = Link()
+    s.free[i] = Link(next = wrap(i + 1), before = wrap(i - 1), is_in = true)
+    s.chains[i] = Chain()
+  }
+  s.free[s.voices - 1].next = 0xFF
+  s.free_first = 0
+  s.free_last = wrap(s.voices - 1)
+  for i in 0..256 { s.rank_first[i] = 0xFF }
+  s.lowest = no_rank
+  s.next_id = 0
+  for i in 0..rows { s.started[i] = 0xFF }
+  for i in 0..16 { s.shared[i] = 0 }
+  for i in 0..parts {
+    s.faders[i] = Fader()
+    if i >= 23 { s.faders[i].sort = if i == Banks.usual_part then 1 else 0 }
+  }
+  s.faders[music_part].own.loud = full
+  s.faders[effects_part].own.loud = full
+}
+
+export positional fn draw(s: &Band) -> u32 in 0..=65535 {
+  s.random = wrap(s.random * 0xA8351D63)
+  return (s.random >> 6) & 0xFFFF
+}
+positional fn sine(s: Band, angle: u32) -> i32 in -32768..=32767 {
+  let at = angle & 0x3FF
+  let part = (angle >> 10) & 3
+  let size = i32(s.sines[if part & 1 == 0 then at else 1023 - at])
+  return if part < 2 then size else wrap(i16(clamp(-size, -32768, 32767)))
+}
+
+// ---- Controls
+
+positional fn row_of(set: u8, channel: u8) -> u32 in 0..rows {
+  return min(if set == nobody then sets * 16 + channel else u32(set) * 16 + channel, rows - 1)
+}
+/// Sets a control of a channel, or of the voice with that number when [set] is [nobody].
+export positional fn set_control(s: &Band, set: u32, channel: u32, control: u32, value: u32) {
+  if let place = &s.dials[row_of(wrap(set), wrap(channel))][control] { place = wrap(value & 0x7F) }
+}
+/// Puts all controls back to what they are at first.
+export positional fn reset_controls(s: &Band, set: u32, channel: u32) {
+  let row = row_of(wrap(set), wrap(channel))
+  for i in 0..controls { s.dials[row][i] = 0 }
+  s.dials[row][control_volume] = 0x7F
+  s.dials[row][control_side] = 0x40
+  s.dials[row][control_bend] = 0x40
+  s.dials[row][control_doppler] = 0x40
+  s.last_keys[row] = 0xFF
+  s.glides[row] = 0
+}
+// A control in 14 bits. Some of them have a second one for their lower half.
+positional fn control_of(s: Band, set: u8, channel: u8, control: u32) -> u32 in 0..=0x3FFF {
+  let row = row_of(set, channel)
+  if control < 64 { return (u32(s.dials[row][control & 31] & 0x7F) << 7) | (s.dials[row][(control & 31) + 32] & 0x7F) }
+  if control == control_bend or control == control_bend + 1 {
+    return (u32(s.dials[row][control_bend] & 0x7F) << 7) | (s.dials[row][control_bend + 1] & 0x7F)
+  }
+  let own = u32(s.dials[row][control] else 0) & 0x7F
+  if control < 70 { return if own > 63 then 0x3FFF else 0 }
+  if control >= 96 and control <= 101 { return 0 }
+  return own << 7
+}
+positional fn set_long_control(s: &Band, set: u8, channel: u8, control: u32, value: u32) {
+  if control < 64 {
+    set_control(&s, set, channel, control & 31, value >> 7)
+    set_control(&s, set, channel, (control & 31) + 32, value)
+  } else if control == control_bend or control == control_bend + 1 {
+    set_control(&s, set, channel, control_bend, value >> 7)
+    set_control(&s, set, channel, control_bend + 1, value)
+  } else {
+    set_control(&s, set, channel, control, value >> 7)
+  }
+}
+
+// What a voice takes from its controls for one thing.
+positional fn value_of(s: Band, n: u32 in 0..most, knob: Knob) -> u32 in 0..=65535 {
+  return value(s, s.players[n], s.players[n].dials[u32(knob)])
+}
+positional fn value(s: Band, p: Player, d: Dial) -> u32 in 0..=65535 {
+  var value: u32 = 0
+  for i in 0..d.count {
+    let from = d.sources[i] else { break }
+    let control = u32(from.control)
+    let is_around_middle = control == control_bend
+        or control == control_modulation
+        or control == control_side
+        or control == control_first_wave
+        or control == control_second_wave
+        or control == control_back
+        or control == control_doppler
+    if is_around_middle {
+      var own: i32 = 0
+      if control == control_first_wave {
+        own = p.waves[0].value * 2
+      } else if control == control_second_wave {
+        own = p.waves[1].value * 2
+      } else {
+        own = i32(control_of(s, p.set, p.channel, control)) - middle
+      }
+      own = clamp(wrap(own * from.scale) >> 8, -middle, middle - 1)
+      var all: i32 = own
+      if from.way == 1 {
+        all = clamp(wrap(wrap(i32(value)) + own - middle), -middle, middle - 1)
+      } else if from.way == 2 {
+        all = clamp(wrap(wrap(i32(wrap(value - 0x2000))) * own) >> 13, -middle, middle - 1)
+      }
+      value = u32(all + middle)
+    } else {
+      let own = min((i32(control_of(s, p.set, p.channel, control)) * from.scale) >> 8, 0x3FFF)
+      if from.way == 0 {
+        value = wrap(own)
+      } else if from.way == 1 {
+        value = min(wrap(value + wrap(u32(own))), 0x3FFF)
+      } else if from.way == 2 {
+        value = min(wrap(value * wrap(u32(own))) >> 14, 0x3FFF)
+      }
+    }
+  }
+  return value & 0xFFFF
+}
+positional fn first_dials(p: &Player) {
+  let usual = stack([
+    u8(control_volume),
+    u8(control_side),
+    u8(control_back),
+    u8(control_bend),
+    u8(control_doppler),
+    u8(control_modulation),
+    u8(control_pedal),
+    u8(control_glide),
+    u8(control_echo)
+  ])
+  for i in 0..knobs {
+    p.dials[i].sources[0] = Source(control = usual[i], way = 0, scale = 0x100)
+    p.dials[i].count = 1
+  }
+}
+// The number that a control has here, by the one that programs know it by.
+positional fn control_by(outer: u32) -> u32 {
+  return match outer {
+    0x81 { 0x82 }
+    0x82 { control_first_wave }
+    0x83 { control_second_wave }
+    0x84 { control_back }
+    0x85 { control_doppler }
+    else { outer }
+  }
+}
+
+// ---- Which voice was the last to begin on a channel
+
+positional fn mark_started(s: &Band, n: u32 in 0..most) {
+  let p = &s.players[n]
+  if p.id == no_note or p.channel == nobody { return }
+  s.started[started_row(p, n)] = wrap(n)
+}
+positional fn started_row(p: Player, n: u32 in 0..most) -> u32 in 0..rows {
+  return if p.set == nobody then row_of(0xFF, wrap(n)) else row_of(p.set, p.channel)
+}
+positional fn is_last_started(s: Band, n: u32 in 0..most) -> bool { return is_last(s, s.players[n], n) }
+positional fn is_last(s: Band, p: Player, n: u32 in 0..most) -> bool {
+  return p.id != no_note and p.channel != nobody and s.started[started_row(p, n)] == n
+}
+positional fn set_last_key(s: &Band, n: u32 in 0..most, key: u32) {
+  s.last_keys[row_of(s.players[n].set, s.players[n].channel)] = wrap(key)
+}
+
+// ---- Sounds of several voices
+
+positional fn voice_of(id: u32) -> u32 in 0..most { return min(id & 0xFF, most - 1) }
+/// The voice that a sound begins with, by its number. [no_note] if it is over.
+export positional fn root_of(s: Band, id: u32) -> u32 {
+  if id == no_note { return no_note }
+  for i in 0..most { if s.chains[i].is_used and s.chains[i].id == id { return s.chains[i].root } }
+  return no_note
+}
+positional fn new_chain(s: &Band, n: u32 in 0..most) -> u32 {
+  var id = s.next_id
+  if id == no_note { id = 0 }
+  s.next_id = wrap(id + 1)
+  for i in 0..most {
+    if s.chains[i].is_used { continue }
+    s.chains[i] = Chain(id = id, root = s.players[n].id, is_used = true)
+    s.players[n].chain = i
+    return id
+  }
+  return no_note
+}
+positional fn leave_chain(s: &Band, n: u32 in 0..most) {
+  let p = &s.players[n]
+  if is_last_started(s, n) { s.started[started_row(p, n)] = 0xFF }
+  if p.id == no_note { return }
+  if p.parent != no_note {
+    s.players[voice_of(p.parent)].child = p.child
+    if p.child != no_note { s.players[voice_of(p.child)].parent = p.parent }
+  } else if p.child != no_note {
+    let child = voice_of(p.child)
+    if let c = &s.chains[p.chain] { c.root = p.child }
+    s.players[child].parent = no_note
+    s.players[child].chain = p.chain
+  } else if let c = &s.chains[p.chain] {
+    c.is_used = false
+  }
+}
+
+// ---- Which voice a new sound gets
+
+positional fn leave_ranks(s: &Band, n: u32 in 0..most) {
+  if not s.ranked[n].is_in { return }
+  let own = s.ranked[n]
+  let rank = u32(s.players[n].matters)
+  if own.before != nobody {
+    if let l = &s.ranked[own.before] { l.next = own.next }
+  } else {
+    s.rank_first[rank] = own.next
+  }
+  if own.next != nobody {
+    if let l = &s.ranked[own.next] { l.before = own.before }
+  } else if own.before == nobody {
+    let r = s.ranks[rank]
+    if let l = &s.ranks[r.before] { l.next = r.next } else { s.lowest = r.next }
+    if let l = &s.ranks[r.next] { l.before = r.before }
+  }
+  s.ranked[n].is_in = false
+}
+positional fn set_rank(s: &Band, n: u32 in 0..most, rank: u32 in 0..=255) {
+  if s.ranked[n].is_in {
+    if s.players[n].matters == rank { return }
+    leave_ranks(&s, n)
+  }
+  let next = s.rank_first[rank]
+  s.ranked[n] = Link(next = next, before = 0xFF, is_in = true)
+  if next != nobody {
+    if let l = &s.ranked[next] { l.before = wrap(n) }
+  } else if s.lowest != no_rank and rank >= s.lowest {
+    var last = s.lowest
+    var i = s.lowest
+    while i != no_rank and i <= rank bound 257 {
+      last = i
+      i = s.ranks[i].next
+    }
+    s.ranks[last].next = wrap(rank)
+    s.ranks[rank] = Rank(next = wrap(i), before = wrap(last))
+    if let l = &s.ranks[i] { l.before = wrap(rank) }
+  } else {
+    if let l = &s.ranks[s.lowest] { l.before = wrap(rank) }
+    s.ranks[rank] = Rank(next = wrap(s.lowest), before = 0xFFFF)
+    s.lowest = rank
+  }
+  s.rank_first[rank] = wrap(n)
+  s.players[n].matters = wrap(rank)
+}
+
+// The oldest voice that matters no more than a new sound, from the first of them on. With a sort, only those
+// of it count.
+positional struct Pick { voice: u32 in 0..=most rank: u32 in 0..=65535 count: u32 }
+positional fn oldest(s: Band, rank: u32, is_tight: bool, is_effect: bool, only: u32?) -> Pick {
+  var voice: u32 in 0..=most = most
+  var count: u32 = 0
+  var at = s.lowest
+  while at != no_rank and rank >= at and voice == most bound 257 {
+    var i = u32(s.rank_first[at] else 0xFF)
+    while i != nobody bound most {
+      let own = min(i, most - 1)
+      i = u32(s.ranked[own].next)
+      if s.players[own].is_blocked { continue }
+      if let sort = only {
+        if s.players[own].sort != sort { continue }
+        count = wrap(count + 1)
+      }
+      if is_tight and s.players[own].is_effect != is_effect { continue }
+      if s.players[own].flags & is_new != 0 { continue }
+      if voice == most or s.players[own].age < s.players[voice].age { voice = own }
+    }
+    at = s.ranks[at].next else no_rank
+  }
+  return (voice, at, count)
+}
+// A voice for a sound that matters so much, when there may be only so many of its sort. [most] if there is none.
+positional fn take_voice(s: &Band, rank: u32, many: u32, sort: u32, is_effect: bool) -> u32 in 0..=most {
+  let limit = if is_effect then s.effects_most else s.music_most
+  let running = if is_effect then s.effects_count else s.music_count
+  let is_tight = running >= limit and s.voices > limit
+  var is_any = limit <= many
+  var voice: u32 in 0..=most = most
+  if not is_any {
+    let first = oldest(s, rank, is_tight, is_effect, sort)
+    voice = first.voice
+    var count = first.count
+    var at = first.rank
+    while at != no_rank and count < many bound 257 {
+      var i = u32(s.rank_first[at] else 0xFF)
+      while i != nobody bound most {
+        let own = min(i, most - 1)
+        if not s.players[own].is_blocked and s.players[own].sort == sort { count = wrap(count + 1) }
+        i = u32(s.ranked[own].next)
+      }
+      at = s.ranks[at].next else no_rank
+    }
+    is_any = count < many
+  }
+  if is_any {
+    if s.free_first != nobody and not is_tight {
+      voice = min(u32(s.free_first), most)
+    } else {
+      if rank < s.lowest { return most }
+      voice = oldest(s, rank, is_tight, is_effect, none).voice
+    }
+    if voice >= most or s.players[voice].matters > rank { return most }
+  }
+  if voice >= most { return most }
+  let own = s.free[voice]
+  if own.is_in {
+    if let l = &s.free[own.before] { l.next = own.next } else { s.free_first = own.next }
+    if let l = &s.free[own.next] { l.before = own.before }
+    if voice == s.free_last { s.free_last = own.before }
+    s.free[voice].is_in = false
+  } else if s.players[voice].is_effect {
+    s.effects_count = sat(s.effects_count - 1)
+  } else {
+    s.music_count = sat(s.music_count - 1)
+  }
+  if is_effect { s.effects_count = min(s.effects_count + 1, 255) } else { s.music_count = min(s.music_count + 1, 255) }
+  return voice
+}
+positional fn give_back(s: &Band, n: u32 in 0..most) {
+  leave_ranks(&s, n)
+  let p = &s.players[n]
+  p.program = 0
+  p.matters = 0
+  if not s.free[n].is_in {
+    s.free[n] = Link(next = 0xFF, before = s.free_last, is_in = true)
+    if s.free_first != nobody {
+      if let l = &s.free[s.free_last] { l.next = wrap(n) }
+    } else {
+      s.free[n].before = 0xFF
+      s.free_first = wrap(n)
+    }
+    s.free_last = wrap(n)
+    if p.is_effect { s.effects_count = sat(s.effects_count - 1) } else { s.music_count = sat(s.music_count - 1) }
+  }
+  p.id = no_note
+}
+
+/// Takes a voice away from the instruments, for speech. [Mixers.voices_most] if there is none.
+export positional fn block(s: &Band, board: &Mixers.Board, rank: u32 in 0..=255) -> u32 in 0..=most {
+  let n = take_voice(&s, rank, 0xFF, 0xFFFF, true)
+  if n >= most { return most }
+  let p = &s.players[n]
+  p.is_blocked = true
+  p.is_effect = true
+  leave_chain(&s, n)
+  p.id = n | 0xFFFFFF00
+  if Mixers.is_playing(board, n) { Mixers.break_off(&board, n) }
+  p.program = 0
+  set_rank(&s, n, rank)
+  return n
+}
+export positional fn unblock(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
+  if Mixers.is_playing(board, n) { Mixers.break_off(&board, n) }
+  s.players[n].id = n
+  give_back(&s, n)
+  s.players[n].is_blocked = false
+}
+
+// ---- The beginning of a sound
+
+// What a sound is started with, whatever kind of thing it is.
+struct Start {
+  id: u32 in 0..=65535                        // A program, a set of keys or layers.
+  matters: u32 in 0..=255
+  many: u32 in 0..=255
+  key: u32 in 0..=255                         // With 128 more for an effect.
+  loud: u32 in 0..=255
+  side: u32 in 0..=255
+  channel: u32 in 0..=255
+  set: u32 in 0..=255
+  track: u32 in 0..=255
+  part: u32 in 0..parts
+  sort: u32 in 0..=65535
+  step: u32 in 0..=65535 = 0
+}
+
+// Has a voice run a program. The number of the voice, or [no_note].
+positional fn run_program(s: &Band, bank: Banks.Bank, board: &Mixers.Board, from: Start) -> u32 {
+  let program = Banks.program_of(bank, from.id) else { return no_note }
+  let is_effect = from.key & 0x80 != 0
+  let n = take_voice(&s, from.matters, from.many, from.sort, is_effect)
+  if n >= most { return no_note }
+  leave_chain(&s, n)
+  let p = &s.players[n]
+  p.flags = (p.flags & has_sample) | is_new
+  if Mixers.is_playing(board, n) { p.flags = p.flags | must_break }
+  p.wait = 0
+  let key = from.key & 0x7F
+  p.is_effect = is_effect
+  if is_effect {
+    reset_controls(&s, nobody, n)
+    p.setup = Setup(channel = wrap(n), set = 0xFF)
+  } else {
+    p.setup = Setup(channel = wrap(from.channel), set = wrap(from.set))
+  }
+  p.sort = from.sort
+  p.age = 0x75300000
+  p.age_speed = 8
+  p.program = program
+  p.at = wrap(program + from.step * 8)
+  p.key = key
+  p.note = key
+  p.cents = 0
+  p.setup.loud = wrap(from.loud)
+  p.setup.side = wrap(from.side)
+  p.setup.track = wrap(from.track)
+  p.setup.part = wrap(from.part)
+  p.back_program = 0
+  p.child = no_note
+  p.parent = no_note
+  p.id = (from.id << 16) | (key << 8) | n
+  set_rank(&s, n, from.matters)
+  return p.id
+}
+
+// Has the voices of a channel glide to another key, if it has been told so. [no_note] if none does.
+positional fn glide_to(
+  s: &Band,
+  board: Mixers.Board,
+  key: u32 in 0..=127,
+  channel: u32 in 0..=255,
+  set: u32 in 0..=255,
+) -> u32 {
+  if channel == nobody or s.glides[row_of(wrap(set), wrap(channel))] == 0 { return no_note }
+  var id = no_note
+  var last: u32 in 0..most = 0
+  for i in 0..s.voices {
+    let p = &s.players[i]
+    if p.channel != channel or p.set != set or p.flags & has_sample == 0 { continue }
+    if p.flags & (pedal_is_down | is_let_go) == is_let_go or not Mixers.is_playing(board, i) { continue }
+    p.glide_note = wrap((p.note << 16) + (p.cents << 16) / 100)
+    p.last_key = wrap(p.note)
+    p.note = wrap(wrap(u16(key + ((p.note & 0xFF) - (p.key & 0xFF)))))
+    p.key = key
+    p.cents = 0
+    p.glide_time = 0
+    p.flags = p.flags | is_glided_to
+    leave_chain(&s, i)
+    if id == no_note {
+      p.child = no_note
+      p.parent = no_note
+      id = new_chain(&s, i)
+    } else {
+      s.players[last].child = p.id
+      p.parent = s.players[last].id
+    }
+    last = i
+  }
+  if id == no_note { return no_note }
+  mark_started(&s, last)
+  set_last_key(&s, last, s.players[last].note)
+  return id
+}
+
+positional fn side_of(own: u32, more: u32) -> u32 in 0..=128 {
+  if own & 0x80 != 0 { return 0x80 }
+  return u32(clamp(i32(own & 0x7F) - 0x40 + i32(more & 0xFF), 0, 0x7F))
+}
+positional fn run_layers(s: &Band, bank: Banks.Bank, board: &Mixers.Board, from: Start) -> u32 {
+  let layers = Banks.layers_of(bank, from.id) else { return no_note }
+  var id = no_note
+  var before: u32 = 0
+  let key = from.key & 0x7F
+  for i in 0..layers.size {
+    let l = Banks.layer_at(bank, layers, i)
+    if l.id == Banks.none_of_16 or l.low > key or l.high < key { continue }
+    let own = u32(clamp(i32(key) + l.shifts, 0, 127))
+    let glided = glide_to(&s, board, own, from.channel, from.set)
+    if glided != no_note { return glided }
+    if l.id & 0xC000 != 0 { continue }
+    var with = from
+    with.id = l.id & 0xFFFF
+    with.key = own | (from.key & 0x80)
+    with.side = side_of(l.side, from.side)
+    with.loud = (from.loud * l.loud / 0x7F) & 0xFF
+    with.matters = u32(clamp(i32(from.matters) + l.matters, 0, 255))
+    let voice = run_program(&s, bank, &board, with)
+    if voice == no_note { continue }
+    if id == no_note {
+      id = new_chain(&s, voice_of(voice))
+      before = voice
+    } else {
+      s.players[voice_of(before)].child = voice
+      s.players[voice_of(voice)].parent = before
+      before = voice
+    }
+  }
+  return id
+}
+positional fn run_alone(s: &Band, bank: Banks.Bank, board: &Mixers.Board, from: Start) -> u32 {
+  let voice = run_program(&s, bank, &board, from)
+  return if voice == no_note then no_note else new_chain(&s, voice_of(voice))
+}
+
+// Starts what [from] says: a program, or the one that a key or some layers stand for.
+positional fn start(s: &Band, bank: Banks.Bank, board: &Mixers.Board, from: Start) -> u32 {
+  if from.id & 0xC000 == 0 {
+    let glided = glide_to(&s, board, from.key & 0x7F, from.channel, from.set)
+    return if glided != no_note then glided else run_alone(&s, bank, &board, from)
+  }
+  if from.id & 0xC000 == 0x8000 { return run_layers(&s, bank, &board, from) }
+  if from.id & 0xC000 != 0x4000 { return no_note }
+  let keys = Banks.keys_of(bank, from.id) else { return no_note }
+  let own = Banks.key_at(bank, keys, from.key & 0x7F)
+  if own.id == Banks.none_of_16 { return no_note }
+  // For an effect the original looks up the side 128 keys too far.
+  let side = if own.side & 0x80 != 0 then own.side else Banks.key_at(bank, keys, from.key).side
+  var with = from
+  with.id = own.id & 0xFFFF
+  with.side = if own.side & 0x80 != 0 then 0x80 else u32(clamp(i32(side) - 0x40 + i32(from.side), 0, 0x7F))
+  with.matters = u32(clamp(i32(from.matters) + own.matters, 0, 255))
+  let key = u32(clamp(i32(from.key & 0x7F) + own.shifts, 0, 127))
+  with.key = key | (from.key & 0x80)
+  if own.id & 0xC000 != 0 { return run_layers(&s, bank, &board, with) }
+  let glided = glide_to(&s, board, key, from.channel, from.set)
+  return if glided != no_note then glided else run_alone(&s, bank, &board, with)
+}
+
+/// Plays a note of a song: [what] is the instrument with how much it matters and how many there may be of it.
+export positional fn play_note(
+  s: &Band,
+  bank: Banks.Bank,
+  board: &Mixers.Board,
+  what: u32,
+  key: u32 in 0..=127,
+  loud: u32 in 0..=127,
+  channel: u32 in 0..=255,
+  set: u32 in 0..sets,
+  track: u32 in 0..=255,
+  part: u32 in 0..parts,
+  more: i32 in -255..=255,
+) -> u32 {
+  return start(
+    &s,
+    bank,
+    &board,
+    Start(
+      id = what >> 16,
+      matters = u32(clamp(i32((what >> 8) & 0xFF) + more, 0, 255)),
+      many = what & 0xFF,
+      key = key,
+      loud = loud,
+      side = 0x40,
+      channel = channel,
+      set = set,
+      track = track,
+      part = part,
+      sort = what >> 16,
+    ),
+  )
+}
+/// Starts an effect, and gives the number that it is known by, or [no_note]. 255 stands for as loud as usual, and for
+/// the usual side.
+export positional fn start_effect(
+  s: &Band,
+  bank: Banks.Bank,
+  board: &Mixers.Board,
+  id: u32,
+  loud: u32 in 0..=255,
+  side: u32 in 0..=255,
+) -> u32 {
+  let e = Banks.effect_of(bank, id) else { return no_note }
+  return start(
+    &s,
+    bank,
+    &board,
+    Start(
+      id = e.program & 0xFFFF,
+      matters = e.matters,
+      many = e.most,
+      key = e.key | 0x80,
+      loud = if loud == 0xFF then e.loud else loud,
+      side = if side == 0xFF then e.side else side,
+      channel = nobody,
+      set = nobody,
+      track = 0xFF,
+      part = e.part,
+      sort = e.program & 0xFFFF,
+    ),
+  )
+}
+
+// ---- What a sound that plays is told
+
+/// Lets go of the key.
+export positional fn let_go(s: &Band, id: u32) {
+  var own = root_of(s, id)
+  while own != no_note bound most {
+    let p = &s.players[voice_of(own)]
+    if p.id == own { p.flags = p.flags | is_let_go }
+    own = p.child
+  }
+}
+/// Ends it at once.
+export positional fn kill(s: &Band, board: &Mixers.Board, id: u32) {
+  var own = root_of(s, id)
+  while own != no_note bound most {
+    let n = voice_of(own)
+    let next = s.players[n].child
+    if s.players[n].id == own { kill_voice(&s, &board, n) }
+    own = next
+  }
+}
+positional fn kill_voice(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
+  if s.players[n].program != 0 {
+    leave_chain(&s, n)
+    s.players[n].age = 0
+    s.players[n].flags = s.players[n].flags & ~(must_break | is_new)
+    give_back(&s, n)
+  }
+  Mixers.end(&board, n)
+}
+export positional fn kill_all(s: &Band, board: &Mixers.Board) { for n in 0..s.voices { kill_voice(&s, &board, n) } }
+
+// Sets a control of all voices of a sound.
+positional fn tell(s: &Band, id: u32, control: u32, value: u32) {
+  var own = root_of(s, id)
+  while own != no_note bound most {
+    let n = voice_of(own)
+    let p = &s.players[n]
+    if p.id != own { return }
+    set_control(&s, if p.flags & is_new != 0 then p.setup.set else p.set, n, control, value)
+    own = p.child
+  }
+}
+export positional fn set_loud(s: &Band, id: u32, loud: u32) { tell(&s, id, control_volume, loud) }
+export positional fn set_side(s: &Band, id: u32, side: u32) { tell(&s, id, control_side, side) }
+export positional fn set_back(s: &Band, id: u32, back: u32) { tell(&s, id, control_back, back) }
+/// How much higher or lower it sounds, with 8192 for as it is.
+export positional fn set_bend(s: &Band, id: u32, bend: u32) {
+  tell(&s, id, control_bend, bend >> 7)
+  tell(&s, id, control_bend + 1, bend)
+}
+export positional fn set_doppler(s: &Band, id: u32, doppler: u32) {
+  tell(&s, id, control_doppler, doppler >> 7)
+  tell(&s, id, control_doppler + 1, doppler)
+}
+/// Has an effect belong to a part of the volumes, or with 254 to the usual one again.
+export positional fn set_part(s: &Band, bank: &Banks.Bank, id: u32, part: u32) {
+  if Banks.effect_of(bank, id) == none { return }
+  if part == 0xFE {
+    Banks.set_part(&bank, id, Banks.usual_part)
+  } else {
+    Banks.set_part(&bank, id, min(part, parts - 1))
+    set_sort(&s, part, 3)
+  }
+}
+
+// ---- Volumes
+
+export positional fn set_sort(s: &Band, part: u32, sort: u8) { if let f = &s.faders[part] { f.sort = sort } }
+/// Several parts at a time: those of the game's own music and effects and both of them, and the same for the usual
+/// ones.
+export const own_music: u32 = 0xFA
+export const own_effects: u32 = 0xFB
+export const all_own: u32 = 0xFC
+export const usual_music: u32 = 0xFD
+export const usual_effects: u32 = 0xFE
+export const all_usual: u32 = 0xFF
+positional fn is_meant(f: Fader, n: u32, which: u32) -> bool {
+  return match which {
+    own_music { f.sort == 2 }
+    own_effects { f.sort == 3 }
+    all_own { f.sort == 2 or f.sort == 3 }
+    usual_music { f.sort == 0 }
+    usual_effects { f.sort == 1 }
+    all_usual { f.sort < 2 }
+    else { n == which }
+  }
+}
+positional fn lead(l: &Level, loud: u32 in 0..=255, time: u32 in 1..=65535) {
+  l.goal = loud << 16
+  l.time = time << 8
+  l.step = wrap(i32(wrap(l.goal - l.loud))) / i32(time)
+}
+/// Fades volumes to [loud], from 0 to 127, in so many thousandths of a second. When the one of a song is there, [after]
+/// says what becomes of [song].
+export positional fn fade(s: &Band, loud: u32 in 0..=255, time: u32 in 0..=65535, which: u32, after: After, song: u32) {
+  let long = max(time, 1)
+  for i in 0..parts {
+    let f = &s.faders[i]
+    if not is_meant(f, i, which) { continue }
+    lead(&f.own, loud, long)
+    if which < own_music {
+      f.after = after
+      f.song = song
+    } else {
+      f.song = no_note
+    }
+  }
+}
+/// The same for a second volume that each part has, which speech makes lower for a while.
+export positional fn hold(s: &Band, loud: u32 in 0..=255, time: u32 in 0..=65535, which: u32) {
+  let long = max(time, 1)
+  for i in 0..parts {
+    let f = &s.faders[i]
+    if not is_meant(f, i, which) { continue }
+    lead(&f.held, loud, long)
+  }
+}
+/// Whether a part gets softer right now.
+export positional fn is_fading_out(s: Band, part: u32 in 0..parts) -> bool {
+  let f = s.faders[part]
+  return f.sort != 4 and f.own.time != 0 and f.own.step < 0
+}
+/// How many beats in a minute a song has, in 1024th parts.
+export positional fn set_tempo(s: &Band, set: u32 in 0..sets, beats: u32) {
+  s.tempos[set] = wrap(wrap(beats << 3) * 1536) / 240
+}
+
+// ---- Programs
+
+positional fn byte_of(word: u32, cut: u32 in 0..32) -> u32 in 0..=255 { return (word >> cut) & 0xFF }
+positional fn signed_byte_of(word: u32, cut: u32 in 0..32) -> i32 in -128..=127 { return wrap(wrap(i8(word >> cut))) }
+positional fn key_within(key: i32) -> u32 in 0..=127 { return u32(clamp(key, 0, 127)) }
+// So many ticks of the song's tempo, in 256th parts of a thousandth of a second.
+positional fn long_of(s: Band, n: u32 in 0..most, count: u32, is_time: bool) -> u32 {
+  if is_time { return wrap(count << 8) }
+  let set = s.players[n].set
+  let tempo = max(s.tempos[if set == nobody then sets else min(u32(set), sets)], 1)
+  return wrap(wrap(count << 16) / tempo * 1000) >> 5
+}
+
+positional fn wait_for(s: &Band, board: Mixers.Board, n: u32 in 0..most, a: u32, b: u32) -> bool {
+  let p = &s.players[n]
+  var long: u32 = b >> 16
+  if long == 0 { return false }
+  if byte_of(a, 8) & 1 != 0 {
+    if p.flags & is_let_go != 0 { return false }
+    p.flags = p.flags | waits_for_end
+  } else {
+    p.flags = p.flags & ~waits_for_end
+  }
+  if byte_of(a, 24) & 1 != 0 {
+    if p.flags & starts_sample == 0 and not Mixers.is_playing(board, n) { return false }
+    p.flags = p.flags | waits_for_sample
+  } else {
+    p.flags = p.flags & ~waits_for_sample
+  }
+  if byte_of(a, 16) & 1 != 0 { long = draw(&s) % max(long, 1) }
+  if long == 0xFFFF {
+    p.wait = greatest(u32)
+    return true
+  }
+  let is_time = byte_of(b, 8) & 1 != 0
+  long = long_of(s, n, long, is_time)
+  if is_time {
+    p.wait = wrap(p.time + long)
+  } else {
+    p.wait = wrap(p.waited + long)
+    if p.wait <= p.time {
+      p.waited = p.wait
+      p.wait = 0
+    }
+  }
+  return p.wait != 0
+}
+positional fn loop_to(s: &Band, board: Mixers.Board, n: u32 in 0..most, a: u32, b: u32) {
+  let p = &s.players[n]
+  if p.loops == 0 {
+    p.loops = if (a >> 16) & 1 != 0 then draw(&s) % max(b >> 16, 1) else b >> 16
+    if p.loops != 0xFFFF { p.loops = min(p.loops + 1, 0xFFFF) }
+    if p.loops == 0xFFFF and b >> 16 != 0xFFFF { p.loops = 0 }
+  }
+  if p.loops != 0xFFFF {
+    p.loops = sat(p.loops - 1)
+    if p.loops == 0 { return }
+  }
+  if byte_of(a, 8) & 1 != 0 and p.flags & (pedal_is_down | is_let_go) == is_let_go {
+    p.loops = 0
+    return
+  }
+  if byte_of(a, 24) & 1 != 0 and p.flags & starts_sample == 0 and not Mixers.is_playing(board, n) {
+    p.loops = 0
+    return
+  }
+  p.at = wrap(p.program + (b & 0xFFFF) * 8)
+}
+positional fn play_another(s: &Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0..most, a: u32, b: u32) {
+  let p = &s.players[n]
+  let key = key_within(i32(p.key) + signed_byte_of(a, 8)) | (if p.is_effect then 0x80 else 0)
+  let former = p.child
+  p.is_blocked = true
+  let child = run_program(
+    &s,
+    bank,
+    &board,
+    Start(
+      id = a >> 16,
+      matters = byte_of(b, 16),
+      many = byte_of(b, 24),
+      key = key,
+      loud = byte_of(p.loud, 16),
+      side = byte_of(p.side, 16),
+      channel = p.channel,
+      set = p.set,
+      track = p.track,
+      part = p.part,
+      sort = p.sort,
+      step = b & 0xFFFF,
+    ),
+  )
+  p.is_blocked = false
+  if child == no_note {
+    p.child = former
+    return
+  }
+  p.child = child
+  s.players[voice_of(child)].parent = p.id
+  if former == no_note { return }
+  s.players[voice_of(child)].child = former
+  s.players[voice_of(former)].parent = child
+}
+// Sets the key and says whether the program waits after that, which every step that does this can.
+positional fn set_key(
+  s: &Band,
+  board: Mixers.Board,
+  n: u32 in 0..most,
+  key: u32,
+  cents: i32 in -128..=127,
+  b: u32,
+  is_any: bool,
+) -> bool {
+  let p = &s.players[n]
+  p.note = key & 0xFFFF
+  p.cents = cents
+  if is_any or is_last_started(s, n) { set_last_key(&s, n, key & 0xFF) }
+  return wait_for(&s, board, n, 4, b)
+}
+positional fn start_sample(s: &Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0..most, a: u32, b: u32) {
+  let sample = Banks.sample_of(bank, a >> 8) else { return }
+  let p = &s.players[n]
+  let loud = (p.loud >> 16) & 0xFFFF
+  var offset: u32 = 0
+  match byte_of(a, 24) {
+    0 { offset = b }
+    1 { offset = wrap(wrap(0x7F - loud) * b) / 0x7F }
+    2 { offset = wrap(loud * b) / 0x7F }
+    else { }
+  }
+  if offset >= sample.length { offset = wrap(sample.length - 1) }
+  Mixers.put(
+    &board,
+    n,
+    Mixers.Sample(
+      info = sample.info,
+      address = sample.address,
+      offset = offset,
+      length = sample.length,
+      loop = sample.loop,
+      loop_length = sample.loop_length,
+      form = if sample.form == 0 then .plain else .packed,
+    ),
+    p.flags & has_shape == 0,
+  )
+  p.info = sample.info
+  p.flags = p.flags | starts_sample
+}
+positional fn set_wobble(s: &Band, n: u32 in 0..most, a: u32, b: u32) {
+  let p = &s.players[n]
+  p.flags = if byte_of(a, 24) & 3 != 0 then p.flags | wobbles_by_control else p.flags & ~wobbles_by_control
+  let time = long_of(s, n, b >> 16, byte_of(b, 8) & 1 != 0)
+  if time == 0 {
+    p.flags = p.flags & ~wobbles
+    return
+  }
+  p.flags = p.flags | wobbles
+  p.wobble.period = time
+  let keys = signed_byte_of(a, 8)
+  let cents = signed_byte_of(a, 16)
+  p.wobble.time = if keys < 0 or (cents < 0 and keys == 0) then time / 2 else 0
+  p.wobble_keys = wrap(if keys < 0 then -keys else if cents < 0 and keys > 0 then keys - 1 else keys)
+  p.wobble_cents = wrap(if cents >= 0 then cents else if keys > 0 then 100 - cents else -cents)
+}
+// Sets the key so that the sample plays at [a] values a second.
+positional fn set_speed(s: &Band, n: u32 in 0..most, a: u32) {
+  let p = &s.players[n]
+  let wanted = max((a >> 8) & 0xFFFF, 1)
+  let own = max(p.info & 0xFFFFFF, 1)
+  let key = i32(p.info >> 24)
+  p.flags = p.flags | has_pitch
+  if own == wanted {
+    p.note = p.info >> 24
+    p.cents = 0
+    return
+  }
+  let is_up = own < wanted
+  var ratio = if is_up then wrap(wanted << 12) / own else wrap(own << 12) / wanted
+  var octaves: u32 in 0..=11 = 0
+  while octaves < 11 and ratio >> 12 >= 1u32 << (octaves + 1) bound 11 { octaves += 1 }
+  ratio = ratio >> octaves
+  var step: u32 in 0..12 = 11
+  while step > 0 and ratio <= s.twelfths[step] bound 12 { step -= 1 }
+  let more = wrap(wrap(ratio - s.twelfths[step]) * 100) / max(wrap(s.twelfths[step + 1] - s.twelfths[step]), 1)
+  let keys = i32(octaves * 12 + step)
+  p.note = u32(wrap(u16(if is_up then key + keys else key - keys)))
+  let cents: i32 = i32(wrap(i8(more)))
+  p.cents = if is_up then cents else i32(wrap(i8(-cents)))
+}
+positional fn curved(bank: Banks.Bank, loud: u32, curve: u32) -> u32 {
+  if curve == 0 { return loud }
+  let at = Banks.curve_of(bank, curve) else { return loud }
+  let high = loud >> 16
+  let low = loud & 0xFFFF
+  let here = Banks.curve_byte(bank, wrap(at + high))
+  if high >= 0x7F { return here << 16 }
+  let more = i32(Banks.curve_byte(bank, wrap(at + high + 1))) - i32(here)
+  return wrap((here << 16) + more * i32(low))
+}
+positional fn scaled(bank: Banks.Bank, loud: u32, a: u32, b: u32) -> u32 {
+  let all = min(wrap((wrap(loud * byte_of(a, 8)) >> 7) + (byte_of(a, 16) << 16)), full)
+  return curved(bank, all, byte_of(b, 0) | (byte_of(a, 24) << 8))
+}
+positional fn fade_to(s: &Band, bank: Banks.Bank, n: u32 in 0..most, a: u32, b: u32, from: u32) {
+  let p = &s.players[n]
+  let time = long_of(s, n, b >> 16, byte_of(b, 8) & 1 != 0)
+  p.loud_time = wrap(time)
+  let goal = scaled(bank, p.loud, a, b)
+  p.loud_goal = goal
+  p.loud_step = wrap(i32(wrap(goal - from))) / i32(max(time >> 8, 1))
+  p.loud = from
+  p.flags = p.flags | fades
+}
+// Goes on with another program.
+positional fn go_to(p: &Player, bank: Banks.Bank, a: u32, b: u32) {
+  let program = Banks.program_of(bank, a >> 16) else { return }
+  p.program = program
+  p.at = wrap(program + (b & 0xFFFF) * 8)
+}
+positional fn finish(s: &Band, n: u32 in 0..most) {
+  leave_chain(&s, n)
+  give_back(&s, n)
+}
+positional fn move_side(p: &Player, a: u32, b: u32) {
+  p.flags = p.flags | moves_side
+  let count = a >> 16
+  p.side_time = count << 8
+  let by: u32 = wrap(signed_byte_of(b, 0) << 16)
+  p.side = byte_of(a, 8) << 16
+  p.side_goal = wrap(by + p.side)
+  // The original forgets here that this can be less than 0.
+  p.side_step = if count != 0 then by / count else by
+}
+positional fn set_glide(s: &Band, n: u32 in 0..most, a: u32, b: u32) {
+  let p = &s.players[n]
+  p.glide_way = wrap(a >> 16)
+  p.glide_long = long_of(s, n, b >> 16, byte_of(b, 8) & 1 != 0)
+  if byte_of(a, 8) == 0 {
+    p.flags = (p.flags & ~glides) | glides_by_itself
+    if p.channel != nobody { s.glides[row_of(p.set, p.channel)] = 0 }
+  } else if byte_of(a, 8) == 1 {
+    if p.flags & glides == 0 { begin_glide(&s, n) }
+    p.flags = p.flags | glides | glides_by_itself
+  }
+}
+positional fn begin_glide(s: &Band, n: u32 in 0..most) {
+  let p = &s.players[n]
+  if p.flags & is_glided_to == 0 {
+    p.glide_time = if p.glide_way == 1 then 0 else p.glide_long
+    p.glide_note = u32(p.last_key) << 16
+  }
+  if p.channel != nobody { s.glides[row_of(p.set, p.channel)] = 1 }
+}
+positional fn sweep(s: &Band, board: Mixers.Board, n: u32 in 0..most, a: u32, b: u32, which: u32 in 0..2) -> bool {
+  let p = &s.players[n]
+  p.sweeps[which] = 0
+  p.sweep_long[which] = wrap(a >> 8)
+  p.sweep_left[which] = p.sweep_long[which]
+  let by = i32(wrap(i16(a >> 16)))
+  let size = Singles.whole(abs(by)).times(whole_pitch).over(rate).cut()
+  p.sweep_steps[which] = wrap((if by < 0 then wrap(-size) else size) << 16)
+  return wait_for(&s, board, n, 0, b)
+}
+// Numbers that a program keeps, that all share, or that are controls.
+positional fn number_at(s: Band, n: u32 in 0..most, is_control: bool, which: u32 in 0..=255) -> i32 in -32768..=32767 {
+  return number(s, s.players[n], is_control, which)
+}
+positional fn number(s: Band, p: Player, is_control: bool, which: u32 in 0..=255) -> i32 in -32768..=32767 {
+  if not is_control {
+    return if which & 16 == 0 then i32(p.numbers[which & 15]) else i32(s.shared[which & 15])
+  }
+  let control = control_by(which)
+  if control == control_first_wave { return wrap(wrap(i16(p.waves[0].value * 2 + middle))) }
+  if control == control_second_wave { return wrap(wrap(i16(p.waves[1].value * 2 + middle))) }
+  return if p.channel == nobody then 0 else i32(control_of(s, p.set, p.channel, which))
+}
+positional fn set_number(
+  s: &Band,
+  n: u32 in 0..most,
+  is_control: bool,
+  which: u32 in 0..=255,
+  to: i32 in -32768..=32767,
+) {
+  let p = &s.players[n]
+  if not is_control {
+    if which & 16 == 0 { p.numbers[which & 15] = i16(to) } else { s.shared[which & 15] = i16(to) }
+    return
+  }
+  let control = control_by(which)
+  if control == control_first_wave or control == control_second_wave or p.channel == nobody { return }
+  set_long_control(&s, p.set, p.channel, which, u32(max(to, 0)) & 0x3FFF)
+}
+positional fn calculate(s: &Band, n: u32 in 0..most, a: u32, b: u32, how: u32) {
+  let x = number_at(s, n, byte_of(a, 24) != 0, byte_of(b, 0))
+  let y = if how == 4 then i32(wrap(i16(b >> 8))) else number_at(s, n, byte_of(b, 8) != 0, byte_of(b, 16))
+  let all: i64 = match how {
+    1 { i64(x) - y }
+    2 { i64(x) * y }
+    3 { if y == 0 then 0 else i64(x) / y }
+    else { i64(x) + y }
+  }
+  set_number(&s, n, byte_of(a, 8) != 0, byte_of(a, 16), i32(clamp(all, -32768, 32767)))
+}
+positional fn compare(s: &Band, n: u32 in 0..most, a: u32, b: u32, is_less: bool) {
+  let x = number_at(s, n, byte_of(a, 8) != 0, byte_of(a, 16))
+  let y = number_at(s, n, byte_of(a, 24) != 0, byte_of(b, 0))
+  let is_so = if is_less then x < y else x == y
+  if is_so != (byte_of(b, 8) != 0) { s.players[n].at = wrap(s.players[n].program + (b >> 16) * 8) }
+}
+// Has a knob listen to one more control.
+positional fn listen(p: &Player, a: u32, b: u32, knob: Knob, flag: u32) {
+  let way = byte_of(b, 0)
+  let d = &p.dials[u32(knob)]
+  if p.flags & flag == 0 or way == 0 {
+    p.flags = p.flags | flag
+    d.count = 0
+  }
+  if d.count >= 4 { return }
+  let scale: i16 = wrap((i32(wrap(i16(a >> 16))) << 8) / 100)
+  d.sources[d.count] = Source(control = wrap(control_by(byte_of(a, 8))), way = wrap(way), scale = scale)
+  d.count += 1
+}
+positional fn shape_by(s: &Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0..most, a: u32) {
+  let at = Banks.curve_of(bank, a >> 8) else { return }
+  let own = stack([u16; 4])
+  for i in 0..4u32 {
+    own[i] = wrap(Banks.curve_byte(bank, wrap(at + i * 2)) | (Banks.curve_byte(bank, wrap(at + i * 2 + 1)) << 8))
+  }
+  Mixers.set_shape(&board, n, Mixers.Shape(rises = own[0], falls = own[1], stays = own[2], fades = own[3]))
+  s.players[n].flags = s.players[n].flags | has_shape
+}
+
+// Runs one step of a program. True if the voice does no more for now.
+positional fn run_step(s: &Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0..most, a: u32, b: u32) -> bool {
+  let p = &s.players[n]
+  match a & 0x7F {
+    0x00 {
+      finish(&s, n)
+      return true
+    }
+    0x01 {
+      if byte_of(a, 8) == 0 or p.back_program == 0 {
+        finish(&s, n)
+        return true
+      }
+      p.program = p.back_program
+      p.at = p.back_at
+    }
+    0x02 { if p.note >= byte_of(a, 8) { go_to(&p, bank, a, b) } }
+    0x03 { if p.loud >> 16 >= byte_of(a, 8) { go_to(&p, bank, a, b) } }
+    0x04 { return wait_for(&s, board, n, a, b) }
+    0x05 { loop_to(&s, board, n, a, b) }
+    0x06 {
+      let program = Banks.program_of(bank, a >> 16) else {
+        finish(&s, n)
+        return true
+      }
+      p.back_program = p.program
+      p.back_at = p.at
+      p.program = program
+      p.at = wrap(program + (b & 0xFFFF) * 8)
+    }
+    0x07 { return wait_for(&s, board, n, a, (b & 0xFFFF00FF) | 0x100) }
+    0x08 { play_another(&s, bank, &board, n, a, b) }
+    0x09 {
+      let id: u32 = wrap(p.key + (a & 0xFF00)) | (a & 0xFFFF0000)
+      for i in 0..s.voices { if s.players[i].id == id | i { s.players[i].flags = s.players[i].flags | is_let_go } }
+    }
+    0x0A { if p.channel != nobody and (value_of(s, n, .wobble) >> 7) & 0xFF >= byte_of(a, 8) { go_to(&p, bank, a, b) } }
+    0x0B {
+      let away: i32 = wrap((p.note << 16) - (byte_of(a, 16) << 16))
+      p.side = u32(clamp(wrap((wrap(away * signed_byte_of(a, 8)) >> 7) + i32(byte_of(a, 24) << 16)), 0, i32(full)))
+    }
+    0x0C { shape_by(&s, bank, &board, n, a) }
+    0x0D { p.loud = scaled(bank, if byte_of(b, 8) == 0 then p.loud else p.first_loud, a, b) }
+    0x0E { move_side(&p, a, b) }
+    0x0F { fade_to(&s, bank, n, a, b, p.loud) }
+    0x10 { start_sample(&s, bank, &board, n, a, b) }
+    0x11 { Mixers.release(&board, n, true) }
+    0x12 { p.flags = p.flags | lets_go }
+    0x13 { if draw(&s) & 0xFF >= byte_of(a, 8) { go_to(&p, bank, a, b) } }
+    0x14 { fade_to(&s, bank, n, a, b, 0) }
+    0x17 {
+      var low = byte_of(a, 8)
+      var high = byte_of(a, 24)
+      if byte_of(b, 8) == 0 {
+        if low > high {
+          let kept = low
+          low = high
+          high = kept
+        }
+      } else {
+        low = key_within(i32(p.note) - i32(low))
+        high = key_within(i32(p.note) + i32(high))
+      }
+      let cents = if byte_of(b, 0) != 0 then i32(draw(&s) % 201) - 100 else signed_byte_of(a, 16)
+      let key = low + draw(&s) % (max(high, low) - low + 1)
+      let waits = set_key(&s, board, n, key & 0x7F, wrap(cents), 0, false)
+      return waits
+    }
+    0x18 {
+      let from = if byte_of(a, 24) == 0 then p.note else p.key
+      return set_key(
+        &s,
+        board,
+        n,
+        key_within(i32(wrap(i16(i32(from) + signed_byte_of(a, 8))))),
+        signed_byte_of(a, 16),
+        b,
+        false,
+      )
+    }
+    0x19 { return set_key(&s, board, n, byte_of(a, 8) & 0x7F, signed_byte_of(a, 16), b, false) }
+    0x1A {
+      return set_key(
+        &s,
+        board,
+        n,
+        key_within(i32(p.last_key) + signed_byte_of(a, 8)),
+        signed_byte_of(a, 16),
+        b,
+        p.channel != nobody,
+      )
+    }
+    0x1B { set_glide(&s, n, a, b) }
+    0x1C { set_wobble(&s, n, a, b) }
+    0x1D { return sweep(&s, board, n, a, b, 0) }
+    0x1E { return sweep(&s, board, n, a, b, 1) }
+    0x1F { set_speed(&s, n, a) }
+    0x28 {
+      if let program = Banks.program_of(bank, a >> 16) {
+        p.trap_program = program
+        p.trap_at = wrap(program + (b & 0xFFFF) * 8)
+      }
+    }
+    0x29 { p.trap_at = 0 }
+    0x30 {
+      let age = (p.age >> 15) + wrap(i16(a >> 16))
+      p.age = clamp(age, 0, 0xFFFF) << 15
+    }
+    0x31 { p.age = wrap((a >> 16) << 15) }
+    0x32 { if let to = &s.shared[byte_of(a, 8)] { to = i16(byte_of(a, 16)) } }
+    0x33 {
+      p.bends_down = wrap(a >> 16)
+      p.bends_up = wrap(a >> 8)
+    }
+    0x34 {
+      p.echo_scale = wrap(a >> 8)
+      p.echo_more = wrap(a >> 16)
+    }
+    0x35 { p.flags = p.flags | bends_always }
+    0x36 { set_rank(&s, n, byte_of(a, 8)) }
+    0x37 { set_rank(&s, n, u32(clamp(i32(wrap(i16(p.matters + i32(wrap(i16(a >> 16)))))), 0, 255))) }
+    0x38 { p.age_speed = if b == 0 then 0 else wrap(u16((u32(max(p.age, 0)) >> 8) / b)) }
+    0x39 {
+      let age = (a >> 16) + (wrap((p.loud >> 16) * (b & 0xFFFF)) >> 7)
+      p.age = if age > 60000 then 0x75300000 else i32(age << 15)
+    }
+    0x40 { listen(&p, a, b, .loud, 0x100000) }
+    0x41 { listen(&p, a, b, .side, 0x200000) }
+    0x42 { listen(&p, a, b, .bend, 0x400000) }
+    0x43 { listen(&p, a, b, .wobble, 0x800000) }
+    0x44 { listen(&p, a, b, .pedal, 0x4000000) }
+    0x45 { listen(&p, a, b, .glide, 0x2000000) }
+    0x46 { listen(&p, a, b, .echo, 0x1000000) }
+    0x47 { listen(&p, a, b, .back, 0x8000000) }
+    0x48 { listen(&p, a, b, .doppler, 0x10000000) }
+    0x50 {
+      if let w = &p.waves[byte_of(a, 8)] {
+        if w.period != 0 { w.time = 0 }
+        w.period = (a >> 16) << 8
+      }
+    }
+    0x60 { calculate(&s, n, a, b, 0) }
+    0x61 { calculate(&s, n, a, b, 1) }
+    0x62 { calculate(&s, n, a, b, 2) }
+    0x63 { calculate(&s, n, a, b, 3) }
+    0x64 { calculate(&s, n, a, b, 4) }
+    0x65 { set_number(&s, n, byte_of(a, 8) != 0, byte_of(a, 16), i32(wrap(i16(b)))) }
+    0x70 { compare(&s, n, a, b, false) }
+    0x71 { compare(&s, n, a, b, true) }
+    else { }
+  }
+  return false
+}
+
+// How many steps a program may do at a time.
+const steps_most: u32 = 32
+
+positional fn run(s: &Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0..most) {
+  let p = &s.players[n]
+  if p.flags & (must_break | is_new) != 0 {
+    if p.flags & must_break != 0 { Mixers.break_off(&board, n) }
+    first_dials(&p)
+    p.side = u32(p.setup.side) << 16
+    p.loud = u32(p.setup.loud) << 16
+    p.first_loud = p.loud
+    p.channel = p.setup.channel
+    p.set = p.setup.set
+    p.track = p.setup.track
+    let last = s.last_keys[row_of(p.set, p.channel)]
+    p.last_key = if last != 0xFF then last else wrap(u8(p.key))
+    set_last_key(&s, n, p.key & 0xFF)
+    mark_started(&s, n)
+    p.glide_time = 0
+    p.glide_long = 500
+    p.glide_way = 0
+    p.bends_down = 2
+    p.bends_up = 2
+    p.echo_scale = 0x80
+    p.echo_more = 0
+    p.loops = 0
+    for i in 0..2 {
+      p.sweep_long[i] = 0
+      p.sweeps[i] = 0
+      p.waves[i].period = 0
+      p.waves[i].value = 0
+    }
+    p.trap_program = 0
+    p.trap_at = 0
+    p.info = 0x4000AC44
+    p.bend = 0x2000
+    p.part = min(u32(p.setup.part), parts - 1)
+    p.flags = p.flags & is_let_go
+    for i in 0..16 { p.numbers[i] = 0 }
+    p.waited = 0
+    p.time = 0
+  }
+  if p.trap_at != 0 and p.flags & (pedal_is_down | is_let_go) == is_let_go {
+    p.at = p.trap_at
+    p.program = p.trap_program
+    p.wait = 0
+    p.trap_at = 0
+    p.trap_program = 0
+  }
+  if p.wait == 0 {
+    for i in 0..steps_most {
+      let step = Banks.step_at(bank, p.at)
+      p.at = wrap(p.at + 8)
+      if run_step(&s, bank, &board, n, step.a, step.b) { break }
+    }
+    p.time = wrap(p.time + stride)
+    return
+  }
+  p.time = wrap(p.time + stride)
+  if p.flags & waits_for_end != 0 and p.flags & (pedal_is_down | is_let_go) == is_let_go {
+    p.flags = p.flags & ~waits_for_end
+    p.waited = p.time
+    p.wait = 0
+  }
+  if p.flags & waits_for_sample != 0 and not Mixers.is_playing(board, n) {
+    p.wait = 0
+    p.flags = p.flags & ~waits_for_sample
+    p.waited = p.time
+  }
+  if p.wait != no_note and p.time >= p.wait {
+    p.waited = p.wait
+    p.wait = 0
+  }
+}
+
+// ---- Each tick
+
+// How fast a sample plays that was recorded with a key and a rate, with 4096 for a value for each sample that comes out.
+positional fn pitch_of(s: Band, key: u32 in 0..=255, info: u32) -> u32 {
+  let own = info >> 24
+  var speed = Singles.packed(0, 0, info & 0xFFFFFF)
+  // Far above, the original goes on into the next table, as for a key a little below the lowest one.
+  if key > own { speed = speed.times(s.up[key - own] else (s.down[key - own - 128] else Singles.one)) }
+  if key < own { speed = speed.times(s.down[own - key] else Singles.one) }
+  return wrap(speed.times(whole_pitch).over(rate).cut())
+}
+positional fn within(x: i32) -> u32 in 0..=full { return u32(clamp(x, 0, i32(full))) }
+
+// How fast the sample of a voice is to play now.
+positional fn next_pitch(s: &Band, n: u32 in 0..most) -> u32 in 0..=65535 {
+  let p = &s.players[n]
+  var pitch: u32 = wrap((p.note << 16) + (p.cents << 16) / 100)
+  var bend = p.bend
+  if p.flags & (bends_always | has_sample) != 0 {
+    if p.channel != nobody {
+      bend = value_of(s, n, .bend)
+      p.bend = bend
+    } else {
+      bend = 0x2000
+    }
+  }
+  if bend != 0x2000 {
+    let by = i32(bend) - 0x2000
+    pitch = wrap(pitch + i32(if by < 0 then p.bends_down else p.bends_up) * by * 8)
+  }
+  if p.flags & wobbles != 0 {
+    let range = i32(p.wobble_keys) * 256 + i32(p.wobble_cents) * 256 / 100
+    var by = p.wobble.value
+    if p.flags & wobbles_by_control != 0 and p.channel != nobody {
+      by = wrap(wrap(i16((by * i32(value_of(s, n, .wobble) >> 7)) >> 7)))
+    }
+    pitch = wrap(pitch + (wrap(range * by) >> 4))
+  }
+  if p.flags & glides != 0 and p.glide_time >> 8 < p.glide_long >> 8 {
+    let away = wrap(i32(wrap(pitch - p.glide_note))) >> 8
+    let left: i32 = wrap(wrap(p.glide_long - p.glide_time) >> 8)
+    p.glide_note = wrap(p.glide_note + wrap(i32(wrap(stride * wrap(u32(away))))) / max(left, 1))
+    p.glide_time = wrap(p.glide_time + stride)
+    pitch = p.glide_note
+  }
+  let whole = pitch_of(s, (pitch >> 16) & 0xFF, p.info) & 0xFFFF
+  var speed: u32 = whole << 16
+  let part = pitch & 0xFFFF
+  if part != 0 {
+    let next = wrap(u32(Singles.packed(0, 0, whole).times(semitone).cut())) & 0xFFFF
+    speed = wrap(speed + wrap(next - whole) * part)
+  }
+  speed = wrap(speed + wrap(p.sweeps[0] + p.sweeps[1]))
+  if p.channel == nobody { return speed >> 16 }
+  return (wrap((speed >> 16) * value_of(s, n, .doppler)) >> 13) & 0xFFFF
+}
+
+// How loud the voice is to be now, and where it is heard.
+positional fn say_loud(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
+  let p = &s.players[n]
+  if p.flags & fades != 0 {
+    p.loud = within(wrap(p.loud_goal - wrap((wrap(u32(p.loud_time)) >> 8) * wrap(u32(p.loud_step)))))
+    p.loud_time = wrap(p.loud_time - i32(stride))
+    if p.loud_time <= 0 {
+      p.flags = p.flags & ~fades
+      p.loud = p.loud_goal
+    }
+  }
+  var loud: i32 = wrap(p.loud)
+  let f = s.faders[p.part]
+  loud = wrap((loud >> 7) * i32(wrap(i16(f.held.loud >> 16))))
+  loud = wrap((loud >> 7) * i32(wrap(i16(f.own.loud >> 16))))
+  loud = wrap((loud >> 7) * i32(wrap(i16(s.faders[if p.is_effect then effects_part else music_part].own.loud >> 16))))
+  if p.track != 0xFF { loud = wrap((loud >> 7) * 0x7F) }
+  var side: i32 = wrap(p.side)
+  var back: u32 = 0
+  var echo: i32 = 0
+  if p.channel != nobody {
+    loud = wrap((loud >> 7) * i32(value_of(s, n, .loud) >> 7))
+    if not s.is_mono {
+      if side != 0x800000 { side = i32(within(wrap(side + ((i32(value_of(s, n, .side) >> 7) - 0x40) << 16)))) }
+      back = min(value_of(s, n, .back) << 9, full)
+    }
+    echo = min(wrap(i32(value_of(s, n, .echo) >> 7) * loud) >> 7, i32(full))
+    echo = min(wrap((echo >> 7) * p.echo_scale), i32(full))
+    echo = min(wrap(echo + (i32(p.echo_more) << 16)), i32(full))
+  }
+  if s.is_mono { side = 0x400000 }
+  Mixers.set_volume(&board, n, wrap(loud), wrap(side), back, wrap(echo))
+}
+
+positional fn go_on(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
+  let p = &s.players[n]
+  for i in 0..2 {
+    let w = &p.waves[i]
+    if w.period != 0 { turn(s, &w) }
+  }
+  if p.flags & wobbles != 0 { turn(s, &p.wobble) }
+  for i in 0..2 {
+    if p.sweep_long[i] == 0 { continue }
+    p.sweep_left[i] = wrap(p.sweep_left[i] - 1)
+    if p.sweep_left[i] == 0 {
+      p.sweep_left[i] = p.sweep_long[i]
+      p.sweeps[i] = 0
+    } else {
+      p.sweeps[i] = wrap(p.sweeps[i] + p.sweep_steps[i])
+    }
+  }
+  let is_down = p.channel != nobody and value_of(s, n, .pedal) >= 0x1F81
+  p.flags = if is_down then p.flags | pedal_is_down else p.flags & ~pedal_is_down
+  if p.flags & glides_by_itself == 0 and p.channel != nobody {
+    if value_of(s, n, .glide) < 0x1F81 {
+      p.flags = p.flags & ~glides
+      s.glides[row_of(p.set, p.channel)] = 0
+    } else {
+      if p.flags & glides == 0 { begin_glide(&s, n) }
+      p.flags = p.flags | glides
+    }
+  }
+  if p.flags & starts_sample != 0 {
+    p.flags = (p.flags & ~starts_sample) | has_sample
+    Mixers.start(&board, n)
+  }
+  if p.flags & lets_go != 0 and p.flags & pedal_is_down == 0 {
+    p.flags = p.flags & ~(lets_go | has_sample)
+    Mixers.let_go(&board, n)
+  }
+  if p.age != 0 { p.age = max(wrap(p.age - i32(p.age_speed) * i32(stride)), 0) }
+  if p.flags & moves_side != 0 {
+    p.side = within(wrap(p.side_goal - wrap((p.side_time >> 8) * p.side_step)))
+    p.side_time = wrap(p.side_time - stride)
+    if p.side_time == 0 {
+      p.flags = p.flags & ~moves_side
+      p.side = p.side_goal
+    }
+  }
+  Mixers.set_pitch(&board, n, next_pitch(&s, n))
+  say_loud(&s, &board, n)
+}
+positional fn turn(s: Band, w: &Wave) {
+  w.time = wrap(w.time + stride)
+  w.value = sine(s, wrap((w.time % max(w.period, 1)) * 16) / max(w.period >> 8, 1))
+}
+
+positional fn fade_on(l: &Level) {
+  let next: i32 = wrap(l.goal - wrap((l.time >> 8) * wrap(u32(l.step))))
+  l.loud = u32(max(next, 0))
+  l.time = wrap(l.time - stride)
+  if wrap(i32(l.time)) <= 0 {
+    l.loud = l.goal
+    l.time = 0
+  }
+}
+
+/// Lets all voices go on, and tells the mixer. What has faded away by that is among [Band.endings] afterwards.
+export positional fn advance(s: &Band, bank: Banks.Bank, board: &Mixers.Board) {
+  for n in 0..s.voices {
+    if s.players[n].program != 0 { run(&s, bank, &board, n) } else if not Mixers.is_playing(board, n) { continue }
+    if not s.players[n].is_blocked { go_on(&s, &board, n) }
+  }
+  s.ending_count = 0
+  for i in 0..parts {
+    let f = &s.faders[i]
+    if f.own.time != 0 {
+      fade_on(&f.own)
+      if f.own.time == 0 and f.after != .nothing and s.ending_count < parts {
+        s.endings[s.ending_count] = Ending(after = f.after, song = f.song)
+        s.ending_count = min(s.ending_count + 1, parts)
+      }
+    }
+    if f.held.time != 0 { fade_on(&f.held) }
+  }
+}

@@ -8,6 +8,7 @@
 ///
 /// A local is free again after the last step that reads it, and the next value of its type takes it ([release]).
 module WebDesk
+import Arenas
 import Indexes
 import Kinds
 import Lists
@@ -33,6 +34,7 @@ export struct Lane { low: Slot = Slot() high: Slot = Slot() }
 /// A branch, a loop or a switch whose region is written.
 export struct Open {
   step: u32
+  forwards: bool = false  // Whether the results use the names of the enclosing branch.
   turns: u32 = 0                 // The local that counts the turns, and 1, or 0.
   is_other: bool = false
   unyielded: u32 = 0             // How many regions of a switch have not yielded yet.
@@ -300,16 +302,15 @@ positional fn nth_free(type: WebBytes.Type) -> u64 in 0..=4 {
   }
 }
 
+// The number in the module, which several names in the code can share.
+positional fn take_local(w: &Work, type: WebBytes.Type) -> u32 {
+  if let one = w.free[nth_free(type)].pop() { return one }
+  return sat(w.takes + w.room.put(&w.locals, u8(type)))
+}
+
 /// A local of [type]: the one of those that are free which was given back last, or a new one.
 export positional fn new_local(w: &Work, type: WebBytes.Type) -> u32 {
-  var own: u32 = nowhere
-  if let one = w.free[nth_free(type)].pop() { own = one }
-  if own == nowhere {
-    w.room.push(&w.locals, u8(type))
-    own = sat(w.takes + sat(w.locals.count - 1))
-  }
-  w.room.push(&w.taken, own)
-  return sat(w.takes + sat(w.taken.count - 1))
+  return sat(w.takes + w.room.put(&w.taken, w.take_local(type)))
 }
 
 // A local for a vector that nobody had before.
@@ -352,15 +353,81 @@ export positional fn release(w: &Work, k: u32) {
 
 /// Gives the value [v] locals of its own.
 export positional fn own(w: &Work, v: u32) {
+  w.name_slots(v, false)
+}
+
+// The arms of a branch need names to write to before we know which locals they can use.
+positional fn name_slots(w: &Work, v: u32, later: bool) {
   let type = (w.body.values[v] else Pir.Value()).type
   if type.is_broad() or type.is_mask() { w.refuse("WebAssembly does not support 64-byte vectors") }
   let of = number_of(type)
   put_at(w.at, v, w.slots.count)
-  w.owned[v] = true else { return }
+  w.owned[v] = not later else { return }
   for _ in 0..count_of(type) {
-    let local = w.new_local(of)
+    let own = if later then nowhere else w.take_local(of)
+    let local: u32 = sat(w.takes + w.room.put(&w.taken, own))
     w.room.push(&w.slots, Slot(type = of, number = local))
   }
+}
+
+/// Names the results of a branch or switch. If its region does nothing more than yield them in order, each arm can
+/// write straight to the outer results. Returns whether it does.
+export positional fn name_results(w: &Work, step: Pir.Step, k: u32) -> bool {
+  let results = step.results
+  if results.count == 0 { return false }
+  if let next = w.body.steps[Pir.after(of = &w.body, at = k)] {
+    if next.op == .yield and next.operands.count == results.count and all(for j in 0..results.count {
+          w.operand(next, j) == wrap(results.at + j)
+        }) {
+      let outer = w.opens.last() else { return false }
+      let parent = w.body.steps[outer.step] else { return false }
+      for j in 0..results.count {
+        put_at(w.at, wrap(results.at + j), w.at[wrap(parent.results.at + j)] else 0)
+      }
+      return true
+    }
+  }
+  for j in 0..results.count { w.name_slots(wrap(results.at + j), true) }
+  return false
+}
+
+/// Gives the results of [step] their locals after the last arm. Every arm reads all its operands before it writes any
+/// result, then leaves the branch. So even a local just given back by the last arm is free at the writes of every arm.
+/// [WebFolds] drops writes to results that end here without a read.
+export positional fn place_results(w: &Work, step: Pir.Step, k: u32) {
+  for j in 0..step.results.count {
+    let v: u32 = wrap(step.results.at + j)
+    if (w.ends[v] else k) <= k { continue }
+    w.owned[v] = true else { return }
+    for i in 0..count_of(w.value_type(v)) {
+      let slot = w.slot_of(v, i)
+      let own = w.take_local(slot.type)
+      let _ = w.taken.set(index = i64(wrap(u32(slot.number))) - w.takes, item = own)
+    }
+  }
+}
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let w = stack(Work)
+  w.room.open(&from.source)
+  let pair = Pir.Value(type = Pir.single(kind = .u128))
+  w.body.values = stack([pair, pair, pair])
+  w.at = stack([u32; 3])
+  w.ends = stack([4u32, 3, 3])
+  w.owned = stack([bool; 3])
+  w.takes = 1
+  let step = Pir.Step(op = .branch, results = Spans.Span(at = 0, count = 2))
+  not w.name_results(step, 0)
+  w.locals.count == 0 and w.taken.count == 4
+  w.own(2)
+  w.locals.count == 2
+  w.give_back(clamp(w.slot_of(2, 0).number), .i64)
+  w.give_back(clamp(w.slot_of(2, 1).number), .i64)
+  w.place_results(step, 3)
+  w.locals.count == 2 and w.taken.used() == stack([2u32, 1, nowhere, nowhere, 1, 2])
+  w.owned == stack([true, false, true]) and not w.room.short
 }
 
 export positional fn value_type(w: &Work, v: u32) -> Pir.Type { return (w.body.values[v] else Pir.Value()).type }

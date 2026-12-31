@@ -107,6 +107,15 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 `puckc mutate src/std/memory/heaps.puck` tests the `Heaps` module. Add `--only class_of` to mutate just that
 function. `--only` takes the name of a function or constant. The path selects the module.
 
+A module that imports others needs them beside it. For a file of the checkout, `--program` names a program that has them:
+
+```sh
+puckc mutate src/compiler/prover/relations.puck --program puckc --only comes_again
+```
+
+Only the named files are mutated, and only their tests run. The files of the program are read for what those import.
+A mistake in what is read is shown, and nothing is mutated.
+
 Each mutation changes one expression in memory. For example, it might replace `<` with `<=`.
 The compiler checks each mutant separately and runs the tests in the interpreter. A large module
 can take hundreds of checks. The source files stay unchanged.

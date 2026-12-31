@@ -1,0 +1,632 @@
+/// What makes each craft of the player its own: how strong and how nimble it is, how it takes speed, and what of it
+/// moves: wings that fold, brakes and flaps. The original has a file for each, from `xwing.c` to `koelsch.c`.
+module Helms
+import Flights
+import Frames
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n10: Singles.Single = Singles.of("10")
+const n60: Singles.Single = Singles.of("60")
+const n180: Singles.Single = Singles.of("180")
+const n2: Singles.Single = Singles.of("2")
+const n20: Singles.Single = Singles.of("20")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n150: Singles.Single = Singles.of("150")
+const n2_625: Singles.Single = Singles.of("2.625")
+const n2_25: Singles.Single = Singles.of("2.25")
+const n3_75: Singles.Single = Singles.of("3.75")
+const n0_0625: Singles.Single = Singles.of("0.0625")
+const n0_1875: Singles.Single = Singles.of("0.1875")
+const n1_6: Singles.Single = Singles.of("1.6")
+const n1_75: Singles.Single = Singles.of("1.75")
+const less30: Singles.Single = Singles.of("-30")
+const n40: Singles.Single = Singles.of("40")
+const n350: Singles.Single = Singles.of("350")
+const n1_6875: Singles.Single = Singles.of("1.6875")
+const n3_375: Singles.Single = Singles.of("3.375")
+const n0_025: Singles.Single = Singles.of("0.025")
+const n0_112500004: Singles.Single = Singles.of("0.112500004")
+const n0_075: Singles.Single = Singles.of("0.075")
+const n1_3: Singles.Single = Singles.of("1.3")
+const less40: Singles.Single = Singles.of("-40")
+const less35: Singles.Single = Singles.of("-35")
+const n5: Singles.Single = Singles.of("5")
+const n0_15: Singles.Single = Singles.of("0.15")
+const n75: Singles.Single = Singles.of("75")
+const n3: Singles.Single = Singles.of("3")
+const n5_625: Singles.Single = Singles.of("5.625")
+const n0_046875: Singles.Single = Singles.of("0.046875")
+const n0_03125: Singles.Single = Singles.of("0.03125")
+const n0_09375: Singles.Single = Singles.of("0.09375")
+const n1_8: Singles.Single = Singles.of("1.8")
+const less38_23: Singles.Single = Singles.of("-38.23")
+const n65: Singles.Single = Singles.of("65")
+const n4_5: Singles.Single = Singles.of("4.5")
+const n0_14999999: Singles.Single = Singles.of("0.14999999")
+const n0_33333334: Singles.Single = Singles.of("0.33333334")
+const n0_45: Singles.Single = Singles.of("0.45")
+const n1_5: Singles.Single = Singles.of("1.5")
+const less45: Singles.Single = Singles.of("-45")
+const n50: Singles.Single = Singles.of("50")
+const n45: Singles.Single = Singles.of("45")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n1_875: Singles.Single = Singles.of("1.875")
+const n3_5625: Singles.Single = Singles.of("3.5625")
+const n0_11875: Singles.Single = Singles.of("0.11875")
+const n1_4: Singles.Single = Singles.of("1.4")
+const n35: Singles.Single = Singles.of("35")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n400: Singles.Single = Singles.of("400")
+const n0_074999996: Singles.Single = Singles.of("0.074999996")
+const n0_225: Singles.Single = Singles.of("0.225")
+const n80: Singles.Single = Singles.of("80")
+const n6: Singles.Single = Singles.of("6")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n30: Singles.Single = Singles.of("30")
+const n0_75: Singles.Single = Singles.of("0.75")
+const less10: Singles.Single = Singles.of("-10")
+const n0_28125: Singles.Single = Singles.of("0.28125")
+const n0_375: Singles.Single = Singles.of("0.375")
+const n0_65625: Singles.Single = Singles.of("0.65625")
+const n4_125: Singles.Single = Singles.of("4.125")
+const n4_3125: Singles.Single = Singles.of("4.3125")
+const n1_2800001: Singles.Single = Singles.of("1.2800001")
+const n12: Singles.Single = Singles.of("12")
+const n10_799999: Singles.Single = Singles.of("10.799999")
+const n1_5707964: Singles.Single = Singles.of("1.5707964")
+const n0_95: Singles.Single = Singles.of("0.95")
+const less20_25: Singles.Single = Singles.of("-20.25")
+const less31_5: Singles.Single = Singles.of("-31.5")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const ninety = Frames.ninety
+
+// The numbers of a craft. Those that most have are given here.
+struct Kind without == {
+  health: Singles.Single
+  speed: Singles.Single                     // At the beginning,
+  least: Singles.Single                     // at least,
+  most: Singles.Single                      // and at most.
+  faster: Singles.Single                    // What a tick can add to it,
+  slower: Singles.Single                    // and take away.
+  brakes: Singles.Single                    // What the brake takes from the speed that is wanted, each tick,
+  thrusts: Singles.Single                   // and what the throttle adds.
+  recovers: Singles.Single                  // How fast it is back at the speed of the beginning.
+  turns: Singles.Single
+  bank_turn: Singles.Single
+  roll_gain: Singles.Single
+  pitch_gain: Singles.Single
+  yaw_gain: Singles.Single
+  hover: Singles.Single = n10
+  bank_most: Singles.Single = n60
+  climb_most: Singles.Single = n180
+  levels: Singles.Single = n2
+  roll_kick: Singles.Single = n20
+  spin: Singles.Single = n10
+  pitch_kick: Singles.Single = n10
+  dead_x: Singles.Single = n0_1
+  dead_y: Singles.Single = n0_1
+}
+
+const kinds: [Kind; Flights.Make] = [
+  xwing = Kind(
+    health = n150,
+    speed = n2_625,
+    least = n2_25,
+    most = n3_75,
+    faster = n0_0625,
+    slower = n0_0625,
+    brakes = n0_1875,
+    thrusts = n0_1875,
+    recovers = n0_1875,
+    turns = n1_6,
+    bank_turn = n1_75,
+    roll_gain = less30,
+    pitch_gain = less30,
+    yaw_gain = n40,
+  ),
+  ywing = Kind(
+    health = n350,
+    speed = n2_25,
+    least = n1_6875,
+    most = n3_375,
+    faster = n0_025,
+    slower = n0_112500004,
+    brakes = n0_112500004,
+    thrusts = n0_075,
+    recovers = zero,
+    turns = n1_3,
+    bank_turn = n2,
+    roll_gain = less40,
+    pitch_gain = less35,
+    yaw_gain = n60,
+    roll_kick = n10,
+    spin = n5,
+    pitch_kick = n5,
+    dead_y = n0_15,
+  ),
+  awing = Kind(
+    health = n75,
+    speed = n3,
+    least = n2_25,
+    most = n5_625,
+    faster = n0_046875,
+    slower = n0_03125,
+    brakes = n0_09375,
+    thrusts = n0_09375,
+    recovers = n0_09375,
+    turns = n1_6,
+    bank_turn = n1_8,
+    roll_gain = less40,
+    pitch_gain = less38_23,
+    yaw_gain = n40,
+    bank_most = n65,
+  ),
+  vwing = Kind(
+    health = n150,
+    speed = n3,
+    least = n2_25,
+    most = n4_5,
+    faster = n0_14999999,
+    slower = n0_33333334,
+    brakes = one,
+    thrusts = n0_45,
+    recovers = one,
+    turns = n1_6,
+    bank_turn = n1_5,
+    roll_gain = less40,
+    pitch_gain = less45,
+    yaw_gain = n50,
+    hover = n20,
+    bank_most = n45,
+    climb_most = n75,
+    levels = n1_75,
+    dead_x = n0_25,
+    dead_y = n0_25,
+  ),
+  speeder = Kind(
+    health = n150,
+    speed = n2_625,
+    least = n1_875,
+    most = n3_5625,
+    faster = n0_11875,
+    slower = n0_11875,
+    brakes = zero,
+    thrusts = zero,
+    recovers = zero,
+    turns = n1_4,
+    bank_turn = n1_8,
+    roll_gain = less40,
+    pitch_gain = less40,
+    yaw_gain = n35,
+    bank_most = n35,
+    climb_most = n35,
+    levels = n3,
+    dead_x = n0_2,
+    dead_y = n0_15,
+  ),
+  falcon = Kind(
+    health = n400,
+    speed = n3,
+    least = n2_25,
+    most = n5_625,
+    faster = n0_0625,
+    slower = n0_03125,
+    brakes = n0_09375,
+    thrusts = n0_1875,
+    recovers = n0_09375,
+    turns = n1_3,
+    bank_turn = n2,
+    roll_gain = less30,
+    pitch_gain = less45,
+    yaw_gain = n40,
+  ),
+  tie = Kind(
+    health = n50,
+    speed = n3_375,
+    least = n2_25,
+    most = n4_5,
+    faster = n0_14999999,
+    slower = n0_074999996,
+    brakes = n0_225,
+    thrusts = n0_45,
+    recovers = n0_225,
+    turns = n1_6,
+    bank_turn = n2,
+    roll_gain = less35,
+    pitch_gain = less45,
+    yaw_gain = n40,
+  ),
+  t16 = Kind(
+    health = n80,
+    speed = n3,
+    least = n1_875,
+    most = n6,
+    faster = n0_2,
+    slower = n0_1,
+    brakes = n0_3,
+    thrusts = n0_6,
+    recovers = n0_3,
+    turns = n1_8,
+    bank_turn = n2,
+    roll_gain = less30,
+    pitch_gain = less35,
+    yaw_gain = n30,
+  ),
+  naboo = Kind(
+    health = n150,
+    speed = n3,
+    least = n1_6875,
+    most = n6,
+    faster = n0_1,
+    slower = n0_1,
+    brakes = n0_3,
+    thrusts = n0_3,
+    recovers = n0_3,
+    turns = n1_6,
+    bank_turn = n3,
+    roll_gain = less40,
+    pitch_gain = less45,
+    yaw_gain = n40,
+  )
+]
+
+/// What the player holds down.
+export flags Keys: u16 {
+  none = 0
+  brakes = 0x1
+  thrusts = 0x2
+  left_brake = 0x4                          // Of a speeder,
+  right_brake = 0x8
+  special = 0x10                            // which folds wings, or gives a V-wing its burst.
+  rolls = 0x20
+  holds = 0x40
+}
+
+/// What a craft tells in a tick, for sounds and speech.
+export flags Told: u8 {
+  none = 0
+  folds = 0x1
+  unfolds = 0x2
+  bursts = 0x4
+  burst_waits = 0x8
+}
+
+/// The trail behind a craft that takes speed: what is wanted, what there is, and for how long, if not without an end.
+export enum Trail: u8 { none = 0 thrust = 1 burst = 2 }
+
+/// What a craft has besides its flight.
+export struct Helm without == {
+  fold: Singles.Single                      // How far the wings of an X-wing are folded, from 0 to 1.
+  folded: bool
+  scale: Singles.Single = Singles.one       // How much faster that makes it.
+  burst: Singles.Single                     // How long until a V-wing can have its next one.
+  brakes: [Singles.Single; 2]               // How far the flaps of a speeder are out, up to a half.
+  tows: bool
+  trail: Trail = .none                      // There is this one,
+  trail_wanted: Trail = .none               // this one is wanted,
+  trail_left: Singles.Single                // and so long for.
+  parts: [Singles.Single; 4]                // The angles of what moves, in degrees.
+  told: Told
+}
+
+/// Gives a craft all that it begins with. One that comes back after a fall is [is_fresh]. It keeps its place, which is
+/// for others to give.
+export positional fn begin(
+  f: &Flights.Flyer,
+  h: &Helm,
+  make: Flights.Make,
+  is_fresh: bool,
+  is_weak: bool,
+  is_spared: bool,
+) {
+  let k = kinds[make]
+  // A speeder that tows is slower, also when it begins again.
+  let part = if make == .speeder and h.tows then half else one
+  f.traits = Flights.Traits(
+    make = make,
+    health = if is_weak then n40 else k.health,
+    faster = k.faster.times(part),
+    slower = k.slower.times(part),
+    bank_turn = k.bank_turn,
+    hover = k.hover,
+    roll_gain = k.roll_gain,
+    pitch_gain = k.pitch_gain,
+    bank_most = k.bank_most,
+    climb_most = k.climb_most,
+    dead_x = k.dead_x,
+    dead_y = k.dead_y,
+    recovers = n0_75,
+    levels = k.levels,
+    roll_kick = k.roll_kick,
+    pitch_kick = k.pitch_kick,
+    pitch_kick_falls = n5,
+  )
+  f.health = f.traits.health
+  f.way = Frames.Point(x = zero, y = zero, z = zero)
+  f.knock = Frames.Point(x = zero, y = zero, z = zero)
+  f.yaw_rate = zero
+  f.pitch_rate = zero
+  f.roll_rate = zero
+  f.roll_kick = zero
+  f.pitch_kick = zero
+  f.spin = k.spin
+  f.speed = k.speed.times(part)
+  f.wanted = f.speed
+  f.turn_scale = k.turns
+  f.yaw_gain = k.yaw_gain
+  f.grace = if is_spared then one else zero
+  f.state = if is_fresh then .fresh else .flies
+  f.left = if is_fresh then n2 else zero
+  f.falls_left = zero
+  f.has_under = false
+  f.near_pitch = zero
+  f.near_roll = zero
+  f.recovers = false
+  f.shields = true
+  f.warned = 0
+  f.scrapes = false
+  h.fold = zero
+  h.folded = false
+  h.scale = one
+  h.burst = zero
+  h.brakes[0] = zero
+  h.brakes[1] = zero
+  h.tows = false
+  if make == .xwing {
+    h.parts[0] = less10
+    h.parts[1] = n10
+  }
+}
+
+/// Whether the stick of such a craft banks it into a turn.
+export positional fn banks(make: Flights.Make) -> bool { return make != .vwing and make != .speeder }
+
+/// How far behind the craft its camera is at rest.
+export positional fn distance(make: Flights.Make) -> Singles.Single {
+  return match make {
+    xwing, ywing, awing { n0_28125 }
+    vwing, tie, t16, naboo { n0_375 }
+    falcon { n0_65625 }
+    speeder { n0_046875 }
+  }
+}
+
+/// How much of that distance the camera takes at the speed that the craft has now.
+export positional fn stretch(f: Flights.Flyer, h: Helm) -> Singles.Single {
+  let k = kinds[f.traits.make]
+  return match f.traits.make {
+    xwing { h.scale }
+    ywing, vwing { one }
+    awing { f.speed.minus(k.least).over(n3_375).plus(n1_5) }
+    falcon { f.speed.minus(k.least).over(n3_375).plus(one) }
+    tie { f.speed.minus(k.least).over(n2_25).plus(one) }
+    t16 { f.speed.minus(k.least).over(n4_125).plus(one) }
+    naboo { f.speed.minus(k.least).over(n4_3125).plus(one) }
+    speeder { if h.tows then n0_75 else one }
+  }
+}
+
+positional fn want_trail(h: &Helm, thrusts: bool) {
+  if thrusts {
+    if h.trail == .none {
+      h.trail_wanted = .thrust
+      h.trail_left = zero
+    }
+  } else if h.trail == .thrust and h.trail_left.same(zero) {
+    h.trail_wanted = .thrust
+    h.trail_left = half
+  }
+}
+
+/// Lets the trail behind a craft begin or end, a tick later than the wish. One that falls has none, so it is not asked.
+export positional fn pass_trail(h: &Helm, time: Singles.Single) {
+  if h.trail == .none {
+    if h.trail_wanted != .none { h.trail = h.trail_wanted }
+    return
+  }
+  if not h.trail_left.same(zero) {
+    h.trail_left = h.trail_left.minus(time)
+    if h.trail_left.at_most(zero) {
+      h.trail_wanted = .none
+      h.trail = .none
+    }
+  }
+  if h.trail_wanted != h.trail { h.trail = .none }
+}
+
+// Folds the wings of an X-wing, or unfolds them.
+positional fn fold(f: &Flights.Flyer, h: &Helm, k: Keys, time: Singles.Single) {
+  let is_asked = k & .special != .none
+  if not h.folded {
+    if not h.fold.same(zero) {
+      h.fold = h.fold.plus(time)
+      if h.fold.above(one) {
+        h.fold = one
+        h.folded = true
+        f.turn_scale = n1_2800001
+      }
+    } else if is_asked {
+      h.fold = h.fold.plus(time)
+      h.told = h.told | .folds
+      h.trail_wanted = .burst
+      h.trail_left = n1_5
+    }
+  } else if h.fold.same(one) {
+    if is_asked or k & .brakes != .none {
+      h.told = h.told | .unfolds
+      h.fold = h.fold.minus(time)
+    }
+  } else {
+    h.fold = h.fold.minus(time)
+    if h.fold.less(zero) {
+      h.fold = zero
+      h.folded = false
+      f.turn_scale = n1_6
+    }
+  }
+  h.scale = h.fold.times(half).plus(one)
+  let angle = one.minus(h.fold).times(n10)
+  h.parts[0] = angle.negated()
+  h.parts[1] = angle
+}
+
+// The speed that a V-wing is to have. A burst makes it fast for half of the time until the next.
+positional fn burst(f: &Flights.Flyer, h: &Helm, k: Keys, time: Singles.Single) -> Singles.Single {
+  let three: Singles.Single = n3
+  let has = kinds[Flights.Make.vwing]
+  let brakes = k & .brakes != .none
+  let thrusts = k & .thrusts != .none
+  let is_free = h.burst.same(zero)
+  var to = f.wanted
+  f.yaw_gain = n50
+  if brakes and not thrusts and is_free {
+    to = to.minus(has.brakes)
+    f.yaw_gain = ninety
+  }
+  if h.burst.above(zero) { f.yaw_gain = n30 }
+  if to.less(has.least) { to = has.least }
+  if thrusts and not brakes and is_free { to = to.plus(has.thrusts) }
+  want_trail(&h, thrusts and is_free)
+  if not brakes and not thrusts and f.speed.less(three) and is_free {
+    to = to.plus(has.recovers)
+    if to.above(three) { to = three }
+  }
+  if to.above(has.most) { to = has.most }
+  if h.burst.above(zero) {
+    if h.burst.above(n6) { to = n6 } else if to.above(three) { to = three }
+    h.burst = h.burst.minus(time)
+    if h.burst.less(zero) { h.burst = zero }
+    if k & .special != .none { h.told = h.told | .burst_waits }
+  } else if k & .special != .none {
+    h.burst = n12
+    h.told = h.told | .bursts
+    h.trail_wanted = .burst
+    h.trail_left = n10_799999
+  }
+  return to
+}
+
+// How far a flap of a speeder is out after a tick.
+positional fn flap(at: Singles.Single, is_out: bool, time: Singles.Single) -> Singles.Single {
+  if is_out {
+    let to = at.plus(time)
+    return if to.above(half) then half else to
+  }
+  let to = at.minus(time)
+  return if to.less(zero) then zero else to
+}
+
+// The speed that a speeder is to have, which can brake on either side to turn sharper.
+positional fn glide(f: &Flights.Flyer, h: &Helm, k: Keys, x: Singles.Single, time: Singles.Single) -> Singles.Single {
+  let has = kinds[Flights.Make.speeder]
+  let part = if h.tows then half else one
+  let least = has.least.times(part)
+  let cruise = has.speed.times(part)
+  let most = has.most.times(part)
+  let down = Frames.Point(x = zero, y = one.negated(), z = zero)
+  let right = Frames.Point(x = f.frame.m[0], y = f.frame.m[3], z = f.frame.m[6])
+  let right_down = Frames.dot(right, down).above(zero)
+  let left_brakes = k & .left_brake != .none
+  let right_brakes = k & .right_brake != .none
+  var to = f.wanted
+  if left_brakes or right_brakes { to = least.plus(cruise.minus(least).over(n3)) }
+  if left_brakes and right_brakes { to = least }
+  h.brakes[0] = flap(h.brakes[0], left_brakes, time)
+  h.brakes[1] = flap(h.brakes[1], right_brakes, time)
+  let is_sharp = left_brakes != right_brakes and left_brakes == right_down
+  f.yaw_gain = if is_sharp then n60 else has.yaw_gain
+  h.parts[0] = h.brakes[0].over(half).times(ninety.negated())
+  h.parts[1] = h.brakes[1].over(half).times(ninety.negated())
+  h.parts[2] = zero
+  h.parts[3] = zero
+  if k & .holds == .none {
+    let size = if x.less(zero) then x.negated() else x
+    let angle = one.minus(Waves.cosine(size.times(n1_5707964))).times(n45)
+    if x.less(zero) { h.parts[2] = angle } else { h.parts[3] = angle }
+  }
+  if k & .thrusts != .none { to = most }
+  if not left_brakes and not right_brakes and k & .thrusts == .none and f.speed.less(cruise) { to = cruise }
+  if to.less(least) { to = least }
+  if to.above(most) { to = most }
+  return to
+}
+
+// The speed that any other craft is to have.
+positional fn throttle(f: Flights.Flyer, h: &Helm, k: Keys, held: Singles.Single) -> Singles.Single {
+  let make = f.traits.make
+  let has = kinds[make]
+  let brakes = k & .brakes != .none
+  let thrusts = k & .thrusts != .none
+  var to = f.wanted
+  if brakes and (not thrusts or make == .awing) { to = to.minus(has.brakes) }
+  let least = has.least.times(h.scale)
+  if to.less(least) { to = least }
+  if make == .ywing or make == .awing {
+    if thrusts { to = to.plus(has.thrusts) }
+  } else {
+    // The longer it is held, the more it adds.
+    to = to.plus(held.times(has.thrusts))
+  }
+  match make {
+    xwing { want_trail(&h, thrusts and not (h.folded and h.fold.above(n0_95))) }
+    ywing, awing, falcon, t16 { want_trail(&h, thrusts) }
+    vwing, speeder, tie, naboo { }
+  }
+  if not brakes and not thrusts and f.speed.less(has.speed) and make != .ywing {
+    to = to.plus(has.recovers)
+    let cruise = has.speed.times(h.scale)
+    if to.above(cruise) { to = cruise }
+  }
+  let most = h.scale.times(has.most)
+  if not h.fold.same(zero) or to.above(most) { to = most }
+  return to
+}
+
+/// Takes what the player holds down for the speed of the craft and what moves on it, before it flies on. [held] is how
+/// long the throttle has been held, and [x] the stick.
+export positional fn steer(
+  f: &Flights.Flyer,
+  h: &Helm,
+  k: Keys,
+  held: Singles.Single,
+  x: Singles.Single,
+  time: Singles.Single,
+) {
+  h.told = .none
+  if f.state & .flies == .none {
+    if f.traits.make == .speeder { for i in 0..4 { h.parts[i] = zero } }
+    return
+  }
+  let to = match f.traits.make {
+    vwing { burst(&f, &h, k, time) }
+    speeder { glide(&f, &h, k, x, time) }
+    xwing, ywing, awing, falcon, tie, t16, naboo { throttle(f, &h, k, held) }
+  }
+  f.wanted = to
+  f.speed = if to.minus(f.speed).above(f.traits.faster) then f.speed.plus(f.traits.faster) else to
+  f.speed = if to.minus(f.speed).less(f.traits.slower.negated()) then f.speed.minus(f.traits.slower) else to
+  if f.traits.make == .xwing { fold(&f, &h, k, time) }
+}
+
+/// Moves the flaps of a craft that has them as the stick asks for, after it has flown on. False if they stay.
+export positional fn move_flaps(f: Flights.Flyer, h: &Helm, k: Keys, x: Singles.Single) -> bool {
+  match f.traits.make {
+    awing {
+      if k & (.holds | .rolls) != .none { return false }
+      h.parts[0] = x.times(less20_25).times(half)
+      h.parts[1] = x.times(less31_5).times(half)
+    }
+    vwing, naboo {
+      h.parts[0] = x.times(n45)
+      h.parts[1] = x.times(less45)
+    }
+    xwing, ywing, speeder, falcon, tie, t16 { return false }
+  }
+  return true
+}

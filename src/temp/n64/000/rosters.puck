@@ -1,0 +1,316 @@
+/// What stands and moves in a level: which models it needs, and where each thing begins. The original has this in
+/// `worldobjects.c` and `level_objects.c`, and in the file of each kind.
+module Rosters
+import Blueprints
+import Cartridges
+import Crafts
+import Frames
+import Hulls
+import Inflates
+import Levels
+import Looks
+import Poses
+import Scenes
+import Singles
+import Textures
+
+// Numbers that the original writes out.
+const n180: Singles.Single = Singles.of("180")
+const n1_25: Singles.Single = Singles.of("1.25")
+
+const zero = Singles.zero
+const one = Singles.one
+
+export const models_most: u32 = 112
+export const actors_most: u32 = 1024
+export const nothing: u16 = 0xFFFF
+
+/// All models that are there, by name. A later one goes before an earlier one of the same name.
+export struct Library {
+  names: [[u8; 16]; models_most]
+  models: [Crafts.Model; models_most]
+  bodies: [Hulls.Body; models_most]
+  count: u32 in 0..=models_most = 0
+}
+
+positional fn is_named(l: Library, n: u32 in 0..models_most, name: [u8]) -> bool {
+  for i in 0..16u32 {
+    let c = name[i] else 0
+    if l.names[n][i] != c { return false }
+    if c == 0 { return true }
+  }
+  return true
+}
+export positional fn find(l: Library, name: [u8]) -> u16 {
+  var i = l.count
+  for _ in 0..l.count {
+    i = max(i, 1) - 1
+    if is_named(l, min(i, models_most - 1), name) { return u16(i) }
+  }
+  return nothing
+}
+
+/// What reading a file takes: the scene that gets its meshes, its textures, and how much of both is used.
+export struct Works {
+  desk: Inflates.Desk
+  room: [u8; 262144]
+  scene: Scenes.Scene
+  store: Textures.Store
+  shelf: Blueprints.Shelf
+}
+
+/// Reads the materials and the models of a path. False if something is missing or there is no room.
+export positional fn read_pair(rom: [u8], path: [u8], finish: Blueprints.Finish, w: &Works, l: &Library) -> bool {
+  let name = stack([u8; 64])
+  let long = u32(min(length(path), 60))
+  for i in 0..long { name[i] = path[i] }
+  name[long] = '_'
+  name[long + 1] = 'H'
+  name[long + 2] = 'M'
+  name[long + 3] = 'T'
+  let first = w.shelf.materials
+  let paints = Levels.open(rom, name[0..long + 4], &w.desk, &w.room)
+  if length(paints) == 0 { return false }
+  if not Blueprints.read_materials(paints, &w.scene, &w.store, &w.shelf) { return false }
+  name[long + 2] = 'O'
+  name[long + 3] = 'B'
+  let b = Levels.open(rom, name[0..long + 4], &w.desk, &w.room)
+  for i in 0..Blueprints.models_of(b) {
+    let own = l.count
+    if own >= models_most { return false }
+    Blueprints.letters(b, wrap(8 + i * 0x74), &l.names[own])
+    if not Blueprints.read_model(b, i, &w.scene, &w.shelf, first, finish, &l.models[own], &l.bodies[own]) {
+      return false
+    }
+    l.count = own + 1
+  }
+  return length(b) != 0
+}
+
+// ---- The kinds
+
+/// How a kind says how large its model is, and how it is turned at first.
+export enum Way: u8 {
+  posed = 0                                   // By a pose, three times as long as its record says.
+  turned = 1                                  // The same by three angles, one after another.
+  sized = 2                                   // Those, for a model whose own size is taken out.
+  backward = 3                                // Those, and it looks the other way.
+  missing = 4                                 // No model.
+}
+export struct Kind { path: [u8] model: [u8] way: Way }
+const none_such: Kind = Kind(path = "", model = "", way = .missing)
+positional fn a_kind(path: [u8], model: [u8], way: Way) -> Kind { return Kind(path = path, model = model, way = way) }
+
+/// What is known of a kind of thing: which file its models are in, and which of them it has. One that names its model
+/// itself has none here.
+export positional fn kind_of(kind: u32, level: u32, record: [u8]) -> Kind {
+  return match kind {
+    0x0C { a_kind("imp_stuff/tiefighter", "tie_fighter", .turned) }
+    0x0D { a_kind("imp_stuff/gun_turret", "i_gtu_hi", .turned) }
+    0x0E { a_kind("imp_stuff/prbdroid", "probe_droid", .sized) }
+    0x0F { a_kind("imp_stuff/atat", "atat", .sized) }
+    0x12 { a_kind("imp_stuff/tieinter", "tie_inter", .turned) }
+    0x13 { a_kind("imp_stuff/tiebomber", "tie_bomber", .turned) }
+    0x14 { a_kind("gnrc_stuff/destbuild", "", .posed) }
+    0x1E { a_kind("imp_stuff/mis_turretl", "i_mtu_hi", .turned) }
+    0x1F { a_kind("imp_stuff/atst_hi", "atst", .sized) }
+    0x21 { a_kind("", "", .posed) }
+    0x24 { a_kind("imp_stuff/shuttle", "imp_shuttle", .sized) }
+    0x25 { a_kind("imp_stuff/tankdroid", "tankdroid", .sized) }
+    0x27 { wingman_of(Cartridges.word_at(record, 0x8C)) }
+    0x28 {
+      let path: [u8] = if level == 4 then "imp_stuff/g5turret"
+          else if level == 17 then "imp_stuff/dsturret"
+          else "imp_stuff/megaturret"
+      a_kind(path, "megaturret", .turned)
+    }
+    0x29 { a_kind("imp_stuff/tie_d", "tie_d", .turned) }
+    0x2A { a_kind("gnrc_stuff/radardish", "radardish", .backward) }
+    0x2B { a_kind("reb_stuff/r_transp", "reb_transport", .sized) }
+    0x2C { a_kind("imp_stuff/hvyshut", "v_hls_hi", .sized) }
+    0x2D { a_kind("imp_stuff/cargo01", "cargo_v01", .sized) }
+    0x2E { a_kind("reb_stuff/r_combat", "r_combat", .sized) }
+    0x2F { a_kind("imp_stuff/train", "tr_engine", .sized) }
+    0x30 { a_kind("imp_stuff/train", "tr_defense", .sized) }
+    0x31 { a_kind("imp_stuff/train", "tr_container", .sized) }
+    0x32 {
+      let is_high = Cartridges.word_at(record, 0x70) != 0
+      a_kind(if is_high then "gnrc_stuff/shield_h" else "gnrc_stuff/shield", "shield", .posed)
+    }
+    0x33 { a_kind("imp_stuff/train_pil", "", .posed) }
+    0x34 { a_kind("reb_stuff/r_train", "r_tr_engine", .sized) }
+    0x35 { a_kind("reb_stuff/r_train", "r_tr_cargo", .sized) }
+    0x36 { a_kind("reb_stuff/r_tr_pil", "", .posed) }
+    0x37 { a_kind("imp_stuff/wrld_dvstr", "wrld_dvstr", .sized) }
+    0x3B { a_kind("imp_stuff/trooper", "gt_strun", .sized) }
+    0x3C { a_kind("reb_stuff/r_pilot", "gt_rprun", .sized) }
+    0x3D { a_kind("gnrc_stuff/civilian", "gt_civrun", .sized) }
+    0x3E { a_kind("imp_stuff/assboat", "assault_boat", .sized) }
+    0x40 { a_kind("imp_stuff/wskimmer", "waveskimmer", .sized) }
+    0x41 { a_kind("reb_stuff/r_turret", "r_tur_hi", .turned) }
+    0x42 { a_kind("imp_stuff/tal_turret", "b_ttu_hi", .turned) }
+    0x43 { a_kind("gnrc_stuff/cloudcar", "v_tcc_hi", .turned) }
+    0x44 { a_kind("imp_stuff/lplatform", "", .posed) }
+    0x46 { a_kind("", "", .turned) }
+    0x47 { a_kind("reb_stuff/atpt_i_hi", "atpt_imp", .sized) }
+    0x48 { a_kind("imp_stuff/bosshut", "mshuttle", .sized) }
+    0x4A { a_kind("imp_stuff/pwrgen", "", .sized) }
+    0x4C { a_kind("gnrc_stuff/powerup", "powerup", .sized) }
+    0x4D { a_kind("imp_stuff/raptor", "raptor", .sized) }
+    0x50 { a_kind("imp_stuff/bsoldier", "gt_iburun", .sized) }
+    0, 0x4B, 0x4F, 0x52 { a_kind("", "", .posed) }
+    else { none_such }
+  }
+}
+positional fn wingman_of(which: u32) -> Kind {
+  let name: [u8] = match which {
+    1 { "pl_crafts/wmywng" }
+    2 { "pl_crafts/wmawng" }
+    3 { "pl_crafts/wmvwng" }
+    4 { "pl_crafts/wmspdr" }
+    5 { "pl_crafts/wmfalc" }
+    6 { "pl_crafts/tie" }
+    7 { "pl_crafts/t16" }
+    else { "pl_crafts/wmxwng" }
+  }
+  return a_kind(name, name[10..], .sized)
+}
+
+// The rules that all meshes of files get which the game puts together once and for all.
+const snow_at: u32 = 0x80092E40
+const always: Looks.Rules = Looks.Rules(0x100008)
+
+positional fn has_lamps(level: u32) -> bool {
+  return match level { 5, 6, 9, 11, 13, 14 { true } else { false } }
+}
+
+/// Reads all models that the level needs, from its file `dat` in [things]. Gives how many files were not read.
+export positional fn stock(
+  rom: [u8],
+  level: u32 in 0..Levels.levels_most,
+  things: [u8],
+  light: Levels.Light,
+  w: &Works,
+  l: &Library,
+) -> u32 {
+  var failed: u32 = 0
+  let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one)))
+  let is_there = stack([bool; 256])
+  for i in 0..Levels.count_of(things, .actor) {
+    let at = Levels.record_at(things, .actor, i)
+    let kind = Cartridges.half_at(things, at)
+    let own = kind_of(kind, level, things[at..] else "")
+    if own.path == "" or is_there[kind & 255] { continue }
+    // Each kind of craft at the player's side has a file of its own, and is looked for by name.
+    if kind == 0x27 { if find(l, own.model) != nothing { continue } } else { is_there[kind & 255] = true }
+    // The cars of a train share one.
+    if kind >= 0x2F and kind <= 0x31 { for k in 0x2F..0x32 { is_there[k] = true } }
+    if kind == 0x34 or kind == 0x35 { for k in 0x34..0x36 { is_there[k] = true } }
+    finish.rules = if kind == 0x32 or kind == 0x4C then .none else always
+    if kind == 0x44 { finish.rules = always | .clear_air }
+    // Those that walk in the snow of one level are a little darker.
+    finish.is_tinted = level == 6 and (kind == 0x0F or kind == 0x1F)
+    if finish.is_tinted { finish.tint = Cartridges.point_at(rom, Cartridges.table_at(snow_at)) }
+    if kind == 0x37 {
+      let plain = stack(Blueprints.Finish(tint = finish.tint))
+      if not read_pair(rom, "imp_stuff/wrld_dvfx", plain, &w, &l) { failed = sat(failed + 1) }
+    }
+    if not read_pair(rom, own.path, finish, &w, &l) { failed = sat(failed + 1) }
+  }
+  finish.rules = always | .clear_air
+  finish.is_tinted = false
+  if has_lamps(level) and not read_pair(rom, "gnrc_stuff/lamps", finish, &w, &l) { failed = sat(failed + 1) }
+  // Those of the level alone get its light.
+  let path = stack([u8; 16])
+  let form: [u8] = "level/lv_0/opkg2"
+  for i in 0..16 { path[i] = form[i] }
+  path[9] = u8(if level < 10 then '0' + level else 'a' + level - 10)
+  finish.rules = always
+  finish.is_tinted = true
+  finish.tint = light.things
+  if not read_pair(rom, path[0..15], finish, &w, &l) { failed = sat(failed + 1) }
+  let _ = read_pair(rom, path[..], finish, &w, &l)
+  return failed
+}
+
+/// How far off the models get coarser that say nothing else of it, from the game's own table.
+export const distances_at: u32 = 0x80092D80
+export positional fn read_distances(rom: [u8], l: &Library) {
+  for i in 0..l.count {
+    for k in 0..Crafts.levels_most {
+      l.models[i].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4))
+    }
+  }
+}
+
+// ---- The things
+
+export struct Actor without == {
+  kind: u32 = 0
+  way: Way = .missing
+  model: u16 = nothing
+  on: Poses.Pose
+  scale: Frames.Point
+  frame: Frames.Frame                         // Of the model, as it stands at first.
+  radius: Singles.Single                      // The ball by which the camera looks for it.
+  waits: bool = false                                 // It is not there before something happens.
+  is_far: bool = false                                // It is there however far away the player is.
+}
+export struct Roster { actors: [Actor; actors_most] count: u32 in 0..=actors_most = 0 }
+
+/// Puts a frame where a thing stands that is turned by three angles.
+export positional fn turn_frame(m: &Frames.Frame, scale: Frames.Point, angles: Frames.Point, at: Frames.Point) {
+  Frames.set_scale(&m, scale.x, scale.y, scale.z)
+  Frames.turn_by(&m, .x, angles.x)
+  Frames.turn_by(&m, .y, angles.y)
+  Frames.turn_by(&m, .z, angles.z)
+  m.m[9] = m.m[9].plus(at.x)
+  m.m[10] = m.m[10].plus(at.y)
+  m.m[11] = m.m[11].plus(at.z)
+}
+
+/// Reads where the things of the level begin.
+export positional fn read_actors(things: [u8], level: u32, l: Library, r: &Roster) {
+  r.count = 0
+  for i in 0..Levels.count_of(things, .actor) {
+    if r.count >= actors_most { return }
+    let at = Levels.record_at(things, .actor, i)
+    let kind = Cartridges.half_at(things, at)
+    let own = kind_of(kind, level, things[at..] else "")
+    if own.way == .missing or Cartridges.word_at(things, wrap(at + 0x4C)) & 4 != 0 { continue }
+    let name = if own.model == "" then Levels.text_of(things, at, Levels.model_place) else own.model
+    let model = find(l, name)
+    if model >= models_most { continue }
+    let a = &r.actors[r.count]
+    a.kind = kind
+    a.way = own.way
+    a.model = model
+    a.on.at = Cartridges.point_at(things, wrap(at + 0x10))
+    let angles = stack(Cartridges.point_at(things, wrap(at + 0x1C)))
+    if own.way == .backward { angles.y = angles.y.plus(n180) }
+    Poses.set_angles(&a.on, angles)
+    a.scale = Cartridges.point_at(things, wrap(at + 0x28))
+    if own.way == .sized or own.way == .backward {
+      let share = one.over(l.models[model].radius)
+      a.scale = Frames.Point(x = share.times(a.scale.x), y = share.times(a.scale.y), z = share.times(a.scale.z))
+    }
+    if own.way == .posed {
+      Poses.write_frame(a.on, a.scale, &a.frame)
+    } else {
+      turn_frame(&a.frame, a.scale, angles, a.on.at)
+    }
+    var most = a.scale.x
+    if a.scale.y.above(most) { most = a.scale.y }
+    if a.scale.z.above(most) { most = a.scale.z }
+    a.radius = l.models[model].reach.times(most)
+    // The sails of a yacht reach farther than its hull.
+    if kind == 0x21 { a.radius = l.models[model].reach.times(a.scale.x).times(n1_25) }
+    a.waits = Cartridges.word_at(things, wrap(at + 0x60)) != 0 or Cartridges.word_at(things, wrap(at + 0x64)) != 0
+    a.is_far = match kind {
+      0, 0x14, 0x18, 0x4C, 0x52 { false }
+      0x32, 0x33, 0x36, 0x44, 0x4B, 0x4F { Cartridges.word_at(things, wrap(at + 0x6C)) == 0 }
+      else { Cartridges.word_at(things, wrap(at + 0x88)) == 0 }
+    }
+    r.count = min(r.count + 1, actors_most)
+  }
+}

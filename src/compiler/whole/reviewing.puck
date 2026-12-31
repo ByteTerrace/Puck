@@ -142,16 +142,10 @@ positional fn put_files(
   }
   if CommandLines.given(&typed, CommandLine.opt_program) {
     let word = CommandLines.value(&typed, CommandLine.opt_program) else ""
-    let which = Systems.program_named(word) else {
-      let _ = Checkouts.refuse(first = "no program of the checkout is called `", second = word, third = "`")
+    if let why = Systems.put_program(&m, Checkouts.home(&m), word, &paths) {
+      let _ = Checkouts.refuse(first = why, second = "", third = "")
       return misused
     }
-    let home = Checkouts.home(&m)
-    if home == "" {
-      let _ = Checkouts.refuse(first = "`--program` needs a checkout, whose program it is", second = "", third = "")
-      return misused
-    }
-    Systems.program(&m, home, which, &paths)
   }
   if paths.count == 0 {
     let _ = Checkouts.refuse(first = "`check` needs a file or directory", second = "", third = "")

@@ -1,0 +1,102 @@
+/// All of the game's sound together: its bank, its instruments, its songs, what sounds in space, and the mixer. The
+/// original has this in `hw_init.c` and `stream_core.c`.
+module Studios
+import Banks
+import Emitters
+import Inflates
+import Instruments
+import Mixers
+import Singles
+import Songs
+
+// Numbers that the original writes out.
+const n4096: Singles.Single = Singles.of("4096")
+
+// The instruments and the songs go on once for each two blocks.
+const blocks_each: u32 = Instruments.samples_each / Mixers.block
+
+export struct Studio without == {
+  bank: Banks.Bank
+  board: Mixers.Board
+  band: Instruments.Band
+  songs: Songs.Player
+  space: Emitters.Space
+  left: u32 = blocks_each
+  is_on: bool = false
+}
+/// How many voices there are, and how many of them music and effects may have.
+export struct Size { voices: u32 = 20 music: u32 = 16 effects: u32 = 7 }
+
+/// Reads what the cartridge has, and is silent. False if it isn't there.
+export positional fn begin(s: &Studio, d: &Inflates.Desk, rom: [u8], size: Size) -> bool {
+  let is_there = Banks.begin(&s.bank, &d, rom)
+  restart(&s, rom, size)
+  return is_there
+}
+/// Lets go of all that plays and of all groups.
+export positional fn restart(s: &Studio, rom: [u8], size: Size) {
+  Banks.forget(&s.bank)
+  Mixers.begin(&s.board, rom)
+  Instruments.begin(&s.band, rom, size.voices, size.music, size.effects)
+  Songs.begin(&s.songs)
+  Emitters.begin(&s.space)
+  s.left = blocks_each
+  s.is_on = true
+}
+/// Has the sounds of a group there.
+export positional fn push(s: &Studio, group: u32) -> bool { return Banks.push(&s.bank, group) }
+/// Ends all that plays.
+export positional fn silence(s: &Studio) {
+  Songs.stop_all(&s.songs, &s.band, &s.board)
+  Emitters.remove_all(&s.space, &s.band)
+  Instruments.kill_all(&s.band, &s.board)
+}
+
+/// Lets the songs and the instruments go on.
+export positional fn advance(s: &Studio) {
+  Songs.advance(&s.songs, &s.band, s.bank, &s.board)
+  Instruments.advance(&s.band, s.bank, &s.board)
+  Songs.follow_fades(&s.songs, &s.band, &s.board)
+}
+/// Puts the next block together, and has all go on before that when it is time.
+export positional fn mix(s: &Studio, rom: [u8], speech: [Mixers.Speech], to: &Mixers.Sound) {
+  step(&s)
+  Mixers.mix(&s.board, rom, speech, &to)
+}
+/// What comes before each block.
+export positional fn step(s: &Studio) {
+  if not s.is_on { return }
+  s.left = sat(s.left - 1)
+  if s.left == 0 {
+    s.left = blocks_each
+    advance(&s)
+  }
+}
+
+/// Has a voice say speech, whose samples are at [address] and go round after [length] of them. [Mixers.voices_most] if
+/// no voice is free for it.
+export positional fn speak(
+  s: &Studio,
+  address: u32,
+  length: u32,
+  rate: u32,
+  loud: u32 in 0..=255,
+  side: u32 in 0..=255,
+  back: u32 in 0..=255,
+) -> u32 in 0..=Mixers.voices_most {
+  if not s.is_on { return Mixers.voices_most }
+  let n = Instruments.block(&s.band, &s.board, 0xFF)
+  if n >= Mixers.voices_most { return n }
+  Mixers.put(
+    &s.board,
+    n,
+    Mixers.Sample(info = rate | 0x400000, address = address, length = length, loop_length = length, form = .plain),
+    true,
+  )
+  let pitch = Singles.packed(0, 0, rate).over(Singles.packed(0, 0, Mixers.rate)).times(n4096).cut()
+  Mixers.set_pitch(&s.board, n, wrap(u32(pitch)) & 0xFFFF)
+  Mixers.set_volume(&s.board, n, loud << 16, side << 16, back << 16, 0)
+  Mixers.start(&s.board, n)
+  return n
+}
+export positional fn hush(s: &Studio, n: u32 in 0..Mixers.voices_most) { Instruments.unblock(&s.band, &s.board, n) }

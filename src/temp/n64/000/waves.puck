@@ -1,0 +1,61 @@
+/// The sine and the cosine of the console's library, which go through longer numbers on the way.
+module Waves
+import Doubles
+import Singles
+
+const p1: Doubles.Double = Doubles.Double(bits = 0xBFC55554BC83656D)
+const p2: Doubles.Double = Doubles.Double(bits = 0x3F8110ED3804C2A0)
+const p3: Doubles.Double = Doubles.Double(bits = 0xBF29F6FFEEA56814)
+const p4: Doubles.Double = Doubles.Double(bits = 0x3EC5DBDF0E314BFE)
+const inverse_pi: Doubles.Double = Doubles.Double(bits = 0x3FD45F306DC9C883)
+const pi_high: Doubles.Double = Doubles.Double(bits = 0x400921FB50000000)
+const pi_low: Doubles.Double = Doubles.Double(bits = 0x3E6110B4611A6263)
+const half: Doubles.Double = Doubles.Double(bits = 0x3FE0000000000000)
+
+// `x + x^3 * p(x^2)`.
+positional fn curve(x: Doubles.Double) -> Doubles.Double {
+  let square = x.times(x)
+  let p = p4.times(square).plus(p3).times(square).plus(p2).times(square).plus(p1)
+  return x.plus(x.times(square).times(p))
+}
+
+// The nearest whole number, away from 0 from the middle.
+positional fn nearest(x: Doubles.Double) -> i32 {
+  return if x.bits >> 63 == 0 then x.plus(half).cut() else x.minus(half).cut()
+}
+
+// What is left of [x] without [n] times pi.
+positional fn without(x: Doubles.Double, n: Doubles.Double) -> Doubles.Double {
+  return x.minus(n.times(pi_high)).minus(n.times(pi_low))
+}
+
+/// The sine of [x] in radians, and 0 from about 2^28 on.
+export positional fn sine(x: Singles.Single) -> Singles.Single {
+  let size = (x.bits >> 22) & 0x1FF
+  if size < 0xE6 { return x }
+  let long = Doubles.longer(x)
+  if size < 0xFF { return curve(long).shorter() }
+  if size < 0x136 {
+    let n = nearest(long.times(inverse_pi))
+    let found = curve(without(long, Doubles.whole(n))).shorter()
+    return if n & 1 == 0 then found else found.negated()
+  }
+  return if x.is_none() then Singles.nothing else Singles.zero
+}
+
+/// The cosine of [x] in radians, and 0 from about 2^28 on.
+export positional fn cosine(x: Singles.Single) -> Singles.Single {
+  if (x.bits >> 22) & 0x1FF < 0x136 {
+    let long = Doubles.longer(x.size_of())
+    let n = nearest(long.times(inverse_pi).plus(half))
+    let found = curve(without(long, Doubles.whole(n).minus(half))).shorter()
+    return if n & 1 == 0 then found else found.negated()
+  }
+  return if x.is_none() then Singles.nothing else Singles.zero
+}
+
+example {
+  sine(Singles.zero).bits == 0 and cosine(Singles.zero).same(Singles.one)
+  sine(Singles.of("1.5707964")).same(Singles.one)
+  sine(Singles.of("0.5")).bits == 0x3EF57744
+}

@@ -1,0 +1,71 @@
+/// Unpacks all messages of the cartridge and compares them with what the cartridge's own routines have made of them.
+/// `right` has the number of times 160 samples of each message, and then the samples.
+module Recitals
+import Cartridges
+import Speeches
+import Texts
+input rom: [u8]
+input right: [u8]
+
+export state {
+  speaker: Speeches.Speaker
+  decoder: Speeches.Decoder
+  is_read: bool = false
+  is_over: bool = false
+  index: u32 = 0
+  left: u32 = 0
+  from: u32 = 0
+  at: u32 = 0                                 // In `right`.
+  frames: u32 = 0
+  agreed: u32 = 0
+  lines: [u8; 4096]
+}
+const frames_each: u32 = 400
+
+tick {
+  if not is_read {
+    is_read = true
+    is_over = not Speeches.begin(&speaker, rom)
+  }
+  let own = stack([i16; Speeches.frame])
+  for i in 0..frames_each {
+    if is_over { break }
+    if left == 0 {
+      if index >= speaker.count {
+        is_over = true
+        let to = stack(Texts.Writer(to = &lines[..]))
+        to.write_number(agreed)
+        to.write(" of ")
+        to.write_number(frames)
+        to.write(" times 160 samples in ")
+        to.write_number(index)
+        to.write(" messages are the same\n")
+        break
+      }
+      from = wrap(speaker.bank + (Cartridges.word_at(rom, wrap(speaker.bank + 4 + index * 4)) & 0xFFFFFF))
+      decoder = Speeches.Decoder()
+      let head = right[at..][0..4] else { break }
+      left = load(u32, head)
+      at = wrap(at + 4)
+      index = wrap(index + 1)
+      continue
+    }
+    Speeches.unpack(&decoder, rom, from, &own)
+    var is_same = true
+    let there = right[at..][0..Speeches.frame * 2] else { break }
+    for k in 0..Speeches.frame { if load(i16, there[k * 2..][0..2]) != own[k] { is_same = false } }
+    frames = sat(frames + 1)
+    if is_same { agreed = sat(agreed + 1) }
+    at = wrap(at + Speeches.frame * 2)
+    left = left - 1
+  }
+}
+
+world recitals {
+  rate 60
+  data rom
+  data right
+  Recitals(rom = rom, right = right)
+  export lines = Recitals.lines
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

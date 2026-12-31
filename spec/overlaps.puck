@@ -1,0 +1,34 @@
+/// Overlapping calls of [Views.copy_within] on bytes, with one or many blocks between the ends.
+module Overlaps
+import Views
+
+/// Moves [count] bytes of [row] up or down.
+export fn move(row: &[u8], to: u64, from: u64, count: u64) where count <= length(row)
+    and from <= length(row) - count
+    and to <= length(row) - count {
+  Views.copy_within(items = &row, to = to, from = from, count = count)
+}
+workload up_4096_by_1(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4096 + 100]), to = 1, from = 0, count = count)
+}
+workload up_4096_by_100(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4096 + 100]), to = 100, from = 0, count = count)
+}
+workload down_4096_by_1(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4096 + 100]), to = 0, from = 1, count = count)
+}
+workload down_4096_by_100(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4096 + 100]), to = 0, from = 100, count = count)
+}
+workload up_65536_by_1(count: u64 in 65536..=65536) {
+  move(row = stack([u8; 65536 + 100]), to = 1, from = 0, count = count)
+}
+workload up_65536_by_100(count: u64 in 65536..=65536) {
+  move(row = stack([u8; 65536 + 100]), to = 100, from = 0, count = count)
+}
+workload down_65536_by_1(count: u64 in 65536..=65536) {
+  move(row = stack([u8; 65536 + 100]), to = 0, from = 1, count = count)
+}
+workload down_65536_by_100(count: u64 in 65536..=65536) {
+  move(row = stack([u8; 65536 + 100]), to = 0, from = 100, count = count)
+}
