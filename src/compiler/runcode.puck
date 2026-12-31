@@ -358,7 +358,7 @@ property(kind: u8 in 1..=12, bits: u64) {
 export positional fn make(m: &Maker, b: &Pir.Body, about: &About, to: &Function, from: &Memory.Source) -> bool {
   let steps = b.steps
   if not m.begins(&b, &from) { return false }
-  m.asks(&b)
+  if not m.asks(&b) { return false }
   if not m.places_all(&b, &about, &to, &from) { return false }
   for k in 0..length(steps) {
     m.puts(&b, &about, k, &from)
@@ -411,26 +411,27 @@ positional fn begins(m: &Maker, b: &Pir.Body, from: &Memory.Source) -> bool {
 positional fn type_of(b: &Pir.Body, value: u32) -> Pir.Type { return (b.values[value] else Pir.Value()).type }
 
 // Counts who reads each value, and finds those that lie where another one does.
-positional fn asks(m: &Maker, b: &Pir.Body) {
+positional fn asks(m: &Maker, b: &Pir.Body) -> bool {
   let seats = m.seats
   for k in 0..length(seats) { seats[k].origin = wrap(u32(k)) }
   let steps = b.steps
   for k in 0..length(steps) {
     let step = steps[k]
-    let reads = Pir.reads(of = &b, step = step)
+    let reads = step.operands.view(b.operands) else { return false }
     for v in reads {
-      let one = &seats[v] else { return }
+      let one = &seats[v] else { return false }
       one.uses = sat(one.uses + 1)
-      let first = &seats[one.origin] else { return }
+      let first = &seats[one.origin] else { return false }
       first.last = wrap(u32(k))
     }
     let further = lies_there(&b, step) else { continue }
-    let from = seats[(reads[0] else nowhere)] else { return }
-    let own = &seats[step.results.at] else { return }
+    let from = seats[(reads[0] else nowhere)] else { return false }
+    let own = &seats[step.results.at] else { return false }
     own.origin = from.origin
     // Until this result gets its slot, keep its offset from the first operand here.
-    m.places[step.results.at] = further else { m.is_short = true return }
+    m.places[step.results.at] = further else { return false }
   }
+  return true
 }
 
 // The [Mark.side] of the step [k], if there is one.

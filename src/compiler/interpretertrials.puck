@@ -1661,3 +1661,25 @@ example {
   gives(inverted, [0, 2, 3], 2)
   for left in 0..5 { both(inverted, [0, 2, 3], left, &to) }
 }
+
+// An incomplete list of readers cannot authorize assigning a result to another value's slot.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let body = stack(Pir.Body)
+  body.regions = stack([Pir.Region(end = 1)])
+  var step = Pir.Step(op = .leave)
+  step.operands.count = 1
+  body.steps = stack([step])
+  let about = stack(Runcode.About)
+  let to = stack(Runcode.Function)
+  let first = stack(Runcode.Maker)
+  not first.make(&body, &about, &to, &arena.source)
+  body.operands = stack([0u32])
+  let second = stack(Runcode.Maker)
+  not second.make(&body, &about, &to, &arena.source)
+  step.operands.count = 0
+  body.steps = stack([step])
+  let last = stack(Runcode.Maker)
+  last.make(&body, &about, &to, &arena.source)
+}
