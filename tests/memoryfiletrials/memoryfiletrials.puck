@@ -45,13 +45,17 @@ entry(start: ptr) -> u32 {
   if not MemoryFiles.write(file = b, bytes = ", you") or not MemoryFiles.seek(file = a, at = 3) { return 10 }
   if not MemoryFiles.write(file = a, bytes = "LO") or MemoryFiles.size_of(file = b) != 10 { return 11 }
   if MemoryFiles.read(file = b, to = &got[..]) != 8 or got[0..8] != "helLO, y" { return 12 }
+  // The terminal asks for the size before every append. That question rewinds the handle.
+  if MemoryFiles.size_of(file = b) != 10 or not MemoryFiles.write(file = b, bytes = "!") { return 53 }
+  if MemoryFiles.size_of(file = b) != 11 or not MemoryFiles.seek(file = b, at = 8) { return 54 }
+  if MemoryFiles.read(file = b, to = &got[..]) != 3 or got[0..3] != "ou!" { return 55 }
   // A file that is renamed over keeps its bytes for who has it open, and the name has the new ones.
   let c = MemoryFiles.open(path = "/puck/c", mode = .new)
   if not MemoryFiles.write(file = c, bytes = "new") or not MemoryFiles.rename(from = "/puck/c", to = "/puck/a") {
     return 13
   }
   if MemoryFiles.open(path = "/puck/c", mode = .existing) != 0 { return 14 }
-  if MemoryFiles.size_of(file = a) != 10 or MemoryFiles.size_of(file = c) != 3 { return 15 }
+  if MemoryFiles.size_of(file = a) != 11 or MemoryFiles.size_of(file = c) != 3 { return 15 }
   MemoryFiles.close(file = a)
   MemoryFiles.close(file = b)
   MemoryFiles.close(file = c)

@@ -510,7 +510,7 @@ export fn end(code: u32) -> u32 {
     }
   }
   if s.console_file != 0 {
-    let _ = Firmware.do_1(ptr(s.console_file), Firmware.file_close_at, ptr(s.console_file))
+    close(file = s.console_file)
     s.console_file = 0
   }
   if s.restarts != 0 {
@@ -848,10 +848,7 @@ fn measure_counter() {
 fn open_console_file() {
   let s = &Machine(m())
   if s.root == null { return }
-  s.console_file = opened("/console.txt", Firmware.mode_create, 0)
-  if s.console_file != 0 {
-    let _ = Firmware.do_2(ptr(s.console_file), Firmware.file_set_position_at, ptr(s.console_file), ptr(greatest(u64)))
-  }
+  s.console_file = open_append(path = "/console.txt")
 }
 
 // Whether the firmware boots securely: the variable `SecureBoot` of the firmware itself is 1 (UEFI §3.3).
@@ -1298,22 +1295,16 @@ export fn out(text: [u8]) -> bool {
     let size = stack(8)
     store(u64, size, length(text))
     // `Write` is the fifth function behind the revision.
-    taken = Firmware.do_3(s.serial, 40, s.serial, size, address(text)) == 0
+    taken = Firmware.do_3(s.serial, 40, s.serial, size, address(text)) == 0 and load(u64, size) == length(text)
   }
-  if s.console_file != 0 {
-    let size = stack(8)
-    store(u64, size, length(text))
-    let file = ptr(s.console_file)
-    let _ = Firmware.do_3(file, Firmware.file_write_at, file, size, address(text))
-    s.unflushed = 1
-  }
+  let logged = s.console_file == 0 or write(file = s.console_file, bytes = text)
   // A refusal is on the volume at once, whatever comes after it.
   let front = "refused"
   if length(text) >= length(front) and text[0..length(front)] == front { flush_logs() }
   flush_soon()
   keep_for_listener(text)
   feed_watchdog()
-  return taken
+  return taken and logged
 }
 
 // Has the firmware write what the logs hold to the volume: the files that are appended to, and `console.txt`. The
@@ -1325,9 +1316,6 @@ fn flush_logs() {
   if s.unflushed == 0 or here() != 0 { return }
   s.unflushed = 0
   for file in s.appended { if file != 0 { let _ = Firmware.do_1(ptr(file), Firmware.file_flush_at, ptr(file)) } }
-  if s.console_file != 0 {
-    let _ = Firmware.do_1(ptr(s.console_file), Firmware.file_flush_at, ptr(s.console_file))
-  }
 }
 
 // Flushes the logs if a second has passed since they were, and at once in a trial with a watchdog, which may be cut
@@ -1743,12 +1731,13 @@ export fn open_append(path: ptr) -> u64 {
     if file == 0 { note_failure() }
     return file
   }
-  let file = opened(path, Firmware.mode_create, 0)
-  // The position of all ones is the end of the file (UEFI §13.5.9).
-  if file == 0 { return 0 }
-  let _ = Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(greatest(u64)))
   let s = &Machine(m())
-  if let place = first(for k in 0..8 where s.appended[k] == 0) { s.appended[place] = file }
+  let place = first(for k in 0..length(s.appended) where s.appended[k] == 0) else {
+    s.status = Firmware.out_of_resources
+    return 0
+  }
+  let file = opened(path, Firmware.mode_create, 0)
+  if file != 0 { s.appended[place] = file }
   return file
 }
 
@@ -1771,7 +1760,7 @@ export fn file_size(file: u64) -> u64? {
     Machine(m()).status = Firmware.unsupported
     return none
   }
-  let _ = Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), null)
+  if not done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), null)) { return none }
   return load(u64, told + Firmware.info_file_size_at)
 }
 
@@ -1784,6 +1773,19 @@ export fn read(file: u64, to: &[u8]) -> u64? {
   return load(u64, size)
 }
 
+// file_size rewinds even the terminal log. The all-ones position seeks to the current end (UEFI §13.5.9).
+positional fn seek_for_write(appended: [u64], file: u64) -> u64? {
+  if file == 0 or not any(for one in appended { one == file }) { return none }
+  return greatest(u64)
+}
+
+example {
+  let open = stack([3u64, 7, 0])
+  seek_for_write(open, 7) == greatest(u64) and seek_for_write(open, 4) == none
+  open[1] = 0
+  seek_for_write(open, 7) == none and seek_for_write(open, 0) == none
+}
+
 /// Writes all [bytes] to [file]. Returns `false` on error.
 export fn write(file: u64, bytes: [u8]) -> bool {
   if Machine(m()).in_memory != 0 {
@@ -1791,13 +1793,17 @@ export fn write(file: u64, bytes: [u8]) -> bool {
     note_failure()
     return false
   }
+  let s = &Machine(m())
+  let seek: u64? = seek_for_write(s.appended, file)
+  if let position = seek {
+    if not done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(position))) { return false }
+  }
   let size = stack(8)
   store(u64, size, length(bytes))
   if not done(Firmware.do_3(ptr(file), Firmware.file_write_at, ptr(file), size, address(bytes))) { return false }
   // Nobody closes a log when the machine is switched off, so what is appended is flushed within a second
   // ([flush_soon]).
-  let s = &Machine(m())
-  if any(for one in s.appended { one == file }) {
+  if seek != none {
     s.unflushed = 1
     flush_soon()
   }
@@ -1817,7 +1823,7 @@ export fn begin_sync(file: u64) { }
 export fn close(file: u64) {
   let s = &Machine(m())
   for k in 0..32 { if s.locks[k].file == file { s.locks[k] = Lock(path = 0, file = 0, alone = false) } }
-  for k in 0..8 { if s.appended[k] == file { s.appended[k] = 0 } }
+  for k in 0..length(s.appended) { if s.appended[k] == file { s.appended[k] = 0 } }
   if s.in_memory != 0 {
     MemoryFiles.close(file = file)
     return
