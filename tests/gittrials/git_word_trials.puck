@@ -290,6 +290,9 @@ positional fn servers(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source
   let more = "[remote \"origin\"]\n\turl = https://example.org/a.git\n"
   t.put("words/.git/config", t.room.joined(stack([config, more])))
   are_refused(&t, &p, stack(["fetch URL"]), "stands for another server", &from)
+  t.put("words/.git/config", t.room.joined(stack([config, more, "\tpushurl = ", nowhere, "\n"])))
+  are_refused(&t, &p, stack(["fetch URL"]), "stands for another server", &from)
+  t.put("words/.git/config", t.room.joined(stack([config, more])))
 }
 
 // What a checkout and a worktree do beside the files.

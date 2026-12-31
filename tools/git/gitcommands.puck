@@ -472,7 +472,8 @@ positional fn say_unnamed(p: &Program.Program, t: &Tool, count: u32) {
 positional fn fetch(p: &Program.Program, t: &Tool, heap: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
   let f = &t.fetch
   f.url = word(&t, 1)
-  if t.r.config.get(origin_url) != "" and not is_origin(&t, f.url) {
+  let url = t.r.config.get(origin_url)
+  if url != "" and trimmed_url(url) != trimmed_url(f.url) {
     return GitTroubles.refuse(
       &why,
       .refused,
@@ -480,7 +481,7 @@ positional fn fetch(p: &Program.Program, t: &Tool, heap: &Memory.Source, why: &G
       f.url,
     )
   }
-  let is_first = t.r.config.get(origin_url) == ""
+  let is_first = url == ""
   let was_seen = has_seen(&t, &why) else { return false }
   if is_first and was_seen {
     return GitTroubles.refuse(
