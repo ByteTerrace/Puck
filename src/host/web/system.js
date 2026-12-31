@@ -14,7 +14,12 @@ const batch_bytes = 2056;
 export class Files {
   constructor() {
     this.all = new Map();
-    this.folders = new Set(['/']);
+    // What each file and folder is known by beside its path: a number of its own, and when it was changed.
+    this.numbers = 0;
+    this.time = 0n;
+    this.folders = new Map([['/', this.mark()]]);
+    // Where links lead, by their paths. Only `src/system` makes some, and only its functions go by them.
+    this.links = new Map();
     this.open = [null];
     // Counts what changes, and for each folder that was asked about the names that it had then.
     this.stamps = 0;
@@ -30,6 +35,22 @@ export class Files {
     this.hurries = false;
   }
 
+  // The nanoseconds since 1970, and later with each call: two changes never have one time.
+  moment() {
+    const now = BigInt(Date.now()) * 1000000n;
+    return this.time = now > this.time ? now : this.time + 1n;
+  }
+
+  mark() {
+    const now = this.moment();
+    return { number: ++this.numbers, written: now, changed: now };
+  }
+
+  // Notes that the bytes of [file] have changed, or the names in a folder.
+  wrote(file) { if (file) file.written = file.changed = this.moment(); }
+
+  add_folder(path) { if (!this.folders.has(path)) this.folders.set(path, this.mark()); }
+
   whole(path) {
     const parts = [];
     for (const part of path.split('/')) {
@@ -40,13 +61,13 @@ export class Files {
   }
 
   folders_to(path) {
-    for (let at = path.indexOf('/', 1); at > 0; at = path.indexOf('/', at + 1)) this.folders.add(path.slice(0, at));
+    for (let at = path.indexOf('/', 1); at > 0; at = path.indexOf('/', at + 1)) this.add_folder(path.slice(0, at));
   }
 
   put(path, bytes) {
     path = this.whole(path);
     this.folders_to(path);
-    this.all.set(path, { bytes, count: bytes.length, stamp: ++this.stamps });
+    this.all.set(path, { bytes, count: bytes.length, stamp: ++this.stamps, ...this.mark() });
   }
 
   get(path) {
@@ -57,10 +78,13 @@ export class Files {
   // All files as pairs of a path and a copy of the bytes.
   list() { return [...this.all].map(([path, file]) => [path, file.bytes.slice(0, file.count)]); }
 
-  names(path, folders) {
+  names(path, folders) { return this.names_in(path, folders ? this.folders : this.all); }
+
+  // The names right in the folder [path] that [all], a map by paths, has.
+  names_in(path, all) {
     const whole = this.whole(path), front = whole === '/' ? '/' : whole + '/';
     const is_right_in = one => one.length > front.length && one.startsWith(front) && !one.includes('/', front.length);
-    return [...folders ? this.folders : this.all.keys()].filter(is_right_in).map(one => one.slice(front.length)).sort();
+    return [...all.keys()].filter(is_right_in).map(one => one.slice(front.length)).sort();
   }
 
   // Notes that [path] has changed, for all of [listeners]: each gets a list of paths with their bytes, or null for one
@@ -109,7 +133,7 @@ export class Files {
     if (how === 0 ? !file : how === 1 && file) return 0;
     if (!file) {
       this.folders_to(path);
-      file = { bytes: new Uint8Array(256), count: 0 };
+      file = { bytes: new Uint8Array(256), count: 0, ...this.mark() };
       this.all.set(path, file);
       this.note(path);
     }
@@ -147,7 +171,7 @@ export class Files {
     if (!this.folders.has(path)) return this.all.has(path) ? errors.no_folder : errors.absent;
     if (path === '/') return errors.invalid;
     const front = path + '/', is_inside = one => one.startsWith(front);
-    if ([...this.all.keys(), ...this.folders].some(is_inside)) return errors.not_empty;
+    if ([...this.all.keys(), ...this.folders.keys(), ...this.links.keys()].some(is_inside)) return errors.not_empty;
     this.folders.delete(path);
     return 0;
   }
@@ -158,6 +182,7 @@ export class Files {
     this.all.delete(from);
     this.folders_to(to);
     this.all.set(to, file);
+    file.changed = this.moment();
     // Whoever has it open writes to the new place.
     for (const one of this.open) if (one?.file === file) one.path = to;
     this.note(from);
@@ -168,10 +193,11 @@ export class Files {
 
 // The numbers of Linux for why something is refused, which `src/system/web` takes.
 const errors = {
-  absent: 2, failed: 5, no_file: 9, there: 17, no_folder: 20, folder: 21, invalid: 22, full: 28, not_empty: 39, bad_name: 84,
+  absent: 2, failed: 5, no_file: 9, there: 17, no_folder: 20, folder: 21, invalid: 22, full: 28, not_empty: 39, circle: 40, bad_name: 84,
   not_supported: 95,
 };
-const kinds = { file: 1, folder: 2 };
+const kinds = { file: 1, folder: 2, link: 3 };
+const most_links = 40;
 const uses = { reads: 0, creates: 1, goes_on: 2, empties: 3, appends: 4 };
 
 // What `src/system/web/disk.puck` calls. Each gives a number that is not below 0, or one of [errors] with a minus. A
@@ -186,14 +212,37 @@ function disk(program) {
       throw error;
     }
   };
-  const path_at = (at, count) => {
+  const text_at = (at, count) => {
     let text;
     try { text = strict.decode(program.view(at, count).slice()); } catch { refuse('bad_name'); }
     if (!text || text.includes('\0')) refuse('bad_name');
-    return f.whole(text);
+    return text;
+  };
+  // Where a path leads once each link on the way is followed, and with [follows] also one at its end.
+  const path_at = (at, count, follows = false) => {
+    const text = text_at(at, count);
+    if (!f.links.size) return f.whole(text);
+    const parts = text.split('/');
+    let own = '/', links = 0;
+    while (parts.length) {
+      const part = parts.shift();
+      if (!part || part === '.') continue;
+      if (part === '..') { own = above(own); continue; }
+      const next = own === '/' ? '/' + part : `${own}/${part}`, leads = f.links.get(next);
+      const is_last = parts.every(one => !one || one === '.');
+      if (leads && (!is_last || follows || text.endsWith('/'))) {
+        if (++links > most_links) refuse('circle');
+        if (leads.target.startsWith('/')) own = '/';
+        parts.unshift(...leads.target.split('/'));
+        continue;
+      }
+      if (!is_last && !f.folders.has(next)) refuse(f.all.has(next) ? 'no_folder' : 'absent');
+      own = next;
+    }
+    return own;
   };
   const above = path => path.slice(0, path.lastIndexOf('/')) || '/';
-  const kind = path => (f.folders.has(path) ? kinds.folder : f.all.has(path) ? kinds.file : 0);
+  const kind = path => (f.folders.has(path) ? kinds.folder : f.all.has(path) ? kinds.file : f.links.has(path) ? kinds.link : 0);
   // A new name needs a folder to stand in.
   const needs_folder = path => {
     const own = kind(above(path));
@@ -206,19 +255,54 @@ function disk(program) {
     needs_folder(path);
     return refuse('absent');
   };
+  // The names in the folder around [path] have changed.
+  const renamed = path => f.wrote(f.folders.get(above(path)));
   const file_at = number => f.open[Number(number)] ?? refuse('no_file');
   const inside = path => one => one.startsWith(path === '/' ? '/' : path + '/') && one !== path;
   return {
-    disk_kind: says((at, count) => there(path_at(at, count))),
+    disk_kind: says((at, count, follows) => there(path_at(at, count, follows !== 0))),
+    // Writes the kind, the size, when the bytes and when anything was changed, the number, and whether it can be run.
+    disk_look: says((at, count, follows, to) => {
+      const path = path_at(at, count, follows !== 0), own = there(path);
+      const one = (own === kinds.folder ? f.folders : own === kinds.file ? f.all : f.links).get(path);
+      const size = own === kinds.link ? program.bytes.encode(one.target).length : one.count ?? 0;
+      const out = program.data();
+      [own, size, one.written, one.changed, one.number, one.runs ? 1 : 0]
+        .forEach((value, k) => out.setBigUint64(Number(to) + 8 * k, BigInt(value), true));
+    }),
+    disk_link: says((at, count, target, target_count) => {
+      const path = path_at(at, count), leads = text_at(target, target_count);
+      if (kind(path)) refuse('there');
+      needs_folder(path);
+      f.links.set(path, { target: leads, ...f.mark() });
+      renamed(path);
+    }),
+    disk_read_link: says((at, count, to, room) => {
+      const path = path_at(at, count);
+      if (there(path) !== kinds.link) refuse('invalid');
+      return program.fill(to, room, f.links.get(path).target);
+    }),
+    disk_let_run: says((at, count, runs) => {
+      const path = path_at(at, count, true);
+      if (there(path) !== kinds.file) return;
+      const file = f.all.get(path);
+      file.runs = runs !== 0;
+      file.changed = f.moment();
+    }),
+    disk_renew: says((at, count) => {
+      const path = path_at(at, count, true);
+      f.wrote((there(path) === kinds.folder ? f.folders : f.all).get(path));
+    }),
     disk_open: says((at, count, use) => {
-      const path = path_at(at, count), own = kind(path);
+      const path = path_at(at, count, use !== uses.creates), own = kind(path);
       if (own === kinds.folder) refuse('folder');
       if (own && use === uses.creates) refuse('there');
       if (!own && (use === uses.reads || use === uses.goes_on)) there(path);
-      if (!own) needs_folder(path);
+      if (!own) { needs_folder(path); renamed(path); }
       const file = f.open_at(path, 3);
       if (use === uses.empties) {
         f.open[file].file.count = 0;
+        f.wrote(f.open[file].file);
         f.note(path);
       }
       return file;
@@ -243,7 +327,8 @@ function disk(program) {
       if (begin > to.count) to.bytes.fill(0, to.count, begin);
       to.bytes.set(program.view(from, count), begin);
       to.count = Math.max(to.count, end);
-      f.note(own.path);
+      f.wrote(to);
+      if (f.all.get(own.path) === to) f.note(own.path);
       return count;
     }),
     disk_close: says(file => { file_at(file); f.close(Number(file)); }),
@@ -253,38 +338,61 @@ function disk(program) {
       if (other && !replaces) refuse('there');
       if (other === kinds.folder) refuse('folder');
       if (from === to) return;
-      if (own === kinds.file) { f.move(from, to); return; }
+      if (own !== kinds.folder) {
+        // What stood there goes, whichever of the two it is.
+        f.links.delete(to);
+        if (own === kinds.file) f.move(from, to);
+        else {
+          if (f.all.delete(to)) f.note(to);
+          f.links.set(to, f.links.get(from));
+          f.links.delete(from);
+          f.links.get(to).changed = f.moment();
+        }
+        renamed(from);
+        renamed(to);
+        return;
+      }
       if (other) refuse('no_folder');
       if (from === '/' || inside(from)(to)) refuse('invalid');
       for (const one of [...f.all.keys()].filter(inside(from))) f.move(one, to + one.slice(from.length));
-      for (const one of [from, ...[...f.folders].filter(inside(from))]) {
-        f.folders.delete(one);
-        f.folders.add(to + one.slice(from.length));
+      for (const all of [f.folders, f.links]) {
+        for (const one of [...all.keys()].filter(it => it === from || inside(from)(it))) {
+          all.set(to + one.slice(from.length), all.get(one));
+          all.delete(one);
+        }
       }
+      f.folders.get(to).changed = f.moment();
+      renamed(from);
+      renamed(to);
     }),
     disk_remove: says((at, count) => {
       const path = path_at(at, count);
-      if (there(path) === kinds.folder) refuse('folder');
-      f.all.delete(path);
-      f.note(path);
+      const own = there(path);
+      if (own === kinds.folder) refuse('folder');
+      if (own === kinds.link) f.links.delete(path);
+      else { f.all.delete(path); f.note(path); }
+      renamed(path);
     }),
     disk_make: says((at, count) => {
       const path = path_at(at, count);
       if (kind(path)) refuse('there');
       needs_folder(path);
-      f.folders.add(path);
+      f.add_folder(path);
+      renamed(path);
     }),
     disk_unmake: says((at, count) => {
       const path = path_at(at, count);
       there(path);
       const why = f.remove_folder(path);
       if (why) throw new Refused(why);
+      renamed(path);
     }),
     // The names of a folder as they are now. Each is a file or a folder, by the lowest two bits, and has so many bytes.
     disk_list: says((at, count) => {
-      const path = path_at(at, count);
-      if (there(path) === kinds.file) refuse('no_folder');
-      const names = [...f.names(path, true).map(one => [one, kinds.folder]), ...f.names(path, false).map(one => [one, kinds.file])];
+      const path = path_at(at, count, true);
+      if (there(path) !== kinds.folder) refuse('no_folder');
+      const named = (all, own) => f.names_in(path, all).map(one => [one, own]);
+      const names = [...named(f.folders, kinds.folder), ...named(f.all, kinds.file), ...named(f.links, kinds.link)];
       f.open.push({ names });
       return f.open.length - 1;
     }),
@@ -1014,6 +1122,7 @@ export class Program {
         to.bytes.set(this.view(from, count), own.at);
         own.at = end;
         to.count = Math.max(to.count, end);
+        f.wrote(to);
         f.note(own.path);
         return count;
       },
