@@ -223,8 +223,8 @@ The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, nat
 | Canvas program, with its font | 343,866 | 137,200 |
 
 The page of the web player loads about 33 KB compressed (81 KB raw across `index.html`, `panel.css`, `panel.js`,
-`panel.wasm` and `interface.js`), beside a compiler of 13 MB. Its interface is 307 lines of Puck in place of 45 lines of
-HTML and 97 of JavaScript, which also carry its styles and its keyboard.
+`panel.wasm` and `interface.js`), beside a compiler of 13 MB. Its interface is a [module](../src/host/web/panel/panel.puck)
+of Puck, which also carries its styles and its keyboard.
 
 A world skips its work in ticks without input or motion.
 
@@ -255,14 +255,14 @@ tracks that add up to less than 1 beside a track that the item does not span.
 
 ## 10. Library or compiler
 
-All of this is a library and a tool. The compiler needed one repair and no new language feature.
+All of this is a library and a tool. The compiler needed repairs and no new language feature.
 
 - Classes, events and models are ordinary enums and structs, so the checker already finds a missing style, an unhandled
   event and an index out of range.
 - `view` compiles for the page, the world and the tool that writes the HTML without a change.
 - A constant table of styles is read at build time by the tool and at run time by the drawn targets.
 
-The repair: `link --platform web` kept functions whose only call had been inlined. The program of the shelf fell from
+The largest repair: `link --platform web` kept functions whose only call had been inlined. The program of the shelf fell from
 92,348 to 30,110 bytes, and every other web program gets smaller too.
 
 What the compiler could add later: generating the glue that the tool writes from templates today, resolving styles that
