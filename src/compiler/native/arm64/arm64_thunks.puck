@@ -13,9 +13,11 @@ import Arm64Instructions
 import Arm64Moves
 import Conventions
 import Emitted
+import FirmwareStack
 import Integers
 import Kinds
 import Memory
+import Pages
 
 const fp: u32 = Arm64Moves.fp
 const lr: u32 = Arm64Moves.lr
@@ -61,9 +63,6 @@ const efi_unsupported: u64 = 0x8000000000000003
 const efi_error_bit: u64 = 1 << 63
 const memory_attr_guid_low: u64 = 0x4B4A40ECF4560CF6
 const memory_attr_guid_high: u64 = 0x89B1D0571DBF92A1
-const uefi_page_bytes: u64 = 4096
-const uefi_stack_pages: u64 = 4097
-const uefi_stack_bytes: u64 = uefi_stack_pages * uefi_page_bytes
 
 const fpcr: u32 = Arm64Instructions.fpcr_bits
 
@@ -315,7 +314,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, fail_unsupported)
     w.m.set_number(0, 0)
     w.m.set_number(1, efi_loader_data)
-    w.m.set_number(2, uefi_stack_pages)
+    w.m.set_number(2, FirmwareStack.pages)
     w.m.i(add_i, "fdni", [1, 3, fp, start_stack_out_at])
     w.m.i(blr, "n", [9])
     let alloc_ok = w.m.n.new_label()
@@ -347,7 +346,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, attr_failed)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 22])
     w.m.i(orr_r, "fdnm", [1, 1, zr, 21])
-    w.m.set_number(2, uefi_page_bytes)
+    w.m.set_number(2, Pages.page)
     w.m.set_number(3, efi_memory_rp)
     w.m.i(blr, "n", [9])
     w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 0]), .near, guard_done)
@@ -358,7 +357,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     // Switch sp to the top of the 16 MiB stack, clear FPCR, and call `entry`.
     w.m.i(msr, "di", [zr, fpcr])
     w.m.i(add_i, "fdni", [1, 19, sp, 0])
-    w.m.set_number(9, uefi_stack_bytes)
+    w.m.set_number(9, FirmwareStack.allocated)
     w.m.i(add_r, "fdnm", [1, 9, 21, 9])
     w.m.i(add_i, "fdni", [1, sp, 9, 0])
     w.m.i(add_i, "fdni", [1, 0, fp, start_words_at])
@@ -379,7 +378,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, fail_unsupported)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 22])
     w.m.i(orr_r, "fdnm", [1, 1, zr, 21])
-    w.m.set_number(2, uefi_page_bytes)
+    w.m.set_number(2, Pages.page)
     w.m.set_number(3, efi_memory_rp)
     w.m.i(blr, "n", [9])
     // The firmware must not get a page that it cannot read.
@@ -388,7 +387,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     w.m.read(9, 20, free_pages_at, 8, false)
     w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, fail_unsupported)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 21])
-    w.m.set_number(1, uefi_stack_pages)
+    w.m.set_number(1, FirmwareStack.pages)
     w.m.i(blr, "n", [9])
     w.m.n.jump(Arm64Instructions.made(cbnz, "fd", [1, 0]), .near, done)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 23])

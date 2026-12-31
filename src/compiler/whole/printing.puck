@@ -18,6 +18,7 @@ import Crews
 import Depths
 import Edited
 import Elffile
+import FirmwareStack
 import Guarding
 import Inspecting
 import Integers
@@ -41,9 +42,8 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-// The stack that the system itself takes on the way into a program, and the most that any thread of one is given: what
-// puckc gives its own threads and runs tests on. A program that can take more is not made. Windows is asked for what the
-// program takes. Linux gives what its user set for all programs, which is mostly far less.
+// Leave room for the system on the way into a program. The desktop limit is what the compiler gives its own
+// threads. The firmware entry allocates its own stack, independently of the system that ran the linker.
 const way_in: u64 = 1 << 16
 const most_stack: u64 = Os.deep_stack
 
@@ -240,7 +240,7 @@ positional fn deepest(p: &Press) -> u64 {
 // largest, what it takes and what most of that comes from.
 positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bool {
   let most = p.deepest()
-  let room: u64 = most_stack - way_in
+  let room: u64 = (if p.system == .uefi then FirmwareStack.bytes else most_stack) - way_in
   if most <= room { return true }
   for one in p.linked.functions.used() {
     if one.stack != most { continue }

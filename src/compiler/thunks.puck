@@ -9,10 +9,12 @@ import Assembler
 import Conventions
 import Handmade
 import Instructions
+import FirmwareStack
 import Integers
 import Kinds
 import Machine
 import Memory
+import Pages
 import Moves
 import Notes
 import Operations
@@ -260,10 +262,6 @@ const efi_memory_rp: u64 = 0x2000
 // `EFI_MEMORY_ATTRIBUTE_PROTOCOL` GUID (`f4560cf6-40ec-4b4a-a192-bf1d57d0b189`, UEFI §37.7.1).
 const memory_attr_guid_low: u64 = 0x4B4A40ECF4560CF6
 const memory_attr_guid_high: u64 = 0x89B1D0571DBF92A1
-// 16 MiB stack (`Os.deep_stack`) above one 4 KiB guard page.
-const uefi_page_bytes: u64 = 4096
-const uefi_stack_pages: u64 = 4097
-const uefi_stack_bytes: u64 = uefi_stack_pages * uefi_page_bytes
 // Frame layout from rsp in `make_start_returning` (360 bytes; with 8 pushes, rsp is 16-byte aligned at every call):
 //   0..32    shadow space for Microsoft x64 firmware calls
 //   32..48   ImageHandle, SystemTable (passed to `entry` by address)
@@ -471,7 +469,7 @@ positional fn emit_stack_alloc(e: &Handmade.Walk, refused: u32, no_stack: u32) {
   n.jump_if_so(.equal, refused)
   n.load(rcx, 0)
   n.load(rdx, efi_loader_data)
-  n.load(r8, uefi_stack_pages)
+  n.load(r8, FirmwareStack.pages)
   n.move(Notes.register(r9), Notes.Spot(disp = uefi_stack_out_at, at = .address, register = rsp), 0, false)
   n.call_register(rax)
   n.load(r8, 0)
@@ -504,7 +502,7 @@ positional fn emit_stack_alloc(e: &Handmade.Walk, refused: u32, no_stack: u32) {
   n.jump_if_so(.equal, guard_done)
   n.move(Notes.register(r15), Notes.register(rcx), 0, false)
   n.move(Notes.register(rdx), Notes.register(r14), 0, false)
-  n.load(r8, uefi_page_bytes)
+  n.load(r8, Pages.page)
   n.load(r9, efi_memory_rp)
   n.call_register(rax)
   n.load(r8, 0)
@@ -528,7 +526,7 @@ positional fn emit_stack_free(e: &Handmade.Walk) {
   n.jump_if_so(.equal, missing)
   n.move(Notes.register(rcx), Notes.register(r15), 0, false)
   n.move(Notes.register(rdx), Notes.register(r14), 0, false)
-  n.load(r8, uefi_page_bytes)
+  n.load(r8, Pages.page)
   n.load(r9, efi_memory_rp)
   n.call_register(rax)
   // A page that is still protected cannot go back into the firmware allocator.
@@ -542,7 +540,7 @@ positional fn emit_stack_free(e: &Handmade.Walk) {
   named(&e, "cmp", 8, 2, rax, r8)
   n.jump_if_so(.equal, missing)
   n.move(Notes.register(rcx), Notes.register(r14), 0, false)
-  n.load(rdx, uefi_stack_pages)
+  n.load(rdx, FirmwareStack.pages)
   n.call_register(rax)
   n.load(r8, 0)
   named(&e, "cmp", 8, 2, rax, r8)
@@ -611,7 +609,7 @@ positional fn emit_uefi_failures(e: &Handmade.Walk, no_stack: u32, say_lacks: u3
 /// does.
 ///
 /// The firmware promises the registers of SSE and at least 128 KiB of stack (§2.3.4), while all code behind this
-/// function counts on ISA 1 (`spec/abi.md` §1) and up to 16 MiB of stack (`Os.deep_stack`, including foreign firmware
+/// function counts on ISA 1 (`spec/abi.md` §1) and up to 16 MiB of stack ([FirmwareStack.bytes], including firmware
 /// calls). So before calling [entry], without any AVX instruction, it checks CPUID for every feature of ISA 1, takes
 /// 4097 pages via `BootServices->AllocatePages`, marks the lowest page `EFI_MEMORY_RP` if the firmware offers
 /// `EFI_MEMORY_ATTRIBUTE_PROTOCOL`, enables AVX in CR4 and XCR0, and switches `rsp` to the top of the new stack. Before
@@ -655,7 +653,7 @@ export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.S
     n.move(Notes.register(r12), Notes.register(rsp), 0, false)
     n.move(Notes.register(rdi), Notes.Spot(disp = uefi_words_at, at = .address, register = r12), 0, false)
     n.move(Notes.register(rax), Notes.register(r14), 0, false)
-    n.load(r8, uefi_stack_bytes)
+    n.load(r8, FirmwareStack.allocated)
     named(&e, "add", 8, 2, rax, r8)
     n.move(Notes.register(rsp), Notes.register(rax), 0, false)
     n.call(entry)
@@ -849,12 +847,12 @@ positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
           regs[rax] = 0x800000000000000E
         }
       } else if target == set_attr_fn and regs[rcx] == attr_at {
-        if regs[rdx] == fake_stack_base and regs[r8] == uefi_page_bytes and regs[r9] == efi_memory_rp {
+        if regs[rdx] == fake_stack_base and regs[r8] == Pages.page and regs[r9] == efi_memory_rp {
           s.guard_set = true
         }
         regs[rax] = 0
       } else if target == clear_attr_fn and regs[rcx] == attr_at {
-        if regs[rdx] == fake_stack_base and regs[r8] == uefi_page_bytes and regs[r9] == efi_memory_rp {
+        if regs[rdx] == fake_stack_base and regs[r8] == Pages.page and regs[r9] == efi_memory_rp {
           s.guard_cleared = not s.clear_fails
         }
         regs[rax] = if s.clear_fails then unsupported else 0
@@ -1093,8 +1091,8 @@ example {
   let ok = stack(Simulated)
   sim_run(decoded, &ok)
   ok.entry_called and not ok.used_vex_early and not ok.bad_align and ok.returned == 0 and ok.console_len == 0
-  ok.alloc_pages == uefi_stack_pages and ok.free_pages == uefi_stack_pages and ok.free_base == 0x20000000
-  ok.entry_rsp == 0x20000000 + uefi_stack_bytes and ok.guard_set and ok.guard_cleared
+  ok.alloc_pages == FirmwareStack.pages and ok.free_pages == FirmwareStack.pages and ok.free_base == 0x20000000
+  ok.entry_rsp == 0x20000000 + FirmwareStack.allocated and ok.guard_set and ok.guard_cleared
   (ok.entry_cr4 & keeps_states) == keeps_states and (ok.entry_xcr0 & required_states) == required_states
   ok.cr4 == 0x668 and ok.xcr0 == 1
 
@@ -1103,7 +1101,7 @@ example {
   stuck.guard_set and not stuck.guard_cleared and stuck.free_pages == 0 and stuck.returned == unsupported
   let kept = stack(Simulated(free_fails = true))
   sim_run(decoded, &kept)
-  kept.guard_cleared and kept.free_pages == uefi_stack_pages and kept.returned == unsupported
+  kept.guard_cleared and kept.free_pages == FirmwareStack.pages and kept.returned == unsupported
 
   // Without EFI_MEMORY_ATTRIBUTE_PROTOCOL: still allocates, switches stack, and frees without touching attributes.
   let no_attr = stack(Simulated(has_attr = false))
@@ -1111,7 +1109,7 @@ example {
   no_attr.entry_called
       and not no_attr.guard_set
       and not no_attr.guard_cleared
-      and no_attr.free_pages == uefi_stack_pages
+      and no_attr.free_pages == FirmwareStack.pages
 
   // Stack allocation failure: prints message without AVX or CR4 change and returns EFI_OUT_OF_RESOURCES.
   let oom = stack(Simulated(alloc_fails = true))
