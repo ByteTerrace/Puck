@@ -143,6 +143,7 @@ fn command(start: ptr) -> u32 {
   try_unreached(&r)
   try_recall(&r)
   try_joined(&r)
+  try_joined_through(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -1561,6 +1562,57 @@ positional fn try_joined(r: &Run) {
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
 }
 
+const joined_between: [u8] = """
+module Middle
+import Arenas
+import Lower
+export fn both(p: &Lower.Pair, a: &Arenas.Arena) -> [u8] { return Lower.first(p = &p, q = &p, a = &a) }
+
+"""
+
+const joined_top: [u8] = """
+raw module Top
+import Arenas
+import Lower
+import Middle
+struct Desk { a: Arenas.Arena p: Lower.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = Lower.Pair(x = "", y = "")
+  let v = Middle.both(p = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Desk)
+  return if start == null then last(d = &d) else 1
+}
+
+"""
+
+// The same with a module between: it is the middle one that hands the place over twice, so what it says of itself
+// hangs on the body of the lowest, and whoever keeps what a module says of its functions has to have that body in the
+// key. The top is right or wrong by what the middle one says.
+positional fn try_joined_through(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "through/top.puck")
+  let between = path(&r, "through/middle.puck")
+  let below = path(&r, "through/lower.puck")
+  let out = path(&r, "through/built.exe")
+  let kept = path(&r, "through/kept")
+  write(&r, "through/top.puck", joined_top)
+  write(&r, "through/middle.puck", joined_between)
+  write(&r, "through/lower.puck", joined_below)
+  let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a place that a module between hands over twice is linked", words, true, "")
+  let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "through/lower.puck", late)
+  let warm = said_of(&r, words)
+  let is_told = warm.code != 0 and has(warm.text, "error E019")
+  hold(&r, "  and refused once the lowest reads it behind what it puts there", is_told, warm.text)
+  let anew = path(&r, "through/anew")
+  let cold = said_of(&r, ["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", anew])
+  hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
 // A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one
 // into which the callee is written, so that the code of before must not be.
 positional fn try_recall(r: &Run) {
@@ -2672,7 +2724,8 @@ entry(start: ptr) -> u32 {
 
 """
 
-// Two constants whose code gives back each of many elements, the second one made of the first.
+// Two constant arrays that a block fills, and two whose elements each take a run of their own. The second one of each
+// pair is made of the first.
 const tables: [u8] = """
 module Tables
 const count: u32 = 49152
@@ -2686,17 +2739,20 @@ const again: [u8; count] = {
   for i in 0..count { to[i] = made[i] }
   to
 }
-export fn at(k: u32 in 0..count) -> u8 { return again[k] }
-example { at(k = 49151) == 151 }
+const few: u32 = 8192
+const turned: [u32; few] = [for i in 0..few { var all = i for j in 0..3 { all = all ^ (all << (3 + j)) } all }]
+const once_more: [u32; few] = [for i in 0..few { var all = i for j in 0..3 { all = all ^ (turned[i] >> j) } all }]
+export fn at(k: u32 in 0..count) -> u32 { return again[k] + (once_more[k % few] & 1) }
+example { at(k = 49151) >= 151 }
 """
 
-// The most MiB that the rows of the bodies may take for [tables]. They take 143 where each constant gives back what
-// ran, and 322 where it stays.
-const most_bodies: u64 = 200
+// The most MiB that the rows of the bodies may take for [tables]. They take 202 where each constant gives back what
+// ran, and 434 where it stays. Where the code of the first two hands out each element, they take 303.
+const most_bodies: u64 = 250
 
-// The same for what reading and proving work in: 421 where the drafts of a constant go behind it, and 558 where those
-// of the first one stay beside those of the second.
-const most_work: u64 = 490
+// The same for what reading and proving work in: 202 where the drafts of a constant go behind it, and 362 where those
+// of the first ones stay beside those of the last. Where the code of the first two hands out each element, it is 421.
+const most_work: u64 = 280
 
 // The most whole MiB that `--memory` tells of [purpose] in [text], or `none` where it tells nothing of it.
 positional fn told_memory(text: [u8], purpose: [u8]) -> u64? {

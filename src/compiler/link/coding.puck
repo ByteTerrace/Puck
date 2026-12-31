@@ -337,6 +337,12 @@ export positional fn other(
       told.write("ABI03 Foreign callers must pass and return vectors by pointer")
       return false
     }
+    if f.inbound == .c and not goal.executable {
+      told.write("E008 Function `")
+      told.write(called[first_name])
+      told.write("` has a body under `foreign c`, and an image runs on each system: only a program knows who calls it")
+      return false
+    }
     s.convention = if f.inbound == .c then goal.platform else f.inbound
     Targets.inbound(which, &s, first_name, &from, &out)
   } else if Routines.is_one(name = name) {
@@ -577,4 +583,36 @@ example {
   places(false, .width, 10) == 1
   places(false, .usual, (1 << 32) | (10 << 16)) == 0
   places(false, .guessed, 0) == 0
+}
+
+const inbound_c_module: [u8] = """
+module m
+
+fn @cb(%a: u64) -> (u64) effect node inbound c {
+  return %a
+}
+
+"""
+
+// A body under `foreign c` is resolved to the program's platform in an executable and refused with E008 in an image.
+example {
+  let b = stack(Bench)
+  b.working.over(stack([u8; 1 << 19]))
+  b.emitting.over(stack([u8; 1 << 18]))
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&own.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = inbound_c_module, to = &m, told = &told, from = &room.from)
+  let names = CodeNames.index(&room, &m)
+  let made = stack(Linked.Fresh)
+  not other(&b, &m, names, "in cb", Linked.Goal(platform = .win64, executable = false), .x64, "", &made, &told)
+  Texts.starts_with(text = told.shortened(), front = "E008 ")
+  told.clear()
+  other(&b, &m, names, "in cb", Linked.Goal(platform = .win64, executable = true), .x64, "", &made, &told)
+  length(made.bytes) > 0
+  other(&b, &m, names, "in cb", Linked.Goal(platform = .sysv, executable = true), .arm64, "", &made, &told)
+  length(made.bytes) > 0
 }

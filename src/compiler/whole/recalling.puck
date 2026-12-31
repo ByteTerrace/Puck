@@ -116,6 +116,8 @@ export positional fn stamp(
     put(&room, &said, f.ranks)
     put_converts(&c, &room, &said, f.converts)
     put(&room, &said, f.payloads)
+    put(&room, &said, f.buries_secret)
+    put(&room, &said, f.buries_view)
     put_types(&c, &read, &said, f.instances)
     put(&room, &said, f.again)
     put(&room, &said, f.unsure)
@@ -239,6 +241,16 @@ export struct Read {
   digests: Lists.List(u8)
 }
 
+/// Makes [k] ready for the keys of a module. Returns `false` if the system gives no memory. [end] gives that back.
+export positional fn begin(k: &Keys, by: &Pages.System) -> bool {
+  if not k.arena.open(by = &by, first = 1 << 24) { return false }
+  k.arena.count_as(u32(Purposes.Purpose.reading))
+  k.read.room.open(&k.arena.source)
+  return true
+}
+
+export positional fn end(k: &Keys) { k.arena.close() }
+
 /// Whether the memory check of the function [at] can walk the body of one that it calls, with two parameters as one
 /// place (`walk_joined` in [Lifetimes]). Whether it does hangs on what the arguments are. This says it of each call
 /// where that could matter by the summary of the callee, so of more than those, and of no fewer: that check asks the
@@ -256,16 +268,6 @@ export positional fn can_join(c: &Writing.Writer, at: u32) -> bool {
   }
   return false
 }
-
-/// Makes [k] ready for the keys of a module. Returns `false` if the system gives no memory. [end] gives that back.
-export positional fn begin(k: &Keys, by: &Pages.System) -> bool {
-  if not k.arena.open(by = &by, first = 1 << 24) { return false }
-  k.arena.count_as(u32(Purposes.Purpose.reading))
-  k.read.room.open(&k.arena.source)
-  return true
-}
-
-export positional fn end(k: &Keys) { k.arena.close() }
 
 /// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
 /// source has. It is to be made before the function is proved, which notes in its steps what it found.
@@ -314,11 +316,8 @@ const second_seed: u64 = 0x13198A2E03707344
 
 /// The digest of the type [type] by all that its row and its runs say, and by no number that another program would give
 /// it: nothing for none. A type is made of types that were there before it, so this comes to an end.
-export positional fn type_digest(
-  t: &Types.Table,
-  r: &Read,
-  type: u32,
-) -> [u8] depth Types.most_deep + 1 bound greatest(u32) {
+export positional fn type_digest(t: &Types.Table, r: &Read, type: u32) -> [u8] depth Types.most_deep
+    + 1 bound greatest(u32) {
   if type == 0 { return "" }
   if let at = r.types.get(type) { return r.digests.used()[at..sat(at + 32)] else "" }
   let row = t.row(type)

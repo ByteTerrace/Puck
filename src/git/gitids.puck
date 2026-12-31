@@ -1,0 +1,187 @@
+/// The names of what Git keeps: the digest of an object's kind, size and bytes. A repository names all of its objects
+/// by SHA-1 or all by SHA-256, which was settled when it was made ([Naming]).
+///
+///     let id = stack([u8; GitIds.most_bytes])
+///     let own = GitIds.of(.sha1, .commit, text) else { return refuse(.forged) }
+///
+/// An [Id] is one number, whose first byte is the highest. So ids compare, sort and serve as keys as they are, in the
+/// order that Git has them.
+module GitIds
+import Sha1
+import Sha256
+import Texts
+import Views
+
+/// How a repository names its objects.
+export enum Naming: u32 {
+  sha1 = 1       /// `sha1`: 20 bytes. New repositories have it unless someone asks for the other one.
+  sha256 = 2     /// `sha256`: 32 bytes.
+}
+
+/// What an object is. The numbers are those of a pack.
+export enum Kind: u32 {
+  none = 0
+  commit = 1
+  tree = 2
+  blob = 3       /// The bytes of a file.
+  tag = 4        /// A tag that has a text of its own.
+}
+
+/// The name of an object. The bytes of a short name are the highest ones of [number], and the others are zero. The name
+/// zero is that of nothing.
+export struct Id { number: u256 = 0 }
+
+/// The most bytes that a name has, and the most digits.
+export const most_bytes: u32 = 32
+export const most_digits: u32 = 2 * most_bytes
+
+/// Returns the bytes of a name.
+export positional fn bytes_of(naming: Naming) -> u32 in 20..=most_bytes { return if naming == .sha1 then 20 else 32 }
+
+/// Returns whether [id] names nothing.
+export positional fn is_nothing(id: Id) -> bool { return id.number == 0 }
+
+/// Returns whether [a] comes before [b].
+export positional fn is_before(a: Id, b: Id) -> bool { return a.number < b.number }
+
+/// Reads the name at the start of [bytes], which has at least as many as [bytes_of] says.
+export positional fn read(bytes: [u8], naming: Naming) -> Id where length(bytes) >= 20 {
+  let high = (u256(bswap(load(u64, bytes))) << 192) | (u256(bswap(load(u64, bytes[8..]))) << 128)
+  if naming == .sha256 and length(bytes) >= 32 {
+    let low = (u128(bswap(load(u64, bytes[16..]))) << 64) | bswap(load(u64, bytes[24..]))
+    return Id(number = high | low)
+  }
+  return Id(number = high | (u256(bswap(load(u32, bytes[16..]))) << 96))
+}
+
+/// Writes the bytes of [id] to the start of [to].
+export positional fn write(id: Id, naming: Naming, to: &[u8]) where length(to) >= 32 {
+  store(u64, to, bswap(wrap(u64(id.number >> 192))))
+  store(u64, to[8..], bswap(wrap(u64(id.number >> 128))))
+  if naming == .sha256 {
+    store(u64, to[16..], bswap(wrap(u64(id.number >> 64))))
+    store(u64, to[24..], bswap(wrap(u64(id.number))))
+  } else {
+    store(u32, to[16..], bswap(wrap(u32(id.number >> 96))))
+  }
+}
+
+/// Returns the name that the hexadecimal digits [text] are, or `none` if they are not those of a whole name.
+export positional fn parse(text: [u8], naming: Naming) -> Id? {
+  let bytes = stack([u8; most_bytes])
+  let own = bytes[0..bytes_of(naming)]
+  if length(text) != 2 * length(own) or not Texts.read_hex(text = text, to = &own) { return none }
+  return read(bytes, naming)
+}
+
+/// Returns the digits of [id] in [to].
+export positional fn digits(id: Id, naming: Naming, to: &[u8; most_digits]) -> [u8] {
+  let bytes = stack([u8; most_bytes])
+  write(id, naming, bytes)
+  let w = stack(Texts.Writer(to = to))
+  w.write_hex(bytes[0..bytes_of(naming)])
+  return w.shortened()
+}
+
+/// Returns the word that Git has for [kind] in front of an object.
+export positional fn word_of(kind: Kind) -> [u8] {
+  return match kind {
+    commit { "commit" }
+    tree { "tree" }
+    blob { "blob" }
+    tag { "tag" }
+    else { "" }
+  }
+}
+
+/// Returns the kind that [word] stands for.
+export positional fn kind_of(word: [u8]) -> Kind {
+  for kind in stack([Kind.blob, .tree, .commit, .tag]) { if word_of(kind) == word { return kind } }
+  return .none
+}
+
+/// The most bytes of what stands in front of an object where it gets its name.
+export const most_head: u32 = 32
+
+/// Returns what stands in front of an object of [kind] with [count] bytes: `blob 12` and a zero.
+export positional fn head_of(kind: Kind, count: u64, to: &[u8; most_head]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(word_of(kind))
+  w.write(" ")
+  w.write_number(count)
+  w.write("\0")
+  return w.shortened()
+}
+
+/// Makes a name out of bytes that come in pieces.
+export struct Namer {
+  naming: Naming = .sha1
+  short: Sha1.Hasher
+  long: Sha256.Hasher(u8)
+}
+
+/// Begins a name of [naming].
+export positional fn begin(n: &Namer, naming: Naming) {
+  n.naming = naming
+  if naming == .sha1 { n.short.begin() } else { Sha256.begin(h = &n.long) }
+}
+
+/// Puts [bytes] behind what [n] was given.
+export positional fn feed(n: &Namer, bytes: [u8]) {
+  if n.naming == .sha1 { n.short.update(bytes) } else { n.long.update(bytes) }
+}
+
+/// Returns the name of what [n] was given, or `none` if somebody made the bytes so that others get the same name
+/// (`Sha1Collisions`).
+export positional fn finish(n: &Namer) -> Id? {
+  let out = stack([u8; most_bytes])
+  if n.naming == .sha256 {
+    n.long.finish(out)
+    return read(out, .sha256)
+  }
+  if not n.short.finish(out[0..Sha1.digest_bytes]) { return none }
+  return read(out, .sha1)
+}
+
+/// Returns the name of the object that [whole] is with its head, or the name of nothing as [finish] does.
+export positional fn of_whole(naming: Naming, whole: [u8]) -> Id {
+  let n = stack(Namer)
+  n.begin(naming)
+  n.feed(whole)
+  return n.finish() else Id()
+}
+
+/// Returns the name of the object of [kind] that [bytes] are, or `none` as [finish] does.
+export positional fn of(naming: Naming, kind: Kind, bytes: [u8]) -> Id? {
+  let n = stack(Namer)
+  n.begin(naming)
+  n.feed(head_of(kind, length(bytes), stack([u8; most_head])))
+  n.feed(bytes)
+  return n.finish()
+}
+
+// `git hash-object` says these, with `--object-format=sha256` for the second.
+example {
+  let to = stack([u8; most_digits])
+  digits(of(.sha1, .blob, "hello\n") else Id(), .sha1, to) == "ce013625030ba8dba906f756967f9e9ca394464a"
+  digits(
+    of(.sha256, .blob, "hello\n") else Id(),
+    .sha256,
+    to,
+  ) == "2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4"
+  digits(of(.sha1, .tree, "") else Id(), .sha1, to) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+}
+
+example {
+  kind_of("tag") == .tag and kind_of("blobs") == .none and kind_of("") == .none
+  let one = parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha1) else Id()
+  let other = parse("ce013625030ba8dba906f756967f9e9ca394464b", .sha1) else Id()
+  is_before(one, other) and not is_before(other, one) and not is_nothing(one)
+  parse("ce013625030ba8dba906f756967f9e9ca394464", .sha1) == none
+  parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha256) == none
+  parse("CE013625030BA8DBA906F756967F9E9CA394464A", .sha1) == none
+}
+
+workload name(count: u32 in 200..=4000) {
+  let _ = of(.sha1, .blob, stack([u8; 4000])[0..count])
+}

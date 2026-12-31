@@ -320,7 +320,7 @@ positional fn held(
     begun = null,
     stopped = null,
     ended = null,
-    seconds = 0,
+    most = none,
     quiet = true,
   ))
   if Performing.play_watched(&m, words.used(), &told, if watcher == null then address(silent) else watcher) != 0 {

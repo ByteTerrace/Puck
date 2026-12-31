@@ -9,10 +9,12 @@ import Assembler
 import Conventions
 import Handmade
 import Instructions
+import FirmwareStack
 import Integers
 import Kinds
 import Machine
 import Memory
+import Pages
 import Moves
 import Notes
 import Operations
@@ -32,7 +34,13 @@ const first_kept: u8 = 6
 const kept_vectors = 10
 const control_room = 16
 const r8: u8 = 8
+const r9: u8 = 9
+const r10: u8 = 10
 const r11: u8 = 11
+const r12: u8 = 12
+const r13: u8 = 13
+const r14: u8 = 14
+const r15: u8 = 15
 const most: u32 in 0..=4096 = 4096
 
 // The rounding and the masks that code of this language runs with (MXCSR).
@@ -206,91 +214,836 @@ export fn make_start(windows: bool, entry: u32, exit: u32, made: &Handmade.Code,
   if not fits { made.fault = .room }
 }
 
-// What CPUID leaf 1 says in ecx of a processor that has XSAVE and AVX (Intel SDM Vol. 2, CPUID, Table 3-10), the bit
-// OSXSAVE of CR4 (Vol. 3 §2.5), and the states of XCR0 that code of this language uses where the processor has them:
-// x87, SSE, AVX, and the three of AVX-512 (Vol. 1 §13.3).
-const has_vectors: u64 = (1 << 26) | (1 << 28)
+// What CPUID says of a processor with all that ISA 1 needs (`spec/abi.md` §1; Intel SDM Vol. 2, CPUID; AMD CPUID
+// Specification). In UEFI at ring 0 before CR4.OSXSAVE is set, CPUID.1:ECX[26] (XSAVE) stands in place of OSXSAVE.
+// Leaf 1 ecx: SSE3 (0), PCLMULQDQ (1), SSSE3 (9), FMA (12), CMPXCHG16B (13), SSE4.1 (19), SSE4.2 (20), MOVBE (22),
+// POPCNT (23), AES (25), XSAVE (26), AVX (28), F16C (29).
+// Leaf 7 subleaf 0 ebx: BMI1 (3), AVX2 (5), BMI2 (8), ADX (19).
+// Extended leaf 0x80000001 ecx: LAHF/SAHF (0), LZCNT (5).
+const isa1_leaf1_ecx: u64 = (1 << 0)
+    | (1 << 1)
+    | (1 << 9)
+    | (1 << 12)
+    | (1 << 13)
+    | (1 << 19)
+    | (1 << 20)
+    | (1 << 22)
+    | (1 << 23)
+    | (1 << 25)
+    | (1 << 26)
+    | (1 << 28)
+    | (1 << 29)
+const isa1_leaf7_ebx: u64 = (1 << 3) | (1 << 5) | (1 << 8) | (1 << 19)
+const isa1_ext1_ecx: u64 = (1 << 0) | (1 << 5)
+const cpuid_extended: u64 = 0x80000000
+const cpuid_extended_features: u64 = 0x80000001
+// The bit OSXSAVE of CR4 (Intel SDM Vol. 3 §2.5), the states of XCR0 that ISA 1 needs (x87, SSE, AVX: bits 0 to 2),
+// and all states that code of this language uses where the processor has them (also AVX-512, bits 5 to 7; Vol. 1 §13.3).
 const keeps_states: u64 = 1 << 18
+const required_states: u64 = 0x07
 const states: u64 = 0xE7
-// `EFI_UNSUPPORTED` (UEFI 2.11 appendix D).
+// `EFI_UNSUPPORTED`, `EFI_OUT_OF_RESOURCES` and the error bit of `EFI_STATUS` (UEFI 2.11 appendix D).
 const unsupported: u64 = 0x8000000000000003
+const out_of_resources: u64 = 0x8000000000000009
+const efi_error_bit: u64 = 1 << 63
+// Offsets in `EFI_SYSTEM_TABLE` (UEFI 2.11 §4.3.1), `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL` (§12.4), `EFI_BOOT_SERVICES`
+// (§4.4) and `EFI_MEMORY_ATTRIBUTE_PROTOCOL` (§37.7.1).
+const console_out_at: i32 = 64
+const boot_services_at: i32 = 96
+const output_string_at: i32 = 8
+const allocate_pages_at: i32 = 40
+const free_pages_at: i32 = 48
+const locate_protocol_at: i32 = 320
+const set_memory_attributes_at: i32 = 8
+const clear_memory_attributes_at: i32 = 16
+// `AllocateAnyPages` (0), `EfiLoaderData` (2), `EFI_MEMORY_RP` (0x2000; UEFI §7.2.3).
+const efi_loader_data: u64 = 2
+const efi_memory_rp: u64 = 0x2000
+// `EFI_MEMORY_ATTRIBUTE_PROTOCOL` GUID (`f4560cf6-40ec-4b4a-a192-bf1d57d0b189`, UEFI §37.7.1).
+const memory_attr_guid_low: u64 = 0x4B4A40ECF4560CF6
+const memory_attr_guid_high: u64 = 0x89B1D0571DBF92A1
+// Frame layout from rsp in `make_start_returning` (360 bytes; with 8 pushes, rsp is 16-byte aligned at every call):
+//   0..32    shadow space for Microsoft x64 firmware calls
+//   32..48   ImageHandle, SystemTable (passed to `entry` by address)
+//   48..208  ten vector registers xmm6..xmm15
+//   208..224 MXCSR saved and target
+//   224..248 saved CR4, saved XCR0, stack base out-param
+//   248..264 NUL-padded ASCII feature name (r10, r11) / EFI_MEMORY_ATTRIBUTE_PROTOCOL GUID
+//   264..344 UTF-16LE console line ("puck: CPU lacks <name>\r\n\0")
+//   344..360 attr protocol out-param, entry result
+const uefi_words_at: i32 = 32
+const uefi_vectors_at: u32 = 48
+const uefi_control_at: i32 = 208
+const uefi_kept_at: i32 = 224
+const uefi_stack_out_at: i32 = 240
+const uefi_name_at: i32 = 248
+const uefi_message_at: i32 = 264
+const uefi_attr_out_at: i32 = 344
+const uefi_result_at: i32 = 352
+const uefi_frame_bytes: u32 = 360
+
+// Packs up to eight ASCII bytes of [text] starting at [at] into a `u64`, low byte first, NUL-padded.
+positional fn pack_ascii(text: [u8], at: u64) -> u64 {
+  var word: u64 = 0
+  for k in 0..8u64 {
+    let c = text[at + k] else 0
+    word = word | (u64(c) << (8 * k))
+  }
+  return word
+}
+
+// Packs four ASCII bytes of [text] starting at [at] as four UTF-16LE code units in a `u64`.
+positional fn pack_utf16(text: [u8], at: u64) -> u64 {
+  var word: u64 = 0
+  for k in 0..4u64 {
+    let c = text[at + k] else 0
+    word = word | (u64(c) << (16 * k))
+  }
+  return word
+}
+
+// A CPUID bit and the name printed if the processor lacks it (matching `src/std/cpu.puck`).
+positional struct FeatureBit { bit: u32 name: [u8] }
+
+const leaf1_bits: [FeatureBit] = [
+  (1, "PCLMULQDQ"),
+  (25, "AES"),
+  (0, "SSE3"),
+  (9, "SSSE3"),
+  (12, "FMA"),
+  (13, "CMPXCHG16B"),
+  (19, "SSE4.1"),
+  (20, "SSE4.2"),
+  (22, "MOVBE"),
+  (23, "POPCNT"),
+  (26, "XSAVE"),
+  (28, "AVX"),
+  (29, "F16C")
+]
+
+const leaf7_bits: [FeatureBit] = [(3, "BMI1"), (5, "AVX2"), (8, "BMI2"), (19, "ADX")]
+
+const ext1_bits: [FeatureBit] = [(0, "LAHF/SAHF"), (5, "LZCNT")]
+
+// Emits a jump to [say_lacks] with [name] packed as NUL-padded ASCII in r10 and r11.
+positional fn jump_lacks(e: &Handmade.Walk, name: [u8], say_lacks: u32) {
+  let n = &e.notes
+  n.load(r10, pack_ascii(name, 0))
+  n.load(r11, pack_ascii(name, 8))
+  n.jump(say_lacks)
+}
+
+// Emits the fast-path mask check for [mask] in [reg]; returns the label to bind after the per-bit fallback checks.
+positional fn begin_feature_check(e: &Handmade.Walk, reg: u8, mask: u64) -> u32 {
+  let n = &e.notes
+  let ok = n.new_label()
+  n.move(Notes.register(r8), Notes.register(reg), 0, false)
+  n.load(r10, mask)
+  named(&e, "and", 4, 2, r8, r10)
+  named(&e, "cmp", 4, 2, r8, r10)
+  n.jump_if_so(.equal, ok)
+  return ok
+}
+
+// Emits a single feature bit check against [reg]; if clear, jumps to [say_lacks] with [one.name].
+positional fn check_feature_bit(e: &Handmade.Walk, reg: u8, one: FeatureBit, say_lacks: u32) {
+  let n = &e.notes
+  let next = n.new_label()
+  n.move(Notes.register(r8), Notes.register(reg), 0, false)
+  n.load(r10, 1u64 << (one.bit & 31))
+  named(&e, "and", 4, 2, r8, r10)
+  named(&e, "cmp", 4, 2, r8, r10)
+  n.jump_if_so(.equal, next)
+  jump_lacks(&e, one.name, say_lacks)
+  n.bind(next, 0)
+}
+
+// Checks CPUID leaves 0, 1, 7, 0x80000000, 0x80000001 and 13 for all ISA 1 features (using XSAVE before CR4 setup);
+// on success leaves the supported XCR0 mask in r12, otherwise jumps to [say_lacks] with the missing name in r10/r11.
+positional fn emit_isa1_check(e: &Handmade.Walk, say_lacks: u32) {
+  let n = &e.notes
+  // Leaf 0: highest basic leaf in eax, saved in r9.
+  n.load(rax, 0)
+  n.load(rcx, 0)
+  named(&e, "cpuid", 4, 0, 0, 0)
+  n.move(Notes.register(r9), Notes.register(rax), 0, false)
+  let has_leaf1 = n.new_label()
+  n.load(r8, 1)
+  named(&e, "cmp", 4, 2, r9, r8)
+  n.jump_if_so(.above_or_equal, has_leaf1)
+  jump_lacks(&e, "PCLMULQDQ", say_lacks)
+  n.bind(has_leaf1, 0)
+  // Leaf 1: ecx features of ISA 1 (including XSAVE and AVX).
+  n.load(rax, 1)
+  n.load(rcx, 0)
+  named(&e, "cpuid", 4, 0, 0, 0)
+  let ok1 = begin_feature_check(&e, rcx, isa1_leaf1_ecx)
+  for one in leaf1_bits { check_feature_bit(&e, rcx, one, say_lacks) }
+  n.bind(ok1, 0)
+  // Leaf 7, subleaf 0: ebx has BMI1, AVX2, BMI2 and ADX.
+  let has_leaf7 = n.new_label()
+  n.load(r8, 7)
+  named(&e, "cmp", 4, 2, r9, r8)
+  n.jump_if_so(.above_or_equal, has_leaf7)
+  jump_lacks(&e, "BMI1", say_lacks)
+  n.bind(has_leaf7, 0)
+  n.load(rax, 7)
+  n.load(rcx, 0)
+  named(&e, "cpuid", 4, 0, 0, 0)
+  let ok7 = begin_feature_check(&e, rbx, isa1_leaf7_ebx)
+  for one in leaf7_bits { check_feature_bit(&e, rbx, one, say_lacks) }
+  n.bind(ok7, 0)
+  // Extended leaf 0x80000000: highest extended leaf, then 0x80000001 ecx for LAHF/SAHF and LZCNT.
+  n.load(rax, cpuid_extended)
+  n.load(rcx, 0)
+  named(&e, "cpuid", 4, 0, 0, 0)
+  let has_ext1 = n.new_label()
+  n.load(r8, cpuid_extended_features)
+  named(&e, "cmp", 4, 2, rax, r8)
+  n.jump_if_so(.above_or_equal, has_ext1)
+  jump_lacks(&e, "LAHF/SAHF", say_lacks)
+  n.bind(has_ext1, 0)
+  n.load(rax, cpuid_extended_features)
+  n.load(rcx, 0)
+  named(&e, "cpuid", 4, 0, 0, 0)
+  let ok_ext = begin_feature_check(&e, rcx, isa1_ext1_ecx)
+  for one in ext1_bits { check_feature_bit(&e, rcx, one, say_lacks) }
+  n.bind(ok_ext, 0)
+  // Leaf 13, subleaf 0: eax reports supported XCR0 states. Require x87, SSE and AVX before touching CR4.
+  let has_leaf13 = n.new_label()
+  n.load(r8, 13)
+  named(&e, "cmp", 4, 2, r9, r8)
+  n.jump_if_so(.above_or_equal, has_leaf13)
+  jump_lacks(&e, "AVX state", say_lacks)
+  n.bind(has_leaf13, 0)
+  n.load(rax, 13)
+  n.load(rcx, 0)
+  named(&e, "cpuid", 4, 0, 0, 0)
+  n.move(Notes.register(r9), Notes.register(rax), 0, false)
+  let has_avx_state = n.new_label()
+  n.load(r8, required_states)
+  named(&e, "and", 4, 2, rax, r8)
+  named(&e, "cmp", 4, 2, rax, r8)
+  n.jump_if_so(.equal, has_avx_state)
+  jump_lacks(&e, "AVX state", say_lacks)
+  n.bind(has_avx_state, 0)
+  n.load(r8, states)
+  named(&e, "and", 4, 2, r9, r8)
+  // Keep the supported XCR0 mask in r12 across the firmware calls below (r12 is callee-saved).
+  n.move(Notes.register(r12), Notes.register(r9), 0, false)
+}
+
+// Writes the NUL-terminated UTF-16LE string at `[rsp + uefi_message_at]` via `SystemTable->ConOut->OutputString` if all
+// pointers are non-null.
+positional fn emit_console_print(e: &Handmade.Walk) {
+  let n = &e.notes
+  let skip = n.new_label()
+  n.load(r8, 0)
+  n.move(Notes.register(rax), Notes.slot(rsp, uefi_words_at + 8, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, skip)
+  n.move(Notes.register(rcx), Notes.slot(rax, console_out_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rcx, r8)
+  n.jump_if_so(.equal, skip)
+  n.move(Notes.register(rax), Notes.slot(rcx, output_string_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, skip)
+  n.move(Notes.register(rdx), Notes.Spot(disp = uefi_message_at, at = .address, register = rsp), 0, false)
+  n.call_register(rax)
+  n.bind(skip, 0)
+}
+
+// Allocates 4097 pages via `BootServices->AllocatePages` into r14 (keeping `BootServices` in r13) and marks the lowest
+// page `EFI_MEMORY_RP` if `EFI_MEMORY_ATTRIBUTE_PROTOCOL` is available (keeping its pointer in r15, or 0).
+positional fn emit_stack_alloc(e: &Handmade.Walk, refused: u32, no_stack: u32) {
+  let n = &e.notes
+  n.load(r8, 0)
+  n.move(Notes.register(rax), Notes.slot(rsp, uefi_words_at + 8, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, refused)
+  n.move(Notes.register(r13), Notes.slot(rax, boot_services_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, r13, r8)
+  n.jump_if_so(.equal, refused)
+  n.move(Notes.register(rax), Notes.slot(r13, allocate_pages_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, refused)
+  n.load(rcx, 0)
+  n.load(rdx, efi_loader_data)
+  n.load(r8, FirmwareStack.pages)
+  n.move(Notes.register(r9), Notes.Spot(disp = uefi_stack_out_at, at = .address, register = rsp), 0, false)
+  n.call_register(rax)
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.unequal, no_stack)
+  n.move(Notes.register(r14), Notes.slot(rsp, uefi_stack_out_at, 1), 0, false)
+  // Mark the lowest page EFI_MEMORY_RP if EFI_MEMORY_ATTRIBUTE_PROTOCOL is available; keep its pointer in r15.
+  let guard_done = n.new_label()
+  n.load(r15, 0)
+  n.move(Notes.register(rax), Notes.slot(r13, locate_protocol_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, guard_done)
+  n.load(rcx, memory_attr_guid_low)
+  n.move(Notes.slot(rsp, uefi_name_at, 1), Notes.register(rcx), 0, false)
+  n.load(rcx, memory_attr_guid_high)
+  n.move(Notes.slot(rsp, uefi_name_at + 8, 1), Notes.register(rcx), 0, false)
+  n.move(Notes.slot(rsp, uefi_attr_out_at, 1), Notes.register(r15), 0, false)
+  n.move(Notes.register(rcx), Notes.Spot(disp = uefi_name_at, at = .address, register = rsp), 0, false)
+  n.load(rdx, 0)
+  n.move(Notes.register(r8), Notes.Spot(disp = uefi_attr_out_at, at = .address, register = rsp), 0, false)
+  n.call_register(rax)
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.unequal, guard_done)
+  n.move(Notes.register(rcx), Notes.slot(rsp, uefi_attr_out_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rcx, r8)
+  n.jump_if_so(.equal, guard_done)
+  n.move(Notes.register(rax), Notes.slot(rcx, set_memory_attributes_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, guard_done)
+  n.move(Notes.register(r15), Notes.register(rcx), 0, false)
+  n.move(Notes.register(rdx), Notes.register(r14), 0, false)
+  n.load(r8, Pages.page)
+  n.load(r9, efi_memory_rp)
+  n.call_register(rax)
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, guard_done)
+  n.load(r15, 0)
+  n.bind(guard_done, 0)
+}
+
+// Clears `EFI_MEMORY_RP` if r15 is non-null and frees the 4097 pages at r14 via `BootServices` (r13).
+positional fn emit_stack_free(e: &Handmade.Walk) {
+  let n = &e.notes
+  let missing = n.new_label()
+  let failed = n.new_label()
+  let clear_done = n.new_label()
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, r15, r8)
+  n.jump_if_so(.equal, clear_done)
+  n.move(Notes.register(rax), Notes.slot(r15, clear_memory_attributes_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, missing)
+  n.move(Notes.register(rcx), Notes.register(r15), 0, false)
+  n.move(Notes.register(rdx), Notes.register(r14), 0, false)
+  n.load(r8, Pages.page)
+  n.load(r9, efi_memory_rp)
+  n.call_register(rax)
+  // A page that is still protected cannot go back into the firmware allocator.
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.unequal, failed)
+  n.bind(clear_done, 0)
+  let free_done = n.new_label()
+  n.load(r8, 0)
+  n.move(Notes.register(rax), Notes.slot(r13, free_pages_at, 1), 0, false)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, missing)
+  n.move(Notes.register(rcx), Notes.register(r14), 0, false)
+  n.load(rdx, FirmwareStack.pages)
+  n.call_register(rax)
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, free_done)
+  n.jump(failed)
+  n.bind(missing, 0)
+  n.load(rax, unsupported)
+  n.bind(failed, 0)
+  n.move(Notes.slot(rsp, uefi_result_at, 1), Notes.register(rax), 0, false)
+  n.bind(free_done, 0)
+}
+
+// Emits the error paths for stack OOM and missing ISA 1 features, writing one UTF-16LE line to `ConOut`.
+positional fn emit_uefi_failures(e: &Handmade.Walk, no_stack: u32, say_lacks: u32, refused: u32, done: u32) {
+  let n = &e.notes
+  // Stack allocation failed: report via ConOut->OutputString and return the error status.
+  n.bind(no_stack, 0)
+  n.load(r8, efi_error_bit)
+  named(&e, "or", 8, 2, rax, r8)
+  n.move(Notes.slot(rsp, uefi_result_at, 1), Notes.register(rax), 0, false)
+  let oom_text: [u8] = "puck: out of memory for stack\r\n\0"
+  for k in 0..8u64 {
+    n.load(rax, pack_utf16(oom_text, 4 * k))
+    n.move(Notes.slot(rsp, uefi_message_at + i32(8 * k), 1), Notes.register(rax), 0, false)
+  }
+  emit_console_print(&e)
+  n.move(Notes.register(rax), Notes.slot(rsp, uefi_result_at, 1), 0, false)
+  n.jump(done)
+  // Refused: build "puck: CPU lacks <name>\r\n\0" in UTF-16LE on the stack and write it by ConOut->OutputString.
+  n.bind(say_lacks, 0)
+  n.move(Notes.slot(rsp, uefi_name_at, 1), Notes.register(r10), 0, false)
+  n.move(Notes.slot(rsp, uefi_name_at + 8, 1), Notes.register(r11), 0, false)
+  let prefix: [u8] = "puck: CPU lacks "
+  for k in 0..4u64 {
+    n.load(rax, pack_utf16(prefix, 4 * k))
+    n.move(Notes.slot(rsp, uefi_message_at + i32(8 * k), 1), Notes.register(rax), 0, false)
+  }
+  n.move(Notes.register(rsi), Notes.Spot(disp = uefi_name_at, at = .address, register = rsp), 0, false)
+  n.move(Notes.register(rdi), Notes.Spot(disp = uefi_message_at + 32, at = .address, register = rsp), 0, false)
+  let widen_loop = n.new_label()
+  let widen_done = n.new_label()
+  n.load(r8, 0)
+  n.load(r9, 1)
+  n.load(r10, 2)
+  n.bind(widen_loop, 0)
+  n.extend(rax, Notes.slot(rsi, 0, 1), 1, false)
+  named(&e, "cmp", 4, 2, rax, r8)
+  n.jump_if_so(.equal, widen_done)
+  n.add(Assembler.Note(row = Notes.mov, size = 2, a = Assembler.memory, b = rax, count = 2, base = rdi))
+  named(&e, "add", 8, 2, rsi, r9)
+  named(&e, "add", 8, 2, rdi, r10)
+  n.jump(widen_loop)
+  n.bind(widen_done, 0)
+  // "\r\n\0\0" in UTF-16LE.
+  n.load(rax, 0x00000000000A000D)
+  n.move(Notes.slot(rdi, 0, 1), Notes.register(rax), 0, false)
+  emit_console_print(&e)
+  n.bind(refused, 0)
+  n.load(rax, unsupported)
+}
 
 /// Makes the function with which an application of UEFI starts on x86-64. The firmware calls it as Windows calls a
 /// function, with the handle of the image and the address of the system table (UEFI 2.11 §4.1.1). It gives [entry] the
-/// address of these two words, and returns to the firmware what that returns. It keeps what the firmware counts on as
-/// an inbound thunk does.
+/// address of these two words, and returns to the firmware `0` (`EFI_SUCCESS`) if that returns `0` or an `EFI_ERROR`
+/// with bit 63 set (`0x8000000000000000 | code`) otherwise. It keeps what the firmware counts on as an inbound thunk
+/// does.
 ///
-/// The firmware promises the registers of SSE and no more (§2.3.4), and all code of this language behind this function
-/// counts on AVX. So it turns the states of AVX on in CR4 and XCR0 as a system does, which it may at ring 0, and puts
-/// both back before it returns. On a processor without them it returns `EFI_UNSUPPORTED`.
+/// The firmware promises the registers of SSE and at least 128 KiB of stack (§2.3.4), while all code behind this
+/// function counts on ISA 1 (`spec/abi.md` §1) and up to 16 MiB of stack ([FirmwareStack.bytes], including firmware
+/// calls). So before calling [entry], without any AVX instruction, it checks CPUID for every feature of ISA 1, takes
+/// 4097 pages via `BootServices->AllocatePages`, marks the lowest page `EFI_MEMORY_RP` if the firmware offers
+/// `EFI_MEMORY_ATTRIBUTE_PROTOCOL`, enables AVX in CR4 and XCR0, and switches `rsp` to the top of the new stack. Before
+/// returning it switches back, restores XCR0 and CR4, clears `EFI_MEMORY_RP` if set, and frees the pages. On a
+/// processor that lacks a feature it writes one line naming that feature to the firmware's console and returns
+/// `EFI_UNSUPPORTED`.
 export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.Source) {
   let e = stack(Handmade.Walk)
-  // The two words, the ten vector registers, both states of the rounding, CR4, XCR0 and the result, and 16 bytes more:
-  // with the four registers that the frame saves, the stack is then aligned at the call.
-  let bytes: u32 = 16 + 16 * kept_vectors + control_room + 24 + 16
-  let kept_at: i32 = 192
   made.fault = .room
   let fits = e.notes.supply.run(from = &from, work = () {
-    Handmade.begin(&e, true, (1 << rbx) | (1 << rsi) | (1 << rdi), bytes)
-
+    Handmade.begin(
+      &e,
+      true,
+      (1 << rbx) | (1 << rsi) | (1 << rdi) | (1 << r12) | (1 << r13) | (1 << r14) | (1 << r15),
+      uefi_frame_bytes,
+    )
     let n = &e.notes
+    let say_lacks = n.new_label()
     let refused = n.new_label()
+    let no_stack = n.new_label()
     let done = n.new_label()
-    for k: u8 in 0..kept_vectors { Handmade.save_vector(&e, first_kept + k, 16 + 16 * u32(k)) }
-    n.move(Notes.slot(rsp, 0, 1), Notes.register(rcx), 0, false)
-    n.move(Notes.slot(rsp, 8, 1), Notes.register(rdx), 0, false)
-    n.load(rax, 1)
-    named(&e, "cpuid", 4, 0, 0, 0)
-    n.load(r8, has_vectors)
-    named(&e, "and", 4, 2, rcx, r8)
-    named(&e, "cmp", 4, 2, rcx, r8)
-    n.jump_if_so(.unequal, refused)
+    for k: u8 in 0..kept_vectors { Handmade.save_vector(&e, first_kept + k, uefi_vectors_at + 16 * u32(k)) }
+    n.move(Notes.slot(rsp, uefi_words_at, 1), Notes.register(rcx), 0, false)
+    n.move(Notes.slot(rsp, uefi_words_at + 8, 1), Notes.register(rdx), 0, false)
+    emit_isa1_check(&e, say_lacks)
+    emit_stack_alloc(&e, refused, no_stack)
+    // Enable AVX states in CR4 and XCR0, set MXCSR, switch to the allocated 16 MiB stack, and call `entry`.
     named(&e, "movfromcr4", 8, 1, rax, 0)
-    n.move(Notes.slot(rsp, kept_at, 1), Notes.register(rax), 0, false)
+    n.move(Notes.slot(rsp, uefi_kept_at, 1), Notes.register(rax), 0, false)
     n.load(r8, keeps_states)
     named(&e, "or", 8, 2, rax, r8)
     named(&e, "movtocr4", 8, 1, rax, 0)
-    // Which states the processor has (CPUID leaf 13, subleaf 0, in eax), and which are on.
-    n.load(rax, 13)
-    n.load(rcx, 0)
-    named(&e, "cpuid", 4, 0, 0, 0)
-    n.load(r8, states)
-    named(&e, "and", 4, 2, r8, rax)
     n.load(rcx, 0)
     named(&e, "xgetbv", 4, 0, 0, 0)
-    n.move(Notes.slot(rsp, kept_at + 8, 1), Notes.register(rax), 0, false)
-    named(&e, "or", 4, 2, rax, r8)
+    n.move(Notes.slot(rsp, uefi_kept_at + 8, 1), Notes.register(rax), 0, false)
+    named(&e, "or", 4, 2, rax, r12)
     named(&e, "xsetbv", 4, 0, 0, 0)
-    let control_at: i32 = 16 + 16 * i32(kept_vectors)
-    load_control(&e, "stmxcsr", control_at)
-    n.move(Notes.slot(rsp, control_at + 8, 1), Notes.Spot(number = control, at = .number), r11, false)
-    load_control(&e, "ldmxcsr", control_at + 8)
-    n.move(Notes.register(rdi), Notes.register(rsp), 0, false)
+    load_control(&e, "stmxcsr", uefi_control_at)
+    n.move(Notes.slot(rsp, uefi_control_at + 8, 1), Notes.Spot(number = control, at = .number), r11, false)
+    load_control(&e, "ldmxcsr", uefi_control_at + 8)
+    n.move(Notes.register(r12), Notes.register(rsp), 0, false)
+    n.move(Notes.register(rdi), Notes.Spot(disp = uefi_words_at, at = .address, register = r12), 0, false)
+    n.move(Notes.register(rax), Notes.register(r14), 0, false)
+    n.load(r8, FirmwareStack.allocated)
+    named(&e, "add", 8, 2, rax, r8)
+    n.move(Notes.register(rsp), Notes.register(rax), 0, false)
     n.call(entry)
+    n.move(Notes.register(rsp), Notes.register(r12), 0, false)
     extend(&e, rax, .u32)
-    n.move(Notes.slot(rsp, kept_at + 16, 1), Notes.register(rax), 0, false)
-    load_control(&e, "ldmxcsr", control_at)
+    // A nonzero exit code is an error to the firmware, which has bit 63 set (UEFI 2.11 appendix D).
+    let zero_exit = n.new_label()
+    n.load(r8, 0)
+    named(&e, "cmp", 4, 2, rax, r8)
+    n.jump_if_so(.equal, zero_exit)
+    n.load(r8, efi_error_bit)
+    named(&e, "or", 8, 2, rax, r8)
+    n.bind(zero_exit, 0)
+    n.move(Notes.slot(rsp, uefi_result_at, 1), Notes.register(rax), 0, false)
+    load_control(&e, "ldmxcsr", uefi_control_at)
     // The upper halves go before their state does.
     named(&e, "zeroupper", 4, 0, 0, 0)
     n.load(rcx, 0)
     named(&e, "xgetbv", 4, 0, 0, 0)
-    n.move(Notes.register(rax), Notes.slot(rsp, kept_at + 8, 1), 0, false)
+    n.move(Notes.register(rax), Notes.slot(rsp, uefi_kept_at + 8, 1), 0, false)
     named(&e, "xsetbv", 4, 0, 0, 0)
-    n.move(Notes.register(rax), Notes.slot(rsp, kept_at, 1), 0, false)
+    n.move(Notes.register(rax), Notes.slot(rsp, uefi_kept_at, 1), 0, false)
     named(&e, "movtocr4", 8, 1, rax, 0)
-    n.move(Notes.register(rax), Notes.slot(rsp, kept_at + 16, 1), 0, false)
+    emit_stack_free(&e)
+    n.move(Notes.register(rax), Notes.slot(rsp, uefi_result_at, 1), 0, false)
     n.jump(done)
-    n.bind(refused, 0)
-    n.load(rax, unsupported)
+    emit_uefi_failures(&e, no_stack, say_lacks, refused, done)
     n.bind(done, 0)
     for k: u8 in 0..kept_vectors {
       let kept = Notes.register(Assembler.first_vector + first_kept + k)
-      n.move(kept, Notes.slot(rsp, 16 + 16 * i32(k), 2), 0, false)
+      n.move(kept, Notes.slot(rsp, i32(uefi_vectors_at) + 16 * i32(k), 2), 0, false)
     }
     Handmade.leave(&e)
     Handmade.end(&e, &made, &from)
   })
   if not fits { made.fault = .room }
+}
+
+// A minimal processor for testing [make_start_returning]: runs its decoded baseline x86-64 instructions with scripted
+// CPUID answers, checks that no VEX/EVEX instruction runs before AVX is enabled, captures console output written via
+// `ConOut->OutputString`, checks stack alignment at every call, and records whether `entry` ran and what CR4/XCR0 it
+// saw.
+struct Simulated {
+  max_basic: u32 = 13
+  leaf1_ecx: u32 = u32(isa1_leaf1_ecx)
+  leaf7_ebx: u32 = u32(isa1_leaf7_ebx)
+  max_ext: u32 = u32(cpuid_extended_features)
+  ext1_ecx: u32 = u32(isa1_ext1_ecx)
+  leaf13_eax: u32 = u32(required_states)
+  entry_result: u32 = 0
+  has_table: bool = true
+  has_console: bool = true
+  has_attr: bool = true
+  clear_fails: bool = false
+  free_fails: bool = false
+  alloc_fails: bool = false
+  cr4: u64 = 0x668
+  xcr0: u64 = 1
+  entry_called: bool = false
+  entry_cr4: u64 = 0
+  entry_xcr0: u64 = 0
+  entry_rsp: u64 = 0
+  alloc_pages: u64 = 0
+  free_pages: u64 = 0
+  free_base: u64 = 0
+  guard_set: bool = false
+  guard_cleared: bool = false
+  used_vex_early: bool = false
+  bad_align: bool = false
+  unknown: bool = false
+  returned: u64 = 0
+  console: [u8; 64]
+  console_len: u32 = 0
+}
+
+positional fn sim_read64(mem: [u8], at: u64) -> u64 {
+  return load(u64, mem[at..at + 8] else []) else 0
+}
+
+positional fn sim_write64(mem: &[u8], at: u64, value: u64) {
+  let slot = &mem[at..at + 8] else { return }
+  store(u64, slot, value)
+}
+
+positional fn sim_write16(mem: &[u8], at: u64, value: u16) {
+  let slot = &mem[at..at + 2] else { return }
+  store(u16, slot, value)
+}
+
+positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
+  let count = length(steps)
+  if count == 0 { return false }
+  let regs = stack([u64; 16])
+  let mem = stack([u8; 2048])
+  // Fake UEFI SystemTable at 1280, ConOut at 1408, BootServices at 1472, MemoryAttribute at 1856.
+  let table_at: u64 = 1280
+  let con_out_at: u64 = 1408
+  let boot_at: u64 = 1472
+  let attr_at: u64 = 1856
+  let fake_stack_base: u64 = 0x20000000
+  let output_fn: u64 = 0xF001
+  let alloc_fn: u64 = 0xF002
+  let free_fn: u64 = 0xF003
+  let locate_fn: u64 = 0xF004
+  let set_attr_fn: u64 = 0xF005
+  let clear_attr_fn: u64 = 0xF006
+  if s.has_console {
+    sim_write64(&mem, table_at + u64(console_out_at), con_out_at)
+    sim_write64(&mem, con_out_at + u64(output_string_at), output_fn)
+  }
+  sim_write64(&mem, table_at + u64(boot_services_at), boot_at)
+  sim_write64(&mem, boot_at + u64(allocate_pages_at), alloc_fn)
+  sim_write64(&mem, boot_at + u64(free_pages_at), free_fn)
+  sim_write64(&mem, boot_at + u64(locate_protocol_at), locate_fn)
+  sim_write64(&mem, attr_at + u64(set_memory_attributes_at), set_attr_fn)
+  sim_write64(&mem, attr_at + u64(clear_memory_attributes_at), clear_attr_fn)
+  // Start with rsp = 1024 - 8 (return address pushed at 1016, matching Windows x64 entry).
+  regs[rsp] = 1016
+  sim_write64(&mem, 1016, 0xDEAD)
+  regs[rcx] = 0x1111
+  regs[rdx] = if s.has_table then table_at else 0
+  var ip: u32 = 0
+  var zf = false
+  var cf = false
+  for _ in 0..1000 {
+    let at = first_position(for step in steps where step.at == ip) else {
+      s.unknown = true
+      return false
+    }
+    let st = steps[at]
+    let avx_on = (s.cr4 & keeps_states) != 0 and (s.xcr0 & required_states) == required_states
+    if (st.vex or st.evex) and not avx_on { s.used_vex_early = true }
+    let rm = st.rm & 15
+    let reg = st.reg & 15
+    let base = st.base & 15
+    ip = st.next
+    if st.map == 0 and st.opcode >= 0x50 and st.opcode <= 0x57 {
+      // push o8
+      regs[rsp] = wrap(regs[rsp] - 8)
+      sim_write64(&mem, regs[rsp], regs[rm])
+    } else if st.map == 0 and st.opcode >= 0x58 and st.opcode <= 0x5F {
+      // pop o8
+      regs[rm] = sim_read64(mem, regs[rsp])
+      regs[rsp] = wrap(regs[rsp] + 8)
+    } else if st.map == 0 and st.opcode == 0xC3 {
+      // ret
+      s.returned = regs[rax]
+      return true
+    } else if st.map == 0 and st.opcode == 0xE8 {
+      // call rel32 (`entry`)
+      if (regs[rsp] & 15) != 0 { s.bad_align = true }
+      s.entry_called = true
+      s.entry_cr4 = s.cr4
+      s.entry_xcr0 = s.xcr0
+      s.entry_rsp = regs[rsp]
+      regs[rax] = u64(s.entry_result)
+    } else if st.map == 0 and st.opcode == 0xFF and (st.reg & 7) == 2 {
+      // call reg (firmware protocol or boot service function)
+      if (regs[rsp] & 15) != 0 { s.bad_align = true }
+      let target = regs[rm]
+      if target == output_fn and regs[rcx] == con_out_at {
+        var ptr_at = regs[rdx]
+        s.console_len = 0
+        for _ in 0..64 {
+          let ch = load(u16, mem[ptr_at..ptr_at + 2] else []) else 0
+          if ch == 0 { break }
+          s.console[s.console_len] = wrap(u8(ch & 0xFF)) else { break }
+          s.console_len += 1
+          ptr_at = wrap(ptr_at + 2)
+        }
+        regs[rax] = 0
+      } else if target == alloc_fn and regs[rcx] == 0 and regs[rdx] == efi_loader_data {
+        s.alloc_pages = regs[r8]
+        if s.alloc_fails {
+          regs[rax] = out_of_resources
+        } else {
+          sim_write64(&mem, regs[r9], fake_stack_base)
+          regs[rax] = 0
+        }
+      } else if target == free_fn {
+        s.free_base = regs[rcx]
+        s.free_pages = regs[rdx]
+        regs[rax] = if s.free_fails then unsupported else 0
+      } else if target == locate_fn {
+        let g0 = sim_read64(mem, regs[rcx])
+        let g1 = sim_read64(mem, wrap(regs[rcx] + 8))
+        if s.has_attr and g0 == memory_attr_guid_low and g1 == memory_attr_guid_high {
+          sim_write64(&mem, regs[r8], attr_at)
+          regs[rax] = 0
+        } else {
+          regs[rax] = 0x800000000000000E
+        }
+      } else if target == set_attr_fn and regs[rcx] == attr_at {
+        if regs[rdx] == fake_stack_base and regs[r8] == Pages.page and regs[r9] == efi_memory_rp {
+          s.guard_set = true
+        }
+        regs[rax] = 0
+      } else if target == clear_attr_fn and regs[rcx] == attr_at {
+        if regs[rdx] == fake_stack_base and regs[r8] == Pages.page and regs[r9] == efi_memory_rp {
+          s.guard_cleared = not s.clear_fails
+        }
+        regs[rax] = if s.clear_fails then unsupported else 0
+      } else {
+        s.unknown = true
+        return false
+      }
+    } else if st.map == 0 and (st.opcode == 0xEB or st.opcode == 0xE9) {
+      // jmp
+      ip = wrap(u32(wrap(i64(st.next) + st.immediate)))
+    } else if (st.map == 0 and st.opcode >= 0x70 and st.opcode <= 0x7F)
+        or (st.map == 1 and st.opcode >= 0x80 and st.opcode <= 0x8F) {
+      // jcc
+      let cc = st.opcode & 15
+      let take = if cc == 2 then cf
+          else if cc == 3 then not cf
+          else if cc == 4 then zf
+          else if cc == 5 then not zf
+          else false
+      if take { ip = wrap(u32(wrap(i64(st.next) + st.immediate))) }
+    } else if st.map == 0 and st.opcode >= 0xB8 and st.opcode <= 0xBF {
+      // mov o4,i4 or movabs o8,i8
+      let mask: u64 = if st.wide then ~0u64 else 0xFFFFFFFF
+      regs[rm] = wrap(u64(st.immediate)) & mask
+    } else if st.map == 0 and st.opcode == 0x8D {
+      // lea r, m
+      regs[reg] = wrap(u64(i64(regs[base]) + st.disp))
+    } else if st.map == 0 and st.opcode == 0x8B {
+      // mov r, m
+      let val = if st.memory then sim_read64(mem, wrap(u64(i64(regs[base]) + st.disp))) else regs[rm]
+      regs[reg] = if st.wide then val else val & 0xFFFFFFFF
+    } else if st.map == 0 and st.opcode == 0x89 {
+      // mov m, r (2, 4 or 8 bytes)
+      if st.memory and st.size == 2 {
+        sim_write16(&mem, wrap(u64(i64(regs[base]) + st.disp)), wrap(u16(regs[reg] & 0xFFFF)))
+      } else {
+        let val = if st.wide then regs[reg] else regs[reg] & 0xFFFFFFFF
+        if st.memory {
+          sim_write64(&mem, wrap(u64(i64(regs[base]) + st.disp)), val)
+        } else {
+          regs[rm] = val
+        }
+      }
+    } else if st.map == 1 and st.opcode == 0xB6 {
+      // movzx r4, m1
+      let val: u64 = if st.memory then u64(mem[wrap(u64(i64(regs[base]) + st.disp))] else 0) else regs[rm] & 0xFF
+      regs[reg] = val
+    } else if st.map == 0 and st.opcode == 0xC7 and (st.reg & 7) == 0 {
+      // mov m, i4
+      if st.memory {
+        sim_write64(&mem, wrap(u64(i64(regs[base]) + st.disp)), wrap(u64(st.immediate)))
+      } else {
+        regs[rm] = wrap(u64(st.immediate))
+      }
+    } else if st.map == 0 and (st.opcode == 0x81 or st.opcode == 0x83) {
+      // add/sub/cmp m, imm
+      let op = st.reg & 7
+      let lhs = regs[rm]
+      let rhs = wrap(u64(st.immediate))
+      if op == 0 {
+        regs[rm] = wrap(lhs + rhs)
+      } else if op == 5 {
+        regs[rm] = wrap(lhs - rhs)
+      } else {
+        s.unknown = true
+        return false
+      }
+    } else if st.map == 0
+        and (st.opcode == 0x01
+            or st.opcode == 0x03
+            or st.opcode == 0x09
+            or st.opcode == 0x0B
+            or st.opcode == 0x21
+            or st.opcode == 0x23
+            or st.opcode == 0x31
+            or st.opcode == 0x33
+            or st.opcode == 0x39
+            or st.opcode == 0x3B) {
+      // add / or / and / xor / cmp reg, reg
+      let back = (st.opcode & 2) != 0
+      let dst = if back then reg else rm
+      let src = if back then rm else reg
+      let mask: u64 = if st.wide then ~0u64 else 0xFFFFFFFF
+      let a = regs[dst] & mask
+      let b = regs[src] & mask
+      let op = st.opcode >> 3
+      if op == 0 {
+        let r = wrap(a + b) & mask
+        regs[dst] = r
+        zf = r == 0
+        cf = r < a
+      } else if op == 1 {
+        let r = a | b
+        regs[dst] = r
+        zf = r == 0
+        cf = false
+      } else if op == 4 {
+        let r = a & b
+        regs[dst] = r
+        zf = r == 0
+        cf = false
+      } else if op == 6 {
+        let r = a ^ b
+        regs[dst] = r
+        zf = r == 0
+        cf = false
+      } else if op == 7 {
+        zf = a == b
+        cf = a < b
+      }
+    } else if st.map == 1 and st.opcode == 0xA2 {
+      // cpuid
+      let leaf = wrap(u32(regs[rax] & 0xFFFFFFFF))
+      if leaf == 0 {
+        regs[rax] = u64(s.max_basic)
+        regs[rbx] = 0
+        regs[rcx] = 0
+        regs[rdx] = 0
+      } else if leaf == 1 {
+        regs[rax] = 0
+        regs[rbx] = 0
+        regs[rcx] = u64(s.leaf1_ecx)
+        regs[rdx] = 0
+      } else if leaf == 7 {
+        regs[rax] = 0
+        regs[rbx] = u64(s.leaf7_ebx)
+        regs[rcx] = 0
+        regs[rdx] = 0
+      } else if leaf == 13 {
+        regs[rax] = u64(s.leaf13_eax)
+        regs[rbx] = 0
+        regs[rcx] = 0
+        regs[rdx] = 0
+      } else if leaf == u32(cpuid_extended) {
+        regs[rax] = u64(s.max_ext)
+        regs[rbx] = 0
+        regs[rcx] = 0
+        regs[rdx] = 0
+      } else if leaf == u32(cpuid_extended_features) {
+        regs[rax] = 0
+        regs[rbx] = 0
+        regs[rcx] = u64(s.ext1_ecx)
+        regs[rdx] = 0
+      }
+    } else if st.map == 1 and st.opcode == 0x20 {
+      // mov r, cr4
+      regs[rm] = s.cr4
+    } else if st.map == 1 and st.opcode == 0x22 {
+      // mov cr4, r
+      s.cr4 = regs[rm]
+    } else if st.map == 1 and st.opcode == 0x01 and st.rm == 0 {
+      // xgetbv
+      regs[rax] = s.xcr0 & 0xFFFFFFFF
+      regs[rdx] = s.xcr0 >> 32
+    } else if st.map == 1 and st.opcode == 0x01 and st.rm == 1 {
+      // xsetbv
+      s.xcr0 = (regs[rax] & 0xFFFFFFFF) | ((regs[rdx] & 0xFFFFFFFF) << 32)
+    } else if (st.map == 0 and st.opcode == 0x90)
+        or (st.map == 1
+            and (st.opcode == 0x10
+                or st.opcode == 0x11
+                or st.opcode == 0x1F
+                or st.opcode == 0xAE
+                or st.opcode == 0x77)) {
+      // nop / movups / stmxcsr / ldmxcsr / vzeroupper
+    } else {
+      s.unknown = true
+      return false
+    }
+  }
+  return false
+}
+
+positional fn said_text(s: &Simulated) -> [u8] { return s.console[0..min(s.console_len, 64)] }
+
+positional fn expected_lacks(name: [u8], to: &[u8; 64]) -> [u8] {
+  let prefix: [u8] = "puck: CPU lacks "
+  var n: u32 = 0
+  for c in prefix {
+    to[n] = c else { break }
+    n += 1
+  }
+  for c in name {
+    to[n] = c else { break }
+    n += 1
+  }
+  to[n] = '\r' else { return "" }
+  n += 1
+  to[n] = '\n' else { return "" }
+  n += 1
+  return to[0..n]
 }
 
 example {
@@ -314,8 +1067,170 @@ example {
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)
   begun.fault == .none
   begun.fixups.count == 2
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
   let returning = stack(Handmade.Code)
   make_start_returning(entry = 1, made = &returning, from = &arena.source)
   returning.fault == .none
   returning.fixups.count == 1
+  let steps = stack([Instructions.Step; 512])
+  let count = Instructions.read_all(
+    code = returning.bytes,
+    at = 0,
+    end = wrap(u32(length(returning.bytes))),
+    to = steps,
+  )
+  count > 0 and steps[count - 1].next == length(returning.bytes)
+  let decoded = steps[0..count]
+
+  // Full ISA 1 processor: allocates 16 MiB + guard page, guards it, turns CR4.OSXSAVE and XCR0 on, calls entry on the
+  // new stack with aligned rsp, restores both, clears guard and frees the pages, printing nothing.
+  let ok = stack(Simulated)
+  sim_run(decoded, &ok)
+  ok.entry_called and not ok.used_vex_early and not ok.bad_align and ok.returned == 0 and ok.console_len == 0
+  ok.alloc_pages == FirmwareStack.pages and ok.free_pages == FirmwareStack.pages and ok.free_base == 0x20000000
+  ok.entry_rsp == 0x20000000 + FirmwareStack.allocated and ok.guard_set and ok.guard_cleared
+  (ok.entry_cr4 & keeps_states) == keeps_states and (ok.entry_xcr0 & required_states) == required_states
+  ok.cr4 == 0x668 and ok.xcr0 == 1
+
+  let stuck = stack(Simulated(clear_fails = true))
+  sim_run(decoded, &stuck)
+  stuck.guard_set and not stuck.guard_cleared and stuck.free_pages == 0 and stuck.returned == unsupported
+  let kept = stack(Simulated(free_fails = true))
+  sim_run(decoded, &kept)
+  kept.guard_cleared and kept.free_pages == FirmwareStack.pages and kept.returned == unsupported
+
+  // Without EFI_MEMORY_ATTRIBUTE_PROTOCOL: still allocates, switches stack, and frees without touching attributes.
+  let no_attr = stack(Simulated(has_attr = false))
+  sim_run(decoded, &no_attr)
+  no_attr.entry_called
+      and not no_attr.guard_set
+      and not no_attr.guard_cleared
+      and no_attr.free_pages == FirmwareStack.pages
+
+  // Stack allocation failure: prints message without AVX or CR4 change and returns EFI_OUT_OF_RESOURCES.
+  let oom = stack(Simulated(alloc_fails = true))
+  sim_run(decoded, &oom)
+  not oom.entry_called and not oom.used_vex_early and not oom.bad_align and oom.cr4 == 0x668
+  oom.returned == out_of_resources and said_text(&oom) == "puck: out of memory for stack\r\n"
+
+  // Nonzero exit codes from `entry` have bit 63 set so the firmware treats them as UEFI errors.
+  let one_wrong = stack(Simulated(entry_result = 1))
+  sim_run(decoded, &one_wrong)
+  one_wrong.entry_called and one_wrong.returned == (efi_error_bit | 1)
+  let many_wrong = stack(Simulated(entry_result = 16))
+  sim_run(decoded, &many_wrong)
+  many_wrong.entry_called and many_wrong.returned == (efi_error_bit | 16)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let returning = stack(Handmade.Code)
+  make_start_returning(entry = 1, made = &returning, from = &arena.source)
+  returning.fault == .none
+  let steps = stack([Instructions.Step; 512])
+  let count = Instructions.read_all(
+    code = returning.bytes,
+    at = 0,
+    end = wrap(u32(length(returning.bytes))),
+    to = steps,
+  )
+  count > 0 and steps[count - 1].next == length(returning.bytes)
+  let decoded = steps[0..count]
+
+  // SandyBridge (has AVX and XSAVE, lacks FMA, BMI1, AVX2, BMI2, ADX, LZCNT): refused, names FMA, no AVX.
+  let sandy = stack(Simulated(
+    leaf1_ecx = u32((1 << 0)
+        | (1 << 1)
+        | (1 << 9)
+        | (1 << 13)
+        | (1 << 19)
+        | (1 << 20)
+        | (1 << 23)
+        | (1 << 25)
+        | (1 << 26)
+        | (1 << 28)),
+    leaf7_ebx = 0,
+    ext1_ecx = 1,
+  ))
+  sim_run(decoded, &sandy)
+  not sandy.entry_called and not sandy.used_vex_early and not sandy.bad_align
+  sandy.returned == unsupported and sandy.cr4 == 0x668 and said_text(&sandy) == "puck: CPU lacks FMA\r\n"
+
+  // Every single missing feature of ISA 1 leaf 1 is refused and named on the console.
+  let want = stack([u8; 64])
+  for one in leaf1_bits {
+    let lack = stack(Simulated(leaf1_ecx = u32(isa1_leaf1_ecx) & ~(1u32 << (one.bit & 31))))
+    if not sim_run(decoded, &lack)
+        or lack.entry_called
+        or lack.used_vex_early
+        or lack.bad_align
+        or lack.returned != unsupported
+        or said_text(&lack) != expected_lacks(one.name, &want) {
+      return false
+    }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let returning = stack(Handmade.Code)
+  make_start_returning(entry = 1, made = &returning, from = &arena.source)
+  returning.fault == .none
+  let steps = stack([Instructions.Step; 512])
+  let count = Instructions.read_all(
+    code = returning.bytes,
+    at = 0,
+    end = wrap(u32(length(returning.bytes))),
+    to = steps,
+  )
+  count > 0 and steps[count - 1].next == length(returning.bytes)
+  let decoded = steps[0..count]
+  let want = stack([u8; 64])
+  for one in leaf7_bits {
+    let lack = stack(Simulated(leaf7_ebx = u32(isa1_leaf7_ebx) & ~(1u32 << (one.bit & 31))))
+    if not sim_run(decoded, &lack)
+        or lack.entry_called
+        or lack.used_vex_early
+        or lack.bad_align
+        or lack.returned != unsupported
+        or said_text(&lack) != expected_lacks(one.name, &want) {
+      return false
+    }
+  }
+  for one in ext1_bits {
+    let lack = stack(Simulated(ext1_ecx = u32(isa1_ext1_ecx) & ~(1u32 << (one.bit & 31))))
+    if not sim_run(decoded, &lack)
+        or lack.entry_called
+        or lack.used_vex_early
+        or lack.bad_align
+        or lack.returned != unsupported
+        or said_text(&lack) != expected_lacks(one.name, &want) {
+      return false
+    }
+  }
+  let low_basic7 = stack(Simulated(max_basic = 6))
+  sim_run(decoded, &low_basic7)
+  not low_basic7.entry_called and said_text(&low_basic7) == "puck: CPU lacks BMI1\r\n"
+  let low_basic13 = stack(Simulated(max_basic = 12))
+  sim_run(decoded, &low_basic13)
+  not low_basic13.entry_called and said_text(&low_basic13) == "puck: CPU lacks AVX state\r\n"
+  let low_ext = stack(Simulated(max_ext = u32(cpuid_extended)))
+  sim_run(decoded, &low_ext)
+  not low_ext.entry_called and said_text(&low_ext) == "puck: CPU lacks LAHF/SAHF\r\n"
+  let no_avx_state = stack(Simulated(leaf13_eax = 3))
+  sim_run(decoded, &no_avx_state)
+  not no_avx_state.entry_called and said_text(&no_avx_state) == "puck: CPU lacks AVX state\r\n"
+  // Missing ConOut or SystemTable skips printing without faulting and still returns EFI_UNSUPPORTED.
+  let no_con = stack(Simulated(leaf7_ebx = 0, has_console = false))
+  sim_run(decoded, &no_con)
+  not no_con.entry_called and no_con.returned == unsupported and no_con.console_len == 0
+  let no_tbl = stack(Simulated(leaf7_ebx = 0, has_table = false))
+  sim_run(decoded, &no_tbl)
+  not no_tbl.entry_called and no_tbl.returned == unsupported and no_tbl.console_len == 0
 }

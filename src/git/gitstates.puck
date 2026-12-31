@@ -1,0 +1,94 @@
+/// What somebody has begun in a worktree and not ended: a merge, a row of commits that are made anew, a search for a
+/// fault. Git keeps that beside `HEAD`. This library begins none of it, and takes care not to end it by mistake.
+module GitStates
+import FileSystem
+import Git
+import GitFiles
+import GitIds
+import GitRefs
+import GitTroubles
+import Lists
+import Supplies
+import SystemErrors
+import Texts
+
+/// What is not ended.
+export enum State {
+  none
+  merging          /// `git merge`: the next commit gets the other side for a parent, and ends it.
+  picking          /// `git cherry-pick`
+  reverting        /// `git revert`
+  rebasing         /// `git rebase`
+  applying         /// `git am`
+  searching        /// `git bisect`
+}
+
+/// Returns what is not ended in the worktree of [r].
+export positional fn state_of(r: &Git.Repository, refs: &GitRefs.Refs) -> State {
+  // The first of these make use of the others.
+  if FileSystem.is_folder(r.own("rebase-merge")) { return .rebasing }
+  if FileSystem.is_folder(r.own("rebase-apply")) {
+    return if FileSystem.is_file(r.own("rebase-apply/applying")) then .applying else .rebasing
+  }
+  if FileSystem.is_file(r.own("MERGE_HEAD")) { return .merging }
+  if is_there(&r, &refs, "CHERRY_PICK_HEAD") { return .picking }
+  if is_there(&r, &refs, "REVERT_HEAD") { return .reverting }
+  // Between two commits of a longer row neither of these is there.
+  let todo = stack(Lists.List(u8))
+  if GitFiles.read(r.own("sequencer/todo"), &todo, 0, &r.room, stack(GitTroubles.Trouble)) {
+    return if Texts.starts_with(text = Texts.trimmed(todo.used()), front = "revert") then .reverting else .picking
+  }
+  return if FileSystem.is_file(r.own("BISECT_LOG")) then .searching else .none
+}
+
+positional fn is_there(r: &Git.Repository, refs: &GitRefs.Refs, name: [u8]) -> bool {
+  let trouble = stack(GitTroubles.Trouble)
+  // One that cannot be read is there too.
+  return refs.read(&r, name, &trouble) != none or trouble.kind != .absent
+}
+
+/// Returns for people what [state] means, or nothing for none.
+export positional fn words_of(state: State) -> [u8] {
+  return match state {
+    none { "" }
+    merging { "a merge is not ended" }
+    picking { "a cherry-pick is not ended" }
+    reverting { "a revert is not ended" }
+    rebasing { "a rebase is not ended" }
+    applying { "a row of patches is not all applied" }
+    searching { "a search with bisect is not ended" }
+  }
+}
+
+/// Puts the commits that the merge in the worktree of [r] brings in behind [to].
+export positional fn heads_of(r: &Git.Repository, to: &Lists.List(GitIds.Id), why: &GitTroubles.Trouble) -> bool {
+  let text = stack(Lists.List(u8))
+  let path = r.own("MERGE_HEAD")
+  if not GitFiles.read(path, &text, 0, &r.room, &why) { return false }
+  let lines = stack(Texts.Cursor(rest = text.used()))
+  while lines.rest != "" bound greatest(u32) {
+    let id = GitIds.parse(Texts.trimmed_end(lines.read_part('\n')), r.naming) else {
+      return GitTroubles.refuse(&why, .damaged, "it cannot be read what the merge brings in", path)
+    }
+    if not any(for it in to.used() { it.number == id.number }) { r.room.push(&to, id) }
+  }
+  if to.count == 0 { return GitTroubles.refuse(&why, .damaged, "it cannot be read what the merge brings in", path) }
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+/// Whether Git has put changes aside that it wants to bring back behind the merge (`merge.autoStash`).
+export positional fn has_aside(r: &Git.Repository, refs: &GitRefs.Refs) -> bool {
+  return is_there(&r, &refs, "MERGE_AUTOSTASH")
+}
+
+/// Takes away what a commit ends: the merge, and the message that was made ready for it. The commit is made, so that
+/// nothing of this can fail it.
+export positional fn end_merge(r: &Git.Repository, refs: &GitRefs.Refs) {
+  // The other side goes last: until then a program that breaks off leaves a merge, and not a commit like any other.
+  for name in stack(["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "MERGE_HEAD"]) {
+    let _ = FileSystem.remove(r.own(name), stack(SystemErrors.Failure))
+  }
+  let made = refs.read(&r, "AUTO_MERGE", stack(GitTroubles.Trouble)) else { return }
+  let change = GitRefs.Change(name = "AUTO_MERGE", before = made.id, goes = true)
+  let _ = refs.change(&r, change, GitRefs.Note(), stack(GitTroubles.Trouble))
+}

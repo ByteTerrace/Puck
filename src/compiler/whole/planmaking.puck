@@ -1,5 +1,5 @@
-/// `puckc compose`: for each world and node of the sources, its plan and the files that the plan names, in a folder that
-/// a node runs from.
+/// `puckc compose`: for each world and node of the sources, its plan and the files that the plan names, in a folder
+/// that a node runs from.
 ///
 ///     puckc compose <file or folder>.. [--out <folder>] [--platform windows|linux|web]
 ///
@@ -24,7 +24,11 @@ import Systems
 
 /// Does `puckc compose` with the words behind its name. Returns the exit code.
 export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let asked = stack(Assembling.Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
+  let asked = stack(Assembling.Asked(
+    out = "out",
+    target = if Systems.own == .web then .web else .x64_wide,
+    is_windows = Systems.own == .windows,
+  ))
   Assembling.take_target(&typed, &asked)
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
@@ -40,12 +44,7 @@ export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   return code
 }
 
-positional fn composed(
-  m: &Shell.Shell,
-  s: &Standing.Store,
-  n: &Narrowing.Narrowed,
-  asked: &Assembling.Asked,
-) -> u32 {
+positional fn composed(m: &Shell.Shell, s: &Standing.Store, n: &Narrowing.Narrowed, asked: &Assembling.Asked) -> u32 {
   let names = stack(Lists.List(Assembling.Named))
   if not Performing.declared(&m, &s, &n, &names) {
     return Assembling.refuse("out of memory reading world declarations", "", 1)

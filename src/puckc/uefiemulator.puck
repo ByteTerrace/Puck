@@ -1,0 +1,925 @@
+/// Boots a folder or a network server under emulated UEFI firmware in podman (`spec/uefi.md` §5): `puckc emulate`.
+///
+/// Disk mode packages a folder into a FAT image with `mtools`, runs QEMU with EDK2 firmware (OVMF on x86-64, AAVMF on
+/// ARM64) inside the `localhost/uefi-emulator:latest` container without a network, and streams the cleaned serial
+/// console to standard output. The folder itself is only read: what comes of the run goes into `<folder>-emulated`, the
+/// console as `console.txt`, the last picture as `picture.ppm`, how the machine ended as `ending`, and `::puck` and
+/// `::console.txt` of the volume into `volume`, with `complete` behind them once all of it is there.
+///
+/// Network mode (`--netboot`) runs `puckc run --platform uefi --at 127.0.0.1:8080 --power-off` beside QEMU in the same
+/// container so OVMF fetches the launcher over HTTP from `10.0.2.2:8080` and runs with its store in memory.
+///
+/// A container has a name, a limit of time, memory and cores, and is removed by that name once the command is done with
+/// it. A command fails unless the console shows that the guest ended well and the guest itself ended the run
+/// ([verdict]).
+///
+/// The module is raw because [Os.run_program] takes C-string pointers.
+raw module UefiEmulator
+import Arenas
+import BootFiles
+import Checkouts
+import CommandLine
+import CommandLines
+import Lists
+import Os
+import Shell
+import StopWords
+import Texts
+
+/// Container image that holds QEMU, EDK2 firmware (OVMF and AAVMF), mtools and Python 3.
+export const container_image: [u8] = "localhost/uefi-emulator:latest"
+
+/// Default timeout in seconds when `--seconds` is omitted.
+export const default_seconds: u64 = 60
+
+// The most that a console or a serial log holds. A run whose log was cut fails.
+const log_bytes: u64 = 16777216
+
+// The code by which the script of a container says that a log was cut ([fails_if_cut]).
+const cut_code: u32 = 3
+
+/// The file of the folder of a run that says how the machine ended.
+export const ending_file: [u8] = "ending"
+
+/// The file of the folder of a disk boot that says that the store was copied back whole: the number of its files and
+/// their bytes. It is written last.
+export const complete_file: [u8] = "complete"
+
+// What stays free on a disk beside what a run can write.
+const reserve_bytes: u64 = 1073741824
+
+// The memory of a container, in GiB: the 2 GiB of the guest with QEMU around it, and for a netboot the compiler too.
+const disk_gigabytes: u64 = 3
+const netboot_gigabytes: u64 = 8
+
+// What a netboot may write: its store, its cache and its logs.
+const netboot_bytes: u64 = 4294967296
+
+/// What bounds one container.
+export struct Bounds {
+  name: [u8] = ""
+  seconds: u64 = 0     /// After so long podman ends it, whoever else is gone.
+  gigabytes: u64 = 0
+  cores: u64 = 1
+  kvm: bool = false
+}
+
+/// Default virtual CPU count when `--processors` is omitted.
+export const default_processors: u64 = 4
+
+/// Options for disk-booting a folder under emulated UEFI firmware.
+export struct DiskOrder {
+  arch: [u8] = ""
+  folder: [u8] = ""
+  seconds: u64 = default_seconds
+  cpu: [u8] = ""
+  processors: u64 = default_processors
+  usb: [u8] = ""
+  keys: [u8] = ""
+  mouse: [u8] = ""
+  unplug: [u8] = ""
+  plug: [u8] = ""
+}
+
+/// Runs `puckc emulate` from parsed command-line options. Returns the exit code.
+export positional fn emulate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  if CommandLines.given(&typed, CommandLine.opt_netboot) { return netboot(&m, &typed) }
+  let order = stack(DiskOrder(
+    arch = CommandLines.value(&typed, CommandLine.opt_arch) else "x86-64",
+    folder = CommandLines.operand(&typed, 0) else "",
+    seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else default_seconds,
+    cpu = CommandLines.value(&typed, CommandLine.opt_cpu) else "",
+    processors = CommandLines.number(&typed, CommandLine.opt_processors) else default_processors,
+    usb = CommandLines.value(&typed, CommandLine.opt_usb) else "",
+    keys = CommandLines.value(&typed, CommandLine.opt_keys) else "",
+    mouse = CommandLines.value(&typed, CommandLine.opt_mouse) else "",
+    unplug = CommandLines.value(&typed, CommandLine.opt_unplug) else "",
+    plug = CommandLines.value(&typed, CommandLine.opt_plug) else "",
+  ))
+  let code = boot_with(&m, &order)
+  let out = output_of(&m, order.folder)
+  return judged(&m, code, m.room.joined([out, "/console.txt"]), m.room.joined([out, "/", ending_file]))
+}
+
+/// Boots [folder] for [arch] (`x86-64` or `arm64`) with default emulator settings for at most [seconds].
+export positional fn boot_folder(m: &Shell.Shell, arch: [u8], folder: [u8], seconds: u64) -> u32 {
+  let order = stack(DiskOrder(arch = arch, folder = folder, seconds = seconds))
+  return boot_with(&m, &order)
+}
+
+/// Validates [order] and boots [DiskOrder.folder] under emulated UEFI firmware. Returns 0 if the machine ran to its
+/// end, whatever the guest said.
+export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
+  if order.arch != "x86-64" and order.arch != "arm64" {
+    return Checkouts.refuse(first = "no processor `", second = order.arch, third = "`")
+  }
+  let folder = m.whole(order.folder)
+  if not Shell.is_folder(folder) {
+    return Checkouts.refuse(first = "there is no folder at `", second = order.folder, third = "`")
+  }
+  if order.cpu != "" and not is_safe_word(order.cpu) {
+    return Checkouts.refuse(
+      first = "`--cpu` takes letters, digits and `_ : , . -`, not `",
+      second = order.cpu,
+      third = "`",
+    )
+  }
+  if not scheduled(order.keys, .key)
+      or not scheduled(order.mouse, .mouse)
+      or not scheduled(order.plug, .usb)
+      or not scheduled(order.unplug, .usb) {
+    return Checkouts.refuse(first = "invalid event for --keys, --mouse, --plug or --unplug", second = "", third = "")
+  }
+  let devices = usb_devices(&m, order.usb) else {
+    return Checkouts.refuse(first = "unknown or repeated USB device in `", second = order.usb, third = "`")
+  }
+  let timeout_bin = m.find_program("timeout")
+  if timeout_bin == "" {
+    return Checkouts.refuse(first = "cannot find `timeout` to run the UEFI emulator", second = "", third = "")
+  }
+  let podman_bin = m.find_program("podman")
+  if podman_bin == "" {
+    return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
+  }
+  let out = output_of(&m, folder)
+  if splits_a_mount(folder) {
+    return Checkouts.refuse(first = "podman cannot mount a path with `:`, as `", second = folder, third = "`")
+  }
+  let megabytes = folder_megabytes(&m, folder) else { return Checkouts.cannot(&m, "measure", folder) }
+  // The output of the run before goes, and the folder is made anew.
+  if Shell.is_folder(out) and not m.remove_all(out) { return 1 }
+  if not m.claim(out) { return 1 }
+  // The image and its copy lie where podman keeps containers, under the home folder, and the copy back here.
+  let need = sat(sat(sat(megabytes * 2) * 1048576) + sat(log_bytes * 2) + reserve_bytes)
+  if not has_room_at(&m, out, need) { return 1 }
+  let script = build_boot_script(
+    &m,
+    &order,
+    megabytes,
+    if devices == "" and order.plug != "" then controller else devices,
+  )
+  // `Os.run_program` enforces `argument_room` (4096 bytes) per NUL-terminated argument.
+  if length(script) >= 4000 {
+    return Checkouts.refuse(first = "emulator arguments are too long", second = "", third = "")
+  }
+  let bounds = stack(Bounds(
+    name = container_name(&m),
+    seconds = sat(order.seconds + 60),
+    gigabytes = disk_gigabytes,
+    cores = min(sat(order.processors + 1), u64(Os.cores())),
+    kvm = order.arch == "x86-64" and (order.cpu == "" or order.cpu == "host"),
+  ))
+  let run = disk_words(&m, &bounds, folder, out, script)
+  return contained(&m, timeout_bin, podman_bin, sat(bounds.seconds + 30), run, bounds.name)
+}
+
+/// The folder that a run of the medium in [folder] writes to.
+export positional fn output_of(m: &Shell.Shell, folder: [u8]) -> [u8] {
+  return m.room.joined([m.whole(folder), "-emulated"])
+}
+
+// Whether podman would take [path] apart at a `:` behind the letter of a disk.
+positional fn splits_a_mount(path: [u8]) -> bool {
+  return any(for c in (path[2..] else []) { c == ':' })
+}
+
+example { splits_a_mount("/a/b:c") and not splits_a_mount("/a/b") and not splits_a_mount("C:/a") }
+
+// A disk that does not say its room has none: what cannot be checked is refused.
+positional fn has_room(free: u64?, need: u64) -> bool {
+  if let bytes = free { return bytes >= need }
+  return false
+}
+
+example { has_room(10, 10) and not has_room(9, 10) and not has_room(none, 0) }
+
+// Whether the disk of [out], and that of the home folder, hold [need] bytes more. Says why not.
+positional fn has_room_at(m: &Shell.Shell, out: [u8], need: u64) -> bool {
+  var home = m.variable("HOME")
+  if home == "" { home = out }
+  for folder in stack([out, home]) {
+    if has_room(Os.free_bytes(path = address(m.room.joined([folder, "\0"]))), need) { continue }
+    let _ = Checkouts.refuse(first = "the disk of `", second = folder, third = "` has too little room for the run")
+    return false
+  }
+  return true
+}
+
+positional fn container_name(m: &Shell.Shell) -> [u8] {
+  return m.room.joined(["puck-emulate-", m.room.decimal(u64(Os.process_id())), "-", m.room.decimal(Os.now_ns())])
+}
+
+// The words of `podman run` that hold a container [b], in front of its mounts, image and command.
+positional fn bounded_words(m: &Shell.Shell, to: &Lists.List(u8), b: &Bounds) {
+  let memory = m.room.joined([m.room.decimal(b.gigabytes), "g"])
+  let words: [[u8]] = [
+    "run",
+    "-i",
+    "--rm",
+    "--init",
+    "--name",
+    b.name,
+    "--timeout",
+    m.room.decimal(b.seconds),
+    "--memory",
+    memory,
+    "--memory-swap",
+    memory,
+    "--cpus",
+    m.room.decimal(b.cores),
+    "--pids-limit",
+    "512",
+    "--cap-drop",
+    "all",
+    "--security-opt",
+    "no-new-privileges",
+    "--network",
+    "none"
+  ]
+  for word in words { push_arg(&m, &to, word) }
+  if b.kvm {
+    push_arg(&m, &to, "--device")
+    push_arg(&m, &to, "/dev/kvm")
+  }
+}
+
+// Mounts [from] at [at], which the container can write to only with [writes].
+positional fn mounted(m: &Shell.Shell, to: &Lists.List(u8), from: [u8], at: [u8], writes: bool) {
+  push_arg(&m, &to, "-v")
+  push_arg(&m, &to, m.room.joined([from, ":", at, if writes then ":rw" else ":ro"]))
+}
+
+positional fn script_words(m: &Shell.Shell, to: &Lists.List(u8), script: [u8]) {
+  for word in stack([container_image, "sh", "-c", script]) { push_arg(&m, &to, word) }
+}
+
+/// The words of `podman` for a disk boot, each with a NUL behind it: the folder is read, and [out] is written.
+export positional fn disk_words(m: &Shell.Shell, b: &Bounds, folder: [u8], out: [u8], script: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  bounded_words(&m, &to, &b)
+  mounted(&m, &to, folder, "/volume", false)
+  mounted(&m, &to, out, "/out", true)
+  script_words(&m, &to, script)
+  return to.used()
+}
+
+/// The words of `podman` for a netboot: the checkout [home], the program [puckc] and the [disk], where there is one,
+/// are read, and [out] alone is written.
+export positional fn netboot_words(
+  m: &Shell.Shell,
+  b: &Bounds,
+  home: [u8],
+  puckc: [u8],
+  out: [u8],
+  disk: [u8],
+  script: [u8],
+) -> [u8] {
+  let to = stack(Lists.List(u8))
+  bounded_words(&m, &to, &b)
+  mounted(&m, &to, home, home, false)
+  mounted(&m, &to, out, out, true)
+  mounted(&m, &to, puckc, puckc, false)
+  if disk != "" { mounted(&m, &to, disk, "/disk.img", false) }
+  push_arg(&m, &to, "-w")
+  push_arg(&m, &to, home)
+  script_words(&m, &to, script)
+  return to.used()
+}
+
+/// The words of `podman` that take the container [name] away, whether or not it is still there.
+export positional fn removal_words(m: &Shell.Shell, name: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for word in stack(["rm", "--force", "--ignore", name]) { push_arg(&m, &to, word) }
+  return to.used()
+}
+
+// The words of `timeout` in front of those of `podman`: it asks the client to end after [seconds], and ends it 10 s
+// later. In the foreground the client hears Ctrl+C of the terminal, and passes it to the container.
+positional fn waited_words(m: &Shell.Shell, podman: [u8], seconds: u64, words: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for word in stack(["--foreground", "--kill-after=10", m.room.decimal(seconds), podman]) { push_arg(&m, &to, word) }
+  m.room.push_all(&to, words)
+  return to.used()
+}
+
+// Runs the container and, however that ends, removes it by its name. Returns how the run ended.
+positional fn contained(
+  m: &Shell.Shell,
+  timeout_bin: [u8],
+  podman_bin: [u8],
+  seconds: u64,
+  run: [u8],
+  name: [u8],
+) -> u32 {
+  // Ctrl+C then ends the container and not this command, which still has to remove it.
+  let _ = Os.listen_quit()
+  let program = m.room.joined([timeout_bin, "\0"])
+  let words = waited_words(&m, podman_bin, seconds, run)
+  let code = Os.run_program(path = address(program), arguments = words) else greatest(u32)
+  let removal = waited_words(&m, podman_bin, 60, removal_words(&m, name))
+  let removed = Os.run_program(path = address(program), arguments = removal) else greatest(u32)
+  if code == greatest(u32) {
+    return Checkouts.refuse(first = "cannot start `", second = timeout_bin, third = "`")
+  }
+  if removed != 0 {
+    return Checkouts.refuse(first = "the container `", second = name, third = "` may still run: `podman rm` failed")
+  }
+  if code == 124 or code == 137 {
+    return Checkouts.refuse(first = "the container `", second = name, third = "` did not end in its time")
+  }
+  return code
+}
+
+/// How a run of a machine ended.
+export enum Ending {
+  off    /// The guest switched the machine off, or had it reset.
+  time   /// The guest still ran when its seconds were up.
+  cut    /// A log passed [log_bytes] and was cut.
+  broke  /// The container failed or was killed, or did not say how the machine ended.
+}
+
+/// How a run ended whose container ended with [code] and left [said] in [ending_file].
+export positional fn ending_of(code: u32, said: [u8]) -> Ending {
+  if code == cut_code { return .cut }
+  if code != 0 { return .broke }
+  if said == "off\n" { return .off }
+  return if said == "time\n" then .time else .broke
+}
+
+example {
+  ending_of(0, "off\n") == .off and ending_of(0, "time\n") == .time
+  ending_of(cut_code, "") == .cut and ending_of(137, "off\n") == .broke
+  // A watcher that was ended in the middle left a part of its word, or nothing.
+  ending_of(0, "") == .broke and ending_of(0, "of") == .broke
+}
+
+// The lines by which a guest says that it ended well: the launcher, and the trials.
+const ended_well: [[u8]] = ["puck: ended 0", "puck: sums agree", "puck: uefi system ok"]
+
+// What a line behind such a line may not hold. The fault line of a program ([StopWords.front]), and the entry of a
+// program that refuses to start (`src/compiler/thunks.puck`).
+const stop_words: [u8] = StopWords.front
+const lacking_words: [u8] = "puck: CPU lacks "
+const no_stack_words: [u8] = "puck: out of memory for stack"
+// The firmware of EDK2: an exception on x86-64 (`!!!! X64 Exception Type`) and on ARM64 (`Synchronous Exception at`),
+// its boot manager, which says nothing more unless a boot failed or began again, and two statuses of a refused start.
+const x86_exception_words: [u8] = "Exception Type"
+const arm_exception_words: [u8] = "Exception at "
+const boot_manager_words: [u8] = "BdsDxe: "
+const load_error_words: [u8] = "Load Error"
+const unsupported_words: [u8] = "Unsupported"
+
+positional fn says_failure(line: [u8]) -> bool {
+  let words: [[u8]] = [
+    stop_words, lacking_words, no_stack_words, x86_exception_words, arm_exception_words, boot_manager_words,
+    load_error_words, unsupported_words
+  ]
+  return any(for word in words { Texts.find(text = line, part = word) != none })
+}
+
+/// Why the run does not show a guest that ended well, or nothing if it does: a line of [console] says that the launcher
+/// ended with 0 or that all held in a trial, nothing behind it says that something failed, and the guest itself ended
+/// the run ([Ending.off]).
+export positional fn verdict(console: [u8], ending: Ending) -> [u8] {
+  if ending == .cut { return "the log was cut" }
+  var good = false
+  var refused: [u8] = ""
+  let rest = stack(Texts.Cursor(rest = console))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = Texts.trimmed(rest.read_line())
+    if any(for words in ended_well { line == words }) {
+      good = true
+    } else if line == "puck: sums differ" or Texts.starts_with(text = line, front = "puck: ended ") {
+      return line
+    } else if good and says_failure(line) {
+      return line
+    } else if refused == "" and Texts.starts_with(text = line, front = "BdsDxe: failed") {
+      // Another way to boot can fail before the one that works.
+      refused = line
+    }
+  }
+  if not good { return if refused != "" then refused else "no line says that the guest ended well" }
+  return match ending {
+    off { "" }
+    time { "it had not switched the machine off when its time was up" }
+    cut { "the log was cut" }
+    broke { "the machine did not run to its end" }
+  }
+}
+
+example {
+  verdict("puck: ready\npuck: ended 0\n", .off) == "" and verdict("puck: sums agree\r\n", .off) == ""
+  verdict("puck: sums differ\r\n", .off) == "puck: sums differ"
+  verdict("puck: ended 1\n", .off) == "puck: ended 1"
+  verdict("puck: ended 0\npuck: sums differ\n", .off) == "puck: sums differ"
+  verdict("BdsDxe: failed to start Boot0001\n", .off) == "BdsDxe: failed to start Boot0001"
+  verdict("BdsDxe: failed to load Boot0001\npuck: ended 0\n", .off) == ""
+  verdict("", .off) != "" and verdict("puck: ready\n", .off) == "no line says that the guest ended well"
+  // Lines that say nothing of a failure may stand behind a good one.
+  verdict("puck: sums agree\nbye\n", .off) == ""
+}
+
+// What stands behind a good line.
+example {
+  let good = "puck: sums agree\n"
+  verdict("puck: sums agree\nfault: a division by zero\n", .off) == "fault: a division by zero"
+  verdict("puck: sums agree\n!!!! X64 Exception Type - 0E\n", .off) == "!!!! X64 Exception Type - 0E"
+  verdict("puck: sums agree\nSynchronous Exception at 0x40\n", .off) == "Synchronous Exception at 0x40"
+  verdict("puck: ended 0\nBdsDxe: failed to start Boot0001\n", .off) == "BdsDxe: failed to start Boot0001"
+  verdict("puck: ended 0\nBdsDxe: loading Boot0001\n", .off) == "BdsDxe: loading Boot0001"
+  verdict("puck: sums agree\npuck: CPU lacks AVX\n", .off) == "puck: CPU lacks AVX"
+  verdict("puck: sums agree\npuck: out of memory for stack\n", .off) == "puck: out of memory for stack"
+  verdict("puck: sums agree\nstart: Load Error\n", .off) == "start: Load Error"
+  verdict("puck: sums agree\nstart: Unsupported\n", .off) == "start: Unsupported"
+  verdict(good, .time) != "" and verdict(good, .cut) == "the log was cut" and verdict(good, .broke) != ""
+  verdict("echo puck: sums agree\n", .off) != "" and verdict("puck: ended 0 \"x\"\n", .off) != ""
+}
+
+// The exit code of a run whose container ended with [code], left the console [log] and said in [ending] how the
+// machine ended.
+positional fn judged(m: &Shell.Shell, code: u32, log: [u8], ending: [u8]) -> u32 {
+  let console = m.read(log) else {
+    return if code != 0 then code else Checkouts.cannot(&m, "read", log)
+  }
+  let why = verdict(console, ending_of(code, m.read(ending) else ""))
+  if why == "" { return code }
+  let _ = Checkouts.refuse(first = "the guest did not end well: ", second = why, third = "")
+  return if code != 0 then code else 1
+}
+
+// Boots a diskless UEFI machine over HTTP from `puckc run --platform uefi --at 127.0.0.1:8080`.
+positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  if length(typed.forwarded) == 0 {
+    return Checkouts.refuse(
+      first = "supply `puckc run` paths and options after `--` with `--netboot`",
+      second = "",
+      third = "",
+    )
+  }
+  let home = Checkouts.home(&m)
+  if home == "" {
+    return Checkouts.refuse(first = "`emulate --netboot` needs the checkout", second = "", third = "")
+  }
+  let out_arg = CommandLines.value(&typed, CommandLine.opt_out) else ""
+  let out = m.whole(out_arg)
+  let seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else default_seconds
+  let arch = CommandLines.value(&typed, CommandLine.opt_arch) else "x86-64"
+  let cpu = CommandLines.value(&typed, CommandLine.opt_cpu) else ""
+  let processors = CommandLines.number(&typed, CommandLine.opt_processors) else default_processors
+  let disk_arg = CommandLines.value(&typed, CommandLine.opt_disk) else ""
+  let secure = CommandLines.given(&typed, CommandLine.opt_secure)
+  if cpu != "" and not is_safe_word(cpu) {
+    return Checkouts.refuse(first = "`--cpu` takes letters, digits and `_ : , . -`, not `", second = cpu, third = "`")
+  }
+  let disk: [u8] = if disk_arg == "" then "" else m.whole(disk_arg)
+  if disk != "" and not Os.is_plain(path = address(m.room.joined([disk, "\0"]))) {
+    return Checkouts.refuse(first = "`--disk` takes a regular file, and `", second = disk_arg, third = "` is none")
+  }
+  let timeout_bin = m.find_program("timeout")
+  if timeout_bin == "" {
+    return Checkouts.refuse(first = "cannot find `timeout` to run the UEFI emulator", second = "", third = "")
+  }
+  let podman_bin = m.find_program("podman")
+  if podman_bin == "" {
+    return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
+  }
+  let puckc = m.whole(m.own_path())
+  for path in stack([home, out, puckc, disk]) {
+    if splits_a_mount(path) {
+      return Checkouts.refuse(first = "podman cannot mount a path with `:`, as `", second = path, third = "`")
+    }
+  }
+  if not m.claim(out) { return 1 }
+  let picture = m.room.joined([out, "/picture.ppm"])
+  let serial = m.room.joined([out, "/serial.txt"])
+  let ending = Shell.Path(text = m.room.joined([out, "/", ending_file]))
+  if not m.remove_files(stack([Shell.Path(text = picture), Shell.Path(text = serial), ending])) { return 1 }
+  if not has_room_at(&m, out, sat(netboot_bytes + reserve_bytes)) { return 1 }
+  let cores: u64 = if m.most != 0 then u64(m.most) else 3
+  let script = build_netboot_script(
+    &m,
+    puckc,
+    out,
+    seconds,
+    arch,
+    cpu,
+    processors,
+    cores,
+    disk != "",
+    secure,
+    typed.forwarded,
+  )
+  if script == "" { return Checkouts.refuse(first = "unknown boot processor `", second = arch, third = "`") }
+  if length(script) >= 4000 {
+    return Checkouts.refuse(first = "netboot arguments are too long", second = "", third = "")
+  }
+  let bounds = stack(Bounds(
+    name = container_name(&m),
+    seconds = sat(seconds + 180),
+    gigabytes = netboot_gigabytes,
+    cores = min(sat(cores + processors), u64(Os.cores())),
+    kvm = arch == "x86-64" and (cpu == "" or cpu == "host"),
+  ))
+  let run = netboot_words(&m, &bounds, home, puckc, out, disk, script)
+  let code = contained(&m, timeout_bin, podman_bin, sat(bounds.seconds + 30), run, bounds.name)
+  return judged(&m, code, serial, ending.text)
+}
+
+positional fn push_arg(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
+  m.room.push_all(&to, word)
+  m.room.push(&to, 0)
+}
+
+// Returns whether every byte of [text] is safe inside the QEMU monitor schedule string and CLI flags.
+export positional fn is_safe_word(text: [u8]) -> bool {
+  return all(for c in text {
+    (c >= 'a' and c <= 'z')
+        or (c >= 'A' and c <= 'Z')
+        or (c >= '0' and c <= '9')
+        or c == '_'
+        or c == ':'
+        or c == ','
+        or c == '.'
+        or c == '-'
+  })
+}
+
+enum Action { key mouse usb }
+
+// Reject incomplete events here. The monitor takes only whole commands, so a skipped event would leave a different run.
+positional fn scheduled(text: [u8], kind: Action) -> bool {
+  if not is_safe_word(text) or Texts.ends_with(text = text, end = ",") { return false }
+  let events = stack(Texts.Cursor(rest = text))
+  while events.rest != "" bound greatest(u32) {
+    let event = events.read_part(',')
+    if Texts.ends_with(text = event, end = ":") { return false }
+    let fields = stack(Texts.Cursor(rest = event))
+    let seconds = Texts.parse_fixed64(text = fields.read_part(':')) else { return false }
+    if seconds < 0 { return false }
+    match kind {
+      key {
+        if fields.read_part(':') == "" { return false }
+        if fields.rest != "" and Texts.parse_u64(text = fields.rest) == none { return false }
+      }
+      mouse {
+        for axis in 0..2 {
+          let value = Texts.parse_i128(text = fields.read_part(':')) else { return false }
+          if value < least(i32) or value > greatest(i32) { return false }
+        }
+        if Texts.parse_u64(text = fields.rest) == none { return false }
+      }
+      usb { if fields.rest != "keyboard" and fields.rest != "mouse" { return false } }
+    }
+  }
+  return true
+}
+
+example {
+  scheduled("5:shift-a:100,6.5:ret", .key) and scheduled("0:keyboard,1:mouse", .usb)
+  scheduled("2:-12:30:1", .mouse) and not scheduled("2:1:2", .mouse)
+  not scheduled("2:1:2:1:2", .mouse) and not scheduled("2:1:2:b", .mouse)
+  not scheduled("1:mouse,", .usb) and not scheduled("2:gamepad", .usb)
+  not scheduled("nan:a", .key) and not scheduled("2:a:bad", .key) and not scheduled("1::2", .key)
+}
+
+const controller = "-device qemu-xhci"
+
+// Builds the QEMU xHCI and USB device arguments for comma-separated [spec] (`keyboard`, `mouse`), or `none`.
+export positional fn usb_devices(m: &Shell.Shell, spec: [u8]) -> [u8]? {
+  if spec == "" { return "" }
+  let out = stack(Lists.List(u8))
+  if Texts.ends_with(text = spec, end = ",") { return none }
+  m.room.push_all(&out, controller)
+  var keyboard = false
+  var mouse = false
+  let parts = stack(Texts.Cursor(rest = spec))
+  while parts.rest != "" bound 3 {
+    let one = parts.read_part(',')
+    if one == "keyboard" and not keyboard {
+      keyboard = true
+      m.room.push_all(&out, " -device usb-kbd,id=keyboard")
+    } else if one == "mouse" and not mouse {
+      mouse = true
+      m.room.push_all(&out, " -device usb-mouse,id=mouse")
+    } else {
+      return none
+    }
+  }
+  return out.used()
+}
+
+/// The files under a folder, the marker and the lock of [Shell.claim] aside, and the bytes that they hold.
+export struct Size { files: u64 = 0 bytes: u64 = 0 }
+
+/// The size of what lies under [folder], or `none` if not all of it can be read. One that is not there holds nothing.
+export positional fn folder_size(m: &Shell.Shell, folder: [u8]) -> Size? {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list_all(folder, "", &files) { return none }
+  var bytes: u64 = 0
+  for one in files.used() {
+    let file = stack(Shell.File)
+    if not file.open_file(one.text) { return none }
+    file.close_file()
+    bytes = bytes + file.left else { return none }
+  }
+  return Size(files = u64(files.count), bytes = bytes)
+}
+
+// The image leaves a second copy of the store for drafts and 64 MiB for FAT and saves.
+positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64? {
+  let size = folder_size(&m, folder) else { return none }
+  if size.files == 0 { return none }
+  let mb = size.bytes / 1048576 + 1
+  return mb * 2 + 64
+}
+
+// Wraps [word] in POSIX single quotes, escaping embedded single quotes as `'\''`.
+export positional fn shell_quote(m: &Shell.Shell, word: [u8]) -> [u8] {
+  let out = stack(Lists.List(u8))
+  m.room.push(&out, '\'')
+  for c in word {
+    if c == '\'' {
+      m.room.push_all(&out, "'\\''")
+    } else {
+      m.room.push(&out, c)
+    }
+  }
+  m.room.push(&out, '\'')
+  return out.used()
+}
+
+// AAVMF needs a graphics device for GOP. Unlike q35 the virtual ARM machine comes with none.
+positional fn machine_of(m: &Shell.Shell, arch: [u8], model: [u8], secure: bool) -> [u8] {
+  let flash = " -drive if=pflash,format=raw,readonly=on,file="
+  if arch == "arm64" {
+    return m.room.joined([
+      "qemu-system-aarch64 -machine virt -accel tcg -cpu ", if model == "" then "cortex-a72" else model,
+      " -device virtio-gpu-pci", flash, "/usr/share/AAVMF/AAVMF_CODE.fd"
+    ])
+  }
+  let cpu: [u8] = if model == "" then "host" else model
+  return m.room.joined([
+    "qemu-system-x86_64 -machine q35",
+    if secure then ",smm=on -global driver=cfi.pflash01,property=secure,value=on" else "",
+    if cpu == "host" then " -enable-kvm" else " -accel tcg", " -cpu ", cpu, flash,
+    if secure then "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd" else "/usr/share/OVMF/OVMF_CODE_4M.fd"
+  ])
+}
+
+positional fn variables_of(arch: [u8], secure: bool) -> [u8] {
+  if arch == "arm64" { return "/usr/share/AAVMF/AAVMF_VARS.fd" }
+  return if secure then "/usr/share/OVMF/OVMF_VARS_4M.ms.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
+}
+
+// Copies standard input to standard output and to the file that its argument names, up to [log_bytes]. More leaves the
+// file `/tmp/cut`.
+const capped: [u8] = "python3 -c 'import os,sys\nleft=16777216\nwith open(sys.argv[1],\"wb\",0) as f:\n while True:\n  b=os.read(0,65536)\n  if not b:break\n  sys.stdout.buffer.write(b[:left]);sys.stdout.flush();f.write(b[:left])\n  if len(b)>left:\n   open(\"/tmp/cut\",\"w\").close();break\n  left-=len(b)' "
+
+const fails_if_cut: [u8] = "if test -e /tmp/cut; then echo \"puck: the log passed 16 MiB and was cut\"; exit 3; fi\n"
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536])) == true
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  Texts.find(text = capped, part = m.room.joined(["left=", m.room.decimal(log_bytes), "\n"])) != none
+}
+
+// Builds the container shell script for disk-booting a UEFI folder.
+export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megabytes: u64, devices: [u8]) -> [u8] {
+  let machine = machine_of(&m, order.arch, order.cpu, false)
+  let vars = variables_of(order.arch, false)
+  let mb = m.room.decimal(megabytes)
+  let secs = m.room.decimal(order.seconds)
+  let procs = m.room.decimal(order.processors)
+  return m.room.joined([
+    "set -e\ncp ", vars, " /tmp/vars.fd\ntruncate -s ", mb, "M /tmp/vol.img\n", "mformat -i /tmp/vol.img -F ::\n",
+    "mcopy -i /tmp/vol.img -s /volume/* ::\n", "python3 -c 'import socket,time\n", "t0=time.time();end=t0+", secs,
+    ";d=[]\n", "for x in \"", order.keys, "\".split(\",\"):\n", " p=x.split(\":\")\n",
+    " if len(p)>=2:d.append((float(p[0]),\"sendkey \"+p[1]+\" \"+(p[2] if len(p)>2 else \"100\")))\n", "for x in \"",
+    order.mouse, "\".split(\",\"):\n", " p=x.split(\":\")\n",
+    " if len(p)==4:d+=[(float(p[0]),\"mouse_move \"+p[1]+\" \"+p[2]),(float(p[0]),\"mouse_button \"+p[3])]\n",
+    "m={\"keyboard\":\"usb-kbd\",\"mouse\":\"usb-mouse\"}\n", "for x in \"", order.unplug, "\".split(\",\"):\n",
+    " p=x.split(\":\")\n", " if len(p)==2:d.append((float(p[0]),\"device_del \"+p[1]))\n", "for x in \"", order.plug,
+    "\".split(\",\"):\n", " p=x.split(\":\")\n",
+    " if len(p)==2 and p[1] in m:d.append((float(p[0]),\"device_add \"+m[p[1]]+\",id=\"+p[1]))\n",
+    "d.sort(key=lambda a:a[0]);s=socket.socket(socket.AF_UNIX)\n", "while True:\n",
+    " try:s.connect(\"/tmp/mon\");break\n", " except OSError:time.sleep(0.1)\n", "s.settimeout(0.5)\n",
+    "def ask(l,w=0.3):\n", " s.sendall((l+\"\\n\").encode());time.sleep(w)\n",
+    " try:return s.recv(65536).decode(errors=\"replace\")\n", " except OSError:return \"\"\n",
+    "ask(\"\");q=0;h=\"time\"\n", "while time.time()<end:\n",
+    " while d and time.time()-t0>=d[0][0]:ask(d.pop(0)[1],0.02)\n", " if time.time()-q>=0.3:\n", "  q=time.time()\n",
+    "  if \"shutdown\" in ask(\"info status\",0.05):h=\"off\";break\n", " time.sleep(0.01)\n",
+    "ask(\"screendump /out/picture.ppm\");ask(\"quit\")\nprint(h)' >/out/", ending_file, " &\nwatch=$!\n", "( ",
+    machine, " -smp ", procs, " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ",
+    "-drive format=raw,file=/tmp/vol.img ", devices,
+    " -device virtio-rng-pci -serial stdio -display none -netdev user,id=net0 -device virtio-net-pci,netdev=net0 ",
+    "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait && touch /tmp/finished ) | ",
+    "sed -u -e 's/\\x1b\\[[0-9;=?]*[A-Za-z]//g' -e 's/\\r//g' | ", capped, "/out/console.txt\n", fails_if_cut,
+    "test -f /tmp/finished\nwait $watch\ntest -s /out/picture.ppm\n", "if test -d /volume/puck; then\n",
+    " mkdir /out/volume\n mcopy -i /tmp/vol.img -s ::puck ::console.txt /out/volume/\n",
+    // Only behind a copy that succeeded, and last: the files of the store that was copied and their bytes.
+    " python3 -c 'import os\nn=[os.path.getsize(os.path.join(d,f)) for d,_,s in os.walk(\"/out/volume/puck\")",
+    " for f in s if f not in (\"", Shell.made_file, "\",\"", Shell.held_file, "\")]\nprint(len(n),sum(n))'", " >/out/",
+    complete_file, "\nfi\n"
+  ])
+}
+
+// Builds the container shell script for HTTP netbooting a diskless UEFI machine.
+export positional fn build_netboot_script(
+  m: &Shell.Shell,
+  puckc: [u8],
+  out: [u8],
+  seconds: u64,
+  arch: [u8],
+  cpu: [u8],
+  processors: u64,
+  cores: u64,
+  has_disk: bool,
+  secure: bool,
+  forwarded: [[u8]],
+) -> [u8] {
+  let words = stack(Lists.List(u8))
+  for word in forwarded {
+    m.room.push(&words, ' ')
+    m.room.push_all(&words, shell_quote(&m, word))
+  }
+  let vars_fd = variables_of(arch, secure)
+  let machine = machine_of(&m, arch, cpu, secure)
+  let file = BootFiles.boot_file(arch) else { return "" }
+  // What the guest writes there is thrown away, and the file is mounted for reading.
+  let drive: [u8] = if has_disk then " -drive format=raw,file=/disk.img,snapshot=on" else ""
+  let q_puckc = shell_quote(&m, puckc)
+  let q_out = shell_quote(&m, out)
+  let q_pic = shell_quote(&m, m.room.joined([out, "/picture.ppm"]))
+  let q_ser = shell_quote(&m, m.room.joined([out, "/serial.txt"]))
+  let secs = m.room.decimal(seconds)
+  let procs = m.room.decimal(processors)
+  let cores_text = m.room.decimal(cores)
+  return m.room.joined([
+    "set -e\nrm -f ",
+    q_pic,
+    " ",
+    q_ser,
+    "\n",
+    q_puckc,
+    " run",
+    words.used(),
+    " --platform uefi --arch ",
+    arch,
+    " --at 127.0.0.1:8080 --power-off --out ",
+    q_out,
+    " --cores ",
+    cores_text,
+    " --cache-at ",
+    shell_quote(&m, m.room.joined([out, "/cache"])),
+    " &\nserver=$!\n",
+    "python3 -c 'import socket,time\ne=time.time()+120\nwhile time.time()<e:\n",
+    " try:socket.create_connection((\"127.0.0.1\",8080),1).close();break\n except OSError:time.sleep(0.2)\nelse:raise SystemExit(1)'\n",
+    "cp ",
+    vars_fd,
+    " /tmp/vars.fd\n",
+    "python3 -c 'import socket,time\ne=time.time()+",
+    secs,
+    ";s=socket.socket(socket.AF_UNIX)\n",
+    "while True:\n try:s.connect(\"/tmp/mon\");break\n except OSError:time.sleep(0.1)\n",
+    "s.settimeout(0.5)\n",
+    "def ask(l):\n s.sendall((l+\"\\n\").encode());time.sleep(0.3)\n",
+    " try:return s.recv(65536).decode(errors=\"replace\")\n except OSError:return \"\"\n",
+    "ask(\"\");h=\"time\"\nwhile time.time()<e:\n if \"shutdown\" in ask(\"info status\"):h=\"off\";break\n",
+    "ask(\"screendump /tmp/picture.ppm\");ask(\"quit\")\nprint(h)' >/tmp/",
+    ending_file,
+    " &\nwatch=$!\n",
+    machine,
+    " -smp ",
+    procs,
+    " -m 2G",
+    " -drive if=pflash,format=raw,file=/tmp/vars.fd",
+    drive,
+    " -fw_cfg name=opt/org.tianocore/IPv4PXESupport,string=n -fw_cfg name=opt/org.tianocore/IPv6PXESupport,string=n",
+    " -device virtio-rng-pci -serial stdio",
+    " -display none",
+    " -netdev user,id=net0,ipv6=off,bootfile=http://10.0.2.2:8080",
+    BootFiles.programs,
+    file,
+    " -device virtio-net-pci,netdev=net0,romfile=,bootindex=0",
+    " -no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait < /dev/null | ",
+    capped,
+    q_ser,
+    "\n",
+    fails_if_cut,
+    "wait $watch\ncp /tmp/",
+    ending_file,
+    " ",
+    shell_quote(&m, m.room.joined([out, "/", ending_file])),
+    "\ncp /tmp/picture.ppm ",
+    q_pic,
+    "\n",
+    "( sleep 5; kill $server 2>/dev/null; sleep 1; kill $server 2>/dev/null; sleep 2; kill -9 $server 2>/dev/null ) &\n",
+    "wait $server"
+  ])
+}
+
+example {
+  is_safe_word("host") and is_safe_word("5:shift-a:100,6.5:ret")
+  not is_safe_word("a;rm") and not is_safe_word("a b") and not is_safe_word("a'b")
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536])) == true
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  (usb_devices(&m, "") else "x") == ""
+  (usb_devices(&m, "keyboard,mouse")
+      else "") == "-device qemu-xhci -device usb-kbd,id=keyboard -device usb-mouse,id=mouse"
+  usb_devices(&m, "gamepad") == none
+  usb_devices(&m, "mouse,mouse") == none and usb_devices(&m, "keyboard,") == none
+  shell_quote(&m, "a'b") == "'a'\\''b'"
+  let x64 = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", seconds = 30)), 64, "")
+  let tcg = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", cpu = "SandyBridge")), 64, "")
+  Texts.find(text = tcg, part = "-accel tcg -cpu SandyBridge") != none
+  Texts.find(text = x64, part = "-enable-kvm -cpu host") != none
+  Texts.find(text = x64, part = "|| true") == none
+  Texts.find(text = x64, part = "wait $watch") != none
+  let arm = build_boot_script(&m, &stack(DiskOrder(arch = "arm64", seconds = 30)), 64, "")
+  length(x64) < 4000 and length(arm) < 4000
+  Texts.find(text = x64, part = "qemu-system-x86_64") != none
+  Texts.find(text = arm, part = "qemu-system-aarch64") != none
+  let net = build_netboot_script(
+    &m,
+    "/bin/puckc",
+    "/tmp/out",
+    60,
+    "x86-64",
+    "host",
+    4,
+    3,
+    true,
+    true,
+    ["worlds/stroll"],
+  )
+  let remote = build_netboot_script(
+    &m,
+    "/bin/puckc",
+    "/tmp/out",
+    60,
+    "arm64",
+    "",
+    4,
+    3,
+    false,
+    false,
+    ["worlds/stroll"],
+  )
+  length(net) < 4000 and length(remote) > 0 and length(remote) < 4000
+  Texts.find(text = remote, part = "--arch arm64") != none
+  Texts.find(text = remote, part = "/EFI/BOOT/BOOTAA64.EFI") != none
+  Texts.find(text = remote, part = "AAVMF_CODE.fd") != none
+      and Texts.find(text = remote, part = "virtio-gpu-pci") != none
+  Texts.find(text = remote, part = "-enable-kvm") == none
+  Texts.find(text = net, part = "/EFI/BOOT/BOOTx64.EFI") != none
+  Texts.find(text = net, part = "OVMF_CODE_4M.secboot.fd") != none
+  Texts.find(text = net, part = "--cores 3") != none
+  Texts.find(text = net, part = "PUCK_CORES") == none
+  Texts.find(text = net, part = "screendump /tmp/picture.ppm") != none
+  Texts.find(text = net, part = "cp /tmp/picture.ppm '/tmp/out/picture.ppm'") != none
+}
+
+// A guest that never ends is bounded by what the words carry, and the removal names the same container.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536])) == true
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let b = stack(Bounds(name = "puck-emulate-7", seconds = 90, gigabytes = 3, cores = 2, kvm = true))
+  let disk = disk_words(&m, &b, "/a/medium", "/a/medium-emulated", "true")
+  Texts.find(text = disk, part = "--init\0--name\0puck-emulate-7\0--timeout\090\0") != none
+  Texts.find(text = disk, part = "--memory\03g\0--memory-swap\03g\0--cpus\02\0") != none
+  Texts.find(text = disk, part = "-v\0/a/medium:/volume:ro\0-v\0/a/medium-emulated:/out:rw\0") != none
+  Texts.find(text = disk, part = "--device\0/dev/kvm\0") != none
+  let net = netboot_words(&m, &b, "/c", "/c/out/sm/puckc", "/c/out/n", "/d/disk.img", "true")
+  Texts.find(text = net, part = "--timeout\090\0") != none
+  Texts.find(
+    text = net,
+    part = "-v\0/c:/c:ro\0-v\0/c/out/n:/c/out/n:rw\0-v\0/c/out/sm/puckc:/c/out/sm/puckc:ro\0",
+  ) != none
+  Texts.find(text = net, part = "/d/disk.img:/disk.img:ro\0") != none
+  removal_words(&m, b.name) == "rm\0--force\0--ignore\0puck-emulate-7\0"
+  waited_words(&m, "podman", 120, "x\0") == "--foreground\0--kill-after=10\0120\0podman\0x\0"
+  let script = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64")), 64, "")
+  Texts.find(text = script, part = "/out/console.txt\nif test -e /tmp/cut") != none
+  Texts.find(text = script, part = "/volume/picture") == none
+  Texts.find(text = script, part = "/out/volume/\n python3") != none
+  Texts.find(text = script, part = "print(len(n),sum(n))' >/out/complete\nfi\n") != none
+  Texts.find(text = script, part = "print(h)' >/out/ending &") != none
+  Texts.find(text = script, part = "h=\"off\";break") != none
+  Texts.find(text = fails_if_cut, part = m.room.joined(["exit ", m.room.decimal(u64(cut_code)), ";"])) != none
+  let netboot = build_netboot_script(&m, "/c/puckc", "/c/out/n", 60, "x86-64", "", 4, 3, true, false, ["w"])
+  Texts.find(text = netboot, part = "--cache-at '/c/out/n/cache'") != none
+  Texts.find(text = netboot, part = "'/c/out/n/serial.txt'\nif test -e /tmp/cut") != none
+  Texts.find(text = netboot, part = "file=/disk.img,snapshot=on") != none
+  Texts.find(text = netboot, part = "print(h)' >/tmp/ending &") != none
+  Texts.find(text = netboot, part = "cp /tmp/ending '/c/out/n/ending'\n") != none
+  length(netboot) < 4000
+}

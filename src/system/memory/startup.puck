@@ -18,6 +18,7 @@ const holds: Services.Startup = Services.Startup(
   pause = pause,
   now = now,
   unix_nanoseconds = unix_nanoseconds,
+  minutes_ahead = minutes_ahead,
 )
 
 export fn rules() -> Paths.Rules { return .linux }
@@ -93,3 +94,5 @@ export fn pause(milliseconds: u32) { }
 export fn now() -> u64 { return 0 }
 
 export fn unix_nanoseconds() -> u64 { return 0 }
+
+export fn minutes_ahead(seconds: i64) -> i32 { return 0 }

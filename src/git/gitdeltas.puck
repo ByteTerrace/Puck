@@ -1,0 +1,350 @@
+/// The changes that a pack has in place of whole objects (`gitformat-pack`): a text that says which parts of another
+/// one to copy, and what to put between them. [apply] does what one says, and [make] makes one.
+module GitDeltas
+import Arenas
+import Lists
+import Supplies
+import Views
+
+/// How long the text that a delta starts from is, and the one that it makes.
+export struct Sizes { from: u64 = 0 to: u64 = 0 }
+
+// A place in a delta.
+struct Reader { rest: [u8] = "" is_cut: bool = false }
+
+positional fn byte(r: &Reader) -> u32 in 0..=greatest(u8) {
+  let rest = r.rest
+  if length(rest) == 0 {
+    r.is_cut = true
+    return 0
+  }
+  r.rest = rest[1..]
+  return rest[0]
+}
+
+// A number in groups of 7 bits, the lowest first.
+positional fn number(r: &Reader) -> u64 {
+  var value: u64 = 0
+  for i in 0..9 {
+    let own = r.byte()
+    value = value | (u64(own & 127) << (7 * i))
+    if own < 128 { return value }
+  }
+  r.is_cut = true
+  return 0
+}
+
+/// Returns how long the texts are that [delta] says it is for, or `none` if it is no delta.
+export positional fn sizes_of(delta: [u8]) -> Sizes? {
+  let r = stack(Reader(rest = delta))
+  let from = r.number()
+  let to = r.number()
+  if r.is_cut { return none }
+  return Sizes(from = from, to = to)
+}
+
+/// Returns whether [delta] makes as many bytes as it says of a text of so many. Ask it before you take the memory for
+/// them: a few bytes can say that they make 2 GiB.
+export positional fn is_whole(delta: [u8], base: u64) -> bool {
+  let r = stack(Reader(rest = delta))
+  if r.number() != base { return false }
+  let to = r.number()
+  var made: u64 = 0
+  while r.rest != "" bound Views.most {
+    let own = r.byte()
+    if own < 128 {
+      if own == 0 { return false }
+      made = made + own
+      r.rest = r.rest[own..] else { return false }
+      continue
+    }
+    let one = r.part(own)
+    if one.from + one.count > base { return false }
+    made = made + one.count
+  }
+  return made == to and not r.is_cut
+}
+
+// Which part of the base a word says to copy.
+struct Part { from: u64 in 0..=greatest(u32) = 0 count: u64 in 0..=0xFFFFFF = 0 }
+
+positional fn part(r: &Reader, own: u32) -> Part {
+  var from: u32 = 0
+  var count: u32 in 0..=0xFFFFFF = 0
+  if own & 1 != 0 { from = r.byte() }
+  if own & 2 != 0 { from = from | (r.byte() << 8) }
+  if own & 4 != 0 { from = from | (r.byte() << 16) }
+  if own & 8 != 0 { from = from | (r.byte() << 24) }
+  if own & 16 != 0 { count = r.byte() }
+  if own & 32 != 0 { count = count | (r.byte() << 8) }
+  if own & 64 != 0 { count = count | (r.byte() << 16) }
+  return Part(from = from, count = if count == 0 then 0x10000 else count)
+}
+
+/// Writes what [delta] makes of [base] to [to], which has just as many bytes as [sizes_of] says. Returns `false` if it
+/// is no delta for them. It never reads or writes past them, whoever made it.
+export positional fn apply(base: [u8], delta: [u8], to: &[u8]) -> bool {
+  let r = stack(Reader(rest = delta))
+  if r.number() != length(base) or r.number() != length(to) { return false }
+  var at: u64 = 0
+  while r.rest != "" bound Views.most {
+    let own = r.byte()
+    if own >= 128 {
+      let one = r.part(own)
+      let bytes = base[one.from..one.from + one.count] else { return false }
+      let room = to[at..at + one.count] else { return false }
+      put(&room, bytes)
+      at = at + one.count
+    } else {
+      let rest = r.rest
+      let part = rest[0..own] else { return false }
+      let room = to[at..at + own] else { return false }
+      if own == 0 { return false }
+      put(&room, part)
+      at = at + own
+      r.rest = rest[own..]
+    }
+  }
+  return at == length(to) and not r.is_cut
+}
+
+// Copies [from] to [to], which is as long: the short parts, which are most, without a call.
+positional fn put(to: &[u8], from: [u8]) where length(from) <= length(to) {
+  let count = length(from)
+  if count > 64 {
+    Views.copy(to = &to, from = from)
+  } else if count >= 16 {
+    let parts = (count - 1) / 16
+    for i in 0..parts { store(u64x2, to[i * 16..], load(u64x2, from[i * 16..])) }
+    store(u64x2, to[count - 16..], load(u64x2, from[count - 16..]))
+  } else if count >= 8 {
+    store(u64, to, load(u64, from))
+    store(u64, to[count - 8..], load(u64, from[count - 8..]))
+  } else {
+    for i in 0..count { to[i] = from[i] }
+  }
+}
+
+// ---- Making one
+
+// The base is noted at each block of so many bytes, and a copy shorter than that is not found.
+const block: u64 = 16
+const most_added: u64 = 127
+const most_copied: u64 = 0xFFFFFF
+
+/// Finds what a text shares with others that were made of it, one after the other.
+export struct Maker {
+  slots: Lists.List(u32)               // One more than the block with these bytes.
+  bits: u32 in 0..=24 = 0
+}
+
+positional fn slot_of(m: &Maker, bytes: [u8]) -> u64 where length(bytes) >= 16 {
+  let a = load(u64, bytes)
+  let b = load(u64, bytes[8..])
+  let own = wrap((wrap(a * 0x9E3779B97F4A7C15) ^ b) * 0xC2B2AE3D27D4EB4F)
+  return own >> ((64 - m.bits) % 64)
+}
+
+positional fn note_all(m: &Maker, room: &Supplies.Supply, base: [u8]) {
+  let blocks = length(base) / block
+  m.bits = clamp(65 - lzcnt(blocks), 4, 24)
+  m.slots.clear()
+  room.extend_zeroed(&m.slots, 1u64 << m.bits)
+  let all = m.slots.used()
+  // From the end on, so that of the same blocks the first one counts.
+  for i in 0..blocks {
+    let nth = blocks - 1 - i
+    let own = base[nth * block..][0..16] else { continue }
+    let slot = m.slot_of(own)
+    if slot < length(all) { all[slot] = wrap(u32(nth + 1)) }
+  }
+}
+
+/// Puts the delta that makes [target] of [base] behind [to], and returns whether it has fewer than [most] bytes. If
+/// not, what is there is of no use. Neither text may have 2 GiB or more.
+export positional fn make(
+  m: &Maker,
+  room: &Supplies.Supply,
+  base: [u8],
+  target: [u8],
+  most: u64,
+  to: &Lists.List(u8),
+) -> bool {
+  let start = to.count
+  room.push_leb(&to, length(base))
+  room.push_leb(&to, length(target))
+  m.note_all(&room, base)
+  if room.short { return false }
+  let all = m.slots.used()
+  var done: u64 = 0                    // What the delta makes so far.
+  var at: u64 = 0
+  while at + block <= length(target) bound greatest(u32) {
+    let own = target[at..][0..16] else { break }
+    let slot = m.slot_of(own)
+    let nth = all[slot] else 0
+    let there = u64(sat(nth - 1)) * block
+    let other = base[there..][0..16] else ""
+    if nth == 0 or length(other) < 16 or not is_same(own, other) {
+      at += 1
+      continue
+    }
+    let front = shared_back(target[done..at], base[0..there] else "")
+    let count = sat(16 + shared(base[there + 16..] else "", target[at + 16..]))
+    add(&room, &to, target[done..at - front] else "")
+    copy(&room, &to, sat(there - front), sat(count + front))
+    at = min(at + count, length(target))
+    done = at
+    if to.count - start >= most { return false }
+  }
+  add(&room, &to, target[done..])
+  return not room.short and to.count - start < most
+}
+
+positional fn is_same(a: [u8], b: [u8]) -> bool where length(a) >= 16 and length(b) >= 16 {
+  return load(u64, a) == load(u64, b) and load(u64, a[8..]) == load(u64, b[8..])
+}
+
+// How many bytes two texts end with that are the same.
+positional fn shared_back(a: [u8], b: [u8]) -> u64 {
+  let most = min(length(a), length(b))
+  for i in 0..most { if a[length(a) - 1 - i] != b[length(b) - 1 - i] { return i } }
+  return most
+}
+
+// How many bytes two texts begin with that are the same.
+positional fn shared(a: [u8], b: [u8]) -> u64 {
+  var count: u64 = 0
+  while true bound greatest(u32) {
+    let one = a[count..][0..8] else { break }
+    let two = b[count..][0..8] else { break }
+    let other = load(u64, one) ^ load(u64, two)
+    if other != 0 { return count + tzcnt(other) / 8 }
+    count += 8
+  }
+  while (a[count] else 0) == (b[count] else 1) and count < length(a) bound 8 { count += 1 }
+  return min(count, length(a), length(b))
+}
+
+positional fn add(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {
+  var rest = bytes
+  while length(rest) != 0 bound greatest(u32) {
+    let count = min(length(rest), most_added)
+    room.push(&to, u8(count))
+    room.push_all(&to, rest[0..count])
+    rest = rest[count..]
+  }
+}
+
+positional fn copy(room: &Supplies.Supply, to: &Lists.List(u8), from: u64, count: u64) {
+  var place = from
+  var left = count
+  while left != 0 bound greatest(u32) {
+    // Old programs read no more than 64 KiB at once.
+    let own = min(left, 0x10000)
+    let head = to.count
+    room.push(&to, 0)
+    var word: u32 = 128
+    for i in 0..4 {
+      let part = u8((place >> (8 * i)) & 255)
+      if part != 0 {
+        room.push(&to, part)
+        word = word | (1 << i)
+      }
+    }
+    if own != 0x10000 {
+      for i in 0..2 {
+        let part = u8((own >> (8 * i)) & 255)
+        if part != 0 {
+          room.push(&to, part)
+          word = word | (16 << i)
+        }
+      }
+    }
+    let _ = to.set(index = head, item = wrap(u8(word)))
+    place = sat(place + own)
+    left = left - own
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Maker)
+  let to = stack(Lists.List(u8))
+  let base = "The quick brown fox jumps over the lazy dog, and the dog sleeps on."
+  let target = "Look: the quick brown fox jumps over the lazy cat, and the dog sleeps on and on."
+  let made = stack([u8; 80])
+  m.make(&room, base, target, 60, &to)
+      and apply(base, to.used(), made[0..length(target)])
+      and made[0..length(target)] == target
+  to.clear()
+  not m.make(&room, base, target, 20, &to)
+}
+
+// What is made of two texts that share parts is always the second.
+property(seed: u64, parts: u32 in 0..=5) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let base = stack([u8; 256])
+  for i in 0..256 { base[i] = u8(hash(seed, i / 3) >> 58) }
+  let target = stack(Lists.List(u8))
+  for i in 0..parts {
+    let own = hash(seed, 1000 + i)
+    let from = own & 255
+    if own >> 63 == 0 {
+      room.push_all(&target, base[from..min(256, from + ((own >> 8) & 127))])
+    } else {
+      room.push(&target, u8((own >> 16) & 255))
+    }
+  }
+  let m = stack(Maker)
+  let to = stack(Lists.List(u8))
+  let made: &[u8] = room.zeros(target.count)
+  m.make(&room, base, target.used(), 100000, &to) and apply(base, to.used(), made) and made == target.used()
+}
+
+// ---- Trials
+
+// A copy of 5 bytes from 6 on, 3 new ones, and a copy from the start.
+const of_trial: [u8; 11] = [11, 10, 0x91, 6, 5, 3, 'a', 'b', 'c', 0x90, 2]
+
+example {
+  let to = stack([u8; 10])
+  apply("hello world", of_trial, to) and to == "worldabche"
+  sizes_of(of_trial) == Sizes(from = 11, to = 10) and is_whole(of_trial, 11) and not is_whole(of_trial, 12)
+  not is_whole(of_trial[0..10], 11) and not is_whole(stack([11, 200, 1, 0x90, 2]), 11)
+  not is_whole(stack([11, 2, 0x91, 10, 2]), 11) and is_whole(stack([11, 1, 0x91, 10, 1]), 11)
+  not apply("hello worl", of_trial, to) and not apply("hello world", of_trial, to[0..9])
+  not apply("hello world", of_trial[0..10], to) and not apply("hello world", of_trial[0..7], to)
+  not apply("hello world", stack([11, 10, 0]), to)
+      and not apply("hello world", "", to)
+      and sizes_of(stack([255, 255])) == none
+}
+
+// Whatever stands in a delta, it ends, and what it should not touch stays.
+property(seed: u64, count: u32 in 2..=40) {
+  let delta = stack([u8; 40])
+  for i in 0..40 { delta[i] = u8(hash(seed, i) >> 56) }
+  delta[0] = 32
+  delta[1] = 40
+  let room = stack([u8; 48])
+  let _ = apply(stack([u8; 32]), delta[0..count], room[4..44])
+  all(for i in 0..4 { room[i] == 0 and room[44 + i] == 0 })
+}
+
+// Each length goes over whole.
+property(count: u32 in 1..=127) {
+  let delta = stack([u8; 5])
+  let base = stack([u8; 127])
+  for i in 0..127 { base[i] = u8(i) }
+  delta[0] = 127
+  delta[1] = u8(count)
+  delta[2] = 0x90
+  delta[3] = u8(count)
+  let to = stack([u8; 127])
+  apply(base, delta[0..4], to[0..count]) and to[0..count] == base[0..count]
+}

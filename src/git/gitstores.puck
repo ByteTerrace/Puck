@@ -1,0 +1,388 @@
+/// The objects of a repository, wherever they lie: in packs, in files of their own, or in another repository that this
+/// one borrows from (`objects/info/alternates`).
+///
+///     let store = stack(GitStores.Store)
+///     if not store.open("/a/.git/objects", .sha1, &source, &why) { ... }
+///     let text = stack(Lists.List(u8))
+///     let kind = store.read(id, &text, &room, &why) else { ... }
+module GitStores
+import Deflates
+import FileSystem
+import GitFiles
+import GitIds
+import GitObjects
+import GitPacks
+import GitTroubles
+import Inflates
+import Lists
+import Memory
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+/// The objects that one thread reads.
+export struct Store {
+  naming: GitIds.Naming = .sha1
+  /// Where new objects go, and behind it the folders of those that it borrows from.
+  folders: Lists.List([u8])
+  packs: GitPacks.Packs
+  room: Supplies.Supply
+  file: Lists.List(u8)
+  path: &[u8]                 // Room for the path of one object.
+  packer: Deflates.Packer     // For [write], which has it get its room at its first object.
+  packed: Lists.List(u8)
+  again: Lists.List(u8)       // What [write] found there already.
+  /// The files of objects that [write] made and that may not lie on the disk yet ([flush]).
+  fresh: Lists.List([u8])
+  /// The commits at which the history was cut (`git clone --depth`): their parents are not here. [Git.Repository] keeps
+  /// it in the order of the names, and whoever goes from a commit to its parents asks [parents_of].
+  shallow: Lists.List(GitIds.Id)
+  /// Whether [read] makes sure that the bytes are those that the name stands for, also of a pack.
+  checks: bool = false
+}
+
+/// Opens the objects in [folder]. What the store needs comes from [from].
+export positional fn open(
+  s: &Store,
+  folder: [u8],
+  naming: GitIds.Naming,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  s.naming = naming
+  s.folders = Lists.List(memory = [])
+  s.file = Lists.List(memory = [])
+  s.packed = Lists.List(memory = [])
+  s.again = Lists.List(memory = [])
+  s.fresh = Lists.List(memory = [])
+  s.shallow = Lists.List(memory = [])
+  s.packer = stack(Deflates.Packer)
+  s.room.open(&from)
+  s.packs.open(naming, &from)
+  s.path = s.room.zeros(most_path)
+  s.room.push(&s.folders, folder)
+  if not s.borrow(folder, &why) { return false }
+  return s.refresh(&why)
+}
+
+/// Returns how many parents of the commit [id], which is [commit], belong to the history here: all of them, or none if
+/// it was cut there. A parent can be here all the same, from elsewhere, and does not count then either.
+export positional fn parents_of(s: &Store, id: GitIds.Id, commit: &GitObjects.Commit) -> u32 {
+  return if is_cut_at(s.shallow.used(), id) then 0 else commit.parents
+}
+
+/// Returns whether [id] is one of the commits [cut], which stand in the order of their names.
+export positional fn is_cut_at(cut: [GitIds.Id], id: GitIds.Id) -> bool {
+  let place = Views.partition_point(items = cut, before = (it) { GitIds.is_before(it, id) })
+  return (cut[place] else GitIds.Id()).number == id.number and place < length(cut)
+}
+
+/// Returns the folder that new objects go to.
+export positional fn own_folder(s: &Store) -> [u8] { return s.folders.used()[0] else "" }
+
+/// Closes the files of [s].
+export positional fn close(s: &Store) { s.packs.close() }
+
+// How many repositories one may borrow from, and those from others.
+const most_borrowed: u32 = 64
+
+// Adds the folders that `info/alternates` names, and theirs.
+positional fn borrow(s: &Store, folder: [u8], why: &GitTroubles.Trouble) -> bool {
+  var next: u32 = 0
+  while next < s.folders.count bound most_borrowed else {
+    return GitTroubles.refuse(&why, .too_large, "this repository borrows its objects from too many others", folder)
+  } {
+    let one = s.folders.used()[next] else { break }
+    next += 1
+    let path = s.room.joined(stack([one, "/info/alternates"]))
+    let own = stack(GitTroubles.Trouble)
+    let text = stack(Lists.List(u8))
+    if not GitFiles.read(path, &text, 0, &s.room, &own) {
+      if own.kind == .absent { continue }
+      why = own
+      return false
+    }
+    let r = stack(Texts.Cursor(rest = text.used()))
+    while r.rest != "" bound greatest(u32) {
+      let line = Texts.trimmed_end(r.read_part('\n'))
+      if line == "" or Texts.starts_with(text = line, front = "#") { continue }
+      if Texts.starts_with(text = line, front = "\"") {
+        return GitTroubles.refuse(&why, .not_supported, "a path in quotes is not read here", path)
+      }
+      let there = if is_from_root(line) then line else s.room.joined(stack([one, "/", line]))
+      if not any(for it in s.folders.used() { it == there }) { s.room.push(&s.folders, there) }
+    }
+  }
+  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", folder)
+}
+
+positional fn is_from_root(path: [u8]) -> bool {
+  return Texts.starts_with(text = path, front = "/") or (length(path) > 2 and path[1] == ':')
+}
+
+/// Looks for packs that came since. [read] does it itself for an object that it does not find.
+export positional fn refresh(s: &Store, why: &GitTroubles.Trouble) -> bool {
+  for folder in s.folders.used() {
+    let path = s.room.joined(stack([folder, "/pack"]))
+    if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", folder) }
+    if not s.packs.add_folder(path, &why) { return false }
+  }
+  return true
+}
+
+/// Returns the path that the object [id] has in [folder] where it is a file of its own.
+export positional fn path_of(folder: [u8], id: GitIds.Id, naming: GitIds.Naming, to: &[u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  let digits = GitIds.digits(id, naming, stack([u8; GitIds.most_digits]))
+  w.write(folder)
+  w.write("/")
+  w.write(digits[0..2] else "")
+  w.write("/")
+  w.write(digits[2..] else "")
+  return w.written() else ""
+}
+
+/// The most bytes of the path of a folder of objects.
+export const most_path: u32 = 4096
+
+/// Returns whether [id] is there. It says `false` too if a file cannot be read.
+export positional fn has(s: &Store, id: GitIds.Id) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  if s.packs.find(id, &why) != none { return true }
+  for folder in s.folders.used() { if FileSystem.is_file(path_of(folder, id, s.naming, s.path)) { return true } }
+  return false
+}
+
+/// Returns what the object [id] is, or `none`. A pack says so in front of it, so little is read.
+export positional fn kind_of(s: &Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Kind? {
+  let own = stack(GitTroubles.Trouble)
+  let place = s.packs.find(id, &own) else GitPacks.Place(pack = greatest(u32))
+  if own.kind != .none {
+    why = own
+    return none
+  }
+  if place.pack == greatest(u32) { return s.read(id, &s.again, &s.room, &why) }
+  let head = s.packs.look(place, &why) else { return none }
+  return head.kind
+}
+
+/// Has [to] hold the object [id], with its memory from [room], and returns what it is, or `none`.
+export positional fn read(
+  s: &Store,
+  id: GitIds.Id,
+  to: &Lists.List(u8),
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Kind? {
+  let own = stack(GitTroubles.Trouble)
+  for nth in 0..2 {
+    let place = s.packs.find(id, &own) else GitPacks.Place(pack = greatest(u32))
+    if own.kind != .none {
+      why = own
+      return none
+    }
+    if place.pack != greatest(u32) {
+      let kind = s.packs.read(place, &to, &room, &why) else { return none }
+      if s.checks and not is_own(s.naming, id, kind, to.used(), &why) { return none }
+      return kind
+    }
+    for i in 0..s.folders.count {
+      let folder = s.folders.used()[i] else { break }
+      let kind = s.read_loose(folder, id, &to, &room, &own) else .none
+      if kind != .none { return kind }
+      if own.kind != .absent {
+        why = own
+        return none
+      }
+      own.kind = .none
+    }
+    // Another program can have packed the objects meanwhile.
+    if nth == 0 and not s.refresh(&why) { return none }
+  }
+  let _ = GitTroubles.refuse_id(&why, .absent, "the repository has no object", id)
+  return none
+}
+
+/// Does [read] for an object that has to be of [kind].
+export positional fn read_as(
+  s: &Store,
+  id: GitIds.Id,
+  kind: GitIds.Kind,
+  to: &Lists.List(u8),
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let own = s.read(id, &to, &room, &why) else { return false }
+  return own == kind or GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", id)
+}
+
+positional fn is_own(
+  naming: GitIds.Naming,
+  id: GitIds.Id,
+  kind: GitIds.Kind,
+  text: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let name = GitIds.of(naming, kind, text) else GitIds.Id()
+  return name == id or GitTroubles.refuse_id(&why, .forged, "the bytes are not those of", id)
+}
+
+// How much an object usually grows as it is unpacked.
+const usual_growth: u64 = 4
+const most_front: u64 = 32
+
+positional fn read_loose(
+  s: &Store,
+  folder: [u8],
+  id: GitIds.Id,
+  to: &Lists.List(u8),
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Kind? {
+  let path = path_of(folder, id, s.naming, s.path)
+  if not GitFiles.read(path, &s.file, u32(Inflates.slack_before), &s.room, &why) { return none }
+  let packed = s.file.used()
+  var wanted = usual_growth * length(packed) + 256
+  for _ in 0..2 {
+    to.clear()
+    room.reserve(&to, wanted + Inflates.slack_behind)
+    if room.short {
+      let _ = GitTroubles.refuse_id(&why, .no_memory, "", id)
+      return none
+    }
+    let done = s.packs.unpacker.unpack(packed, to.memory)
+    let all: [u8] = to.memory[0..done.count] else ""
+    let end = Texts.end_of_part(all[0..min(length(all), most_front)], 0)
+    let r = stack(Texts.Cursor(rest = all[0..end]))
+    let kind = GitIds.kind_of(r.read_part(' '))
+    let count = Texts.parse_u64(text = r.rest) else greatest(u64)
+    if kind == .none or count > GitPacks.most_object { break }
+    if done.is == .too_long {
+      // Now its size is known.
+      let whole = count + end + 1
+      if whole <= length(to.memory) or whole <= wanted { break }
+      wanted = whole
+      continue
+    }
+    if done.is != .whole or done.count != end + 1 + count { break }
+    if GitIds.of_whole(s.naming, all) != id {
+      let _ = GitTroubles.refuse_id(&why, .forged, "the bytes are not those of", id)
+      return none
+    }
+    Views.copy_within(items = to.memory, to = 0, from = end + 1, count = count) else { break }
+    if count > length(to.memory) { break }
+    to.count = u32(count)
+    return kind
+  }
+  let _ = GitTroubles.refuse_id(&why, .damaged, "the file of an object is damaged:", id)
+  return none
+}
+
+// An object that lies alone is packed again some day, so it is not worth a long search.
+const write_tries: u32 = 4
+
+/// Writes an object, if it is not there yet, and returns its name. A loss of power right behind it can take it away
+/// again, so whoever has something lead to it calls [flush] first. The file of an object that is there and is damaged,
+/// as such a loss leaves one, is made anew.
+export positional fn write(s: &Store, kind: GitIds.Kind, bytes: [u8], why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let id = GitIds.of(s.naming, kind, bytes) else {
+    let _ = GitTroubles.refuse(&why, .forged, "somebody made these bytes so that others get the same name", "")
+    return none
+  }
+  if s.packs.find(id, stack(GitTroubles.Trouble)) != none { return id }
+  let is_there = s.has(id)
+  if is_there and s.read(id, &s.again, &s.room, stack(GitTroubles.Trouble)) != none { return id }
+  let disk = stack(SystemErrors.Failure)
+  s.file.clear()
+  s.room.push_all(&s.file, GitIds.head_of(kind, length(bytes), stack([u8; GitIds.most_head])))
+  s.room.push_all(&s.file, bytes)
+  if length(s.packer.heads) == 0 {
+    s.packer.open(&s.room)
+    s.packer.tries = write_tries
+  }
+  s.packed.clear()
+  s.packer.pack(s.file.used(), &s.room, &s.packed)
+  let path = path_of(s.own_folder(), id, s.naming, s.path)
+  if s.room.short or path == "" {
+    let _ = GitTroubles.refuse_id(&why, .no_memory, "", id)
+    return none
+  }
+  let how = FileSystem.How(over = if is_there then .anything else .nothing)
+  if FileSystem.create_folders(GitFiles.folder_of(path), .visible, &disk)
+      and (FileSystem.write(path, s.packed.used(), .visible, how, &disk) or disk.kind == .there_already) {
+    s.room.push(&s.fresh, s.room.copy(path))
+    return id
+  }
+  let _ = GitTroubles.refuse_disk(&why, &disk)
+  return none
+}
+
+/// Has all objects that [write] made lie on the disk.
+export positional fn flush(s: &Store, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  for path in s.fresh.used() {
+    let file = stack(FileSystem.File)
+    // Another program can have packed it since, and taken its file away.
+    if not FileSystem.open(&file, path, .goes_on, &disk) {
+      if disk.kind == .absent { continue }
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+    file.is_new = true
+    let is_stored = FileSystem.store_file(&file, &disk)
+    if not FileSystem.close(&file, if is_stored then &disk else stack(SystemErrors.Failure)) or not is_stored {
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+  }
+  s.fresh.clear()
+  return true
+}
+
+/// What the first digits of a name can stand for.
+export struct Found { id: GitIds.Id = GitIds.Id() is_one: bool = false is_many: bool = false }
+
+/// Returns the object whose name begins with the hexadecimal [digits], of which it takes 4 or more.
+export positional fn find_short(s: &Store, digits: [u8], why: &GitTroubles.Trouble) -> Found? {
+  let whole = stack([u8; GitIds.most_digits])
+  let count = 2 * GitIds.bytes_of(s.naming)
+  for i in 0..GitIds.most_digits { whole[i] = '0' }
+  let front = whole[0..length(digits)] else { return Found() }
+  for i in 0..length(digits) { front[i] = Texts.lowercase(c = digits[i]) }
+  let known = u32(length(digits))
+  let like = GitIds.parse(whole[0..count], s.naming) else { return Found() }
+  if known < 4 or known > count { return Found() }
+  let found = stack(Found)
+  for nth in 0..s.packs.packs.count {
+    let search = stack(GitPacks.Search(pack = nth, like = like, digits = known))
+    let own = stack(GitTroubles.Trouble)
+    while s.packs.next(&search, &own) bound greatest(u32) {
+      found.note(search.id)
+      if found.is_many { return found }
+    }
+    if own.kind != .none {
+      why = own
+      return none
+    }
+  }
+  let disk = stack(SystemErrors.Failure)
+  for folder in s.folders.used() {
+    let names = stack(Lists.List(FileSystem.Entry))
+    let path = s.room.joined(stack([folder, "/", whole[0..2]]))
+    if not FileSystem.list(path, &s.room, &names, &disk) { continue }
+    for one in names.used() {
+      let from = length(path) + 1
+      let rest = one.path[from..] else { continue }
+      if not Texts.starts_with(text = rest, front = whole[2..known]) { continue }
+      let text = stack([whole[0], whole[1]])
+      let id = GitIds.parse(s.room.joined(stack([text[..], rest])), s.naming) else { continue }
+      found.note(id)
+    }
+  }
+  return found
+}
+
+positional fn note(found: &Found, id: GitIds.Id) {
+  if not found.is_one { found.id = id } else if found.id != id { found.is_many = true }
+  found.is_one = true
+}

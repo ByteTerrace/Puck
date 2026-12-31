@@ -98,8 +98,6 @@ export struct Fixup { at: u32 next: u32 target: Target offset: u32 kind: u8 }
 /// What the compiler hands over. Imports may repeat.
 export struct Image {
   chip: Chips.Chip = .x64
-  /// Whether the program returns to who started it: then the firmware of UEFI starts it on Windows' format.
-  returns: bool = false
   code: [u8]
   constants: [u8]
   /// How many bytes of data the program has. They are zero when it starts.
@@ -348,14 +346,13 @@ positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
 
 // ---- What was linked
 
-/// Takes the program [linked] of the steps [m] into [to], for Windows or for Linux, in memory of [room]. A program that
-/// [returns] is one of UEFI. Returns `false`, and tells why, where it cannot be.
+/// Takes the program [linked] of the steps [m] into [to], for [system], in memory of [room]. Returns `false`, and tells
+/// why, where it cannot be.
 export positional fn fill(
   room: &Supplies.Supply,
   m: &Pir.Module,
   linked: &Linked.Program,
-  windows: bool,
-  returns: bool,
+  system: Linked.System,
   to: &Image,
   told: &Texts.Writer,
 ) -> bool {
@@ -369,7 +366,6 @@ export positional fn fill(
   let functions = stack(Lists.List(Function))
   room.push(&names, 0)
   to.chip = chip
-  to.returns = returns
   for k in 0..linked.functions.count {
     let one = &linked.functions.used()[k] else { break }
     if one.piece.name == start { to.entry = one.offset }
@@ -382,10 +378,10 @@ export positional fn fill(
     )
     for c in Pir.text(of = &m, symbol = one.piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
-    if not windows {
+    if system == .linux {
       Frametables.dwarf(chip, &room, &frames, &one.piece)
       row.frames.count = sat(frames.count - row.frames.at)
-    } else if not returns {
+    } else if system == .windows {
       let origin = Unwinding.Origin()
       if not Frametables.windows(chip, &room, &one.piece, one.offset, origin, &rows, &unwind, &chains) {
         told.write("EXE09 The function `")

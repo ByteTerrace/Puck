@@ -27,6 +27,7 @@
 /// Costs one walk over the steps of a function, and for each such loop one for each vector that the block fills.
 module Positions
 import Arenas
+import Bits
 import Edited
 import Evaluator
 import IselRanges
@@ -578,7 +579,7 @@ positional fn added(c: &Edited.Code, w: &Work, op: Pir.Op, a: Seen, b: Seen, typ
 positional fn multiplied(c: &Edited.Code, w: &Work, s: Seen, by: i128, type: Pir.Type, mode: Pir.Mode) -> Seen {
   if s.fixed or by <= 0 or by > ones(&w) or mode == .saturate { return Seen() }
   let factor: u64 = clamp(by)
-  let is_power = popcount(factor) == 1
+  let is_power = Bits.is_power_of_two(x = factor)
   if not is_power and w.lane != 2 and w.lane != 4 { return Seen() }
   let bits = low_bits(&c, &w, s)
   let vec = if is_power then shifted(&c, &w, .shift_left, bits, tzcnt(factor), false)

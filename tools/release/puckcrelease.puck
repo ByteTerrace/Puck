@@ -19,6 +19,7 @@ import Program
 import Sha256
 import SystemErrors
 import Texts
+import VersionNumbers
 
 const usage: [u8] = """
 puckc-release write <channel> <landing> <folder> <list>
@@ -79,8 +80,8 @@ positional fn measured(
 // ---- Writing
 
 positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32 {
-  let landing = Texts.parse_u64(text = word(words, 2)) else {
-    return wrong(&p, ["`", word(words, 2), "` is no landing"])
+  let landing = VersionNumbers.parse(text = word(words, 2)) else {
+    return wrong(&p, ["`", word(words, 2), "` is no landing: one is named by its version, such as 0.0.1"])
   }
   let made = stack(Lists.List(u8))
   let why = stack(SystemErrors.Failure)
@@ -105,7 +106,7 @@ positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32
   let verdict = CompilerReleases.read(made.used(), &head)
   if verdict != .none { return wrong(&p, ["the list has ", CompilerReleases.words_of(verdict)]) }
   if not FileSystem.write(word(words, 4), made.used(), .stored, FileSystem.How(), &why) { return refused(&p, &why) }
-  Console.write(p.room.joined(["landing ", p.room.decimal(landing), ", ", p.room.decimal(count), " files\n"]))
+  Console.write(p.room.joined(["landing ", head.name, ", ", p.room.decimal(count), " files\n"]))
   return 0
 }
 
@@ -130,7 +131,7 @@ positional fn opened(p: &Program.Program, path: [u8], to: &CompilerReleases.Head
 positional fn named(p: &Program.Program, path: [u8]) -> u32 {
   let head = stack(CompilerReleases.Head)
   if not opened(&p, path, &head) { return 1 }
-  Console.write(p.room.joined([p.room.decimal(head.sequence), "\n"]))
+  Console.write(p.room.joined([head.name, "\n"]))
   return 0
 }
 
@@ -176,6 +177,6 @@ positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32
   }
   if bad != 0 { return wrong(&p, [p.room.decimal(bad), " of ", p.room.decimal(count), " files are wrong"]) }
   Console.write(p.room.joined([p.room.decimal(count), " files are as the list of landing "]))
-  Console.write(p.room.joined([p.room.decimal(head.sequence), " says\n"]))
+  Console.write(p.room.joined([head.name, " says\n"]))
   return 0
 }

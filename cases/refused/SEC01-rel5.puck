@@ -2,8 +2,9 @@ module Rel5
 import Lists
 
 // A list of secrets from the standard library: the same hole through `Lists.List`.
+// says SEC05 no edit
 export fn look(l: &Lists.List(secret u64), t: [u8; 256]) -> u8 {
   let k = l.memory[0] else { return 0 }
-  if k == 0 { return 1 }  // says SEC01
+  if k == 0 { return 1 }
   return t[k & 255]
 }

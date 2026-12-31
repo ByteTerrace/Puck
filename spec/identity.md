@@ -1,7 +1,7 @@
 # Credentials and storage
 
 What the modules of [`src/std/net`](../src/std/net) promise to a program, and what the section of a service has to give
-them. [Azure](../src/azure/README.md) is such a section. No name of a vendor stands in the standard modules.
+them. [Azure](../src/azure/README.md) and [GitHub](../src/github/README.md) are such sections. No name of a vendor stands in the standard modules.
 
 None of it is for a world. What it does depends on the machine and on a service, so the checker refuses it in a
 simulation ([`E002`](../cases/refused/E002-net.puck)). What a world needs from outside comes to a tick as an input.

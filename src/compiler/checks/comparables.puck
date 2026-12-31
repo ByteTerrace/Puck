@@ -27,7 +27,14 @@ import Types
 const nowhere: u32 = Core.nowhere
 
 /// What a function asks of the types that it leaves open.
-export struct Asked { compares: u64 = 0 ranks: u64 = 0 converts: u32 = 0 payloads: u64 = 0 }
+export struct Asked {
+  compares: u64 = 0
+  ranks: u64 = 0
+  converts: u32 = 0
+  payloads: u64 = 0
+  buries_secret: u64 = 0
+  buries_view: u64 = 0
+}
 
 // How many open types [Asked.ranks] has a bit for at each level, and how many levels there are.
 const row_bits: u32 = 16
@@ -96,13 +103,25 @@ positional fn guard_of(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 /// What the function [of] of [m] asks, whose code is [body]. What it calls has to say its own first.
 export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, body: &Core.Body) -> Asked {
   let f = m.functions.get(of) else { return Asked() }
-  let made = stack(Asked(compares = f.compares, ranks = f.ranks, converts = f.converts, payloads = f.payloads))
+  let made = stack(Asked(
+    compares = f.compares,
+    ranks = f.ranks,
+    converts = f.converts,
+    payloads = f.payloads,
+    buries_secret = f.buries_secret,
+    buries_view = f.buries_view,
+  ))
   if f.opens == 0 { return made }
   made.payloads = made.payloads | types.row(f.gives).payloads
   for param in (f.params.view(m.params.used()) else []) {
     made.payloads = made.payloads | types.row(param.type).payloads
   }
-  for v in body.values { made.payloads = made.payloads | types.row(v.type).payloads }
+  buried_by(&types, &made, f.gives)
+  for param in (f.params.view(m.params.used()) else []) { buried_by(&types, &made, param.type) }
+  for v in body.values {
+    made.payloads = made.payloads | types.row(v.type).payloads
+    buried_by(&types, &made, v.type)
+  }
   for k in 0..u32(length(body.steps)) {
     let step = body.step(k)
     if step.op == .bytes_of { made.payloads = made.payloads | types.row(step.number).payloads }
@@ -118,7 +137,8 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       made.compares = made.compares | types.row(step.number).compared_opens
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
-      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
+      let asks = to.compares | to.ranks | to.payloads | to.buries_secret | to.buries_view
+      if asks == 0 and to.converts == 0 { continue }
       let given = types.types(step.other)
       handed_on(&types, &made, to, given)
       for n in 0..length(given) {
@@ -154,11 +174,35 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
   return made
 }
 
+// What a value of [type] keeps in memory of the types that are left open.
+positional fn buried_by(types: &Types.Table, made: &Asked, type: u32) {
+  let row = types.row(type)
+  made.buries_secret = made.buries_secret | row.buries_secret
+  made.buries_view = made.buries_view | row.buries_view
+}
+
+/// Whether [f], given [type] for the open type number [n], keeps a view or a reference of secrets in memory.
+export positional fn buries(types: &Types.Table, f: Modules.Function, n: u64, type: u32) -> bool {
+  let has = types.row(type).traits
+  return (has & .hides != .none and f.buries_secret & bit(n) != 0)
+      or (has & .leads != .none and f.buries_view & bit(n) != 0)
+}
+
 // The ids that [to] makes and the types it puts in enum payloads, including through a struct that the caller gives.
 positional fn handed_on(types: &Types.Table, made: &Asked, to: Modules.Function, given: [u32]) {
   if to.payloads != 0 {
     for n in 0..length(given) {
       if to.payloads & bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
+    }
+  }
+  if to.buries_secret | to.buries_view != 0 {
+    for n in 0..length(given) {
+      let row = types.row(given[n])
+      if to.buries_secret & bit(n) != 0 { made.buries_secret = made.buries_secret | row.parameters }
+      if to.buries_view & bit(n) != 0 {
+        made.buries_secret = made.buries_secret | row.leading
+        made.buries_view = made.buries_view | row.parameters
+      }
     }
   }
   let pairs = types.types(to.converts)

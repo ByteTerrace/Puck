@@ -1,0 +1,105 @@
+/// Adler-32, the checksum that ends a text of zlib (RFC 1950, sections 8.2 and 9). It finds what a line has broken, and
+/// is weak for texts of a few bytes. Nothing but zlib asks for it. For another checksum take [Crcs].
+module Adler32
+import Views
+
+// The largest prime below 2^16.
+const largest_prime: u32 = 65521
+
+// The bytes that one turn takes: 32 lanes, whose even and odd bytes are gathered in sixteen lanes of 16 bits each.
+const block: u32 = size(u64x4)
+// So many turns keep each of those lanes below 2^16: the second sum has at most 255 * (1 + 2 + ... + 21) in one.
+const turns: u32 = 21
+const even: u64 = 0x00FF00FF00FF00FF
+
+/// Returns the checksum of [data].
+export positional fn of(data: [u8]) -> u32 {
+  var a: u32 in 0..largest_prime = 1
+  var b: u32 in 0..largest_prime = 0
+  var rest = data
+  while length(rest) >= block bound greatest(u32) {
+    let some: u32 in 1..=turns = max(min(length(rest) / block, turns), 1)
+    let now = rest[0..some * block] else { break }
+    let sums = gathered(now, some)
+    // Each byte counts once in the first sum, and in the second as often as there are bytes from it to the end.
+    b = (b + a * (some * block) + sums.y) % largest_prime
+    a = (a + sums.x) % largest_prime
+    rest = rest[some * block..]
+  }
+  var x: u32 = a
+  var y: u32 = b
+  for one in rest {
+    x = wrap(x + one)
+    y = wrap(y + x)
+  }
+  return ((y % largest_prime) << 16) | (x % largest_prime)
+}
+
+// An object of Git and a row of a picture.
+workload(n: u32 in 200..=4096) { of(stack([u8; 4096])[0..n]) }
+
+// The sum of all bytes, and that of the bytes each times its distance from the end, the last one counting once.
+positional fn gathered(data: [u8], blocks: u32 in 1..=turns) -> u32x2 where length(data) >= blocks * block {
+  var low = u64x4(0)
+  var high = u64x4(0)
+  var low_before = u64x4(0)
+  var high_before = u64x4(0)
+  for k in 0..blocks {
+    // What the turns before gathered counts once more for each byte of a block.
+    low_before = wrap(low_before + low)
+    high_before = wrap(high_before + high)
+    let v = load(u64x4, data[k * block..])
+    low = wrap(low + (v & u64x4(even)))
+    high = wrap(high + ((v >> 8) & u64x4(even)))
+  }
+  var all: u32 = 0
+  var weighted: u32 = 0
+  let lanes = stack([u16; 16])
+  for which in 0..2 {
+    store(u64x4, lanes, if which == 0 then low else high)
+    for i in 0..16 {
+      all = wrap(all + lanes[i])
+      weighted = wrap(weighted + lanes[i] * (block - 2 * i - which))
+    }
+    store(u64x4, lanes, if which == 0 then low_before else high_before)
+    for i in 0..16 { weighted = wrap(weighted + lanes[i] * block) }
+  }
+  return (all, weighted)
+}
+
+example {
+  of("") == 1
+  of("Wikipedia") == 0x11E60398
+}
+
+// The words of RFC 1950, a byte at a time, are the plain form.
+property(data: [u8], times: u32 in 1..=60) {
+  let long = stack([u8; 2400])
+  var a: u64 = 1
+  var b: u64 = 0
+  var n: u64 = 0
+  for _ in 0..times {
+    for one in data {
+      if n >= 2400 { break }
+      long[n] = one | wrap(u8(times))
+      n += 1
+      a = (a + long[n - 1]) % largest_prime
+      b = (b + a) % largest_prime
+    }
+  }
+  n = min(n, 2400)
+  of(long[0..n]) == (b << 16) | a
+}
+
+// Bytes that are all ones fill the lanes as far as they go.
+example {
+  let long = stack([u8; 3 * block * turns + 39])
+  Views.fill(to = long, value = 255)
+  var a: u64 = 1
+  var b: u64 = 0
+  for one in long {
+    a = (a + one) % largest_prime
+    b = (b + a) % largest_prime
+  }
+  of(long) == (b << 16) | a
+}

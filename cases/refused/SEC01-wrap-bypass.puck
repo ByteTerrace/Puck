@@ -2,15 +2,17 @@ module WrapBypass
 
 struct Wrap { v: [T] } where T in any
 
+// says SEC05 no edit
 fn leak_from_wrap(w: Wrap(secret u8), table: [u8; 256]) -> u8 {
   let b = w.v[0] else 0
-  if b == 0 { return 1 }  // says SEC01
+  if b == 0 { return 1 }
   return table[b]
 }
 
 export fn entry_leak(v: [secret u8], table: [u8; 256]) -> u8 {
+  // says SEC05 no edit
   let w = Wrap(v = v)
-  return leak_from_wrap(w = w, table = table)  // says SEC04
+  return leak_from_wrap(w = w, table = table)
 }
 
 example {

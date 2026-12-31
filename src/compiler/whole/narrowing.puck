@@ -8,9 +8,9 @@
 ///     .. programs of [Narrowed.sources] ..
 ///     Narrowing.close(&m, &n)
 ///
-/// What leads to what is taken from the facts of each text, as a check takes it ([Verdicts.reach_all]). Of a source that
-/// is away a program still has the names of its modules, since a message can propose one and a name that leads nowhere
-/// can hang on whether there is a module of it. A program that looks for more than that says so
+/// What leads to what is taken from the facts of each text, as a check takes it ([Verdicts.reach_all]). Of a source
+/// that is away a program still has the names of its modules, since a message can propose one and a name that leads
+/// nowhere can hang on whether there is a module of it. A program that looks for more than that says so
 /// ([Sourcing.Program.lacks_file]), and [widen] gives it everything.
 raw module Narrowing
 import Assembling
@@ -125,8 +125,11 @@ export positional fn add(m: &Shell.Shell, n: &Narrowed, h: &Making.Making, gives
   look_beside(&m, &n)
   h.program.lends_files = not gives
   for one in n.sources.used() {
-    if one.is_away { Assembling.add_names(&h.program, one) }
-        else { Sourcing.add_read(&h.program, m.shown(one.path), one.file, one.is_asked) }
+    if one.is_away {
+      Assembling.add_names(&h.program, one)
+    } else {
+      Sourcing.add_read(&h.program, m.shown(one.path), one.file, one.is_asked)
+    }
   }
   for one in n.beside.used() { Sourcing.put_beside(&h.program, one.path, one.name, one.text, one.is_there) }
   if not gives { return }

@@ -8,6 +8,7 @@
 /// runs. What came of a save is read from the lines of `--json` and from the exit code, and never from what `run` says
 /// to people.
 raw module Followed
+import Durations
 import Installs
 import Json
 import JsonSupplies
@@ -18,6 +19,7 @@ import Saves
 import RunRecords
 import Shell
 import Texts
+import Timers
 import Wrongs
 
 // A constant of a world that a save changes: [was] behind [front] in [file]. Of two worlds that play together, [damaged]
@@ -36,7 +38,7 @@ const mistake = "nowhere_to_be_found"
 
 // For how long nothing may come of a step: a first run makes the node and the host, which a slow computer that
 // does other things too does in less than a minute.
-const most_ns: u64 = 180000000000
+const most_step: Durations.Duration = Durations.minutes(3)
 const each_look: u32 = 10
 
 // The program that runs on a thread of its own, and what it says.
@@ -186,7 +188,7 @@ positional fn go_back(
 // Writes [text] in the place of the file at [path]. Another program can have that open for longer than [Shell.write]
 // waits, which says nothing of `puckc run`. So this has the patience of each other step.
 positional fn put(m: &Shell.Shell, path: [u8], text: [u8]) -> bool {
-  let began = Shell.now()
+  let began = Os.timer()
   while not m.write(path, text, false) unbounded {
     if m.lacks() or Os.times_asked() != 0 or is_late(from = began) { return false }
     Os.sleep_ms(milliseconds = each_look)
@@ -346,10 +348,10 @@ positional fn host(m: &Shell.Shell, root: [u8]) -> u32 {
 
 // ---- Waiting
 
-fn is_late(from: u64) -> bool { return sat(Shell.now() - from) > most_ns }
+fn is_late(from: Timers.Reading) -> bool { return most_step.is_shorter(Os.timer().since(from)) }
 
 positional fn finished(c: &Child) -> bool {
-  let from = Shell.now()
+  let from = Os.timer()
   while atomic_add(u32, address(c.done), 0) == 0 unbounded {
     if is_late(from = from) { return false }
     Os.sleep_ms(milliseconds = each_look)
@@ -363,7 +365,7 @@ struct Heard { line: Told = Told() end: u64 = 0 }
 // Waits until the program has said the [event] behind the first [from] bytes. Nothing comes if it ended or was silent
 // for too long.
 positional fn heard(m: &Shell.Shell, c: &Child, from: u64, event: [u8]) -> Heard {
-  let began = Shell.now()
+  let began = Os.timer()
   let part = m.room.joined(["{\"event\":\"", event, "\""])
   while true unbounded {
     let is_done = atomic_add(u32, address(c.done), 0) != 0
@@ -394,7 +396,7 @@ positional fn took(m: &Shell.Shell, c: &Child, log: [u8], count: u64) -> bool {
 
 // Waits until [part] stands [count] times in the file [log].
 positional fn logged(m: &Shell.Shell, c: &Child, log: [u8], part: [u8], count: u64) -> bool {
-  let began = Shell.now()
+  let began = Os.timer()
   while true unbounded {
     let is_done = atomic_add(u32, address(c.done), 0) != 0
     let mark = m.arena.mark()

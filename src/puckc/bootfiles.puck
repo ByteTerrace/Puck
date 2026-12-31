@@ -1,0 +1,22 @@
+/// The program that a machine starts from a boot medium or an HTTP server (UEFI §3.5.1.1).
+module BootFiles
+
+export const programs: [u8] = "/EFI/BOOT"
+
+/// The name that the firmware of an x86-64 machine starts from a medium (UEFI §3.5.1.1).
+export const program_x64: [u8] = "/BOOTx64.EFI"
+
+/// The name that the firmware of an ARM64 machine starts from a medium (UEFI §3.5.1.1).
+export const program_arm64: [u8] = "/BOOTAA64.EFI"
+
+export positional fn boot_file(arch: [u8]) -> [u8]? {
+  if arch == "arm64" { return program_arm64 }
+  if arch == "x86-64" { return program_x64 }
+  return none
+}
+
+example {
+  (boot_file("arm64") else "") == "/BOOTAA64.EFI"
+  (boot_file("x86-64") else "") == "/BOOTx64.EFI"
+  boot_file("web") == none
+}

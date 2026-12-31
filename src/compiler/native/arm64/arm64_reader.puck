@@ -333,7 +333,16 @@ positional fn class_of(row: u16) -> Does {
   if name == "tbz" or name == "tbnz" { return .jump_bit }
   if name == "br" or name == "blr" or name == "ret" { return .jump_register }
   if name == "udf" or name == "brk" { return .stop }
-  if name == "nop" or name == "yield" or name == "isb" or name == "dmb" { return .nothing }
+  // This reader has one processor and one view of instructions and data.
+  if name == "nop"
+      or name == "yield"
+      or name == "isb"
+      or name == "dmb"
+      or name == "dsb"
+      or name == "ic"
+      or name == "dc" {
+    return .nothing
+  }
   if name == "mrs" or name == "msr" { return .system }
   if name == "stp" or name == "ldp" {
     return if (Texts.find(text = operands, part = "X") != none) or (Texts.find(text = operands, part = "W") != none)
@@ -1402,6 +1411,9 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
         if not is_control or s.get(d) != 0 { return instruction }
       } else if is_control {
         s.put(d, 0, true)
+      } else if which == 0x5801 {
+        // CTR_EL0 with 64-byte instruction and data lines.
+        s.put(d, 0x40004, true)
       } else if which == time_counter or (which >= first_event_counter and which <= last_event_counter) {
         s.put(d, s.done, true)
       } else {
