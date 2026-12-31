@@ -5,12 +5,9 @@
 /// measures them with a baked font, and lets [Placements] position everything. [Drawings] turns the result into a
 /// picture.
 module Screens
-import Arenas
 import DotFont
 import Fonts
-import Integers
 import LineBreaks
-import Memory
 import Parts
 import Placements
 import SplitMix64
@@ -112,8 +109,9 @@ export struct Said {
 }
 
 /// A tree with its resolved styles, positions and words. The caller supplies the backing memory, either from a
-/// [Memory.Source] via [open] or from a [Room] via [over].
+/// [Memory.Source] via [ScreenRooms.open] or from a [Room] via [over].
 export struct Screen without == {
+  backing: &[u8] = []
   page: Placements.Page
   worn: &[Worn]
   at: &[i32x2]
@@ -137,126 +135,6 @@ export positional fn over(
   room: &Room(N, W, L),
 ) -> Screen where N in 1..=Parts.most_nodes, W in 1..=Placements.most_words, L in 1..=Placements.most_items {
   return Screen(page = Placements.over(&room.page), worn = room.worn, at = room.at, said = room.said)
-}
-
-/// Why [open] could not allocate a [Screen] from a [Memory.Source].
-export struct Refusal {
-  requested: u32 = 0                 /// The number of parts asked for.
-  /// The largest number of parts that fits in the source now with the same words and lanes.
-  fits: u32 = 0
-  needed: u64 = 0                    /// The aligned bytes required for [requested] parts, words and lanes.
-}
-
-/// Returns the exact byte span needed by [open] for [parts], [words] and [lanes], accounting for [Memory.aligned]
-/// padding between blocks.
-export positional fn bytes_needed(
-  parts: u32 in 0..=Parts.most_nodes,
-  words: u32 in 0..=Placements.most_words,
-  lanes: u32 in 0..=Placements.most_items,
-) -> u64 {
-  let a = Memory.aligned
-  let p = u64(parts)
-  let w = u64(words)
-  let l = u64(lanes)
-  let items_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(Placements.Item), to = a) else 0)
-  let words_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = w * size(Placements.Word), to = a) else 0)
-  let lanes_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = l * size(Placements.Lane), to = a) else 0)
-  let worn_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(Worn), to = a) else 0)
-  let at_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(i32x2), to = a) else 0)
-  let said_b: u64 in 0..=1 << 34 = clamp(w * size(Said))
-  return items_b + words_b + lanes_b + worn_b + at_b + said_b
-}
-
-// Tests whether a single contiguous allocation of [bytes] fits in [from], immediately releasing it so bump allocators
-// rewind cleanly to their original mark.
-fn has_room(bytes: u64, from: &Memory.Source) -> bool {
-  let probe = alloc([u8; bytes], &from) else { return false }
-  let _ = resize([u8; 0], &from, probe)
-  return true
-}
-
-// Allocates the six backing views for a [Screen] from [from], returning `false` after releasing any partial blocks.
-fn try_open(
-  screen: &Screen,
-  parts: u32 in 1..=Parts.most_nodes,
-  words: u32 in 1..=Placements.most_words,
-  lanes: u32 in 1..=Placements.most_items,
-  from: &Memory.Source,
-) -> bool {
-  let items = alloc([Placements.Item; parts], &from) else { return false }
-  let page_words = alloc([Placements.Word; words], &from) else {
-    let _ = resize([Placements.Item; 0], &from, items)
-    return false
-  }
-  let page_lanes = alloc([Placements.Lane; lanes], &from) else {
-    let _ = resize([Placements.Word; 0], &from, page_words)
-    let _ = resize([Placements.Item; 0], &from, items)
-    return false
-  }
-  let worn = alloc([Worn; parts], &from) else {
-    let _ = resize([Placements.Lane; 0], &from, page_lanes)
-    let _ = resize([Placements.Word; 0], &from, page_words)
-    let _ = resize([Placements.Item; 0], &from, items)
-    return false
-  }
-  let at = alloc([i32x2; parts], &from) else {
-    let _ = resize([Worn; 0], &from, worn)
-    let _ = resize([Placements.Lane; 0], &from, page_lanes)
-    let _ = resize([Placements.Word; 0], &from, page_words)
-    let _ = resize([Placements.Item; 0], &from, items)
-    return false
-  }
-  let said = alloc([Said; words], &from) else {
-    let _ = resize([i32x2; 0], &from, at)
-    let _ = resize([Worn; 0], &from, worn)
-    let _ = resize([Placements.Lane; 0], &from, page_lanes)
-    let _ = resize([Placements.Word; 0], &from, page_words)
-    let _ = resize([Placements.Item; 0], &from, items)
-    return false
-  }
-  screen = Screen(
-    page = Placements.Page(items = items, words = page_words, lanes = page_lanes),
-    worn = worn,
-    at = at,
-    said = said,
-  )
-  return true
-}
-
-/// Allocates backing storage for [screen] from [from] for [parts], [words] and [lanes]. Returns `none` on success. If
-/// [from] lacks space, releases every partial allocation and returns a [Refusal] saying how many parts fit in [from]
-/// now.
-export fn open(
-  screen: &Screen,
-  parts: u32 in 1..=Parts.most_nodes,
-  words: u32 in 1..=Placements.most_words,
-  lanes: u32 in 1..=Placements.most_items,
-  from: &Memory.Source,
-) -> Refusal? {
-  let needed = bytes_needed(parts, words, lanes)
-  if has_room(bytes = needed, from = &from)
-      and try_open(screen = &screen, parts = parts, words = words, lanes = lanes, from = &from) {
-    return none
-  }
-  var low: u32 in 0..=Parts.most_nodes = 0
-  var high: u32 in 0..=Parts.most_nodes = parts
-  while low + 1 < high bound 20 {
-    let mid: u32 in 1..=Parts.most_nodes = clamp(low + (high - low) / 2)
-    if has_room(bytes = bytes_needed(mid, words, lanes), from = &from) { low = mid } else { high = mid }
-  }
-  return Refusal(requested = parts, fits = low, needed = needed)
-}
-
-/// Releases the backing memory of a [Screen] opened with [open] back to [from] and clears [screen].
-export fn close(screen: &Screen, from: &Memory.Source) {
-  let own = screen
-  screen = stack(Screen)
-  let _ = resize([Said; 0], &from, own.said)
-  let _ = resize([i32x2; 0], &from, own.at)
-  let _ = resize([Worn; 0], &from, own.worn)
-  let _ = resize([Placements.Lane; 0], &from, own.page.lanes)
-  let _ = resize([Placements.Word; 0], &from, own.page.words)
-  let _ = resize([Placements.Item; 0], &from, own.page.items)
 }
 
 // ---- Lengths
@@ -1002,40 +880,4 @@ example {
   room.at[1].x == 8 * Placements.step
   show(ui = &ui, screen = &screen, wide = 400)
   room.at[1].x == 20 * Placements.step
-}
-
-// A screen opened from a caller's source can hold more parts than fit on a 1 MiB stack, and refuses cleanly with how
-// many parts fit when the source is too small.
-example {
-  let backing = stack([u8; 720000])
-  let arena = stack(Arenas.Arena)
-  arena.over(memory = backing)
-  bytes_needed(600, 600, 64) <= length(backing)
-  let screen = stack(Screen)
-  open(screen = &screen, parts = 600, words = 600, lanes = 64, from = &arena.source) == none
-  let ui = stack(Parts.Ui(Class, bool, 600, 4096))
-  ui.page(.page, () { for _ in 0..599 { ui.paragraph(none, "a") } })
-  let good = lay(
-    ui = &ui,
-    screen = &screen,
-    window = Window(wide = 400, high = 200),
-    style = (class) { style(class = class) },
-    turned = [],
-    faces = single(DotFont.metrics, DotFont.font),
-  )
-  good and ui.count == 600 and screen.page.count == 600 and screen.words == 599
-  close(screen = &screen, from = &arena.source)
-  // A small buffer refuses with the exact part count that fits without consuming space from the source.
-  let small = stack([u8; 32768])
-  let tight = stack(Arenas.Arena)
-  tight.over(memory = small)
-  let probe = stack(Screen)
-  let refused: Refusal? = open(screen = &probe, parts = 200, words = 32, lanes = 16, from = &tight.source)
-  let fits = if let r = refused then r.fits else 0
-  if let r = refused { r.requested == 200 and r.needed == bytes_needed(200, 32, 16) } else { false }
-  fits > 0 and fits < 200 and tight.in_use() == 0
-  open(screen = &probe, parts = clamp(fits), words = 32, lanes = 16, from = &tight.source) == none
-  tight.reset(to = 0)
-  let one_more: Refusal? = open(screen = &probe, parts = clamp(fits + 1), words = 32, lanes = 16, from = &tight.source)
-  if let r = one_more { r.fits == fits } else { false }
 }

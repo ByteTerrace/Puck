@@ -65,7 +65,7 @@ them, and a press on one changes the picture. Browser search, translation and se
 there.
 
 **How large.** A page goes up to 16,384 parts and 1 MiB of text. Drawn targets hold their places in memory given by the
-caller (`Screens.open` from a `Memory.Source`, refusing with how many parts fit when memory is short, or `Screens.Room`
+caller (`ScreenRooms.open` from a `Memory.Source`, refusing with how many parts fit when memory is short, or `Screens.Room`
 in linear memory or world state) rather than on the 1 MiB stack, so they reach the same 16,384 parts. The canvas draws
 up to 8.3 million pixels, which is a 3840 × 2160 window, and enlarges a smaller picture beyond that.
 

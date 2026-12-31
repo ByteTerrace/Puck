@@ -11,6 +11,7 @@ import Parts
 import Placements
 import Pngs
 import Program
+import ScreenRooms
 import Screens
 import {Name}
 import {Letters}
@@ -55,7 +56,7 @@ entry(start: ptr) -> u32 {
   let ui = &Rest(address(rest)).ui
   let drawing = &Rest(address(rest)).drawing
   let screen = stack(Screens.Screen)
-  if let refused = Screens.open(screen = &screen, parts = {parts}, words = {words}, lanes = {lanes}, from = &p.room.from) {
+  if let refused = ScreenRooms.open(screen = &screen, parts = {parts}, words = {words}, lanes = {lanes}, from = &p.room.from) {
     let msg = stack(Texts.Writer(to = stack([u8; 160])))
     msg.write("not enough memory for ")
     msg.write_number(refused.requested)

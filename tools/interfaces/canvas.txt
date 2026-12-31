@@ -10,6 +10,7 @@ import Memory
 import Parts
 import Patches
 import Placements
+import ScreenRooms
 import Screens
 import {Name}
 import {Letters}
@@ -53,11 +54,8 @@ positional fn texel(n: u32) -> u32 {
 %bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
 %!bold_font:  return {Letters}.texel(n)
 }
-// Room for the six backing arrays of `Screens.Screen` plus alignment padding for each block and for `Arenas.over`.
-const screen_bytes: u64 = u64(parts) * (size(Placements.Item) + size(Screens.Worn) + size(i32x2))
-    + u64(words) * (size(Placements.Word) + size(Screens.Said))
-    + u64(lanes) * size(Placements.Lane)
-    + 8 * Memory.aligned
+// The start of the byte array can be unaligned.
+const screen_bytes: u64 = ScreenRooms.bytes_needed(parts, words, lanes) + Memory.aligned - 1
 
 // The input from the page, with a size of 4096 bytes.
 struct Told {
@@ -133,7 +131,7 @@ entry(start: ptr) -> u32 {
   let arena = stack(Arenas.Arena)
   if not arena.over(&s.screen_memory) { fault("the screen buffer cannot open") }
   let screen = stack(Screens.Screen)
-  if let _ = Screens.open(screen = &screen, parts = parts, words = words, lanes = lanes, from = &arena.source) {
+  if let _ = ScreenRooms.open(screen = &screen, parts = parts, words = words, lanes = lanes, from = &arena.source) {
     arena.reset(to = 0)
     fault("the screen buffer is too small")
   }
