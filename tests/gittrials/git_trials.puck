@@ -439,6 +439,17 @@ positional fn merging(t: &GitRuns.Run, first: GitIds.Id, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
   let other = t.refs.read(&t.r, "refs/heads/other", &why) else GitRefs.Ref()
   let before = t.refs.resolve(&t.r, "HEAD", &why) else GitRefs.Ref()
+  let blob = t.r.store.write(.blob, "a file", &why) else GitIds.Id()
+  let bad = t.r.store.write(.commit, "no tree", &why) else GitIds.Id()
+  for parent in stack([blob, bad]) {
+    let w = stack(GitWorktrees.Worktree)
+    t.goes("an index to merge", w.open(&t.r, &from, &why), &why)
+    let who = GitRuns.who
+    let made = GitCommits.commit(&w, &t.r, &t.refs, "merge", who, who, stack([parent]), false, &why) != none
+    t.is_refused("a parent has to be a commit", made, .damaged, &why)
+    let now = t.refs.resolve(&t.r, "HEAD", &why) else GitRefs.Ref()
+    t.holds("the branch stays", now.id == before.id and not t.is_there("one/.git/index.lock"))
+  }
   let line = t.room.joined(stack([GitIds.digits(other.id, t.r.naming, stack([u8; GitIds.most_digits])), "\n"]))
   t.put("one/.git/MERGE_HEAD", line)
   t.put("one/.git/MERGE_MSG", "Merge\n")

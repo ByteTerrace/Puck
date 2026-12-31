@@ -8,6 +8,7 @@ import FileSystem
 import Git
 import Arenas
 import GitFiles
+import GitHistory
 import GitIds
 import GitIndexes
 import GitNames
@@ -402,11 +403,11 @@ positional fn commit_held(
   let digits = stack([u8; GitIds.most_digits])
   r.room.push_all(&text, "tree ")
   r.room.push_all(&text, GitIds.digits(tree, r.naming, digits))
+  let h = stack(GitHistory.History)
+  h.open(&r.room.from)
   if not GitIds.is_nothing(head.id) {
-    let c = stack(GitObjects.Commit)
-    let before = stack(Lists.List(u8))
-    if not r.store.read_as(head.id, .commit, &before, &r.room, &why) { return none }
-    let is_same = c.parse(before.used(), r.naming) and c.tree == tree
+    if not h.load(&r.store, head.id, &why) { return none }
+    let is_same = h.commit.tree == tree
     if is_same and others.count == 0 and not made.may_be_empty {
       let _ = GitTroubles.refuse(&why, .absent, "nothing has changed since the last commit", "")
       return none
@@ -417,10 +418,7 @@ positional fn commit_held(
     return none
   }
   for one in others.used() {
-    if not r.store.has(one) {
-      let _ = GitTroubles.refuse_id(&why, .absent, "there is no such commit to merge:", one)
-      return none
-    }
+    if not h.load(&r.store, one, &why) { return none }
     put_parent(&r, &text, one)
   }
   for part in stack(["\nauthor ", made.author, "\ncommitter ", made.committer, "\n\n", words]) {
