@@ -1284,6 +1284,9 @@ example {
   let to = stack(Ended(look = 2))
   both(by_bytes, [base, 4, 0], 100, &to) and to.how == .walk and to.stop == .done and to.plain == 1
   to.gives[0] == 0x03020100 and to.gives[1] == 4
+  // On the same row the last marker overwrites the first three bytes before the fourth lands.
+  both(by_bytes, [Interpreter.buffers_at, 4, 0], 100, &to) and to.stop == .done and to.plain == 1
+  to.gives[0] == (3 << 24) + 1729
   both(by_bytes, [base, 5, 0], 100, &to) and to.stop != .done
   both(by_bytes, [base, 5, 1], 100, &to) and to.stop != .done
   both(by_bytes, [base, 2, greatest(u64)], 100, &to) and to.stop != .done

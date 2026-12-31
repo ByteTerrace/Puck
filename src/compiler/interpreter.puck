@@ -2702,7 +2702,7 @@ positional discrete fn walks(r: &Run, frame: &[u64], code: [Runcode.Code]) -> bo
   let row = r.stack_part(there, bytes) else { return false }
   let base = frame[a[1].b] else { return false }
   let point = wrap(base + a[1].number)
-  if point >= buffers_at or buffers_at - point < 4 { return false }
+  // The marker can be in the row itself. Keep the two stores in order on every turn.
   let at = r.bytes(point, 4) else { return false }
   let mark = &at[0..4] else { return false }
   let tag = frame[a[1].a] else { return false }
