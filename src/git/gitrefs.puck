@@ -456,6 +456,16 @@ positional fn who_of(s: &Refs, note: Note) -> [u8] {
   return s.room.joined(stack([if person.name == "" then "unknown" else person.name, " <", mail, "> ", time, " +0000"]))
 }
 
+// A failed join gives an empty view. Publishing that would leave a reference without a target.
+positional fn write_line(s: &Refs, lock: &GitFiles.Lock, parts: [[u8]], why: &GitTroubles.Trouble) -> bool {
+  let line = s.room.joined(parts)
+  if s.room.short {
+    lock.drop()
+    return GitTroubles.refuse(&why, .no_memory, "", lock.path)
+  }
+  return lock.replace(line, .stored, &why)
+}
+
 /// Makes one [change], and writes it to the log of the reference, and to that of `HEAD` if this leads there. If the
 /// reference does not stand where the caller took it for, the kind is [GitTroubles.Kind.changed].
 export positional fn change(
@@ -484,7 +494,7 @@ export positional fn change(
     return true
   }
   let digits = GitIds.digits(change.after, r.naming, stack([u8; GitIds.most_digits]))
-  if not lock.replace(s.room.joined(stack([digits, "\n"])), .stored, &why) { return false }
+  if not s.write_line(&lock, stack([digits, "\n"]), &why) { return false }
   s.log(&r, name, before, change.after, note)
   let head = s.read(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
   if head.target == name { s.log(&r, "HEAD", before, change.after, note) }
@@ -672,7 +682,7 @@ export positional fn point(
   }
   let lock = stack(GitFiles.Lock)
   if not GitFiles.take_in(&lock, path_of(&r, name), patience, &s.room, &why) { return false }
-  return lock.replace(s.room.joined(stack(["ref: ", target, "\n"])), .stored, &why)
+  return s.write_line(&lock, stack(["ref: ", target, "\n"]), &why)
 }
 
 /// Has `HEAD` stand at the branch that is the [Ref.target] of [to], which need not be there yet, or without one at its
@@ -704,7 +714,7 @@ export positional fn stand(
   let digits = GitIds.digits(own.id, r.naming, stack([u8; GitIds.most_digits]))
   let after = if own.target == "" then own.id else (s.resolve(&r, own.target, stack(GitTroubles.Trouble)) else Ref()).id
   let line = if own.target == "" then stack([digits, "", "\n"]) else stack(["ref: ", own.target, "\n"])
-  if not lock.replace(s.room.joined(line), .stored, &why) { return false }
+  if not s.write_line(&lock, line, &why) { return false }
   if not GitIds.is_nothing(after) { s.log(&r, "HEAD", before, after, note) }
   return true
 }

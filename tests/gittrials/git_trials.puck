@@ -1,5 +1,6 @@
 /// Works in repositories on the disk, in each form that they can have. See the README.
 raw module GitTrials takes Program, Console, Environment, Heaps, FileSystem, Memory
+import Arenas
 import Console
 import Deflates
 import Environment
@@ -211,6 +212,24 @@ positional fn cut(t: &GitRuns.Run, first: GitIds.Id, second: GitIds.Id, third: G
 // What a caller forgot to say takes nothing away.
 positional fn unsaid(t: &GitRuns.Run, third: GitIds.Id) {
   let why = stack(GitTroubles.Trouble)
+  if t.r.form == .files {
+    // The lock name fits, but the line of the symbolic reference cannot.
+    let arena = stack(Arenas.Arena)
+    let bytes = stack([u8; 1024])
+    arena.over(bytes)
+    let refs = stack(GitRefs.Refs)
+    refs.open(&arena.source)
+    let tail = stack([u8; length(bytes)])
+    for i in 0..length(tail) { tail[i] = 'a' }
+    let target = t.room.joined(stack(["refs/heads/", tail[..]]))
+    let name = "refs/heads/short"
+    let done = refs.point(&t.r, name, target, GitRuns.note("short"), &why)
+    t.is_refused("no room for the reference", done, .no_memory, &why)
+    t.holds("no empty reference", not t.is_there("one/.git/refs/heads/short"))
+    t.holds("the reference is free", not t.is_there("one/.git/refs/heads/short.lock"))
+    if done { t.drop("one/.git/refs/heads/short") }
+    refs.close()
+  }
   let empty = GitRefs.Change(name = "refs/heads/main", before = third)
   t.is_refused("a change to nothing", t.refs.change(&t.r, empty, GitRuns.note("oh"), &why), .refused, &why)
   let both = GitRefs.Change(name = "refs/heads/main", before = third, after = third, goes = true)
