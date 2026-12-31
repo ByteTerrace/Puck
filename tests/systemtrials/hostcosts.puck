@@ -259,8 +259,10 @@ positional fn try_ended(r: &Promises.Run) {
 
 // Waits up to [milliseconds] for the end of the thread of [c]. Returns whether it came.
 positional fn has_ended(c: &Child, milliseconds: u32) -> bool {
-  for _ in 0..milliseconds {
-    if atomic_add(u32, address(c.done), 0) != 0 { return true }
+  // By the clock: Windows can sleep many times the millisecond that it is asked for, and a program that nobody ended
+  // would end by itself meanwhile.
+  let from = Os.now_ns()
+  while atomic_add(u32, address(c.done), 0) == 0 and sat(Os.now_ns() - from) < u64(milliseconds) * ms unbounded {
     Os.sleep_ms(milliseconds = 1)
   }
   return atomic_add(u32, address(c.done), 0) != 0
@@ -287,9 +289,12 @@ positional fn try_early(r: &Promises.Run) {
     while sat(Os.now_ns() - from) < u64(round) * early_step_ns unbounded { }
     if atomic_add(u32, address(c.process), 0) == 0 { sat(unborn += 1) }
     Os.end_started(started = address(c.process))
-    if has_ended(&c, 5000) { sat(ended += 1) }
+    let has_come = has_ended(&c, 5000)
     // Its thread writes into this `Child`, so nothing goes on before that is over.
     while not has_ended(&c, 1) unbounded { Os.end_started(started = address(c.process)) }
+    // One that did not end is enough, and each more would take as long.
+    if not has_come { break }
+    sat(ended += 1)
   }
   Console.write("     had no process yet: ")
   Console.write_number(unborn)
