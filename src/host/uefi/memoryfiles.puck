@@ -115,7 +115,10 @@ positional fn found(f: &Files, path: [u8]) -> u64? {
   let rows = f.rows()
   for k in 0..min(f.used, length(rows)) {
     let e = &rows[k]
-    if e.path != null and e.told == told and Bytes.borrow_c_string(p = e.path) == path { return k }
+    if e.told != told { continue }
+    // A path that is not there, or that no view holds whole, is the path of nothing that is asked for.
+    let own = Bytes.borrow_c_string(p = e.path) else { continue }
+    if own == path { return k }
   }
   return none
 }
@@ -304,7 +307,8 @@ export fn remove(path: [u8]) -> bool {
   let rows = f.rows()
   if f.is_folder(name) {
     for k in 0..min(f.used, length(rows)) {
-      if rows[k].path != null and lies_in(Bytes.borrow_c_string(p = rows[k].path), name) != none {
+      let inside = Bytes.borrow_c_string(p = rows[k].path) else { continue }
+      if lies_in(inside, name) != none {
         f.failed = .taken
         return false
       }
@@ -346,8 +350,7 @@ export fn rename(from: [u8], to: [u8]) -> bool {
   let rows = f.rows()
   for k in 0..min(f.used, length(rows)) {
     let e = &rows[k]
-    if e.path == null { continue }
-    let path = Bytes.borrow_c_string(p = e.path)
+    let path = Bytes.borrow_c_string(p = e.path) else { continue }
     if k != place and not lies_under(path, before) { continue }
     e.moved = f.joined(name, path[min(length(before), length(path))..])
     if e.moved == null {
@@ -365,7 +368,9 @@ export fn rename(from: [u8], to: [u8]) -> bool {
     f.given_back(e.path)
     e.path = e.moved
     e.moved = null
-    e.told = told_of(Bytes.borrow_c_string(p = e.path))
+    // What [joined] made fits and has its end.
+    let now = Bytes.borrow_c_string(p = e.path) else { continue }
+    e.told = told_of(now)
   }
   return true
 }
@@ -418,8 +423,8 @@ export fn each(path: [u8], folders: bool, given: ptr, visit: ptr) -> bool {
   let name = stack([u8; longest_path + 1])
   for k in 0..length(rows) {
     if k >= f.used { break }
-    if rows[k].path == null or rows[k].is_folder != folders { continue }
-    let one = Bytes.borrow_c_string(p = rows[k].path)
+    if rows[k].is_folder != folders { continue }
+    let one = Bytes.borrow_c_string(p = rows[k].path) else { continue }
     let from = lies_in(one, folder) else { continue }
     // A copy: [visit] may remove the file, and its path with it.
     let count = min(sat(length(one) - from), longest_path)

@@ -21,7 +21,8 @@ fn take_back(memory: ptr) { }
 
 // Counts the file `a` as 1 and the folder `store` as 100, at the `u32` that it is given.
 fn see(given: ptr, name: ptr) {
-  let text = Bytes.borrow_c_string(p = name)
+  // A name that is none counts as one that nobody put there.
+  let text = Bytes.borrow_c_string(p = name) else ""
   store(u32, given, wrap(load(u32, given) + (if text == "a" then 1 else if text == "store" then 100 else 1000)))
 }
 
