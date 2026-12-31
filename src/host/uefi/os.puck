@@ -85,8 +85,32 @@ struct Helper {
   caught_up: u32                 // The count of changes to the code that it has caught up with ([catch_up]).
 }
 
+// These calls have no result in the host interface. Their failures must still reach the launcher.
+struct Trouble { pages: bool = false files: bool = false helper: bool = false }
+
+positional fn end_line(to: &[u8; 64], code: u32) -> [u8] {
+  let line = stack(Texts.Writer(to = to))
+  line.write("puck: ended ")
+  line.write_number(code)
+  line.write("\n")
+  return line.shortened()
+}
+
+positional fn ending(code: u32, trouble: Trouble) -> u32 {
+  if code != 0 { return code }
+  return if trouble.pages or trouble.files or trouble.helper then 1 else 0
+}
+
+example {
+  ending(0, Trouble()) == 0
+  end_line(stack([u8; 64]), greatest(u32)) == "puck: ended 4294967295\n"
+  ending(0, Trouble(pages = true)) == 1 and ending(0, Trouble(files = true)) == 1
+  ending(0, Trouble(helper = true)) == 1 and ending(4, Trouble(files = true)) == 4
+}
+
 // What the launcher knows of the machine. It lies in pages of its own, whose address the cell holds.
 struct Machine {
+  trouble: Trouble
   image: ptr                     // The handle of the image and the system table, as the firmware gave them,
   table: ptr
   boot: ptr                      // and its boot and runtime services.
@@ -478,11 +502,6 @@ export fn begin(start: ptr) -> bool {
 /// `--power-off` it switches the machine off (UEFI §8.5.1), and does not return.
 export fn end(code: u32) -> u32 {
   if load(ptr, address(machine)) == null { return code }
-  let line = stack([u8; 64])
-  let w = stack(Texts.Writer(to = line))
-  w.write("puck: ended ")
-  w.write_number(code)
-  w.write("\n")
   let s = &Machine(m())
   if s.late_count != 0 {
     let told = stack(Texts.Writer(to = stack([u8; 160])))
@@ -495,10 +514,8 @@ export fn end(code: u32) -> u32 {
     told.write(" at most\n")
     let _ = out(text = told.shortened())
   }
-  let _ = out(text = w.shortened())
-  flush_logs()
   let _ = Firmware.do_4(s.boot, Firmware.set_watchdog_timer_at, null, null, null, null)
-  end_listener()
+  s.watchdog = 0
   // Each helper returns from its procedure before the firmware has the machine again. One that computes for longer
   // than a second is left where it is, and said.
   atomic_exchange(u32, address(s.leaving), 1)
@@ -506,13 +523,23 @@ export fn end(code: u32) -> u32 {
   for k in 0..min(s.helping, 15) {
     while atomic_add(u32, address(s.helpers[k].left), 0) == 0 and timer().is_before(until) unbounded { pause() }
     if atomic_add(u32, address(s.helpers[k].left), 0) == 0 {
+      s.trouble.helper = true
       let _ = out(text = "puck: a processor that helped did not come back to the firmware\n")
     }
   }
+  if s.trouble.pages { let _ = out(text = "puck: the firmware refused to give pages back\n") }
+  flush_logs()
   if s.console_file != 0 {
+    let line = end_line(stack([u8; 64]), ending(code, s.trouble))
+    if not write(file = s.console_file, bytes = line) { s.trouble.files = true }
+    flush_logs()
     close(file = s.console_file)
     s.console_file = 0
   }
+  if s.trouble.files { let _ = out(text = "puck: the firmware failed to write or close a file\n") }
+  let result = ending(code, s.trouble)
+  let _ = out(text = end_line(stack([u8; 64]), result))
+  end_listener()
   if s.restarts != 0 {
     let _ = Firmware.do_4(s.runtime, Firmware.reset_system_at, ptr(Firmware.reset_cold), null, null, null)
   }
@@ -523,7 +550,7 @@ export fn end(code: u32) -> u32 {
   if s.publish == null and s.code != null and load(u16, address(s.own_table)) != 0 {
     table(at = s.code + load_table_at, of = address(s.firmware_table))
   }
-  return code
+  return result
 }
 
 positional fn procedures(s: &Machine) -> bool {
@@ -1298,6 +1325,7 @@ export fn out(text: [u8]) -> bool {
     taken = Firmware.do_3(s.serial, 40, s.serial, size, address(text)) == 0 and load(u64, size) == length(text)
   }
   let logged = s.console_file == 0 or write(file = s.console_file, bytes = text)
+  if not logged { s.trouble.files = true }
   // A refusal is on the volume at once, whatever comes after it.
   let front = "refused"
   if length(text) >= length(front) and text[0..length(front)] == front { flush_logs() }
@@ -1315,7 +1343,7 @@ fn flush_logs() {
   s.flushed_at = timer()
   if s.unflushed == 0 or here() != 0 { return }
   s.unflushed = 0
-  for file in s.appended { if file != 0 { let _ = Firmware.do_1(ptr(file), Firmware.file_flush_at, ptr(file)) } }
+  for file in s.appended { if file != 0 and not sync(file = file) { s.trouble.files = true } }
 }
 
 // Flushes the logs if a second has passed since they were, and at once in a trial with a watchdog, which may be cut
@@ -1828,7 +1856,7 @@ export fn close(file: u64) {
     MemoryFiles.close(file = file)
     return
   }
-  let _ = Firmware.do_1(ptr(file), Firmware.file_close_at, ptr(file))
+  if not done(Firmware.do_1(ptr(file), Firmware.file_close_at, ptr(file))) { s.trouble.files = true }
 }
 
 /// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
@@ -2118,16 +2146,19 @@ export fn reserve(bytes: u64) -> ptr { return pages_for(bytes) }
 /// The same here: the machine has no memory that is reserved and not taken.
 export fn reserve_space(bytes: u64) -> ptr { return pages_for(bytes) }
 
-/// Nothing to do: the pages are there.
-export fn commit_pages(at: ptr, bytes: u64) -> bool { return true }
+/// The pages are there, but a failed decommit can have left them read-only.
+export fn commit_pages(at: ptr, bytes: u64) -> bool { return not Machine(m()).trouble.pages }
 
 /// Fills the pages with zeros, as they read elsewhere after this, and has them be written again.
 export fn decommit_pages(at: ptr, bytes: u64) {
   let s = &Machine(m())
   if s.attributes != null {
     // `ClearMemoryAttributes` is the third function, `SetMemoryAttributes` the second (UEFI §37.7).
-    let _ = Firmware.do_4(s.attributes, 16, s.attributes, at, ptr(bytes), ptr(Firmware.read_only))
-    let _ = Firmware.do_4(s.attributes, 8, s.attributes, at, ptr(bytes), ptr(Firmware.no_execute))
+    if not done(Firmware.do_4(s.attributes, 16, s.attributes, at, ptr(bytes), ptr(Firmware.read_only)))
+        or not done(Firmware.do_4(s.attributes, 8, s.attributes, at, ptr(bytes), ptr(Firmware.no_execute))) {
+      s.trouble.pages = true
+      return
+    }
   }
   Bytes.fill(to = at, value = 0, count = bytes)
 }
@@ -2166,18 +2197,24 @@ export fn release(at: ptr) {
   let s = &Machine(m())
   let base = ptr(wrap(u64(at) - page))
   let count = load(u64, base)
-  if count == 0 or count > Pages.most / page + 1 { return }
+  if count == 0 or count > Pages.most / page + 1 {
+    s.trouble.pages = true
+    return
+  }
   if s.attributes != null {
-    let _ = Firmware.do_4(
+    if not done(Firmware.do_4(
       s.attributes,
       16,
       s.attributes,
       base,
       ptr(count * page),
       ptr(Firmware.read_only | Firmware.read_protect),
-    )
+    )) {
+      s.trouble.pages = true
+      return
+    }
   }
-  let _ = Firmware.do_2(s.boot, Firmware.free_pages_at, base, ptr(count))
+  if not done(Firmware.do_2(s.boot, Firmware.free_pages_at, base, ptr(count))) { s.trouble.pages = true }
   atomic_add(u32, address(s.code_changes), 1)
 }
 
