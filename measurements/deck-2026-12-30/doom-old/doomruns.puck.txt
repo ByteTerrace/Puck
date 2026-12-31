@@ -1,0 +1,136 @@
+/// Times the eight demos of Freedoom in the Doom of an older `puckc`, from the checkout with that Doom:
+///
+///     doomruns <runs> <folder that it fills> <folder of the wads> <puckc>
+///
+/// Each demo runs natively and with `--end web`, once with the digests of its tics, which draws nothing, and once as it
+/// is played, where each tic draws its picture. Each run begins in an empty folder. The times are those that the node
+/// logs of its ticks, without the build. A tick has 16 tics. Start it with `taskset`, and all runs on that core.
+raw module DoomRuns
+import Console
+import Environment
+import FileSystem
+import Lists
+import Os
+import Program
+import Sha256
+import SystemErrors
+import Texts
+
+const ms: u64 = 1000000
+const most_runs: u32 = 16
+const ticks: u64 = 520
+
+struct Demo { data: [u8] name: [u8] tics: u32 in 1..100000 digest: [u8] }
+
+const demos: [Demo] = [
+  Demo(data = "freedoom1", name = "demo1", tics = 7117, digest = "d432efba3a2663d762837c0b005346f50c220b4688889b019888326925573dbb"),
+  Demo(data = "freedoom1", name = "demo2", tics = 7089, digest = "0f0769f4f2a6224471dcb739b3688787406290fa0a9d606e8d482a3787853306"),
+  Demo(data = "freedoom1", name = "demo3", tics = 6042, digest = "e288ea0f85f8f7bc9b1fb09c42bee0ead00fde2bc0ffc7fed9331c860e408e7e"),
+  Demo(data = "freedoom1", name = "demo4", tics = 3136, digest = "b651380f61b14e7c995af0cf13dc4684f288060e3b72df5e35a3bb86572c07d2"),
+  Demo(data = "freedoom2", name = "demo1", tics = 2664, digest = "5ba82677390ef6d59577a7bf99ff7796fba1becb57255c57009a83d6b1c892b3"),
+  Demo(data = "freedoom2", name = "demo2", tics = 5444, digest = "3b1be03e63f58f55e02d91b4f412887726a00d432f033ee28305476eba5de7f4"),
+  Demo(data = "freedoom2", name = "demo3", tics = 2743, digest = "7b4b595e72162ccace2ffaf90af1ad928f2a2eb3046d8c67879617605712f481"),
+  Demo(data = "freedoom2", name = "demo4", tics = 4662, digest = "e9ac1b4a8ec2acf03857dbf56bca4f06e1d68281fc3f8030e5664262e7c66217")
+]
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+positional fn number_behind(text: [u8], front: [u8]) -> u64? {
+  let at = Texts.find(text = text, part = front) else { return none }
+  let rest = text[at + length(front)..]
+  let end = first_position(for c in rest where c < '0' or c > '9') else length(rest)
+  return Texts.parse_u64(text = rest[0..end] else "")
+}
+
+// Whether the digests in [text], with the line of the end behind them, are those of the original.
+positional fn is_right(p: &Program.Program, text: [u8], demo: Demo) -> bool {
+  let all = p.room.joined([text, "end ", p.room.decimal(demo.tics + 1), " demo\n"])
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = all, out = digest)
+  return p.room.hex(digest) == demo.digest
+}
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count != 4 {
+    Console.write_error("doomruns <runs> <folder> <folder of the wads> <puckc>\n")
+    return p.end(2)
+  }
+  let all = words.used()
+  let runs = u32(min(Texts.parse_u64(text = (all[0] else Environment.Argument()).text) else 0, most_runs))
+  let folder = (all[1] else Environment.Argument()).text
+  let wads = (all[2] else Environment.Argument()).text
+  let program = p.room.joined([(all[3] else Environment.Argument()).text, "\0"])
+  let out = p.room.joined([folder, "/run"])
+  let kept = p.room.joined([folder, "/states.txt"])
+  var wrong: u32 = 0
+  Console.write("run\tdata\tdemo\tend\tkind\tns_a_tic\tslowest_tick_ns\tticks_ns\twall_ms\tdigest\n")
+  for run in 0..runs {
+    for demo in demos {
+      for end in stack(["native", "web"]) {
+        for kind in stack(["digests", "pictures"]) {
+          if FileSystem.is_folder(folder) and not FileSystem.remove_all(folder, &p.room, &why) { return p.end(1) }
+          if not FileSystem.create_folders(folder, .visible, &why) { return p.end(1) }
+          let has_digests = kind == "digests"
+          let arguments = p.room.joined([
+            "run\0src/doom\0--fresh\0--out\0",
+            out,
+            "\0--data\0wad=",
+            wads,
+            "/",
+            demo.data,
+            ".wad\0--text\0",
+            "words=-gameversion 1.10 -timedemo ",
+            demo.name,
+            if has_digests then " -states" else "",
+            "\0--ticks\0",
+            p.room.decimal(ticks),
+            "\0--cores\0",
+            "1\0",
+            if has_digests then p.room.joined(["--keep\0states=", kept, "\0"]) else "",
+            if end == "web" then "--end\0web\0" else ""
+          ])
+          let to = Os.open_append(path = address(p.room.joined([folder, "/said.txt\0"])))
+          let from = Os.now_ns()
+          let code: u32? = Os.run_program_into(path = address(program), arguments = arguments, to = to)
+          let took = sat(Os.now_ns() - from)
+          Os.close(file = to)
+          let log = FileSystem.read_whole(p.room.joined([out, "/run/doom/log.txt"]), &p.room, &why) else ""
+          let mean = number_behind(log, " 520 ticks took ") else 0
+          let slowest = number_behind(log, "each, and the slowest ") else 0
+          let states = FileSystem.read_whole(kept, &p.room, &why) else ""
+          let digest = if not has_digests then "-" else if is_right(&p, states, demo) then "right" else "WRONG"
+          if code != 0 or mean == 0 or slowest == 0 or digest == "WRONG" { sat(wrong += 1) }
+          let line = p.room.joined([
+            p.room.decimal(run + 1),
+            "\t",
+            demo.data,
+            "\t",
+            demo.name,
+            "\t",
+            end,
+            "\t",
+            kind,
+            "\t",
+            p.room.decimal(sat(mean * ticks) / max(demo.tics, 1)),
+            "\t",
+            p.room.decimal(slowest),
+            "\t",
+            p.room.decimal(sat(mean * ticks)),
+            "\t",
+            p.room.decimal(took / ms),
+            "\t",
+            digest,
+            "\n"
+          ])
+          Console.write(line)
+        }
+      }
+    }
+  }
+  Console.write_error(p.room.joined([p.room.decimal(wrong), " wrong\n"]))
+  return p.end(if wrong == 0 then 0 else 1)
+}

@@ -1,0 +1,96 @@
+/// Makes the table of the page from the rows of `doomruns`: for each demo, end and kind the median, the least and the most
+/// of the time of a tic in µs over the runs, and the median and the most of the slowest tick in ms.
+///
+///     doomtable <rows>
+raw module DoomTable
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import SystemErrors
+import Texts
+
+const most_rows: u32 = 1024
+const most_runs: u32 = 16
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 22) }
+
+// The front of a row behind its run, up to the numbers: data, demo, end and kind.
+positional fn key_of(row: [u8]) -> [u8] {
+  let first = length(Texts.nth_part(row, '\t', 0)) + 1
+  var bytes: u64 = 3
+  for k in 1..5u32 { sat(bytes += length(Texts.nth_part(row, '\t', k))) }
+  return row[first..][0..bytes] else ""
+}
+
+positional fn number_at(row: [u8], nth: u32) -> u64 {
+  return Texts.parse_u64(text = Texts.nth_part(row, '\t', nth)) else 0
+}
+
+// [value] over [unit] with one digit behind the point.
+positional fn put(p: &Program.Program, value: u64, unit: u64 in 1..=1000000) {
+  let tenths = sat(value + unit / 20) / max(unit / 10, 1)
+  Console.write(p.room.joined([p.room.decimal(tenths / 10), ".", p.room.decimal(tenths % 10)]))
+}
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count != 1 {
+    Console.write_error("doomtable <rows>\n")
+    return p.end(2)
+  }
+  let text = FileSystem.read_whole((words.used()[0] else Environment.Argument()).text, &p.room, &why) else {
+    Console.write_error("the rows cannot be read\n")
+    return p.end(1)
+  }
+  let rows = stack(Lists.List([u8]))
+  let read = stack(Texts.Cursor(rest = text))
+  // The first line has the names of the columns.
+  let _ = read.read_part('\n')
+  while read.rest != "" bound most_rows {
+    let row = read.read_part('\n')
+    if row != "" { p.room.push(&rows, row) }
+  }
+  Console.write("| data | demo | end | kind | runs | µs a tic | least | most | slowest tick, ms | most |\n")
+  Console.write("|---|---|---|---|---:|---:|---:|---:|---:|---:|\n")
+  let all = rows.used()
+  for i in 0..length(all) {
+    let key = key_of(all[i])
+    // Only the first row of a key makes a line.
+    if any(for k in 0..i { key_of(all[k]) == key }) { continue }
+    let tics = stack([u64; most_runs])
+    let slowest = stack([u64; most_runs])
+    var n: u32 in 0..=most_runs = 0
+    for row in all {
+      if key_of(row) != key or n >= most_runs { continue }
+      tics[n] = number_at(row, 5)
+      slowest[n] = number_at(row, 6)
+      n += 1
+    }
+    if n == 0 { continue }
+    p.room.sort(items = &tics[0..n])
+    p.room.sort(items = &slowest[0..n])
+    Console.write("| ")
+    for k in 0..4u32 {
+      Console.write(Texts.nth_part(key, '\t', k))
+      Console.write(" | ")
+    }
+    Console.write_number(n)
+    Console.write(" | ")
+    put(&p, tics[n / 2], 1000)
+    Console.write(" | ")
+    put(&p, tics[0], 1000)
+    Console.write(" | ")
+    put(&p, tics[n - 1], 1000)
+    Console.write(" | ")
+    put(&p, slowest[n / 2], 1000000)
+    Console.write(" | ")
+    put(&p, slowest[n - 1], 1000000)
+    Console.write(" |\n")
+  }
+  return p.end(0)
+}
