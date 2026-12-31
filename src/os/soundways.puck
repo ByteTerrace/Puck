@@ -95,6 +95,10 @@ export positional fn put(w: &Ways, task: Task, does: ptr) { w.functions[u32(task
 
 positional fn does(w: Ways, task: Task) -> ptr { return w.functions[u32(task)] }
 
+/// Whether the system has something to play and to hear with. One without can still hand on the sound of a world
+/// ([give]), as Linux can without ALSA.
+export positional fn can_play(w: Ways) -> bool { return does(w, .open) != null }
+
 // ---- What any thread may do
 
 /// Writes the name of the [nth] microphone or loudspeaker that is there to [to]. Returns `false` behind the last one.

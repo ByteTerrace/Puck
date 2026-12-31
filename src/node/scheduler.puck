@@ -6930,27 +6930,33 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
 }
 
 // Has the loudspeakers get what they want of the mix, which has the world in the window and no voices here. A program
-// that mixes both gets the sound of the world instead, as long as there is one ([SoundWays.give]).
-positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, world: &SoundRings.Ring) {
+// that mixes both gets the sound of the world instead, as long as there is one ([SoundWays.give]). Returns `false` if
+// there is sound that nobody takes, and this system has nothing to play it with.
+positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, world: &SoundRings.Ring) -> bool {
   let rung = atomic_add(u32, address(world.bell), 0)
   let now = host.now_ns()
   if world.rate == 0 or SoundWays.give(&ways, &world, now) {
     let time: u64 = if world.rate == 0 then 1000000000 else 100000000
     let _ = host.wait(word = address(world.bell), expected = rung, timeout = time)
-    return
+    return true
+  }
+  if not SoundWays.can_play(ways) {
+    // A program that mixes can still come.
+    let _ = host.wait(word = address(world.bell), expected = rung, timeout = 100000000)
+    return false
   }
   let before = atomic_add(u32, address(ways.bell), 0)
   let rest = SoundWays.wait(&ways, now)
   if rest > 20000000 {
     // No loudspeaker is there now.
     let _ = host.wait(word = address(world.bell), expected = rung, timeout = rest)
-    return
+    return true
   }
   if rest != 0 { let _ = host.wait(word = address(ways.bell), expected = before, timeout = rest) }
   let out = stack([float32x2; Mixes.block])
   for _ in 0..16 {
     let hungry = SoundWays.hungry(&ways)
-    if hungry == 0 { return }
+    if hungry == 0 { return true }
     let count = mix.next(
       world = &world,
       to = &out[0..min(hungry, Mixes.block)],
@@ -6959,9 +6965,14 @@ positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, wor
       between = ways.between,
       spare = ways.spare,
     )
-    if count == 0 { return }
+    if count == 0 { return true }
     SoundWays.play(&ways, out[0..count])
   }
+  return true
+}
+
+positional fn say_no_sound(host: Host) {
+  if not Os.headless() { log(host, "audio output is unavailable. The game will continue without it") }
 }
 
 /// Runs the thread that hands the sound of the world in the window to the loudspeakers. A machine without any plays on.
@@ -6970,8 +6981,15 @@ export fn sound_thread(host: Host, node: &State, argument: u64) -> u32 {
   let mix = stack(Mixes.Mix)
   if Os.sounds(host = host, ways = address(ways)) {
     Mixes.begin(&mix)
-    while node.control == .run unbounded { play_sound(host, &ways, &mix, &Stages.Stage(stage()).sound) }
+    var is_told = false
+    while node.control == .run unbounded {
+      if play_sound(host, &ways, &mix, &Stages.Stage(stage()).sound) or is_told { continue }
+      say_no_sound(host)
+      is_told = true
+    }
     SoundWays.end(&ways)
+  } else {
+    say_no_sound(host)
   }
   let done = atomic_add(u32, address(node.ended), 1)
   ring_ticks(host, &node)

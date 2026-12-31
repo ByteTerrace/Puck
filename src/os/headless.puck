@@ -49,4 +49,5 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 /// Returns `false` without writing to [timing] because there is no display clock.
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
+/// Returns `false`: nothing is heard of a headless node.
 export fn sounds(host: Host, ways: ptr) -> bool { return false }
