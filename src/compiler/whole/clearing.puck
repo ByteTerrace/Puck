@@ -38,6 +38,7 @@ export positional fn settle(to: &Reading.Read, by: &Pages.System) {
   let mark = to.kept.in_use()
   let _: &[u8] = to.writer.s.kept.zeros(1)
   to.kept.reset_keeping(to = mark, spare = 0)
+  // Where it gives nothing back, the memory of the work stays open too, since the lists of the writer may still show it.
   let _ = packs(&to, &by)
 }
 
