@@ -166,7 +166,11 @@ export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
   } else {
     // What is not proved of the result is said of the expression that gives it.
     if c.s.kind(node) == .Return and c.s.count(node) > 0 { d.node = c.s.first(node) }
-    d.give_back(stack([made]))
+    if c.is_constant and c.returns_to != nowhere {
+      d.leave(c.returns_to, stack([made]))
+    } else {
+      d.give_back(stack([made]))
+    }
   }
 }
 

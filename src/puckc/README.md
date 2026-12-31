@@ -133,7 +133,8 @@ worker process tells its own.
 `memory that stays` counts the modules whose memory did not go back once they were read, since a word of what the
 compiler knows of them may still lead there. The program gets the same answer. Behind a change of the compiler such a
 line mostly says that a list still shows memory that was to go. A number that looks like an address can bring it too.
-A trace has a piece `stay` for each.
+The look goes over the words of what is known of the module and follows no view, so it is a net and not a proof. No
+standing case plants a view that it misses. A trace has a piece `stay` for each.
 
 The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
 where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another

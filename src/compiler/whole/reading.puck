@@ -182,7 +182,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let items = Ordering.all(&c)
   if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
   to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
-  if not ordered(&c, &to.machine, &to.proving, items, given.crew) { return false }
+  if not ordered(&c, &to.machine, &to.proving, items, &to.work, given.crew) { return false }
   // What answers another world stands behind a signature, so all of those are known.
   Answering.place(&c)
   Formerly.all(&c)
@@ -288,12 +288,22 @@ positional fn formula(c: &Writing.Writer, at: u32) {
   if let own = &c.s.m.functions.used()[at] { own.formula = made }
 }
 
+// What was there before a reading of an item: what was told, what is left to prove, and the rows of the code.
+struct Before { told: Said.Mark asked: u32 rows: Reckoning.Written }
+
+// Begins one more reading of the item.
+positional fn begins(c: &Writing.Writer) -> Before {
+  c.s.nth = 0
+  return Before(told = c.s.book.mark(), asked = c.s.m.asked.count, rows = Reckoning.begun_at(&c.s))
+}
+
 // Whether the item has to be read once more: it wanted code run, which was done now, and what it told and left to
-// prove goes, to come again.
-positional fn again(c: &Writing.Writer, machine: &Machines.Machine, told: Said.Mark, asked: u32) -> bool {
+// prove goes, to come again. The rows of that code go too, since the machine has made its own of what ran.
+positional fn again(c: &Writing.Writer, machine: &Machines.Machine, before: Before) -> bool {
   if not Evaluating.answer(&machine, &c) { return false }
-  c.s.book.cut(told)
-  c.s.m.asked.truncate(asked)
+  c.s.book.cut(before.told)
+  c.s.m.asked.truncate(before.asked)
+  Reckoning.take_back(&c.s, before.rows)
   return true
 }
 
@@ -308,44 +318,36 @@ positional fn forget(c: &Writing.Writer) {
 positional fn prepared(c: &Writing.Writer, machine: &Machines.Machine, node: u32) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Preparing.all(&c, node)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
 positional fn declared_type(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Declaring.type(&c, at)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
 positional fn constant(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Reckoning.constant(&c, at)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
 positional fn fed(c: &Writing.Writer, machine: &Machines.Machine) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Feeding.all(&c)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
@@ -379,18 +381,24 @@ positional fn bodies(
 }
 
 // Reads each item behind what it names, and then what stands behind all of them. Returns `false` if somebody ended
-// that.
+// that. What an item took of [work] goes behind it, or a module with many long tables would hold the drafts of all.
 positional fn ordered(
   c: &Writing.Writer,
   machine: &Machines.Machine,
   proving: &Establishing.Provers,
   items: [Ordering.Item],
+  work: &Arenas.Arena,
   crew: Crews.Crew,
 ) -> bool {
+  // The items lie there too, below the mark.
+  let mark = work.mark()
   for item in items {
     if not Crews.goes_on(crew) { return false }
     worked_out(&c, &machine, item)
     Establishing.constants(&proving, &c)
+    // This stands behind the proofs: they read the rows of [Modules.Asked.refused], whose texts can lie in [work].
+    Spreading.renew(&c)
+    work.reset(mark)
   }
   fed(&c, &machine)
   Establishing.constants(&proving, &c)
