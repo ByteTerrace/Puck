@@ -3,6 +3,7 @@ module WrapBackendBypass2
 export struct Wrap { v: [T] } where T in any
 
 // 1. Constant-time tag comparison written with `secret` types — backend rewrites it to early-exit jump!
+// says SEC05 no edit, SEC05 no edit
 export fn same_wrapped(a: &Wrap(secret u8), b: &Wrap(secret u8)) -> bool {
   let n = min(length(a.v), length(b.v))
   var ok: secret bool = true
@@ -16,7 +17,9 @@ export fn same_wrapped(a: &Wrap(secret u8), b: &Wrap(secret u8)) -> bool {
 }
 
 export fn check_tags(a: [secret u8], b: [secret u8]) -> bool {
+  // says SEC05 no edit
   let wa = stack(Wrap(secret u8))
+  // says SEC05 no edit
   let wb = stack(Wrap(secret u8))
   wa.v = a
   wb.v = b

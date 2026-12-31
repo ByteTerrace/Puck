@@ -283,6 +283,8 @@ export positional fn summaries(
               or asked.ranks != f.ranks
               or asked.converts != f.converts
               or asked.payloads != f.payloads
+              or asked.buries_secret != f.buries_secret
+              or asked.buries_view != f.buries_view
               or instances != f.instances
           if is_more {
             if let row = &m.functions.used()[at] {
@@ -290,6 +292,8 @@ export positional fn summaries(
               row.ranks = asked.ranks
               row.converts = asked.converts
               row.payloads = asked.payloads
+              row.buries_secret = asked.buries_secret
+              row.buries_view = asked.buries_view
               row.instances = instances
             }
           }

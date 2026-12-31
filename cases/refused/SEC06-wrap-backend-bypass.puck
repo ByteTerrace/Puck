@@ -3,17 +3,20 @@ module WrapBackendBypass
 export struct Wrap { v: [T] } where T in any
 
 // 1. Constant-time tag comparison written with `secret` types — backend rewrites it to early-exit jump!
+// says SEC05 no edit, SEC05 no edit
 fn same_wrapped(a: &Wrap(secret u8), b: &Wrap(secret u8)) -> bool {
   let n = min(length(a.v), length(b.v))
   var ok: secret bool = true
   for i in 0..n {
-    ok = ok and a.v[i] == b.v[i]  // says SEC06
+    ok = ok and a.v[i] == b.v[i]
   }
   return reveal(ok)
 }
 
 export fn check_tags(a: [secret u8], b: [secret u8]) -> bool {
+  // says SEC05 no edit
   let wa = stack(Wrap(secret u8))
+  // says SEC05 no edit
   let wb = stack(Wrap(secret u8))
   wa.v = a
   wb.v = b
@@ -21,6 +24,7 @@ export fn check_tags(a: [secret u8], b: [secret u8]) -> bool {
 }
 
 // 2. Branchless secret choice `if c then x else y` — backend turns it into a jump or exposes secret!
+// says SEC05 no edit
 fn pick_wrapped(w: &Wrap(secret u8), x: u64, y: u64) -> u64 {
   let b = w.v[0] else 0
   let c: secret bool = b == 0
@@ -29,6 +33,7 @@ fn pick_wrapped(w: &Wrap(secret u8), x: u64, y: u64) -> u64 {
 }
 
 export fn check_pick(s: [secret u8], x: u64, y: u64) -> u64 {
+  // says SEC05 no edit
   let w = stack(Wrap(secret u8))
   w.v = s
   return pick_wrapped(w = &w, x = x, y = y)

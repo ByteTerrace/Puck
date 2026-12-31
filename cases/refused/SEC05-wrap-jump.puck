@@ -5,6 +5,7 @@ export struct WrapMut { v: &[T] } where T in any
 
 // ZERO `reveal` anywhere in this module!
 // 1. Loops.leave turns this constant-time comparison into an early-exit jump!
+// says SEC05 no edit, SEC05 no edit, SEC05 no edit
 export fn same_u64(a: &Wrap(secret u64), b: &Wrap(secret u64), out: &WrapMut(secret bool)) {
   let n = min(length(a.v), length(b.v))
   var ok = true
@@ -17,6 +18,7 @@ export fn same_u64(a: &Wrap(secret u64), b: &Wrap(secret u64), out: &WrapMut(sec
 }
 
 // 2. Selection emits `movbe` (unlisted timing) on secret bytes!
+// says SEC05 no edit, SEC05 no edit
 export fn bswap_copy(a: &Wrap(secret u8), out: &WrapMut(secret u64)) {
   let v = a.v[0..8] else { return }
   let x = bswap(load(u64, v))
@@ -24,6 +26,7 @@ export fn bswap_copy(a: &Wrap(secret u8), out: &WrapMut(secret u64)) {
 }
 
 // 3. Selection emits `vshufps` (unlisted timing) on secret vectors!
+// says SEC05 no edit, SEC05 no edit
 export fn shuffle_copy(a: &Wrap(secret u32x4), out: &WrapMut(secret u32x4)) {
   let x = a.v[0] else { return }
   let y = a.v[1] else { return }
@@ -33,9 +36,12 @@ export fn shuffle_copy(a: &Wrap(secret u32x4), out: &WrapMut(secret u32x4)) {
 
 // 4. Plain public-interface wrappers taking `[secret ...]` directly!
 export fn run_same(a: [secret u64], b: [secret u64]) -> secret bool {
+  // says SEC05 no edit
   let wa = stack(Wrap(secret u64))
+  // says SEC05 no edit
   let wb = stack(Wrap(secret u64))
   let out = stack([secret bool; 1])
+  // says SEC05 no edit
   let wo = stack(WrapMut(secret bool))
   wa.v = a
   wb.v = b

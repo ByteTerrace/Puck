@@ -12,6 +12,7 @@ import Said
 import Secrecies
 import SecretShapes
 import Types
+import Typing
 
 const nowhere: u32 = Core.nowhere
 
@@ -30,6 +31,7 @@ enum Why: u8 {
   through = 10
   behind = 11    // A secret is written into memory that was shown to all.
   room = 12      // A source of memory is asked for room for secrets.
+  buried = 13    // A view of secrets is kept in memory.
 }
 
 // The mistake that is told of the function: the first one so far.
@@ -207,6 +209,7 @@ positional fn hands(
     let own = types.types(one.types)
     if takes_room(&types, f, own) { find(&w, at, .room) }
     if decides_secret(&types, f, own) { find(&w, at, .open) }
+    if buries_secret(&types, f, own) { find(&w, at, .buried) }
     var k: u64 = 0
     for param in (f.params.view(m.params.used()) else []) {
       if types.row(param.type).is.form == .behaviour { continue }
@@ -268,12 +271,18 @@ positional fn decides_secret(types: &Types.Table, f: Modules.Function, given: [u
   })
 }
 
+// Whether [f], with [given] for what it leaves open, keeps a view of secrets in memory.
+positional fn buries_secret(types: &Types.Table, f: Modules.Function, given: [u32]) -> bool {
+  return any(for n in 0..length(given) { Comparables.buries(&types, f, n, given[n]) })
+}
+
 // Holds what a call hands over to the types of the parameters of its function.
 positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
   let f = m.functions.get(step.number) else { return }
   let given = types.types(step.other)
   if takes_room(&types, f, given) { find(&w, at, .room) }
   if decides_secret(&types, f, given) { find(&w, at, .open) }
+  if buries_secret(&types, f, given) { find(&w, at, .buried) }
   var k: u32 = 0
   var nth: u32 = 0
   for param in (f.params.view(m.params.used()) else []) {
@@ -323,6 +332,9 @@ positional fn members_made(w: &Walk, types: &Types.Table, at: u32, step: Core.St
 // Looks at the step [at] of the function [of].
 positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, of: u32) {
   let step = w.body.step(at)
+  for nth in 0..step.count {
+    if types.row(type_of(&w, wrap(step.value + nth))).traits & .buries != .none { find(&w, at, .buried) }
+  }
   match step.op {
     branch {
       if hidden(&w, step, 0) {
@@ -493,6 +505,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         "",
       )
     }
+    buried { book.tell(.SEC05, at.start, at.end, Typing.in_memory, "", "") }
     through {
       book.tell(
         .SEC09,
