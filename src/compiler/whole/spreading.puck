@@ -132,9 +132,80 @@ export positional fn has_run_short(hand: &Hand, c: &Writing.Writer) -> bool {
       or c.s.book.supply.short
 }
 
+/// Has each list of [c] that can lie in its rooms `work` be a new one, and the draft with them. Who gives that memory
+/// back, or gives [c] other rooms, does this first: a list that is only cleared still shows its old memory, and the
+/// next push writes there. [leads_into] finds one that is missing here.
+export positional fn renew(c: &Writing.Writer) {
+  c.s.given = Lists.List(memory = [])
+  c.s.worked = Lists.List(memory = [])
+  // The answers count places in `answered`, so these go together.
+  c.s.wanted = Lists.List(memory = [])
+  c.s.answers = Lists.List(memory = [])
+  c.s.answered = Lists.List(memory = [])
+  let draft = stack(Draft.Draft)
+  c.draft = draft
+  c.named = Lists.List(memory = [])
+  c.around = Lists.List(memory = [])
+  c.split = Lists.List(memory = [])
+  c.walks = Lists.List(memory = [])
+  c.makings = Lists.List(memory = [])
+  c.homes = Lists.List(memory = [])
+}
+
+// The most words that [leads_into] asks.
+const most_words: u32 = 1 << 20
+
+/// The first of the whole words in the [bytes] bytes from [at] on that is an address in [arena] below its mark. It asks
+/// every word, whatever that stands for, so no member can be left out. It does not follow a view to what that shows.
+/// Two small numbers side by side can make such an address by chance. That is rare enough for the few words of a
+/// struct, and not for the rows of a module.
+export positional fn leads_into(arena: &Arenas.Arena, at: ptr, bytes: u64) -> u32? {
+  if bytes / 8 > most_words { fault("too much to look for addresses in") }
+  let words = view_from_pointer([u64], at, clamp(bytes / 8, 0, most_words))
+  return first_position(for one in words where arena.holds(at = ptr(one), bytes = 1))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let made = arena.take(32)
+  let words = stack([7, u64(made + 31), 0])
+  leads_into(&arena, address(words), 24) == 1
+  leads_into(&arena, address(words), 8) == none
+  words[1] = u64(made + 32)
+  leads_into(&arena, address(words), 24) == none
+}
+
+// Each list that [renew] has to begin anew, by itself: it shows the memory, and nothing does behind [renew].
+property(nth: u32 in 0..12) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let c = stack(Writing.Writer)
+  let room = &c.work
+  room.open(&arena.source)
+  match nth {
+    0 { room.reserve(&c.s.given, 1) }
+    1 { room.reserve(&c.s.worked, 1) }
+    2 { room.reserve(&c.s.wanted, 1) }
+    3 { room.reserve(&c.s.answers, 1) }
+    4 { room.reserve(&c.s.answered, 1) }
+    5 { room.reserve(&c.draft.steps, 1) }
+    6 { room.reserve(&c.named, 1) }
+    7 { room.reserve(&c.around, 1) }
+    8 { room.reserve(&c.split, 1) }
+    9 { room.reserve(&c.walks, 1) }
+    10 { room.reserve(&c.makings, 1) }
+    else { room.reserve(&c.homes, 1) }
+  }
+  not room.short and leads_into(&arena, address(c), size(Writing.Writer)) != none
+  renew(&c)
+  leads_into(&arena, address(c), size(Writing.Writer)) == none
+}
+
 /// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.
 export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand) {
   c = main
+  renew(&c)
   c.s.kept.open(&hand.kept.source)
   c.s.code.open(&hand.kept.source)
   c.s.work.open(&hand.work.source)
@@ -144,8 +215,6 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   c.s.book.mistakes = Lists.List(memory = [])
   c.s.book.edits = Lists.List(memory = [])
   c.s.book.words = Lists.List(memory = [])
-  c.s.worked = Lists.List(memory = [])
-  c.s.given = Lists.List(memory = [])
   c.s.unsure = Lists.List(memory = [])
   c.s.refused = Lists.List(memory = [])
   c.s.wants = Lists.List(memory = [])
@@ -176,15 +245,8 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
     if k < used { words[k] = main.s.m.exacts.pool.words[k] else { break } }
   }
   m.exacts.pool = BigIntegers.Pool(words = words, used = used)
-  let draft = stack(Draft.Draft)
-  c.draft = draft
-  c.named = Lists.List(memory = [])
-  c.around = Lists.List(memory = [])
-  c.split = Lists.List(memory = [])
   c.untils = Lists.List(memory = [])
-  c.makings = Lists.List(memory = [])
   c.sets = Lists.List(memory = [])
-  c.homes = Lists.List(memory = [])
   c.loose = Lists.List(memory = [])
   c.counted = Lists.List(memory = [])
 }

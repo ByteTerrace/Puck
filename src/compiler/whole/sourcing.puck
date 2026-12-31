@@ -1394,8 +1394,12 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
-    // What only its tests need goes behind those ([read_tests]).
-    if not reads_tests_of(&names, unit.is_asked, unit.has_lines) { Reading.settle(&to, &by) }
+    // What only its tests need goes behind those ([read_tests]), which wait until all modules are read.
+    if not reads_tests_of(&names, unit.is_asked, unit.has_lines) {
+      Reading.settle(&to, &by)
+    } else if is_whole {
+      Reading.pause(&to, &by)
+    }
     return is_whole
   }
   Crews.hold(wave.crew, &wave.gate)
