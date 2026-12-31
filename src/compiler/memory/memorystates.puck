@@ -46,15 +46,20 @@ export struct Version {
   /// Whether it stands for the blocks that a step took in all turns before the one at hand. One of them that ends
   /// leaves the others, so no place that shows it is known to show the one that ended.
   many: bool = false
+  /// The opening of the holder that the holder of this block takes from, if the block can lie there in place of the
+  /// holder's own memory, and whether it does so for sure.
+  beside: u32? = none
+  surely_beside: bool = false
 }
 
 /// The versions of a step that takes a block in a loop, by the opening [opening]: [now] for the turn at hand, and
 /// [earlier] for all turns before it.
 export struct Step { step: u32 opening: u32 now: u32 earlier: u32 }
 
-/// One time that a holder was opened: over the version [over], if it lies over memory of somebody else, and taking from
-/// the holder [backing], if it goes on in another one.
-export struct Opening { over: u32? = none backing: u32? = none }
+/// One time that a holder was opened: over the version [over], if it lies over memory of somebody else; taking from the
+/// holder that the opening [backing] opened, if it goes on in another one; and with the address of the version [on], if
+/// it keeps the address of a system that it goes to until it is closed.
+export struct Opening { over: u32? = none backing: u32? = none on: u32? = none }
 
 /// What is the same on every way through a program: the versions, the openings and the opening of each mark.
 export struct World {
@@ -220,30 +225,100 @@ positional fn is_closed(s: &State, holder: u32) -> bool {
   return not any(for one in s.standings.used() where one.holder == holder)
 }
 
+// The one version that [place] shows, which is there for sure. Else `none` with a fault [Why.over].
+positional fn shown_alone(s: &State, place: u32) -> u32? {
+  if not use(&s, place) { return none }
+  var found: u32? = none
+  let shown = count(for f in s.facts.used() where f.place == place)
+  for f in s.facts.used() { if f.place == place { found = f.version } }
+  if shown != 1 {
+    fails(&s, .over, place)
+    return none
+  }
+  return found
+}
+
+// Whether [holder] can be opened: it is closed on every way. If it is not, the library refuses, and where it is closed
+// on one way alone the model cannot say what happened, which is a fault [Why.unsettled].
+positional fn opens(s: &State, holder: u32) -> bool {
+  if is_closed(&s, holder) { return true }
+  if is_in(&s.forked, holder) { fails(&s, .unsettled, holder) }
+  return false
+}
+
 /// Opens [holder]: over what [over] shows, if that is given, as an exclusive loan, and taking from the holder
 /// [backing], if that is given. Returns the opening.
 ///
 /// Returns `none` and changes nothing if the holder is open or dead on every way, as the library refuses that. Where it
 /// is so on one way and closed on another the model cannot say what happened: `none` with a fault [Why.unsettled]. A
-/// memory to lie over that may be gone, or that is not one for sure, is a fault [Why.over] and opens nothing.
+/// memory to lie over that may be gone, or that is not one for sure, is a fault [Why.over] and opens nothing, and so
+/// does a holder to take from that may be closed or dead, with a fault [Why.unusable].
 export positional fn opened(w: &World, s: &State, holder: u32, over: u32?, backing: u32?) -> u32? {
-  if not is_closed(&s, holder) {
-    if is_in(&s.forked, holder) { fails(&s, .unsettled, holder) }
-    return none
-  }
+  if not opens(&s, holder) { return none }
   var lent: u32? = none
   if let place = over {
-    if not use(&s, place) { return none }
-    let shown = count(for f in s.facts.used() where f.place == place)
-    if shown != 1 {
-      fails(&s, .over, place)
+    let alone = shown_alone(&s, place) else { return none }
+    lent = alone
+  }
+  var from: u32? = none
+  if let other = backing {
+    let by = opening_of(&s, other) else {
+      fails(&s, .unusable, other)
       return none
     }
-    for f in s.facts.used() { if f.place == place { lent = f.version } }
+    from = by
   }
-  let made = w.room.put(&w.openings, Opening(over = lent, backing = backing))
+  let made = w.room.put(&w.openings, Opening(over = lent, backing = from))
   s.room.push(&s.standings, Standing(holder = holder, stands = .open, opening = made))
   return made
+}
+
+/// Opens [holder] on the system that [system] shows, whose address it keeps: it goes there for memory, and when it is
+/// closed. Returns the opening, or `none` as [opened] does.
+export positional fn opened_on(w: &World, s: &State, holder: u32, system: u32) -> u32? {
+  if not opens(&s, holder) { return none }
+  let on = shown_alone(&s, system) else { return none }
+  let made = w.room.put(&w.openings, Opening(on = on))
+  s.room.push(&s.standings, Standing(holder = holder, stands = .open, opening = made))
+  return made
+}
+
+/// Takes a block from [holder] that lies in the holder that it takes from, or with [surely] false can lie there or in
+/// its own memory, and returns its version, as [take] does. A holder that takes from none is a fault [Why.unusable].
+export positional fn take_beside(w: &World, s: &State, holder: u32, surely: bool) -> u32? {
+  let by = opening_of(&s, holder) else {
+    fails(&s, .unusable, holder)
+    return none
+  }
+  let from = (w.openings.get(by) else Opening()).backing else {
+    fails(&s, .unusable, holder)
+    return none
+  }
+  let made = w.room.put(&w.versions, Version(opening = by, beside = from, surely_beside = surely))
+  s.room.push(&s.given, made)
+  s.room.push(&s.whole, made)
+  return made
+}
+
+// Whether the opening [opening] has the block [version]: it gave it, or the block can lie in it.
+positional fn has_block(w: &World, version: u32, opening: u32) -> bool {
+  let one = w.versions.get(version) else Version()
+  return one.opening == opening or one.beside == opening
+}
+
+// Whether the block [version] is gone for sure when what [opening] gave ends: one that only can lie there may stay.
+positional fn ends_with(w: &World, version: u32, opening: u32) -> bool {
+  let one = w.versions.get(version) else Version()
+  return one.opening == opening or (one.beside == opening and one.surely_beside)
+}
+
+/// Ends the buffer of a frame that [place] shows, as the frame does when its function returns. What lay over it is
+/// dead, and a holder that kept its address is dead too. Returns `false` with a fault [Why.over] if the place does not
+/// show one version for sure.
+export positional fn leave(w: &World, s: &State, place: u32) -> bool {
+  let gone = shown_alone(&s, place) else { return false }
+  end(&w, &s, gone, true)
+  return true
 }
 
 /// Takes a block from [holder] and returns its version, which is whole. Returns `none` with a fault [Why.unusable] if
@@ -313,9 +388,7 @@ export positional fn mark(w: &World, s: &State, holder: u32) -> u32? {
     return none
   }
   let made = w.room.put(&w.marks, by)
-  for v in s.given.used() {
-    if (w.versions.get(v) else Version()).opening == by { s.room.push(&s.befores, Before(mark = made, version = v)) }
-  }
+  for v in s.given.used() { if has_block(&w, v, by) { s.room.push(&s.befores, Before(mark = made, version = v)) } }
   for other in s.alive.used() {
     if w.marks.get(other) == by { s.room.push(&s.earliers, Earlier(mark = made, earlier = other)) }
   }
@@ -341,7 +414,8 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
   dedupe(&s)
   if surely { drop(&s.whole, version) }
   for o in 0..w.openings.count {
-    if (w.openings.get(o) else Opening()).over != version { continue }
+    let rests = w.openings.get(o) else Opening()
+    if rests.over != version and rests.on != version { continue }
     for k in 0..s.standings.count {
       let one = s.standings.get(k) else { break }
       if one.opening == o and (one.stands == .open or not surely) {
@@ -375,7 +449,7 @@ positional fn end_opening(w: &World, s: &State, opening: u32, surely: bool) dept
   let count = s.given.count
   for k in 0..count {
     let v = s.given.get(k) else { break }
-    if (w.versions.get(v) else Version()).opening == opening { end(&w, &s, v, surely) }
+    if has_block(&w, v, opening) { end(&w, &s, v, surely and ends_with(&w, v, opening)) }
   }
   let _ = s.alive.remove_where(predicate = (it) { w.marks.get(it) == opening })
 }
@@ -406,21 +480,36 @@ export positional fn reset(w: &World, s: &State, holder: u32, to: u32?) {
   let count = s.given.count
   for k in 0..count {
     let v = s.given.get(k) else { break }
-    if (w.versions.get(v) else Version()).opening != by { continue }
-    if not any(for row in s.befores.used() where row.mark == m and row.version == v) { end(&w, &s, v, true) }
+    if not has_block(&w, v, by) { continue }
+    if not any(for row in s.befores.used() where row.mark == m and row.version == v) {
+      end(&w, &s, v, ends_with(&w, v, by))
+    }
   }
   let _ = s.alive.remove_where(predicate = (it) {
     it != m and w.marks.get(it) == by and not any(for e in s.earliers.used() where e.mark == m and e.earlier == it)
   })
 }
 
-/// Closes [holder]: every block of it is over, and it can be opened anew, by another opening. Closing a holder that is
-/// closed changes nothing.
+/// Closes [holder]: every block of it is over, and it can be opened anew, by another opening. A holder that took from
+/// it is dead, and keeps the blocks that lie in its own memory. Closing a holder that is closed changes nothing.
+///
+/// A holder that keeps the address of a system goes there when it is closed. Where that system may be gone, closing is
+/// a fault [Why.unusable], and the holder is closed all the same, as nothing else can be done with it.
 export positional fn close(w: &World, s: &State, holder: u32) {
   let count = s.standings.count
   for k in 0..count {
     let one = s.standings.get(k) else { break }
-    if one.holder == holder { end_opening(&w, &s, one.opening, true) }
+    if one.holder != holder { continue }
+    if one.stands == .dead and (w.openings.get(one.opening) else Opening()).on != none { fails(&s, .unusable, holder) }
+    end_opening(&w, &s, one.opening, true)
+    for j in 0..s.standings.count {
+      let other = s.standings.get(j) else { break }
+      if (w.openings.get(other.opening) else Opening()).backing != one.opening { continue }
+      let _ = s.standings.set(
+        index = j,
+        item = Standing(holder = other.holder, stands = .dead, opening = other.opening),
+      )
+    }
   }
   let _ = s.standings.remove_where(predicate = (it) { it.holder == holder })
   drop(&s.forked, holder)
@@ -856,4 +945,119 @@ example {
   took(&w, &s, arena, b)
   reset(&w, &s, arena, m)
   s.has(.foreign) and use(&s, b) and not use(&s, a)
+}
+
+// A buffer over bytes of the frame that goes on in an arena. A reset of the arena ends the block that lies there, may
+// end the one that can lie there, and leaves the one that lies in the buffer. With the arena closed the buffer gives
+// nothing more, and what lies in it stays.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  hold(&s, buffer, frame(&w, &s))
+  // A buffer is a holder too.
+  opened(&w, &s, other_arena, buffer, arena) != none
+  took(&w, &s, other_arena, a)
+  let spilled = take_beside(&w, &s, other_arena, true) else { return false }
+  hold(&s, b, spilled)
+  let either = take_beside(&w, &s, other_arena, false) else { return false }
+  hold(&s, c, either)
+  // What the arena gives in turn does not disturb the buffer.
+  took(&w, &s, arena, 9)
+  use(&s, a) and use(&s, b) and use(&s, c)
+  reset(&w, &s, arena, none)
+  use(&s, a) and not use(&s, b) and not use(&s, c) and not use(&s, 9)
+  took(&w, &s, other_arena, b)
+  close(&w, &s, arena)
+  use(&s, a)
+  take(&w, &s, other_arena) == none and s.has(.unusable)
+}
+
+// A buffer cannot go on in an arena that is closed.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  hold(&s, buffer, frame(&w, &s))
+  opened(&w, &s, other_arena, buffer, arena) == none and s.has(.unusable)
+}
+
+// A block that lies in the next holder is before a mark of that one, and a reset to the mark leaves it.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  hold(&s, buffer, frame(&w, &s))
+  let _ = opened(&w, &s, other_arena, buffer, arena)
+  let before = take_beside(&w, &s, other_arena, true) else { return false }
+  hold(&s, a, before)
+  let m = mark(&w, &s, arena) else { return false }
+  let behind = take_beside(&w, &s, other_arena, true) else { return false }
+  hold(&s, b, behind)
+  reset(&w, &s, arena, m)
+  use(&s, a) and not use(&s, b)
+}
+
+// An arena of the caller that is opened on a system of this frame and stays open when the frame ends. Its blocks are
+// gone, it gives nothing more, and even closing it goes to the system that is gone. Closed before the frame ends, it
+// is as any closed arena.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let system: u32 = 8
+  hold(&s, system, frame(&w, &s))
+  opened_on(&w, &s, arena, system) != none
+  took(&w, &s, arena, a)
+  let right = stack(State)
+  begin(&right, &room.source)
+  fork(&s, &right)
+  leave(&w, &s, system)
+  not use(&s, a)
+  take(&w, &s, arena) == none and s.has(.unusable)
+  s.faults.clear()
+  close(&w, &s, arena)
+  s.has(.unusable)
+  close(&w, &right, arena)
+  leave(&w, &right, system)
+  not right.has(.unusable) and not right.has(.over)
+  opened(&w, &right, arena, none, none) != none
+}
+
+// A block of an outer arena that is lent to an inner one. A write through a block of the inner one disturbs nothing;
+// a write through the outer block breaks the inner arena, and a reset of the outer one does too.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  took(&w, &s, arena, a)
+  opened(&w, &s, other_arena, a, none) != none
+  took(&w, &s, other_arena, b)
+  use(&s, b) and use(&s, a) and use(&s, b)
+  let resets = stack(State)
+  begin(&resets, &room.source)
+  fork(&s, &resets)
+  write_under(&w, &s, a)
+  not use(&s, b) and use(&s, a)
+  reset(&w, &resets, arena, none)
+  not use(&resets, b) and not use(&resets, a)
+  take(&w, &resets, other_arena) == none and resets.has(.unusable)
 }
