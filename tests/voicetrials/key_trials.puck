@@ -25,6 +25,9 @@ import Texts
 
 const members: u32 = 9
 
+/// The most bytes of the file of vectors.
+const file_most = 1 << 22
+
 struct Room {
   group: MlsGroups.Group
   next: MlsGroups.Group
@@ -33,7 +36,7 @@ struct Room {
   value: [u8; 65536]
   out: [u8; 65536]
   welcome: [u8; 65536]
-  file: [u8; 1 << 22]
+  file: [u8; file_most]
   all: [MlsGroups.Group; members]
 }
 
@@ -72,7 +75,7 @@ positional fn copy(to: &[u8], from: [u8]) -> bool {
 
 positional fn vectors(own: &Room, path: [u8; 1024]) -> u32 {
   let file = Os.open_read(path = address(path))
-  var size: u64 in 0..=length(own.file) = 0
+  var size: u64 in 0..=file_most = 0
   while size < length(own.file) bound 1 << 24 else { return 1 } {
     let got = Os.read(file = file, to = &own.file[size..]) else 0
     if got == 0 { break }

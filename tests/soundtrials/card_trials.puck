@@ -252,7 +252,7 @@ positional fn hands_on(t: &Trial) {
   t.world.give(samples = tick, rate = 60)
   check(
     &t,
-    not SoundWays.give(&t.ways, &t.world, now) and t.world.read == 0,
+    not SoundWays.give(&t.ways, &t.world, now) and t.world.taken.value == 0,
     "without another program a node plays by itself",
   )
   SoundWays.mix_for(&t.other, CardStand.process())
@@ -261,15 +261,15 @@ positional fn hands_on(t: &Trial) {
   SoundWays.collect(&t.other, &t.far, now)
   check(&t, SoundWays.give(&t.ways, &t.world, now), "a program that mixes is found")
   SoundWays.collect(&t.other, &t.far, now)
-  check(&t, t.far.written == 320 and t.far.samples[319].x == 319 and t.far.rate == 19200, "and has the very samples")
+  check(&t, t.far.written.value == 320 and t.far.samples[319].x == 319 and t.far.rate == 19200, "and has the very samples")
   for i in 0..200 {
     now = min(now + 16000000, 1 << 60)
     t.world.give(samples = tick, rate = 60)
     check(&t, SoundWays.give(&t.ways, &t.world, now), "it goes on")
     SoundWays.collect(&t.other, &t.far, now)
-    t.far.read = t.far.written
+    t.far.taken.publish(t.far.written.read())
   }
-  check(&t, t.far.written == 201 * 320, "none is lost")
+  check(&t, t.far.written.value == 201 * 320, "none is lost")
   t.world.give(samples = tick, rate = 60)
   check(&t, not SoundWays.give(&t.ways, &t.world, now + 150000000), "of one that hangs the node hears soon")
   SoundWays.collect(&t.other, &t.far, now + 160000000)

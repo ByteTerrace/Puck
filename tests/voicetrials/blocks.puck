@@ -13,7 +13,6 @@ import Supplies
 import Surroundings
 import SystemErrors
 import Texts
-import Views
 import WholeFiles
 
 /// Runs the program at [path] with [arguments], for 20 seconds at most. The front of what it said goes to [to] and its
@@ -24,18 +23,16 @@ export positional fn run(path: [u8], arguments: [[u8]], to: &[u8], count: &[u64;
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 22) { return none }
-  defer
-  arena.close()
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = path, output = .pipe)
   let why = stack(SystemErrors.Failure)
   let within = Children.Within(milliseconds = 20000, bytes = 1 << 20)
-  let end = Children.run(order, arguments, within, &room, &said, &why)
+  let end: Children.End? = Children.run(order, arguments, within, &room, &said, &why)
   let some = said.used()
   count[0] = min(length(some), length(to))
-  Views.copy(to = to[0..count[0]] else "", from = some[0..count[0]] else "")
+  for i in 0..min(length(some), length(to)) { to[i] = some[i] }
   arena.close()
   let own = end else { return none }
   return own.code
@@ -47,8 +44,6 @@ positional fn tool(name: [u8], arguments: [[u8]]) {
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 20) { return }
-  defer
-  arena.close()
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let folders = stack([u8; 32767])

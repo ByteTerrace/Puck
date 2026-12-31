@@ -64,7 +64,7 @@ positional fn connects(c: &Count, near: bool) {
   if door == 0 { return }
   let one = stack([u64; 1])
   if port[0] == 0 or port[0] > 65535 { return }
-  let met = Sockets.connect(host = "127.0.0.1", port = clamp(port[0], 1, 65535), until = soon(), to = one)
+  let met = Sockets.connect(host = "127.0.0.1", port = clamp(port[0], 1, 65535), until = soon().nanoseconds, to = one)
   holds(&c, met == .there, "it is reached by IPv4")
   let link = Surroundings.accept(door, soon())
   holds(&c, link != 0, "it hears who comes")
@@ -73,7 +73,7 @@ positional fn connects(c: &Count, near: bool) {
   here(true, 0, &own)
   holds(&c, link != 0 and Surroundings.address_of(link, &place) and place[0..16] == own[0..16], "and knows where from")
   let room = stack([u8; 16])
-  holds(&c, Sockets.send(s = one[0], bytes = "hello", until = soon()), "who comes speaks")
+  holds(&c, Sockets.send(s = one[0], bytes = "hello", until = soon().nanoseconds), "who comes speaks")
   let count = Surroundings.receive(link, &room, soon()) else 0
   holds(&c, room[0..min(count, 16)] == "hello", "and is heard")
   if link != 0 { Surroundings.hang_up(link) }
