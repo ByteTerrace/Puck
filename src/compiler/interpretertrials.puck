@@ -1737,3 +1737,23 @@ example {
     both(adjusted, [9, 9, 5, 3], left, &to)
   }
 }
+
+const live_address: [u8] = """
+module m
+fn @main(%m: ptr, %i: u64, %n: u64) -> (ptr, u64) effect sim {
+  %k = prove %i, 0, 15 at most %n less 1
+  %p = index %m, %k, 8
+  %x = load u64, %p + 0
+  return %p, %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(live_address, [base, 7, 8], 100, &to) and to.how == .indexed_word and to.plain == 1
+  to.gives[0] == base + 56
+  refuses(live_address, [base, 16, 20], 0)
+  refuses(live_address, [base, 8, 8], 0)
+  both(live_address, [base + memory_bytes - 15, 1, 2], 100, &to) and to.stop == .astray and to.step == 2
+  for left in 0..6 { both(live_address, [base, 7, 8], left, &to) }
+}

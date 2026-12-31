@@ -1173,6 +1173,15 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           frame[one.to & mask] = wrap(frame[one.c & mask] + wrap(x * one.each))
           wrap(here += 1)
         }
+        indexed_word {
+          let x = frame[one.a & mask]
+          if x > one.number or x >= frame[one.b & mask] { break }
+          let there = wrap(frame[one.c & mask] + wrap(x * one.each))
+          let made = read_8(&r, there) else { break }
+          frame[one.to & mask] = there
+          frame[one.many & mask] = made
+          wrap(here += 2)
+        }
         below_load_1 {
           let x = frame[one.a & mask]
           if x > one.number or x >= frame[one.b & mask] { break }

@@ -175,6 +175,7 @@ export enum How: u8 {
   scaled_product = 120  /// Also multiply the low half by the word [Code.c], into slot [Code.number].
   upper_minus = 121     /// Also subtract y from the high half into slot [Code.c].
   adjust = 122          /// Add the word [Code.each] to [Code.many] if the wide comparison fails, resuming at [Code.c].
+  indexed_word = 123    /// Keep the checked address in [Code.to] and the word there in the slot [Code.many].
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -1836,11 +1837,8 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
     code.a = m.resolved(code.a, copy_at, words)
     code.b = m.resolved(code.b, copy_at, words)
     if not how.within(.branch, .jump) { code.to = m.resolved(code.to, copy_at, words) }
-    let c_is_slot = how == .select
-        or how.within(.below_index, .below_load_8)
-        or how == .carries
-        or how == .borrows
-        or (how == .other and code.each == u8(Other.holds_wide))
+    let shape = layouts[how].shape
+    let c_is_slot = shape == .a_b_c_to or shape == .chain or (how == .other and code.each == u8(Other.holds_wide))
     if c_is_slot { code.c = m.resolved(code.c, copy_at, words) }
     if how.within(.branch, .jump) {
       let target = (marks[code.to] else Mark()).entry - 1 else { return false }
@@ -1913,32 +1911,25 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
 
 // Verifies that every frame slot read or written by [code] lies within `0..words`.
 positional fn checks_slots(code: &Code, words: u32) -> bool {
-  match code.how {
-    stays, copy, jump, call, leave { return true }
-    move_const, loop, next_always { return code.to < words }
-    holds_to, holds, branch, branch_equal_imm, branch_less_imm, switch { return code.a < words }
-    holds_order, store_1, store_2, store_4, store_8, branch_equal, branch_less, branch_at_most, branch_less_signed,
-        branch_at_most_signed, erase, holds_big {
+  match layouts[code.how].shape {
+    separate { return true }
+    to { return code.to < words }
+    a { return code.a < words }
+    a_b {
       return code.a < words and code.b < words
     }
-    extend, shift_up_imm, shift_down_imm, shift_down_signed_imm, bits_and_imm, bits_or_imm, bits_xor_imm, equal_imm,
-        unequal_imm, less_imm, ones, zeros_below, zeros_above, swap_bytes, offset, load_1, load_2, load_4, load_8,
-        look_1, look_2, look_4, look_8, move, next {
+    a_to {
       return code.a < words and code.to < words
     }
-    add, subtract, multiply, add_fits, subtract_fits, multiply_fits, add_signed, subtract_signed, multiply_signed,
-        add_low, subtract_low, multiply_low, add_cut, subtract_cut, multiply_cut, add_most, subtract_least, divide,
-        remainder, least, greatest, least_signed, greatest_signed, shift_up, shift_up_fits, shift_down,
-        shift_down_signed, bits_and, bits_or, bits_xor, equal, unequal, less, at_most, less_signed, at_most_signed,
-        index, index_load_1, index_load_2, index_load_4, index_load_8, next_less, checksum {
+    a_b_to {
       return code.a < words and code.b < words and code.to < words
     }
-    select, below_index, below_load_1, below_load_2, below_load_4, below_load_8 {
+    a_b_c_to {
       return code.a < words and code.b < words and code.c < words and code.to < words
     }
-    or_row { return code.a <= words and code.many <= words - code.a and code.to < words }
-    widen_signed { return words >= 2 and code.a < words and code.to < words - 1 }
-    carries, borrows {
+    row { return code.a <= words and code.many <= words - code.a and code.to < words }
+    a_pair { return words >= 2 and code.a < words and code.to < words - 1 }
+    chain {
       return words >= 2 and code.a < words and code.b < words and code.c < words and code.to < words - 1
     }
     buffer { return code.to < words and (code.each == 0 or code.a < words) }
@@ -1952,8 +1943,7 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
     }
     other { return checks_other(&code, words) }
     // Only [groups] may issue these, after the slots of all their entries have been checked.
-    count_marks, scatter, product, upper, product_top, branch_wide, round_pair, fields, walk, across, choices,
-        capped_index, scaled_product, upper_minus, adjust { return false }
+    group { return false }
   }
 }
 
@@ -1988,6 +1978,7 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
   for at in 0..length(code) {
     if at < behind { continue }
     let how = code[at].how
+    if not layouts[how].can_group { continue }
     if how == .load_1 {
       m.groups_marks(&b, at, copy_at)
       behind = at + u64(code[at].many) * mark_entries
@@ -2002,6 +1993,12 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
         head.how = .choices
         head.many = count
         behind = at + count
+      }
+    } else if how == .below_index {
+      let next = code[at + 1] else { continue }
+      if next.how == .load_8 and next.a == code[at].to and next.number == 0 and next.to <= greatest(u16) {
+        code[at].how = .indexed_word
+        code[at].many = wrap(u16(next.to))
       }
     } else if how == .holds_to {
       let next = code[at + 1] else { continue }
@@ -2523,3 +2520,152 @@ example {
   code.c = 0
   not checks_slots(&code, 2)
 }
+
+// The slots checked before grouping. Transfers check their lists separately and groups
+// can arise only once the instructions they stand for have passed.
+enum Shape: u8 {
+  separate = 0
+  to = 1
+  a = 2
+  a_b = 3
+  a_to = 4
+  a_b_to = 5
+  a_b_c_to = 6
+  row = 7
+  a_pair = 8
+  chain = 9
+  buffer = 10
+  load_row = 11
+  store_row = 12
+  other = 13
+  group = 14
+}
+
+positional struct Layout { shape: Shape can_group: bool }
+
+const layouts: [Layout; How] = [
+  stays = (.separate, false),
+  copy = (.separate, false),
+  holds_to = (.a, true),
+  holds = (.a, false),
+  holds_order = (.a_b, false),
+  add = (.a_b_to, false),
+  subtract = (.a_b_to, false),
+  multiply = (.a_b_to, false),
+  add_fits = (.a_b_to, true),
+  subtract_fits = (.a_b_to, false),
+  multiply_fits = (.a_b_to, true),
+  add_signed = (.a_b_to, false),
+  subtract_signed = (.a_b_to, false),
+  multiply_signed = (.a_b_to, false),
+  add_low = (.a_b_to, true),
+  subtract_low = (.a_b_to, false),
+  multiply_low = (.a_b_to, false),
+  add_cut = (.a_b_to, false),
+  subtract_cut = (.a_b_to, false),
+  multiply_cut = (.a_b_to, false),
+  add_most = (.a_b_to, false),
+  subtract_least = (.a_b_to, false),
+  extend = (.a_to, false),
+  divide = (.a_b_to, false),
+  remainder = (.a_b_to, false),
+  least = (.a_b_to, false),
+  greatest = (.a_b_to, false),
+  least_signed = (.a_b_to, false),
+  greatest_signed = (.a_b_to, false),
+  shift_up = (.a_b_to, false),
+  shift_up_fits = (.a_b_to, false),
+  shift_down = (.a_b_to, false),
+  shift_down_signed = (.a_b_to, false),
+  shift_up_imm = (.a_to, false),
+  shift_down_imm = (.a_to, true),
+  shift_down_signed_imm = (.a_to, false),
+  bits_and = (.a_b_to, false),
+  bits_or = (.a_b_to, false),
+  bits_xor = (.a_b_to, false),
+  bits_and_imm = (.a_to, false),
+  bits_or_imm = (.a_to, false),
+  bits_xor_imm = (.a_to, false),
+  select = (.a_b_c_to, true),
+  equal = (.a_b_to, false),
+  unequal = (.a_b_to, false),
+  less = (.a_b_to, false),
+  at_most = (.a_b_to, false),
+  less_signed = (.a_b_to, false),
+  at_most_signed = (.a_b_to, false),
+  equal_imm = (.a_to, false),
+  unequal_imm = (.a_to, false),
+  less_imm = (.a_to, false),
+  ones = (.a_to, false),
+  zeros_below = (.a_to, false),
+  zeros_above = (.a_to, false),
+  swap_bytes = (.a_to, false),
+  offset = (.a_to, false),
+  index = (.a_b_to, false),
+  load_1 = (.a_to, true),
+  load_2 = (.a_to, true),
+  load_4 = (.a_to, true),
+  load_8 = (.a_to, true),
+  store_1 = (.a_b, true),
+  store_2 = (.a_b, true),
+  store_4 = (.a_b, true),
+  store_8 = (.a_b, true),
+  look_1 = (.a_to, false),
+  look_2 = (.a_to, false),
+  look_4 = (.a_to, false),
+  look_8 = (.a_to, false),
+  index_load_1 = (.a_b_to, false),
+  index_load_2 = (.a_b_to, false),
+  index_load_4 = (.a_b_to, false),
+  index_load_8 = (.a_b_to, false),
+  below_index = (.a_b_c_to, true),
+  below_load_1 = (.a_b_c_to, false),
+  below_load_2 = (.a_b_c_to, false),
+  below_load_4 = (.a_b_c_to, false),
+  below_load_8 = (.a_b_c_to, false),
+  branch = (.a, false),
+  branch_equal = (.a_b, false),
+  branch_less = (.a_b, false),
+  branch_at_most = (.a_b, false),
+  branch_less_signed = (.a_b, false),
+  branch_at_most_signed = (.a_b, false),
+  branch_equal_imm = (.a, false),
+  branch_less_imm = (.a, false),
+  jump = (.separate, false),
+  move = (.a_to, false),
+  move_const = (.to, false),
+  loop = (.to, false),
+  next = (.a_to, false),
+  next_less = (.a_b_to, false),
+  next_always = (.to, false),
+  switch = (.a, false),
+  call = (.separate, false),
+  leave = (.separate, false),
+  load_row = (.load_row, false),
+  store_row = (.store_row, false),
+  buffer = (.buffer, false),
+  other = (.other, true),
+  erase = (.a_b, false),
+  count_marks = (.group, false),
+  scatter = (.group, false),
+  product = (.group, false),
+  upper = (.group, false),
+  product_top = (.group, false),
+  branch_wide = (.group, false),
+  or_row = (.row, false),
+  checksum = (.a_b_to, false),
+  round_pair = (.group, false),
+  fields = (.group, false),
+  walk = (.group, false),
+  carries = (.chain, false),
+  borrows = (.chain, false),
+  across = (.group, false),
+  holds_big = (.a_b, false),
+  widen_signed = (.a_pair, false),
+  choices = (.group, false),
+  capped_index = (.group, false),
+  scaled_product = (.group, false),
+  upper_minus = (.group, false),
+  adjust = (.group, false),
+  indexed_word = (.group, false)
+]
