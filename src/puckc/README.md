@@ -107,6 +107,15 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 `puckc mutate src/std/memory/heaps.puck` tests the `Heaps` module. Add `--only class_of` to mutate just that
 function. `--only` takes the name of a function or constant. The path selects the module.
 
+A module that imports others needs them beside it. For a file of the checkout, `--program` names a program that has them:
+
+```sh
+puckc mutate src/compiler/prover/relations.puck --program puckc --only comes_again
+```
+
+Only the named files are mutated, and only their tests run. The files of the program are read for what those import.
+A mistake in what is read is shown, and nothing is mutated.
+
 Each mutation changes one expression in memory. For example, it might replace `<` with `<=`.
 The compiler checks each mutant separately and runs the tests in the interpreter. A large module
 can take hundreds of checks. The source files stay unchanged.
@@ -782,6 +791,12 @@ that an author needs. [Web](../../spec/web.md) says what the files are and what 
 nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
 `puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
+
+A page holds what a player needs. `puckc page --compiler-sources` puts the compiler's sources in it too, as the file
+`tree`, and the line below the text of such a page takes `page`: the compiler of the page then builds the page under
+`/out/page`, itself in it, with its sources again. Only that command fetches the file. It takes minutes and close to all
+the memory that a page has. It builds no host and no node, and takes those of the page it runs in. A page made without
+the option refuses the command.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
 the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.

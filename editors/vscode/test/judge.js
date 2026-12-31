@@ -79,11 +79,19 @@ function not_offered(answer, name) {
 // The most servers that a test has side by side.
 const servers_at_once = 2;
 
-/// Does `work(item, place)` for each of `items`, no more than `at_once` of them side by side.
+/// Does `work(item, place)` for each of `items`, no more than `at_once` of them side by side. After one fails no other
+/// begins, and the failure is told once all that had begun have ended: what they run holds their folder till then.
 async function pooled(items, at_once, work) {
   let next = 0;
-  const some = async () => { while (next < items.length) { const nth = next++; await work(items[nth], nth); } };
+  let failed = null;
+  const some = async () => {
+    while (!failed && next < items.length) {
+      const nth = next++;
+      try { await work(items[nth], nth); } catch (error) { failed ??= { error }; }
+    }
+  };
   await Promise.all(Array.from({ length: at_once }, some));
+  if (failed) throw failed.error;
 }
 
 module.exports = { unended, differences, remarks_of_check, unsaid, not_offered, servers_at_once, pooled };

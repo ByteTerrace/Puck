@@ -1,0 +1,318 @@
+/// What a way through the air meets of a model. A model has parts, each of which stands in the frame of another one,
+/// and its shape is boxes and upright cylinders in the frames of the parts. A ball around all of it is asked first.
+module Hulls
+import Frames
+import Singles
+
+const zero = Singles.zero
+const one = Singles.one
+const pi: Singles.Single = Singles.of("3.1415927")
+const ball: Singles.Single = Singles.of("4.1887903")
+const four: Singles.Single = Singles.of("4")
+const far_away: Singles.Single = Singles.of("10000")
+const away: Singles.Single = Singles.of("1000")
+
+export const parts_most: u32 = 40
+export const shapes_most: u32 = 64
+/// No part.
+export const no_part: u8 = 0xFF
+
+export enum Kind: u8 { box = 0 cylinder = 1 }
+
+export struct Shape without == {
+  kind: Kind = .box
+  part: u8 = 0
+  low: Frames.Point                         // A corner of the box, or the middle of the cylinder's bottom.
+  high: Frames.Point                        // The other corner, or how high it is and the square of how wide.
+}
+
+export struct Part without == {
+  within: u8 = no_part                      // The part whose frame it stands in.
+  frame: Frames.Frame
+}
+
+export struct Body without == {
+  middle: Frames.Point                      // The ball, in the frame of the first part.
+  wide: Singles.Single                      // The square of its radius.
+  doubled: bool                             // It is twice as wide,
+  scaled_by: Frames.Axis = .x               // and grows with this direction of the first part.
+  parts: [Part; parts_most]
+  shapes: [Shape; shapes_most]
+  count: u32 in 0..=shapes_most             // Without any shape the ball is the model.
+  kept: Ball
+  keeps: bool = false                       // Its ball stays as it was, wherever it has gone since.
+}
+
+/// What the way meets first of the first shape that it meets.
+export struct Hit without == {
+  at: Frames.Point
+  normal: Frames.Point
+  part: Singles.Single                      // How far along the way it lies,
+  far: Singles.Single                       // and how far that is.
+  size: Singles.Single                      // How much space the shape takes.
+  of: u8                                    // The part of the model.
+}
+
+/// The ball in the world, with the square of its radius.
+export struct Ball without == { middle: Frames.Point wide: Singles.Single }
+
+// The square of how long one of the three directions of a frame is.
+positional fn length2(m: Frames.Frame, side: u32 in 0..3) -> Singles.Single {
+  return m.m[side].times(m.m[side]).plus(m.m[side + 3].times(m.m[side + 3])).plus(m.m[side + 6].times(m.m[side + 6]))
+}
+positional fn side_of(m: Frames.Frame, side: u32 in 0..3) -> Frames.Point {
+  return Frames.Point(x = m.m[side], y = m.m[side + 3], z = m.m[side + 6])
+}
+
+// The ball around [b] where it is now.
+positional fn ball_of(b: Body) -> Ball {
+  let side: u32 in 0..3 = match b.scaled_by { x { 0 } y { 1 } z { 2 } }
+  return Ball(
+    middle = Frames.moved(b.parts[0].frame, b.middle),
+    wide = (if b.doubled then b.wide.times(four) else b.wide).times(length2(b.parts[0].frame, side)),
+  )
+}
+/// Keeps the ball of [b] as it is now. The original does so from the first time that something asks for a model until
+/// it draws it, so whoever moves in between is met at its old place.
+export positional fn keep_ball(b: &Body) {
+  if b.keeps { return }
+  b.kept = ball_of(b)
+  b.keeps = true
+}
+export positional fn forget_ball(b: &Body) { b.keeps = false }
+
+/// The ball of [b], if the way from [from] by [by] meets it.
+export positional fn ball_met(b: Body, from: Frames.Point, by: Frames.Point) -> Ball? {
+  let ball_there = if b.keeps then b.kept else ball_of(b)
+  let middle = ball_there.middle
+  let wide = ball_there.wide
+  let long2 = Frames.dot(by, by)
+  if long2.at_most(zero) { return none }
+  let to = middle.difference(from)
+  let along = Frames.dot(by, to)
+  let far2 = Frames.dot(to, to)
+  if along.less(zero) and far2.above(wide) { return none }
+  let inside = wide.minus(far2).plus(along.times(along).over(long2))
+  if inside.at_most(zero) { return none }
+  let long = long2.root()
+  if along.over(long).minus(inside.root()).above(long) { return none }
+  return Ball(middle = middle, wide = wide)
+}
+
+// How far along the way it meets the ball.
+positional fn reached_ball(b: Ball, from: Frames.Point, by: Frames.Point) -> Singles.Single {
+  let to = b.middle.difference(from)
+  let along = Frames.dot(to, by)
+  let long2 = Frames.dot(by, by)
+  let inside = b.wide.minus(Frames.dot(to, to)).plus(along.times(along).over(long2))
+  let long = long2.root()
+  return along.over(long).minus(inside.root()).over(long)
+}
+
+/// How far along the way it meets the ball around [b], which can lie before its beginning, or -1 if it never does.
+export positional fn part_to_ball(b: Body, from: Frames.Point, by: Frames.Point) -> Singles.Single {
+  let met = ball_met(b, from, by) else { return one.negated() }
+  return reached_ball(met, from, by)
+}
+
+// Where a part stands in the world. Only the first shape's part 0 is meant to have no way to go.
+positional fn place_part(b: Body, part: u8, to: &Frames.Frame) {
+  let first = min(part, parts_most - 1)
+  for i in 0..12 { to.m[i] = b.parts[first].frame.m[i] }
+  var within = b.parts[first].within
+  while within != no_part bound parts_most else { } {
+    if within >= parts_most { break }
+    Frames.product(b.parts[within].frame, to, &to)
+    within = b.parts[within].within
+  }
+}
+
+// The way between two sides of a box that face each other.
+struct Slab without == {
+  near: Singles.Single
+  far: Singles.Single
+  is_low: bool                              // The nearer one is that of the lower corner.
+  is_along: bool                            // The way goes along between them,
+  is_out: bool                              // or beside them.
+}
+positional fn slab(
+  m: Frames.Frame,
+  side: u32 in 0..3,
+  low: Frames.Point,
+  high: Frames.Point,
+  by: Frames.Point,
+) -> Slab {
+  let short = one.over(length2(m, side).root())
+  let n = Frames.Point(x = m.m[side].times(short), y = m.m[side + 3].times(short), z = short.times(m.m[side + 6]))
+  let along = Frames.dot(n, by)
+  let a = Frames.dot(n, low)
+  let b = Frames.dot(n, high)
+  if along.same(zero) {
+    let is_out = (a.at_least(zero) and b.at_least(zero)) or (a.less(zero) and b.less(zero))
+    return Slab(near = zero, far = zero, is_low = false, is_along = true, is_out = is_out)
+  }
+  let is_low = along.at_least(zero)
+  let to_low = a.over(along)
+  let to_high = b.over(along)
+  return Slab(
+    near = if is_low then to_low else to_high,
+    far = if is_low then to_high else to_low,
+    is_low = is_low,
+    is_along = false,
+    is_out = false,
+  )
+}
+
+positional fn box(s: Shape, m: Frames.Frame, from: Frames.Point, by: Frames.Point, hit: &Hit) -> bool {
+  let low = Frames.moved(m, s.low).difference(from)
+  let high = Frames.moved(m, s.high).difference(from)
+  var near = far_away.negated()
+  var far = far_away
+  var side: u32 in 0..3 = if by.y.same(zero) then 2 else 1
+  var is_low = true
+  let x = slab(m, 0, low, high, by)
+  if x.is_out { return false }
+  if not x.is_along {
+    near = x.near
+    far = x.far
+    side = 0
+    is_low = x.is_low
+  }
+  let y = slab(m, 1, low, high, by)
+  if y.is_out { return false }
+  if not y.is_along {
+    if near.less(y.near) {
+      near = y.near
+      side = 1
+      is_low = y.is_low
+    }
+    if y.far.less(far) { far = y.far }
+    if far.less(near) { return false }
+  }
+  let z = slab(m, 2, low, high, by)
+  if z.is_out { return false }
+  if not z.is_along {
+    if near.less(z.near) {
+      near = z.near
+      side = 2
+      is_low = z.is_low
+    }
+    if z.far.less(far) { far = z.far }
+  }
+  if not near.less(far) or not near.at_most(one) or not far.at_least(zero) { return false }
+  if near.less(zero) {
+    // It begins in the box.
+    near = zero
+    hit.normal = Frames.unit(by)
+    hit.at = from
+  } else {
+    let short = (if is_low then one else one.negated()).over(length2(m, side).root())
+    hit.normal = Frames.scaled(side_of(m, side), short)
+    hit.at = Frames.reached(from, near, by)
+  }
+  hit.part = near
+  hit.far = near.times(Frames.length_of(by))
+  let size = s.high.difference(s.low)
+  let wide = size.x.times(length2(m, 0).root())
+  let tall = size.y.times(length2(m, 1).root())
+  hit.size = wide.times(tall).times(size.z.times(length2(m, 2).root()))
+  return true
+}
+
+// The cylinder stands upright in the world, whatever its part does.
+positional fn cylinder(s: Shape, m: Frames.Frame, from: Frames.Point, by: Frames.Point, hit: &Hit) -> bool {
+  let middle = Frames.moved(m, s.low)
+  let to = middle.difference(from)
+  let wide = s.high.y.times(length2(m, 0))
+  let tall = length2(m, 1).root()
+  var top = to.y.plus(s.high.x.times(tall))
+  let size = wide.times(pi).times(s.high.x).times(tall)
+  var near = away.negated()
+  var far = away
+  if by.y.same(zero) {
+    if to.y.above(zero) or top.less(zero) { return false }
+  } else {
+    let a = to.y.over(by.y)
+    let b = top.over(by.y)
+    near = if a.less(b) then a else b
+    far = if a.less(b) then b else a
+    if near.above(zero) and near.less(one) {
+      let x = to.x.minus(by.x.times(near))
+      let z = to.z.minus(by.z.times(near))
+      if x.times(x).plus(z.times(z)).less(wide) {
+        hit.part = near
+        hit.at = Frames.reached(from, near, by)
+        hit.normal = Frames.Point(x = zero, y = if by.y.less(zero) then one.negated() else one, z = zero)
+        hit.far = near.times(Frames.length_of(by))
+        hit.size = size
+        return true
+      }
+      // The game forgets here how high the top is and goes on with this, so a way can count as begun in the cylinder
+      // that began above it.
+      top = z
+    }
+  }
+  let along = to.x.times(by.x).plus(to.z.times(by.z))
+  let far2 = to.x.times(to.x).plus(to.z.times(to.z))
+  if far2.less(wide) and to.y.less(zero) and top.at_least(zero) {
+    // It begins in the cylinder.
+    hit.far = zero
+    hit.part = zero
+    hit.at = from
+    hit.normal = Frames.unit(Frames.Point(x = to.x, y = zero, z = to.z))
+    hit.size = wide.times(pi).times(top.minus(to.y))
+    return true
+  }
+  if wide.less(far2) and along.less(zero) { return false }
+  let long2 = by.x.times(by.x).plus(by.z.times(by.z))
+  if long2.same(zero) { return false }
+  let inside = wide.minus(far2).plus(along.times(along).over(long2))
+  if not inside.above(zero) { return false }
+  let long = long2.root()
+  let part = along.over(long).minus(inside.root()).over(long)
+  if not (part.at_least(zero) and part.less(one) and near.less(part) and part.less(far)) { return false }
+  hit.part = part
+  hit.at = Frames.reached(from, part, by)
+  hit.normal = Frames.unit(Frames.Point(x = middle.x.minus(hit.at.x), y = zero, z = middle.z.minus(hit.at.z)))
+  hit.far = part.times(Frames.length_of(by))
+  hit.size = size
+  return true
+}
+
+/// Whether the way from [from] by [by] meets a shape of [b], and in [hit] where. The first shape in the list counts,
+/// also where a later one is nearer.
+export positional fn meets_shape(b: Body, from: Frames.Point, by: Frames.Point, hit: &Hit) -> bool {
+  let m = stack(Frames.Frame)
+  for i in 0..12 { m.m[i] = b.parts[0].frame.m[i] }
+  var now: u8 = 0
+  for i in 0..b.count {
+    let part = b.shapes[i].part
+    if part != now {
+      now = part
+      place_part(b, part, &m)
+    }
+    let is_met = match b.shapes[i].kind {
+      box { box(b.shapes[i], m, from, by, &hit) }
+      cylinder { cylinder(b.shapes[i], m, from, by, &hit) }
+    }
+    if is_met {
+      hit.of = part
+      return true
+    }
+  }
+  return false
+}
+
+/// Whether the way meets [b], and in [hit] where.
+export positional fn meets(b: Body, from: Frames.Point, by: Frames.Point, hit: &Hit) -> bool {
+  let met = ball_met(b, from, by) else { return false }
+  if b.count != 0 { return meets_shape(b, from, by, &hit) }
+  let part = reached_ball(met, from, by)
+  hit.part = part
+  hit.at = Frames.reached(from, part, by)
+  hit.normal = Frames.unit(met.middle.difference(hit.at))
+  hit.far = Frames.dot(by, by).times(part).times(part).root()
+  hit.size = met.wide.times(ball).times(met.wide.root())
+  hit.of = no_part
+  return true
+}

@@ -1,0 +1,666 @@
+/// A level that is flown: who is there from its beginning, and all that a tick asks of them, in the order that the
+/// original asks it in. It hands on what one of them does to another. The original has this in `level_load.c`,
+/// `level_objects.c` and in what sends messages to actors.
+module Battles
+import Actors
+import Blasts
+import Blueprints
+import Boats
+import Bolts
+import Buildings
+import Cameras
+import Cartridges
+import Clouds
+import Crafts
+import Dishes
+import Droids
+import Flights
+import Frames
+import Generators
+import Grids
+import Grounds
+import Lenses
+import Levels
+import Lights
+import Minds
+import Moves
+import Paths
+import Pilots
+import Poses
+import Rosters
+import Shadows
+import Singles
+import Skies
+import Sprays
+import Stages
+import Tanks
+import Ties
+import Turrets
+import Vehicles
+import Waters
+import Yachts
+import Zones
+
+// Numbers that the original writes out.
+const n65: Singles.Single = Singles.of("65")
+const n0_1171875: Singles.Single = Singles.of("0.1171875")
+const n93_75: Singles.Single = Singles.of("93.75")
+const n1_3809524: Singles.Single = Singles.of("1.3809524")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+// What is updated in a tick, one list after another,
+const updated: [Actors.List; 13] = [
+  .shots, .enemy_shots, .player, .others, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings,
+  .enemies_on_ground, .friends_on_ground, .lamps, .engines, .places
+]
+// and what is drawn.
+const drawn: [Actors.List; 12] = [
+  .shots, .enemy_shots, .player, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings,
+  .enemies_on_ground, .friends_on_ground, .others, .drawn_only, .signs
+]
+
+export struct Battle without == {
+  stage: Stages.Stage
+  pilot: Pilots.Pilot
+  town: Buildings.Town
+  council: Minds.Council                    // The minds of all that act by themselves,
+  battery: Turrets.Battery                  // and what else those of a kind have.
+  squadron: Ties.Squadron
+  works: Generators.Works
+  column: Tanks.Column
+  swarm: Droids.Swarm
+  array: Dishes.Array
+  convoy: Vehicles.Convoy
+  fleet: Boats.Fleet
+  harbour: Yachts.Harbour
+  light: Levels.Light
+  clouds: Clouds.Sky
+  sky_off: Singles.Single                   // Where the dome of the sky stands over the camera,
+  sky_by: Singles.Single                    // and by how much less it goes up and down.
+  mode: Mode = .plays
+  step: u32 = 0                             // How far the mode is,
+  since: Singles.Single                     // and for how long it has been there.
+  asks: Asks = .none
+  lives: i8 = 3
+}
+
+/// What the game does with the level.
+export enum Mode: u8 { plays = 0 loses_craft = 1 begins_again = 2 is_lost = 3 is_won = 4 waits = 5 ends = 6 shows = 7 }
+/// What the next tick has to begin with.
+export flags Asks: u32 {
+  none = 0 leaves = 0x1 lost_craft = 0x2 wins = 0x4 loses = 0x8 waits = 0x10 goes_on = 0x20 shows = 0x40 shown = 0x80
+  song_ends = 0x100
+}
+
+// ---- The beginning
+
+// Reads what all levels need: shots, sparks, debris, and the craft of the player.
+positional fn read_models(rom: [u8], b: &Battle, w: &Rosters.Works) -> bool {
+  let s = &b.stage
+  let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one)))
+  var is_good = Rosters.read_pair(rom, "weapons", finish, &w, &s.library)
+  is_good = Rosters.read_pair(rom, "gnrc_stuff/sfx", finish, &w, &s.library) and is_good
+  is_good = Rosters.read_pair(rom, "gnrc_stuff/wtrspray", finish, &w, &s.library) and is_good
+  return Rosters.read_pair(rom, Pilots.file_of(s.make), finish, &w, &s.library) and is_good
+}
+positional fn read_tables(rom: [u8], s: &Stages.Stage, w: &Rosters.Works) {
+  let info = Levels.open(rom, "weapon_info", &w.desk, &w.room[..])
+  for i in 0..64u32 { s.weapon_info[i] = u16(Cartridges.half_at(info, i * 2) & 0xFFFF) }
+  let lights = Levels.open(rom, "lights_PAL", &w.desk, &w.room[..])
+  for i in 0..256u32 { for k in 0..3u32 { s.glow_colours[i][k] = lights[i * 4 + k] else 0 } }
+  // The colours of what flies about, and behind them how clear each one is.
+  let part = Levels.open(rom, "part_pal", &w.desk, &w.room[..])
+  for i in 0..128u32 { s.grains.inks[i] = (ink_at(part, i * 4) & 0xFFFFFF) | (u32(part[i * 4 + 0x200] else 0) << 24) }
+  let smoke = Levels.open(rom, "smkexp_PAL", &w.desk, &w.room[..])
+  s.dust_ink = ink_at(smoke, s.level * 4)
+  s.water_ink = ink_at(smoke, 0x80 + s.level * 4)
+}
+
+positional fn ink_at(b: [u8], at: u32) -> u32 {
+  return u32(b[at] else 0) | (u32(b[wrap(at + 1)] else 0) << 8) | (u32(b[wrap(at + 2)] else 0) << 16) | 0xFF000000
+}
+
+positional fn clear(s: &Stages.Stage) {
+  Actors.begin(&s.pool)
+  Sprays.clear(&s.grains)
+  s.time = Stages.first_time
+  s.clock = zero
+  s.ticks = 0
+  s.asked = Shadows.Asked(tick = 0, count = 0)
+  s.is_still = false
+  s.is_over = false
+  s.tie_turn = half
+  s.struck = Stages.Struck()
+  for i in 0..8 { s.acts[i] = true }
+  s.player = nothing
+  s.player_state = .none
+  s.shots_fired = 0
+  s.shots_met = 0
+  s.shot_count = 0
+  s.fallen_count = 0
+  s.sound_count = 0
+  s.mark_time = zero
+  s.wake_time = zero
+  s.strike_time = zero
+  for of in 0..2 {
+    s.buzz_left[of] = 4
+    for i in 0..4u32 { s.buzz_free[of][i] = u8(i) }
+  }
+  for i in 0..128 {
+    s.mission.marks[i] = 0
+    s.mission.counters[i] = 0
+  }
+}
+
+// Has all that stands in the level wait for its time.
+positional fn lay_out(s: &Stages.Stage) {
+  Grids.begin(
+    &s.grid,
+    s.things[..],
+    Frames.Point(x = s.ground.least_x, y = zero, z = s.ground.least_z),
+    Frames.Point(x = s.ground.greatest_x, y = zero, z = s.ground.greatest_z),
+  )
+  Zones.link(&s.things[..], &s.zones)
+  for of in stack([Levels.Shelf.actor, Levels.Shelf.zone]) {
+    for i in 0..Levels.count_of(s.things[..], of) {
+      let at = Levels.record_at(s.things[..], of, i)
+      let marks: u32 = if of == .actor then 0x4C else 0x20
+      if Cartridges.word_at(s.things[..], wrap(at + marks)) & Zones.only_generated != 0 { continue }
+      if not is_known(Cartridges.half_at(s.things[..], at)) { continue }
+      let begins = if of == .actor then Zones.begins(s.things[..], at) else .near
+      if begins == .near {
+        Grids.put(&s.grid, at, Cartridges.point_at(s.things[..], wrap(at + place_at)))
+      } else if begins == .at_once and s.grid.other_count < 512 {
+        s.grid.others[s.grid.other_count] = at
+        s.grid.other_count += 1
+      }
+    }
+  }
+}
+const place_at: u32 = 0x10
+// The kinds of records that somebody here answers for.
+positional fn is_known(kind: u32) -> bool {
+  return match kind {
+    0x00, 0x0C, 0x0D, 0x0E, 0x12, 0x13, 0x14, 0x19, 0x1E, 0x21, 0x25, 0x28, 0x29, 0x2A, 0x33, 0x36, 0x3E, 0x40, 0x41,
+        0x42, 0x43, 0x44, 0x46, 0x4B, 0x4F, 0x52 { true }
+    else { false }
+  }
+}
+
+// The places where a song begins, which are there from the first.
+positional fn make_places(s: &Stages.Stage) {
+  let things = s.things[..]
+  for i in 0..Levels.count_of(things, .area) {
+    let at = Levels.record_at(things, .area, i)
+    if Cartridges.word_at(things, wrap(at + area_marks)) & 0x80 == 0 { continue }
+    let slot = Stages.make(&s, .place, .small, 100) else { return }
+    s.pool.actors[slot].has_pose = true
+    s.pool.actors[slot].on.at = Cartridges.point_at(things, wrap(at + 0x10))
+    Stages.join(&s, slot, .places)
+  }
+}
+const area_marks: u32 = 0x34
+
+/// Begins a level that has been chosen in [Battle.stage], with its `level`, `difficulty` and `make`. False if something
+/// of it is missing.
+export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilots.Pad, arms: Pilots.Arms) -> bool {
+  let s = &b.stage
+  clear(&s)
+  b.mode = .plays
+  b.stage.is_played = true
+  b.step = 0
+  b.since = zero
+  b.asks = .none
+  b.lives = 3
+  let _ = Levels.load(rom, s.level, &w.desk, &w.room, &s.things, &s.ground, &s.night, &b.light, &s.sea)
+  var is_good = Rosters.stock(rom, s.level, s.things[..], b.light, &w, &s.library) == 0
+  is_good = read_models(rom, &b, &w) and is_good
+  Rosters.read_distances(rom, &s.library)
+  read_tables(rom, &s, &w)
+  let table = stack(Levels.table_of(rom, s.level))
+  b.sky_off = table.off
+  b.sky_by = table.by
+  Clouds.begin(&b.clouds)
+  lay_out(&s)
+  Minds.begin(rom, s.things[..], &b.council, s.difficulty)
+  Turrets.read(rom, &b.battery)
+  Boats.read(rom, &b.fleet)
+  make_places(&s)
+  let world = Stages.make(&s, .world, .own, 100) else { return false }
+  let _ = world
+  let weather = Stages.make(&s, .weather, .own, 100) else { return false }
+  let _ = weather
+  b.pilot.cams.view = Cameras.View(width = 400, height = 448, degrees = n65, near = n0_1171875)
+  s.lens.near = n0_1171875
+  s.lens.far = n93_75
+  s.lens.wide = n1_3809524
+  is_good = Pilots.begin(rom, &s, &b.pilot, w.scene, &pad, arms) and is_good
+  Pilots.begin_sights(&s, &b.pilot)
+  see(&b)
+  return is_good
+}
+
+// ---- What one does to another
+
+/// How much an actor of the level can still take, or 0 if that is not known of it.
+export positional fn health_of(b: Battle, slot: u32 in 0..most) -> u32 {
+  return match b.stage.pool.actors[slot].kind {
+    building { wrap(Buildings.health_of(b.stage, slot)) }
+    turret, tie, tank, probe, dish, vehicle, boat, yacht { wrap(Minds.health_of(b.stage, b.council, slot)) }
+    else { 0 }
+  }
+}
+
+// Tells an actor that it is hit. It answers whether that stops what has hit it.
+positional fn tell_hit(b: &Battle, id: u16, blow: Stages.Blow, pad: Pilots.Pad) -> bool {
+  let s = &b.stage
+  let slot = Stages.slot_of(s, id) else { return false }
+  let a = &s.pool.actors[slot]
+  if a.marks & .ends != .none { return false }
+  a.busy = wrap(a.busy + 1)
+  let answer = match a.kind {
+    player { Pilots.hit(&s, &b.pilot, blow, pad) }
+    missile {
+      Bolts.hit_missile(&s, slot, blow)
+      false
+    }
+    building, scenery { Buildings.hit(&s, &b.town, slot, blow) }
+    turret {
+      Turrets.hit(&s, &b.battery, &b.council, slot, blow)
+      false
+    }
+    tie {
+      Ties.hit(&s, &b.squadron, &b.council, slot, blow)
+      false
+    }
+    tank {
+      Tanks.hit(&s, &b.column, &b.council, slot, blow)
+      false
+    }
+    probe {
+      Droids.hit(&s, &b.swarm, &b.council, slot, blow)
+      false
+    }
+    dish {
+      Dishes.hit(&s, &b.array, &b.council, slot, blow)
+      false
+    }
+    vehicle {
+      Vehicles.hit(&s, &b.convoy, &b.council, slot, blow)
+      false
+    }
+    boat {
+      Boats.hit(&s, &b.fleet, &b.council, slot, blow)
+      false
+    }
+    yacht {
+      Yachts.hit(&s, &b.harbour, &b.council, slot, blow)
+      false
+    }
+    else { false }
+  }
+  leave(&b, slot, id)
+  return answer
+}
+
+// Somebody is no longer busy with an actor, and that may have been what it stayed for.
+positional fn leave(b: &Battle, slot: u32 in 0..most, id: u16) {
+  let a = &b.stage.pool.actors[slot]
+  a.busy = wrap(a.busy - 1)
+  if a.busy == 0 and a.marks & .ends != .none { Stages.destroy(&b.stage, id) }
+  bury(&b)
+}
+// Takes away those whose own modules have to know of it.
+positional fn bury(b: &Battle) {
+  let s = &b.stage
+  while s.fallen_count > 0 bound 64 else { } {
+    s.fallen_count -= 1
+    let id = s.fallen[min(s.fallen_count, 31)]
+    let slot = Stages.slot_of(s, id) else { continue }
+    match s.pool.actors[slot].kind {
+      building, scenery { Buildings.bury(&s, &b.town, slot) }
+      turret { Turrets.bury(&s, &b.council, slot) }
+      tie, tank, dish, vehicle, boat, yacht { Commons.bury(&s, &b.council, slot, false) }
+      probe { Droids.bury(&s, b.swarm, &b.council, slot) }
+      generator { Generators.bury(&s, slot) }
+      else { }
+    }
+    // Of those that a generator sends out, more than one has the same record.
+    let place = wrap(s.records[slot] + 6)
+    if s.records[slot] != 0 and Cartridges.half_at(s.things[..], place) == u32(id) {
+      Cartridges.put_half(&s.things[..], place, nothing)
+    }
+    Stages.remove(&s, slot)
+  }
+}
+
+// ---- A tick of everybody
+
+positional fn update_one(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
+  let s = &b.stage
+  let kind = s.pool.actors[slot].kind
+  if Blasts.is_known(kind) {
+    Blasts.update(&s, slot)
+    return
+  }
+  match kind {
+    laser, missile, bomb { pass_shot(&b, slot, pad) }
+    player {
+      let struck = stack(Pilots.Struck)
+      Pilots.begin_flight(&s, &b.pilot, pad, &struck)
+      if struck.who != nothing and not tell_push(&b, struck.who, s.player, pad) {
+        let _ = tell_hit(
+          &b,
+          struck.who,
+          Stages.Blow(harm = struck.harm, at = nowhere, normal = nowhere, room = one),
+          pad,
+        )
+      }
+      Pilots.end_flight(&s, &b.pilot, pad)
+      if b.pilot.f.did & .is_over != .none and b.mode == .plays { b.asks = b.asks | .lost_craft }
+      Pilots.arm(&s, &b.pilot, pad)
+    }
+    engine { Pilots.hum(&s, b.pilot, slot) }
+    cockpit { Pilots.sway(s, &b.pilot, pad) }
+    building, scenery { Buildings.update(&s, &b.town, slot) }
+    turret { Turrets.update(&s, &b.battery, &b.council, slot) }
+    tank { Tanks.update(&s, &b.column, &b.council, slot) }
+    dish { Dishes.update(&s, &b.array, &b.council, slot) }
+    vehicle { Vehicles.update(&s, &b.convoy, &b.council, slot) }
+    boat { Boats.update(&s, &b.fleet, &b.council, slot) }
+    yacht { Yachts.update(&s, &b.harbour, &b.council, slot) }
+    probe {
+      Droids.update(&s, &b.swarm, &b.council, slot)
+      send_struck(&b, pad)
+    }
+    tie {
+      let heard = stack(Moves.Heard(wait = Paths.Wait(left = zero), said = Paths.Said()))
+      Ties.begin_tick(&s, &b.squadron, &b.council, slot, &heard)
+      send_struck(&b, pad)
+      Ties.end_tick(&s, &b.squadron, &b.council, slot, &heard)
+    }
+    generator {
+      let born = stack(Minds.Born)
+      let goes_on = stack(Generators.Flag)
+      let like = Generators.begin_tick(&s, &b.works, slot, &born, &goes_on)
+      if like != 0 { send_out(&b, like, born, pad) }
+      if goes_on.is { Generators.end_tick(&s, &b.works, slot) }
+    }
+    else { }
+  }
+}
+positional fn pass_shot(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
+  let s = &b.stage
+  let blow = stack(Stages.Blow)
+  let met = Bolts.begin_tick(&s, slot, &blow)
+  var is_stopped = false
+  if met != nothing { is_stopped = tell_hit(&b, met, blow, pad) }
+  Bolts.end_tick(&s, slot, is_stopped)
+  if not Bolts.has_burst(s, slot) { return }
+  let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+  var id = Actors.first_of(s.pool, u16(Actors.List.solid), &w)
+  while id != nothing bound most else { } {
+    if let on = Stages.slot_of(s, id) {
+      if Bolts.blow_of(s, slot, on, &blow) { let _ = tell_hit(&b, id, blow, pad) }
+    }
+    id = Actors.next_of(s.pool, &w)
+  }
+  Bolts.end_bomb(&s, slot)
+}
+positional fn draw_one(b: &Battle, slot: u32 in 0..most) {
+  let s = &b.stage
+  let kind = s.pool.actors[slot].kind
+  if Blasts.is_known(kind) {
+    Blasts.draw(&s, slot)
+    return
+  }
+  match kind {
+    missile { Bolts.draw(&s, slot) }
+    player, glass { Pilots.draw(&s, &b.pilot, slot) }
+    building, scenery { Buildings.draw(&s, &b.town, slot) }
+    turret { Turrets.draw(&s, &b.battery, slot) }
+    tie { Ties.draw(&s, b.squadron, slot) }
+    tank { Tanks.draw(&s, &b.column, slot) }
+    probe { Droids.draw(&s, &b.swarm, slot) }
+    dish { Dishes.draw(&s, &b.array, slot) }
+    vehicle { Vehicles.draw(&s, b.convoy, slot) }
+    boat { Boats.draw(&s, b.fleet, slot) }
+    yacht { Yachts.draw(&s, b.harbour, slot) }
+    else { }
+  }
+}
+
+positional fn tell_all(b: &Battle, list: Actors.List, pad: Pilots.Pad, draws: bool) {
+  var node = u16(list)
+  while node != nothing bound 1024 else { } {
+    let was = Actors.before(b.stage.pool, node)
+    let next = Actors.behind(b.stage.pool, node)
+    let slot = Actors.slot_of(b.stage.pool, node) else {
+      node = next
+      continue
+    }
+    let id = b.stage.pool.actors[slot].id
+    b.stage.pool.actors[slot].busy = wrap(b.stage.pool.actors[slot].busy + 1)
+    var to = next
+    if b.stage.pool.actors[slot].marks & .ends == .none {
+      if draws { draw_one(&b, slot) } else { update_one(&b, slot, pad) }
+      to = Actors.goes_on(b.stage.pool, node, was, next)
+    }
+    leave(&b, slot, id)
+    node = to
+  }
+}
+
+// ---- A tick
+
+// Has the stage look through the camera of the player.
+positional fn see(b: &Battle) {
+  let c = &b.pilot.cams
+  let s = &b.stage
+  s.eye = c.all[c.now].frame
+  Frames.inverse(s.eye, &s.lens.eye)
+  s.lens.degrees = c.view.degrees
+}
+
+// Answers what the last tick has asked for.
+positional fn answer(b: &Battle) {
+  let s = &b.stage
+  if b.asks & .lost_craft != .none and b.mode == .plays {
+    b.asks = b.asks & ~.lost_craft
+    if s.gifts & 0x400000 != 0 { wrap(b.lives += 1) }
+    wrap(b.lives -= 1)
+    if b.lives == 0 {
+      b.asks = b.asks | .leaves
+    } else {
+      b.mode = .loses_craft
+      b.step = 0
+      b.since = zero
+    }
+  }
+}
+/// The song that is played when a craft is lost has ended, so that a new one begins.
+positional fn go_on(b: &Battle) {
+  b.asks = b.asks & ~.song_ends
+  if b.mode == .loses_craft { b.step = sat(b.step + 1) }
+}
+const until_it_begins_again: Singles.Single = Singles.of("7")
+// The craft of the player is lost, and after a while it begins again.
+positional fn lose_craft(b: &Battle, pad: &Pilots.Pad, time: Singles.Single) {
+  b.since = b.since.plus(time)
+  if b.step == 0 {
+    if b.since.above(until_it_begins_again) { b.step = 1 }
+  } else if b.step == 1 {
+    Pilots.begin_again(&b.stage, &b.pilot, &pad)
+    bury(&b)
+    see(&b)
+    b.since = zero
+    b.step = 2
+  } else if b.step == 2 and b.since.at_least(one) {
+    b.mode = .plays
+  }
+}
+
+/// The first part of a tick, which lasts for [time]: everybody goes on.
+export positional fn update(b: &Battle, pad: &Pilots.Pad, time: Singles.Single) {
+  let s = &b.stage
+  s.time = time
+  s.sound_count = 0
+  answer(&b)
+  if b.asks & .song_ends != .none { go_on(&b) }
+  if b.mode == .loses_craft { lose_craft(&b, &pad, time) }
+  s.is_played = b.mode == .plays
+  if s.is_still { return }
+  s.clock = s.clock.plus(time)
+  for list in updated { tell_all(&b, list, pad, false) }
+  Waters.pass(&s.sea, time)
+}
+/// The second one: the camera goes on, and what comes near begins.
+export positional fn look(b: &Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  tell_all(&b, .signs, pad, false)
+  Pilots.look(&s, &b.pilot, pad)
+  see(&b)
+  s.ear = Stages.eye_at(s)
+}
+const taloraan: u32 = 10
+/// The third: everybody is drawn.
+export positional fn draw(b: &Battle, pad: Pilots.Pad) {
+  for list in drawn { tell_all(&b, list, pad, true) }
+  let s = &b.stage
+  // The ground is drawn last, and says how far one sees in the next tick.
+  s.lens.far = Levels.end_of(Levels.reach_of(s.level, s.eye.m[10]))
+  if s.level == taloraan {
+    let at = Stages.eye_at(s)
+    let middle = Frames.Point(x = at.x, y = at.y.over(b.sky_by).plus(b.sky_off), z = at.z)
+    Clouds.pass(&b.clouds, middle, s.lens, &s.dice)
+  }
+  wrap(b.stage.ticks += 1)
+}
+// Who answers for a record, and how early.
+struct Role { kind: Actors.Kind marks: Actors.Marks first: u8 }
+positional fn role_of(things: [u8], record: u32, kind: u32) -> Role {
+  return match kind {
+    0x14 { Role(kind = .building, marks = Buildings.marks_of(things, record), first = 0x28) }
+    0x0C, 0x12, 0x13, 0x29, 0x43 { Role(kind = .tie, marks = .large, first = 0x55) }
+    0x0E { Role(kind = .probe, marks = .own, first = 0x55) }
+    0x25 { Role(kind = .tank, marks = .large, first = 0x55) }
+    0x21 { Role(kind = .yacht, marks = .own, first = 0x55) }
+    0x2A { Role(kind = .dish, marks = .large, first = 0x5A) }
+    0x3E { Role(kind = .boat, marks = .own, first = 0x55) }
+    0x40 { Role(kind = .boat, marks = .own, first = 0x5A) }
+    0x46 { Role(kind = .vehicle, marks = .large, first = 0x28) }
+    0x19 { Role(kind = .generator, marks = .small, first = 0x64) }
+    0x0D, 0x1E, 0x28, 0x41, 0x42 { Role(kind = .turret, marks = .large, first = 0x50) }
+    else { Role(kind = .scenery, marks = .small, first = 0x28) }
+  }
+}
+// Hands on what somebody who has flown into another does to that one.
+positional fn send_struck(b: &Battle, pad: Pilots.Pad) {
+  let k = b.stage.struck
+  b.stage.struck = Stages.Struck()
+  if k.who == nothing { return }
+  if k.by != nothing { let _ = tell_push(&b, k.who, k.by, pad) }
+  if k.harm != 0 { let _ = tell_hit(&b, k.who, blow_of(k.harm), pad) }
+}
+// Tells somebody that [by] has flown into it. It answers whether it has dealt with that itself.
+positional fn tell_push(b: &Battle, id: u16, by: u16, pad: Pilots.Pad) -> bool {
+  let s = &b.stage
+  let slot = Stages.slot_of(s, id) else { return false }
+  if s.pool.actors[slot].marks & .ends != .none { return false }
+  match s.pool.actors[slot].kind {
+    tie { Ties.push(s, &b.council, slot, by) }
+    yacht { Yachts.push(s, &b.council, slot, by) }
+    probe {
+      Droids.push(&s, &b.swarm, &b.council, slot, by)
+      let k = s.struck
+      s.struck = Stages.Struck()
+      if k.harm != 0 { let _ = tell_hit(&b, k.who, blow_of(k.harm), pad) }
+      return true
+    }
+    else { }
+  }
+  return false
+}
+positional fn blow_of(harm: u16) -> Stages.Blow {
+  return Stages.Blow(kind = .nothing, harm = harm, at = nowhere, normal = nowhere, room = one)
+}
+
+// Has one begin that a generator sends out.
+positional fn send_out(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pad) {
+  let kind = Cartridges.half_at(b.stage.things[..], record)
+  if is_known(kind) and (kind == 0x21 or Ties.make_of(kind) != none) { begin_as(&b, record, born, pad) }
+}
+// Has one begin that has waited.
+positional fn begin_one(b: &Battle, record: u32, pad: Pilots.Pad) { begin_as(&b, record, stack(Minds.Born), pad) }
+// Has one begin, and gives it a first tick.
+positional fn begin_as(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pad) depth 3 bound 8 {
+  let s = &b.stage
+  let things = s.things[..]
+  let kind = Cartridges.half_at(things, record)
+  let what = role_of(things, record, kind)
+  let slot = Stages.make(&s, what.kind, if born.maker != 0 then what.marks | .counts else what.marks, what.first) else {
+    return
+  }
+  bury(&b)
+  s.records[slot] = record
+  let id = s.pool.actors[slot].id
+  s.pool.actors[slot].busy = 1
+  match s.pool.actors[slot].kind {
+    building { Buildings.begin(&s, &b.town, slot) }
+    scenery { if not Buildings.begin_scenery(&s, &b.town, slot) { Stages.destroy(&s, id) } }
+    turret { if let make = Turrets.make_of(kind) { Turrets.begin(&s, &b.battery, &b.council, slot, make) } }
+    tie { if let make = Ties.make_of(kind) { Ties.begin(&s, &b.squadron, &b.council, slot, make, born) } }
+    tank { Tanks.begin(&s, &b.column, &b.council, slot) }
+    probe { Droids.begin(&s, &b.swarm, &b.council, slot) }
+    dish { Dishes.begin(&s, &b.array, &b.council, slot) }
+    vehicle { Vehicles.begin(&s, &b.convoy, &b.council, slot) }
+    boat { if let make = Boats.make_of(kind) { Boats.begin(&s, &b.fleet, &b.council, slot, make) } }
+    yacht { Yachts.begin(&s, &b.harbour, &b.council, slot, born) }
+    generator { Generators.begin(&s, &b.works, slot) }
+    else { }
+  }
+  leave(&b, slot, id)
+  if Stages.slot_of(s, id) == none { return }
+  Cartridges.put_half(&s.things[..], wrap(record + 6), id)
+  let time = s.time
+  s.time = Stages.first_time
+  s.pool.actors[slot].busy = wrap(s.pool.actors[slot].busy + 1)
+  update_one(&b, slot, pad)
+  leave(&b, slot, id)
+  s.time = time
+}
+
+/// Between the two: whatever comes near the player begins, and so does what the mission now allows.
+export positional fn come_near(b: &Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  let at = if let slot = Stages.slot_of(s, s.player) then s.pool.actors[slot].on.at else Stages.eye_at(s)
+  let around = Grids.around(s.grid, at)
+  for z in around.z0..max(around.z1, around.z0) {
+    for x in around.x0..max(around.x1, around.x0) {
+      let cell = (x + z * s.grid.wide) & 0xFFFF
+      var node = if cell < Grids.cells_most then s.grid.cells[cell] else Grids.nothing
+      while node < Grids.nodes_most bound 2048 else { } {
+        let behind = s.grid.nodes[node].behind
+        let record = s.grid.nodes[node].record
+        if Stages.is_near(s, Cartridges.point_at(s.things[..], wrap(record + place_at)))
+            and Zones.may_begin(s.things[..], record, s.mission) {
+          Grids.take(&s.grid, node, cell)
+          begin_one(&b, record, pad)
+        }
+        node = behind
+      }
+    }
+  }
+  for i in 0..s.grid.other_count {
+    let record = s.grid.others[i]
+    if record == 0 or not Zones.may_begin(s.things[..], record, s.mission) { continue }
+    begin_one(&b, record, pad)
+    s.grid.others[i] = 0
+  }
+}

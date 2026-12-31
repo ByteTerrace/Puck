@@ -1,0 +1,109 @@
+/// What of a level comes into being once the player gets near: a grid of squares, four units wide, each with those that
+/// wait in it. The original has this in `level_objects.c`.
+module Grids
+import Cartridges
+import Frames
+import Levels
+import Singles
+
+export const cells_most: u32 = 16384
+export const nodes_most: u32 = 2048
+export const nothing: u16 = 0xFFFF
+// So many squares away from the player one looks.
+const reach: Singles.Single = Singles.of("10")
+const quarter: Singles.Single = Singles.of("0.25")
+const four: Singles.Single = Singles.of("4")
+
+/// One that waits, by where its record lies in the level.
+export struct Node { record: u32 before: u16 behind: u16 }
+export struct Grid without == {
+  least_x: Singles.Single
+  least_z: Singles.Single
+  wide: u32 in 1..=1024 = 1
+  deep: u32 in 1..=1024 = 1
+  cells: [u16; cells_most]
+  nodes: [Node; nodes_most]
+  free: u16 = 0
+  // Those that don't wait for the player to get near, but for something else.
+  others: [u32; 512]
+  other_count: u32 in 0..=512 = 0
+}
+
+// The next border of a square below, or above.
+positional fn below(x: Singles.Single) -> Singles.Single {
+  let rest = Frames.rest_of(x, four)
+  return if x.less(Singles.zero) then x.minus(four).minus(rest) else x.minus(rest)
+}
+positional fn above(x: Singles.Single) -> Singles.Single {
+  let rest = Frames.rest_of(x, four)
+  return if x.less(Singles.zero) then x.minus(rest) else x.plus(four).minus(rest)
+}
+
+/// Lays the grid over a level and all that stands in it. [least] and [greatest] are the borders of its ground.
+export positional fn begin(g: &Grid, things: [u8], least: Frames.Point, greatest: Frames.Point) {
+  var from = least
+  var to = greatest
+  for of in stack([Levels.Shelf.actor, Levels.Shelf.point]) {
+    for i in 0..Levels.count_of(things, of) {
+      let at = Cartridges.point_at(things, wrap(Levels.record_at(things, of, i) + place_at))
+      if at.x.less(from.x) { from.x = at.x } else if at.x.above(to.x) { to.x = at.x }
+      if at.z.less(from.z) { from.z = at.z } else if at.z.above(to.z) { to.z = at.z }
+    }
+  }
+  g.least_x = below(from.x)
+  g.least_z = below(from.z)
+  g.wide = clamp(u32(max(above(to.x).minus(g.least_x).over(four).cut(), 1)), 1, 1024)
+  g.deep = clamp(u32(max(above(to.z).minus(g.least_z).over(four).cut(), 1)), 1, 1024)
+  for i in 0..cells_most { g.cells[i] = nothing }
+  for i in 0..nodes_most {
+    g.nodes[i] = Node(record = 0, before = nothing, behind = if i + 1 < nodes_most then u16(i + 1) else nothing)
+  }
+  g.free = 0
+  g.other_count = 0
+}
+const place_at: u32 = 0x10
+
+positional fn square_of(x: Singles.Single, count: u32 in 1..=1024) -> u32 in 0..1024 {
+  return u32(clamp(x.cut(), 0, i32(count) - 1))
+}
+
+/// Has the one with this record wait at [at] until the player gets near.
+export positional fn put(g: &Grid, record: u32, at: Frames.Point) {
+  let x = square_of(at.x.minus(g.least_x).times(quarter), g.wide)
+  let z = square_of(at.z.minus(g.least_z).times(quarter), g.deep)
+  let cell = min(x + z * g.wide, cells_most - 1)
+  let id = g.free
+  if id >= nodes_most { return }
+  g.free = g.nodes[id].behind
+  let was = g.cells[cell]
+  g.nodes[id] = Node(record = record, before = nothing, behind = was)
+  if was < nodes_most { g.nodes[was].before = id }
+  g.cells[cell] = id
+}
+
+/// Has it wait no more. [cell] is where it did.
+export positional fn take(g: &Grid, id: u16, cell: u32) {
+  if id >= nodes_most { return }
+  let n = g.nodes[id]
+  if n.behind < nodes_most { g.nodes[n.behind].before = n.before }
+  if n.before < nodes_most {
+    g.nodes[n.before].behind = n.behind
+  } else if cell < cells_most {
+    g.cells[cell] = n.behind
+  }
+  g.nodes[id] = Node(record = 0, before = nothing, behind = g.free)
+  g.free = id
+}
+
+/// The squares around a place, to be gone through row by row. The last ones are not in it.
+export struct Around { x0: u32 in 0..1024 x1: u32 in 0..1024 z0: u32 in 0..1024 z1: u32 in 0..1024 }
+export positional fn around(g: Grid, at: Frames.Point) -> Around {
+  let x = at.x.minus(g.least_x).times(quarter)
+  let z = at.z.minus(g.least_z).times(quarter)
+  return Around(
+    x0 = square_of(x.minus(reach), g.wide),
+    x1 = square_of(x.plus(reach), g.wide),
+    z0 = square_of(z.minus(reach), g.deep),
+    z1 = square_of(z.plus(reach), g.deep),
+  )
+}

@@ -200,8 +200,8 @@ const keys_most = listed_most + 1
 const block_align = 64
 // Every tick rate divides this.
 const rate_base: u32 = 50400
-// "PUCKCOD" and the version 1, which a code table begins with ([CodeTables]).
-const table_magic: u64 = 0x01444f434b435550
+// "PUCKCOD" and the version of the code table ([CodeTables]).
+const table_magic: u64 = 0x02444f434b435550
 // Bytes of a copy triple: a source offset, a destination offset and a byte count.
 const copy_bytes = 12
 
@@ -368,7 +368,6 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
   if r.word() != u32(processor) or r.word() != 0 or digest(r = &r) != name { return .code }
   r.skip(32)
   p.deepest = r.long()
-  r.skip(8)
   let code_count = u64(r.entries())
   let code_room = p.more(code_count * size(Code)) else { return .room }
   let codes = view_from_pointer(&[Code], code_room, code_count) else { return .room }
@@ -407,12 +406,12 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
 
 // A table with one frame program, for target 1, opened for that one and then for another.
 example {
-  let bytes = stack([u8; 144])
+  let bytes = stack([u8; 136])
   let at = address(bytes)
   store(u64, at, table_magic)
   store(u32, at + 8, u32(Processors.Processor.x86_64))
-  store(u32, at + 104, 1)
-  store(u32, at + 108, 1)
+  store(u32, at + 96, 1)
+  store(u32, at + 100, 1)
   let p = stack(Plan)
   p.table = bytes
   p.spare = address(stack([u64; 8]))

@@ -1,0 +1,58 @@
+/// The questions of [Probes] as a world: each tick answers one block of them, so what the port works with runs where a
+/// game does, natively and as WebAssembly. `--text "words=16"` says how many blocks each group has, and `--text
+/// "words=3 17"` writes each word of the question 17 of the group 3, and `--text "words=3 0 99"` a digest of each of
+/// the first 99. `--export lines=file` takes the lines out, which `reference/reference` with the same words writes too.
+module Trial
+import Grounds
+import Probes
+import Texts
+input words: [u8]
+
+export state {
+  ground: Grounds.Map
+  things: Probes.Things
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+  group: u32 in 0..=29 = 0
+  block: u32 = 0
+}
+
+// The number at [place] in the words.
+positional fn number_at(words: [u8], place: u32) -> u32? {
+  let text = Texts.nth_part(words, ' ', place)
+  let n = Texts.parse_u64(text = text) else { return none }
+  return u32(n) else none
+}
+
+tick {
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  if let question = number_at(words, 1) {
+    if used == 0 {
+      let place = number_at(words, 0) else 0
+      let which = Probes.all[place] else .numbers
+      Probes.prepare(which, &ground)
+      if let count = number_at(words, 2) {
+        Probes.list(which, question, count, &to, ground, &things)
+      } else {
+        Probes.show(which, question, &to, ground, &things)
+      }
+    }
+  } else if let which = Probes.all[group] {
+    if block == 0 { Probes.prepare(which, &ground) }
+    Probes.run(which, block, &to, ground, &things)
+    wrap(block += 1)
+    if block >= (number_at(words, 0) else 1) {
+      block = 0
+      group = min(group + 1, 29)
+    }
+  }
+  used = u32(min(used + to.used, 262144))
+}
+
+world trial {
+  rate 60
+  data words
+  Trial(words = words)
+  export lines = Trial.lines
+  budget { cpu 64 MiB, gpu 1 MiB }
+}

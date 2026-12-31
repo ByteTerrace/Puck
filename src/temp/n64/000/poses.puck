@@ -1,0 +1,83 @@
+/// How a thing stands: where it is, where it looks and what is up for it.
+module Poses
+import Frames
+import Singles
+
+const zero = Singles.zero
+const near_zero: Singles.Single = Singles.of("0.0000001")
+
+export struct Pose without == { at: Frames.Point ahead: Frames.Point up: Frames.Point }
+
+/// Makes [m] the frame of [of], with its three directions as long as [scale] says.
+export positional fn write_frame(of: Pose, scale: Frames.Point, m: &Frames.Frame) {
+  let side = Frames.cross(of.up, of.ahead)
+  m.m[0] = side.x.times(scale.x)
+  m.m[3] = side.y.times(scale.x)
+  m.m[6] = side.z.times(scale.x)
+  m.m[1] = of.up.x.times(scale.y)
+  m.m[4] = of.up.y.times(scale.y)
+  m.m[7] = of.up.z.times(scale.y)
+  m.m[2] = of.ahead.x.times(scale.z)
+  m.m[5] = of.ahead.y.times(scale.z)
+  m.m[8] = of.ahead.z.times(scale.z)
+  m.m[9] = of.at.x
+  m.m[10] = of.at.y
+  m.m[11] = of.at.z
+}
+
+/// Makes the two directions one long and upright to each other. [Pose.ahead] keeps its way.
+export positional fn straighten(p: &Pose) {
+  p.ahead = Frames.unit(p.ahead)
+  let side = Frames.unit(Frames.cross(p.up, p.ahead))
+  p.up = Frames.cross(p.ahead, side)
+}
+
+positional fn without_dust(x: Singles.Single) -> Singles.Single {
+  return if x.size_of().less(near_zero) then zero else x
+}
+/// The same, and what is next to 0 becomes 0.
+export positional fn straighten_clean(p: &Pose) {
+  straighten(&p)
+  let a = p.ahead
+  let b = p.up
+  p.ahead = Frames.Point(x = without_dust(a.x), y = without_dust(a.y), z = without_dust(a.z))
+  p.up = Frames.Point(x = without_dust(b.x), y = without_dust(b.y), z = without_dust(b.z))
+}
+
+/// Makes [p] the pose of [m].
+export positional fn set_frame(p: &Pose, m: Frames.Frame) {
+  p.at = Frames.Point(x = m.m[9], y = m.m[10], z = m.m[11])
+  p.ahead = Frames.Point(x = m.m[2], y = m.m[5], z = m.m[8])
+  p.up = Frames.Point(x = m.m[1], y = m.m[4], z = m.m[7])
+  straighten(&p)
+}
+
+/// Turns [p] to three angles in degrees.
+export positional fn set_angles(p: &Pose, angles: Frames.Point) {
+  let m = stack(Frames.Frame)
+  Frames.set_turn(&m, .x, angles.x)
+  Frames.turn_by(&m, .y, angles.y)
+  Frames.turn_by(&m, .z, angles.z)
+  p.ahead = Frames.Point(x = m.m[2], y = m.m[5], z = m.m[8])
+  p.up = Frames.Point(x = m.m[1], y = m.m[4], z = m.m[7])
+}
+
+/// The angles of [p]. Of the roll it only finds whether [p] stands on its head.
+export positional fn angles_of(p: Pose) -> Frames.Point {
+  let m = stack(Frames.Frame)
+  let y = Frames.bearing(p.ahead.x, p.ahead.z).times(Frames.radian)
+  Frames.set_turn(&m, .y, y.negated())
+  let ahead = Frames.moved(m, p.ahead)
+  let up = Frames.moved(m, p.up)
+  let x = Frames.bearing(ahead.y, ahead.z).negated().times(Frames.radian)
+  Frames.set_turn(&m, .x, x.negated())
+  if Frames.moved(m, up).y.at_least(zero) { return Frames.Point(x = x, y = y, z = zero) }
+  return Frames.Point(x = x.negated(), y = y.negated(), z = Frames.half_turn)
+}
+
+/// Whether a place lies in the box from [corner] on, which is [size] large. With [is_flat] its height does not count.
+export positional fn is_in_box(at: Frames.Point, corner: Frames.Point, size: Frames.Point, is_flat: bool) -> bool {
+  if at.x.less(corner.x) or at.x.above(corner.x.plus(size.x)) { return false }
+  if at.z.less(corner.z) or at.z.above(corner.z.plus(size.z)) { return false }
+  return is_flat or not (at.y.less(corner.y) or at.y.above(corner.y.plus(size.y)))
+}

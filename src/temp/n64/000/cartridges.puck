@@ -1,0 +1,117 @@
+/// What lies in the cartridge, which the person who runs this has to bring along: numbers, whose highest byte comes
+/// first, and a tree of files, most of them packed. The original has this in `drive_mount.c`.
+///
+/// Everything here takes the bytes of a cartridge or of a file. Whatever would lie outside of them is 0.
+module Cartridges
+import Frames
+import Inflates
+import Singles
+
+// Where the archive begins in the only version that this can read, the American one of revision A.
+const archive: u32 = 0x131EE0
+/// How large that cartridge is.
+export const size_of_all: u32 = 16777216
+const entry_size: u32 = 32
+const name_most: u32 = 16
+const is_folder: u32 = 0x80
+
+/// Where in the cartridge something of the game's own tables lies, by where it is once the game runs.
+export positional fn table_at(address: u32) -> u32 { return wrap(address - 0x7FFFF400) }
+
+export positional fn byte_at(b: [u8], at: u32) -> u32 in 0..=255 { return b[at] else 0 }
+export positional fn signed_byte_at(b: [u8], at: u32) -> i32 in -128..=127 { return wrap(i8(byte_at(b, at))) }
+export positional fn half_at(b: [u8], at: u32) -> u32 in 0..=65535 {
+  let place = b[at..][0..size(u16)] else { return 0 }
+  return bswap(load(u16, place))
+}
+export positional fn signed_half_at(b: [u8], at: u32) -> i32 in -32768..=32767 { return wrap(i16(half_at(b, at))) }
+export positional fn word_at(b: [u8], at: u32) -> u32 {
+  let place = b[at..][0..size(u32)] else { return 0 }
+  return bswap(load(u32, place))
+}
+export positional fn single_at(b: [u8], at: u32) -> Singles.Single { return Singles.Single(bits = word_at(b, at)) }
+export positional fn point_at(b: [u8], at: u32) -> Frames.Point {
+  return Frames.Point(x = single_at(b, at), y = single_at(b, wrap(at + 4)), z = single_at(b, wrap(at + 8)))
+}
+/// Writes a number where [word_at] reads it.
+export positional fn put_word(b: &[u8], at: u32, n: u32) {
+  let place = &b[at..][0..size(u32)] else { return }
+  store(u32, place, bswap(n))
+}
+export positional fn put_half(b: &[u8], at: u32, n: u16) {
+  let place = &b[at..][0..size(u16)] else { return }
+  store(u16, place, bswap(n))
+}
+/// The letters at [at] up to the first 0, and not more than [most].
+export positional fn name_at(b: [u8], at: u32, most: u32) -> [u8] {
+  let from = b[at..] else { return "" }
+  var count: u32 = 0
+  while count < most and (from[count] else 0) != 0 bound 256 { count += 1 }
+  return from[0..count]
+}
+
+/// A file: where it lies in the cartridge, how long it is, and how long when it is packed, or 0 if it isn't.
+export struct File { at: u32 = 0 long: u32 = 0 packed: u32 = 0 }
+
+/// How many entries the archive has, files and folders.
+export positional fn entries_of(all: [u8]) -> u32 { return (word_at(all, archive + 4) & 0x7FFFFFFF) / entry_size }
+/// An entry: its name, and how many entries it takes up with those in it. A file is one.
+export struct Entry { name: [u8] count: u32 is_file: bool file: File }
+export positional fn entry_at(all: [u8], n: u32) -> Entry {
+  let at = wrap(archive + word_at(all, archive) + n * entry_size)
+  let packed = word_at(all, wrap(at + 8))
+  let is_file = byte_at(all, wrap(at + 12)) & is_folder == 0
+  return Entry(
+    name = name_at(all, wrap(at + 16), name_most),
+    count = if is_file then 1 else max(half_at(all, wrap(at + 14)) / entry_size, 1),
+    is_file = is_file,
+    file = File(
+      at = wrap(archive + word_at(all, at)),
+      long = word_at(all, wrap(at + 4)),
+      packed = if packed == greatest(u32) then 0 else packed,
+    ),
+  )
+}
+
+positional fn is_same(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  for i in 0..length(a) { if a[i] != b[i] { return false } }
+  return true
+}
+
+/// The file with this path, whose parts stand between slashes, or none.
+export positional fn find(all: [u8], path: [u8]) -> File? {
+  var n: u32 = 0
+  var end = entries_of(all)
+  var from: u64 = 0
+  var to = part_end(path, 0)
+  while n < end bound 65536 else { } {
+    let e = entry_at(all, n)
+    if not is_same(e.name, path[from..to] else "") {
+      n = sat(n + e.count)
+      continue
+    }
+    if e.is_file { return e.file }
+    end = sat(n + e.count)
+    n += 1
+    from = sat(to + 1)
+    to = part_end(path, from)
+  }
+  return none
+}
+positional fn part_end(path: [u8], from: u64) -> u64 {
+  for i in from..length(path) { if path[i] == '/' { return i } }
+  return length(path)
+}
+
+/// Writes a file to [to], and says whether all of it came out right.
+export positional fn read(d: &Inflates.Desk, all: [u8], f: File, to: &[u8]) -> bool {
+  if f.packed != 0 {
+    let made = Inflates.zlib(&d, all[f.at..] else "", &to)
+    return made.end == .whole and made.count == f.long
+  }
+  let from = all[f.at..][0..f.long] else { return false }
+  let place = &to[0..f.long] else { return false }
+  for i in 0..length(place) { place[i] = from[i] }
+  return true
+}

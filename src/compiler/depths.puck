@@ -1,6 +1,6 @@
-/// How much stack each function of a program takes with all that it calls: for the machine code that [Placing] places,
-/// and for both stacks of WebAssembly. A cycle of calls has a limit that one of its functions counts, or one that the
-/// checker proved.
+/// How much stack each function takes with all that it calls, for machine code and for each stack of WebAssembly. The
+/// walk visits callees before callers, so even a long chain takes no stack of the compiler per call. A cycle has a
+/// limit that one of its functions counts, or one that the checker proved.
 ///
 ///     if not depths.begin(&room.from, frames, calls) { return false }
 ///     depths.measure(frames)
@@ -10,14 +10,50 @@ import Arenas
 import Graphs
 import Lists
 import Memory
+import Sha256
 import Spans
 import Supplies
 
+/// The compiler digest is checked on opening a cache pack. Bind a row to its particular code and depth too.
+export positional fn key(room: &Supplies.Supply, code: [u8], depth: u32, counted: bool) -> [u8] {
+  if code == "" { return "" }
+  let hash = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = room.joined(["stack rows", code, if counted then "c" else "p", room.decimal(depth)]), out = &hash)
+  return if room.short then "" else room.copy(hash)
+}
+
+/// Keeps a row together with the digest of its key and bytes.
+export positional fn sealed(room: &Supplies.Supply, name: [u8], bytes: [u8]) -> [u8] {
+  let hash = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = room.joined([name, bytes]), out = &hash)
+  return if room.short then "" else room.joined([hash, bytes])
+}
+
+/// Reads a row only under the key it was made for and with every byte intact.
+export positional fn opened(room: &Supplies.Supply, name: [u8], row: [u8]) -> [u8]? {
+  let bytes = row[Sha256.digest_bytes..] else { return none }
+  if bytes == "" or sealed(&room, name, bytes) != row { return none }
+  return bytes
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let name = key(&room, "f", 3, true)
+  let row = room.copy(sealed(&room, name, "frame"))
+  (opened(&room, name, row) else "") == "frame"
+  opened(&room, key(&room, "g", 3, true), row) == none
+  opened(&room, key(&room, "f", 4, true), row) == none
+  opened(&room, key(&room, "f", 3, false), row) == none
+  opened(&room, name, row[0..Sha256.digest_bytes] else "") == none
+  if let byte = &row[Sha256.digest_bytes] { byte = 0 }
+  opened(&room, name, row) == none
+}
+
 /// What stands in [Call.to] for a function that is not among these.
 export const nowhere: u32 = 0xFFFFFFFF
-
-const deepest: u32 = 4096
-const most_calls: u32 = nowhere
 
 /// A function: the bytes that one call of it takes, and the most that it calls which nobody can look into, such as a
 /// function of the system or one by its address. [depth] says how often it can call itself, or 0, and [is_counted]
@@ -27,6 +63,18 @@ export struct Frame { bytes: u64 = 0 unknown: u64 = 0 depth: u32 = 0 is_counted:
 /// A call of [to] by [from], or of a function [symbol] of another image where [to] is [nowhere]. [above] bytes more lie
 /// between the two.
 export struct Call { from: u32 to: u32 = nowhere symbol: u32 = 0 above: u64 = 0 }
+
+/// The local stack facts of one finished form, before its imports are bound. The names are symbols of its module.
+export struct Rows { frames: [Frame] calls: [Call] symbols: [u32] helpers: [[u8]] = [] }
+
+/// One charge in a chain between counted calls. A proved cycle repeats its widest frame.
+export struct Part {
+  row: u32
+  times: u64 = 1
+  above: u64 = 0
+  next: u32 = nowhere
+  extra: u64 = 0
+}
 
 /// How much stack is in use when a function of another image is called.
 export struct Outside { symbol: u32 stack: u64 }
@@ -45,7 +93,7 @@ export struct Work {
   source: &[u32]               /// a function on the cycle of calls from which the most of those comes, or [nowhere],
   outside: &[Spans.Span]       /// and the calls that lead out under it, in [all_outside].
   all_outside: Lists.List(Outside)
-  known: &[bool]
+  paths: &[Part]
   ways: &[u64]                 // What [way] gave, or 0.
   taken: &[Taken]              // By a cycle's number less 1, once one of its functions was measured.
   beyond: Lists.List(Outside)
@@ -55,6 +103,7 @@ export struct Work {
 export struct Taken {
   is_known: bool = false
   lowest: u32 = 0   // The function of the cycle under whose calls the most lies that leads out of it.
+  heaviest: u32 = nowhere
   counted: u64 = 0  // The most until the next counted call, from a function that counts its calls on.
   depth: u64 = 0    // How many calls the functions that count theirs count at most.
   below: u64 = 0    // The most that calls out of the cycle take,
@@ -62,46 +111,92 @@ export struct Taken {
   outside: Spans.Span = Spans.Span()
 }
 
-/// Finds the cycles among the [calls] of [frames]. The calls stand by [Call.from], which rises. Returns `false` if
-/// there is no memory, all of which comes from [from].
+/// Finds the cycles among the [calls] of [frames]. The calls stand by [Call.from], which rises. Returns `false` if a
+/// row is missing, calls are out of order, a cycle has no common bound, or [from] runs out of memory.
 export positional fn begin(d: &Work, from: &Memory.Source, frames: [Frame], calls: [Call]) -> bool {
   d.room.open(&from)
   d.frames = frames
   d.calls = calls
-  let count = u32(min(length(frames), nowhere))
+  if length(frames) > nowhere or length(calls) > nowhere { return false }
+  let count = wrap(u32(length(frames)))
   d.calls_of = d.room.zeros(count)
   d.cycle = d.room.zeros(count)
   d.proved = d.room.zeros(count)
   let all = stack(Lists.List(Graphs.Edge))
   let without = stack(Lists.List(Graphs.Edge))
+  var last: u32 = 0
   for k in 0..length(calls) {
     let one = calls[k]
-    let own = &d.calls_of[one.from] else { continue }
+    if one.from < last or (one.to != nowhere and one.to >= count) { return false }
+    last = one.from
+    let own = &d.calls_of[one.from] else { return false }
     if own.count == 0 { own.at = wrap(u32(k)) }
     own.count = sat(own.count + 1)
     if one.to == nowhere { continue }
     let edge = Graphs.Edge(from = one.from, to = one.to)
     d.room.push(&all, edge)
-    if not d.frame(one.from).is_counted and not d.frame(one.to).is_counted { d.room.push(&without, edge) }
+    if not d.frame(one.to).is_counted { d.room.push(&without, edge) }
   }
-  let graph = stack(Graphs.Graph)
-  if not graph.build(edges = all.used(), count = count, from = &from) { return false }
-  let cycles = graph.cycles(numbers = &d.cycle, from = &from) else { return false }
-  if not graph.build(edges = without.used(), count = count, from = &from) { return false }
-  if graph.cycles(numbers = &d.proved, from = &from) == none { return false }
-  d.taken = d.room.zeros(cycles)
-  return d.members(&d.on_cycle, d.cycle) and d.members(&d.on_proved, d.proved) and not d.room.short
+  return not d.room.short
+      and d.members(&d.on_cycle, d.cycle, all.used())
+      and d.members(&d.on_proved, d.proved, without.used())
+      and d.bounded(&d.on_cycle, d.cycle, true)
+      and d.bounded(&d.on_proved, d.proved, false)
 }
 
-// Has [to] lead from each number less 1 to the places that have it in [numbers]. There are no more of them than places,
-// and a place with 0 has none.
-positional fn members(d: &Work, to: &Graphs.Graph, numbers: [u32]) -> bool {
+// Components are numbered callees first. Keep that order for the walk, but mark a lone function without a self call
+// as acyclic so that its depth is never charged.
+positional fn members(d: &Work, to: &Graphs.Graph, numbers: &[u32], edges: [Graphs.Edge]) -> bool {
+  let graph = stack(Graphs.Graph)
+  if not graph.build(edges = edges, count = wrap(u32(length(numbers))), from = &d.room.from) { return false }
+  let count = graph.components(numbers = numbers, from = &d.room.from) else { return false }
   let all = stack(Lists.List(Graphs.Edge))
   for k in 0..length(numbers) {
-    let number = numbers[k]
-    if number != 0 { d.room.push(&all, Graphs.Edge(from = number - 1, to = wrap(u32(k)))) }
+    d.room.push(&all, Graphs.Edge(from = numbers[k], to = wrap(u32(k))))
   }
-  return to.build(edges = all.used(), count = u32(min(length(numbers), nowhere)), from = &d.room.from)
+  // Destinations are function rows. A graph of only the component count would discard the higher rows.
+  if d.room.short or not to.build(edges = all.used(), count = wrap(u32(length(numbers))), from = &d.room.from) {
+    return false
+  }
+  to.ways = to.ways[0..count] else { return false }
+  if length(to.ends) != length(numbers) { return false }
+  for k in 0..count {
+    let group = to.outgoing(k)
+    let one = group[0] else { return false }
+    let loops = length(group) > 1 or any(for other in graph.outgoing(one) where other == one)
+    for row in group { numbers[row] = if loops then k + 1 else 0 else { return false } }
+  }
+  return true
+}
+
+// A cycle uses one counter for all its counted functions. Cycles left between counted calls each need a proof.
+positional fn bounded(d: &Work, groups: &Graphs.Graph, numbers: [u32], counts: bool) -> bool {
+  for k in 0..length(groups.ways) {
+    var limit: u32? = none
+    for row in groups.outgoing(wrap(u32(k))) {
+      let frame = d.frames[row] else { return false }
+      if (numbers[row] else 0) == 0 or frame.is_counted != counts { continue }
+      if frame.depth == 0 or frame.depth != (limit else frame.depth) { return false }
+      limit = frame.depth
+    }
+  }
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let d = stack(Work)
+  let frames = stack([Frame(bytes = 16, depth = 2), Frame(bytes = 32, depth = 3)])
+  d.begin(&arena.source, frames, [Call(from = 1, to = 0)])
+  not d.begin(&arena.source, frames, [Call(from = 1, to = 2)])
+  not d.begin(&arena.source, frames, [Call(from = 2, to = 0)])
+  not d.begin(&arena.source, frames, [Call(from = 1, to = 0), Call(from = 0, to = 1)])
+  not d.begin(&arena.source, frames, [Call(from = 0, to = 1), Call(from = 1, to = 0)])
+  frames[1].depth = 2
+  d.begin(&arena.source, frames, [Call(from = 0, to = 1), Call(from = 1, to = 0)])
+  d.on_proved.outgoing(0) == stack([0u32, 1])
+  not d.begin(&arena.source, [Frame()], [Call(from = 0, to = 0)])
 }
 
 /// Works out [Work.stacks] and [Work.outside] of all functions, each of which takes what [frames] says: those of
@@ -109,15 +204,26 @@ positional fn members(d: &Work, to: &Graphs.Graph, numbers: [u32]) -> bool {
 export positional fn measure(d: &Work, frames: [Frame]) {
   d.frames = frames
   let count = length(d.cycle)
-  d.known = d.room.zeros(count)
   d.stacks = d.room.zeros(count)
   d.source = d.room.zeros(count)
   d.outside = d.room.zeros(count)
+  d.paths = d.room.zeros(count)
   d.ways = d.room.zeros(count)
-  d.taken = d.room.zeros(length(d.taken))
+  d.taken = d.room.zeros(length(d.on_cycle.ways))
   d.all_outside = Lists.List(memory = [])
   d.beyond = Lists.List(memory = [])
-  for k in 0..count { d.settle(wrap(u32(k))) }
+  if d.room.short { return }
+  // First count the calls between two counted calls, then add the deepest exit of each cycle.
+  for k in 0..length(d.on_proved.ways) {
+    let row = d.on_proved.outgoing(wrap(u32(k)))[0] else {
+      d.room.mark_short()
+      return
+    }
+    if (d.cycle[row] else 0) != 0 { d.way(row) }
+  }
+  for k in 0..length(d.on_cycle.ways) {
+    for row in d.on_cycle.outgoing(wrap(u32(k))) { d.settle(row) }
+  }
 }
 
 positional fn frame(d: &Work, at: u32) -> Frame { return d.frames[at] else Frame() }
@@ -133,9 +239,7 @@ positional fn put_outside(d: &Work, to: &Lists.List(Outside), symbol: u32, bytes
   d.room.push(&to, Outside(symbol = symbol, stack = bytes))
 }
 
-positional fn settle(d: &Work, at: u32) depth deepest bound most_calls {
-  if (d.known[at] else true) { return }
-  d.known[at] = true else { return }
+positional fn settle(d: &Work, at: u32) {
   let cycle = d.cycle[at] else 0
   let outside = stack(Lists.List(Outside))
   let own = d.frame(at)
@@ -145,7 +249,7 @@ positional fn settle(d: &Work, at: u32) depth deepest bound most_calls {
     d.settle_cycle(cycle)
     let all = d.taken[cycle - 1] else { return }
     // The deepest calls out of the cycle can come at its full depth.
-    let open: u64 = sat(d.way(at) + sat(all.counted * sat(all.depth - (if own.is_counted then 1 else 0))))
+    let open: u64 = sat((d.ways[at] else 0) + sat(all.counted * sat(all.depth - (if own.is_counted then 1 else 0))))
     bytes = sat(open + all.below)
     source = if open >= all.below then at else d.source_under(all.lowest, cycle)
     if source == nowhere { source = at }
@@ -162,7 +266,7 @@ positional fn settle(d: &Work, at: u32) depth deepest bound most_calls {
 }
 
 // Works out [Work.taken] of [cycle], once for all of its functions.
-positional fn settle_cycle(d: &Work, cycle: u32) depth deepest bound most_calls {
+positional fn settle_cycle(d: &Work, cycle: u32) {
   let was = d.taken[cycle - 1] else { return }
   if was.is_known { return }
   var all = Taken(is_known = true)
@@ -170,7 +274,11 @@ positional fn settle_cycle(d: &Work, cycle: u32) depth deepest bound most_calls 
   for k in d.on_cycle.outgoing(cycle - 1) {
     let one = d.frame(k)
     if one.is_counted {
-      all.counted = max(all.counted, d.way(k))
+      let charge = d.ways[k] else { return }
+      if all.heaviest == nowhere or all.counted < charge {
+        all.heaviest = k
+        all.counted = charge
+      }
       if all.depth == 0 { all.depth = one.depth }
     }
     let below = d.under(k, 0, cycle, &outside)
@@ -185,13 +293,7 @@ positional fn settle_cycle(d: &Work, cycle: u32) depth deepest bound most_calls 
 
 // The most bytes that calls of the function [at] take, but for those of its [cycle]. [open] bytes are in use before
 // them.
-positional fn under(
-  d: &Work,
-  at: u32,
-  open: u64,
-  cycle: u32,
-  outside: &Lists.List(Outside),
-) -> u64 depth deepest bound most_calls {
+positional fn under(d: &Work, at: u32, open: u64, cycle: u32, outside: &Lists.List(Outside)) -> u64 {
   var most = d.frame(at).unknown
   for one in ((d.calls_of[at] else Spans.Span()).view(d.calls) else []) {
     if one.to == nowhere {
@@ -199,7 +301,6 @@ positional fn under(
       continue
     }
     if cycle != 0 and (d.cycle[one.to] else 0) == cycle { continue }
-    d.settle(one.to)
     most = max(most, sat(one.above + (d.stacks[one.to] else 0)))
     let theirs = d.outside[one.to] else Spans.Span()
     for k in theirs.at..theirs.end() {
@@ -225,11 +326,10 @@ positional fn source_under(d: &Work, at: u32, cycle: u32) -> u32 {
 }
 
 // The most bytes until the next call of a function that counts its calls. Without those, a cycle has a proved depth.
-positional fn way(d: &Work, at: u32) -> u64 depth deepest bound most_calls {
-  let known = d.ways[at] else 0
-  if known != 0 { return known }
+positional fn way(d: &Work, at: u32) {
   let part = d.proved[at] else 0
   let cycle = d.cycle[at] else 0
+  var path = Part(row = at)
   var widest: u64 = 0
   var further: u64 = 0
   let own = stack([u32; 1])
@@ -244,14 +344,109 @@ positional fn way(d: &Work, at: u32) -> u64 depth deepest bound most_calls {
         above = max(above, one.above)
         continue
       }
-      further = max(further, sat(one.above + d.way(one.to)))
+      let more = sat(one.above + (d.ways[one.to] else 0))
+      if more > further {
+        path.next = one.to
+        path.extra = one.above
+        further = more
+      }
     }
-    widest = max(widest, sat(d.frame(k).bytes + above))
+    let size = sat(d.frame(k).bytes + above)
+    if size > widest {
+      path.row = k
+      path.above = above
+      widest = size
+    }
   }
   let times: u64 = if part == 0 then 1 else d.frame(at).depth
   let all = sat(sat(widest * times) + further)
-  for k in together { d.ways[k] = all else { break } }
-  return all
+  path.times = times
+  for k in together {
+    d.paths[k] = path else { return }
+    d.ways[k] = all else { break }
+  }
+}
+
+positional fn show(d: &Work, names: [[u8]], line: &Lists.List(u8), at: u32, times: u64, cycle: bool) -> bool {
+  var row = at
+  for _ in 0..length(names) {
+    var part = Part(row = row)
+    if cycle { part = d.paths[row] else { return false } }
+    let name = names[part.row] else { return false }
+    let frame = d.frames[part.row] else { return false }
+    let room = &d.room
+    room.push_all(&line, name)
+    room.push_all(&line, " ")
+    room.push_number(&line, frame.bytes)
+    if part.above != 0 {
+      room.push_all(&line, " + split ")
+      room.push_number(&line, part.above)
+    }
+    room.push_all(&line, " x ")
+    room.push_number(&line, sat(times * part.times))
+    if part.next == nowhere { return true }
+    if part.extra != 0 {
+      room.push_all(&line, " + split ")
+      room.push_number(&line, part.extra)
+    }
+    room.push_all(&line, " -> ")
+    row = part.next
+  }
+  return false
+}
+
+/// Names the frames, repeated parts and exits that gave [root] its stack, after all imports have been bound. Returns
+/// nothing for an incomplete walk.
+export positional fn chain(d: &Work, names: [[u8]], root: u32) -> [u8]? {
+  let line = stack(Lists.List(u8))
+  var row = root
+  for _ in 0..length(names) {
+    let cycle = d.cycle[row] else { return none }
+    let own = d.frames[row] else { return none }
+    var at = row
+    var below = sat((d.stacks[row] else 0) - own.bytes)
+    let room = &d.room
+    if cycle == 0 {
+      if not d.show(names, &line, row, 1, false) { return none }
+    } else {
+      let group = d.taken[cycle - 1] else { return none }
+      let repeats = sat(group.depth - (if own.is_counted then 1 else 0))
+      if not d.show(names, &line, row, if row == group.heaviest then sat(1 + repeats) else 1, true) { return none }
+      if repeats != 0 and row != group.heaviest {
+        room.push_all(&line, " -> ")
+        if not d.show(names, &line, group.heaviest, repeats, true) { return none }
+      }
+      at = group.lowest
+      below = group.below
+    }
+    if below == 0 { return line.used() }
+    if below == d.frame(at).unknown {
+      room.push_all(&line, " -> unresolved call")
+      return line.used()
+    }
+    let calls = (d.calls_of[at] else Spans.Span()).view(d.calls) else { return none }
+    let edge = first(for c in calls where c.to != nowhere
+        and (cycle == 0 or (d.cycle[c.to] else 0) != cycle)
+        and sat(c.above + (d.stacks[c.to] else 0)) == below { c }) else { return none }
+    if edge.above != 0 {
+      room.push_all(&line, " + split ")
+      room.push_number(&line, edge.above)
+    }
+    room.push_all(&line, if cycle == 0 then " -> " else " -> exit ")
+    row = edge.to
+  }
+  return none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let d = stack(Work)
+  let frames = stack([Frame(bytes = 16, depth = 3), Frame(bytes = 32)])
+  d.begin(&arena.source, frames, [Call(from = 0, to = 0), Call(from = 0, to = 1, above = 4096)])
+  d.measure(frames)
+  (d.chain(["f", "g"], 0) else "") == "f 16 x 3 + split 4096 -> exit g 32 x 1"
+  d.chain(["f"], 0) == none
 }
 
 // Whether the functions [frames] with [calls] take [stacks], and the last one has [outside] in use where it leaves.
@@ -269,6 +464,21 @@ positional fn takes(frames: [Frame], calls: [Call], stacks: [u64], outside: [Out
 }
 
 example {
+  not takes([], [], [], [])
+  not takes([], [Call(from = 0, to = 0)], [], [])
+  // A back edge lowered to a jump has no call. An open one holds every frame and only one copy of the exit.
+  let frames = stack([Frame(bytes = 102400, depth = 6), Frame(bytes = 8192)])
+  takes(frames, [Call(from = 0, to = 1)], [110592, 8192], [])
+  takes(frames, [Call(from = 0, to = 0), Call(from = 0, to = 1)], [622592, 8192], [])
+  // A split on the exit lies between the two frames. It is not part of each turn of the cycle.
+  takes(frames, [Call(from = 0, to = 0), Call(from = 0, to = 1, above = 4096)], [626688, 8192], [])
+  // Both a local exit and an import prefix stay over any finite budget on overflow.
+  takes(
+    [Frame(bytes = 1), Frame(bytes = greatest(u64), depth = 2)],
+    [Call(from = 1, to = 0), Call(from = 1, to = 1), Call(from = 1, symbol = 9)],
+    [1, greatest(u64)],
+    [Outside(symbol = 9, stack = greatest(u64))],
+  )
   // The third calls both others, one of them with 100 bytes between, and the second leaves for the symbol 7.
   takes(
     [Frame(bytes = 16), Frame(bytes = 32), Frame(bytes = 8, unknown = 60)],
@@ -324,6 +534,7 @@ positional fn blames(frames: [Frame], calls: [Call], sources: [u32]) -> bool {
 }
 
 example {
+  not blames([], [Call(from = 0, to = 0)], [])
   // The first calls the third, which calls itself, through the second. The last one calls nothing.
   blames(
     [Frame(bytes = 16), Frame(bytes = 8), Frame(bytes = 100, depth = 4), Frame(bytes = 8)],

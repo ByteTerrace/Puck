@@ -234,7 +234,7 @@ const wholes: [Whole; Program] = [
   ),
   worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std"),
   // A game and not a part of the engine: its modules have names that other programs can want, as `Games` and `States`.
-  doom = ("doom", "src/doom src/std"),
+  doom = ("doom", "src/temp/pc/000 src/std"),
   // The window of voice is one program for each system, by the files that `src/voice/README.md` links.
   voice_windows = (
     "voice-windows",
@@ -297,6 +297,17 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     system_memory, worlds, worlds_fall, doom, interfaces { }
   }
   paths(&m, root, wholes[which].files, &to)
+}
+
+/// Puts the files of the program that `--program` names with [word] behind [to], from the checkout at [root], which is
+/// nothing where the command has none. Returns why it cannot, or `none` once they are there.
+export positional fn put_program(m: &Shell.Shell, root: [u8], word: [u8], to: &Lists.List(Shell.Path)) -> [u8]? {
+  let which = program_named(word) else {
+    return m.room.joined(["no program of the checkout is called `", word, "`"])
+  }
+  if root == "" { return "`--program` needs a checkout, whose program it is" }
+  program(&m, root, which, &to)
+  return none
 }
 
 positional fn hosted(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {

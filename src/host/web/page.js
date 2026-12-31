@@ -410,6 +410,14 @@ const author_parts = later(async () => {
   files.put('/web/host.wasm', await host_bytes());
   return { module, files };
 });
+// The sources of the compiler come only for the one who has it build the page, itself in it. A page has them only if
+// `puckc page` was asked for them: without them this is null.
+const tree_parts = later(async () => {
+  const got = await fetch('tree');
+  if (got.status === 404) return null;
+  if (!got.ok) throw new Error(`the server has no tree: ${got.status}`);
+  return unpack(new Uint8Array(await got.arrayBuffer()));
+});
 
 // ---- Playing
 
@@ -751,9 +759,19 @@ async function start() {
         say(bytes ? report : wrong, bytes ? decode(bytes) : 'there is no such file\n');
         return;
       }
+      const tree = words[0] === 'page' ? await tree_parts() : new Files();
+      if (!tree) {
+        say(wrong, 'This page was made without the sources of the compiler, which `page` needs: make it with `puckc page --compiler-sources`.\n');
+        return;
+      }
+      if (words[0] === 'page' && decode(tree.get('/web/tree-of') ?? new Uint8Array()) !== version) {
+        say(wrong, 'The server has the sources of another build of this page: reload it.\n');
+        return;
+      }
       const all = await author_parts(), own = new Player('', new Files(), false);
       own.files.take(made_there.list());
-      const made = await puckc(words, [...all.files.list(), ...edits, ...made_there.list()], own, changed => {
+      const given = [...all.files.list(), ...tree.list(), ...edits, ...made_there.list()];
+      const made = await puckc(words, given, own, changed => {
         own.files.take(changed.filter(([path]) => path.startsWith('/out/')));
         for (const [path, bytes] of changed) {
           const is_source = path.startsWith('/worlds/') && bytes;

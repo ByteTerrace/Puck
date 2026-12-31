@@ -1,0 +1,446 @@
+/// What the game's sound is made of: the samples, the little programs that play them, the keys and layers that say
+/// which program a note is for, the curves, the effects, and the songs. The original has this in `s_data.c` and
+/// `synthdata.c`.
+///
+/// The cartridge has one file of each for the whole game. A part of the game takes the groups that it needs, and what
+/// is in none of them can't be heard. What two groups share is there until both are gone.
+module Banks
+import Cartridges
+import Inflates
+
+const project_most: u32 = 49152
+const pool_most: u32 = 40960
+const directory_most: u32 = 4096
+const shelf_most: u32 = 655360
+const songs_most: u32 = 98
+const groups_most: u32 = 128
+const places_most: u32 = 256
+const programs_most: u32 = 1024
+const effect_groups_most: u32 = 32
+/// The part of the volumes that an effect belongs to, unless somebody has said otherwise.
+export const usual_part: u32 in 0..32 = 31
+/// What stands for none in the game's numbers.
+export const none_of_16: u32 = 0xFFFF
+
+/// Where something lies that has a number. [count] is how many groups want it, and [size] how many parts it has.
+export struct Place { id: u16 count: u16 size: u16 at: u32 }
+export struct Shelf { at: u32 = 0 long: u32 = 0 }
+export struct Special { id: u16 part: u8 in 0..32 }
+
+export struct Bank without == {
+  project: [u8; project_most]
+  pool: [u8; pool_most]
+  directory: [u8; directory_most]
+  songs: [u8; shelf_most]
+  shelves: [Shelf; songs_most]
+  songs_used: u32 in 0..=shelf_most = 0
+  samples_at: u32 = 0                         // Where in the cartridge the samples begin.
+  groups: [u32; groups_most]                  // Where in the project those lie that are there.
+  group_count: u32 in 0..=groups_most = 0
+  programs: [Place; programs_most]
+  program_count: u32 in 0..=programs_most = 0
+  samples: [Place; places_most]
+  sample_count: u32 in 0..=places_most = 0
+  curves: [Place; places_most]
+  curve_count: u32 in 0..=places_most = 0
+  keys: [Place; places_most]
+  key_count: u32 in 0..=places_most = 0
+  layers: [Place; places_most]
+  layer_count: u32 in 0..=places_most = 0
+  effects: [Place; effect_groups_most]        // For each group its effects.
+  effect_count: u32 in 0..=effect_groups_most = 0
+  special: [Special; 16]                      // Effects that belong to another part of the volumes than usual.
+  special_count: u32 in 0..=16 = 0
+}
+
+/// Reads the files that all groups come from. False if one of them isn't there.
+export positional fn begin(b: &Bank, d: &Inflates.Desk, rom: [u8]) -> bool {
+  forget(&b)
+  b.songs_used = 0
+  for i in 0..songs_most { b.shelves[i] = Shelf() }
+  let project = Cartridges.find(rom, "sound/proj_SND") else { return false }
+  let pool = Cartridges.find(rom, "sound/pool_SND") else { return false }
+  let directory = Cartridges.find(rom, "sound/sdir_SND") else { return false }
+  let samples = Cartridges.find(rom, "sound/samp_SND") else { return false }
+  b.samples_at = samples.at
+  return Cartridges.read(&d, rom, project, &b.project)
+      and Cartridges.read(&d, rom, pool, &b.pool)
+      and Cartridges.read(&d, rom, directory, &b.directory)
+}
+/// Lets go of all groups.
+export positional fn forget(b: &Bank) {
+  b.group_count = 0
+  b.program_count = 0
+  b.sample_count = 0
+  b.curve_count = 0
+  b.key_count = 0
+  b.layer_count = 0
+  b.effect_count = 0
+  b.special_count = 0
+}
+
+// ---- Places in the order of their numbers
+
+// Where [id] is, or where it would go.
+positional fn spot(all: [Place], count: u32, id: u32) -> u32 {
+  var low: u32 = 0
+  var high = count
+  while low < high bound 12 {
+    let middle = low + (high - low) / 2
+    if u32(all[middle].id else 0) < id { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+// Where [id] lies, or none.
+positional fn found(all: [Place], count: u32, id: u32) -> Place? {
+  let n = spot(all, count, id)
+  if n >= count { return none }
+  let p = all[n] else { return none }
+  return if p.id == id then p else none
+}
+// Puts one more in, and says how many there are then.
+positional fn insert(all: &[Place], count: u32, id: u32, size: u32, at: u32) -> u32 {
+  let n = spot(all, count, id)
+  if n < count {
+    if let p = &all[n] {
+      if p.id == id {
+        p.count = sat(p.count + 1)
+        return count
+      }
+    }
+  }
+  if count >= length(all) { return count }
+  var i = count
+  while i > n bound programs_most {
+    all[i] = all[i - 1]
+    i -= 1
+  }
+  if let to = &all[n] { to = Place(id = wrap(id), count = 1, size = wrap(size), at = at) }
+  return count + 1
+}
+positional fn remove(all: &[Place], count: u32, id: u32) -> u32 {
+  let n = spot(all, count, id)
+  if n >= count { return count }
+  let p = &all[n] else { return count }
+  if p.id != id { return count }
+  p.count = sat(p.count - 1)
+  if p.count != 0 { return count }
+  for i in n + 1..count { if let to = &all[i - 1] { to = all[i] else to } }
+  return count - 1
+}
+
+// ---- Groups
+
+// The thing with this number in a chain of the pool: each says how long it is. The last says -1.
+positional fn in_pool(b: Bank, chain: u32, id: u32) -> u32? {
+  var at = Cartridges.word_at(b.pool, chain)
+  while at < pool_most bound pool_most / 4 else { } {
+    let long = Cartridges.word_at(b.pool, at)
+    if long == greatest(u32) or long == 0 { return none }
+    if Cartridges.half_at(b.pool, at + 4) == id { return at }
+    at = wrap(at + long)
+  }
+  return none
+}
+positional fn list_of(b: Bank, group: u32, which: u32) -> u32 {
+  return wrap(group + 8 + Cartridges.word_at(b.project, wrap(group + 8 + which * 4)))
+}
+// Where in the directory a sample stands.
+positional fn in_directory(b: Bank, id: u32) -> u32? {
+  var at: u32 = 0
+  while at < directory_most bound directory_most / 24 + 1 else { } {
+    let own = Cartridges.half_at(b.directory, at)
+    if own == none_of_16 { return none }
+    if own == id { return at }
+    at += 24
+  }
+  return none
+}
+
+// The lists of a group, in their order in the project.
+const programs_list: u32 = 0
+const samples_list: u32 = 1
+const curves_list: u32 = 2
+const keys_list: u32 = 3
+const layers_list: u32 = 4
+const effects_list: u32 = 5
+const lists: u32 = 5
+
+/// Has the group with this number there.
+export positional fn push(b: &Bank, id: u32) -> bool {
+  if b.group_count >= groups_most { return false }
+  var group: u32 = 0
+  while Cartridges.half_at(b.project, group + 4) != id bound project_most / 4 else { return false } {
+    let long = Cartridges.word_at(b.project, group)
+    if long == 0 or long >= project_most - group { return false }
+    group = group + long
+  }
+  b.groups[b.group_count] = group
+  b.group_count += 1
+  for which in 0..lists {
+    var at = list_of(b, group, which)
+    while at < project_most bound project_most / 2 else { } {
+      let own = Cartridges.half_at(b.project, at)
+      at += 2
+      if own == none_of_16 { break }
+      match which {
+        programs_list {
+          if let p = in_pool(b, 0, own) {
+            b.program_count = min(insert(&b.programs, b.program_count, own, 0, wrap(p + 8)), programs_most)
+          }
+        }
+        samples_list {
+          if let p = in_directory(b, own) {
+            b.sample_count = min(insert(&b.samples, b.sample_count, own, 0, p), places_most)
+          }
+        }
+        curves_list {
+          if let p = in_pool(b, 4, own) {
+            b.curve_count = min(insert(&b.curves, b.curve_count, own, 0, wrap(p + 8)), places_most)
+          }
+        }
+        keys_list {
+          if let p = in_pool(b, 8, own) {
+            b.key_count = min(insert(&b.keys, b.key_count, own, 0, wrap(p + 8)), places_most)
+          }
+        }
+        else {
+          if let p = in_pool(b, 12, own) {
+            let size = Cartridges.half_at(b.pool, wrap(p + 10))
+            b.layer_count = min(insert(&b.layers, b.layer_count, own, size, wrap(p + 12)), places_most)
+          }
+        }
+      }
+    }
+  }
+  if is_song_group(b, group) or b.effect_count >= effect_groups_most { return true }
+  for i in 0..b.effect_count { if b.effects[i].id == id { return true } }
+  let effects = list_of(b, group, effects_list)
+  b.effects[b.effect_count] = Place(
+    id = wrap(id),
+    count = 1,
+    size = wrap(Cartridges.half_at(b.project, effects)),
+    at = wrap(effects + 4),
+  )
+  b.effect_count += 1
+  return true
+}
+/// The number of a group that is there.
+export positional fn id_of(b: Bank, n: u32) -> u32 {
+  return Cartridges.half_at(b.project, wrap((b.groups[n] else 0) + 4))
+}
+/// Lets go of the group that came last.
+export positional fn pop(b: &Bank) {
+  if b.group_count == 0 { return }
+  b.group_count -= 1
+  let group = b.groups[b.group_count]
+  for which in 0..lists {
+    var at = list_of(b, group, which)
+    while at < project_most bound project_most / 2 else { } {
+      let own = Cartridges.half_at(b.project, at)
+      at += 2
+      if own == none_of_16 { break }
+      match which {
+        programs_list { b.program_count = min(remove(&b.programs, b.program_count, own), programs_most) }
+        samples_list { b.sample_count = min(remove(&b.samples, b.sample_count, own), places_most) }
+        curves_list { b.curve_count = min(remove(&b.curves, b.curve_count, own), places_most) }
+        keys_list { b.key_count = min(remove(&b.keys, b.key_count, own), places_most) }
+        else { b.layer_count = min(remove(&b.layers, b.layer_count, own), places_most) }
+      }
+    }
+  }
+  if is_song_group(b, group) { return }
+  let id = Cartridges.half_at(b.project, wrap(group + 4))
+  for i in 0..b.effect_count {
+    if b.effects[i].id != id { continue }
+    for k in i + 1..b.effect_count { b.effects[k - 1] = b.effects[k] }
+    b.effect_count = b.effect_count - 1
+    return
+  }
+}
+positional fn is_song_group(b: Bank, group: u32) -> bool { return Cartridges.half_at(b.project, wrap(group + 6)) != 1 }
+
+// ---- What instruments ask
+
+/// Where the program lies in the pool, or none. Each of its steps is two words.
+export positional fn program_of(b: Bank, id: u32) -> u32? {
+  let p = found(b.programs, b.program_count, id & 0xFFFF) else { return none }
+  return p.at
+}
+export struct Step { a: u32 = 0 b: u32 = 0 }
+export positional fn step_at(b: Bank, at: u32) -> Step {
+  return Step(a = Cartridges.word_at(b.pool, at), b = Cartridges.word_at(b.pool, wrap(at + 4)))
+}
+/// A curve is up to 128 bytes, or the shape of a voice in 4 numbers of 16 bits, whose lowest byte comes first.
+export positional fn curve_of(b: Bank, id: u32) -> u32? {
+  let p = found(b.curves, b.curve_count, id & 0xFFFF) else { return none }
+  return p.at
+}
+export positional fn curve_byte(b: Bank, at: u32) -> u32 in 0..=255 { return Cartridges.byte_at(b.pool, at) }
+
+/// What a key of an instrument, or a layer of it, plays.
+export struct Key {
+  id: u32 = none_of_16
+  low: u32 in 0..=255 = 0
+  high: u32 in 0..=255 = 127
+  shifts: i32 in -128..=127 = 0
+  loud: u32 in 0..=255 = 127
+  matters: i32 in -32768..=32767 = 0
+  side: u32 in 0..=255 = 64
+}
+export positional fn keys_of(b: Bank, id: u32) -> u32? {
+  let p = found(b.keys, b.key_count, id & 0xFFFF) else { return none }
+  return p.at
+}
+export positional fn key_at(b: Bank, keys: u32, n: u32) -> Key {
+  let at = wrap(keys + n * 8)
+  return Key(
+    id = Cartridges.half_at(b.pool, at),
+    shifts = Cartridges.signed_byte_at(b.pool, wrap(at + 2)),
+    side = Cartridges.byte_at(b.pool, wrap(at + 3)),
+    matters = Cartridges.signed_half_at(b.pool, wrap(at + 4)),
+  )
+}
+export positional fn layers_of(b: Bank, id: u32) -> Place? { return found(b.layers, b.layer_count, id & 0xFFFF) }
+export positional fn layer_at(b: Bank, layers: Place, n: u32) -> Key {
+  let at = wrap(layers.at + n * 12)
+  return Key(
+    id = Cartridges.half_at(b.pool, at),
+    low = Cartridges.byte_at(b.pool, wrap(at + 2)),
+    high = Cartridges.byte_at(b.pool, wrap(at + 3)),
+    shifts = Cartridges.signed_byte_at(b.pool, wrap(at + 4)),
+    loud = Cartridges.byte_at(b.pool, wrap(at + 5)),
+    matters = Cartridges.signed_half_at(b.pool, wrap(at + 6)),
+    side = Cartridges.byte_at(b.pool, wrap(at + 8)),
+  )
+}
+
+/// A sample: [info] has the key it was recorded with and how many of its values make a second.
+export struct Recording {
+  info: u32
+  address: u32
+  length: u32 in 0..=0xFFFFFF
+  loop: u32
+  loop_length: u32
+  form: u32 in 0..=255
+}
+/// What the samples of the cartridge are told by.
+export const in_cartridge: u32 = 0xB0000000
+export positional fn sample_of(b: Bank, id: u32) -> Recording? {
+  let p = found(b.samples, b.sample_count, id & 0xFFFF) else { return none }
+  let long = Cartridges.word_at(b.directory, wrap(p.at + 12))
+  return Recording(
+    info = Cartridges.word_at(b.directory, wrap(p.at + 8)),
+    address = wrap(in_cartridge + b.samples_at + Cartridges.word_at(b.directory, wrap(p.at + 4))),
+    length = long & 0xFFFFFF,
+    loop = Cartridges.word_at(b.directory, wrap(p.at + 16)),
+    loop_length = Cartridges.word_at(b.directory, wrap(p.at + 20)),
+    form = long >> 24,
+  )
+}
+
+/// An effect: which program, how many of it at most, and how much it matters.
+export struct Effect {
+  program: u32
+  most: u32 in 0..=255
+  matters: u32 in 0..=255
+  loud: u32 in 0..=255
+  side: u32 in 0..=255
+  key: u32 in 0..=255
+  part: u32 in 0..32
+}
+export positional fn effect_of(b: Bank, id: u32) -> Effect? {
+  for i in 0..b.effect_count {
+    let all = b.effects[i]
+    var low: u32 = 1
+    var high = u32(all.size)
+    while low <= high bound 17 {
+      let middle = (low + high) / 2
+      let at = wrap(all.at + (middle - 1) * 12)
+      let own = Cartridges.half_at(b.project, at)
+      if own == id {
+        var part = usual_part
+        for k in 0..b.special_count { if b.special[k].id == id { part = b.special[k].part } }
+        return Effect(
+          program = Cartridges.half_at(b.project, wrap(at + 2)),
+          most = Cartridges.byte_at(b.project, wrap(at + 4)),
+          matters = Cartridges.byte_at(b.project, wrap(at + 5)),
+          loud = Cartridges.byte_at(b.project, wrap(at + 6)),
+          side = Cartridges.byte_at(b.project, wrap(at + 7)),
+          key = Cartridges.byte_at(b.project, wrap(at + 8)),
+          part = part,
+        )
+      }
+      if id < own { high = middle - 1 } else { low = middle + 1 }
+    }
+  }
+  return none
+}
+/// Has an effect belong to another part of the volumes.
+export positional fn set_part(b: &Bank, id: u32, part: u32 in 0..32) {
+  for k in 0..b.special_count {
+    if b.special[k].id == id {
+      b.special[k].part = part
+      return
+    }
+  }
+  if b.special_count >= 16 { return }
+  b.special[b.special_count] = Special(id = wrap(id), part = part)
+  b.special_count += 1
+}
+
+// ---- What songs ask
+
+/// The setup of a song: where in the project the pages of its instruments lie, those of its drums, and its channels.
+export struct Setup { pages: u32 drums: u32 channels: u32 }
+export positional fn setup_of(b: Bank, group: u32, song: u32) -> Setup? {
+  for i in 0..b.group_count {
+    let own = b.groups[i]
+    if Cartridges.half_at(b.project, wrap(own + 4)) != group { continue }
+    if Cartridges.half_at(b.project, wrap(own + 6)) != 0 { return none }
+    var at = list_of(b, own, 7)
+    while Cartridges.half_at(b.project, at) != none_of_16 bound project_most / 132 else { } {
+      if Cartridges.half_at(b.project, at) == song {
+        return Setup(pages = list_of(b, own, 5), drums = list_of(b, own, 6), channels = wrap(at + 4))
+      }
+      at = wrap(at + 132)
+    }
+    return none
+  }
+  return none
+}
+
+const song_names_at: u32 = 0x80092ED4
+/// Has the song with this number there. False if there is no such song, or no room.
+export positional fn load_song(b: &Bank, d: &Inflates.Desk, rom: [u8], song: u32) -> bool {
+  if song >= songs_most { return false }
+  if b.shelves[song].long != 0 { return true }
+  var at = Cartridges.table_at(song_names_at)
+  while Cartridges.word_at(rom, at) != song bound songs_most * 2 else { return false } {
+    if Cartridges.word_at(rom, at) == greatest(u32) { return false }
+    at = wrap(at + 8)
+  }
+  let name = Cartridges.name_at(rom, Cartridges.table_at(Cartridges.word_at(rom, wrap(at + 4))), 16)
+  let path = stack([u8; 32])
+  let before = "sound/"
+  let after = "_SNG"
+  var used: u64 = 0
+  for c in before { used = put(&path, used, c) }
+  for c in name { used = put(&path, used, c) }
+  for c in after { used = put(&path, used, c) }
+  let file = Cartridges.find(rom, path[0..used] else "") else { return false }
+  let place = &b.songs[b.songs_used..][0..file.long] else { return false }
+  if not Cartridges.read(&d, rom, file, &place) { return false }
+  b.shelves[song] = Shelf(at = b.songs_used, long = file.long)
+  b.songs_used = min(b.songs_used + file.long, shelf_most)
+  return true
+}
+positional fn put(to: &[u8; 32], used: u64, c: u8) -> u64 {
+  if let place = &to[used] { place = c }
+  return sat(used + 1)
+}
+/// Where the song lies among them, or none if nobody has asked for it to be there.
+export positional fn song_at(b: Bank, song: u32) -> u32? {
+  let s = b.shelves[song] else { return none }
+  return if s.long == 0 then none else s.at
+}

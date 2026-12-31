@@ -1,0 +1,347 @@
+/// Reads the models of the game: a file with materials and their textures, and one with models made of them. The
+/// original has this in `hob_model.c` and `tex_loader.c`.
+module Blueprints
+import Cartridges
+import Crafts
+import Frames
+import Hulls
+import Looks
+import Scenes
+import Singles
+import Textures
+
+const one = Singles.one
+const step: Singles.Single = Singles.of("0.00390625")
+
+// How long each record is.
+const model_size: u32 = 0x74
+const material_size: u32 = 0x24
+const texture_size: u32 = 0x34
+const mount_size: u32 = 0x24
+const shape_size: u32 = 0x1C
+const chain_most: u32 = 4096
+
+/// How much is used of the lists of a scene.
+export struct Shelf {
+  materials: u32 in 0..=Looks.materials_most = 0
+  meshes: u32 in 0..=Scenes.meshes_most = 0
+  faces: u32 in 0..=Scenes.faces_most = 0
+  points: u32 in 0..=Scenes.points_most = 0
+  normals: u32 in 0..=Scenes.points_most = 0
+}
+
+/// Letters of a file, with 0 behind them.
+export positional fn letters(b: [u8], at: u32, to: &[u8]) {
+  let from = Cartridges.name_at(b, at, u32(min(length(to), 256)))
+  for i in 0..length(to) { to[i] = from[i] else 0 }
+}
+
+/// Reads what a texture is, from the record at [at] on. Its places are counted from [base].
+export positional fn texture_at(b: [u8], at: u32, base: u32, d: &Textures.Data) -> bool {
+  let flags = Cartridges.half_at(b, wrap(at + 0x2E))
+  if flags & 15 > 5 { return false }
+  d.form = match flags & 15 { 0 { .index4 } 1 { .index8 } 2 { .colour16 } 3 { .colour32 } 4 { .grey4 } else { .grey8 } }
+  d.marks = Textures.Marks(u16(flags & 0xEFC0))
+  d.wide = min(Cartridges.half_at(b, wrap(at + 0x28)), 1024)
+  d.deep = min(Cartridges.half_at(b, wrap(at + 0x2A)), 1024)
+  d.count = min(Cartridges.byte_at(b, wrap(at + 0x2C)), Textures.levels_most)
+  d.grey_down = Cartridges.byte_at(b, wrap(at + 0x2D)) & 15
+  for i in 0..3u32 { d.key[i] = u8(Cartridges.byte_at(b, wrap(at + 0x30 + i))) }
+  for i in 0..Textures.levels_most {
+    let place = Cartridges.word_at(b, wrap(at + i * 4))
+    d.pictures[i] = if place == 0 then 0 else wrap(base + place)
+  }
+  let palette = Cartridges.word_at(b, wrap(at + 0x20))
+  d.palette = if palette == 0 then 0 else wrap(base + palette)
+  return true
+}
+
+/// Adds the texture at [at] of a file, unless there is one with its name.
+export positional fn add_texture(t: &Textures.Store, b: [u8], at: u32, base: u32) -> u16 {
+  let name = stack([u8; 16])
+  letters(b, wrap(base + Cartridges.word_at(b, wrap(at + 0x24))), &name)
+  let there = Textures.find(t, name)
+  if there != Textures.nothing { return there }
+  let d = stack(Textures.Data)
+  if not texture_at(b, at, base, &d) { return Textures.nothing }
+  let own = Textures.add(&t, d, b)
+  if let to = &t.textures[own] { to.name = name }
+  return own
+}
+
+/// Adds the materials of a file and the textures that they have. The first one gets the number that [Shelf.materials]
+/// had before. False if there is no room.
+export positional fn read_materials(b: [u8], s: &Scenes.Scene, t: &Textures.Store, shelf: &Shelf) -> bool {
+  let list = Cartridges.word_at(b, 4)
+  for i in 0..Cartridges.half_at(b, 0) {
+    let at = 8 + i * material_size
+    let m = &s.materials[shelf.materials] else { return false }
+    m.soft = Cartridges.word_at(b, at + 4)
+    m.lit = Cartridges.word_at(b, at + 8)
+    m.shine = Cartridges.word_at(b, at + 12)
+    m.sharp = u8(Cartridges.byte_at(b, at + 16))
+    m.texture = Textures.nothing
+    if Cartridges.half_at(b, at) & 1 != 0 {
+      m.texture = add_texture(&t, b, wrap(list + 4 + Cartridges.half_at(b, at + 2) * texture_size), 0)
+      if m.texture == Textures.nothing { return false }
+    }
+    shelf.materials = min(shelf.materials + 1, Looks.materials_most)
+  }
+  return true
+}
+
+/// What the game changes on all of a file as it reads it.
+export struct Finish without == {
+  is_tinted: bool = false
+  tint: Frames.Point                          // How bright it is, by red, green and blue.
+  rules: Looks.Rules = .none                  // Rules that all of its meshes get too.
+}
+
+positional fn read_face(b: [u8], at: u32, f: &Scenes.Face, first_material: u32, finish: Finish) {
+  let marks = Cartridges.word_at(b, at)
+  let layout = Cartridges.word_at(b, wrap(at + 4))
+  let points = wrap(at + ((layout >> 16) & 0xFC))
+  let normals = wrap(at + ((layout >> 4) & 0xFC))
+  let inks = wrap(at + ((layout >> 10) & 0xFC))
+  let places = wrap(at + ((layout << 2) & 0xFC))
+  f.side = Scenes.Side(u16(marks & 0x1FE))
+  f.material = wrap(u16(first_material + Cartridges.half_at(b, wrap(at + 8))))
+  for k in 0..4u32 {
+    let c = &f.corners[k]
+    let is_there = k < 3 or marks & 8 != 0
+    c.point = if is_there then u16(Cartridges.half_at(b, wrap(points + k * 2))) else 0
+    let has_normal = marks & 0x40 != 0 and (k == 0 or (is_there and marks & 0x20 != 0))
+    c.normal = if has_normal then u16(Cartridges.half_at(b, wrap(normals + k * 2))) else 0
+    c.ink = 0
+    if k == 0 or (is_there and marks & 0x10 != 0) {
+      let ink = bswap(Cartridges.word_at(b, wrap(inks + k * 4)))
+      c.ink = if finish.is_tinted then Crafts.scaled_ink(ink, finish.tint) else ink
+    }
+    let has_place = is_there and marks & 4 != 0
+    c.across = if has_place then i16(Cartridges.signed_half_at(b, wrap(places + k * 4))) else 0
+    c.down = if has_place then i16(Cartridges.signed_half_at(b, wrap(places + k * 4 + 2))) else 0
+  }
+}
+
+// Points stand in the file as they are, or with 16 bits, of which 8 are behind the point.
+positional fn read_points(b: [u8], from: u32, count: u32, is_exact: bool, to: &[Frames.Point]) -> bool {
+  if count > length(to) { return false }
+  for i in 0..count {
+    let p = &to[i] else { return false }
+    if is_exact {
+      p = Cartridges.point_at(b, wrap(from + i * 12))
+    } else {
+      let at = wrap(from + i * 8)
+      p.x = Singles.whole(Cartridges.signed_half_at(b, at)).times(step)
+      p.y = Singles.whole(Cartridges.signed_half_at(b, wrap(at + 2))).times(step)
+      p.z = Singles.whole(Cartridges.signed_half_at(b, wrap(at + 4))).times(step)
+    }
+  }
+  return true
+}
+
+positional fn read_mesh(
+  b: [u8],
+  at: u32,
+  s: &Scenes.Scene,
+  shelf: &Shelf,
+  first_material: u32,
+  more: Looks.Rules,
+  finish: Finish,
+) -> u16 {
+  let first_face = shelf.faces
+  let first_point = shelf.points
+  let first_normal = shelf.normals
+  if first_face >= Scenes.faces_most or first_point >= Scenes.points_most or first_normal >= Scenes.points_most {
+    return Scenes.nothing
+  }
+  let own = shelf.meshes
+  let m = &s.meshes[own] else { return Scenes.nothing }
+  // Lamps don't shine on a model of a file: its colours have the light in them. The lower bit is for the original alone.
+  let rules = (Cartridges.word_at(b, wrap(at + 0x0C)) & 0x3FFFFFFF) | 0x100008
+  let points = Cartridges.word_at(b, wrap(at + 0x14))
+  let normals = Cartridges.word_at(b, wrap(at + 0x18))
+  m.rules = Looks.Rules(rules) | finish.rules | more
+  m.far = Singles.zero
+  m.points = first_point
+  m.normals = first_normal
+  m.faces = first_face
+  m.face_count = 0
+  m.lamps = 0
+  m.lamp_count = 0
+  let has_points = read_points(
+    b,
+    Cartridges.word_at(b, wrap(at + 0x24)),
+    points,
+    rules & 1 != 0,
+    &s.points[first_point..],
+  )
+  let has_normals = read_points(
+    b,
+    Cartridges.word_at(b, wrap(at + 0x28)),
+    normals,
+    rules & 2 != 0,
+    &s.normals[first_normal..],
+  )
+  if not has_points or not has_normals { return Scenes.nothing }
+  var list = Cartridges.word_at(b, wrap(at + 0x20))
+  while list != 0 bound chain_most else { } {
+    var face = Cartridges.word_at(b, wrap(list + 8))
+    for _ in 0..Cartridges.word_at(b, wrap(list + 12)) {
+      let f = &s.faces[shelf.faces] else { return Scenes.nothing }
+      read_face(b, face, &f, first_material, finish)
+      face = wrap(face + ((Cartridges.word_at(b, wrap(face + 4)) >> 22) & 0xFC))
+      shelf.faces = min(shelf.faces + 1, Scenes.faces_most)
+      m.face_count = min(m.face_count + 1, Scenes.faces_most)
+    }
+    list = Cartridges.word_at(b, list)
+  }
+  shelf.points = min(shelf.points + points, Scenes.points_most)
+  shelf.normals = min(shelf.normals + normals, Scenes.points_most)
+  shelf.meshes = min(shelf.meshes + 1, Scenes.meshes_most)
+  return u16(own)
+}
+
+/// How many models a file has.
+export positional fn models_of(b: [u8]) -> u32 { return Cartridges.half_at(b, 0) }
+/// The name of the model [n], in 16 letters.
+export positional fn name_of(b: [u8], n: u32) -> [u8] { return Cartridges.name_at(b, wrap(8 + n * model_size), 16) }
+
+positional fn read_part(b: [u8], entry: u32, m: &Crafts.Model, body: &Hulls.Body, own: u32 in 0..Crafts.parts_most) {
+  let links = Cartridges.word_at(b, entry)
+  let at = Cartridges.word_at(b, wrap(entry + 4))
+  let p = &m.parts[own]
+  // Each number of another part is one more here, and 0 says that there is none.
+  p.next = wrap(u8(((links >> 24) & 63) - 1))
+  p.under = wrap(u8(((links >> 12) & 63) - 1))
+  p.child = wrap(u8(((links >> 6) & 63) - 1))
+  let j = &m.joints[own]
+  j.has = Crafts.Has(u8(Cartridges.word_at(b, wrap(at + 0x4C)) & 15))
+  j.pivot = Cartridges.point_at(b, wrap(at + 0x50))
+  j.size = Cartridges.point_at(b, wrap(at + 0x5C))
+  for i in 0..4u32 { j.turn.q[i] = Cartridges.single_at(b, wrap(at + 0x68 + i * 4)) }
+  j.place = Cartridges.point_at(b, wrap(at + 0x78))
+  Crafts.bend(&p.frame, j, none, none, none, false)
+  body.parts[own].within = p.under
+  body.parts[own].frame = p.frame
+}
+
+/// Reads the model [n] of a file, whose materials begin with [first_material], and what can be hit of it. False if
+/// there is no room or something is missing.
+export positional fn read_model(
+  b: [u8],
+  n: u32,
+  s: &Scenes.Scene,
+  shelf: &Shelf,
+  first_material: u32,
+  finish: Finish,
+  m: &Crafts.Model,
+  body: &Hulls.Body,
+) -> bool {
+  let at = wrap(8 + n * model_size)
+  m.radius = Cartridges.single_at(b, wrap(at + 0x34))
+  m.reach = Cartridges.single_at(b, wrap(at + 0x44))
+  m.low = Cartridges.point_at(b, wrap(at + 0x5C))
+  m.high = Cartridges.point_at(b, wrap(at + 0x68))
+  body.middle = Cartridges.point_at(b, wrap(at + 0x4C))
+  body.wide = Cartridges.single_at(b, wrap(at + 0x48))
+  body.doubled = false
+  body.scaled_by = .x
+  body.keeps = false
+  let skeleton = Cartridges.word_at(b, wrap(at + 0x14))
+  let parts = Cartridges.half_at(b, skeleton)
+  if parts > Crafts.parts_most { return false }
+  m.part_count = parts
+  m.room = Cartridges.half_at(b, wrap(skeleton + 2))
+  for i in 0..parts { read_part(b, wrap(skeleton + 4 + i * 8), &m, &body, i) }
+  // The names of the parts.
+  for i in 0..Crafts.parts_most { for k in 0..9 { m.names[i][k] = 0 } }
+  var name = Cartridges.word_at(b, wrap(at + 0x28))
+  while Cartridges.byte_at(b, name) != 0 bound 256 {
+    if let to = &m.names[Cartridges.byte_at(b, wrap(name + 9))] { letters(b, name, &to) }
+    name = wrap(name + 10)
+  }
+  // With more than one level the air is clear around all that is on the first one, so that nothing jumps.
+  let has_more = Cartridges.word_at(b, wrap(at + 0x1C)) != 0
+  let tags = Cartridges.word_at(b, wrap(at + 0x2C))
+  m.tag_count = 0
+  m.level_count = 0
+  for level in 0..Crafts.levels_most {
+    var list = Cartridges.word_at(b, wrap(at + 0x18 + level * 4))
+    m.levels[level].count = 0
+    if list == 0 { continue }
+    m.level_count = level + 1
+    m.levels[level].count = Cartridges.half_at(b, wrap(list + 2))
+    var used: u32 in 0..=Crafts.lists_most = 0
+    let nodes = Cartridges.half_at(b, list)
+    list = wrap(list + 4)
+    for _ in 0..nodes {
+      var mesh = Cartridges.word_at(b, list)
+      while mesh != 0 bound chain_most else { } {
+        let more: Looks.Rules = if level == 0 and has_more then .clear_air else .none
+        let own = read_mesh(b, mesh, &s, &shelf, first_material, more, finish)
+        if own == Scenes.nothing or used >= Crafts.lists_most { return false }
+        m.levels[level].meshes[used] = own
+        used += 1
+        for i in 0..Crafts.tags_most {
+          let place = wrap(tags + i * 12)
+          let what = Cartridges.word_at(b, place)
+          if what == 0 { break }
+          if what != mesh or m.tag_count >= Crafts.tags_most { continue }
+          letters(b, wrap(place + 4), &m.tags[m.tag_count].name)
+          m.tags[m.tag_count].mesh = own
+          m.tag_count = min(m.tag_count + 1, Crafts.tags_most)
+        }
+        list = wrap(list + 4)
+        mesh = Cartridges.word_at(b, list)
+      }
+      if used >= Crafts.lists_most { return false }
+      m.levels[level].meshes[used] = Scenes.nothing
+      used += 1
+      list = wrap(list + 4)
+    }
+  }
+  return read_mounts(b, Cartridges.word_at(b, wrap(at + 0x30)), &m)
+      and read_shapes(b, Cartridges.word_at(b, wrap(at + 0x58)), &body)
+}
+
+positional fn read_mounts(b: [u8], from: u32, m: &Crafts.Model) -> bool {
+  var at = from
+  m.mount_count = 0
+  m.set_count = 0
+  while Cartridges.byte_at(b, at) != 0 bound 256 else { } {
+    let set = &m.sets[m.set_count] else { return false }
+    for i in 0..8 { set.name[i] = 0 }
+    letters(b, at, &set.name[0..6])
+    set.first = m.mount_count
+    set.count = Cartridges.byte_at(b, wrap(at + 7))
+    let part = u8(Cartridges.byte_at(b, wrap(at + 6)))
+    at = wrap(at + 8)
+    for _ in 0..set.count {
+      let mount = &m.mounts[m.mount_count] else { return false }
+      mount.part = part
+      mount.at = Cartridges.point_at(b, at)
+      mount.ahead = Cartridges.point_at(b, wrap(at + 12))
+      mount.up = Cartridges.point_at(b, wrap(at + 24))
+      m.mount_count = min(m.mount_count + 1, Crafts.mounts_most)
+      at = wrap(at + mount_size)
+    }
+    m.set_count = min(m.set_count + 1, Crafts.sets_most)
+  }
+  return true
+}
+
+positional fn read_shapes(b: [u8], from: u32, body: &Hulls.Body) -> bool {
+  body.count = 0
+  var at = from
+  while Cartridges.byte_at(b, wrap(at + 1)) != 0xFF bound 256 else { } {
+    let shape = &body.shapes[body.count] else { return false }
+    shape.kind = if Cartridges.byte_at(b, at) == 0 then .box else .cylinder
+    shape.part = u8(Cartridges.byte_at(b, wrap(at + 1)))
+    shape.low = Cartridges.point_at(b, wrap(at + 4))
+    shape.high = Cartridges.point_at(b, wrap(at + 16))
+    body.count = min(body.count + 1, Hulls.shapes_most)
+    at = wrap(at + shape_size)
+  }
+  return true
+}

@@ -1,0 +1,109 @@
+/// The four layers of clouds that Taloraan has in place of a ground: squares of cloud on a grid that goes along with
+/// the camera. The original has this in `sky_weather.c`.
+module Clouds
+import Frames
+import Lenses
+import Poses
+import Singles
+import Sprays
+
+const zero = Singles.zero
+const one = Singles.one
+const wide: Singles.Single = Singles.of("30")
+const unknown: u8 = 0xFF
+const kinds_most: u32 = 7
+
+export const seen_most: u32 = 50
+/// Squares of cloud that the camera sees. The pictures of the fourth layer are darker ones.
+export struct Cloud without == { which: u8 at: Frames.Point layer: u8 }
+
+export struct Layer without == {
+  last_x: Singles.Single
+  last_z: Singles.Single
+  off_x: Singles.Single
+  off_z: Singles.Single
+  cells: [u8; 16]                             // Which cloud lies in each square: four rows of four.
+}
+export struct Sky without == {
+  layers: [Layer; 4]
+  tilts: [Singles.Single; 4]                  // How far each layer leans with the camera, in degrees.
+  seen: [Cloud; seen_most]
+  count: u32 in 0..=seen_most = 0
+}
+
+const highs: [Singles.Single; 4] = [Singles.of("5"), Singles.of("-5"), Singles.of("15"), Singles.of("-15")]
+const speeds: [Singles.Single; 4] = [one, one, half, half]
+const half: Singles.Single = Singles.of("0.5")
+
+export positional fn begin(s: &Sky) {
+  s.count = 0
+  for l in 0..4 {
+    let a = &s.layers[l]
+    a.last_x = zero
+    a.last_z = zero
+    a.off_x = zero
+    a.off_z = zero
+    for i in 0..16 { a.cells[i] = unknown }
+  }
+}
+
+// Where a layer is on one of its axes, and whether a row of squares comes in at the near or the far end.
+struct Step without == { off: Singles.Single by: i32 }
+positional fn step(off: Singles.Single) -> Step {
+  if off.less(zero) { return Step(off = wide.minus(Frames.rest_of(off.negated(), wide)), by = -1) }
+  if off.above(wide) { return Step(off = Frames.rest_of(off, wide), by = 1) }
+  return Step(off = off, by = 0)
+}
+// Goes on by one square: across a row if [each] is 1, and by whole rows if it is 4.
+positional fn move(a: &Layer, by: i32, each: u32 in 1..=4) {
+  if by == 0 { return }
+  let apart: u32 in 1..=4 = if each == 1 then 4 else 1
+  for row in 0..4u32 {
+    let first = row * apart
+    for n in 0..4u32 {
+      let to = if by < 0 then 3 - n else n
+      let is_new = if by < 0 then to == 0 else to == 3
+      let from = if is_new then to else if by < 0 then sat(to - 1) else to + 1
+      a.cells[(first + to * each) & 15] = if is_new then unknown else a.cells[(first + from * each) & 15]
+    }
+  }
+}
+
+/// Moves the clouds along with the camera, throws for those that are new, and says which of them it sees. [middle] is
+/// where the dome of the sky stands.
+export positional fn pass(s: &Sky, middle: Frames.Point, lens: Lenses.Lens, d: &Sprays.Dice) {
+  s.count = 0
+  for l in 0..4 {
+    let a = &s.layers[l]
+    let x = step(a.off_x.plus(middle.x.times(speeds[l]).minus(a.last_x)))
+    a.off_x = x.off
+    move(&a, x.by, 1)
+    a.last_x = middle.x.times(speeds[l])
+    let z = step(a.off_z.plus(middle.z.times(speeds[l]).minus(a.last_z)))
+    a.off_z = z.off
+    move(&a, z.by, 4)
+    a.last_z = middle.z.times(speeds[l])
+    let y = middle.y.plus(highs[l])
+    var row = wide.negated()
+    for i in 0..4u32 {
+      if s.count >= seen_most { break }
+      var across = wide.negated()
+      for k in 0..4u32 {
+        let cell = (i * 4 + k) & 15
+        if a.cells[cell] == unknown { a.cells[cell] = u8(Sprays.next(&d) % 7) }
+        let at = Frames.Point(x = middle.x.minus(a.off_x).plus(across), y = y, z = middle.z.minus(a.off_z).plus(row))
+        if Lenses.sees_ball(lens, at, wide).is and s.count < seen_most {
+          s.seen[s.count] = Cloud(
+            which = if l == 3 then wrap(a.cells[cell] + 7) else a.cells[cell],
+            at = at,
+            layer = u8(l),
+          )
+          s.count += 1
+          if s.count >= seen_most { break }
+        }
+        across = across.plus(wide)
+      }
+      row = row.plus(wide)
+    }
+  }
+}

@@ -356,7 +356,7 @@ the enclosing protected call. Without one the process exits.
 A Windows vectored handler or Linux signal handler (`SIGILL`, `SIGBUS`,
 `SIGFPE`, `SIGSEGV`) records the fault and restores the saved stack and
 instruction pointers. Stack overflow leaves no room for the handler.
-So a world is [counted](budget.md#who-is-admitted) before it gets a plan (`BUD07`), and a node looks at the stack that the
+So every form of a world is [checked](budget.md#who-is-admitted) before it gets a plan (`BUD07`), and a node looks at the stack that the
 code table says.
 
 World code holds no OS locks and makes no OS calls. Only memory writes

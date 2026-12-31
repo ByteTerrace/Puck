@@ -1,13 +1,16 @@
 /// `puckc page`: writes a page that has the compiler, the host and the worlds of the checkout in it, and gives it to a
 /// browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
 raw module WebPages
+import Arenas
 import CommandLine
 import CommandLines
 import Checkouts
 import Lists
+import Os
 import PageServing
 import Paths
 import Performing
+import Purposes
 import Seeding
 import Shell
 import Standing
@@ -58,7 +61,11 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     m.room.push(&more, Shell.Path(text = folder))
   }
   if makes {
-    let code = make(&m, home, out, more.used())
+    // A compiler in a page finds `tree-of` only where its own page was made with the sources. What it builds then has them
+    // too, without the word that asked for them.
+    let carries = CommandLines.given(&typed, CommandLine.opt_compiler_sources)
+        or (Os.system == "web" and Shell.is_file("/web/tree-of"))
+    let code = make(&m, home, out, more.used(), carries)
     if code != 0 { return code }
   }
   return if serves
@@ -66,8 +73,9 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
       else 0
 }
 
-// Makes the page in [out]. The folders of worlds [more] count as if they were beside the others.
-positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -> u32 {
+// Makes the page in [out]. The folders of worlds [more] count as if they were beside the others. The page has `tree`, the
+// sources of the compiler, only if it [carries] them.
+positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], carries: bool) -> u32 {
   let work = m.room.joined([out, "/work"])
   let program = Seeding.program(&m, home, .web)
   if program == "" or not put(&m, m.room.joined([out, "/puckc.wasm"]), program) { return 1 }
@@ -118,7 +126,57 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
   let digest = m.room.hex(Standing.digest(&m, m.room.joined([program, host, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
+  if carries {
+    if not rest_of_tree(&m, home, out, digest) { return 1 }
+  } else {
+    // One that an earlier build left here would be served with this page.
+    let left = m.room.joined([out, "/tree"])
+    Shell.remove(left)
+    if Shell.is_file(left) { return Checkouts.cannot(&m, "remove", left) }
+  }
   return plays(&m, home, out, work, more)
+}
+
+// Writes `tree`: what a compiler in the page needs beside `sources` and `worlds` to make this page's `puckc.wasm` and
+// `panel.wasm` itself. A page fetches it for the command `page` alone. The compiler's files
+// are those that [Seeding.files] finds, as for every program it makes of itself: a list of its own here would drift.
+// Their texts lie in memory of their own, which goes again before the worlds are made, for a compiler in a page has 4 GiB
+// and building itself takes nearly all. `/web/tree-of` has the `version` of the page, by which `page.js` refuses another.
+positional fn rest_of_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) -> bool {
+  let texts = stack(Arenas.Arena)
+  if not texts.open(by = &m.system, first = 1 << 24) {
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
+    return false
+  }
+  texts.count_as(u32(Purposes.Purpose.command))
+  let lasting = stack(Supplies.Supply)
+  lasting = m.room
+  m.room.open(&texts.source)
+  let is_put = put_tree(&m, home, out, version)
+  m.room = lasting
+  texts.close()
+  return is_put
+}
+
+positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  if not Seeding.files(&m, home, .web, &files) { return false }
+  for name in own_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  for name in panel_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  // The same bytes on every system: each path as one spelling of it, in one order, once. A name is what stands behind
+  // the checkout, which in a page is the root of all files.
+  let all_of = m.whole(home)
+  let root = if all_of == "/" then "" else all_of
+  let whole = stack(Lists.List(Shell.Path))
+  for one in files.used() { m.room.push(&whole, Shell.Path(text = m.whole(one.text))) }
+  m.sort_paths(&whole.used())
+  let once = stack(Lists.List(Shell.Path))
+  for one in whole.used() {
+    if once.count == 0 or (once.get(once.count - 1) else Shell.Path()).text != one.text { m.room.push(&once, one) }
+  }
+  let all = stack(Lists.List(u8))
+  add(&m.room, &all, "/web/tree-of", version)
+  return add_sources(&m, once.used(), root, "", &all) and put(&m, m.room.joined([out, "/tree"]), all.used())
 }
 
 // Writes for each folder of worlds a store that a host plays as it is.

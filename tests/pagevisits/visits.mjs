@@ -5,12 +5,12 @@
 //
 // The options go to each `puckc` that this starts, behind its own words: a landing hands the cache of its group so.
 
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { browse } from './chrome.mjs';
 
 const [,, puckc, folder, ...options] = process.argv;
 // A first word that begins like an option is one, and Chrome is then where it usually is.
@@ -18,19 +18,7 @@ const given = options.length !== 0 && !options[0].startsWith('--') ? options.shi
 const picture = options[0] === '--picture' ? options.splice(0, 2)[1] : null;
 if (picture !== null && !/^[a-z][a-z_0-9]*$/.test(picture ?? '')) throw new Error('expected --picture <module name>');
 const chrome = given ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
-const port = 18600 + Math.floor(Math.random() * 400), home = `http://127.0.0.1:${port}/?world=`;
 const sleep = time => new Promise(done => setTimeout(done, time));
-// For how long nothing may come of a step: the first edit has the compiler come.
-const most = 90000;
-let stopped;
-const until = async (what, look) => {
-  let cause;
-  for (const end = Date.now() + most; Date.now() < end; await sleep(50)) {
-    if (stopped) throw stopped;
-    try { const found = await look(); if (found) return found; } catch (error) { cause = error; }
-  }
-  throw new Error(`waited in vain for ${what}${cause ? ': ' + cause.message : ''}`);
-};
 
 let failed = 0;
 const holds = (what, is_so) => {
@@ -40,54 +28,9 @@ const holds = (what, is_so) => {
 
 // ---- The browser
 
-const profile = mkdtempSync(join(dirname(resolve(folder)), 'visits-profile-'));
-const server = spawn(puckc, ['page', '--out', folder, '--serve-existing', '--port', `${port}`, ...options], { stdio: 'ignore' });
-const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
-  '--disable-background-networking', '--enable-unsafe-webgpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
-for (const child of [server, browser]) {
-  child.once('error', error => { stopped = error; });
-  child.once('exit', code => { stopped = new Error(`${child.spawnfile} ended with ${code}`); });
-}
-let socket, last = 0;
-const answers = new Map(), sockets = [];
-const command = (method, params = {}) => new Promise((done, reject) => {
-  if (socket?.readyState !== WebSocket.OPEN) return reject(new Error('Chrome disconnected'));
-  const id = ++last;
-  const finish = (result, error) => {
-    clearTimeout(timer);
-    answers.delete(id);
-    if (error) reject(new Error(`${method}: ${error.message}`)); else done(result);
-  };
-  const timer = setTimeout(() => finish(null, new Error('no reply from Chrome')), most);
-  answers.set(id, finish);
-  try { socket.send(JSON.stringify({ id, method, params })); }
-  catch (error) { finish(null, error); }
-});
-const connect = async () => {
-  const [at] = await until('Chrome', () => readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n'));
-  const tab = await until('a tab', async () => (await (await fetch(`http://127.0.0.1:${at}/json`, { signal: AbortSignal.timeout(most) })).json()).find(one => one.type === 'page'));
-  socket = new WebSocket(tab.webSocketDebuggerUrl);
-  socket.onclose = () => {
-    stopped = new Error('Chrome disconnected');
-    for (const finish of answers.values()) finish(null, stopped);
-  };
-  await once(socket, 'open', { signal: AbortSignal.timeout(most) });
-  socket.onmessage = ({ data }) => {
-    const { id, method, params, result, error } = JSON.parse(data);
-    if (id) answers.get(id)?.(result, error);
-    else if (method === 'Network.webSocketCreated') sockets.push(params.url);
-  };
-  for (const part of ['Runtime', 'Page', 'Network']) await command(`${part}.enable`);
-  await until('the server', async () => (await fetch(home, { signal: AbortSignal.timeout(most) })).ok);
-};
-
-// What [code] gives in the page, or what comes of it later.
-const look = async code => {
-  const { result, exceptionDetails } = await command('Runtime.evaluate',
-    { expression: code, returnByValue: true, awaitPromise: true });
-  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-  return result.value;
-};
+// For how long nothing may come of a step: the first edit has the compiler come.
+const most = 90000;
+const { profile, home, sockets, command, connect, close, until, look } = browse({ puckc, folder, chrome, options, most });
 const log = () => look(`[...document.querySelectorAll('[role=log] p')].map(one => one.textContent + '\\n').join('')`);
 const panel = () => look(`document.querySelector('dialog')?.textContent ?? ''`);
 const press = text => look(`[...document.querySelectorAll('dialog button')].find(one => one.textContent === '${text}').click()`);
@@ -363,10 +306,6 @@ try {
 } catch (error) {
   console.log(`FAIL  ${error.message}`);
 } finally {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: ++last, method: 'Browser.close' }));
-  await sleep(500);
-  browser.kill();
-  server.kill();
-  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await close();
 }
 process.exit(code);

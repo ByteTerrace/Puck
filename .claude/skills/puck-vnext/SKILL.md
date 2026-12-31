@@ -28,8 +28,8 @@ See [syntax](../../../spec/syntax.md), [porting traps](references/habits.md)
 and the [library guide](../../../src/std/README.md).
 The [worked module](references/module.md) shows how to specify a result
 independently of the code and test when an operation must fail.
-Use [comments](../comments/SKILL.md) whenever you write or change Puck code. It shows how comments are written
-and kept true.
+To bring the comments and the documentation of a whole folder to the standard of a release, use
+[comments](../comments/SKILL.md).
 
 ## Tests
 
