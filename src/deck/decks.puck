@@ -19,7 +19,8 @@ export const wide: u32 = 256
 export const tall: u32 = DeckPictures.tall
 /// Room for the memory of any board that the machine has: 32 KiB that a battery can keep, and 256 KiB of patterns.
 export const memory_most: u32 = 32768 + (1 << 18)
-export const kept_most: u32 = 32768
+/// The most that a battery keeps of both.
+export const kept_most: u32 = 32768 + DeckCartridges.drawn_kept_most
 
 export struct Deck {
   is_on: bool = false          /// whether a cartridge is in it
@@ -128,4 +129,23 @@ example {
   reset(&deck, image)
   run_picture(&deck, image)
   (kept(&deck)[0] else 0) != 0
+}
+
+// The half of the patterns that a battery keeps is where the picture unit has the upper one.
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  make(&image)
+  image[5] = 0
+  image[7] = 8
+  image[10] = 0x66
+  image[11] = 0x66
+  insert(&deck, image, 0) == none
+  let save = kept(&deck)
+  if length(save) != 8192 { return false }
+  save[4096] = 77
+  save[0] = 55
+  let chips = DeckBoards.Chips(image = image, memory = &deck.memory)
+  deck.machine.board.read_pattern(chips, 0x1000) == 77 and deck.machine.board.read_pattern(chips, 0) == 0
+  deck.machine.board.read(chips, 0x7000, 0) == 55 and deck.machine.board.read(chips, 0x6000, 0) == 0
 }

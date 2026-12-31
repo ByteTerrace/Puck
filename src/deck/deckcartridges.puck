@@ -54,20 +54,19 @@ export struct Cartridge {
   patterns: u32 in 0..=chip_most = 0     /// its bytes, or 0 if the patterns are drawn into memory
   work: u32 in 0..=ram_most = 0          /// bytes of memory at $6000 that forget
   kept: u32 in 0..=ram_most = 0          /// bytes behind those that a battery keeps
-  drawn: u32 in 0..=ram_most = 0         /// bytes of pattern memory
+  drawn: u32 in 0..=2 * ram_most = 0     /// bytes of pattern memory
+  drawn_kept: u32 in 0..=ram_most = 0    /// and how many of these, at the end, a battery keeps too
   trainer_at: u32 in 0..=header_size = 0  /// 512 bytes for $7000, or 0
 }
 
 /// Returns how many bytes of memory the board of [cartridge] has. Its work memory comes first, then what a battery
-/// keeps, then the patterns.
-export fn memory_of(cartridge: Cartridge) -> u64 {
-  return u64(cartridge.work) + cartridge.kept + cartridge.drawn
-}
+/// keeps of that and of the patterns, then the other patterns.
+export fn memory_of(cartridge: Cartridge) -> u64 { return u64(cartridge.work) + cartridge.kept + cartridge.drawn }
 
 /// Returns the bytes of [memory] that a battery keeps. They are the save, and a file of just them is what other
 /// machines read too.
 export positional fn kept_of(cartridge: Cartridge, memory: &[u8]) -> &[u8] {
-  return &memory[cartridge.work..u64(cartridge.work) + cartridge.kept] else []
+  return &memory[cartridge.work..u64(cartridge.work) + cartridge.kept + cartridge.drawn_kept] else []
 }
 
 /// Reads the header of [image] into [to]. Returns `none`, or why it is refused.
@@ -104,9 +103,8 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   if is_second {
     to.work = ram_of(h[10] & 15)
     to.kept = ram_of(h[10] >> 4)
-    to.drawn = ram_of(h[11] & 15)
-    // Patterns behind a battery were on no board of these.
-    if h[11] >> 4 != 0 { return .memory }
+    to.drawn_kept = ram_of(h[11] >> 4)
+    to.drawn = ram_of(h[11] & 15) + to.drawn_kept
     to.region = match h[12] & 3 { 0 { .ntsc } 1 { .pal } 2 { .both } else { .dendy } }
   } else {
     // An older file that says nothing of work memory has 8 KiB, which most boards of its time could take.
@@ -128,6 +126,8 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   return none
 }
 
+// No board had so many bytes of patterns behind a battery.
+export const drawn_kept_most: u32 = 1 << 15
 // The largest chips that a board can choose from. The program chips of the boards here end at 512 KiB.
 const programs_most: u32 = 1 << 19
 
@@ -136,7 +136,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   let ram = u64(c.work) + c.kept
   if not is_power(ram) and ram != 0 { return false }
   if has_trainer and ram < 8192 { return false }
-  if c.patterns != 0 and c.drawn != 0 { return false }
+  if (c.patterns != 0 and c.drawn != 0) or c.drawn_kept > drawn_kept_most { return false }
   let patterns = if c.patterns != 0 then c.patterns else c.drawn
   if patterns < 8192 or patterns % 8192 != 0 or (c.drawn != 0 and not is_power(c.drawn)) { return false }
   return match c.board {
@@ -194,6 +194,16 @@ example {
   plain[10] = 5
   read(plain, &c) == none
   c.work == 2048 and c.kept == 0
+  // Half of each memory behind a battery. The two halves are one save.
+  plain[5] = 0
+  plain[10] = 0x66
+  plain[11] = 0x66
+  read(plain, &c) == none
+  c.work == 4096 and c.kept == 4096 and c.drawn == 8192 and c.drawn_kept == 4096
+  memory_of(cartridge = c) == 16384 and length(kept_of(c, stack([u8; 16384]))) == 8192
+  plain[5] = 1
+  plain[10] = 5
+  plain[11] = 0
   plain[6] = 0x20
   read(plain, &c) == Refusal.board
   plain[7] = 9

@@ -28,6 +28,7 @@ export struct Board {
   programs: u32 in 0..=DeckCartridges.chip_most = 0
   patterns_at: u32 in 0..=DeckCartridges.file_most = 0
   patterns: u32 in 0..=DeckCartridges.chip_most = 0
+  patterns_kept: u32 in 0..=DeckCartridges.ram_most = 0              // The last of them, which lie in front of the others.
   ram: u32 in 0..=2 * DeckCartridges.ram_most = 0                    // Bytes of memory for the processor.
   /// Whether the patterns lie in [Chips.memory] and not in [Chips.image].
   draws: bool = false
@@ -73,6 +74,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
     programs = cartridge.programs,
     patterns_at = if cartridge.patterns == 0 then cartridge.work + cartridge.kept else cartridge.patterns_at,
     patterns = if cartridge.patterns == 0 then cartridge.drawn else cartridge.patterns,
+    patterns_kept = cartridge.drawn_kept,
     ram = cartridge.work + cartridge.kept,
     draws = cartridge.patterns == 0,
   )
@@ -94,7 +96,8 @@ positional fn program_at(of: Board, bank: u32 in 0..=0xFFFF, size: u32 in 1..=32
 
 positional fn set_patterns(of: &Board, first: u32 in 0..8, count: u32 in 1..=8, at: u32 in 0..=1 << 20) {
   for i in 0..count {
-    of.pattern_windows[(first + i) & 7] = of.patterns_at + (at + i * pattern_window) % max(of.patterns, 1)
+    of.pattern_windows[(first + i) & 7] = of.patterns_at
+        + (at + i * pattern_window + of.patterns_kept) % max(of.patterns, 1)
   }
 }
 
