@@ -216,6 +216,7 @@ export positional fn linked(
   h.counts_rows = m.tells_memory
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
+  Shell.warn(h.warned)
   Shell.warn(h.rows_counted.used())
   var made: [u8] = ""
   if is_made { made = lasting.copy(h.image) }
