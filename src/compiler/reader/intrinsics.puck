@@ -889,6 +889,8 @@ positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
   let want = if not is_alone then state.want
       else if state.is_placed then Settling.inner_of(&c, state.want)
       else state.ends
+  // The steps from here on are those of the call, not of the argument that was read last.
+  c.draft.node = state.node
   return Natives.made(&c, state.node, own, taken, want)
 }
 
@@ -1071,11 +1073,33 @@ positional fn is_of_type(c: &Writing.Writer, node: u32) -> bool {
   return c.s.kind(of) != .Name or c.draft.find(c.s.name(of, 0)) == nowhere
 }
 
+// Whether the type [node] is one name that no type has and that a local or a constant has.
+positional fn is_value(c: &Writing.Writer, node: u32) -> bool {
+  let whole = c.s.tree.node(node)
+  if c.s.kind(node) != .NamedType or whole.end != sat(whole.first + 1) { return false }
+  let name = c.s.name(node, 0)
+  let means = c.s.called(name).means
+  return means == .constant or (means == .nothing and c.draft.find(name) != nowhere)
+}
+
 // `stack([T; n])`: a view of as many, of which the greatest number has to be known.
 positional fn begins_elements(c: &Writing.Writer, state: &Invoked, type: u32) {
   let node = state.node
   let d = &c.draft
-  let of = Typing.said(&c.s, c.s.first(type), .element)
+  let element = c.s.first(type)
+  // The brackets hold a type, so a value there was meant to fill the elements.
+  if is_value(&c, element) {
+    c.s.tell(
+      .T001,
+      element,
+      "`stack` takes an element type, not a fill value\nhelp: Write a type, as in `stack([u32; 3])`.",
+      "",
+      "",
+    )
+    is_all(&state, c.broken())
+    return
+  }
+  let of = Typing.said(&c.s, element, .element)
   let size = c.s.part(type, 1)
   state.number = 1
   // Of a type that is none the count is read all the same, for what is told of it.

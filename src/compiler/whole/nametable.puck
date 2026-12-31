@@ -386,7 +386,8 @@ positional fn is_type_of(c: &Writing.Writer, home: u32, run: u32) -> bool {
 positional fn mark_part(c: &Writing.Writer, w: &Work, node: u32, nth: u32, home: u32, name: u32) {
   let whole = c.s.tree.node(node)
   let at = sat(whole.first + nth)
-  if at >= whole.end or c.s.tree.tokens.text(at) == "Id" { return }
+  let is_member = at < whole.end and c.s.tree.tokens.text(sat(at - 1)) == "."
+  if not is_member or c.s.tree.tokens.text(at) == "Id" { return }
   put(&w, at, Mark(use = .reads, home = home, name = name, member = c.s.run(c.s.tree.tokens.text(at))))
 }
 

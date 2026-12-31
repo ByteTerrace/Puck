@@ -1,0 +1,82 @@
+/// A head that turns on something else, with barrels that go up and down: that of a gun turret, a tank or a dish.
+module Heads
+import Frames
+import Singles
+
+// Numbers that the original writes out.
+const n0_2: Singles.Single = Singles.of("0.2")
+const n4: Singles.Single = Singles.of("4")
+const n5: Singles.Single = Singles.of("5")
+const n1_25: Singles.Single = Singles.of("1.25")
+
+const zero = Singles.zero
+const still: Singles.Single = Singles.of("0.001")
+
+/// Where a head points, in degrees from straight ahead.
+export struct Head without == { yaw: Singles.Single pitch: Singles.Single }
+export const ahead: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.one)
+
+/// The angle between two ways, and on which side the second one is.
+export positional fn angle_to(from: Frames.Point, to: Frames.Point) -> Singles.Single {
+  let angle = angle_between(from, to)
+  let side = Frames.cross(Frames.Point(x = from.x, y = zero, z = from.z), Frames.Point(x = to.x, y = zero, z = to.z))
+  return if side.y.at_least(zero) then angle else angle.negated()
+}
+positional fn angle_between(from: Frames.Point, to: Frames.Point) -> Singles.Single {
+  return Frames.arc_cosine(Frames.dot(from, to).over(from.length_of().times(to.length_of()))).times(Frames.radian)
+}
+
+/// Turns a head by [fastest] degrees at most toward [to], which is as the head's own craft sees it. [forward] is where
+/// it points at 0, and [base] is what its angles begin from. It answers how far it still was, before that.
+export positional fn turn(
+  h: &Head,
+  to: Frames.Point,
+  forward: Frames.Point,
+  base: Singles.Single,
+  fastest: Singles.Single,
+) -> Singles.Single {
+  let m = stack(Frames.Frame)
+  Frames.set_turn(&m, .x, h.pitch.plus(base))
+  Frames.turn_by(&m, .y, h.yaw)
+  let now = Frames.moved(m, forward)
+  let far = Frames.arc_cosine(Frames.dot(now, to)).times(Frames.radian)
+  if not far.above(still) { return far }
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(Frames.cross(now, to).unit(), if far.above(fastest) then fastest else far, &q)
+  let way = Frames.quat_turned(q, now)
+  let yaw = angle_to(forward, Frames.Point(x = way.x, y = zero, z = way.z))
+  Frames.set_turn(&m, .y, yaw.negated().plus(base))
+  var up = Frames.moved(m, way)
+  up.x = zero
+  h.yaw = yaw.plus(base)
+  let pitch = angle_between(forward, up)
+  h.pitch = (if up.y.at_most(zero) then pitch else pitch.negated()).plus(base)
+  return far
+}
+/// Whether a head has something left to turn, once [turn] says how far.
+export positional fn is_turning(far: Singles.Single) -> bool { return far.above(still) }
+
+/// Where something points once the head has turned it.
+export positional fn look(h: Head, base: Singles.Single, way: Frames.Point) -> Frames.Point {
+  let m = stack(Frames.Frame)
+  Frames.set_turn(&m, .x, h.pitch.plus(base))
+  Frames.turn_by(&m, .y, h.yaw)
+  return Frames.moved(m, way)
+}
+
+/// What the barrels do when they fire: they go back fast and come forth slowly.
+export struct Recoil without == { fired: Singles.Single = Singles.one now: Singles.Single = Singles.zero }
+export positional fn recover(r: &Recoil, time: Singles.Single) {
+  let one = Singles.one
+  let fifth: Singles.Single = n0_2
+  if not r.fired.less(one) { return }
+  r.fired = r.fired.plus(time.times(n4))
+  if r.fired.above(one) {
+    r.fired = one
+    r.now = zero
+  } else if r.fired.less(fifth) {
+    r.now = r.fired.times(n5)
+  } else {
+    r.now = one.minus(r.fired.minus(fifth).times(n1_25))
+  }
+}

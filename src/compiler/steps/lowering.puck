@@ -655,7 +655,7 @@ positional fn construct_from(
     return false
   }
   let leaves = w.goes_out[at] else false
-  let is_soon = leaves and Weaving.goes_soon(&w, at)
+  let is_soon = leaves and (Weaving.goes_soon(&w, at) or ends_turn(&w, at))
   if ways <= 1 or is_soon {
     notes_nest(&w, at, true)
     opens(&w, at, own, begins)
@@ -673,6 +673,64 @@ positional fn construct_from(
   notes_nest(&w, at, true)
   goes_on(&w, closed, 0)
   return true
+}
+
+// At the foot of a loop a normal way and an explicit `continue` can mean the same next turn.
+// Let [Weaving.close_loop] gather them together. Rejoining here first would tag the two ways
+// separately and make every turn decode the tag again. Keep a shared loop test shared.
+positional fn ends_turn(w: &Weaving.Loom, at: u32) -> bool {
+  if not Weaving.join(&w).is_loop { return false }
+  let head = w.heads.get(i64(w.heads.count) - 1) else { return false }
+  if head.test != nowhere { return false }
+  // Draft.again checks the range of a value made in an arm before handing it back.
+  // [go] still runs those steps on each normal way, including the claims that [Asked.traces] writes.
+  let end = Weaving.end_around(&w, at)
+  var next = Weaving.behind(&w, at)
+  while next < end bound greatest(u32) {
+    let step = w.l.body.step(next)
+    if step.op == .again { return step.to == head.step }
+    if step.op != .check or step.asks != .fits or step.to != nowhere or not Weaving.is_proved(&w, next) { return false }
+    next += 1
+  }
+  return false
+}
+
+example {
+  let w = stack(Weaving.Loom)
+  w.joins = Lists.List(memory = stack([Weaving.Join(is_loop = true)]), count = 1)
+  w.heads = Lists.List(memory = stack([Weaving.Head(step = 0)]), count = 1)
+  w.stands_in = stack([0u32, 1])
+  w.l.body.steps = stack([
+    Core.Step(op = .loop, region = 1),
+    Core.Step(op = .choose, region = 2),
+    Core.Step(op = .leave, to = 1),
+    Core.Step(op = .again, to = 0)
+  ])
+  w.l.body.regions = stack([
+    Core.Region(end = 4),
+    Core.Region(owner = 0, first = 1, end = 4),
+    Core.Region(owner = 1, first = 2, end = 3)
+  ])
+  ends_turn(&w, 1)
+  not ends_turn(&w, 0)
+  w.l.body.steps = stack([
+    Core.Step(op = .loop, region = 1),
+    Core.Step(op = .choose, region = 2),
+    Core.Step(op = .leave, to = 1),
+    Core.Step(op = .check, asks = .fits, to = nowhere),
+    Core.Step(op = .again, to = 0)
+  ])
+  w.l.body.regions = stack([
+    Core.Region(end = 5),
+    Core.Region(owner = 0, first = 1, end = 5),
+    Core.Region(owner = 1, first = 2, end = 3)
+  ])
+  not ends_turn(&w, 1)
+  w.l.facts.is_whole = true
+  w.l.facts.outcomes = stack([Proven.Outcome.unreached, .unreached, .unreached, .proved])
+  ends_turn(&w, 1)
+  w.heads = Lists.List(memory = stack([Weaving.Head(step = 0, test = 1)]), count = 1)
+  not ends_turn(&w, 1)
 }
 
 // Whether [own] is `if c then a else b` as a value for a secret `c`, which has both ways to take.

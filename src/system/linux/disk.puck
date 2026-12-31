@@ -29,6 +29,10 @@ foreign sysv "libc.so.6" {
     flags: u32,
   ) -> i32 as "renameat2" version "GLIBC_2.28"
   fn c_link(from: ptr, to: ptr) -> i32 as "link" version "GLIBC_2.2.5"
+  fn c_symlink(target: ptr, path: ptr) -> i32 as "symlink" version "GLIBC_2.2.5"
+  fn c_readlink(path: ptr, to: ptr, room: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+  fn c_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+  fn c_utimensat(folder: i32, path: ptr, times: ptr, flags: i32) -> i32 as "utimensat" version "GLIBC_2.6"
   fn c_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
   fn c_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn c_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
@@ -58,6 +62,11 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  look = look_at,
+  make_link = make_link,
+  read_link = read_link,
+  let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -152,6 +161,11 @@ const no_path: i32 = 0x1000     // AT_EMPTY_PATH
 
 // The parts of `struct statx`, which has the same places for every processor.
 struct Status { more: [u32; 7] mode: u16 mask: u16 inode: u64 size: u64 rest: [u64; 26] }
+const status_user = 5           // of [Status.more], and the group behind it
+const status_changed = 6        // of [Status.rest]: seconds, and the nanoseconds in the low half of the next one
+const status_written = 8
+const status_disk = 11          // The number of its driver, and its own in the high half.
+const statx_basic = 0x7FF
 
 // Has [to] tell of what lies at [name] behind the folder [folder].
 fn look(folder: i32, name: ptr, flags: i32, to: &Status) -> u32 {
@@ -175,6 +189,79 @@ export fn may_run(path: [u8]) -> u32 {
   if own.code != 0 { return own.code }
   if own.value != u32(Services.Kind.file) { return is_directory }
   return at_path(path = path, does = (name) { Services.Answer(code = told(c_access(path = name, mode = x_ok))) }).code
+}
+
+// The two parts of the number of a disk in one of 32 bits, as `stat` gives it.
+positional fn disk_number(parts: u64) -> u32 {
+  let driver: u32 = wrap(u32(parts))
+  let own: u32 = wrap(u32(parts >> 32))
+  return (own & 0xFF) | ((driver & 0xFFF) << 8) | (((own >> 8) & 0xFFF) << 20)
+}
+
+// Who may run a file.
+const all_run: u32 = 0x49
+
+// A time of [Status.rest], in nanoseconds.
+positional fn time_at(status: &Status, at: u32 in 0..25) -> i64 {
+  let seconds: i64 = wrap(status.rest[at])
+  return sat(sat(seconds * 1000000000) + i64(status.rest[at + 1] & greatest(u32)))
+}
+
+export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
+  let own = stack(Status)
+  let flags = if follows then 0 else itself
+  let answer = at_path(path = path, does = (name) {
+    Services.Answer(
+      code = told(c_statx(folder = here, path = name, flags = flags, mask = statx_basic, to = address(own))),
+    )
+  })
+  if answer.code != 0 { return answer.code }
+  to = Services.Seen(
+    kind = kind_from(mode = own.mode),
+    runs = own.mode & s_irwxu & 0x40 != 0,
+    size = own.size,
+    written = time_at(&own, status_written),
+    changed = time_at(&own, status_changed),
+    number = own.inode,
+    disk = disk_number(own.rest[status_disk]),
+    user = own.more[status_user],
+    group = own.more[status_user + 1],
+  )
+  return 0
+}
+
+export fn make_link(path: [u8], target: [u8]) -> u32 {
+  return at_path(path = path, does = (name) {
+    at_path(path = target, does = (goal) { Services.Answer(code = told(c_symlink(target = goal, path = name))) })
+  }).code
+}
+
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
+  let room = stack([u8; longest])
+  let own = at_path(path = path, does = (name) { counted(c_readlink(path = name, to = address(room), room = longest)) })
+  if own.code != 0 { return own }
+  // It says only as much as there is room for.
+  if own.value >= longest { return Services.Answer(code = too_long) }
+  if own.value <= length(to) { Views.copy(to = &to, from = room[0..own.value]) }
+  return own
+}
+
+export fn let_run(path: [u8], runs: bool) -> u32 {
+  let own = stack(Status)
+  return at_path(path = path, does = (name) {
+    let code = look(folder = here, name = name, flags = 0, to = &own)
+    let reads = u32(own.mode) & (s_irusr | s_irgrp | s_iroth)
+    let others = u32(own.mode) & all_rights & ~all_run
+    let mode = others | (if runs then reads >> 2 else 0)
+    Services.Answer(code = if code != 0 then code else told(c_chmod(path = name, mode = mode)))
+  }).code
+}
+
+/// Whoever may write to the file or owns it can do this.
+export fn renew(path: [u8]) -> u32 {
+  return at_path(path = path, does = (name) {
+    Services.Answer(code = told(c_utimensat(folder = here, path = name, times = null, flags = 0)))
+  }).code
 }
 
 // ---- Files
@@ -328,11 +415,17 @@ fn renamed(from: ptr, to: ptr) -> Services.Answer {
 }
 
 // Not every disk can refuse a name that is taken (RENAME_NOREPLACE). There a second name for the file does it, which is
-// made in one step too, and only where nothing is.
+// made in one step too, and only where nothing is. A folder can have no second name, and needs none: another one takes
+// only the place of an empty one, and never that of a file.
 fn named(from: ptr, to: ptr) -> Services.Answer {
   let code = told(c_renameat2(from_folder = here, from = from, to_folder = here, to = to, flags = rename_noreplace))
   if code == 0 { return Services.Answer(value = 1) }
   if code != invalid and code != no_such_call { return Services.Answer(code = code) }
+  let folder = c_opendir(path = from)
+  if folder != null {
+    let _ = c_closedir(folder = folder)
+    return renamed(from = from, to = to)
+  }
   let linked = told(c_link(from = from, to = to))
   if linked != 0 { return Services.Answer(code = if linked == not_permitted then not_supported else linked) }
   return Services.Answer(code = told(c_unlink(path = from)), value = 1)

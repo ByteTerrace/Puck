@@ -1,0 +1,1801 @@
+/// Holds the two ways in which [Interpreter] runs code against each other: the entries that [Runcode] makes of a
+/// function, and its steps one by one as the module has them. Both have to give the same, leave the same memory, and
+/// stop for the same reason at the same step with the same number of steps left. Nothing but tests stands here.
+module InterpreterTrials
+import Arenas
+import Interpreter
+import Pir
+import PirText
+import Runcode
+import RunTrials
+import SplitMix64
+import Supplies
+import Texts
+
+const base: u64 = 4096
+const memory_bytes: u32 = 256
+
+// How a run ended. [plain] is no part of what has to be the same.
+struct Ended {
+  stop: Interpreter.Stop = .unknown
+  step: u32 = 0
+  left: u64 = 0
+  count: u64 = 0
+  gives: [u128; 12]
+  look: u32 = 0
+  how: Runcode.How = .stays
+  target: u32 = 0
+  many: u16 = 0
+  entries: u64 = 0
+  bytes: u64 = 0
+  plain: u64 = 0
+  suspended_at: u32? = none
+  // How many bytes lie from the address that it gave first to the end of a buffer or table, if it gave one.
+  room: u64? = none
+}
+
+positional fn ran(
+  m: &Pir.Module,
+  memory: &[u8],
+  given: [u128],
+  left: u64,
+  plain: bool,
+  from: &Arenas.Arena,
+  to: &Ended,
+) {
+  let r = stack(Interpreter.Run)
+  to.stop = .unknown
+  r.same_everywhere = true
+  r.module = m
+  r.memory = memory
+  r.base = base
+  r.left = left
+  r.only_plain = plain
+  if not r.open(from = &from.source) { return }
+  let count: u32 = length(given) else { return }
+  let own = r.arguments(count, &from.source) else { return }
+  for k in 0..length(own) { own[k] = given[k] else { return } }
+  to.stop = r.enter(0, &from.source)
+  if to.stop == .none { to.stop = r.go(&from.source) }
+  to.step = r.step
+  to.left = r.left
+  to.plain = r.plain
+  to.suspended_at = if r.frames.count > 1 then r.frames.memory[0].at else none
+  let size_of_main = &r.sizes[0] else { return }
+  if let entry = &size_of_main.made.code[to.look] {
+    to.how = entry.how
+    to.target = entry.to
+    to.many = entry.many
+  }
+  to.entries = length(size_of_main.made.steps)
+  to.bytes = to.entries * size(Runcode.Code)
+  let gives = r.handed()
+  to.count = length(gives)
+  if hands_over(to.stop) and length(gives) > length(to.gives) { to.stop = .unknown }
+  for k in 0..length(to.gives) { to.gives[k] = gives[k] else 0 }
+  if to.stop == .done {
+    if let left_there = r.left_behind(0, wrap(u64(to.gives[0]))) { to.room = length(left_there) }
+  }
+}
+
+// Reads [source] into [m]. The verifier has to take it too, but for one that begins with a remark: a divisor or a shift
+// that nothing proves goes both ways as well, and there a run has to stop.
+positional fn is_read(source: [u8], m: &Pir.Module, from: &Arenas.Arena) -> bool {
+  if not Texts.starts_with(text = source, front = "#") { return RunTrials.read(source, &m, &from) == .same }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return PirText.read(source = source, to = &m, told = &told, from = &from.source)
+}
+
+// Runs [source] both ways with the numbers [given] and [left] steps, and says in [to] how the entries ended. Returns
+// whether both ways did the same. A source that is not right is told too: it would compare nothing.
+positional fn both(source: [u8], given: [u128], left: u64, to: &Ended) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let m = stack(Pir.Module)
+  if not is_read(source, &m, &from) { return false }
+  let memory = stack([u8; memory_bytes])
+  let other = stack([u8; memory_bytes])
+  // A pure function cannot read the bytes. Leave both rows zeroed and still compare them after the calls.
+  let main = m.functions.get(0) else { return false }
+  if main.effect != .pure {
+    for k in 0..memory_bytes {
+      memory[k] = wrap(u8(SplitMix64.at(seed = 7, index = k)))
+      other[k] = memory[k]
+    }
+  }
+  let plain = stack(Ended)
+  ran(&m, &memory, given, left, false, &from, &to)
+  ran(&m, &other, given, left, true, &from, &plain)
+  return to.stop != .unknown
+      and to.stop != .full
+      and to.stop == plain.stop
+      and to.step == plain.step
+      and to.left == plain.left
+      and (not hands_over(to.stop) or (to.count == plain.count and to.gives == plain.gives))
+      and to.room == plain.room
+      and memory == other
+}
+
+// Whether a run that stops so says something by [Interpreter.handed]. Otherwise what lies there is left over.
+positional fn hands_over(stop: Interpreter.Stop) -> bool {
+  return stop == .done or stop == .refused or stop == .asks_call or stop == .asks_pointer or stop == .asks_split
+}
+
+// Whether [source] stops both ways alike at its step [step], since that has no result.
+positional fn refuses(source: [u8], given: [u128], step: u32) -> bool {
+  let to = stack(Ended)
+  return both(source, given, 1000, &to) and to.stop == .refused and to.step == step
+}
+
+// Whether it comes to its end with [gives] first, and no step went the other way.
+positional fn gives(source: [u8], given: [u128], number: u128) -> bool {
+  let to = stack(Ended)
+  return both(source, given, 1000, &to) and to.stop == .done and to.gives[0] == number and to.plain == 1
+}
+
+// A trial with the wrong number of arguments compares no results.
+example { not both(trades, [1], 100, &stack(Ended)) }
+
+// A claim, the index that rests on it and the load there are one entry. Its claim fails in the middle of a run, behind a
+// store that stays made, and the load behind it is not done.
+const claims_and_loads: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %i: u64, %n: u64) -> (u32) effect sim {
+  %seven = const u32 7
+  store %seven, %m + 128
+  %k = prove %i, 0, 15 at most %n less 1
+  %p = index %m, %k, 4
+  %x = load u32, %p + 0
+  store %x, %m + 132
+  return %x
+}
+"""
+
+example {
+  refuses(claims_and_loads, [base, 3, 3], 2)
+  refuses(claims_and_loads, [base, 16, 100], 2)
+  refuses(claims_and_loads, [base, 0, 0], 2)
+  let to = stack(Ended)
+  both(claims_and_loads, [base, 2, 3], 1000, &to) and to.stop == .done
+  to.entries == 4 and to.bytes == 128 and to.plain == 1
+}
+
+// Each way that the entries of a loop, a branch and a call can go, with every number of steps: a run that is given up
+// stands at the same step with the same memory, whether or not a straight run was begun.
+const loops_and_calls: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %a: u64, %b: u64) -> (u64, u64, u64) effect sim {
+  %one = const u64 1
+  %zero = const u64 0
+  %x, %y, %z = loop %i bound 9 carry(%s: u64 = %a, %t: u64 = %b, %u: u64 = %zero) -> (u64, u64, u64) {
+    %w = add.wrap %s, %t
+    %c = lt %w, %t
+    %v = if %c -> (u64) {
+      %d = call @twice(%w) -> (u64)
+      yield %d
+    } else {
+      %e = xor %w, %one
+      yield %e
+    }
+    %at = and %u, %one
+    %p = index %m, %at, 8
+    store %v, %p + 0
+    %next = add.wrap %u, %one
+    %more = lt %next, %b
+    next %t, %v, %next while %more
+  }
+  return %x, %y, %z
+}
+
+fn @twice(%x: u64) -> (u64) effect pure {
+  %one = const u64 1
+  %y = shl.wrap %x, %one
+  return %y
+}
+"""
+
+property(a: u64, b: u64, small: bool, left: u32 in 0..=160) {
+  let to = stack(Ended)
+  both(loops_and_calls, [base, a, if small then b % 12 else b], left, &to)
+}
+
+// A buffer ends where the run made it end: at its number, or at the length that was worked out. The call makes a longer
+// one in the same step, which says nothing of the one that is left.
+const leaves_buffers: [u8] = """
+module m
+
+fn @main(%which: u64, %n: u64, %inner: u64) -> (ptr) effect sim depth 2 calls 8 {
+  %zero = const u64 0
+  %fixed = stack 20
+  %k = prove %n, 0, 40
+  %worked = stack 40, %k
+  %deeper = ne %inner, %zero
+  if %deeper {
+    %ignored = call @main(%which, %inner, %zero) -> (ptr)
+    yield
+  } else {
+    yield
+  }
+  %is_fixed = eq %which, %zero
+  %from = select %is_fixed, %fixed, %worked
+  return %from
+}
+"""
+
+positional fn leaves(given: [u128], room: u64?) -> bool {
+  let to = stack(Ended)
+  return both(leaves_buffers, given, 1000, &to) and to.stop == .done and to.room == room
+}
+
+example {
+  leaves([0, 7, 0], 20)
+  leaves([1, 7, 0], 7)
+  leaves([1, 40, 0], 40)
+  leaves([1, 0, 0], none)
+  leaves([1, 7, 33], 7)
+}
+
+// Two numbers that a loop carries trade places in each turn, so neither can be made where the other still lies.
+const trades: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64, %n: u64) -> (u64, u64, u64) effect pure {
+  %one = const u64 1
+  %zero = const u64 0
+  %x, %y, %z = loop bound 100 carry(%s: u64 = %a, %t: u64 = %b, %k: u64 = %zero) -> (u64, u64, u64) {
+    %next = add %k, %one
+    %more = lt %next, %n
+    next %t, %s, %next while %more
+  }
+  return %x, %y, %z
+}
+"""
+
+example { gives(trades, [5, 8, 1], 8) and gives(trades, [5, 8, 2], 5) and gives(trades, [5, 8, 7], 8) }
+
+// A loop that claims to end by itself is stopped in front of the turn past its bound, and any other just ends there.
+const ends_itself: [u8] = """
+module m
+
+fn @main(%n: u32) -> (u32) effect pure {
+  %one = const u32 1
+  %zero = const u32 0
+  %x = loop bound 4 ends carry(%k: u32 = %zero) -> (u32) {
+    %next = add %k, %one
+    %more = lt %next, %n
+    next %next while %more
+  }
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(ends_itself, [4], 1000, &to) and to.stop == .done and to.gives[0] == 4
+  both(ends_itself, [5], 1000, &to) and to.stop == .endless
+  for left in 0..17 { both(ends_itself, [4], left, &to) }
+}
+
+// Numbers with a sign in less than a word: a sum that passes an end, and a comparison across zero.
+const signs: [u8] = """
+module m
+
+fn @main(%a: i32, %b: i32) -> (i32, i64, bool) effect pure {
+  %s = add %a, %b
+  %w = convert i64, %s
+  %c = lt %s, %a
+  return %s, %w, %c
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(signs, [0xFFFFFFFE, 1], 1000, &to) and to.stop == .done
+  to.gives[0] == 0xFFFFFFFF and to.gives[1] == 0xFFFFFFFFFFFFFFFF and to.gives[2] == 0
+  refuses(signs, [0x7FFFFFFF, 1], 0) and refuses(signs, [0x80000000, 0xFFFFFFFF], 0)
+}
+
+// A loop that only the number of its turns ends, which sets the bit of each word that is not 0. The claim of the count
+// has the slot of the count itself, and the bits so far are made where the next turn has them.
+const gathers_bits: [u8] = """
+module m
+
+fn @main(%a: ptr, %x: u32) -> (u32) effect sim {
+  %zero = const u32 0
+  %all = loop %i bound 8 carry(%s: u32 = %x) -> (u32) {
+    %p = index %a, %i, 4
+    %v = load u32, %p + 0
+    %one = const u32 1
+    %is = ne %v, %zero
+    %k = prove %i, 0, 7
+    %bit = shl.wrap %one, %k
+    %c = select %is, %bit, %zero
+    %t = or %s, %c
+    next %t
+  }
+  return %all
+}
+"""
+
+example { gives(gathers_bits, [base, 0], 255) and gives(gathers_bits, [base, 256], 511) }
+
+// What a claim gives of a constant is that constant, whose slot is known last of all.
+const claims_a_constant: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32, u64) effect pure {
+  %five = const u32 5
+  %k = prove %five, 0, 7
+  %w = convert u64, %k
+  %y = add.wrap %x, %k
+  return %y, %w
+}
+"""
+
+example { gives(claims_a_constant, [100], 105) }
+
+// The entries of one step more or less, for each width: a load behind an index, with a claim in front of it or without,
+// and the claim with the index alone. [kind] and [each] say the width, and [claims] whether there is a claim.
+positional fn element(room: &Supplies.Supply, kind: [u8], each: [u8], claims: bool, loads: bool) -> [u8] {
+  return room.joined([
+    "module m\n\nfn @main(%m: ptr, %i: u64, %n: u64) -> (", if loads then kind else "ptr",
+    ") effect sim {\n  %seven = const u32 7\n  store %seven, %m + 128\n",
+    if claims then "  %k = prove %i, 0, 15 at most %n less 1\n" else "  %k = offset %m + 0\n",
+    if claims then "  %p = index %m, %k, " else "  %p = index %k, %i, ", each,
+    if loads then "\n  %x = load " else "\n  return %p\n}\n", if loads then kind else "",
+    if loads then ", %p + 0\n  return %x\n}\n" else ""
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let names: [[u8]] = ["u8", "u16", "u32", "u64"]
+  let sizes: [[u8]] = ["1", "2", "4", "8"]
+  let to = stack(Ended)
+  for k in 0..4 {
+    let source = element(&room, names[k], sizes[k], true, true)
+    // In time, past the number it is below, and past the most that it says it is.
+    both(source, [base, 5, 6], 1000, &to) and to.stop == .done and to.plain == 1
+    refuses(source, [base, 5, 5], 2) and refuses(source, [base, 16, 99], 2)
+    // Memory that is not there is met at the load, with the claim and the index behind the run.
+    let free = element(&room, names[k], sizes[k], false, true)
+    both(free, [base, 5, 0], 1000, &to) and to.stop == .done and to.plain == 1
+    both(free, [base, 1 << 20, 0], 1000, &to) and to.stop == .astray and to.step == 4
+  }
+  let place = element(&room, "u32", "4", true, false)
+  gives(place, [base, 5, 6], base + 20)
+  refuses(place, [base, 5, 5], 2) and refuses(place, [base, 16, 99], 2)
+}
+
+// ---- One step
+
+// Positions in [kinds] for the scalar examples below.
+const word: u32 = 4
+const signed_word: u32 = 5
+const long: u32 = 6
+const signed_long: u32 = 7
+const double_word: u32 = 8
+const fixed: u32 = 10
+
+// A step, and two of [kinds] with which it stands: that of what it takes, and of what a cast gives.
+//
+// What it takes and gives: two numbers of a type and one like them, the answer to a question of two, one of one,
+// one of three, or a number of another type.
+enum Shape: u8 { two = 0 asks = 1 one = 2 three = 3 cast = 4 }
+positional struct Tried { text: [u8] shape: Shape from: u32 = word to: u32 = long }
+
+const steps: [Tried] = [
+  ("add", .two), ("add.wrap", .two), ("add.sat", .two), ("sub", .two), ("sub.wrap", .two), ("sub.sat", .two),
+  ("mul", .two), ("mul.wrap", .two), ("mul.sat", .two), ("div", .two), ("rem", .two), ("min", .two), ("max", .two),
+  ("and", .two), ("or", .two), ("xor", .two), ("shl", .two), ("shl.wrap", .two), ("shr", .two), ("rotl", .two),
+  ("rotr", .two), ("eq", .asks), ("ne", .asks), ("lt", .asks), ("le", .asks), ("gt", .asks), ("ge", .asks),
+  ("not", .one), ("neg", .one, signed_word), ("abs", .one, signed_word), ("popcount", .one), ("lzcnt", .one),
+  ("tzcnt", .one), ("bswap", .one), ("isqrt", .one, long), ("clamp", .three), ("convert", .cast),
+  ("wrap", .cast, long, word), ("narrow", .cast, long, word), ("raw", .cast, signed_long, fixed),
+  ("mul.wide", .cast, long, double_word)
+]
+const kinds: [[u8]] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "fixed64", "unit64"]
+const widths: [u32] = [8, 8, 16, 16, 32, 32, 64, 64, 128, 128, 64, 64]
+const lanes_of: [[u8]] = ["", "x2", "x3", "x4"]
+
+positional fn typed(room: &Supplies.Supply, kind: u32, lanes: u32) -> [u8] {
+  let name = kinds[kind] else ""
+  let many = lanes_of[lanes - 1] else ""
+  return room.joined([name, many])
+}
+
+positional fn one_step(room: &Supplies.Supply, which: Tried, from: u32, to: u32, lanes: u32) -> [u8] {
+  let type = typed(&room, from, lanes)
+  let other = typed(&room, to, lanes)
+  let gives = if which.shape == .asks then "bool" else if which.shape == .cast then other else type
+  let is_wide = which.text == "mul.wide"
+  // The first ten kinds are whole numbers.
+  let is_claim = from < 10
+      and (which.text == "div"
+          or which.text == "rem"
+          or which.text == "shl"
+          or which.text == "shl.wrap"
+          or which.text == "shr")
+  return room.joined([
+    if is_claim then "# unproved\n" else "", "module m\n\nfn @main(%a: ", type, ", %b: ", type, ", %c: ", type,
+    ") -> (", gives, ") effect pure {\n  %d = ", which.text,
+    if which.shape == .cast and not is_wide then room.joined([" ", other]) else "",
+    if which.shape == .cast and not is_wide then ", %a" else " %a",
+    if which.shape == .two or which.shape == .asks or which.shape == .three or is_wide then ", %b" else "",
+    if which.shape == .three then ", %c" else "", "\n  return %d\n}\n"
+  ])
+}
+
+// A number of so many bits, often one at an end of a type or next to one.
+positional fn drawn(width: u32 in 1..=128, draw: u64) -> u128 {
+  let top = 1u128 << (width - 1)
+  let ends = stack([0u128, 1, 2, top, wrap(top - 1), wrap(top + 1), greatest(u128), greatest(u128) - 1, draw % 130])
+  let wide = (u128(SplitMix64.at(seed = draw, index = 1)) << 64) | draw
+  let one = ends[(draw >> 32) % 14] else wide
+  return one & (greatest(u128) >> (128 - width))
+}
+
+// What an entry gives for a step is what the evaluator says, of each kind and up to four lanes, and it stops where that
+// has no answer. A step that no such type has is none, and the example behind this says that each step has one.
+property(nth: u32 in 0..length(steps), from: u32 in 0..12, to: u32 in 0..12, lanes: u32 in 1..=4, seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let source = one_step(&room, steps[nth], from, to, lanes)
+  if not is_there(source) { return true }
+  let given = stack([u128; 12])
+  for k: u32 in 0..3 * lanes {
+    given[k] = drawn(clamp(widths[from], 1, 128), SplitMix64.at(seed = seed, index = k)) else { break }
+  }
+  let ended = stack(Ended)
+  both(source, given[0..3 * lanes], 100, &ended)
+}
+
+positional fn is_there(source: [u8]) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  return is_read(source, &m, &from)
+}
+
+// Run every step with a type it accepts, even where the property above draws only types it cannot use.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for one in steps {
+    let source = one_step(&room, one, one.from, one.to, 1)
+    let to = stack(Ended)
+    both(source, [3, 1, 5], 100, &to) and to.stop == .done
+  }
+}
+
+// A branch and the end of a turn ask the question in front of them themselves, and turn it round for a `not`.
+positional fn asking(room: &Supplies.Supply, kind: [u8], question: [u8], turned: bool) -> [u8] {
+  return room.joined([
+    "module m\n\nfn @main(%a: ", kind, ", %b: ", kind, ") -> (u32, u32) effect pure {\n",
+    "  %one = const u32 1\n  %two = const u32 2\n  %zero = const u32 0\n  %q = ", question, " %a, %b\n",
+    if turned then "  %c = not %q\n" else "",
+    if turned then "  %x = if %c -> (u32) {\n" else "  %x = if %q -> (u32) {\n",
+    "    yield %one\n  } else {\n    yield %two\n  }\n",
+    "  %y = loop bound 3 carry(%s: u32 = %zero) -> (u32) {\n    %t = add %s, %one\n    %r = ", question, " %a, %b\n",
+    "    next %t while %r\n  }\n  return %x, %y\n}\n"
+  ])
+}
+
+property(nth: u32 in 0..6, kind: u32 in 0..8, turned: bool, same: bool, seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let questions: [[u8]] = ["eq", "ne", "lt", "le", "gt", "ge"]
+  let a = drawn(clamp(widths[kind], 1, 128), SplitMix64.at(seed = seed, index = 0))
+  let b = if same then a else drawn(clamp(widths[kind], 1, 128), SplitMix64.at(seed = seed, index = 1))
+  let ended = stack(Ended)
+  both(asking(&room, kinds[kind], questions[nth], turned), [a, b], 100, &ended)
+  ended.stop == .done and ended.plain == 1
+}
+
+// A row of numbers is read and written whole. The last place at which it fits is 16 bytes in front of the end, and one
+// that leaves its memory writes none of its numbers.
+const rows_of_four: [u8] = """
+module m
+
+fn @main(%m: ptr, %i: u64) -> (u32) effect sim {
+  %v = load u32x4, %m + 16
+  %p = index %m, %i, 4
+  store %v, %p + 0
+  %x = extract %v, 3
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  is_there(rows_of_four)
+  both(rows_of_four, [base, 60], 100, &to)
+  to.stop == .done
+  to.plain == 1
+  both(rows_of_four, [base, 61], 100, &to) and to.stop == .astray and to.step == 2
+}
+
+// A sum of vectors that is refused in its second lane is told with its operands as they were, though the sum is what the
+// next turn gets in their place.
+const sums_of_two: [u8] = """
+module m
+
+fn @main(%a: u32x2, %b: u32x2) -> (u32x2) effect pure {
+  %x = loop bound 3 carry(%s: u32x2 = %a) -> (u32x2) {
+    %t = add %s, %b
+    next %t
+  }
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(sums_of_two, [1, 2, 3, 4], 100, &to) and to.stop == .done and to.gives[0] == 10 and to.gives[1] == 14
+  both(sums_of_two, [1, 2, 3, greatest(u32)], 100, &to) and to.stop == .refused and to.gives[0] == 1
+}
+
+// Seven numbers that a loop carries move on by one place in each turn, so six of them wait elsewhere. The call and the
+// constant in front of the turn leave no room for them where the pairs of the copy lie, so the list of these moves.
+const seven_in_turn: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %f: u64, %g: u64) -> (u64, u64, u64, u64) effect pure {
+  %r0, %r1, %r2, %r3, %r4, %r5, %r6 = loop bound 3 carry(%p0: u64 = %a, %p1: u64 = %b, %p2: u64 = %c, %p3: u64 = %d, %p4: u64 = %e, %p5: u64 = %f, %p6: u64 = %g) -> (u64, u64, u64, u64, u64, u64, u64) {
+    %h = call @both(%p0, %p1) -> (u64)
+    %k = const u64 77
+    %z = xor %h, %k
+    next %p6, %p0, %p1, %p2, %p3, %p4, %p5
+  }
+  return %r1, %r3, %r5, %r6
+}
+
+fn @both(%x: u64, %y: u64) -> (u64) effect pure {
+  %s = add.wrap %x, %y
+  return %s
+}
+"""
+
+example {
+  // Three turns hand on three times, so each place has the number of three places before it.
+  let to = stack(Ended)
+  both(seven_in_turn, [10, 11, 12, 13, 14, 15, 16], 1000, &to) and to.stop == .done
+  to.gives[0] == 15 and to.gives[1] == 10 and to.gives[2] == 12 and to.gives[3] == 13
+}
+
+// These steps move bits, but [Interpreter.Run.same_everywhere] asks about their result too.
+const chosen_float: [u8] = """
+module m
+fn @main(%yes: bool, %a: float32, %b: float32) -> (float32) effect floats {
+  %x = select %yes, %a, %b
+  return %x
+}
+"""
+const one_float: [u8] = """
+module m
+fn @main(%v: float32x2) -> (float32) effect floats {
+  %x = extract %v, 1
+  return %x
+}
+"""
+const two_floats: [u8] = """
+module m
+fn @main(%v: float32x2, %a: float32) -> (float32x2) effect floats {
+  %x = insert %v, 1, %a
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let nan: u128 = 0x7FC00001
+  both(chosen_float, [1, nan, 0], 100, &to) and to.stop == .unsettled
+  both(chosen_float, [0, nan, 0], 100, &to) and to.stop == .done
+  both(one_float, [0, nan], 100, &to) and to.stop == .unsettled
+  both(two_floats, [0, 0, nan], 100, &to) and to.stop == .unsettled
+}
+
+// The least signed word is outside fixed64, even where only its bits are asked for.
+const fixed_bits: [u8] = """
+module m
+fn @main(%x: fixed64) -> (i64) effect pure {
+  %y = raw i64, %x
+  return %y
+}
+"""
+
+example {
+  let to = stack(Ended)
+  refuses(fixed_bits, [1 << 63], 0)
+  both(fixed_bits, [(1 << 63) + 1], 100, &to) and to.stop == .done and to.gives[0] == (1 << 63) + 1
+}
+
+// A whole buffer, then one whose unused bytes must show that they were not cleared.
+const two_buffers: [u8] = """
+module m
+fn @main(%used: u64) -> (u64, u64) effect sim {
+  %a = stack 9
+  %b = stack 8, %used
+  %x = load u64, %a + 1
+  %y = load u64, %b + 0
+  return %x, %y
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(two_buffers, [3], 5, &to) and to.stop == .done
+  to.gives[0] == 0 and to.gives[1] == 0xCDCDCDCDCD000000
+  to.plain == 1 and to.entries == 5 and to.bytes == 160
+  both(two_buffers, [8], 5, &to) and to.stop == .done and to.gives[1] == 0
+  both(two_buffers, [9], 5, &to) and to.stop == .astray and to.step == 1 and to.left == 3
+}
+
+// The reference must judge the first unrepresentable quotient, remainder and shift, even for a wrapping shift.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for op in stack([Tried("div", .two), Tried("rem", .two)]) {
+    let source = one_step(&room, op, signed_long, signed_long, 1)
+    refuses(source, [1 << 63, greatest(u64), 0], 0)
+    refuses(source, [1, 0, 0], 0)
+  }
+  for op in stack([Tried("shl.wrap", .two), Tried("shr", .two)]) {
+    let source = one_step(&room, op, double_word, double_word, 1)
+    refuses(source, [1, 128, 0], 0)
+    refuses(source, [1, 1 << 64, 0], 0)
+    let to = stack(Ended)
+    both(source, [1, 127, 0], 100, &to) and to.stop == .done and to.plain == 1
+  }
+  let high = u128(greatest(i64))
+  let low = high + 2
+  let plus = one_step(&room, Tried("add", .two), fixed, fixed, 1)
+  let minus = one_step(&room, Tried("sub", .two), fixed, fixed, 1)
+  gives(plus, [high, 1, 0], high) and gives(minus, [low, 1, 0], low)
+  refuses(plus, [high + 1, high, 0], 0)
+  // The missing fixed64 bit pattern in the second operand saturates like Evaluator.one.
+  gives(plus, [0, high + 1, 0], low)
+  gives(minus, [0, high + 1, 0], high)
+}
+
+// A bool byte other than 0 or 1 in memory still masks to its low bit on plain, indexed and fused loads.
+const bool_from_memory: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %i: u64, %n: u64) -> (bool, bool, bool, u32) effect sim {
+  %two = const u8 2
+  %three = const u8 3
+  %fe = const u8 254
+  %ff = const u8 255
+  store %two, %m + 0
+  store %three, %m + 1
+  store %fe, %m + 2
+  store %ff, %m + 3
+  %k = prove %i, 0, 3 at most %n less 1
+  %p = index %m, %k, 1
+  %a = load bool, %p + 0
+  %b = load bool, %m + 2
+  %c = not %a
+  %one = const u32 1
+  %zero = const u32 0
+  %d = if %a -> (u32) {
+    yield %one
+  } else {
+    yield %zero
+  }
+  return %a, %b, %c, %d
+}
+"""
+
+example {
+  let to = stack(Ended)
+  for i in 0..4u128 { both(bool_from_memory, [base, i, 4], 100, &to) and to.stop == .done }
+  both(bool_from_memory, [base, 0, 4], 100, &to) and to.gives[0] == 0 and to.gives[1] == 0 and to.gives[3] == 0
+  both(bool_from_memory, [base, 1, 4], 100, &to) and to.gives[0] == 1 and to.gives[3] == 1
+  both(bool_from_memory, [base, 2, 4], 100, &to) and to.gives[0] == 0 and to.gives[2] == 1
+  both(bool_from_memory, [base, 3, 4], 100, &to) and to.gives[0] == 1 and to.gives[2] == 0
+}
+
+// Signed division by -1 succeeds away from MIN, fails at MIN for every width, and negative shifts always refuse.
+const narrow_signed_limits: [u8] = """
+# unproved
+module m
+
+fn @main(%a: i8, %b: i8) -> (i8, i8, i8) effect pure {
+  %q = div %a, %b
+  %r = rem %a, %b
+  %n = neg %a
+  return %q, %r, %n
+}
+"""
+
+const negative_shift: [u8] = """
+# unproved
+module m
+
+fn @main(%a: i32, %b: i32) -> (i32, i32) effect pure {
+  %u = shl.wrap %a, %b
+  %d = shr %a, %b
+  return %u, %d
+}
+"""
+
+const fixed32_bits: [u8] = """
+module m
+
+fn @main(%x: fixed32) -> (i32) effect pure {
+  %y = raw i32, %x
+  return %y
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(narrow_signed_limits, [10, 0xFF], 100, &to) and to.stop == .done and to.gives[0] == 0xF6
+  refuses(narrow_signed_limits, [0x80, 0xFF], 0)
+  refuses(narrow_signed_limits, [0x80, 2], 2)
+  refuses(negative_shift, [1, 0xFFFFFFFF], 0)
+  refuses(negative_shift, [1, 32], 0)
+  both(negative_shift, [0x80000000, 31], 100, &to) and to.stop == .done
+  refuses(fixed32_bits, [0x80000000], 0)
+  both(fixed32_bits, [0x80000001], 100, &to) and to.stop == .done and to.gives[0] == 0x80000001
+}
+
+// 128-bit values across two slots: arithmetic, clamp, load, store, widen, wrap and prove.
+const wide_slots: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %a: u128, %b: u128, %c: i64) -> (u128, i128, u32) effect sim {
+  store %a, %m + 0
+  %loaded = load u128, %m + 0
+  %sum = add.wrap %loaded, %b
+  %clamped = clamp %sum, %a, %b
+  %wide = convert i128, %c
+  %neg = sub.wrap %wide, %wide
+  %cut = wrap u32, %clamped
+  return %clamped, %neg, %cut
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big: u128 = (u128(0x123456789ABCDEF0) << 64) | 0xFEDCBA9876543210
+  let hi: u128 = (u128(0x7FFFFFFFFFFFFFFF) << 64) | greatest(u64)
+  both(wide_slots, [base, big, hi, 1 << 63], 100, &to) and to.stop == .done and to.plain == 1
+  both(wide_slots, [base, hi, big, 0], 100, &to) and to.stop == .done
+}
+
+// A zero-word callee, a call through a pointer returning to its caller, a duplicate overwritten source in a turn,
+// and exact step counts at every budget across constants, stays and cycle calls.
+const calls_and_empty: [u8] = """
+module m
+
+fn @main(%x: u64) -> (u64) effect node {
+  call @empty()
+  %f = address @bump
+  %a = callptr puck %f(%x) -> (u64)
+  %b = call @cycled(%a) -> (u64)
+  %s = wrap i64, %b
+  %c = abs %s
+  %u = wrap u64, %c
+  return %u
+}
+
+fn @empty() -> () effect pure {
+  return
+}
+
+fn @bump(%x: u64) -> (u64) effect pure {
+  %one = const u64 1
+  %y = add.wrap %x, %one
+  return %y
+}
+
+fn @cycled(%x: u64) -> (u64) effect pure depth 4 calls 8 {
+  %y = call @bump(%x) -> (u64)
+  return %y
+}
+"""
+
+const duplicate_turn: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64) -> (u64, u64, u64) effect pure {
+  %x, %y, %z = loop bound 3 carry(%p: u64 = %a, %q: u64 = %b, %r: u64 = %a) -> (u64, u64, u64) {
+    next %q, %p, %p
+  }
+  return %x, %y, %z
+}
+"""
+
+const clamp_in_place: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64, %c: u64) -> (u64) effect pure {
+  %r = loop bound 3 carry(%s: u64 = %c) -> (u64) {
+    %t = clamp %a, %b, %s
+    next %t
+  }
+  return %r
+}
+"""
+
+// A standalone order claim must run in the fast loop at x == y - c and refuse x > y - c or y < c.
+const order_claim: [u8] = """
+module m
+
+fn @main(%x: u64, %y: u64) -> (u64) effect pure {
+  %k = prove %x, 0, 100 at most %y less 3
+  return %k
+}
+"""
+
+example {
+  let to = stack(Ended)
+  for left in stack([0u64, 1, 2, 3, 5, 8, 12, 16]) { both(calls_and_empty, [41], left, &to) }
+  both(calls_and_empty, [41], 100, &to) and to.stop == .done and to.gives[0] == 43
+  both(duplicate_turn, [10, 20], 100, &to) and to.stop == .done
+  to.gives[0] == 20 and to.gives[1] == 10 and to.gives[2] == 10
+  both(clamp_in_place, [50, 10, 30], 100, &to) and to.stop == .done and to.gives[0] == 30
+  both(clamp_in_place, [5, 10, 30], 100, &to) and to.stop == .done and to.gives[0] == 10
+  both(order_claim, [7, 10], 100, &to) and to.stop == .done and to.gives[0] == 7 and to.plain == 1
+  refuses(order_claim, [8, 10], 0)
+  refuses(order_claim, [0, 2], 0)
+  refuses(order_claim, [101, 200], 0)
+}
+
+// Random small functions with loops, rotations, branches, calls and memory match the reference at every budget.
+positional fn random_function(room: &Supplies.Supply, seed: u64) -> [u8] {
+  let ops: [[u8]] = ["add.wrap", "sub.wrap", "mul.wrap", "xor", "and", "or"]
+  let cmps: [[u8]] = ["eq", "ne", "lt", "le", "gt", "ge"]
+  let op1 = ops[SplitMix64.at(seed = seed, index = 0) % length(ops)]
+  let op2 = ops[SplitMix64.at(seed = seed, index = 1) % length(ops)]
+  let cmp = cmps[SplitMix64.at(seed = seed, index = 2) % length(cmps)]
+  let rot = SplitMix64.at(seed = seed, index = 3) % 3
+  let turn = if rot == 0 then "%t, %u, %v" else if rot == 1 then "%u, %v, %t" else "%v, %t, %v"
+  let lim = room.decimal(1 + SplitMix64.at(seed = seed, index = 4) % 5)
+  let k = room.decimal(1 + SplitMix64.at(seed = seed, index = 5) % 7)
+  return room.joined([
+    "module m\n\nfn @main(%m: ptr 256, %a: u64, %b: u64, %c: u64) -> (u64, u64, u64) effect sim {\n",
+    "  %k = const u64 ", k, "\n  %lim = const u32 ", lim, "\n  %mask = const u64 7\n",
+    "  %x, %y, %z = loop %i bound 5 carry(%s: u64 = %a, %t: u64 = %b, %u: u64 = %c) -> (u64, u64, u64) {\n",
+    "    %w = ", op1, " %s, %t\n    %q = ", cmp, " %w, %u\n",
+    "    %v = if %q -> (u64) {\n      %called = call @step(%w, %k) -> (u64)\n      yield %called\n    } else {\n",
+    "      %alt = ", op2, " %w, %k\n      yield %alt\n    }\n",
+    "    %at = and %v, %mask\n    %p = index %m, %at, 8\n    store %v, %p + 0\n    %back = load u64, %p + 0\n",
+    "    %r = xor %v, %back\n    %more = lt %i, %lim\n    next ", turn, " while %more\n  }\n  return %x, %y, %z\n}\n",
+    "fn @step(%x: u64, %y: u64) -> (u64) effect pure {\n  %z = ", op2, " %x, %y\n  return %z\n}\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let to = stack(Ended)
+  for seed in 0..6u64 {
+    let source = random_function(&room, seed)
+    let a = SplitMix64.at(seed = seed, index = 10)
+    let b = SplitMix64.at(seed = seed, index = 11)
+    let c = SplitMix64.at(seed = seed, index = 12)
+    both(source, [base, a, b, c], 200, &to) and to.stop == .done
+    both(source, [base, a, b, c], seed * 5 + 1, &to)
+  }
+}
+
+// The second update can overflow after the first has committed. The last load observes both counters.
+const marked: [u8] = """
+module m
+fn @main(%p: u8, %q: u8, %initial: u32) -> (u64, u64) effect sim {
+  %bytes = stack 2
+  %a = stack 8
+  %b = stack 8
+  store %p, %bytes + 0
+  store %q, %bytes + 1
+  store %initial, %a + 4
+  %yes = const u8 7
+  %no = const u8 9
+  %one = const u32 1
+  %zero = const u32 0
+  %x0 = load u8, %bytes + 0
+  %eq0 = eq %x0, %yes
+  %more0 = select %eq0, %one, %zero
+  %had0 = load u32, %a + 0
+  %sum0 = add %had0, %more0
+  store %sum0, %a + 0
+  %ne0 = ne %x0, %no
+  %mark0 = select %ne0, %one, %zero
+  %seen0 = load u32, %b + 0
+  %new0 = or %seen0, %mark0
+  store %new0, %b + 0
+  %x1 = load u8, %bytes + 1
+  %eq1 = eq %x1, %yes
+  %more1 = select %eq1, %one, %zero
+  %had1 = load u32, %a + 4
+  %sum1 = add %had1, %more1
+  store %sum1, %a + 4
+  %ne1 = ne %x1, %no
+  %mark1 = select %ne1, %one, %zero
+  %seen1 = load u32, %b + 4
+  %new1 = or %seen1, %mark1
+  store %new1, %b + 4
+  %counts = load u64, %a + 0
+  %flags = load u64, %b + 0
+  return %counts, %flags
+}
+"""
+
+example {
+  let to = stack(Ended(look = 6))
+  both(marked, [7, 9, 3], 100, &to) and to.stop == .done and to.plain == 1
+  to.how == .count_marks and to.many == 2
+  to.gives[0] == 0x300000001 and to.gives[1] == 1
+  both(marked, [9, 7, 3], 100, &to) and to.stop == .done and to.plain == 1
+  to.gives[0] == 0x400000000 and to.gives[1] == 1 << 32
+  refuses(marked, [7, 7, greatest(u32)], 25)
+  both(marked, [7, 9, 3], 23, &to) and to.stop == .tired
+}
+
+// Each turn reads a slot and its value. The third pair writes the first slot again.
+const scattered: [u8] = """
+module m
+table @pairs u64 [1, 35, 0, 23, 1, 77, 4096, 13]
+fn @main(%count: u64, %begin: u64) -> (u64, u64, u64) effect sim {
+  %p = address @pairs
+  %out = stack 16
+  %zero = const u64 0
+  %one = const u64 1
+  %two = const u64 2
+  %end = loop bound 4 carry(%i: u64 = %zero) -> (u64) {
+    %twice = mul %i, %two
+    %index = add %begin, %twice
+    %pair = index %p, %index, 8
+    %slot = load u64, %pair + 0
+    %word = load u64, %pair + 8
+    %dest = index %out, %slot, 8
+    store %word, %dest + 0
+    %next = add %i, %one
+    %more = lt %next, %count
+    next %next while %more
+  }
+  %a = load u64, %out + 0
+  %b = load u64, %out + 8
+  return %a, %b, %end
+}
+"""
+
+example {
+  let to = stack(Ended(look = 2))
+  both(scattered, [3, 0], 100, &to) and to.stop == .done and to.plain == 1
+  to.how == .scatter and to.gives[0] == 23 and to.gives[1] == 77 and to.gives[2] == 3
+  both(scattered, [4, 0], 100, &to) and to.stop == .astray and to.step == 12
+  both(scattered, [2, 7], 100, &to) and to.stop == .astray and to.step == 10
+  for left in stack([5u64, 6, 15, 16, 17, 25, 26, 35, 36, 38, 39]) { both(scattered, [3, 0], left, &to) }
+}
+
+// A short erase clears nothing.
+const erased: [u8] = """
+module m
+fn @main(%p: ptr, %n: u64) -> (u64) effect node {
+  erase %p, %n
+  %x = load u64, %p + 0
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  gives(erased, [base, memory_bytes], 0)
+  both(erased, [base, memory_bytes + 1], 100, &to) and to.stop == .astray and to.step == 0
+}
+
+// Both empty yields on the inner true path count, even when the call runs out between them.
+const nested: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %inner: bool) -> (u64) effect sim {
+  %p = stack 8
+  %less = lt %a, %b
+  if %less {
+    if %inner {
+      yield
+    } else {
+      store %a, %p + 0
+      yield
+    }
+    yield
+  } else {
+    store %b, %p + 0
+    yield
+  }
+  %x = load u64, %p + 0
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended(look = 2))
+  both(nested, [1, 2, 1], 100, &to) and to.stop == .done and to.plain == 1
+  to.how == .branch and to.target == 9 and to.left == 92 and to.gives[0] == 0
+  gives(nested, [1, 2, 0], 1)
+  gives(nested, [2, 1, 1], 1)
+  for left in 0..10 { both(nested, [1, 2, 1], left, &to) }
+}
+
+// Compare a word with a pair, including a pair with a nonzero high half and a small low half.
+const ordered_pair: [u8] = """
+module m
+fn @main(%x: u64, %y: u128) -> (u64) effect pure {
+  %a = convert u128, %x
+  %yes = le %a, %y
+  %z = if %yes -> (u64) {
+    %one = const u64 1
+    yield %one
+  } else {
+    %two = const u64 2
+    yield %two
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(ordered_pair, [17, 1 << 64], 100, &to) and to.how == .branch_wide and to.gives[0] == 1
+  gives(ordered_pair, [17, 17], 1)
+  gives(ordered_pair, [17, 16], 2)
+  for left in 0..7 { both(ordered_pair, [17, 16], left, &to) }
+}
+
+// The first call prepares the callee. The second can give its word in the caller's frame.
+const two_products: [u8] = """
+module m
+fn @main(%x: u64, %y: u64) -> (u64, u64) effect pure {
+  %a = call @top(%x, %y) -> (u64)
+  %b = call @top(%a, %x) -> (u64)
+  return %a, %b
+}
+fn @top(%x: u64, %y: u64) -> (u64) effect pure {
+  %k = const u128 64
+  %m = mul.wide %x, %y
+  %h = shr %m, %k
+  %u = wrap u64, %h
+  %fit = prove %u, 0, 18446744073709551614
+  return %fit
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big = greatest(u64)
+  both(two_products, [big, big], 100, &to) and to.stop == .done and to.gives[0] == big - 1 and to.gives[1] == big - 2
+  for left in 7..16 { both(two_products, [big, big], left, &to) }
+}
+
+const halves: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u128, u128) effect pure {
+  %k = const u128 64
+  %x = mul.wide %a, %b
+  %all = prove %x, 0, 340282366920938463426481119284349108225
+  %y = shr %all, %k
+  %high = prove %y, 0, 18446744073709551615
+  return %all, %high
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big = greatest(u64)
+  both(halves, [big, big], 100, &to) and to.how == .product and to.many == 2 and to.gives[0] == u128(big) * big
+  to.look = 2
+  both(halves, [big, big], 100, &to) and to.how == .upper and to.many == 2 and to.gives[1] == big - 1
+}
+
+// Neither claim covers the range of its operand. A larger value must still stop at the claim.
+const tight_halves: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u128) effect pure {
+  %k = const u128 64
+  %x = mul.wide %a, %b
+  %all = prove %x, 0, 340282366920938463426481119284349108224
+  %y = shr %all, %k
+  %high = prove %y, 0, 18446744073709551612
+  return %high
+}
+"""
+
+example {
+  let big = greatest(u64)
+  refuses(tight_halves, [big, big], 2)
+  refuses(tight_halves, [big, big - 1], 4)
+  gives(tight_halves, [big, big - 2], big - 3)
+}
+
+const lane_bits: [u8] = """
+module m
+fn @main(%v: u64x4) -> (u64) effect pure {
+  %x = lanes.or %v
+  return %x
+}
+"""
+
+const signed_product: [u8] = """
+module m
+fn @main(%a: i128, %b: i128) -> (i128) effect pure {
+  %x = mul %a, %b
+  return %x
+}
+"""
+
+const fixed_order: [u8] = """
+module m
+fn @main(%a: fixed64, %b: fixed64) -> (bool) effect pure {
+  %x = ge %a, %b
+  return %x
+}
+"""
+
+const checksum: [u8] = """
+module m
+fn @main(%x: u32, %y: u64) -> (u32) effect pure {
+  %z = crc32 %x, %y
+  return %z
+}
+"""
+
+example {
+  gives(lane_bits, [1, 2, 4, 1 << 63], (1 << 63) | 7)
+  gives(lane_bits, [1, 1, 1, 1], 1)
+}
+
+example {
+  gives(signed_product, [1 << 127, 1], 1 << 127)
+  gives(signed_product, [greatest(u128), 2], greatest(u128) - 1)
+  refuses(signed_product, [1 << 127, greatest(u128)], 0)
+  refuses(signed_product, [1 << 100, 1 << 27], 0)
+}
+
+example {
+  let to = stack(Ended)
+  both(fixed_order, [1 << 63, 0], 100, &to)
+  // A missing first operand leaves the verdict to the reference, including its floating-point fallback.
+  to.stop == .done and to.gives[0] == 1 and to.plain > 1
+}
+
+example {
+  gives(fixed_order, [0, 1 << 63], 1)
+  gives(fixed_order, [greatest(u64), 1], 0)
+}
+
+example {
+  gives(checksum, [123, 456], crc32(123, 456))
+}
+
+// All four words must cross, even when some are repeated. The first call prepares the function.
+const four_at_once: [u8] = """
+module m
+fn @main(%x: u64, %y: u64, %z: u64) -> (u64) effect pure {
+  %a = call @combine(%x, %y, %z, %x) -> (u64)
+  %b = call @combine(%y, %a, %x, %z) -> (u64)
+  return %b
+}
+fn @combine(%a: u64, %b: u64, %c: u64, %d: u64) -> (u64) effect pure {
+  %x = mul.wrap %a, %b
+  %y = add.wrap %x, %c
+  %z = sub.wrap %y, %d
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(four_at_once, [2, 3, 5], 100, &to) and to.stop == .done and to.gives[0] == 24 and to.left == 89
+  to.plain == 2
+  for left in 0..12 { both(four_at_once, [2, 3, 5], left, &to) }
+}
+
+// The right side can be the very temporary that widening would leave unwritten.
+const same_pair: [u8] = """
+module m
+fn @main(%x: u64) -> (u64) effect pure {
+  %a = convert u128, %x
+  %yes = le %a, %a
+  %z = if %yes -> (u64) {
+    %one = const u64 1
+    yield %one
+  } else {
+    %two = const u64 2
+    yield %two
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(same_pair, [17], 100, &to) and to.stop == .done and to.gives[0] == 1
+  to.how != .branch_wide
+}
+
+// Two offsets contribute to each address. With only the last field missing, both earlier stores stand.
+const record_fields: [u8] = """
+module m
+fn @main(%p: ptr, %a: u32, %b: u8, %c: u8) -> (u32, u8, u8) effect node {
+  %x = offset %p + 2
+  store %a, %x + 2
+  %y = offset %p + 7
+  store %b, %y + 1
+  %z = offset %p + 12
+  store %c, %z + 4
+  %first = load u32, %p + 4
+  %second = load u8, %p + 8
+  %third = load u8, %p + 16
+  return %first, %second, %third
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(record_fields, [base, 10237, 2, 3], 100, &to) and to.how == .fields and to.plain == 1
+  to.stop == .done and to.gives[0] == 10237 and to.gives[1] == 2 and to.gives[2] == 3
+  both(record_fields, [base + memory_bytes - 16, 4, 5, 6], 100, &to) and to.stop == .astray and to.step == 5
+  for left in 0..11 { both(record_fields, [base, 4, 5, 6], left, &to) }
+}
+
+// A half, a half behind an odd number and a bias that wraps before the shift.
+const rounded_pair: [u8] = """
+module m
+fn @main(%x: i128) -> (i128) effect pure {
+  %count = const i128 16
+  %q = shr %x, %count
+  %one = const i128 1
+  %odd = and %q, %one
+  %bias = const i128 32767
+  %less = add.wrap %x, %bias
+  %sum = add.wrap %less, %odd
+  %result = shr %sum, %count
+  return %result
+}
+"""
+
+// An alias of the shifted pair still needs its two words after the calculation.
+const kept_pair: [u8] = """
+module m
+fn @main(%x: i128) -> (i128, i64) effect pure {
+  %count = const i128 16
+  %q = shr %x, %count
+  %kept = wrap i64, %q
+  %one = const i128 1
+  %odd = and %q, %one
+  %bias = const i128 32767
+  %less = add.wrap %x, %bias
+  %sum = add.wrap %less, %odd
+  %result = shr %sum, %count
+  return %result, %kept
+}
+"""
+
+example {
+  let to = stack(Ended)
+  gives(rounded_pair, [32768], 0)
+  gives(rounded_pair, [98304], 2)
+  gives(rounded_pair, [greatest(u128) - 32767], 0)
+  both(rounded_pair, [greatest(i128)], 100, &to) and to.stop == .done and to.how == .round_pair
+  both(kept_pair, [98304], 100, &to)
+      and to.stop == .done
+      and to.gives[0] == 2
+      and to.gives[1] == 1
+      and to.how != .round_pair
+  for left in 0..10u64 { both(rounded_pair, [98304], left, &to) }
+}
+
+// The last turn can run out of steps before the test, on the back edge or after it.
+const by_bytes: [u8] = """
+module m
+fn @main(%marker: ptr, %count: u64, %start: u64) -> (u32, u64) effect node {
+  %out = stack 4
+  %tag = const u32 1729
+  %one = const u64 1
+  %end = loop bound 4 ends carry(%i: u64 = %start) -> (u64) {
+    %j = add %i, %one
+    store %tag, %marker + 0
+    %k = prove %i, 0, 3
+    %dest = index %out, %k, 1
+    %n = wrap u8, %i
+    store %n, %dest + 0
+    %more = lt %j, %count
+    next %j while %more
+  }
+  %first = load u32, %out + 0
+  return %first, %end
+}
+"""
+
+example {
+  let to = stack(Ended(look = 2))
+  both(by_bytes, [base, 4, 0], 100, &to) and to.how == .walk and to.stop == .done and to.plain == 1
+  to.gives[0] == 0x03020100 and to.gives[1] == 4
+  // On the same row the last marker overwrites the first three bytes before the fourth lands.
+  both(by_bytes, [Interpreter.buffers_at, 4, 0], 100, &to) and to.stop == .done and to.plain == 1
+  to.gives[0] == (3 << 24) + 1729
+  both(by_bytes, [base, 5, 0], 100, &to) and to.stop != .done
+  both(by_bytes, [base, 5, 1], 100, &to) and to.stop != .done
+  both(by_bytes, [base, 2, greatest(u64)], 100, &to) and to.stop != .done
+  both(by_bytes, [base - 1, 4, 0], 100, &to) and to.stop == .astray
+  for left in stack([5u64, 11, 12, 13, 19, 20, 21, 27, 28, 29, 35, 36, 37, 38]) {
+    both(by_bytes, [base, 4, 0], left, &to)
+  }
+}
+
+// Here the store reads the new count. The separate claim on that count can stop the last turn.
+const by_words: [u8] = """
+module m
+fn @main(%marker: ptr, %count: u32) -> (u32, u32) effect node {
+  %out = stack 16
+  %zero = const u32 0
+  %tag = const u32 1729
+  %one = const u32 1
+  %end = loop bound 4 carry(%i: u32 = %zero) -> (u32) {
+    %j = add %i, %one
+    store %tag, %marker + 0
+    %k = prove %i, 0, 3
+    %dest = index %out, %k, 4
+    %n = prove %j, 1, 3
+    store %n, %dest + 0
+    %more = lt %j, %count
+    next %j while %more
+  }
+  %last = load u32, %out + 8
+  return %last, %end
+}
+"""
+
+example {
+  let to = stack(Ended(look = 2))
+  both(by_words, [base, 3], 100, &to) and to.how == .walk and to.stop == .done and to.plain == 1
+  to.gives[0] == 3 and to.gives[1] == 3
+  both(by_words, [base, 4], 100, &to) and to.stop != .done
+}
+
+// The first two carries are set, the last clears. The fourth step reuses the first carry.
+// A chain may not reuse the previous carry if that step took a different input.
+const limbs: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %flag: bool) -> (u64, u64, u64, bool, u64, bool) effect pure {
+  %zero = const u64 0
+  %x, %cx = add.carry %a, %b, %flag
+  %y, %cy = add.carry %a, %zero, %cx
+  %z, %cz = add.carry %zero, %zero, %cy
+  %w, %cw = add.carry %zero, %zero, %cx
+  return %x, %y, %z, %cz, %w, %cw
+}
+"""
+
+const debts: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %flag: bool) -> (u64, u64, bool) effect pure {
+  %x, %cx = sub.borrow %a, %b, %flag
+  %y, %cy = sub.borrow %b, %b, %cx
+  return %x, %y, %cy
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(limbs, [greatest(u64), 5, 1], 100, &to) and to.how == .carries and to.many == 3 and to.plain == 1
+  to.gives[0] == 5 and to.gives[1] == 0 and to.gives[2] == 1 and to.gives[3] == 0 and to.gives[4] == 1
+  both(debts, [0, greatest(u64), 1], 100, &to) and to.how == .borrows and to.many == 2 and to.plain == 1
+  to.gives[0] == 0 and to.gives[1] == greatest(u64) and to.gives[2] == 1
+  for left in 0..7 { both(limbs, [greatest(u64), 5, 1], left, &to) }
+}
+
+const cross_word: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u64) effect pure {
+  %p = const u64 62
+  %q = const u64 2
+  %x = shr %a, %p
+  %y = shl.wrap %b, %q
+  %z = or %x, %y
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(cross_word, [greatest(u64), 7], 100, &to) and to.how == .across and to.plain == 1
+  to.gives[0] == 31
+  for left in 0..7 { both(cross_word, [1, 2], left, &to) }
+}
+
+const two_shifts: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u64, u64) effect pure {
+  %p = const u64 62
+  %q = const u64 2
+  %x = shr %a, %p
+  %y = shl.wrap %b, %q
+  %z = or %x, %y
+  return %z, %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(two_shifts, [greatest(u64), 7], 100, &to) and to.how == .shift_down_imm
+  to.gives[0] == 31 and to.gives[1] == 3
+}
+
+const full_range: [u8] = """
+module m
+fn @main(%x: i64) -> (i128) effect pure {
+  %v = prove %x, -5000000000, 5000000000
+  %long = convert i128, %v
+  return %long
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(full_range, [5000000000], 100, &to) and to.how == .holds_big and to.plain == 1
+  to.gives[0] == 5000000000
+  to.look = 1
+  both(full_range, [greatest(u64)], 100, &to) and to.how == .widen_signed and to.gives[0] == greatest(u128)
+  refuses(full_range, [5000000001], 0)
+}
+
+// The first descent prepares both callees. On the second one a handoff in the leaf needs
+// both callers' PIR positions. All three buffers must survive until their own return.
+const suspended: [u8] = """
+module m
+fn @main(%x: u64) -> (u64) effect sim {
+  %p = stack 8
+  store %x, %p + 0
+  %a = call @twice(%x) -> (u64)
+  %one = const u64 1
+  %b = call @twice(%a) -> (u64)
+  %saved = load u64, %p + 0
+  %all = add.wrap %b, %saved
+  %answer = add.wrap %all, %one
+  return %answer
+}
+fn @twice(%x: u64) -> (u64) effect sim {
+  %p = stack 8
+  store %x, %p + 0
+  %one = const u64 1
+  %a = add.wrap %x, %one
+  %v = call @low(%a) -> (u64)
+  %saved = load u64, %p + 0
+  %sum = add.wrap %v, %saved
+  return %sum
+}
+fn @low(%x: u64) -> (u64) effect sim {
+  %p = stack 8
+  store %x, %p + 0
+  %bits = const u64 15
+  %saved = load u64, %p + 0
+  %v = bits.deposit %saved, %bits
+  return %v
+}
+"""
+
+example {
+  let to = stack(Ended)
+  for left in 0..17 { both(suspended, [2], left, &to) }
+}
+
+example {
+  let to = stack(Ended)
+  for left in 17..32 { both(suspended, [2], left, &to) }
+  both(suspended, [2], 26, &to) and to.stop == .tired and to.suspended_at == 4
+}
+
+example {
+  let to = stack(Ended)
+  both(suspended, [2], 100, &to) and to.stop == .done and to.gives[0] == 14 and to.left == 63
+  for left in 32..38 { both(suspended, [2], left, &to) }
+}
+
+const either_sign: [u8] = """
+module m
+fn @main(%x: i64) -> (i64) effect pure {
+  %v = prove %x, -7, 9, nonzero
+  return %v
+}
+"""
+
+example {
+  gives(either_sign, [greatest(u64) - 6], greatest(u64) - 6)
+  gives(either_sign, [9], 9)
+  refuses(either_sign, [0], 0)
+  refuses(either_sign, [10], 0)
+}
+
+const whole_part: [u8] = """
+module m
+fn @main(%x: fixed64) -> (i64) effect pure {
+  %v = floor i64, %x
+  return %v
+}
+"""
+
+const by_fixed: [u8] = """
+module m
+fn @main(%x: fixed64, %y: fixed64) -> (fixed64) effect pure {
+  %v = mul %x, %y
+  return %v
+}
+"""
+
+example {
+  gives(whole_part, [greatest(u64)], greatest(u64))
+  gives(whole_part, [131071], 1)
+  refuses(whole_part, [1 << 63], 0)
+}
+
+example {
+  gives(by_fixed, [32768, 3], 2)
+  gives(by_fixed, [32768, 1], 0)
+  gives(by_fixed, [greatest(u64) - 32767, 3], greatest(u64) - 1)
+  gives(by_fixed, [greatest(i64), greatest(i64)], greatest(i64))
+  refuses(by_fixed, [1 << 63, 3], 0)
+}
+
+const distance: [u8] = """
+# unproved
+module m
+fn @main(%x: i32) -> (i32) effect pure {
+  %v = abs %x
+  return %v
+}
+"""
+
+const multiplied: [u8] = """
+module m
+fn @main(%x: u64, %y: u64) -> (u64) effect pure {
+  %v = mul.sat %x, %y
+  return %v
+}
+"""
+
+example {
+  gives(distance, [greatest(u32) - 2], 3)
+  refuses(distance, [1 << 31], 0)
+  gives(multiplied, [greatest(u64), 2], greatest(u64))
+  gives(multiplied, [1 << 32, 3], 3 << 32)
+}
+
+const nearest_root: [u8] = """
+module m
+fn @main(%x: u128) -> (i64) effect pure {
+  %v = sqrt %x
+  return %v
+}
+"""
+
+example {
+  gives(nearest_root, [0], 0)
+  gives(nearest_root, [12], 3)
+  gives(nearest_root, [13], 4)
+  gives(nearest_root, [greatest(u128)], greatest(i64))
+  gives(nearest_root, [1 << 100], 1 << 50)
+}
+
+const constant_pair: [u8] = """
+module m
+fn @main(%x: u64, %yes: bool) -> (u64, u64) effect pure {
+  %a = const u64 33
+  %b = const u64 55
+  %s, %t = if %yes -> (u64, u64) {
+    yield %a, %x
+  } else {
+    yield %x, %b
+  }
+  return %s, %t
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(constant_pair, [3, 1], 100, &to) and to.plain == 1 and to.gives[0] == 33 and to.gives[1] == 3
+  both(constant_pair, [3, 0], 100, &to) and to.plain == 1 and to.gives[0] == 3 and to.gives[1] == 55
+  for left in 0..6 { both(constant_pair, [3, 1], left, &to) }
+}
+
+// Reading s after making v forces one word to cross the back edge.
+const crossing: [u8] = """
+module m
+fn @main(%x: u64, %stop: u64, %go: bool) -> (u64) effect sim {
+  %p = stack 8
+  %one = const u64 1
+  %r = loop bound 3 carry(%s: u64 = %x) -> (u64) {
+    %v = add.wrap %s, %one
+    store %s, %p + 0
+"""
+
+example {
+  let to = stack(Ended(look = 4))
+  for tail in stack(["    next %v while %go", "    %more = lt %s, %stop\n    next %v while %more", "    next %v"]) {
+    let source = stack(Texts.Writer(to = stack([u8; 512])))
+    source.write(crossing)
+    source.write("\n")
+    source.write(tail)
+    source.write("\n  }\n  return %r\n}\n")
+    both(source.shortened(), [1, 3, 1], 100, &to) and to.stop == .done and to.plain == 1
+    to.gives[0] == 4 and to.many == 1
+  }
+}
+
+const consecutive: [u8] = """
+module m
+fn @main(%p: ptr, %x: u32, %y: u32, %z: u32, %yes: bool) -> (u32, u32) effect sim {
+  store %x, %p + 0
+  store %y, %p + 4
+  store %z, %p + 8
+  %a = load u32, %p + 0
+  %b = load u32, %p + 4
+  %c = load u32, %p + 8
+  %first = select %yes, %a, %c
+  %last = select %yes, %b, %a
+  return %first, %last
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(consecutive, [base, 3, 4, 5, 0], 100, &to) and to.how == .store_row and to.many == 3 and to.plain == 1
+  to.gives[0] == 5 and to.gives[1] == 3
+  to.look = 3
+  both(consecutive, [base, 3, 4, 5, 1], 100, &to) and to.how == .load_row and to.many == 3 and to.plain == 1
+  to.gives[0] == 3 and to.gives[1] == 4
+  to.look = 6
+  both(consecutive, [base, 3, 4, 5, 0], 100, &to) and to.how == .choices and to.many == 2
+  both(consecutive, [base + memory_bytes - 8, 3, 4, 5, 1], 100, &to) and to.stop == .astray and to.step == 2
+  for left in 0..10 { both(consecutive, [base, 3, 4, 5, 1], left, &to) }
+}
+
+const bounded_address: [u8] = """
+module m
+fn @main(%m: ptr, %i: u64) -> (ptr) effect sim {
+  %k = prove %i, 0, 7
+  %p = index %m, %k, 4
+  return %p
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(bounded_address, [base, 7], 100, &to) and to.how == .capped_index and to.plain == 1
+  to.gives[0] == base + 28
+  refuses(bounded_address, [base, 8], 0)
+}
+
+const inverted: [u8] = """
+module m
+fn @main(%yes: bool, %x: u64, %y: u64) -> (u64) effect pure {
+  %no = not %yes
+  %z = if %no -> (u64) {
+    yield %x
+  } else {
+    yield %y
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(inverted, [1, 2, 3], 100, &to) and to.how == .branch_equal_imm and to.gives[0] == 3
+  gives(inverted, [0, 2, 3], 2)
+  for left in 0..5 { both(inverted, [0, 2, 3], left, &to) }
+}
+
+// An incomplete list of readers cannot authorize assigning a result to another value's slot.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let body = stack(Pir.Body)
+  body.regions = stack([Pir.Region(end = 1)])
+  var step = Pir.Step(op = .leave)
+  step.operands.count = 1
+  body.steps = stack([step])
+  let about = stack(Runcode.About)
+  let to = stack(Runcode.Function)
+  let first = stack(Runcode.Maker)
+  not first.make(&body, &about, &to, &arena.source)
+  body.operands = stack([0u32])
+  let second = stack(Runcode.Maker)
+  not second.make(&body, &about, &to, &arena.source)
+  step.operands.count = 0
+  body.steps = stack([step])
+  let last = stack(Runcode.Maker)
+  last.make(&body, &about, &to, &arena.source)
+}
+
+const parts: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %c: u64) -> (u128, u64, u128, u64) effect pure {
+  %k = const u128 64
+  %x = mul.wide %a, %b
+  %all = prove %x, 0, 340282366920938463426481119284349108225
+  %lo = wrap u64, %all
+  %scaled = mul.wrap %lo, %c
+  %y = shr %all, %k
+  %high = prove %y, 0, 18446744073709551613
+  %hi = wrap u64, %high
+  %less = sub.wrap %hi, %c
+  return %all, %scaled, %high, %less
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big = greatest(u64)
+  both(parts, [big, big - 1, 5], 100, &to) and to.how == .scaled_product and to.gives[1] == 10
+  to.look = 3
+  both(parts, [big, big - 1, 5], 100, &to) and to.how == .upper_minus and to.gives[3] == big - 7
+  refuses(parts, [big, big, 3], 6)
+  both(parts, [3, 4, 5], 100, &to) and to.gives[3] == big - 4
+  for left in 0..12 { both(parts, [big, big, 3], left, &to) }
+}
+
+const adjusted: [u8] = """
+module m
+fn @main(%x: u64, %y: u128, %a: u64, %b: u64) -> (u64) effect pure {
+  %wide = convert u128, %x
+  %yes = le %wide, %y
+  %z = if %yes -> (u64) {
+    yield %a
+  } else {
+    %more = add.wrap %a, %b
+    yield %more
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(adjusted, [9, 8, 5, 3], 100, &to) and to.how == .adjust and to.gives[0] == 8
+  gives(adjusted, [9, 9, 5, 3], 5)
+  gives(adjusted, [9, 1 << 64, 5, 3], 5)
+  gives(adjusted, [9, 8, greatest(u64), 3], 2)
+  for left in 0..9 {
+    both(adjusted, [9, 8, 5, 3], left, &to)
+    both(adjusted, [9, 9, 5, 3], left, &to)
+  }
+}
+
+const live_address: [u8] = """
+module m
+fn @main(%m: ptr, %i: u64, %n: u64) -> (ptr, u64) effect sim {
+  %k = prove %i, 0, 15 at most %n less 1
+  %p = index %m, %k, 8
+  %x = load u64, %p + 0
+  return %p, %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(live_address, [base, 7, 8], 100, &to) and to.how == .indexed_word and to.plain == 1
+  to.gives[0] == base + 56
+  refuses(live_address, [base, 16, 20], 0)
+  refuses(live_address, [base, 8, 8], 0)
+  both(live_address, [base + memory_bytes - 15, 1, 2], 100, &to) and to.stop == .astray and to.step == 2
+  for left in 0..6 { both(live_address, [base, 7, 8], left, &to) }
+}

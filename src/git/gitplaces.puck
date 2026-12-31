@@ -1,0 +1,228 @@
+/// What the disk itself calls the files of a repository. Most disks of Windows and macOS do not tell `readme` from
+/// `README`, some take `é` for `É`, and Windows finds `program files` as `PROGRA~1` too. The index has one spelling and
+/// the disk another, and still it is one file.
+///
+///     let real = p.real_of(top, "readme") else { ... }      // "README"
+///     let place = p.owner_of(top, &index, real)             // of the entry `readme`
+///
+/// No rule for letters stands here, since each disk has its own. The disk is asked: what it finds by one name and lists
+/// by another has two spellings. Where a disk tells all names apart, this costs two looks and lists nothing.
+module GitPlaces
+import FileSystem
+import GitIndexes
+import GitNames
+import Lists
+import Memory
+import Services
+import Startup
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+// What lies in [folder], which ends with a `/` or is empty, by its names.
+export struct Listing { folder: [u8] = "" all: [FileSystem.Entry] = [] front: u64 = 0 }
+
+// An entry of the index whose file the disk calls [real].
+export struct Odd { real: [u8] = "" path: [u8] = "" }
+
+/// What is known of the names on one disk.
+export struct Places {
+  /// Whether this disk finds a file by more than one name.
+  folds: bool = false
+  room: Supplies.Supply
+  levels: Lists.List(Listing)      // Folders that were listed, each within the one before it, from the top on.
+  odd: Lists.List(Odd)             // In the order of the real names.
+  has_odd: bool = false
+  /// Whether the disk did not tell of a name how it spells it. Then two names can be one file without a word of it.
+  is_unsure: bool = false
+}
+
+/// Begins with the disk that the folder [top] lies on. It is asked for a file that lies there by its name [known] and
+/// by [other], which no second file there is called. If [known] is not there, the disk folds if it does so as [usual].
+export positional fn open(p: &Places, top: [u8], known: [u8], other: [u8], usual: bool, from: &Memory.Source) {
+  p.room.open(&from)
+  p.levels = Lists.List(memory = [])
+  p.odd = Lists.List(memory = [])
+  p.has_odd = false
+  p.is_unsure = false
+  p.folds = usual
+  let one = stack(Services.Seen)
+  let two = stack(Services.Seen)
+  if look(&p, stack([top, "/", known]), &one) != .file_or_folder { return }
+  p.folds = look(&p, stack([top, "/", other]), &two) == .file_or_folder and is_one(&one, &two)
+}
+
+enum Look { absent file_or_folder unknown }
+
+positional fn look(p: &Places, parts: [[u8]], to: &Services.Seen) -> Look {
+  let disk = stack(SystemErrors.Failure)
+  let path = p.room.joined(parts)
+  if p.room.short { return .unknown }
+  if FileSystem.look_at(path, false, &to, &disk) { return .file_or_folder }
+  if disk.kind == .absent or disk.kind == .is_no_folder { return .absent }
+  p.is_unsure = p.folds
+  return .unknown
+}
+
+// Whether both are one file. A disk that gives no numbers (0) cannot prove they are the same.
+positional fn is_one(a: &Services.Seen, b: &Services.Seen) -> bool {
+  return a.number != 0
+      and a.kind == b.kind
+      and a.disk == b.disk
+      and a.number == b.number
+      and a.size == b.size
+      and a.written == b.written
+}
+
+example {
+  let zero_a = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 0, disk = 1))
+  let zero_b = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 0, disk = 1))
+  let real_a = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 7, disk = 1))
+  let real_b = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 7, disk = 1))
+  not is_one(&zero_a, &zero_b) and is_one(&real_a, &real_b)
+}
+
+/// Forgets what lay there, after something has changed or before it can have.
+export positional fn forget(p: &Places) {
+  p.levels.clear()
+  p.odd.clear()
+  p.has_odd = false
+}
+
+/// Returns how the disk spells [path], which goes from the folder [top] on and has only folders on its way. It is empty
+/// if nothing is there, and `none` if the disk does not tell.
+export positional fn real_of(p: &Places, top: [u8], path: [u8]) -> [u8]? {
+  let seen = stack(Services.Seen)
+  let found = look(&p, stack([top, "/", path]), &seen)
+  if found == .absent { return "" }
+  if found == .unknown { return none }
+  if not p.folds { return path }
+  var real: [u8] = ""
+  let r = stack(Texts.Cursor(rest = path))
+  while true bound Views.most {
+    let has_more = Texts.end_of_part(r.rest, '/') < length(r.rest)
+    let name = p.name_in(top, real, r.read_part('/')) else { return none }
+    if not has_more { return p.room.joined(stack([real, name])) }
+    real = p.room.joined(stack([real, name, "/"]))
+  }
+  return none
+}
+
+// What the folder [folder] has for [name].
+positional fn name_in(p: &Places, top: [u8], folder: [u8], name: [u8]) -> [u8]? {
+  let own = p.listing_of(top, folder) else { return none }
+  let place = Views.partition_point(
+    items = own.all,
+    before = (it) { Views.is_less(a = it.path[own.front..] else "", b = name) },
+  )
+  if name_at(own, place) == name { return name }
+  let seen = stack(Services.Seen)
+  let other = stack(Services.Seen)
+  if look(&p, stack([top, "/", folder, name]), &seen) != .file_or_folder { return none }
+  // Two names in one folder can be one file by a second link. Then the one that differs only in its letters is it.
+  var found: [u8] = ""
+  var is_like = false
+  for i in 0..length(own.all) {
+    let there = name_at(own, i)
+    let is_word = Texts.is_same_word(a = there, b = name)
+    if (is_like and not is_word) or there == "" { continue }
+    if look(&p, stack([top, "/", folder, there]), &other) != .file_or_folder or not is_one(&seen, &other) { continue }
+    if found != "" and is_like == is_word { return none }
+    found = there
+    is_like = is_word
+  }
+  if found == "" { return none }
+  return found
+}
+
+positional fn name_at(own: Listing, nth: u64) -> [u8] {
+  let one = own.all[nth] else { return "" }
+  return one.path[own.front..] else ""
+}
+
+// What lies in [folder], which ends with a `/` or is empty.
+positional fn listing_of(p: &Places, top: [u8], folder: [u8]) -> Listing? {
+  // A path is asked from the top on, so a folder above the last one has to leave those below it: otherwise each file of
+  // a folder would list it anew.
+  if let own = first(for it in p.levels.used() where it.folder == folder) { return own }
+  while p.levels.count != 0 bound Views.most {
+    let last = p.levels.used()[p.levels.count - 1] else { break }
+    if Texts.starts_with(text = folder, front = last.folder) { break }
+    p.levels.truncate(p.levels.count - 1)
+  }
+  let all = stack(Lists.List(FileSystem.Entry))
+  let base = p.room.joined(stack([top, if folder == "" then "" else "/", folder[0..sat(length(folder) - 1)]]))
+  if p.room.short or not FileSystem.list(base, &p.room, &all, stack(SystemErrors.Failure)) {
+    p.is_unsure = true
+    return none
+  }
+  let ends = Texts.ends_with(text = base, end = "/")
+  let own = Listing(folder = p.room.copy(folder), all = all.used(), front = length(base) + (if ends then 0 else 1))
+  p.room.push(&p.levels, own)
+  return if p.room.short then none else own
+}
+
+/// Returns the place in [x] of the first entry whose file the disk calls [real], or `none` if no entry has it. If one
+/// is called so itself, that is it, and no other one.
+export positional fn owner_of(p: &Places, top: [u8], x: &GitIndexes.Index, real: [u8]) -> u64? {
+  let place = x.place_of(real)
+  let one = x.entries.used()[place] else GitIndexes.Entry()
+  if one.path == real { return place }
+  p.find_odd(top, &x)
+  let nth = p.place_of(real)
+  let own = p.odd.used()[nth] else { return none }
+  return if own.real == real then x.place_of(own.path) else none
+}
+
+positional fn place_of(p: &Places, real: [u8]) -> u64 {
+  return Views.partition_point(items = p.odd.used(), before = (it) { Views.is_less(a = it.real, b = real) })
+}
+
+/// Returns whether the disk calls [folder], which ends with a `/`, the folder of an entry that spells it in another
+/// way.
+export positional fn has_other(p: &Places, top: [u8], x: &GitIndexes.Index, folder: [u8]) -> bool {
+  p.find_odd(top, &x)
+  let own = p.odd.used()[p.place_of(folder)] else { return false }
+  return Texts.starts_with(text = own.real, front = folder)
+}
+
+/// Returns how [x] spells what the disk calls [real]: as the entry that has it, and what no entry has with the folder
+/// above it as others have that. A folder is spelled as that of the files in it.
+export positional fn known_as(p: &Places, top: [u8], x: &GitIndexes.Index, real: [u8]) -> [u8] {
+  if not p.folds { return real }
+  if let place = p.owner_of(top, &x, real) { return (x.entries.used()[place] else GitIndexes.Entry(path = real)).path }
+  var end = length(real)
+  while end != 0 bound Views.most {
+    let at = end
+    end = Texts.last_position(real[0..at], '/') else 0
+    let folder = p.room.joined(stack([real[0..at], "/"]))
+    let next = x.entries.used()[x.place_of(folder)] else GitIndexes.Entry()
+    if Texts.starts_with(text = next.path, front = folder) { return real }
+    let own = p.odd.used()[p.place_of(folder)] else Odd()
+    if not Texts.starts_with(text = own.real, front = folder) { continue }
+    // Both have the same number of parts.
+    var parts = count(for c in folder where c == '/')
+    for k in 0..length(own.path) {
+      if own.path[k] != '/' { continue }
+      parts = sat(parts - 1)
+      if parts == 0 { return p.room.joined(stack([own.path[0..k], real[at..]])) }
+    }
+  }
+  return real
+}
+
+// Notes the entries whose files the disk spells in another way.
+positional fn find_odd(p: &Places, top: [u8], x: &GitIndexes.Index) {
+  if p.has_odd or not p.folds { return }
+  p.has_odd = true
+  for one in x.entries.used() {
+    if not GitNames.is_path(one.path, Startup.rules()) { continue }
+    let real = p.real_of(top, one.path) else { continue }
+    if real == "" or real == one.path { continue }
+    // The file of an entry that is called like it belongs to that one.
+    let there = x.entries.used()[x.place_of(real)] else GitIndexes.Entry()
+    if there.path != real { p.room.push(&p.odd, Odd(real = real, path = one.path)) }
+  }
+  p.room.sort(items = p.odd.used(), less = (a, b) { Views.is_less(a = a.real, b = b.real) })
+}

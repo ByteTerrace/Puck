@@ -1,0 +1,274 @@
+/// Models of parts that hang on each other: which level of detail one is drawn with, where its parts stand, and where
+/// the things sit that are fixed to them, like guns. The original has this in `hob_model.c`.
+module Crafts
+import Frames
+import Lenses
+import Poses
+import Scenes
+import Singles
+
+// Numbers that the original writes out.
+const n256: Singles.Single = Singles.of("256")
+
+export const parts_most: u32 = 40
+export const mounts_most: u32 = 64
+export const sets_most: u32 = 48
+export const tags_most: u32 = 16
+export const lists_most: u32 = 64
+export const levels_most: u32 = 4
+export const nothing: u8 = 0xFF
+
+const zero = Singles.zero
+const one = Singles.one
+
+/// A part, and which ones it hangs on, hang on it first and hang beside it.
+export struct Part without == { frame: Frames.Frame under: u8 child: u8 next: u8 }
+/// The meshes of each part, one part behind the other. Behind the last one of each stands [Scenes.nothing].
+export struct Level { meshes: [u16; lists_most] count: u32 }
+/// A place on a part, with the way that it looks.
+export struct Mount without == { part: u8 at: Frames.Point ahead: Frames.Point up: Frames.Point }
+/// Mounts of one kind, by the name that the game looks them up with.
+export struct Set { name: [u8; 8] first: u32 count: u32 }
+/// A mesh with a name, which the game hides or colours on its own.
+export struct Tag { name: [u8; 8] mesh: u16 }
+
+export struct Model without == {
+  parts: [Part; parts_most]
+  part_count: u32 in 0..=parts_most
+  levels: [Level; levels_most]
+  level_count: u32 in 0..=levels_most
+  room: u32                                   // How many meshes one of it has room for.
+  far: [Singles.Single; levels_most]          // From where on each level behind the first is drawn.
+  radius: Singles.Single
+  reach: Singles.Single                       // The ball around all of it, by which the camera looks for it.
+  low: Frames.Point                           // The box around it.
+  high: Frames.Point
+  mounts: [Mount; mounts_most]
+  mount_count: u32 in 0..=mounts_most = 0
+  sets: [Set; sets_most]
+  set_count: u32 in 0..=sets_most = 0
+  tags: [Tag; tags_most]
+  tag_count: u32 in 0..=tags_most = 0
+  names: [[u8; 9]; parts_most]                // Those of the parts.
+  joints: [Joint; parts_most]                 // What the frame of each part was made of.
+}
+
+/// On which ticks a craft is looked for: on each other one, so half of them can be done in each.
+export enum Turn: u8 { none = 0 even = 1 odd = 2 }
+/// How many crafts there are for either.
+export struct Turns { even: u32 odd: u32 }
+
+export struct Craft without == {
+  frames: [Frames.Frame; parts_most]          // Of its parts. The first one stands in the world.
+  level: u32 in 0..levels_most
+  turn: Turn = .none
+  is_seen: bool
+}
+
+/// Makes a craft of [m].
+export positional fn begin(c: &Craft, m: Model) {
+  for i in 0..m.part_count { c.frames[i] = m.parts[i].frame }
+  c.level = 0
+  c.turn = .none
+  c.is_seen = false
+}
+
+// Takes the level for something so far away. One for which it has no room leaves it as it is. The game would go on into
+// what stands behind the fourth level, had it one beyond.
+positional fn take_level(c: &Craft, m: Model, far: Singles.Single) {
+  if m.level_count < 2 { return }
+  var level: u32 in 0..levels_most = 0
+  for i in 0..levels_most - 1 {
+    if i + 1 >= m.level_count or far.less(m.far[i]) { break }
+    level = i + 1
+  }
+  if level != c.level and m.levels[level].count <= m.room { c.level = level }
+}
+
+/// Has it looked for as if it had never been drawn.
+export positional fn forget(c: &Craft) {
+  c.turn = .none
+  c.is_seen = false
+}
+/// Whether a craft within so much of [at] is drawn in this tick. Only on each other tick it is looked for and gets the
+/// level for how far away it is, and in between it stays as it was.
+export positional fn is_drawn(
+  c: &Craft,
+  m: Model,
+  l: Lenses.Lens,
+  at: Frames.Point,
+  radius: Singles.Single,
+  tick: u32,
+  t: &Turns,
+) -> bool {
+  let rests: Turn = if tick & 1 != 0 then .even else .odd
+  if c.turn != rests {
+    if c.turn == .none {
+      if t.even < t.odd {
+        c.turn = .even
+        wrap(t.even += 1)
+      } else {
+        c.turn = .odd
+        wrap(t.odd += 1)
+      }
+    }
+    let seen = Lenses.sees_ball(l, at, radius)
+    c.is_seen = seen.is
+    if seen.is { take_level(&c, m, seen.far) }
+  }
+  return c.is_seen
+}
+
+/// Puts a craft at a pose, larger the farther away it is, so that it can still be seen: [base] times its size close by
+/// and [more] on top at the end of the view. Gives whether it is drawn, on each tick.
+export positional fn stand_scaled(
+  c: &Craft,
+  m: Model,
+  l: Lenses.Lens,
+  on: Poses.Pose,
+  base: Singles.Single,
+  more: Singles.Single,
+) -> bool {
+  let seen = Lenses.sees_ball(l, on.at, m.reach.times(base.plus(more)))
+  var scale = base
+  if seen.is {
+    take_level(&c, m, seen.far)
+    let part = seen.far.over(l.far)
+    scale = base.plus(if part.above(one) then more else part.times(more))
+  }
+  Poses.write_frame(on, Frames.Point(x = scale, y = scale, z = scale), &c.frames[0])
+  return seen.is
+}
+
+/// How much of a scene is used.
+export struct Used { nodes: u32 in 0..=Scenes.nodes_most things: u32 in 0..=Scenes.things_most }
+
+/// Puts a craft into a scene, in front of all that stands there. False if there is no room.
+export positional fn put(s: &Scenes.Scene, u: &Used, c: Craft, m: Model) -> bool {
+  let first = u.nodes
+  if first + m.part_count > Scenes.nodes_most or m.part_count == 0 { return false }
+  var at: u32 in 0..=lists_most = 0
+  for i in 0..m.part_count {
+    let own = first + i
+    if own >= Scenes.nodes_most { return false }
+    s.nodes[own].frame = c.frames[i]
+    s.nodes[own].child = beside(first, m.parts[i].child)
+    s.nodes[own].next = beside(first, m.parts[i].next)
+    s.nodes[own].things = Scenes.nothing
+    var last = Scenes.nothing
+    while at < lists_most bound lists_most {
+      let mesh = m.levels[c.level].meshes[at]
+      at += 1
+      if mesh == Scenes.nothing { break }
+      if u.things >= Scenes.things_most { return false }
+      let thing = u16(u.things)
+      s.things[u.things] = Scenes.Thing(what = .mesh, of = mesh, next = Scenes.nothing)
+      if let t = &s.things[last] { t.next = thing } else { s.nodes[own].things = thing }
+      last = thing
+      u.things = min(u.things + 1, Scenes.things_most)
+    }
+  }
+  s.nodes[first].next = s.root
+  s.root = u16(first)
+  u.nodes = min(first + m.part_count, Scenes.nodes_most)
+  return true
+}
+positional fn beside(first: u32 in 0..Scenes.nodes_most, part: u8) -> u16 {
+  return if part == nothing then Scenes.nothing else u16(first + part)
+}
+
+/// Where a mount of a craft is now.
+export positional fn mounted(c: Craft, m: Model, mount: u32 in 0..mounts_most) -> Poses.Pose {
+  let at = stack(Frames.Frame)
+  let part = min(m.mounts[mount].part, u8(parts_most - 1))
+  at = c.frames[part]
+  var over = m.parts[part].under
+  for _ in 0..parts_most {
+    if over >= parts_most { break }
+    Frames.product(c.frames[over], at, &at)
+    over = m.parts[over].under
+  }
+  return Poses.Pose(
+    at = Frames.moved(at, m.mounts[mount].at),
+    ahead = Frames.unit(Frames.turned(at, m.mounts[mount].ahead)),
+    up = Frames.unit(Frames.turned(at, m.mounts[mount].up)),
+  )
+}
+
+positional fn scaled_byte(ink: u32, at: u32 in 0..24, by: Singles.Single) -> u32 {
+  let c = Singles.whole(i32((ink >> at) & 255)).times(by)
+  if c.less(zero) { return 0 }
+  if c.at_least(n256) { return 255u32 << at }
+  return u32(c.cut() & 255) << at
+}
+/// A colour, brighter or darker by three numbers. It stays as clear as it was.
+export positional fn scaled_ink(ink: u32, by: Frames.Point) -> u32 {
+  return scaled_byte(ink, 0, by.x) | scaled_byte(ink, 8, by.y) | scaled_byte(ink, 16, by.z) | (ink & 0xFF000000)
+}
+
+positional fn tinted_byte(ink: u32, tint: u32, at: u32 in 0..=24) -> u32 {
+  return (((((ink >> at) & 255) * (((tint >> at) & 255) * 256 / 255)) >> 8) & 255) << at
+}
+positional fn tinted_ink(ink: u32, tint: u32) -> u32 {
+  return tinted_byte(ink, tint, 0) | tinted_byte(ink, tint, 8) | tinted_byte(ink, tint, 16) | tinted_byte(ink, tint, 24)
+}
+/// Gives a face the colours of another one under a tint. The fourth corner gets that of the first, as in the game.
+export positional fn tint_face(to: &Scenes.Face, from: Scenes.Face, tint: u32) {
+  to.corners[0].ink = tinted_ink(from.corners[0].ink, tint)
+  if to.side & .corner_inks == .none { return }
+  to.corners[1].ink = tinted_ink(from.corners[1].ink, tint)
+  to.corners[2].ink = tinted_ink(from.corners[2].ink, tint)
+  if to.side & .square != .none { to.corners[3].ink = tinted_ink(from.corners[0].ink, tint) }
+}
+
+/// What a model says of a part that turns: around which place, how large and how turned it is, and where it goes.
+export flags Has: u8 { none = 0 pivot = 0x1 size = 0x2 turn = 0x4 place = 0x8 }
+export struct Joint without == {
+  has: Has
+  pivot: Frames.Point
+  size: Frames.Point
+  turn: Frames.Quat
+  place: Frames.Point
+}
+
+positional fn move_by(m: &Frames.Frame, by: Frames.Point) {
+  m.m[9] = m.m[9].plus(by.x)
+  m.m[10] = m.m[10].plus(by.y)
+  m.m[11] = m.m[11].plus(by.z)
+}
+positional fn turn_by_quat(m: &Frames.Frame, q: Frames.Quat) {
+  let by = stack(Frames.Frame)
+  Frames.set_quat(&by, q)
+  Frames.product(by, m, &m)
+}
+
+/// The frame of a part that is turned by so many degrees around its `x`, then around its `y`, and then moved by [by].
+/// Some parts are turned before the turn that the model gives them, and most behind it.
+export positional fn bend(
+  m: &Frames.Frame,
+  j: Joint,
+  x: Singles.Single?,
+  y: Singles.Single?,
+  by: Frames.Point?,
+  is_first: bool,
+) {
+  Frames.set_scale(&m, one, one, one)
+  if j.has & .pivot != .none {
+    move_by(&m, Frames.Point(x = j.pivot.x.negated(), y = j.pivot.y.negated(), z = j.pivot.z.negated()))
+  }
+  if j.has & .size != .none { Frames.scale_by(&m, j.size.x, j.size.y, j.size.z) }
+  let has_turn = j.has & .turn != .none
+  if has_turn and not is_first { turn_by_quat(&m, j.turn) }
+  if let angle = x { Frames.turn_by(&m, .x, angle) }
+  if let angle = y { Frames.turn_by(&m, .y, angle) }
+  if let way = by { move_by(&m, way) }
+  if has_turn and is_first { turn_by_quat(&m, j.turn) }
+  let back = j.has & (.pivot | .place)
+  if back == .pivot | .place {
+    move_by(&m, j.place.sum(j.pivot))
+  } else if back == .place {
+    move_by(&m, j.place)
+  } else if back == .pivot {
+    move_by(&m, j.pivot)
+  }
+}

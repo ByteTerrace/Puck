@@ -142,16 +142,10 @@ positional fn put_files(
   }
   if CommandLines.given(&typed, CommandLine.opt_program) {
     let word = CommandLines.value(&typed, CommandLine.opt_program) else ""
-    let which = Systems.program_named(word) else {
-      let _ = Checkouts.refuse(first = "no program of the checkout is called `", second = word, third = "`")
+    if let why = Systems.put_program(&m, Checkouts.home(&m), word, &paths) {
+      let _ = Checkouts.refuse(first = why, second = "", third = "")
       return misused
     }
-    let home = Checkouts.home(&m)
-    if home == "" {
-      let _ = Checkouts.refuse(first = "`--program` needs a checkout, whose program it is", second = "", third = "")
-      return misused
-    }
-    Systems.program(&m, home, which, &paths)
   }
   if paths.count == 0 {
     let _ = Checkouts.refuse(first = "`check` needs a file or directory", second = "", third = "")
@@ -273,7 +267,8 @@ positional fn say_round(
     let last: [u8] = ", so everything was checked anew without it. Report with these sources\n"
     tell(m.room.joined([first, came.fell, last]), asked.json)
   }
-  say_unjudged(&m, &v, asked)
+  // What an earlier check could not judge says nothing of one that judged nothing.
+  if not round.is_ended { say_unjudged(&m, &v, asked) }
   let told = round.more
   if code == 0 and asked.tries.arm64 != "" {
     let why = Emulating.wrong(&m, sources, asked.tries.arm64)
@@ -335,6 +330,7 @@ positional fn fallen(m: &Shell.Shell, v: &Verdicts.Book) -> [u8] {
 // those that nothing tried to their end.
 struct Round {
   code: u32 = 0
+  is_ended: bool = false  /// Whether it ended at the syntax ([ends_at_syntax]).
   ran: Verdicts.Counts = Verdicts.Counts()
   untried: Examining.Untried = Examining.Untried()
   unended: Examining.Untried = Examining.Untried()
@@ -345,6 +341,28 @@ struct Round {
 
 // What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
 struct More { cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" unread: Examining.Named = Examining.Named() }
+
+// Whether the syntax is wrong in a test of a source of [p]. Then it is told, and that the check ends there. All who name
+// such a source would have to be checked again for a test that nobody else uses, so nothing else is judged until it can
+// be read. The number told is that of the sources asked for, whatever is known of them, so a check says the same with
+// a cache and without.
+positional fn ends_at_syntax(m: &Shell.Shell, v: &Verdicts.Book, p: &Sourcing.Program, json: bool) -> bool {
+  let torn = Sourcing.torn_tests(&p)
+  if torn == "" { return false }
+  Sourcing.end_at_syntax(&p)
+  say(&m, &p, json)
+  let asked = count(for one in v.sources where one.is_asked)
+  let line = m.room.joined([
+    "puckc: the check ended at the syntax, which is wrong in a test of ",
+    torn,
+    ". Of the ",
+    m.room.decimal(asked),
+    if asked == 1 then " source" else " sources",
+    " to check nothing else was judged, and no test ran\n"
+  ])
+  tell(line, json)
+  return true
+}
 
 // Checks the sources that [v] asks for, runs their blocks in each of [ways], says what is wrong with them, and has [v]
 // keep what is right. The ways behind the first one run where that found nothing wrong. Returns `false`, and says
@@ -367,6 +385,13 @@ positional fn reading(
   h.program.lines_known = LineBooks.of(&m)
   w.program.effort = asked.tries.effort
   Verdicts.hand_over(&m, &v, &h)
+  if ends_at_syntax(&m, &v, &h.program, asked.json) {
+    round.code = wrong
+    round.is_ended = true
+    Worldmaking.close(&w)
+    Making.close(&h)
+    return true
+  }
   let steps = asked.tries.effort.test_steps
   if v.left == 0 {
     say_halves(&m, &v, &round, named_as(host, ways[0] else .plain), steps)
@@ -571,7 +596,7 @@ const most_named: u32 = 16
 // Says what the store saves the command, and where it has something to check yet, what.
 positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
   let known = count(for how in v.how where how == .known)
-  let along = count(for is in v.along where is)
+  let taught = count(for is in v.taught where is)
   let reached = count(for is in v.reached where is)
   let read = count(for at in v.trees where at != 0)
   Shell.warn(m.room.joined([
@@ -583,9 +608,9 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
     m.room.decimal(known),
     " known as right, ",
     m.room.decimal(reached),
-    " to read for that (",
-    m.room.decimal(along),
-    " for what they learn), ",
+    " to read for that, ",
+    m.room.decimal(taught),
+    " only for what they learned, ",
     m.room.decimal(read),
     " new texts\n"
   ]))

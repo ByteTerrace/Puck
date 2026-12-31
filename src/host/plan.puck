@@ -18,7 +18,7 @@ const world_kind = 1
 const node_kind = 2
 const block_align = 64
 const no_entry = 0xFFFFFFFF
-const table_magic = 0x01444F434B435550
+const table_magic = 0x02444F434B435550
 
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
@@ -173,8 +173,8 @@ fn codes(name: [u8; 32], processor: Processors.Processor, plan: &Plan) -> Read {
   if r.long() != table_magic { return .unknown }
   if r.word() != u32(processor) or r.word() != 0 { return .elsewhere }
   if r.take(32) != name[..] { return .elsewhere }
-  // The table before it, and the two of the stack.
-  r.skip(32 + 16)
+  // The table before it, and the stack bytes.
+  r.skip(32 + 8)
   plan.codes = r.word() else { return .damaged }
   plan.code = r.rest
   let code = stack(Code)

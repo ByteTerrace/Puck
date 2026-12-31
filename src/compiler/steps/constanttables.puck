@@ -357,6 +357,8 @@ example {
   types[0].arena.over(stack([u8; 1 << 14]))
   types[0].rows_room.over(stack([u8; 1 << 14]))
   types[0].runs_room.over(stack([u8; 1 << 12]))
+  types[0].atoms_room.over(stack([u8; 1 << 12]))
+  types[0].firsts_room.over(stack([u8; 1 << 12]))
   types[0].work.over(stack([u8; 1 << 12]))
   if not Types.start(&types[0]) { return false }
   o.types = types

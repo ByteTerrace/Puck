@@ -1,4 +1,4 @@
-/// The list of a release of the compiler, `puckc-release.txt`: its channel, its sequence, and each file with whom it is
+/// The list of a release of the compiler, `puckc-release.txt`: its channel, its version, and each file with whom it is
 /// for, its path, its SHA-256 and its size. [read] takes a whole list or none of it, [next_file] goes through its
 /// files, and [put_head] and [put_file] write one.
 ///
@@ -12,6 +12,7 @@ import Paths
 import Sha256
 import Supplies
 import Texts
+import VersionNumbers
 import Views
 
 /// The most bytes of a list, some ten times what a release has now.
@@ -41,7 +42,7 @@ export enum Refusal: u32 {
   byte = 1       /// A byte that is not printable ASCII or LF, or no LF at the end.
   form = 2       /// A line that is not the one that has to stand there.
   channel = 3
-  number = 4     /// A number with another spelling than its shortest, or a sequence of 0.
+  number = 4     /// A number with another spelling than its shortest, or a version that is none or 0.0.0.
   platform = 5
   path = 6       /// A path that leads out of the folder or that a system does not take.
   hash = 7
@@ -70,7 +71,8 @@ export positional fn words_of(why: Refusal) -> [u8] {
 /// What stands around the files.
 export struct Head {
   channel: [u8]
-  sequence: u64
+  version: VersionNumbers.VersionNumber   /// That of the landing, by which releases stand in order.
+  name: [u8]                              /// The same as the list spells it.
   files: [u8]            /// The lines of the files, for [next_file].
   has_signature: bool    /// Nobody has verified it.
 }
@@ -160,17 +162,17 @@ export positional fn read(text: [u8], to: &Head) -> Refusal {
   if not rest.consume_prefix("channel ") { return .form }
   let channel = rest.read_part('\n')
   if not is_channel(channel) { return .channel }
-  if not rest.consume_prefix("sequence ") { return .form }
+  if not rest.consume_prefix("version ") { return .form }
   let digits = rest.read_part('\n')
-  let sequence = Texts.parse_u64(text = digits) else 0
-  if sequence == 0 { return .number }
+  let version = VersionNumbers.parse(text = digits) else { return .number }
+  if version == VersionNumbers.VersionNumber() { return .number }
   let files = rest.rest
   let why = files_in(&rest, digits)
   if why != .none { return why }
   let own = files[0..length(files) - length(rest.rest)] else ""
   let has_signature = rest.rest != ""
   if has_signature and not is_signature(rest.rest) { return .form }
-  to = Head(channel = channel, sequence = sequence, files = own, has_signature = has_signature)
+  to = Head(channel = channel, version = version, name = digits, files = own, has_signature = has_signature)
   return .none
 }
 
@@ -236,9 +238,18 @@ positional fn is_signature(text: [u8]) -> bool {
 // ---- Writing
 
 /// Puts the lines in front of the files behind [to].
-export positional fn put_head(room: &Supplies.Supply, channel: [u8], sequence: u64, to: &Lists.List(u8)) {
-  for part in stack([title, "channel ", channel, "\nsequence "]) { room.push_all(&to, part) }
-  room.push_number(&to, sequence)
+export positional fn put_head(
+  room: &Supplies.Supply,
+  channel: [u8],
+  version: VersionNumbers.VersionNumber,
+  to: &Lists.List(u8),
+) {
+  for part in stack([title, "channel ", channel, "\nversion "]) { room.push_all(&to, part) }
+  room.push_number(&to, version.major)
+  room.push(&to, '.')
+  room.push_number(&to, version.minor)
+  room.push(&to, '.')
+  room.push_number(&to, version.patch)
   room.push(&to, '\n')
 }
 
@@ -257,7 +268,7 @@ export positional fn put_file(room: &Supplies.Supply, one: &File, to: &Lists.Lis
 // What [read] says of the list of a small release in which the part [was] became [new].
 positional fn said_with(room: &Supplies.Supply, was: [u8], new: [u8], to: &Head) -> Refusal {
   let made = stack(Lists.List(u8))
-  put_head(&room, "vnext", 154, &made)
+  put_head(&room, "vnext", VersionNumbers.VersionNumber(patch = 154), &made)
   let one = stack(File)
   for nth in 0..7 {
     one.platform = if nth < 2 then .all else if nth < 5 then .download else if nth == 5 then .linux_x64 else .win_x64
@@ -265,8 +276,8 @@ positional fn said_with(room: &Supplies.Supply, was: [u8], new: [u8], to: &Head)
       "explain/T011.puck",
       "src/std/cpu.puck",
       "puck.vsix",
-      "puckc-154-linux-x64.tar",
-      "puckc-154-win-x64.tar",
+      "puckc-0.0.154-linux-x64.tar",
+      "puckc-0.0.154-win-x64.tar",
       "puckc",
       "puckc.exe",
     ])[nth]
@@ -288,7 +299,8 @@ example {
   room.open(&arena.source)
   let head = stack(Head)
   said_with(&room, "vnext", "vnext", &head) == .none
-  head.channel == "vnext" and head.sequence == 154 and not head.has_signature
+  head.channel == "vnext" and head.version == VersionNumbers.VersionNumber(patch = 154) and head.name == "0.0.154"
+  not head.has_signature
   let rest = stack(Texts.Cursor(rest = head.files))
   let one = stack(File)
   var count: u32 = 0
@@ -298,7 +310,7 @@ example {
 
   goes_to(.download, .download) and not goes_to(.all, .download) and not goes_to(.download, .win_x64)
   said_with(&room, "puck.vsix", "other.vsix", &head) == .path
-  said_with(&room, "puckc-154-linux", "puckc-155-linux", &head) == .path
+  said_with(&room, "puckc-0.0.154-linux", "puckc-0.0.155-linux", &head) == .path
   said_with(&room, "win-x64.tar", "win-x86.tar", &head) == .path
   said_with(&room, "explain/", "PUCKC.exe/", &head) == .path
   said_with(&room, " 9\n", " 0\n", &head) == .empty
@@ -308,9 +320,10 @@ example {
   said_with(&room, "channel vnext\n", "", &head) == .form
   said_with(&room, "vnext", "vNext", &head) == .channel
   said_with(&room, "vnext", "", &head) == .channel
-  for wrong in stack(["0", "", "0154", "-1", "18446744073709551616"]) {
-    said_with(&room, "154", wrong, &head) == .number
+  for wrong in stack(["0.0.0", "", "154", "0.154", "0.0.0154", "0.0.-1", "0.0.154.1", "0.0.4294967296"]) {
+    said_with(&room, "0.0.154", wrong, &head) == .number
   }
+  said_with(&room, "version ", "sequence ", &head) == .form
   said_with(&room, "file all explain", "file web explain", &head) == .platform
   said_with(&room, "explain/", "../", &head) == .path
   said_with(&room, "explain/", "ex plain/", &head) == .hash

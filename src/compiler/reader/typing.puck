@@ -383,6 +383,7 @@ export positional fn optional(s: &Subjects.Subject, of: u32) -> u32 {
 
 /// Where a secret cannot be, and why, as a message says it.
 export const no_place: [u8] = "This type must be public\nnote: It cannot hold secrets.\nhelp: Use a local instead."
+export const in_memory: [u8] = "Memory cannot keep a view or reference to secrets\nnote: The last checks do not follow it there.\nhelp: Pass each view as a parameter."
 export const in_struct: [u8] = "A struct cannot store a view or reference to secrets\nhelp: Pass it separately."
 
 positional fn no_secret(s: &Subjects.Subject, node: u32, say: [u8]) -> u32 {
@@ -715,6 +716,7 @@ export positional fn measured(s: &Subjects.Subject, made: u32, node: u32) -> u32
     s.tell(.R013, node, "This type is too large to hold the enum tag and payloads", "", "")
     return s.desk.unknown
   }
+  if now.traits & .buries != .none { return no_secret(&s, node, in_memory) }
   return made
 }
 

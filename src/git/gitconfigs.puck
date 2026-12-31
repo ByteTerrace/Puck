@@ -1,0 +1,488 @@
+/// The settings of Git (`git-config`): the files of the machine, the user and the repository, each of which wins over
+/// those before it.
+///
+///     let c = stack(GitConfigs.Config)
+///     c.open(&source)
+///     c.add_file("/a/.git/config", &why)
+///     let url = c.get("remote.origin.url")
+///
+/// The name of a setting is that of its section and its own in small letters, with a `.` between them. What stands in
+/// the quotes of a section, as `origin` does, keeps its letters.
+module GitConfigs
+import Arenas
+import FileSystem
+import GitFiles
+import GitPatterns
+import GitTroubles
+import Lists
+import Memory
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+/// A setting. One without a `=` behind its name [is_bare], which stands for `true`.
+export struct Setting { name: [u8] = "" value: [u8] = "" is_bare: bool = false }
+
+/// What was read.
+export struct Config {
+  settings: Lists.List(Setting)
+  room: Supplies.Supply
+  /// The folder of the user, which `~/` stands for, and nothing if nobody says.
+  home: [u8] = ""
+  /// Whether conditions ask the disk where links lead. Without that the paths are taken as they stand.
+  follows: bool = false
+  /// The folder of the repository, for `includeIf`, and the branch that is checked out.
+  git: [u8] = ""
+  branch: [u8] = ""
+  /// Whether some settings depend on [branch].
+  asks_for_branch: bool = false
+  /// Whether a condition asked for the address of a server (`hasconfig:remote.*.url:`), and those that [urls_of] found.
+  asks_for_urls: bool = false
+  urls: Lists.List([u8])
+  /// A condition that takes too long to be held against a path or a name, or nothing. What was read is refused then.
+  hard: [u8] = ""
+  /// Whether what a file includes is left out: of a file that is a stranger's.
+  is_alone: bool = false
+}
+
+const most_depth: u32 = 10
+
+/// Begins with no settings. The memory comes from [from].
+export positional fn open(c: &Config, from: &Memory.Source) {
+  c.settings = Lists.List(memory = [])
+  c.home = ""
+  c.follows = false
+  c.git = ""
+  c.branch = ""
+  c.urls = Lists.List(memory = [])
+  c.hard = ""
+  c.is_alone = false
+  c.room.open(&from)
+}
+
+/// Notes the addresses of all servers that the settings name. They have to be read once more then, for the conditions
+/// that ask for these. Returns whether there is any.
+export positional fn urls_of(c: &Config) -> bool {
+  c.urls.clear()
+  for one in c.settings.used() {
+    let is_url = Texts.starts_with(text = one.name, front = "remote.")
+        and Texts.ends_with(text = one.name, end = ".url")
+    if is_url { c.room.push(&c.urls, one.value) }
+  }
+  return c.urls.count != 0
+}
+
+/// Returns the setting by which Git would ask another server than the one at [url] (`url.<base>.insteadOf`), or
+/// nothing. For a push there is one of its own.
+export positional fn leads_elsewhere(c: &Config, url: [u8], is_push: bool) -> [u8] {
+  for one in c.settings.used() {
+    let is_one = Texts.starts_with(text = one.name, front = "url.")
+        and (Texts.ends_with(text = one.name, end = ".insteadof")
+            or (is_push and Texts.ends_with(text = one.name, end = ".pushinsteadof")))
+    if is_one and one.value != "" and Texts.starts_with(text = url, front = one.value) { return one.name }
+  }
+  return ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let text = "[url \"https://b/\"]\ninsteadOf = https://a/\npushInsteadOf = https://c/"
+  c.add(text, "", stack(GitTroubles.Trouble))
+  c.leads_elsewhere("https://a/x", false) == "url.https://b/.insteadof" and c.leads_elsewhere("https://b/x", true) == ""
+  c.leads_elsewhere("https://c/x", false) == "" and c.leads_elsewhere("https://c/x", true) != ""
+}
+
+/// Reads the file at [path], and those that it includes. One that is not there is right.
+export positional fn add_file(c: &Config, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  let text = stack(Lists.List(u8))
+  let own = stack(GitTroubles.Trouble)
+  if GitFiles.read(path, &text, 0, &c.room, &own) { return c.add(text.used(), path, &why) }
+  if own.kind == .absent { return true }
+  why = own
+  return false
+}
+
+/// Adds the setting [name], such as `core.autoCRLF`, that stands in no file: it goes before all that were read so far.
+export positional fn give(c: &Config, name: [u8], value: [u8], why: &GitTroubles.Trouble) -> bool {
+  let first = Texts.end_of_part(name, '.')
+  let last = Texts.last_position(name, '.') else length(name)
+  if first == 0 or last + 1 >= length(name) {
+    return GitTroubles.refuse(&why, .damaged, "this is no name of a setting", name)
+  }
+  // The part in the middle, if there is one, is as it is.
+  let own: &[u8] = c.room.copy(name)
+  for i in 0..length(own) { if i < first or i > last { own[i] = Texts.lowercase(c = own[i]) } }
+  let setting = Setting(name = own, value = c.room.copy(value))
+  c.room.push(&c.settings, setting)
+  return c.follow(setting, "", &why) and (not c.room.short or GitTroubles.refuse(&why, .no_memory, "", name))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let c = stack(Config)
+  let why = stack(GitTroubles.Trouble)
+  c.open(&arena.source)
+  c.give("Core.AutoCRLF", "true", &why) and c.get("core.autocrlf") == "true"
+  c.give("URL.https://A.b/.insteadOf", "x", &why) and c.get("url.https://A.b/.insteadof") == "x"
+  not c.give("core", "true", &why) and not c.give("", "true", &why) and not c.give("core.", "true", &why)
+}
+
+// What was read of a file so far, and where the next setting begins.
+struct Parser { rest: [u8] = "" section: Lists.List(u8) }
+
+/// Reads the settings of [text], which came from the file at [path].
+export positional fn add(
+  c: &Config,
+  text: [u8],
+  path: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool depth most_depth bound 10000 {
+  let p = stack(Parser)
+  p.rest = text
+  while true bound Views.most {
+    p.skip_blank()
+    if p.rest == "" { break }
+    let first = p.rest[0] else 0
+    if first == '#' or first == ';' {
+      p.skip_line()
+      continue
+    }
+    if first == '[' {
+      if not c.section(&p) { return wrong(&why, path) }
+      continue
+    }
+    let own = c.setting(&p) else { return wrong(&why, path) }
+    if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
+    c.room.push(&c.settings, own)
+    if not c.follow(own, path, &why) { return false }
+  }
+  return not c.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+positional fn wrong(why: &GitTroubles.Trouble, path: [u8]) -> bool {
+  return GitTroubles.refuse(&why, .damaged, "this file of settings has a mistake", path)
+}
+
+positional fn first_of(p: &Parser) -> u8 { return p.rest[0] else 0 }
+
+positional fn step(p: &Parser) { p.rest = p.rest[1..] else "" }
+
+positional fn skip_blank(p: &Parser) {
+  // The mark that some editors of Windows put in front of a file.
+  if Texts.starts_with(text = p.rest, front = "\u{FEFF}") { p.rest = p.rest[3..] else "" }
+  while p.rest != "" and Texts.is_blank(c = p.first_of()) bound Views.most { p.step() }
+}
+
+positional fn skip_line(p: &Parser) {
+  while p.rest != "" and p.first_of() != '\n' bound Views.most { p.step() }
+}
+
+// Reads `[name]` or `[name "part"]`.
+positional fn section(c: &Config, p: &Parser) -> bool {
+  p.step()
+  p.section = Lists.List(memory = [])
+  while p.rest != "" bound Views.most {
+    let own = p.first_of()
+    if not Texts.is_letter(c = own) and not Texts.is_digit(c = own) and own != '-' and own != '.' { break }
+    c.room.push(&p.section, Texts.lowercase(c = own))
+    p.step()
+  }
+  if p.section.count == 0 { return false }
+  if p.first_of() == ' ' or p.first_of() == '\t' {
+    while p.first_of() == ' ' or p.first_of() == '\t' bound Views.most { p.step() }
+    if p.first_of() != '"' { return false }
+    p.step()
+    c.room.push(&p.section, '.')
+    while p.first_of() != '"' bound Views.most {
+      if p.first_of() == '\\' { p.step() }
+      if p.rest == "" or p.first_of() == '\n' { return false }
+      c.room.push(&p.section, p.first_of())
+      p.step()
+    }
+    p.step()
+  }
+  let is_right = p.first_of() == ']'
+  p.step()
+  return is_right
+}
+
+positional fn setting(c: &Config, p: &Parser) -> Setting? {
+  let name = stack(Lists.List(u8))
+  if p.section.count == 0 or not Texts.is_letter(c = p.first_of()) { return none }
+  c.room.push_all(&name, p.section.used())
+  c.room.push(&name, '.')
+  while Texts.is_letter(c = p.first_of()) or Texts.is_digit(c = p.first_of()) or p.first_of() == '-' bound Views.most {
+    c.room.push(&name, Texts.lowercase(c = p.first_of()))
+    p.step()
+  }
+  while p.first_of() == ' ' or p.first_of() == '\t' or p.first_of() == '\r' bound Views.most { p.step() }
+  let next = p.first_of()
+  if p.rest == "" or next == '\n' or next == '#' or next == ';' {
+    p.skip_line()
+    return Setting(name = name.used(), is_bare = true)
+  }
+  if next != '=' { return none }
+  p.step()
+  let value = stack(Lists.List(u8))
+  if not c.value_of(&p, &value) { return none }
+  return Setting(name = name.used(), value = value.used())
+}
+
+// Reads to the end of the line, or on where a `\` stands there. Blanks count where something follows them.
+positional fn value_of(c: &Config, p: &Parser, to: &Lists.List(u8)) -> bool {
+  while p.first_of() == ' ' or p.first_of() == '\t' bound Views.most { p.step() }
+  var is_quoted = false
+  var end: u32 = 0
+  while p.rest != "" bound Views.most {
+    var own = p.first_of()
+    p.step()
+    if own == '\r' and p.first_of() == '\n' { continue }
+    if own == '\n' {
+      if is_quoted { return false }
+      break
+    }
+    if not is_quoted and (own == '#' or own == ';') {
+      p.skip_line()
+      break
+    }
+    if own == '"' {
+      is_quoted = not is_quoted
+      end = to.count
+      continue
+    }
+    if own == '\\' {
+      own = p.first_of()
+      if own == '\r' {
+        p.step()
+        own = p.first_of()
+      }
+      p.step()
+      if own == '\n' { continue }
+      own = match own {
+        'n' { '\n' }
+        't' { '\t' }
+        'b' { 8 }
+        '\\', '"' { own }
+        else { return false }
+      }
+      c.room.push(&to, own)
+      end = to.count
+      continue
+    }
+    c.room.push(&to, own)
+    if is_quoted or not Texts.is_blank(c = own) { end = to.count }
+  }
+  to.truncate(end)
+  return not is_quoted
+}
+
+// Reads the file that [own] includes, if it is such a setting.
+positional fn follow(c: &Config, own: Setting, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  if c.is_alone { return true }
+  if own.name != "include.path" {
+    let r = stack(Texts.Cursor(rest = own.name))
+    if not r.consume_prefix("includeif.") or not Texts.ends_with(text = r.rest, end = ".path") { return true }
+    let holds = c.holds(r.rest[0..sat(length(r.rest) - 5)], GitFiles.folder_of(path))
+    if c.hard != "" { return GitTroubles.refuse(&why, .too_large, "this condition takes too long to follow", c.hard) }
+    if not holds { return true }
+  }
+  let there = c.path_from(own.value, GitFiles.folder_of(path))
+  let text = stack(Lists.List(u8))
+  let trouble = stack(GitTroubles.Trouble)
+  // To read a pipe is to wait for somebody who writes into it.
+  let is_odd = (FileSystem.kind_behind(there, stack(SystemErrors.Failure)) else .absent) == .other
+  if is_odd and there != "/dev/null" {
+    return GitTroubles.refuse(&why, .not_supported, "the settings include something that is no file", there)
+  }
+  if GitFiles.read(there, &text, 0, &c.room, &trouble) {
+    let is_right = c.add(text.used(), there, &why) else {
+      return GitTroubles.refuse(&why, .damaged, "files of settings include each other", path)
+    }
+    return is_right
+  }
+  if trouble.kind == .absent { return true }
+  why = trouble
+  return false
+}
+
+// Whether the condition of an `includeIf` holds in a file of [folder].
+positional fn holds(c: &Config, condition: [u8], folder: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = condition))
+  if r.consume_prefix("hasconfig:remote.*.url:") {
+    c.asks_for_urls = true
+    return any(for url in c.urls.used() { c.is_for(r.rest, url, false) })
+  }
+  if r.consume_prefix("onbranch:") {
+    c.asks_for_branch = true
+    let pattern = if Texts.ends_with(text = r.rest, end = "/") then c.room.joined(stack([r.rest, "**"])) else r.rest
+    return c.branch != "" and c.is_for(pattern, c.branch, false)
+  }
+  let folds = r.consume_prefix("gitdir/i:")
+  if not folds and not r.consume_prefix("gitdir:") { return false }
+  var pattern = r.rest
+  // The pattern is one of real folders. The repository is held against it as it is called and as it really is.
+  if Texts.starts_with(text = pattern, front = "~/") {
+    pattern = c.room.joined(stack([c.real(c.home), behind_tilde(pattern)]))
+  }
+  if Texts.starts_with(text = pattern, front = "./") {
+    pattern = c.room.joined(stack([c.real(folder), behind_tilde(pattern)]))
+  }
+  if not Texts.starts_with(text = pattern, front = "/") and (pattern[1] else 0) != ':' {
+    pattern = c.room.joined(stack(["**/", pattern]))
+  }
+  if Texts.ends_with(text = pattern, end = "/") { pattern = c.room.joined(stack([pattern, "**"])) }
+  return c.git != "" and (c.is_for(pattern, c.git, folds) or c.is_for(pattern, c.real(c.git), folds))
+}
+
+positional fn real(c: &Config, path: [u8]) -> [u8] {
+  return if c.follows then GitFiles.real(&c.room, path) else path
+}
+
+positional fn is_for(c: &Config, pattern: [u8], text: [u8], folds: bool) -> bool {
+  if let own = GitPatterns.matches(pattern, text, GitPatterns.How(folds = folds)) { return own }
+  c.hard = pattern
+  return false
+}
+
+positional fn behind_tilde(path: [u8]) -> [u8] { return path[1..] else "" }
+
+/// Returns the path that the setting [value] means in a file of [folder]: `~/` is the folder of the user.
+export positional fn path_from(c: &Config, value: [u8], folder: [u8]) -> [u8] {
+  if Texts.starts_with(text = value, front = "~/") { return c.room.joined(stack([c.home, behind_tilde(value)])) }
+  let is_whole = Texts.starts_with(text = value, front = "/") or (value[1] else 0) == ':'
+  return if is_whole or value == "" then value else c.room.joined(stack([folder, "/", value]))
+}
+
+/// Returns the last setting [name], or `none`.
+export positional fn find(c: &Config, name: [u8]) -> Setting? {
+  for i in 0..c.settings.count {
+    let own = c.settings.used()[c.settings.count - 1 - i] else { break }
+    if own.name == name { return own }
+  }
+  return none
+}
+
+/// Returns the value of the last setting [name], or nothing.
+export positional fn get(c: &Config, name: [u8]) -> [u8] { return (c.find(name) else Setting()).value }
+
+/// Returns whether the setting [name] says yes, or [usual] if there is none or if it says neither yes nor no.
+export positional fn is_on(c: &Config, name: [u8], usual: bool) -> bool {
+  let own = c.find(name) else { return usual }
+  if own.is_bare { return true }
+  for word in stack(["true", "yes", "on"]) { if Texts.is_same_word(a = own.value, b = word) { return true } }
+  for word in stack(["false", "no", "off", ""]) { if Texts.is_same_word(a = own.value, b = word) { return false } }
+  return (c.number(name) else if usual then 1 else 0) != 0
+}
+
+/// Returns the number that the setting [name] is, with `k`, `m` or `g` behind it for 1024 and its powers.
+export positional fn number(c: &Config, name: [u8]) -> u64? {
+  let setting = c.find(name) else { return none }
+  let own = setting.value
+  let last = Texts.lowercase(c = own[sat(length(own) - 1)] else 0)
+  let shift: u32 in 0..=30 = if last == 'k' then 10 else if last == 'm' then 20 else if last == 'g' then 30 else 0
+  let digits = (if shift == 0 then own else own[0..sat(length(own) - 1)])
+  let value = Texts.parse_u64(text = digits) else { return none }
+  return sat(value * (u64(1) << shift))
+}
+
+/// Puts the head of the section [name] behind [to], of the part [part] if that is not empty. The part can be any name
+/// of a branch or a remote: these may have a quote in them.
+export positional fn put_section(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], part: [u8]) {
+  room.push(&to, '[')
+  room.push_all(&to, name)
+  if part != "" {
+    room.push_all(&to, " \"")
+    for c in part {
+      // No end of a line can stand here, also not in some other way.
+      if c == '\n' or c == '\0' { continue }
+      if c == '"' or c == '\\' { room.push(&to, '\\') }
+      room.push(&to, c)
+    }
+    room.push(&to, '"')
+  }
+  room.push_all(&to, "]\n")
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  put_section(&c.room, &text, "branch", "a\"]b\\c")
+  put(&c.room, &text, "remote", "origin")
+  put_section(&c.room, &text, "core", "")
+  put(&c.room, &text, "bare", "false")
+  text.used() == "[branch \"a\\\"]b\\\\c\"]\n\tremote = origin\n[core]\n\tbare = false\n"
+  c.add(text.used(), "", stack(GitTroubles.Trouble)) and c.get("branch.a\"]b\\c.remote") == "origin"
+}
+
+/// Puts [value] behind [to] as a setting [name] has it in a file, with the quotes that it needs.
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], value: [u8]) {
+  room.push(&to, '\t')
+  room.push_all(&to, name)
+  room.push_all(&to, " = ")
+  let is_plain = value != ""
+      and all(for c in value { Texts.is_name_byte(c = c) or any(for it in "/:.@+-*=~, " { it == c }) })
+  let has_ends = Texts.trimmed(value) != value
+  if is_plain and not has_ends {
+    room.push_all(&to, value)
+  } else {
+    room.push(&to, '"')
+    for c in value {
+      if c == '\n' {
+        room.push_all(&to, "\\n")
+        continue
+      }
+      if c == '"' or c == '\\' { room.push(&to, '\\') }
+      room.push(&to, c)
+    }
+    room.push(&to, '"')
+  }
+  room.push(&to, '\n')
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text = c.room.joined(stack([
+    "; a comment\n[core]\n\tBare = false\n\tfileMode\n big = 2k # so many\n[remote \"Origin.X\"]\r\n",
+    "\turl = \"a \\\"b\\\" ; c\"  \r\n\tfetch = one \\\n two\n\tfetch = +refs/heads/*:refs/remotes/o/*\n[a.B]c=1\n",
+  ]))
+  c.add(text, "/x/config", &why) and c.settings.count == 7
+  not c.is_on("core.bare", true) and c.is_on("core.filemode", false) and c.is_on("core.none", true)
+  c.number("core.big") == 2048 and c.get("remote.Origin.X.url") == "a \"b\" ; c" and c.get("a.b.c") == "1"
+  c.get("remote.Origin.X.fetch") == "+refs/heads/*:refs/remotes/o/*" and c.get("remote.origin.x.url") == ""
+  (c.settings.used()[4] else Setting()).value == "one  two"
+  not c.add("[core\nx = 1", "", &why) and not c.add("x = 1", "", &why) and not c.add("[a]\nb = \"1\n", "", &why)
+  not c.add("[a]\nb = \\q\n", "", &why) and not c.add("[a]\n1 = 2", "", &why) and why.kind == .damaged
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text = stack(Lists.List(u8))
+  c.room.push_all(&text, "[a]\n")
+  put(&c.room, &text, "b", " x\\\"\n#")
+  put(&c.room, &text, "d", "https://example.org/a.git")
+  c.add(text.used(), "", &why) and c.get("a.b") == " x\\\"\n#" and c.get("a.d") == "https://example.org/a.git"
+  c.git = "/home/a/work/x/.git"
+  c.home = "/home/a"
+  c.branch = "dev/one"
+  c.holds("gitdir:~/work/", "/etc")
+      and c.holds("gitdir:work/", "/etc")
+      and not c.holds("gitdir:~/play/", "/etc")
+      and c.holds("onbranch:dev/", "/etc")
+  c.holds("gitdir/i:~/WORK/", "/etc") and not c.holds("onbranch:main", "/etc") and not c.holds("other:x", "/etc")
+}

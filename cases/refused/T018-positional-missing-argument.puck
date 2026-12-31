@@ -1,0 +1,18 @@
+// A call by position names the first place that it leaves empty, and its edit writes a value without a name.
+// edits mend it
+module M
+positional fn sum(a: u32, b: u32) -> u32 { return a ^ b }
+positional fn mix(a: u32, b: u32, c: u32) -> u32 { return a ^ b ^ c }
+fn named(a: u32, b: u32, c: u32) -> u32 { return a ^ b ^ c }
+export fn two(x: u32) -> u32 {
+  // says T018 placeholder "an argument for `b`"
+  return sum(x)
+}
+export fn three(x: u32) -> u32 {
+  // says T018 placeholder "an argument for `b`"
+  return mix(x)
+}
+export fn by_name(x: u32) -> u32 {
+  // says T018 placeholder "an argument for `b`"
+  return named(a = x, c = x)
+}

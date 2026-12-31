@@ -22,6 +22,7 @@ import Spans
 import Supplies
 import Steps
 import Texts
+import Views
 
 // What a function has to be allowed for a step.
 enum Needs: u8 {
@@ -520,15 +521,12 @@ positional fn tell(c: &Check, text: [u8]) {
 
 // ---- what is known of a step
 
+// A table of structs cannot form a view. Search its column of numbers.
+const last_ops: [u8] = [for k in 0..length(sorts) { u8(sorts[k].last) }]
+
 // The first of [sorts] that does not end before [op].
 positional fn sort_of(op: Pir.Op) -> Sort {
-  var from: u32 = 0
-  var past: u32 = length(sorts)
-  while from < past bound 32 {
-    let middle = (from + past) / 2
-    let is_before = u8((sorts[middle] else sorts[0]).last) < u8(op)
-    if is_before { from = middle + 1 } else { past = middle }
-  }
+  let from = Views.partition_point(items = last_ops, before = (last) { last < u8(op) })
   return sorts[from] else sorts[0]
 }
 
@@ -1315,7 +1313,7 @@ positional fn check_behind(c: &Check, g: Pir.Function) {
 
 positional fn table_bytes(c: &Check, symbol: u32) -> i256 {
   let table = c.module.tables.get(c.place(symbol).table - 1) else { return 0 }
-  return i256(u64(table.count) * max(table.type.lanes, 1) * table.type.kind.bytes())
+  return i256(Pir.table_bytes(of = table))
 }
 
 positional fn check_call(c: &Check) {

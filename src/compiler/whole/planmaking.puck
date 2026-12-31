@@ -1,0 +1,68 @@
+/// `puckc compose`: for each world and node of the sources, its plan and the files that the plan names, in a folder
+/// that a node runs from.
+///
+///     puckc compose <file or folder>.. [--out <folder>] [--platform windows|linux|web]
+///
+/// `out/o` holds each file under its digest, `out/w/<world>` names the plan of a world, `out/code/<processor>/<plan>`
+/// its code table and `out/rules/<rules>` the plan of its rules. A plan that `out/w` names already is taken for the one
+/// that runs, so the next one takes over its states.
+///
+/// Where the sources that lead to a plan, the plan before it and the compiler are as they were, all of it is taken from
+/// the cache folder and no source is read ([Performing.planned]). Else each world is made by itself
+/// ([Assembling.made]), out of the sources that something in it leads to ([Narrowing]).
+raw module Planmaking
+import Assembling
+import Checkouts
+import CommandLines
+import Lists
+import Narrowing
+import Performing
+import Shell
+import Standing
+import Stores
+import Systems
+
+/// Does `puckc compose` with the words behind its name. Returns the exit code.
+export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = stack(Assembling.Asked(
+    out = "out",
+    target = if Systems.own == .web then .web else .x64_wide,
+    is_windows = Systems.own == .windows,
+  ))
+  Assembling.take_target(&typed, &asked)
+  let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return 2 }
+  asked.cache = m.cache_in(asked.out)
+  let s = stack(Standing.Store)
+  Standing.open(&m, asked.out, &s)
+  let n = stack(Narrowing.Narrowed)
+  Narrowing.open(&m, &n, sources.used(), false)
+  let code = m.cache_judged(composed(&m, &s, &n, &asked))
+  Narrowing.close(&m, &n)
+  return code
+}
+
+positional fn composed(m: &Shell.Shell, s: &Standing.Store, n: &Narrowing.Narrowed, asked: &Assembling.Asked) -> u32 {
+  let names = stack(Lists.List(Assembling.Named))
+  if not Performing.declared(&m, &s, &n, &names) {
+    return Assembling.refuse("out of memory reading world declarations", "", 1)
+  }
+  if names.count == 0 {
+    return Assembling.refuse(
+      "no world or node declared in these paths, and `compose` makes the plan of one. `link` makes a program from an ",
+      "`entry`",
+      1,
+    )
+  }
+  let folder = m.room.joined([asked.out, "/o"])
+  for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
+  Shell.make_folders(m.room.joined([asked.out, "/code/", Assembling.processor(&asked)]))
+  for one in names.used() {
+    let made = stack(Assembling.Planned)
+    if not Performing.planned(&m, &s, &n, one, &asked, folder, &stack(Stores.Options()), &made) { return 1 }
+  }
+  Shell.say(m.room.joined(["object directory ", folder, "\n"]))
+  return 0
+}

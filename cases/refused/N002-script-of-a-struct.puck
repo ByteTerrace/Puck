@@ -5,7 +5,7 @@ state { cars: [Car; 2] }
 script ride(car: &Car) { wait 2 }
 tick { cars[1].ride() }
 fn twice(n: u32) -> u32 {
-  // says N002 suggestion
+  // says N002 placeholder
   let ride = wrap(n * 2)
   return ride
 }

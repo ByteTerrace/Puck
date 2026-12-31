@@ -13,7 +13,7 @@ import Cpu
 import Faults
 import Instants
 import Pages
-import Spaces
+import Startup
 import Timers
 
 foreign sysv "page" {
@@ -41,8 +41,6 @@ foreign sysv "page" {
   fn now_of_page() -> u64 as "now"
   fn seconds_of_page() -> u64 as "seconds"
   fn chance(to: ptr, count: u64)
-  fn heap() -> u64
-  fn grow_to(end: u64) -> u32
   // Waits until somebody wakes [at] or the time (ns) is over, which the greatest number is not. Returns 0 if woken.
   fn wait(at: ptr, expected: u32, time: u64) -> u32
   fn wake_up(at: ptr, count: u32)
@@ -99,10 +97,6 @@ const for_reading = 0
 const as_new = 1
 const for_appending = 2
 const for_overwriting = 3
-
-// The flags of `VirtualAlloc` and `VirtualFree` that [allocate] and [free] read.
-const mem_reserve = 0x2000
-const mem_release = 0x8000
 
 // The most sockets that [poll_all] waits for.
 const most_polled = 8
@@ -302,6 +296,12 @@ export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool { return true }
 /// Nor is one of them that.
 export fn is_link(path: ptr) -> bool? { return false }
 
+/// Whether [path] is a file: a page has no other sorts.
+export fn is_plain(path: ptr) -> bool { return not is_directory(path = path) and version(path = path) != none }
+
+/// A page is not told how much room it has.
+export fn free_bytes(path: ptr) -> u64? { return none }
+
 /// Whether [path] is a folder.
 export fn is_directory(path: ptr) -> bool { return folder_is(path = path) != 0 }
 
@@ -348,54 +348,15 @@ export fn make_dir(path: ptr) -> bool {
 
 // ---- Memory
 
-// The pieces of the memory, which [Spaces] counts. Their rows lie at its beginning.
-struct Memory { space: Spaces.Space }
-cell memory
-
-const most_pieces: u32 = 1 << 16
-
-fn space() -> &[Memory] where length(result) == 1 {
-  let own = view_from_pointer(&[Memory], address(memory), 1)
-  let s = &own[0].space
-  if s.start != 0 { return own }
-  let from = wrap(heap() + (Spaces.step - 1)) / Spaces.step * Spaces.step
-  let start = wrap(from + u64(most_pieces) * size(Spaces.Piece))
-  if grow_to(end = start) != 0 {
-    s.rows = view_from_pointer(&[Spaces.Piece], ptr(from), most_pieces)
-    s.start = start
-    s.end = start
-  }
-  return own
-}
-
-/// Reserves [bytes] bytes, which can be used at once and are zero, or returns null.
-export fn reserve(bytes: u64) -> ptr {
-  if bytes > Pages.most { return null }
-  let got = space()[0].space.take(bytes = bytes, grow = (end) { grow_to(end = end) != 0 }) else { return null }
-  Bytes.fill(to = ptr(got.at), value = 0, count = got.used)
-  return ptr(got.at)
-}
+/// Reserves [bytes] bytes, which can be used at once and are zero, or returns null. The one heap of a page is that of
+/// [Startup], so a program can have both this module and `src/system`.
+export fn reserve(bytes: u64) -> ptr { return Startup.reserve(bytes = bytes) }
 
 /// Gives back what [reserve] gave.
-export fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
-
-// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
-// can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
-foreign sysv {
-  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
-  }
-  fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & mem_release != 0 { release(at = at) } else { Bytes.fill(to = at, value = 0, count = bytes) }
-    return 1
-  }
-}
+export fn release(at: ptr) { Startup.release(at = at) }
 
 /// Has [to] take memory from this system.
-export fn open_memory(to: &Pages.System) {
-  to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
-  to.flat = true
-}
+export fn open_memory(to: &Pages.System) { Startup.open_memory(start = null, to = &to) }
 
 /// Whether instructions that a program has just written into its memory can run. A page runs modules of WebAssembly
 /// alone.
@@ -785,3 +746,9 @@ export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
   if count < 0 { return none }
   return to[0..count] else none
 }
+
+export fn begin(start: ptr) -> bool { return true }
+export fn end(code: u32) -> u32 { return code }
+export fn give_turn() { }
+export fn installs_alone() -> bool { return false }
+export fn unsigned_trial() -> bool { return false }

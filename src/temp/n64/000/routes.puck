@@ -1,0 +1,151 @@
+/// The paths of a level and what is set off on them, as the file `dat` has them, for those who go along them.
+module Routes
+import Aims
+import Cartridges
+import Curves
+import Levels
+import Paths
+import Singles
+
+export const paths_most: u32 = 96
+export const events_most: u32 = 128
+export struct Atlas without == {
+  paths: [Paths.Path; paths_most]
+  events: [Paths.Event; events_most]
+  records: [u32; events_most]                 // Where the record of an event is, for whoever has to read more of it.
+  count: u32 in 0..=paths_most = 0
+}
+
+/// The path with this name.
+export positional fn named(things: [u8], name: [u8]) -> u32? {
+  let found = Levels.find(things, name) else { return none }
+  return if found.shelf == .path then found.n else none
+}
+
+// In the record of a path.
+const place_at: u32 = 0x10
+const count_at: u32 = 0x1C
+const points_at: u32 = 0x20
+const long_at: u32 = 0x24
+const marks_at: u32 = 0x28                    // How many events, and where they are.
+const ends_at: u32 = 0x40                     // A counter and by how much, a flag and to what.
+const back_at: u32 = 0x50
+const branches_at: u32 = 0x54
+const links_at: u32 = 0xD4
+// In that of an event.
+const needs_at: u32 = 0x28
+const sets_at: u32 = 0x34
+/// Where the record of an event says what it is about.
+export const about_at: u32 = 0x44
+
+positional fn word(b: [u8], at: u32) -> u32 { return Cartridges.word_at(b, at) }
+positional fn byte(b: [u8], at: u32) -> u8 { return u8(word(b, at) & 255) }
+positional fn number(b: [u8], at: u32) -> Singles.Single { return Singles.Single(bits = word(b, at)) }
+positional fn whole(b: [u8], at: u32) -> i32 { return wrap(word(b, at)) }
+
+export positional fn read(things: [u8], a: &Atlas) {
+  a.count = 0
+  var used: u32 in 0..=events_most = 0
+  for n in 0..min(Levels.count_of(things, .path), paths_most) {
+    let at = Levels.record_at(things, .path, n)
+    let p = &a.paths[n]
+    p.curve.count = clamp(word(things, wrap(at + count_at)), 4, Curves.points_most)
+    let points = wrap(at + word(things, wrap(at + points_at)))
+    for i in 0..p.curve.count {
+      p.curve.points[i] = Cartridges.point_at(things, wrap(points + i * 12))
+      p.curve.times[i] = number(things, wrap(points + p.curve.count * 12 + i * 4))
+    }
+    p.at = Cartridges.point_at(things, wrap(at + place_at))
+    p.long = number(things, wrap(at + long_at))
+    p.is_backward = word(things, wrap(at + back_at)) != 0
+    p.end_counter = byte(things, wrap(at + ends_at))
+    p.end_by = whole(things, wrap(at + ends_at + 4))
+    p.end_flag = byte(things, wrap(at + ends_at + 8))
+    p.end_to = byte(things, wrap(at + ends_at + 12))
+    for i in 0..Paths.branches_most { read_branch(things, at, wrap(at + branches_at + i * 16), &p.branches[i]) }
+    let marks = wrap(at + word(things, wrap(at + marks_at + 4)))
+    let links = wrap(at + links_at + word(things, wrap(at + links_at + 4)))
+    p.events = used
+    p.events_count = 0
+    for i in 0..min(word(things, wrap(at + marks_at)), events_most) {
+      if used >= events_most { break }
+      let link = Cartridges.half_at(things, wrap(marks + i * 8 + 6))
+      let from = Levels.record_at(things, .zone, Cartridges.half_at(things, wrap(links + link * 4 + 2)))
+      a.records[used] = from
+      a.events[used] = event_of(things, from, number(things, wrap(marks + i * 8)))
+      used += 1
+      p.events_count += 1
+    }
+    a.count = n + 1
+  }
+}
+
+const choices: [Paths.Choice; 8] = [.again, .laps, .flag, .counter, .any, .always, .end, .turn]
+positional fn read_branch(things: [u8], record: u32, at: u32, b: &Paths.Branch) {
+  let kind = word(things, at)
+  b.choice = if kind < 8 then choices[kind] else .again
+  b.a = number(things, wrap(at + 4)).cut()
+  b.b = number(things, wrap(at + 8)).cut()
+  b.time = number(things, wrap(at + 4))
+  b.count = 1
+  for i in 0..Paths.ways_most { b.to[i] = nowhere }
+  if b.choice == .again or b.choice == .laps or b.choice == .end { return }
+  // The number of names, and then these with a | between them.
+  let names = Cartridges.name_at(things, wrap(record + word(things, wrap(at + 12)) + 1), 255)
+  var from: u32 = 0
+  for i in 0..Paths.ways_most {
+    if from >= u32(length(names)) { break }
+    var to = from
+    while to < u32(length(names)) bound 256 else { } {
+      if (names[to] else 0) == '|' { break }
+      to = sat(to + 1)
+    }
+    if let n = named(things, names[from..max(to, from)]) { b.to[i] = u16(n & 0xFFFF) }
+    b.count = i + 1
+    from = sat(to + 1)
+  }
+}
+const nowhere: u16 = 0xFFFF
+
+positional fn what_of(kind: u32) -> Paths.What {
+  return match kind {
+    0x1B { .speed }
+    0x1C { .swing }
+    0x1D { .leave }
+    0x20 { .target }
+    0x22 { .wait }
+    0x23 { .nose }
+    0x4E { .tell }
+    else { .note }
+  }
+}
+positional fn event_of(things: [u8], at: u32, when: Singles.Single) -> Paths.Event {
+  let what = what_of(Cartridges.half_at(things, at))
+  let more = wrap(at + about_at)
+  let first = number(things, more)
+  return Paths.Event(
+    when = when,
+    what = what,
+    need_flag = byte(things, wrap(at + needs_at)),
+    need_counter = byte(things, wrap(at + needs_at + 4)),
+    need_count = whole(things, wrap(at + needs_at + 8)),
+    flag = byte(things, wrap(at + sets_at + 8)),
+    to = byte(things, wrap(at + sets_at + 12)),
+    counter = byte(things, wrap(at + sets_at)),
+    by = whole(things, wrap(at + sets_at + 4)),
+    value = if what == .target then number(things, wrap(more + 16)) else first,
+    is_part = word(things, wrap(more + 4)) != 0,
+    time = number(things, wrap(more + (if what == .nose then 4 else 8))),
+    is_up = first.bits != 0,
+    is_done = first.bits != 0,
+    wait = Paths.Wait(
+      left = first,
+      flag = byte(things, wrap(more + 4)),
+      to = byte(things, wrap(more + 8)),
+      counter = byte(things, wrap(more + 12)),
+      count = whole(things, wrap(more + 16)),
+    ),
+    first = Aims.Goal(u8(word(things, more) % 11)),
+    second = Aims.Goal(u8(word(things, wrap(more + 4)) % 11)),
+  )
+}

@@ -1,0 +1,302 @@
+/// A body that walks, jumps, climbs, slides down walls, pulls itself up on ledges and swims. All of it is here in one
+/// place to read: which part moves the body now is the order of a few `if`s, and the world answers what is there.
+module Bodies
+import Breaths
+import Climbs
+import Footings
+import Leaps
+import Ledges
+import Regrets
+import Swims
+import Touches
+import Turns
+import Vectors
+import Walkers
+
+export const most_ticks = 240
+
+/// What it can do. Each part has its own numbers.
+export struct Style {
+  walk: Walkers.Style
+  foot: Footings.Style
+  leap: Leaps.Style
+  climb: Climbs.Style
+  breath: Breaths.Style
+  swim: Swims.Style
+  ledge: Ledges.Style                       /// The ledges that it gets on from the ground and in the air,
+  top: Ledges.Style = Ledges.Style(high = 2.3, deep = 0.8, seconds = 0.5)   /// and those above a wall that it climbs.
+  strokes: fixed64 in 0..=64 = 2.5          /// It swims so fast, in m/s.
+  /// Down a wall that it pushes into it slides so fast, and can jump off it, or 0 for neither.
+  slides: fixed64 in 0..=256 = 0
+  kick: fixed64 in 0..=64 = 9               /// It jumps off a wall so fast, in m/s,
+  kicks: fixed64 in 0..=1 = 0.15            /// and for so many seconds nothing else steers it.
+}
+
+export struct Body {
+  at: fixed64x3 in -4096..=4096 = (0, 0, 0)
+  walker: Walkers.Walker
+  leap: Leaps.Leap
+  climb: Climbs.Climb
+  breath: Breaths.Breath
+  carry: Ledges.Carry
+  stands: bool = true
+  drift: fixed64x3 in -256..=256 = (0, 0, 0)    /// How fast the floor or wall went that it is on or has left, in m/s.
+  swims: bool = false
+  slides: bool = false
+  wall: fixed64x2 in -1..=1 = (0, 0)        /// The way out of the wall that it could jump off now, or no way.
+  kick: fixed64x2 in -1..=1 = (0, 0)
+  kicks: u32 in 0..=most_ticks = 0
+}
+
+/// What the player asks for.
+export struct Wish {
+  way: fixed64x2 in -1..=1 = (0, 0)         /// The way over the ground,
+  speed: fixed64 in 0..=64 = 5              /// and how fast.
+  stick: fixed64x2 in -1..=1 = (0, 0)       /// The stick itself, to the right and up, which is what counts on a wall.
+  quick: fixed64 in 0..=8 = 1               /// So many times as fast as a walk.
+  pressed: bool = false
+  held: bool = false
+  lets_go: bool = false
+}
+
+// The same way, one long.
+fn along(way: fixed64x2 in -1..=1) -> fixed64x2 in -1..=1 {
+  let far = Vectors.magnitude(v = way)
+  return if far < 0.001 then (0, 0) else clamp(way / far, -1, 1)
+}
+
+/// One tick. [feel] is the world's answer to what stops a body, or a point if [thin], and [deep] how deep feet at a
+/// place are under water.
+export fn move(
+  own: &Body,
+  style: Style,
+  wish: Wish,
+  ticks_per_second: u32 in 1..=most_ticks,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+  deep: fn(at: fixed64x3 in -4096..=4096) -> fixed64 in -4096..=4096,
+) {
+  let hz = ticks_per_second
+  let depth = deep(at = own.at)
+  own.slides = false
+  let leant = own.wall
+  own.wall = (0, 0)
+  own.swims = style.swim.is_swimming(depth = depth)
+
+  // The feet go on as asked whoever moves the body, so that it leaves a ledge with the speed that it is pushed to.
+  let kicked = own.kicks != 0
+  own.kicks = sat(own.kicks - 1)
+  let speed = if own.swims then style.strokes * wish.quick else wish.speed * wish.quick
+  let went = own.walker.step(
+    style = style.walk,
+    asked = Walkers.Wish(
+      way = clamp(if kicked then own.kick * style.kick else wish.way * speed, -64, 64),
+      holds = own.stands,
+      target = if own.climb.holds then Turns.along(way = (-own.climb.out.x, -own.climb.out.y)) else none,
+    ),
+    ticks_per_second = hz,
+  )
+  own.walker = went.walker
+
+  // On its way up a ledge nothing else counts.
+  if own.carry.is_going() {
+    let s = own.carry.step()
+    own.carry = s.carry
+    own.at = Footings.step(
+      style = style.foot,
+      at = own.at,
+      stands = false,
+      way = clamp((s.way.x, s.way.y), -16, 16),
+      rises = clamp(s.way.z, -16, 16),
+      feel = feel,
+    ).at
+    own.drift = clamp(s.carry.goes * hz, -256, 256)
+    own.stands = not own.carry.is_going()
+    return
+  }
+
+  // A wall that hands hold.
+  let climbed = own.climb.step(
+    style = style.climb,
+    asked = Climbs.Wish(
+      way = if own.swims then (0, 0) else wish.way,
+      push = wish.stick,
+      quick = wish.quick,
+      leaps = wish.pressed,
+      lets_go = wish.lets_go,
+      stands = own.stands,
+      can = not own.breath.is_out,
+    ),
+    at = own.at,
+    ticks_per_second = hz,
+    feel = feel,
+  )
+  if own.climb.holds and not climbed.climb.holds {
+    // It lets go, and goes on as fast as it climbed.
+    own.leap.rise = clamp(climbed.climb.velocity.z, -256, 256)
+  }
+  own.climb = climbed.climb
+  if own.climb.holds {
+    if climbed.leapt { own.breath = own.breath.spend(style = style.breath, amount = 2) }
+    own.breath = own.breath.spend(style = style.breath, amount = clamp(climbed.work / hz, 0, 1))
+    own.leap = own.leap.stopped()
+    own.walker.velocity = (0, 0)
+    if wish.stick.y > 0 or own.climb.leap != 0 {
+      let on = along(way = (-own.climb.out.x, -own.climb.out.y))
+      if let up = Ledges.find(style = style.top, at = own.at, on = on, ticks_per_second = hz, feel = feel) {
+        own.carry = up
+        own.climb = Climbs.Climb()
+        return
+      }
+    }
+    let moved = Footings.step(
+      style = style.foot,
+      at = own.at,
+      stands = false,
+      way = clamp((climbed.way.x, climbed.way.y), -16, 16),
+      rises = clamp(climbed.way.z, -16, 16),
+      feel = feel,
+    )
+    own.at = moved.at
+    own.drift = clamp((climbed.goes.x, climbed.goes.y, 0) * hz, -256, 256)
+    own.stands = moved.stands
+    return
+  }
+
+  // A ledge that it runs or jumps into.
+  let pushes = wish.way != (0, 0)
+  let on = along(way = wish.way)
+  if pushes and (not own.stands or wish.quick > 1) {
+    if let up = Ledges.find(style = style.ledge, at = own.at, on = on, ticks_per_second = hz, feel = feel) {
+      own.carry = up
+      own.leap = own.leap.stopped()
+      return
+    }
+  }
+
+  // On its feet, in the air, or in the water.
+  var wall = Touches.Touch()
+  if style.slides != 0 and not own.stands and not own.swims and pushes {
+    let t = feel(at = own.at, by = (on * 0.5, 0), thin = false)
+    if t.is_met() and abs(t.out.z) < 0.2 and t.into(way = (on, 0)) > 0.6 { wall = t }
+  }
+  own.slides = wall.is_met() and own.leap.rise <= 0
+  if wall.is_met() { own.wall = along(way = (wall.out.x, wall.out.y)) }
+  let off = if own.wall != (0, 0) then own.wall else leant
+  let rise = own.leap.rise
+  let up = own.leap.step(
+    style = style.leap,
+    press = Leaps.Press(
+      pressed = wish.pressed,
+      held = wish.held,
+      stands = own.stands,
+      wall = off != (0, 0),
+      sink = if own.slides then style.slides else 256,
+    ),
+    ticks_per_second = hz,
+  )
+  own.leap = up.leap
+  var rises = up.up
+  if up.jumps and not own.stands and off != (0, 0) {
+    own.kick = off
+    own.wall = (0, 0)
+    own.kicks = round(style.kicks * hz)
+    own.walker.velocity = clamp(own.kick * style.kick, -256, 256)
+  }
+  if own.swims {
+    own.leap = own.leap.stopped()
+    own.leap.rise = Swims.step(
+      rise = rise,
+      style = style.swim,
+      depth = depth,
+      push = if wish.held then 1 else if wish.lets_go then -1 else 0,
+      ticks_per_second = hz,
+    )
+    rises = own.leap.rise / hz
+  }
+  // What the floor went goes on in the air, so that a jump on a cart comes down on the cart.
+  // On a lift too, where it jumps as high as elsewhere.
+  let flies = not own.stands or up.jumps
+  let way: fixed64x2 in -16..=16 = clamp(
+    went.way + (if flies then (own.drift.x, own.drift.y) / hz else (0, 0)),
+    -16,
+    16,
+  )
+  if flies { rises += own.drift.z / hz }
+  let moved = Footings.step(
+    style = style.foot,
+    at = own.at,
+    stands = not flies and not own.swims,
+    way = way,
+    rises = clamp(rises, -16, 16),
+    feel = feel,
+  )
+  own.at = moved.at
+  own.walker = own.walker.met(wanted = way, went = moved.went, ticks_per_second = hz)
+  own.stands = moved.stands and not own.swims
+  if own.stands {
+    own.drift = clamp(moved.goes * hz, -256, 256)
+    own.leap = own.leap.stopped()
+    own.wall = (0, 0)
+    own.breath = own.breath.rest(style = style.breath, ticks_per_second = hz)
+  } else if moved.bumps {
+    own.leap = own.leap.stopped()
+    own.drift.z = min(own.drift.z, 0)
+  }
+  if own.swims { own.drift = (0, 0, 0) }
+}
+
+/// What it can jump from now. It goes back in time to the ground and to a wall that it slid down, and not to one that
+/// its hands let go of, for that was meant.
+export fn footing(of: Body) -> Regrets.Footing {
+  if of.carry.is_going() { return .none }
+  if of.stands or of.wall != (0, 0) { return .firm }
+  return if of.climb.holds or of.swims or of.leap.more != 0 then .spare else .none
+}
+
+/// One tick as [move] does it, in which a press may come up to [grace] ticks too early or too late. N is the most that
+/// a body can ask for, and what it keeps grows with it. The leaps of [style] should forgive nothing by themselves.
+/// [feel] and [deep] are told how many ticks `ago` they are asked about, for what moves. A world whose things do more
+/// to the body than that, like a blow, calls [Regrets.forget] as they do.
+export fn act(
+  own: Body,
+  kept: &Regrets.Regret(Body, Wish, N),
+  style: Style,
+  wish: Wish,
+  grace: u32 in 0..=64,
+  ticks_per_second: u32 in 1..=most_ticks,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+    ago: u32,
+  ) -> Touches.Touch,
+  deep: fn(at: fixed64x3 in -4096..=4096, ago: u32) -> fixed64 in -4096..=4096,
+) -> Regrets.Step(Body) where N in 1..=64 {
+  return kept.step(
+    now = own,
+    wish = wish,
+    pressed = wish.pressed,
+    grace = grace,
+    footing = footing,
+    go = (was, wanted, jumps, ago) {
+      let body = stack(Body)
+      body = was
+      var does = wanted
+      does.pressed = jumps
+      if ago != 0 { does.held = true }
+      move(
+        own = &body,
+        style = style,
+        wish = does,
+        ticks_per_second = ticks_per_second,
+        feel = (at, by, thin) { feel(at = at, by = by, thin = thin, ago = ago) },
+        deep = (at) { deep(at = at, ago = ago) },
+      )
+      body
+    },
+  )
+}

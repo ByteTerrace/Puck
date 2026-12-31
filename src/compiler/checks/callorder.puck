@@ -110,6 +110,11 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
   let path: &[u32] = room.zeros(count)
   let open: &[u32] = room.zeros(count)
   if room.short { return false }
+  // When all that a function calls had been gone into. Those of a cycle stand by that, so that but for the calls that
+  // close the cycle each stands behind what it calls: what one says has reached its callers by the end of one round.
+  let left: &[u32] = room.zeros(count)
+  if room.short { return false }
+  var finished: u32 = 0
   var seen: u32 = 0
   var deep: u32 = 0
   var waiting: u32 = 0
@@ -146,7 +151,10 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
         }
         continue
       }
+      wrap(finished += 1)
+      left[at] = finished else { return false }
       if (low[at] else 0) == (met[at] else 0) {
+        let from_here = done
         while waiting > 0 bound greatest(u32) {
           waiting = wrap(waiting - 1)
           let one = open[waiting] else { return false }
@@ -154,6 +162,10 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
           functions[done] = one else { return false }
           wrap(done += 1)
           if one == at { break }
+        }
+        if done - from_here > 1 {
+          let cycle = &functions[from_here..done] else { return false }
+          room.sort(items = &cycle, less = (a, b) { (left[a] else 0) < (left[b] else 0) })
         }
         ends[groups] = done else { return false }
         wrap(groups += 1)

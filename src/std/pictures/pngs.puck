@@ -3,6 +3,7 @@ module Pngs
 import Arenas
 import Crcs
 import Deflates
+import Inflates
 import Lists
 import Supplies
 import Texts
@@ -197,8 +198,13 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
   let bpp: u64 = if color_type == 6 then 4 else if color_type == 2 then 3 else if color_type == 4 then 2 else 1
   let stride = u64(wide) * bpp
   let expected = (stride + 1) * high
-  let raw = Deflates.inflate(&r, idat.used(), expected) else { return none }
-  if length(raw) != expected { return none }
+  // The rows are one text of zlib, with nothing behind it, and as long as the head says.
+  let room: &[u8] = r.zeros(expected)
+  if r.short { return none }
+  let unpacker = stack(Inflates.Unpacker)
+  let done = unpacker.unpack(idat.used(), &room)
+  if done.is != .whole or done.taken != idat.count or done.count != expected { return none }
+  let raw: [u8] = room
   let both: &[u8] = r.zeros(2 * stride)
   if length(both) != 2 * stride { return none }
   let out: &[u32] = r.zeros(u64(wide) * high)
@@ -262,7 +268,7 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 262144]))
+  arena.over(stack([u8; 1 << 19]))
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let one = png(&r, stack([1u8, 2, 3, 0]), 1, 1, .blue_first)
@@ -276,7 +282,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 262144]))
+  arena.over(stack([u8; 1048576]))
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let grid = stack([
@@ -303,7 +309,7 @@ positional fn one_pixel(r: &Supplies.Supply, kind: u8, colors: [u8], key: [u8], 
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 524288]))
+  arena.over(stack([u8; 2097152]))
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let file = one_pixel(&r, 2, "", [0, 1, 0, 2, 0, 3], [0, 1, 2, 3])
@@ -318,7 +324,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 524288]))
+  arena.over(stack([u8; 2097152]))
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let file = one_pixel(&r, 3, [1, 2, 3], [128], [0, 0])

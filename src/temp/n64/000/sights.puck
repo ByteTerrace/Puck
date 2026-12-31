@@ -1,0 +1,489 @@
+/// What of the ground a camera sees, and how fine each tile of it is drawn. The camera sees what lies in a pyramid.
+/// Each of its sides is drawn into a grid of the tiles below it, as the lowest or the highest place that a tile may
+/// have there. A tile between the two is in view. The far tiles come first, and a tile that is nearer has more squares:
+/// one, four or sixteen. On the way to the coarser kind its heights go over to that kind little by little, and a side
+/// takes the kind of the coarser one of its two tiles.
+module Sights
+import Doubles
+import Frames
+import Grounds
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n1_3333334: Singles.Single = Singles.of("1.3333334")
+
+const zero = Singles.zero
+const half: Singles.Single = Singles.of("0.5")
+const three: Singles.Single = Singles.of("3")
+const four: Singles.Single = Singles.of("4")
+const ten: Singles.Single = Singles.of("10")
+const units: Singles.Single = Singles.of("512")
+const pi: Singles.Single = Singles.of("3.1415927")
+const a_quarter: Singles.Single = Singles.of("0.25")
+const full: Singles.Single = Singles.of("65535")
+const greatest: Singles.Single = Singles.of("127")
+const least: Singles.Single = Singles.of("-128")
+const a_fifth: Doubles.Double = Doubles.of("0.2")
+
+/// The grid has so many places both ways.
+export const side: u32 = 64
+const places: u32 = side * side
+/// The most tiles that a view can have.
+export const most: u32 = 2048
+const nowhere: i8 = -128
+
+/// The sides of a tile, and first of all its middle.
+export enum Side: u8 { middle = 0 left = 1 right = 2 back = 3 front = 4 }
+
+export struct Tile {
+  column: i32 in 0..64                      // Its place in the grid of the view.
+  row: i32 in 0..64
+  far: Singles.Single                       // The square of how far it is, in tiles.
+  x: i16                                    // Its corner from the middle of the view, in 1/256 of a unit.
+  z: i16
+  flags: u8                                 // 4 has it always coarse, and 8 always half.
+  steps: [u8; 5]                            // 0 has sixteen squares, 1 has four and 2 has one, for each of the sides.
+  parts: [u16; 5]                           // How far it is on the way to the next coarser kind.
+  before: u16                               // The next farther one and the next nearer one, or `none`.
+  behind: u16
+}
+/// No tile.
+export const no_tile: u16 = 0xFFFF
+
+export struct View without == {
+  points: [Frames.Point; 5]                 // The eye and the far corners, in tiles from the corner of the map.
+  middle: Frames.Point                      // What the corners of the tiles are from.
+  far: Singles.Single                       // How far one sees, in tiles.
+  column: i32                               // Where on the map the grid lies.
+  row: i32
+  columns: i32
+  rows: i32
+  first: u16                                // The farthest tile.
+  near: u16                                 // The farthest one of those that are drawn on their own, in front of the rest.
+  used: u32 in 0..=most
+  lefts: [i16; 80]                          // Between which columns a side of the pyramid lies, row by row.
+  rights: [i16; 80]
+  tops: [i8; places]
+  bottoms: [i8; places]
+  on: [u16; places]                         // The tile at a place.
+  tiles: [Tile; most]
+}
+
+/// How a level wants its ground drawn.
+export struct Detail without == {
+  wide: Singles.Single                      // How many times as wide as high the picture is, by 3/4.
+  reach: Singles.Single                     // How many tiles one sees.
+  bands: [Singles.Single; 5]                // Nearer than these squares of a distance a tile is finer.
+  apart: Singles.Single                     // Nearer than this one it is drawn on its own.
+}
+
+// One edge of a triangle, as the first or the last column in each row. A new edge goes on where the one before ended.
+positional fn scan(edge: &[i16; 80], a: Frames.Point, b: Frames.Point, from: i32, is_left: bool) -> i32 {
+  if not b.z.above(a.z) { return from }
+  let slope = b.x.minus(a.x).over(b.z.minus(a.z))
+  let first = a.z.cut()
+  let last = b.z.cut()
+  var at = from
+  if slope.less(zero) == is_left {
+    // It goes outwards: a row reaches as far as its end.
+    for z in first..last {
+      set(&edge, at, a.x.plus(Singles.whole(wrap(z + 1)).minus(a.z).times(slope)).cut())
+      wrap(at += 1)
+    }
+    set(&edge, at, b.x.cut())
+  } else {
+    let now = Singles.whole(edge[at] else 0)
+    if at == 0 or (if is_left then a.x.less(now) else now.less(a.x)) { set(&edge, at, a.x.cut()) }
+    for z in first..last {
+      wrap(at += 1)
+      set(&edge, at, a.x.plus(Singles.whole(wrap(z + 1)).minus(a.z).times(slope)).cut())
+    }
+  }
+  return at
+}
+
+positional fn set(edge: &[i16; 80], at: i32, x: i32) { if at >= 0 and at < 80 { edge[at] = wrap(x) } }
+
+positional fn limited(x: Singles.Single) -> i8 {
+  let to = if x.above(greatest) then greatest else if x.less(least) then least else x
+  return wrap(to.cut())
+}
+
+// Draws one triangle of the pyramid into the grid: how high the pyramid goes at a place, or how low.
+positional fn draw(v: &View, a: Frames.Point, b: Frames.Point, c: Frames.Point, scale: Singles.Single) {
+  var p = a
+  var q = b
+  var r = c
+  // The one that is farthest back comes first, and the way around stays.
+  while p.z.above(q.z) or p.z.above(r.z) bound 3 else { } {
+    let first = p
+    p = q
+    q = r
+    r = first
+  }
+  let e = Frames.difference(q, p)
+  let f = Frames.difference(r, p)
+  let n = Frames.unit(Frames.cross(e, f))
+  let steep = Doubles.longer(n.y)
+  if steep.less(a_fifth) and steep.above(a_fifth.negated()) {
+    if e.z.times(f.x).minus(e.x.times(f.z)).size_of().less(ten) { return }
+  }
+  let d = p.x.negated().times(n.x).plus(p.y.negated().times(n.y)).plus(p.z.negated().times(n.z))
+
+  let by_q = e.x.over(e.z)
+  let by_r = f.x.over(f.z)
+  var count: i32 = 0
+  if q.z.above(r.z) {
+    if by_q.minus(by_r).less(zero) {
+      count = scan(&v.lefts, p, q, 0, true)
+      let _ = scan(&v.rights, r, q, scan(&v.rights, p, r, 0, false), false)
+    } else {
+      count = scan(&v.lefts, r, q, scan(&v.lefts, p, r, 0, true), true)
+      let _ = scan(&v.rights, p, q, 0, false)
+    }
+  } else if by_r.minus(by_q).less(zero) {
+    count = scan(&v.lefts, p, r, 0, true)
+    let _ = scan(&v.rights, q, r, scan(&v.rights, p, q, 0, false), false)
+  } else {
+    count = scan(&v.lefts, q, r, scan(&v.lefts, p, q, 0, true), true)
+    let _ = scan(&v.rights, p, r, 0, false)
+  }
+
+  let first = p.z.cut()
+  let is_bottom = n.y.above(zero)
+  let base = d.negated().over(n.y)
+  for i in 0..min(count, 79) + 1 {
+    let z: i32 = wrap(first + i)
+    // The corner of the place that is farthest out counts.
+    let by_z = n.z.times(Singles.whole(if n.z.above(zero) then wrap(z + 1) else z)).over(n.y)
+    let from = i32(v.lefts[i])
+    let to = i32(v.rights[i])
+    for x in from..to + 1 {
+      let by_x = n.x.times(Singles.whole(if n.x.above(zero) then x + 1 else x)).over(n.y)
+      let high = limited(Singles.whole(base.minus(by_x).minus(by_z).times(scale).cut()))
+      let at = i64(z) * side + x
+      if at < 0 or at >= places { continue }
+      if is_bottom { v.bottoms[at] = high } else { v.tops[at] = high }
+    }
+  }
+}
+
+// The whole number below or at [x], and one less for a whole one below 0.
+positional fn below(x: Singles.Single) -> i32 { return if x.less(zero) then wrap(x.cut() - 1) else x.cut() }
+positional fn behind(x: Singles.Single) -> i32 { return if x.at_least(zero) then wrap(x.cut() + 1) else x.cut() }
+
+// Draws the pyramid into the grid.
+positional fn cull(v: &View, height: Singles.Single) {
+  var from = v.points[0]
+  var to = v.points[0]
+  for i in 1..5 {
+    let p = v.points[i]
+    if p.x.less(from.x) { from.x = p.x } else if p.x.above(to.x) { to.x = p.x }
+    if p.z.less(from.z) { from.z = p.z } else if p.z.above(to.z) { to.z = p.z }
+  }
+  v.column = below(from.x)
+  v.row = below(from.z)
+  v.columns = wrap(behind(to.x) - v.column)
+  v.rows = wrap(behind(to.z) - v.row)
+  let p = stack([Frames.Point; 5])
+  for i in 0..5 {
+    p[i].x = v.points[i].x.minus(Singles.whole(v.column))
+    p[i].y = v.points[i].y
+    p[i].z = v.points[i].z.minus(Singles.whole(v.row))
+  }
+  for z in 0..min(v.rows, 64) {
+    for x in 0..min(v.columns, 64) {
+      v.tops[z * 64 + x] = nowhere
+      v.bottoms[z * 64 + x] = nowhere
+    }
+  }
+  let scale = units.over(height)
+  draw(&v, p[0], p[1], p[2], scale)
+  draw(&v, p[0], p[2], p[3], scale)
+  draw(&v, p[0], p[3], p[4], scale)
+  draw(&v, p[0], p[4], p[1], scale)
+  draw(&v, p[1], p[4], p[3], scale)
+  draw(&v, p[3], p[2], p[1], scale)
+}
+
+// Where a corner of the ground lies from the middle of the view.
+positional fn from_middle(place: i32, origin: Singles.Single, middle: Singles.Single) -> i16 {
+  let at = Singles.whole(place)
+  return wrap(at.plus(at).plus(origin).minus(middle).times(units).times(half).cut())
+}
+
+// Puts the new tile [n] into the list, which has the far ones first, and starts to look at [near], the one before it.
+positional fn insert(v: &View, n: u16, near: u16) {
+  let far = v.tiles[n].far else { return }
+  var at = near
+  if (v.tiles[near].far else zero).less(far) {
+    var next = v.tiles[near].before else no_tile
+    while next != no_tile bound most else { } {
+      if far.at_most(v.tiles[next].far else zero) { break }
+      at = next
+      next = v.tiles[next].before else no_tile
+    }
+    link(&v, next, n)
+    link(&v, n, at)
+  } else {
+    var next = v.tiles[at].behind else no_tile
+    while next != no_tile bound most else { } {
+      if (v.tiles[next].far else zero).at_most(far) { break }
+      at = next
+      next = v.tiles[next].behind else no_tile
+    }
+    link(&v, n, next)
+    link(&v, at, n)
+  }
+}
+positional fn link(v: &View, a: u16, b: u16) {
+  if let t = &v.tiles[a] { t.behind = b } else { v.first = b }
+  if let t = &v.tiles[b] { t.before = a }
+}
+
+// Finds the tiles in the pyramid.
+positional fn collect(v: &View, m: Grounds.Map) {
+  v.used = 0
+  v.first = no_tile
+  var last = no_tile
+  var dz = Singles.whole(v.row).minus(v.points[0].z).plus(half)
+  for row in 0..min(v.rows, 64) {
+    var dx = Singles.whole(v.column).minus(v.points[0].x).plus(half)
+    for column in 0..min(v.columns, 64) {
+      let at = u32(row) * side + u32(column)
+      let far = dx.times(dx).plus(dz.times(dz))
+      dx = dx.plus(Singles.one)
+      v.on[at] = no_tile
+      if v.tops[at] == nowhere and v.bottoms[at] == nowhere { continue }
+      // Outside of the map its nearest tile comes again.
+      let x: i32 = wrap(v.column + column)
+      let z: i32 = wrap(v.row + row)
+      let on_x = clamp(x, 0, max(i32(m.wide), 1) - 1)
+      let on_z = clamp(z, 0, max(i32(m.deep), 1) - 1)
+      let cell = m.cells[on_z * i32(m.wide) + on_x]
+      let t = cell & 0x1FFF
+      if v.tops[at] < m.tiles[t].least or m.tiles[t].greatest < v.bottoms[at] {
+        v.tops[at] = 127
+        v.bottoms[at] = 127
+        continue
+      }
+      if v.used >= most - 1 { return }
+      let n = v.used
+      v.used = n + 1
+      v.on[at] = u16(n)
+      v.tiles[n] = Tile(
+        column = column,
+        row = row,
+        far = far,
+        x = from_middle(x, m.least_x, v.middle.x),
+        z = from_middle(z, m.least_z, v.middle.z),
+        flags = (if cell & 0x8000 != 0 then 4 else 0) | (if cell & 0x4000 != 0 then 8 else 0),
+        before = no_tile,
+        behind = no_tile,
+      )
+      if last == no_tile { v.first = u16(n) } else { insert(&v, u16(n), last) }
+      last = u16(n)
+    }
+    dz = dz.plus(Singles.one)
+  }
+}
+
+positional fn set_all(t: &Tile, steps: u8, part: u16) {
+  for i in 0..5 {
+    t.steps[i] = steps
+    t.parts[i] = part
+  }
+}
+
+// The steps of the tile at a place, or 0 where there is none.
+positional fn steps_at(v: View, column: i32, row: i32) -> u8 {
+  if column < 0 or column >= min(v.columns, 64) or row < 0 or row >= min(v.rows, 64) { return 0 }
+  let n = v.on[row * 64 + column]
+  return v.tiles[n].steps[0] else 0
+}
+
+// Two tiles have a side in common, and it is as the coarser one has it.
+positional fn share(v: &View, n: u16, other: u16, own: Side, its: Side) {
+  if n >= most or other >= most { return }
+  if v.tiles[other].steps[0] < v.tiles[n].steps[0] {
+    v.tiles[other].steps[u8(its)] = v.tiles[n].steps[u8(own)]
+    v.tiles[other].parts[u8(its)] = v.tiles[n].parts[u8(own)]
+  } else {
+    v.tiles[n].steps[u8(own)] = v.tiles[other].steps[u8(its)]
+    v.tiles[n].parts[u8(own)] = v.tiles[other].parts[u8(its)]
+  }
+}
+
+// Chooses how fine each tile is.
+positional fn refine(v: &View, how: Detail) {
+  v.near = no_tile
+  if v.first == no_tile { return }
+  var band: u32 in 0..=4 = 0
+  var stop = no_tile
+  var n = v.first
+  var last = n
+  while n != no_tile bound most else { } {
+    let t = &v.tiles[n] else { break }
+    // The tiles before the first one of the fine ones need no second look. The first tile of all does not count.
+    while band < 4 and t.far.less(how.bands[band + 1]) bound 5 else { } {
+      band += 1
+      if band == 3 and n != v.first { stop = t.before }
+    }
+    var steps: u8 = 0
+    var part = zero
+    match band {
+      0 { steps = 2 }
+      1 {
+        steps = 1
+        part = t.far.minus(how.bands[2]).over(how.bands[1].minus(how.bands[2]))
+      }
+      2 { steps = 1 }
+      3 { part = t.far.minus(how.bands[4]).over(how.bands[3].minus(how.bands[4])) }
+      4 { }
+    }
+    if t.flags & 8 != 0 {
+      steps = 1
+      part = zero
+    } else if t.flags & 4 != 0 {
+      steps = 2
+    }
+    let share: u16 = wrap(part.times(full).cut())
+    set_all(&t, steps, if steps == 2 then 0 else share)
+    last = n
+    n = t.behind
+    if v.near == no_tile and n != no_tile and t.far.less(how.apart) { v.near = n }
+  }
+  // No fine tile lies beside a coarse one.
+  n = last
+  while n != stop and n != no_tile bound most else { } {
+    let t = &v.tiles[n] else { break }
+    if t.steps[0] == 0 {
+      let is_beside = steps_at(v, t.column, t.row - 1) == 2
+          or steps_at(v, t.column, t.row + 1) == 2
+          or steps_at(v, t.column - 1, t.row) == 2
+          or steps_at(v, t.column + 1, t.row) == 2
+      if is_beside { set_all(&v.tiles[n], 1, 0) }
+    }
+    n = t.before
+  }
+  n = v.first
+  while n != no_tile bound most else { } {
+    let row = v.tiles[n].row else { break }
+    let column = v.tiles[n].column else { break }
+    if row > 0 { share(&v, n, v.on[(row - 1) * 64 + column], .back, .front) }
+    if column > 0 { share(&v, n, v.on[row * 64 + column - 1], .left, .right) }
+    n = v.tiles[n].behind
+  }
+}
+
+/// Finds what a camera at [camera] sees, which is [degrees] high.
+export positional fn look(v: &View, m: Grounds.Map, camera: Frames.Frame, degrees: Singles.Single, how: Detail) {
+  let eye = Frames.Point(
+    x = camera.m[9].minus(m.origin.x).times(half),
+    y = camera.m[10].minus(m.origin.y).times(half),
+    z = camera.m[11].minus(m.origin.z).times(half),
+  )
+  let open = degrees.plus(four).times(half)
+  let angle = open.times(pi).over(Frames.half_turn)
+  v.far = how.reach.times(how.wide).over(Waves.sine(Frames.ninety.minus(open).times(pi).over(Frames.half_turn)))
+  var corner = Frames.Point(
+    x = four.negated().times(how.wide),
+    y = three.negated(),
+    z = three.over(Waves.sine(angle).over(Waves.cosine(angle))),
+  )
+  corner = Frames.scaled(Frames.unit(corner), v.far)
+  let frame = stack(Frames.Frame)
+  for i in 0..9 { frame.m[i] = camera.m[i] }
+  frame.m[9] = eye.x
+  frame.m[10] = eye.y
+  frame.m[11] = eye.z
+  v.points[0] = eye
+  v.points[1] = Frames.moved(frame, corner)
+  corner.x = corner.x.negated()
+  v.points[2] = Frames.moved(frame, corner)
+  corner.y = corner.y.negated()
+  v.points[3] = Frames.moved(frame, corner)
+  corner.x = corner.x.negated()
+  v.points[4] = Frames.moved(frame, corner)
+  let two = n2
+  v.middle.x = Singles.whole(eye.x.plus(m.origin.x.times(half)).cut()).times(two)
+  v.middle.y = m.origin.y
+  v.middle.z = Singles.whole(eye.z.plus(m.origin.z.times(half)).cut()).times(two)
+  cull(&v, m.height)
+  collect(&v, m)
+  refine(&v, how)
+}
+
+/// How far one sees from a height: from [low] down [far], from [high] up [near], and in between something in between.
+export struct Reach without == { high: Singles.Single low: Singles.Single near: Singles.Single far: Singles.Single }
+
+export positional fn reach_at(r: Reach, y: Singles.Single) -> Singles.Single {
+  if y.above(r.high) or r.high.at_most(r.low) { return r.near }
+  if y.less(r.low) { return r.far }
+  return r.near.plus(r.far.minus(r.near).times(y.minus(r.high)).over(r.low.minus(r.high)))
+}
+/// Where the tiles that are drawn on their own begin, for a [fog] that begins at that part of the reach.
+export positional fn apart_at(fog: Singles.Single, reach: Singles.Single) -> Singles.Single {
+  let part = fog.times(n0_7)
+  return part.times(part).times(reach).times(reach)
+}
+/// Where the picture ends, for a reach of [reach] tiles.
+export positional fn end_of(reach: Singles.Single) -> Singles.Single {
+  let f = reach.minus(reach.times(a_quarter)).plus(Singles.one)
+  return f.plus(f)
+}
+
+/// Whether a camera can see something of the box from [low] to [high] in the frame [within]. [eye] takes the world into
+/// what the camera sees, where a place is in the picture if neither `x` nor `y` is larger than `z`. A box that is seen
+/// only in part counts, and some that are not seen at all do too.
+export positional fn sees_box(
+  eye: Frames.Frame,
+  near: Singles.Single,
+  within: Frames.Frame,
+  low: Frames.Point,
+  high: Frames.Point,
+  only_sides: bool,
+) -> bool {
+  let one = Singles.one
+  let wider: Singles.Single = n1_3333334
+  let m = stack(Frames.Frame)
+  Frames.product(eye, within, &m)
+  let corners = stack([Frames.Point; 8])
+  for i in 0..8 {
+    let p = Frames.moved(
+      m,
+      Frames.Point(
+        x = if i & 1 == 0 then low.x else high.x,
+        y = if i & 2 == 0 then low.y else high.y,
+        z = if i & 4 == 0 then low.z else high.z,
+      ),
+    )
+    if not only_sides {
+      if p.z.same(zero) { return true }
+      let by = one.over(p.z)
+      let is_in = p.x.times(by).size_of().less(one) and p.y.times(by).size_of().less(one)
+      if p.z.times(by).above(near) and is_in { return true }
+    }
+    corners[i] = Frames.Point(x = p.x.times(wider), y = p.y.times(wider), z = p.z)
+  }
+  // An edge counts unless both ends lie on the outer side of the same border.
+  for i in 0..8u32 {
+    for bit in 0..3u32 {
+      let k = i | (1 << bit)
+      if k == i or k >= 8 { continue }
+      if corners[i].z.at_most(near) and corners[k].z.at_most(near) { continue }
+      if outside(corners[i]) & outside(corners[k]) == 0 { return true }
+    }
+  }
+  return false
+}
+positional fn outside(p: Frames.Point) -> u32 {
+  let back = p.z.negated()
+  return (if p.x.less(back) then 1 else 0)
+      | (if p.x.above(p.z) then 2 else 0)
+      | (if p.y.less(back) then 4 else 0)
+      | (if p.y.above(p.z) then 8 else 0)
+}

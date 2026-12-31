@@ -1,0 +1,286 @@
+/// Compares lines by their bytes, including any line ending: a last line without one differs from the same line with
+/// one. A caller for whom it does not ends both texts alike before [lines]. The search is that of Myers, "An O(ND)
+/// Difference Algorithm and Its Variations" (1986): an edit in a long file takes few steps.
+///
+///     let edits = LineDiffs.changes(a, b, &room) else { return none }
+///     LineDiffs.put(a, b, edits, &to, &room)
+module LineDiffs
+import Arenas
+import Lists
+import Supplies
+import Texts
+
+/// Splits [text] after each LF, keeping the LF and any unterminated last line. Returns no lines for empty input. The
+/// views borrow [text]. Check [Supplies.Supply.short] before using them.
+export positional fn lines(text: [u8], room: &Supplies.Supply) -> [[u8]] {
+  let out = stack(Lists.List([u8]))
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let before = r.rest
+    let _ = r.read_part('\n')
+    room.push(&out, before[0..sat(length(before) - length(r.rest))])
+    if room.short { return [] }
+  }
+  return out.used()
+}
+
+/// Replaces lines [a] up to but excluding [end_a] with lines [b] up to but excluding [end_b].
+export struct Edit {
+  /// First line removed, counting from zero.
+  a: u64 = 0
+  /// First line retained after the removal.
+  end_a: u64 = 0
+  /// First line inserted, counting from zero.
+  b: u64 = 0
+  /// First line after the insertion.
+  end_b: u64 = 0
+}
+
+// Myers' edit graph. Each diagonal has constant x - y. Search from both ends until the
+// furthest points reachable in d and d (or d - 1) steps cross on a diagonal.
+struct Front { x: &[i64] = [] }
+
+positional fn middle(a: [[u8]], b: [[u8]], left: &Front, right: &Front) -> Edit? {
+  let n = i64(length(a))
+  let m = i64(length(b))
+  let half = (n + m + 1) / 2
+  let center = half + 1
+  for distance in 0..u64(half + 1) {
+    let d = i64(distance)
+    for back in stack([false, true]) {
+      let here = if back then right.x else left.x
+      let other = if back then left.x else right.x
+      for i in 0..distance + 1 {
+        let k = 2 * i64(i) - d
+        let at = center + k
+        let down = here[at + 1] else { return none }
+        let across = here[at - 1] else { return none }
+        var x: i64 = 0
+        if d != 0 { x = if k == -d or (k != d and across < down) then down else sat(across + 1) }
+        var y = sat(x - k)
+        while x < n and y < m bound greatest(u32) {
+          let one = a[if back then sat(n - x - 1) else x] else { return none }
+          let two = b[if back then sat(m - y - 1) else y] else { return none }
+          if one != two { break }
+          x += 1
+          y += 1
+        }
+        here[at] = x else { return none }
+        let opposite = n - m - k
+        let depth = if back then d else d - 1
+        if opposite < -depth or opposite > depth or (opposite + depth) % 2 != 0 { continue }
+        let far = other[center + opposite] else { return none }
+        if sat(x + far) >= n {
+          return Edit(a = u64(if back then n - x else x), b = u64(if back then m - y else y)) else none
+        }
+      }
+    }
+  }
+  return none
+}
+
+/// Returns a shortest sequence of insertions and deletions from [a] to [b], in order, grouping adjacent changes. Uses
+/// linear space. Returns `none` if space runs out.
+export positional fn changes(a: [[u8]], b: [[u8]], room: &Supplies.Supply) -> [Edit]? {
+  let out = stack(Lists.List(Edit))
+  let todo = stack(Lists.List(Edit))
+  let size = length(a) + length(b) + 4
+  let left = stack(Front(x = room.zeros(size)))
+  let right = stack(Front(x = room.zeros(size)))
+  room.push(&todo, Edit(end_a = length(a), end_b = length(b)))
+  while not room.short bound greatest(u32) {
+    let next = todo.pop() else { return out.used() }
+    let e = stack(next)
+    while e.a < e.end_a and e.b < e.end_b bound greatest(u32) {
+      let one = a[e.a] else { return none }
+      let two = b[e.b] else { return none }
+      if one != two { break }
+      e.a += 1
+      e.b += 1
+    }
+    while e.a < e.end_a and e.b < e.end_b bound greatest(u32) {
+      let one = a[e.end_a - 1] else { return none }
+      let two = b[e.end_b - 1] else { return none }
+      if one != two { break }
+      e.end_a -= 1
+      e.end_b -= 1
+    }
+    if e.a == e.end_a or e.b == e.end_b {
+      if e.a == e.end_a and e.b == e.end_b { continue }
+      let last = out.last() else Edit()
+      if out.count != 0 and last.end_a == e.a and last.end_b == e.b {
+        let _ = out.pop()
+        e.a = last.a
+        e.b = last.b
+      }
+      room.push(&out, e)
+      continue
+    }
+    let one = a[e.a..e.end_a] else { return none }
+    let two = b[e.b..e.end_b] else { return none }
+    let cut = middle(one, two, &left, &right) else { return none }
+    let x = sat(e.a + cut.a)
+    let y = sat(e.b + cut.b)
+    if (x == e.a and y == e.b) or (x == e.end_a and y == e.end_b) { return none }
+    room.push(&todo, Edit(a = x, end_a = e.end_a, b = y, end_b = e.end_b))
+    room.push(&todo, Edit(a = e.a, end_a = x, b = e.b, end_b = y))
+  }
+  return none
+}
+
+/// Appends [edits], as [changes] gave them for [a] and [b], to [to] as `diff -U0` does without its file names: the
+/// places of each edit, then the lines that go behind a `-` and those that come behind a `+`. A line without an LF gets
+/// one, and nothing says that it had none.
+export positional fn put(a: [[u8]], b: [[u8]], edits: [Edit], to: &Lists.List(u8), room: &Supplies.Supply) {
+  for e in edits {
+    room.push_all(&to, "@@ -")
+    put_place(e.a, sat(e.end_a - e.a), &to, &room)
+    room.push_all(&to, " +")
+    put_place(e.b, sat(e.end_b - e.b), &to, &room)
+    room.push_all(&to, " @@\n")
+    put_lines('-', a[e.a..e.end_a] else [], &to, &room)
+    put_lines('+', b[e.b..e.end_b] else [], &to, &room)
+  }
+}
+
+// Lines count from 1. Where none go or come, the line before is named.
+positional fn put_place(at: u64, count: u64, to: &Lists.List(u8), room: &Supplies.Supply) {
+  room.push_number(&to, if count == 0 then at else sat(at + 1))
+  if count == 1 { return }
+  room.push(&to, ',')
+  room.push_number(&to, count)
+}
+
+positional fn put_lines(front: u8, all: [[u8]], to: &Lists.List(u8), room: &Supplies.Supply) {
+  for line in all {
+    room.push(&to, front)
+    room.push_all(&to, line)
+    if not Texts.ends_with(text = line, end = "\n") { room.push(&to, '\n') }
+  }
+}
+
+positional fn matches(a: [u8], b: [u8], edits: [Edit]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let got = changes(lines(a, &room), lines(b, &room), &room) else { return false }
+  return got == edits
+}
+
+example {
+  matches("", "", [])
+  matches("a\nb\n", "a\nb\n", [])
+  matches("", "a\nb", stack([Edit(end_b = 2)]))
+  matches("x\r\n", "x\n", stack([Edit(end_a = 1, end_b = 1)]))
+  matches("x\n", "x", stack([Edit(end_a = 1, end_b = 1)]))
+  matches(
+    "a\nb\nc\nd\n",
+    "x\nb\nc\ny\nz\n",
+    stack([Edit(end_a = 1, end_b = 1), Edit(a = 3, end_a = 4, b = 3, end_b = 5)]),
+  )
+  matches("x\nb\nc\n", "b\nc\nz\n", stack([Edit(end_a = 1), Edit(a = 3, end_a = 3, b = 2, end_b = 3)]))
+}
+positional fn shows(a: [u8], b: [u8], want: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = lines(a, &room)
+  let two = lines(b, &room)
+  let edits = changes(one, two, &room) else { return false }
+  let to = stack(Lists.List(u8))
+  put(one, two, edits, &to, &room)
+  return to.used() == want and not room.short
+}
+
+example {
+  shows("a\nb\nc\n", "a\nb\nc\n", "")
+  shows("a\nb\nc\n", "a\nx\nc\n", "@@ -2 +2 @@\n-b\n+x\n")
+  shows("a\nb\nc\nd\n", "a\nc\nd\ne\nf\n", "@@ -2 +1,0 @@\n-b\n@@ -4,0 +4,2 @@\n+e\n+f\n")
+  shows("", "a\n", "@@ -0,0 +1 @@\n+a\n")
+  // Two edits far apart are two changes.
+  shows("a\n1\n2\n3\nb\n", "x\n1\n2\n3\ny\n", "@@ -1 +1 @@\n-a\n+x\n@@ -5 +5 @@\n-b\n+y\n")
+  // The end of the last line is a difference, which the text shows as two lines alike.
+  shows("a\n", "a", "@@ -1 +1 @@\n-a\n+a\n")
+  shows("a\r\n", "", "@@ -1 +0,0 @@\n-a\r\n")
+}
+
+// Lines of few kinds, so that many are the same.
+positional fn few(room: &Supplies.Supply, from: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  for c in from {
+    room.push(&made, 'a' + c % 3)
+    room.push(&made, '\n')
+  }
+  return made.used()
+}
+
+// The edits make the second text of the first, and what stands between them is the same.
+property(from: [u8], into: [u8]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let now = few(&room, into)
+  let before = lines(few(&room, from), &room)
+  let after = lines(now, &room)
+  let edits = changes(before, after, &room) else { return false }
+  let made = stack(Lists.List(u8))
+  var at: u64 = 0
+  for e in edits {
+    let same = before[at..e.a] else { return false }
+    for line in same { room.push_all(&made, line) }
+    let come = after[e.b..e.end_b] else { return false }
+    for line in come { room.push_all(&made, line) }
+    at = e.end_a
+  }
+  let same = before[at..] else { return false }
+  for line in same { room.push_all(&made, line) }
+  made.used() == now and not room.short
+}
+
+// Compare the shortest path with a full edit table on short sequences with many ties.
+property(a: [u8; 7], b: [u8; 6]) {
+  let one = stack([[u8]; 7])
+  let two = stack([[u8]; 6])
+  for i in 0..7 { one[i] = if a[i] % 3 == 0 then "x" else "y" }
+  for i in 0..6 { two[i] = if b[i] % 3 == 0 then "x" else "y" }
+  shortest(one, two)
+}
+
+positional fn shortest(a: [[u8]; 7], b: [[u8]; 6]) -> bool {
+  let cost = stack([[u32; 7]; 8])
+  for i in 0..8 { cost[i][0] = i }
+  for j in 0..7 { cost[0][j] = j }
+  for i in 0..7 {
+    for j in 0..6 {
+      cost[i + 1][j + 1] = if a[i] == b[j] then cost[i][j] else sat(1 + min(cost[i][j + 1], cost[i + 1][j]))
+    }
+  }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let result = changes(a, b, &room) else { return false }
+  var x: u64 = 0
+  var y: u64 = 0
+  var total: u64 = 0
+  for e in result {
+    let left = a[x..e.a] else { return false }
+    let right = b[y..e.b] else { return false }
+    if not equal(left, right) or e.end_a < e.a or e.end_b < e.b { return false }
+    total = sat(total + (e.end_a - e.a) + (e.end_b - e.b))
+    x = e.end_a
+    y = e.end_b
+  }
+  let left = a[x..] else { return false }
+  let right = b[y..] else { return false }
+  return equal(left, right) and total == cost[7][6]
+}
+
+positional fn equal(a: [[u8]], b: [[u8]]) -> bool {
+  if length(a) != length(b) { return false }
+  for i in 0..length(a) { if a[i] != b[i] { return false } }
+  return true
+}

@@ -1,0 +1,7 @@
+/// Beside a number that lost nothing the bits that `wrap` cuts off are 0 in `&`, so the wider type gives the same (no
+/// `T050`).
+module Masked
+
+fn masked(x: u32, y: u32, z: u32) -> u64 { return x & wrap(y * z) }
+
+example { masked(x = 255, y = 65537, z = 65537) == 1 }

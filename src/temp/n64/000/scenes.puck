@@ -1,0 +1,720 @@
+/// Which things stand where, how the light falls on them, and in what order they are drawn: first all that nothing is
+/// seen through, by texture, then the rest from far to near. The original has this in `dl_renderer.c` and
+/// `coldtbl_tex.c`, and the light on corners in assembly.
+///
+/// Things stand on [Node]s, which hang on each other. [draw] goes through them and leaves a list of [Pass]es, each a
+/// run of [Drawn] things in one frame. A mesh that stands at many places is lit and sorted once, for the first of them.
+module Scenes
+import Frames
+import Lenses
+import Looks
+import Singles
+import Textures
+import Waves
+
+// Numbers that the original writes out.
+const n0_001953125: Singles.Single = Singles.of("0.001953125")
+const n0_015625: Singles.Single = Singles.of("0.015625")
+const n255: Singles.Single = Singles.of("255")
+const less1: Singles.Single = Singles.of("-1")
+const n0_017453292: Singles.Single = Singles.of("0.017453292")
+const n1_5707964: Singles.Single = Singles.of("1.5707964")
+const n0_5: Singles.Single = Singles.of("0.5")
+
+export const faces_most: u32 = 32768
+export const points_most: u32 = 32768
+export const meshes_most: u32 = 1024
+export const lamps_most: u32 = 64
+export const sprites_most: u32 = 1024
+export const flocks_most: u32 = 64
+export const nodes_most: u32 = 4096
+export const things_most: u32 = 4096
+export const drawn_most: u32 = 32768
+export const passes_most: u32 = 4096
+export const looks_most: u32 = 1024
+export const kept_most: u32 = 1024
+export const nothing: u16 = 0xFFFF
+/// The frame of what stands before the camera already.
+export const no_frame: u16 = 0xFFFF
+const deep_most: u32 = 16
+// Two rows of textures: those of faces whose colour goes from corner to corner, and those of the others.
+const rows: u32 = (Textures.textures_most + 1) * 2
+
+const zero = Singles.zero
+const one = Singles.one
+const by_256: Singles.Single = Singles.of("256")
+const by_256th: Singles.Single = Singles.of("0.00390625")
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+/// How a face is drawn.
+export flags Side: u16 {
+  none = 0
+  see_through = 0x2
+  textured = 0x4
+  square = 0x8
+  corner_inks = 0x10                          // Each corner has a colour of its own,
+  corner_normals = 0x20                       // and a normal. Otherwise those of the first one are for all.
+  lit = 0x40
+  two_sided = 0x80
+  hidden = 0x100
+}
+
+/// A corner, with the numbers of its point and its normal in the mesh. On the texture 4096 is once across.
+export struct Corner { point: u16 normal: u16 ink: u32 across: i16 down: i16 }
+export struct Face { side: Side = .none material: u16 corners: [Corner; 4] }
+
+export enum Shine: u8 { all = 0 way = 1 point = 2 }
+/// A lamp that things are lit by: light from everywhere, along a way or from a point.
+export struct Lamp without == {
+  kind: Shine = .all
+  at: Frames.Point
+  ahead: Frames.Point
+  colour: Frames.Point                        // Up to 1.
+  wide: Singles.Single                        // How far it reaches. One with 0 has no end.
+}
+
+export struct Mesh without == {
+  rules: Looks.Rules = .none
+  far: Singles.Single                         // How far away it is drawn, when it has one depth all over.
+  faces: u32 in 0..faces_most
+  face_count: u32 in 0..=faces_most
+  points: u32 in 0..points_most
+  normals: u32 in 0..points_most
+  lamps: u32 in 0..lamps_most                 // Its own ones, for nothing else.
+  lamp_count: u32 in 0..=lamps_most
+}
+
+/// A picture that always looks at the camera.
+export flags Turn: u16 {
+  none = 0
+  turned = 0x1                                // By its angle,
+  along = 0x2                                 // or so that it lies along its way.
+  see_through = 0x100
+  tinted = 0x200
+  mirrors_across = 0x400                      // A turned one is turned by a quarter instead.
+  mirrors_down = 0x800
+  crossed = 0x1000                            // Across and down change places.
+}
+export struct Sprite without == {
+  at: [i16; 3]                                // 256 are one of the world, as in [Spot].
+  ahead: [i16; 3]
+  turn: Turn = .none
+  material: u16
+  degrees: Singles.Single
+  wide: Singles.Single
+  high: Singles.Single
+  middle_x: u16                               // Beside its middle, in 256 parts of it.
+  middle_y: u16
+  ink: u32
+}
+export struct Flock { rules: Looks.Rules = .none first: u32 in 0..sprites_most count: u32 in 0..=sprites_most }
+
+export enum What: u8 { mesh = 0 flock = 1 }
+export struct Thing { what: What = .mesh of: u16 next: u16 }
+export struct Node without == { frame: Frames.Frame child: u16 next: u16 things: u16 }
+
+/// All that there is to draw.
+export struct Scene without == {
+  materials: [Looks.Material; Looks.materials_most]
+  faces: [Face; faces_most]
+  points: [Frames.Point; points_most]
+  normals: [Frames.Point; points_most]
+  meshes: [Mesh; meshes_most]
+  lamps: [Lamp; lamps_most]
+  first_lamp: u32 in 0..lamps_most            // Those that shine on everything.
+  lamp_count: u32 in 0..=lamps_most
+  sprites: [Sprite; sprites_most]
+  flocks: [Flock; flocks_most]
+  nodes: [Node; nodes_most]
+  things: [Thing; things_most]
+  root: u16
+}
+
+/// A corner as it is drawn, in 256 parts of the unit of the world.
+export struct Spot { at: [i16; 3] ink: u32 across: i16 down: i16 }
+/// A triangle, a square, or a picture around one spot, which has a size and an ink of its own.
+export struct Drawn {
+  look: u16
+  count: u8 in 0..=4
+  is_smooth: bool
+  is_two_sided: bool
+  has_places: bool                            // On its texture.
+  has_ink: bool
+  ink: u32                                    // Red in the lowest byte.
+  far: u32                                    // The depth, for a look that has one depth.
+  mirrors: u8
+  wide: u32
+  high: u32
+  spots: [Spot; 4]
+}
+export struct Pass { first: u32 count: u32 frame: u16 }
+
+/// The light that a normal has, from lamps, from everywhere and of what glints.
+export struct Kept without == {
+  stamp: u32 normal: u16 sharp: u8 lit: Frames.Point soft: Frames.Point shine: Frames.Point
+}
+/// A lamp in the frame of what is drawn.
+export struct Bright without == { at: Frames.Point ahead: Frames.Point wide: Singles.Single }
+/// Where a mesh stands in what is drawn.
+export struct Made { stamp: u32 solid: u32 solids: u32 clear: u32 clears: u32 }
+/// A pass that one sees through, before it has its place.
+export struct Later { first: u32 count: u32 frame: u16 next: u16 }
+
+/// What comes out, and what is worked with on the way.
+export struct Picture without == {
+  drawn: [Drawn; drawn_most]
+  drawn_count: u32 in 0..=drawn_most
+  passes: [Pass; passes_most]
+  pass_count: u32 in 0..=passes_most
+  frames: [Frames.Frame; nodes_most]
+  frame_count: u32 in 0..=nodes_most
+  looks: [Looks.Look; looks_most]
+  look_count: u32 in 0..=looks_most
+  stamp: u32                                  // Goes up with each picture and each thing, so nothing has to be cleared.
+  texture_stamps: [u32; rows]
+  texture_heads: [u16; rows]
+  depth_stamps: [u32; 1024]
+  depth_heads: [u16; 1024]
+  links: [u16; faces_most]
+  kept: [Kept; kept_most]
+  bright: [Bright; lamps_most]
+  made: [Made; meshes_most]
+  later: [Later; passes_most]
+  later_count: u32 in 0..=passes_most
+  later_heads: [u16; 64]
+  // The way to blend stays as it is as long as these stay.
+  blends: u8 in 0..=63
+  blend_key: u8
+}
+
+/// The view that a picture is made for.
+export struct View without == { lens: Lenses.Lens projection: Lenses.Projection }
+
+export positional fn draw(p: &Picture, s: Scene, t: Textures.Store, a: Looks.Air, v: View) {
+  p.drawn_count = 0
+  p.pass_count = 0
+  p.frame_count = 0
+  p.look_count = 0
+  p.later_count = 0
+  for i in 0..64 { p.later_heads[i] = nothing }
+  let first_stamp = next_stamp(&p)
+  let on = stack([u16; deep_most])
+  let fronts = stack([Frames.Frame; deep_most])
+  let backs = stack([Frames.Frame; deep_most])
+  let back = stack(Frames.Frame)
+  var level: u32 in 0..deep_most = 0
+  var node = s.root
+  for _ in 0..nodes_most {
+    if node >= nodes_most { break }
+    on[level] = node
+    Frames.inverse(s.nodes[node].frame, &back)
+    if level == 0 {
+      Frames.product(v.lens.eye, s.nodes[node].frame, &fronts[0])
+      backs[0] = back
+    } else {
+      Frames.product(fronts[level - 1], s.nodes[node].frame, &fronts[level])
+      Frames.product(back, backs[level - 1], &backs[level])
+    }
+    if s.nodes[node].things != nothing and p.frame_count < nodes_most {
+      stand(&p, s, t, a, v, s.nodes[node].things, fronts[level], backs[level], first_stamp)
+    }
+    let child = s.nodes[node].child
+    if child != nothing and level + 1 < deep_most {
+      level = min(level + 1, deep_most - 1)
+      node = child
+      continue
+    }
+    for _ in 0..deep_most {
+      node = (s.nodes[on[level]].next else nothing)
+      if node != nothing or level == 0 { break }
+      level = max(level, 1) - 1
+    }
+  }
+  // What one sees through lies over the rest, the farthest first.
+  for b in 0..64u32 {
+    var i = p.later_heads[63 - b]
+    for _ in 0..passes_most {
+      if i >= p.later_count { break }
+      let l = p.later[i] else { break }
+      pass_on(&p, l.first, l.count, l.frame)
+      i = l.next
+    }
+  }
+}
+
+positional fn since(b: u32, a: u32) -> u32 { return max(b, a) - a }
+
+positional fn next_stamp(p: &Picture) -> u32 {
+  p.stamp = wrap(p.stamp + 1)
+  return p.stamp
+}
+
+positional fn pass_on(p: &Picture, first: u32, count: u32, frame: u16) {
+  if count == 0 or p.pass_count >= passes_most { return }
+  p.passes[p.pass_count] = Pass(first = first, count = count, frame = frame)
+  p.pass_count = min(p.pass_count + 1, passes_most)
+}
+positional fn pass_later(p: &Picture, first: u32, count: u32, frame: u16, far: Singles.Single) {
+  if count == 0 or p.later_count >= passes_most { return }
+  let b = clamp(far.times(by_256).times(n0_001953125).cut(), 0, 63)
+  p.later[p.later_count] = Later(first = first, count = count, frame = frame, next = p.later_heads[b])
+  p.later_heads[b] = u16(p.later_count)
+  p.later_count = min(p.later_count + 1, passes_most)
+}
+
+// Draws the things of a node.
+positional fn stand(
+  p: &Picture,
+  s: Scene,
+  t: Textures.Store,
+  a: Looks.Air,
+  v: View,
+  first: u16,
+  front: Frames.Frame,
+  back: Frames.Frame,
+  first_stamp: u32,
+) {
+  if p.frame_count >= nodes_most { return }
+  let frame = u16(p.frame_count)
+  p.frames[p.frame_count] = front
+  p.frame_count = min(p.frame_count + 1, nodes_most)
+  for i in 0..s.lamp_count { bring(&p, s, s.first_lamp + i, back) }
+  var i = first
+  for _ in 0..things_most {
+    if i >= things_most { break }
+    let of = s.things[i].of
+    if s.things[i].what == .flock {
+      if of < flocks_most { draw_flock(&p, s, t, a, v, s.flocks[of], front, frame) }
+    } else if of < meshes_most {
+      // Its stamp is older than this picture when it hasn't been drawn yet.
+      if p.made[of].stamp != first_stamp {
+        p.made[of].stamp = first_stamp
+        draw_mesh(&p, s, t, a, v, of, s.meshes[of], front, back)
+      }
+      let m = p.made[of]
+      pass_on(&p, m.solid, m.solids, frame)
+      pass_later(&p, m.clear, m.clears, frame, front.m[11])
+    }
+    i = s.things[i].next
+  }
+}
+
+// Brings a lamp into the frame of what it shines on.
+positional fn bring(p: &Picture, s: Scene, lamp: u32, back: Frames.Frame) {
+  if lamp >= lamps_most { return }
+  let kind = s.lamps[lamp].kind
+  if kind == .way { p.bright[lamp].ahead = Frames.unit(Frames.turned(back, s.lamps[lamp].ahead)) }
+  if kind == .point {
+    p.bright[lamp].at = Frames.moved(back, s.lamps[lamp].at)
+    let wide = s.lamps[lamp].wide
+    p.bright[lamp].wide = Frames.length_of(Frames.turned(back, Frames.Point(x = wide, y = zero, z = zero)))
+  }
+}
+
+// Which of 512 steps of depth a point of a thing has, far ones first.
+positional fn step_of(front: Frames.Frame, at: Frames.Point) -> u32 in 0..512 {
+  let z = Frames.dot3(front.m[6], at.x, front.m[7], at.y, front.m[8], at.z).plus(front.m[11]).cut()
+  return u32(clamp(Singles.whole(z).times(by_256).times(n0_015625).cut(), 0, 511))
+}
+
+positional fn link_depth(p: &Picture, stamp: u32, b: u32 in 0..1024, i: u32 in 0..faces_most) {
+  p.links[i] = if p.depth_stamps[b] == stamp then p.depth_heads[b] else nothing
+  p.depth_stamps[b] = stamp
+  p.depth_heads[b] = u16(i)
+}
+positional fn link_texture(p: &Picture, stamp: u32, b: u32 in 0..rows, i: u32 in 0..faces_most) {
+  p.links[i] = if p.texture_stamps[b] == stamp then p.texture_heads[b] else nothing
+  p.texture_stamps[b] = stamp
+  p.texture_heads[b] = u16(i)
+}
+
+// The texture of a material, or none.
+positional fn texture_of(s: Scene, material: u16) -> u16 { return s.materials[material].texture else Textures.nothing }
+
+positional fn draw_mesh(
+  p: &Picture,
+  s: Scene,
+  t: Textures.Store,
+  a: Looks.Air,
+  v: View,
+  of: u32 in 0..meshes_most,
+  m: Mesh,
+  front: Frames.Frame,
+  back: Frames.Frame,
+) {
+  for i in 0..m.lamp_count { bring(&p, s, m.lamps + i, back) }
+  let stamp = next_stamp(&p)
+  let count = min(m.face_count, faces_most)
+  var has_solid = false
+  var has_clear = false
+  for i in 0..count {
+    let k = min(m.faces + i, faces_most - 1)
+    let side = s.faces[k].side
+    if side & .hidden != .none { continue }
+    let both = Side.lit | Side.corner_normals
+    let is_smooth = side & .corner_inks != .none or side & both == both
+    if side & .see_through != .none {
+      has_clear = true
+      let b = step_of(front, s.points[m.points + s.faces[k].corners[0].point] else nowhere)
+      link_depth(&p, stamp, b | (if is_smooth then 0x200 else 0), i)
+    } else {
+      has_solid = true
+      let texture = if side & .textured != .none then texture_of(s, s.faces[k].material) else Textures.nothing
+      let row = if texture < Textures.textures_most then (u32(texture) + 1) * 2 else 0
+      link_texture(&p, stamp, row | (if is_smooth then 1 else 0), i)
+    }
+  }
+  let far = Lenses.flat_depth(v.projection, v.lens.near, m.far)
+  let first = p.drawn_count
+  if has_solid {
+    p.blend_key = 0
+    var last = nothing
+    var look: u16 = 0
+    for b in 0..rows {
+      if p.texture_stamps[b] != stamp { continue }
+      var i = p.texture_heads[b]
+      // The material of the first face is for all of them, and stays if the ones before had it too, texture or not.
+      let material = s.faces[m.faces + i].material else 0
+      if material != last {
+        look = look_for(&p, t, a, if b < 2 then Textures.nothing else texture_of(s, material), m.rules, .surface, false)
+        last = material
+      }
+      for _ in 0..faces_most {
+        if i == nothing { break }
+        if m.faces + i < faces_most { draw_face(&p, s, a, m, s.faces[m.faces + i], stamp, look, b & 1 != 0, far) }
+        i = p.links[i] else nothing
+      }
+    }
+  }
+  let middle = p.drawn_count
+  if has_clear {
+    p.blend_key = 0
+    var last = nothing
+    var look: u16 = 0
+    var is_smooth = false
+    for back_b in 0..1024u32 {
+      let b = 1023 - back_b
+      if p.depth_stamps[b] != stamp { continue }
+      var i = p.depth_heads[b]
+      for _ in 0..faces_most {
+        if i == nothing { break }
+        let k = m.faces + i
+        if k < faces_most {
+          let material = s.faces[k].material
+          if material != last {
+            let has_one = s.faces[k].side & .textured != .none
+            let texture = if has_one then texture_of(s, material) else Textures.nothing
+            look = look_for(&p, t, a, texture, m.rules, .surface, true)
+            // Whether colours go from corner to corner changes with the material alone.
+            is_smooth = b >= 0x200
+            last = material
+          }
+          draw_face(&p, s, a, m, s.faces[k], stamp, look, is_smooth, far)
+        }
+        i = p.links[i] else nothing
+      }
+    }
+  }
+  p.made[of].solid = first
+  p.made[of].solids = since(middle, first)
+  p.made[of].clear = middle
+  p.made[of].clears = since(p.drawn_count, middle)
+}
+
+// Adds a look. How it is blended is told again only when the texture asks for another way, so a turned picture behind
+// one that isn't is blended as that is.
+positional fn look_for(
+  p: &Picture,
+  t: Textures.Store,
+  a: Looks.Air,
+  texture: u16,
+  rules: Looks.Rules,
+  kind: Looks.Kind,
+  sees_through: bool,
+) -> u16 {
+  var look = Looks.look_of(t, a, texture, rules, kind, sees_through)
+  let key: u8 = (if look.in_two_steps then 2 else 1) | (if look.is_cut and not sees_through then 4 else 0)
+  if key == p.blend_key { look.blends = p.blends }
+  p.blend_key = key
+  p.blends = look.blends
+  if p.look_count > 0 {
+    let last = max(p.look_count, 1) - 1
+    if p.looks[last] == look { return u16(last) }
+  }
+  if p.look_count >= looks_most { return u16(looks_most - 1) }
+  p.looks[p.look_count] = look
+  let made = u16(p.look_count)
+  p.look_count = min(p.look_count + 1, looks_most)
+  return made
+}
+
+positional fn in_parts(x: Singles.Single) -> i16 { return wrap(x.times(by_256).cut()) }
+
+positional fn draw_face(
+  p: &Picture,
+  s: Scene,
+  a: Looks.Air,
+  m: Mesh,
+  f: Face,
+  stamp: u32,
+  look: u16,
+  is_smooth: bool,
+  far: u32,
+) {
+  if p.drawn_count >= drawn_most { return }
+  let own = p.drawn_count
+  let count: u8 in 0..=4 = if f.side & .square != .none then 4 else 3
+  p.drawn[own].look = look
+  p.drawn[own].count = count
+  p.drawn[own].is_smooth = is_smooth
+  p.drawn[own].is_two_sided = f.side & .two_sided != .none
+  p.drawn[own].has_places = f.side & .textured != .none
+  // In fog the ink tells how much one sees through a face.
+  p.drawn[own].has_ink = a.has_fog and f.side & .see_through != .none and m.rules & .clear_air == .none
+  p.drawn[own].ink = f.corners[0].ink >> 24
+  p.drawn[own].far = far
+  for i in 0..count {
+    let at = s.points[m.points + f.corners[i].point] else nowhere
+    let to = &p.drawn[own].spots[i]
+    to.at[0] = in_parts(at.x)
+    to.at[1] = in_parts(at.y)
+    to.at[2] = in_parts(at.z)
+    to.across = f.corners[i].across
+    to.down = f.corners[i].down
+  }
+  let is_lit = f.side & .lit != .none and m.rules & .unlit == .none
+  if f.side & .corner_inks == .none and f.side & .corner_normals == .none {
+    let ink = if is_lit then shaded(&p, s, m, f, 0, stamp) else f.corners[0].ink
+    for i in 0..count { p.drawn[own].spots[i].ink = ink }
+  } else {
+    // From the last one to the first, since what is kept of a corner is for the next ones too.
+    for k in 0..count {
+      let i = min(count - 1 - k, 3)
+      p.drawn[own].spots[i].ink = if is_lit then shaded(&p, s, m, f, i, stamp)
+          else f.corners[if f.side & .corner_inks != .none then i else 0].ink
+    }
+  }
+  p.drawn_count = min(own + 1, drawn_most)
+}
+
+// The light on a corner. What falls on a normal is kept until the next thing, also that of a lamp near it, so all corners
+// with this normal have the light of the first one.
+positional fn shaded(p: &Picture, s: Scene, m: Mesh, f: Face, i: u32 in 0..4, stamp: u32) -> u32 {
+  let normal = f.corners[if f.side & .corner_normals != .none then i else 0].normal
+  let ink = f.corners[if f.side & .corner_inks != .none then i else 0].ink
+  let own = min(f.material, Looks.materials_most - 1)
+  let sharp = s.materials[own].sharp
+  let slot = normal & 0x3FF
+  if p.kept[slot].stamp != stamp or p.kept[slot].normal != normal or p.kept[slot].sharp != sharp {
+    let way = s.normals[m.normals + normal] else nowhere
+    let at = s.points[m.points + f.corners[i].point] else nowhere
+    p.kept[slot] = Kept(stamp = stamp, normal = normal, sharp = sharp, lit = nowhere, soft = nowhere, shine = nowhere)
+    for k in 0..s.lamp_count { fall(&p, s, slot, s.first_lamp + k, way, at) }
+    for k in 0..m.lamp_count { fall(&p, s, slot, m.lamps + k, way, at) }
+  }
+  let k = p.kept[slot]
+  let lit = Singles.Single(bits = s.materials[own].lit)
+  let soft = Singles.Single(bits = s.materials[own].soft)
+  let shine = Singles.Single(bits = s.materials[own].shine)
+  return byte(ink, 0, k.lit.x.times(lit).plus(k.soft.x.times(soft)), k.shine.x, shine)
+      | byte(ink, 8, k.lit.y.times(lit).plus(k.soft.y.times(soft)), k.shine.y, shine)
+      | byte(ink, 16, k.lit.z.times(lit).plus(k.soft.z.times(soft)), k.shine.z, shine)
+      | (ink & 0xFF000000)
+}
+positional fn byte(
+  ink: u32,
+  at: u32 in 0..24,
+  light: Singles.Single,
+  glint: Singles.Single,
+  shine: Singles.Single,
+) -> u32 {
+  let most: Singles.Single = n255
+  var c = Singles.whole(i32((ink >> at) & 255))
+  if light.at_most(one) { c = c.times(light) }
+  if not shine.same(zero) {
+    c = c.plus(glint.times(shine).times(by_256))
+    if c.above(most) { c = most }
+  }
+  return (c.nearest() & 255) << at
+}
+
+// Adds what a lamp gives to a normal.
+positional fn fall(p: &Picture, s: Scene, slot: u32 in 0..kept_most, lamp: u32, way: Frames.Point, at: Frames.Point) {
+  if lamp >= lamps_most { return }
+  let kind = s.lamps[lamp].kind
+  let colour = s.lamps[lamp].colour
+  let sharp = Singles.whole(p.kept[slot].sharp)
+  if kind == .all {
+    p.kept[slot].soft = p.kept[slot].soft.sum(colour)
+    return
+  }
+  var part = one
+  var toward = zero
+  if kind == .way {
+    toward = Frames.dot(way, p.bright[lamp].ahead)
+  } else {
+    var by = at.difference(p.bright[lamp].at)
+    let far = Frames.length_of(by)
+    if far.above(zero) { by = Frames.shared(by, far) }
+    if not s.lamps[lamp].wide.same(zero) {
+      let wide = p.bright[lamp].wide
+      if not far.at_most(wide) { return }
+      part = wide.minus(far).over(wide)
+    }
+    toward = Frames.dot(way, by)
+  }
+  if not toward.above(zero) { return }
+  p.kept[slot].lit = p.kept[slot].lit.sum(Frames.scaled(colour, toward.times(part)))
+  let glint = toward.over(sharp.minus(sharp.times(toward)).plus(toward)).times(part)
+  p.kept[slot].shine = p.kept[slot].shine.sum(Frames.scaled(colour, glint))
+}
+
+positional fn is_turned(t: Turn) -> bool { return t & .turned != .none or t & .along != .none }
+
+positional fn draw_flock(
+  p: &Picture,
+  s: Scene,
+  t: Textures.Store,
+  a: Looks.Air,
+  v: View,
+  f: Flock,
+  front: Frames.Frame,
+  frame: u16,
+) {
+  let stamp = next_stamp(&p)
+  let rules = f.rules | .one_depth | .flat
+  let count = min(f.count, sprites_most)
+  // Which of the four kinds there are: solid ones and those that one sees through, and of both the turned ones.
+  var kinds: u32 = 0
+  for i in 0..count {
+    let k = min(f.first + i, sprites_most - 1)
+    let turn = s.sprites[k].turn
+    let bit: u32 = if is_turned(turn) then 2 else 1
+    if turn & .see_through != .none {
+      kinds = kinds | (bit << 2)
+      link_depth(&p, stamp, step_of(front, Frames.scaled(point_of(s.sprites[k].at), by_256th)), i)
+    } else {
+      kinds = kinds | bit
+      let texture = texture_of(s, s.sprites[k].material)
+      link_texture(&p, stamp, if texture < Textures.textures_most then (u32(texture) + 1) * 2 else 0, i)
+    }
+  }
+  p.blend_key = 0
+  for turned in 0..2u32 {
+    if kinds & (1u32 << turned) == 0 { continue }
+    let first = p.drawn_count
+    let kind: Looks.Kind = if turned != 0 then .turned else .sprite
+    for b in 0..rows {
+      if p.texture_stamps[b] != stamp { continue }
+      var i = p.texture_heads[b]
+      let look = look_for(&p, t, a, texture_of(s, s.sprites[f.first + i].material else 0), rules, kind, false)
+      for _ in 0..sprites_most {
+        if i == nothing { break }
+        if f.first + i < sprites_most and is_turned(s.sprites[f.first + i].turn) == (turned != 0) {
+          draw_sprite(&p, v, s.sprites[f.first + i], look, front)
+        }
+        i = p.links[i] else nothing
+      }
+    }
+    pass_on(&p, first, since(p.drawn_count, first), if turned != 0 then no_frame else frame)
+  }
+  if kinds < 4 { return }
+  p.blend_key = 0
+  let firsts = stack([u32; 3])
+  firsts[0] = p.drawn_count
+  for turned in 0..2u32 {
+    if kinds & (4u32 << turned) != 0 {
+      let kind: Looks.Kind = if turned != 0 then .turned else .sprite
+      var last = nothing
+      var look: u16 = 0
+      for back_b in 0..512u32 {
+        let b = 511 - back_b
+        if p.depth_stamps[b] != stamp { continue }
+        var i = p.depth_heads[b]
+        for _ in 0..sprites_most {
+          if i == nothing { break }
+          if f.first + i < sprites_most and is_turned(s.sprites[f.first + i].turn) == (turned != 0) {
+            let material = s.sprites[f.first + i].material
+            if material != last {
+              look = look_for(&p, t, a, texture_of(s, material), rules, kind, true)
+              last = material
+            }
+            draw_sprite(&p, v, s.sprites[f.first + i], look, front)
+          }
+          i = p.links[i] else nothing
+        }
+      }
+    }
+    firsts[turned + 1] = p.drawn_count
+  }
+  // Both go to the same place in the order, so the ones put there last come first.
+  pass_later(&p, firsts[1], since(firsts[2], firsts[1]), no_frame, front.m[11])
+  pass_later(&p, firsts[0], since(firsts[1], firsts[0]), frame, front.m[11])
+}
+
+positional fn point_of(v: [i16; 3]) -> Frames.Point {
+  return Frames.Point(x = Singles.whole(v[0]), y = Singles.whole(v[1]), z = Singles.whole(v[2]))
+}
+
+positional fn draw_sprite(p: &Picture, v: View, s: Sprite, look: u16, front: Frames.Frame) {
+  if p.drawn_count >= drawn_most { return }
+  let own = p.drawn_count
+  if not is_turned(s.turn) {
+    p.drawn[own].count = 1
+    p.drawn[own].mirrors = u8((u32(s.turn) >> 10) & 7)
+    p.drawn[own].spots[0].at = s.at
+    p.drawn[own].wide = wrap(s.wide.times(by_256).cut())
+    p.drawn[own].high = wrap(s.high.times(by_256).cut())
+    p.drawn[own].far = 0
+  } else {
+    // It is turned before the camera, so its corners are worked out here.
+    let at = Frames.moved(front, Frames.scaled(point_of(s.at), by_256th))
+    var sine = zero
+    var cosine = one
+    if s.turn & .along != .none {
+      var ahead = Frames.turned(front, Frames.scaled(point_of(s.ahead), by_256th))
+      ahead.z = zero
+      if ahead.x.same(zero) and ahead.y.same(zero) { return }
+      ahead = Frames.unit(ahead)
+      let up = Frames.Point(x = zero, y = less1, z = zero)
+      cosine = Frames.dot(up, ahead)
+      sine = one.minus(cosine.times(cosine)).root()
+      if Frames.cross_flat(up, ahead).above(zero) { sine = sine.negated() }
+    } else {
+      var angle = s.degrees.times(n0_017453292)
+      if s.turn & .mirrors_across != .none { angle = angle.plus(n1_5707964) }
+      sine = Waves.sine(angle)
+      cosine = Waves.cosine(angle)
+    }
+    let half: Singles.Single = n0_5
+    let left = s.wide.times(Singles.whole(s.middle_x).times(by_256th).plus(half))
+    let up = s.high.times(Singles.whole(s.middle_y).times(by_256th).plus(half))
+    let right = s.wide.minus(left)
+    let down = s.high.minus(up)
+    p.drawn[own].count = 4
+    for i in 0..4u32 {
+      let is_right = i == 1 or i == 2
+      let is_down = i >= 2
+      let x = if is_right then at.x.plus(right.times(cosine)) else at.x.minus(left.times(cosine))
+      let y = if is_right then at.y.minus(right.times(sine)) else at.y.plus(left.times(sine))
+      let to = &p.drawn[own].spots[i]
+      to.at[0] = in_parts(if is_down then x.plus(down.times(sine)) else x.minus(up.times(sine)))
+      to.at[1] = in_parts(if is_down then y.plus(down.times(cosine)) else y.minus(up.times(cosine)))
+      to.at[2] = in_parts(at.z)
+      to.across = if is_right then 0x1000 else 0
+      to.down = if is_down then 0x1000 else 0
+      to.ink = 0xFFFFFFFF
+    }
+    p.drawn[own].mirrors = 0
+    p.drawn[own].wide = 0
+    p.drawn[own].high = 0
+    p.drawn[own].far = Lenses.flat_depth(v.projection, v.lens.near, at.z)
+  }
+  p.drawn[own].look = look
+  p.drawn[own].is_smooth = false
+  p.drawn[own].is_two_sided = true
+  p.drawn[own].has_places = true
+  p.drawn[own].has_ink = true
+  p.drawn[own].ink = if s.turn & .tinted != .none then s.ink else 0xFFFFFFFF
+  p.drawn_count = min(own + 1, drawn_most)
+}

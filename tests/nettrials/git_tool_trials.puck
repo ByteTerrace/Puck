@@ -1,0 +1,154 @@
+/// The trials of how [the tool](../../tools/git/gitcommands.puck) of Git signs its user in, against the [GitHubStand].
+/// Each start of the program is a job with a base of its own, which knows only what the file of the user has. They go
+/// behind all other trials, since they move the clocks months ahead.
+raw module GitToolTrials
+import Credentials
+import Durations
+import FileSystem
+import GitCommands
+import GitHubStand
+import GitTroubles
+import Http
+import HttpRequests
+import Jobs
+import Services
+import Startup
+import Surroundings
+import SystemErrors
+import Texts
+import TrialRuns
+
+// How long (s) an access token of the stand holds, and longer than its refresh token does.
+const past_access: u32 = 28900
+const past_refresh: u32 = 15900000
+
+/// Runs all of them, in a folder of the run.
+export positional fn all(r: &TrialRuns.Run) {
+  if r.folder == "" { return }
+  TrialRuns.begin(&r, "the sign-in of the tool of Git")
+  let room = &TrialRuns.side(&r)[0].room
+  let top = room.joined([r.folder, "/user"])
+  let why = stack(SystemErrors.Failure)
+  let _ = FileSystem.remove_all(top, &room, &why)
+  if Surroundings.protect(false, "x", &stack([u8; 1024])) == none {
+    TrialRuns.leave_out(&r, "the sign-in of the tool", "the system seals nothing, so the tool keeps none")
+    return
+  }
+  starts(&r, top)
+  refusals(&r, top)
+  ends(&r, top)
+}
+
+// A start of the tool: a job of the user whose folders lie in [top], with the App of the stand.
+positional fn start(r: &TrialRuns.Run, top: [u8]) -> &[Jobs.Job] {
+  let own = &TrialRuns.new_job(&r)
+  let j = &own[0] else { return own }
+  TrialRuns.set(&j, "PUCK_GITHUB_APP", GitHubStand.client)
+  TrialRuns.set(&j, "PUCK_GITHUB_HOST", TrialRuns.origin(&r, .github))
+  TrialRuns.set(&j, "LOCALAPPDATA", top)
+  TrialRuns.set(&j, "XDG_DATA_HOME", top)
+  return own
+}
+
+// Whether [who] gets what only a user who is let in gets.
+positional fn gets(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credential) -> bool {
+  let origin = TrialRuns.origin(&r, .github)
+  let url = j.room.joined([origin, "/somebody/things/info/refs"])
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(origin = origin))
+  return Credentials.send(&j, &who, &want, &request, &response) and response.body == "the repository"
+}
+
+// What a start of the tool came to: whether it was let in, and how often a code was asked for.
+struct Start { is_in: bool codes: u64 }
+
+// One start of the tool that asks the server once.
+positional fn runs(r: &TrialRuns.Run, j: &Jobs.Job) -> Start {
+  let before = TrialRuns.count(&r, "github codes")
+  let who = stack(Credentials.Credential)
+  let why = stack(GitTroubles.Trouble)
+  let is_in = GitCommands.let_in(&j, &who, &why) and gets(&r, &j, &who)
+  return Start(is_in = is_in, codes = sat(TrialRuns.count(&r, "github codes") - before))
+}
+
+// Starts the tool once, and holds that it is let in with [asked] codes.
+positional fn holds(r: &TrialRuns.Run, top: [u8], what: [u8], asked: u64) {
+  let j = &start(&r, top)[0] else { return }
+  let made = runs(&r, &j)
+  TrialRuns.works(&r, &j, what, made.is_in and made.codes == asked)
+  TrialRuns.end_job(&j)
+}
+
+positional fn later(r: &TrialRuns.Run, seconds: u32) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  TrialRuns.step(&r, &j, seconds)
+  TrialRuns.end_job(&j)
+}
+
+positional fn starts(r: &TrialRuns.Run, top: [u8]) {
+  holds(&r, top, "the first start asks for a code", 1)
+  holds(&r, top, "the next start asks for none", 0)
+  let room = &TrialRuns.side(&r)[0].room
+  let why = stack(SystemErrors.Failure)
+  let under = if Startup.rules() == .windows then "/Puck/gittool/sign-ins" else "/puck/gittool/sign-ins"
+  let kept = FileSystem.read(room.joined([top, under]), 1 << 20, &room, &why) else ""
+  let is_shut = Texts.find(text = kept, part = GitHubStand.token_front) == none
+      and Texts.find(text = kept, part = "grants") == none
+  TrialRuns.hold(&r, "the sign-in lies in the folder of the user, sealed", kept != "" and is_shut, "")
+  later(&r, past_access)
+  let refreshes = TrialRuns.count(&r, "github refreshes")
+  holds(&r, top, "8 hours later the next start asks for none", 0)
+  later(&r, past_access)
+  holds(&r, top, "and after 16, with the refresh token that the one before kept", 0)
+  TrialRuns.hold(&r, "each of them with one renewal", TrialRuns.count(&r, "github refreshes") == refreshes + 2, "")
+  let j = &start(&r, top)[0] else { return }
+  let who = stack(Credentials.Credential)
+  let trouble = stack(GitTroubles.Trouble)
+  let elsewhere = TrialRuns.origin(&r, .page)
+  let away = stack(Credentials.Want(origin = elsewhere))
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([elsewhere, "/"])),
+  ))
+  let is_sent = GitCommands.let_in(&j, &who, &trouble) and Credentials.apply(&j, &who, &away, &request)
+  TrialRuns.fails(&r, &j, "what is kept goes to no other host", is_sent, .unavailable, "not for")
+  TrialRuns.end_job(&j)
+}
+
+positional fn refusals(r: &TrialRuns.Run, top: [u8]) {
+  TrialRuns.teach(&r, "github revokes", "yes")
+  holds(&r, top, "a kept token that the server refuses is renewed without a code", 0)
+  // Both are refused: the one at its first use, the other since the user has taken the App back.
+  TrialRuns.teach(&r, "github revokes", "yes")
+  TrialRuns.teach(&r, "github user", "gone")
+  holds(&r, top, "a kept sign-in that the server refuses has the user asked once", 1)
+  TrialRuns.teach(&r, "github user", "")
+  holds(&r, top, "and the new one is kept", 0)
+  // One that is refused is forgotten, also if nobody signs in then.
+  TrialRuns.teach(&r, "github revokes", "yes")
+  TrialRuns.teach(&r, "github user", "gone")
+  let j = &start(&r, top)[0] else { return }
+  j.limit(Durations.seconds(1))
+  let made = runs(&r, &j)
+  TrialRuns.fails(&r, &j, "a refused sign-in, and nobody types the code", made.is_in, .late, "nobody typed")
+  TrialRuns.end_job(&j)
+  TrialRuns.teach(&r, "github user", "")
+  let refreshes = TrialRuns.count(&r, "github refreshes")
+  holds(&r, top, "the next start asks for a code", 1)
+  TrialRuns.hold(&r, "and tries no refused token again", TrialRuns.count(&r, "github refreshes") == refreshes, "")
+}
+
+positional fn ends(r: &TrialRuns.Run, top: [u8]) {
+  later(&r, past_refresh)
+  holds(&r, top, "a sign-in that cannot be renewed any more has the user asked", 1)
+  let j = &start(&r, top)[0] else { return }
+  let why = stack(GitTroubles.Trouble)
+  TrialRuns.works(&r, &j, "sign-out", GitCommands.forget_sign_in(&j, &why))
+  TrialRuns.end_job(&j)
+  holds(&r, top, "and the next start asks for a code", 1)
+  let bare = &TrialRuns.new_job(&r)[0] else { return }
+  let is_done = GitCommands.forget_sign_in(&bare, &why)
+  let is_said = why.kind == .refused and why.at == "PUCK_GITHUB_APP"
+  TrialRuns.hold(&r, "sign-out without an App is refused", not is_done and is_said, "")
+  TrialRuns.end_job(&bare)
+}

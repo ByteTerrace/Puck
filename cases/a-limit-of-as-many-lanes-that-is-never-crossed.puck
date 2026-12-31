@@ -1,0 +1,10 @@
+/// A `min` or `max` whose limit is never crossed is its other part, so a formula knows both by one name.
+module Main
+
+fn below(x: fixed64 in -4..=4, y: fixed64 in 0..=2) -> fixed64 in 0..=0 { return x * min(y, 3) - x * y }
+
+fn above(x: fixed64 in -4..=4, y: fixed64 in 0..=2) -> fixed64 in 0..=0 { return x * max(y, -1) - x * y }
+
+fn once(x: fixed64 in 0..=2) -> fixed64 in 0..=1 { return x * (2 - min(x, 2)) }
+
+example { below(x = 2, y = 1) == 0 and above(x = -2, y = 1) == 0 and once(x = 1) == 1 }

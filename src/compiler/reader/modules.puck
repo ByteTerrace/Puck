@@ -165,6 +165,8 @@ export struct Function {
   /// and the name of the module that makes its ids, as a run of the types, or 0.
   converts: u32 = 0
   payloads: u64 = 0         /// A bit for each open type that must fit in an enum payload.
+  buries_secret: u64 = 0    /// A bit for each open type of which it keeps a view in memory,
+  buries_view: u64 = 0      /// and for each that it keeps there itself.
   instances: u32 = 0        /// The types containing those payloads, to measure once their arguments are known.
   again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
   unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.

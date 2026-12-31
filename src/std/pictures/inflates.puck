@@ -1,0 +1,709 @@
+/// Unpacks what DEFLATE (RFC 1951) made shorter, in the form of zlib (RFC 1950): the objects of Git, the rows of a PNG,
+/// and what [Deflates] writes. What comes is taken as from a stranger: nothing is written past the room that the caller
+/// gives, so a small text that would fill a disk ends as [State.too_long], and whatever the RFCs do not allow is
+/// [State.malformed].
+///
+///     let u = stack(Inflates.Unpacker)                      // once, for many texts
+///     let done = u.unpack(packed, room)
+///     if done.is != .whole or done.count != expected { ... }
+///
+/// It is quickest where [slack_before] bytes follow the packed ones and [slack_behind] bytes of room follow the
+/// unpacked ones, whatever lies there. The end of a text is worked on byte by byte without them.
+///
+/// The tables follow the idea of zlib and of libdeflate: one look at the next bits tells the letter, or the length, or
+/// where a second table goes on, and how many bits that took.
+module Inflates
+import Adler32
+import Views
+
+/// How [unpack] ended.
+export enum State {
+  whole            /// All of the text was there, and its checksum is right.
+  /// The bytes end before the text does. Try again with more of them, from the front.
+  cut_short
+  too_long         /// There is more than the room holds.
+  malformed        /// It is no text of zlib, or somebody broke it.
+}
+
+/// What came of a text.
+export struct Unpacked {
+  is: State = .malformed
+  /// The bytes that the text took, with its checksum. It counts only for one that is [State.whole].
+  taken: u64 = 0
+  /// The bytes that were written, also those before the end of the room where there is more.
+  count: u64 = 0
+}
+
+/// So many bytes behind the packed ones let [unpack] take them in whole words up to the end.
+export const slack_before: u64 = 8
+/// So much room behind the unpacked bytes lets [unpack] write a copy in whole words.
+export const slack_behind: u64 = longest + step
+
+// ---- What the RFC fixes (RFC 1951, section 3.2.5 and 3.2.7)
+
+/// The sign that ends a block. The letters are below it, and the lengths above.
+export const end_sign: u32 = 256
+/// The signs for a letter, the end or a length, of which the last two never come.
+export const signs: u32 = 288
+/// The signs for a distance, of which the last two never come.
+export const place_signs: u32 = 32
+/// How many of [signs] are lengths, and how many of [place_signs] can come.
+export const length_groups: u32 = 29
+export const place_groups: u32 = 30
+/// Where each group of lengths begins, and how many bits more say which one of it.
+export const length_starts: [u16; length_groups] = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+]
+export const length_more: [u8; length_groups] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+]
+/// Where each group of distances begins, and how many bits more say which one of it.
+export const place_starts: [u16; place_groups] = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+  8193, 12289, 16385, 24577
+]
+export const place_more: [u8; place_groups] = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+]
+/// The longest copy.
+export const longest: u32 = 258
+/// The signs for the lengths of the codes themselves, in the order in which a block names them.
+export const width_signs: u32 = 19
+export const width_order: [u8 in 0..width_signs; width_signs] = [
+  16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
+]
+
+// ---- The tables
+
+// A code has at most so many bits, and one of the lengths of the codes at most seven.
+const most_bits: u32 = 15
+const width_bits: u32 = 7
+// So many bits are looked up at once for a sign and for a distance. A longer code goes on in a second table behind the
+// first. The least room for all of these that any codes take is the one that `enough` of zlib tells of 288 signs with 11
+// bits and of 32 with 8.
+const main_bits: u32 = 11
+const place_main_bits: u32 = 8
+const sign_room: u32 = 2342
+const place_room: u32 = 402
+
+// An entry has in its bits 0 to 5 how many bits it takes, those behind the code included, in 8 to 11 how many of these
+// the code has, and from 16 on the letter, or where the group begins.
+const is_letter: u32 = 1 << 31
+// Neither a letter nor a copy: the end of a block, a second table that begins at the number from bit 16 on and is asked
+// by so many bits as stand in 8 to 11, or a code that nothing has.
+const is_special: u32 = 1 << 15
+const is_end: u32 = 1 << 14
+const is_wrong: u32 = 1 << 13
+const taken_mask: u32 = 63
+const code_from: u32 = 8
+const code_mask: u32 = 15
+const value_from: u32 = 16
+
+const sign_entries: [u32; signs] = [for k in 0..signs {
+    if k < end_sign then is_letter | (k << value_from)
+        else if k == end_sign then is_special | is_end
+        else if k - end_sign - 1 < length_groups
+        then (u32(length_starts[k - end_sign - 1]) << value_from) | length_more[k - end_sign - 1]
+        else is_special | is_wrong
+  }]
+const place_entries: [u32; place_signs] = [for k in 0..place_signs {
+    if k < place_groups then (u32(place_starts[k]) << value_from) | place_more[k] else is_special | is_wrong
+  }]
+const width_entries: [u32; width_signs] = [for k in 0..width_signs { k << value_from }]
+
+/// What [unpack] works with. It takes nothing from one text to the next, so one can serve them all.
+export struct Unpacker without == {
+  sign_table: [u32; sign_room]
+  place_table: [u32; place_room]
+  width_table: [u32; 1 << width_bits]
+  sign_mask: u32 in 0..1 << main_bits = 0
+  place_mask: u32 in 0..1 << place_main_bits = 0
+  is_fixed: bool = false          // Whether the first two tables are those of the codes that the RFC fixes.
+}
+
+// Where a text is read. Bits that were taken from the bytes and not used are held, the next one lowest.
+struct Bits {
+  from: [u8]
+  at: u64 = 0
+  held: u64 = 0
+  count: u32 in 0..64 = 0
+  over: u32 = 0            // Bytes of zero that stand for those behind the end.
+}
+
+// How many bits there are at least behind [filled].
+const sure: u32 = 56
+
+positional fn filled(b: &Bits) {
+  if let word = b.from[b.at..][0..8] {
+    b.held = b.held | (load(u64, word) << b.count)
+    b.at = b.at + (63 - b.count) / 8
+    b.count = b.count | sure
+    return
+  }
+  while b.count < sure bound 8 {
+    if let one = b.from[b.at] { b.held = b.held | (u64(one) << b.count) } else { b.over = sat(b.over + 1) }
+    b.at = sat(b.at + 1)
+    b.count = min(b.count + 8, 63)
+  }
+}
+
+positional fn drop(b: &Bits, count: u32 in 0..64) {
+  b.held = b.held >> count
+  b.count = max(b.count, count) - count
+}
+
+positional fn taken(b: &Bits, count: u32 in 0..=16) -> u32 in 0..1 << 16 {
+  let own = wrap(u32(b.held)) & ((1u32 << count) - 1) & 0xFFFF
+  drop(&b, count)
+  return own
+}
+
+// Whether more bits were used than there are.
+positional fn is_past(b: &Bits) -> bool { return b.over * 8 > b.count }
+
+// Makes the table for codes (section 3.2.2). [codes] has the signs that have a code, in their order: each as its number,
+// from [first] on, times 16 and the bits of its code. [entries] has what the table says of each sign. [main] bits are
+// looked up at once, or as many as the longest code has. Returns the mask for these, or `none` if no such codes exist.
+// As zlib does, it lets a single code of one bit stand alone, and none at all, whose use is a mistake.
+fn make_table(table: &[u32; T], entries: [u32], codes: [u16], first: u32, main: u32 in 1..=main_bits) -> u32 in 0..1
+    << main_bits? where T in 128..=sign_room where length(codes) <= signs + place_signs {
+  let counts = stack([u16; 16])
+  for one in codes { wrap(counts[one & 15] += 1) }
+  var most: u32 in 0..=most_bits = most_bits
+  while most > 0 and counts[most] == 0 bound most_bits { most = most - 1 }
+  if most == 0 {
+    // Every look says that nothing has this code.
+    for k in 0..2 { table[k] = is_special | is_wrong | 1 }
+    return 1
+  }
+  var left: i32 = 1
+  let starts = stack([u16; 17])
+  for w in 1..=most_bits {
+    left = wrap(left * 2 - counts[w])
+    if left < 0 { return none }
+    starts[w + 1] = wrap(starts[w] + counts[w])
+  }
+  if left > 0 and most != 1 { return none }
+  let order = stack([u32; signs + place_signs])
+  for one in codes {
+    let at = starts[one & 15]
+    starts[one & 15] = wrap(at + 1)
+    order[at] = entries[(one >> 4) - first] else { return none }
+  }
+  let own: u32 in 1..=main_bits = min(main, most)
+  // The codes go up by their length, each with its first bit lowest. A code of `w` bits fills its places up to 2^w, and
+  // each further bit doubles the table.
+  var code: u32 = 0
+  var at: u32 = 0
+  if left > 0 { table[1] = is_special | is_wrong | 1 }
+  for w in 1..=own {
+    if w > 1 {
+      let half: u32 = 1 << (w - 1)
+      let to = &table[half..][0..half] else { return none }
+      Views.copy_items(to = to, from = table[0..half]) else { return none }
+    }
+    for _ in 0..counts[w] {
+      let entry = order[at] else { return none }
+      at += 1
+      table[code] = wrap(entry + w * (1 + (1 << code_from))) else { return none }
+      code = next_code(code, w)
+    }
+  }
+  let mask: u32 in 0..1 << main_bits = (1u32 << own) - 1
+  if most <= own { return mask }
+  // Behind the main table comes one for each beginning of `own` bits that longer codes share.
+  var end: u32 = 1 << own
+  var began: u32 = greatest(u32)
+  var start: u32 = 0
+  var more: u32 in 0..=most_bits = 0
+  for w in own + 1..=most {
+    for k in 0..counts[w] {
+      let entry = order[at] else { return none }
+      at += 1
+      if code & mask != began {
+        began = code & mask
+        // So many bits more as the rest of the codes from here on fill.
+        more = w - own
+        var used: u32 = counts[w] - k
+        while used < 1u32 << more and own + more < most bound most_bits {
+          more = min(more + 1, most_bits)
+          used = wrap(used * 2 + (counts[own + more] else 0))
+        }
+        start = end
+        end = wrap(end + (1u32 << more))
+        table[began] = is_special | (start << value_from) | (more << code_from) | own else { return none }
+      }
+      let own_entry = wrap(entry + (w - own) * (1 + (1 << code_from)))
+      var place = start + (code >> own) else { return none }
+      while place < end bound 1 << most_bits {
+        table[place] = own_entry else { return none }
+        place += 1u32 << (w - own)
+      }
+      code = next_code(code, w)
+    }
+  }
+  return mask
+}
+
+// The code behind [code] among those of [width] bits whose first bit is the lowest: it counts up from the other end.
+positional fn next_code(code: u32, width: u32 in 1..=most_bits) -> u32 {
+  let free = ~code & ((1u32 << width) - 1)
+  if free == 0 { return 0 }
+  let top = 1u32 << (31 - lzcnt(free))
+  return (code & (top - 1)) | top
+}
+
+const fixed_signs: [u16; signs] = [for k in 0..signs {
+    k * 16 + (if k < 144 then 8 else if k < 256 then 9 else if k < 280 then 7 else 8)
+  }]
+const fixed_places: [u16; place_signs] = [for k in 0..place_signs { k * 16 + 5 }]
+
+positional fn fix_tables(u: &Unpacker) -> bool {
+  return u.is_fixed or fit_tables(&u, fixed_signs, fixed_places, 0)
+}
+
+positional fn fit_tables(
+  u: &Unpacker,
+  sign_codes: [u16],
+  place_codes: [u16],
+  first_place: u32,
+) -> bool where length(sign_codes) <= signs + place_signs and length(place_codes) <= signs + place_signs {
+  u.sign_mask = make_table(
+    table = u.sign_table,
+    entries = sign_entries,
+    codes = sign_codes,
+    first = 0,
+    main = main_bits,
+  ) else { return false }
+  let mask = make_table(
+    table = u.place_table,
+    entries = place_entries,
+    codes = place_codes,
+    first = first_place,
+    main = place_main_bits,
+  ) else { return false }
+  u.place_mask = mask else { return false }
+  return true
+}
+
+// Reads the codes of a block that has its own (section 3.2.7).
+positional fn read_codes(u: &Unpacker, b: &Bits) -> bool {
+  u.is_fixed = false
+  filled(&b)
+  let sign_count = taken(&b, 5) + end_sign + 1
+  let place_count = taken(&b, 5) + 1
+  let width_count: u32 in 0..=width_signs = taken(&b, 4) + 4 else { return false }
+  if sign_count > signs - 2 or place_count > place_groups { return false }
+  let own = stack([u8; width_signs])
+  for k in 0..width_count {
+    // One word has room for eighteen of three bits.
+    if k % 14 == 0 { filled(&b) }
+    own[width_order[k]] = wrap(u8(taken(&b, 3)))
+  }
+  let own_codes = stack([u16; width_signs])
+  var some: u32 = 0
+  for k in 0..width_signs {
+    if own[k] == 0 { continue }
+    own_codes[some] = k * 16 + own[k] else { return false }
+    some += 1
+  }
+  let mask = make_table(
+    table = u.width_table,
+    entries = width_entries,
+    codes = own_codes[0..some],
+    first = 0,
+    main = width_bits,
+  ) else { return false }
+  let all = sign_count + place_count
+  let codes = stack([u16; signs + place_signs])
+  // How many signs have a code, and how many of those lie in front of the ones for distances.
+  var count: u32 = 0
+  var sign_codes: u32 = 0
+  var last: u16 in 0..16 = 0
+  var at: u32 = 0
+  var held = b.held
+  var bits = b.count
+  while at < all bound signs + place_signs {
+    if bits < width_bits + 7 {
+      b.held = held
+      b.count = bits
+      filled(&b)
+      held = b.held
+      bits = b.count
+    }
+    let entry = u.width_table[wrap(u32(held)) & mask & 127]
+    if entry & is_special != 0 { return false }
+    held = held >> (entry & 15)
+    bits = max(bits, entry & 15) - (entry & 15)
+    let sign = (entry >> value_from) & 31
+    if sign < 16 {
+      last = sign & 15
+      codes[count] = wrap(u16(at * 16 + last)) else { return false }
+      count += if last != 0 then 1 else 0
+      at += 1
+      if at == sign_count { sign_codes = count }
+      continue
+    }
+    if sign == 16 {
+      if at == 0 { return false }
+      let times = 3 + (wrap(u32(held)) & 3)
+      held = held >> 2
+      bits = max(bits, 2) - 2
+      for _ in 0..times {
+        codes[count] = wrap(u16(at * 16 + last)) else { return false }
+        count += if last != 0 then 1 else 0
+        at += 1
+        if at == sign_count { sign_codes = count }
+      }
+      continue
+    }
+    let more: u32 in 3..=7 = if sign == 17 then 3 else 7
+    let times = (if sign == 17 then 3 else 11) + (wrap(u32(held)) & ((1u32 << more) - 1))
+    held = held >> more
+    bits = max(bits, more) - more
+    last = 0
+    if at < sign_count and at + times >= sign_count { sign_codes = count }
+    at += times
+  }
+  b.held = held
+  b.count = bits
+  if at != all { return false }
+  // Without a sign for its end no block can end.
+  if not any(for k in 0..sign_codes { (codes[k] else 0) >> 4 == end_sign }) { return false }
+  let of_signs = codes[0..sign_codes] else { return false }
+  let of_places = codes[sign_codes..count] else { return false }
+  return fit_tables(&u, of_signs, of_places, sign_count)
+}
+
+// ---- The text
+
+// A copy goes by so many bytes at a time.
+const step: u64 = size(u64x4)
+
+// What a stretch of a block came to: it is over, there is no more room or no more text for whole words, or it is wrong.
+enum Way { over edge wrong }
+
+// Takes signs for as long as whole words can be read and written, and returns how many bytes of [to] are filled then.
+positional fn run_quick(u: &Unpacker, b: &Bits, to: &[u8], from: u64, way: &[Way; 1]) -> u64 {
+  let text = b.from
+  var at = b.at
+  var held = b.held
+  var count = b.count
+  var out = from
+  let sign_mask = u.sign_mask
+  let place_mask = u.place_mask
+  way[0] = .edge
+  while true bound greatest(u32) {
+    let room = &to[out..][0..slack_behind + 8] else { break }
+    let word = text[at..][0..8] else { break }
+    held = held | (load(u64, word) << count)
+    at = at + (63 - count) / 8
+    count = count | sure
+    var entry = u.sign_table[wrap(u32(held)) & sign_mask]
+    var put: u32 in 0..=2 = 0
+    if entry & is_letter != 0 {
+      // Two letters of the main table take 22 bits at most, and a length behind them needs a new word.
+      held = held >> (entry & 15)
+      count = max(count, entry & 15) - (entry & 15)
+      room[0] = wrap(u8(entry >> value_from))
+      entry = u.sign_table[wrap(u32(held)) & sign_mask]
+      put = 1
+      if entry & is_letter != 0 {
+        held = held >> (entry & 15)
+        count = max(count, entry & 15) - (entry & 15)
+        room[1] = wrap(u8(entry >> value_from))
+        out += 2
+        continue
+      }
+      out += 1
+      let next = text[at..][0..8] else { break }
+      held = held | (load(u64, next) << count)
+      at = at + (63 - count) / 8
+      count = count | sure
+    }
+    if entry & is_special != 0 {
+      if entry & is_end != 0 {
+        held = held >> (entry & 15)
+        count = max(count, entry & 15) - (entry & 15)
+        way[0] = .over
+        break
+      }
+      if entry & is_wrong != 0 {
+        way[0] = .wrong
+        break
+      }
+      held = held >> main_bits
+      count = max(count, main_bits) - main_bits
+      let place = (entry >> value_from) + (wrap(u32(held)) & ((1u32 << ((entry >> code_from) & 15)) - 1))
+      entry = u.sign_table[place] else {
+        way[0] = .wrong
+        break
+      }
+      if entry & is_letter != 0 {
+        held = held >> (entry & 15)
+        count = max(count, entry & 15) - (entry & 15)
+        room[put] = wrap(u8(entry >> value_from))
+        out += 1
+        continue
+      }
+      if entry & is_special != 0 {
+        held = held >> (entry & 15)
+        count = max(count, entry & 15) - (entry & 15)
+        way[0] = if entry & is_end != 0 then .over else .wrong
+        break
+      }
+    }
+    // A length of up to 20 bits and a distance of up to 28.
+    let some = ((entry >> value_from) & 511)
+        + ((wrap(u32(held)) & ((1u32 << (entry & 31)) - 1)) >> ((entry >> code_from) & 15))
+    held = held >> (entry & 31)
+    count = max(count, entry & 31) - (entry & 31)
+    var far = u.place_table[wrap(u32(held)) & place_mask]
+    if far & is_special != 0 {
+      if far & is_wrong != 0 {
+        way[0] = .wrong
+        break
+      }
+      held = held >> place_main_bits
+      count = max(count, place_main_bits) - place_main_bits
+      let place = (far >> value_from) + (wrap(u32(held)) & ((1u32 << ((far >> code_from) & 15)) - 1))
+      far = u.place_table[place] else {
+        way[0] = .wrong
+        break
+      }
+      if far & is_special != 0 {
+        way[0] = .wrong
+        break
+      }
+    }
+    let back = (far >> value_from) + ((wrap(u32(held)) & ((1u32 << (far & 31)) - 1)) >> ((far >> code_from) & 15))
+    held = held >> (far & 31)
+    count = max(count, far & 31) - (far & 31)
+    if back > out or back == 0 {
+      way[0] = .wrong
+      break
+    }
+    copy_quick(&to[out - back..], back, some)
+    out += some
+  }
+  b.at = at
+  b.held = held
+  b.count = count
+  return out
+}
+
+// Copies [some] bytes from the front of [to] to [back] bytes behind it, and may write up to a [step] more.
+positional fn copy_quick(to: &[u8], back: u32, some: u32) {
+  let there = &to[back..][0..slack_behind] else { return }
+  let here = to[0..slack_behind] else { return }
+  if back >= step {
+    for k in 0..longest / step + 1 {
+      store(u64x4, there[k * step..], load(u64x4, here[k * step..]))
+      if (k + 1) * step >= some { break }
+    }
+    return
+  }
+  if back >= 8 {
+    for k in 0..longest / 8 + 1 {
+      store(u64, there[k * 8..], load(u64, here[k * 8..]))
+      if (k + 1) * 8 >= some { break }
+    }
+    return
+  }
+  for k in 0..min(some, longest) { there[k] = here[k] }
+}
+
+// Takes signs one after the other up to the end of the text or of the room.
+positional fn run_careful(u: &Unpacker, b: &Bits, to: &[u8], from: u64, way: &[Way; 1]) -> u64 {
+  var out = from
+  way[0] = .wrong
+  while true bound greatest(u32) {
+    filled(&b)
+    var entry = u.sign_table[wrap(u32(b.held)) & u.sign_mask]
+    if entry & (is_special | is_end | is_wrong) == is_special {
+      drop(&b, main_bits)
+      entry = u.sign_table[(entry >> value_from)
+          + (wrap(u32(b.held)) & ((1u32 << ((entry >> code_from) & 15)) - 1))] else {
+        return out
+      }
+    }
+    if entry & is_letter != 0 {
+      drop(&b, entry & 15)
+      if is_past(&b) { return out }
+      to[out] = wrap(u8(entry >> value_from)) else {
+        way[0] = .edge
+        return out
+      }
+      out += 1
+      continue
+    }
+    if entry & is_special != 0 {
+      if entry & is_end != 0 {
+        drop(&b, entry & 15)
+        way[0] = .over
+      }
+      return out
+    }
+    let more = ((entry & 31) - ((entry >> code_from) & 15)) & 15 else { return out }
+    drop(&b, (entry >> code_from) & 15)
+    let some = ((entry >> value_from) & 511) + taken(&b, more)
+    filled(&b)
+    var far = u.place_table[wrap(u32(b.held)) & u.place_mask]
+    if far & (is_special | is_wrong) == is_special {
+      drop(&b, place_main_bits)
+      far = u.place_table[(far >> value_from) + (wrap(u32(b.held)) & ((1u32 << ((far >> code_from) & 15)) - 1))] else {
+        return out
+      }
+    }
+    if far & is_special != 0 { return out }
+    let farther = ((far & 31) - ((far >> code_from) & 15)) & 15 else { return out }
+    drop(&b, (far >> code_from) & 15)
+    let back = (far >> value_from) + taken(&b, farther)
+    if is_past(&b) or back > out { return out }
+    if out + some > length(to) {
+      way[0] = .edge
+      return out
+    }
+    for _ in 0..some {
+      to[out] = to[out - back] else { return out }
+      out += 1
+    }
+  }
+  return out
+}
+
+/// Unpacks the text of zlib at the front of [from] into [to]. What stands behind the text is not looked at, but for
+/// [slack_before], and [to] can be longer than what comes: what lies behind [Unpacked.count] there means nothing then.
+export positional fn unpack(u: &Unpacker, from: [u8], to: &[u8]) -> Unpacked {
+  // Deflate with a window of up to 32 KiB, no dictionary that both sides know, and a check over both bytes.
+  let head = from[0..2] else { return Unpacked(is = .cut_short) }
+  if head[0] & 15 != 8 or head[0] >> 4 > 7 or head[1] & 32 != 0 or (u32(head[0]) * 256 + head[1]) % 31 != 0 {
+    return Unpacked()
+  }
+  let b = stack(Bits(from = from, at = 2))
+  var out: u64 = 0
+  while true bound greatest(u32) {
+    filled(&b)
+    let is_last = taken(&b, 1) == 1
+    let kind = taken(&b, 2)
+    if kind == 0 {
+      // The bytes as they are, from the next whole one on (section 3.2.4).
+      drop(&b, b.count % 8)
+      filled(&b)
+      let some = taken(&b, 16)
+      let same = taken(&b, 16)
+      if is_past(&b) { return Unpacked(is = .cut_short) }
+      if some ^ same != 0xFFFF { return Unpacked() }
+      let at = sat(b.at - b.count / 8)
+      let bytes = from[at..][0..some] else { return Unpacked(is = .cut_short) }
+      let there = &to[out..] else { return Unpacked() }
+      let fits = min(length(bytes), length(there))
+      Views.copy(to = there, from = bytes[0..fits]) else { return Unpacked() }
+      if fits != length(bytes) { return Unpacked(is = .too_long, count = out + fits) }
+      out += some
+      b.at = at + some
+      b.held = 0
+      b.count = 0
+    } else {
+      let is_known = if kind == 1 then fix_tables(&u) else kind == 2 and read_codes(&u, &b)
+      if is_past(&b) { return Unpacked(is = .cut_short) }
+      if not is_known { return Unpacked() }
+      u.is_fixed = kind == 1
+      let way = stack([Way.edge])
+      out = run_quick(&u, &b, &to, out, &way)
+      if way[0] == .edge { out = run_careful(&u, &b, &to, out, &way) }
+      if is_past(&b) { return Unpacked(is = .cut_short) }
+      if way[0] != .over { return Unpacked(is = if way[0] == .edge then .too_long else .malformed, count = out) }
+    }
+    if is_last { break }
+  }
+  let end = sat(b.at - b.count / 8)
+  let sum = from[end..][0..4] else { return Unpacked(is = .cut_short) }
+  let all = to[0..out] else { return Unpacked() }
+  if bswap(load(u32, sum)) != Adler32.of(all) { return Unpacked() }
+  return Unpacked(is = .whole, taken = end + 4, count = out)
+}
+
+// ---- Trials
+
+// What zlib 1.3 makes of the text below with codes of its own, of twelve bytes that it stores as they are, and of 300
+// times `a` with the fixed codes.
+const packed: [u8] = [
+  0x78, 0xDA, 0x95, 0x8E, 0x4D, 0x0A, 0x02, 0x31, 0x14, 0x83, 0xF7, 0x3D, 0x45, 0xF6, 0x8A, 0x74, 0x60, 0xD0, 0x8D,
+  0x88, 0x9E, 0x41, 0x3D, 0x40, 0x46, 0x03, 0x15, 0xA6, 0x56, 0xEA, 0x1B, 0xD4, 0xDB, 0x3B, 0xCF, 0x1F, 0x70, 0x6B,
+  0x56, 0xC9, 0x47, 0x02, 0xB1, 0x2A, 0xA1, 0x89, 0x71, 0xDE, 0xB6, 0xE8, 0xFA, 0xD2, 0x05, 0x0E, 0x96, 0x4A, 0xC5,
+  0x06, 0x7B, 0xEC, 0xDC, 0x2C, 0xB9, 0xD6, 0x9D, 0xF9, 0xD2, 0x6B, 0x76, 0x28, 0x79, 0x85, 0x66, 0x11, 0x3F, 0xC2,
+  0x24, 0x8E, 0xC3, 0x30, 0xD2, 0x7C, 0x32, 0xD3, 0x3F, 0x9B, 0xB0, 0xE5, 0x03, 0xB7, 0x44, 0x03, 0x61, 0xFE, 0x20,
+  0xF1, 0x3A, 0x05, 0xCF, 0xC7, 0x2F, 0xF4, 0x2B, 0xBF, 0x50, 0x55, 0xB0, 0xA4, 0x77, 0xD9, 0x91, 0x87, 0x57, 0x89,
+  0x55, 0xE1, 0x09, 0xB6, 0xC1, 0x3C, 0x21
+]
+const stored: [u8] = [
+  0x78, 0x01, 0x01, 0x0C, 0x00, 0xF3, 0xFF, 0x73, 0x74, 0x6F, 0x72, 0x65, 0x64, 0x20, 0x62, 0x79, 0x74, 0x65, 0x73,
+  0x1F, 0xCF, 0x04, 0xD9
+]
+const fixed: [u8] = [0x78, 0x01, 0x4B, 0x4C, 0x1C, 0x05, 0xC4, 0x02, 0x00, 0xD8, 0xA8, 0x71, 0xAD]
+const plain: [u8] = "tree 100644 blob\nauthor A U Thor <a@example.com> 1700000000 +0100\ncommitter A U Thor <a@example.com> 1700000000 +0100\n\nSay what a tree has, and what a blob has, and where the tree and the blob are\n"
+
+example {
+  let u = stack(Unpacker)
+  let to = stack([u8; 1024])
+  let one = u.unpack(packed, to)
+  one == Unpacked(is = .whole, taken = length(packed), count = length(plain)) and to[0..length(plain)] == plain
+  let two = u.unpack(stored, to)
+  two.is == .whole and two.taken == length(stored) and to[0..12] == "stored bytes"
+  let three = u.unpack(fixed, to)
+  three.is == .whole and three.count == 300 and all(for c in to[0..300] { c == 'a' })
+}
+
+// Without one byte of the text it is cut short, and without one byte of room it is too long, each time without a word
+// past the ends.
+example {
+  let u = stack(Unpacker)
+  let to = stack([u8; 300])
+  for n in 0..length(packed) { u.unpack(packed[0..n], to).is == .cut_short }
+  for n in 0..length(plain) {
+    let done = u.unpack(packed, to[0..n])
+    let count = min(done.count, n)
+    done.is == .too_long and done.count <= n and to[0..count] == plain[0..count]
+  }
+  u.unpack(fixed, to[0..200]).count > 0
+  u.unpack(packed, to[0..length(plain)]).is == .whole and to[0..length(plain)] == plain
+  for n in 0..300 { u.unpack(fixed, to[0..n]).is == .too_long }
+  u.unpack(fixed, to).is == .whole
+}
+
+// Bytes that are not packed come as far as there is room, like all others.
+const unpacked: [u8] = [0x78, 0x01, 0x01, 5, 0, 0xFA, 0xFF, 'h', 'e', 'l', 'l', 'o', 0x06, 0x2C, 0x02, 0x15]
+
+example {
+  let u = stack(Unpacker)
+  let to = stack([u8; 5])
+  u.unpack(unpacked, to[0..3]) == Unpacked(is = .too_long, count = 3) and to[0..3] == "hel"
+  u.unpack(unpacked, to).is == .whole and to == "hello"
+}
+
+// One bit that somebody turned does not go unseen, since the checksum finds it where the codes still make sense, but for
+// the bits that fill the last byte of the codes, which say nothing.
+example {
+  let u = stack(Unpacker)
+  let to = stack([u8; 1024])
+  let bent = stack([u8; length(packed)])
+  for n in 0..length(packed) * 8 {
+    bent = packed
+    bent[n / 8] = bent[n / 8] ^ (1u8 << (n % 8))
+    let done = u.unpack(bent, to)
+    done.is != .whole or to[0..length(plain)] == plain
+  }
+}
+
+// Whatever comes, it ends, and what it calls whole has the count and the bytes that it says.
+property(noise: [u8], room: u32 in 0..=64) {
+  let from = stack([u8; 64])
+  from[0] = 0x78
+  from[1] = 0x01
+  let some = min(length(noise), 62)
+  Views.copy(to = &from[2..], from = noise[0..some])
+  let to = stack([u8; 64])
+  let done = stack(Unpacker).unpack(from[0..2 + some], to[0..room])
+  done.count <= room and (done.is != .whole or done.taken <= 2 + some)
+}

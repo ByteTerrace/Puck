@@ -1,0 +1,65 @@
+// The elements of a constant array are read where the view lies that its block gives: in a buffer of the block, in a
+// part of one, or in the table of another constant.
+module ArraysOfArrays
+enum Kind { nothing one(u16) two(i32) }
+struct Row { wide: u64 = 0 small: i8 = 0 kind: Kind = .nothing maybe: u16? = none is_on: bool = false }
+
+const first: [u32; 4] = [3, 1, 4, 1]
+
+// Made of the numbers of another one, and of one that was made so itself.
+const sums: [u32; 4] = {
+  let to = stack([u32; 4])
+  var all: u32 = 0
+  for k in 0..4 {
+    all = all + first[k]
+    to[k] = all
+  }
+  to
+}
+const twice: [u32; 4] = {
+  let to = stack([u32; 4])
+  for k in 0..4 { to[k] = 2 * sums[3 - k] }
+  to
+}
+
+// The table itself, or one of two.
+const same: [u32; 4] = { sums }
+const chosen: [u32; 4] = {
+  if sums[3] == 9 { return twice }
+  sums
+}
+
+// A part of a buffer that does not begin where the buffer does, and with another buffer in front.
+const middle: [i16; 3] = {
+  let before = stack([i16; 5])
+  let to = stack([i16; 8])
+  for k in 0..5 { before[k] = 77 }
+  for k in 0..8 { to[k] = i16(k) - 4 }
+  to[3..6]
+}
+
+// Structs with gaps between their members, enums that hold something, optional members and vectors.
+const rows: [Row; 3] = {
+  let to = stack([Row; 3])
+  to[1] = Row(wide = 1 << 40, small = -3, kind = .one(500), maybe = 9, is_on = true)
+  to[2] = Row(small = 5, kind = .two(-70000), maybe = 0)
+  to
+}
+const lanes: [[u32x4; 2]; 2] = {
+  let to = stack([[u32x4; 2]; 2])
+  to[1][0] = (6, 8, 9, 10)
+  to[1][1] = u32x4(7)
+  to
+}
+
+example { sums[0] == 3 and sums[1] == 4 and sums[2] == 8 and sums[3] == 9 }
+example { twice[0] == 18 and twice[1] == 16 and twice[2] == 8 and twice[3] == 6 }
+example { all(for k in 0..4 { same[k] == sums[k] and chosen[k] == twice[k] }) }
+example { middle[0] == -1 and middle[1] == 0 and middle[2] == 1 }
+example { rows[0] == Row() and rows[1].wide == 1 << 40 and rows[1].small == -3 and rows[1].is_on }
+example { rows[1].kind == Kind.one(500) and rows[2].kind == Kind.two(-70000) and rows[2].maybe == 0 }
+example { rows[1].maybe == 9 and rows[0].maybe == none and rows[2].small == 5 and not rows[2].is_on }
+example {
+  let four: u32x4 = (6, 8, 9, 10)
+  lanes[0][1] == u32x4(0) and lanes[1][0] == four and lanes[1][1] == u32x4(7)
+}

@@ -106,8 +106,8 @@ fn check_some(given: ptr) -> u32 {
     // What a check noted of views is of its function alone: each one sees what the summaries told, whichever core has
     // it and whatever that one checked before.
     if facts.rows.count != told.rows.count {
-      facts.rows.count = 0
-      facts.heads.count = 0
+      let none = stack(Summaries.Shapes)
+      facts = none
       facts.copy(&told, &keep)
     }
     // A check without memory is left undone, as all behind it, and is told as such.

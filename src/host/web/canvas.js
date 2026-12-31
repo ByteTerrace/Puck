@@ -14,6 +14,9 @@ const shift = 16384, all = 32768, copy = 65536, cut = 131072;
 // picture is drawn at a higher resolution than CSS pixels only up to [sharp] pixels.
 const text = 48, told = 4096, most = 8294400, sharp = 4194304;
 const draw = 11, key = 7;
+// The offsets of the areas that a picture changed and of the part positions, behind the capacity for these
+// (`Drawings.Areas`).
+const areas = 8, positions = 12 + 16 * 8;
 
 // Starts [module] on [canvas]. Returns the result of `open` with two more functions: `paint()`, and `places(wide,
 // high)`, which returns the left edge, top, width and height of each part in a window of that size, in the order of the
@@ -89,15 +92,25 @@ export async function show(module, canvas, follow = link => { if (link) location
     let scale = Math.min(4, Math.ceil(devicePixelRatio));
     while (scale > 1 && wide * high * scale * scale > sharp) scale -= 1;
     const says = take(scale);
-    canvas.width = wide * scale;
-    canvas.height = high * scale;
-    // The pixels follow the part positions, which have a fixed capacity.
-    const from = where + 8 + 16 * data().getUint32(where, true);
-    const pixels = new Uint8ClampedArray(page.memory.buffer, from, 4 * canvas.width * canvas.height);
-    context.putImageData(new ImageData(pixels, canvas.width), 0, 0);
+    // Setting the size clears the canvas, even to the same one.
+    if (canvas.width !== wide * scale) canvas.width = wide * scale;
+    if (canvas.height !== high * scale) canvas.height = high * scale;
+    const told = data(), number = at => told.getUint32(where + at, true);
+    put(Array.from({ length: number(areas) }, (_, n) => [0, 4, 8, 12].map(k => number(areas + 4 + 16 * n + k))));
     if (says & 1) ask();
     return (says & 4) !== 0;
   }
+  // Copies these areas of the picture to the canvas. Each is given by its left, top, right and bottom edge.
+  function put(all) {
+    if (all.length === 0) return;
+    // The pixels follow the part positions, which have a fixed capacity.
+    const from = where + positions + 16 * data().getUint32(where, true);
+    const pixels = new Uint8ClampedArray(page.memory.buffer, from, 4 * canvas.width * canvas.height);
+    const picture = new ImageData(pixels, canvas.width);
+    for (const [left, top, past, below] of all) context.putImageData(picture, 0, 0, left, top, past - left, below - top);
+  }
+  // The browser can drop what a canvas in the background shows.
+  canvas.addEventListener('contextrestored', () => put([[0, 0, canvas.width, canvas.height]]));
   function ask() { if (!waits) { waits = true; requestAnimationFrame(paint); } }
   const at = event => {
     const box = canvas.getBoundingClientRect();
@@ -175,7 +188,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     places(wide = canvas.clientWidth, high = canvas.clientHeight) {
       tell(wide, high, 0, {});
       return Array.from({ length: data().getUint32(where + 4, true) }, (_, i) =>
-        [0, 4, 8, 12].map(k => data().getInt32(where + 8 + 16 * i + k, true) / 64));
+        [0, 4, 8, 12].map(k => data().getInt32(where + positions + 16 * i + k, true) / 64));
     },
   };
 }

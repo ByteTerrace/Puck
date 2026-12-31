@@ -6,14 +6,17 @@ export struct BesideBox { pub_arr: [u8; 4] k: T } where T in any
 
 export enum E {
   Empty
-  Held(OptBox(secret u64))  // says SEC05
+  // says SEC05 no edit
+  Held(OptBox(secret u64))
 }
 
 state {
-  saved: OptBox(secret u64)  // says SEC05
+  // says SEC05 no edit
+  saved: OptBox(secret u64)
 }
 
-const zero_box: OptBox(secret u64) = OptBox(x = none)  // says T015
+// says T015 placeholder
+const zero_box: OptBox(secret u64) = OptBox(x = none)
 
 export fn leak_opt(o: OptBox(secret u64), table: [u8; 256]) -> u64 {
   let y = o.x else { return 0 }
@@ -28,6 +31,7 @@ export fn read_beside(b: &BesideBox(secret u8), i: u64 in 0..4) -> u8 {
 }
 
 export fn hold_view_in_struct(v: [secret u8]) -> u64 {
+  // says SEC05 no edit
   let w = ViewBox(v = v)
   return length(w.v)
 }

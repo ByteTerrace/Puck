@@ -42,6 +42,23 @@ export enum Rights: u32 {
 /// A name in a folder. Behind the last one [count] is 0.
 export struct Found { code: u32 = 0 count: u64 = 0 kind: Kind = .absent }
 
+/// What a system tells of a file without opening it. What it does not tell is 0. Whoever keeps this of a file finds out
+/// later, with one call, whether somebody may have changed it: then one of these is another one.
+export struct Seen {
+  kind: Kind = .absent
+  /// Whether it can be run. Windows says that by the name alone, so there it is `false`.
+  runs: bool = false
+  size: u64 = 0
+  /// The nanoseconds since 1970 at which its bytes were changed last, and at which anything about it was.
+  written: i64 = 0
+  changed: i64 = 0
+  /// Its number on its disk, that of the disk, and those of whom it belongs to.
+  number: u64 = 0
+  disk: u32 = 0
+  user: u32 = 0
+  group: u32 = 0
+}
+
 /// Files and folders. A path is bytes as `Paths` has them, of any length and without a NUL behind it. A file and a
 /// folder that are open have a number, which is never 0.
 export struct Disk {
@@ -80,6 +97,19 @@ export struct Disk {
   close_folder: fn(folder: u64) -> u32
   /// Refuses what this user cannot run.
   may_run: fn(path: [u8]) -> u32
+  /// Has [to] tell of what lies at [path], and of a link itself unless it [follows].
+  look: fn(path: [u8], follows: bool, to: &Seen) -> u32
+  /// Makes a link that leads to [target], as that stands there. A system that lets no user make one refuses it.
+  make_link: fn(path: [u8], target: [u8]) -> u32
+  /// Writes where the link at [path] leads to [to]. The [Answer.value] is how many bytes that has, also if it is more
+  /// than [to] has: then nothing of [to] counts.
+  read_link: fn(path: [u8], to: &[u8]) -> Answer
+  /// Has the file at [path] be one that can be run by whoever can read it, or by nobody. Where only the name says so,
+  /// it does nothing.
+  let_run: fn(path: [u8], runs: bool) -> u32
+  /// Has the file at [path] look as if somebody had just written it ([Seen.written]). Where nothing tells the times of
+  /// files, it only says whether it is there.
+  renew: fn(path: [u8]) -> u32
   /// Opens a file for nobody else who asks the same, and makes it if none is there. If somebody has it, this is refused
   /// at once. The end of the process gives it back too.
   lock: fn(path: [u8]) -> Answer
@@ -112,6 +142,9 @@ export struct Startup {
   now: fn() -> u64
   /// The nanoseconds since 1970 by the clock of the machine, as fine as that tells them. They last until 2554.
   unix_nanoseconds: fn() -> u64
+  /// By how many minutes the clocks of the user are ahead of UTC at so many [seconds] since 1970. It is 0 where the
+  /// system does not tell.
+  minutes_ahead: fn(seconds: i64) -> i32
 }
 
 /// The three streams that a program begins with.

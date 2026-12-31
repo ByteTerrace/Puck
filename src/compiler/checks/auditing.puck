@@ -27,6 +27,8 @@ import Lifetimes
 import Lists
 import Memory
 import Modules
+import Pages
+import Purposes
 import Reruns
 import Revealed
 import Said
@@ -36,6 +38,12 @@ import Spans
 import Summaries
 import Supplies
 import Types
+
+/// What a function says it does with memory.
+export struct Says { rows: [Modules.Kept] = [] }
+
+/// What each function of a module says, by its number, as [summaries] left it in a build before.
+export struct Found { says: [Says] = [] }
 
 // Has the function [at] of [m] say [made] beside what it said, which only grows where functions call each other. Returns
 // whether that is more. The rows last as long as [keep], and what is needed to find one comes from [room].
@@ -155,6 +163,7 @@ positional fn keeps(
   at: u32,
   facts: &Summaries.Shapes,
   keep: &Supplies.Supply,
+  rows: &Supplies.Supply,
   from: &Memory.Source,
   effort: Effort.Effort,
 ) -> bool? {
@@ -168,7 +177,7 @@ positional fn keeps(
   if f.is_wrong {
     let lost = stack(Lists.List(Modules.Kept))
     room.push(&lost, Summaries.read_row(.unread, true, false))
-    let is_new = says(&m, at, lost.used(), &keep, &room)
+    let is_new = says(&m, at, lost.used(), &rows, &room)
     if room.short { return none }
     return is_new
   }
@@ -179,14 +188,15 @@ positional fn keeps(
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return none }
   let reveals = stack(Lists.List(Revealed.Told))
   if not Revealed.of_params(&types, &m, others, &body, &reveals, &from) { return none }
-  let is_new = publish(&types, &m, at, &l, reveals.used(), &keep, &room)
+  let is_new = publish(&types, &m, at, &l, reveals.used(), &rows, &room)
   if room.short { return none }
   return is_new
 }
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
 /// and all else from [work], which has behind each walk what it had before. `false` says that there was not enough
-/// memory, or that somebody ended the work of [crew] ([Crews.goes_on]).
+/// memory, or that somebody ended the work of [crew] ([Crews.goes_on]). [had] is what a build before found of the same
+/// module, one or none: then no function is walked for it.
 export positional fn summaries(
   tables: &[Types.Table],
   m: &Modules.Module,
@@ -198,6 +208,46 @@ export positional fn summaries(
   work: &Arenas.Arena,
   effort: Effort.Effort,
   crew: Crews.Crew,
+  had: [Found],
+  by: &Pages.System,
+) -> bool {
+  // A walk that finds more writes all rows of its function anew, so what the walks of a cycle leave behind is many times
+  // what stays. It lies apart and goes, and [keep] gets the rows that the functions have in the end.
+  let apart = stack(Arenas.Arena)
+  if not apart.open(by = &by, first = 1 << 24) { return false }
+  apart.count_as(u32(Purposes.Purpose.reading))
+  let rows = stack(Supplies.Supply)
+  rows.open(&apart.source)
+  let is_done = worked_out(tables, &m, others, &tree, &keep, &rows, &facts, &book, &work, effort, crew, had)
+  var count: u64 = 0
+  for f in m.functions.used() { count = sat(count + f.keeps.count) }
+  let last = stack(Lists.List(Modules.Kept))
+  last = Lists.List(memory = keep.zeros(count))
+  for k in 0..m.functions.count {
+    let row = &m.functions.used()[k] else { break }
+    let at = last.count
+    let _ = keep.put_all(&last, row.keeps.view(m.kept.used()) else [])
+    row.keeps = Spans.between(at = at, end = last.count)
+  }
+  m.kept = last
+  apart.close()
+  return is_done and not keep.short
+}
+
+// Does [summaries] with the rows of the functions in memory of [rows].
+positional fn worked_out(
+  tables: &[Types.Table],
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  tree: &Grammar.Tree,
+  keep: &Supplies.Supply,
+  rows: &Supplies.Supply,
+  facts: &Summaries.Shapes,
+  book: &Said.Book,
+  work: &Arenas.Arena,
+  effort: Effort.Effort,
+  crew: Crews.Crew,
+  had: [Found],
 ) -> bool {
   let types = &tables[0] else { return false }
   let from = &work.source
@@ -211,7 +261,11 @@ export positional fn summaries(
   var has_instances = false
   for k in 0..m.functions.count {
     if (m.functions.get(k) else Modules.Function()).instances != 0 { has_instances = true }
-    open_rows(&types, &m, k, &keep, &room)
+    open_rows(&types, &m, k, &rows, &room)
+    if let found = had[0] {
+      let one = found.says[k] else Says()
+      if length(one.rows) != 0 { let _ = says(&m, k, one.rows, &rows, &room) }
+    }
     // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.
     if Callorder.has_code(&m, k) { if let row = &m.functions.used()[k] { row.ranks = 0 } }
   }
@@ -283,6 +337,8 @@ export positional fn summaries(
               or asked.ranks != f.ranks
               or asked.converts != f.converts
               or asked.payloads != f.payloads
+              or asked.buries_secret != f.buries_secret
+              or asked.buries_view != f.buries_view
               or instances != f.instances
           if is_more {
             if let row = &m.functions.used()[at] {
@@ -290,17 +346,22 @@ export positional fn summaries(
               row.ranks = asked.ranks
               row.converts = asked.converts
               row.payloads = asked.payloads
+              row.buries_secret = asked.buries_secret
+              row.buries_view = asked.buries_view
               row.instances = instances
             }
           }
-          let rows = facts.rows.count
+          let known = facts.rows.count
           facts.asked = 0
-          let says_more = keeps(&types, &m, others, at, &facts, &keep, &from, effort) else { return false }
+          var says_more = false
+          if length(had) == 0 {
+            says_more = keeps(&types, &m, others, at, &facts, &keep, &rows, &from, effort) else { return false }
+          }
           work.reset(mark)
           asked_of[at] = (asked_of[at] else 0) | facts.asked else { return false }
           if says_more { is_more = true }
           // What is new of views is for all to look at, which is another matter than who calls whom.
-          if facts.rows.count != rows { is_new = true }
+          if facts.rows.count != known { is_new = true }
           knew[at] = facts.rows.count else { return false }
           if not is_more { continue }
           // One that calls itself is due again by this.
@@ -321,7 +382,7 @@ export positional fn summaries(
   }
   if has_instances and not check_instances(tables, &m, 0, &tree, &book, &work) { return false }
   effects.check(&types, &m, others, &tree, &book)
-  return not keep.short
+  return not keep.short and not rows.short
 }
 
 /// Checks enum sizes at calls in the functions of [m] from [first] on, once the summaries are known. Returns false if a

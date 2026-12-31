@@ -15,6 +15,8 @@ import Views
 
 // The file of the lines, in the folder of the cache.
 const file: [u8] = "/lines"
+// The folder of the checkout that has one that came with it.
+const shipped: [u8] = "/bootstrap/seed"
 
 /// The book of the command [m], one or none: a compiler without a digest of its prover has none, and neither has a
 /// command without a folder for its cache.
@@ -41,6 +43,8 @@ export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
       b.results.folder = b.results.room.copy(folder)
       // Bytes that are not whole give nothing, and then each line is proved.
       let _ = b.results.read(m.read_cached(m.room.joined([folder, file])) else "", false)
+      // What the seed brings along of the library and the worlds, so that a fresh checkout proves none of it.
+      if home != "" { let _ = b.results.read(m.read(m.room.joined([home, shipped, file])) else "", true) }
       b.verifies = m.verifies_cache
       b.injects = m.injects_cache_fault
       b.results.injects_fault = b.injects

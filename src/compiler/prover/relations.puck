@@ -22,6 +22,7 @@
 /// - [learn]: whoever calls says a sum that holds here, and [go_back] forgets it where that way ends.
 /// - [follow]: from `a + b <= 0` and the least that `b` can be follows the most that `a` can be.
 module Relations
+import Arenas
 import Bounds
 import Core
 import Edges
@@ -885,6 +886,41 @@ positional fn said_before(r: &Relations, s: &Sum) -> Fact? {
 export positional fn learn_unlike(r: &Relations, s: &Sum) {
   if r.is_idle or s.is_far or s.count < 2 { return }
   r.room.push(&r.unlike, fact_of(&r, &s))
+}
+
+/// Whether [a] and [b] are the same terms, in whichever order.
+export positional fn is_one_sum(a: [Term], b: [Term]) -> bool {
+  if length(a) != length(b) { return false }
+  return all(for one in a { any(for it in b { it.atom == one.atom and it.times == one.times }) })
+}
+
+/// Whether the sum in the row [at] of [Relations.unlike] stands in a later row too. Who takes these over can leave such
+/// a row out: a question looks at the last few alone, and without it those are as many different ones or more.
+export positional fn comes_again(r: &Relations, at: u32) -> bool {
+  let own = r.unlike.get(at) else { return false }
+  let terms = own.terms.view(r.terms.used()) else { return false }
+  return any(for one in (r.unlike.used()[u64(at) + 1..] else []) {
+    one.plus == own.plus and is_one_sum(one.terms.view(r.terms.used()) else [], terms)
+  })
+}
+
+// The first of two rows with one sum, and neither the last one nor one that differs in its number or in a factor.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let r = stack(Relations)
+  r.room.open(&arena.source)
+  let times = stack([-1i256, -1, -2, -1])
+  let plus = stack([0i256, 3, 0, 0])
+  for n in 0..4 {
+    let s = stack(Sum)
+    s.more(plus[n])
+    s.put(1, 1)
+    s.put(2, times[n])
+    r.learn_unlike(&s)
+  }
+  r.unlike.count == 4 and r.comes_again(0)
+  not r.comes_again(1) and not r.comes_again(2) and not r.comes_again(3) and not r.comes_again(4)
 }
 
 // Whether [s], or what it is turned around, is known not to be 0.

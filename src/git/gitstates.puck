@@ -1,0 +1,126 @@
+/// What somebody has begun in a worktree and not ended: a merge, a row of commits that are made anew, a search for a
+/// fault. Git keeps that beside `HEAD`. A merge can start here or in Git.
+module GitStates
+import FileSystem
+import Git
+import GitFiles
+import GitIds
+import GitObjects
+import GitRefs
+import GitTroubles
+import Lists
+import Supplies
+import SystemErrors
+import Texts
+
+/// What is not ended.
+export enum State {
+  none
+  merging          /// `git merge`: the next commit gets the other side for a parent, and ends it.
+  picking          /// `git cherry-pick`
+  reverting        /// `git revert`
+  rebasing         /// `git rebase`
+  applying         /// `git am`
+  searching        /// `git bisect`
+}
+
+/// Returns what is not ended in the worktree of [r], or `none` if the system does not tell.
+export positional fn state_of(r: &Git.Repository, refs: &GitRefs.Refs, why: &GitTroubles.Trouble) -> State? {
+  // The first of these make use of the others.
+  let rebase = GitFiles.kind_at(r.own("rebase-merge"), &why) else { return none }
+  if rebase == .folder { return .rebasing }
+  let patches = GitFiles.kind_at(r.own("rebase-apply"), &why) else { return none }
+  if patches == .folder {
+    let applying = GitFiles.kind_at(r.own("rebase-apply/applying"), &why) else { return none }
+    return if applying == .file then .applying else .rebasing
+  }
+  let merge = GitFiles.kind_at(r.own("MERGE_HEAD"), &why) else { return none }
+  if merge == .file and not is_ended(&r, &refs) { return .merging }
+  if is_there(&r, &refs, "CHERRY_PICK_HEAD") { return .picking }
+  if is_there(&r, &refs, "REVERT_HEAD") { return .reverting }
+  // Between two commits of a longer row neither of these is there.
+  let todo = stack(Lists.List(u8))
+  let own = stack(GitTroubles.Trouble)
+  if GitFiles.read(r.own("sequencer/todo"), &todo, 0, &r.room, &own) {
+    return if Texts.starts_with(text = Texts.trimmed(todo.used()), front = "revert") then .reverting else .picking
+  }
+  if own.kind != .absent {
+    why = own
+    return none
+  }
+  let search = GitFiles.kind_at(r.own("BISECT_LOG"), &why) else { return none }
+  return if search == .file then .searching else .none
+}
+
+// Whether the commit of the merge is made, and only what Git keeps of it could not be taken away ([end_merge]). To make
+// another commit then would bring the other side in twice.
+positional fn is_ended(r: &Git.Repository, refs: &GitRefs.Refs) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  let sides = stack(Lists.List(GitIds.Id))
+  let text = stack(Lists.List(u8))
+  let commit = stack(GitObjects.Commit)
+  if not heads_of(&r, &sides, &why) { return false }
+  let head = refs.resolve(&r, "HEAD", &why) else { return false }
+  if GitIds.is_nothing(head.id) or not r.store.read_as(head.id, .commit, &text, &r.room, &why) { return false }
+  if not commit.parse(text.used(), r.naming) { return false }
+  for id in sides.used() {
+    if not any(for i in 0..commit.parents { commit.parent(i).number == id.number }) { return false }
+  }
+  return true
+}
+
+positional fn is_there(r: &Git.Repository, refs: &GitRefs.Refs, name: [u8]) -> bool {
+  let trouble = stack(GitTroubles.Trouble)
+  // One that cannot be read is there too.
+  return refs.read(&r, name, &trouble) != none or trouble.kind != .absent
+}
+
+/// Returns for people what [state] means, or nothing for none.
+export positional fn words_of(state: State) -> [u8] {
+  return match state {
+    none { "" }
+    merging { "a merge is not ended" }
+    picking { "a cherry-pick is not ended" }
+    reverting { "a revert is not ended" }
+    rebasing { "a rebase is not ended" }
+    applying { "a row of patches is not all applied" }
+    searching { "a search with bisect is not ended" }
+  }
+}
+
+/// Puts the commits that the merge in the worktree of [r] brings in behind [to].
+export positional fn heads_of(r: &Git.Repository, to: &Lists.List(GitIds.Id), why: &GitTroubles.Trouble) -> bool {
+  let text = stack(Lists.List(u8))
+  let path = r.own("MERGE_HEAD")
+  if not GitFiles.read(path, &text, 0, &r.room, &why) { return false }
+  let lines = stack(Texts.Cursor(rest = text.used()))
+  while lines.rest != "" bound greatest(u32) {
+    let id = GitIds.parse(Texts.trimmed_end(lines.read_part('\n')), r.naming) else {
+      return GitTroubles.refuse(&why, .damaged, "it cannot be read what the merge brings in", path)
+    }
+    if not any(for it in to.used() { it.number == id.number }) { r.room.push(&to, id) }
+  }
+  if to.count == 0 { return GitTroubles.refuse(&why, .damaged, "it cannot be read what the merge brings in", path) }
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+/// Whether Git has put changes aside that it wants to bring back behind the merge (`merge.autoStash`).
+export positional fn has_aside(r: &Git.Repository, refs: &GitRefs.Refs) -> bool {
+  return is_there(&r, &refs, "MERGE_AUTOSTASH")
+}
+
+/// Takes away what a commit ends: the merge, and the message that was made ready for it. The commit is made, so that
+/// nothing of this can fail it, and what stays stands in [Git.Repository.notes].
+export positional fn end_merge(r: &Git.Repository, refs: &GitRefs.Refs) {
+  // `MERGE_RR` names files whose settled text Git wants to learn (`rerere`). At its next commit it would learn what
+  // stands in them then.
+  // The other side goes last: until then a program that breaks off leaves a merge, and not a commit like any other.
+  for name in stack(["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "MERGE_RR", "MERGE_HEAD"]) {
+    let disk = stack(SystemErrors.Failure)
+    if FileSystem.remove(r.own(name), &disk) or disk.kind == .absent { continue }
+    r.note("the commit is made, but this file of the merge could not be taken away", disk)
+  }
+  let made = refs.read(&r, "AUTO_MERGE", stack(GitTroubles.Trouble)) else { return }
+  let change = GitRefs.Change(name = "AUTO_MERGE", before = made.id, goes = true)
+  let _ = refs.change(&r, change, GitRefs.Note(), stack(GitTroubles.Trouble))
+}

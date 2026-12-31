@@ -22,6 +22,8 @@ export struct Setup {
   moved: [u8] = ""
   /// Why the states of worlds are others than before: a line `<world>=<why>` for each that is answered.
   changed: [u8] = ""
+  /// Why functions are not judged whole for memory that were not before: a line `<Module.function>=<why>` for each.
+  unjudged: [u8] = ""
   chosen: u32 = 0      /// The groups, a bit for each ([Landings.bit_of]).
   is_partial: bool = false  /// Whether not all groups were asked for. Such a landing is nobody's baseline.
 }

@@ -1,0 +1,398 @@
+/// Sends commits to a repository on a server, and has its branches stand at them.
+///
+///     let p = stack(GitPushes.Push(url = "https://github.com/a/b"))
+///     r.room.push(&p.moves, GitPushes.Move(name = "refs/heads/main", after = own.id))
+///     if not GitPushes.run(&p, &r, &refs, &j, &who, &source, &why) { ... }
+///     for one in p.moves.used() { one.is_done, one.said }
+///
+/// A branch only goes forward. To put it somewhere else, as after commits were made anew, a move is [Move.is_forced],
+/// and to take one away it [Move.goes]. Both lose commits of the server, so both have to say with [Move.expected] where
+/// it stood when the caller looked last, and are refused if it stands elsewhere: then somebody has sent something since
+/// that nobody here has seen. That is looked at here, and once more by the server, for which each move names what it is
+/// to replace. To force something without that look, as `git push --force` does, there is no way.
+module GitPushes
+import Credentials
+import Git
+import GitFetches
+import GitHistory
+import GitIds
+import GitLines
+import GitRefs
+import GitSends
+import GitServers
+import GitTroubles
+import Http
+import Jobs
+import Lists
+import Memory
+import Supplies
+import Texts
+
+/// What is to become of a reference of the server, and what came of that.
+export struct Move {
+  /// Such as `refs/heads/main`.
+  name: [u8] = ""
+  /// Where it has to stand then.
+  after: GitIds.Id = GitIds.Id()
+  /// Whether it is taken away. A move that has neither this nor [after] is refused.
+  goes: bool = false
+  /// Whether it may go somewhere that does not follow from where it stands.
+  is_forced: bool = false
+  /// Where the caller saw it last, and nothing for one that was not there. A move that loses something, and any one
+  /// that [is_checked], is made only if it stands there still.
+  expected: GitIds.Id = GitIds.Id()
+  is_checked: bool = false
+  /// Where the server had it.
+  before: GitIds.Id = GitIds.Id()
+  /// Whether it stands there now, also if it did already.
+  is_done: bool = false
+  /// Why not, in words of this library or of the server.
+  said: [u8] = ""
+  /// Whether it was asked for and nobody said what became of it: the server may have made it.
+  is_unknown: bool = false
+}
+
+/// What to send, and what came of it.
+export struct Push {
+  url: [u8] = ""
+  moves: Lists.List(Move)
+  /// Whether either all of them are made or none.
+  is_atomic: bool = false
+  /// Whether it is made although the repository has a hook `pre-push`, which would be asked first and is not run.
+  passes_hooks: bool = false
+  /// How the references of the server are called here, as `remote.origin.fetch` says it. They follow what is sent.
+  specs: [GitFetches.Spec] = []
+  note: GitRefs.Note = GitRefs.Note()
+  /// What the server had.
+  refs: Lists.List(GitRefs.Ref)
+  /// What went, and what the server said to the user.
+  objects: u32 = 0
+  changed: u32 = 0
+  bytes: u64 = 0
+  said: Lists.List(u8)
+}
+
+// So much of what a server says to the user is kept.
+const most_said: u32 = 1 << 16
+// And a report may have so many bytes: more than a line for each reference that a push can name.
+const most_report: u32 = 1 << 26
+
+/// Sends what [p] asks for. Returns `false` if anything of it was not done, or may not have been. If that is a single
+/// move, the kind is [GitTroubles.Kind.refused] and [Move.said] tells why, and the others can be done. A move that
+/// [Move.is_unknown] says so there too, also where the connection broke off.
+export positional fn run(
+  p: &Push,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  j: &Jobs.Job,
+  who: &Credentials.Credential,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let s = stack(GitServers.Server)
+  let can = stack(GitServers.Abilities)
+  let other = r.config.leads_elsewhere(p.url, true)
+  if other != "" {
+    return GitTroubles.refuse(&why, .not_supported, "a setting has another server in the place of this one", other)
+  }
+  if not s.open_for_push(&j, p.url, &who, &from, &p.refs, &can, &why) { return false }
+  if s.naming != r.naming {
+    return GitTroubles.refuse(&why, .not_supported, "the two repositories name their objects in different ways", s.url)
+  }
+  if not can.reports or not can.takes_thin {
+    return GitTroubles.refuse(&why, .not_supported, "the server does not take a push as Git makes it today", s.url)
+  }
+  if p.is_atomic and not can.is_atomic {
+    return GitTroubles.refuse(&why, .not_supported, "the server cannot make all the changes or none", s.url)
+  }
+  let h = stack(GitHistory.History)
+  h.open(&from)
+  let hook = r.hook_of("pre-push")
+  if hook != "" and not p.passes_hooks {
+    return GitTroubles.refuse(&why, .not_supported, "there is a hook for a push, which this library does not run", hook)
+  }
+  let open_ones = judge(&p, &r, &h, &can, &why) else { return false }
+  let has_refused = any(for it in p.moves.used() { it.said != "" })
+  if has_refused and p.is_atomic {
+    return GitTroubles.refuse(&why, .refused, "one of the changes may not be made", s.url)
+  }
+  if open_ones != 0 {
+    if not send(&p, &r, &s, &j, &h, &can, &from, &why) { return false }
+  }
+  follow(&p, &r, &refs)
+  let lost = first(for it in p.moves.used() where not it.is_done) else Move(is_done = true)
+  if lost.is_done { return true }
+  let what = if lost.is_unknown then ": nobody knows whether it moved" else " did not move"
+  return GitTroubles.refuse(&why, .refused, r.room.joined(stack([lost.name, what])), lost.said)
+}
+
+positional fn is_open(one: Move) -> bool { return not one.is_done and one.said == "" }
+
+/// Holds each move against where the server is by [Push.refs], says in [Move.said] why one may not be made, and returns
+/// how many are left to be made. [run] does it with what the server says, and a program that wants to show first what
+/// would happen calls it itself.
+export positional fn judge(
+  p: &Push,
+  r: &Git.Repository,
+  h: &GitHistory.History,
+  can: &GitServers.Abilities,
+  why: &GitTroubles.Trouble,
+) -> u32? {
+  var count: u32 = 0
+  let all = p.moves.used()
+  for i in 0..length(all) {
+    let one = &all[i]
+    let there = first(for it in p.refs.used() where it.name == one.name) else GitRefs.Ref()
+    one.before = there.id
+    one.is_done = false
+    one.is_unknown = false
+    one.said = ""
+    if any(for k in 0..i { all[k].name == one.name }) {
+      one.said = "this reference is named twice"
+      continue
+    }
+    if one.goes != GitIds.is_nothing(one.after) {
+      one.said = "it is not said whether this reference moves or goes"
+      continue
+    }
+    if one.goes and GitIds.is_nothing(there.id) {
+      one.said = "the server has nothing of this name"
+      continue
+    }
+    one.is_done = there.id.number == one.after.number
+    if one.is_done { continue }
+    if not GitRefs.is_name(one.name) or not Texts.starts_with(text = one.name, front = "refs/") {
+      one.said = "no reference can have this name"
+    } else if one.is_checked and one.before.number != one.expected.number {
+      one.said = "somebody else moved it meanwhile: fetch first"
+    } else if one.goes {
+      one.said = if can.deletes then unseen(one) else "the server does not take references away"
+    } else if not r.store.has(one.after) {
+      let _ = GitTroubles.refuse_id(&why, .absent, "there is no such object to send:", one.after)
+      return none
+    } else if not GitIds.is_nothing(one.before) {
+      var loses: [u8] = ""
+      if Texts.starts_with(text = one.name, front = "refs/tags/") {
+        loses = "this tag is there already"
+      } else if not r.store.has(one.before) {
+        loses = "the server has commits that are not here: fetch first"
+      } else {
+        let trouble = stack(GitTroubles.Trouble)
+        let is_ahead = h.is_before(&r.store, one.before, one.after, &trouble) else false
+        if not is_ahead { loses = "it would lose commits that the server has" }
+      }
+      if loses != "" { one.said = if one.is_forced then unseen(one) else loses }
+    }
+    if one.said == "" { count = count + 1 }
+  }
+  return count
+}
+
+// Why [one] may not lose what the server has, or nothing if the caller has seen that.
+positional fn unseen(one: Move) -> [u8] {
+  if one.before.number == one.expected.number { return "" }
+  if GitIds.is_nothing(one.expected) { return "nobody here has seen what the server has there: fetch first" }
+  return "somebody else moved it meanwhile: fetch first"
+}
+
+positional fn send(
+  p: &Push,
+  r: &Git.Repository,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  h: &GitHistory.History,
+  can: &GitServers.Abilities,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let sender = stack(GitSends.Sender)
+  sender.open(&from)
+  h.clear()
+  // The server has all of its own, whatever part of it lies here.
+  h.forgives = true
+  let trouble = stack(GitTroubles.Trouble)
+  var has_new = false
+  for one in p.moves.used() {
+    if not is_open(one) or one.goes { continue }
+    has_new = true
+    if not add_tip(&r, &h, &sender, one.after, &why) { return false }
+  }
+  // What the server names and is here too need not go. Of a tag its commit counts, and of what is no commit nothing.
+  if has_new {
+    for one in p.refs.used() { if r.store.has(one.id) { let _ = h.add(&r.store, one.id, true, &trouble) } }
+    if not sender.collect(&h, &r.store, &why) { return false }
+  }
+  let body = stack(Lists.List(u8))
+  put_moves(&p, &r, &can, &body)
+  if has_new and not sender.write(&r.store, can.has_places, &body, &why) { return false }
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  p.objects = sender.items.count
+  p.changed = sender.changed
+  p.bytes = body.count
+  let is_right = s.ask(&j, "/git-receive-pack", GitServers.asks_receive, body.used(), &why)
+      and hear(&p, &r, &s, &j, &can, &why)
+  // Who may not push has changed nothing, and neither has one whose objects were refused.
+  if not is_right and why.kind != .no_rights and why.kind != .absent and why.kind != .refused {
+    let all = p.moves.used()
+    for i in 0..length(all) { if is_open(all[i]) { leave_open(&all[i]) } }
+  }
+  return is_right
+}
+
+// Says that nobody knows what became of the move [one].
+positional fn leave_open(one: &Move) {
+  one.is_unknown = true
+  one.said = "the server did not say what became of it: fetch to see"
+}
+
+// Begins at [id]. A tag with a text of its own goes along, and also the one that it can lead to.
+positional fn add_tip(
+  r: &Git.Repository,
+  h: &GitHistory.History,
+  sender: &GitSends.Sender,
+  id: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let text = stack(Lists.List(u8))
+  var own = id
+  for _ in 0..most_tags {
+    let kind = r.store.read(own, &text, &r.room, &why) else { return false }
+    if kind == .commit { return h.add(&r.store, own, false, &why) }
+    if kind != .tag {
+      return GitTroubles.refuse_id(&why, .not_supported, "only commits and tags of them are sent:", id)
+    }
+    let _ = sender.add(own, .tag, GitIds.Id())
+    let line = stack(Texts.Cursor(rest = text.used()))
+    let _ = line.consume_prefix("object ")
+    own = GitIds.parse(line.read_part('\n'), r.naming) else GitIds.Id()
+  }
+  return GitTroubles.refuse_id(&why, .damaged, "this tag leads to too many others:", id)
+}
+
+const most_tags: u32 = 64
+
+positional fn put_moves(p: &Push, r: &Git.Repository, can: &GitServers.Abilities, body: &Lists.List(u8)) {
+  var is_first = true
+  let before = stack([u8; GitIds.most_digits])
+  let after = stack([u8; GitIds.most_digits])
+  for one in p.moves.used() {
+    if not is_open(one) { continue }
+    let front = stack([
+      GitIds.digits(one.before, r.naming, before),
+      " ",
+      GitIds.digits(one.after, r.naming, after),
+      " ",
+      one.name,
+      "\0",
+      if can.reports_more then "report-status-v2" else "report-status",
+      if can.has_bands then " side-band-64k" else "",
+      if can.is_quiet then " quiet" else "",
+      if p.is_atomic then " atomic" else "",
+      if can.has_places then " ofs-delta" else "",
+      if r.naming == .sha256 then " object-format=sha256" else " object-format=sha1",
+      " ",
+      GitServers.agent
+    ])
+    GitLines.put(&r.room, &body, front[0..if is_first then length(front) else 5])
+    is_first = false
+  }
+  GitLines.put_flush(&r.room, &body)
+}
+
+// ---- What the server says
+
+// Takes the report apart: it comes in lines, which themselves come in lines if the server uses bands.
+positional fn hear(
+  p: &Push,
+  r: &Git.Repository,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  can: &GitServers.Abilities,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let report = stack(Lists.List(u8))
+  if can.has_bands {
+    while true bound greatest(u32) {
+      let kind = s.lines.next(&j.connection)
+      if kind == .flush or (kind == .over and report.count != 0) { break }
+      if kind != .line { return s.broken(&j, &why) }
+      let own = s.lines.line[1..] else ""
+      let band = s.lines.line[0] else 0
+      if band < 1 or band > 3 { return s.broken(&j, &why) }
+      if band == 3 {
+        return GitTroubles.refuse(&why, .server, "the server gave up", r.room.copy(Texts.trimmed(own)))
+      }
+      if band == 1 {
+        if report.count + length(own) > most_report { return s.broken(&j, &why) }
+        r.room.push_all(&report, own)
+      } else if p.said.count + length(own) <= most_said {
+        r.room.push_all(&p.said, own)
+      }
+    }
+    j.connection.finish_response()
+    let lines = stack(GitLines.Reader)
+    let nobody = stack(Http.Connection)
+    lines.begin(report.used(), "")
+    lines.to = report.count
+    lines.is_over = true
+    return hear_report(&p, &r, &s, &lines, &nobody, &why)
+  }
+  let is_right = hear_report(&p, &r, &s, &s.lines, &j.connection, &why)
+  j.connection.finish_response()
+  return is_right
+}
+
+positional fn hear_report(
+  p: &Push,
+  r: &Git.Repository,
+  s: &GitServers.Server,
+  lines: &GitLines.Reader,
+  c: &Http.Connection,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let odd = "the server said what makes no sense, so it is not known what became of the push"
+  if lines.next(&c) != .line { return GitTroubles.refuse(&why, .network, odd, s.url) }
+  let first_line = stack(Texts.Cursor(rest = lines.text()))
+  if not first_line.consume_prefix("unpack ") { return GitTroubles.refuse(&why, .network, odd, s.url) }
+  if first_line.rest != "ok" {
+    let what = "the server did not take the objects"
+    let all = p.moves.used()
+    for i in 0..length(all) { if is_open(all[i]) { all[i].said = what } }
+    return GitTroubles.refuse(&why, .refused, what, r.room.copy(first_line.rest))
+  }
+  while true bound greatest(u32) {
+    let kind = lines.next(&c)
+    if kind == .flush or kind == .over { break }
+    if kind != .line { return GitTroubles.refuse(&why, .network, odd, s.url) }
+    let line = stack(Texts.Cursor(rest = lines.text()))
+    let word = line.read_part(' ')
+    // `option` tells more of the line before it, for a server that made another reference than it was asked for.
+    if word != "ok" and word != "ng" { continue }
+    let name = line.read_part(' ')
+    let all = p.moves.used()
+    for i in 0..length(all) {
+      if all[i].name != name or not is_open(all[i]) { continue }
+      all[i].is_done = word == "ok"
+      if word != "ok" { all[i].said = r.room.copy(if line.rest == "" then "the server refused it" else line.rest) }
+    }
+  }
+  let all = p.moves.used()
+  for i in 0..length(all) { if is_open(all[i]) { leave_open(&all[i]) } }
+  return true
+}
+
+// Has the references that stand for those of the server here follow. The push is done, so nothing of it can fail. What
+// did not follow stands in [Git.Repository.notes], and the next fetch puts it right.
+positional fn follow(p: &Push, r: &Git.Repository, refs: &GitRefs.Refs) {
+  for one in p.moves.used() {
+    if not one.is_done { continue }
+    for spec in p.specs {
+      let name = GitFetches.mapped(&r.room, spec, one.name)
+      if name == "" { continue }
+      let trouble = stack(GitTroubles.Trouble)
+      let change = GitRefs.Change(name = name, is_checked = false, after = one.after, goes = one.goes)
+      let _ = refs.change(&r, change, p.note, &trouble)
+      r.note_trouble("the push is done, but this does not follow it here", &trouble)
+    }
+  }
+}

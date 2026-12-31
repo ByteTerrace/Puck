@@ -1,0 +1,247 @@
+/// Makes a text long again that DEFLATE (RFC 1951) has made short, in the form of zlib (RFC 1950). `Deflates` writes
+/// what this reads. The game packs most of its files like that.
+module Inflates
+import Adler32
+
+const longest: u32 = 15                       // The bits of the longest code.
+const quick_bits: u32 = 9
+const symbols_most: u32 = 288
+
+/// The codes of one alphabet: how many there are of each length, and their symbols in order. A code of up to nine bits
+/// is looked up at once, by those bits as they come: the symbol, and in the lowest four bits how long its code is.
+export struct Codes {
+  counts: [u16; 16]
+  symbols: [u16; symbols_most]
+  quick: [u16; 1 << quick_bits]
+}
+
+/// What the work needs on the way.
+export struct Desk {
+  letters: Codes
+  places: Codes
+  sizes: [u8; 320]
+}
+
+/// How it ended.
+export enum End: u8 {
+  whole = 0
+  cut = 1                                     // The bytes ended too soon.
+  wrong = 2                                   // They are not such a text, or the sum at the end is another.
+  full = 3                                    // There is no more room for what comes out.
+}
+/// What came out, and how much of what went in was read for that.
+export struct Made { end: End = .whole count: u32 = 0 read: u32 = 0 }
+
+struct Source { from: [u8] at: u32 = 0 held: u64 = 0 count: u32 in 0..=64 = 0 }
+
+// Has at least 32 bits ready, of which those behind the end are 0.
+positional fn fill(s: &Source) {
+  while s.count <= 56 bound 8 {
+    s.held = s.held | wrap(u64(s.from[s.at] else 0) << s.count)
+    s.count += 8
+    s.at = sat(s.at + 1)
+  }
+}
+positional fn drop(s: &Source, count: u32 in 0..=32) {
+  s.held = s.held >> count
+  s.count = sat(s.count - count)
+}
+positional fn take(s: &Source, count: u32 in 0..=16) -> u32 in 0..=0xFFFF {
+  if s.count < count { fill(&s) }
+  let bits = u32(s.held & ((1 << count) - 1)) & 0xFFFF
+  drop(&s, count)
+  return bits
+}
+// How many bytes were read, without those that only wait. Past the end this is more than there are.
+positional fn read_of(s: Source) -> u32 { return sat(s.at - s.count / 8) }
+
+positional fn turned(bits: u32, count: u32 in 1..=longest) -> u32 {
+  var all: u32 = 0
+  for k in 0..count { all = all | (((bits >> k) & 1) << (count - 1 - k)) }
+  return all
+}
+
+// Makes the codes from how long that of each symbol is. False if there are more than fit.
+positional fn build(c: &Codes, sizes: [u8]) -> bool {
+  for i in 0..16 { c.counts[i] = 0 }
+  for size in sizes { sat(c.counts[size & 15] += 1) }
+  c.counts[0] = 0
+  var left: i32 = 1
+  let starts = stack([u16; 16])
+  let next = stack([u32; 16])
+  var code: u32 = 0
+  for i in 1..16u32 {
+    left = wrap(left * 2 - c.counts[i])
+    if left < 0 { return false }
+    if i < 15 { starts[i + 1] = sat(starts[i] + c.counts[i]) }
+    code = wrap((code + (if i > 1 then u32(c.counts[i - 1]) else 0)) * 2)
+    next[i] = code
+  }
+  for i in 0..1 << quick_bits { c.quick[i] = 0 }
+  for at: u32 in 0..symbols_most {
+    let size = u32(sizes[at] else 0) & 15
+    if size == 0 { continue }
+    if let place = &c.symbols[starts[size]] { place = u16(at) }
+    sat(starts[size] += 1)
+    let own = next[size]
+    wrap(next[size] += 1)
+    if size > quick_bits { continue }
+    var place = turned(own, size)
+    while place < 1 << quick_bits bound 512 {
+      c.quick[place] = u16((at << 4) | size)
+      place += 1 << size
+    }
+  }
+  return true
+}
+
+// The next symbol, or none where no code is so.
+positional fn symbol(c: Codes, s: &Source) -> u32? {
+  if s.count < longest { fill(&s) }
+  let quick = u32(c.quick[s.held & ((1 << quick_bits) - 1)])
+  if quick != 0 {
+    drop(&s, quick & 15)
+    return quick >> 4
+  }
+  // The codes of a length are numbers one after another, so it is enough to count.
+  var code: i32 = 0
+  var first: i32 = 0
+  var index: i32 = 0
+  for size in 1..=longest {
+    code = wrap(code | i32((s.held >> (size - 1)) & 1))
+    let count = i32(c.counts[size])
+    if wrap(code - count) < first {
+      drop(&s, size)
+      return u32(c.symbols[wrap(index + (code - first))] else 0)
+    }
+    index = wrap(index + count)
+    first = wrap((first + count) * 2)
+    code = wrap(code * 2)
+  }
+  return none
+}
+
+// Where each group of lengths and of places begins, and how many bits more say which one it is.
+const length_starts: [u16; 29] = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+]
+const length_more: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const place_starts: [u16; 30] = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+  8193, 12289, 16385, 24577
+]
+const place_more: [u8; 30] = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+]
+const size_order: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+// Reads the codes that stand in front of a block.
+positional fn read_codes(d: &Desk, s: &Source) -> bool {
+  let letters = take(&s, 5) + 257
+  let places = take(&s, 5) + 1
+  let sizes = take(&s, 4) + 4
+  if letters > 286 or places > 30 { return false }
+  for i in 0..320 { d.sizes[i] = 0 }
+  for i in 0..min(sizes, 19) { d.sizes[size_order[i]] = u8(take(&s, 3) & 7) }
+  if not build(&d.letters, d.sizes[0..19]) { return false }
+  for i in 0..19 { d.sizes[i] = 0 }
+  let all = letters + places
+  // The first ones go into the list while the codes for them are read from another one.
+  var at: u32 = 0
+  while at < all bound 320 {
+    let next = symbol(d.letters, &s) else { return false }
+    if next < 16 {
+      d.sizes[at] = u8(next)
+      at += 1
+      continue
+    }
+    if next == 16 and at == 0 { return false }
+    let size: u8 = if next == 16 and at > 0 then d.sizes[at - 1] else 0
+    let times = if next == 16 then 3 + take(&s, 2) else if next == 17 then 3 + take(&s, 3) else 11 + take(&s, 7)
+    if at + times > all { return false }
+    for _ in 0..times {
+      d.sizes[at] = size
+      at += 1
+    }
+  }
+  if d.sizes[256] == 0 { return false }
+  if not build(&d.places, d.sizes[letters..all]) { return false }
+  return build(&d.letters, d.sizes[0..letters])
+}
+positional fn fixed_codes(d: &Desk) {
+  for i in 0..288 { d.sizes[i] = if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else 8 }
+  let _ = build(&d.letters, d.sizes[0..288])
+  for i in 0..30 { d.sizes[i] = 5 }
+  let _ = build(&d.places, d.sizes[0..30])
+}
+
+/// Writes to [to] what [from] was, and says how much that is. [to] can be shorter: then its beginning comes out, and
+/// the end is `full`.
+export positional fn zlib(d: &Desk, from: [u8], to: &[u8]) -> Made {
+  let s = stack(Source(from = from))
+  let head = take(&s, 8)
+  let more = take(&s, 8)
+  if head & 15 != 8 or head >> 4 > 7 or (head * 256 + more) % 31 != 0 or more & 0x20 != 0 { return Made(end = .wrong) }
+  let made = plain(&d, &s, &to)
+  if made.end != .whole { return made }
+  drop(&s, s.count % 8)
+  var sum: u32 = 0
+  for _ in 0..4 { sum = wrap(sum << 8) | take(&s, 8) }
+  let read = read_of(s)
+  if read > length(from) { return Made(end = .cut, count = made.count, read = read) }
+  let is_right = sum == Adler32.of(to[0..made.count] else "")
+  return Made(end = if is_right then .whole else .wrong, count = made.count, read = read)
+}
+
+positional fn plain(d: &Desk, s: &Source, to: &[u8]) -> Made {
+  let room = u32(min(length(to), greatest(u32)))
+  let there = u32(min(length(s.from), greatest(u32)))
+  var count: u32 = 0
+  var is_last = false
+  while not is_last bound 1 << 24 else { } {
+    is_last = take(&s, 1) != 0
+    let kind = take(&s, 2)
+    if kind == 3 { return Made(end = .wrong, count = count, read = read_of(s)) }
+    if kind == 0 {
+      drop(&s, s.count % 8)
+      let long = take(&s, 16)
+      if long ^ take(&s, 16) != 0xFFFF { return Made(end = .wrong, count = count, read = read_of(s)) }
+      for _ in 0..long {
+        if count >= room { return Made(end = .full, count = count, read = read_of(s)) }
+        to[count] = wrap(u8(take(&s, 8)))
+        count += 1
+      }
+      if read_of(s) > there { return Made(end = .cut, count = count, read = there) }
+      continue
+    }
+    if kind == 1 {
+      fixed_codes(&d)
+    } else if not read_codes(&d, &s) {
+      return Made(end = if read_of(s) > there then .cut else .wrong, count = count, read = read_of(s))
+    }
+    while true bound 1 << 28 else { } {
+      let next = symbol(d.letters, &s) else { return Made(end = .wrong, count = count, read = read_of(s)) }
+      if next == 256 { break }
+      if s.at > there and read_of(s) > there { return Made(end = .cut, count = count, read = there) }
+      if next < 256 {
+        if count >= room { return Made(end = .full, count = count, read = read_of(s)) }
+        to[count] = u8(next)
+        count += 1
+        continue
+      }
+      if next >= 286 { return Made(end = .wrong, count = count, read = read_of(s)) }
+      let group = min(max(next, 257) - 257, 28)
+      let long = u32(length_starts[group]) + take(&s, u32(length_more[group]) & 15)
+      let far_group = symbol(d.places, &s) else { return Made(end = .wrong, count = count, read = read_of(s)) }
+      if far_group >= 30 { return Made(end = .wrong, count = count, read = read_of(s)) }
+      let far = u32(place_starts[far_group]) + take(&s, u32(place_more[far_group]) & 15)
+      if far > count { return Made(end = .wrong, count = count, read = read_of(s)) }
+      for _ in 0..long {
+        if count >= room { return Made(end = .full, count = count, read = read_of(s)) }
+        to[count] = to[count - far]
+        count += 1
+      }
+    }
+  }
+  return Made(end = .whole, count = count, read = read_of(s))
+}

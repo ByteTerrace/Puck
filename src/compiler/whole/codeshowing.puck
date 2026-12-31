@@ -43,6 +43,7 @@ import Lists
 import Making
 import Merged
 import Modules
+import Narrowing
 import Pir
 import PirText
 import Polishing
@@ -111,11 +112,13 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   h.program.lines_known = LineBooks.of(&m)
-  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  let n = stack(Narrowing.Narrowed)
+  Narrowing.open(&m, &n, sources.used(), true)
+  Narrowing.add(&m, &n, &h, false)
   let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(
     target = which,
-    windows = not arm64 and Systems.own == .windows,
+    system = if not arm64 and Systems.own == .windows then .windows else .linux,
     examples = true,
     runs_here = ran,
     crew = Commands.deep_crew(&m),
@@ -127,7 +130,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   ))
   // With a world among the files the code is that of its image, whose long loops several cores share.
   let worlds = stack(Lists.List(Assembling.Named))
-  if not Assembling.worlds_of(&m, sources.used(), &worlds) {
+  if not Assembling.worlds_of(&m, n.sources.used(), &worlds) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   let shares = any(for one in worlds.used() { not one.is_node })
@@ -135,13 +138,29 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     Making.close(&h)
     return Checkouts.refuse(first = "`--ran` counts one thread, and takes no world", second = "", third = "")
   }
+  // The estimate is of the code of x86-64, which is not what `--arm64` shows. Its program is made of the same steps
+  // where nothing changed them for this one.
+  let is_priced = not steps and not arm64 and not ran
+  let is_shared = is_priced and not upper and not shares
+  if not Making.steps(&h, order) or (is_shared and not Making.lines_hold(&h, order.crew)) {
+    Shell.say(h.program.messages.used())
+    Making.close(&h)
+    return CommandLine.failed
+  }
+  if is_shared {
+    Making.share_steps(&h)
+    let _ = Making.begin_way(&h, false)
+  }
   let code = shown(&m, &h, order, asked, plain, upper, steps, shares, ran, host)
+  if is_shared { Making.end_way(&h) }
   let handed = handed_to(&m, &h, plain)
+  let lines = stack(Lists.List(u8))
+  let function = plain[dot + 1..] else ""
+  if code == CommandLine.success and is_shared { Pricing.said_of(&m, &h, module, function, &lines) }
   Making.close(&h)
-  // The estimate is of the code of x86-64, which is not what `--arm64` shows.
-  if code == CommandLine.success and not steps and not arm64 and not ran {
-    let lines = stack(Lists.List(u8))
-    Pricing.said(&m, paths.used(), module, plain[dot + 1..] else "", &lines)
+  Narrowing.close(&m, &n)
+  if code == CommandLine.success and is_priced {
+    if not is_shared { Pricing.said(&m, paths.used(), module, function, &lines) }
     if lines.count != 0 {
       Shell.say("Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):\n")
       Shell.say(lines.used())
@@ -167,10 +186,6 @@ positional fn shown(
   ran: bool,
   host: Hosting.Host,
 ) -> u32 {
-  if not Making.steps(&h, order) {
-    Shell.say(h.program.messages.used())
-    return CommandLine.failed
-  }
   if shares and not Making.share(&h, order.crew) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed

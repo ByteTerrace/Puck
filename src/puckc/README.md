@@ -107,6 +107,15 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 `puckc mutate src/std/memory/heaps.puck` tests the `Heaps` module. Add `--only class_of` to mutate just that
 function. `--only` takes the name of a function or constant. The path selects the module.
 
+A module that imports others needs them beside it. For a file of the checkout, `--program` names a program that has them:
+
+```sh
+puckc mutate src/compiler/prover/relations.puck --program puckc --only comes_again
+```
+
+Only the named files are mutated, and only their tests run. The files of the program are read for what those import.
+A mistake in what is read is shown, and nothing is mutated.
+
 Each mutation changes one expression in memory. For example, it might replace `<` with `<=`.
 The compiler checks each mutant separately and runs the tests in the interpreter. A large module
 can take hundreds of checks. The source files stay unchanged.
@@ -536,6 +545,18 @@ people read of the bytes:
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
 their places.
 
+## The folders that a command empties
+
+A command of puckc takes files away only in a folder that it made. It marks such a folder with a file
+`puck-made` before it writes there, and holds it with a lock in `puck-lock` while it takes files away. A folder that holds
+files and no marker is left as it is, and the command says so. No command empties the root of a
+disk, a home folder, a checkout, or the folder that it works in or one above it.
+
+An `out/` folder of a build from before the markers is refused like that: `out/cache`, `out/states`, `out/watched`, or a
+store under `out/run`. No command marks such a folder by itself. If `puckc` made it and you put nothing of your own into
+it, put an empty file `puck-made` into it and run the command again. Else move it away, or remove it yourself. A store
+under `out/run` holds the saves of its worlds: removing it removes them.
+
 ## Lines for worlds that run
 
 What comes on standard input of `puckc run` goes to the [console](../../spec/console.md) of its worlds: each line is a
@@ -640,11 +661,12 @@ that folder alone, and run it at the root.
 
 ## Landing
 
-    puckc land 140
+    puckc land 0.0.2
 
-runs what a landing runs, in the same way on every system, and holds it against landing 139: `--before <M>` names another
-one, which is needed where the name is no number. The landing keeps its results in `out/t140`, and the builds of its
-worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
+runs what a landing runs, in the same way on every system, and holds it against landing 0.0.1. A landing is named by
+its version, and the seed commit, the tag `puckc-0.0.2`, the archives and the editor extension carry that one name.
+`--before <M>` names another one to hold it against, which is needed where the last number is 0 or the name is no
+version. The landing keeps its results in `out/t0.0.2`, and the builds of its worlds in `out/cache-0.0.2`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
 [seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
 makes the first seed with another compiler than the one in the checkout. Where `--only` leaves the seed out, that
 compiler runs the groups, so a landing can be tried without touching the seed.
@@ -664,7 +686,7 @@ The groups are [a table](landings.puck): the name of each, what it waits for and
 runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
 The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,
 the earlier of the table first. What they say comes in the order of the table. `programs` checks its programs side by
-side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
+side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t0.0.2-only`, which is
 nobody's baseline.
 
 `cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the
@@ -700,8 +722,9 @@ change of code. `explain` holds the cases that fail in the same way: one that fa
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
-named; one that left the list is noted, so the list can only shrink. A landing before that kept no list leaves the
-group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
+named, until `--unjudged <Module.function>=<why>` says why it is there: the group notes the reason and keeps it in
+`own-unjudged-why.txt`, and a reason that answers no new function is noted. One that left the list is noted. A landing
+before that kept no list leaves the group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in
@@ -768,6 +791,10 @@ that an author needs. [Web](../../spec/web.md) says what the files are and what 
 nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
 `puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
+
+The line below the text of a page takes `page` too: the compiler of the page then builds the page under `/out/page`,
+itself in it, from the file `tree`, which only that command fetches. It takes minutes and close to all the memory that a
+page has. It builds no host and no node, and takes those of the page it runs in.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
 the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.

@@ -137,6 +137,8 @@ example {
   t.arena.over(stack([u8; 16384]))
   t.rows_room.over(stack([u8; 8192]))
   t.runs_room.over(stack([u8; 1024]))
+  t.atoms_room.over(stack([u8; 1024]))
+  t.firsts_room.over(stack([u8; 1024]))
   t.work.over(stack([u8; 256]))
   t.start()
   let k = stack(Proof.Knowledge)
@@ -286,6 +288,9 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   way.still = holds_still(&k)
   way.unlike.at = k.facts.count
   for at in one.known.unlike..max(one.known.unlike, k.r.unlike.count) {
+    // Whoever finds out that this way was taken learns all of these again, and that way out notes them again. With each
+    // row twice a chain of comparisons would have twice as many at each link.
+    if k.r.comes_again(at) { continue }
     let fact = k.r.unlike.get(at) else { break }
     let terms = k.room.put_all(&k.terms, fact.terms.view(k.r.terms.used()) else [])
     k.room.push(&k.facts, Proof.Kept(terms = terms, plus = fact.plus))

@@ -1,13 +1,18 @@
 /// Files of a page of the web ([Services.Disk]), which has them all in its memory
-/// ([system.js](../../host/web/system.js)). They go by the rules and the numbers of Linux. A page has no links and no
-/// rights. [flush] waits until the browser has kept what was changed, and meanwhile the other threads go on. A page
-/// that keeps nothing refuses that as `not_supported`.
+/// ([system.js](../../host/web/system.js)). They go by the rules and the numbers of Linux. Of rights a page has only
+/// whether a file can be run, which it keeps and nobody goes by. [flush] waits until the browser has kept what was
+/// changed, and meanwhile the other threads go on. A page that keeps nothing refuses that as `not_supported`.
 raw module Disk
 import Services
 
 foreign sysv "page" {
   // Each gives a number that is not below 0, or one of `errno` with a minus.
-  fn disk_kind(path: ptr, count: u64) -> i64
+  fn disk_kind(path: ptr, count: u64, follows: u32) -> i64
+  fn disk_look(path: ptr, count: u64, follows: u32, to: ptr) -> i64
+  fn disk_link(path: ptr, count: u64, target: ptr, target_count: u64) -> i64
+  fn disk_read_link(path: ptr, count: u64, to: ptr, room: u64) -> i64
+  fn disk_let_run(path: ptr, count: u64, runs: u32) -> i64
+  fn disk_renew(path: ptr, count: u64) -> i64
   fn disk_open(path: ptr, count: u64, use: u32) -> i64
   fn disk_size(file: u64) -> i64
   fn disk_read(file: u64, at: u64, to: ptr, count: u64) -> i64
@@ -44,6 +49,11 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  look = look_at,
+  make_link = make_link,
+  read_link = read_link,
+  let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -57,7 +67,6 @@ const most_size = 1 << 40      // bytes: no page has room for so much
 // What [disk_next] gives: the length of the name above the kind of what it names.
 const length_shift = 2
 const kind_mask = 3
-const is_a_folder = 2
 
 positional fn told(number: i64) -> Services.Answer {
   if number >= 0 { return Services.Answer(value = u64(number)) }
@@ -65,16 +74,24 @@ positional fn told(number: i64) -> Services.Answer {
 }
 
 export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
-  return told(disk_kind(path = address(path), count = length(path)))
+  return told(disk_kind(path = address(path), count = length(path), follows = if follows then 1 else 0))
 }
 
 export fn open(path: [u8], use: Services.Use) -> Services.Answer {
   return told(disk_open(path = address(path), count = length(path), use = u32(use)))
 }
 
-/// The files of a page are nobody else's, whatever [rights] they are to have.
+/// The files of a page are nobody else's. So [rights] and [like] say only whether the file can be run.
 export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
-  return open(path = path, use = .creates)
+  let seen = stack(Services.Seen)
+  if like != "" {
+    let code = look_at(path = like, follows = true, to = &seen)
+    if code != 0 { return Services.Answer(code = code) }
+  }
+  let own = open(path = path, use = .creates)
+  let runs = if like != "" then seen.runs else rights == .program
+  if own.code == 0 and runs { let _ = let_run(path = path, runs = true) }
+  return own
 }
 
 // For [disk_read] and [disk_write]: where the last call ended, and the end of the file.
@@ -131,7 +148,7 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
   return Services.Found(
     code = own.code,
     count = own.value >> length_shift,
-    kind = if own.value & kind_mask == is_a_folder then .folder else .file,
+    kind = Services.Kind(u32(own.value & kind_mask)) else .other,
   )
 }
 
@@ -144,3 +161,50 @@ export fn may_run(path: [u8]) -> u32 { return not_supported }
 export fn lock(path: [u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
 
 export fn unlock(file: u64) -> u32 { return not_supported }
+
+// What [disk_look] writes.
+struct Looked { kind: u64 = 0 size: u64 = 0 written: i64 = 0 changed: i64 = 0 number: u64 = 0 runs: u64 = 0 }
+
+// The number of the one disk that a page has.
+const own_disk: u32 = 1
+
+/// The times are those of the page. No two changes have the same one.
+export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
+  let own = stack(Looked)
+  let code = told(disk_look(
+    path = address(path),
+    count = length(path),
+    follows = if follows then 1 else 0,
+    to = address(own),
+  )).code
+  if code != 0 { return code }
+  to = Services.Seen(
+    kind = Services.Kind(clamp(own.kind)) else .other,
+    runs = own.runs != 0,
+    size = own.size,
+    written = own.written,
+    changed = own.changed,
+    number = own.number,
+    disk = own_disk,
+  )
+  return 0
+}
+
+export fn make_link(path: [u8], target: [u8]) -> u32 {
+  return told(disk_link(
+    path = address(path),
+    count = length(path),
+    target = address(target),
+    target_count = length(target),
+  )).code
+}
+
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
+  return told(disk_read_link(path = address(path), count = length(path), to = address(to), room = length(to)))
+}
+
+export fn let_run(path: [u8], runs: bool) -> u32 {
+  return told(disk_let_run(path = address(path), count = length(path), runs = if runs then 1 else 0)).code
+}
+
+export fn renew(path: [u8]) -> u32 { return told(disk_renew(path = address(path), count = length(path))).code }

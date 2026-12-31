@@ -2,13 +2,15 @@ module WrapMemoryBypass
 
 struct Wrap { v: [T] } where T in any
 
+// says SEC05 no edit
 fn read_back(w: &Wrap(secret u8), table: [u8; 256]) -> u64 {
   let b = w.v[0] else 0
-  if b == 0 { return 1 }  // says SEC01
+  if b == 0 { return 1 }
   return u64(table[b]) + (1000 / (u64(b) | 1))
 }
 
 export fn leak(s: [secret u8], table: [u8; 256]) -> u64 {
+  // says SEC05 no edit
   let w = stack(Wrap(secret u8))
   w.v = s
   return read_back(w = &w, table = table)

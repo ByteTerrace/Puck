@@ -1,0 +1,519 @@
+/// Roads, patrols, stops, walls and landings on Routes, Brakes, Drives and Flights, at four tick rates.
+module Rides
+import Angles
+import Brakes
+import Drives
+import Flights
+import Routes
+import Turns
+import Vectors
+import Walkers
+
+const rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+// A loop: x from -12 to 12, y from -8 to 8, and corners of 4 m, each here in four pieces.
+const bends = 5
+export const loop: [fixed64x3 in -64..=64; 4 * bends] = [for i in 0..4 * bends { loop_point(i = i) }]
+fn loop_point(i: u32 in 0..4 * bends) -> fixed64x3 in -64..=64 {
+  let corner = i / bends
+  let s = Angles.sincos(turns = unit64((fixed64(corner) + fixed64(i % bends) / (bends - 1)) / 4))
+  let middle: fixed64x2 = (if corner == 0 or corner == 1 then 8 else -8, if corner == 0 or corner == 3 then -4 else 4)
+  return clamp((middle.x + fixed64(s.x) * 4, middle.y - fixed64(s.y) * 4, 0), -64, 64)
+}
+export const line: Routes.Line = Routes.Line(count = 4 * bends, loops = true)
+const car: Drives.Style = Drives.Style(speed = 8, starts = 5, brakes = 6, circle = 3, grips = 16)
+
+export struct Lap {
+  off: fixed64 = 0 slowest: fixed64 = 0 x: fixed64 = 0 y: fixed64 = 0 at_first: fixed64 = 0 laps: u32 = 0
+}
+
+// Drives round for so many seconds.
+export fn laps(at: fixed64x2 in -64..=64, turn: fixed64, seconds: u32 in 0..=60, hz: u32 in 1..=240) -> Lap {
+  var d = Drives.Drive(turn = turn)
+  var here: fixed64x2 in -64..=64 = at
+  var place = line.nearest(at = (at, 0), point = (i) { loop[min(i, 4 * bends - 1)] })
+  var r = Lap(slowest = 99)
+  for t in 0..seconds * hz {
+    let speed = Vectors.magnitude(v = d.velocity)
+    let ahead: fixed64 in 0..=256 = clamp(1.5 + speed * 0.25, 0, 256)
+    let told = line.follow(was = place, at = (here, 0), ahead = ahead, point = (i) { loop[min(i, 4 * bends - 1)] })
+    if told.place.leg < place.leg { r.laps = r.laps + 1 }
+    place = told.place
+    let fast = line.speed(
+      told = told,
+      pace = Routes.Pace(speed = 8, brakes = 6, grips = 14),
+      ticks_per_second = hz,
+      point = (i) { loop[min(i, 4 * bends - 1)] },
+    )
+    let wheel = d.wheel_to(style = car, from = here, to = (told.to.x, told.to.y), backs = false)
+    let s = d.step(style = car, asked = Drives.Wish(speed = fast, wheel = wheel), ticks_per_second = hz)
+    d = s.drive
+    here = clamp(here + s.way, -64, 64)
+    r.off = max(r.off, Vectors.distance(a = told.here, b = (here, 0)))
+    if t > 4 * hz { r.slowest = min(r.slowest, speed) }
+    if 2 * t == 3 * hz { r.at_first = here.x }
+  }
+  r.x = here.x
+  r.y = here.y
+  return r
+}
+
+example {
+  for hz in rates {
+    let south = laps(at = (-2, -8), turn = 0.25, seconds = 30, hz = hz)
+    let north = laps(at = (2, 8), turn = 0.75, seconds = 30, hz = hz)
+    // Where it has to be after a second and a half and after 30 seconds.
+    south.at_first > 0 and north.at_first < 0
+    abs(south.x) < 14 and abs(south.y) < 10 and (abs(south.x) > 9 or abs(south.y) > 5)
+    abs(north.x) < 14 and abs(north.y) < 10 and (abs(north.x) > 9 or abs(north.y) > 5)
+    // Mine: it keeps to the middle of the road.
+    south.off < 0.5 and north.off < 0.5
+  }
+}
+
+const stops: [fixed64x2 in -64..=64; 4] = [(20, 20), (30, 20), (30, 30), (20, 30)]
+
+/// A walker who goes round a square of 10 m, from one corner to the next as he is there, and what is left of it.
+export fn rounds(seconds: fixed64 in 0..=60, hz: u32 in 1..=240) -> fixed64x3 {
+  var w = Walkers.Walker()
+  var at: fixed64x2 in -64..=64 = (20, 20)
+  var stop: u32 in 0..4 = 0
+  for _ in 0..u32(round(seconds * hz)) {
+    if Vectors.distance(a = at, b = stops[stop]) < 0.01 { stop = (stop + 1) & 3 }
+    let way = Brakes.towards(from = at, to = stops[stop], short = 0, speed = 4, brakes = 50, ticks_per_second = hz)
+    let s = w.step(style = Walkers.Style(), asked = Walkers.Wish(way = way), ticks_per_second = hz)
+    w = s.walker
+    at = clamp(at + s.way, -64, 64)
+  }
+  return (at, stop)
+}
+
+example {
+  for hz in rates {
+    // After two seconds on the way to the second stop, and after four on the way to the third.
+    let a = rounds(seconds = 2, hz = hz)
+    a.z == 1 and a.x > 24 and a.x < 29.5 and a.y > 19 and a.y < 21
+    let b = rounds(seconds = 4.0333, hz = hz)
+    b.z == 2 and b.x > 28.5 and b.y > 22 and b.y < 29
+  }
+}
+
+example {
+  for hz in rates {
+    // A skiff gathers 60 m/s in two seconds and coasts for five.
+    let skiff = Walkers.Style(starts = 30, stops = 12, turns = 0.2, skid = 0)
+    var w = Walkers.Walker()
+    var ticks: u32 = 0
+    for _ in 0..hz * 2 {
+      w = w.step(style = skiff, asked = Walkers.Wish(way = (60, 0), holds = false), ticks_per_second = hz).walker
+    }
+    abs(w.velocity.x - 60) < 0.05
+    for _ in 0..hz * 8 {
+      if w.velocity == (0, 0) { break }
+      w = w.step(style = skiff, asked = Walkers.Wish(holds = false), ticks_per_second = hz).walker
+      ticks = ticks + 1
+    }
+    abs(fixed64(ticks) / hz - 5) < 0.05
+    // From 40 m up it comes down with 22 m/s, and stands softly.
+    let falls = Flights.Style(rises = 60, sinks = 60, lifts = 30, flares = 20, lands = 1)
+    var f = Flights.Flight()
+    var at: fixed64 in 0..=100 = 40
+    var last: fixed64 = 0
+    var time: u32 = 0
+    for _ in 0..hz * 10 {
+      if at == 0 { break }
+      let s = f.step(style = falls, asked = Flights.Wish(rise = -22, room = at), ticks_per_second = hz)
+      f = s.flight
+      last = f.rise
+      at = clamp(at + s.up, 0, 100)
+      time = time + 1
+    }
+    at == 0 and last > -1.05 - 20 / fixed64(hz)
+    fixed64(time) / hz < 3.1
+  }
+}
+
+const at_gates: [fixed64x2; 3] = [(0, 7), (-7, 0), (0, -7)]
+
+// A kart: on a circle of 7 m, with full speed and the wheel held, it opens its
+// three gates in their order within 151 ticks at 30 a second. With the wheel to the other side it opens none.
+fn gates(wheel: fixed64 in -1..=1, hz: u32 in 1..=240) -> u32x2 {
+  let kart = Drives.Style(
+    speed = 8,
+    back = 3,
+    starts = 40,
+    rolls = 30,
+    brakes = 30,
+    circle = 6.667,
+    grips = 40,
+    hands = 0,
+  )
+
+  var d = Drives.Drive(turn = 0.5)
+  var at: fixed64x2 in -64..=64 = (7, 0)
+  var stage: u32 in 0..3 = 0
+  var laps: u32 = 0
+  for _ in 0..151 * hz / 30 {
+    let s = d.step(style = kart, asked = Drives.Wish(speed = 8, wheel = wheel), ticks_per_second = hz)
+    d = s.drive
+    at = clamp(at + s.way, -64, 64)
+    if Vectors.distance(a = at, b = at_gates[stage]) < 3.5 {
+      if stage == 2 { laps = laps + 1 }
+      stage = (stage + 1) % 3
+    }
+  }
+  return (stage, laps)
+}
+
+example {
+  for hz in rates {
+    gates(wheel = 1, hz = hz) == (0, 1)
+    gates(wheel = -1, hz = hz) == (0, 0)
+  }
+}
+
+// ---- Lines with many points, ends and walls
+
+const two_rates: [u32 in 1..=240] = [30, 144]
+const spacings: [fixed64 in 0.1..=100] = [0.2, 1, 20]
+const slants: [fixed64 in 0..=90] = [3, 30, 45, 70]
+
+struct Trip {
+  off: fixed64 = 0 at: fixed64x2 in -400..=400 = (0, 0) d: Drives.Drive place: Routes.Place slowest: fixed64 = 99
+  legs: u32 = 0
+}
+
+// Drives along any line till it stands, or for so long.
+fn trip(
+  along: Routes.Line,
+  from: Trip,
+  style: Drives.Style,
+  seconds: u32 in 0..=60,
+  hz: u32 in 1..=240,
+  point: fn(i: u32 in 0..Routes.most_points) -> fixed64x3 in -400..=400,
+) -> Trip {
+  var r = from
+  for t in 0..seconds * hz {
+    let ride = along.drive(
+      was = r.place,
+      d = r.d,
+      style = style,
+      at = (r.at, 0),
+      ticks_per_second = hz,
+      point = (i) { point(i = i) },
+    )
+    if ride.told.place.leg != r.place.leg { r.legs = sat(r.legs + 1) }
+    r.place = ride.told.place
+    r.off = max(r.off, ride.told.aside)
+    let s = r.d.step(style = style, asked = ride.wish, ticks_per_second = hz)
+    r.d = s.drive
+    r.at = clamp(r.at + s.way, -400, 400)
+    if t > hz { r.slowest = min(r.slowest, Vectors.magnitude(v = r.d.velocity)) }
+    if t > hz and r.d.velocity == (0, 0) { break }
+  }
+  return r
+}
+
+const quick: Drives.Style = Drives.Style(speed = 20, starts = 8, brakes = 8, circle = 5, grips = 11)
+
+// 100 m east and 60 m south, with a point every so many meters.
+fn corner(i: u32 in 0..Routes.most_points, by: fixed64 in 0.1..=100) -> fixed64x3 in -400..=400 {
+  let far = clamp(i * by, 0, 160)
+  return clamp(if far <= 100 then (far, 0, 0) else (100, far - 100, 0), -400, 400)
+}
+
+example {
+  let begins = Trip(d = Drives.Drive(turn = 0.25))
+  for hz in two_rates {
+    // However many points it has, a road is driven alike.
+    for by in spacings {
+      let count = clamp(u32(round(160 / by)) + 1, 2, 4096)
+      let r = trip(
+        along = Routes.Line(count = count),
+        from = begins,
+        style = quick,
+        seconds = 30,
+        hz = hz,
+        point = (i) { corner(i = i, by = by) },
+      )
+      r.off < 2.3 and r.d.velocity == (0, 0) and Vectors.distance(a = r.at, b = (100, 60)) < 0.01
+    }
+    // A point that is there twice hides no corner.
+    let twice = trip(
+      along = Routes.Line(count = 4),
+      from = begins,
+      style = quick,
+      seconds = 30,
+      hz = hz,
+      point = (i) { if i == 0 then (0, 0, 0) else if i < 3 then (100, 0, 0) else (100, 60, 0) },
+    )
+    twice.off < 2.3 and Vectors.distance(a = twice.at, b = (100, 60)) < 0.01
+  }
+}
+
+example {
+  for hz in rates {
+    // It comes to a single place, and back to the end of a line that it was pushed off.
+    let one = trip(
+      along = Routes.Line(count = 1),
+      from = Trip(),
+      style = Drives.Style(),
+      seconds = 30,
+      hz = hz,
+      point = (i) { (30, 4, 0) },
+    )
+    Vectors.distance(a = one.at, b = (30, 4)) < 0.52 and one.d.velocity == (0, 0)
+    let off = trip(
+      along = Routes.Line(count = 2),
+      from = Trip(at = (38, 3), d = Drives.Drive(turn = 0.25), place = Routes.Place(part = 0.9)),
+      style = Drives.Style(),
+      seconds = 40,
+      hz = hz,
+      point = (i) { if i == 0 then (0, 0, 0) else (36, 0, 0) },
+    )
+    Vectors.distance(a = off.at, b = (36, 0)) < 0.6 and off.d.velocity == (0, 0)
+  }
+}
+
+example {
+  // Somebody on patrol comes to both ends, whichever way it goes, and never stands still for long.
+  let rounds = Routes.Line(count = 2, loops = true)
+  for hz in two_rates {
+    for k in 0u32..24 {
+      let s = Angles.sincos(turns = unit64(fixed64(k) / 24.3))
+      let b: fixed64x3 in -20..=20 = clamp((fixed64(s.x) * 13, fixed64(s.y) * 13, 0), -20, 20)
+      var at: fixed64x3 in -20..=20 = (0, 0, 0)
+      var place = Routes.Place()
+      var nearest_b: fixed64 = 99
+      var turns: u32 = 0
+      for _ in 0..hz * 12 {
+        let told = rounds.follow(was = place, at = at, ahead = 2, point = (i) { if i & 1 == 0 then (0, 0, 0) else b })
+        if told.place.leg != place.leg { turns = turns + 1 }
+        place = told.place
+        let fast = rounds.speed(
+          told = told,
+          pace = Routes.Pace(speed = 4, brakes = 10),
+          ticks_per_second = hz,
+          point = (i) { if i & 1 == 0 then (0, 0, 0) else b },
+        )
+        let way = Brakes.towards(from = at, to = told.to, short = 0, speed = fast, brakes = 10, ticks_per_second = hz)
+        at = clamp(at + way / hz, -20, 20)
+        nearest_b = min(nearest_b, Vectors.distance(a = at, b = b))
+      }
+      nearest_b < 0.06 and turns == 3
+    }
+  }
+}
+
+// A car that drives into a long wall to the south at so many degrees, with full speed and the wheel straight, and then
+// turns away from it. It keeps a gap to the wall as a body of Footings does.
+fn along_wall(degrees: fixed64 in 0..=90, first: fixed64 in 0..=8, hz: u32 in 1..=240) -> fixed64x3 {
+  let style = Drives.Style(speed = 8, starts = 5, brakes = 8, circle = 4, grips = 12)
+  var d = Drives.Drive(turn = 0.25 + degrees / 360)
+  let on = Turns.facing(turn = d.turn)
+  d.velocity = clamp((on.x * first, on.y * first), -256, 256)
+  var y: fixed64 = -0.05
+  var speed: fixed64 = 0
+  for t in 0..hz * 7 {
+    let s = d.step(
+      style = style,
+      asked = Drives.Wish(speed = 8, wheel = if t < hz * 5 then 0 else -1),
+      ticks_per_second = hz,
+    )
+    let way: fixed64x2 in -16..=16 = clamp(s.way, -16, 16)
+    let goes = min(way.y, max(-0.0001 - y, 0))
+    y += goes
+    d = s.drive.met(wanted = way, went = (way.x, goes), ticks_per_second = hz)
+    if t == hz * 5 - 1 { speed = Vectors.magnitude(v = d.velocity) }
+  }
+  return (speed, y, Vectors.magnitude(v = d.velocity))
+}
+
+example {
+  for hz in rates {
+    for degrees in slants {
+      let r = along_wall(degrees = degrees, first = 8, hz = hz)
+      abs(r.x - 8) < 0.2 and r.y < -4 and abs(r.z - 8) < 0.2
+    }
+    let r = along_wall(degrees = 30, first = 0, hz = hz)
+    r.x > 7 and r.y < -4
+  }
+}
+
+example {
+  // It gets to every place round about, near or far, ahead or back.
+  for hz in two_rates {
+    for k in 0u32..36 {
+      let s = Angles.sincos(turns = unit64(fixed64(k % 12) / 12))
+      let far = if k < 12 then 1 else if k < 24 then 3 else 6
+      let to: fixed64x2 in -10..=10 = clamp((fixed64(s.x) * far, fixed64(s.y) * far), -10, 10)
+      let backs = k & 1 == 1
+      var d = Drives.Drive()
+      var at: fixed64x2 in -64..=64 = (0, 0)
+      var is_there = false
+      let style = Drives.Style(hands = if k & 2 == 0 then 0 else 0.06)
+      for _ in 0..hz * 14 {
+        let gap = Vectors.distance(a = at, b = to)
+        if gap < 0.2 {
+          is_there = true
+          break
+        }
+        let fast = Brakes.speed(far = clamp(gap, 0, 128), brakes = 6, to = 0, ticks_per_second = hz)
+        let wheel = if d.reaches(style = style, from = at, to = to)
+            then d.wheel_to(style = style, from = at, to = to, backs = backs)
+            else 0
+        let o = d.step(
+          style = style,
+          asked = Drives.Wish(speed = if backs then -fast else fast, wheel = wheel),
+          ticks_per_second = hz,
+        )
+        d = o.drive
+        at = clamp(at + o.way, -64, 64)
+      }
+      is_there
+    }
+  }
+}
+
+example {
+  for hz in rates {
+    // Off the ground it goes on as it went.
+    let s = Drives.Drive(velocity = (3, -8)).step(
+      style = car,
+      asked = Drives.Wish(holds = false),
+      ticks_per_second = hz,
+    )
+    Vectors.distance(a = s.way * hz, b = (3, -8)) < 0.01
+    // It looks to the north and is moved to the west: its left side goes down, half of the way in `soft`.
+    var f = Flights.Flight()
+    let style = Flights.Style(flares = 10, soft = 0.5)
+    for _ in 0..hz / 2 {
+      f = f.step(style = style, asked = Flights.Wish(gains = (-9.81, 0)), ticks_per_second = hz).flight
+    }
+    abs(f.bank + 0.0625) < 0.001 and abs(f.pitch) < 0.001
+    // It speeds up by `lifts`, and has gone up so far by then.
+    var up: fixed64 = 0
+    var g = Flights.Flight()
+    for _ in 0..hz / 10 {
+      let o = g.step(style = style, asked = Flights.Wish(rise = 10), ticks_per_second = hz)
+      g = o.flight
+      up += o.up
+    }
+    abs(g.rise - 4) < 0.01 and abs(up - 0.2 - 2 / fixed64(hz)) < 0.002
+    g.stopped().rise == 0
+  }
+  // Into a corner a stick asks for no more speed.
+  abs(Vectors.magnitude(v = Flights.along(turn = 0.1, up = 0.05, push = (1, 1), speed = 10)) - 10) < 0.02
+  abs(Flights.low(room = 3, near = 6, slow = 2, speed = 20) - 11) < 0.001
+      and Flights.low(room = 0, near = 6, slow = 2, speed = 20) == 2
+}
+
+example {
+  for hz in rates {
+    let less = fixed64(6) / hz
+    // Ten ticks of even braking to 4 m/s and to a stand take just so far.
+    abs(Brakes.speed(far = (40 + 55 * less) / hz, brakes = 6, to = 4, ticks_per_second = hz) - 4 - 10 * less) < 0.01
+    abs(Brakes.speed(far = 55 * less / hz, brakes = 6, to = 0, ticks_per_second = hz) - 10 * less) < 0.01
+    abs(Brakes.speed(far = less / hz, brakes = 6, to = 0, ticks_per_second = hz) / less - 1) < 0.03
+    Brakes.speed(far = 0.001, brakes = 6, to = 4, ticks_per_second = hz) >= 4
+    // Before the line turns back it brakes as before an end. At the first point of a line nothing holds it.
+    let turns = Routes.Line(count = 2, loops = true)
+    let told = turns.follow(was = Routes.Place(), at = (8, 0, 0), ahead = 3, point = (i) { (i & 1) * (10, 0, 0) })
+    told.to == (10, 0, 0) and abs(told.place.part - 0.8) < 0.001
+    let fast = turns.speed(
+      told = told,
+      pace = Routes.Pace(),
+      ticks_per_second = hz,
+      point = (i) { (i & 1) * (10, 0, 0) },
+    )
+    abs(fast - Brakes.speed(far = 2, brakes = 6, to = 0, ticks_per_second = hz)) < 0.01
+    let begins = turns.follow(was = Routes.Place(), at = (0, 0, 0), ahead = 3, point = (i) { (i & 1) * (10, 0, 0) })
+    turns.speed(told = begins, pace = Routes.Pace(), ticks_per_second = hz, point = (i) { (i & 1) * (10, 0, 0) }) == 8
+    // Asked to go back, it brakes first.
+    var d = Drives.Drive(velocity = (0, -8))
+    for _ in 0..hz / 2 {
+      d = d.step(style = Drives.Style(), asked = Drives.Wish(speed = -3), ticks_per_second = hz).drive
+    }
+    abs(d.velocity.y + 4) < 0.01
+    // One that spins turns as fast as it can on the spot or as its wheels go, whichever is more, and not both.
+    let tank = Drives.Style(speed = 3, spins = 0.25, hands = 0)
+    var t = Drives.Drive(velocity = (0, -3))
+    for _ in 0..hz { t = t.step(style = tank, asked = Drives.Wish(speed = 3, wheel = 1), ticks_per_second = hz).drive }
+    abs(t.turn - 0.25) < 0.001
+    // It gets to a place beside it, for it slows down to turn.
+    let there = trip(
+      along = Routes.Line(count = 1),
+      from = Trip(),
+      style = Drives.Style(spins = 0.2),
+      seconds = 12,
+      hz = hz,
+      point = (i) { (1.2, 1.2, 0) },
+    )
+    Vectors.distance(a = there.at, b = (1.2, 1.2)) < 0.52 and there.d.velocity == (0, 0)
+  }
+  // At speed the ground holds only a wide circle, so a place 20 m beside a car is too near.
+  not Drives.Drive(velocity = (0, -16)).reaches(style = Drives.Style(speed = 16), from = (0, 0), to = (20, 0))
+  Drives.Drive(velocity = (0, -4)).reaches(style = Drives.Style(speed = 16), from = (0, 0), to = (20, 0))
+  // A way as short as the gap at a wall takes no speed, but tells where the wall is.
+  let w = Drives.Drive(velocity = (0.08, 0.03)).met(wanted = (0.0004, 0.0002), went = (0, 0), ticks_per_second = 240)
+  w.velocity == (0.08, 0.03) and w.wall.x > 0.8
+}
+
+const dense: [fixed64x3 in -64..=64; 23] = [
+  for i in 0..23 { if i < 11 then (fixed64(i), 0, 0) else (fixed64(22 - i), 2, 0) }
+]
+const second: [fixed64x3 in -64..=64; 4] = [(0, 0, 0), (5, 0, 0), (10, 0, 0), (10, 20, 0)]
+const triangle: [fixed64x3 in -64..=64; 3] = [(0, 0, 0), (40, 0, 0), (20, 34.64, 0)]
+
+example {
+  // Beside a line that comes back it stays with its own part, however many points that has.
+  let folded = Routes.Line(count = 23)
+  let told = folded.follow(
+    was = Routes.Place(leg = 3),
+    at = (3.5, 1.9, 0),
+    ahead = 4,
+    point = (i) { dense[min(i, 22)] },
+  )
+  told.place.leg == 3
+  for hz in rates {
+    // It sees a corner behind other points, also from the first place of the line.
+    let road = Routes.Line(count = 4)
+    let begins = road.follow(was = Routes.Place(), at = (0, 0, 0), ahead = 3, point = (i) { second[min(i, 3)] })
+    let fast = road.speed(
+      told = begins,
+      pace = Routes.Pace(speed = 30),
+      ticks_per_second = hz,
+      point = (i) { second[min(i, 3)] },
+    )
+    abs(fast - Brakes.speed(far = 7, brakes = 6, to = 4.12, ticks_per_second = hz)) < 0.02
+    // A sharp corner is no place to stand.
+    let round = trip(
+      along = Routes.Line(count = 3, loops = true),
+      from = Trip(d = Drives.Drive(turn = 0.25)),
+      style = Drives.Style(),
+      seconds = 20,
+      hz = hz,
+      point = (i) { triangle[min(i, 2)] },
+    )
+    round.slowest > 2 and round.legs >= 3
+    // Ahead or back, what it runs along turns the nose or the tail its way, and it forgets that at once.
+    let on = Drives.Drive(velocity = (1, -4), wall = (0, -1)).step(
+      style = Drives.Style(),
+      asked = Drives.Wish(speed = 4),
+      ticks_per_second = hz,
+    ).drive
+    on.turn > 0.0005 and on.wall == (0, 0)
+    let back = Drives.Drive(velocity = (1, 3), wall = (0, 1)).step(
+      style = Drives.Style(),
+      asked = Drives.Wish(speed = -3),
+      ticks_per_second = hz,
+    ).drive
+    back.turn < -0.0005
+    // Asked to go the other way it brakes, and doesn't only start.
+    var d = Drives.Drive(velocity = (0, -2))
+    for _ in 0..hz / 5 {
+      d = d.step(style = Drives.Style(), asked = Drives.Wish(speed = -3), ticks_per_second = hz).drive
+    }
+    abs(d.velocity.y + 0.4) < 0.01
+  }
+}

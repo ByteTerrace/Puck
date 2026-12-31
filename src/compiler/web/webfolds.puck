@@ -5,9 +5,12 @@
 /// take one byte.
 module WebFolds
 import Arenas
+import Integers
 import Lists
+import Processors
 import Readers
 import Supplies
+import Views
 import WebBytes
 import WebRules
 
@@ -43,10 +46,144 @@ struct Work {
 // How far back the write of a value is looked for.
 const most_waiting: u32 = 64
 
+/// The bytes of linear stack before and after folding, and the locals declared behind the parameters. A [depth] of zero
+/// keeps every local in the browser, as for code with secrets.
+export struct Frame { depth: u32 = 0 bytes: u64 = 0 locals: Lists.List(u8) = Lists.List(memory = []) }
+
+// The extra frame lies above any buffers that the function takes itself. The first two locals after the parameters
+// hold its address and a word on the way to a store. [places] numbers its words from one.
+struct Spills { bytes: u64 = 0 places: [u32] = [] base: u32 = 0 word: u32 = 0 }
+
+// Spend memory traffic only when the locals of a recursive function alone take over half the thread's stack.
+// Balance the two charges for storage: moving an i32 saves eight bytes in the browser and takes four in memory.
+// Leave the most frequently named locals in the browser. No parameter or unwritten zero vector can move.
+positional fn spill(
+  room: &Supplies.Supply,
+  frame: &Frame,
+  takes: u32,
+  types: [u8],
+  uses: &[u32],
+  taken: [u32],
+  mentions: [Mention],
+) -> Spills {
+  if frame.depth == 0 { return Spills() }
+  let browser: u64 = 8 * u64(count(for k in 0..length(types) where (uses[u64(takes) + k] else 0) != 0))
+  if sat(browser * frame.depth) <= Processors.stack_most / 2 or browser <= frame.bytes { return Spills() }
+  // A browser local starts at zero. A stack word can still hold what the last call left there.
+  // Check each name separately, since a write under an earlier name can disappear in folding.
+  // This catches a first read in code order. WebCode must still write the result on every path to a join.
+  let written: &[bool] = room.zeros(takes + length(taken))
+  let keep: &[bool] = room.zeros(length(uses))
+  for one in mentions {
+    if one.local < takes { continue }
+    if one.op != .local_get {
+      written[one.local] = true else { return Spills() }
+    } else if not (written[one.local] else false) {
+      keep[home_of(takes, taken, one.local)] = true else { return Spills() }
+    }
+  }
+  let words = stack(Lists.List(u32))
+  for k in 0..length(types) {
+    let own: u32 = clamp(takes + k)
+    if (keep[own] else true) { continue }
+    if types[k] == u8(WebBytes.Type.i32) and (uses[own] else 0) != 0 { room.push(&words, own) }
+  }
+  let count: u32 = clamp(min(words.count, (browser - frame.bytes) / (8 + 4)))
+  if count <= 2 { return Spills() }
+  room.sort(items = words.used(), less = (a, b) { (uses[a] else 0) < (uses[b] else 0) })
+  let places: &[u32] = room.zeros(length(uses))
+  for k in 0..count {
+    let own = words.get(k) else { break }
+    places[own] = k + 1 else { break }
+    uses[own] = 0 else { break }
+  }
+  let bytes = Integers.align_up(x = u64(count) * 4, to = 16) else { return Spills() }
+  frame.bytes = sat(frame.bytes + bytes)
+  room.push(&frame.locals, u8(WebBytes.Type.i64))
+  room.push(&frame.locals, u8(WebBytes.Type.i32))
+  return Spills(bytes = bytes, places = places, base = takes, word = sat(takes + 1))
+}
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let types = stack([u8; 9])
+  Views.fill(to = &types, value = u8(WebBytes.Type.i32))
+  types[1] = u8(WebBytes.Type.i64)
+  let uses = stack([1u32, 10, 1, 4, 2, 2, 3, 3, 9, 9])
+  let frame = stack(Frame)
+  spill(&room, &frame, 1, types, &uses, [], []).bytes == 0
+  frame.depth = 65536
+  frame.bytes = 80
+  spill(&room, &frame, 1, types, &uses, [], []).bytes == 0
+  frame.bytes = 0
+  let s = spill(&room, &frame, 1, types, &uses, [], [])
+  s.bytes == 32 and frame.bytes == 32 and s.base == 1 and s.word == 2
+  // Locals 8 and 9 tie for the last place. The stable sort keeps the lower number first.
+  s.places == stack([0u32, 0, 0, 5, 1, 2, 3, 4, 6, 0])
+  uses == stack([1u32, 10, 1, 0, 0, 0, 0, 0, 0, 9])
+  frame.locals.used() == stack([u8(WebBytes.Type.i64), u8(WebBytes.Type.i32)])
+  not room.short
+}
+
+// Take the space before the function reads the stack pointer. Give it back after the results are on the stack.
+// A call can change the global, so all accesses use the address saved at entry.
+positional fn move_stack(s: Spills, room: &Supplies.Supply, to: &Lists.List(u8), back: bool) {
+  WebRules.put(&room, &to, if back then .local_get else .global_get)
+  room.push_leb(&to, if back then s.base else WebBytes.global_stack)
+  WebRules.put(&room, &to, .i64_const)
+  room.push_signed_leb(&to, wrap(i64(s.bytes)))
+  WebRules.put(&room, &to, if back then .i64_add else .i64_sub)
+  if not back {
+    WebRules.put(&room, &to, .local_tee)
+    room.push_leb(&to, s.base)
+  }
+  WebRules.put(&room, &to, .global_set)
+  room.push_leb(&to, WebBytes.global_stack)
+}
+
+// A store needs the address below the word. A tee leaves the word there as well.
+positional fn in_memory(s: Spills, room: &Supplies.Supply, to: &Lists.List(u8), op: WebRules.Op, place: u32 in 1..) {
+  if op != .local_get {
+    WebRules.put(&room, &to, if op == .local_tee then .local_tee else .local_set)
+    room.push_leb(&to, s.word)
+  }
+  WebRules.put(&room, &to, .local_get)
+  room.push_leb(&to, s.base)
+  if op != .local_get {
+    WebRules.put(&room, &to, .local_get)
+    room.push_leb(&to, s.word)
+  }
+  WebRules.put(&room, &to, if op == .local_get then .i32_load else .i32_store)
+  room.push_leb(&to, 2)
+  room.push_leb(&to, u64(place - 1) * 4)
+}
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let to = stack(Lists.List(u8))
+  let s = Spills(bytes = 32, base = 1, word = 2)
+  move_stack(s, &room, &to, false)
+  in_memory(s, &room, &to, .local_tee, 2)
+  in_memory(s, &room, &to, .local_set, 1)
+  in_memory(s, &room, &to, .local_get, 2)
+  move_stack(s, &room, &to, true)
+  to.used() == stack([
+        0x23u8, 0, 0x42, 32, 0x7D, 0x22, 1, 0x24, 0, 0x22, 2, 0x20, 1, 0x20, 2, 0x36, 2, 4, 0x21, 2, 0x20, 1, 0x20, 2,
+        0x36, 2, 0, 0x20, 1, 0x28, 2, 4, 0x20, 1, 0x42, 32, 0x7C, 0x24, 0
+      ])
+  not room.short
+}
+
 /// Folds [code], whose locals are the parameters, [takes] of them, and behind them those of [types]. The code has a
 /// number of its own for each time that a local is taken, and [taken] says which one that is. [effects] says what each
 /// function does to the stack, and [shapes] each signature. [hints] are places in the code, which rise and move with
-/// it. Writes the list of the locals and then the code to [to].
+/// it. Records the resulting storage in [frame]. Writes the list of the locals and then the code to [to].
 export positional fn fold(
   room: &Supplies.Supply,
   code: [u8],
@@ -56,6 +193,7 @@ export positional fn fold(
   effects: [Effect],
   shapes: [Effect],
   hints: &[u32],
+  frame: &Frame,
   to: &Lists.List(u8),
 ) {
   let w = stack(Work)
@@ -75,7 +213,9 @@ export positional fn fold(
     }
   }
   let numbers: &[u32] = room.zeros(takes + length(types))
-  number_locals(&room, takes, types, uses, numbers, &to)
+  let extra = spill(&room, &frame, takes, types, uses, taken, mentions)
+  number_locals(&room, takes, types, uses, numbers, &frame.locals, &to)
+  if extra.bytes != 0 { move_stack(extra, &room, &to, false) }
   let c = stack(Copied)
   for one in mentions {
     c.copy_until(&room, code, one.at, hints, &to)
@@ -87,8 +227,20 @@ export positional fn fold(
     if one.fate != .stays {
       if one.op == .local_get or w.is_single(one) { continue }
     }
-    WebRules.put(&room, &to, if one.fate == .kept then .local_tee else one.op)
-    room.push_leb(&to, numbers[home_of(takes, taken, one.local)] else 0)
+    let op = if one.fate == .kept then .local_tee else one.op
+    let own = home_of(takes, taken, one.local)
+    let place = extra.places[own] else 0
+    if place != 0 {
+      in_memory(extra, &room, &to, op, place)
+    } else {
+      WebRules.put(&room, &to, op)
+      room.push_leb(&to, numbers[own] else 0)
+    }
+  }
+  // WebCode closes the function with a single end, after its one return.
+  if extra.bytes != 0 {
+    c.copy_until(&room, code, clamp(length(code) - 1), hints, &to)
+    move_stack(extra, &room, &to, true)
   }
   c.copy_until(&room, code, clamp(length(code)), hints, &to)
 }
@@ -129,12 +281,13 @@ positional fn number_locals(
   types: [u8],
   uses: [u32],
   numbers: &[u32],
+  locals: &Lists.List(u8),
   to: &Lists.List(u8),
 ) {
   for k in 0..takes { numbers[k] = k else { break } }
   let all = stack(Lists.List(u32))
   for k in 0..length(types) { if (uses[u64(takes) + k] else 0) != 0 { room.push(&all, wrap(u32(takes + k))) } }
-  let short = min(sat(128 - takes), all.count)
+  let short = min(sat(128 - sat(takes + locals.count)), all.count)
   // As many as are named at least so often have short numbers.
   var least: u32 = 1
   while least < greatest(u32) / 2 bound 32 {
@@ -142,8 +295,12 @@ positional fn number_locals(
     least = (least * 2)
   }
   let runs = stack(Lists.List(u8))
-  var next = takes
-  var count: u32 = 0
+  var next: u32 = sat(takes + locals.count)
+  var count = locals.count
+  for type in locals.used() {
+    room.push_leb(&runs, 1)
+    room.push(&runs, type)
+  }
   for is_long in stack([false, true]) {
     for type in stack([WebBytes.Type.i32, .i64, .f32, .v128]) {
       let first = next
@@ -151,6 +308,7 @@ positional fn number_locals(
         let is_own = (types[sat(k - takes)] else 0) == u8(type) and ((uses[k] else 0) < least) == is_long
         if not is_own { continue }
         numbers[k] = next else { break }
+        room.push(&locals, u8(type))
         next = sat(next + 1)
       }
       if next == first { continue }
@@ -274,7 +432,7 @@ positional fn is_folded(code: [u8], taken: [u32], to: [u8]) -> bool {
   let made = stack(Lists.List(u8))
   let types: &[u8] = room.zeros(length(taken))
   for k in 0..length(types) { types[k] = u8(WebBytes.Type.i32) }
-  fold(&room, code, 1, types, taken, [], [], room.zeros(0), &made)
+  fold(&room, code, 1, types, taken, [], [], room.zeros(0), stack(Frame), &made)
   return made.used() == to
 }
 
@@ -299,4 +457,66 @@ example {
   )
   // Nobody reads it.
   is_folded("\u{20}\0\u{21}\u{1}\u{41}\0\u{B}", [1], "\0\u{20}\0\u{1A}\u{41}\0\u{B}")
+}
+
+// A read in a deeper block cannot fold into its write. At full depth six of these nine locals go into 32 bytes,
+// with two new locals to get at them. The header and the count given to the caller must agree.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let code = stack(Lists.List(u8))
+  let types = stack([u8; 9])
+  Views.fill(to = &types, value = u8(WebBytes.Type.i32))
+  let taken = stack([1u32, 2, 3, 4, 5, 6, 7, 8, 9])
+  for n in taken {
+    room.push_all(&code, [0x20, 0, 0x21])
+    room.push_leb(&code, n)
+  }
+  room.push_all(&code, [0x02, 0x40])
+  for n in taken {
+    WebRules.put(&room, &code, .local_get)
+    room.push_leb(&code, n)
+    WebRules.put(&room, &code, .drop)
+  }
+  room.push_all(&code, [0x0B, 0x0B])
+  let made = stack(Lists.List(u8))
+  let frame = stack(Frame(depth = 65536))
+  fold(&room, code.used(), 1, types, taken, [], [], room.zeros(0), &frame, &made)
+  not room.short and frame.bytes == 32 and frame.locals.count == 5
+  let bytes: [u8] = made.used()
+  (bytes[0..7] else "") == stack([3u8, 1, 0x7E, 1, 0x7F, 3, 0x7F])
+  let b = stack(Readers.Reader(rest = bytes[7..] else ""))
+  let one = stack(WebRules.Next)
+  var stores: u32 = 0
+  var loads: u32 = 0
+  while b.rest != "" bound 128 {
+    WebRules.next(&b, &one)
+    if not one.known { return false }
+    if one.op == .i32_store { stores += 1 }
+    if one.op == .i32_load { loads += 1 }
+  }
+  WebBytes.is_whole(&b) and stores == 6 and loads == 6
+}
+
+// The first three locals rely on their initial zero. Even the third, written just after the read, must stay.
+// That leaves only two to move, no saving over the two locals needed to reach them.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let types = stack([u8; 5])
+  Views.fill(to = &types, value = u8(WebBytes.Type.i32))
+  let code = stack([
+    0x20u8, 1, 0x1A, 0x20, 2, 0x1A, 0x20, 3, 0x21, 3, 0x20, 0, 0x21, 4, 0x20, 0, 0x21, 5, 0x02, 0x40, 0x20, 4, 0x1A,
+    0x20, 5, 0x1A, 0x0B, 0x0B
+  ])
+  let made = stack(Lists.List(u8))
+  let frame = stack(Frame(depth = 65536))
+  fold(&room, code, 1, types, [1, 2, 3, 4, 5], [], [], room.zeros(0), &frame, &made)
+  not room.short and frame.bytes == 0 and frame.locals.count == 5
+  let bytes: [u8] = made.used()
+  (bytes[3..] else "") == code
 }

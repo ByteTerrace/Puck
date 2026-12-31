@@ -8,7 +8,6 @@ import Arenas
 import Blueprints
 import CodeTables
 import CommandLine
-import Linked
 import Lists
 import Os
 import Paths
@@ -278,7 +277,7 @@ positional fn wrong_file(m: &Shell.Shell, home: [u8], name: [u8]) -> [u8] {
 export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], name: [u8]) -> u32 {
   let out = m.room.joined([home, "/out/one"])
   let is_good = if name == refusals_part then same_refusals(&m, &wrong, home, out)
-      else if name == table_part then has_page_table(&m, &wrong, out)
+      else if name == table_part then has_page_table(&m, &wrong, out) and same_after_edits(&m, &wrong, out)
       else if name == edits_part then are_told_apart(&m, &wrong, home, m.room.joined([out, "/edits"]))
       else if name == wakes_part then wakes(&m, &wrong, home, out)
       else if name == undone_part then undone(&m, &wrong, home, out)
@@ -354,27 +353,15 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
         let _ = wrong.add(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
         continue
       }
-      // Whether it is admitted is decided by what it is counted with. No code may pass that by more than what the host
-      // takes under split loops, which the count has no part in.
       let table = stack(CodeTables.Table)
       if table_in(&m, folder, first, system, &table)
-          and table.stack <= table.counted + Processors.split_levels_most * Linked.split_stack {
+          and table.processor == Processors.named(system.processor)
+          and length(table.codes) != 0
+          and table.stack <= Processors.stack_most {
         continue
       }
       differ += 1
-      let _ = wrong.add(
-        &m,
-        [
-          name,
-          " takes ",
-          m.room.decimal(table.stack),
-          " bytes of stack for ",
-          system.word,
-          " and is counted with ",
-          m.room.decimal(table.counted),
-          "\n"
-        ],
-      )
+      let _ = wrong.add(&m, [name, " has no valid code table within the stack limit for ", system.word, "\n"])
     }
   }
   if differ != 0 or files.count == 0 { return false }
@@ -382,7 +369,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
     &m,
     [
       m.room.decimal(files.count),
-      " worlds have one plan for Windows, for Linux and for a page, and no code is deeper than what is counted and what split loops may add\n"
+      " worlds have one plan for Windows, for Linux and for a page, with each code table within the stack limit\n"
     ],
   )
   return true
@@ -443,6 +430,8 @@ positional fn has_page_table(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -
   if Shell.is_folder(folder) and not m.remove_all(folder) {
     return wrong.add(&m, ["cannot empty ", folder, "\n"])
   }
+  // `compose` writes there, and the next run takes it away.
+  let _ = m.mark_made(folder)
   let page = systems[2]
   let said = m.room.joined([out, "/afloat/said.txt"])
   let words: [[u8]] = ["compose", source_at, "--platform", page.word, "--out", folder]
@@ -481,6 +470,83 @@ positional fn has_page_table(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -
     tell(&m, ["the table of a page says what its images call, both forms of them and how deep they go together\n"])
   }
   return is_good
+}
+
+// Change one callee, its open depth, then just the binding. A hot compose has to find the same plan and every stack
+// figure as a cold one. Each edit must change the figures, so an empty report cannot pass.
+const sounding = """
+interface Sounding {
+  fn read(n: u32) -> u32 pure
+}
+
+module Shoal implements Sounding
+export fn read(n: u32) -> u32 { return n }
+
+module Deep implements Sounding
+fn dive(n: u32) -> u32 depth 4 bound 64 {
+  let words = stack([u32; 2048])
+  words[n % 2048] = n
+  if n == 0 { return n }
+  let below = dive(n = n - 1)
+  return wrap(below + words[below % 2048])
+}
+export fn read(n: u32) -> u32 { return dive(n = n % 4) }
+
+module Boat
+import Sounding
+state { last: u32 = 0 }
+tick { last = Sounding.read(n = last) }
+
+world sounding {
+  rate 60
+  Deep()
+  Boat()
+  budget { cpu 32 KiB, gpu 0 }
+}
+"""
+
+positional fn revised(m: &Shell.Shell, out: [u8], file_name: [u8], cache: [u8]) -> [u8] {
+  let folder = m.room.joined([out, "/plan"])
+  let said = m.room.joined([out, "/said.txt"])
+  let held = m.shared
+  m.shared = cache
+  let exit = Apart.run_puckc(&m, ["compose", file_name, "--platform", "windows", "--out", folder], said)
+  m.shared = held
+  if exit != 0 { return "" }
+  let lines = stack(Texts.Cursor(rest = m.read(said) else ""))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = "world sounding plan ") { return line }
+  }
+  return ""
+}
+
+positional fn same_after_edits(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -> bool {
+  let folder = m.room.joined([out, "/soundings"])
+  if Shell.is_folder(folder) and not m.remove_all(folder) { return wrong.add(&m, ["cannot empty ", folder, "\n"]) }
+  let path = m.room.joined([folder, "/sounding.puck"])
+  Shell.make_folders(path)
+  let _ = m.mark_made(folder)
+  let hot = m.room.joined([folder, "/hot"])
+  let buffer = replaced(&m, sounding, "2048", "3072")
+  let depth = replaced(&m, buffer, "depth 4", "depth 8")
+  let binding = replaced(&m, depth, "Deep()", "Shoal()")
+  let versions: [[u8]] = [sounding, buffer, depth, binding]
+  var last: [u8] = ""
+  for k in 0..length(versions) {
+    if not m.write(path, versions[k], false) { return wrong.add(&m, ["cannot write ", path, "\n"]) }
+    let warm = revised(&m, folder, path, hot)
+    let cold = revised(&m, folder, path, m.room.joined([folder, "/cold", m.room.decimal(k)]))
+    let at = Texts.find(text = warm, part = ", x64 ") else {
+      return wrong.add(&m, ["no stack figures for sounding\n", (m.read(m.room.joined([folder, "/said.txt"])) else "")])
+    }
+    let figures = warm[at..]
+    if warm != cold or figures == last {
+      return wrong.add(&m, ["stack figures after edit ", m.room.decimal(k), " of sounding\n", warm, "\n", cold, "\n"])
+    }
+    last = figures
+  }
+  return true
 }
 
 // A world that is too much for one processor is so for each, by the same code.

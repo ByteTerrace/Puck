@@ -1,0 +1,277 @@
+/// A stand-in for a server of Git that nobody should trust. At `/git/<what>` it has a repository with one commit, and
+/// sends it as `<what>` says: right, or with something wrong in it that a client has to find before anything of it
+/// shows. It speaks version 2 of the protocol, as much of it as a first fetch needs, and makes the pack byte by byte,
+/// so that each thing in it can be wrong.
+///
+/// What begins with `next` has one more commit behind that one, and sends it alone: it counts on the client to have the
+/// first one. A push it takes as `push-<what>` says.
+raw module GitStand
+import Deflates
+import GitIds
+import GitLines
+import Lists
+import Stands
+import Supplies
+import Texts
+
+/// How the names of all repositories here begin, behind the address of the door.
+export const front = "/git/"
+
+const kind_lines = "application/x-git-upload-pack-"
+
+// An object of the pack.
+struct Object { kind: GitIds.Kind = .none text: [u8] = "" id: GitIds.Id = GitIds.Id() }
+
+// What a repository has, and what its references say.
+struct Shown {
+  objects: Lists.List(Object)
+  // How many of them, from the first one on, it says nothing of.
+  known: u32 = 0
+  first: GitIds.Id = GitIds.Id()
+  main: GitIds.Id = GitIds.Id()
+  tag: GitIds.Id = GitIds.Id()
+}
+
+/// The text of the first commit, which names the tree [tree].
+export positional fn first_commit(room: &Supplies.Supply, tree: [u8]) -> [u8] {
+  return room.joined(stack(["tree ", tree, "\nauthor ", right_one, "committer ", right_one, "\nhello\n"]))
+}
+
+const right_one = "A <a@example.org> 1700000000 +0000\n"
+
+positional fn is_next(what: [u8]) -> bool { return Texts.starts_with(text = what, front = "next") }
+
+positional fn put(t: &Stands.Talk, to: &Shown, kind: GitIds.Kind, parts: [[u8]]) -> GitIds.Id {
+  let j = &Stands.job_of(&t)[0]
+  let text = j.room.joined(parts)
+  let id = GitIds.of(.sha1, kind, text) else GitIds.Id()
+  j.room.push(&to.objects, Object(kind = kind, text = text, id = id))
+  return id
+}
+
+// The bytes of a name, as a tree has them.
+positional fn bytes_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
+  let own = stack([u8; GitIds.most_bytes])
+  GitIds.write(id, .sha1, own)
+  return Stands.job_of(&t)[0].room.copy(own[0..GitIds.bytes_of(.sha1)])
+}
+
+positional fn digits_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
+  return Stands.job_of(&t)[0].room.copy(GitIds.digits(id, .sha1, stack([u8; GitIds.most_digits])))
+}
+
+// Makes the one commit of the repository [what].
+positional fn show(t: &Stands.Talk, to: &Shown, what: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let file = bytes_of(&t, put(&t, &to, .blob, ["hello\n"]))
+  var entry = j.room.joined(["100644 a\0", file])
+  if what == "climbs" { entry = j.room.joined(["100644 ../a\0", file]) }
+  if what == "hook" {
+    let hooks = put(&t, &to, .tree, ["100755 post-checkout\0", file])
+    entry = j.room.joined(["40000 .git\0", bytes_of(&t, hooks)])
+  }
+  if what == "short-name" { entry = j.room.joined(["40000 GIT~1\0", bytes_of(&t, put(&t, &to, .tree, [entry]))]) }
+  if what == "modules" {
+    let text = "[submodule \"a\"]\n\tpath = a\n\turl = -u./run\n"
+    entry = j.room.joined(["100644 .gitmodules\0", bytes_of(&t, put(&t, &to, .blob, [text]))])
+  }
+  if what == "link" { entry = j.room.joined(["120000 .gitmodules\0", file]) }
+  if what == "twins" { entry = j.room.joined([entry, entry]) }
+  let tree = digits_of(&t, put(&t, &to, .tree, [entry]))
+  let who = if what == "sloppy" then "A <a@example.org> 1 0\n" else right_one
+  to.first = put(&t, &to, .commit, ["tree ", tree, "\nauthor ", who, "committer ", who, "\nhello\n"])
+  to.main = to.first
+  if is_next(what) {
+    // `next-all` sends what came before to a client that said where its history ends.
+    to.known = if what == "next-all" or what == "next-alone" then 0 else to.objects.count
+    let parent = digits_of(&t, to.first)
+    let next = bytes_of(&t, put(&t, &to, .blob, ["next\n"]))
+    let more = digits_of(&t, put(&t, &to, .tree, [j.room.joined(["100644 a\0", next])]))
+    to.main = put(
+      &t,
+      &to,
+      .commit,
+      ["tree ", more, "\nparent ", parent, "\nauthor ", who, "committer ", who, "\nnext\n"],
+    )
+    if what == "next-lies" { to.known = to.objects.count }
+    return
+  }
+  if what == "plain" { return }
+  let of = if what == "tag" then "thing" else if what == "tag-of-other" then "tree" else "commit"
+  to.tag = put(&t, &to, .tag, ["object ", digits_of(&t, to.main), "\ntype ", of, "\ntag v1\ntagger ", who, "\nfirst\n"])
+}
+
+// The pack with the objects of [from], but for what [what] has it lack.
+positional fn packed(t: &Stands.Talk, from: &Shown, what: [u8]) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(u8))
+  let lacks: u32 = if what == "lacks-file" then 1 else from.known
+  j.room.push_all(&all, "PACK\0\0\0\u{2}\0\0\0")
+  j.room.push(&all, u8(sat(from.objects.count - lacks) & 0x7F))
+  for i in lacks..from.objects.count {
+    let own = from.objects.used()[i] else { break }
+    // The kind and four bits of the length, and then seven at a time.
+    var rest = length(own.text)
+    if what == "too-long" and own.kind == .blob { rest = 1 << 40 }
+    var byte = (u64(u32(own.kind)) << 4) | (rest & 15)
+    rest = rest >> 4
+    while rest != 0 bound 16 {
+      j.room.push(&all, u8(byte & 0x7F) | 0x80)
+      byte = rest & 0x7F
+      rest = rest >> 7
+    }
+    j.room.push(&all, u8(byte & 0x7F))
+    j.room.push_all(&all, Deflates.zlib(&j.room, own.text))
+  }
+  let sum = GitIds.of_whole(.sha1, all.used())
+  j.room.push_all(&all, bytes_of(&t, sum))
+  if what == "one-bit" {
+    let bytes = &all.used()[20..] else { return "" }
+    if length(bytes) != 0 { bytes[0] = bytes[0] ^ 1 }
+  }
+  if what == "cut" { all.truncate(all.count / 2) }
+  return all.used()
+}
+
+// Answers with [lines], which are in the form of the protocol.
+positional fn answer(t: &Stands.Talk, kind: [u8], lines: &Lists.List(u8)) {
+  let _ = Stands.answer(&t, 200, Stands.job_of(&t)[0].room.joined([kind_lines, kind]), lines.used())
+}
+
+/// Answers what goes to one of the repositories.
+export positional fn repository(t: &Stands.Talk) {
+  let r = stack(Texts.Cursor(rest = t.path))
+  if not r.consume_prefix(front) { return }
+  let what = r.read_part('/')
+  let own = stack(Shown)
+  show(&t, &own, what)
+  if Texts.starts_with(text = what, front = "push-") {
+    takes(&t, &own, what, r.rest)
+  } else if r.rest == "info/refs" {
+    abilities(&t, what)
+  } else if r.rest == "git-upload-pack" {
+    if Texts.find(text = t.body, part = "command=ls-refs") != none {
+      references(&t, &own, what)
+    } else {
+      gives(&t, &own, what)
+    }
+  }
+}
+
+positional fn abilities(t: &Stands.Talk, what: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let to = stack(Lists.List(u8))
+  for line in stack(["version 2\n", "ls-refs=unborn\n", "fetch=shallow\n", "object-format=sha1\n"]) {
+    GitLines.put(&j.room, &to, stack([line]))
+  }
+  if what == "boasts" { for _ in 0..70000 { GitLines.put(&j.room, &to, stack(["x\n"])) } }
+  GitLines.put_flush(&j.room, &to)
+  answer(&t, "advertisement", &to)
+}
+
+positional fn references(t: &Stands.Talk, own: &Shown, what: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let to = stack(Lists.List(u8))
+  let main = digits_of(&t, own.main)
+  let name = if what == "bad-branch" then " refs/heads/../../config" else " refs/heads/main"
+  // `next-alone` stands at a commit that none of its branches has.
+  let head = if what == "next-alone" then " HEAD\n" else " HEAD symref-target:refs/heads/main\n"
+  let branch = if what == "next-alone" then digits_of(&t, own.first) else main
+  GitLines.put(&j.room, &to, stack([main, head]))
+  GitLines.put(&j.room, &to, stack([branch, name, "\n"]))
+  // `main/x` cannot be beside `main`, one called HEAD stands for something else, and nobody has two of one name.
+  let more = if what == "beside" then stack(["refs/heads/main/x", "refs/heads/more"])
+      else if what == "head" or what == "next-head" then stack(["refs/heads/HEAD", "refs/heads/more"])
+      else if what == "twice" or what == "next-twice" then stack(["refs/heads/main", "refs/heads/more"])
+      else if what == "next-more" then stack(["refs/heads/old/x", "refs/heads/more"])
+      else []
+  for one in more { GitLines.put(&j.room, &to, stack([main, " ", one, "\n"])) }
+  if not is_next(what) and what != "plain" {
+    // What it says of the tag is not true where it is `peels`.
+    let peeled = if what == "peels" then digits_of(&t, own.tag) else main
+    GitLines.put(&j.room, &to, stack([digits_of(&t, own.tag), " refs/tags/v1 peeled:", peeled, "\n"]))
+  }
+  GitLines.put_flush(&j.room, &to)
+  answer(&t, "result", &to)
+}
+
+// Says where the history ends, as [what] has it.
+positional fn put_ends(t: &Stands.Talk, own: &Shown, what: [u8], to: &Lists.List(u8)) {
+  let j = &Stands.job_of(&t)[0]
+  let word = if what == "next-cuts" or what == "next-whole" or what == "cuts-tree" or what == "cuts-first"
+      then "shallow "
+      else if what == "next-all" or what == "next-lies" then "unshallow "
+      else ""
+  if word == "" { return }
+  GitLines.put(&j.room, &to, stack(["shallow-info\n"]))
+  let one = if what == "next-cuts" then own.first
+      else if what == "cuts-tree" then (own.objects.used()[1] else Object()).id
+      else own.main
+  GitLines.put(&j.room, &to, stack([word, digits_of(&t, one), "\n"]))
+  GitLines.put_delimiter(&j.room, &to)
+}
+
+positional fn gives(t: &Stands.Talk, own: &Shown, what: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let to = stack(Lists.List(u8))
+  if what == "endless" {
+    // Part after part, and never the pack.
+    for _ in 0..1000 {
+      GitLines.put(&j.room, &to, stack(["acknowledgments\n"]))
+      GitLines.put(&j.room, &to, stack(["NAK\n"]))
+      GitLines.put_delimiter(&j.room, &to)
+    }
+  }
+  if what == "silent" {
+    GitLines.put_flush(&j.room, &to)
+    answer(&t, "result", &to)
+    return
+  }
+  // It sends only what comes before the commits that were asked for.
+  if what == "next-alone" and Texts.find(text = t.body, part = digits_of(&t, own.main)) == none {
+    own.objects.truncate(3)
+  }
+  put_ends(&t, &own, what, &to)
+  GitLines.put(&j.room, &to, stack(["packfile\n"]))
+  if what == "says-no" {
+    GitLines.put(&j.room, &to, stack(["\u{3}", "this server is closed\n"]))
+  } else if what != "empty" {
+    var rest = packed(&t, &own, what)
+    while rest != "" bound 1 << 16 {
+      let count = min(length(rest), 1000)
+      GitLines.put(&j.room, &to, stack(["\u{1}", rest[0..count]]))
+      rest = rest[count..]
+    }
+  }
+  if what != "breaks-off" { GitLines.put_flush(&j.room, &to) }
+  answer(&t, "result", &to)
+}
+
+const kind_push = "application/x-git-receive-pack-"
+
+// Takes a push, and says of it what [what] has it say. It has `main` at the first commit, and nothing goes anywhere.
+positional fn takes(t: &Stands.Talk, own: &Shown, what: [u8], asked: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let to = stack(Lists.List(u8))
+  if asked == "info/refs" {
+    let words = "\0report-status side-band-64k delete-refs ofs-delta object-format=sha1\n"
+    GitLines.put(&j.room, &to, stack(["# service=git-receive-pack\n"]))
+    GitLines.put_flush(&j.room, &to)
+    GitLines.put(&j.room, &to, stack([digits_of(&t, own.first), " refs/heads/main", words]))
+    GitLines.put_flush(&j.room, &to)
+    let _ = Stands.answer(&t, 200, j.room.joined([kind_push, "advertisement"]), to.used())
+    return
+  }
+  let report = stack(Lists.List(u8))
+  if what != "push-silent" {
+    let is_taken = what != "push-unpacks-not"
+    GitLines.put(&j.room, &report, stack(["unpack ", if is_taken then "ok" else "no room", "\n"]))
+    if what == "push-right" { GitLines.put(&j.room, &report, stack(["ok refs/heads/new\n"])) }
+    if what == "push-refuses" { GitLines.put(&j.room, &report, stack(["ng refs/heads/new it is closed\n"])) }
+    if what == "push-other" { GitLines.put(&j.room, &report, stack(["ok refs/heads/other\n"])) }
+    GitLines.put_flush(&j.room, &report)
+    GitLines.put(&j.room, &to, stack(["\u{1}", report.used()]))
+  }
+  GitLines.put_flush(&j.room, &to)
+  let _ = Stands.answer(&t, 200, j.room.joined([kind_push, "result"]), to.used())
+}

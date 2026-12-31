@@ -82,6 +82,7 @@ export positional fn begin(r: &Run, folder: [u8]) -> bool {
 /// Runs all of them.
 export positional fn try_all(r: &Run) {
   try_files(&r)
+  if not r.is_page { try_seen(&r) }
   try_pieces(&r)
   try_folders(&r)
   try_names(&r)
@@ -122,6 +123,29 @@ positional fn try_files(r: &Run) {
   )
   hold(&r, "and then it cannot be removed", not FileSystem.remove(at(&r, "once"), &r.why) and was(&r, .absent))
   hold(&r, "no draft is left", count_of(&r, "") == 3)
+}
+
+// What is told of a file tells it from another one, and from itself with other bytes.
+positional fn try_seen(r: &Run) {
+  let first = stack(Services.Seen)
+  let now = stack(Services.Seen)
+  let how = FileSystem.How()
+  let path = at(&r, "seen")
+  let is_made = FileSystem.write_seen(path, one_text, .stored, how, &first, &r.why)
+  let is_told = is_made and FileSystem.look_at(path, false, &now, &r.why)
+  let is_same = now.number == first.number and now.size == first.size and now.written == first.written
+  hold(&r, "what is told of a new file is what it is", is_told and is_same and first.size == length(one_text))
+  Time.pause(Durations.milliseconds(30))
+  let is_new = FileSystem.renew(path, &r.why) and FileSystem.look_at(path, false, &now, &r.why)
+  hold(&r, "a file that is renewed is a younger one", is_new and now.written > first.written)
+  hold(&r, "and the same one, with its bytes", now.number == first.number and has(&r, "seen", one_text))
+  hold(&r, "none that is not there", not FileSystem.renew(at(&r, "none"), &r.why) and was(&r, .absent))
+  first = now
+  let is_other = FileSystem.write_seen(path, one_text, .visible, how, &now, &r.why)
+  hold(&r, "one in its place is another", is_other and (now.number != first.number or now.written != first.written))
+  hold(&r, "the names in a folder last", FileSystem.store_folder(at(&r, "new"), &r.why))
+  hold(&r, "but not in none", not FileSystem.store_folder(at(&r, "none"), &r.why) and was(&r, .absent))
+  hold(&r, "and it goes", FileSystem.remove(path, &r.why))
 }
 
 // How much lies right in the folder [name].

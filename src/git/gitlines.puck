@@ -1,0 +1,121 @@
+/// The lines in which Git speaks (`gitprotocol-common`): each has its length in front, in four hexadecimal digits, and
+/// the lengths below four are signs.
+///
+/// Reading takes what comes as from a stranger: a line is at most [most_line] bytes long, and a length that is none
+/// ends the talk.
+module GitLines
+import Http
+import Lists
+import Supplies
+import Texts
+import Views
+
+/// The most bytes that one line may have, with its length.
+export const most_line: u32 = 65520
+
+/// What came.
+export enum Kind {
+  line
+  flush          /// `0000`: the end of a message.
+  delimiter      /// `0001`: the end of a part of one.
+  end            /// `0002`: the end of a response.
+  over           /// Nothing comes any more.
+  broken         /// The connection was lost, or it is no line.
+}
+
+/// What is read from.
+export struct Reader {
+  buffer: &[u8]
+  from: u64 = 0
+  to: u64 = 0
+  /// The line that came last, without its length. It stays until the next one.
+  line: [u8] = ""
+  is_over: bool = false
+}
+
+/// The bytes of the buffer that a [Reader] needs.
+export const buffer_bytes: u64 = 1 << 18
+
+/// Begins to read into [buffer], with [first] as what has come already.
+export positional fn begin(r: &Reader, buffer: &[u8], first: [u8]) {
+  r = Reader(buffer = buffer)
+  Views.copy(to = r.buffer, from = first) else { return }
+  r.to = length(first)
+}
+
+// Has [count] bytes be there, from the connection [c].
+positional fn ensure(r: &Reader, c: &Http.Connection, count: u64) -> bool {
+  while r.to - r.from < count bound greatest(u32) else { return false } {
+    if r.is_over { return false }
+    if r.from + count > length(r.buffer) or r.from == r.to {
+      let rest = sat(r.to - r.from)
+      Views.copy_within(items = r.buffer, to = 0, from = r.from, count = rest) else { return false }
+      r.from = 0
+      r.to = rest
+    }
+    let room = r.buffer[r.to..] else { return false }
+    let got = c.read_body(room) else {
+      r.is_over = true
+      return false
+    }
+    if got == 0 {
+      r.is_over = true
+      return false
+    }
+    r.to = min(sat(r.to + got), length(r.buffer))
+  }
+  return true
+}
+
+/// Waits for the next line of the body that comes over [c].
+export positional fn next(r: &Reader, c: &Http.Connection) -> Kind {
+  r.line = ""
+  if not r.ensure(&c, 4) { return if r.from == r.to and c.error == .none then .over else .broken }
+  let head = r.buffer[r.from..r.from + 4] else { return .broken }
+  let count = Texts.parse_hexadecimal(text = head) else { return .broken }
+  if count < 4 {
+    r.from = r.from + 4
+    return if count == 0 then .flush else if count == 1 then .delimiter else if count == 2 then .end else .broken
+  }
+  if count > most_line { return .broken }
+  let whole = u64(count)
+  if not r.ensure(&c, whole) { return .broken }
+  r.line = r.buffer[sat(r.from + 4)..sat(r.from + whole)] else { return .broken }
+  r.from = sat(r.from + whole)
+  return .line
+}
+
+/// Returns the line of [r] without the end of line that most have.
+export positional fn text(r: &Reader) -> [u8] {
+  if not Texts.ends_with(text = r.line, end = "\n") { return r.line }
+  return r.line[0..sat(length(r.line) - 1)]
+}
+
+/// Puts a line with [parts] behind [to].
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
+  var count: u64 = 4
+  for part in parts { count += length(part) }
+  for i in 0..4 { room.push(&to, digit(u32((count >> (12 - 4 * i)) & 15))) }
+  for part in parts { room.push_all(&to, part) }
+}
+
+positional fn digit(value: u32 in 0..=15) -> u8 { return if value < 10 then '0' + u8(value) else 'a' - 10 + u8(value) }
+
+/// Puts the sign `0000` behind [to], or `0001`.
+export positional fn put_flush(room: &Supplies.Supply, to: &Lists.List(u8)) { room.push_all(&to, "0000") }
+export positional fn put_delimiter(room: &Supplies.Supply, to: &Lists.List(u8)) { room.push_all(&to, "0001") }
+
+example {
+  let r = stack(Reader)
+  let c = stack(Http.Connection)
+  r.begin(stack([u8; 64]), "0006a\n0005b000000010002000G")
+  r.is_over = true
+  r.next(&c) == .line and r.text() == "a" and r.next(&c) == .line and r.text() == "b" and r.line == "b"
+  r.next(&c) == .flush and r.next(&c) == .delimiter and r.next(&c) == .end and r.next(&c) == .broken
+  r.begin(stack([u8; 64]), "0009abc")
+  r.is_over = true
+  r.next(&c) == .broken
+  r.begin(stack([u8; 64]), "")
+  r.is_over = true
+  r.next(&c) == .over
+}

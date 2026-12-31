@@ -32,7 +32,11 @@ const most_tables = 65536
 struct Found { kind: [u8; 8] family: [u8; 64] table: [u8; 32] }
 
 // The folders of the store with the files that lead to a code table for this processor, and to a plan.
-fn of_code() -> [u8] { return if Os.system == "web" then "/code/web/" else "/code/x86-64/" }
+fn of_code() -> [u8] {
+  let chip = Release.own_name()
+  if chip == "web" { return "/code/web/" }
+  return if chip == "arm64" then "/code/arm64/" else "/code/x86-64/"
+}
 example { size(State) <= 64 }      // A cell has no more.
 const of_rules = "/rules/"
 
