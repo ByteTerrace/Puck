@@ -105,8 +105,37 @@ with a copy of a cache that its own compiler filled from these sources.
 | `src/std/maths/solver.puck` | 11.68 to 11.85 s | 0.62 to 0.63 s | 23.11 to 23.19 s | 0.69 s | 840 to 188 MiB |
 | `src/std/text/texts.puck` | 0.81 to 0.82 s | 0.82 to 0.83 s | 1.54 s | 1.54 s | 221 to 224 MiB |
 
-Before is slower here than in the table above, 12 s against 7.3 to 7.9 s: the tree has other sources and landings in it, and I did not look
-into which of them it is. A body and a signature gain nothing.
+Before is slower here than in the table above, 12 s against 7.3 to 7.9 s. The next section says why. A body and a signature gain nothing.
+
+A row whose type no module of the reading made is dropped, since a check looks rows up by the number of a type alone. That nothing makes types
+behind the place where the rows are put in was found by a search of the sources, not by a run.
 
 The nine edits from above, one on top of the other: cached and cold say the same, byte for byte and with the same exit code. What each
 read is in [taught](edits/taught), with the rows of all runs.
+
+## Why the same edit became slower: summaries that are made anew
+
+2cddcd5b10 against its parent 0a2acf6a18, a comment at the end of `src/std/collections/supplies.puck` in the sources of 03f1dcaa40, all threads,
+three runs each: 8.11 to 8.22 s before, 12.11 to 12.37 s after, 698 files read by both. Since that commit a module's functions are walked a second time
+where a fact about views came that a walk had asked about. It mends a wrong result, so it is a cost of the check and no slip.
+
+What those walks are, counted by a compiler with counters in it, in a cold check of the compiler's 778 files. The first of two runs:
+
+| | |
+|---|---|
+| walks in all | 48,693 |
+| first walks | 38,184 |
+| again in the first pass, where functions call each other | 2,817 |
+| **second walks, behind the first pass** | **7,692** |
+| of these for a fact that a function of another group added | 5,985 |
+| for a fact that another function of the same group added | 1,068 |
+| for a fact that the function itself added | 374 |
+| for two types that share a bit of `type % 64`, and nothing else | 209 |
+| for a callee that says something else now | 56 |
+| groups of functions made anew | 5,254 |
+| of these that then said something else than before | 373 |
+
+A group with more than one cause counts under the first of: another group's fact, a callee, its own group's, its own, a shared bit. The second run has 250 for
+the shared bit in place of 209, and the rest the same: a type has the number of whoever entered it first. So the bits and the own facts are 8 of 100
+second walks. The large part is that a fact came later than the walk that asked, and 93 of 100 groups then say what they said before. No summary took
+more than two passes. A cold check reads every module twice, so these are the walks of 1,573 summaries. The counters are in no commit.
