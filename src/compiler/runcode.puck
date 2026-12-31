@@ -619,25 +619,27 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
   let first = m.pairs.count
   for n in 0..length(values) {
     let value = values[n]
-    let source = m.places[value] else 0
-    let target = m.places[to + n] else 0
+    let source = m.places[value] else { return false }
+    let target = m.places[to + n] else { return false }
     for w in 0..words_of(type_of(&b, value)) { m.pair(wrap(source + w), wrap(target + w), &from) }
   }
-  let own = m.pairs.used()[first..] else { return false }
-  let count = length(own)
+  let end = m.pairs.count
+  let count = end - first else { return false }
   if count > greatest(u16) { return false }
   wrap(m.turns += 1)
   let written = m.written.used()
   var waiting: u32 = 0
-  for n in 0..count {
-    let one = own[n]
+  // Saving one word can move the list. Take each pair from where it lies now.
+  for n in first..end {
+    let one = &m.pairs.used()[n] else { return false }
     let is_gone = (written[one.from] else 0) == m.turns
     if let at = &written[one.to] { at = m.turns }
     if not is_gone { continue }
     let place: u32 = wrap(greatest(u32) - waiting)
     waiting = wrap(waiting + 1)
-    own[n].from = place
-    if not Growable.push(to = &m.pairs, item = Pair(from = one.from, to = place), from = &from) { m.is_short = true }
+    let source = one.from
+    one.from = place
+    if not Growable.push(to = &m.pairs, item = Pair(from = source, to = place), from = &from) { m.is_short = true }
   }
   if waiting == 0 { return true }
   m.spares = max(m.spares, waiting)
