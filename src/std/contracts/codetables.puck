@@ -34,14 +34,13 @@ export struct Table {
   plan: [u8]           /// The digest of the plan that it is for,
   before: [u8]         /// and that of the table of the plan before, or nothing.
   stack: u64           /// The most bytes of stack that a call takes, in the deepest of its forms.
-  counted: u64         /// The bytes that its world is counted with, whatever the processor (`spec/budget.md` §2).
   codes: [Code]
   blocks: [u32]        /// By block of the plan its code, or [none].
   frames: [Made]
 }
 
 // "PUCKCOD" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'C', 'O', 'D', 1]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'C', 'O', 'D', 2]
 
 positional fn made(p: &Pens.Pen, items: [Made]) -> [Made] {
   return p.list(items = items, each = (it) { Made(target = p.word(it.target), name = p.digest(it.name)) })
@@ -66,7 +65,6 @@ export positional fn pass(p: &Pens.Pen, it: &Table) -> bool {
   it.plan = p.digest(it.plan)
   it.before = p.digest(it.before)
   it.stack = p.long(it.stack)
-  it.counted = p.long(it.counted)
   it.codes = codes(&p, it.codes)
   it.blocks = p.list(items = it.blocks, each = (k) { p.word(k) })
   it.frames = made(&p, it.frames)
@@ -100,6 +98,8 @@ example {
   it.frames = one(&p, Made(target = 1, name = name))
   pass(&p, &it)
   let text = p.text.used()
+  (text[7] else 0) == 2
+  (text[88] else 0) == 1
   let back = stack(Pens.Pen)
   let read = stack(Table)
   back.read(text, &arena.source)
@@ -112,5 +112,8 @@ example {
   // What is cut off is no table.
   if length(text) == 0 { return false }
   back.read(text[0..length(text) - 1], &arena.source)
+  not pass(&back, &read)
+  if let version = &text[7] { version = 0 }
+  back.read(text, &arena.source)
   not pass(&back, &read)
 }

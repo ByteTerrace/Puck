@@ -1,6 +1,6 @@
 // Each function loops and calls the next from inside its loop, seventeen deep, and each of those loops could run on
 // several cores with the host under its steps.
-// puckc compose --out out/own fails "stand 17 deep in each other through calls, and a world may have 16 (BUD07)"
+// puckc compose --out out/own prints "world made plan"
 module Made
 
 state { cells: [u32; 64] }
