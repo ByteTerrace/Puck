@@ -53,3 +53,18 @@ test('a mistake elsewhere is named with its place', async () => {
   assert.deepEqual(tried.blocks, []);
   assert.match(tried.said, /^This text was not tried because of a mistake elsewhere, at src\/std\/maths\/broken\.puck:5 \(T\d+\): \S/);
 });
+
+test('a mistake in the syntax of a test ends what is told, as it ends `puckc check`', async () => {
+  const wrong = new Text(editor, 'src/apart/wrong.puck', 'module Wrong\n\nfn number() -> u32 { return true }\n\nexample { number() == 1 }\n').open();
+  const code = await editor.until('the wrong type', () => wrong.problems()?.find(one => one.code.startsWith('T')));
+  const torn = new Text(editor, 'src/apart/torn.puck', 'module Torn\n\nfn one() -> u32 { return 1 }\n\nexample { one() == }\n').open();
+  await editor.until('the syntax alone', () => wrong.problems()?.length === 0 && torn.problems()?.length > 0);
+  assert.ok(torn.problems().every(one => one.code.startsWith('S')), JSON.stringify(torn.problems()));
+  // Nothing is tried then, and the answer says where the syntax is wrong.
+  const [block] = await wrong.ask('puck/blocks');
+  const tried = await wrong.ask('puck/try', { line: block.range.start.line });
+  assert.deepEqual(tried.failures, []);
+  assert.match(tried.said, /mistake elsewhere, at src\/apart\/torn\.puck:5 \(S\d+\)/);
+  torn.put('== }', '== 1 }');
+  await editor.until('the wrong type again', () => wrong.problems()?.some(one => one.code === code.code));
+});
