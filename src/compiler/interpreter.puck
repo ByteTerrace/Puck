@@ -412,12 +412,6 @@ positional discrete fn clears_buffer(r: &Run, frame: &[u64], one: &Runcode.Code)
 positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) -> bool {
   let sub = Runcode.Other(one.each) else { return false }
   match sub {
-    holds_big {
-      let x = words[one.a] else { return false }
-      let y = words[one.b] else { return false }
-      let z = words[one.c] else { return false }
-      return wrap(x - y) <= z
-    }
     holds_wide {
       let second = pair_at(words, one.b) else { return false }
       let first = pair_at(words, one.a) else { return false }
@@ -489,10 +483,6 @@ positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) ->
     widen {
       let x = words[one.a] else { return false }
       return put_pair(&words, one.to, u128(x))
-    }
-    widen_signed {
-      let x = words[one.a] else { return false }
-      return put_pair(&words, one.to, Integers.u128_of(high = if x >> 63 != 0 then greatest(u64) else 0, low = x))
     }
     add_wide {
       let first = pair_at(words, one.a) else { return false }
@@ -643,23 +633,6 @@ positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) ->
       let first = signed_at(words, one.a) else { return false }
       let second = signed_at(words, one.b) else { return false }
       return put_pair(&words, one.to, wrap(u128(max(first, second))))
-    }
-    add_carry {
-      let x = words[one.a] else { return false }
-      let y = words[one.b] else { return false }
-      let z = words[one.c] else { return false }
-      let all = u128(x) + y + z
-      return put_pair(&words, one.to, all)
-    }
-    subtract_borrow {
-      let x = words[one.a] else { return false }
-      let y = words[one.b] else { return false }
-      let z = words[one.c] else { return false }
-      let less = u128(y) + z
-      let two = &words[one.to..][0..2] else { return false }
-      two[0] = wrap(u64(wrap(x - less)))
-      two[1] = if less > x then 1 else 0
-      return true
     }
     add_fixed {
       let x = words[one.a] else { return false }
@@ -1353,6 +1326,45 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           let bytes = stack([u8; size(u64)])
           store(u64, bytes, frame[one.b & mask])
           frame[one.to & mask] = Crcs.update(state = frame[one.a & mask], data = bytes, kind = .crc32c)
+          wrap(here += 1)
+        }
+        carries {
+          var bit = frame[one.c & mask]
+          for _ in 0..one.many {
+            let part = &code[here & code_mask]
+            let all = u128(frame[part.a & mask]) + frame[part.b & mask] + bit
+            bit = wrap(u64(all >> bits(u64)))
+            frame[part.to & mask] = wrap(u64(all))
+            frame[(u64(part.to) + 1) & mask] = bit
+            wrap(here += 1)
+          }
+        }
+        borrows {
+          var bit = frame[one.c & mask]
+          for _ in 0..one.many {
+            let part = &code[here & code_mask]
+            let x = frame[part.a & mask]
+            let less = u128(frame[part.b & mask]) + bit
+            bit = if less > x then 1 else 0
+            frame[part.to & mask] = wrap(u64(wrap(x - less)))
+            frame[(u64(part.to) + 1) & mask] = bit
+            wrap(here += 1)
+          }
+        }
+        across {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          frame[one.to & mask] = (x >> (one.c & 63)) | wrap(y << (wrap(64u32 - one.c) & 63))
+          wrap(here += 3)
+        }
+        holds_big {
+          if wrap(frame[one.a & mask] - one.number) > frame[one.b & mask] { break }
+          wrap(here += 1)
+        }
+        widen_signed {
+          let x = frame[one.a & mask]
+          frame[one.to & mask] = x
+          frame[(u64(one.to) + 1) & mask] = if x >> 63 != 0 then greatest(u64) else 0
           wrap(here += 1)
         }
         round_pair {

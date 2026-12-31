@@ -163,54 +163,55 @@ export enum How: u8 {
   checksum = 109        /// Continue CRC32C from `x` over the eight bytes of `y`.
   round_pair = 110      /// Bias a signed pair, add the low bit of its shift and shift the sum.
   fields = 111          /// Store a word and two bytes at distances [Code.each] and [Code.many] from it.
-  walk = 112           /// Fill a row through a loop with [Code.many] entries, leaving the last next to run.
+  walk = 112            /// Fill a row through a loop with [Code.many] entries, leaving the last next to run.
+  carries = 113         /// Add [Code.many] pairs of words, passing the high bit to the next pair.
+  borrows = 114         /// Subtract with the previous borrow in the same order.
+  across = 115          /// One word of the pair x, y shifted down by [Code.c].
+  holds_big = 116       /// Claim that wrap(x - [Code.number]) is at most y.
+  widen_signed = 117    /// Put x into two words with its sign.
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
 export enum Other: u8 {
-  holds_big = 0         /// Claims `wrap(x - y) <= words[c]`, when the span exceeds 32 bits.
-  holds_wide = 1        /// The same for 128 bits.
-  divide_signed = 2
-  remainder_signed = 3
-  negate_signed = 4
-  negate_low = 5
-  turn_up = 6
-  turn_down = 7
-  root = 8
-  load_16 = 9
-  store_16 = 10
-  widen = 11            /// Puts 0 behind the word `x`.
-  widen_signed = 12     /// Puts the word `x` into 128 bits with its sign.
-  add_wide = 13
-  subtract_wide = 14
-  add_wide_fits = 15
-  subtract_wide_fits = 16
-  add_wide_signed = 17
-  subtract_wide_signed = 18
-  multiply_wide = 19
-  multiply_wide_signed = 20
-  multiply_wide_cut = 21
-  multiply_wide_fits = 22
-  divide_wide = 23
-  remainder_wide = 24
-  shift_up_wide = 25
-  shift_down_wide = 26
-  shift_down_wide_signed = 27
-  equal_wide = 28
-  unequal_wide = 29
-  less_wide = 30
-  at_most_wide = 31
-  less_wide_signed = 32
-  at_most_wide_signed = 33
-  least_wide = 34
-  greatest_wide = 35
-  least_wide_signed = 36
-  greatest_wide_signed = 37
-  add_carry = 38
-  subtract_borrow = 39
-  add_fixed = 40
-  subtract_fixed = 41
-  multiply_pair_signed = 42
+  holds_wide = 0        /// Claim that the difference of two pairs lies within a third, counting from zero.
+  divide_signed = 1
+  remainder_signed = 2
+  negate_signed = 3
+  negate_low = 4
+  turn_up = 5
+  turn_down = 6
+  root = 7
+  load_16 = 8
+  store_16 = 9
+  widen = 10            /// Puts 0 behind the word `x`.
+  add_wide = 11
+  subtract_wide = 12
+  add_wide_fits = 13
+  subtract_wide_fits = 14
+  add_wide_signed = 15
+  subtract_wide_signed = 16
+  multiply_wide = 17
+  multiply_wide_signed = 18
+  multiply_wide_cut = 19
+  multiply_wide_fits = 20
+  divide_wide = 21
+  remainder_wide = 22
+  shift_up_wide = 23
+  shift_down_wide = 24
+  shift_down_wide_signed = 25
+  equal_wide = 26
+  unequal_wide = 27
+  less_wide = 28
+  at_most_wide = 29
+  less_wide_signed = 30
+  at_most_wide_signed = 31
+  least_wide = 32
+  greatest_wide = 33
+  least_wide_signed = 34
+  greatest_wide_signed = 35
+  add_fixed = 36
+  subtract_fixed = 37
+  multiply_pair_signed = 38
 }
 
 /// An entry. What it does not use is 0.
@@ -290,7 +291,7 @@ export struct Maker {
   steps: Lists.List(Place)
   frame_pool: Lists.List(u64)  // Constants that an entry reads from the frame.
   ro_pool: Lists.List(u64)     // Constants folded into immediates or read only by copies and the reference.
-  seats: &[Seat]      // By value.
+  seats: &[Seat]               // By value.
   written: Lists.List(u32)     // By slot the last of the [turns] in which a pair writes it.
   turns: u32
   marks: &[Mark]               // What becomes the members of the same names in [Function].
@@ -887,11 +888,7 @@ positional fn puts_range(m: &Maker, slot: u32, least: u128, span: u128, k: u64, 
   } else if wide <= greatest(u32) {
     m.put(k, Code(how = .holds, a = x, number = low, c = wrap(u32(wide))), &from)
   } else {
-    m.put(
-      k,
-      Code(how = .other, each = u8(Other.holds_big), a = x, b = m.constant(low, &from), c = m.constant(wide, &from)),
-      &from,
-    )
+    m.put(k, Code(how = .holds_big, a = x, number = low, b = m.constant(wide, &from)), &from)
   }
 }
 
@@ -1002,12 +999,10 @@ positional fn puts_lane(
   if op == .clamp { return a == own and c == own and m.puts_clamp(own, s, k, &from) }
   if op.within(.add_carry, .subtract_borrow) {
     if a != .u64 or c != .u64 { return false }
-    let sub = if op == .add_carry then Other.add_carry else .subtract_borrow
     m.put(
       k,
       Code(
-        how = .other,
-        each = u8(sub),
+        how = if op == .add_carry then .carries else .borrows,
         to = s.to,
         a = m.in_frame(s.x, &from),
         b = m.in_frame(s.y, &from),
@@ -1114,8 +1109,11 @@ positional fn puts_comparison(
 positional fn puts_cut(m: &Maker, a: Kinds.Kind, own: Kinds.Kind, s: Slots, k: u64, from: &Memory.Source) -> bool {
   let x = if a.bytes() == 16 then s.x else m.in_frame(s.x, &from)
   if own.bytes() == 16 {
-    let sub = if a.is_signed() then Other.widen_signed else .widen
-    m.put(k, Code(how = .other, each = u8(sub), to = s.to, a = x), &from)
+    if a.is_signed() {
+      m.put(k, Code(how = .widen_signed, to = s.to, a = x), &from)
+    } else {
+      m.put(k, Code(how = .other, each = u8(Other.widen), to = s.to, a = x), &from)
+    }
     return true
   }
   if own == .bool or own.bytes() == 8 { return false }
@@ -1789,11 +1787,9 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
     if not how.within(.branch, .jump) { code.to = m.resolved(code.to, copy_at, words) }
     let c_is_slot = how == .select
         or how.within(.below_index, .below_load_8)
-        or (how == .other
-            and (code.each == u8(Other.holds_big)
-                or code.each == u8(Other.holds_wide)
-                or code.each == u8(Other.add_carry)
-                or code.each == u8(Other.subtract_borrow)))
+        or how == .carries
+        or how == .borrows
+        or (how == .other and code.each == u8(Other.holds_wide))
     if c_is_slot { code.c = m.resolved(code.c, copy_at, words) }
     if how.within(.branch, .jump) {
       let target = (marks[code.to] else Mark()).entry - 1 else { return false }
@@ -1852,6 +1848,13 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
       }
     }
     if not checks_slots(&code, words) { return false }
+    if how == .carries or how == .borrows {
+      // A chain can start anew at any word. Only the previous high bit may feed the next one.
+      code.many = 1
+      if let next = codes[n + 1] {
+        if next.how == how and next.c == u64(code.to) + 1 { code.many = sat(next.many + 1) }
+      }
+    }
     if how.within(.branch, .move_const) and not routes(&codes, n) { return false }
   }
   return true
@@ -1864,9 +1867,15 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   if how == .move_const or how == .loop or how == .next_always { return code.to < words }
   if how == .or_row { return code.a <= words and code.many <= words - code.a and code.to < words }
   if how == .checksum { return code.a < words and code.b < words and code.to < words }
-  if how == .erase { return code.a < words and code.b < words }
+  if how == .widen_signed { return words >= 2 and code.a < words and code.to < words - 1 }
+  if how == .carries or how == .borrows {
+    return words >= 2 and code.a < words and code.b < words and code.c < words and code.to < words - 1
+  }
+  if how == .erase or how == .holds_big { return code.a < words and code.b < words }
   // Only [groups] may issue these, after the slots of all their entries have been checked.
-  if how.within(.count_marks, .branch_wide) or how == .round_pair or how == .fields or how == .walk { return false }
+  if how.within(.count_marks, .branch_wide) or how == .round_pair or how == .fields or how == .walk or how == .across {
+    return false
+  }
   if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
   if how == .load_row {
     let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
@@ -1903,19 +1912,15 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
 positional fn checks_other(code: &Code, words: u32) -> bool {
   let sub = Other(code.each) else { return false }
   match sub {
-    holds_big { return code.a < words and code.b < words and code.c < words }
     holds_wide { return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.c < words - 1 }
     divide_signed, remainder_signed, turn_up, turn_down, add_fixed, subtract_fixed {
       return code.a < words and code.b < words and code.to < words
     }
     negate_signed, negate_low, root { return code.a < words and code.to < words }
-    load_16, widen, widen_signed { return words >= 2 and code.a < words and code.to < words - 1 }
+    load_16, widen { return words >= 2 and code.a < words and code.to < words - 1 }
     store_16 { return words >= 2 and code.a < words - 1 and code.b < words }
     multiply_wide, multiply_wide_signed {
       return words >= 2 and code.a < words and code.b < words and code.to < words - 1
-    }
-    add_carry, subtract_borrow {
-      return words >= 2 and code.a < words and code.b < words and code.c < words and code.to < words - 1
     }
     equal_wide, unequal_wide, less_wide, at_most_wide, less_wide_signed, at_most_wide_signed {
       return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.to < words
@@ -1947,6 +1952,8 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
       }
     } else if how == .add_low or how == .add_fits {
       if (code[at + 1] else Code()).how == .store_4 { m.groups_walk(&b, at, copy_at) }
+    } else if how == .shift_down_imm {
+      m.across(&b, at)
     } else if how == .store_4 {
       fields(&code, at)
     } else if how == .multiply_fits {
@@ -2333,4 +2340,29 @@ positional fn groups_walk(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
   head.many = wrap(u16(k + 2))
   head.each = wrap(u8(each))
   head.number = high
+}
+
+// Read the two source words before the shift. A live alias of either result still needs the ordinary stores.
+positional fn across(m: &Maker, b: &Pir.Body, at: u64) {
+  let a = m.codes.used()[at..][0..3] else { return }
+  let down = &a[0]
+  let up = &a[1]
+  let join = &a[2]
+  if up.how != .shift_up_imm
+      or join.how != .bits_or
+      or join.a != down.to
+      or join.b != up.to
+      or up.a == down.to
+      or up.to == down.to
+      or up.number != greatest(u64)
+      or down.c == 0
+      or up.c == 0
+      or u64(down.c) + up.c != bits(u64) {
+    return
+  }
+  let end = m.steps.used()[at + 2] else { return }
+  if not m.private_at(&b, at, end.own) or not m.private_at(&b, at + 1, end.own) { return }
+  down.how = .across
+  down.b = up.a
+  down.to = join.to
 }

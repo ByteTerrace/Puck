@@ -1325,3 +1325,90 @@ example {
   to.gives[0] == 3 and to.gives[1] == 3
   both(by_words, [base, 4], 100, &to) and to.stop != .done
 }
+
+// The first two carries are set, the last clears. The fourth step reuses the first carry.
+// A chain may not reuse the previous carry if that step took a different input.
+const limbs: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %flag: bool) -> (u64, u64, u64, bool, u64, bool) effect pure {
+  %zero = const u64 0
+  %x, %cx = add.carry %a, %b, %flag
+  %y, %cy = add.carry %a, %zero, %cx
+  %z, %cz = add.carry %zero, %zero, %cy
+  %w, %cw = add.carry %zero, %zero, %cx
+  return %x, %y, %z, %cz, %w, %cw
+}
+"""
+
+const debts: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %flag: bool) -> (u64, u64, bool) effect pure {
+  %x, %cx = sub.borrow %a, %b, %flag
+  %y, %cy = sub.borrow %b, %b, %cx
+  return %x, %y, %cy
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(limbs, [greatest(u64), 5, 1], 100, &to) and to.how == .carries and to.many == 3 and to.plain == 1
+  to.gives[0] == 5 and to.gives[1] == 0 and to.gives[2] == 1 and to.gives[3] == 0 and to.gives[4] == 1
+  both(debts, [0, greatest(u64), 1], 100, &to) and to.how == .borrows and to.many == 2 and to.plain == 1
+  to.gives[0] == 0 and to.gives[1] == greatest(u64) and to.gives[2] == 1
+  for left in 0..7 { both(limbs, [greatest(u64), 5, 1], left, &to) }
+}
+
+const cross_word: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u64) effect pure {
+  %p = const u64 62
+  %q = const u64 2
+  %x = shr %a, %p
+  %y = shl.wrap %b, %q
+  %z = or %x, %y
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(cross_word, [greatest(u64), 7], 100, &to) and to.how == .across and to.plain == 1
+  to.gives[0] == 31
+  for left in 0..7 { both(cross_word, [1, 2], left, &to) }
+}
+
+const two_shifts: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u64, u64) effect pure {
+  %p = const u64 62
+  %q = const u64 2
+  %x = shr %a, %p
+  %y = shl.wrap %b, %q
+  %z = or %x, %y
+  return %z, %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(two_shifts, [greatest(u64), 7], 100, &to) and to.how == .shift_down_imm
+  to.gives[0] == 31 and to.gives[1] == 3
+}
+
+const full_range: [u8] = """
+module m
+fn @main(%x: i64) -> (i128) effect pure {
+  %v = prove %x, -5000000000, 5000000000
+  %long = convert i128, %v
+  return %long
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(full_range, [5000000000], 100, &to) and to.how == .holds_big and to.plain == 1
+  to.gives[0] == 5000000000
+  to.look = 1
+  both(full_range, [greatest(u64)], 100, &to) and to.how == .widen_signed and to.gives[0] == greatest(u128)
+  refuses(full_range, [5000000001], 0)
+}
