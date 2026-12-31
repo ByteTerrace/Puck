@@ -8,6 +8,7 @@
 module ForkTrials
 import Arenas
 import Bits
+import Interpreter
 import Lists
 import Pir
 import Polishing
@@ -231,6 +232,7 @@ positional fn write(c: &Chain, kind: u32 in 0..8, lie: Lie, seed: u64) {
 }
 
 // So many numbers are tried against one chain: each that it names with those beside it, and these.
+const probe_steps: u64 = 1 << 20
 const more_probes: u32 = 8
 const most_probes: u32 = 3 * most_arms + more_probes
 
@@ -251,19 +253,23 @@ positional fn probe(c: &Chain, nth: u32) -> i128 {
 positional fn probes(c: &Chain, m: &Pir.Module, seed: u64, from: &Arenas.Arena, to: &[u128; most_probes]) -> bool {
   // The same numbers in both runs: the stream begins anew, since both its seed and its place in it say what comes.
   c.chance = SplitMix64.Stream(seed = seed)
-  let memory = stack([u8; 16])
-  let made = stack(RunTrials.Ended)
+  // Each probe calls the same pure function. Keep its code until every number has had a turn.
+  let r = stack(Interpreter.Run)
+  r.module = m
+  if not r.open(from = &from.source) { return false }
   let count = min(3 * c.count + more_probes, most_probes)
   for nth in 0..count {
-    let mark = from.mark()
     let number = probe(&c, nth)
-    let given = stack([low_bits(&c, number), 1000])
-    RunTrials.ran(&m, &memory, given, &from, &made)
-    from.reset(mark)
-    if made.how != .done or made.count != 1 { return false }
-    to[nth] = made.gives[0]
+    let given = r.arguments(2, &from.source) else { return false }
+    given[0] = low_bits(&c, number) else { return false }
+    given[1] = 1000 else { return false }
+    r.left = probe_steps
+    if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return false }
+    let answer = r.handed()
+    if length(answer) != 1 { return false }
+    to[nth] = answer[0]
   }
-  return true
+  return count != 0
 }
 
 // The chain that the inputs say, behind the passes of [stages]. [RunTrials.Came.silent] says that the chain itself did
