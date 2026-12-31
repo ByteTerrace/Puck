@@ -2,8 +2,9 @@
 /// has it, has an emulator boot it, and reads the console of the machine.
 ///
 /// Without `--emulator`, [play] boots the medium directly via [UefiEmulator.boot_folder]. When `--emulator` names a
-/// command, it is invoked with its own words followed by `--arch x86-64 --seconds <seconds> <folder>`. What it writes
-/// to `<folder>-console.txt` is the console, and when it ends the folder holds what the machine wrote to its volume.
+/// command, it is invoked with its own words followed by `--arch <processor> --seconds <seconds> <folder>`. What it
+/// writes to `<folder>-console.txt` is the console, and when it ends the folder holds what the machine wrote to its
+/// volume.
 raw module Booting
 import Checkouts
 import Lists
@@ -24,6 +25,18 @@ export const program_arm64: [u8] = "/BOOTAA64.EFI"
 
 /// The line by which the launcher says that it ended, in front of its code.
 export const ended: [u8] = "puck: ended "
+
+positional fn boot_file(arch: [u8]) -> [u8]? {
+  if arch == "arm64" { return program_arm64 }
+  if arch == "x86-64" { return program_x64 }
+  return none
+}
+
+example {
+  (boot_file("arm64") else "") == "/BOOTAA64.EFI"
+  (boot_file("x86-64") else "") == "/BOOTx64.EFI"
+  boot_file("web") == none
+}
 
 positional fn is_lock(path: [u8]) -> bool {
   return path == "/open" or path == "/running" or path == "/process"
@@ -54,12 +67,13 @@ positional fn copy_all(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
 
 /// Lays out the folder beside the store [root] as a boot medium has it: the launcher [program], its arguments [words]
 /// behind `run` and the store, and the store. Returns the folder, or `none` after saying what cannot be written.
-export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: [u8]) -> [u8]? {
+export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: [u8], arch: [u8]) -> [u8]? {
+  let file = boot_file(arch) else { return none }
   let medium = m.room.joined([root, "-uefi"])
   let folder = m.room.joined([medium, programs])
   if not m.clear(medium) { return none }
   let arguments = m.room.joined(["run ", store, words])
-  if not m.write(m.room.joined([folder, program_x64]), program, false)
+  if not m.write(m.room.joined([folder, file]), program, false)
       or not m.write(m.room.joined([folder, "/arguments.txt"]), arguments, false)
       or not copy_all(&m, root, m.room.joined([medium, store])) {
     let _ = Checkouts.cannot(&m, "write", medium)
@@ -99,13 +113,21 @@ example {
 /// [seconds], in a folder beside the store. [command] is an external emulator with its words, or empty to run
 /// [UefiEmulator.boot_folder] directly. Copies what the machine wrote back into the store, and returns the code that
 /// the launcher ended with.
-export positional fn play(m: &Shell.Shell, command: [u8], root: [u8], program: [u8], words: [u8], seconds: u64) -> u32 {
+export positional fn play(
+  m: &Shell.Shell,
+  command: [u8],
+  root: [u8],
+  program: [u8],
+  words: [u8],
+  seconds: u64,
+  arch: [u8],
+) -> u32 {
   // An emulator has nobody to switch it off.
-  let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"])) else { return 1 }
+  let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"]), arch) else { return 1 }
   let console = m.room.joined([medium, "-console.txt"])
   if not m.remove_files(stack([Shell.Path(text = console)])) { return 1 }
   if command == "" {
-    let code = UefiEmulator.boot_folder(&m, "x86-64", medium, seconds)
+    let code = UefiEmulator.boot_folder(&m, arch, medium, seconds)
     if code != 0 { return code }
   } else {
     let cut = first_position(for c in command where c == ' ') else length(command)
@@ -127,7 +149,16 @@ export positional fn play(m: &Shell.Shell, command: [u8], root: [u8], program: [
       before = c
     }
     if before != ' ' { m.room.push(&own, 0) }
-    let given = m.room.joined([own.used(), "--arch\0x86-64\0--seconds\0", m.room.decimal(seconds), "\0", medium, "\0"])
+    let given = m.room.joined([
+      own.used(),
+      "--arch\0",
+      arch,
+      "\0--seconds\0",
+      m.room.decimal(seconds),
+      "\0",
+      medium,
+      "\0"
+    ])
     let code: u32 = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
     if code == greatest(u32) { return Checkouts.refuse(first = "cannot start `", second = runs, third = "`") }
     if code != 0 { return code }

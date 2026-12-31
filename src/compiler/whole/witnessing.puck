@@ -125,7 +125,8 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let out = m.room.joined([home, "/out/states"])
   if on_uefi {
     m.shared = m.room.joined([out, "/cache"])
-    return compare_on_uefi(&m, home, folders.used(), m.room.joined([out, "/uefi"]), emulator, whole, &wrong)
+    let arch = CommandLines.value(&typed, CommandLine.opt_arch) else "x86-64"
+    return compare_on_uefi(&m, home, folders.used(), m.room.joined([out, "/uefi"]), arch, emulator, whole, &wrong)
   }
   let asked = OneWorld.Asked(reach = if whole then OneWorld.Reach.all else .these, names = names.used())
   if not OneWorld.has_plans(&m, &wrong, home, asked) {
@@ -523,12 +524,13 @@ positional fn compare_on_uefi(
   home: [u8],
   folders: [Shell.Path],
   out: [u8],
+  arch: [u8],
   emulator: [u8],
   whole: bool,
   wrong: &Wrongs.Wrong,
 ) -> u32 {
-  let with_emulator = stack(["--platform", "uefi", "--emulator", emulator])
-  let more: [[u8]] = with_emulator[0..(if emulator == "" then 2 else 4)]
+  let with_emulator = stack(["--platform", "uefi", "--arch", arch, "--emulator", emulator])
+  let more: [[u8]] = with_emulator[0..(if emulator == "" then 4 else 6)]
   let now = stack(Lists.List(Shell.Path))
   var is_whole = true
   for folder in folders {

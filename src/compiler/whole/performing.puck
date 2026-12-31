@@ -39,6 +39,7 @@ import Standing
 import Stores
 import Supplies
 import Systems
+import Processors
 import Texts
 import Worldmaking
 
@@ -190,9 +191,30 @@ example {
 /// The folder of a page that has the host and the node, which no page makes itself ([WebPages]).
 export const shipped: [u8] = "/web"
 
+positional fn cached_host(m: &Shell.Shell, had: [u8]) -> [u8]? {
+  if had == "" { return none }
+  let pen = stack(Pens.Pen)
+  pen.read(had, &m.room.from)
+  let messages = pen.long_text("")
+  let image = pen.long_text("")
+  if not pen.is_whole() or image == "" { return none }
+  tell_cached(&m, "the host", true)
+  Shell.say(messages)
+  return m.room.copy(image)
+}
+
 /// The host of the checkout at [home] as a program of [system], or nothing once it said why there is none.
-export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s: &Standing.Store) -> [u8] {
-  if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
+export positional fn host(
+  m: &Shell.Shell,
+  home: [u8],
+  system: Systems.System,
+  arch: Processors.Processor,
+  s: &Standing.Store,
+) -> [u8] {
+  if system != .uefi {
+    if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
+  }
+  let chip = Processors.names[u32(arch)]
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, home, system, &paths)
   // The host of a page takes its memory by a module of `src/system`, which no line of its files names. The other hosts
@@ -200,19 +222,9 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   if system == .web { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
-  let key = Standing.key(&m, &s, "host", [Systems.word_of(system)], sources.used())
+  let key = Standing.key(&m, &s, "host", [Systems.word_of(system), chip], sources.used())
   let had = Standing.recall(&m, &s, key)
-  if had != "" {
-    let pen = stack(Pens.Pen)
-    pen.read(had, &m.room.from)
-    let messages = pen.long_text("")
-    let image = pen.long_text("")
-    if pen.is_whole() {
-      tell_cached(&m, "the host", true)
-      Shell.say(messages)
-      return m.room.copy(image)
-    }
-  }
+  if let image = cached_host(&m, had) { return image }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
     let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
@@ -221,12 +233,12 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   h.program.lines_known = LineBooks.of(&m)
   for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
-    target = if system == .web then .web else .x64,
+    target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
     system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
     crew = Commands.deep_crew(&m),
   ))
   var program: [u8] = ""
-  Packs.open(&m, &h.cache, s.folder, stack(["host", Systems.word_of(system)]))
+  Packs.open(&m, &h.cache, s.folder, stack(["host", Systems.word_of(system), chip]))
   if Making.make(&h, order) { program = m.room.copy(h.image) }
   Packs.close(&m, &h.cache, "the host")
   tell_cached(&m, "the host", false)
@@ -303,9 +315,13 @@ positional fn plan_key(
   is_staged: bool,
 ) -> [u8] {
   let words = stack([
-    one.name, if one.is_node then "node" else "world",
-    if asked.is_web then "web" else if asked.is_windows then "windows" else "linux",
-    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "", before, table,
+    one.name,
+    if one.is_node then "node" else "world",
+    Assembling.processor(&asked),
+    if asked.is_windows then "windows" else "linux",
+    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "",
+    before,
+    table,
     if is_staged then "stages" else ""
   ])
   return Standing.key(&m, &s, "plan", words, sources)
@@ -417,7 +433,7 @@ positional fn worlds(
   // The node keeps the code of this processor, as the old compiler builds it.
   let asked = stack(Assembling.Asked(
     out = p.root,
-    is_web = system == .web,
+    target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
     is_windows = system == .windows or system == .uefi,
     is_store = true,
     cache = s.folder,
@@ -475,13 +491,15 @@ positional fn node_drawn(
     )
     return ""
   }
-  if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
+  if system != .uefi {
+    if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
+  }
   let sources = stack(Lists.List(Assembling.Source))
   if not node_sources(&m, home, o.headless, system, &sources) { return "" }
   if not takes_software_card(&m, home, system, &o, &sources) { return "" }
   let asked = stack(Assembling.Asked(
     out = p.root,
-    is_web = system == .web,
+    target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
     is_windows = system == .windows or system == .uefi,
     is_store = true,
     cache = s.folder,
@@ -547,7 +565,7 @@ positional fn prepared(
   if not worlds(&m, &s, sources.used(), declares.used(), system, &o, &p, &made) { return false }
   let home = Checkouts.home(&m)
   let plan = node(&m, &s, home, false, system, &p)
-  let program = if plan == "" then "" else host(&m, home, system, &s)
+  let program = if plan == "" then "" else host(&m, home, system, o.arch, &s)
   return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
 
@@ -638,7 +656,7 @@ positional fn play_uefi(
     if Installs.read(to = &r) != .whole {
       return Checkouts.refuse(first = "cannot read the install record of `", second = p.root, third = "`")
     }
-    let medium = Booting.lay_out(&m, p.root, program, counts.used()) else { return 1 }
+    let medium = Booting.lay_out(&m, p.root, program, counts.used(), Processors.names[u32(o.arch)]) else { return 1 }
     return BootServing.serve(
       &m,
       medium,
@@ -649,7 +667,7 @@ positional fn play_uefi(
       clamp(place & 65535, 1, 65535),
     )
   }
-  let ended = Booting.play(&m, o.emulator, p.root, program, counts.used(), seconds)
+  let ended = Booting.play(&m, o.emulator, p.root, program, counts.used(), seconds, Processors.names[u32(o.arch)])
   if ended != 0 { return ended }
   if ticks == 0 and o.replay == "" { return 0 }
   return Stores.report_uefi(&m, &o, &p, names, worlds, &told)
@@ -716,7 +734,7 @@ positional fn play_in(
   let plan = node_drawn(&m, &s, home, &o, o.system, &p)
   if plan == "" { return 1 }
   m.lap("the plan of the node")
-  let program = host(&m, home, o.system, &s)
+  let program = host(&m, home, o.system, o.arch, &s)
   if program == "" { return 1 }
   LineBooks.give(&m)
   let judged = m.cache_judged(0)

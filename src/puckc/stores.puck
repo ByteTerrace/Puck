@@ -348,10 +348,9 @@ export positional fn put_code(
   to: &Lists.List(Shell.Path),
   plan: [u8],
   objects: [u8],
-  system: Systems.System,
+  processor: [u8],
 ) {
   let line = stack(Lists.List(u8))
-  let processor = Processors.names[u32(if system == .web then Processors.Processor.web else .x86_64)]
   let table = table_of(&m, plan, objects, processor)
   m.room.push_all(&line, m.room.joined(["code ", processor, " ", m.room.hex(plan)]))
   put_listed(&m, &line, table, length(object(&m, objects, m.room.hex(table)) else ""))
@@ -486,6 +485,7 @@ export struct Options {
   kept: Lists.List(Given) = Lists.List(memory = [])
   // The system that plays: this one, or a machine with no system that an emulator boots.
   system: Systems.System = Systems.own
+  arch: Processors.Processor = .x86_64
   // The command that boots a folder for such a machine, or nothing for `puckc emulate`.
   emulator: [u8] = ""
   // Where the boot files of such a machine are served and its console is heard, in the place of an emulator.
@@ -874,7 +874,7 @@ export positional fn release(
   if not give_data(&m, &p, o.given.used(), data, system == .web) { return 1 }
   let digest = digest_of(&m, program)
   p.made_of = m.room.joined([m.room.hex(digest[0..min(length(digest), 4)]), " of ", home])
-  if not install(&m, &p, plan, worlds, digest, system) {
+  if not install(&m, &p, plan, worlds, digest, system, o.arch) {
     return Checkouts.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
   return 0
@@ -1108,6 +1108,8 @@ export positional fn read_options(
   let platform = CommandLines.value(&typed, CommandLine.opt_platform_run) else ""
   if platform == "uefi" {
     to.system = .uefi
+    if (CommandLines.value(&typed, CommandLine.opt_arch) else "") == "arm64" { to.arch = .arm64 }
+    to.low = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "baseline"
   } else if platform == "web" {
     to.through = if is_upper then .wide else .web
   } else {
@@ -2026,6 +2028,7 @@ positional fn install(
   worlds: [Made],
   active: [u8],
   system: Systems.System,
+  arch: Processors.Processor,
 ) -> bool {
   let all = stack(Lists.List(u8))
   let none_yet = m.room.hex(zeros)
@@ -2044,8 +2047,9 @@ positional fn install(
     put_listed(&m, &all, one.digest, length(one.plan))
   }
   let codes = stack(Lists.List(Shell.Path))
-  put_code(&m, &codes, node, p.objects, system)
-  for one in worlds { put_code(&m, &codes, one.digest, p.objects, system) }
+  let processor = Processors.names[u32(if system == .web then Processors.Processor.web else arch)]
+  put_code(&m, &codes, node, p.objects, processor)
+  for one in worlds { put_code(&m, &codes, one.digest, p.objects, processor) }
   m.sort_paths(&codes.used())
   for one in codes.used() { m.room.push_all(&all, one.text) }
   let manifest = digest_of(&m, all.used())

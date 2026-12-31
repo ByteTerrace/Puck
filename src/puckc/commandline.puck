@@ -926,13 +926,14 @@ export positional fn with_command(
       details = "Resume from out/run by default. A fault exits with 1. Headless runs print a state summary and save state.txt. Use --platform web for WebAssembly and add --isa upper for wide arithmetic. Use --platform uefi to boot in a UEFI emulator or serve with --at. Native runs use the host unless you request baseline. See spec/console.md for input lines.",
       least = 1,
       options = [
-        opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_run, opt_isa, opt_data,
-        opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay, opt_export,
-        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card, opt_emulator, opt_at,
-        opt_power_off, opt_volume
+        opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_run, opt_arch, opt_isa,
+        opt_data, opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay,
+        opt_export, opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card, opt_emulator,
+        opt_at, opt_power_off, opt_volume
       ],
       notes = [
         noted(opt_isa, upper_on_web),
+        noted(opt_arch, "Requires --platform uefi."),
         noted(opt_emulator, "Requires --platform uefi."),
         noted(opt_at, "Requires --platform uefi."),
         noted(opt_power_off, "Requires --at."),
@@ -1114,8 +1115,8 @@ export positional fn with_command(
       operands = "[<world>...]",
       summary = "Compare world states, replays and live edits across targets.",
       details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations. Use --platform uefi to compare against UEFI.",
-      options = [opt_keep, opt_one, opt_states_part, opt_platform_uefi, opt_emulator],
-      rules = [wants(opt_emulator, opt_platform_uefi)],
+      options = [opt_keep, opt_one, opt_states_part, opt_platform_uefi, opt_arch, opt_emulator],
+      rules = [wants(opt_arch, opt_platform_uefi), wants(opt_emulator, opt_platform_uefi)],
     ))
     return does(command = command, shared = shared)
   }
@@ -1417,7 +1418,7 @@ positional fn run_combinations(name: [u8], parsed: &CommandLines.Parsed) -> Comm
   if is_upper and platform != "web" { return needs(opt_isa, opt_platform) }
   if name == verb_run {
     if platform != "uefi" {
-      for o in stack([opt_emulator, opt_at, opt_power_off, opt_volume]) {
+      for o in stack([opt_arch, opt_emulator, opt_at, opt_power_off, opt_volume]) {
         if CommandLines.given(&parsed, o) { return refused("requires --platform uefi for", o.name) }
       }
     }
@@ -1716,7 +1717,11 @@ example {
   not accepts("run", ["a", "--emulator", "e"])
   not accepts("run", ["a", "--platform", "uefi", "--power-off"])
   not accepts("run", ["a", "--platform", "uefi", "--emulator", "e", "--at", "127.0.0.1:8080"])
+  accepts("run", ["a", "--platform", "uefi", "--arch", "arm64", "--ticks", "3"])
+  not accepts("run", ["a", "--arch", "arm64"])
   accepts("states", ["--platform", "uefi", "stroll"])
+  accepts("states", ["--platform", "uefi", "--arch", "arm64", "stroll"])
+  not accepts("states", ["--arch", "arm64", "stroll"])
   not accepts("states", ["--platform", "uefi", "--keep"])
   accepts("emulate", ["folder", "--arch", "arm64", "--seconds", "30", "--cpu", "cortex-a72"])
   accepts("emulate", ["--netboot", "--out", "out/net", "--secure", "--", "worlds/stroll", "--ticks", "60"])
