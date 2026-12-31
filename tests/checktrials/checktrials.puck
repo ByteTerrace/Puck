@@ -826,8 +826,11 @@ example { two() == 2 }
 const with_two: [u8] = "module User\nimport Other\nfn own() -> u32 { return Other.two() }\nexample { own() == 2 }\n"
 
 // An edit of [with_all] that makes it wrong, and a source [beside] it. Then the source [out], which names one that is
-// wrong and is right itself, is left out, or none is.
-struct Fault { what: [u8] was: [u8] = "" now: [u8] = "" beside: [u8] = "" out: [u8] = "" }
+// wrong and is right itself, is left out, or none is. Or the check [ends] there and judges nobody else.
+struct Fault { what: [u8] was: [u8] = "" now: [u8] = "" beside: [u8] = "" out: [u8] = "" ends: bool = false }
+
+// What a check says that ends at a test whose syntax is wrong, of the three sources of [try_faults].
+const ended_at_syntax: [u8] = "Of the 3 sources to check nothing else was judged, and no test ran\n"
 
 const faults: [Fault] = [
   Fault(what = "a test", was = "two() == 2", now = "three() == 2"),
@@ -840,7 +843,9 @@ const faults: [Fault] = [
     out = "user.puck",
   ),
   Fault(what = "a line with `=>`", was = "n & 7", now = "m & 7", out = "user.puck"),
-  Fault(what = "the syntax of a test", was = "== 2 }", now = "== }", out = "user.puck"),
+  Fault(what = "the syntax of a test", was = "== 2 }", now = "== }", ends = true),
+  Fault(what = "the end of a test", was = "== 2 }", now = "== 2", ends = true),
+  Fault(what = "the syntax of code", was = "return 2", now = "return +", out = "user.puck"),
   // The mistake stands in `User`, which closes it.
   Fault(
     what = "a cycle",
@@ -891,7 +896,10 @@ positional fn try_faults(r: &Run) {
         is_same,
         both,
       )
-      if n != 1 {
+      if fault.ends {
+        let is_all = has(two.text, "other.puck:") and has(two.text, ended_at_syntax) and not has(two.text, "user.puck")
+        hold(&r, "  and it ends there, and says what it did not judge", is_all, two.text)
+      } else if n != 1 {
         let line = room.joined(["leaves out 1 module: ", path(&r, room.joined([folder, "/", fault.out])), "\n"])
         let is_said = if fault.out == "" then not has(two.text, "leaves out") else has(two.text, line)
         let what: [u8] = if fault.out == "" then "  and nobody is left out" else "  and who names it is left out"

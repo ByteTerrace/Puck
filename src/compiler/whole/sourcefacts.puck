@@ -66,10 +66,22 @@ positional fn has_arrow(tree: &Grammar.Tree, whole: Grammar.Node) -> bool {
 /// Whether the byte [at] of the source of [tree] lies in a block with a line with `=>`. The passes use such lines of an
 /// `identity` for all who lead to the module, so those are code, and no other block is.
 export positional fn is_line_at(tree: &Grammar.Tree, at: u32) -> bool {
-  return any(for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+  let id = test_at(&tree, at) else { return false }
+  return has_arrow(&tree, tree.node(id))
+}
+
+/// Whether the byte [at] of the source of [tree] lies in a test of any kind.
+export positional fn is_test_at(tree: &Grammar.Tree, at: u32) -> bool { return test_at(&tree, at) != none }
+
+// The node of the test in which the byte [at] lies. The byte right behind it counts too: that is where the end of a test
+// is missed that nothing closes.
+positional fn test_at(tree: &Grammar.Tree, at: u32) -> u32? {
+  for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    if tree.kind(id) != .Example { continue }
     let span = tree.span(id)
-    tree.kind(id) == .Example and span.start <= at and at < span.end and has_arrow(&tree, tree.node(id))
-  })
+    if span.start <= at and at <= span.end { return id }
+  }
+  return none
 }
 
 /// The facts of the [Files.File] at the address [at], in memory of [room].
