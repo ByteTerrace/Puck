@@ -125,6 +125,7 @@ fn command(start: ptr) -> u32 {
   try_known(&r)
   try_learned(&r)
   try_taught(&r)
+  try_instances(&r)
   try_reached(&r)
   try_bare(&r)
   try_doubled(&r)
@@ -665,6 +666,45 @@ positional fn try_taught(r: &Run) {
   )
   write(&r, "taught/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
   says(&r, "  and a mistake in it that only that one shows is told", words, false, "error E019")
+}
+
+const shelf_of_any: [u8] = """
+raw module Shelf
+import Arenas
+import Supplies
+export struct Rows { arena: Arenas.Arena room: Supplies.Supply one: T } where T in any
+
+"""
+
+const filler_of_one: [u8] = """
+raw module Filler
+import Shelf
+fn is_filled(own: &Shelf.Rows(u8)) -> bool {
+  own.room.open(&own.arena.source)
+  return not own.room.short
+}
+
+"""
+
+// What is learned of one instance of a struct with an open type says nothing of another one. So a verdict falls where the
+// other one is taught, though both have one module and one name.
+positional fn try_instances(r: &Run) {
+  let words = stack(["check", path(&r, "instances"), "--cache-at", path(&r, "instances/kept"), "--cache-report"])
+  let late = edited(&r, edited(&r, reader, "  return had", "  return all[0] else had"), "Shelf.Rows", "Shelf.Rows(u32)")
+  write(&r, "instances/shelf.puck", shelf_of_any)
+  write(&r, "instances/filler.puck", filler_of_one)
+  write(&r, "instances/reader.puck", late)
+  says(
+    &r,
+    "a view that is read late passes where another instance of its struct is filled",
+    words,
+    true,
+    "All checks passed",
+  )
+  write(&r, "instances/filler.puck", edited(&r, filler_of_one, "u8", "u32"))
+  says(&r, "  and is told where its own is filled in place of that", words, false, "error E019")
+  write(&r, "instances/filler.puck", filler_of_one)
+  says(&r, "  and passes again where that is filled as before", words, true, "All checks passed")
 }
 
 // Two programs of one folder, of which the second has the module that teaches the other two something. Each verdict is
