@@ -40,6 +40,14 @@ export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
   return true
 }
 
+/// Whether [proof] is the HMAC of [message] that who has [key] makes. A function of its own also for this: in the frame
+/// of a large caller the check of what becomes of a secret gives up (SEC20).
+export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
+  let own = stack([u8; 32])
+  Hmac.mac_revealed(key, message, &own)
+  return is_same(own, proof)
+}
+
 /// Whether two proofs are the same, in a time that does not tell where they differ.
 export positional fn is_same(a: [u8], b: [u8]) -> bool {
   if length(a) != length(b) { return false }
