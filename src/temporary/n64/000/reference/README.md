@@ -8,7 +8,7 @@ ground is that of [Landscapes](../landscapes.puck).
 
     sh build.sh ../../../../n64-rs-decomp /tmp/reference
     /tmp/reference/reference 400 > reference.txt
-    puckc run $(ls src/rogue/*.puck | grep -v 'flyover\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 11604 --fresh --text "words=400" --export lines=port.txt
+    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'flyover\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 11604 --fresh --text "words=400" --export lines=port.txt
     tr -d '\0' < port.txt | diff - reference.txt
 
 Both ask the same questions, drawn from one word, and write a digest of the answers to each block of them. Where a line
@@ -47,7 +47,7 @@ What differs from the console:
 what comes out. `RS_AUDIT_LEVEL`, `RS_AUDIT_CRAFT` and `RS_PAD_SCRIPT` say what is flown. It needs a dump of the
 cartridge, and the recordings hold parts of it, so neither belongs in this repository.
 
-    puckc run $(ls src/rogue/*.puck | grep -v 'flyover\|trial\|probes\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 4000 --fresh \
+    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'flyover\|trial\|probes\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 4000 --fresh \
       --data ground=ground.bin --data flight=flight.bin --data moves=moves.bin --export lines=lines.txt
 
 flies each step again from the original's state and names every step that ends otherwise. `RS_CHASE=1` has whoever would
@@ -68,9 +68,9 @@ water that it has read. With `RS_VIEWS=<file>` it writes for each fifth picture 
 the ground it draws, how fine, how high, how bright and with which picture, and which models it draws, where and how
 detailed.
 
-    puckc run $(ls src/rogue/*.puck | grep -v 'flyover\|trial\|probes\|replay\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 880 --fresh \
+    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'flyover\|trial\|probes\|replay\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 880 --fresh \
       --data rom=rogue.z64 --text "words=levels" --export lines=lines.txt
-    puckc run $(ls src/rogue/*.puck | grep -v 'flyover\|trial\|probes\|replay\|stock\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 700 --fresh \
+    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'flyover\|trial\|probes\|replay\|stock\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 700 --fresh \
       --data rom=rogue.z64 --text "words=0" --data views=views.bin --export lines=lines.txt
 
 The first writes the same lines as the original, but in another order (`files` and `models` in place of `levels` give
@@ -89,7 +89,7 @@ there too, and where each block of 192 samples is put together. `IJIM_MUSYX_DUMP
 level's own places in an order that this number gives, with some of their values changed, and `RS_EVERY=<number>` makes
 that rarer.
 
-    puckc run $(ls src/rogue/*.puck | grep -v 'flyover\|trial\|probes\|replay\|stock\|vistas\|tours\|playbacks\|recitals\|sorties') \
+    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'flyover\|trial\|probes\|replay\|stock\|vistas\|tours\|playbacks\|recitals\|sorties') \
       --ticks 700 --fresh --data rom=rogue.z64 --data asked=sound.bin --data said=speech.bin --data heard=out.raw \
       --export lines=lines.txt
 
