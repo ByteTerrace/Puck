@@ -118,14 +118,23 @@ export positional fn note(m: &Shell.Shell, n: &Narrowed, h: &Making.Making) {
   for one in n.beside.used() { Making.note_beside(&h, one.path, one.name, one.text, one.is_there) }
 }
 
-/// Adds all of [n] to the program of [h], and reads first what nobody did. The files stay those of [n].
-export positional fn add(m: &Shell.Shell, n: &Narrowed, h: &Making.Making) {
+/// Adds all of [n] to the program of [h], and reads first what nobody did. The files stay those of [n], for programs
+/// behind this one, or with [gives] go with [h], which gives them back as soon as it needs them no more.
+export positional fn add(m: &Shell.Shell, n: &Narrowed, h: &Making.Making, gives: bool) {
   read(&m, &n)
   look_beside(&m, &n)
-  h.program.lends_files = true
+  h.program.lends_files = not gives
   for one in n.sources.used() {
     if one.is_away { Assembling.add_names(&h.program, one) }
         else { Sourcing.add_read(&h.program, m.shown(one.path), one.file, one.is_asked) }
   }
   for one in n.beside.used() { Sourcing.put_beside(&h.program, one.path, one.name, one.text, one.is_there) }
+  if not gives { return }
+  for k in 0..n.sources.count {
+    let one = &n.sources.used()[k] else { break }
+    if one.file == 0 { continue }
+    one.file = 0
+    n.book.trees[k] = 0 else { break }
+  }
+  n.is_read = false
 }

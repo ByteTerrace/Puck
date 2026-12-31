@@ -58,7 +58,9 @@ positional fn link_of(m: &Shell.Shell, typed: &CommandLines.Parsed, is_wide: boo
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   h.program.lines_known = LineBooks.of(&m)
-  let code = linked(&m, &h, &typed, is_wide)
+  let n = stack(Narrowing.Narrowed)
+  let code = linked(&m, &h, &n, &typed, is_wide)
+  Narrowing.close(&m, &n)
   Making.close(&h)
   return code
 }
@@ -68,7 +70,13 @@ positional fn misuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return misused
 }
 
-positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Parsed, is_wide: bool) -> u32 {
+positional fn linked(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  n: &Narrowing.Narrowed,
+  typed: &CommandLines.Parsed,
+  is_wide: bool,
+) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
   let asked = stack(Asked(platform = "", out = ""))
@@ -101,7 +109,6 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))
   for one in sources.used() { if one.is_asked { m.room.push(&files, Shell.Path(text = one.path)) } }
-  let n = stack(Narrowing.Narrowed)
   Narrowing.open(&m, &n, sources.used(), false)
   if is_wide { Narrowing.widen(&m, &n) }
   Narrowing.note(&m, &n, &h)
@@ -123,7 +130,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   h.own.reports = m.reports_cache
   var is_made = Making.takes_whole(&h, order)
   if not is_made {
-    Narrowing.add(&m, &n, &h)
+    Narrowing.add(&m, &n, &h, true)
     is_made = Making.make(&h, order)
   }
   if h.program.lacks_file and not is_wide { return too_narrow }

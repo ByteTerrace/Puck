@@ -114,7 +114,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   h.program.lines_known = LineBooks.of(&m)
   let n = stack(Narrowing.Narrowed)
   Narrowing.open(&m, &n, sources.used(), true)
-  Narrowing.add(&m, &n, &h)
+  Narrowing.add(&m, &n, &h, false)
   let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(
     target = which,
