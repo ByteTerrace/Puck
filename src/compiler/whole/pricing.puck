@@ -279,7 +279,7 @@ export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], fu
   Narrowing.open(&m, &n, sources.used(), true)
   let h = stack(Making.Making)
   if Making.open(&h, &m.system) {
-    Narrowing.add(&m, &n, &h)
+    Narrowing.add(&m, &n, &h, false)
     let order = order_of(&m, m.room.joined([module, ".", function]))
     if Making.steps(&h, order) and Making.lines_hold(&h, order.crew) {
       Making.share_steps(&h)
