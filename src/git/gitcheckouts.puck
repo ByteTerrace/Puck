@@ -448,9 +448,11 @@ positional fn is_beside(c: &Checkout, path: [u8]) -> bool {
 positional fn is_on_disk(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository, one: &File) -> bool {
   if is_there(&w, &r, &one) { return true }
   if not c.has_treats {
-    for file in c.files.used() { c.push_treats(&c.treats, file) }
+    for file in c.files.used() { c.push_treats(&w, &c.treats, file) }
     for entry in w.index.entries.used() {
-      if find(c.files.used(), entry.path) == none { c.push_treats(&c.treats, File(path = entry.path, mode = .link)) }
+      if find(c.files.used(), entry.path) == none {
+        c.push_treats(&w, &c.treats, File(path = entry.path, mode = .link))
+      }
     }
     c.has_treats = true
   }
@@ -565,12 +567,12 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
   let files = c.files.used()
   // How the files are treated is up to the commit that comes, and not to the one that goes.
   let treats = stack(Lists.List(GitWorktrees.Given))
-  for one in files { c.push_treats(&treats, one) }
+  for one in files { c.push_treats(&w, &treats, one) }
   // Where it has no such file, that of the commit that goes counts no more, though it lies there still.
   for i in 0..w.index.entries.count {
     let one = w.index.entries.used()[i] else { break }
     if (c.olds[i] else Old()).goes and find(files, one.path) == none {
-      c.push_treats(&treats, File(path = one.path, mode = .link))
+      c.push_treats(&w, &treats, File(path = one.path, mode = .link))
     }
   }
   c.give(&w, &treats)
@@ -823,16 +825,27 @@ positional fn link_up(
 }
 
 // Notes the file [one] in [to] if it says how others are treated.
-positional fn push_treats(c: &Checkout, to: &Lists.List(GitWorktrees.Given), one: File) {
+positional fn push_treats(c: &Checkout, w: &GitWorktrees.Worktree, to: &Lists.List(GitWorktrees.Given), one: File) {
   let slash = Texts.last_position(one.path, '/') else greatest(u64)
   let folder = if slash == greatest(u64) then "" else one.path[0..=slash]
-  if one.path[length(folder)..] != ".gitattributes" { return }
+  // Once it lies on a disk that takes `A` for `a`, one in capitals is read too. So it holds for its commit from the
+  // start: else the files would come by other rules than they are looked at with.
+  let name = one.path[length(folder)..]
+  let is_one = if w.places.folds then Texts.is_same_word(a = name, b = ".gitattributes") else name == ".gitattributes"
+  if not is_one { return }
   // A link says nothing.
   c.room.push(&to, GitWorktrees.Given(folder = folder, id = if one.mode == .link then GitIds.Id() else one.id))
 }
 
 positional fn give(c: &Checkout, w: &GitWorktrees.Worktree, treats: &Lists.List(GitWorktrees.Given)) {
-  c.room.sort(items = treats.used(), less = (a, b) { Views.is_less(a = a.folder, b = b.folder) })
+  let folds = w.places.folds
+  // Where only the letters of its name change, the old one says nothing beside the new one.
+  c.room.sort(items = treats.used(), less = (a, b) {
+    GitWorktrees.is_ahead(a.folder, b.folder, folds)
+        or (GitIds.is_nothing(b.id)
+            and not GitIds.is_nothing(a.id)
+            and not GitWorktrees.is_ahead(b.folder, a.folder, folds))
+  })
   w.give(treats.used())
 }
 

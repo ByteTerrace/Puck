@@ -11,6 +11,7 @@ raw module Errands
 import Arenas
 import Commands
 import Examining
+import Files
 import Grammar
 import Hosting
 import Letters
@@ -22,6 +23,7 @@ import OpenTexts
 import Os
 import Refactors
 import Remarks
+import Said
 import Renaming
 import Shell
 import Sourcing
@@ -254,18 +256,32 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
     e.said = "The system gives no memory to try this."
     return
   }
-  for one in e.files.used() { Examining.add(&m, &h, one.path, one.text, one.path == e.path) }
+  // As the editor shows it, the program is taken without the tests whose syntax is wrong. A block of a file that has
+  // one is not tried.
+  for one in e.files.used() {
+    let read = u64(Files.read(source = one.text, asked = .tree, by = &m.system))
+    let left = Looks.without_torn_tests(&m.room, read, &m.system)
+    var text = one.text
+    if left.file != 0 {
+      if one.path == e.path {
+        say_torn(&e, one.text, read, left.first)
+        file_at(left.file)[0].arena.close()
+        file_at(read)[0].arena.close()
+        Making.close(&h)
+        return
+      }
+      text = e.room.copy(file_at(left.file)[0].tree.tokens.source)
+      file_at(left.file)[0].arena.close()
+    }
+    if read != 0 { file_at(read)[0].arena.close() }
+    Examining.add(&m, &h, one.path, text, one.path == e.path)
+  }
   let told = stack(Examining.Told)
   // The blocks run as machine code too, as for `puckc check`. The interpreter alone gives up on a long block.
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   let _ = Trapping.open_trials(&host)
-  // Where the syntax of a test is wrong, `puckc check` tries nothing and tells the syntax alone.
-  if Sourcing.torn_tests(&h.program) != "" {
-    Sourcing.end_at_syntax(&h.program)
-  } else {
-    let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
-    Sourcing.settle(&h.program)
-  }
+  let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  Sourcing.settle(&h.program)
   put_told(&h, &e)
   // Only then is a block that nothing is told of one that held.
   let is_tried = told.untried.blocks == 0 and told.unended.blocks == 0
@@ -316,6 +332,25 @@ positional fn below(here: [u8], text: [u8]) -> [u8] {
 
 example {
   below("D:/a", "D:/a/b.puck") == "b.puck" and below("D:/a", "D:/ab.puck") == "D:/ab.puck" and below("", "/b") == "/b"
+}
+
+positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
+}
+
+// Says that no block of the text [text] of [e] was tried, since a test of it does not read: the mistake [said] of the
+// [Files.File] at [read].
+positional fn say_torn(e: &Errand, text: [u8], read: u64, said: Said.Mistake) {
+  let words = file_at(read)[0].words[said.problem.start..] else ""
+  let problem = words[0..said.problem.length] else words
+  e.said = e.room.joined([
+    "This block was not tried, since a test of this text does not read, at line ",
+    e.room.decimal(Texts.position(text, said.start).line),
+    " (",
+    Said.name_of(said.code),
+    "): ",
+    problem
+  ])
 }
 
 // Puts what the check behind [h] told of the text of [e] behind its remarks.

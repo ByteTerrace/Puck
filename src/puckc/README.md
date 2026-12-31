@@ -792,9 +792,11 @@ nothing and serves what is there. Folders of worlds that are not under `worlds` 
 `puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
 
-The line below the text of a page takes `page` too: the compiler of the page then builds the page under `/out/page`,
-itself in it, from the file `tree`, which only that command fetches. It takes minutes and close to all the memory that a
-page has. It builds no host and no node, and takes those of the page it runs in.
+A page holds what a player needs. `puckc page --compiler-sources` puts the compiler's sources in it too, as the file
+`tree`, and the line below the text of such a page takes `page`: the compiler of the page then builds the page under
+`/out/page`, itself in it, with its sources again. Only that command fetches the file. It takes minutes and close to all
+the memory that a page has. It builds no host and no node, and takes those of the page it runs in. A page made without
+the option refuses the command.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
 the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.
