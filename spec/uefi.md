@@ -93,6 +93,10 @@ While they are on, the firmware's timer interrupts the program. A handler of the
 keeps no upper half of a `ymm` register, so the halves live only as long as that firmware is built without VEX code.
 No document promises that.
 
+**ARM64 checks no processor.** The refusal above is that of x86-64 alone. The function that the firmware enters on ARM64
+reads no identification register, so on a processor that lacks an instruction of the code the program stops at that
+instruction with an undefined instruction exception, and says nothing of its own.
+
 ### 3.1 Memory
 
 The launcher stays in boot services. It takes whole pages and zeros them before use. A reservation includes
@@ -148,6 +152,11 @@ Only `--volume` in the image's own load options can ask it to find a writable vo
 nor an HTTP reply can give that permission. The host seeks to the end on every append and flushes logs
 periodically because power can go before a file is closed (UEFI §13.5).
 
+**A power cut can lose a save.** `Os.rename` removes the file at the target before it renames, since the firmware's file
+protocol has no call that puts one file in the place of another. Between the two neither name holds the new entry under
+the target, and the old one is gone. The store counts on a move in one step ([release](release.md)), so it is not to be
+kept on a volume of real hardware until this is mended. In an emulator nothing of value rides on it.
+
 ### 3.9 Network
 
 The launcher can fetch arguments and an update channel. A network boot can use the boot server's address,
@@ -183,6 +192,14 @@ channel over HTTP while receiving UDP console lines on the same port. `puckc emu
 `localhost/uefi-emulator:latest` (OVMF for x86-64, AAVMF for ARM64), and `puckc emulate --netboot --out <dir> -- <run
 args>` runs an HTTP netboot test inside the container. `puckc states --platform uefi` compares final world states
 against `spec/states.txt` and checks moving a store halfway between UEFI and the host in both directions.
+
+`puckc emulate <folder>` only reads the folder. It writes the console, the last picture and what the volume held at the
+end into `<folder>-emulated`, a folder that it makes. It ends with 0 only if the console shows a guest that ended well:
+`puck: ended 0`, or the verdict of a trial. With `--netboot` the checkout and `puckc` are read-only, `--out` alone is
+written, and `--disk` takes a regular file, which the guest cannot change. A container has a name, a limit of time,
+memory and cores, and is removed by its name when the command is done with it. A console or serial log ends at 16 MiB,
+and a run whose log was cut fails. A disk without room for the run is refused. `states --platform uefi` boots nothing
+more after the first boot that fails, or after three hours.
 With `states --platform uefi stroll --emulator out/no-firmware` and no such file, the command must say
 `stroll did not play to its end on UEFI` and exit 1, including when it writes its cache on exit.
 Use `--arch arm64` on `states` to run those checks on ARM64. In the emulator, x86-64 with the host CPU uses KVM.
