@@ -96,6 +96,7 @@ fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, 
     last = if tried then r.tried[..] else r.manifest[..],
     sequence = if tried then r.tried_sequence else r.sequence,
     pinned = "",
+    unpinned = false,
     m = &m,
   )
   if verdict != .none and verdict != .known { say_verdict(verdict = verdict, after = goes_on) }
@@ -153,7 +154,7 @@ fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [
     // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
     // yet harms nobody.
     let worlds = stack(Installs.List)
-    if not give_worlds(text = text, after = goes_on, to = &worlds) {
+    if not give_worlds(text = text, seed = none, after = goes_on, to = &worlds) {
       return true
     }
     worlds.drop()
@@ -240,17 +241,17 @@ example {
 }
 
 /// Lists the worlds of the index that run by themselves into [to], once each world family listed in manifest [text] has
-/// one there. Makes those that are missing. Existing worlds keep their random nonces. Return the pages with
+/// one there. Makes those that are missing. Only new worlds take [seed] if given. Return the pages with
 /// [Installs.drop]. First ends the last save, which can have been cut short. Logs the refusal with [after] appended and
 /// returns `false` if the index cannot be read or changed or if [Os.random] fails.
-export fn give_worlds(text: [u8], after: [u8], to: &Installs.List) -> bool {
+export fn give_worlds(text: [u8], seed: u128?, after: [u8], to: &Installs.List) -> bool {
   let ended = Installs.finish_round(keeps = false)
   if ended != .whole {
     let _ = Installs.refuse_index(found = ended, name = &to.name)
     return false
   }
   if not list(to = &to) { return false }
-  if give(worlds = to.worlds, text = text, after = after, make = false) { return true }
+  if give(worlds = to.worlds, text = text, after = after, make = false, seed = seed) { return true }
   // Another copy of the game can start at the same time, and only one may make the world of a family: look again under
   // the lock.
   to.drop()
@@ -259,7 +260,7 @@ export fn give_worlds(text: [u8], after: [u8], to: &Installs.List) -> bool {
     Installs.refuse_world(consequence = after)
     return false
   }
-  let given = list(to = &to) and give(worlds = to.worlds, text = text, after = after, make = true)
+  let given = list(to = &to) and give(worlds = to.worlds, text = text, after = after, make = true, seed = seed)
   Os.close(file = lock)
   to.drop()
   return given and list(to = &to)
@@ -274,7 +275,7 @@ fn list(to: &Installs.List) -> bool {
 
 // Returns true if each world family of the manifest text has a world in worlds, or is given one, which only
 // make allows.
-fn give(worlds: [Installs.World], text: [u8], after: [u8], make: bool) -> bool {
+fn give(worlds: [Installs.World], text: [u8], after: [u8], make: bool, seed: u128?) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   let plan = stack([u8; 32])
   while true bound ChannelDownloads.text_most {
@@ -282,16 +283,18 @@ fn give(worlds: [Installs.World], text: [u8], after: [u8], make: bool) -> bool {
     let family = stack([u8; 64])
     Views.copy(to = family, from = name) else { return false }
     let there = any(for i in 0..length(worlds) { worlds[i].identity.family == family })
-    if not there and not (make and make_world(family = family, after = after)) { return false }
+    if not there and not (make and make_world(family = family, after = after, seed = seed)) { return false }
   }
   return true
 }
 
-fn make_world(family: [u8; 64], after: [u8]) -> bool {
+fn make_world(family: [u8; 64], after: [u8], seed: u128?) -> bool {
   let born = stack(Installs.World)
   Heads.federation(to = born.identity.federation)
   born.identity.family = family
-  if not Os.random(to = born.identity.nonce) {
+  if let given = seed {
+    Views.write_number(born.identity.nonce, 0, size(u128), given)
+  } else if not Os.random(to = born.identity.nonce) {
     refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
     return false
   }
@@ -303,7 +306,7 @@ fn make_world(family: [u8; 64], after: [u8]) -> bool {
 /// Performs a first install by fetching and verifying the [channel] head against the embedded root key and pinned host
 /// digest [own]. Writes the install record only if the head is accepted; returns `false` after logging any refusal.
 /// Succeeds idempotently if the store already holds the exact same untouched install.
-export fn install(channel: [u8], own: [u8; 32]) -> bool {
+export fn install(channel: [u8], own: [u8; 32], pinned: bool) -> bool {
   let head = stack(Texts.Cursor)
   let code = get_head(channel = channel, known = "", head = &head)
   if code != .got {
@@ -321,13 +324,15 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
     head = head.rest,
     last = stack([u8; 32]),
     sequence = 0,
-    pinned = own,
+    pinned = if pinned then own[..] else "",
+    unpinned = not pinned,
     m = &m,
   )
   if verdict != .none {
     say_verdict(verdict = verdict, after = "\n")
     return false
   }
+  if length(m.signed) == 0 { Terminal.say(text = "puck: using an unsigned trial from the boot server\n") }
   let r = stack(Installs.Record)
   // Neither is longer: the command line asked both for their form.
   Views.copy(to = r.channel, from = channel) else { return false }

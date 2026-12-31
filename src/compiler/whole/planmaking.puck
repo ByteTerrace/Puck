@@ -24,7 +24,11 @@ import Systems
 
 /// Does `puckc compose` with the words behind its name. Returns the exit code.
 export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let asked = stack(Assembling.Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
+  let asked = stack(Assembling.Asked(
+    out = "out",
+    target = if Systems.own == .web then .web else .x64_wide,
+    is_windows = Systems.own == .windows,
+  ))
   Assembling.take_target(&typed, &asked)
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)

@@ -73,9 +73,8 @@ const first_bytes: u64 = 1 << 24
 
 export struct Order {
   target: Targets.Which = .x64
-  windows: bool = true           /// Which system starts a program.
-  window: bool = false           /// Whether that has windows of its own and no console.
-  returns: bool = false          /// Whether it returns to who started it, as an application of UEFI does.
+  system: Linked.System = .windows  /// Which system starts a program (ignored for WebAssembly).
+  window: bool = false              /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports.
   shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
@@ -491,9 +490,10 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push_all(&all, "made")
   h.room.push_all(&all, digest)
   h.room.push(&all, u8(order.target))
+  h.room.push(&all, u8(order.system))
   for one in stack([
-    order.windows, order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers,
-    order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials
+    order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers, order.runs_here,
+    order.workloads, order.tells, order.lines, order.checks_trials
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -617,7 +617,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not h.press.open(order.target, order.windows, order.returns, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -658,7 +658,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
-  if not h.press.open(order.target, order.windows, order.returns, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -959,14 +959,14 @@ positional fn begins(order: Order) -> [u8] { return if order.examples then runne
 
 // Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
 positional fn deepens(order: Order) -> bool {
-  return not order.windows and not order.returns and Targets.row(order.target).way != .module
+  return order.system == .linux and Targets.row(order.target).way != .module
 }
 
-// Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64 and
-// the web have none.
+// Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64,
+// UEFI and the web have none.
 positional fn may_hear(order: Order) -> bool {
   let row = Targets.row(order.target)
-  if order.examples or order.workloads or order.is_library or order.runs_here or order.returns { return false }
+  if order.examples or order.workloads or order.is_library or order.runs_here or order.system == .uefi { return false }
   return row.way != .module and row.chip == .x64
 }
 
@@ -980,7 +980,8 @@ positional fn unheard(h: &Making, order: Order, asked: Asked) -> [u8] {
     return "`StopWords` names a module of `src/std` that the handler of stops is made of. Rename your module"
   }
   if asked.hear != 0 { return "" }
-  return if order.windows then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
+  return if order.system == .windows
+      then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
       else "a program says why it stops by `src/system/linux/stops.puck`. Include that file"
 }
 
@@ -1274,7 +1275,7 @@ positional fn merged_behind(
   if is_guarded(order) {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
-    Guarding.put(&room, &text, order.windows, older, newer, first)
+    Guarding.put(&room, &text, order.system == .windows, older, newer, first)
   }
   let behind = stack(Pir.Module)
   if not PirText.read(source = text.used(), to = &behind, told = &told, from = &room.from) { return false }

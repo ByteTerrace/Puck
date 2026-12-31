@@ -14,12 +14,15 @@ import CommandLines
 import Arenas
 import Assembling
 import Blueprints
+import BootServing
+import Booting
 import CardTimes
 import Checkouts
 import CommandLine
 import Commands
 import Consoling
 import Descriptions
+import Installs
 import JsonSupplies
 import LineBooks
 import LineChannel
@@ -32,11 +35,13 @@ import Packs
 import Paths
 import Pens
 import ReplayFiles
+import RunRecords
 import Shell
 import Standing
 import Stores
 import Supplies
 import Systems
+import Processors
 import Texts
 import Worldmaking
 
@@ -157,9 +162,10 @@ positional fn takes_software_card(
   return false
 }
 
-// The card on the processors draws with stages that are machine code, which a world of a run is made with only for it.
+// The card on the processors draws with stages that are machine code, which a world of a run is made with only for it
+// or for a UEFI machine, which has that card alone.
 positional fn aims_card(o: &Stores.Options, order: &Worldmaking.Order) {
-  if o.software { order.stages = true }
+  if o.software or o.system == .uefi { order.stages = true }
 }
 
 // What the options say of the card reaches the node and the worlds of a run.
@@ -187,9 +193,72 @@ example {
 /// The folder of a page that has the host and the node, which no page makes itself ([WebPages]).
 export const shipped: [u8] = "/web"
 
+positional fn cached_host(m: &Shell.Shell, had: [u8]) -> [u8]? {
+  if had == "" { return none }
+  let pen = stack(Pens.Pen)
+  pen.read(had, &m.room.from)
+  let messages = pen.long_text("")
+  let image = pen.long_text("")
+  if not pen.is_whole() or image == "" { return none }
+  tell_cached(&m, "the host", true)
+  Shell.say(messages)
+  return m.room.copy(image)
+}
+
+positional fn remember_host(m: &Shell.Shell, s: &Standing.Store, key: [u8], messages: [u8], program: [u8]) {
+  let pen = stack(Pens.Pen)
+  pen.write(&m.room.from)
+  let _ = pen.long_text(messages)
+  let _ = pen.long_text(program)
+  if pen.is_whole() { Standing.keep(&m, &s, key, pen.text.used(), 0) }
+}
+
+positional fn compile_host(
+  m: &Shell.Shell,
+  s: &Standing.Store,
+  system: Systems.System,
+  arch: Processors.Processor,
+  sources: [Assembling.Source],
+  key: [u8],
+) -> [u8] {
+  let chip = Processors.names[u32(arch)]
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
+    return ""
+  }
+  h.program.lines_known = LineBooks.of(&m)
+  for one in sources { Making.add(&h, one.path, one.text, one.is_asked) }
+  let order = stack(Making.Order(
+    target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
+    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    crew = Commands.deep_crew(&m),
+  ))
+  var program: [u8] = ""
+  Packs.open(&m, &h.cache, s.folder, stack(["host", Systems.word_of(system), chip]))
+  if Making.make(&h, order) { program = m.room.copy(h.image) }
+  Packs.close(&m, &h.cache, "the host")
+  tell_cached(&m, "the host", false)
+  Shell.say(h.program.messages.used())
+  if program != "" {
+    remember_host(&m, &s, key, h.program.messages.used(), program)
+  }
+  Making.close(&h)
+  return program
+}
+
 /// The host of the checkout at [home] as a program of [system], or nothing once it said why there is none.
-export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s: &Standing.Store) -> [u8] {
-  if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
+export positional fn host(
+  m: &Shell.Shell,
+  s: &Standing.Store,
+  home: [u8],
+  system: Systems.System,
+  arch: Processors.Processor,
+) -> [u8] {
+  if system != .uefi {
+    if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
+  }
+  let chip = Processors.names[u32(arch)]
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, home, system, &paths)
   // The host of a page takes its memory by a module of `src/system`, which no line of its files names. The other hosts
@@ -197,51 +266,10 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   if system == .web { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
-  let n = stack(Narrowing.Narrowed)
-  Narrowing.open(&m, &n, sources.used(), false)
-  let key = Standing.key(&m, &s, "host", [Systems.word_of(system)], n.sources.used())
+  let key = Standing.key(&m, &s, "host", [Systems.word_of(system), chip], sources.used())
   let had = Standing.recall(&m, &s, key)
-  if had != "" {
-    let pen = stack(Pens.Pen)
-    pen.read(had, &m.room.from)
-    let messages = pen.long_text("")
-    let image = pen.long_text("")
-    if pen.is_whole() {
-      tell_cached(&m, "the host", true)
-      Shell.say(messages)
-      return m.room.copy(image)
-    }
-  }
-  let h = stack(Making.Making)
-  if not Making.open(&h, &m.system) {
-    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
-    return ""
-  }
-  h.program.lines_known = LineBooks.of(&m)
-  Narrowing.read(&m, &n)
-  for one in n.sources.used() {
-    if one.is_away { Assembling.add_names(&h.program, one) } else { Making.add(&h, one.path, one.text, one.is_asked) }
-  }
-  let order = stack(Making.Order(
-    target = if system == .web then .web else .x64,
-    windows = system == .windows,
-    crew = Commands.deep_crew(&m),
-  ))
-  var program: [u8] = ""
-  Packs.open(&m, &h.cache, s.folder, stack(["host", Systems.word_of(system)]))
-  if Making.make(&h, order) { program = m.room.copy(h.image) }
-  Packs.close(&m, &h.cache, "the host")
-  tell_cached(&m, "the host", false)
-  Shell.say(h.program.messages.used())
-  if program != "" {
-    let pen = stack(Pens.Pen)
-    pen.write(&m.room.from)
-    let _ = pen.long_text(h.program.messages.used())
-    let _ = pen.long_text(program)
-    if pen.is_whole() { Standing.keep(&m, &s, key, pen.text.used(), 0) }
-  }
-  Making.close(&h)
-  return program
+  if let image = cached_host(&m, had) { return image }
+  return compile_host(&m, &s, system, arch, sources.used(), key)
 }
 
 // With `--cache-report`, says whether [what] was taken from the cache or made.
@@ -306,9 +334,13 @@ positional fn plan_key(
   is_staged: bool,
 ) -> [u8] {
   let words = stack([
-    one.name, if one.is_node then "node" else "world",
-    if asked.is_web then "web" else if asked.is_windows then "windows" else "linux",
-    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "", before, table,
+    one.name,
+    if one.is_node then "node" else "world",
+    Assembling.processor(&asked),
+    if asked.is_windows then "windows" else "linux",
+    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "",
+    before,
+    table,
     if is_staged then "stages" else ""
   ])
   return Standing.key(&m, &s, "plan", words, sources)
@@ -427,8 +459,8 @@ positional fn worlds(
   // The node keeps the code of this processor, as the old compiler builds it.
   let asked = stack(Assembling.Asked(
     out = p.root,
-    is_web = system == .web,
-    is_windows = system == .windows,
+    target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
+    is_windows = system == .windows or system == .uefi,
     is_store = true,
     cache = s.folder,
   ))
@@ -485,14 +517,16 @@ positional fn node_drawn(
     )
     return ""
   }
-  if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
+  if system != .uefi {
+    if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
+  }
   let sources = stack(Lists.List(Assembling.Source))
   if not node_sources(&m, home, o.headless, system, &sources) { return "" }
   if not takes_software_card(&m, home, system, &o, &sources) { return "" }
   let asked = stack(Assembling.Asked(
     out = p.root,
-    is_web = system == .web,
-    is_windows = system == .windows,
+    target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
+    is_windows = system == .windows or system == .uefi,
     is_store = true,
     cache = s.folder,
   ))
@@ -562,7 +596,7 @@ positional fn prepared(
   if not are_made { return false }
   let home = Checkouts.home(&m)
   let plan = node(&m, &s, home, false, system, &p)
-  let program = if plan == "" then "" else host(&m, home, system, &s)
+  let program = if plan == "" then "" else host(&m, &s, home, system, o.arch)
   return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
 
@@ -600,6 +634,82 @@ positional fn say_plans(m: &Shell.Shell, worlds: [Stores.Made]) {
   for one in worlds {
     Shell.say(m.room.joined(["world ", one.name, " plan ", m.room.hex(one.digest), "\n"]))
   }
+}
+
+// Plays or serves the store of [p] on UEFI firmware (`spec/uefi.md` §5).
+positional fn play_uefi(
+  m: &Shell.Shell,
+  o: &Stores.Options,
+  p: &Stores.Play,
+  names: [Shell.Path],
+  worlds: [Stores.Made],
+  program: [u8],
+  told: &Lists.List(u8),
+  keeps: bool,
+) -> u32 {
+  if not o.quiet {
+    Shell.say("seed ")
+    Shell.say(Stores.without_zeros(p.seed))
+    Shell.say(", host ")
+    Shell.say(p.made_of)
+    Shell.say(", store ")
+    Shell.say(p.root)
+    Shell.say(if p.goes_on then " (resuming from save, --fresh discards it)\n" else "\n")
+  }
+  let records = m.room.joined([p.root, RunRecords.file])
+  // The one file of the store that this command writes anew each time.
+  Shell.remove(records)
+  let counts = stack(Lists.List(u8))
+  var ticks = o.ticks
+  if o.replay != "" {
+    let name = m.room.hex(Stores.digest_of(&m, o.bytes))
+    let file = m.room.joined([p.root, "/saves/", name])
+    Shell.make_folders(m.room.joined([p.root, "/saves/"]))
+    if not m.write(file, o.bytes, false) { return Checkouts.cannot(&m, "write", file) }
+    m.room.push_all(&counts, m.room.joined([" --replay ", name]))
+    if o.headless and ticks == 0 { ticks = ReplayFiles.tick_most }
+  }
+  if ticks != 0 { m.room.push_all(&counts, m.room.joined([" --ticks ", m.room.decimal(ticks)])) }
+  if o.frames != 0 { m.room.push_all(&counts, m.room.joined([" --frames ", m.room.decimal(o.frames)])) }
+  if m.most != 0 { m.room.push_all(&counts, m.room.joined([" --cores ", m.room.decimal(m.most)])) }
+  if o.low { m.room.push_all(&counts, " --isa baseline") }
+  if o.beside { m.room.push_all(&counts, " --split-screen") }
+  if o.devices == "none" { m.room.push_all(&counts, " --devices none") }
+  if o.twice { m.room.push_all(&counts, " --verify-replay") }
+  if o.record { m.room.push_all(&counts, " --record") }
+  if o.network { m.room.push_all(&counts, " --network") }
+  // A machine that counts ticks runs them as fast as it can. One that counts nothing plays until told to end.
+  let total = sat(ticks + o.frames)
+  let seconds: u64 = if total == 0 then 86400 else sat(120 + total / 50)
+  if o.at != "" {
+    let place = BootServing.place_of(o.at) else {
+      return Checkouts.refuse(first = "`--at` takes `a.b.c.d:port`, and not `", second = o.at, third = "`")
+    }
+    // Until the owner allows his network, nothing but this machine is served (`spec/uefi.md` §5).
+    if place >> 16 != 0x7F000001 {
+      return Checkouts.refuse(first = "`--at` serves at 127.0.0.1 only, and not at `", second = o.at, third = "`")
+    }
+    // The store of such a machine is its own, so its worlds are made there with this run's seed.
+    m.room.push_all(&counts, m.room.joined([" --seed ", p.seed]))
+    if o.powers_off { m.room.push_all(&counts, " --power-off") }
+    let r = stack(Installs.Record)
+    if Installs.read(to = &r) != .whole {
+      return Checkouts.refuse(first = "cannot read the install record of `", second = p.root, third = "`")
+    }
+    let medium = Booting.lay_out(&m, p.root, program, counts.used(), Processors.names[u32(o.arch)]) else { return 1 }
+    return BootServing.serve(
+      &m,
+      medium,
+      p.objects,
+      m.room.hex(r.manifest),
+      o.volume,
+      wrap(u32(place >> 16)),
+      clamp(place & 65535, 1, 65535),
+    )
+  }
+  let ended = Booting.play(&m, o.emulator, p.root, program, counts.used(), seconds, Processors.names[u32(o.arch)])
+  if ended != 0 { return ended }
+  return Stores.report_uefi(&m, &o, &p, names, worlds, &told, keeps)
 }
 
 // Does the run with what stays of it however it ends.
@@ -658,24 +768,28 @@ positional fn play_in(
   if not takes_over(&m, p.root, saved.used()) { return 1 }
   m.lap("the store")
   let made = stack(Made)
-  let are_made = worlds(&m, &s, &n, declares.used(), Systems.own, &o, &p, &made)
+  let are_made = worlds(&m, &s, &n, declares.used(), o.system, &o, &p, &made)
   Narrowing.close(&m, &n)
   if not are_made { return 1 }
   m.lap("the plans of the worlds")
-  let plan = node_drawn(&m, &s, home, &o, Systems.own, &p)
+  let plan = node_drawn(&m, &s, home, &o, o.system, &p)
   if plan == "" { return 1 }
   m.lap("the plan of the node")
-  let program = host(&m, home, Systems.own, &s)
+  let program = host(&m, &s, home, o.system, o.arch)
   if program == "" { return 1 }
   LineBooks.give(&m)
   let judged = m.cache_judged(0)
   if judged != 0 { return judged }
   m.lap("the host")
-  let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), Systems.own)
+  let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), o.system)
   if released != 0 { return released }
   if replay.count != 0 and not Stores.fits(&m, &o, &p, &replay, names.used(), made.worlds.used()) { return 2 }
   let noted = m.room.joined([p.root, Consoling.sources_name])
   if not Descriptions.note_sources(&m, noted, paths.used()) { return Checkouts.cannot(&m, "write", noted) }
+  let is_kept = o.kept.count != 0 or any(for one in exports.used() { one == "parting" })
+  if o.system == .uefi {
+    return play_uefi(&m, &o, &p, names.used(), made.worlds.used(), program, &told, is_kept)
+  }
   // Read now, since an edit can change them.
   let drawn = stack(Lists.List(CardTimes.Known))
   if o.frames != 0 {
@@ -762,7 +876,6 @@ positional fn play_in(
   f.played = names.used()
   // A replay in bytes plays its own world and no other.
   if replay.count == 0 and o.replay != "" { f.played = Stores.only(names.used(), Stores.family_of(o.bytes)) }
-  let is_kept = o.kept.count != 0 or any(for one in exports.used() { one == "parting" })
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let code = Stores.land(&m, &o, &p, &f, known.used(), &told, is_kept)
   if f.ends_told {

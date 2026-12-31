@@ -1,0 +1,178 @@
+/// Plays a store on a machine with no system but its firmware (`spec/uefi.md` §5): lays out a folder as a boot medium
+/// has it, has an emulator boot it, and reads the console of the machine.
+///
+/// Without `--emulator`, [play] boots the medium directly via [UefiEmulator.boot_folder]. When `--emulator` names a
+/// command, it is invoked with its own words followed by `--arch <processor> --seconds <seconds> <folder>`. It only
+/// reads the folder. It writes the console to `<folder>-emulated/console.txt`, and what the machine's volume held at
+/// the end under `<folder>-emulated/volume`. Behind a copy of all of it, and only then, it writes
+/// `<folder>-emulated/complete`: the number of files under `volume/puck`, a space, the bytes that they hold and a
+/// newline ([is_whole_copy]).
+raw module Booting
+import BootFiles
+import Checkouts
+import Lists
+import Os
+import Shell
+import Texts
+import UefiEmulator
+
+/// The store on a boot medium.
+export const store: [u8] = "/puck"
+
+/// The line by which the launcher says that it ended, in front of its code.
+export const ended: [u8] = "puck: ended "
+
+// Makes the store under [to] the one under [from] ([Shell.mirror]), but for what of a store belongs to who holds it.
+positional fn mirrored(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
+  return m.mirror(from, to, ["/open", "/running", "/process"])
+}
+
+/// Lays out the folder beside the store [root] as a boot medium has it: the launcher [program], its arguments [words]
+/// behind `run` and the store, and the store. Returns the folder, or `none` after saying what cannot be written.
+export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: [u8], arch: [u8]) -> [u8]? {
+  let file = BootFiles.boot_file(arch) else { return none }
+  let medium = m.room.joined([root, "-uefi"])
+  let folder = m.room.joined([medium, BootFiles.programs])
+  if not m.clear(medium) { return none }
+  let arguments = m.room.joined(["run ", store, words])
+  if not m.write(m.room.joined([folder, file]), program, false)
+      or not m.write(m.room.joined([folder, "/arguments.txt"]), arguments, false)
+      or not mirrored(&m, root, m.room.joined([medium, store])) {
+    let _ = Checkouts.cannot(&m, "write", medium)
+    return none
+  }
+  return medium
+}
+
+/// Parses the exit code from the last `puck: ended <code>` line in [console], or `none` if no such line is present.
+export positional fn ended_code(console: [u8]) -> u32? {
+  let rest = stack(Texts.Cursor(rest = console))
+  var result: u32? = none
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_line()
+    if not Texts.starts_with(text = line, front = ended) { continue }
+    let digits = line[length(ended)..] else { return none }
+    let code = Texts.parse_u64(text = digits) else { return none }
+    if code > greatest(u32) { return none }
+    result = u32(code)
+  }
+  return result
+}
+
+example {
+  ended_code("puck: ready\npuck: ended 0\n") == 0
+  ended_code("puck: ended 1\npuck: ended 0\n") == 0
+  ended_code("puck: ended 42") == 42
+  ended_code("puck: ready\n") == none
+  ended_code("puck: ended 0\r\n") == 0
+  ended_code("stale puck: ended 0\n") == none
+  ended_code("puck: ended 0\npuck: ended 0x\n") == none
+  ended_code("puck: ended 4294967296") == none
+  ended_code("puck: ended ") == none
+}
+
+/// Whether a copy of a store is whole: its [marker] tells the files and bytes that lie [there].
+export positional fn is_whole_copy(marker: [u8], there: UefiEmulator.Size) -> bool {
+  if not Texts.ends_with(text = marker, end = "\n") { return false }
+  let rest = stack(Texts.Cursor(rest = marker[0..length(marker) - 1] else ""))
+  let files = Texts.parse_u64(text = rest.read_part(' ')) else { return false }
+  let bytes = Texts.parse_u64(text = rest.rest) else { return false }
+  return files == there.files and bytes == there.bytes
+}
+
+example {
+  let two = UefiEmulator.Size(files = 2, bytes = 10)
+  is_whole_copy("2 10\n", two)
+  // A marker that was cut short, or says nothing.
+  not is_whole_copy("\n", UefiEmulator.Size()) and not is_whole_copy("2 1", two) and not is_whole_copy("2\n", two)
+  // A marker without the files, and files without a marker.
+  not is_whole_copy("2 10\n", UefiEmulator.Size()) and not is_whole_copy("", two)
+  // A copy that lacks a file, or a part of one.
+  not is_whole_copy("2 10\n", UefiEmulator.Size(files = 1, bytes = 10))
+  not is_whole_copy("2 10\n", UefiEmulator.Size(files = 2, bytes = 9))
+}
+
+/// Boots the store at [root] with [program] as the launcher and [words] behind `run` and the store, for at most
+/// [seconds], in a folder beside the store. [command] is an external emulator with its words, or empty to run
+/// [UefiEmulator.boot_folder] directly. Makes the store what the machine's copy of it is at the end, if that copy is
+/// whole ([is_whole_copy]), and returns the code that the launcher ended with. Else the store stays as it was.
+export positional fn play(
+  m: &Shell.Shell,
+  command: [u8],
+  root: [u8],
+  program: [u8],
+  words: [u8],
+  seconds: u64,
+  arch: [u8],
+) -> u32 {
+  // An emulator has nobody to switch it off.
+  let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"]), arch) else { return 1 }
+  // The copy back takes away what the machine took away, so the store has to be one that this may do in.
+  if not m.claim(root) { return 1 }
+  let out = UefiEmulator.output_of(&m, medium)
+  if Shell.is_folder(out) and not m.remove_all(out) { return 1 }
+  let console = m.room.joined([out, "/console.txt"])
+  var code: u32 = 0
+  if command == "" {
+    code = UefiEmulator.boot_folder(&m, arch, medium, seconds)
+  } else {
+    let cut = first_position(for c in command where c == ' ') else length(command)
+    let raw_runs = command[0..cut] else command
+    let runs = if raw_runs == "puckc" then m.own_path() else raw_runs
+    if not Shell.is_file(runs) {
+      return Checkouts.refuse(
+        first = "there is no emulator at `",
+        second = raw_runs,
+        third = "`; `--emulator <command>` names one, and without it `puckc emulate` is used",
+      )
+    }
+    // The words of the command, each with a NUL behind it as the system takes them.
+    let own = stack(Lists.List(u8))
+    var before: u8 = ' '
+    let behind: [u8] = command[cut..] else ""
+    for c in behind {
+      if c != ' ' { m.room.push(&own, c) } else if before != ' ' { m.room.push(&own, 0) }
+      before = c
+    }
+    if before != ' ' { m.room.push(&own, 0) }
+    let given = m.room.joined([
+      own.used(),
+      "--arch\0",
+      arch,
+      "\0--seconds\0",
+      m.room.decimal(seconds),
+      "\0",
+      medium,
+      "\0"
+    ])
+    code = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
+    if code == greatest(u32) { return Checkouts.refuse(first = "cannot start `", second = runs, third = "`") }
+  }
+  let said = m.read(console) else {
+    return if code != 0 then code else Checkouts.cannot(&m, "read", console)
+  }
+  if let launcher = ended_code(said) {
+    // An emulator that fails because the launcher did has still run the machine.
+    if code != 0 and launcher == 0 { return code }
+    let volume = m.room.joined([out, "/volume", store])
+    // The mirror takes away what the copy lacks, so a copy that stopped half way would take saves away.
+    let marker = m.read(m.room.joined([out, "/", UefiEmulator.complete_file])) else ""
+    // A copy that cannot be measured counts as none, and the mirror refuses one with no file.
+    let there = UefiEmulator.folder_size(&m, volume) else UefiEmulator.Size()
+    if not is_whole_copy(marker, there) {
+      return Checkouts.refuse(
+        first = "the copy back from the machine was not whole, so the store is as it was. What came of it lies in `",
+        second = volume,
+        third = "` until the next run",
+      )
+    }
+    if not mirrored(&m, volume, root) { return Checkouts.cannot(&m, "copy back", root) }
+    return launcher
+  }
+  if code != 0 { return code }
+  return Checkouts.refuse(
+    first = "the machine did not say how the launcher ended; its console is in `",
+    second = console,
+    third = "`",
+  )
+}

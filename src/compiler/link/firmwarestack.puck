@@ -1,0 +1,8 @@
+/// The linker checks the stack that the UEFI entry allocates on either processor (`spec/uefi.md` §1). The page below it
+/// is reserved for the guard even when the firmware cannot protect it.
+module FirmwareStack
+import Pages
+
+export const bytes: u64 = 16 << 20
+export const pages: u64 = bytes / Pages.page + 1
+export const allocated: u64 = pages * Pages.page

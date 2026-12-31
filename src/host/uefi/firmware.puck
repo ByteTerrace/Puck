@@ -1,0 +1,475 @@
+/// The records, numbers and functions of the firmware that the UEFI system services and launcher use, each with the
+/// section of the UEFI Specification 2.11 that says it. A function of the firmware is an address in a table, so each is
+/// called as `foreign c` with `at`. The module is raw because all of it is addresses.
+raw module Firmware
+import Bytes
+import Dates
+import Durations
+import Instants
+import Integers
+import Pages
+import Timers
+import TimesOfDay
+import Utf8
+import Utf16
+
+// The functions of the firmware by their arguments. Each returns an `EFI_STATUS`: 0, or a number with its highest bit
+// set for an error (UEFI Appendix D).
+foreign c {
+  fn call_1(a: ptr) -> u64
+  fn call_2(a: ptr, b: ptr) -> u64
+  fn call_3(a: ptr, b: ptr, c: ptr) -> u64
+  fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
+  fn call_5(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64
+  fn call_6(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr) -> u64
+  fn call_7(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64
+}
+
+/// `EFI_NOT_FOUND`, `EFI_UNSUPPORTED`, `EFI_BUFFER_TOO_SMALL`, `EFI_ACCESS_DENIED` and `EFI_OUT_OF_RESOURCES` (UEFI
+/// Appendix D).
+export const not_found: u64 = 0x800000000000000E
+export const aborted: u64 = 0x8000000000000015
+export const unsupported: u64 = 0x8000000000000003
+export const buffer_too_small: u64 = 0x8000000000000005
+export const access_denied: u64 = 0x800000000000000F
+export const out_of_resources: u64 = 0x8000000000000009
+
+/// Where the members of `EFI_SYSTEM_TABLE` lie (UEFI §4.3).
+export const console_in_at: u64 = 48
+export const console_out_at: u64 = 64
+export const runtime_services_at: u64 = 88
+export const boot_services_at: u64 = 96
+
+/// Where `OutputString` lies in `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL` (UEFI §12.4).
+export const output_string_at: u64 = 8
+
+/// Where the functions of `EFI_BOOT_SERVICES` lie (UEFI §4.4): 24 bytes of header, then an address each.
+export const allocate_pages_at: u64 = 40
+export const free_pages_at: u64 = 48
+export const get_memory_map_at: u64 = 56
+export const allocate_pool_at: u64 = 64
+export const free_pool_at: u64 = 72
+export const create_event_at: u64 = 80
+export const signal_event_at: u64 = 104
+export const close_event_at: u64 = 112
+export const handle_protocol_at: u64 = 152
+export const exit_at: u64 = 216
+export const stall_at: u64 = 248
+export const set_watchdog_timer_at: u64 = 256
+export const connect_controller_at: u64 = 264
+export const locate_handle_buffer_at: u64 = 312
+export const locate_protocol_at: u64 = 320
+
+/// Where those of `EFI_RUNTIME_SERVICES` lie (UEFI §4.5).
+export const get_time_at: u64 = 24
+export const get_variable_at: u64 = 72
+export const reset_system_at: u64 = 104
+
+/// The kinds of memory that `AllocatePages` and `AllocatePool` give a loader (UEFI §7.2, Table 7.5), and
+/// `AllocateAnyPages`.
+export const loader_code: u64 = 1
+export const loader_data: u64 = 2
+export const any_pages: u64 = 0
+
+/// `EFI_MEMORY_XP`, `EFI_MEMORY_RO` and `EFI_MEMORY_RP` (UEFI §7.2.3), which `EFI_MEMORY_ATTRIBUTE_PROTOCOL` sets and
+/// clears.
+export const no_execute: u64 = 0x4000
+export const read_only: u64 = 0x20000
+export const read_protect: u64 = 0x2000
+export const set_memory_attributes_at: u64 = 8
+export const clear_memory_attributes_at: u64 = 16
+
+/// `EFI_RNG_PROTOCOL->GetRNG` (UEFI §37.5.2).
+export const get_rng_at: u64 = 8
+
+/// `EfiResetCold` and `EfiResetShutdown` (UEFI §8.5.1).
+export const reset_cold: u64 = 0
+export const reset_shutdown: u64 = 2
+
+/// `EFI_UNSPECIFIED_TIMEZONE` in `EFI_TIME` (UEFI §8.3).
+export const unspecified_timezone: i16 = 0x07FF
+
+/// Where the members of `EFI_LOADED_IMAGE_PROTOCOL` lie (UEFI §9.1.1).
+export const device_handle_at: u64 = 24
+export const load_options_size_at: u64 = 48
+export const load_options_at: u64 = 56
+
+/// Where the functions of `EFI_FILE_PROTOCOL` lie (UEFI §13.5), behind its revision.
+export const file_open_at: u64 = 8
+export const file_close_at: u64 = 16
+export const file_delete_at: u64 = 24
+export const file_read_at: u64 = 32
+export const file_write_at: u64 = 40
+export const file_set_position_at: u64 = 56
+export const file_get_info_at: u64 = 64
+export const file_set_info_at: u64 = 72
+export const file_flush_at: u64 = 80
+
+/// `EFI_FILE_MODE_READ`, with `_WRITE`, and with `_CREATE` (UEFI §13.5.2), and `EFI_FILE_DIRECTORY`.
+export const mode_read: u64 = 1
+export const mode_write: u64 = 3
+export const mode_create: u64 = 0x8000000000000003
+export const directory: u64 = 0x10
+
+/// Where the members of `EFI_FILE_INFO` lie (UEFI §13.5.16): the size of the file, its attributes and its name.
+export const info_file_size_at: u64 = 8
+export const info_attribute_at: u64 = 72
+export const info_name_at: u64 = 80
+
+/// The names of the protocols (UEFI §9.1, §13.4, §13.5.16, §12.8, §37.7, §37.5; PI Vol. 2 §13.4).
+export const loaded_image: [u8; 16] = [
+  0xA1, 0x31, 0x1B, 0x5B, 0x62, 0x95, 0xD2, 0x11, 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+]
+export const simple_file_system: [u8; 16] = [
+  0x22, 0x5B, 0x4E, 0x96, 0x59, 0x64, 0xD2, 0x11, 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+]
+export const file_info: [u8; 16] = [
+  0x92, 0x6E, 0x57, 0x09, 0x3F, 0x6D, 0xD2, 0x11, 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+]
+export const serial_io: [u8; 16] = [
+  0x6F, 0xCF, 0x25, 0xBB, 0xD4, 0xF1, 0xD2, 0x11, 0x9A, 0x0C, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0xFD
+]
+export const memory_attribute: [u8; 16] = [
+  0xF6, 0x0C, 0x56, 0xF4, 0xEC, 0x40, 0x4A, 0x4B, 0xA1, 0x92, 0xBF, 0x1D, 0x57, 0xD0, 0xB1, 0x89
+]
+export const random_numbers: [u8; 16] = [
+  0xA5, 0xBC, 0x52, 0x31, 0xDE, 0xEA, 0x3D, 0x43, 0x86, 0x2E, 0xC0, 0x1C, 0xDC, 0x29, 0x1F, 0x44
+]
+
+/// `EFI_UDP4_SERVICE_BINDING_PROTOCOL` and `EFI_UDP4_PROTOCOL` (UEFI §30.1): the children of the first make the second.
+export const udp4_service_binding: [u8; 16] = [
+  0x64, 0x14, 0xF0, 0x83, 0xBD, 0x99, 0xE5, 0x45, 0xB3, 0x83, 0xAF, 0x63, 0x05, 0xD8, 0xE9, 0xE6
+]
+export const udp4: [u8; 16] = [
+  0x29, 0xDF, 0xD9, 0x3A, 0x01, 0x45, 0x8D, 0x47, 0xB1, 0xF8, 0x7F, 0x7F, 0xE7, 0x0E, 0x50, 0xF3
+]
+/// `EFI_IP4_CONFIG2_PROTOCOL` (UEFI §28.5): how the interface gets its address.
+export const ip4_config2: [u8; 16] = [
+  0xD1, 0x6E, 0x44, 0x5B, 0x0B, 0xE3, 0xAA, 0x4F, 0x87, 0x1A, 0x36, 0x54, 0xEC, 0xA3, 0x60, 0x80
+]
+/// `EFI_GLOBAL_VARIABLE` (UEFI §3.3): the variables of the firmware itself, `SecureBoot` among them.
+export const global_variable: [u8; 16] = [
+  0x61, 0xDF, 0xE4, 0x8B, 0xCA, 0x93, 0xD2, 0x11, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C
+]
+/// Functions of the UDP protocol behind `GetModeData` (UEFI §30.1.2).
+export const udp4_configure_at: u64 = 8
+export const udp4_transmit_at: u64 = 32
+export const udp4_receive_at: u64 = 40
+export const udp4_poll_at: u64 = 56
+/// `EFI_NO_MAPPING`: the interface has no address yet.
+export const no_mapping: u64 = 0x8000000000000011
+/// `EFI_TCP4_SERVICE_BINDING_PROTOCOL` and `EFI_TCP4_PROTOCOL` (UEFI §28.1): the children of the first make the second.
+export const tcp4_service_binding: [u8; 16] = [
+  0x65, 0x06, 0x72, 0x00, 0xEB, 0x67, 0x99, 0x4A, 0xBA, 0xF7, 0xD3, 0xC3, 0x3A, 0x1C, 0x7C, 0xC9
+]
+export const tcp4: [u8; 16] = [
+  0xC7, 0x0B, 0x53, 0x65, 0x59, 0xA3, 0x0F, 0x41, 0xB0, 0x10, 0x5A, 0xAD, 0xC7, 0xEC, 0x2B, 0x62
+]
+/// Where the functions of `EFI_TCP4_PROTOCOL` lie (UEFI §28.1.2), which has no revision in front.
+export const tcp4_configure_at: u64 = 8
+export const tcp4_connect_at: u64 = 24
+export const tcp4_transmit_at: u64 = 40
+export const tcp4_receive_at: u64 = 48
+export const tcp4_close_at: u64 = 56
+export const tcp4_poll_at: u64 = 72
+/// `EFI_CONNECTION_FIN`: the other end sends nothing more (UEFI §28.1.10).
+export const connection_fin: u64 = 0x8000000000000068
+/// `EFI_DEVICE_PATH_PROTOCOL` (UEFI §10.2): a row of nodes, each with its type, its sub-type and its length in 16 bits.
+export const device_path: [u8; 16] = [
+  0x91, 0x6E, 0x57, 0x09, 0x3F, 0x6D, 0xD2, 0x11, 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+]
+/// The type of a messaging node, and its sub-types for a network card, IPv4, IPv6 and an address of the web (UEFI
+/// §10.3.4, Tables 10.21, 10.22, 10.23 and 10.41). The type of the node that ends a path is `0x7F`.
+export const messaging_node: u8 = 3
+export const mac_node: u8 = 11
+export const ipv4_node: u8 = 12
+export const ipv6_node: u8 = 13
+export const uri_node: u8 = 24
+export const end_node: u8 = 0x7F
+/// `EFI_PXE_BASE_CODE_PROTOCOL` (UEFI §24.3), where its `Mode` lies, and where the DHCP answer and the address of the
+/// next server in it lie in the mode (UEFI §24.3.1: 19 bytes of flags, two addresses of 16 bytes, and the packets of
+/// 1,472 bytes each, of which the answer is the second).
+export const pxe_base_code: [u8; 16] = [
+  0x03, 0xE6, 0xC4, 0x03, 0x28, 0xAC, 0xD3, 0x11, 0x9A, 0x2D, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0x4D
+]
+export const pxe_mode_at: u64 = 104
+export const pxe_answer_received_at: u64 = 9
+export const pxe_answer_at: u64 = 1524
+export const pxe_next_server_at: u64 = 20
+/// `EFI_MP_SERVICES_PROTOCOL` and where its functions lie (PI Vol. 2 §13.4).
+export const mp_services: [u8; 16] = [
+  0x05, 0xA6, 0xDD, 0x3F, 0x6E, 0xA7, 0x46, 0x4F, 0xAD, 0x29, 0x12, 0xF4, 0x53, 0x1B, 0x3D, 0x08
+]
+export const get_number_of_processors_at: u64 = 0
+export const startup_this_ap_at: u64 = 24
+export const who_am_i_at: u64 = 48
+
+/// Calls the function whose address lies at [at] in the table [table].
+export positional fn do_1(table: ptr, at: u64, a: ptr) -> u64 { return call_1(at = load(ptr, table + at), a = a) }
+export positional fn do_2(table: ptr, at: u64, a: ptr, b: ptr) -> u64 {
+  return call_2(at = load(ptr, table + at), a = a, b = b)
+}
+export positional fn do_3(table: ptr, at: u64, a: ptr, b: ptr, c: ptr) -> u64 {
+  return call_3(at = load(ptr, table + at), a = a, b = b, c = c)
+}
+export positional fn do_4(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr) -> u64 {
+  return call_4(at = load(ptr, table + at), a = a, b = b, c = c, d = d)
+}
+export positional fn do_5(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64 {
+  return call_5(at = load(ptr, table + at), a = a, b = b, c = c, d = d, e = e)
+}
+export positional fn do_7(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64 {
+  return call_7(at = load(ptr, table + at), a = a, b = b, c = c, d = d, e = e, f = f, g = g)
+}
+
+// The first interface of the protocol [name], or null.
+export positional fn located(boot: ptr, name: [u8; 16]) -> ptr {
+  let found = stack(8)
+  let status = do_3(boot, locate_protocol_at, address(name), null, found)
+  return if status == 0 then load(ptr, found) else null
+}
+
+// Has the firmware start the drivers of every device (`ConnectController` with all drivers, and the same for what
+// they make, UEFI §7.3.12): a boot manager starts those alone that it boots from (UEFI §3.1.2).
+export positional fn connect_all(boot: ptr) {
+  let count = stack(8)
+  let handles = stack(8)
+  // `AllHandles` is the search of kind 0 (UEFI §7.3.15).
+  if do_5(boot, locate_handle_buffer_at, null, null, null, count, handles) != 0 { return }
+  let all = load(ptr, handles)
+  if all == null { return }
+  for k in 0..min(load(u64, count), 65536) {
+    let _ = do_4(boot, connect_controller_at, load(ptr, all + 8 * k), null, null, ptr(1))
+  }
+  let _ = do_1(boot, free_pool_at, all)
+}
+
+// A machine that booted without using its random device can have the controller but no driver for it yet.
+export positional fn random_source(boot: ptr) -> ptr {
+  let rng = located(boot, random_numbers)
+  if rng != null { return rng }
+  connect_all(boot)
+  return located(boot, random_numbers)
+}
+
+/// Writes a complete UCS-2 name and its terminator, with firmware separators. Truncating it or replacing a scalar could
+/// open another file. Returns the number of units before the terminator, or `none` on failure.
+export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8]) -> u64? {
+  let took = converted(to, room, text, true)
+  if took.bytes != length(text) { return none }
+  return took.units
+}
+
+example {
+  let wide = stack([u16; 4])
+  (widen(to = address(wide), room = 4, text = "a/é") else 0) == 3 and wide[1] == '\\' and wide[3] == 0
+  widen(to = address(wide), room = 4, text = "a/éx") == none
+  widen(to = address(wide), room = 4, text = "a\0b") == none
+  widen(to = address(wide), room = 4, text = "😀") == none
+  widen(to = address(wide), room = 4, text = [255]) == none
+}
+
+// Reads the date, time and offset in an `EFI_TIME` (UEFI §8.3).
+positional fn instant_of(
+  year: u16,
+  month: u8,
+  day: u8,
+  hour: u8,
+  minute: u8,
+  second: u8,
+  nanosecond: u32,
+  timezone: i16,
+) -> Instants.Instant? {
+  if year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31 { return none }
+  if hour >= 24 or minute >= 60 or second >= 60 or nanosecond >= TimesOfDay.nanoseconds_of_second { return none }
+  let d = Dates.date(year = u32(year), month = u32(month), day = u32(day)) else { return none }
+  let t = TimesOfDay.time_of_day(hour = u32(hour), minute = u32(minute), second = u32(second), nanosecond = nanosecond)
+  var instant = Instants.at_utc(d, t)
+  // Per UEFI §8.3, LocalTime = UTC - TimeZone (minutes), so UTC = LocalTime + TimeZone.
+  if timezone != unspecified_timezone {
+    if timezone < -1440 or timezone > 1440 { return none }
+    if timezone > 0 {
+      instant = instant.plus(Durations.minutes(u64(timezone))) else { return none }
+    } else if timezone < 0 {
+      instant = instant.minus(Durations.minutes(u64(-i64(timezone)))) else { return none }
+    }
+  }
+  return instant
+}
+
+positional fn unix_ns(when: Instants.Instant?) -> u64 {
+  let instant = when else { return 0 }
+  let ns = instant.unix_nanoseconds()
+  if ns < 0 { return 0 }
+  return u64(ns) else 0
+}
+
+export positional fn read_unix_ns(runtime: ptr) -> u64 { return unix_ns(clock(runtime)) }
+
+export positional fn clock(runtime: ptr) -> Instants.Instant? {
+  if runtime == null { return none }
+  let buf = stack([u8; 16])
+  if do_2(runtime, get_time_at, address(buf), null) != 0 { return none }
+  let year = load(u16, address(buf))
+  let month = buf[2]
+  let day = buf[3]
+  let hour = buf[4]
+  let minute = buf[5]
+  let second = buf[6]
+  let nanosecond = load(u32, address(buf) + 8)
+  let timezone = load(i16, address(buf) + 12)
+  return instant_of(year, month, day, hour, minute, second, nanosecond, timezone)
+}
+
+example {
+  unix_ns(instant_of(1970, 1, 1, 0, 0, 0, 0, unspecified_timezone)) == 0
+  unix_ns(instant_of(1970, 1, 1, 0, 0, 1, 500, 0)) == 1000000500
+  // LocalTime = UTC - TimeZone -> 00:00 at UTC-01:00 (TimeZone = +60) is 01:00 UTC.
+  unix_ns(instant_of(1970, 1, 1, 0, 0, 0, 0, 60)) == 3600000000000
+  unix_ns(instant_of(1970, 1, 2, 0, 0, 0, 0, -60)) == 82800000000000
+  unix_ns(instant_of(1970, 1, 2, 0, 0, 0, 0, 1441)) == 0
+  instant_of(2026, 2, 30, 0, 0, 0, 0, 0) == none
+  instant_of(1970, 1, 1, 0, 0, 0, 0, 0) != none
+  unix_ns(instant_of(2026, 2, 30, 0, 0, 0, 0, 0)) == 0
+  unix_ns(instant_of(1969, 12, 31, 23, 59, 59, 0, 0)) == 0
+}
+
+// The host and standalone service interfaces both use all ones for an unbounded wait.
+export positional fn deadline(now: Timers.Reading, timeout: u64) -> Timers.Reading? {
+  if timeout == greatest(u64) { return none }
+  return now.plus(Durations.Duration(nanoseconds = timeout))
+}
+
+export positional fn expired(now: Timers.Reading, until: Timers.Reading?) -> bool {
+  let end = until else { return false }
+  return not now.is_before(end)
+}
+
+example {
+  let now = Timers.Reading(nanoseconds = 5)
+  let last = Timers.Reading(nanoseconds = greatest(u64))
+  not expired(last, deadline(now, greatest(u64)))
+  expired(last, deadline(now, greatest(u64) - 1))
+  expired(now, deadline(now, 0)) and not expired(now, deadline(now, 1))
+}
+
+const page_bytes: u64 = 4096
+const step_pages: u64 = Pages.step / page_bytes
+
+positional fn after_header(base: u64) -> u64? {
+  let first = base + page_bytes else { return none }
+  return Integers.align_up(x = first, to = Pages.step)
+}
+
+example {
+  after_header(Pages.step) == 2 * Pages.step
+  after_header(Pages.step - page_bytes) == Pages.step
+  after_header(greatest(u64)) == none
+}
+
+// Reserves [bytes] aligned to [Pages.step] (64 KiB) via `BootServices->AllocatePages`. Stores the raw base and page
+// count in the 16 bytes immediately preceding the returned 64 KiB-aligned pointer.
+export positional fn reserve_pages(boot: ptr, bytes: u64) -> ptr {
+  if bytes == 0 or bytes > Pages.most { return null }
+  if boot == null { return null }
+  let data_pages = (bytes + page_bytes - 1) / page_bytes
+  let total_pages = data_pages + step_pages
+  let base_out = stack([0u64])
+  let status = do_4(boot, allocate_pages_at, ptr(any_pages), ptr(loader_data), ptr(total_pages), address(base_out))
+  if status != 0 or base_out[0] == 0 { return null }
+  // Advance strictly past `base` to the next 64 KiB boundary so at least 4 KiB precedes `aligned` for the header.
+  let aligned = after_header(base_out[0]) else 0
+  if aligned < Pages.step {
+    let _ = do_2(boot, free_pages_at, ptr(base_out[0]), ptr(total_pages))
+    return null
+  }
+  store(u64, ptr(aligned - 16), base_out[0])
+  store(u64, ptr(aligned - 8), total_pages)
+  Bytes.fill(to = ptr(aligned), value = 0, count = data_pages * page_bytes)
+  return ptr(aligned)
+}
+
+export positional fn release_pages(boot: ptr, at: ptr) -> bool {
+  if boot == null or at == null { return false }
+  let base = load(u64, at - 16)
+  let total_pages = load(u64, at - 8)
+  return base != 0 and total_pages != 0 and do_2(boot, free_pages_at, ptr(base), ptr(total_pages)) == 0
+}
+
+struct Count { units: u64 bytes: u64 }
+
+export positional fn is_error(status: u64) -> bool { return status >> 63 != 0 }
+
+example { not is_error(1) and is_error(aborted) and wrap(u8(aborted)) == 21 }
+
+positional fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> Count {
+  var used: u64 = 0
+  var at: u32 = 0
+  let total = min(length(text), greatest(u32))
+  while u64(at) < total and used + 1 < room bound greatest(u32) {
+    let one = Utf8.decode(bytes = text, at = at)
+    if one.length == 0 or (as_path and (not one.valid or one.scalar == 0 or one.scalar > 0xFFFF)) { break }
+    // The firmware console is UCS-2 and takes no surrogate pairs (UEFI §12.4).
+    var sign: u32 = if not one.valid or one.scalar == 0 or one.scalar > 0xFFFF then '?' else one.scalar
+    if as_path and sign == '/' { sign = '\\' }
+    if not as_path and sign == '\n' {
+      if used + 2 >= room { break }
+      store(u16, to + 2 * used, '\r')
+      used = wrap(used + 1)
+    }
+    at = sat(at + one.length)
+    store(u16, to + 2 * used, wrap(u16(sign & 0xFFFF)))
+    used = wrap(used + 1)
+  }
+  store(u16, to + 2 * used, 0)
+  return Count(units = used, bytes = at)
+}
+
+example {
+  let w = stack([u16; 4])
+  converted(address(w), 3, "aé中", false) == Count(units = 2, bytes = 3)
+  w[0] == 'a' and w[1] == 0xE9 and w[2] == 0
+  converted(address(w), 3, "a\n", false) == Count(units = 1, bytes = 1)
+  converted(address(w), 4, "\n\0", false) == Count(units = 3, bytes = 2)
+  w[0] == '\r' and w[1] == '\n' and w[2] == '?' and w[3] == 0
+}
+
+/// Writes whole scalars to the firmware console. A failed OutputString stops the write and returns false.
+export positional fn print(out: ptr, text: [u8]) -> bool {
+  if out == null { return false }
+  let wide = stack([u16; 512])
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let took = converted(address(wide), length(wide), rest, false)
+    if took.bytes == 0 or do_2(out, output_string_at, out, address(wide)) != 0 { return false }
+    rest = rest[took.bytes..] else { return false }
+  }
+  return true
+}
+
+/// Writes the UCS-2 text at [from], which a zero or [most] units end, to [to] as UTF-8 with a NUL behind it. Returns
+/// the bytes without the NUL, or `none` for a partial name or a surrogate.
+export fn narrow(to: &[u8], from: ptr, most: u64) -> u64? {
+  if from == null or most > 1 << 20 { return none }
+  let all = view_from_pointer([u16], from, most)
+  let end = first_position(for unit in all where unit == 0) else length(all)
+  let units = all[0..end] else { return none }
+  if any(for unit in units { Utf8.is_surrogate(unit) }) { return none }
+  let text = Utf16.to_utf8(units = units, to = &to) else { return none }
+  to[length(text)] = 0 else { return none }
+  return length(text)
+}
+
+example {
+  let wide = stack([u16; 16])
+  let count = converted(address(wide), 16, "a/b\n", false).units
+  count == 5 and wide[1] == '/' and wide[3] == '\r' and wide[4] == '\n' and wide[5] == 0
+  (widen(to = address(wide), room = 16, text = "a/b") else 0) == 3 and wide[1] == '\\'
+  let back = stack([u8; 16])
+  narrow(to = back, from = address(wide), most = 16) == 3 and back[0..3] == "a\\b"
+  narrow(to = &back[0..3], from = address(wide), most = 16) == none
+  wide[0] = 0xD800
+  narrow(to = back, from = address(wide), most = 16) == none
+  // Non-BMP scalars map to `?` for the UCS-2 console.
+  converted(address(wide), 16, "é😀", false).units == 2 and wide[0] == 0xE9 and wide[1] == '?'
+}

@@ -59,7 +59,7 @@ export struct Source {
 /// What the words of a command ask of a plan and its files.
 export struct Asked {
   out: [u8] = ""         /// The folder under which `w`, `code` and `rules` lie.
-  is_web: bool = false
+  target: Targets.Which = .x64_wide
   is_windows: bool = false
   /// Whether this fills the store of a run: nothing is said of a plan, and `w` says only what the node has taken, which
   /// the run writes.
@@ -98,15 +98,19 @@ export positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
   if let out = CommandLines.value(&typed, CommandLine.opt_out) { asked.out = out }
   let name = CommandLines.value(&typed, CommandLine.opt_platform) else ""
   if let system = Systems.named(name) {
-    asked.is_windows = system == .windows
-    asked.is_web = system == .web
+    asked.is_windows = system == .windows or system == .uefi
+    asked.target = if system == .web then .web else .x64_wide
   }
 }
 
 /// Does `puckc build` with the words behind its name: images, interfaces, layouts and shaders of the modules of the
 /// paths, by digest under `<out>/o`. No world is composed. Returns the exit code.
 export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
+  let asked = stack(Asked(
+    out = "out",
+    target = if Systems.own == .web then .web else .x64_wide,
+    is_windows = Systems.own == .windows,
+  ))
   take_target(&typed, &asked)
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
@@ -117,11 +121,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) { return refuse("the system gives no memory", "", 1) }
   add_all(&m, &w, sources.used())
-  let order = stack(Worldmaking.Order(
-    target = if asked.is_web then .web else .x64_wide,
-    windows = asked.is_windows,
-    crew = Commands.deep_crew(&m),
-  ))
+  let order = stack(Worldmaking.Order(target = asked.target, windows = asked.is_windows, crew = Commands.deep_crew(&m)))
   let system: [u8] = if asked.is_windows then "windows" else "linux"
   Packs.open(&m, &w.cache, m.cache_in(asked.out), stack(["modules", processor(&asked), system]))
   var is_made = Worldmaking.modules(&w, order)
@@ -155,7 +155,7 @@ export positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
 
 /// The folder of the code tables of the processor that [asked] makes for.
 export positional fn processor(asked: &Asked) -> [u8] {
-  return Processors.names[u32(if asked.is_web then Processors.Processor.web else .x86_64)]
+  return Processors.names[u32(Targets.row(asked.target).processor)]
 }
 
 // The folder of the checkout: the nearest above the folder that the command runs in, or above the program.
@@ -369,14 +369,14 @@ export positional fn start(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [
 
 // What [order] has the plan made for, by what [asked] says.
 positional fn aims(asked: &Asked, order: &Worldmaking.Order) {
-  order.target = if asked.is_web then .web else .x64_wide
+  order.target = asked.target
   order.windows = asked.is_windows
   order.through = asked.through
   // Who ships a world has to say what becomes of a state that no longer fits.
   order.cuts = asked.is_store
   // A release has the program for a machine with no card too (`spec/frame.md` §4). A page has no processor to run it,
   // and a run draws with the card that it has.
-  order.stages = not asked.is_web and not asked.is_store
+  order.stages = asked.target != .web and not asked.is_store
 }
 
 example {
@@ -385,7 +385,10 @@ example {
   order.stages
   aims(&stack(Asked(is_windows = true)), &order)
   order.stages
-  aims(&stack(Asked(is_web = true)), &order)
+  let arm = stack(Asked(target = .arm64, is_windows = true))
+  aims(&arm, &order)
+  order.target == .arm64 and order.stages and processor(&arm) == "arm64"
+  aims(&stack(Asked(target = .web)), &order)
   not order.stages
   aims(&stack(Asked(is_store = true)), &order)
   not order.stages

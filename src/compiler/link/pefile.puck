@@ -413,7 +413,6 @@ example {
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   let image = stack(Binaries.Image)
   image.code = [0xC3u8]
-  image.returns = true
   let who = stack(Resources.Identity)
   let file = write(image = &image, subsystem = .efi_application, who = &who, from = &arena.source, told = &told) else {
     return false

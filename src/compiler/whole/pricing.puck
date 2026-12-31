@@ -259,7 +259,7 @@ positional fn block_name(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] 
 export positional fn order_of(m: &Shell.Shell, plain: [u8]) -> Making.Order {
   return Making.Order(
     target = .x64,
-    windows = true,
+    system = .windows,
     examples = true,
     crew = Commands.deep_crew(&m),
     workloads = true,

@@ -117,7 +117,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let own = m.room.hex(w.session)
   w.folder = m.room.joined([home, "/out/mcp/", (own[0..8] else "")])
   clean(&m, m.room.joined([home, "/out/mcp"]))
-  Shell.make_folders(m.room.joined([w.folder, "/"]))
+  let _ = m.mark_made(w.folder)
   w.lock = Os.lock_file(path = address(m.room.joined([w.folder, "/lock\0"])))
   w.program = m.room.joined([m.own_path(), "\0"])
   w.written = Os.marked(path = address(w.program)) else 0
@@ -742,6 +742,7 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   r.bond_kept = bond.kept
   let out = m.room.joined([w.folder, "/", m.room.decimal(r.nth)])
   let words = words_for(&m, of, paths.used(), out, bond.given)
+  let _ = m.mark_made(out)
   let log = m.room.joined([out, ".txt"])
   let texts = view_from_pointer(&[u8], at, if at == null then 0 else 65536)
   let room = stack(Texts.Writer(to = texts))

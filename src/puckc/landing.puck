@@ -311,6 +311,8 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
   }
   if Shell.is_folder(of.folder) and not m.remove_all(of.folder) { return CommandLine.failed }
   if not forgets(&m, &of) { return CommandLine.failed }
+  // Marked before anything is written, so that another landing of this number may take it away.
+  if not m.mark_made(of.folder) { return Checkouts.cannot(&m, "mark", of.folder) }
   let at = of.in_folder(&m, ".status/head")
   if not m.write(at, head, false) { return Checkouts.cannot(&m, "write", at) }
   let started = of.in_folder(&m, ".status/started")
