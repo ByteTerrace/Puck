@@ -87,6 +87,19 @@ export fn class_of(scalar: u32) -> Class {
   return .alphabetic
 }
 
+fn are(all: [u32], class: Class) -> bool { return all(for one in all { class_of(scalar = one) == class }) }
+
+// The first and the last character of each block, and their neighbors outside.
+example {
+  are(all = [0x300, 0x36F, 0xFE00, 0xFE0F], class = .mark)
+  are(all = [0x2FF, 0x370, 0xFDFF, 0xFE10, 0x2E7F, 0xA4D0, 0xABFF, 0xD7A4, 0x40000], class = .alphabetic)
+  are(all = [0xF8FF, 0xFB00, 0xFF60, 0x1EFFF], class = .alphabetic)
+  are(all = [0x2000, 0x200A], class = .after)
+  are(all = [0x2E80, 0xA4CF, 0xAC00, 0xD7A3, 0xF900, 0xFAFF, 0xFF00, 0xFF5F], class = .sign)
+  are(all = [0x1F000, 0x1FFFF, 0x20000, 0x3FFFF], class = .sign)
+  are(all = [0x200B], class = .zero)
+}
+
 /// Whether a line may end between two scalars that stand beside each other, neither of which is a blank, a feed or a
 /// mark.
 export positional fn may_break(before: Class, behind: Class) -> bool {
@@ -115,6 +128,25 @@ export positional fn may_break(before: Class, behind: Class) -> bool {
   if is_word and (behind == .before_number or behind == .behind_number or behind == .opens) { return false }
   if before == .sign and behind == .behind_number { return false }
   return true
+}
+
+example {
+  may_break(.zero, .alphabetic) and not may_break(.alphabetic, .zero) and not may_break(.glue, .sign)
+  may_break(.hyphen, .glue) and may_break(.after, .glue) and not may_break(.alphabetic, .glue)
+  may_break(.dash, .sign) and not may_break(.dash, .dash) and may_break(.sign, .dash)
+  not may_break(.opens, .sign) and not may_break(.quote, .sign) and not may_break(.sign, .quote)
+  not may_break(.number, .alphabetic) and may_break(.alphabetic, .sign) and may_break(.sign, .number)
+  not may_break(.before_number, .number) and not may_break(.before_number, .sign) and may_break(.before_number, .opens)
+  not may_break(.behind_number, .number) and may_break(.behind_number, .sign) and not may_break(.infix, .number)
+  may_break(.closes, .sign) and not may_break(.closes, .alphabetic) and may_break(.ends, .alphabetic)
+  not may_break(.hyphen, .number) and may_break(.hyphen, .alphabetic)
+  not may_break(.alphabetic, .opens)
+      and not may_break(.number, .behind_number)
+      and not may_break(.number, .before_number)
+  not may_break(.sign, .behind_number) and may_break(.sign, .before_number) and may_break(.sign, .opens)
+  not may_break(.sign, .closes) and not may_break(.sign, .ends) and not may_break(.sign, .asks)
+  not may_break(.sign, .infix) and not may_break(.sign, .slash) and not may_break(.sign, .after)
+  not may_break(.sign, .hyphen) and not may_break(.sign, .small) and not may_break(.sign, .leader)
 }
 
 positional fn is_opening_quote(scalar: u32) -> bool {
