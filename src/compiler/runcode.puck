@@ -161,6 +161,8 @@ export enum How: u8 {
   branch_wide = 107     /// Like [branch_at_most], with a zero-extended left and a two-word right operand.
   or_row = 108          /// Bitwise OR of [Code.many] consecutive frame words from [Code.a].
   checksum = 109        /// Continue CRC32C from `x` over the eight bytes of `y`.
+  round_pair = 110      /// Bias a signed pair, add the low bit of its shift and shift the sum.
+  fields = 111          /// Store a word and two bytes at distances [Code.each] and [Code.many] from it.
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -1531,7 +1533,14 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
         else if bytes == 2 then .store_2
         else if bytes == 4 then .store_4
         else .store_8
-    m.put(k, Code(how = how, a = m.in_frame(raw_x, &from), b = y, number = number), &from)
+    let value = m.in_frame(raw_x, &from)
+    if (m.codes.last() else Code()).how == .offset {
+      if let last = m.behind(&b, reads[1] else nowhere) {
+        m.join(k, Code(how = how, a = value, b = last.a, number = wrap(last.number + number)))
+        return true
+      }
+    }
+    m.put(k, Code(how = how, a = value, b = y, number = number), &from)
     return true
   }
   if op == .lookup {
@@ -1855,7 +1864,7 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   if how == .checksum { return code.a < words and code.b < words and code.to < words }
   if how == .erase { return code.a < words and code.b < words }
   // Only [groups] may issue these, after the slots of all their entries have been checked.
-  if how.within(.count_marks, .branch_wide) { return false }
+  if how.within(.count_marks, .branch_wide) or how == .round_pair or how == .fields { return false }
   if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
   if how == .load_row {
     let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
@@ -1929,9 +1938,13 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
       let sub = code[at].each
       if sub == u8(Other.multiply_wide) or sub == u8(Other.shift_down_wide) {
         m.halves(at, copy_at)
+      } else if sub == u8(Other.shift_down_wide_signed) {
+        if m.rounds(&b, at, copy_at) { behind = at + 6 }
       } else if sub == u8(Other.widen) {
         m.groups_order(&b, at)
       }
+    } else if how == .store_4 {
+      fields(&code, at)
     } else if how == .multiply_fits {
       m.groups_scatter(&b, at, copy_at)
     }
@@ -2150,7 +2163,7 @@ positional fn gives_product_top(m: &Maker, copy_at: u32) -> bool {
 }
 
 // A product of two unsigned words fits through (2^64 - 1)^2. A logical shift of a pair by a word
-// fits in a word. Only a claim covering that entire range can go with the operation.
+// fits in a word. Keep a tighter upper bound on the shift in the entry itself.
 positional fn halves(m: &Maker, at: u64, copy_at: u32) {
   let codes = m.codes.used()
   let one = &codes[at] else { return }
@@ -2158,11 +2171,14 @@ positional fn halves(m: &Maker, at: u64, copy_at: u32) {
   if not makes and m.double_literal(one.b, copy_at) != bits(u64) { return }
   one.how = if makes then .product else .upper
   one.many = 1
+  one.number = greatest(u64)
   let check = codes[at + 1] else { return }
   if check.how != .other or check.each != u8(Other.holds_wide) or check.a != one.to { return }
   if m.double_literal(check.b, copy_at) != 0 { return }
   let span = m.double_literal(check.c, copy_at) else { return }
-  if span >= (if makes then most_product else u128(greatest(u64))) { one.many = 2 }
+  if makes and span < most_product { return }
+  one.many = 2
+  one.number = wrap(u64(min(span, greatest(u64))))
 }
 
 // Widening an unsigned word to compare it with a pair. With too little paid for the selected way
@@ -2185,4 +2201,64 @@ positional fn groups_order(m: &Maker, b: &Pir.Body, at: u64) {
   one.to = a[2].to
   one.c = a[2].c
   one.number = a[2].number
+}
+
+// The low bit of the shifted value decides whether a tie goes up. The two adds wrap in PIR, even for
+// values for which rounding the mathematical sum would go past the largest signed number.
+positional fn rounds(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) -> bool {
+  let seq = m.codes.used()[at..][0..6] else { return false }
+  let head = &seq[0]
+  let count = m.double_literal(head.b, copy_at) else { return false }
+  if count == 0 or count >= 128 { return false }
+  let low = &seq[1]
+  let high = &seq[2]
+  let bias = &seq[3]
+  let add = &seq[4]
+  let last = &seq[5]
+  if low.how != .bits_and
+      or high.how != .bits_and
+      or low.a != head.to
+      or high.a != u64(low.a) + 1
+      or high.b != u64(low.b) + 1
+      or high.to != u64(low.to) + 1
+      or m.double_literal(low.b, copy_at) != 1
+      or bias.how != .other
+      or bias.each != u8(Other.add_wide)
+      or bias.a != head.a
+      or add.how != .other
+      or add.each != u8(Other.add_wide)
+      or add.a != bias.to
+      or add.b != low.to
+      or last.how != .other
+      or last.each != head.each
+      or last.a != add.to
+      or m.double_literal(last.b, copy_at) != count {
+    return false
+  }
+  if m.double_literal(bias.b, copy_at) == none { return false }
+  let steps = m.steps.used()[at..][0..6] else { return false }
+  // Both halves of the AND must come from one result. Otherwise its high word could be live.
+  if steps[1].own != steps[2].own { return false }
+  let end = steps[5]
+  for n in stack([0u32, 1, 3, 4]) { if not m.private_at(&b, at + n, end.own) { return false } }
+  head.how = .round_pair
+  head.to = last.to
+  head.c = wrap(u32(count))
+  head.b = bias.b
+  return true
+}
+
+// A word and two byte fields in increasing address order. Both distances are from the word.
+positional fn fields(code: &[Code], at: u64) {
+  let a = code[at..][0..3] else { return }
+  let first = &a[0]
+  if a[1].how != .store_1 or a[2].how != .store_1 or a[1].b != first.b or a[2].b != first.b { return }
+  let second: u8 = a[1].number - first.number else { return }
+  let third: u16 = a[2].number - first.number else { return }
+  if second < size(u32) or third <= second { return }
+  first.how = .fields
+  first.c = a[1].a
+  first.to = a[2].a
+  first.each = second
+  first.many = third
 }

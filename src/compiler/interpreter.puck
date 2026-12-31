@@ -1352,6 +1352,28 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           frame[one.to & mask] = Crcs.update(state = frame[one.a & mask], data = bytes, kind = .crc32c)
           wrap(here += 1)
         }
+        round_pair {
+          let x = pair_at(frame, one.a) else { return r.resumes(here, left) }
+          let by = one.c & 127
+          let odd = (x >> by) & 1
+          let bias = pair_at(frame, one.b) else { return r.resumes(here, left) }
+          let total = wrap(i128(x + bias + odd))
+          if not put_pair(frame, one.to, wrap(u128(total >> by))) { return r.resumes(here, left) }
+          wrap(here += 6)
+        }
+        fields {
+          let at = wrap(frame[one.b & mask] + one.number)
+          let count = u64(one.many) + 1
+          if at < buffers_at and count > buffers_at - at { return r.resumes(here, left) }
+          let all: &[u8]? = if at < buffers_at then r.bytes(at, count) else r.stack_part(at, count)
+          let bytes = all else { return r.resumes(here, left) }
+          let second = &bytes[one.each] else { return r.resumes(here, left) }
+          let third = &bytes[one.many] else { return r.resumes(here, left) }
+          store(u32, bytes, wrap(u32(frame[one.a & mask]))) else { return r.resumes(here, left) }
+          second = wrap(u8(frame[one.c & mask]))
+          third = wrap(u8(frame[one.to & mask]))
+          wrap(here += 3)
+        }
         product {
           let made = u128(frame[one.a & mask]) * frame[one.b & mask]
           frame[one.to & mask] = wrap(u64(made))
@@ -1360,6 +1382,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         }
         upper {
           let high = frame[(u64(one.a) + 1) & mask]
+          if high > one.number { return r.resumes(here, left) }
           frame[one.to & mask] = high
           frame[(u64(one.to) + 1) & mask] = 0
           wrap(here += one.many)

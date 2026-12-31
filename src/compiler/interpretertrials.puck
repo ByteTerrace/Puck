@@ -1184,3 +1184,75 @@ example {
   both(same_pair, [17], 100, &to) and to.stop == .done and to.gives[0] == 1
   to.how != .branch_wide
 }
+
+// Two offsets contribute to each address. With only the last field missing, both earlier stores stand.
+const record_fields: [u8] = """
+module m
+fn @main(%p: ptr, %a: u32, %b: u8, %c: u8) -> (u32, u8, u8) effect node {
+  %x = offset %p + 2
+  store %a, %x + 2
+  %y = offset %p + 7
+  store %b, %y + 1
+  %z = offset %p + 12
+  store %c, %z + 4
+  %first = load u32, %p + 4
+  %second = load u8, %p + 8
+  %third = load u8, %p + 16
+  return %first, %second, %third
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(record_fields, [base, 10237, 2, 3], 100, &to) and to.how == .fields and to.plain == 1
+  to.stop == .done and to.gives[0] == 10237 and to.gives[1] == 2 and to.gives[2] == 3
+  both(record_fields, [base + memory_bytes - 16, 4, 5, 6], 100, &to) and to.stop == .astray and to.step == 5
+  for left in 0..11 { both(record_fields, [base, 4, 5, 6], left, &to) }
+}
+
+// A half, a half behind an odd number and a bias that wraps before the shift.
+const rounded_pair: [u8] = """
+module m
+fn @main(%x: i128) -> (i128) effect pure {
+  %count = const i128 16
+  %q = shr %x, %count
+  %one = const i128 1
+  %odd = and %q, %one
+  %bias = const i128 32767
+  %less = add.wrap %x, %bias
+  %sum = add.wrap %less, %odd
+  %result = shr %sum, %count
+  return %result
+}
+"""
+
+// An alias of the shifted pair still needs its two words after the calculation.
+const kept_pair: [u8] = """
+module m
+fn @main(%x: i128) -> (i128, i64) effect pure {
+  %count = const i128 16
+  %q = shr %x, %count
+  %kept = wrap i64, %q
+  %one = const i128 1
+  %odd = and %q, %one
+  %bias = const i128 32767
+  %less = add.wrap %x, %bias
+  %sum = add.wrap %less, %odd
+  %result = shr %sum, %count
+  return %result, %kept
+}
+"""
+
+example {
+  let to = stack(Ended)
+  gives(rounded_pair, [32768], 0)
+  gives(rounded_pair, [98304], 2)
+  gives(rounded_pair, [greatest(u128) - 32767], 0)
+  both(rounded_pair, [greatest(i128)], 100, &to) and to.stop == .done and to.how == .round_pair
+  both(kept_pair, [98304], 100, &to)
+      and to.stop == .done
+      and to.gives[0] == 2
+      and to.gives[1] == 1
+      and to.how != .round_pair
+  for left in 0..10u64 { both(rounded_pair, [98304], left, &to) }
+}
