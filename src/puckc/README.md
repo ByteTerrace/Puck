@@ -894,6 +894,11 @@ another file asks nothing again. Of what its comments link to it covers the head
 other world of the command. What the check really looked into is held against that each time, and where it is more nothing is
 cached and `check` says so.
 
+A file that has to be read again because a body below it changed is seldom one whose functions have to be checked for
+memory and secrets again: that hangs on what they can see of the others, which are the heads, the summaries, and the bodies
+that a constant ran. So `verdicts` also has for each module that nothing was said of its functions, by a
+[key](../compiler/whole/recalling.puck) of just that.
+
 A module can put into a struct of another module what ends with a part of that struct. So a new line there can make a
 file wrong that does not name it. Each file has what it learned of the types of others beside its verdict, and a
 verdict holds only among the same ones.
