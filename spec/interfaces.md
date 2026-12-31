@@ -187,7 +187,7 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 | Claim | Check | Result |
 |---|---|---|
 | Puck's layout is the browser's | 565 layouts measured in Chrome, from the test data of [Taffy](https://github.com/DioxusLabs/taffy), that use only features listed above. They stay outside the repository. | 563 agree. The other two are named in §9. |
-| Lines break where a browser breaks them | ICU 74 on 2,678 lines of prose and 3,000 random lines of difficult characters | prose: all agree; random: 86 differ |
+| Lines break where a browser breaks them | ICU 74 on 2,704 lines of prose and 20,000 random lines of difficult characters | prose: all agree; random: 3 differ, where a currency sign stands before a bracket with a point in it |
 | Native and WebAssembly draw the same | the world with both kinds of ticks, and the canvas program against the native painter | every pixel is the same |
 | A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
 | The layout stays as it was when it agreed with Chrome | 240 generated pages with a recorded sum of all places | all pass |

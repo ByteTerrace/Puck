@@ -117,6 +117,17 @@ export positional fn may_break(before: Class, behind: Class) -> bool {
   return true
 }
 
+positional fn is_opening_quote(scalar: u32) -> bool {
+  return match scalar { 0xAB, 0x2018, 0x201C, 0x2039 { true } else { false } }
+}
+positional fn is_closing_quote(scalar: u32) -> bool {
+  return match scalar { 0xBB, 0x2019, 0x201D, 0x203A { true } else { false } }
+}
+// Whether a quotation mark before this character closes a quotation instead of opening one.
+positional fn ends_a_quotation(class: Class) -> bool {
+  return match class { blank, feed, zero, glue, closes, ends, quote, asks, infix, slash { true } else { false } }
+}
+
 /// A piece of a text that no line can break, and the blanks behind it.
 export struct Piece {
   word: u32 = 0             /// The number behind its last byte.
@@ -132,6 +143,10 @@ export positional fn piece(text: [u8], from: u32) -> Piece {
   var before: Class? = none
   // Whether what stands so far ends with a number and the signs that can belong to it, as in `1.5)`.
   var is_counting = false
+  // Whether a bracket has closed that number. Only a unit can follow it then, as the `%` in `(5)%`.
+  var is_closed = false
+  // Whether a quotation mark opened a quotation, so that it stays with the first word after the blanks: `« oui »`.
+  var is_quoting = false
   var is_first = true
   while at < end bound greatest(u32) {
     let read = Utf8.decode(bytes = text, at = at)
@@ -153,13 +168,16 @@ export positional fn piece(text: [u8], from: u32) -> Piece {
       // What follows a sign that belongs to a number only if one is there.
       let ahead = if next < end then class_of(scalar = Utf8.decode(bytes = text, at = next).scalar) else .alphabetic
       if past < at {
-        // Behind blanks a line may end, but for a sign that never begins one, and behind a bracket that opens.
+        // After blanks a line can end, except before a character that never begins one and after an opening bracket.
         let holds = match class {
           closes, ends, asks, slash { true }
           infix { ahead != .number }
-          else { b == .opens }
+          small { b == .closes or b == .ends }
+          dash { b == .dash }
+          quote { is_closing_quote(read.scalar) and (next >= end or ends_a_quotation(ahead)) }
+          else { false }
         }
-        if not holds { return Piece(word = past, past = at) }
+        if not (holds or b == .opens or is_quoting) { return Piece(word = past, past = at) }
       } else {
         let holds = (is_counting and (class == .before_number or class == .behind_number))
             or (is_counting and b == .slash and class == .number)
@@ -170,8 +188,12 @@ export positional fn piece(text: [u8], from: u32) -> Piece {
       }
       is_first = false
     }
-    is_counting = class == .number
-        or (is_counting and match class { slash, infix, closes, ends { true } else { false } })
+    let was_counting = is_counting and not is_closed and past == at
+    is_closed = was_counting and (class == .closes or class == .ends)
+    is_counting = class == .number or is_closed or (was_counting and (class == .slash or class == .infix))
+    let prior = before else .blank
+    let is_apart = past < at or match prior { blank, opens, quote, glue, zero { true } else { false } }
+    is_quoting = is_opening_quote(read.scalar) and is_apart
     before = class
     at = next
     past = next
@@ -200,5 +222,12 @@ example {
   is_parted(text = "日本語、です。", as = "日|本|語、|で|す。|")
   is_parted(text = "10\u{a0}km–far", as = "10\u{a0}km–|far|")
   is_parted(text = " and so", as = "|and|so|")
+  // A quotation mark stays with its word, also where blanks stand between them, as in French.
+  is_parted(text = "a « b c » d", as = "a|« b|c »|d|")
+  is_parted(text = "say “ yes ”, no", as = "say|“ yes ”,|no|")
+  is_parted(text = "a” b “c", as = "a”|b|“c|")
+  // A unit follows a number, or the one bracket behind it.
+  is_parted(text = "(5)% (5))% 5,)$", as = "(5)%|(5))|%|5,)$|")
+  is_parted(text = "一) ー二", as = "一) ー|二|")
   is_parted(text = "", as = "")
 }
