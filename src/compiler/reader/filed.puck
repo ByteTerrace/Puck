@@ -18,6 +18,7 @@ import Decimals
 import Edges
 import Json
 import JsonCode
+import JsonCodecs
 import JsonSupplies
 import Modules
 import Subjects
@@ -525,13 +526,13 @@ positional fn a_variant(
   let all = c.s.parts(type)
   let tag = c.s.row(type).is.called
   if tag != 0 {
-    let own = r.tag_of(at, c.s.text(tag))
+    let own = JsonCodecs.tag_of(&r, at, c.s.text(tag))
     if own.end == 0 { return r.stop_in(name, wants) }
     let one = first(for one in all where JsonCode.called(&c, one) == own.text) else {
       return r.outside(at, name, wants)
     }
     w.put(&c, [".", c.s.text(one.name)])
-    if one.type == 0 { return r.only_tag(at, c.s.text(tag)) }
+    if one.type == 0 { return JsonCodecs.only_tag(&r, at, c.s.text(tag)) }
     w.put(&c, ["("])
     let end = a_struct(&w, &c, &r, at, one.type, tag, name, wants) else { return r.stop(.deep, at) }
     w.put(&c, [")"])
