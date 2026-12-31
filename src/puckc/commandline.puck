@@ -1252,7 +1252,10 @@ export positional fn with_command(
       details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Empties out/cache, so the next command in this checkout starts cold. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
-      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_changed, opt_land_unjudged, opt_land_part],
+      options = [
+        opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_changed, opt_land_unjudged,
+        opt_land_part
+      ],
     ))
     return does(command = command, shared = shared)
   }
@@ -1815,7 +1818,8 @@ example {
   accepts("land", ["140", "--changed", "a=draws signs", "--changed", "b=c"])
       and not accepts("land", ["140", "--changed", "a="])
   accepts("land", ["140", "--unjudged", "A.b=renamed", "--unjudged", "A.c=new"])
-      and not accepts("land", ["140", "--unjudged", "A.b="]) and not accepts("land", ["140", "--unjudged"])
+      and not accepts("land", ["140", "--unjudged", "A.b="])
+      and not accepts("land", ["140", "--unjudged"])
   accepts("worktree", ["a", "--remove"])
   accepts("mcp", ["--tool-timeout", "60"])
   accepts("measure", ["A.x", "--layouts", "1"])
