@@ -1,0 +1,26 @@
+// Missing: a list that is freed and filled again in each turn of a loop is refused, though freeing it moves nothing
+// that a later push of the same turn takes: what was over ahead of a call counts as over behind it, also where the
+// call put new memory there. The check that is designed anew has to take this.
+module FreedAndFilledAgainInALoop
+import Growable
+import Lists
+import Memory
+
+struct Cache { list: Lists.List(u32) source: Memory.Source }
+
+fn refill(c: &Cache, n: u32) {
+  for i in 0..n {
+    Growable.free(of = &c.list, from = &c.source)
+    for _ in 0..n { let _ = Growable.push(to = &c.list, item = i, from = &c.source) }
+  }
+}
+
+struct Kept { list: Lists.List(u32) source: Memory.Source values: [u32] }
+
+fn keeps_the_last(c: &Kept) -> bool {
+  for x in c.values {
+    if c.list.count >= 1 { Growable.free(of = &c.list, from = &c.source) }  // says E019
+    if not Growable.push(to = &c.list, item = x, from = &c.source) { return false }  // says E019
+  }
+  return true
+}
