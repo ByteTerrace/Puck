@@ -253,6 +253,21 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   why = GitTroubles.Trouble()
   t.holds("then all is as it was", is_at(&t, main, &from))
 
+  let short = stack(GitCheckouts.Checkout)
+  t.goes("a checkout before memory runs out", begins(&t, &short, &w, &from, &why), &why)
+  t.put("disk/edit", "mine\n")
+  short.room.mark_short()
+  let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+  short.undo(&w, &t.r, &why)
+  w.let_go()
+  t.holds("without memory the file is named", any(for it in short.stuck.used() { it == "edit" }))
+  t.holds("the failure to bring it back is told", why.kind == .no_memory and why.what != "" and why.at == "edit")
+  t.holds("the edit stays", t.text_of("disk/edit") == "mine\n")
+  if short.aside != "" { let _ = FileSystem.remove_all(short.aside, &t.room, &disk) }
+  t.put("disk/edit", "of main\n")
+  why = GitTroubles.Trouble()
+  t.holds("the rest is back", is_at(&t, main, &from))
+
   // The user writes into an old file, by a program that had it open, before it goes.
   let v = stack(GitWorktrees.Worktree)
   let d = stack(GitCheckouts.Checkout)

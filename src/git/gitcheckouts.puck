@@ -153,6 +153,8 @@ positional fn begin(c: &Checkout, from: &Memory.Source) {
   c.room.open(&from)
   c.in_the_way = Lists.List(memory = [])
   c.stuck = Lists.List(memory = [])
+  // Even a checkout without file changes may have to put back the index.
+  c.room.reserve(&c.stuck, 1)
   c.text = Lists.List(memory = [])
   c.before = Lists.List(memory = [])
   c.files = Lists.List(memory = [])
@@ -835,6 +837,9 @@ positional fn note_step(c: &Checkout, w: &GitWorktrees.Worktree, act: Act, path:
   let own = c.room.copy(path)
   if place == "" or c.room.short { return none }
   let nth = c.steps.count
+  // A shortage can be the reason for undo. Leave room for every step and the index before changing the disk.
+  c.room.reserve(&c.stuck, u64(nth) + 2)
+  if c.room.short { return none }
   c.room.push(&c.steps, Step(act = act, path = own, place = place))
   if c.room.short { return none }
   return nth
@@ -863,7 +868,7 @@ export positional fn settle(c: &Checkout) {
 
 /// Brings back what was there before [bring], also the index, which has to be taken still. It asks for no memory for
 /// the files. What somebody has changed since stays, and is named in [Checkout.stuck] with what the disk refuses. Then
-/// [why] says so too, behind the reason that it has.
+/// [why] says so too, behind the reason that it has. Without room for both it names the first file and keeps the kind.
 export positional fn undo(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) {
   w.give([])
   w.real.clear()
@@ -891,7 +896,12 @@ export positional fn undo(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repos
   let what = c.room.joined(stack([
     first, " could not be brought back, after this was refused", if why.what == "" then "" else ": ", why.what
   ]))
-  if not c.room.short { why.what = what }
+  if c.room.short {
+    why.what = "could not bring back"
+    why.at = first
+  } else {
+    why.what = what
+  }
 }
 
 // Undoes one step. What it finds there has to be what the step left.
