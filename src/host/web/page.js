@@ -410,6 +410,8 @@ const author_parts = later(async () => {
   files.put('/web/host.wasm', await host_bytes());
   return { module, files };
 });
+// The sources of the compiler come only for the one who has it build the page, itself in it.
+const tree_parts = later(async () => unpack(await load('tree')));
 
 // ---- Playing
 
@@ -752,8 +754,14 @@ async function start() {
         return;
       }
       const all = await author_parts(), own = new Player('', new Files(), false);
+      const tree = words[0] === 'page' ? await tree_parts() : new Files();
+      if (words[0] === 'page' && decode(tree.get('/web/tree-of') ?? new Uint8Array()) !== version) {
+        say(wrong, 'The server has the sources of another build of this page: reload it.\n');
+        return;
+      }
       own.files.take(made_there.list());
-      const made = await puckc(words, [...all.files.list(), ...edits, ...made_there.list()], own, changed => {
+      const given = [...all.files.list(), ...tree.list(), ...edits, ...made_there.list()];
+      const made = await puckc(words, given, own, changed => {
         own.files.take(changed.filter(([path]) => path.startsWith('/out/')));
         for (const [path, bytes] of changed) {
           const is_source = path.startsWith('/worlds/') && bytes;
