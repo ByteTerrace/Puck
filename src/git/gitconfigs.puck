@@ -30,6 +30,8 @@ export struct Config {
   room: Supplies.Supply
   /// The folder of the user, which `~/` stands for, and nothing if nobody says.
   home: [u8] = ""
+  /// Whether conditions ask the disk where links lead. Without that the paths are taken as they stand.
+  follows: bool = false
   /// The folder of the repository, for `includeIf`, and the branch that is checked out.
   git: [u8] = ""
   branch: [u8] = ""
@@ -50,6 +52,7 @@ const most_depth: u32 = 10
 export positional fn open(c: &Config, from: &Memory.Source) {
   c.settings = Lists.List(memory = [])
   c.home = ""
+  c.follows = false
   c.git = ""
   c.branch = ""
   c.urls = Lists.List(memory = [])
@@ -322,15 +325,22 @@ positional fn holds(c: &Config, condition: [u8], folder: [u8]) -> bool {
   let folds = r.consume_prefix("gitdir/i:")
   if not folds and not r.consume_prefix("gitdir:") { return false }
   var pattern = r.rest
-  if Texts.starts_with(text = pattern, front = "~/") { pattern = c.room.joined(stack([c.home, behind_tilde(pattern)])) }
+  // The pattern is one of real folders. The repository is held against it as it is called and as it really is.
+  if Texts.starts_with(text = pattern, front = "~/") {
+    pattern = c.room.joined(stack([c.real(c.home), behind_tilde(pattern)]))
+  }
   if Texts.starts_with(text = pattern, front = "./") {
-    pattern = c.room.joined(stack([folder, behind_tilde(pattern)]))
+    pattern = c.room.joined(stack([c.real(folder), behind_tilde(pattern)]))
   }
   if not Texts.starts_with(text = pattern, front = "/") and (pattern[1] else 0) != ':' {
     pattern = c.room.joined(stack(["**/", pattern]))
   }
   if Texts.ends_with(text = pattern, end = "/") { pattern = c.room.joined(stack([pattern, "**"])) }
-  return c.git != "" and c.is_for(pattern, c.git, folds)
+  return c.git != "" and (c.is_for(pattern, c.git, folds) or c.is_for(pattern, c.real(c.git), folds))
+}
+
+positional fn real(c: &Config, path: [u8]) -> [u8] {
+  return if c.follows then GitFiles.real(&c.room, path) else path
 }
 
 positional fn is_for(c: &Config, pattern: [u8], text: [u8], folds: bool) -> bool {

@@ -4,10 +4,12 @@ module GitFiles
 import FileSystem
 import GitTroubles
 import Lists
+import Paths
 import Services
 import Startup
 import Supplies
 import SystemErrors
+import Texts
 
 /// Has [to] hold the file at [path], and [slack] bytes more of room behind it. If it returns `false` because nothing is
 /// there, the kind is [GitTroubles.Kind.absent].
@@ -36,13 +38,127 @@ positional fn read_open(
   room: &Supplies.Supply,
   disk: &SystemErrors.Failure,
 ) -> bool {
-  let size = FileSystem.size_of(&file, &disk) else { return false }
-  room.reserve(&to, sat(size + slack))
-  let all = to.memory[0..size] else { return false }
-  let count = FileSystem.read_at(&file, 0, all, &disk) else { return false }
-  if count > length(to.memory) { return false }
-  to.count = u32(count)
+  for _ in 0..most_reads {
+    let size = FileSystem.size_of(&file, &disk) else { return false }
+    room.reserve(&to, sat(size + slack))
+    let all = to.memory[0..size] else { return false }
+    let count = FileSystem.read_at(&file, 0, all, &disk) else { return false }
+    let now = FileSystem.size_of(&file, &disk) else { return false }
+    if count > length(to.memory) { return false }
+    to.count = u32(count)
+    if count == size and now == size { return true }
+  }
+  disk = SystemErrors.Failure(kind = .held, path = file.path)
+  return false
+}
+
+// So often a file is read again that somebody makes longer or shorter meanwhile: half of one is not what it says.
+const most_reads: u32 = 8
+
+/// Returns [path] from the root on, where it is meant from [here], as the system goes there: a `..` behind a link leads
+/// to the folder above the one that the link leads to. It is empty if there is no memory or no such place.
+export positional fn whole(room: &Supplies.Supply, path: [u8], here: [u8]) -> [u8] {
+  let rules = Startup.rules()
+  let to: &[u8] = room.zeros(length(path) + length(here) + 2)
+  let text = Paths.whole(path = path, here = here, to = to) else ""
+  let is_plain = rules == .windows or not (has_way_up(path) or has_way_up(here))
+  if text == "" or room.short or is_plain { return text }
+  return walk(&room, path, here, false)
+}
+
+/// Does the same, and goes behind every link: two paths of one file are the same then. On Windows it is [path].
+export positional fn real(room: &Supplies.Supply, path: [u8]) -> [u8] {
+  if Startup.rules() == .windows { return path }
+  return walk(&room, path, "/", true)
+}
+
+positional fn walk(room: &Supplies.Supply, path: [u8], here: [u8], follows: bool) -> [u8] {
+  var rest = if Texts.starts_with(text = path, front = "/") then path else room.joined(stack([here, "/", path]))
+  var now: [u8] = "/"
+  var links: u32 = 0
+  while rest != "" bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '/')
+    let part = rest[0..end]
+    let more = rest[end..]
+    if part == "" or part == "." {
+      rest = more[1..] else ""
+      continue
+    }
+    let is_up = part == ".."
+    if not is_up {
+      now = room.joined(stack([now, if now == "/" then "" else "/", part]))
+      if room.short { return "" }
+      if not follows {
+        rest = more
+        continue
+      }
+    }
+    let target = FileSystem.read_link(now, &room, stack(SystemErrors.Failure)) else {
+      if is_up { now = folder_of(now) }
+      rest = more
+      continue
+    }
+    // Go where it leads, and up from there.
+    links = links + 1
+    if links > most_links { return "" }
+    now = if Texts.starts_with(text = target, front = "/") then "/" else folder_of(now)
+    rest = room.joined(stack([target, if is_up then "/.." else "", more]))
+    if room.short { return "" }
+  }
+  return now
+}
+
+/// Returns the uppermost folder on the way to the folder [path] that is not there yet, [path] itself included, or
+/// nothing if that is there.
+export positional fn first_missing(path: [u8]) -> [u8] {
+  let disk = stack(SystemErrors.Failure)
+  var first: [u8] = ""
+  var at = path
+  while (FileSystem.kind_of(at, &disk) else .other) == .absent bound 1 << 15 {
+    first = at
+    at = folder_of(at)
+    if at == first or at == "." { break }
+  }
+  return first
+}
+
+/// Takes the folder [path] away, and those above it up to [first], as long as nothing is in them. It returns `false` if
+/// the disk refuses it for another reason.
+export positional fn drop_made(path: [u8], first: [u8], disk: &SystemErrors.Failure) -> bool {
+  if first == "" { return true }
+  var at = path
+  for _ in 0..1 << 15 {
+    if not FileSystem.remove_folder(at, &disk) and disk.kind != .absent {
+      return disk.kind == .not_empty or disk.kind == .is_no_folder
+    }
+    if at == first { break }
+    at = folder_of(at)
+  }
   return true
+}
+
+// As many as Linux follows.
+const most_links: u32 = 40
+
+positional fn has_way_up(path: [u8]) -> bool {
+  let c = stack(Texts.Cursor(rest = path))
+  while c.rest != "" bound greatest(u32) { if c.read_part('/') == ".." { return true } }
+  return false
+}
+
+/// Returns what lies at [path], behind links, and [Services.Kind.absent] if nothing does. It is `none` if the system
+/// does not tell. That is no answer: to go on as if nothing were there forgets a merge, a branch or a whole repository.
+export positional fn kind_at(path: [u8], why: &GitTroubles.Trouble) -> Services.Kind? {
+  let disk = stack(SystemErrors.Failure)
+  // An empty path is one that there was no memory for.
+  if path == "" {
+    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    return none
+  }
+  if let own = FileSystem.kind_behind(path, &disk) { return own }
+  if disk.kind == .absent or disk.kind == .is_no_folder { return .absent }
+  let _ = GitTroubles.refuse_disk(&why, &disk)
+  return none
 }
 
 /// Says that the system refused [path], and `absent` if that is why.
@@ -55,29 +171,49 @@ export positional fn refused(why: &GitTroubles.Trouble, disk: &SystemErrors.Fail
 
 /// A file that nobody else changes meanwhile. Between [take] and [replace] or [drop] stands `<path>.lock`, which no
 /// other Git goes past. If the program ends in between, it stays, as with Git, and somebody has to take it away.
-export struct Lock { path: [u8] = "" lock: [u8] = "" is_held: bool = false }
+export struct Lock {
+  path: [u8] = ""
+  lock: [u8] = ""
+  is_held: bool = false
+  // What the lock looks like. If somebody takes it away and another program locks the file then, that is its own.
+  // Without a time of writing the system did not tell it.
+  seen: Services.Seen = Services.Seen()
+  /// What the disk refused after the change was done, or nothing. Everybody finds the new file then, and only a loss of
+  /// power can bring the old one back. So nothing is to be taken back for it.
+  doubt: SystemErrors.Failure = SystemErrors.Failure()
+}
 
 /// Locks the file at [path], which need not be there. If another program has it, the kind is [GitTroubles.Kind.held].
 export positional fn take(l: &Lock, path: [u8], room: &Supplies.Supply, why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  l.path = path
-  l.lock = room.joined(stack([path, ".lock"]))
-  l.is_held = false
+  l = Lock(path = path, lock = room.joined(stack([path, ".lock"])))
   if room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
   let file = stack(FileSystem.File)
-  if not FileSystem.create_folders(folder_of(path), .visible, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  // What is stored in a new folder goes with that if the disk forgets its name.
+  if not FileSystem.create_folders(folder_of(path), .stored, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if not FileSystem.open(&file, l.lock, .creates, &disk) {
     if disk.kind == .there_already {
       return GitTroubles.refuse(&why, .held, "another program has locked this, or one ended before it was done", l.lock)
     }
     return GitTroubles.refuse_disk(&why, &disk)
   }
-  l.is_held = true
-  if not FileSystem.close(&file, &disk) {
-    l.drop()
-    return GitTroubles.refuse_disk(&why, &disk)
+  let is_shut = FileSystem.close(&file, &disk)
+  if is_shut and FileSystem.look_at(l.lock, false, &l.seen, &disk) {
+    l.is_held = true
+    return true
   }
-  return true
+  let _ = FileSystem.remove(l.lock, stack(SystemErrors.Failure))
+  return GitTroubles.refuse_disk(&why, &disk)
+}
+
+// Whether the lock that is there is this one. If the system does not tell, it is taken for it.
+positional fn is_ours(l: &Lock) -> bool {
+  let now = stack(Services.Seen)
+  let disk = stack(SystemErrors.Failure)
+  if not FileSystem.look_at(l.lock, false, &now, &disk) { return disk.kind != .absent }
+  return now.number == l.seen.number
+      and now.disk == l.seen.disk
+      and (l.seen.written == 0 or now.written == l.seen.written)
 }
 
 /// Does the same, and waits up to so many [milliseconds] for another program that has it.
@@ -104,28 +240,63 @@ export positional fn take_in(
 }
 
 /// Puts [bytes] in the place of what the locked file held, in one step, and gives the lock back, whatever comes.
+///
+/// If it returns `false`, the file is as it was, unless [GitTroubles.is_open] says that nobody knows. A change that is
+/// done and of which the disk does not say that it lasts is `true`, and stands in [Lock.doubt].
 export positional fn replace(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
+  if l.fill(bytes, lasts, &why) { return l.publish(lasts, &why) }
+  l.drop()
+  return false
+}
+
+/// Writes [bytes] beside the locked file, for [publish] to put them into its place. Whatever a full disk refuses is
+/// refused here, before anything changes, and the lock stays.
+export positional fn fill(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
   if not l.is_held { return GitTroubles.refuse(&why, .held, "this is not locked", l.path) }
+  if not is_ours(&l) {
+    l.is_held = false
+    return GitTroubles.refuse(&why, .changed, "somebody has taken the lock of this file away", l.path)
+  }
   let file = stack(FileSystem.File)
   var is_right = FileSystem.open(&file, l.lock, .empties, &disk)
   is_right = is_right and FileSystem.append(&file, bytes, &disk)
   if is_right and lasts == .stored { is_right = FileSystem.store_file(&file, &disk) }
   is_right = FileSystem.close(&file, if is_right then &disk else stack(SystemErrors.Failure)) and is_right
-  is_right = is_right and FileSystem.move(l.lock, l.path, lasts, .anything, &disk)
-  if is_right {
+  // Another time of writing is on it now.
+  let seen = stack(Services.Seen)
+  let is_seen = FileSystem.look_at(l.lock, false, &seen, if is_right then &disk else stack(SystemErrors.Failure))
+  if is_seen { l.seen = seen } else { l.seen.written = 0 }
+  return (is_right and is_seen) or GitTroubles.refuse_disk(&why, &disk)
+}
+
+/// Puts what [fill] wrote in the place of what the locked file held, in one step, and gives the lock back, whatever
+/// comes. It says of that what [replace] does.
+export positional fn publish(l: &Lock, lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  if not l.is_held { return GitTroubles.refuse(&why, .held, "this is not locked", l.path) }
+  let is_right = FileSystem.move(l.lock, l.path, lasts, .anything, &disk)
+  if is_right or disk.left == .done {
+    // The lock is the file now, and what lies in its place later is that of somebody else.
     l.is_held = false
+    l.doubt = disk
     return true
   }
-  l.drop()
-  return GitTroubles.refuse_disk(&why, &disk)
+  if disk.left == .as_it_was { l.drop() }
+  l.is_held = false
+  return GitTroubles.refuse_step(&why, &disk)
 }
 
 /// Does [replace] and keeps the lock: nobody else changes the file until [drop].
 export positional fn put(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
   if not l.is_held { return GitTroubles.refuse(&why, .held, "this is not locked", l.path) }
-  return FileSystem.write(l.path, bytes, lasts, FileSystem.How(), &disk) or GitTroubles.refuse_disk(&why, &disk)
+  let is_right = FileSystem.write(l.path, bytes, lasts, FileSystem.How(), &disk)
+  if is_right or disk.left == .done {
+    l.doubt = disk
+    return true
+  }
+  return GitTroubles.refuse_step(&why, &disk)
 }
 
 /// Returns what the disk takes for the time now, or `none` if it does not tell. It is that of the file of the lock,
@@ -134,16 +305,28 @@ export positional fn time_of(l: &Lock) -> i64? {
   let disk = stack(SystemErrors.Failure)
   let file = stack(FileSystem.File)
   let seen = stack(Services.Seen)
-  if not l.is_held or not FileSystem.open(&file, l.lock, .empties, &disk) { return none }
-  let is_written = FileSystem.append(&file, " ", &disk)
-  if not FileSystem.close(&file, &disk) or not is_written { return none }
-  if not FileSystem.look_at(l.lock, false, &seen, &disk) { return none }
-  return seen.written
+  if not l.is_held or not is_ours(&l) { return none }
+  var is_written = FileSystem.open(&file, l.lock, .empties, &disk)
+  if is_written {
+    is_written = FileSystem.append(&file, " ", &disk)
+    is_written = FileSystem.close(&file, &disk) and is_written
+  }
+  // Also what failed can have given it another time, and it has to be known for this one still.
+  if not FileSystem.look_at(l.lock, false, &seen, &disk) {
+    l.seen.written = 0
+    return none
+  }
+  if seen.number != l.seen.number { return none }
+  l.seen = seen
+  return if is_written then seen.written else none
 }
 
-/// Gives the lock back and leaves the file as it was.
+/// Gives the lock back and leaves the file as it was. A lock that the disk does not let go says to the next one that it
+/// is held, with its path.
 export positional fn drop(l: &Lock) {
-  if l.is_held { let _ = FileSystem.remove(l.lock, stack(SystemErrors.Failure)) }
+  let disk = stack(SystemErrors.Failure)
+  // One that stays keeps everybody out, so it is worth a second try.
+  if l.is_held and is_ours(&l) and not FileSystem.remove(l.lock, &disk) { let _ = FileSystem.remove(l.lock, &disk) }
   l.is_held = false
 }
 

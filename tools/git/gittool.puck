@@ -31,6 +31,7 @@ fn command(start: ptr) -> u32 {
   let _ = heap.open(by = &p.system)
   let is_right = GitCommands.run(&p, &t, here, &heap.source, &why)
   if t.out.count != 0 { Console.write(t.out.used()) }
+  GitCommands.warn(&p, &t, is_right)
   if is_right { return p.end(0) }
   Console.write_error("gittool: ")
   Console.write_error(GitTroubles.said_of(&why, t.r.naming, stack([u8; GitTroubles.longest])))
