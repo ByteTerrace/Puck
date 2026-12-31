@@ -356,14 +356,9 @@ property(kind: u8 in 1..=12, bits: u64) {
 
 /// Makes [to] of the code [b]. Returns `false` if [from] has no room, or if [b] does not hang together.
 export positional fn make(m: &Maker, b: &Pir.Body, about: &About, to: &Function, from: &Memory.Source) -> bool {
-  let steps = b.steps
   if not m.begins(&b, &from) { return false }
   if not m.asks(&b) { return false }
   if not m.places_all(&b, &about, &to, &from) { return false }
-  for k in 0..length(steps) {
-    m.puts(&b, &about, k, &from)
-    if m.is_short { return false }
-  }
   if m.codes.count == 0 { return false }
   m.spare = m.local_end
   let copy_at: u32 = m.spare + m.spares else { return false }
@@ -534,7 +529,8 @@ positional fn want(m: &Maker, b: &Pir.Body, value: u32, region: u32, target: u32
   own.wanted = wrap(target + 1)
 }
 
-// Gives each value its slots, including constants, whose slots are tagged in [puts_constant].
+// Put each step as soon as its results have slots. Only loop results wait for the end of
+// their region. The next step puts those in place before either transfer list is built.
 positional fn places_all(m: &Maker, b: &Pir.Body, about: &About, to: &Function, from: &Memory.Source) -> bool {
   let steps = b.steps
   var next: u32 = 0
@@ -574,23 +570,22 @@ positional fn places_all(m: &Maker, b: &Pir.Body, about: &About, to: &Function, 
       if step.traits & .indexed == .indexed {
         m.marks[k].side = m.places[region.params.at] else 0 else { return false }
       }
-      continue
-    }
-    if op == .next {
+    } else if op == .next {
       next = m.seats_behind(&b, step, k, next) else { return false }
-      continue
-    }
-    if step.results.count == 1 and (m.seats[step.results.at].origin else nowhere) != step.results.at {
+    } else if step.results.count == 1 and (m.seats[step.results.at].origin else nowhere) != step.results.at {
       let further = m.places[step.results.at] else { return false }
       let place = (m.places[(Pir.reads(of = &b, step = step)[0] else nowhere)] else 0) + further else { return false }
       m.places[step.results.at] = place else { return false }
-      continue
+    } else {
+      for v in step.results.at..step.results.end() { next = m.seat(&b, v, next) else { return false } }
     }
-    for v in step.results.at..step.results.end() { next = m.seat(&b, v, next) else { return false } }
+    m.local_end = next
+    m.puts(&b, &about, step, k, &from)
+    if m.is_short { return false }
   }
   m.local_end = next
   to.buffers = buffers
-  return Growable.extend_zeroed(of = &m.written, count = next, from = &from)
+  return true
 }
 
 // Gives [value] the slot where it is wanted, or [next]. Returns the next slot that is free.
@@ -727,6 +722,13 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
   let end = m.pairs.count
   let count = end - first else { return false }
   if count > greatest(u16) { return false }
+  // A single pair can never overwrite another pair's input. Only a parallel copy needs
+  // space to remember which of the slots assigned so far it has written.
+  if count < 2 { return true }
+  if not Growable.extend_zeroed(of = &m.written, count = m.local_end, from = &from) {
+    m.is_short = true
+    return false
+  }
   wrap(m.turns += 1)
   let written = m.written.used()
   var waiting: u32 = 0
@@ -753,10 +755,8 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
 }
 
 // Puts what the step [k] does behind the entries, or an entry that stops the loop there.
-positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory.Source) {
-  let step = b.steps[k] else { return }
+positional fn puts(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u64, from: &Memory.Source) {
   let op = step.op
-  if op == .constant or op == .address { return }
   let reads = Pir.reads(of = &b, step = step)
   let own = type_of(&b, step.results.at)
   // What the caller asked for is counted on the way of the reference.
