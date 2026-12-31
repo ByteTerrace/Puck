@@ -51,8 +51,11 @@
 /// a mask is made for a loop that never has as many turns as a block takes ([Edited.most_turns]). Where no turn is
 /// left, neither the block under a mask nor the loop as it was runs.
 ///
-/// Where one address is stored through and another one is read, a comparison in front asks whether their bytes are
-/// apart, and the loop as it was runs if they are not.
+/// Rows at `n - i`, all going down as the counter goes up, keep their lanes in memory order. The last turns then take
+/// the lowest elements under the same mask as for rows that go up.
+///
+/// Where a step writes, [is_free] asks of each other step whether doing them in blocks keeps the order of steps that
+/// touch the same byte. What the addresses alone can tell is asked once in front of the loop.
 ///
 /// Who calls gives it no function that has to do with secrets. What it makes would keep their time and addresses all
 /// the same: a mask comes from how many turns there are, and a choice by the value of a lane is a blend and no jump. Of
@@ -96,10 +99,12 @@ enum Role: u8 {
   perm_addr = 11   // `index(base, perm_index, 1)`: full-vector byte permute; [Plan.lookup] holds the `u8` lane.
 }
 
-// A load or store: at [plus] bytes behind the element of the turn at [base].
+// A load or store: at [plus] bytes behind the element of the turn at [base], counting from [origin] where given.
 // It goes [down] where the turns take the row from its end. [shuffled] marks a 16-byte-lane lookup, which reads
 // arbitrary bytes within each 16-byte lane of [base] and therefore cannot share [base] with a store.
-struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false down: bool = false shuffled: bool = false }
+struct Access {
+  base: u32 = 0 origin: u32? = none plus: i64 = 0 stores: bool = false down: bool = false shuffled: bool = false
+}
 
 // What is carried and gathered over all turns: the [nth] value, by [op], in the step [step].
 struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 }
@@ -134,6 +139,9 @@ export struct Judged { stays: Stays = .none op: Pir.Op = .nothing }
 // Two addresses whose bytes have to be apart.
 struct Pair { x: u32 = 0 y: u32 = 0 x_down: bool = false y_down: bool = false }
 
+// Two steps in program order, going the same way. At least one writes.
+struct Distance { first: Access = Access() last: Access = Access() }
+
 // One question of a loop that looks for something: the truth value [cond] that it asks, the branch [asks] that goes by
 // it, the way of that branch that asks the next question, or [nowhere], and whether the loop goes on to its next turn
 // on each of the other ways. The last question may have no branch: then steps choose by it (`select`), [asks] is
@@ -162,7 +170,9 @@ struct Plan {
   second_place: u32     // and its place among what is carried, or [nowhere] for a loop with one counter. Such a loop
   ahead: i64            // goes on while the first and [ahead] more is below the second and [behind] more.
   behind: i64
-  falls: &[bool]        // By value: whether it counts with the second counter, or is an address by it.
+  reverse: bool         // The counter goes up, but every row goes down by `n - i`.
+  origin: &[u32?]       // By value: the invariant n of `n + i` or `n - i`, in elements.
+  falls: &[bool]        // By value: whether it counts down from its origin or by the second counter.
   sure: &[bool]         // By value: whether it is proved to lie in its row in every turn, as a number or as an address,
   spare: &[i64]         // and of such an address how many bytes behind its element the row is known to have.
   params: [Pir.Param]   // What is said of the parameters of the function.
@@ -189,6 +199,7 @@ struct Plan {
   accesses: Lists.List(Access)
   sums: Lists.List(Sum)
   links: Lists.List(u32)  // The steps between what is carried and the step that gathers it, which no block has.
+  distances: Lists.List(Distance)
   apart: Lists.List(Pair)
   why: Stays            // Why [takes] refused the loop that was asked last,
   why_op: Pir.Op        // and the step that it refused it for.
@@ -397,6 +408,8 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.whole_lanes = false
   p.wraps = false
   p.down = false
+  p.reverse = false
+  p.origin = c.room.zeros(c.values.count)
   p.second = nowhere
   p.second_place = nowhere
   p.falls = c.room.zeros(c.values.count)
@@ -406,6 +419,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.sums.clear()
   p.links.clear()
   p.apart.clear()
+  p.distances.clear()
   if c.room.short { return false }
   for s in c.order(0) { for v in c.reads(s) { p.uses[v] = sat(p.uses[v] + 1) else { return false } } }
   if p.seeks {
@@ -591,7 +605,7 @@ positional fn closes(c: &Edited.Code, p: &Plan, cond: u32, asks: u32) -> bool {
   return true
 }
 
-// Has what the step [at] makes of a value that counts with the second counter count with it too.
+// Has what the step [at] makes of a value that counts from an origin keep it and its direction.
 positional fn falls_with(c: &Edited.Code, p: &Plan, at: u32) {
   let op = c.step(at).op
   let r = c.result(at)
@@ -599,7 +613,9 @@ positional fn falls_with(c: &Edited.Code, p: &Plan, at: u32) {
   let from = if op == .index then c.read_at(at, 1)
       else if op == .prove or op == .convert or op == .add or op == .offset then c.read_at(at, 0)
       else nowhere
-  if from != nowhere and (p.falls[from] else false) { p.falls[r] = true else { return } }
+  if from == nowhere { return }
+  if (p.falls[from] else false) { p.falls[r] = true else { return } }
+  if let origin = (p.origin[from] else none) { p.origin[r] = origin else { return } }
 }
 
 // Finds the questions of a loop that looks for something: one branch in the turn, and in one of its ways the next,
@@ -1514,7 +1530,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if op == .bits_and and (role_of(&p, a) == .counted or role_of(&p, b) == .counted) {
     let cnt = if role_of(&p, a) == .counted then a else b
     let m = if role_of(&p, a) == .counted then b else a
-    if (p.plus[cnt] else 0) != 0 or (p.falls[cnt] else false) { return false }
+    if (p.origin[cnt] else none) != none or (p.plus[cnt] else 0) != 0 or (p.falls[cnt] else false) { return false }
     let mask = number_of(&c, m) else { return false }
     if is_lane_mask(mask, c.type(r).kind.bytes()) and lookup_aligned(&c, &p) {
       return gives_role(&p, r, .lane_base, 0, 0)
@@ -1526,6 +1542,27 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
           or (role_of(&p, b) == .lane_base and role_of(&p, a) == .nibble)) {
     let nib = if role_of(&p, a) == .nibble then a else b
     return gives_role(&p, r, .lane_offset, p.base[nib] else 0, 0)
+  }
+  // A row counted from a place known only at run time. A search needs a proof up to its end that
+  // [held] has only for the counter itself. Two counters already have their own directions.
+  if (op == .subtract or op == .add) and not p.seeks and p.second == nowhere and not p.down {
+    let right = role_of(&p, b) == .counted
+    let index = if right then b else a
+    let origin = if right then a else b
+    let backwards = op == .subtract
+    if (right or (not backwards and role_of(&p, a) == .counted and number_of(&c, b) == none))
+        and not is_inside(&c, &p, origin)
+        and (p.origin[index] else none) == none {
+      if step.mode != .proved and (step.mode != .wrap or c.type(r).kind.bytes() != 8) { return false }
+      let line = line_of(&c, origin)
+      p.origin[r] = line.of else { return false }
+      let more = p.plus[index] else { return false }
+      if backwards {
+        p.reverse = true
+        p.falls[r] = true else { return false }
+      }
+      return gives_role(&p, r, .counted, 0, if backwards then sat(line.plus - more) else sat(line.plus + more))
+    }
   }
   if op == .add and role_of(&p, a) == .counted {
     let more = number_of(&c, b) else { return false }
@@ -1605,7 +1642,16 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if maker != i64(p.width) { return refused(&p, .rows) }
     let plus = sat((p.plus[address] else 0) + step.number)
     let down = p.down or (p.falls[address] else false)
-    c.room.push(&p.accesses, Access(base = p.base[address] else 0, plus = plus, stores = op == .store, down = down))
+    c.room.push(
+      &p.accesses,
+      Access(
+        base = p.base[address] else 0,
+        origin = p.origin[address] else none,
+        plus = plus,
+        stores = op == .store,
+        down = down,
+      ),
+    )
     return op == .store or gives_role(&p, r, .lane, 0, 0)
   }
   // The set bits of each word of a vector are counted together, and those of no narrower lane.
@@ -1684,31 +1730,42 @@ positional fn stride_of(c: &Edited.Code, v: u32) -> i64 {
   return 0
 }
 
-// Whether no turn reads or writes what another turn of the same block writes, and notes the addresses whose bytes have to
-// be apart for that.
+// A block runs each step for every turn before the next step. The only pairs it exchanges
+// are a later step of an earlier turn and an earlier step of a later turn. Their bytes meet
+// only if the later step lies 1 through (block bytes - 1) bytes ahead in the walk. This
+// counts partial words too. At zero distance only steps of the same turn meet, in order.
 positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
   let all = p.accesses.used()
+  if p.reverse and any(for one in all { not one.down }) { return false }
   let known = stack(OwnBuffers.Known)
-  for one in all {
-    if not one.stores { continue }
-    for other in all {
-      if other.base == one.base and other.down == one.down {
-        if other.shuffled or other.plus != one.plus { return false }
-        continue
-      }
-      // One row that is gone through from both ends is two stretches of it, which have to be apart as two rows are.
+  for i in 0..length(all) {
+    if not all[i].stores { continue }
+    for j in 0..length(all) {
+      if i == j or (j < i and all[j].stores) { continue }
+      let one = all[min(i, j)]
+      let other = all[max(i, j)]
       if other.base != one.base and OwnBuffers.is_apart(&c, &known, one.base, other.base) { continue }
-      // The bytes of a row that goes down are reckoned from its lowest element, wherever the turns begin in it.
-      if (not one.down and one.plus < 0) or (not other.down and other.plus < 0) { return false }
-      if any(for had in p.apart.used() {
-        had.x == one.base and had.y == other.base and had.x_down == one.down and had.y_down == other.down
-      }) {
-        continue
+      if one.down == other.down and not one.shuffled and not other.shuffled {
+        if one.base == other.base and one.origin == other.origin {
+          let ahead = if one.down then wrap(u64(one.plus - other.plus)) else wrap(u64(other.plus - one.plus))
+          if ahead != 0 and ahead < u64(p.width) * p.lanes { return false }
+        } else {
+          let pair = Distance(first = one, last = other)
+          if not any(for had in p.distances.used() { had == pair }) { c.room.push(&p.distances, pair) }
+        }
+      } else {
+        // Opposite walks and shuffles still need the whole stretches apart.
+        if one.origin != none or other.origin != none or (one.base == other.base and one.down == other.down) {
+          return false
+        }
+        if (not one.down and one.plus < 0) or (not other.down and other.plus < 0) { return false }
+        let pair = Pair(x = one.base, y = other.base, x_down = one.down, y_down = other.down)
+        if not any(for had in p.apart.used() { had == pair }) { c.room.push(&p.apart, pair) }
       }
-      c.room.push(&p.apart, Pair(x = one.base, y = other.base, x_down = one.down, y_down = other.down))
+      if p.apart.count + p.distances.count > 8 { return false }
     }
   }
-  return p.apart.count <= 8
+  return true
 }
 
 // ---- New steps
@@ -1950,6 +2007,9 @@ positional fn block(
 ) {
   let lanes = u8(p.lanes)
   let truth = Pir.vector(kind = .bool, lanes = lanes)
+  // A copy usually counts both rows from the same end.
+  var counted_from = nowhere
+  var position = nowhere
   var at = c.ends(from).first
   let last = if stop != nowhere then stop else c.ends(from).last
   while at != last and at != nowhere bound nowhere {
@@ -1972,8 +2032,19 @@ positional fn block(
       let address = if op == .load then a else b
       // A row by the second counter begins at the lowest element of the block, which [fall] is.
       let falls = p.falls[address] else false
-      let turned = p.down or falls
-      var there = element(&c, &p, p.base[address] else 0, if falls then fall else turn, region)
+      // Where every row runs backwards the lanes may stay in memory order, also under a mask.
+      let turned = p.down or (falls and not p.reverse)
+      var nth = if falls then fall else turn
+      if let origin = (p.origin[address] else none) {
+        if origin != counted_from {
+          let long = Pir.single(kind = .u64)
+          let end = as_type(&c, &p, origin, long, nowhere)
+          position = two(&c, &p, if falls then Pir.Op.subtract else .add, end, nth, long, region)
+          counted_from = origin
+        }
+        nth = position
+      }
+      var there = element(&c, &p, p.base[address] else 0, nth, region)
       var past = sat((p.plus[address] else 0) + step.number)
       // A load and a store take only bytes behind their address, so one in front of it gets an address of its own.
       if past < 0 {
@@ -2136,7 +2207,13 @@ positional fn last_block(
   let type = Pir.vector(kind = .bool, lanes = u8(p.lanes))
   let mask = put(&c, &p, Pir.Step(op = .lanes_first), [count], type, home)
   let first = two(&c, &p, .add, start, done_so_far, long, home)
-  block(&c, &p, p.body, nowhere, first, nowhere, mask, enters[1..] else c.no_values(), home)
+  var fall = nowhere
+  if p.reverse {
+    // Only the turns left count here. Their lowest address is that of the very last turn.
+    let last = two(&c, &p, .subtract, turns, word(&c, &p, 1), long, nowhere)
+    fall = two(&c, &p, .add, start, last, long, nowhere)
+  }
+  block(&c, &p, p.body, nowhere, first, fall, mask, enters[1..] else c.no_values(), home)
   let made = stack(Lists.List(u32))
   for k in 0..p.sums.count {
     let sum = p.sums.get(k) else Sum()
@@ -2148,6 +2225,16 @@ positional fn last_block(
   }
   let gives = if known == none then behind.used() else made.used()
   for k in 0..p.sums.count { let _ = outs.set(index = k + 1, item = gives[k] else nowhere) }
+}
+
+// The counter contributes the same bytes to both addresses, so leave it out of the difference.
+positional fn address_of(c: &Edited.Code, p: &Plan, access: Access) -> u32 {
+  let long = Pir.single(kind = .u64)
+  var base = access.base
+  if let origin = access.origin { base = element(&c, &p, base, as_type(&c, &p, origin, long, nowhere), nowhere) }
+  let at = put(&c, &p, Pir.Step(op = .convert), [base], long, nowhere)
+  if access.plus == 0 { return at }
+  return two(&c, &p, .add, at, word(&c, &p, wrap(u64(access.plus))), long, nowhere)
 }
 
 // Puts the blocks in front of the loop, and the loop behind them for what they leave.
@@ -2219,6 +2306,27 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     may = if may == nowhere then is_few else two(&c, &p, .bits_and, may, is_few, truth, nowhere)
   }
   if may == nowhere { may = number(&c, &p, truth, 1, nowhere) }
+  for pair in p.distances.used() {
+    var first = pair.first
+    var last = pair.last
+    if first.origin == last.origin {
+      first.origin = none
+      last.origin = none
+    }
+    if first.plus == last.plus {
+      first.plus = 0
+      last.plus = 0
+    }
+    let x = address_of(&c, &p, first)
+    let y = address_of(&c, &p, last)
+    let down = pair.first.down
+    let ahead = two(&c, &p, .subtract, if down then x else y, if down then y else x, long, nowhere)
+    // Subtract one so that zero and a place behind both pass one unsigned comparison.
+    let less = two(&c, &p, .subtract, ahead, word(&c, &p, 1), long, nowhere)
+    let limit = word(&c, &p, wrap(u64(p.lanes) * p.width - 1))
+    let safe = two(&c, &p, .at_least, less, limit, truth, nowhere)
+    may = two(&c, &p, .bits_and, may, safe, truth, nowhere)
+  }
   if p.apart.count != 0 {
     let size = word(&c, &p, u64(p.width))
     let bytes = two(&c, &p, .multiply, turns, size, long, nowhere)
@@ -2323,7 +2431,9 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     turn = two(&c, &p, .subtract, start, behind, long, inner)
   }
   var fall = nowhere
-  if p.second != nowhere {
+  if p.reverse {
+    fall = two(&c, &p, .add, turn, word(&c, &p, u64(p.lanes) - 1), long, inner)
+  } else if p.second != nowhere {
     // The lowest element that the second counter has in a block is that of its last turn.
     let behind = two(&c, &p, .add, past, word(&c, &p, u64(p.lanes) - 1), long, inner)
     fall = two(&c, &p, .subtract, start2, behind, long, inner)
@@ -2849,6 +2959,130 @@ property(masks: bool, turns: u32 in 1..=3) {
   room.open(&from.source)
   let source = loop_of(&room, "u8", "u64", .less, 1, proved_short)
   tries(source, masks, 1200, 0, turns) == (if masks then Trial.same else .refused)
+}
+
+// The same bytes, in opposite orders. The first must widen. In the second the very first
+// store supplies the next load and so on, so a whole load first would change the answer.
+const slide: [u8] = """
+    %p = index %a, %i, 1
+    %v = load u8, %p + 1
+    store %v, %p + 0
+    %s.2 = xor %s, %v
+
+"""
+
+const smear: [u8] = """
+    %p = index %a, %i, 1
+    %v = load u8, %p + 0
+    store %v, %p + 1
+    %s.2 = xor %s, %v
+
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let safe = loop_of(&room, "u8", "u64", .less, 1, slide)
+  let unsafe = loop_of(&room, "u8", "u64", .less, 1, smear)
+  tries(safe, false, 1200, 0, 131) == .same
+  tries(safe, true, 1200, 0, 131) == .same
+  tries(unsafe, false, 1200, 0, 131) == .refused
+  tries(unsafe, true, 1200, 0, 131) == .refused
+}
+
+// The addresses can be the same even though the steps have different bases. Leaving the
+// store's displacement out of the guard would let it run ahead by one.
+const across: [u8] = """
+    %p = index %a, %i, 1
+    %q = index %b, %i, 1
+    %v = load u8, %p + 0
+    store %v, %q + 1
+    %s.2 = xor %s, %v
+
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, "u8", "u64", .less, 1, across)
+  tries(source, false, trial_row, 0, 33) == .same
+  tries(source, true, trial_row, 0, 33) == .same
+}
+
+// The lowest lane of a partial last block belongs to the last turn.
+const backing: [u8] = """
+    %j = sub %y, %i
+    %p = index %a, %j, 1
+    %q = index %b, %j, 1
+    %v = load u8, %p + 0
+    store %v, %q + 0
+    %s.2 = xor %s, %v
+
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, "u8", "u64", .less, 1, backing)
+  tries(source, false, trial_row + 1, 3, 38) == .same
+  tries(source, true, trial_row + 1, 3, 38) == .same
+  tries(source, true, trial_row - 1, 3, 38) == .same
+}
+
+// A store before a load can also carry a dependence. Here the next store would overwrite
+// the byte about to be read. The other walk reads from the opposite end of the same row.
+const writes_first: [u8] = """
+    %p = index %a, %i, 1
+    store %few, %p + 0
+    %v = load u8, %p + 1
+    %s.2 = xor %s, %v
+
+"""
+
+const opposite_walks: [u8] = """
+    %j = sub %y, %i
+    %p = index %a, %j, 1
+    %q = index %a, %i, 1
+    %v = load u8, %p + 0
+    store %v, %q + 0
+    %s.2 = xor %s, %v
+
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let early = loop_of(&room, "u8", "u64", .less, 1, writes_first)
+  let mixed = loop_of(&room, "u8", "u64", .less, 1, opposite_walks)
+  tries(early, false, trial_row, 0, 65) == .refused
+  tries(mixed, true, trial_row, 0, 65) == .refused
+}
+
+// Exactly one block on the baseline, half a block on the upper target.
+const one_block: [u8] = """
+    %p = index %a, %i, 1
+    %v = load u8, %p + 0
+    store %v, %p + 32
+    %s.2 = xor %s, %v
+
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, "u8", "u64", .less, 1, one_block)
+  tries(source, false, trial_row, 0, 65) == .same
+  tries(source, true, trial_row, 0, 65) == .refused
 }
 
 // A loop that goes down and takes the element below its counter, as `j -= 1  sum += v[j]` does: the block reads in
