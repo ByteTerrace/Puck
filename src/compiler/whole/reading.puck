@@ -212,7 +212,9 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
         let rests = KeptSummaries.Rests(
           compiler = cache.compiler,
           imported = given.imported,
-          imported_whole = if to.machine.has_run then given.imported_whole else "",
+          // All of it, whatever ran: for a call that can hand over one place twice the walk reads the body of the
+          // callee, also one of another module, and the stamps of the imports leave bodies out.
+          imported_whole = given.imported_whole,
           lies = given.lies,
           beside = given.beside,
           effort = given.effort,

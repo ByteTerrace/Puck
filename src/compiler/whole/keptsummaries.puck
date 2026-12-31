@@ -7,10 +7,10 @@
 ///     if length(had) == 0 { KeptSummaries.keep(&c, cache, key, learned) }
 ///
 /// **The key** has all that they hang on: the compiler, how hard the check looks, all tokens of the module with its
-/// bodies ([Recalling.whole]), the stamps of the modules that it names, which have what the summaries of their
-/// functions say and the stamps of those that they name, the files beside it, and what those that it sees learned of
-/// where views lie. A comment is in none of these, nor is a body of another module as long as what its summary says
-/// stays the same.
+/// bodies ([Recalling.whole]), the stamps of the modules that it names, the whole texts of these and of all that they
+/// name in turn, bodies and all, the files beside it, and what those that it sees learned of where views lie. A comment
+/// is in none of these. A body of another module is: where a call can hand over one place twice, the walk that makes a
+/// summary reads the body of what is called, so a summary can hang on a body that no stamp has.
 ///
 /// **What is kept** is what each function says it does with memory, and what the module learned of where views lie. Of
 /// the rest, which costs little, nothing is kept: it is worked out each time. Nothing is kept of a module of which
@@ -39,7 +39,7 @@ const form: u32 = 1
 export struct Rests {
   compiler: [u8] = ""
   imported: [u8] = ""        /// The stamps of the modules that it names,
-  imported_whole: [u8] = ""  /// and where a constant ran code the digests of their whole texts.
+  imported_whole: [u8] = ""  /// and the digests of their whole texts, with those of all that they name.
   lies: [Summaries.Lies] = []
   beside: [Subjects.Beside] = []
   effort: Effort.Effort = Effort.Effort()
