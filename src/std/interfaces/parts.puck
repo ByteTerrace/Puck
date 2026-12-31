@@ -1,8 +1,8 @@
-/// An interface as a tree of parts, written by a function that says what is on it now.
+/// An interface is a tree of parts, built by a function that describes what it shows now.
 ///
-/// Whoever writes an interface has three things: a struct with all that can change, an enum with all that can happen,
-/// and a function that makes the tree of the struct. It is called anew whenever the struct has changed, and never asks
-/// what was there before:
+/// The author of an interface writes a struct with everything that can change, an enum with everything that can happen,
+/// and a function that builds the tree from the struct. That function runs again whenever the struct has changed and
+/// never reads the previous tree:
 ///
 ///     export fn view(ui: &Parts.Ui(Class, Event, 64, 2048), model: Model) {
 ///       ui.main(.page, () {
@@ -12,158 +12,158 @@
 ///       })
 ///     }
 ///
-/// The same function makes the HTML of a page, the changes of a page that is open, and the picture that a program draws
-/// itself. So a part is known by what it is, as a heading or a button is, and never by how it looks: that is what its
-/// class says. Each part is one element of HTML.
+/// The same function produces the HTML of a page, the changes to an open page, and the picture that a program draws
+/// itself. A part therefore describes what it is, such as a heading or a button, and never how it looks, which its
+/// class declares. Each part becomes one HTML element.
 ///
-/// Texts are copied into the tree, so a view can write a number into a buffer of its own. The tree takes no memory: it
-/// has room for `N` parts and `B` bytes of text, and [Ui.short] says that one did not fit.
+/// The tree copies its texts, so a view can write a number into a temporary buffer. The tree allocates no memory: it
+/// has a fixed capacity of `N` parts and `B` bytes of text, and [Ui.short] reports that something did not fit.
 module Parts
 import Texts
 import Utf8
 import Views
 
-/// The most parts and the most bytes of text that a tree can have.
+/// The largest capacity of a tree, in parts and in bytes of text.
 export const most_nodes: u32 = 16384
 export const most_bytes: u32 = 1048576
-/// How many parts can stand one in another.
+/// The maximum nesting depth of parts.
 export const deepest: u32 = 32
 
-/// What a part is.
+/// The kind of a part determines its HTML element and its behavior.
 export enum Kind: u8 {
-  // Parts of a page, by which somebody who hears it finds the way.
+  // Page regions, which screen readers offer for navigation.
   page = 0 header = 1 nav = 2 main = 3 footer = 4 section = 5 article = 6 aside = 7
-  group = 8                    /// Nothing but a box.
+  group = 8                    /// A box without a meaning of its own.
   form = 9
   list = 10 steps = 11 item = 12
   details = 13 summary = 14
-  label = 15                   /// The words of what one can enter, around it.
+  label = 15                   /// Text that names the control inside it.
   // Text.
   heading = 16 paragraph = 17 passage = 18 status = 19 text = 20
   words = 21 strong = 22 emphasis = 23 code = 24
-  // What one can do something with.
+  // Interactive elements, and images, rules and progress bars.
   link = 25 button = 26 field = 27 area = 28 check = 29 choice = 30
   image = 31 rule = 32 progress = 33
-  pick = 34 option = 35        /// One of several that open below a field, and each of those.
-  range = 36                   /// A number that one drags.
-  file = 37                    /// A file of whoever is there.
-  // More parts of a page.
-  dialog = 38                  /// A question that has to be answered before anything else.
-  log = 39                     /// Lines that come one after the other, with the last one in sight.
-  place = 40                   /// Room for something that the page puts there itself.
-  slot = 41                    /// Room in an element for what the page around it writes between its tags.
+  pick = 34 option = 35        /// A drop-down list, and one of its options.
+  range = 36                   /// A slider for a number.
+  file = 37                    /// An input for a file of the user.
+  // More page regions.
+  dialog = 38                  /// A modal dialog.
+  log = 39                     /// Lines added over time, with the last one in view.
+  place = 40                   /// An empty element that the page fills.
+  slot = 41                    /// A place in a component for content that the surrounding page writes between its tags.
 }
 
-/// What somebody writes into a field. A phone shows the keyboard for it, and a browser knows what to fill in. In
-/// `code`, which is no prose, nothing is marked as misspelt, made a capital or filled in.
+/// The type of text that a field accepts. A phone shows the matching keyboard, and a browser knows what to autofill.
+/// For `code`, which is not prose, the browser turns off spell checking, automatic capitals and autofill.
 export enum Entry: u8 { text = 0 search = 1 email = 2 password = 3 number = 4 phone = 5 address = 6 code = 7 }
 
-/// A key that does something besides writing, while a part has the focus ([on_key]).
+/// A key that can trigger an event while a part has the focus ([on_key]).
 export enum Key: u8 {
   none = 0 enter = 1 escape = 2 tab = 3 up = 4 down = 5 left = 6 right = 7 page_up = 8 page_down = 9 home = 10 end = 11
   f1 = 12 f2 = 13 f3 = 14 f4 = 15 f5 = 16 f6 = 17 f7 = 18 f8 = 19 f9 = 20 f10 = 21 f11 = 22 f12 = 23
 }
-/// The keys by their numbers.
+/// The keys, indexed by their numbers.
 export const keys_by_number: [Key] = [
   .none, .enter, .escape, .tab, .up, .down, .left, .right, .page_up, .page_down, .home, .end, .f1, .f2, .f3, .f4, .f5,
   .f6, .f7, .f8, .f9, .f10, .f11, .f12
 ]
-/// How many of them an interface can hear at one time.
+/// The maximum number of key events in one tree.
 export const most_keys: u32 = 32
 
-/// A key that is heard while the part of that number, or one in it, has the focus.
+/// A key that triggers an event while the part with that index, or a part inside it, has the focus.
 export struct Heard { part: u32 = 0 key: Key = .none }
 
-/// A piece of the bytes of a tree.
+/// A range of bytes in the text of a tree.
 export struct Span { from: u32 = 0 bytes: u32 = 0 }
 
-/// A part, and the number behind the last one in it.
+/// A part of the tree. Its descendants follow it, up to but not including the index [end].
 export struct Part {
   kind: Kind = .group
   end: u32 = 0
-  key: u32 = 0                     /// Which one of its kin it is, where they can change places. 0 if they cannot.
-  text: Span                       /// What it shows, or what is written in a field.
-  link: Span                       /// Where a link or a form leads, or where a picture comes from.
-  name: Span                       /// The name of a field for who gets a form.
-  hint: Span                       /// What an empty field shows.
-  /// What it is called for somebody who does not see it, where its text does not say so.
+  /// Identifies this part among its siblings if they can change places. 0 if they cannot.
+  key: u32 = 0
+  text: Span                       /// The text it shows, or the value of a control.
+  link: Span                       /// The target of a link or form, source of an image or value of an option.
+  name: Span                       /// The form name of a control, or the name of a place or slot.
+  hint: Span                       /// The placeholder of a field, file types it accepts, or [signs] of a summary.
+  /// The accessible name for screen readers, if the text of the part does not provide it.
   label: Span
-  tip: Span                        /// More about it, for who rests the pointer on it.
-  cover: Span                      /// What a program draws in place of a password: a star for each byte of it.
-  level: u8 in 0..=6 = 0           /// Of a heading.
+  tip: Span                        /// A tooltip with more information.
+  cover: Span                      /// What drawn targets show for a password: one star for each byte.
+  level: u8 in 0..=6 = 0           /// The level of a heading.
   entry: Entry = .text
   has_class: bool = false
   has_event: bool = false
   is_disabled: bool = false
-  is_chosen: bool = false          /// Checked, open, pressed in, or the page that one is on.
-  can_be_chosen: bool = false      /// Whether a button stays pressed in.
+  is_chosen: bool = false          /// Checked, open, pressed, selected, or the link to the current page.
+  can_be_chosen: bool = false      /// Whether a button is a toggle that stays pressed.
   is_required: bool = false
-  is_first: bool = false           /// Whether it gets the focus once it is there.
-  indents: bool = false            /// Whether Tab writes two blanks in it.
-  size: u16x2 = u16x2(0)           /// Of a picture in pixels, or how far something is and how far it goes.
-  least: i32 = 0                   /// Of a range: where it begins, where it ends, and how far one step goes.
+  is_first: bool = false           /// Whether it gets the focus when it appears.
+  indents: bool = false            /// Whether Tab inserts two spaces in it.
+  size: u16x2 = u16x2(0)           /// Image size in pixels, or how much of a progress is done and its total.
+  least: i32 = 0                   /// The minimum, maximum and step of a range.
   most: i32 = 0
   step: u32 = 1
 }
 
-/// The tree of an interface.
+/// The tree of an interface, with a fixed capacity of `N` parts and `B` bytes of text.
 export struct Ui {
   count: u32 in 0..=N = 0
   used: u32 in 0..=B = 0
   depth: u32 in 0..=deepest = 0
-  first_child: u32 = 0             /// Of the part that is open now, whose children are put next.
-  /// Whether a part or a text was left out, for want of room or since it stood too deep.
+  first_child: u32 = 0             /// Index of the first child of the open part, which receives the next parts.
+  /// Whether a part, text or key was left out because the capacity or the nesting depth was exceeded.
   short: bool = false
-  /// Whether a part stands in one that cannot hold it on a page ([holds]).
+  /// Whether a part is inside one that cannot contain it on a page ([holds]), or a form inside a form.
   misplaced: bool = false
   is_in_form: bool = false
   parts: [Part; N]
-  /// Its class, and what happens if somebody presses the part, writes in it or sends it, for those that have one
-  /// ([class_of], [event_of]). A tree of zeros is an empty one.
+  /// The class of each part, and the event that the user triggers by pressing, editing or sending it, for parts that
+  /// have one ([class_of], [event_of]). A tree of zeros is empty.
   classes: [C; N]
   events: [E; N]
   bytes: [u8; B]
-  /// The keys that are heard, and what happens with each ([key_event_of]).
+  /// The keys that trigger events, and the event of each ([key_event_of]).
   key_count: u32 in 0..=most_keys = 0
   keys: [Heard; most_keys]
   key_events: [E; most_keys]
 } where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes
 
-/// What a field is besides its class.
+/// The properties of a field besides its class and event.
 export struct Field {
   value: [u8] = ""
   entry: Entry = .text
   name: [u8] = ""
   hint: [u8] = ""
-  label: [u8] = ""                 /// Its name, if it does not stand in a [label].
+  label: [u8] = ""                 /// Its accessible name, if it is not inside a [label].
   is_required: bool = false
   is_disabled: bool = false
-  is_first: bool = false           /// Whether it gets the focus once it is there.
-  /// Whether Tab writes two blanks in an [area], as in an editor of code. Escape and then Tab leave it.
+  is_first: bool = false           /// Whether it gets the focus when it appears.
+  /// Whether Tab inserts two spaces in an [area], as in a code editor. Pressing Escape and then Tab leaves the area.
   indents: bool = false
 }
 
-/// What a button is besides its text.
+/// The properties of a button besides its class, text and event.
 export struct Press {
   is_disabled: bool = false
-  /// Whether it is pressed in now, for one that stays so, such as a filter that is on. `none` for any other.
+  /// Whether a toggle button, such as an active filter, is pressed now. `none` for any other button.
   is_chosen: bool? = none
-  label: [u8] = ""                 /// What it does, if its text is only a sign.
-  tip: [u8] = ""                   /// More about it, for who rests the pointer on it.
-  is_first: bool = false           /// Whether it gets the focus once it is there.
+  label: [u8] = ""                 /// What it does, if its text is only a symbol.
+  tip: [u8] = ""                   /// A tooltip with more information.
+  is_first: bool = false           /// Whether it gets the focus when it appears.
 }
 
-/// Text that somebody writes, as a part of what an interface remembers.
+/// Text that the user enters, for use as a member of a model.
 export struct Written {
   count: u32 in 0..=N = 0
   bytes: [u8; N]
 } where N in 1..=most_bytes
 
-/// What stands in it.
+/// Returns the text.
 export positional fn shown(of: Written(N)) -> [u8] where N in 1..=most_bytes { return of.bytes[0..of.count] }
 
-/// Puts [text] in place of what stood there. One that is too long is cut behind a whole letter, and this returns
-/// `false`.
+/// Replaces the text with [text]. Truncates a text of more than `N` bytes at a code point boundary and returns `false`.
 export positional fn set(of: &Written(N), text: [u8]) -> bool extra where N in 1..=most_bytes {
   var many: u32 in 0..=N = u32(min(length(text), u64(N)))
   while many > 0 and many < length(text) and Utf8.is_tail(text[many] else 0) bound Utf8.longest { many -= 1 }
@@ -179,7 +179,7 @@ example {
   w.set("") and w.shown() == ""
 }
 
-/// Makes the tree empty.
+/// Resets the tree to an empty one.
 export fn clear(ui: &Ui(C, E, N, B)) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.count = 0
   ui.used = 0
@@ -191,7 +191,7 @@ export fn clear(ui: &Ui(C, E, N, B)) where C in zeroed, E in zeroed, N in 1..=mo
   ui.key_count = 0
 }
 
-/// The bytes of a [span] of the tree.
+/// Returns the bytes of a [span] of the tree.
 export positional fn text_of(
   ui: &Ui(C, E, N, B),
   span: Span,
@@ -199,7 +199,7 @@ export positional fn text_of(
   return ui.bytes[span.from..][0..span.bytes] else ""
 }
 
-/// The class of a part.
+/// Returns the class of a part, or `none` if it has no class.
 export positional fn class_of(
   ui: &Ui(C, E, N, B),
   at: u32 in 0..N,
@@ -207,7 +207,7 @@ export positional fn class_of(
   if not ui.parts[at].has_class { return none }
   return ui.classes[at]
 }
-/// What happens with a part.
+/// Returns the event of a part, or `none` if it has no event.
 export positional fn event_of(
   ui: &Ui(C, E, N, B),
   at: u32 in 0..N,
@@ -216,7 +216,8 @@ export positional fn event_of(
   return ui.events[at]
 }
 
-/// What happens with a key in a part or in one around it, by the numbers that [way] has for those from the outside on.
+/// Returns the event of [key] in the innermost part of a path that handles it, or `none`. [way] lists the indices of
+/// the parts on the path, starting with the outermost.
 export fn key_event_of(
   ui: &Ui(C, E, N, B),
   way: [u32],
@@ -230,7 +231,8 @@ export fn key_event_of(
   return none
 }
 
-/// Has the part [at] show [text], and be on if [is_on] says so, for one that somebody changed on a page by hand.
+/// Records a change that the user made on a page: sets the value of the part [at] to [text], or its checked state to
+/// [is_on]. Ignores parts that have neither.
 export positional fn set_by_hand(
   ui: &Ui(C, E, N, B),
   at: u32 in 0..N,
@@ -242,7 +244,7 @@ export positional fn set_by_hand(
     field, area, range { part.text = ui.keep(text) }
     check { part.is_chosen = is_on }
     choice {
-      // A browser takes the mark from the others of that name in the same form.
+      // Like a browser, uncheck the other choices with that name in the same form.
       if is_on {
         let form = form_around(&ui, at)
         for k in 0..ui.count {
@@ -259,7 +261,7 @@ export positional fn set_by_hand(
   }
 }
 
-// The form that a part stands in, or the most that there is.
+// Returns the index of the innermost form around a part, or the greatest `u32` if there is none.
 positional fn form_around(
   ui: &Ui(C, E, N, B),
   at: u32,
@@ -269,7 +271,7 @@ positional fn form_around(
   return found
 }
 
-/// What an [option] stands for: its text, if it has no value of its own.
+/// Returns the value of an [option], which is its text if it has no value of its own.
 export positional fn value_of(part: Part) -> Span { return if part.link.bytes == 0 then part.text else part.link }
 
 positional fn keep(
@@ -283,9 +285,9 @@ positional fn keep(
   return Span(from = from, bytes = u32(length(text)))
 }
 
-/// Whether [inner] can stand right in [outer]. HTML ends a line of text where a box begins, and passes over a page in a
-/// page, so what stands wrongly would be somewhere else on a page than in the tree. A form in a form is wrong too,
-/// however deep.
+/// Returns whether [inner] can be a direct child of [outer]. HTML ends a paragraph where a block element begins and
+/// ignores a page inside a page, so a misplaced part would appear in a different position on the page than in the tree.
+/// A form inside a form at any depth is wrong too, which [form] detects.
 export positional fn holds(outer: Kind, inner: Kind) -> bool {
   match inner {
     page { return false }
@@ -316,7 +318,8 @@ example {
   not holds(.passage, .group) and not holds(.label, .label) and not holds(.group, .item) and not holds(.main, .page)
 }
 
-/// Puts a part behind all others. It is for a kind of part that has no function here.
+/// Appends a part after all others. Use it for a kind of part that has no function in this module. Sets [Ui.short] and
+/// appends nothing if the tree is full. Sets [Ui.misplaced] if the open part cannot contain the new one.
 export positional fn put(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -333,7 +336,7 @@ export positional fn put(
   ui.count = at + 1
 }
 
-// Puts a part around what [inside] puts.
+// Appends a part and makes the parts that [inside] appends its children.
 positional fn wrap_in(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -354,9 +357,9 @@ positional fn wrap_in(
   ui.parts[at].end = ui.count
 }
 
-// ---- Parts around others
+// ---- Parts that contain others
 
-/// The whole of a page, as its first and only part of the highest level.
+/// Adds the root of a whole page, which contains all other parts.
 export positional fn page(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -364,7 +367,7 @@ export positional fn page(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .page), inside)
 }
-/// What stands at the head of a page or of a part: a name, a menu.
+/// Adds the introductory content of a page or of one of its parts, such as a name or a menu.
 export positional fn header(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -372,7 +375,7 @@ export positional fn header(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .header), inside)
 }
-/// Links to go somewhere else. The [label] says what they are, as "Main" does.
+/// Adds a group of navigation links. The [label] names the group, for example "Main".
 export positional fn nav(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -381,7 +384,7 @@ export positional fn nav(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .nav, label = ui.keep(label)), inside)
 }
-/// What the page is about. A page has one.
+/// Adds the main content of a page. A page has exactly one.
 export positional fn main(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -389,7 +392,7 @@ export positional fn main(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .main), inside)
 }
-/// What stands at the foot of a page or of a part.
+/// Adds the closing content of a page or of one of its parts.
 export positional fn footer(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -397,7 +400,7 @@ export positional fn footer(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .footer), inside)
 }
-/// A part of the page with a heading of its own.
+/// Adds a part of the page with its own heading.
 export positional fn section(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -405,7 +408,7 @@ export positional fn section(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .section), inside)
 }
-/// Something that would make sense alone, such as a message or a card.
+/// Adds content that makes sense on its own, such as a message or a card.
 export positional fn article(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -413,7 +416,7 @@ export positional fn article(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .article), inside)
 }
-/// What belongs to the page and could be left out.
+/// Adds content that is related to the page but could be left out.
 export positional fn aside(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -421,7 +424,7 @@ export positional fn aside(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .aside), inside)
 }
-/// A box that means nothing by itself.
+/// Adds a box without a meaning of its own.
 export positional fn group(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -429,7 +432,7 @@ export positional fn group(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .group), inside)
 }
-/// Controls that belong together, such as the buttons of one thing. The [label] says of what.
+/// Adds a group of related controls, such as the buttons for one object. The [label] names what they belong to.
 export positional fn controls(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -438,8 +441,9 @@ export positional fn controls(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .group, label = ui.keep(label)), inside)
 }
-/// What somebody fills in and sends. [event] happens then, if a program is there to hear it. Else the browser sends the
-/// names and values of the fields to [to], which can be "" for an interface that is never without its program.
+/// Adds a form, which the user fills in and sends. Sending it triggers [event] if a program is running to handle it.
+/// Otherwise the browser sends the names and values of the fields to the address [to], which can be "" for an interface
+/// that never runs without its program.
 export positional fn form(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -453,7 +457,7 @@ export positional fn form(
   ui.wrap_in(class, event, Part(kind = .form, link = ui.keep(to)), inside)
   ui.is_in_form = was
 }
-/// Things in no order of their own. Its children are items.
+/// Adds a list whose order has no meaning. Its children are items.
 export positional fn list(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -461,7 +465,7 @@ export positional fn list(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .list), inside)
 }
-/// Things in an order that counts. Its children are items.
+/// Adds a list whose order matters. Its children are items.
 export positional fn steps(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -469,8 +473,8 @@ export positional fn steps(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .steps), inside)
 }
-/// One thing of a list. Its [key] says which one it is, so that it stays the same one where others come or go in front
-/// of it: give the number of the thing and not its place, or 0 if the list never changes.
+/// Adds an item of a list. Its [key] identifies the item when others are added or removed before it. Pass the ID of the
+/// object that it shows, not its position, or 0 if the list never changes.
 export positional fn item(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -479,7 +483,8 @@ export positional fn item(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .item, key = key), inside)
 }
-/// Something that opens and closes by itself: its first child is the [summary], which always shows.
+/// Adds a section that the browser opens and closes without an event. Its first child is the [summary], which always
+/// shows.
 export positional fn details(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -488,9 +493,9 @@ export positional fn details(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .details, is_chosen = is_open), inside)
 }
-/// The signs in front of a [summary]: that of closed [details], and behind it that of open ones.
+/// The markers that drawn targets show before a [summary]: the first for closed [details], the second for open ones.
 export const signs: [u8] = "+\u{2212}"
-/// What shows of [details] while they are closed, and what one presses to open them.
+/// Adds the line that shows even while its [details] are closed and that the user presses to open them.
 export positional fn summary(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -498,7 +503,7 @@ export positional fn summary(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .summary, text = ui.keep(text), hint = ui.keep(signs)))
 }
-/// The words for what one can enter, around it: a press on the words is one on that.
+/// Adds a label around a control. Pressing its text activates the control.
 export positional fn label(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -509,7 +514,8 @@ export positional fn label(
 
 // ---- Text
 
-/// A heading. The page has one of [level] 1, and no level is passed over on the way down.
+/// Adds a heading. A page has exactly one heading of [level] 1, and a heading is at most one level below the previous
+/// one.
 export positional fn heading(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -518,7 +524,7 @@ export positional fn heading(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .heading, level = level, text = ui.keep(text)))
 }
-/// A paragraph of one text.
+/// Adds a paragraph with a single text.
 export positional fn paragraph(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -526,7 +532,7 @@ export positional fn paragraph(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .paragraph, text = ui.keep(text)))
 }
-/// A paragraph of several pieces: [words], [strong], [emphasis], [code] and [link].
+/// Adds a paragraph of several pieces: [words], [strong], [emphasis], [code] and [link].
 export positional fn passage(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -534,7 +540,8 @@ export positional fn passage(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .passage), inside)
 }
-/// A text that changes while one does something else, such as how many were found. It is read aloud when it does.
+/// Adds a text that changes while the user does something else, such as the number of results. Screen readers announce
+/// each change.
 export positional fn status(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -542,7 +549,7 @@ export positional fn status(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .status, text = ui.keep(text)))
 }
-/// A piece of text that is no paragraph, such as a price beside a name.
+/// Adds a short text that is not a paragraph, such as a price beside a name.
 export positional fn text(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -550,28 +557,28 @@ export positional fn text(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .text, text = ui.keep(text)))
 }
-/// Plain words in a passage or in a label.
+/// Adds plain text to a passage or a label.
 export positional fn words(
   ui: &Ui(C, E, N, B),
   text: [u8],
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(none, none, Part(kind = .words, text = ui.keep(text)))
 }
-/// Words that matter more than those around them.
+/// Adds text that is more important than the text around it.
 export positional fn strong(
   ui: &Ui(C, E, N, B),
   text: [u8],
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(none, none, Part(kind = .strong, text = ui.keep(text)))
 }
-/// Words that are said with a stress.
+/// Adds text with emphasis, as when speaking.
 export positional fn emphasis(
   ui: &Ui(C, E, N, B),
   text: [u8],
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(none, none, Part(kind = .emphasis, text = ui.keep(text)))
 }
-/// Words of a program.
+/// Adds text from source code.
 export positional fn code(
   ui: &Ui(C, E, N, B),
   text: [u8],
@@ -579,9 +586,9 @@ export positional fn code(
   ui.put(none, none, Part(kind = .code, text = ui.keep(text)))
 }
 
-// ---- What one can do something with
+// ---- Interactive parts, images and rules
 
-/// Leads somewhere else. [is_here] says that one is there already, as with one of a menu.
+/// Adds a link to the address [to]. [is_here] marks the link to the current page, for example in a menu.
 export positional fn link(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -591,7 +598,7 @@ export positional fn link(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .link, text = ui.keep(text), link = ui.keep(to), is_chosen = is_here))
 }
-/// Does something here: [event] happens when it is pressed. In a [form] a button without an event sends it: see [send].
+/// Adds a button that triggers [event] when pressed. In a [form], a button without an event sends the form: see [send].
 export positional fn button(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -600,7 +607,7 @@ export positional fn button(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.press_button(class, text, event, Press())
 }
-/// A button that can be off, stay pressed in, or show a sign in place of words.
+/// Adds a button that can be disabled, stay pressed, or show a symbol instead of words.
 export positional fn press_button(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -632,7 +639,7 @@ positional fn put_button(
     ),
   )
 }
-/// The button that sends the [form] around it.
+/// Adds the button that sends the [form] around it.
 export positional fn send(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -640,7 +647,7 @@ export positional fn send(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.press_send(class, text, Press())
 }
-/// The same with what a [press_button] can have.
+/// Adds a button that sends the [form] around it, with the options of a [press_button].
 export positional fn press_send(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -649,7 +656,7 @@ export positional fn press_send(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put_button(class, none, text, how)
 }
-/// A line to write in. [event] happens with each change of it.
+/// Adds a single-line text field. Each change of its text triggers [event].
 export positional fn field(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -658,7 +665,7 @@ export positional fn field(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put_field(.field, class, event, how)
 }
-/// Several lines to write in.
+/// Adds a text field with several lines. Each change of its text triggers [event].
 export positional fn area(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -703,7 +710,7 @@ positional fn put_field(
     ),
   )
 }
-/// Something that is on or off. It stands in a [label].
+/// Adds a checkbox. Place it inside a [label].
 export positional fn check(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -713,7 +720,7 @@ export positional fn check(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, event, Part(kind = .check, name = ui.keep(name), is_chosen = is_on))
 }
-/// One of several of which one is on: all of them have the same [name]. It stands in a [label].
+/// Adds a radio button. Only one of the buttons with the same [name] can be on. Place it inside a [label].
 export positional fn choice(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -724,8 +731,8 @@ export positional fn choice(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, event, Part(kind = .choice, name = ui.keep(name), text = ui.keep(value), is_chosen = is_on))
 }
-/// A picture of so many pixels. [says] is what it shows for somebody who does not see it, or "" for one that only
-/// decorates.
+/// Adds an image with its size in pixels. [says] describes the image for users who cannot see it, or is "" for an image
+/// that is only decoration.
 export positional fn image(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -736,14 +743,14 @@ export positional fn image(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .image, link = ui.keep(from), label = ui.keep(says), size = (wide, high)))
 }
-/// A line between two subjects.
+/// Adds a line that separates two topics.
 export positional fn rule(
   ui: &Ui(C, E, N, B),
   class: C?,
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .rule))
 }
-/// How far something is: [done] of [of].
+/// Adds a progress bar that shows [done] out of [of].
 export positional fn progress(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -753,8 +760,8 @@ export positional fn progress(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .progress, label = ui.keep(label), size = (done, of)))
 }
-/// One of several, which open below it: its children are [option]s. [event] happens when another one is chosen, with
-/// the value of that one. The [label] says what is chosen, unless it stands in a [label].
+/// Adds a drop-down list whose children are [option]s. Choosing another option triggers [event] with the value of that
+/// option. The [label] names what the user chooses. It can be "" inside a [label] part.
 export positional fn pick(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -765,7 +772,7 @@ export positional fn pick(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, event, Part(kind = .pick, name = ui.keep(name), label = ui.keep(label)), inside)
 }
-/// One of the things that a [pick] offers. Its [value] is what the event says and a form sends, or "" for the text.
+/// Adds an option to a [pick]. The event and a form send its [value], or its text if [value] is "".
 export positional fn option(
   ui: &Ui(C, E, N, B),
   text: [u8],
@@ -774,11 +781,12 @@ export positional fn option(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(none, none, Part(kind = .option, text = ui.keep(text), link = ui.keep(value), is_chosen = is_chosen))
 }
-/// The numbers that a [range] goes through.
+/// The value, limits and step of a [range], with its name in a form and its accessible name.
 export struct Range {
   value: i32 = 0 least: i32 = 0 most: i32 = 100 step: u32 in 1.. = 1 name: [u8] = "" label: [u8] = ""
 }
-/// A number that one drags or moves with the arrows. [event] happens with each change, and its value is the number.
+/// Adds a slider for a number, which the user drags or moves with the arrow keys. Each change triggers [event] with the
+/// number as its value. A value outside the limits is clamped.
 export positional fn range(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -800,8 +808,9 @@ export positional fn range(
     ),
   )
 }
-/// A file that somebody picks. [event] happens then, and its value is the name of the file. What is in it stays with
-/// the page, which reads the form ([form]) itself. [kinds] is what it takes, such as ".png, .jpg", or "" for all.
+/// Adds an input for a file of the user. Choosing a file triggers [event] with the name of the file as its value. The
+/// content stays with the page, which reads the [form] itself. [kinds] lists the accepted types, such as ".png, .jpg",
+/// or is "" for all.
 export positional fn file(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -812,8 +821,8 @@ export positional fn file(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, event, Part(kind = .file, name = ui.keep(name), label = ui.keep(label), hint = ui.keep(kinds)))
 }
-/// A question that stands over all else until it is answered. A view that has it shows it, and one that has it no more
-/// takes it away. [closes] happens when somebody presses Escape: the model says whether it goes.
+/// Adds a modal dialog, which covers everything else. It is open as long as the view contains it. Pressing Escape
+/// triggers [closes] and does not close the dialog by itself: the model decides.
 export positional fn dialog(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -823,8 +832,8 @@ export positional fn dialog(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label)), inside)
 }
-/// Lines that come one after the other, such as what a program says. Each of its children has a key of its own, as in a
-/// [list], and the last one stays in sight unless somebody scrolls back.
+/// Adds a list of lines that grows over time, such as the output of a program. Each child needs a key of its own, as in
+/// a [list]. The last line stays in view unless the user scrolls back.
 export positional fn log(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -833,7 +842,7 @@ export positional fn log(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .log, label = ui.keep(label)), inside)
 }
-/// One line of a [log], with a [key] that no other one has.
+/// Adds a line to a [log], with a [key] that no other line has.
 export positional fn line(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -842,8 +851,8 @@ export positional fn line(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .paragraph, key = key, text = ui.keep(text)))
 }
-/// Room for something that the page puts there itself and finds by [name], such as a canvas. Nothing in it is touched.
-/// A program that draws leaves it empty.
+/// Adds an empty element that the page fills itself and finds by [name], for example with a canvas. Updates never touch
+/// its content. Drawn targets leave it empty.
 export positional fn place(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -851,8 +860,9 @@ export positional fn place(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put(class, none, Part(kind = .place, name = ui.keep(name)))
 }
-/// Room in an element for what the page around it writes between its tags, by the [name] of the slot or "" for all that
-/// has none. What is [inside] shows if the page writes nothing.
+/// Adds a place in a component for content that the surrounding page writes between its tags. [name] is the name of the
+/// slot, or "" for all content without a slot name. If the page writes nothing, the slot shows the parts that [inside]
+/// adds.
 export positional fn slot(
   ui: &Ui(C, E, N, B),
   name: [u8],
@@ -860,21 +870,24 @@ export positional fn slot(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(none, none, Part(kind = .slot, name = ui.keep(name)), inside)
 }
-/// Has [event] happen when somebody presses [key] while the focus is on the part that was put last or in it, and the
-/// key do nothing else then. For a part around others this stands behind it, and for a whole page behind [page].
+/// Triggers [event] when the user presses [key] while the focus is on the previous part or inside it. The key then has
+/// no other effect. For a part with children, call this after that part, so for a whole page after [page]. Sets
+/// [Ui.short] and adds nothing beyond [most_keys] keys.
 export positional fn on_key(
   ui: &Ui(C, E, N, B),
   key: Key,
   event: E,
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   if ui.count == 0 or ui.key_count >= most_keys { ui.short = true return }
-  // The last child of the part that is open now.
+  // Find the last child of the open part.
   var at: u32 = ui.first_child
   while at < ui.count and at < N bound most_nodes {
     let past = ui.parts[at].end
     if past >= ui.count { break }
     at = past
   }
+  // An open part that is still empty hears the key itself.
+  if at >= ui.count { at = sat(ui.first_child - 1) }
   ui.keys[ui.key_count] = Heard(part = at, key = key)
   ui.key_events[ui.key_count] = event
   ui.key_count += 1
@@ -892,7 +905,7 @@ fn fill(ui: &Ui(Look, Act, 8, 64)) {
   ui.rule(none)
 }
 
-// A tree knows where each part ends, what it is called and what happens with it.
+// A tree knows where each part ends, and its class, texts and events.
 example {
   let ui = stack(Ui(Look, Act, 8, 64))
   fill(ui = &ui)
@@ -902,14 +915,15 @@ example {
   ui.text_of(ui.parts[0].link) == "/to" and ui.text_of(ui.parts[1].text) == "secret"
   ui.text_of(ui.parts[1].cover) == "******" and ui.text_of(ui.parts[1].label) == "Word"
   key_event_of(ui = &ui, way = [0, 1], key = .escape) == .away
-  key_event_of(ui = &ui, way = [0, 1], key = .enter) == none and key_event_of(ui = &ui, way = [0, 2], key = .escape) == none
+  key_event_of(ui = &ui, way = [0, 1], key = .enter) == none
+      and key_event_of(ui = &ui, way = [0, 2], key = .escape) == none
   ui.set_by_hand(1, "new", false)
   ui.text_of(ui.parts[1].text) == "new"
   ui.clear()
   ui.count == 0 and ui.text_of(ui.parts[1].text) == "new"
 }
 
-// What has no room is left out, and the tree says so.
+// A part or text that does not fit is left out and sets `short`.
 example {
   let ui = stack(Ui(Look, Act, 2, 4))
   ui.group(none, () {
@@ -923,8 +937,8 @@ example {
   ui.short and ui.text_of(ui.parts[0].text) == ""
 }
 
-// An option stands for its value, or for its text if it has none, and one choice takes the mark from the others of its
-// name, but not from those in another form.
+// An option without a value of its own uses its text. Checking a choice unchecks the others with its name, but not
+// those in another form.
 example {
   let ui = stack(Ui(Look, Act, 16, 64))
   ui.pick(none, .go, "", "Color", () {
@@ -945,4 +959,14 @@ example {
   not ui.parts[4].is_chosen and ui.parts[5].is_chosen and ui.parts[6].is_chosen
   ui.set_by_hand(7, "on", true)
   ui.parts[7].is_chosen
+}
+
+// An open part without children hears a key itself.
+example {
+  let ui = stack(Ui(Look, Act, 4, 16))
+  ui.group(none, () {
+    ui.on_key(.enter, .go)
+    ui.rule(none)
+  })
+  key_event_of(ui = &ui, way = [0], key = .enter) == .go
 }

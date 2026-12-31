@@ -1,9 +1,9 @@
-/// The program of the page of [{Name}].
+/// The program of the live page of [{Name}].
 raw module {Name}Live takes {Name}Live, {Name}Steps
 import {Name}Steps
 
-/// The page asks with no address how much memory it has to give, and hands over that memory with each thing that
-/// happens. The answer is a `LivePages.Becomes`.
+/// Handles an event of the page. The page first calls it without an address to get the size of the memory that it must
+/// provide, and then passes that memory with each event. Returns a `LivePages.Becomes` for an event.
 entry(start: ptr) -> u32 {
   if start == null { return u32(size({Name}Steps.Live)) }
   return {Name}Steps.step(&{Name}Steps.Live(start))

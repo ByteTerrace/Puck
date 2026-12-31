@@ -1,28 +1,27 @@
-/// The HTML of an interface: one element for each part, with the name that says what the part is, and nothing around
-/// it.
+/// The HTML of an interface has exactly one semantic element for each part, without wrappers.
 ///
-/// There is no `div` that only holds something in its place, no script that a page needs to be read, and no attribute
-/// that is only there for a program. What a program changes later it finds by counting (`Patches`).
+/// It contains no `div` for layout alone, no script that is required to read the page, and no attributes that only a
+/// program needs. A program finds the elements to change by counting children ([Patches]).
 module HtmlTexts
 import Parts
 import StyleSheets
 import Texts
 
-/// What a page says of itself.
+/// The properties of a page that do not come from its tree.
 export struct Document {
   title: [u8]
-  /// The language of its text, such as "en".
+  /// The language of its text as a language tag, such as "en".
   language: [u8]
-  /// What a search shows of it.
+  /// The description that search engines show.
   description: [u8] = ""
-  /// The address of its picture in the bar of a browser. A browser asks for `/favicon.ico` if there is none.
+  /// The address of the icon in the browser tab. Without one, browsers request `/favicon.ico`.
   icon: [u8] = ""
-  /// The file of its style sheet, and of the program that makes it live, or "" for none.
+  /// The addresses of the style sheet and of the script that makes the page live, or "" for none.
   sheet: [u8] = ""
   script: [u8] = ""
 }
 
-/// Writes a whole page: [ui] has to begin with an [Parts.page].
+/// Writes a complete HTML document. [ui] must start with a [Parts.page]. [name] writes the name of a class.
 export fn write_document(
   to: &Texts.Writer,
   page: Document,
@@ -59,9 +58,9 @@ export fn write_document(
   to.write("</html>\n")
 }
 
-/// Writes the part [from] with all in it. If it [is_spread], each part has a line of its own, for whoever reads the
-/// file. Else nothing stands between them, and an empty comment ends [Parts.words], so that a script finds as many
-/// pieces of text as there are.
+/// Writes the part [from] with its descendants. If [is_spread] is set, each part is on its own line, to make the file
+/// readable. Otherwise nothing separates them, and an empty comment follows each [Parts.words], so that a script finds
+/// one text node for each of them.
 export fn write_parts(
   to: &Texts.Writer,
   ui: &Parts.Ui(C, E, N, B),
@@ -70,7 +69,8 @@ export fn write_parts(
   name: fn(w: &Texts.Writer, class: C),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   if from >= ui.count or from >= N { return }
-  // The parts that are open, and those whose content stands on one line since a blank in it would show.
+  // The open parts, and the depth of the one whose content stays on one line because white space in it would be
+  // visible.
   let open = stack([u32; Parts.deepest])
   var depth: u32 in 0..=Parts.deepest = 0
   var line: u32? = if is_spread then none else 0
@@ -80,7 +80,7 @@ export fn write_parts(
     if line == none { indent(&to, depth) }
     let part = ui.parts[at]
     write_tag(to = &to, ui = &ui, at = at, name = name)
-    // A browser leaves out a line break right behind this tag.
+    // Browsers ignore a line break directly after this tag, so write an additional one.
     if part.kind == .area and (ui.text_of(part.text)[0] else 0) == '\n' { to.write("\n") }
     escaped(&to, ui.text_of(shown(part)))
     if has_parts(part.kind) and part.end > at + 1 and depth < Parts.deepest {
@@ -95,7 +95,7 @@ export fn write_parts(
       if line == none { to.write("\n") }
     }
     at += 1
-    // What ends here.
+    // Close the parts that end here.
     while depth > 0 bound Parts.deepest {
       let last = open[depth - 1]
       if last >= N or at < ui.parts[last].end { break }
@@ -119,7 +119,7 @@ positional fn is_in_form(
 
 positional fn indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth bound Parts.deepest { w.write("  ") } }
 
-/// Whether a part has others in it.
+/// Returns whether a part of this kind can contain other parts.
 export positional fn has_parts(kind: Parts.Kind) -> bool {
   return match kind {
     page, header, nav, main, footer, section, article, aside, group, form, list, steps, item, details, label, passage,
@@ -129,10 +129,10 @@ export positional fn has_parts(kind: Parts.Kind) -> bool {
     else { false }
   }
 }
-// Whether a line break between its parts could be seen.
+// Returns whether white space between the children of a part would be visible.
 positional fn is_one_line(kind: Parts.Kind) -> bool { return kind == .passage or kind == .label }
 
-/// The text between the two tags of a part.
+/// Returns the text between the tags of a part.
 export positional fn shown(part: Parts.Part) -> Parts.Span {
   return match part.kind {
     field, choice, check, range, file { Parts.Span() }
@@ -140,7 +140,7 @@ export positional fn shown(part: Parts.Part) -> Parts.Span {
   }
 }
 
-/// The name of the element of a part, or "" for plain words.
+/// Returns the element name of a part, or "" for plain words.
 export positional fn element_of(part: Parts.Part) -> [u8] {
   return match part.kind {
     page { "body" }
@@ -209,8 +209,8 @@ positional fn number(w: &Texts.Writer, name: [u8], value: i64) {
   attribute(&w, name, Texts.decimal(value, &digits))
 }
 
-/// Writes the tag in front of the part [at], with all that a page knows of the part besides its text, or nothing for
-/// plain words.
+/// Writes the start tag of the part [at] with all its attributes, or nothing for plain words. Replaces an unsafe
+/// address ([is_safe]).
 export fn write_tag(
   to: &Texts.Writer,
   ui: &Parts.Ui(C, E, N, B),
@@ -232,7 +232,7 @@ export fn write_tag(
   match part.kind {
     group { if part.label.bytes != 0 { to.write(" role=\"group\"") } }
     status { to.write(" role=\"status\"") }
-    // Not every browser lets the keys scroll what nothing in it can have the focus.
+    // Make the log focusable, because not every browser lets the keyboard scroll an element without focusable content.
     log { to.write(" role=\"log\" tabindex=\"0\"") }
     place { attribute(&to, "id", called) }
     option {
@@ -255,7 +255,7 @@ export fn write_tag(
       if part.is_chosen { to.write(" aria-current=\"page\"") }
     }
     form {
-      // Without an address a browser would put what stands in the fields into the one of this page.
+      // Without an address, a browser would put the values of the fields into the address of this page.
       if link == "" or not is_safe(link) {
         to.write(" method=\"dialog\"")
       } else {
@@ -310,7 +310,8 @@ positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {
   w.write(">")
 }
 
-/// Writes text so that HTML takes none of it for a tag, an entity or the end of an attribute.
+/// Writes text with escapes, so that HTML does not interpret any of it as a tag, a character reference or the end of an
+/// attribute.
 export positional fn escaped(w: &Texts.Writer, text: [u8]) {
   var from: u64 = 0
   for i in 0..length(text) bound greatest(u32) {
@@ -323,9 +324,9 @@ export positional fn escaped(w: &Texts.Writer, text: [u8]) {
   w.write(text[from..])
 }
 
-/// Whether an address leads to a place and runs no program: one without a scheme, or with `https`, `http`, `mailto` or
-/// `tel`. A browser passes over blanks and signs below them in a scheme, so an address with one of those in front of
-/// the colon is none.
+/// Returns whether an address is safe as the target of a link: without a scheme, or with `https`, `http`, `mailto` or
+/// `tel`, so it cannot run a program. Browsers ignore some white space and control characters in a scheme. Therefore
+/// this returns `false` if one of them appears before the first `/`, `?`, `#` or `:`.
 export positional fn is_safe(address: [u8]) -> bool {
   for i in 0..length(address) bound greatest(u32) {
     let c = address[i]
@@ -362,7 +363,7 @@ enum Class: u8 { page = 0 note = 1 }
 
 fn name(w: &Texts.Writer, class: Class) { w.write(if class == .page then "page" else "note") }
 
-// A whole page as it goes into the file: each part with a line of its own, except in a line of text.
+// A complete page as written to the file: each part is on its own line, except inside a passage.
 example {
   let ui = stack(Parts.Ui(Class, bool, 16, 256))
   ui.page(.page, () {

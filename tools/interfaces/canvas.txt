@@ -1,5 +1,5 @@
-/// [{Name}] for a `<canvas>`: the same view, styles and events as those of the page, laid out and painted by this
-/// program alone. The canvas has the page itself in it too, which nobody sees, for whoever hears the page and for the
+/// Shows [{Name}] on a `<canvas>`: the same view, styles and events as the page, with layout and painting done entirely
+/// by this program. The canvas also contains the page itself as invisible elements, for screen readers and for the
 /// keyboard (`canvas.js`).
 raw module {Name}Canvas takes {Name}Canvas, {Name}Steps
 import Drawings
@@ -14,38 +14,40 @@ import {Name}Steps
 import Styles
 
 foreign sysv "ui" {
-  /// Says once where in the memory lies what a live page hands over, and where the numbers of the places begin.
+  /// Reports once the address of the live part, through which the page passes its input, and that of the part
+  /// positions.
   fn placed(live: ptr, places: ptr)
-  /// The page goes to an address.
+  /// Makes the page open an address.
   fn follow(link: ptr, count: u64)
-  /// Somebody copies a text.
+  /// Copies a text to the clipboard for the user.
   fn copy(text: ptr, count: u64)
-  /// Somebody wants to pick a file, for the field at the end of a way of numbers.
+  /// Makes the page open the file dialog for the field at the path [way].
   fn pick(way: ptr, count: u64)
-  /// The picture gave the focus to a part.
+  /// Reports that the drawn interface moved the focus to the part at the path [way].
   fn focus(way: ptr, count: u64)
 }
 
 const parts: u32 = {parts}
 const most_pixels: u32 = 8294400
 
-// What the page writes, in 4096 bytes.
+// The input from the page, with a size of 4096 bytes.
 struct Told {
-  wide: u32 = 0                      // In CSS pixels, and [scale] pixels of the picture to each.
+  wide: u32 = 0                      // In CSS pixels.
   high: u32 = 0
-  scale: u32 = 1                     // With 0 nothing is painted, and only the places are found.
+  scale: u32 = 1                     // Picture pixels per CSS pixel. With 0, only positions are computed.
   now: u32 = 0                       // In milliseconds.
-  x: i32 = 0                         // In 1/64 of a CSS pixel.
+  x: i32 = 0                         // In 1/64 CSS pixel.
   y: i32 = 0
-  pointer: u32 = 0                   // 1 is there, 2 went down, 4 went up
+  pointer: u32 = 0                   // Bits: 1 is present, 2 went down, 4 went up.
   wheel: i32 = 0
   keys: u32 = 0                      // `Gestures.Keys`
   is_dark: u32 = 0
-  is_focused: u32 = 0                // 1 if a part in the canvas has the focus, whose way the live part has. 2 if none has.
+  // 1 if a part in the canvas received the focus, with its path in `LivePages.Told.way`. 2 if the canvas lost it.
+  is_focused: u32 = 0
   count: u32 = 0
   typed: [u8; 4048]
 }
-// Where a part stands on the page, in 1/64 of a CSS pixel.
+// The position and size of a part on the page, in 1/64 CSS pixel.
 struct Place { x: i32 y: i32 wide: i32 high: i32 }
 
 struct Shown {
@@ -58,7 +60,7 @@ struct Shown {
   way: [u32; Parts.deepest]
   ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
   drawing: Drawings.Drawing(4096)
-  /// For how many parts there is room, how many there are, and the place of each.
+  /// The capacity for part positions, the number of parts, and the position of each.
   room: u32
   count: u32
   places: [Place; parts]
@@ -85,10 +87,11 @@ fn show(
   )
 }
 
-/// What is no picture is done as on a page. With no address it says how much memory it has to be given.
+/// Handles all input except requests for a picture as a live page does. Without an address, returns the size of the
+/// memory that the caller must provide.
 ///
-/// The answer for a picture has a bit for each: 1 if colours still change, so that the page asks again, 2 if a field
-/// waits for words, 4 if what was done was of any use.
+/// For a picture, returns a combination of bits: 1 if a transition is still running, so the page must request another
+/// picture, 2 if a field or area has the focus, and 4 if the input had an effect.
 entry(start: ptr) -> u32 {
   if start == null { return u32(size(Shown)) }
   let s = &Shown(start)
@@ -97,7 +100,7 @@ entry(start: ptr) -> u32 {
     placed(live = address(s.live), places = address(s.room))
   }
   if s.live.page.told.act != .draw { return {Name}Steps.step(&s.live) }
-  // What only lasts for one picture, and is too much for a stack.
+  // These are needed only for one picture, but are too large for the stack.
   let ui = &s.ui
   let drawing = &s.drawing
   let screen = stack(Screens.Screen({parts}, {words}))
@@ -136,7 +139,7 @@ entry(start: ptr) -> u32 {
   }
   if let link = done.follows {
     let text = ui.text_of(ui.parts[link % parts].link)
-    // An address that runs a program is none.
+    // An unsafe address is passed on as an empty one.
     follow(link = address(text), count = if HtmlTexts.is_safe(text) then length(text) else 0)
   }
   if let part = done.picks {

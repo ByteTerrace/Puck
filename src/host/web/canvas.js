@@ -1,7 +1,7 @@
-// Shows a program that `tools/interfaces` made for a `<canvas>`. The program lays out and paints all by itself.
+// Shows a program that `tools/interfaces` made for a `<canvas>`. The program does all layout and painting itself.
 //
-// The page itself lies in the canvas, where nobody sees it: whoever hears a page hears that one and acts on it, and the
-// Tab key goes through its parts. So its program is a live page (`interface.js`) that draws too.
+// The canvas contains the page itself as invisible elements. Screen readers read and operate these elements, and the
+// Tab key moves through them. The program is therefore a live page (`interface.js`) that also draws.
 import { open, parts } from './interface.js';
 
 const keys = {
@@ -10,21 +10,21 @@ const keys = {
 };
 for (let n = 0; n < 12; n += 1) keys[`F${n + 1}`] = 2 ** (20 + n);
 const shift = 16384, all = 32768, copy = 65536, cut = 131072;
-// Where the numbers of `Told` end, all of it, and the most pixels, as the program has them. Only up to [sharp] of them are
-// drawn finer than the window is.
+// The offset of the text in `Told`, the size of `Told`, and the largest number of pixels, the same as in the program. A
+// picture is drawn at a higher resolution than CSS pixels only up to [sharp] pixels.
 const text = 48, told = 4096, most = 8294400, sharp = 4194304;
 const draw = 11, key = 7;
 
-// Starts [module] on [canvas]. What comes back is that of `open`, with `paint()` and with `places(wide, high)`: where
-// its parts are in a window of some size, the left edge, the top, the width and the height of each, in the order of the
-// view. [follow] is what a link does.
+// Starts [module] on [canvas]. Returns the result of `open` with two more functions: `paint()`, and `places(wide,
+// high)`, which returns the left edge, top, width and height of each part in a window of that size, in the order of the
+// view. [follow] opens a link.
 export async function show(module, canvas, follow = link => { if (link) location.href = link; }, blank = {}) {
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const context = canvas.getContext('2d', { alpha: false });
   const given = { x: 0, y: 0, pointer: 0, wheel: 0, keys: 0, typed: '', focused: 0 };
   let waits = false, copied = null, where = 0, page = null, moves = false;
 
-  // The element that the program means by the numbers of a way.
+  // Returns the element at a path of child numbers in the memory of the program.
   const element_of = (bytes, from, count) => {
     const all = bytes(from, 4n * count), way = new DataView(all.buffer, all.byteOffset, all.byteLength);
     let one = page.root;
@@ -57,7 +57,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     return scheme === 'dark' || (dark.matches && scheme !== 'light');
   };
 
-  // Runs the program for a window of this size. With a scale of 0 it only finds the places.
+  // Runs the program for a window of this size. With a scale of 0 it only computes positions.
   function tell(wide, high, scale, given) {
     const room = new Uint8Array(page.memory.buffer, page.state + text, told - text);
     const { written } = new TextEncoder().encodeInto(given.typed ?? '', room);
@@ -67,21 +67,21 @@ export async function show(module, canvas, follow = link => { if (link) location
     const focused = given.focused === 1 ? page.way_to(canvas.getRootNode().activeElement) : null;
     return page.ask(draw, focused ?? []);
   }
-  // How large the window is that the program draws. One with more pixels than it has room for is drawn smaller, and the
-  // browser makes it as large as it is.
+  // Returns the size of the window for which the program draws. If the canvas has more pixels than the program can
+  // draw, the picture is smaller and the browser enlarges it.
   function size() {
     const wide = Math.max(1, canvas.clientWidth), high = Math.max(1, canvas.clientHeight);
     const by = Math.min(1, Math.sqrt(most / (wide * high)), 16384 / Math.max(wide, high));
     return [Math.max(1, Math.floor(wide * by)), Math.max(1, Math.floor(high * by))];
   }
-  // Tells the program what was done since the last time.
+  // Passes the input since the last call to the program.
   function take(scale) {
     const now = { ...given };
-    // The pointer stays where it is. All else is told once.
+    // The position of the pointer and whether it is present persist. Everything else is reported once.
     Object.assign(given, { pointer: given.pointer & 1, wheel: 0, keys: 0, typed: '', focused: 0 });
     return tell(...size(), scale, now);
   }
-  // Draws, and returns whether what was done since the last time was of any use.
+  // Draws, and returns whether the input since the last call had an effect.
   function paint() {
     waits = false;
     if (!page) return false;
@@ -91,7 +91,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     const says = take(scale);
     canvas.width = wide * scale;
     canvas.height = high * scale;
-    // Behind the places, for as many parts as there is room for.
+    // The pixels follow the part positions, which have a fixed capacity.
     const from = where + 8 + 16 * data().getUint32(where, true);
     const pixels = new Uint8ClampedArray(page.memory.buffer, from, 4 * canvas.width * canvas.height);
     context.putImageData(new ImageData(pixels, canvas.width), 0, 0);
@@ -101,7 +101,7 @@ export async function show(module, canvas, follow = link => { if (link) location
   function ask() { if (!waits) { waits = true; requestAnimationFrame(paint); } }
   const at = event => {
     const box = canvas.getBoundingClientRect();
-    // Somebody may have made the canvas larger or smaller as a whole.
+    // The canvas can be scaled, for example by a CSS transform.
     const [wide, high] = size();
     given.x = (event.clientX - box.left) * wide / box.width;
     given.y = (event.clientY - box.top) * high / box.height;
@@ -120,13 +120,13 @@ export async function show(module, canvas, follow = link => { if (link) location
     given.pointer = 5;
     paint();
   });
-  // The program says what has the focus, and a press beside everything takes it from all.
+  // The program decides which part has the focus. A press outside all parts removes it.
   canvas.addEventListener('mousedown', event => event.preventDefault());
   canvas.addEventListener('wheel', event => {
     at(event);
     given.pointer |= 1;
     given.wheel -= Math.round(event.deltaY);
-    // The page around it scrolls where nothing here does.
+    // If nothing in the canvas scrolls, let the surrounding page scroll.
     if (take(0) & 4) event.preventDefault();
     ask();
   }, { passive: false });
@@ -137,7 +137,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     const name = event.key;
     if (event.isComposing || event.altKey) return;
     if (name === 'Escape') leaves = true;
-    // The browser goes from part to part, and out of the canvas, unless the key writes blanks.
+    // The browser moves the focus between the parts and out of the canvas, unless Tab inserts spaces.
     if (name === 'Tab') {
       const way = page.way_to(event.target);
       if (event.shiftKey || leaves || !way || page.ask(key, way, '', 3) !== 2) { leaves = false; return; }
@@ -147,7 +147,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     else if (keys[name]) given.keys |= keys[name] | (event.shiftKey ? shift : 0);
     else if ([...name].length === 1) given.typed += name;
     else return;
-    // The browser keeps a key of its own that nobody here waits for.
+    // Leave a function key to the browser if nothing here handles it.
     if (paint() || !/^F\d/.test(name)) event.preventDefault();
   });
   for (const [name, key] of [['copy', copy], ['cut', cut]]) {

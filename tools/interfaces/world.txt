@@ -1,4 +1,4 @@
-/// [{Name}] as a world: the same view, styles and events as those of the page, drawn by the graphics card.
+/// Shows [{Name}] as a world: the same view, styles and events as the page, drawn by the graphics card.
 module {Name}World
 import Drawings
 %effects:import Effects
@@ -37,7 +37,7 @@ export state {
   writing: TextInput.Writing = TextInput.Writing()
 }
 
-// Makes the tree and finds the place of each part.
+// Builds the tree and computes the layout.
 fn show(
   ui: &Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}),
   screen: &Screens.Screen({parts}, {words}),
@@ -63,7 +63,7 @@ tick {
   let given = Gestures.given_of(player, TextInput.typed(text = words), wide, high)
 %effects:  let waits = later.is_waiting()
   let blinks = writing.on and now % 500 < 16
-  // Most of the time nobody does anything, and the picture stays.
+  // Skip ticks without input, transitions or a blinking caret, so the picture stays unchanged.
   if is_open
       and not is_moving
       and not blinks
@@ -95,7 +95,7 @@ tick {
 %effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value), do = &do)
 %!effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value))
 %live:  }
-%effects:  // What there is no room for is left out.
+%effects:  // Requests that do not fit are left out.
 %effects:  later.take_all(&do, now)
 %effects:  while true bound Effects.most_open {
 %effects:    let event = later.next(now) else { break }
@@ -120,7 +120,7 @@ tick {
   if let f = Gestures.find(&ui, &screen, touched.focused) { writing.on = ui.parts[f].kind == .field or ui.parts[f].kind == .area }
 }
 
-// How much larger than it was laid out the interface shows, and where its upper left corner is, in pixels.
+// Returns the scale at which the interface fills the screen without changing its proportions.
 positional fn fit(size: float32x2) -> float32 { return min(size.x / float32(wide), size.y / float32(high)) }
 
 pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 1)) {

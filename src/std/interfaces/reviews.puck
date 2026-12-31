@@ -1,58 +1,60 @@
-/// Finds what is wrong with an interface before anybody sees it: what somebody who hears it cannot use, colours that
-/// are hard to read, and what a browser would lay out in another way than a program that draws it.
+/// A review finds faults of an interface at build time: what a screen reader user cannot use, colors that are hard to
+/// read, and constructs that a browser would lay out differently from a drawn target.
 ///
-/// Each finding has the number of a part. A page is not written with one, unless somebody says so.
+/// Each finding contains the index of a part. The tool `interfaces` writes no page that has a finding.
 module Reviews
 import HtmlTexts
 import Parts
 import Styles
 import Texts
 
-/// What is wrong.
+/// A fault of an interface.
 export enum Fault {
-  too_large              /// There is no room for all parts or texts.
-  several                /// Several parts stand on the outside.
-  misplaced              /// A part stands in one that cannot hold it ([Parts.holds]), or a form in a form.
-  unsafe_link            /// The address of a link runs a program, or has blanks in front.
-  no_name                /// Nothing says what this link, button, field or picture is.
-  no_label               /// What one can enter has no words.
-  no_first_heading       /// The page has several headings of level 1, or none though it has others.
-  passed_over_heading    /// A heading is more than one level below the one in front.
-  no_main                /// The page has not one main part.
-  not_an_item            /// A list has a child that is no item.
-  no_list                /// An item stands in no list.
-  no_summary             /// The first child of details is no summary, or a summary stands somewhere else.
-  no_pick                /// An option stands in no pick, or something else stands in one.
+  too_large              /// The tree does not have the capacity for all parts or texts.
+  several                /// There is more than one root part.
+  misplaced              /// A part is inside one that cannot contain it ([Parts.holds]), or a form inside a form.
+  unsafe_link            /// The address of a link or image is not safe ([HtmlTexts.is_safe]).
+  no_name                /// A link, button, heading, progress bar, dialog or log has no accessible name.
+  no_label               /// A control has no label with words.
+  no_first_heading       /// The page has several headings of level 1, or other headings but none of level 1.
+  passed_over_heading    /// A heading is more than one level below the previous one.
+  no_main                /// The page does not have exactly one main part.
+  not_an_item            /// A list has a child that is not an item.
+  no_list                /// An item is not in a list.
+  no_summary             /// The first child of details is not a summary, or a summary is somewhere else.
+  no_pick                /// An option is not in a pick, or something else is in one.
   under_the_arrow        /// A pick has too little padding on the right for its arrow.
-  words_apart            /// Plain words stand outside a passage and a label.
-  words_together         /// Two plain words stand beside each other, or some are empty: a browser reads one.
-  line_break             /// A text has a line break, and its style joins blanks.
-  /// A link, a button, a text or a field stands in a stack, where a browser puts it into a line of text.
+  words_apart            /// Words are outside a passage or label.
+  words_together         /// Two [Parts.words] are adjacent or one is empty, so a browser merges their text.
+  line_break             /// A text contains a line break, but its style collapses white space.
+  /// An inline part, such as a link, button, text or field, is in a stack, where a browser puts it into a line of text.
   inline_in_a_stack
-  gap_in_a_stack         /// A stack or layers have a gap, which does nothing.
-  wraps_in_a_column      /// Only a row goes on below.
-  down_in_no_layers      /// [Styles.Style.own_down] is only for a part in layers.
-  details_in_a_row       /// Details have another flow than a stack, which browsers lay out each in its own way.
-  not_one_field          /// A label holds nothing that one can enter, or two such parts.
-  /// One of several to choose from has no name, so a browser does not know which belong together.
+  gap_in_a_stack         /// A stack or layers have a gap, which has no effect.
+  wraps_in_a_column      /// Only a row can wrap.
+  down_in_no_layers      /// [Styles.Style.own_down] has an effect only in layers.
+  details_in_a_row       /// Details have a flow other than a stack, which browsers lay out in different ways.
+  not_one_field          /// A label contains no control and no slot, or more than one control.
+  /// A choice has no name, so a browser does not know which choices belong together.
   no_group
-  no_form                /// A button sends a form, but stands in none.
-  no_place               /// A place has no name, or that of another one.
-  no_size                /// A picture has no size, so the page moves once it has come.
-  no_picture             /// A picture has no address.
-  not_a_share            /// A progress goes up to nothing, or is further than it goes.
-  not_in_range           /// A range ends where it begins, or its value is outside or between two steps.
-  not_a_number           /// A field for a number has something else in it.
-  two_chosen             /// Two options of a pick are chosen, or two of one name.
-  two_first              /// Two parts want the focus once they are there.
+  no_form                /// A button without an event is not in a form that it could send.
+  no_place               /// A place has no name, or the same name as another place.
+  no_size                /// An image has no size, so the page shifts when it arrives.
+  no_picture             /// An image has no address.
+  not_a_share            /// A progress bar has a total of 0, or more done than its total.
+  not_in_range           /// A range has no extent, or its value is outside its limits or between two steps.
+  not_a_number           /// The value of a number field is not a number.
+  two_chosen             /// Two options of a pick are chosen, or two choices with the same name.
+  two_first              /// Two parts outside dialogs request the initial focus.
   same_key               /// Two items of a list or lines of a log have the same key.
-  nobody_hears           /// Something happens with this part, but the page has no program.
-  /// The text is hard to read: this contrast in hundredths, and what it has to be. The last says whether by night.
+  nobody_hears           /// A part or key has an event, but the page has no program.
+  /// The text is hard to read. Contains its contrast in hundredths, the required contrast, and whether this is by
+  /// night.
   low_contrast(Contrast)
 }
+/// The measured and the required contrast of a text in hundredths, and whether they apply to the night colors.
 export struct Contrast { is: u32 = 0 least: u32 = 0 by_night: bool = false }
 
-/// What a fault means for whoever has to mend it.
+/// Returns the explanation of a fault for the author of the interface.
 export positional fn said(of: Fault) -> [u8] {
   return match of {
     several { "an interface has one part around all others" }
@@ -102,8 +104,9 @@ struct Worn {
   past: u32 = 0 at: u32 = 0
 }
 
-/// Goes over [ui] once and hands each fault to [tell]. [is_live] says whether a program hears the events, and [is_part]
-/// whether the interface stands in a page of somebody else.
+/// Checks [ui] and reports each fault to [tell] with the index of the part. [is_live] states whether a program handles
+/// the events. [is_part] states whether the interface is a component inside another page, which needs no main part and
+/// no heading of level 1.
 export fn check(
   ui: &Parts.Ui(C, E, N, B),
   style: fn(class: C) -> Styles.Style,
@@ -216,7 +219,7 @@ export fn check(
       }
       else { }
     }
-    // Items and options have a fault of their own for that.
+    // Items and options have their own faults for this.
     if i > 0 and part.kind != .item and part.kind != .option and parent.kind != .pick {
       let is_twice = part.kind == .form and around_of(&ui, i, .form) != nowhere
       if is_twice or not Parts.holds(parent.kind, part.kind) { tell(fault = .misplaced, part = i) }
@@ -250,7 +253,7 @@ export fn check(
     if i > 0 and not holds_text and not is_block and is_inline(part.kind) { tell(fault = .inline_in_a_stack, part = i) }
     if (s.flow == .stack or s.flow == .layers) and s.gap != .px(0) { tell(fault = .gap_in_a_stack, part = i) }
     if s.wraps and s.flow != .row { tell(fault = .wraps_in_a_column, part = i) }
-    // ---- What it is written in
+    // ---- The style of its text
     var worn = up
     worn.blanks = blanks
     worn.color = s.color else up.color
@@ -287,7 +290,7 @@ export fn check(
   if mains != 1 { tell(fault = .no_main, part = 0) }
 }
 
-// The room that a pick keeps for its arrow, in pixels, as [StyleSheets] and [Drawings] have it.
+// The space that a pick reserves for its arrow, in pixels, the same as in [StyleSheets] and [Drawings].
 const arrow: fixed64 = 24
 positional fn steps_of(by: Styles.Length) -> fixed64 {
   return match by { px(n) { n } rem(n) { min(n, 1000) * Styles.text_size } else { arrow } }
@@ -304,7 +307,7 @@ positional fn is_entered(kind: Parts.Kind) -> bool {
   return match kind { field, area, check, choice, pick, range, file { true } else { false } }
 }
 
-// The number of the innermost part of some kind that a part stands in, or [nowhere].
+// Returns the index of the innermost ancestor of a kind, or [nowhere].
 const nowhere: u32 = greatest(u32)
 positional fn around_of(
   ui: &Parts.Ui(C, E, N, B),
@@ -316,7 +319,7 @@ positional fn around_of(
   return found
 }
 
-// Whether a label with words stands around a part.
+// Returns whether an ancestor of a part is a label with words.
 positional fn is_labelled(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
@@ -333,7 +336,7 @@ positional fn is_labelled(
   return false
 }
 
-/// The contrast of two paints in hundredths, from 100 to 2100, as WCAG 2 counts it.
+/// Returns the contrast ratio of two paints as defined by WCAG 2, in hundredths from 100 to 2100.
 export positional fn contrast(theme: Styles.Theme, a: Styles.Paint, b: Styles.Paint, by_night: bool) -> u32 {
   let one = brightness(theme, a, by_night)
   let two = brightness(theme, b, by_night)
@@ -348,7 +351,7 @@ positional fn brightness(theme: Styles.Theme, paint: Styles.Paint, by_night: boo
   let blue = light(n & 255)
   return clamp(red * 0.2126 + green * 0.7152 + blue * 0.0722)
 }
-// What sRGB means by a number, of 255 parts. The curve lies within 0.001 of the exact one.
+// Converts an sRGB value from 0 to 255 to linear light. The polynomial is within 0.001 of the exact curve.
 positional fn light(n: u32) -> fixed64 {
   let c = fixed64(min(n, 255)) / 255
   if c <= 0.04045 { return c / 12.92 }
@@ -356,7 +359,19 @@ positional fn light(n: u32) -> fixed64 {
 }
 
 example {
+  steps_of(.px(7)) == 7 and steps_of(.rem(2)) == 2 * Styles.text_size
+  steps_of(.percent(9)) == 24
+  is_inline(.link) and not is_inline(.group) and is_entered(.pick) and not is_entered(.button)
+  light(0) == 0 and light(255) >= 0.999 and light(255) <= 1.001 and light(10) > 0.003 and light(10) < 0.0031
+  light(300) == light(255)
+}
+
+example {
   let theme = Styles.Theme()
+  // Black on white is 21 to 1, and a paint on itself 1 to 1.
+  contrast(theme, .rgb(0), .rgb(0xFFFFFF), false) == contrast(theme, .rgb(0xFFFFFF), .rgb(0), true)
+  contrast(theme, .rgb(0x123456), .rgb(0x123456), false) == 100
+  contrast(theme, .rgb(0), .rgb(0xFFFFFF), false) <= 2101 and contrast(theme, .rgb(0), .rgb(0xFF0000), false) == 525
   contrast(theme, .rgb(0), .rgb(0xFFFFFF), false) >= 2090
   let gray = contrast(theme, .rgb(0x767676), .rgb(0xFFFFFF), false)
   gray >= 445 and gray <= 462
@@ -365,7 +380,7 @@ example {
 
 enum Class: u8 { page = 0 faint = 1 }
 
-// The faults of an interface, a bit each.
+// Returns the faults of an interface as a set of bits.
 positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 {
   var found: u32 = 0
   check(
@@ -413,7 +428,7 @@ example {
   faults(&ui, true) == 1 | 2 | 4 | 8 | 16 | 32 | 128 | 256 | 512
 }
 
-// What each view has wrong, as the numbers of its faults one after the other.
+// Returns how many times a view has the expected fault, or 100 if it has any other.
 fn wrong(view: fn(ui: &Parts.Ui(Class, bool, 16, 256)), is: fn(fault: Fault) -> bool) -> u32 {
   let ui = stack(Parts.Ui(Class, bool, 16, 256))
   ui.main(none, () { ui.group(.page, () { view(ui = &ui) }) })

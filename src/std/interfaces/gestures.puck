@@ -1,9 +1,9 @@
-/// What somebody does with a [Screens.Screen] that a program draws: the pointer, the keyboard and what is typed become
-/// the events of the parts, as a browser makes them.
+/// Gestures turn the pointer, the keyboard and typed text into the events of a drawn [Screens.Screen], as a browser
+/// does.
 ///
-/// The keys are those that people know from a page. Tab goes to the next part that one can do something with, and with
-/// Shift back. Enter follows a link, presses a button and sends the form of a field, and the space bar presses a button
-/// or a box to check. In a field the arrows, Home, End, Backspace and Delete do what they always do.
+/// The keys are those of a web page. Tab moves the focus to the next interactive part, and Shift+Tab to the previous
+/// one. Enter follows a link, presses a button and sends the form of a field. The space bar presses a button or toggles
+/// a checkbox. In a field, the arrow keys, Home, End, Backspace and Delete work as usual.
 module Gestures
 import DotFont
 import Drawings
@@ -16,49 +16,50 @@ import Styles
 import Texts
 import Utf8
 
-/// What is done just now.
+/// The user input since the last call.
 export struct Given {
-  x: fixed64 = -1               /// Where the pointer is, in CSS pixels from the upper left corner, if [is_there].
+  x: fixed64 = -1               /// The position of the pointer in CSS pixels from the upper left corner, if [is_there].
   y: fixed64 = -1
   is_there: bool = false
-  went_down: bool = false       /// Since the last time.
+  went_down: bool = false       /// Since the last call.
   went_up: bool = false
-  wheel: i32 = 0                /// 120 for each step, more than 0 away from the player.
+  wheel: i32 = 0                /// 120 per notch, positive when rolled away from the user.
   keys: Keys = .none
   typed: [u8] = ""
 }
-/// Keys that went down since the last time.
+/// Keys that were pressed since the last call.
 export flags Keys: u32 {
   none = 0
   tab = 1 enter = 2 space = 4 escape = 8
   left = 16 right = 32 up = 64 down = 128
   home = 256 end = 512 page_up = 1024 page_down = 2048
   backspace = 4096 delete = 8192
-  shift = 16384                 /// It is held.
-  all = 32768                   /// Everything is to be chosen.
+  shift = 16384                 /// Shift is held.
+  all = 32768                   /// Select all.
   copy = 65536 cut = 131072
   f1 = 0x100000 f2 = 0x200000 f3 = 0x400000 f4 = 0x800000 f5 = 0x1000000 f6 = 0x2000000 f7 = 0x4000000 f8 = 0x8000000
   f9 = 0x10000000 f10 = 0x20000000 f11 = 0x40000000 f12 = 0x80000000
 }
 
-/// What came of it.
+/// The effects of the input.
 export struct Done {
-  event: E? = none              /// What the model has to hear, with the text of [Value].
-  follows: u32? = none          /// The link that somebody follows, as the number of the part.
-  /// The [Parts.file] for which somebody wants to pick a file, if the program can show some.
+  event: E? = none              /// The event for the model, with the text of [Value].
+  follows: u32? = none          /// The index of the link that the user follows.
+  /// The [Parts.file] for which the user wants to choose a file, if the program can offer files.
   picks: u32? = none
-  copies: Parts.Span            /// What somebody copies, as bytes of the tree that they saw.
-  is_changed: bool = false      /// Whether the picture may look different now.
+  copies: Parts.Span            /// The text that the user copies, as a range of bytes in the current tree.
+  is_changed: bool = false      /// Whether the picture may have changed.
 } where E in zeroed
 
-/// The text that belongs to an event, from one time to the next.
+/// The text that belongs to an event.
 export struct Value { count: u32 in 0..=65536 = 0 bytes: [u8; 65536] }
 
-/// The text of the last event: what stands in a field now, or `on` for a box that is checked now.
+/// Returns the text of the last event: the new content of a field, the value of what was chosen, or `on` for a checked
+/// box.
 export positional fn text_of(v: &Value) -> [u8] { return v.bytes[0..v.count] }
 
 struct Row { key: u8 means: Keys }
-// The keys by the numbers of evdev.
+// The keys by their evdev codes.
 const rows: [Row] = [
   Row(key = 1, means = .escape),
   Row(key = 14, means = .backspace),
@@ -77,8 +78,8 @@ const rows: [Row] = [
   Row(key = 111, means = .delete)
 ]
 
-/// Makes [Given] of the devices of a player whose window is [wide] by [high] CSS pixels. A finger, a pen and the mouse
-/// are one pointer.
+/// Creates [Given] from the devices of a player whose window is [wide] × [high] CSS pixels. Fingers, a pen and the
+/// mouse all act as a single pointer.
 export positional fn given_of(devices: PlayerDevices.State, typed: [u8], wide: i32, high: i32) -> Given {
   var g = Given(wheel = devices.wheel, typed = typed)
   for n in 0..PlayerDevices.touches_most {
@@ -94,7 +95,7 @@ export positional fn given_of(devices: PlayerDevices.State, typed: [u8], wide: i
   if PlayerDevices.is_down(devices = devices, key = 42) or PlayerDevices.is_down(devices = devices, key = 54) {
     g.keys = g.keys | .shift
   }
-  // The keys F1 to F10 have the numbers from 59 on, and the other two stand apart.
+  // F1 to F10 have the codes from 59 on. F11 and F12 have separate ones.
   for n in 0..12 {
     let key = if n < 10 then 59 + n else 77 + n
     if PlayerDevices.is_struck(devices = devices, key = key) { g.keys = g.keys | Keys(1u32 << (20 + n)) }
@@ -107,7 +108,7 @@ export positional fn given_of(devices: PlayerDevices.State, typed: [u8], wide: i
   return g
 }
 
-// ---- Which part it is
+// ---- Finding parts
 
 positional fn is_active(part: Parts.Part) -> bool {
   if part.is_disabled { return false }
@@ -117,7 +118,7 @@ positional fn is_active(part: Parts.Part) -> bool {
   }
 }
 
-// The dialog that is open, the last one if there are several, or `none`.
+// Returns the index of the open dialog, the last one if there are several, or `none`.
 positional fn dialog_of(
   ui: &Parts.Ui(C, E, N, B),
 ) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
@@ -127,8 +128,8 @@ positional fn dialog_of(
   return min(at, N - 1)
 }
 
-/// The part at a place on the window that somebody can do something with, the one in front if several lie there, or
-/// `none`. A press on a [Parts.label] is one on what it is for.
+/// Returns the interactive part at a position in the window, the topmost if there are several, or `none`. A press on a
+/// [Parts.label] acts on its control.
 export fn part_at(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -140,7 +141,7 @@ export fn part_at(
     clamp(floor(clamp(x, -16384, 16384) * Placements.step)),
     clamp(floor(clamp(y, -16384, 16384) * Placements.step))
   )
-  // Behind a dialog nothing hears anybody.
+  // Parts outside an open dialog do not react.
   let first: u32 in 0..N = clamp(dialog_of(&ui) else 0)
   var i = min(ui.count, ui.parts[first].end, N)
   while i > first bound Parts.most_nodes {
@@ -179,7 +180,7 @@ positional fn lies_at(
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
   let up = screen.worn[i].parent % N
   if i > 0 and ui.parts[up].kind == .passage {
-    // A link in a line of text is where its words are.
+    // A link in a passage covers the area of its words.
     let it = screen.page.items[up]
     let inside = Screens.inside(it)
     let top = sat(sat(screen.at[up].y - Drawings.scroll_around(&ui, &screen, &touched, up)) + inside.y)
@@ -195,7 +196,7 @@ positional fn lies_at(
     }
     return false
   }
-  // Each box around it that cuts has to show the place too.
+  // The position must also be inside every ancestor that clips its content.
   var at: u32 in 0..N = i
   while true bound Parts.deepest + 1 {
     if at == i or screen.worn[at].style.overflow != .shown {
@@ -210,7 +211,7 @@ positional fn lies_at(
   return true
 }
 
-/// The part with this [Screens.Worn.id], or `none` if it is not there any more.
+/// Returns the index of the part with this [Screens.Worn.id], or `none` if it no longer exists.
 export positional fn find(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -221,10 +222,10 @@ export positional fn find(
   return none
 }
 
-// ---- What is done
+// ---- Handling input
 
-/// Takes what is [given] to the parts of [screen], and puts what the model has to hear of it into [done]. Lay the
-/// screen out anew, or draw it at least, if [Done.is_changed] says so.
+/// Applies the input in [given] to the parts of [screen] and writes the resulting event and other effects to [done]. If
+/// [Done.is_changed] is set, draw the screen again, after a new layout if the tree has changed.
 export fn take(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -257,7 +258,7 @@ export fn take(
   if under_id != touched.hovered { touched.hovered = under_id done.is_changed = true }
   if given.went_down {
     touched.pressed = under_id
-    // A press beside everything in a dialog leaves the focus where it is, since nothing else can have it.
+    // A press outside all parts of a dialog keeps the focus, because nothing outside the dialog can have it.
     if under != none or dialog_of(&ui) == none { touched.focused = under_id }
     done.is_changed = true
     touched.shows_focus = false
@@ -270,7 +271,7 @@ export fn take(
   if given.is_there and touched.pressed != 0 and not given.went_down {
     if let there = find(&ui, &screen, touched.pressed) {
       let p: u32 in 0..N = clamp(there)
-      // Whoever moves the pointer before letting go chooses text, or drags a knob.
+      // Moving the pointer while pressed selects text or drags the handle of a range.
       if is_written(ui.parts[p].kind) {
         let caret = caret_at(&ui, &screen, &touched, p, given, letters, font)
         if caret != touched.caret { touched.caret = caret done.is_changed = true }
@@ -297,7 +298,7 @@ export fn take(
   if given.keys & .escape != .none { touched.leaves = true }
   if given.went_down { touched.leaves = false }
   if hear_keys(&ui, &screen, &touched, given.keys, &done) { return }
-  // Tab writes blanks where an area says so, until Escape was pressed.
+  // Tab inserts spaces in an area with [Parts.Field.indents], until Escape was pressed.
   var indents = false
   if let there = find(&ui, &screen, touched.focused) {
     if ui.parts[there % N].indents and not ui.parts[there % N].is_disabled {
@@ -305,7 +306,7 @@ export fn take(
     }
   }
   if given.keys & .tab != .none and not indents {
-    // Nothing else comes with that key, least of all to the part that has the focus now.
+    // Ignore all other input together with Tab, because it was not meant for the newly focused part.
     touched.leaves = false
     var from: u32? = none
     if let f = find(&ui, &screen, touched.focused) { from = f }
@@ -338,14 +339,14 @@ export fn take(
   } else {
     scroll_by_keys(&ui, &screen, &touched, given.keys, &done)
   }
-  // Three lines for each step of the wheel, as most systems have it.
+  // One notch of the wheel scrolls by 100 pixels, which is common in browsers.
   if given.wheel != 0 {
     let by = clamp(-i64(given.wheel) * 100 * Placements.step / 120, -(1 << 20), 1 << 20)
     if roll(&ui, &screen, &touched, given, i32(by)) { done.is_changed = true }
   }
 }
 
-/// Gives the part [n] the focus, as the keyboard does.
+/// Gives the part [n] the focus, as the keyboard does, and scrolls it into view.
 export positional fn focus(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -355,13 +356,14 @@ export positional fn focus(
   touched.focused = screen.worn[n].id
   touched.shows_focus = true
   touched.caret = u32(min(ui.parts[n].text.bytes, 65535))
-  // A browser chooses all of a field that one comes to by the keyboard, and nothing of several lines.
+  // Like a browser, select the whole text of a field focused by the keyboard, but nothing in an area.
   touched.anchor = if ui.parts[n].kind == .area then touched.caret else 0
   show(&ui, &screen, &touched, n)
 }
 
-// A dialog that has just opened takes the focus: for the part that asks for it, or for the first one. One that is gone
-// gives it back. It returns whether anything changed.
+// Moves the focus for dialogs. A dialog that has just opened gives the focus to the part that requests it, or to its
+// first one. When it closes, the focus returns to where it was. Without a dialog, the first call focuses the part that
+// requests it. Returns whether anything changed.
 positional fn mind_dialog(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -428,7 +430,8 @@ const heard: [Heard] = [
 ]
 positional struct Heard { flag: Keys means: Parts.Key }
 
-// Whether the view waits for one of the keys where the focus is, or for Escape in a dialog. The key does nothing else then.
+// Returns whether the view handles one of the keys at the focused part or an ancestor, or Escape in a dialog. The key
+// then has no other effect.
 positional fn hear_keys(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -460,9 +463,9 @@ positional fn hear_keys(
   return false
 }
 
-// ---- What is chosen of several
+// ---- Choosing an option
 
-// Hands the option [nth] to the model, and has the tree show it.
+// Sends the option [nth] to the model with the event of the pick, unless it is already chosen.
 positional fn pick(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
@@ -480,7 +483,7 @@ positional fn pick(
   done.is_changed = true
 }
 
-// Which option is chosen now, from 0 on.
+// Returns which option is chosen now, counted from 0.
 positional fn picked_of(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
@@ -489,7 +492,7 @@ positional fn picked_of(
   return sat(at - i - 1)
 }
 
-// While its list is closed the arrows choose the next one at once.
+// While the list is closed, the arrow keys choose another option immediately.
 positional fn step_pick(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
@@ -514,7 +517,7 @@ positional fn moved(now: u32, many: u32 in 1.., keys: Keys) -> u32 {
   return now
 }
 
-// What is done while the list of a pick is open: it alone hears the pointer and the keys.
+// Handles input while the list of a pick is open. No other part receives the pointer or the keys.
 positional fn choose(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -546,9 +549,9 @@ positional fn choose(
   if closes { touched.opened = 0 done.is_changed = true }
 }
 
-// ---- A number that one drags
+// ---- Dragging a range
 
-// Hands the model the number that lies [share] of 65,536 parts of the way from one end to the other, on its next step.
+// Sends the model the value at [share] / 65,536 of the distance between both limits, rounded to the nearest step.
 positional fn set_range(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
@@ -599,7 +602,7 @@ positional fn step_range(
   done.is_changed = true
 }
 
-// The byte of the text of a field in front of which a press puts the caret.
+// Returns the byte index in the text of a field where a press puts the caret.
 positional fn caret_at(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -643,7 +646,7 @@ positional fn scroll_by_keys(
   if by != 0 and slide(&ui, &screen, &touched, 0, by) { done.is_changed = true }
 }
 
-// Scrolls the innermost part under the pointer that can still go that way, and else the page.
+// Scrolls the innermost part under the pointer that can still scroll in this direction, or else the page.
 positional fn roll(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -668,8 +671,7 @@ positional fn roll(
   return slide(&ui, &screen, &touched, 0, by)
 }
 
-/// Scrolls the part [i], or the page for 0, by so many steps, as far as there is something to see. It returns whether
-/// anything moved.
+/// Scrolls the part [i], or the page for 0, by [by] steps within its limits. Returns whether anything moved.
 export positional fn slide(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -678,7 +680,7 @@ export positional fn slide(
   by: i32,
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
   let most = Drawings.reach_of(&ui, &screen, i)
-  // A log counts from its end.
+  // The offset of a log counts from its end.
   let on = if ui.parts[i].kind == .log then -i64(by) else i64(by)
   let id = screen.worn[i].id
   var free: u32? = none
@@ -697,7 +699,7 @@ export positional fn slide(
   return true
 }
 
-// Scrolls what is around the part [i], from the inside on, and then the page, so that it can be seen.
+// Scrolls the ancestors of the part [i], from the innermost to the page, so that the part becomes visible.
 positional fn show(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -708,7 +710,7 @@ positional fn show(
   while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
     at = screen.worn[at].parent % N
     if at != 0 and screen.worn[at].style.overflow != .scrolled { continue }
-    // Where it stands in the window of what scrolls, and how high that is.
+    // The position of the part relative to the scrolling ancestor, and the visible height of that ancestor.
     let own = if at == 0 then 0 else i64(screen.at[at].y) - Drawings.scroll_around(&ui, &screen, &touched, at)
     let top = i64(screen.at[i].y) - Drawings.scroll_around(&ui, &screen, &touched, i) - own
     let below = top + screen.page.items[i].size.y
@@ -722,7 +724,7 @@ positional fn show(
   }
 }
 
-// The next part in the order of the tree that has the focus after [from], or the one in front of it.
+// Returns the next part in tree order that can receive the focus after [from], or the previous one if [back] is set.
 positional fn after(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -740,7 +742,8 @@ positional fn after(
   return none
 }
 
-// Does what a press on the part [i] does. [by_enter] is the key Enter, which sends the form of a field.
+// Performs the action of the part [i]. [by_enter] means that the Enter key triggered it, which sends the form of a
+// field.
 positional fn act(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -758,7 +761,7 @@ positional fn act(
     summary {
       let id = screen.worn[screen.worn[i].parent % N].id
       for k in 0..length(touched.turned) { if touched.turned[k] == id { touched.turned[k] = 0 return } }
-      // One that is not there any more needs no place, and if all are taken the first one goes back.
+      // Reuse the slot of a part that no longer exists. If all slots are in use, the first one is overwritten.
       var free: u32 in 0..64 = 0
       for k in 0..64 { if find(&ui, &screen, touched.turned[k]) == none { free = k break } }
       touched.turned[free] = id
@@ -801,7 +804,7 @@ positional fn say(v: &Value, text: [u8]) {
   for i in 0..min(length(text), 65536 - v.count) { if v.count < 65536 { v.bytes[v.count] = text[i] v.count += 1 } }
 }
 
-// The place one letter further in [text], or one back.
+// Returns the position of the next code point in [text], or of the previous one.
 positional fn step_from(text: [u8], from: u32, back: bool) -> u32 {
   let end = u32(min(length(text), 65535))
   var at = min(from, end)
@@ -872,7 +875,7 @@ positional fn edit(
       high = step_from(text, high, false)
     }
   }
-  // An input method hands over a line break and a tab too, which stand for keys.
+  // Typed text can also contain line breaks and tabs, which the keys already cover.
   let breaks = is_area and given.keys & .enter != .none
   let indents = ui.parts[i].indents and not touched.leaves and given.keys & .tab != .none and not shift
   var typed: u32 = if breaks then 1 else if indents then 2 else 0
@@ -916,7 +919,7 @@ struct Table {
   value: Value
 }
 
-// A form with a field, a box to check and a button, and something long to scroll.
+// A form with a field, a checkbox and a button, and a long list to scroll.
 fn set(t: &Table, text: [u8]) {
   t.ui.clear()
   t.ui.page(.page, () {
@@ -952,14 +955,14 @@ fn does(t: &Table, given: Given) {
   )
 }
 
-// The keyboard goes from part to part, writes, and sends.
+// The keyboard moves the focus, enters text, and sends the form.
 example {
   let t = stack(Table)
   set(t = &t, text = "abc")
   does(t = &t, given = Given(keys = .tab))
   let field = find(&t.ui, &t.screen, t.touched.focused) else 0
   t.ui.parts[field % 16].kind == .field and t.touched.shows_focus
-  // All of the field is chosen, so what is typed takes its place.
+  // The whole text of the field is selected, so typed text replaces it.
   does(t = &t, given = Given(typed = "xy"))
   t.done.event == .typed and text_of(&t.value) == "xy" and t.touched.caret == 2
   set(t = &t, text = "xy")
@@ -977,7 +980,7 @@ example {
   does(t = &t, given = Given(keys = .tab))
   does(t = &t, given = Given(keys = .enter))
   t.done.event == .pressed
-  // What is off is passed over, and Shift goes back.
+  // Disabled parts are skipped, and Shift+Tab moves back.
   does(t = &t, given = Given(keys = .tab))
   let link = find(&t.ui, &t.screen, t.touched.focused) else 0
   t.ui.parts[link % 16].kind == .link
@@ -988,7 +991,7 @@ example {
   t.ui.parts[button % 16].kind == .button
 }
 
-// A press counts where it goes down and up on the same part.
+// A press counts only if the pointer goes down and up on the same part.
 example {
   let t = stack(Table)
   set(t = &t, text = "")
@@ -999,7 +1002,7 @@ example {
   does(t = &t, given = Given(x = 300, y = 20, is_there = true, went_down = true))
   does(t = &t, given = Given(x = 100, y = 20, is_there = true, went_up = true))
   t.done.event == none
-  // The page is 150 pixels high in a window of 100, so the wheel moves it by 50 and no more.
+  // The page is 150 pixels high in a window of 100, so the wheel scrolls it by 50 and no further.
   does(t = &t, given = Given(wheel = -120))
   t.touched.scrolled[0].by == 50 * Placements.step and t.done.is_changed
   does(t = &t, given = Given(wheel = -120))
@@ -1008,7 +1011,7 @@ example {
   part_at(ui = &t.ui, screen = &t.screen, touched = &t.touched, x = 100, y = 20) != none
 }
 
-// ---- What opens over others, what one drags, and several lines
+// ---- Open lists and dialogs, ranges, and several lines of text
 
 enum Does { nothing chose moved wrote asked answered closed listed }
 struct Desk {
@@ -1053,7 +1056,7 @@ fn lay_desk(d: &Desk) {
   )
 }
 
-// Does something with what stood there last, and makes it anew, as a program does it for each picture.
+// Applies input to the current tree and then builds the tree again, as a program does for each picture.
 fn at_desk(d: &Desk, given: Given) -> Does? {
   lay_desk(d = &d)
   take(
@@ -1084,19 +1087,19 @@ fn kind_there(d: &Desk) -> Parts.Kind {
   return d.ui.parts[at % 24].kind
 }
 
-// A list of choices opens, moves and closes by the keyboard, and by a pointer.
+// A drop-down list opens, moves and closes with the keyboard and with a pointer.
 example {
   let d = stack(Desk)
   go(d = &d, given = Given(keys = .tab))
   kind_there(d = &d) == .pick and d.touched.opened == 0
   at_desk(d = &d, given = Given(keys = .space)) == none
   d.touched.opened == d.touched.focused
-  // It only tells of a choice once somebody makes it.
+  // The event occurs only when the user confirms a choice.
   at_desk(d = &d, given = Given(keys = .down)) == none
   at_desk(d = &d, given = Given(keys = .down)) == none
   at_desk(d = &d, given = Given(keys = .enter)) == .chose
   d.color.shown() == "blue" and d.touched.opened == 0
-  // With its list closed an arrow chooses at once, and stops at the first.
+  // While the list is closed, an arrow key chooses immediately and stops at the first option.
   at_desk(d = &d, given = Given(keys = .up)) == .chose
   d.color.shown() == "green"
   at_desk(d = &d, given = Given(keys = .home)) == .chose
@@ -1106,17 +1109,17 @@ example {
   go(d = &d, given = Given(x = 50, y = 20, is_there = true, went_up = true))
   let box = Drawings.popup(&d.ui, &d.screen, &d.touched) else { return false }
   let row = fixed64(box.y + box.row * 3 / 2) / Placements.step
-  // What lies below it hears nothing of that press.
+  // The parts under the list do not receive that press.
   at_desk(d = &d, given = Given(x = 50, y = row, is_there = true, went_down = true)) == none
   at_desk(d = &d, given = Given(x = 50, y = row, is_there = true, went_up = true)) == .chose
   d.color.shown() == "green" and d.touched.opened == 0
-  // A press beside it, or Escape, closes it and chooses nothing.
+  // A press outside the list, or Escape, closes it without choosing.
   go(d = &d, given = Given(keys = .space))
   at_desk(d = &d, given = Given(x = 390, y = 290, is_there = true, went_down = true)) == none
   d.touched.opened == 0 and d.color.shown() == "green"
 }
 
-// A number goes with the pointer, on its steps, and with the arrows.
+// A range follows the pointer in its steps, and the arrow keys.
 example {
   let d = stack(Desk)
   lay_desk(d = &d)
@@ -1135,7 +1138,7 @@ example {
   d.number == 100
 }
 
-// A dialog has the focus and all that is pressed, and gives the focus back.
+// A dialog takes the focus and all presses, and returns the focus when it closes.
 example {
   let d = stack(Desk)
   go(d = &d, given = Given(keys = .tab | .shift))
@@ -1145,12 +1148,12 @@ example {
   at_desk(d = &d, given = Given()) == none
   let first = d.touched.focused
   first != asks and kind_there(d = &d) == .button and d.touched.shows_focus
-  // There are two parts in it, so Tab comes back to the first after two.
+  // The dialog has two parts, so the second Tab returns to the first one.
   go(d = &d, given = Given(keys = .tab))
   d.touched.focused != first and d.touched.focused != asks
   go(d = &d, given = Given(keys = .tab))
   d.touched.focused == first
-  // The button behind it hears nothing.
+  // The button outside the dialog does not react.
   at_desk(d = &d, given = Given(x = 20, y = 170, is_there = true, went_down = true)) == none
   at_desk(d = &d, given = Given(x = 20, y = 170, is_there = true, went_up = true)) == none
   at_desk(d = &d, given = Given(keys = .escape)) == .closed
@@ -1158,7 +1161,7 @@ example {
   d.touched.focused == asks
 }
 
-// In several lines the arrows go up and down, Enter begins a line, and Tab writes blanks until Escape.
+// In an area, the arrow keys move between lines, Enter starts a new line, and Tab inserts spaces until Escape.
 example {
   let d = stack(Desk)
   go(d = &d, given = Given(keys = .tab))
@@ -1187,4 +1190,34 @@ example {
   at_desk(d = &d, given = Given(keys = .escape)) == .nothing
   at_desk(d = &d, given = Given(keys = .tab)) == none
   kind_there(d = &d) == .button
+}
+
+// A box scrolls until its last pixel shows, and its padding scrolls along.
+example {
+  let ui = stack(Parts.Ui(Class, Event, 4, 16))
+  let screen = stack(Screens.Screen(4, 64))
+  let touched = stack(Drawings.Touched)
+  ui.group(.page, () { ui.group(.bar, () { ui.group(.field, () { }) }) })
+  Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = 300, high = 300),
+    style = (class) {
+      if class == .bar {
+        Styles.Style(
+          height = .px(100),
+          padding = Styles.Edges(top = .px(20), right = .px(0), bottom = .px(10), left = .px(0)),
+          overflow = .scrolled,
+        )
+      } else if class == .field {
+        Styles.Style(height = .px(200))
+      } else {
+        Styles.Style()
+      }
+    },
+    turned = [],
+    letters = DotFont.metrics,
+    font = DotFont.font,
+  )
+  Drawings.reach_of(&ui, &screen, 1) == 130 * Placements.step
 }

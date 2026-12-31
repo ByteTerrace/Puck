@@ -1,4 +1,4 @@
-/// Draws [{Name}] without a browser and without a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
+/// Draws [{Name}] without a browser or a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
 raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Drawings
@@ -30,7 +30,7 @@ entry(start: ptr) -> u32 {
   let high: u32 in 1..=4096 = clamp(number(given, 2, 800))
   let name = given[0].text else ""
   let is_dark = number(given, 3, 0) != 0
-  // These leave room on the stack for the places.
+  // Allocate these separately to leave space on the stack for the layout.
   let rest: &[u64] = p.room.zeros(size(Rest) / 8 + 1)
   let ui = &Rest(address(rest)).ui
   let drawing = &Rest(address(rest)).drawing
@@ -73,7 +73,7 @@ entry(start: ptr) -> u32 {
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
   Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = 1, read = (n) { {Letters}.texel(n) })
-  // Where each part stands, for a test: its number, left, top, width and height in 1/64 of a pixel.
+  // For tests, print each part: its index, left, top, width and height in 1/64 pixel, and its element.
   if number(given, 4, 0) != 0 {
     let all = stack(Texts.Writer(to = p.room.zeros(1 << 20)))
     for i in 0..ui.count {
@@ -99,7 +99,7 @@ entry(start: ptr) -> u32 {
   return p.end(1)
 }
 
-// The number that the word [nth] of [given] is, or [other] if there is none.
+// Returns the argument [nth] of [given] as a number, or [other] if it is missing or not a number.
 positional fn number(given: [Environment.Argument], nth: u32, other: u64) -> u64 {
   if nth >= length(given) { return other }
   return Texts.parse_u64(text = given[nth].text) else other

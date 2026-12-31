@@ -1,7 +1,7 @@
-/// What an interface wants to happen later: to hear of an event after a while, or to get a text from an address.
+/// Effects are requests of an interface that take time: an event after a delay, or a text from an address.
 ///
-/// `update` only changes the model. What takes time it asks for here, and the answer comes back as an event like any
-/// other, so that the model is the same for the same events:
+/// `update` itself only changes the model. It requests here what takes time, and the answer arrives as an event like
+/// any other, so the same events lead to the same model:
 ///
 ///     export fn update(model: &Model, event: Event, value: [u8], do: &Effects.Wants(Event)) {
 ///       match event {
@@ -13,28 +13,28 @@
 ///       }
 ///     }
 ///
-/// Nothing can be called back. If the model does not want an answer any more, `update` leaves it out.
+/// A request cannot be canceled. If the model no longer needs an answer, `update` ignores it.
 module Effects
 import Views
 
-/// How many things one `update` can ask for, and how many bytes their addresses can have in all.
+/// The maximum number of requests in one `update`, and the maximum total size of their addresses in bytes.
 export const most: u32 = 8
 export const most_bytes: u32 = 4096
-/// How many answers can be on their way at one time. What is asked for beyond that is left out.
+/// The maximum number of pending requests. Further requests are left out.
 export const most_open: u32 = 256
 
-/// Something that is asked for: a text from an address, or an event after a while if [bytes] is 0.
+/// A request for the text at an address, or for an event after a delay if [bytes] is 0.
 export struct Want {
   milliseconds: u32 = 0
   from: u32 = 0
   bytes: u32 = 0
 }
 
-/// What one `update` asks for.
+/// The requests of one `update`.
 export struct Wants {
   count: u32 in 0..=most = 0
   used: u32 in 0..=most_bytes = 0
-  /// Whether something was left out for want of room.
+  /// Whether a request was left out because it did not fit or had an empty address.
   short: bool = false
   all: [Want; most]
   comes: [E; most]
@@ -42,7 +42,7 @@ export struct Wants {
   addresses: [u8; most_bytes]
 } where E in zeroed
 
-/// Has [event] happen after so many [milliseconds].
+/// Triggers [event] after a delay in [milliseconds]. Sets [Wants.short] and requests nothing if [do] is full.
 export positional fn after(do: &Wants(E), milliseconds: u32, event: E) where E in zeroed {
   let n = do.count
   if n >= most { do.short = true return }
@@ -52,8 +52,9 @@ export positional fn after(do: &Wants(E), milliseconds: u32, event: E) where E i
   do.count = n + 1
 }
 
-/// Gets the text at [address] and has the event [comes] happen, whose value is that text. If it does not come, or is
-/// longer than the interface has room for, [fails] happens, and its value says why.
+/// Loads the text at [address] and triggers [comes] with that text as its value. If loading fails or the text is longer
+/// than the interface can receive, triggers [fails] with the reason as its value. Sets [Wants.short] and requests
+/// nothing if [address] is empty or does not fit.
 export positional fn load(do: &Wants(E), address: [u8], comes: E, fails: E) where E in zeroed {
   let n = do.count
   let from = do.used
@@ -66,19 +67,19 @@ export positional fn load(do: &Wants(E), address: [u8], comes: E, fails: E) wher
   do.count = n + 1
 }
 
-/// The address of a [Want], or "" for one that only waits.
+/// Returns the address of the request [n], or "" for a delay.
 export positional fn address_of(do: &Wants(E), n: u32 in 0..most) -> [u8] where E in zeroed {
   return do.addresses[do.all[n].from..][0..do.all[n].bytes] else ""
 }
 
-/// The events of what is on its way, by the numbers that the answers come back with.
+/// The events of the pending requests, indexed by the numbers that identify their answers.
 export struct Open {
   waits: [bool; most_open]
   comes: [E; most_open]
   fails: [E; most_open]
 } where E in zeroed
 
-/// Takes a number for the want [n], or returns `none` if too many are on their way.
+/// Assigns a number to the request [n] and returns it, or `none` if too many are pending.
 export positional fn take(
   open: &Open(E),
   do: &Wants(E),
@@ -94,23 +95,24 @@ export positional fn take(
   return none
 }
 
-/// Returns the event for the answer to [number], once, or `none` if nothing waits for that.
+/// Returns the event for the answer to the request [number] and ends the request. Returns `none` if that request is not
+/// pending.
 export positional fn answer(open: &Open(E), number: u32, is_good: bool) -> E? where E in zeroed {
   if number >= most_open or not open.waits[number] { return none }
   open.waits[number] = false
   return if is_good then open.comes[number] else open.fails[number]
 }
 
-/// What an interface waits for where no page answers: in a world and on a canvas. The time is the caller's, in
-/// milliseconds, so that a world that counts its ticks does the same again.
+/// The pending requests of an interface that is not on a page: in a world or on a canvas. The caller provides the time
+/// in milliseconds, so a world that counts its ticks repeats exactly.
 export struct Later {
-  /// Nothing waits where there is none.
+  /// `none` marks a free slot.
   events: [E?; most_open]
   due: [i64; most_open]
 } where E in zeroed
 
-/// Takes all that was asked for. No text comes from an address there, so that fails at once. Returns `false` if some
-/// was left out.
+/// Takes all requests from [do] and empties it. These targets cannot load an address, so such a request fails
+/// immediately. Returns `false` if a request was left out.
 export positional fn take_all(later: &Later(E), do: &Wants(E), now: i64) -> bool extra where E in zeroed {
   var fits = not do.short
   for n in 0..do.count {
@@ -123,7 +125,7 @@ export positional fn take_all(later: &Later(E), do: &Wants(E), now: i64) -> bool
   return fits
 }
 
-/// Returns the next event whose time has come, the one that was due first, or `none`.
+/// Removes and returns the event that was due first, or returns `none` if no event is due at [now].
 export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
   var found: u32? = none
   for at in 0..most_open {
@@ -138,7 +140,7 @@ export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
   return event
 }
 
-/// Whether an answer is still to come.
+/// Returns whether a request is still pending.
 export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
   for one in later.events { if one != none { return true } }
   return false

@@ -1,8 +1,9 @@
-/// The picture of a [Screens.Screen] as a list of marks, one over the other: boxes, shadows and letters.
+/// A drawing is the picture of a [Screens.Screen] as a list of marks from back to front: boxes, shadows and glyphs.
 ///
-/// A mark is numbers alone, so the list can lie in the state of a world. One pass of a graphics card draws all of it
-/// with a rectangle for each mark ([cover] is what each pixel asks), and so does a program without a card. The edges of
-/// boxes stand on whole pixels as in a browser, and letters stand where the pen goes.
+/// A mark consists only of numbers, so the list can be part of the state of a world. A graphics card draws the list in
+/// one pass with one rectangle per mark, where each pixel calls [cover]. A program without a graphics card uses
+/// [paint]. The edges of boxes are rounded to whole pixels, as in a browser. Glyphs keep fractional horizontal
+/// positions.
 module Drawings
 import FontInks
 import Fonts
@@ -12,76 +13,80 @@ import Screens
 import Styles
 import Utf8
 
-/// Parts of a pixel of the screen in which a mark counts.
+/// The number of units in a screen pixel. The coordinates of marks are in these units.
 export const fine: i32 = 64
-// How far a focused part and its ring stand apart, and how thick that ring is, in CSS pixels.
+// The distance between a focused part and its focus ring, and the thickness of the ring, in CSS pixels.
 const ring_gap: i32 = 2
 const ring: i32 = 3
 
+/// The shape of a mark.
 export enum Sort: u32 { box = 0 letter = 1 shadow = 2 tick = 3 }
 
-/// Something to draw. All places are in [fine] parts of a pixel, from the upper left corner of the window on.
+/// A shape to draw. All coordinates are in units of 1/[fine] pixel, from the upper left corner of the window.
 export struct Mark {
-  at: i32x4 = i32x4(0)          /// Its left, upper, right and lower edge.
-  clip: i32x4 = i32x4(0)        /// The same of what may be seen of it.
-  /// Its colour with how much covers what is behind: red, green, blue and that, red lowest.
+  at: i32x4 = i32x4(0)          /// Its left, top, right and bottom edge.
+  clip: i32x4 = i32x4(0)        /// The edges of its visible area.
+  /// Its color as red, green, blue and alpha, with red in the lowest byte.
   fill: u32 = 0
-  /// The colour of its border, or for a letter that leans how many texels its cell is wider at the left, and behind 8
-  /// bits how many of its texels lie below the line that it stands on.
+  /// The color of its border. For a slanted glyph, the low 8 bits are the number of texels added to its cell on the
+  /// left, and the next bits are the number of texels below the baseline.
   edge: u32 = 0
   sort: Sort = .box
-  round: u32 = 0                /// Of a box its corners, and of a shadow how far it fades.
-  border: u32 = 0               /// How wide the border is, or how much fatter a letter is, in 1/256 texels.
-  ink: u32 = 0                  /// Of a letter the first texel, and how many it is wide and high.
+  round: u32 = 0                /// The corner radius of a box, or the blur radius of a shadow.
+  /// The width of the border, the corner radius of the box that casts a shadow, or the additional thickness of a glyph
+  /// in 1/256 texels.
+  border: u32 = 0
+  ink: u32 = 0                  /// The first texel of a glyph, and its width and height in texels.
   wide: u32 = 0
   high: u32 = 0
 }
 
-/// The marks, from behind to the front.
+/// The marks from back to front.
 export struct Drawing {
   count: u32 in 0..=M = 0
   marks: [Mark; M]
   short: bool = false
 } where M in 1..=65536
 
-/// How far something was scrolled, by the [Screens.Worn.id] of the part.
+/// The scroll offset of a part, which is identified by its [Screens.Worn.id].
 export struct Scrolled { id: u64 = 0 by: i32 in 0..=Placements.farthest = 0 }
 
-/// What somebody does with the screen just now, as far as it shows. [Gestures] keeps it.
+/// The state of the user's interaction, as far as it is visible. [Gestures] updates it.
 export struct Touched {
-  hovered: u64 = 0              /// The parts under the pointer: the innermost that something can be done with.
+  hovered: u64 = 0              /// The IDs of the hovered, the pressed and the focused interactive part.
   pressed: u64 = 0
   focused: u64 = 0
-  shows_focus: bool = false     /// Whether the focus came by the keyboard, so that it has a ring.
-  caret: u32 = 0                /// In the field that has the focus, as a byte of its text.
-  anchor: u32 = 0               /// Where the chosen text begins or ends on the other side of [caret].
+  shows_focus: bool = false     /// Whether the focus came from the keyboard and shows a ring.
+  caret: u32 = 0                /// The caret in the focused field, as a byte index in its text.
+  anchor: u32 = 0               /// The other end of the selection, opposite to [caret].
   scrolled: [Scrolled; 16]
-  /// The details that somebody opened or closed, against what the view says of them.
+  /// The details parts that the user toggled from the state in the view.
   turned: [u64; 64]
-  leaves: bool = false          /// Whether Tab leaves an area in which it writes blanks: Escape says so.
-  opened: u64 = 0               /// The [Parts.pick] whose options show now.
-  picked: u32 = 0               /// Which of them the keys or the pointer are at, from 0 on.
-  dialog: u64 = 0               /// The dialog that is open, and what had the focus before it.
+  leaves: bool = false          /// Whether Tab leaves an area where it normally inserts spaces, after Escape.
+  opened: u64 = 0               /// The [Parts.pick] whose list is open.
+  picked: u32 = 0               /// The highlighted option in that list, counted from 0.
+  dialog: u64 = 0               /// The open dialog, and the part that had the focus before it.
   before: u64 = 0
-  has_begun: bool = false       /// Whether the part that asks for the focus was looked for.
+  has_begun: bool = false       /// Whether the part that requests the initial focus was looked for.
 }
 
-/// A change of colours that is under way.
+/// A color transition of a part.
 export struct Mood {
   id: u64 = 0
   since: i64 = 0
-  from: u32x4 = u32x4(0)        /// The colour of the text, of the box and of the border, and how high it is lifted.
+  from: u32x4 = u32x4(0)        /// The colors of text, background and border, and the lift.
   to: u32x4 = u32x4(0)
 }
+/// The transitions of up to 128 parts.
 export struct Moods { all: [Mood; 128] }
 
-/// For whom and when.
+/// The conditions for drawing: theme, scale, time and motion settings.
 export struct How {
   theme: Styles.Theme
   is_dark: bool = false
-  scale: fixed64 in 0.25..=8 = 1    /// Pixels of the screen to a CSS pixel.
-  now: i64 = 0                      /// In milliseconds from any time on.
-  still: bool = false               /// Whether nothing is to move by itself, as `prefers-reduced-motion` asks.
+  scale: fixed64 in 0.25..=8 = 1    /// Screen pixels per CSS pixel.
+  now: i64 = 0                      /// In milliseconds since an arbitrary start.
+  still: bool = false               /// Whether transitions are off, as with `prefers-reduced-motion`.
 }
 
 positional fn rgba(shade: u32, alpha: u32 in 0..=255) -> u32 {
@@ -92,7 +97,8 @@ positional fn paint_of(how: How, paint: Styles.Paint) -> u32 {
   return rgba(if Styles.is_night(how.theme, how.is_dark) then shade.dark else shade.light, 255)
 }
 
-// Goes from [a] to [b], each byte by itself, [t] parts of 256 of the way. What is clear has the colour of the other.
+// Interpolates from [a] to [b] by [t] / 256, separately for each byte. A transparent color takes the color of the
+// other.
 positional fn between(a: u32, b: u32, t: u32 in 0..=256) -> u32 {
   let from = if a >> 24 == 0 then b & 0xFFFFFF else a
   let to = if b >> 24 == 0 then a & 0xFFFFFF else b
@@ -115,8 +121,8 @@ positional fn faded(color: u32, opacity: fixed64) -> u32 {
 
 struct Pen { x: i32 = 0 y: i32 = 0 clip: i32x4 = i32x4(0) opacity: fixed64 = 1 lift: fixed64 = 0 past: u32 = 0 }
 
-/// Puts the marks of [screen] into [to], and says whether something is still under way, so that a picture a little
-/// later looks different.
+/// Writes the marks of [screen] to [to] and returns whether a transition is still running, so that a later picture
+/// differs. The blinking caret does not count. Sets [Drawing.short] if not all marks fit.
 export fn draw(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -146,7 +152,7 @@ export fn draw(
   return is_moving
 }
 
-// The marks of the part [first] and of all in it, besides dialogs, which stand on their own.
+// Draws the part [first] and its descendants, except dialogs inside it, which are drawn separately.
 positional fn branch(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -175,7 +181,7 @@ positional fn branch(
     }
     let pen = pens[depth]
     let worn = screen.worn[i]
-    // ---- What it wears just now
+    // ---- Its current style
     var color = worn.color
     var background = worn.style.background
     var border = worn.style.border
@@ -213,7 +219,7 @@ positional fn branch(
     }
     let high = pen.lift + fixed64(paints.w) / 256 - 64
     let seen = clamp(pen.opacity * clamp(opacity, 0, 1), 0, 1)
-    // ---- Where it stands
+    // ---- Its position
     let x = sat(screen.at[i].x + pen.x)
     let y = sat(sat(screen.at[i].y + pen.y) - floor_steps(high))
     let box: i32x4 = (px(x, how), px(y, how), px(sat(x + it.size.x), how), px(sat(y + it.size.y), how))
@@ -286,7 +292,7 @@ positional fn branch(
         put(&to, Mark(at = box, clip = pen.clip, fill = faded(paint_of(how, .on_accent), seen), sort = .tick))
       }
     }
-    // ---- What stands in it
+    // ---- Its content
     var clip = pen.clip
     if worn.style.overflow != .shown or part.kind == .field or part.kind == .area or part.kind == .pick {
       let edge = px(floor_steps(worn.style.border_width), how)
@@ -301,7 +307,7 @@ positional fn branch(
       )
     }
     if part.kind == .pick {
-      // The arrow, as two strokes would make it.
+      // Draw the arrow with a few bars that get shorter toward the bottom.
       let half = px(3 * Placements.step, how)
       let x_of = sat(box.z - px(12 * Placements.step, how))
       let y_of = sat(box.y + (sat(box.w - box.y) / 2) - half / 2)
@@ -358,8 +364,8 @@ positional fn branch(
   return is_moving
 }
 
-/// How far what stands in the part [i] is scrolled, in steps. A [Parts.log] counts from its end, so that it shows the
-/// last line as long as nobody scrolls back.
+/// Returns the scroll offset of the part [i] in steps. For a [Parts.log] the stored offset counts from the end, so the
+/// log shows its last line unless the user scrolls back.
 export positional fn scrolled_by(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -373,7 +379,7 @@ export positional fn scrolled_by(
   return clamp(if ui.parts[i].kind == .log then most - min(by, most) else min(by, most))
 }
 
-/// How far the part [i] can be scrolled, in steps: the page for 0.
+/// Returns the largest scroll offset of the part [i], in steps. For part 0 this is that of the whole page.
 export positional fn reach_of(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -385,13 +391,14 @@ export positional fn reach_of(
     let lines: i64 = if it.past_words > it.words then i64(screen.said[min(it.past_words, W) - 1].line) + 1 else 1
     return clamp(lines * it.line_height - Screens.inside(it).high)
   }
-  return clamp(i64(it.inside.y) - (i64(it.size.y) - it.border.top - it.border.bottom))
+  // The padding scrolls with the content.
+  return clamp(i64(it.inside.y) - Screens.inside(it).high)
 }
 
-// ---- What opens over all
+// ---- The open list of a pick
 
-/// The list of a [Parts.pick] that is open: where it stands on the window in steps, how high a row is, and which
-/// options show.
+/// The open list of a [Parts.pick]: its position in the window and the height of a row in steps, and the range of
+/// visible options.
 export struct Popup {
   part: u32 = 0
   x: i32 = 0
@@ -403,7 +410,7 @@ export struct Popup {
 }
 const popup_edge: i32 = 4 * Placements.step
 
-/// The list that is open now, or `none`.
+/// Returns the list that is open now, or `none`.
 export positional fn popup(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -419,7 +426,7 @@ export positional fn popup(
     let top = i64(screen.at[i].y) - scroll_around(&ui, &screen, &touched, i)
     let below = high - (top + it.size.y) - 2 * popup_edge
     let above = top - 2 * popup_edge
-    // It opens where there is more room, unless all fit below.
+    // Open the list on the side with more space, unless all options fit below.
     let is_below = i64(many) * row <= below or below >= above
     let fits = u32(clamp((if is_below then below else above) / row, 1, 65535))
     let rows = min(many, fits)
@@ -439,7 +446,7 @@ export positional fn popup(
   return none
 }
 
-/// How far the part [i] stands higher on the window than on the page, by all that it lies in and that was scrolled.
+/// Returns by how many steps the scrolling of its ancestors moves the part [i] up in the window.
 export positional fn scroll_around(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -457,7 +464,7 @@ export positional fn scroll_around(
   return sum
 }
 
-/// The option at a place on the window, in steps, or `none`.
+/// Returns the index of the option at a position in the window, in steps, or `none`.
 export positional fn option_at(box: Popup, x: i64, y: i64) -> u32? {
   let down = clamp(y, -(1 << 30), 1 << 30) - box.y - popup_edge
   if x < box.x or x >= i64(box.x) + box.wide or down < 0 { return none }
@@ -526,7 +533,7 @@ positional fn draw_popup(
   }
 }
 
-// One line of letters, without an underline or a caret.
+// Draws one line of text without an underline or a caret.
 positional fn write_plain(
   to: &Drawing(M),
   letters: [u32],
@@ -565,10 +572,10 @@ positional fn write_plain(
   }
 }
 
-/// How far the knob of a [Parts.range] goes to each side of its middle, in steps.
+/// The radius of the handle of a [Parts.range], in steps.
 export const knob: i32 = 8 * Placements.step
 
-/// Where the value of a range lies between its ends, from 0 to 1.
+/// Returns the position of the value of a range between its limits, from 0 to 1.
 export positional fn share_of(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
@@ -627,19 +634,19 @@ positional fn floor_steps(n: fixed64) -> i32 {
   return clamp(floor(clamp(n, -4096, 4096) * Placements.step), -(1 << 24), 1 << 24)
 }
 
-// Steps as [fine] parts of pixels, on the nearest whole pixel.
+// Converts steps to [fine] units and rounds to a whole pixel.
 positional fn px(steps: i32, how: How) -> i32 {
   let n = floor(fixed64(clamp(steps, -Placements.farthest, Placements.farthest)) * how.scale / Placements.step + 0.5)
   return clamp(n * fine, -(1 << 30), 1 << 30)
 }
-// The same where a part of a pixel counts.
+// Converts steps to [fine] units without rounding to whole pixels.
 positional fn px_of(steps: i32, how: How) -> i32 {
   return clamp(floor(fixed64(clamp(steps, -Placements.farthest, Placements.farthest)) * how.scale), -(1 << 30), 1 << 30)
 }
 
 positional fn put(to: &Drawing(M), mark: Mark) where M in 1..=65536 {
   let m = mark
-  // What nobody sees takes no place.
+  // Skip marks outside their visible area.
   if m.at.x >= m.clip.z or m.at.z <= m.clip.x or m.at.y >= m.clip.w or m.at.w <= m.clip.y { return }
   if to.count >= M { to.short = true return }
   to.marks[to.count] = m
@@ -648,15 +655,16 @@ positional fn put(to: &Drawing(M), mark: Mark) where M in 1..=65536 {
 
 struct Moved { paints: u32x4 is_moving: bool }
 
-// Has the colours of a part be on their way from what they were to [to], over [time] milliseconds.
+// Returns the current colors of a part during a transition of [time] milliseconds to [to].
 positional fn moved(moods: &Moods, id: u64, time: u16 in 1.., now: i64, to: u32x4) -> Moved {
-  // It lies at the place of its number or a little behind, and else takes the last of those places.
+  // The entry of a part is at the slot of its ID or one of the next seven. If none of them is free, it replaces the
+  // last.
   let at = u32(id % 128)
   for k in 0..8 {
     let one = &moods.all[(at + k) % 128]
     if one.id != id and one.id != 0 and k < 7 { continue }
     if one.id != id {
-      // Nothing moves that was not there a moment ago.
+      // A part that was not there before starts without a transition.
       moods.all[(at + k) % 128] = Mood(id = id, since = sat(now - 100000), from = to, to = to)
       return Moved(paints = to, is_moving = false)
     }
@@ -669,7 +677,7 @@ positional fn moved(moods: &Moods, id: u64, time: u16 in 1.., now: i64, to: u32x
   return Moved(paints = to, is_moving = false)
 }
 positional fn on_the_way(from: u32x4, to: u32x4, gone: i64 in 0..=65535, time: u16 in 1..) -> u32x4 {
-  // `ease-out`: fast at first, as one minus the square of what is left.
+  // `ease-out`: fast at first, computed as one minus the square of the remaining time.
   let left = fixed64(clamp(i64(time) - gone, 0, 65535)) / fixed64(time)
   let t: u32 in 0..=256 = clamp(floor((1 - left * left) * 256))
   return (
@@ -680,7 +688,7 @@ positional fn on_the_way(from: u32x4, to: u32x4, gone: i64 in 0..=65535, time: u
   )
 }
 
-// ---- Letters
+// ---- Glyphs
 
 positional fn letter(
   to: &Drawing(M),
@@ -699,11 +707,11 @@ positional fn letter(
   let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
   let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return }
   if glyph.wide == 0 or glyph.high == 0 { return }
-  // Steps to a texel, and the pen in parts of a pixel. The line that the letters stand on lies on a whole pixel.
+  // `texel` is the size of a texel, and the horizontal position keeps its fraction. The baseline is on a whole pixel.
   let texel = fixed64(clamp(size, 0, 1 << 20)) * how.scale / fixed64(font.texels)
   let left = fixed64(px_of(x, how)) + fixed64(glyph.cell_left) * texel
   let base = fixed64(px(y, how)) - fixed64(glyph.cell_bottom) * texel
-  // A letter that leans goes one step to the side for four up, and its cell is wider by as much.
+  // A slanted glyph moves one unit sideways for every four units of height, so its cell is wider by that amount.
   let below: u32 = clamp(-i64(glyph.cell_bottom), 0, 255)
   let above: u32 = clamp(i64(glyph.high) + glyph.cell_bottom, 0, 255)
   let left_more: u32 = if is_slanted then below / 4 + 1 else 0
@@ -721,7 +729,8 @@ positional fn letter(
       fill = color,
       edge = if is_slanted then left_more | (below << 8) else 0,
       sort = .letter,
-      // A browser makes a font without a bold cut fatter by 1/24 of its size.
+      // For a font without a bold cut, browsers make the strokes thicker by 1/24 of the font size, half of it on each
+      // side.
       border = if is_bold then font.texels * 256 / 48 else 0,
       ink = glyph.ink,
       wide = glyph.wide,
@@ -730,7 +739,7 @@ positional fn letter(
   )
 }
 
-// The letters of the text of the part [i], whose corner stands at [x] and [y].
+// Draws the text of the part [i], whose upper left corner is at [x] and [y].
 positional fn write(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
@@ -754,7 +763,7 @@ positional fn write(
   let lines: i32 = if it.past_words > it.words then i32(min(screen.said[min(it.past_words, W) - 1].line, 65535)) + 1
       else 1
   let tall: i32 = clamp(i64(lines) * worn.line, 0, Placements.farthest)
-  // The text of a button and of a field stands in the middle of its height.
+  // The text of buttons and fields is centered vertically.
   let is_middle = part.kind == .button or part.kind == .field or part.kind == .pick or part.kind == .file
   let spare: i32 = (if is_middle then max(sat(inside.high - tall), 0) / 2 else 0)
   let rolled = if part.kind == .area then scrolled_by(&ui, &screen, &touched, i) else 0
@@ -773,7 +782,7 @@ positional fn write(
     let until = if is_later then two else one
     for line in from.line..=until.line bound 65536 {
       let low = if line == from.line then from.x else 0
-      // A line that is chosen to its end shows a little of what stands behind it.
+      // If the selection continues on the next line, extend it to the right edge.
       let high = if line == until.line then until.x else inside.wide
       let down = clamp(i64(line) * worn.line, 0, Placements.farthest)
       let y_of = sat(top + i32(down))
@@ -840,12 +849,12 @@ positional fn write(
         faded(color, seen),
         how,
       )
-      // The width of each front of the word, so that no error adds up.
+      // Measure the word from its start up to each character, so rounding errors do not add up.
       pen = sat(from + Screens.width_of(text[0..next], of, letters, font))
       at = max(next, at + 1)
     }
     if (is_own and is_underlined) or (not is_own and of.is_underlined) {
-      // Up to the next word of the same line, if the line goes on there.
+      // Extend the underline to the next word of the same part on this line.
       let next = w + 1
       let goes_on = next < it.past_words
           and next < W
@@ -875,8 +884,8 @@ positional fn units(n: i32 in -65535..=65535, size: i32, font: Fonts.Font) -> i3
   return clamp(i64(n) * size / font.units)
 }
 
-/// How far the line that letters stand on lies below the top of a line of text: what the line is higher than the
-/// letters is on both sides of them, and both the ascent and the descent count whole pixels, as in a browser.
+/// Returns the distance from the top of a line of text to its baseline, in steps. The extra line height is split evenly
+/// above and below the text. Ascent and descent are rounded to whole pixels, as in a browser.
 export positional fn baseline(worn: Screens.Worn, line: i32, font: Fonts.Font) -> i32 {
   let ascent = whole(units(font.ascent, worn.size, font))
   let descent = whole(units(-font.descent, worn.size, font))
@@ -889,18 +898,18 @@ positional fn whole(steps: i32) -> i32 {
       * Placements.step)
 }
 
-// ---- What a pixel shows
+// ---- The color of a pixel
 
-/// How much of a pixel a mark covers, from 0 to 1, for its body and for its border. [at] is the middle of the pixel and
-/// [pixel] its size, both as the marks count pixels: 1, unless the drawing is made larger or smaller for the window.
-/// [read] gives a texel of the ink as [FontInks.distance] takes it.
+/// Returns how much of a pixel a mark covers, from 0 to 1, separately for its body and its border. [at] is the center
+/// of the pixel and [pixel] its size, both in the pixels of the drawing. [pixel] is 1 unless the drawing is scaled to
+/// the window. [read] returns a texel of the font in the form that [FontInks.distance] takes.
 export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 where T in fixed64, float32 {
   let one = max(pixel, T(0.0009765625))
   let low: Tx2 = (T(mark.at.x) / fine, T(mark.at.y) / fine)
   let high: Tx2 = (T(mark.at.z) / fine, T(mark.at.w) / fine)
   let size = max(high - low, (T(0.0009765625), T(0.0009765625)))
   if mark.sort == .letter {
-    // A texel is a square, so one side says the scale of both.
+    // Texels are square, so one side determines the scale of both.
     let scale = max(T(mark.high) / size.y, T(0.0009765625))
     let place: Tx2 = ((at.x - low.x) * scale, (high.y - at.y) * scale)
     let lean = if mark.edge == 0 then T(0) else (place.y - T(mark.edge >> 8)) / 4 + T(mark.edge & 255)
@@ -912,7 +921,7 @@ export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 w
     return (clamp((found.y + T(mark.border) / 256) / max(scale * one, T(0.0009765625)) + 0.5, 0, 1), 0)
   }
   if mark.sort == .tick {
-    // Two strokes, down to the right and then up, in a box of 20 to each side.
+    // Two strokes on a grid of 20 × 20: down to the right, then up.
     let place = (at - low) * 20 / size.x
     let near = min(
       to_stroke(place, (T(5.5), T(10.5)), (T(8.5), T(13.5))),
@@ -937,8 +946,9 @@ export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 w
   return (inner, all - inner)
 }
 
-/// Where one of the six corners of the two triangles of a mark lies, as the marks count pixels, for the vertex stage of
-/// a pass. The fragment stage takes [cover] and [ink] of the place between them:
+/// Returns the position of a corner of a mark in pixels of the drawing, for the vertex stage of a graphics pass. [nth]
+/// is one of the six corners of its two triangles. The fragment stage calls [cover] and [ink] with the interpolated
+/// position:
 ///
 ///     pass signs: graphics(screen, blend = over) {
 ///       vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, nth: u32) {
@@ -947,20 +957,22 @@ export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 w
 ///       }
 ///       fragment(at: float32x2, nth: u32) -> color0 {
 ///         let mark = latest(drawing.marks[nth % marks])
-///         Drawings.ink(mark = mark, covers = Drawings.cover(at = at, pixel = 1280 / screen_size.x, mark = mark, read = (n) {
+///         let covers = Drawings.cover(at = at, pixel = 1280 / screen_size.x, mark = mark, read = (n) {
 ///           ((latest(texels[n >> 2]) >> ((n & 3) * 8)) & 255) * 0x1010101
-///         }))
+///         })
+///         Drawings.ink(mark = mark, covers = covers)
 ///       }
 ///       draw 6, instances = marks
 ///     }
 export fn corner(mark: Mark, nth: i32) -> float32x2 {
   let x: i32 = if nth == 1 or nth == 2 or nth == 4 then min(mark.at.z, mark.clip.z) else max(mark.at.x, mark.clip.x)
   let y: i32 = if nth == 2 or nth == 4 or nth == 5 then min(mark.at.w, mark.clip.w) else max(mark.at.y, mark.clip.y)
-  // One that is cut away as a whole has no size.
+  // A mark that is completely clipped has no area.
   return (float32(max(x, mark.clip.x, mark.at.x)), float32(max(y, mark.clip.y, mark.at.y))) / 64
 }
 
-/// The colour of a pixel that a mark [covers], in linear light and with its alpha, for a pass with `blend = over`.
+/// Returns the color of a pixel that a mark [covers], in linear light with premultiplied alpha, for a pass with `blend
+/// = over`.
 export fn ink(mark: Mark, covers: float32x2) -> float32x4 {
   let fill = linear(mark.fill)
   let edge = linear(mark.edge)
@@ -969,7 +981,7 @@ export fn ink(mark: Mark, covers: float32x2) -> float32x4 {
   return (fill.x * a + edge.x * b, fill.y * a + edge.y * b, fill.z * a + edge.z * b, a + b)
 }
 
-/// The colour that three bytes of sRGB and one of alpha mean, the lowest first, in linear light.
+/// Converts a color with three sRGB bytes and an alpha byte, red lowest, to linear light.
 export positional fn linear(color: u32) -> float32x4 {
   let one: float32x3 = (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255)) / 255
   return (light(one.x), light(one.y), light(one.z), float32(color >> 24) / 255)
@@ -978,7 +990,7 @@ positional fn light(n: float32) -> float32 {
   return if n <= 0.04045 then n / 12.92 else pow((n + 0.055) / 1.055, 2.4)
 }
 
-// How far a place is from a straight stroke.
+// Returns the distance of a point from a straight stroke.
 positional fn to_stroke(at: Tx2, from: Tx2, to: Tx2) -> T where T in fixed64, float32 {
   let way = to - from
   let on = at - from
@@ -987,15 +999,16 @@ positional fn to_stroke(at: Tx2, from: Tx2, to: Tx2) -> T where T in fixed64, fl
   return sqrt(max(off.x * off.x + off.y * off.y, 0))
 }
 
-// How far a place is outside a box with round corners, or less than 0 inside, by its place from the middle of a corner.
+// Returns the distance of a point from a rounded box, negative inside, given its position relative to the center of a
+// corner.
 positional fn outside(from: Tx2, round: T) -> T where T in fixed64, float32 {
   let past = max(from, (0, 0))
   return sqrt(max(past.x * past.x + past.y * past.y, 0)) + min(max(from.x, from.y), 0) - round
 }
 
-/// Paints a drawing into the pixels [to], row by row from the top, each `0xAABBGGRR`, over what is there. It is for a
-/// program without a graphics card, and for a test: every machine gets the same bytes. Colours mix as a browser mixes
-/// them, by the numbers that sRGB has for them. A CSS pixel is [scale] of these to each side.
+/// Paints a drawing over the pixels in [to], row by row from the top, each as `0xAABBGGRR`. Use it in a program without
+/// a graphics card and in tests, because every machine produces the same bytes. Colors are blended in sRGB, as in a
+/// browser. Each pixel of the drawing covers [scale] × [scale] pixels in [to].
 export fn paint(
   drawing: &Drawing(M),
   to: &[u32],
@@ -1010,7 +1023,7 @@ export fn paint(
     let past = u32(clamp((i64(min(mark.at.z, mark.clip.z)) * scale + fine - 1) / fine, 0, wide))
     let top = u32(clamp(i64(max(mark.at.y, mark.clip.y)) * scale / fine, 0, high))
     let below = u32(clamp((i64(min(mark.at.w, mark.clip.w)) * scale + fine - 1) / fine, 0, high))
-    // Between these edges a box has its colour alone, so nothing has to be measured there.
+    // Inside these edges a box has a uniform color, so no coverage is computed there.
     let deep = i64(max(mark.round, mark.border)) + fine
     let all_top = (i64(mark.at.y) + deep) * scale / fine + 1
     let all_below = (i64(mark.at.w) - deep) * scale / fine - 1
@@ -1051,7 +1064,8 @@ positional fn over(under: u32, color: u32, cover: fixed64) -> u32 {
   return all
 }
 
-// A box of four pixels to a side with a border of one, on white, and half a pixel of another one over its corner.
+// Draws a box with a side of four pixels and a border of one on white. The second mark is outside its visible area and
+// is skipped.
 example {
   let drawing = stack(Drawing(4))
   let red: u32 = 0xFF0000FF
@@ -1066,7 +1080,7 @@ example {
   pixels[18] == red and pixels[27] == red and pixels[36] == blue
 }
 
-// A change of colour takes its time, starts from where it is if it turns round, and then stands still.
+// A transition takes its time, starts from the current colors if it is reversed, and then stops.
 example {
   let moods = stack(Moods)
   let calm: u32x4 = (0xFF000000, 0, 0, 0)

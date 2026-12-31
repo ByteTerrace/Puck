@@ -1,44 +1,44 @@
-/// What has to change on a page so that it shows one tree in place of another.
+/// A patch is the sequence of steps that changes a page from showing one tree to showing the next.
 ///
-/// [write] walks both trees at once and writes steps, as bytes that the page's own small script does one after the
-/// other. No part has a name for that on the page: a step goes to a part by its number among its kin, from the one that
-/// the step before it was at. So the HTML that a server sent, or that lies in a file, is taken over as it is.
+/// [write] walks both trees at once and writes the steps as bytes, which the small script of the page (`interface.js`)
+/// executes in order. Parts have no ids on the page. A step reaches a part by its child number, starting from the
+/// element of the previous step. Therefore HTML from a server or a file works unchanged.
 ///
-/// A step is a byte and what it needs. A number is 7 bits a byte, with the lowest first and the highest bit for more to
-/// come. A text is such a number of bytes and then the bytes, and html its number of bytes, in four with the lowest
-/// first, and then the bytes:
+/// A step is one byte followed by its operands. A number is encoded with 7 bits per byte, lowest first, and the highest
+/// bit marks that more bytes follow. A text is its length in bytes as such a number, followed by the bytes. HTML is its
+/// length in bytes as a little-endian 32-bit integer, followed by the bytes:
 ///
-///     1 number          go into the child of that number
-///     2                 go back out to the part around
-///     3 text            show this text
-///     4 flags html      have the attributes of this tag, and no others. What somebody can change there stays as it is,
-///                       but for the value if the flags have 1, and for being checked, chosen or open if they have 2
-///     5 number html     put this in front of the child of that number, or behind all
-///     6 number          take that child away
-///     7 number number   take the first child and put it in front of the second
-///     8 html            have this in place of all that there is, or nothing if that is empty
-///     9 number          say that something went wrong ([Wrong]), and stay as it is
+///     1 number          enter the child with this number
+///     2                 return to the parent
+///     3 text            set the text
+///     4 flags html      set the attributes to those of this tag and remove all others. The state that the user can
+///                       change stays, except the value if [flags] has 1, and checked, selected or open if it has 2
+///     5 number html     insert this before the child with this number, or at the end
+///     6 number          remove this child
+///     7 number number   move the first child before the second
+///     8 html            replace the whole interface with this, or with nothing if it is empty
+///     9 number          report this error ([Wrong]) and change nothing
 ///
-/// Parts in a [Parts.passage] or a [Parts.label] are counted with the plain words between them, and all others without
-/// the blanks that only make the file readable.
+/// In a [Parts.passage] or a [Parts.label], the text between elements counts as children too. Everywhere else only
+/// elements count, because the white space between them just makes the file readable.
 module Patches
 import HtmlTexts
 import Parts
 import Texts
 
-/// What a step does.
+/// The first byte of each step.
 export enum Step: u8 { into = 1 out = 2 text = 3 dress = 4 insert = 5 remove = 6 move = 7 replace = 8 complain = 9 }
 
-/// What can be wrong while an interface runs, for whoever wrote it.
+/// An error of a running interface, reported to its author.
 export enum Wrong: u8 {
   nothing = 0
-  too_large = 1                /// The view has more parts or more text than there is room for.
-  several = 2                  /// It has more than one part on the outside.
-  misplaced = 3                /// A part stands in one that cannot hold it ([Parts.holds]).
-  too_much_asked = 4           /// More was asked for than there is room for ([Effects]), and some was left out.
+  too_large = 1                /// The view has more parts or text than [Parts.Ui] can hold.
+  several = 2                  /// It has more than one root part.
+  misplaced = 3                /// A part is inside one that cannot contain it ([Parts.holds]).
+  too_much_asked = 4           /// More [Effects] were requested than fit, and some were left out.
 }
 
-/// What is wrong with a tree, which a page then does not show.
+/// Returns what prevents a page from showing the tree, or `.nothing`.
 export positional fn wrong_with(
   ui: &Parts.Ui(C, E, N, B),
 ) -> Wrong where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
@@ -47,22 +47,22 @@ export positional fn wrong_with(
   return if ui.misplaced then .misplaced else .nothing
 }
 
-/// The step that says that too much was asked for.
+/// The step that reports [Wrong.too_much_asked].
 export const too_much: [u8] = "\u{9}\u{4}"
 
-/// Writes the step that says what is [wrong].
+/// Writes the step that reports the error [wrong].
 export positional fn complain(to: &Texts.Writer, wrong: Wrong) { to.write([u8(Step.complain), u8(wrong)]) }
 
 struct Frame {
-  // The next child in either tree, and what is behind the last one.
+  // The next child in each tree, and the index after the last one.
   before: u32
   old_past: u32
   after: u32
   new_past: u32
-  child: u32                    // Its number on the page as it is by then.
+  child: u32                    // Its current child number on the page, after the steps so far.
 }
 
-// The way to the part that is looked at, by the numbers of children, and how much of it the page has gone already.
+// The path to the current part as child numbers, and how many levels of it the page has entered already.
 struct Way {
   depth: u32 in 0..=Parts.deepest = 0
   gone: u32 in 0..=Parts.deepest = 0
@@ -79,7 +79,8 @@ positional fn go(w: &Texts.Writer, way: &Way) {
   }
 }
 
-/// Writes the steps from [before] to [after] to [to], none if they are the same. [has_moved] is room for the walk.
+/// Writes the steps from [before] to [after] to [to], or nothing if both trees are the same. [has_moved] is working
+/// memory, and its content does not matter.
 export fn write(
   to: &Texts.Writer,
   before: &Parts.Ui(C, E, N, B),
@@ -100,7 +101,7 @@ export fn write(
   frames[0] = Frame(before = 1, old_past = before.parts[0].end, after = 1, new_past = after.parts[0].end, child = 0)
   while true bound Parts.most_nodes * 4 {
     let f = &frames[depth]
-    // One that was put further in front is no longer here.
+    // Skip children that already moved to an earlier position.
     while f.before < f.old_past and f.before < N and has_moved[f.before % N] bound Parts.most_nodes {
       f.before = before.parts[f.before % N].end
     }
@@ -117,7 +118,7 @@ export fn write(
     let b = f.after % N
     var from = a
     if not has_new or (has_old and not is_same(&before.parts[a], &after.parts[b])) {
-      // Either it is gone, or it comes later, or what is after has to come in front of it.
+      // Decide whether the old child is gone, appears later, or needs new children before it.
       let is_wanted = has_new and before.parts[a].key != 0 and finds(&after, f.after, f.new_past, &before.parts[a])
       let is_kept = has_new
           and before.parts[a].key == 0
@@ -131,7 +132,7 @@ export fn write(
       }
     }
     if not has_old or not is_same(&before.parts[a], &after.parts[b]) {
-      // Where it was before, if it was there: so many children further on.
+      // Look for its old position, counted in children from here.
       var at = f.before
       var on: u32 = 0
       var is_found = false
@@ -161,13 +162,13 @@ export fn write(
     } else {
       f.before = before.parts[a].end
     }
-    // The same part in both trees.
+    // The part is the same in both trees.
     f.after = after.parts[b].end
     let child = f.child
     wrap(f.child += 1)
     way.numbers[depth] = child
     if depth + 1 >= Parts.deepest {
-      // Nothing stands deeper than this one, so it is only looked at by itself.
+      // The trees have no deeper level, so compare only the part itself.
       way.depth = Parts.deepest
       change(to = &to, before = &before, after = &after, a = from, b = b, name = name, way = &way)
       if way.gone > depth { step(&to, .out) way.gone = depth }
@@ -187,7 +188,7 @@ export fn write(
   }
 }
 
-/// Writes the step that shows all of [ui] in place of what was there.
+/// Writes the step that replaces the whole interface with [ui].
 export fn write_whole(
   to: &Texts.Writer,
   ui: &Parts.Ui(C, E, N, B),
@@ -213,7 +214,7 @@ positional fn text(w: &Texts.Writer, text: [u8]) {
   w.write(text)
 }
 
-// Whether one can become the other: the same element for the same thing.
+// Returns whether one part can turn into the other: the same element for the same object.
 positional fn is_same(a: &Parts.Part, b: &Parts.Part) -> bool {
   return a.kind == b.kind and a.key == b.key and a.level == b.level
 }
@@ -241,7 +242,7 @@ positional fn finds(
   return false
 }
 
-// Room for the length of a text that is not made yet, and the length in it.
+// Reserves space for the length of a text that is written next. [finish] fills in the length.
 positional fn begin(w: &Texts.Writer) -> u64 {
   let at = w.used
   w.write("\u{0}\u{0}\u{0}\u{0}")
@@ -256,7 +257,7 @@ positional fn finish(w: &Texts.Writer, at: u64) {
   }
 }
 
-// The steps for what a part is by itself, with the [way] to it in front of the first one.
+// Writes the steps for the differences of a part itself, after the steps along [way] that lead to it.
 fn change(
   to: &Texts.Writer,
   before: &Parts.Ui(C, E, N, B),
@@ -286,7 +287,8 @@ fn change(
   }
 }
 
-// Whether they have the same tag. The text of a field is in it, and that of most others is not.
+// Returns whether both parts have the same tag. The tag contains the value of a field, choice or range, but no other
+// text.
 positional fn is_dressed_as(
   before: &Parts.Ui(C, E, N, B),
   after: &Parts.Ui(C, E, N, B),
@@ -319,9 +321,9 @@ positional fn tagged(part: Parts.Part) -> Parts.Span {
   return if part.kind == .field or part.kind == .choice or part.kind == .range then part.text else Parts.Span()
 }
 
-/// Puts the numbers of the parts into [way] that one goes through by [steps], the numbers of children, from the page
-/// on, and returns the place of the last one: the way back from a press on it. `none` if there is none, as with what a
-/// page has that is not of the tree.
+/// Converts child numbers into part indices. Starting at the root, [steps] gives the child number on each level. Writes
+/// the indices of the root and of each part on the path to [way] and returns the position of the last one there.
+/// Returns `none` if there is no such part, for example for an element of the page that is not in the tree.
 export positional fn way_to(
   ui: &Parts.Ui(C, E, N, B),
   steps: [u32],
@@ -344,7 +346,7 @@ export positional fn way_to(
   return on
 }
 
-/// The part that the way [steps] leads to, or `none`.
+/// Returns the index of the part at the path [steps] of child numbers, or `none`.
 export positional fn part_at(
   ui: &Parts.Ui(C, E, N, B),
   steps: [u32],
@@ -358,7 +360,7 @@ enum Class: u8 { big = 0 small = 1 }
 
 fn name(w: &Texts.Writer, class: Class) { w.write(if class == .big then "big" else "small") }
 
-// A list with one item for each byte of [keys], and in front of it a text if [said] is one.
+// Builds a list with one item for each byte of [keys], after a paragraph with [said] unless it is empty.
 fn listed(ui: &Parts.Ui(Class, bool, 32, 256), keys: [u8], said: [u8], class: Class) {
   ui.clear()
   ui.main(class, () {
@@ -383,7 +385,7 @@ fn is_told(from: [u8], said: [u8], to: [u8], says: [u8], class: Class, steps: [u
 }
 
 example {
-  // Nothing to do, and an attribute.
+  // No change, and a changed attribute.
   is_told(from = "abc", said = "", to = "abc", says = "", class = .big, steps = "")
   is_told(
     from = "abc",
@@ -393,11 +395,11 @@ example {
     class = .small,
     steps = "\u{4}\u{0}\u{14}\u{0}\u{0}\u{0}<main class=\"small\">",
   )
-  // The first and the last go. The one between them stays the one that it was.
+  // The first and the last item disappear. The one between them keeps its element.
   is_told(from = "abc", said = "", to = "b", says = "", class = .big, steps = "\u{1}\u{0}\u{6}\u{0}\u{6}\u{1}\u{2}")
-  // The last one goes to the front.
+  // The last item moves to the front.
   is_told(from = "abc", said = "", to = "cab", says = "", class = .big, steps = "\u{1}\u{0}\u{7}\u{2}\u{0}\u{2}")
-  // A text comes in front of the list, changes, and goes.
+  // A paragraph appears before the list, changes, and disappears.
   is_told(from = "a", said = "", to = "a", says = "Hi", class = .big, steps = "\u{5}\u{0}\u{9}\u{0}\u{0}\u{0}<p>Hi</p>")
   is_told(from = "a", said = "Hi", to = "a", says = "Ho", class = .big, steps = "\u{1}\u{0}\u{3}\u{2}Ho\u{2}")
   is_told(from = "a", said = "Hi", to = "a", says = "", class = .big, steps = "\u{6}\u{0}")
@@ -411,7 +413,7 @@ example {
   part_at(&ui, [2]) == none and part_at(&ui, [1, 3]) == none
 }
 
-// Words in a line are counted, so nothing else may come with a new one, and each ends with a comment.
+// Text in a passage counts as a child, so each inserted text ends with a comment and brings no other node with it.
 example {
   let before = stack(Parts.Ui(Class, bool, 8, 64))
   let after = stack(Parts.Ui(Class, bool, 8, 64))
@@ -427,7 +429,8 @@ example {
   w.shortened() == "\u{5}\u{0}\u{15}\u{0}\u{0}\u{0}<strong>new </strong>\u{1}\u{1}\u{3}\u{0}\u{2}\u{5}\u{2}\u{a}\u{0}\u{0}\u{0}all<!---->"
 }
 
-// What is around all can become something else, or nothing, and only what the program changed goes back to that.
+// The root can disappear. A change of another attribute keeps the value that the user typed, and a changed value
+// replaces it.
 example {
   let before = stack(Parts.Ui(Class, bool, 8, 64))
   let after = stack(Parts.Ui(Class, bool, 8, 64))
@@ -449,7 +452,7 @@ example {
   Texts.starts_with(text = w.shortened(), front = "\u{4}\u{1}")
 }
 
-// A tree that a page cannot show is told apart.
+// Each tree that a page cannot show has its own error.
 example {
   let ui = stack(Parts.Ui(Class, bool, 4, 8))
   ui.passage(none, () { ui.group(none, () { }) })

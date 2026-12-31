@@ -1,4 +1,4 @@
-/// Writes the page of [{Name}]: `<program> <folder>` puts `index.html` and `{name}.css` there.
+/// Writes the page of [{Name}]: `<program> <folder>` creates `{index}` and `{name}.css` in that folder.
 raw module {Name}Page takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Reviews
 import Console
@@ -40,7 +40,7 @@ entry(start: ptr) -> u32 {
 %begins:%!effects:  {Name}.begin(model = &model)
 %live:  {Name}.view(ui = &ui, model = model)
 %!live:  {Name}.view(ui = &ui)
-  // What is wrong with it is told in front of all else.
+  // Report all faults before writing any file.
   var faults: u32 = 0
   Reviews.check(
     ui = &ui,
@@ -89,7 +89,7 @@ entry(start: ptr) -> u32 {
 %!part:    ui = &ui,
 %!part:    name = (w, class) { name(&w, class) },
 %!part:  )
-%part:  // An element that stands there before its script has arrived.
+%part:  // The component with its content, so it can be read before its script arrives.
 %part:  html.write("<{tag}>\n<template shadowrootmode=\"open\">\n<link rel=\"stylesheet\" href=\"{name}.css\">\n")
 %part:  HtmlTexts.write_parts(to = &html, ui = &ui, from = 0, is_spread = true, name = (w, class) { name(&w, class) })
 %part:  html.write("</template>\n</{tag}>\n<script type=\"module\" src=\"{name}.js\"></script>\n")

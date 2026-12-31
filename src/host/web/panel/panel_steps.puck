@@ -1,4 +1,4 @@
-/// What the page of [Panel] and its canvas do with an event.
+/// Handles the events of [Panel] for its page and its canvas.
 raw module PanelSteps takes PanelSteps
 import Effects
 import HtmlTexts
@@ -12,16 +12,16 @@ import Texts
 foreign sysv "ui" {
   fn apply(steps: ptr, count: u64)
   fn tell(text: ptr, count: u64)
-  /// Each answers later with the number: after so many milliseconds, or with the text at an address.
+  /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
   fn after(milliseconds: u32, number: u32)
   fn load(address: ptr, count: u64, number: u32)
 }
 
 export struct Live { page: LivePages.Page(Panel.Class, Panel.Event, 2200, 425984) model: Panel.Model }
 
-/// Does what the page tells, and returns a [LivePages.Becomes].
+/// Handles the event that the page has written to [Live] and returns a [LivePages.Becomes].
 export positional fn step(live: &Live) -> u32 {
-  // Its memory is zeros, and a model can begin with something else.
+  // The memory starts as zeros, but a model can have other initial values.
   if not live.page.is_open { live.model = Panel.Model() }
   let told = &live.page.told
   let handed: [u8] = told.value[0..told.many] else ""
@@ -100,7 +100,7 @@ export positional fn step(live: &Live) -> u32 {
   return u32(answer.becomes)
 }
 
-/// Does [event], which came from the picture of a canvas, and has the page follow.
+/// Handles [event], which was triggered in the picture of a canvas, and updates the page.
 export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
   let do = stack(Effects.Wants(Panel.Event))
   does(&live, event, value, &do)
@@ -116,7 +116,7 @@ export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
 positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Effects.Wants(Panel.Event)) {
   Panel.update(model = &live.model, event = event, value = value, do = &do)
   Panel.says(event = event, model = live.model, say = (one) {
-    // The steps for the page are only written behind this.
+    // This can use the buffer for steps, because the steps for the page are written later.
     let text = stack(Json.Writer(to = live.page.steps))
     if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
     let all = text.written() else ""
@@ -132,7 +132,7 @@ positional fn ask(live: &Live, do: &Effects.Wants(Panel.Event)) {
     if from == "" {
       after(milliseconds = do.all[n].milliseconds, number = number)
     }
-    // The page answers an address that runs a program as one that does not come.
+    // An unsafe address is passed on as an empty one, which the page fails to load.
     else {
       load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
     }

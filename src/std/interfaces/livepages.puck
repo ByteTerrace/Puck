@@ -1,68 +1,73 @@
-/// A page that goes on by itself: what somebody does on it changes the model, and the page shows the change.
+/// A live page runs a program: a user action changes the model, and the page shows the change.
 ///
-/// The page is there before its program is, as the same function made it. So the program makes that tree once more, for
-/// itself, and touches nothing until something happens. Then it says what changed, as the steps of [Patches].
+/// The page is complete before its program arrives, because the same view function wrote its HTML. The program
+/// therefore builds that tree again in its own memory and changes nothing on the page until an event. Then it returns
+/// the changes as the steps of [Patches].
 module LivePages
 import Effects
 import Parts
 import Patches
 import Texts
 
-/// What somebody did, as a page tells it.
+/// A user action or another event, as reported by the page.
 export enum Act: u32 {
   nothing = 0
   press = 1
   write = 2
-  turn = 3                     /// Something was chosen: a box, an [Parts.option] or a file.
+  turn = 3                     /// The user changed a checkbox, a choice, a [Parts.pick] or a file.
   send = 4
-  given = 5                    /// The page around says something new, which the caller has put into the model already.
-  begin = 6                    /// The same for a place where nothing stands yet, which gets the whole tree.
-  key = 7                      /// A [Parts.Key], whose number is [Told.many].
-  close = 8                    /// Somebody wants to leave a [Parts.dialog].
-  /// To something that [Effects] asked for: its number, and 1 if it went well, are the way.
+  given = 5                    /// The surrounding page set attributes, which the caller already copied into the model.
+  begin = 6                    /// Like [given], for an empty container, which receives the whole tree.
+  key = 7                      /// A [Parts.Key], whose number is in [Told.many].
+  close = 8                    /// The user wants to close a [Parts.dialog].
+  /// The answer to a request of [Effects]. [Told.way] contains its number, and 1 if it succeeded.
   answer = 9
-  hear = 10                    /// What the page says to the program by name, which the caller has done already.
-  draw = 11                    /// A picture is wanted, for a program that draws. The way leads to what has the focus.
+  hear = 10                    /// A message from the page to the program by name, which the caller has already handled.
+  draw = 11                    /// A drawn target needs a picture. [Told.way] is the path to the part with the focus.
 }
 
-/// What the page hands over, at the front of all: a [Told.value] is the text of a field, the value of what was chosen,
-/// or `on` for a box that is checked.
+/// The input from the page, at the start of the program's state. [Told.value] is the text of a field, the value of what
+/// was chosen, or `on` for a checked box.
 export struct Told {
   act: Act = .nothing
   depth: u32 in 0..=Parts.deepest = 0
   way: [u32; Parts.deepest]
   many: u32 = 0
-  /// How long a value can be. The program says so when it begins.
+  /// The largest size of [value] in bytes. The program sets it on its first call.
   most: u32 = 0
   value: [u8; B]
 } where B in 1..=Parts.most_bytes
 
-/// The most bytes of steps for a tree: each byte of a text can become six, and a part has a tag and its class.
+/// The largest size of the steps for a tree: each byte of text can become six bytes, and each part has a tag with its
+/// class.
 export const step_bytes: u32 = 6
 export const tag_bytes: u32 = 512
 
-/// What stays between two things that happen.
+/// The state that a page keeps between two events.
 export struct Page {
   told: Told(B)
   is_open: bool = false
-  shows: u32 in 0..2 = 0               /// Which of [trees] is on the page.
+  shows: u32 in 0..2 = 0               /// Which of [trees] the page shows.
   trees: [Parts.Ui(C, E, N, B); 2]
   has_moved: [bool; N]
   open: Effects.Open(E)
   steps: [u8; B * step_bytes + N * tag_bytes]
 } where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes
 
-/// What becomes of something that happened.
+/// What the page does after an event.
 export enum Becomes: u32 {
-  nothing = 0                  /// Nobody waits for that, so the browser does what it would do anyway.
-  steps = 1                    /// The page does [Answer.steps] now, which can be none.
-  indent = 2                   /// The page writes two blanks where the caret is.
+  nothing = 0                  /// Nothing handles the event, so the browser does its default action.
+  steps = 1                    /// The page executes [Answer.steps], which can be empty.
+  indent = 2                   /// The page inserts two spaces at the caret.
 }
 export positional struct Answer { becomes: Becomes = .nothing steps: [u8] = "" }
 
-/// Does what [Page.told] says. [update] changes the model that [view] shows, and that the caller keeps.
+/// Handles the event in [Page.told] and returns what the page does next. [update] changes the model, which the caller
+/// owns and [view] shows.
 ///
-/// An event is that of the part itself or of the nearest one around it.
+/// A part without an event of that type passes it to the nearest ancestor that has one. Disabled parts stop it. If the
+/// new tree has an error ([Patches.wrong_with]), the page keeps showing the last one and reports the error. Faults if
+/// the steps do not fit because the class names are too long.
 export fn step(
   page: &Page(C, E, N, B),
   update: fn(event: E, value: [u8]),
@@ -112,7 +117,7 @@ export fn step(
       let there = part_for(&page.trees[is], &told) else { return Answer() }
       let at: u32 in 0..N = clamp(there)
       let event = page.trees[is].event_of(at) else { return Answer() }
-      // The page shows that already. If the model does not take it, a step puts it back.
+      // The page already shows this change. If the model rejects it, the next steps undo it.
       page.trees[is].set_by_hand(at, value, value == "on")
       update(event = event, value = value)
     }
@@ -120,7 +125,7 @@ export fn step(
   return Answer(.steps, changes(page = &page, view = view, name = name))
 }
 
-/// Makes the tree once more, and returns the steps to it from the one that is on the page.
+/// Builds the tree again and returns the steps from the tree that the page shows to the new one.
 export fn changes(
   page: &Page(C, E, N, B),
   view: fn(ui: &Parts.Ui(C, E, N, B)),
@@ -133,7 +138,7 @@ export fn changes(
   view(ui = &page.trees[next])
   let wrong = Patches.wrong_with(&page.trees[next])
   if wrong != .nothing {
-    // What the page shows stays, and the next tree that is right goes on from there.
+    // The page keeps what it shows. The next valid tree is compared with that.
     Patches.complain(&to, wrong)
     return all_of(&to)
   }
@@ -142,7 +147,7 @@ export fn changes(
   return all_of(&to)
 }
 
-// The page would show something else than the model from here on if some were left out.
+// If steps were left out, the page would differ from the model from then on.
 positional fn all_of(w: &Texts.Writer) -> [u8] {
   if w.missed > 0 { fault("the steps for the page had no room: the names of the classes are too long") }
   return w.written() else ""
@@ -150,8 +155,8 @@ positional fn all_of(w: &Texts.Writer) -> [u8] {
 
 positional fn key_of(n: u32) -> Parts.Key { return Parts.keys_by_number[n] else .none }
 
-/// The piece [nth] of what a page says at once: each has four bytes for its length, the lowest first, in front of it.
-/// `none` behind the last one.
+/// Returns the piece number [nth] of the values in a message from the page, or `none` after the last one. Each piece
+/// starts with its length in bytes as a little-endian 32-bit integer.
 export positional fn piece(all: [u8], nth: u32) -> [u8]? {
   var rest = all
   for i in 0..=nth bound 65536 {
@@ -228,7 +233,7 @@ fn act(page: &Page(Class, Event, 16, 256), shop: &Shop) -> [u8]? {
     update = (event, value) {
       match event {
         add { shop.many = min(shop.many + 1, 9) }
-        // A name of two letters is none.
+        // Reject a name with two letters.
         name { if value != "Al" { Parts.set(&shop.name, value) } }
       }
     },
@@ -238,7 +243,7 @@ fn act(page: &Page(Class, Event, 16, 256), shop: &Shop) -> [u8]? {
   return if answer.becomes == .steps then answer.steps else none
 }
 
-// A press changes one text, and one that is off is not heard.
+// A press changes one text. A disabled button does not react.
 example {
   let page = stack(Page(Class, Event, 16, 256))
   let shop = stack(Shop)
@@ -246,7 +251,7 @@ example {
   page.told.depth = 1
   page.told.way[0] = 1
   Texts.find(text = act(page = &page, shop = &shop) else "", part = "one") != none and shop.many == 1
-  // The page itself hears nothing.
+  // The page part has no event.
   page.told.depth = 0
   act(page = &page, shop = &shop) == none and shop.many == 1
   page.told.depth = 1
@@ -254,7 +259,7 @@ example {
   act(page = &page, shop = &shop) == none and shop.many == 2
 }
 
-// What the model does not take is put back into the field, and what it takes needs no step.
+// A rejected value is replaced in the field, and an accepted one needs no step.
 example {
   let page = stack(Page(Class, Event, 16, 256))
   let shop = stack(Shop)
@@ -268,7 +273,7 @@ example {
   Texts.find(text = act(page = &page, shop = &shop) else "", part = "Ada.") != none
 }
 
-// An empty place on a page gets all of it, as one step that puts it there.
+// An empty container receives the whole tree in a single step.
 example {
   let page = stack(Page(Class, Event, 16, 256))
   let shop = stack(Shop)
@@ -287,7 +292,8 @@ fn say(page: &Page(Class, Event, 16, 256), said: [u8]) -> [u8] {
   return answer.steps
 }
 
-// A tree without room leaves the page as it was, and says so. The next one that fits goes on from there.
+// A tree that does not fit leaves the page unchanged and reports the error. The next one that fits continues from
+// there.
 example {
   let page = stack(Page(Class, Event, 16, 256))
   page.told.act = .hear
@@ -297,8 +303,8 @@ example {
   Texts.find(text = say(page = &page, said = "b"), part = "b") != none
 }
 
-// A browser takes the mark from the others where somebody chooses one of several. If the model does not take it, the
-// first one gets it back.
+// A browser unchecks the other choices when the user picks one. The tree records this, so the first one is checked
+// again if the model rejects the change.
 example {
   let ui = stack(Parts.Ui(Class, Event, 16, 256))
   for on in stack([true, false, false]) { ui.choice(none, .name, "by", "", on) }

@@ -1,27 +1,27 @@
-// Keeps a page that `HtmlTexts` wrote alive: tells its program what somebody does, and does the steps that come back
-// (`Patches`). The page shows and can be read before any of this has arrived.
+// Runs the program of a page that `HtmlTexts` wrote: reports user actions to it and applies the steps that it returns
+// (`Patches`). The page is visible and readable before this script and the program arrive.
 
-// The parts in each element of an interface, as its program counts them. What somebody else puts between them later, such
-// as an extension of the browser, is in none of these, and neither is what the page puts into a `place`.
+// The child parts of each element of an interface, in the numbering of its program. Elements that others insert later,
+// such as a browser extension, are not included, nor is the content that the page puts into a `place`.
 const kin = new WeakMap();
 const holder = document.createElement('template');
-// A page that only takes markup from those it trusts can name this one.
+// A page with Trusted Types can allow this policy by its name.
 const policy = globalThis.trustedTypes?.createPolicy('puck', { createHTML: text => text });
-// `LivePages.Act`, and the events that tell of some.
+// `LivePages.Act`, and the browser events for some of them.
 const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10, draw: 11 };
 const events = { click: acts.press, input: acts.write, change: acts.turn, submit: acts.send };
-// `Parts.Key`, by the names that a browser has for them.
+// `Parts.Key`, by the key names of the browser.
 const keys = ['', 'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
   ...Array.from({ length: 12 }, (_, n) => `F${n + 1}`)];
-// `Patches.Wrong`.
+// The messages for `Patches.Wrong`.
 const wrongs = ['',
   'the view has more parts or more text than its `Parts.Ui` has room for, so the page stays as it was',
   'the view has more than one part on the outside, so the page stays as it was',
   'a part of the view stands in one that cannot hold it, so the page stays as it was',
   'more was asked for at once than there is room for, so some of it never comes'];
-// Where the parts of `LivePages.Told` lie, and how deep parts can stand one in another (`Parts.deepest`).
+// The byte offsets of the members of `LivePages.Told`, and the maximum nesting depth of parts (`Parts.deepest`).
 const deepest = 32, way_at = 8, many_at = way_at + 4 * deepest, most_at = many_at + 4, value_at = most_at + 4;
-// The field in which an input method makes a word now, which nobody else may write to.
+// The field in which an input method is composing a word. Nothing else may write to it until then.
 let composing = null;
 
 function made(html) {
@@ -29,13 +29,14 @@ function made(html) {
   return holder.content;
 }
 
-// The parts in [element], in the order of the view.
+// Returns the child parts of [element] in the order of the view.
 export const parts = element => kin.get(element) ?? [];
-// Finds the parts in [element] and in all of them.
+// Records the child parts of [element] and of all its descendants.
 function adopt(element) {
   let all = [];
   if (/^(P|LABEL)$/.test(element.tagName)) {
-    // Here the words between the elements count too. A comment ends some, which can be none or stand beside others.
+    // In these elements, text nodes count as parts too. A comment ends each text part, because such a part can be empty
+    // or next to another one.
     let is_open = false;
     for (const one of [...element.childNodes]) {
       if (one.nodeType === Node.COMMENT_NODE) {
@@ -56,8 +57,8 @@ function adopt(element) {
 
 const focused = of => of.getRootNode().activeElement;
 
-// Gives [element] the attributes of [other]. What somebody did to it since only goes if the program says something else
-// than before, which [flags] tell: 1 for a value, and 2 for being checked, chosen or open.
+// Sets the attributes of [element] to those of [other]. State that the user changed is replaced only if the program
+// changed it too, as [flags] states: 1 for the value, 2 for checked, selected or open.
 function dress(element, other, flags) {
   const is_typed = element.tagName === 'INPUT' && !/^(checkbox|radio|file)$/.test(element.type);
   const is_state = name => /^(checked|selected|open)$/.test(name) || (is_typed && name === 'value');
@@ -76,34 +77,35 @@ function dress(element, other, flags) {
 }
 function write(field, value) {
   if (field.value === value || field === composing) return;
-  // The caret stays where it was, as far as there is text.
+  // Keep the caret where it was, limited to the length of the new text.
   const at = focused(field) === field && typeof field.selectionStart === 'number' ? [field.selectionStart, field.selectionEnd] : null;
   field.value = value;
   if (at) field.setSelectionRange(...at.map(one => Math.min(one, value.length)));
 }
 
-// The parts under [root] that a selector finds.
+// Returns the parts under [root] that match a selector.
 const own = (root, selector) => [...root.querySelectorAll(selector)].filter(one => kin.has(one));
 
-// Does [steps] on [top], the part of [root] around all others, and returns the part that is that now.
+// Applies [steps] to [top], the root part inside [root], and returns the resulting root part.
 function apply(root, top, steps, is_drawn = false) {
   if (steps.length === 0) return top;
-  // A log shows its last line, unless somebody looked further up.
+  // A log keeps its last line in view unless the user scrolled up.
   const left = new Set(own(root, '[role=log]').filter(log => log.scrollHeight - log.scrollTop - log.clientHeight > 8));
   const had = focused(root);
   const now = walk(root, top, steps);
-  // A browser takes the focus from what changes its place.
+  // A browser removes the focus from an element that is moved.
   if (had && kin.has(had) && focused(root) !== had && root.contains(had)) had.focus({ preventScroll: true });
   settle(root, left, is_drawn);
   return now;
 }
 
-// Does what only a browser can for the parts that are there now.
+// Updates what only the browser controls for the current parts: open dialogs, scrolled logs and the initial focus.
 function settle(root, left = new Set(), is_drawn = false) {
   const dialogs = own(root, 'dialog');
   for (const dialog of dialogs) if (!dialog.open) { if (is_drawn) dialog.show(); else dialog.showModal(); }
   if (is_drawn) {
-    // A dialog that nobody sees must not take the pointer from the page, so what is behind it goes out of reach here.
+    // The dialog of a drawn target is invisible and must not block the pointer, so it is not modal. Everything outside
+    // it becomes inert instead.
     const dialog = dialogs.at(-1);
     for (const one of dialog?.parentNode.children ?? root.querySelectorAll('[inert]')) one.inert = Boolean(dialog) && one !== dialog;
   }
@@ -125,10 +127,10 @@ function walk(root, top, steps) {
     return sum;
   };
   const take = count => text.decode(steps.subarray(at, at += count));
-  // No template takes the tag of the page itself, which only ever gets other attributes.
+  // A template cannot contain a `body` tag. The body itself is never replaced, only its attributes change.
   const html = () => made(take(new DataView(steps.buffer, steps.byteOffset + at, 4).getUint32((at += 4, 0), true)).replace(/^<body/, '<div'));
   const put = (one, next) => here.insertBefore(one, next?.parentNode === here ? next : null);
-  // A dialog that is closed gives the focus back to where it was.
+  // Closing a dialog returns the focus to where it was before.
   const close = one => { for (const dialog of [one, ...one.querySelectorAll?.('dialog') ?? []]) if (dialog.open && dialog.close) dialog.close(); };
   while (at < steps.length) {
     switch (steps[at++]) {
@@ -156,13 +158,13 @@ function walk(root, top, steps) {
       case 7: {
         const all = parts(here), from = number(), next = all[number()], [one] = all.splice(from, 1);
         all.splice(all.indexOf(next), 0, one);
-        // Where a browser can move something it keeps all that it is in, such as a film that plays.
+        // `moveBefore` keeps the state of an element where it is supported, for example a playing video.
         if (here.moveBefore && one.parentNode === here && here.isConnected) here.moveBefore(one, next.parentNode === here ? next : null);
         else put(one, next);
         break;
       }
       case 8: {
-        // An interface that shows nothing keeps its place.
+        // An empty interface leaves a hidden element as a placeholder.
         const one = adopt(html().firstElementChild ?? Object.assign(document.createElement('div'), { hidden: true }));
         if (top) { close(top); top.replaceWith(one); } else root.append(one);
         here = top = one;
@@ -174,8 +176,9 @@ function walk(root, top, steps) {
   return top;
 }
 
-// Makes the memory of the program [module] and starts it, with what it asks for in [imports] beside that: a function
-// that hears what lies at an address. Returns the way into the program and where its own memory begins.
+// Creates the memory of the program [module] and starts the program. [imports] provides its additional imports and
+// receives a function that returns the bytes at an address. Returns a function that calls the program, its memory, and
+// the address of its state.
 export async function load(module, imports) {
   const unit = 65536;
   const head = new DataView(WebAssembly.Module.customSections(module, 'puck')[0]);
@@ -200,24 +203,24 @@ export async function load(module, imports) {
   return { run: () => entry(BigInt(state)), memory, state };
 }
 
-// Makes an event of what a program says (`Said`): `what` is its name, and all else its `detail`, for which
-// [blank] has the texts that are empty, as JSON leaves these out.
+// Dispatches a message of the program (`Said`) as an event: `what` is the event name, and the other members are its
+// `detail`. [blank] contains the values of empty members, which JSON leaves out.
 export function tell_of({ what, ...rest }, around, blank) {
   around.dispatchEvent(new CustomEvent(what, { detail: { ...blank, ...rest }, bubbles: true, composed: true }));
 }
 
 const opened = new WeakSet();
 
-// Starts the program [module], and returns once it answers. It takes over the page that [root] is, or fills [root] if
-// that is an empty shadow root. What the program says to the page around it becomes an event of the element that has the
-// root, or of the document.
+// Starts the program [module] and resolves when it is ready. It takes over the page if [root] is the body, or replaces
+// the content of [root] if that is a shadow root. Messages of the program become events of the host element, or of the
+// document.
 //
-// A program that draws has [how] it does that: functions that it calls beside those here, `placed` that it calls to say
-// where its live part lies, and `changed`, which hears that there may be something new to draw. [value] hears what a form
-// sends for it.
+// A drawn target passes [how]: `imports` with additional functions for the program, `placed`, which receives the
+// address of the part positions, and `changed`, which is called when there may be something new to draw. [value]
+// receives the value that a form sends for the component.
 //
-// What comes back is `tell(name, ...values)`, which calls the function `hear_<name>` of the interface, the part [root], and
-// the files that somebody chose, by the names of their fields.
+// Among other members, the result has `tell(name, ...values)`, which calls the function `hear_<name>` of the interface,
+// `root`, the root part, and `files`, the files that the user chose, by the names of their fields.
 export async function open(module, root = document.body, blank = {}, how = null, value = () => {}) {
   if (opened.has(root)) throw new Error('an interface is open here already');
   opened.add(root);
@@ -225,7 +228,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
   const is_filled = !how && !(root instanceof ShadowRoot);
   let top = is_filled ? adopt(root) : null;
   const said = [], files = new Map(), waiting = [];
-  // What is asleep takes no answers, since nobody sees it: these wait until it wakes up.
+  // While a component is not on the page, answers wait in `missed` until it returns.
   let is_dead = false, is_busy = false, is_asleep = false, leaves = false, start, missed = [];
   const { run, memory, state } = await load(module, bytes => {
     const text = (from, count) => new TextDecoder().decode(bytes(from, count));
@@ -250,7 +253,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
   const told = () => new DataView(memory.buffer, start);
   const most = () => told().getUint32(most_at, true);
 
-  // A browser counts no further than this at once.
+  // The longest delay that `setTimeout` supports.
   const farthest = 2 ** 31 - 1;
   function wait(milliseconds, then) {
     if (milliseconds > farthest) setTimeout(() => wait(milliseconds - farthest, then), farthest); else setTimeout(then, milliseconds);
@@ -261,7 +264,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     if (address === '') throw new Error('not an address');
     const answer = await fetch(new URL(address, document.baseURI));
     if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`);
-    // No more of it is taken than there is room for.
+    // Stop loading as soon as the text is longer than the program can receive.
     const reader = answer.body?.getReader(), pieces = [];
     let size = 0;
     for (let one; reader && !(one = await reader.read()).done;) {
@@ -275,11 +278,12 @@ export async function open(module, root = document.body, blank = {}, how = null,
     return new Blob(pieces).text();
   }
 
-  // Asks the program what becomes of something: 0 if nobody waits for it, and 2 if two blanks are to be written.
+  // Passes an event to the program and returns what the page does next: 0 if nothing handled it, 1 if it was handled,
+  // and 2 to insert two spaces.
   function ask(act, way = [], value = '', many = undefined) {
     if (is_dead) return 0;
     if (is_busy) {
-      // Whoever hears of a step can say something in turn, which has to wait for the last one.
+      // A listener for a message can itself cause an event, which must wait until the current one is finished.
       waiting.push([act, way, value, many]);
       return 1;
     }
@@ -300,7 +304,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     try {
       becomes = run();
     } catch (why) {
-      // What it would show from here on could be anything, so the page stays as it is.
+      // After a fault the state of the program is unreliable, so the page stays as it is.
       is_dead = true;
       console.error(why);
       throw why;
@@ -313,11 +317,11 @@ export async function open(module, root = document.body, blank = {}, how = null,
     return becomes;
   }
 
-  // The way from the part around all to [element], or null if that is none of its parts.
+  // Returns the path from the root part to [element] as child numbers, or null if it is not a part of this interface.
   function way_to(element) {
     const way = [];
     for (let one = element; one !== top;) {
-      // Something that translates a page can put an element of its own around one of these.
+      // A translation tool can wrap an element of its own around a part.
       let up = one?.parentNode;
       while (up && !parts(up).includes(one)) up = up.parentNode;
       if (!up) return null;
@@ -327,9 +331,9 @@ export async function open(module, root = document.body, blank = {}, how = null,
     return way.length > deepest ? null : way;
   }
 
-  // The part that somebody pressed, which can hold something that is none.
+  // Returns the innermost part that was pressed. The pressed element itself can be one that is not a part.
   const part_of = event => event.composedPath().find(one => kin.has(one));
-  // The part that something else happened to. What happens to a field of somebody else is not for this interface.
+  // Returns the part that another event occurred on. Events in fields that belong to others are not for this interface.
   const own_of = event => kin.has(event.target) ? event.target : null;
 
   function hear(act, element) {
@@ -337,10 +341,11 @@ export async function open(module, root = document.body, blank = {}, how = null,
     if (!way) return 0;
     const is_box = /^(checkbox|radio)$/.test(element.type);
     let value = is_box ? (element.checked ? 'on' : '') : element.type === 'file' ? element.files[0]?.name ?? '' : String(element.value ?? '');
-    // A program gets the name of a file alone. The page around it finds the file under the name of the field.
+    // The program receives only the name of a file. The surrounding page finds the file in `files` by the name of its
+    // field.
     if (element.type === 'file') { if (value) files.set(element.name, element.files[0]); else files.delete(element.name); }
     if (act === acts.write) {
-      // What the program has no room for is not written either.
+      // Remove from the field what the program cannot receive.
       const { read } = new TextEncoder().encodeInto(value, new Uint8Array(Math.min(most(), value.length * 3)));
       if (read < value.length) write(element, value = value.slice(0, read));
     }
@@ -352,7 +357,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     root.addEventListener(name, event => {
       const element = act === acts.press ? part_of(event) : own_of(event);
       if (act === (has_choice(element) ? acts.write : acts.turn)) return;
-      // Whoever holds one of these wants the link in a place of its own.
+      // With one of these modifier keys, the user wants to open the link elsewhere.
       if (act === acts.press && (event.ctrlKey || event.metaKey || event.shiftKey) && element?.closest?.('a')) return;
       if (hear(act, element)) event.preventDefault();
     });
@@ -362,7 +367,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     composing = null;
     hear(acts.write, own_of(event));
   });
-  // One that draws hears the keys itself.
+  // A drawn target handles the keys itself.
   if (!how) root.addEventListener('keydown', event => {
     const element = own_of(event), key = keys.indexOf(event.key);
     if (key < 1 || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
@@ -373,7 +378,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     const becomes = ask(acts.key, way, '', key);
     if (becomes) event.preventDefault();
     if (becomes === 2 && !element.readOnly) {
-      // As if somebody had written them, so that one step takes them back.
+      // Insert the spaces as if typed, so that a single undo removes them.
       if (!document.execCommand?.('insertText', false, '  ')) {
         element.setRangeText('  ', element.selectionStart, element.selectionEnd, 'end');
         element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -381,7 +386,8 @@ export async function open(module, root = document.body, blank = {}, how = null,
     }
   });
   root.addEventListener('focusout', () => { leaves = false; });
-  // The program says whether a dialog goes. A browser that closes it all the same has it opened again if it stays.
+  // The program decides whether a dialog closes. If the browser closes it anyway and it is still in the view, open it
+  // again.
   root.addEventListener('cancel', event => {
     if (own_of(event)?.tagName !== 'DIALOG') return;
     event.preventDefault();
@@ -394,7 +400,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     if (dialog.isConnected && !dialog.open) dialog.showModal();
   }, true);
 
-  // The first time it only makes its tree, and says how long a value can be.
+  // The first call only builds the tree and reports the largest size of a value.
   ask(0);
   const bytes_of = text => new TextEncoder().encode(String(text));
   const pieces = values => {
@@ -409,7 +415,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     }
     return to;
   };
-  // Texts that are too long together are cut, the longest ones first.
+  // Shortens the longest texts if all of them together do not fit.
   const given = (values, act = acts.given) => {
     const names = Object.keys(values), all = Object.values(values).map(String);
     let free = most() - names.reduce((sum, name) => sum + 8 + bytes_of(name).length, 0), left = names.length;
@@ -423,7 +429,8 @@ export async function open(module, root = document.body, blank = {}, how = null,
   };
   if (is_filled) {
     settle(root);
-    // Somebody was faster than the program, or the browser filled in what stood there before.
+    // The user can have changed fields before the program was ready, or the browser can have restored them. Report
+    // these changes.
     for (const one of own(root, 'input, textarea, select')) {
       if (one.type === 'file') continue;
       const is_other = one.tagName === 'SELECT'
@@ -433,7 +440,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
       if (is_other) hear(has_choice(one) ? acts.turn : acts.write, one);
     }
   } else {
-    // The whole of it takes the place of what stood there.
+    // The new content replaces what was there.
     const had = [...root.childNodes];
     given(how ? {} : around.values(), acts.begin);
     for (const one of had) one.remove();
@@ -449,12 +456,13 @@ export async function open(module, root = document.body, blank = {}, how = null,
   return { given, tell, sleep, files, ask, way_to, run, memory, state, get root() { return top; } };
 }
 
-// Makes an element [tag] of the program and the style sheet at two addresses. [attributes] has what each is where the page
-// does not say it: a boolean, a number or a text. Each is a property too, and what the program says becomes an event of
-// the element. [heard] names what it hears, and [is_field] says whether it has a value for a form.
+// Defines the custom element [tag] from the addresses of its program and its style sheet. [attributes] contains the
+// default of each attribute: a boolean, a number or a string. Each attribute is a property too, and messages of the
+// program become events of the element. [heard] lists the messages that it receives, and [is_field] states whether it
+// has a value in a form.
 export function define(tag, program, sheet, attributes, blank, heard = [], is_field = false) {
   let module = null;
-  // One that does not come is asked for again by the next element.
+  // If loading fails, the next element tries again.
   const program_of = () => module ??= WebAssembly.compileStreaming(fetch(program)).catch(why => {
     module = null;
     throw why;
@@ -462,12 +470,12 @@ export function define(tag, program, sheet, attributes, blank, heard = [], is_fi
   program_of().catch(() => {});
   const style = fetch(sheet).then(answer => answer.text()).then(async text => {
     const all = await new CSSStyleSheet({ baseURL: sheet }).replace(text);
-    // A browser takes no font from a sheet within an element, so the page itself gets those.
+    // Browsers ignore `@font-face` in the style sheet of a shadow root, so add these rules to the document.
     const fonts = Array.from(all.cssRules).filter(rule => rule.type === 5).map(rule => rule.cssText).join('');
     if (fonts) document.adoptedStyleSheets = [...document.adoptedStyleSheets, await new CSSStyleSheet({ baseURL: sheet }).replace(fonts)];
     return all;
   });
-  // What an attribute says, in the type of its own. HTML knows no capitals in their names.
+  // Returns the value of an attribute in the type of its default. HTML attribute names are lowercase.
   const read = (element, name) => {
     const text = element.getAttribute(name.toLowerCase()), none = attributes[name];
     return typeof none === 'boolean' ? text !== null : text === null ? none : typeof none === 'number' ? Number(text) : text;
@@ -475,10 +483,10 @@ export function define(tag, program, sheet, attributes, blank, heard = [], is_fi
   class Element extends HTMLElement {
     static formAssociated = is_field;
     #inside = this.attachInternals();
-    // What was said to it before its program was there.
+    // Messages that arrived before the program was ready.
     #early = [];
     #has_begun = false;
-    // What a form sends for it now.
+    // The value that a form currently sends for this element.
     #sent = null;
 
     static observedAttributes = Object.keys(attributes).map(name => name.toLowerCase());
@@ -487,14 +495,15 @@ export function define(tag, program, sheet, attributes, blank, heard = [], is_fi
       this.program?.sleep(false);
       if (this.#has_begun) return;
       this.#has_begun = true;
-      // A page can have set these before anybody knew what the element is.
+      // The page can have set these properties before this element was defined.
       for (const name of Object.keys(attributes)) {
         if (!Object.hasOwn(this, name)) continue;
         const value = this[name];
         delete this[name];
         this[name] = value;
       }
-      // The page can have brought what stands in it already. That goes once the program has made the same.
+      // The page can already contain the content of this element. It is removed when the program has created the same
+      // content.
       const root = this.shadowRoot ?? this.attachShadow({ mode: 'open', delegatesFocus: true });
       try {
         root.adoptedStyleSheets = [await style];
@@ -513,19 +522,19 @@ export function define(tag, program, sheet, attributes, blank, heard = [], is_fi
 
     tell(...all) { if (this.program) this.program.tell(...all); else this.#early.push(all); }
 
-    // What a form does with its fields.
+    // Callbacks from the surrounding form.
     formResetCallback() { if (heard.includes('reset')) this.tell('reset'); }
     formDisabledCallback(is) { if (heard.includes('disabled')) this.tell('disabled', is); }
 
     attributeChangedCallback() { this.program?.given(this.values()); }
 
-    // Only those that the page gives. The program knows the others.
+    // Returns only the attributes that the page sets. The program knows the defaults of the others.
     values() {
       const all = Object.keys(attributes).filter(name => this.hasAttribute(name.toLowerCase()));
       return Object.fromEntries(all.map(name => [name, read(this, name)]));
     }
 
-    // Of a field, `value` is the one that it has now, as with those of the browser.
+    // For a form field, `value` returns the current value, as with the fields of the browser.
     static {
       for (const [name, none] of Object.entries(attributes)) {
         const is_value = is_field && name === 'value';

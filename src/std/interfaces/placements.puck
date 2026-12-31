@@ -1,76 +1,76 @@
-/// Where the boxes of an interface stand: rows, columns, grids and stacks of boxes, by the rules of CSS.
+/// Places the boxes of an interface in rows, columns, grids and stacks by the rules of CSS.
 ///
-/// A browser lays out what the style sheet of an interface says, and this lays out the same tree for a program that
-/// draws itself. So the rules are not free to choose: they are those of the CSS modules Flexible Box Layout, Grid
-/// Layout and Box Sizing, for the part of them that an interface can say. What an interface cannot say, such as a
-/// margin, a float or a visual order that differs from the order of the tree, has no field here.
+/// A browser lays out an interface from its style sheet. This module lays out the same tree for a program that draws
+/// itself, so it follows the same rules: CSS Flexible Box Layout, CSS Grid Layout and CSS Box Sizing, limited to what
+/// an interface can declare. What an interface cannot declare, such as a margin, a float or a visual order that differs
+/// from the order of the tree, has no field here.
 ///
-/// All lengths are whole steps of 1/64 of a CSS pixel ([step]), the unit in which Chrome and Safari lay out. There is
-/// no float and no clock, so a tick can call it and every machine gets the same places.
+/// All lengths are integers in units of 1/64 CSS pixel ([step]), the layout unit of Chrome and Safari. The module uses
+/// neither floating-point numbers nor a clock, so a tick can call it and every machine gets the same positions.
 ///
-/// Whoever calls it fills [Page.items] in the order of the tree, each with the number behind its last descendant, then
-/// [Page.words] for the items that show text, and calls [place]. It takes no memory of its own.
+/// The caller fills [Page.items] in tree order, each with the index after its last descendant, then [Page.words] for
+/// the items that show text, and calls [place]. The module allocates no memory.
 module Placements
 import SplitMix64
 
-/// Steps to a CSS pixel.
+/// The number of layout units in a CSS pixel. Lengths in this module are in these units, called steps.
 export const step: i32 = 64
-/// The furthest that a side can reach, in steps: that is 262,144 pixels.
+/// The largest coordinate and size in steps, which is 262,144 pixels.
 export const farthest: i32 = 1 << 24
-/// How many boxes can stand one in another.
+/// The maximum nesting depth of boxes.
 export const deepest: u32 = 32
-/// How many boxes and how many words a [Page] can have.
+/// The largest capacity of a [Page], in boxes and in words.
 export const most_items: u32 = 65536
 export const most_words: u32 = 1048576
-/// How many tracks a grid can have to a side.
+/// The maximum number of tracks along one axis of a grid.
 export const most_tracks: u32 = 64
 
-/// How the children of a box lie.
+/// The layout of the children of a box.
 export enum Flow: u8 {
-  stack = 0            /// One below the other, each as wide as the box: block layout.
-  row = 1              /// Side by side.
-  column = 2           /// One below the other, with the free height shared out.
+  stack = 0            /// Block layout: one below the other, each as wide as the box.
+  row = 1              /// Next to each other.
+  column = 2           /// One below the other, sharing the free height.
   grid = 3
-  text = 4             /// It has no children but words.
-  gone = 5             /// It and all in it is not there: `display: none`.
+  text = 4             /// A text, which contains words and no children.
+  gone = 5             /// Not laid out, including its descendants: `display: none`.
 }
 
-/// A width or a height that somebody asks for.
+/// A width or height as declared in a style.
 export enum Size {
   auto
   steps(i32 in 0..=farthest)
   percent(fixed64 in 0..=1000)
-  least                /// As narrow as its content can be: `min-content`.
-  most                 /// As wide as its content without a break: `max-content`.
+  least                /// The narrowest width that its content allows: `min-content`.
+  most                 /// The width of its content without line breaks: `max-content`.
 }
 
-/// Where children stand along the way of a row or a column, and where the tracks of a grid stand.
+/// The distribution of children along the main axis of a row or column, or of the tracks in a grid.
 export enum Spread: u8 { start = 0 center = 1 end = 2 between = 3 around = 4 evenly = 5 }
 
-/// Where a box stands across the way of its row, or in its cell.
+/// The alignment of a box across its row or column, or in its grid cell.
 export enum Align: u8 { stretch = 0 start = 1 center = 2 end = 3 }
 
-/// How wide a column of a grid is, or how high a row.
+/// The width of a grid column or the height of a grid row.
 export enum Track {
   auto
   steps(i32 in 0..=farthest)
   percent(fixed64 in 0..=1000)
   least
   most
-  /// A part of what is left, but never less than its content: `1fr`.
+  /// A share of the free space, but never less than its content: `1fr`.
   part(fixed64 in 0..=1000)
-  /// A part of what is left, whatever its content: `minmax(0, 1fr)`.
+  /// A share of the free space, regardless of its content: `minmax(0, 1fr)`.
   share(fixed64 in 0..=1000)
 }
 
-/// The tracks of a grid that somebody wrote down.
+/// The declared tracks of a grid.
 export enum Tracks {
-  one                                         /// A single one, as high or as wide as it has to be.
-  equal(u8 in 1..=64)                         /// So many of the same size.
-  fill(i32 in 1..=farthest)                   /// As many as fit with at least so many steps each.
+  one                                         /// A single track, as large as its content.
+  equal(u8 in 1..=64)                         /// This many tracks of the same size.
+  fill(i32 in 1..=farthest)                   /// As many as fit with at least this many steps each.
   these(Six)
 }
-/// Up to six tracks. The first that is `none` ends them.
+/// Up to six tracks. The first `none` ends the list.
 export positional struct Six {
   a: Track
   b: Track? = none
@@ -80,21 +80,21 @@ export positional struct Six {
   f: Track? = none
 }
 
-/// Four sides of a box in steps.
+/// A length for each side of a box, in steps.
 export positional struct Sides { top: i32 = 0 right: i32 = 0 bottom: i32 = 0 left: i32 = 0 }
 
-/// What somebody asks for of a box, and where it came to stand.
+/// A box: the properties that the caller sets, and the resulting position and size.
 export struct Item {
-  end: u32 = 0                                /// The number behind its last descendant.
+  end: u32 = 0                                /// The index after its last descendant.
   flow: Flow = .stack
-  wraps: bool = false                         /// Whether a row goes on below when it is full.
+  wraps: bool = false                         /// Whether a full row continues on the next line.
   spread: Spread = .start
-  align: Align = .stretch                     /// How its children stand across.
-  across: Align = .stretch                    /// How its children stand from side to side in the cells of a grid.
-  lines: Spread? = none                       /// How the lines of a row that wraps stand, or `none` to stretch them.
-  own: Align? = none                          /// How it stands itself across, in place of what the parent says.
+  align: Align = .stretch                     /// The alignment of its children across the main axis.
+  across: Align = .stretch                    /// The horizontal alignment of its children in the cells of a grid.
+  lines: Spread? = none                       /// The distribution of lines in a wrapping row. `none` stretches them.
+  own: Align? = none                          /// Its own alignment, instead of [align] of the parent.
   own_across: Align? = none
-  is_centered: bool = false                   /// In a stack: whether what is left of the width lies on both sides.
+  is_centered: bool = false                   /// In a stack or column: whether it is centered horizontally.
   width: Size = .auto
   height: Size = .auto
   least_width: Size = .auto
@@ -106,33 +106,34 @@ export struct Item {
   shrinks: fixed64 in 0..=1000 = 1
   padding: Sides
   border: Sides
-  gap: i32x2 in 0..=farthest = i32x2(0)       /// Between columns and between rows.
-  clips: bool = false                         /// Whether what stands over is cut or scrolled.
+  gap: i32x2 in 0..=farthest = i32x2(0)       /// The space between columns and between rows.
+  clips: bool = false                         /// Whether overflowing content is clipped or scrolled.
   columns: Tracks = .one
   rows: Tracks = .one
-  more_rows: Track = .auto                    /// The rows behind those that [rows] has.
-  column: u32 in 0..=most_tracks = 0          /// The column in which it begins, from 1 on, or 0 for the next free one.
-  line: u32 in 0..=most_tracks = 0            /// The row in the same way.
+  more_rows: Track = .auto                    /// The size of the rows after those in [rows].
+  column: u32 in 0..=most_tracks = 0          /// Its first column, counted from 1, or 0 for automatic placement.
+  line: u32 in 0..=most_tracks = 0            /// Its first row, in the same way.
   columns_wide: u32 in 1..=most_tracks = 1
   rows_high: u32 in 1..=most_tracks = 1
-  words: u32 = 0                              /// Its first word, and the number behind its last.
+  words: u32 = 0                              /// The indices of its first word and after its last.
   past_words: u32 = 0
-  line_height: i32 = 0                        /// Of a line of its text.
-  is_whole: bool = false                      /// Whether its lines end only where a word says so, whatever the width.
-  /// Whether it stands outside of all others, where [place_apart] puts it: nothing leaves room for it.
+  line_height: i32 = 0                        /// The height of a line of its text.
+  /// Whether its lines break only after a word with [Word.ends_line], whatever the width.
+  is_whole: bool = false
+  /// Whether it is outside the normal layout. [place_apart] positions it, and it takes no space here.
   is_apart: bool = false
-  // What is worked out.
-  at: i32x2 = i32x2(0)                        /// Its upper left corner, from that of the parent.
+  // The results of the layout, and values that it uses.
+  at: i32x2 = i32x2(0)                        /// Its upper left corner, relative to that of the parent.
   size: i32x2 = i32x2(0)
-  inside: i32x2 = i32x2(0)                    /// How far its content reaches, from the inner edge of its border on.
+  inside: i32x2 = i32x2(0)                    /// The extent of its children, measured from its content box.
   text_lines: u32 = 0
-  // The widths that it takes at least and at most, of its own content alone.
+  // The min-content and max-content width of its own content, including padding and border.
   narrow: i32 = 0
   broad: i32 = 0
-  // The width and the height for which it was placed last, and a width with the height that came of it.
+  // The width and height of the last final layout, and a width with the height measured for it.
   asked: i32x2 = i32x2(-1)
   measured: i32x2 = i32x2(-1)
-  // A row keeps these for each child while it shares out.
+  // A row or column stores these for each child while it distributes space.
   main: i32 = 0
   target: i32 = 0
   low: i32 = 0
@@ -140,55 +141,56 @@ export struct Item {
   main_and: i64 = 0
   line_high: i32 = 0
   is_frozen: bool = false
-  is_loose: bool = false                      // whether its height came of its content, so that no percentage counts on it
+  is_loose: bool = false                      // whether its height depends on content, so percentages do not resolve
   row_at: u32 = 0
   column_at: u32 = 0
 }
 
-/// A piece of text that no line may break: how far the pen goes over it, and over the blanks behind it.
+/// A piece of text without a break opportunity: its width, and that of the spaces after it, in units of [grain].
 export struct Word {
   wide: i32 = 0
   blank: i32 = 0
-  ends_line: bool = false                     /// Whether a new line follows whatever its width.
-  /// Whether it belongs to the word in front, and so begins a line only where both do not fit into a whole one.
+  ends_line: bool = false                     /// Whether a line break follows, whatever the width.
+  /// Whether it is joined to the previous word. It then starts a line only if both do not fit into a whole line.
   is_glued: bool = false
 }
 
-/// A track while a grid is worked out.
+/// A track during grid layout.
 export struct Lane {
   kind: Track = .auto
   base: i32 = 0
-  limit: i32? = none                          /// The most that it takes, or `none` for no end.
+  limit: i32? = none                          /// The largest size it can take, or `none` for no limit.
   extra: i32 = 0
   target: i32 = 0
   is_open: bool = false
-  at: i32 = 0                                 /// Where it begins, from the inner edge of the padding on.
+  at: i32 = 0                                 /// Its start, measured from the content box.
 }
 
-/// The boxes of an interface.
+/// The boxes of an interface, with their words and working memory for grid tracks.
 export struct Page {
   count: u32 in 0..=N = 0
   items: [Item; N]
   words: [Word; W]
   lanes: [Lane; L]
   used: u32 = 0
-  /// Whether something was given up: boxes that stand too deep, or a grid with more tracks than there is room for.
+  /// Whether something was left out: boxes nested too deeply, or a grid with more tracks than fit.
   short: bool = false
 } where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items
 
-/// Grains to a step. The pen of a text is counted in them, so that a line rounds once and not at each word.
+/// The number of text units in a step. Text widths are added in this finer unit, so a line is rounded once and not at
+/// each word.
 export const grain: i32 = 64
 
-// What stands for a size that only the content says.
+// Represents a size that depends only on the content.
 const nothing: i32 = -1
 
-// How far the place of a child may lie from its parent's corner.
+// The largest distance of a child from the corner of its parent.
 const far: i64 = 1 << 30
 
 positional fn capped(n: i64) -> i32 in 0..=farthest { return clamp(n) }
 positional fn placed(n: i64) -> i32 { return i32(clamp(n, -far, far)) }
 
-// The size that somebody asks for, or [nothing] where only the content says it. A percentage is a part of [of].
+// Returns a declared size, or [nothing] if only the content determines it. Percentages refer to [of].
 positional fn asked_for(size: Size, of: i32) -> i32 in -1..=farthest {
   return match size {
     steps(n) { n }
@@ -206,13 +208,13 @@ positional fn frame_high(it: &Item) -> i32 in 0..=farthest {
   return capped(i64(along_of(it.padding)) + along_of(it.border))
 }
 
-// The size by its limits, of which the least counts more than the most, and never less than the frame.
+// Limits a size. The minimum takes precedence over the maximum, and the result is never smaller than the frame.
 positional fn held(size: i64, low: i32, high: i32, frame: i32) -> i32 in 0..=farthest {
   let below = if high >= 0 then min(size, high) else size
   return capped(max(below, low, frame))
 }
 
-// The width that somebody asks for, also one by the content, or [nothing].
+// Returns a declared width, including `min-content` and `max-content`, or [nothing].
 positional fn width_of(it: &Item, size: Size, of: i32) -> i32 in -1..=farthest {
   return match size {
     least { capped(it.narrow) }
@@ -225,7 +227,7 @@ positional fn limited(it: &Item, wide: i64, of: i32) -> i32 in 0..=farthest {
   return held(wide, width_of(&it, it.least_width, of), width_of(&it, it.most_width, of), frame_wide(&it))
 }
 
-// The height of a box that asks for one, by its limits, or [nothing].
+// Returns the declared height of a box within its limits, or [nothing].
 positional fn height_of(it: &Item, of: i32) -> i32 in -1..=farthest {
   let high = asked_for(it.height, of)
   return if high < 0 then nothing else tall(&it, high, of)
@@ -235,8 +237,8 @@ positional fn tall(it: &Item, high: i64, of: i32) -> i32 in 0..=farthest {
   return held(high, asked_for(it.least_height, of), asked_for(it.most_height, of), frame_high(&it))
 }
 
-// What a box adds to the least and to the greatest width of its parent. A percentage of a width that is not known counts
-// as none.
+// Returns what a box contributes to the min-content and max-content width of its parent. A percentage of an unknown
+// width counts as not declared.
 positional fn gives(it: &Item) -> i32x2 in 0..=farthest {
   let own = width_of(&it, it.width, nothing)
   let low = limited(&it, if own >= 0 then own else it.narrow, nothing)
@@ -244,8 +246,8 @@ positional fn gives(it: &Item) -> i32x2 in 0..=farthest {
   return (low, high)
 }
 
-// What a child of a row adds to the least and to the greatest width of the row. One that cannot grow counts no more than
-// the size that it begins with, and one that cannot shrink no less.
+// Returns what a child contributes to the min-content and max-content width of a row. If it cannot grow, it contributes
+// at most its base size. If it cannot shrink, it contributes at least that.
 positional fn gives_in_row(it: &Item) -> i32x2 in 0..=farthest {
   let by = gives(&it)
   let basis = width_of(&it, it.basis, nothing)
@@ -253,7 +255,7 @@ positional fn gives_in_row(it: &Item) -> i32x2 in 0..=farthest {
   let base = i32x2(max(basis, frame_wide(&it)))
   let below = if it.grows == 0 then min(by, base) else by
   let both = if it.shrinks == 0 then max(below, base) else below
-  // Its content still keeps it from getting narrower, if nobody says otherwise.
+  // Its content still sets a minimum width, unless declared otherwise.
   let own = width_of(&it, it.width, nothing)
   let floor_by = if it.clips or it.least_width != .auto then 0
       else if own >= 0 then min(it.narrow, own)
@@ -261,22 +263,22 @@ positional fn gives_in_row(it: &Item) -> i32x2 in 0..=farthest {
   return (limited(&it, max(both.x, floor_by), nothing), limited(&it, max(both.y, floor_by), nothing))
 }
 
-// The width of a box that is as wide as its content where there is room.
+// Returns the width of a box that is as wide as its content if there is space.
 positional fn fitted(it: &Item, room: i32, of: i32) -> i32 in 0..=farthest {
   let own = width_of(&it, it.width, of)
   return limited(&it, if own >= 0 then own else min(it.broad, max(it.narrow, room)), of)
 }
 
-// The width of a box that fills what there is, if it asks for nothing else.
+// Returns the width of a box that fills the available space, unless its width is declared.
 positional fn filled(it: &Item, room: i32, of: i32) -> i32 in 0..=farthest {
   let own = width_of(&it, it.width, of)
   return limited(&it, if own >= 0 then own else room, of)
 }
 
-/// Places all boxes for a window that is [wide] steps wide. The first item is the root: it fills the width, and is
-/// [high] steps high, or as high as its content if that is `none`.
+/// Lays out all boxes in a window that is [wide] steps wide. The first item is the root. It fills the width and is
+/// [high] steps high. If [high] is `none`, it has its declared height, or else that of its content.
 ///
-/// It returns `false`, with what it could do done, if [Page.short] says that something did not fit.
+/// Returns `false` if [Page.short] reports that something did not fit. Everything else is still laid out.
 export fn place(
   page: &Page(N, W, L),
   wide: i32 in 0..=farthest,
@@ -284,7 +286,7 @@ export fn place(
 ) -> bool extra where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
   page.short = false
   page.used = 0
-  // The children of a box have greater numbers, so this meets them first.
+  // Children have larger indices than their parent, so this loop visits them first.
   var n = page.count
   while n > 0 bound most_items {
     n -= 1
@@ -300,8 +302,9 @@ export fn place(
   return not page.short
 }
 
-/// Places the box [n], which is [Item.is_apart], in the middle of a window behind [place]: as wide and as high as its
-/// content, if it asks for nothing else, but never closer than [edge] to a side of the window.
+/// Centers the box [n], which has [Item.is_apart], in the window. Call it after [place]. The box is as large as its
+/// content unless its size is declared, but keeps a distance of at least [edge] to each side of the window. Returns
+/// `false` if [Page.short] reports that something did not fit.
 export fn place_apart(
   page: &Page(N, W, L),
   n: u32 in 0..N,
@@ -318,7 +321,8 @@ export fn place_apart(
   return not page.short
 }
 
-// The first box from [at] on, one beside the other up to [past], that is there at all, or `N` if there is none.
+// Returns the first box among the siblings from [at] to before [past] that takes part in the layout, or `N` if there is
+// none.
 positional fn child(
   p: &Page(N, W, L),
   at: u32,
@@ -332,7 +336,7 @@ positional fn child(
   return N
 }
 
-// ---- What is wide at least and at most
+// ---- Min-content and max-content widths
 
 positional fn widths(
   p: &Page(N, W, L),
@@ -382,7 +386,7 @@ positional fn widths(
   it.broad = capped(sat(high + frame))
 }
 
-// How many steps so many grains take: a part counts as a whole one, as Chrome rounds the width of a line.
+// Converts text units to steps. Rounds up, as Chrome does for the width of a line.
 positional fn steps_of(grains: i64) -> i32 in 0..=farthest { return capped(sat(max(grains, 0) + (grain - 1)) / grain) }
 
 positional fn text_widths(
@@ -392,7 +396,7 @@ positional fn text_widths(
   var low: i64 = 0
   var high: i64 = 0
   var pen: i64 = 0
-  var whole: i64 = 0                          // a word with all that is glued to it
+  var whole: i64 = 0                          // the width of a word and all words joined to it
   for i in p.items[n].words..p.items[n].past_words bound most_words {
     let word = p.words[i] else { break }
     whole = if word.is_glued then sat(whole + word.wide) else i64(word.wide)
@@ -403,7 +407,7 @@ positional fn text_widths(
   return (steps_of(low), steps_of(high))
 }
 
-// How wide a word is with all that is glued to it.
+// Returns the width of a word and all words joined to it.
 positional fn glued(
   page: &Page(N, W, L),
   from: u32 in 0..W,
@@ -418,8 +422,8 @@ positional fn glued(
   return wide
 }
 
-/// How the words of a text go into lines. It hands each line to [line] with its first word, the number behind its last,
-/// and its width in grains without the blanks at its end.
+/// Breaks the words of a text into lines. Calls [line] for each with the index of its first word, the index after its
+/// last, and its width in units of [grain] without the spaces at its end.
 export fn break_lines(
   page: &Page(N, W, L),
   from: u32,
@@ -452,11 +456,12 @@ export fn break_lines(
 
 // ---- One box
 
-// Works out the height of [n] at the width [wide], and with [final] also where all in it stands. [high] is its height if
-// somebody else says it. [of] is the height of the parent, if that is known, for a percentage.
+// Computes the height of [n] at the width [wide], and with [final] also the positions of all boxes in it. [high] is its
+// height if the parent determines it. [of] is the height of the parent for percentages, if it is known.
 //
-// A box is asked for its height before anybody knows whether it is stretched, and then once more for good. The first
-// answer is kept, so each box is worked out about twice and not twice for each box around it.
+// A parent first asks for the height of a box, before it knows whether to stretch the box, and then lays it out
+// finally. The first result is cached. Each box is therefore computed about twice, instead of twice as often for each
+// level of nesting.
 positional fn settle(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -476,11 +481,11 @@ positional fn settle(
   let frame = frame_high(&it)
   let room = capped(i64(wide) - frame_wide(&it))
   let inner: i32 in -1..=farthest = if high >= 0 then capped(i64(high) - frame) else nothing
-  // How high the content may be and has to be where nobody says the height.
+  // The minimum and maximum height of the content, for a box without a given height.
   let low = capped(i64(max(asked_for(it.least_height, of), 0)) - frame)
   let limit = asked_for(it.most_height, of)
   let most: i32 in -1..=farthest = if limit >= 0 then capped(i64(limit) - frame) else nothing
-  // What a percentage of a height in it is a part of.
+  // The height that percentages in this box refer to.
   let sure = if final and it.is_loose then nothing else inner
   if final { it.inside = i32x2(0) }
   var content: i32 in 0..=farthest = 0
@@ -520,7 +525,7 @@ positional fn too_deep(
   return 0
 }
 
-// Puts the child [c] of [n] at a place that counts from the inner edge of the padding.
+// Positions the child [c] of [n] at coordinates relative to the content box.
 positional fn put(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -558,15 +563,15 @@ positional fn settle_stack(
   return capped(y)
 }
 
-// ---- A row and a column
+// ---- Rows and columns
 
-// Weights of growing and shrinking are counted in 1/1,048,576.
+// Factors for growing and shrinking are counted in units of 1/1,048,576.
 const weight_step: i64 = 1 << 20
 const most_weight: i64 = 1000 << 20
 const most_pull: i128 = i128(most_weight) * farthest
 
-// How strongly a child takes a part in what is shared out: by its weight, and in shrinking by its size too, so that a
-// small one does not vanish first.
+// Returns the weight of a child when space is distributed: its factor, and for shrinking also multiplied by its size,
+// so that a small child does not disappear first.
 positional fn pull(it: &Item, grows: bool, wide: bool) -> i128 in 0..=most_pull {
   let by: i64 in 0..=most_weight = clamp(floor((if grows then it.grows else it.shrinks) * 1048576))
   if grows { return by }
@@ -574,9 +579,9 @@ positional fn pull(it: &Item, grows: bool, wide: bool) -> i128 in 0..=most_pull 
   return i128(by) * content
 }
 
-// Shares out what is left of [inner] among the children between [from] and [past] that lie in the line [line], or what
-// is missing: "Resolving Flexible Lengths" of CSS Flexible Box Layout. Each has its first size in `main` and its limits
-// in `low` and `high`, and gets its size in `target`.
+// Distributes the free or missing space of [inner] among the children between [from] and [past] in the line [line]:
+// “Resolving Flexible Lengths” in CSS Flexible Box Layout. Each child has its base size in `main` and its limits in
+// `low` and `high`, and receives its size in `target`.
 positional fn share_out(
   p: &Page(N, W, L),
   from: u32,
@@ -606,7 +611,7 @@ positional fn share_out(
     c = p.child(p.items[c].end, past)
   }
   var first_left: i64? = none
-  // Each turn but the last holds at least one more child to a limit.
+  // Each iteration except the last freezes at least one more child.
   for _ in 0..=many {
     var left = inner
     var pulls: i128 = 0
@@ -627,12 +632,12 @@ positional fn share_out(
     let whole = first_left else left
     first_left = whole
     if plain < weight_step {
-      // Weights that come to less than one take only that part.
+      // Factors with a sum below one distribute only that fraction of the space.
       let part: i64 = sat(i128(whole) * plain / weight_step)
       if abs(i128(part)) < abs(i128(left)) { left = part }
     }
     let shared: i64 in -(1 << 48)..=1 << 48 = clamp(left)
-    // What the limits add to all of them together, or take.
+    // The sum of what the limits add to all sizes or remove from them.
     var off: i64 = 0
     c = p.child(from, past)
     while c < N bound most_items {
@@ -655,7 +660,7 @@ positional fn share_out(
   }
 }
 
-// So much of [left] as [own] is of [whole], a half away from zero.
+// Returns the fraction [own] of [whole] of [left], rounded to the nearest integer and halves away from zero.
 positional fn part_of(left: i64 in -(1 << 48)..=1 << 48, own: i128 in 0..=most_pull, whole: i128) -> i64 {
   if whole <= 0 { return 0 }
   let product = left * own
@@ -664,8 +669,8 @@ positional fn part_of(left: i64 in -(1 << 48)..=1 << 48, own: i128 in 0..=most_p
   return clamp(sum / whole, least(i64), greatest(i64))
 }
 
-// How far the first of [many] things stands from the start, and how much more lies between two of them, if [left] steps
-// are left over.
+// Returns the start of the first of [many] objects, and the additional space between two of them, if [left] steps are
+// free.
 positional fn spread_out(how: Spread, left: i64, many: u32) -> i64x2 {
   let free = max(left, 0)
   return match how {
@@ -684,7 +689,7 @@ positional fn spread_out(how: Spread, left: i64, many: u32) -> i64x2 {
   }
 }
 
-// How far a box stands from the start where [left] steps are left beside it.
+// Returns the offset of a box that has [left] steps of free space beside it.
 positional fn beside(how: Align, left: i64) -> i64 {
   return match how {
     stretch, start { 0 }
@@ -709,7 +714,7 @@ positional fn settle_row(
   if first >= N { return 0 }
   let gap: i64x2 = (p.items[n].gap.x, p.items[n].gap.y)
   let wraps = p.items[n].wraps
-  // The first size of each child, and the line that it goes to.
+  // Compute the base size of each child and assign it to a line.
   var last_line: u32 in 0..=most_items = 0
   var filled_to: i64 = 0
   var c = first
@@ -722,7 +727,7 @@ positional fn settle_row(
     let high: i32 = if limit >= 0 then max(limit, frame) else nothing
     var low: i32 = width_of(&it, it.least_width, room)
     if low < 0 {
-      // A box is not made narrower than its content, if nobody says so and it cuts nothing.
+      // Unless declared otherwise, a box that does not clip is never narrower than its content.
       low = if it.clips then 0 else if own >= 0 then min(it.narrow, own) else it.narrow
       if high >= 0 { low = min(low, high) }
     }
@@ -740,7 +745,7 @@ positional fn settle_row(
     it.row_at = last_line
     c = p.child(p.items[c].end, past)
   }
-  // The height of each line. A single line that must not wrap is as high as the box.
+  // Compute the height of each line. The only line of a row that does not wrap is as high as the box.
   var all: i64 = last_line * gap.y
   for line in 0..=last_line {
     var many: i64 in 0..=most_items = 0
@@ -768,7 +773,7 @@ positional fn settle_row(
   }
   let whole: i64 = if inner >= 0 then inner else held(all, least, most, 0)
   if not final { return capped(all) }
-  // What is left over goes to the lines, or between them.
+  // Free height goes to the lines, or between them.
   let left = sat(whole - all)
   let lines: Spread? = p.items[n].lines
   let between = if let how = lines then spread_out(how, left, last_line + 1) else i64x2(0)
@@ -836,7 +841,7 @@ positional fn settle_column(
     var low: i32 = asked_for(p.items[c].least_height, sure)
     var content: i32 = 0
     if (basis < 0 and own < 0) or (low < 0 and not p.items[c].clips) {
-      // What the content takes, whatever height is asked for.
+      // The height of the content, regardless of any declared height.
       content = p.content_height(c, wide, sure) else p.too_deep()
     }
     if low < 0 {
@@ -880,13 +885,14 @@ positional fn settle_column(
   return capped(whole)
 }
 
-// The width of a child of a column: all there is, or what its content takes.
+// Returns the width of a child of a column: the available width, or that of its content.
 positional fn across_width(align: Align, it: &Item, room: i32) -> i32 in 0..=farthest {
   let how = it.own else align
   return if how == .stretch and not it.is_centered then filled(&it, room, room) else fitted(&it, room, room)
 }
 
-// The height that the content of [c] takes at the width [wide], with its frame and without its own height and limits.
+// Returns the height of the content of [c] at the width [wide], including its frame but ignoring its declared height
+// and limits.
 positional fn content_height(p: &Page(N, W, L), c: u32 in 0..N, wide: i32, of: i32) -> i32 in 0..=farthest depth 4
     * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
   let low = p.items[c].least_height
@@ -898,14 +904,14 @@ positional fn content_height(p: &Page(N, W, L), c: u32 in 0..N, wide: i32, of: i
   let took = p.settle(c, wide, nothing, of, false) else p.too_deep()
   p.items[c].least_height = low
   p.items[c].most_height = high
-  // Whoever asks for it with its limits must not find this one.
+  // Discard this result, because it ignores the limits.
   p.items[c].measured = i32x2(nothing)
   return took
 }
 
-// ---- A grid
+// ---- Grids
 
-// Which numbers of [most_tracks] places are taken in each row, as bits.
+// The maximum number of rows in a grid. [seat] keeps the occupied columns of each row as bits.
 const most_rows: u32 = 1024
 
 positional fn track_at(of: Tracks, i: u32) -> Track? {
@@ -927,7 +933,7 @@ positional fn track_at(of: Tracks, i: u32) -> Track? {
   }
 }
 
-// How many tracks [of] has where [room] steps are, or where nobody knows how many.
+// Returns the number of tracks in [of] for [room] steps of space, or for an unknown space.
 positional fn count_tracks(of: Tracks, room: i32, gap: i32) -> u32 in 1..=most_tracks {
   match of {
     one { return 1 }
@@ -945,8 +951,8 @@ positional fn count_tracks(of: Tracks, room: i32, gap: i32) -> u32 in 1..=most_t
   }
 }
 
-// Gives each child of the grid [n] its first row and column, from 0 on, and returns how many rows there are. The children
-// go to the free places in the order of the tree, and none goes back to a place that was passed over.
+// Assigns each child of the grid [n] its first row and column, counted from 0, and returns the number of rows. Children
+// fill the free cells in tree order and never return to a cell that was skipped.
 positional fn seat(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -955,7 +961,7 @@ positional fn seat(
   let taken = stack([u64; most_rows])
   let past = min(p.items[n].end, p.count)
   var rows: u32 in 1..=most_rows = 1
-  // Those with a row and a column of their own, those with a row, and all others.
+  // First the children with a fixed row and column, then those with a fixed row, then all others.
   for turn in 0..3 {
     var row: u32 in 0..most_rows = 0
     var column: u32 in 0..=most_tracks = 0
@@ -1003,7 +1009,7 @@ positional fn seat(
   return rows
 }
 
-// Whether the least that a track takes hangs on what is in it, and whether the most does.
+// Whether the minimum size of a track depends on its content, and whether the track takes a share of the free space.
 positional fn is_by_content(t: Track) -> bool {
   return match t { auto, least, most { true } part(_) { true } else { false } }
 }
@@ -1014,21 +1020,21 @@ positional fn shares_of(t: Track) -> i64 in 0..=most_weight {
   return match t { part(f) { clamp(floor(f * 1048576)) } share(f) { clamp(floor(f * 1048576)) } else { 0 } }
 }
 
-// What a grid needs to know to size its tracks one way.
+// The input for sizing the tracks of a grid along one axis.
 struct Sizing {
-  from: u32                 // the first lane, and the number behind the last
+  from: u32                 // the first lane, and the index after the last
   past: u32
   gap: i32
-  room: i32                 // the steps there are, or [nothing]
-  low: i32 = 0              // the least that they come to where [room] is [nothing]
-  how: Track = .auto        // `least` or `most` where only the least or the greatest width is asked for
+  room: i32                 // the available space in steps, or [nothing]
+  low: i32 = 0              // the minimum of their total size if [room] is [nothing]
+  how: Track = .auto        // `least` or `most` to compute only the min-content or max-content width
   is_across: bool           // whether these are columns
 }
 
-// The step of the work that gives tracks more.
+// The stages in which tracks receive more space.
 enum Stage: u8 { minimum = 0 least_floor = 1 most_floor = 2 least_limit = 3 most_limit = 4 }
 
-// Opens lanes for tracks. Returns the first, or `none` without room for them.
+// Allocates lanes for tracks. Returns the index of the first, or `none` if they do not fit.
 positional fn open_lanes(
   p: &Page(N, W, L),
   of: Tracks,
@@ -1042,7 +1048,7 @@ positional fn open_lanes(
   for i in 0..many {
     var kind = more
     if i < listed or floor_of(of) != none { kind = track_at(of, i) else more }
-    // A part of a height that nobody knows is as the content.
+    // A percentage of an unknown height behaves like `auto`.
     if room < 0 and size_of(kind) != .auto { kind = .auto }
     var lane = Lane(kind = kind)
     match kind {
@@ -1065,8 +1071,8 @@ positional fn is_part(t: Track?) -> bool { return if let one = t then size_of(on
 positional fn size_of(t: Track) -> Size { return match t { percent(f) { .percent(f) } else { .auto } } }
 positional fn floor_of(t: Tracks) -> i32? { return match t { fill(s) { s } else { none } } }
 
-// What each child asks of the tracks that it lies in, into `low`, `main` and `target`: what it takes at least, and the
-// least and the greatest size of its content.
+// Stores what each child requires of its tracks: its automatic minimum size in `low`, its min-content size in `main`,
+// its max-content size in `target`, and its size without content in `main_and`.
 positional fn ask_all(p: &Page(N, W, L), n: u32 in 0..N, s: Sizing, columns: u32) depth 4
     * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
   let past = min(p.items[n].end, p.count)
@@ -1095,7 +1101,7 @@ positional fn ask_all(p: &Page(N, W, L), n: u32 in 0..N, s: Sizing, columns: u32
   }
 }
 
-// How wide the child [c] is in its cell. [columns] is the first lane of the columns.
+// Returns the width of the child [c] in its cell. [columns] is the index of the first column lane.
 positional fn area_width(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -1108,7 +1114,8 @@ positional fn area_width(
   return if how == .stretch then filled(&it, cell.y, cell.y) else fitted(&it, cell.y, cell.y)
 }
 
-// Where the lanes from [first] on begin, and how much [many] of them take with what lies between them.
+// Returns the start of the lane [first], and the total size of [many] lanes from there, including the gaps between
+// them.
 positional fn area_of(
   p: &Page(N, W, L),
   first: u64,
@@ -1119,8 +1126,8 @@ positional fn area_of(
   return (a.at, capped(i64(b.at) + b.base - a.at))
 }
 
-// Gives the lanes of [s] their sizes: "Track Sizing Algorithm" of CSS Grid Layout. The children say in `low`, `main` and
-// `target` what they ask for. Returns what all lanes take together.
+// Sizes the lanes of [s]: “Track Sizing Algorithm” in CSS Grid Layout. The children provide their requirements in
+// `low`, `main` and `target`. Returns the total size of all lanes with their gaps.
 positional fn size_lanes(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -1132,8 +1139,8 @@ positional fn size_lanes(
   if from >= end { return 0 }
   let gap = i64(max(s.gap, 0))
   let gaps = (i64(end - from) - 1) * gap
-  // The tracks that hang on their content, for the children that lie in one track, then in two and so on, and last for
-  // those that lie in a track that takes a share.
+  // Size the tracks that depend on their content: first for children that span one track, then two and so on, and last
+  // for children that span a track with a share of the free space.
   if any(for i in from..end { is_by_content(p.lanes[i].kind) }) {
     var widest: u32 = 1
     var c = p.child(n + 1, past)
@@ -1172,7 +1179,7 @@ positional fn size_lanes(
     }
   }
   for i in from..end { if p.lanes[i].limit == none { p.lanes[i].limit = p.lanes[i].base } }
-  // What is left goes to all that may still grow, as evenly as their limits let it.
+  // Distribute the free space evenly among all tracks below their limits.
   var all = sat(sum_lanes(&p, from, end) + gaps)
   let is_most = s.how == .most
   for _ in from..end {
@@ -1196,7 +1203,7 @@ positional fn size_lanes(
   }
   p.share_lanes(n, s, from, end, gaps)
   all = sat(sum_lanes(&p, from, end) + gaps)
-  // `normal`: tracks without a size of their own take what is still left.
+  // With the default `normal`, `auto` tracks stretch into the space that is still free.
   let whole = if s.room >= 0 then s.room else s.low
   let how: Spread? = if s.is_across then (if p.items[n].spread == .start then none else p.items[n].spread)
       else p.items[n].lines
@@ -1227,7 +1234,7 @@ positional fn sum_lanes(
   return all
 }
 
-// Whether the lane [lane] gets more in this stage, and whether it goes on past its limit where all are at theirs.
+// Returns whether [lane] receives space in this stage, also beyond its limit once all lanes have reached theirs.
 positional fn takes(lane: Lane, stage: Stage, how: Track) -> bool {
   return match stage {
     minimum { is_by_content(lane.kind) }
@@ -1238,8 +1245,8 @@ positional fn takes(lane: Lane, stage: Stage, how: Track) -> bool {
   }
 }
 
-// Gives the lanes between [at] and [last] what the child [c] asks for and they do not have. Each keeps in `extra` the most
-// that one child wants of it.
+// Gives the lanes between [at] and [last] the space that the child [c] requires beyond their current sizes. Each lane
+// stores in `extra` the largest amount that any child requires of it.
 positional fn give(
   p: &Page(N, W, L),
   c: u32 in 0..N,
@@ -1250,7 +1257,7 @@ positional fn give(
   is_flexible: bool,
 ) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items where last <= L {
   let ask: i64 = match stage {
-    // Over several tracks of which one takes a share, content does not make them wider by itself.
+    // Content that spans several tracks, one of them with a share of the free space, does not widen them on its own.
     minimum { if is_flexible and last - at > 1 then p.items[c].main_and else p.items[c].low }
     least_floor, least_limit { p.items[c].main }
     most_floor, most_limit { p.items[c].target }
@@ -1286,7 +1293,7 @@ positional fn give(
     }
     return
   }
-  // Up to their limits first, and what is left then past them.
+  // First up to the limits of the lanes, then beyond them with the remaining space.
   for past_limits in 0..2 {
     for _ in at..last bound most_tracks {
       if left <= 0 { break }
@@ -1326,7 +1333,7 @@ positional fn has_room(lane: Lane, got: i64, is_limit: bool, past_limits: bool) 
   return i64(lane.base) + got < limit
 }
 
-// "Expand Flexible Tracks": shares what is left among the lanes that take a part of it.
+// “Expand Flexible Tracks”: distributes the free space among the lanes with a share of it.
 positional fn share_lanes(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -1338,7 +1345,7 @@ positional fn share_lanes(
   if not any(for i in from..end { shares_of(p.lanes[i].kind) > 0 }) or s.how == .least { return }
   var room: i64 = s.room
   if s.room < 0 {
-    // Nobody knows the room: a share is as large as the one that needs the most for its size.
+    // The space is unknown. One share is as large as the lane or child that requires the most per share.
     var unit: i64 = 0
     for i in from..end {
       let lane = p.lanes[i]
@@ -1376,7 +1383,7 @@ positional fn share_lanes(
     }
     room = s.low
   }
-  // A lane that needs more than its share keeps what it has, and the others share the rest.
+  // A lane that needs more than its share keeps its size, and the others share the rest.
   for i in from..end { p.lanes[i].is_open = shares_of(p.lanes[i].kind) > 0 }
   for _ in from..=end {
     var left = sat(room - gaps)
@@ -1396,7 +1403,7 @@ positional fn share_lanes(
       }
     }
     if changed { continue }
-    // Each ends where the parts up to it end, so that nothing is lost to rounding.
+    // Each lane ends where the sum of the shares up to it ends, so rounding loses nothing.
     var sum_by: i64 = 0
     var was: i32 = 0
     for i in from..end {
@@ -1412,7 +1419,7 @@ positional fn share_lanes(
   for i in from..end { p.lanes[i].is_open = false }
 }
 
-// The least or the greatest width of the content of a grid.
+// Returns the min-content or max-content width of a grid.
 positional fn grid_width(
   p: &Page(N, W, L),
   n: u32 in 0..N,
@@ -1452,7 +1459,7 @@ positional fn settle_grid(
   p.ask_all(n, by_y, across) else { p.short = true }
   let all = p.size_lanes(n, by_y)
   if final and inner < 0 and any(for i in 0..6 { is_part(track_at(p.items[n].rows, i)) }) {
-    // The height is that of rows without a percentage, and then the percentages are parts of it.
+    // Compute the height from rows without percentages, then resolve the percentages with that height.
     p.used = along
     let _ = p.open_lanes(p.items[n].rows, p.items[n].more_rows, rows, capped(all)) else { return capped(all) }
     let again = Sizing(
@@ -1485,11 +1492,11 @@ positional fn settle_grid(
   return capped(all)
 }
 
-/// How wide the root of a page is that takes only what it needs of [room]: what it asks for, or what its content takes
-/// without a break. Ask it behind [place], which works out what the content takes.
+/// Returns the width of the root of a page that uses only as much of [room] as it needs: its declared width, or that of
+/// its content without line breaks. Call it after [place], which computes the width of the content.
 export fn width_in(item: &Item, room: i32) -> i32 in 0..=farthest { return fitted(&item, room, room) }
 
-/// The height that an item asks for by itself, or `none`.
+/// Returns the declared height of an item, or `none`.
 export fn height_in(item: &Item) -> i32? {
   let own = height_of(&item, nothing)
   return if own < 0 then none else own
@@ -1497,7 +1504,7 @@ export fn height_in(item: &Item) -> i32? {
 
 // ---- Examples
 
-// Puts a box behind the others, all of which stand in the first one.
+// Appends a box as a descendant of the first one.
 fn box(p: &Page(8, 8, 8), of: Item) {
   let n = p.count
   if n >= 8 { return }
@@ -1519,7 +1526,7 @@ fn is_at(
   return it.at == (x * step, y * step) and it.size == (wide * step, high * step)
 }
 
-// A row shares what is left by what each takes of it, and one that is too narrow for all makes those smaller that can be.
+// A row distributes free space by the factors of its children. If it is too narrow, the children that can shrink do.
 example {
   let p = stack(Page(8, 8, 8))
   box(p = &p, of = Item(flow = .row, gap = (10 * step, 0)))
@@ -1535,7 +1542,7 @@ example {
   is_at(p = p, n = 1, x = 0, y = 0, wide = 50, high = 20)
 }
 
-// A grid has as many columns as fit, and each row is as high as what is highest in it.
+// A grid has as many columns as fit, and each row is as high as its highest box.
 example {
   let p = stack(Page(8, 8, 8))
   box(p = &p, of = Item(flow = .grid, gap = (10 * step, 10 * step), columns = .fill(100 * step)))
@@ -1546,7 +1553,7 @@ example {
   is_at(p = p, n = 3, x = 0, y = 30, wide = 110, high = 30)
 }
 
-// Words go into lines, and what is glued together stays so as long as one line has room for it.
+// Words are broken into lines, and joined words stay together if they fit into one line.
 example {
   let p = stack(Page(8, 8, 8))
   box(p = &p, of = Item(flow = .text, past_words = 4, line_height = 20 * step))
@@ -1556,14 +1563,14 @@ example {
   p.words[2] = Word(wide = word, is_glued = true)
   p.words[3] = Word(wide = word, is_glued = true)
   place(page = &p, wide = 130 * step, high = none)
-  // The three stand below the first one.
+  // The three joined words are below the first one.
   p.items[0].text_lines == 2 and is_at(p = p, n = 0, x = 0, y = 0, wide = 130, high = 40)
   place(page = &p, wide = 90 * step, high = none)
-  // No line has room for all three, so they part.
+  // No line can hold all three, so they are separated.
   p.items[0].text_lines == 3
 }
 
-// What stands beside a box never reaches into it, whatever each of them asks for, and what grows fills the row.
+// Two boxes in the same line never overlap, whatever their declared sizes, and boxes that grow fill the line.
 property(a: u32 in 0..=300, b: u32 in 0..=300, wide: u32 in 0..=600, grows: bool) {
   let p = stack(Page(8, 8, 8))
   box(p = &p, of = Item(flow = .row, wraps = true))
@@ -1576,7 +1583,7 @@ property(a: u32 in 0..=300, b: u32 in 0..=300, wide: u32 in 0..=600, grows: bool
   not grows or two.at.y > one.at.y or abs(i64(two.at.x) + two.size.x - i64(wide) * step) <= 2 or a + b == 0
 }
 
-// ---- Many layouts at once
+// ---- Random layouts
 
 fn some_size(from: &SplitMix64.Stream) -> Size {
   return match from.next_below(8) {
@@ -1613,12 +1620,12 @@ const aligns: [Align] = [.stretch, .start, .center, .end]
 const spreads: [Spread] = [.start, .center, .end, .between, .around, .evenly]
 const flows: [Flow] = [.stack, .row, .column, .grid, .row, .grid, .text, .gone]
 
-// Eleven boxes, some of them one in another, that ask for anything at all.
+// Twelve boxes, some nested, with random properties.
 fn some_page(p: &Page(12, 32, 64), from: &SplitMix64.Stream) {
   p.count = 12
   var words: u32 = 0
   for n in 0..12 {
-    // The boxes 1 and 6 have four others each, and each box between them stands in the first one.
+    // Boxes 1 and 6 have four children each. Boxes 1, 6 and 11 are children of the root.
     let has_some = n == 0 or n == 1 or n == 6
     let picked = flows[from.next_below(8)]
     var it = Item(
@@ -1671,7 +1678,7 @@ fn some_page(p: &Page(12, 32, 64), from: &SplitMix64.Stream) {
   }
 }
 
-// The page itself can say how high it is, and then the window does not count.
+// Without a given height, the root has its declared one.
 example {
   let p = stack(Page(8, 8, 8))
   box(p = &p, of = Item(flow = .row, height = .steps(300 * step)))
@@ -1681,7 +1688,7 @@ example {
   is_at(p = p, n = 1, x = 0, y = 0, wide = 20, high = 300)
 }
 
-// The places of all boxes in forty such pages, as one number.
+// Returns a hash of the positions and sizes of all boxes in forty such pages.
 fn places_of(seed: u64) -> u64 {
   let from = stack(SplitMix64.Stream(seed = seed))
   var sum: u64 = 0
@@ -1701,8 +1708,8 @@ fn places_of(seed: u64) -> u64 {
   }
   return sum
 }
-// This code put the boxes there when it agreed with what Chrome measured in 563 layouts. So a change that moves any of
-// them has to be held against a browser again before the number changes.
+// These hashes were recorded when this code agreed with the measurements of Chrome in 563 layouts. Before changing one,
+// compare the layouts with a browser again.
 example { places_of(seed = 1) == 8598325572784396821 }
 example { places_of(seed = 2) == 4020476059629261522 }
 example { places_of(seed = 3) == 17608232967668507759 }

@@ -1,32 +1,33 @@
-/// The style sheet of an interface, as somebody would write it by hand: one rule for each class with only what it says,
-/// its states nested in it, and colours by their names.
+/// The style sheet of an interface reads as if written by hand: one rule per class with only the properties that it
+/// sets, its states nested inside, and colors by name.
 ///
-/// It has no rule that nothing uses. In front stand the few rules that take away what browsers add by themselves, such
-/// as margins and the look of a button, and only for the kinds of parts that the interface has. All of it is CSS that
-/// current browsers read: nested rules, `light-dark()` and ranges in queries.
+/// The sheet of a static page has no rules for unused elements, and every sheet leaves out unused colors. It starts
+/// with a few rules that remove browser defaults, such as margins and the appearance of a button, only for the kinds of
+/// parts that the interface has. It uses CSS that current browsers support: nested rules, `light-dark()` and range
+/// syntax in media queries.
 module StyleSheets
 import Parts
 import Styles
 import Texts
 
-/// What a sheet is for.
+/// The input for a style sheet.
 export struct Sheet {
   theme: Styles.Theme
-  /// How many classes there are, with the numbers from 0 on.
+  /// The number of classes, which are numbered from 0.
   classes: u32
-  /// The kinds of parts that the interface has, a bit for each by its number.
+  /// The kinds of parts in the interface, one bit for each kind at the position of its number.
   kinds: u64
-  /// Whether it is for a part of a page that somebody else has made, and so holds in its own tree alone.
+  /// Whether the sheet is for a component, so its rules apply only in the shadow tree of that component.
   is_part: bool = false
-  /// Where the font files lie: a rule for each that is not "".
+  /// The addresses of the font files. Each that is not "" gets an `@font-face` rule if the theme names its family.
   text_file: [u8] = ""
   code_file: [u8] = ""
 }
 
-/// All kinds that an interface can have: for a sheet of one that changes, where nobody knows what comes later.
+/// All kinds of parts, for the sheet of a live interface, which can add any kind later.
 export const all_kinds: u64 = greatest(u64)
 
-/// The set of the kinds of the parts of [ui], for a page that stays as it is.
+/// Returns the set of part kinds in [ui], for a page that never changes.
 export positional fn kinds_of(
   ui: &Parts.Ui(C, E, N, B),
 ) -> u64 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
@@ -37,7 +38,8 @@ export positional fn kinds_of(
 
 positional fn has(kinds: u64, kind: Parts.Kind) -> bool { return (kinds >> (u8(kind) & 63)) & 1 != 0 }
 
-/// Writes the sheet to [to], with the style and the name of a class by its number. Whether all of it fit, [to] says.
+/// Writes the style sheet to [to]. [style] returns the style and [name] writes the name of the class with a given
+/// number. If the sheet does not fit, [to] reports it.
 export fn write(
   to: &Texts.Writer,
   sheet: Sheet,
@@ -46,7 +48,7 @@ export fn write(
 ) {
   var paints: u64 = 0
   var shadows: u32 = 0
-  // What the rules in front use.
+  // The colors that the base rules use.
   paints = mark(mark(paints, .page), .text)
   if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
   if has(sheet.kinds, .rule) or has(sheet.kinds, .range) { paints = mark(paints, .line) }
@@ -67,7 +69,7 @@ export fn write(
   base(&to, sheet)
   for n in 0..sheet.classes bound 65536 {
     let s = style(n = n)
-    // A class that says nothing has no rule.
+    // A class with the default style gets no rule.
     if s == Styles.Style() { continue }
     to.write("\n.")
     name(w = &to, n = n)
@@ -90,18 +92,18 @@ positional fn shadow_bit(look: Styles.Look?) -> u32 {
   return 1u32 << (u8(l.shadow else .none) & 3)
 }
 
-/// Writes the name of a variant as the name of a class: `total_price`, or that in quotes as JSON has it, becomes
-/// `total-price`.
+/// Writes the name of a variant as a class name: `total_price` becomes `total-price`. Quotes around the name, as in
+/// JSON, are removed.
 export positional fn class_name(w: &Texts.Writer, name: [u8]) {
   for c in name { if c != '"' { w.write(if c == '_' then "-" else [c]) } }
 }
 
-// ---- In front
+// ---- Base rules
 
 positional fn font_file(w: &Texts.Writer, family: [u8], file: [u8]) {
   if file == "" or family == "" { return }
   w.write("@font-face {\n  font-family: ")
-  // The first of the families is the one that lies in the file.
+  // The font file contains the first of the families.
   w.write(family[0..Texts.end_of_part(family, ',')])
   w.write(";\n  src: url(\"")
   w.write(file)
@@ -124,7 +126,7 @@ positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
     if (paints >> (i & 63)) & 1 == 0 { continue }
     let paint = Styles.paint_of(number = i) else { continue }
     let shade = Styles.shade_of(theme = sheet.theme, paint = paint) else { continue }
-    // A page around it can give the same name another colour.
+    // The surrounding page can override the color under its public name.
     w.write(if sheet.is_part then "  --_" else "  --")
     w.write(Styles.name_of(paint = paint))
     w.write(": ")
@@ -149,7 +151,7 @@ positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
   w.write("}\n\n")
 }
 
-/// Writes a colour as `#0b636d`.
+/// Writes a color in the form `#0b636d`.
 export positional fn hex(w: &Texts.Writer, color: u32 in 0..1 << 24) {
   let room = stack([u8; Texts.longest_number])
   w.write("#")
@@ -163,7 +165,7 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   w.write("  color: ")
   w.write(if sheet.is_part then "var(--_text)" else "var(--text)")
   if sheet.is_part {
-    // The page around it says which font, unless the theme has one.
+    // The surrounding page determines the font, unless the theme sets one.
     w.write(";\n  font-size: 1rem;\n  line-height: ")
     decimal(&w, Styles.text_line)
     if sheet.theme.text_font != "" {
@@ -177,12 +179,13 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write(font_of(sheet.theme, .text))
   }
   w.write(";\n  overflow-wrap: break-word;\n")
-  // The same letters at the same places as where a program draws them of the same file.
+  // Without kerning and ligatures, characters have the same positions as in drawn targets that use the same font file.
   if sheet.text_file != "" { w.write("  font-kerning: none;\n  font-variant-ligatures: none;\n") }
   w.write("}\n")
   if has(k, .heading) { w.write("\nh1, h2, h3, h4, h5, h6 {\n  font: inherit;\n}\n") }
   if has(k, .list) or has(k, .steps) {
-    // An empty text and not `none`, with which Safari no longer reads it as a list.
+    // Use an empty string instead of `none`, because Safari does not expose a list with `none` as a list to screen
+    // readers.
     w.write("\nul, ol {\n  list-style: \"\";\n}\n")
   }
   if has(k, .link) { w.write("\na {\n  color: inherit;\n}\n") }
@@ -192,12 +195,12 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if has(k, .button) {
     w.write("\nbutton {\n  cursor: pointer;\n\n  &:disabled {\n    cursor: default;\n  }\n}\n")
   }
-  // A browser gives a field a width of its own, and each browser another one.
+  // Browsers give a field a default width, which differs between them.
   if has(k, .field) or has(k, .file) { w.write("\ninput {\n  width: 100%;\n}\n") }
   if has(k, .pick) {
-    // The arrow is two halves of a small square in the colour of the text, so that it needs no file.
+    // Draw the arrow as two halves of a small square in the text color, so it needs no image file.
     w.write("\nselect {\n  appearance: none;\n  width: 100%;\n  background: linear-gradient(45deg, transparent 50%, currentcolor 50%) right 0.75rem center / 0.375rem 0.375rem no-repeat, linear-gradient(-45deg, transparent 50%, currentcolor 50%) right 0.375rem center / 0.375rem 0.375rem no-repeat;\n  text-overflow: ellipsis;\n}\n")
-    // The list that opens takes its colours from the system and not from the class.
+    // The open list takes its colors from the system instead of the class.
     w.write("\noption {\n  background: canvas;\n  color: canvastext;\n}\n")
   }
   if has(k, .range) {
@@ -312,7 +315,7 @@ positional fn paint(w: &Texts.Writer, of: Styles.Paint, is_part: bool) {
   }
 }
 
-// Writes one line of a rule at a depth, whose value [value] writes.
+// Writes one declaration of a rule, indented by [deep] levels. [value] writes its value.
 positional fn says(w: &Texts.Writer, deep: u32, property: [u8], value: fn()) {
   for _ in 0..deep bound 16 { w.write("  ") }
   w.write(property)
@@ -468,13 +471,13 @@ positional fn shadow_name(of: Styles.Shadow) -> [u8] {
   return match of { none { "none" } low { "var(--shadow-low)" } high { "var(--shadow-high)" } }
 }
 
-// Whether some state changes what [asks] looks at.
+// Returns whether [asks] holds for the changes of any state.
 positional fn moves(s: Styles.Style, asks: fn(l: Styles.Look) -> bool) -> bool {
   for look in stack([s.hover, s.pressed, s.chosen, s.disabled]) { if let l = look { if asks(l = l) { return true } } }
   return false
 }
 
-// How a browser is told that a part is chosen, for the kinds of parts that are there.
+// Writes the selector for a chosen part, limited to the kinds of parts that the interface has.
 positional fn chosen(w: &Texts.Writer, kinds: u64) {
   let ways = stack([
     if has(kinds, .link) then "[aria-current=\"page\"]" else "",
@@ -522,7 +525,11 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
   if let spread = c.spread {
     says_text(&w, 2, "justify-content", if spread == .start then "normal" else spread_name(spread))
   }
-  if let align = c.align { says_text(&w, 2, "align-items", align_name(align)) }
+  // In layers the alignment applies to both axes.
+  let is_layers = (c.flow else s.flow) == .layers
+  if c.align != none or (is_layers and s.flow != .layers and s.align != .stretch) {
+    says_text(&w, 2, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
+  }
   if let gap = c.gap { says(&w, 2, "gap", () { length_of(&w, gap) }) }
   if let n = c.columns_wide { says(&w, 2, "grid-column", () { w.write("span ") w.write_number(n) }) }
   if let width = c.width { says(&w, 2, "width", () { length_of(&w, width) }) }
@@ -531,7 +538,20 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
   w.write("  }\n")
 }
 
-// A whole sheet, as it goes into the file.
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  let wide = Styles.Change(from = .px(9), align = .end)
+  change(&w, Styles.Style(flow = .layers), wide, false)
+  Texts.find(text = w.shortened(), part = "    place-items: end;\n") != none
+  w.used = 0
+  change(&w, Styles.Style(flow = .row), wide, false)
+  Texts.find(text = w.shortened(), part = "    align-items: end;\n") != none
+  w.used = 0
+  change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false)
+  Texts.find(text = w.shortened(), part = "    place-items: center;\n") != none
+}
+
+// A complete sheet, as written to the file.
 example {
   let to = stack(Texts.Writer(to = stack([u8; 4096])))
   let style = Styles.Style(
@@ -552,6 +572,6 @@ example {
   let all = to.written() else ""
   let from = Texts.find(text = all, part = "\n.") else 0
   all[from..] == "\n.tool-bar {\n  display: flex;\n  gap: 0.5rem;\n  width: 50%;\n  background-color: var(--surface);\n\n  @media (prefers-reduced-motion: no-preference) {\n    transition: 120ms ease-out;\n    transition-property: background-color, translate;\n  }\n\n  @media (hover: hover) {\n    &:hover {\n      background-color: var(--soft);\n      translate: 0 -1px;\n    }\n  }\n\n  @media (width >= 40rem) {\n    gap: 1rem;\n  }\n}\n"
-  // No colour stands there that nothing uses.
+  // Colors that nothing uses are left out.
   Texts.find(text = all, part = "--surface:") != none and Texts.find(text = all, part = "--danger:") == none
 }

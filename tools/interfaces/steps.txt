@@ -1,4 +1,4 @@
-/// What the page of [{Name}] and its canvas do with an event.
+/// Handles the events of [{Name}] for its page and its canvas.
 raw module {Name}Steps takes {Name}Steps
 %effects:import Effects
 %effects:import HtmlTexts
@@ -13,23 +13,23 @@ import Texts
 foreign sysv "ui" {
   fn apply(steps: ptr, count: u64)
 %says:  fn tell(text: ptr, count: u64)
-%field:  /// What a form sends for the element.
+%field:  /// Sets the value that a form sends for the component.
 %field:  fn value(text: ptr, count: u64)
-%effects:  /// Each answers later with the number: after so many milliseconds, or with the text at an address.
+%effects:  /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
 %effects:  fn after(milliseconds: u32, number: u32)
 %effects:  fn load(address: ptr, count: u64, number: u32)
 }
 
 export struct Live { page: LivePages.Page({Name}.Class, {Event}, {parts}, {bytes}) model: {Model} }
 
-/// Does what the page tells, and returns a [LivePages.Becomes].
+/// Handles the event that the page has written to [Live] and returns a [LivePages.Becomes].
 export positional fn step(live: &Live) -> u32 {
-%live:  // Its memory is zeros, and a model can begin with something else.
+%live:  // The memory starts as zeros, but a model can have other initial values.
 %live:  if not live.page.is_open { live.model = {Name}.Model() }
 %reads:  let told = &live.page.told
 %talks:  let handed: [u8] = told.value[0..told.many] else ""
 %attributes:  if told.act == .given or told.act == .begin {
-%attributes:    // Names and values, one behind the other.
+%attributes:    // Names and values alternate.
 %attributes:    let given = stack({Name}.Attributes)
 %attributes:    var nth: u32 = 0
 %attributes:    while true bound 256 {
@@ -61,7 +61,7 @@ export positional fn step(live: &Live) -> u32 {
   return u32(answer.becomes)
 }
 
-/// Does [event], which came from the picture of a canvas, and has the page follow.
+/// Handles [event], which was triggered in the picture of a canvas, and updates the page.
 export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 %effects:  let do = stack(Effects.Wants({Name}.Event))
 %effects:  does(&live, event, value, &do)
@@ -88,7 +88,7 @@ export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 %!effects:positional fn does(live: &Live, event: {Event}, value: [u8]) {
 %live:%!effects:  {Name}.update(model = &live.model, event = event, value = value)
 %says:  {Name}.says(event = event, model = live.model, say = (one) {
-%says:    // The steps for the page are only written behind this.
+%says:    // This can use the buffer for steps, because the steps for the page are written later.
 %says:    let text = stack(Json.Writer(to = live.page.steps))
 %says:    if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
 %says:    let all = text.written() else ""
@@ -102,7 +102,7 @@ export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 %effects:    let number = live.page.open.take(&do, n) else { is_short = true break }
 %effects:    let from = do.address_of(n)
 %effects:    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
-%effects:    // The page answers an address that runs a program as one that does not come.
+%effects:    // An unsafe address is passed on as an empty one, which the page fails to load.
 %effects:    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
 %effects:  }
 %effects:  if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
