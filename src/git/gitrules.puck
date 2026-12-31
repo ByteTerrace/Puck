@@ -74,6 +74,8 @@ export positional fn add(r: &Rules, text: [u8], folder: [u8], says: Says) {
   while lines.rest != "" bound Views.most {
     var line = lines.read_part('\n')
     if Texts.ends_with(text = line, end = "\r") { line = line[0..sat(length(line) - 1)] }
+    // For Git a line ends where a NUL stands.
+    line = line[0..Texts.end_of_part(line, '\0')]
     if says == .ignores { r.add_ignored(line, folder) } else { r.add_treated(line, folder) }
   }
 }
@@ -113,10 +115,8 @@ positional fn push(r: &Rules, rule: &Rule, pattern: [u8]) {
 }
 
 positional fn add_treated(r: &Rules, line: [u8], folder: [u8]) {
-  // A line ends for Git where a NUL stands.
-  let whole = line[0..Texts.end_of_part(line, '\0')]
-  if length(whole) >= most_line { return }
-  let own = stack(Texts.Cursor(rest = Texts.trimmed(whole)))
+  if length(line) >= most_line { return }
+  let own = stack(Texts.Cursor(rest = Texts.trimmed(line)))
   if own.rest == "" or Texts.starts_with(text = own.rest, front = "#") { return }
   var pattern: [u8] = ""
   // A name with spaces stands in quotes. Without an end they belong to the name.
@@ -464,4 +464,14 @@ example {
   r.treatment_of("a").text == .on
   r.add("a eol=lf\0 -text\nc text", "", .treats)
   r.treatment_of("a").ends == .lf and r.treatment_of("a").text == .on and r.treatment_of("c").text == .on
+}
+
+// So does one of names to ignore.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Rules)
+  r.open(&arena.source)
+  r.add("a\0x\n\0c\nd  \0\nb", "", .ignores)
+  r.is_ignored("a", false) and r.is_ignored("d", false) and r.is_ignored("b", false) and not r.is_ignored("c", false)
 }
