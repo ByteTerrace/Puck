@@ -746,7 +746,9 @@ export class Program {
       run_program_at: waits(async (path, words, count, started) => {
         if (!this.more.run) return -1n;
         const code = this.more.run(this.string(path), this.decode(words, count).split('\0').slice(0, -1));
-        if (started) this.data().setUint32(Number(started), 1, true);
+        // 0xFFFFFFFF is the mark of `end_started` in the module Os: the program was told to end before it ran.
+        const mark = started && Atomics.exchange(new Uint32Array(this.memory.buffer), Number(started) / 4, 1);
+        if (mark === 0xFFFFFFFF) this.more.end?.(true);
         return BigInt(await code);
       }),
       use_keys: (names, count, requests) => this.more.keys?.(this.decode(names, count).trim().split(' '), requests),

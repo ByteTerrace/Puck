@@ -43,7 +43,7 @@ export struct Command {
   log_path: [u8] = ""
   edits_path: [u8] = ""          // The file with the edits that it makes, or nothing.
   process: u32 = 0
-  cut: u32 = 0                   // 1 once [end] was asked to end it. [live] reads it on its own thread.
+  is_cut: bool = false           // Whether [end] ended it.
   began: u64 = 0
 }
 
@@ -171,11 +171,12 @@ positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
 
 fn live(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Command], given, 1)[0]
-  var code: u32? = none
-  // One that was cut off before this never starts. After this [end] waits for its number.
-  if atomic_add(u32, address(c.cut), 0) == 0 {
-    code = Os.run_program_told(path = address(c.program), arguments = c.words, to = c.log, started = address(c.process))
-  }
+  let code: u32? = Os.run_program_told(
+    path = address(c.program),
+    arguments = c.words,
+    to = c.log,
+    started = address(c.process),
+  )
   // Once it is over somebody else can have its place.
   let box = c.box
   c.code = code
@@ -193,21 +194,12 @@ export positional fn find(t: &Table, id: [u8; Consoles.id_bytes]) -> u32 in 0..m
   return first(for k in 0..most_commands where t.all[k].is_there and t.all[k].id == id { k })
 }
 
-/// Ends [c] at once, also one that the system is only starting: for that it waits until there is a process to end.
-/// Returns nothing, or why it goes on.
+/// Ends [c] at once, also one that the system is only starting. Returns nothing, or why it goes on.
 export positional fn end(c: &Command) -> [u8] {
   if is_over(&c) { return "" }
   if c.stays { return "this command is not cut off, as it may be writing files, all or none: it ends by itself" }
-  atomic_exchange(u32, address(c.cut), 1)
-  // [live] saw that and starts nothing, or the start is under way. Either its number or its end comes.
-  while not is_over(&c) unbounded {
-    let process = atomic_add(u32, address(c.process), 0)
-    if process != 0 {
-      Os.end_process(process = process)
-      break
-    }
-    Os.sleep_ms(milliseconds = 1)
-  }
+  c.is_cut = true
+  Os.end_started(started = address(c.process))
   return ""
 }
 
@@ -295,7 +287,7 @@ export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
     came.next = "call `wait` with this operation; do not ask for it again"
     return Told(value = json(&m, came), is_error = false)
   }
-  if let lack = lacking(c.cut != 0, c.code) {
+  if let lack = lacking(c.is_cut, c.code) {
     came.status = lack.status
     came.why = lack.why
     return Told(value = json(&m, came), is_error = true)
