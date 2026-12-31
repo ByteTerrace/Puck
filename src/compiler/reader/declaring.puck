@@ -481,6 +481,7 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
       name,
       c.s.quoted(of, "its elements"),
     )
+    name_unsaid(&c, node, own.type)
     Naming.instead(&c.s, of, "\nplaceholder: u8")
     return
   }
@@ -491,9 +492,32 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
     name,
     "",
   )
+  name_unsaid(&c, node, own.type)
   let end = c.s.tree.span(node).end
   c.s.book.c = StandIns.value(&c.s, own.type)
   c.s.book.more(end, end, "\nplaceholder:  = {c}")
+}
+
+// Adds to the message about [node] which member of [type] has nothing to begin with, where one does.
+positional fn name_unsaid(c: &Writing.Writer, node: u32, type: u32) {
+  let member = unsaid_member(&c, type) else { return }
+  let at = c.s.tree.span(node)
+  c.s.book.c = member
+  c.s.book.more(at.start, at.end, "\nnote: `{c}` has no default.")
+}
+
+// The first member under [type] that [is_unsaid] holds against it, as `Pet.mood`: through arrays and records down to
+// the one that is neither.
+positional fn unsaid_member(c: &Writing.Writer, type: u32) -> [u8]? depth Desks.most_nested bound greatest(u32) {
+  let is = c.s.row(type).is
+  if is.form == .array { return unsaid_member(&c, is.of) else none }
+  if is.form != .record { return none }
+  for part in c.s.parts(type) {
+    if part.start != 0 or not is_unsaid(&c, part.type) { continue }
+    if let deeper = unsaid_member(&c, part.type) { return deeper }
+    return c.s.kept.joined([Typing.told(&c.s, type), ".", c.s.text(part.name)])
+  }
+  return none
 }
 
 // Whether a part of [type] does not say what it begins with and has to: a number that zero is none of, or an enum of

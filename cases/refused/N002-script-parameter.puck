@@ -1,7 +1,7 @@
 // edits mend it
 module Doors
 state { shut: u32 = 0 }
-// says N002 suggestion
+// says N002 placeholder
 script knock(at: u32, at: u32) {
   wait 2
   shut = at

@@ -623,6 +623,9 @@ export struct Table {
   at: u32 = 0  /// The byte of [Module.data] at which they begin.
 }
 
+/// How many bytes of [Module.data] the numbers of [of] take.
+export fn table_bytes(of: Table) -> u64 { return u64(of.count) * max(of.type.lanes, 1) * of.type.kind.bytes() }
+
 /// A function of another module or of a library.
 export struct External {
   name: u32 = 0  /// Its name, in [Module.symbols].

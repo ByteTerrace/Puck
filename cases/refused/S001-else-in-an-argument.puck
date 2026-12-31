@@ -1,0 +1,8 @@
+// Where a `)` goes in front of an `else` is a guess, since the `else` may belong to the argument, so `--fix` leaves it.
+module Clamp
+export fn f(all: &[u32], at: u32) -> u32 {
+  var x = at
+  // says S001 suggestion "Expected `)`", T018, A011
+  x = min(all[x] else break, 3)
+  return x
+}

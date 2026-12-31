@@ -16,7 +16,7 @@ module Shadow
 input keys: Keys
 state { n: u32 = 0 v: [u8; 4] }
 tick {
-  // says N002 suggestion
+  // says N002 placeholder
   let keys = 3
   n = keys
 }
