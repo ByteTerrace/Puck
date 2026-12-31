@@ -266,6 +266,9 @@ positional fn branch(
     if part.kind == .range { draw_range(&ui, i, box, pen.clip, seen, how, &to) }
     if part.kind == .image {
       let src = ui.text_of(part.link)
+      if paints.y >> 24 != 0 {
+        put(&to, Mark(at = box, clip = pen.clip, fill = faded(paints.y, seen), sort = .box, round = clamp(round)))
+      }
       var drew = false
       for pic in pictures {
         if pic.source != src { continue }
@@ -287,17 +290,18 @@ positional fn branch(
         drew = true
         break
       }
-      if not drew and paints.y >> 24 == 0 and (thick <= 0 or paints.z >> 24 == 0) {
+      if not drew {
+        let styled = thick > 0 and paints.z >> 24 != 0
         // Without pixel data, outline the image's reserved box so a missing asset does not vanish silently.
         put(
           &to,
           Mark(
             at = box,
             clip = pen.clip,
-            edge = faded(paint_of(how, .line), seen),
+            edge = faded(if styled then paints.z else paint_of(how, .line), seen),
             sort = .box,
             round = clamp(round),
-            border = clamp(px(Placements.step, how)),
+            border = clamp(px(if styled then floor_steps(thick) else Placements.step, how)),
           ),
         )
       }
@@ -1034,6 +1038,8 @@ export fn corner(mark: Mark, nth: i32) -> float32x2 {
   return (float32(max(x, mark.clip.x, mark.at.x)), float32(max(y, mark.clip.y, mark.at.y))) / 64
 }
 
+enum BoldClass: u8 { page = 0 pic = 1 }
+
 /// Samples a [Sort.picture] mark at pixel position [at] using bilinear interpolation of the RGBA pixels returned by
 /// [read_image], modulated by the opacity byte in [mark.fill].
 export fn sample(at: Tx2, mark: Mark, read_image: fn(n: u32) -> u32) -> u32 where T in fixed64, float32 {
@@ -1057,15 +1063,23 @@ export fn sample(at: Tx2, mark: Mark, read_image: fn(n: u32) -> u32) -> u32 wher
   let c10 = read_image(n = sat(mark.ink + u32(min(row0 + x1, greatest(u32)))))
   let c01 = read_image(n = sat(mark.ink + u32(min(row1 + x0, greatest(u32)))))
   let c11 = read_image(n = sat(mark.ink + u32(min(row1 + x1, greatest(u32)))))
-  let fade = mark.fill >> 24
-  var out: u32 = 0
-  for ch in 0..4 {
+  // Premultiply before filtering so that an invisible neighbor cannot tint an edge.
+  // The four weights sum to 256 squared. Even with rounding, 255 * 255 * 65536 + 255 * 32768 fits u32.
+  let a = (c00 >> 24) * (256 - tx) * (256 - ty)
+  let b = (c10 >> 24) * tx * (256 - ty)
+  let c = (c01 >> 24) * (256 - tx) * ty
+  let d = (c11 >> 24) * tx * ty
+  let weight = a + b + c + d
+  if weight == 0 { return 0 }
+  let alpha = ((weight + 32768) >> 16) * (mark.fill >> 24)
+  var out = ((alpha + 127) / 255) << 24
+  for ch in 0..3 {
     let shift = 8 * ch
-    let top = ((c00 >> shift) & 255) * (256 - tx) + ((c10 >> shift) & 255) * tx
-    let bot = ((c01 >> shift) & 255) * (256 - tx) + ((c11 >> shift) & 255) * tx
-    var val = (top * (256 - ty) + bot * ty + 32768) >> 16
-    if ch == 3 and fade < 255 { val = (val * fade + 127) / 255 }
-    out = out | (min(val, 255) << shift)
+    let sum = wrap(((c00 >> shift) & 255) * a
+        + ((c10 >> shift) & 255) * b
+        + ((c01 >> shift) & 255) * c
+        + ((c11 >> shift) & 255) * d)
+    out = out | ((wrap(sum + weight / 2) / weight) << shift)
   }
   return out
 }
@@ -1219,9 +1233,13 @@ example {
   pixels[0] == 0xFF000000 and pixels[9] == red and pixels[12] == green and pixels[33] == blue and pixels[36] == white
 }
 
-enum BoldClass: u8 { page = 0 pic = 1 }
-
-fn test_style(_: BoldClass) -> Styles.Style { return Styles.Style() }
+example {
+  let mark = Mark(at = (0, 0, 128, 64), fill = 0xFFFFFFFF, sort = .picture, wide = 2, high = 1)
+  let at: fixed64x2 = (1, 0.5)
+  sample(at = at, mark = mark, read_image = (n) { if n == 0 then 0xFF0000FF else 0x00FF0000 }) == 0x800000FF
+  sample(at = at, mark = mark, read_image = (_) { 0x00FFFFFF }) == 0
+  sample(at = at, mark = mark, read_image = (_) { 0xFFFFFFFF }) == 0xFFFFFFFF
+}
 
 // True bold uses the bold font's offset without synthetic thickening; without a bold cut it thickens the regular font.
 example {
@@ -1240,7 +1258,7 @@ example {
     ui = &ui,
     screen = &screen,
     window = Screens.Window(wide = 200, high = 100),
-    style = (_) { Styles.Style() },
+    style = (class) { Styles.Style(background = if class == .pic then .surface else .clear) },
     turned = [],
     faces = plain,
   )
@@ -1289,5 +1307,8 @@ example {
   let has_picture = any(for k in 0..true_bold.count {
     true_bold.marks[k].sort == .picture and true_bold.marks[k].ink == 4 and true_bold.marks[k].wide == 2
   })
-  has_true_bold and has_picture
+  let has_background = any(for k in 0..true_bold.count {
+    true_bold.marks[k].sort == .box and true_bold.marks[k].fill >> 24 != 0
+  })
+  has_true_bold and has_picture and has_background
 }
