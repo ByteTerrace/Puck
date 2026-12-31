@@ -1,0 +1,33 @@
+/// A test line inside a block argument of a call does not emit a `leave` out of the block; it records the first failing
+/// line and returns it after the call.
+module TestInsideABlock
+
+struct Tree { depth: u32 = 0 short: bool = false }
+
+positional fn around(t: &Tree, inside: fn()) {
+  if t.depth >= 1 { t.short = true return }
+  t.depth = t.depth + 1
+  inside()
+}
+
+example {
+  let t = stack(Tree)
+  t.around(() { not t.short })
+  t.depth == 1
+}
+
+positional fn compute(t: &Tree, body: fn() -> u32) -> u32 {
+  if t.depth >= 2 { t.short = true return 0 }
+  t.depth = t.depth + 1
+  return body()
+}
+
+example {
+  let t = stack(Tree)
+  let got = t.compute(() {
+    not t.short
+    t.around(() { t.depth == 1 })
+    42
+  })
+  got == 42 and t.depth == 1
+}

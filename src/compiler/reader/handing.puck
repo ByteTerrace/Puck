@@ -19,6 +19,7 @@ import Naming
 import Opens
 import Operators
 import Designating
+import Testing
 import Turnings
 import Types
 import Writing
@@ -34,6 +35,8 @@ export struct Blocks {
   params: [u32] = []     /// The parameters that are functions.
   changed: [u32] = []    /// The variables that any of the blocks changes, which go through all of them.
   fails: u32 = nowhere
+  failed: u32 = nowhere
+  node: u32 = nowhere
   is_right: bool = true
 }
 
@@ -49,13 +52,16 @@ export struct Block {
 export positional fn begins(c: &Writing.Writer, call: &Applications.Call, ready: &Applications.Ready, to: &Blocks) {
   let d = &c.draft
   let changed = stack(Lists.List(u32))
+  var has_block = false
   for k in ready.blocks {
     let part = (call.taken[k] else Writing.Taken()).node
     if part == nowhere or c.s.kind(part) != .Handed { continue }
+    has_block = true
     for local in Turnings.assigned(&c, part) {
       if not any(for had in changed.used() { had == local }) { c.work.push(&changed, local) }
     }
   }
+  let failed = if has_block then Testing.begin_blocks(&c) else nowhere
   var step = ready.step
   step.extra = d.handed.count
   for _ in ready.blocks { d.room.push(&d.handed, Core.Handed()) }
@@ -68,6 +74,8 @@ export positional fn begins(c: &Writing.Writer, call: &Applications.Call, ready:
   to.params = ready.blocks
   to.changed = changed.used()
   to.fails = c.fails
+  to.failed = failed
+  to.node = call.node
   to.is_right = true
   c.fails = nowhere
 }
@@ -136,6 +144,7 @@ export positional fn block_ends(c: &Writing.Writer, b: &Blocks, k: u32, one: Blo
 export positional fn ends(c: &Writing.Writer, b: &Blocks, type: u32) -> u32 {
   c.fails = b.fails
   let made = c.draft.close_call(b.at, type, b.changed)
+  Testing.end_blocks(&c, b.failed, b.node)
   return if b.is_right then made else nowhere
 }
 
