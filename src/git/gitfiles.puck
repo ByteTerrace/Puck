@@ -273,9 +273,19 @@ export positional fn fill(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why: &
 /// Puts what [fill] wrote in the place of what the locked file held, in one step, and gives the lock back, whatever
 /// comes. It says of that what [replace] does.
 export positional fn publish(l: &Lock, lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
+  return publish_over(&l, lasts, .anything, &why)
+}
+
+/// Publishes the filled lock like [publish], refusing an existing destination with `.nothing`.
+export positional fn publish_over(
+  l: &Lock,
+  lasts: FileSystem.Lasts,
+  over: FileSystem.Over,
+  why: &GitTroubles.Trouble,
+) -> bool {
   let disk = stack(SystemErrors.Failure)
   if not l.is_held { return GitTroubles.refuse(&why, .held, "this is not locked", l.path) }
-  let is_right = FileSystem.move(l.lock, l.path, lasts, .anything, &disk)
+  let is_right = FileSystem.move(l.lock, l.path, lasts, over, &disk)
   if is_right or disk.left == .done {
     // The lock is the file now, and what lies in its place later is that of somebody else.
     l.is_held = false

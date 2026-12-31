@@ -36,6 +36,7 @@ repositories of every form, and [others](../../tests/gitfaults/README.md) have t
 | the files on the disk, and what changed | [GitWorktrees](gitworktrees.puck) |
 | the worktrees beside the first one, one more, one less | [GitSides](gitsides.puck) |
 | to go to another branch or commit | [GitSwitches](gitswitches.puck) |
+| to merge a branch or commit into HEAD | [GitMerges](gitmerges.puck), [GitMergeLines](gitmergelines.puck) |
 | only its files, on the disk | [GitCheckouts](gitcheckouts.puck) |
 | whether all is there that a commit leads to | [GitWholes](gitwholes.puck) |
 | to add files, and a commit | [GitCommits](gitcommits.puck) |
@@ -113,6 +114,10 @@ protocol.
 - Nothing goes because a word was empty. A branch goes only if the caller says so ([GitRefs.Change](gitrefs.puck)),
   and on a server only if it still stands where the caller saw it ([GitPushes.Move](gitpushes.puck)). The same holds
   for a push that is forced. There is no way to force one without looking.
+- A merge accepts one other commit. It refuses unrelated histories and multiple merge bases. A three-way merge also
+  refuses submodules and staged changes. It compares paths literally and combines changes to regular files with
+  [line edits](../std/text/linediffs.puck). It does not detect renames or run custom merge drivers. For conflicts it
+  keeps the versions in the index and marks the worktree for resolution. Use `add` and `commit` to finish.
 - A commit during a merge has both parents. During a rebase or a row of picks it is refused, since Git has to end
   these. If Git was to learn how a conflict was settled (`rerere`), it learns nothing of a commit made here.
 - Hooks are not run. Where one would have had a say in a commit or a push, that is refused until the caller says that

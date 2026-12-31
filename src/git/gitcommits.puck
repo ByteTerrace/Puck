@@ -366,10 +366,31 @@ export positional fn commit(
 ) -> GitIds.Id? {
   if not w.hold(&r, &why) { return none }
   let c = Made(message = message, author = author, committer = committer, others = others, may_be_empty = may_be_empty)
-  let id = commit_held(&w, &r, &refs, c, &why) else GitIds.Id()
+  let before = refs.resolve(&r, "HEAD", &why) else {
+    w.let_go()
+    return none
+  }
+  let id = commit_held(&w, &r, &refs, c, before, false, &why) else GitIds.Id()
   w.let_go()
   if GitIds.is_nothing(id) { return none }
   return id
+}
+
+/// Commits a clean merge while the caller holds the index. Refuses a change to [before] or a new operation in progress.
+/// The caller retains the lock even on failure.
+export positional fn merge_held(
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  before: GitRefs.Ref,
+  other: GitIds.Id,
+  message: [u8],
+  author: [u8],
+  committer: [u8],
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let made = Made(message = message, author = author, committer = committer, others = stack([other]))
+  return commit_held(&w, &r, &refs, made, before, true, &why)
 }
 
 struct Made {
@@ -385,6 +406,8 @@ positional fn commit_held(
   r: &Git.Repository,
   refs: &GitRefs.Refs,
   made: Made,
+  before: GitRefs.Ref,
+  merging: bool,
   why: &GitTroubles.Trouble,
 ) -> GitIds.Id? {
   for name in stack(["pre-commit", "prepare-commit-msg", "commit-msg", "reference-transaction"]) {
@@ -408,6 +431,10 @@ positional fn commit_held(
     return none
   }
   let state = GitStates.state_of(&r, &refs, &why) else { return none }
+  if merging and state != .none {
+    let _ = GitTroubles.refuse(&why, .changed, GitStates.words_of(state), "")
+    return none
+  }
   if state != .none and state != .merging and state != .searching {
     let _ = GitTroubles.refuse(&why, .not_supported, GitStates.words_of(state), "end it with Git")
     return none
@@ -423,6 +450,10 @@ positional fn commit_held(
   }
   let tree = GitTrees.write(&w.index, &r.store, &r.room, &why) else { return none }
   let head = refs.resolve(&r, "HEAD", &why) else { return none }
+  if head.name != before.name or head.id.number != before.id.number {
+    let _ = GitTroubles.refuse(&why, .changed, "HEAD changed before the commit", before.name)
+    return none
+  }
   let _ = others.remove_where((it) { it.number == head.id.number })
   let text = stack(Lists.List(u8))
   let digits = stack([u8; GitIds.most_digits])
@@ -451,6 +482,7 @@ positional fn commit_held(
   // the branch does not move, it becomes what it was.
   let was = stack(Lists.List(u8))
   if not r.store.flush(&why) or not w.keep_index(&r, &was, &why) or not w.write_held(&r, &why) { return none }
+  if merging { r.note("the new index may not last", w.lock.doubt) }
   let first = words[0..Texts.end_of_part(words, '\n')]
   let what = if GitIds.is_nothing(head.id) then "commit (initial): "
       else if others.count != 0 then "commit (merge): "
