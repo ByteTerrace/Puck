@@ -223,7 +223,9 @@ export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> u
 
 struct Count { units: u64 bytes: u64 }
 
-example { aborted >> 63 == 1 and wrap(u8(aborted)) == 21 }
+export positional fn is_error(status: u64) -> bool { return status >> 63 != 0 }
+
+example { not is_error(1) and is_error(aborted) and wrap(u8(aborted)) == 21 }
 
 positional fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> Count {
   var used: u64 = 0
@@ -259,6 +261,7 @@ example {
 
 /// Writes whole scalars to the firmware console. A failed OutputString stops the write and returns false.
 export positional fn print(out: ptr, text: [u8]) -> bool {
+  if out == null { return false }
   let wide = stack([u16; 512])
   var rest = text
   while length(rest) > 0 bound greatest(u32) {
