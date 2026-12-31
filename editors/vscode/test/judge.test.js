@@ -142,3 +142,14 @@ test('the servers of a test are 2 at once', async () => {
   assert.equal(most, 2);
   assert.equal(done.length, 5);
 });
+
+test('a pool in which one fails ends once all that had begun have ended, and begins no other', async () => {
+  const begun = [], done = [];
+  await assert.rejects(pooled([1, 2, 3, 4, 5], servers_at_once, async item => {
+    begun.push(item);
+    if (item === 1) throw new Error('the first fails');
+    await new Promise(next => setTimeout(next, 30));
+    done.push(item);
+  }), /the first fails/);
+  assert.deepEqual([begun, done], [[1, 2], [2]]);
+});
