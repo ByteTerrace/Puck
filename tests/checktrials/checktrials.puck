@@ -140,6 +140,7 @@ fn command(start: ptr) -> u32 {
   try_link(&r)
   try_unreached(&r)
   try_recall(&r)
+  try_joined(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -1390,6 +1391,63 @@ positional fn user(r: &Run, callee: [u8]) -> [u8] {
   return r.program.room.joined([
     "fn use_it(x: u32) -> u32 {\n  let t = stack([u8; 4])\n  t[", callee, "(x = x)] = 1\n  return u32(t[0])\n}\n"
   ])
+}
+
+const joined_below: [u8] = """
+module Lower
+import Arenas
+export struct Pair { x: [u8] y: [u8] }
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = alloc([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+export fn first(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
+  let had = p.x
+  q.x = took(of = &a, n = 1)
+  return had
+}
+
+"""
+
+const joined_above: [u8] = """
+raw module Upper
+import Arenas
+import Lower
+struct Desk { a: Arenas.Arena p: Lower.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = Lower.Pair(x = "", y = "")
+  let v = Lower.first(p = &d.p, q = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Desk)
+  return if start == null then last(d = &d) else 1
+}
+
+"""
+
+// One place is handed over twice, so whether the caller is right hangs on the order of two lines in the body of the
+// callee, of which its summary says nothing.
+positional fn try_joined(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "joined/upper.puck")
+  let below = path(&r, "joined/lower.puck")
+  let out = path(&r, "joined/built.exe")
+  let kept = path(&r, "joined/kept")
+  write(&r, "joined/upper.puck", joined_above)
+  write(&r, "joined/lower.puck", joined_below)
+  let words = stack(["link", above, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a call that hands over one place twice is linked", words, true, "")
+  let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "joined/lower.puck", late)
+  let warm = said_of(&r, words)
+  let is_told = warm.code != 0 and has(warm.text, "error E019")
+  hold(&r, "  and refused once the callee reads it behind what it puts there", is_told, warm.text)
+  let anew = path(&r, "joined/anew")
+  let cold = said_of(&r, ["link", above, below, "--platform", system, "--out-file", out, "--cache-at", anew])
+  hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
 }
 
 // A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one

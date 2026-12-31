@@ -1598,7 +1598,10 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   let has_keys = length(of) != 0 and made.begin(&by)
   if not has_keys { of = "" }
   for n in 0..count {
-    let key: [u8] = if length(of) == 0 or length(p.cache) == 0 then "" else Recalling.key(&c, &made, "check", of, n)
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and no key has a
+    // body of another function. So such a function is checked each time.
+    let is_kept = length(of) != 0 and length(p.cache) != 0 and not Recalling.can_join(&c, n)
+    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n) else ""
     if let store = &p.cache[0] {
       let begun = Traces.begin(crew.trace)
       let had = if length(key) == 0 or store.verifies then "" else store.find(key)
