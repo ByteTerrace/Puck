@@ -95,6 +95,18 @@ export fn surface_extension() -> ptr { return "" }
 
 export fn headless() -> bool { return false }
 
+// Firmware gives the stride in pixels and the frame buffer size in bytes (UEFI §12.9).
+positional fn fits(base: u64, line: u64, width: u64, height: u64, bytes: u64) -> bool {
+  if base == 0 or width == 0 or height == 0 or line < width or bytes > greatest(u64) - base { return false }
+  return height <= bytes / size(u32) / line
+}
+
+example {
+  fits(4096, 8, 6, 2, 64) and not fits(4096, 8, 6, 2, 63)
+  not fits(4096, 5, 6, 2, 64) and not fits(4096, 0, 0, 2, 64)
+  not fits(greatest(u64), 1, 1, 1, 4) and not fits(4096, greatest(u64), 1, 2, 64)
+}
+
 /// Takes the mode that the firmware has set: the size that is asked for is not the screen's to give. Returns 0 on
 /// success, [Refusals.Why.no_display] where the firmware has no Graphics Output Protocol, or [Refusals.Why.no_window]
 /// where it has no frame buffer memory. From here on the launcher keeps the firmware's text off the screen.
@@ -122,8 +134,12 @@ export fn open(
   // The protocol has three functions and then its mode, which has the current mode's description at 8, and the
   // address of the frame buffer at 24. The description: the size at 4 and 8, the format at 12, the masks at 16, 20
   // and 24, and the pixels of a line at 32.
-  let mode = load(ptr, load(ptr, found) + 24)
+  let graphics = load(ptr, found)
+  if graphics == null { return u32(Refusals.Why.no_display) }
+  let mode = load(ptr, graphics + 24)
+  if mode == null or load(u64, mode + 16) < 36 { return u32(Refusals.Why.no_window) }
   let told = load(ptr, mode + 8)
+  if told == null { return u32(Refusals.Why.no_window) }
   let format = load(u32, told + 12)
   if format >= without_memory { return u32(Refusals.Why.no_window) }
   w.base = load(u64, mode + 24)
@@ -134,7 +150,7 @@ export fn open(
   w.red = load(u32, told + 16)
   w.green = load(u32, told + 20)
   w.blue = load(u32, told + 24)
-  if w.base == 0 or w.width == 0 or w.height == 0 { return u32(Refusals.Why.no_window) }
+  if not fits(w.base, w.line, w.width, w.height, load(u64, mode + 32)) { return u32(Refusals.Why.no_window) }
   open_console(table, boot, &w)
   w.pointer[0] = i32(min(w.width / 2, 0x3FFF))
   w.pointer[1] = i32(min(w.height / 2, 0x3FFF))
