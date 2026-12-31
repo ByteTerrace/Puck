@@ -23,6 +23,7 @@
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
 module Interpreter
+import Bits
 import Evaluator
 import Floats
 import Foresight
@@ -2119,7 +2120,7 @@ positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known
       let y = Evaluator.number(b.type.kind, b.bits_at(k))
       if y == 0 { continue }
       let quotient: u128 = abs(x * (1i256 << up) / y) else { continue }
-      r.saw(at, 128 - lzcnt(quotient))
+      r.saw(at, Bits.bit_length(x = quotient))
     }
   } else if step.op.within(.deposit, .gather) {
     r.saw(at, popcount(b.bits_at(0)))
