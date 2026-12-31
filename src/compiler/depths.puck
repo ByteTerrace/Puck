@@ -65,7 +65,7 @@ export struct Frame { bytes: u64 = 0 unknown: u64 = 0 depth: u32 = 0 is_counted:
 export struct Call { from: u32 to: u32 = nowhere symbol: u32 = 0 above: u64 = 0 }
 
 /// The local stack facts of one finished form, before its imports are bound. The names are symbols of its module.
-export struct Rows { frames: [Frame] calls: [Call] symbols: [u32] }
+export struct Rows { frames: [Frame] calls: [Call] symbols: [u32] helpers: [[u8]] = [] }
 
 /// One charge in a chain between counted calls. A proved cycle repeats its widest frame.
 export struct Part {

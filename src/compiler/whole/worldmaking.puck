@@ -1614,6 +1614,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     )
     sheet.kept = w.steps.count
   }
+  sheet.entries = roots.count
   sheet.forms = w.room.zeros(length(Composing.forms))
   let before = w.program.wrong
   let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
@@ -1673,17 +1674,7 @@ positional fn emitted(
       if not web(&w, &origins, &v, &page, roots.used(), &sheet, &told) { return false }
       if not w.universal { return true }
     } else if w.universal {
-      for wide in stack([false, true]) {
-        let made = stack(WebTarget.Made)
-        if not WebTarget.frames_of(&w.room, &system(&w)[0], &page, wide, &w.cache, &made)
-            or not web_frames(&w, &sheet, &page, roots.used(), &made, wide) {
-          return refuse(
-            &w,
-            sheet.name,
-            if wide then "cannot measure web wide frames" else "cannot measure web base frames",
-          )
-        }
-      }
+      if not other_web(&w, &page, roots.used(), &sheet) { return false }
     }
     if order.through != .nothing { m = page }
   }
@@ -1693,6 +1684,21 @@ positional fn emitted(
     if not read_back(&w, &m, &again, &roots, order.through, sheet.name, &told) { return false }
     Inspecting.renumbered(&origins, &v, &m, &w.room)
   }
+  return native_code(&w, &origins, &v, &m, roots.used(), order, &sheet, &told)
+}
+
+// Make the native rows once after the web fork, then link only the requested image.
+positional fn native_code(
+  w: &Maker,
+  origins: &Inspecting.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  roots: [u32],
+  order: Order,
+  sheet: &Composing.Sheet,
+  told: &Texts.Writer,
+) -> bool {
+  let row = Targets.row(order.target)
   // An image has a slot for what it takes from others of Puck alone, so a module that calls a library of the system has
   // none, and [Composing] refuses whoever gives it an instance (`W008`).
   if row.registers and any(for one in m.externals.used() where one.convention != .puck) {
@@ -1704,7 +1710,7 @@ positional fn emitted(
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
   // Until here the steps are those of the versions, unless a pass made them anew.
   Edited.own_rows(&v.o.room, &m)
-  if not ByBlock.run(&m, roots.used(), &v.o.room, &system(&w)[0], &why) {
+  if not ByBlock.run(&m, roots, &v.o.room, &system(&w)[0], &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
   }
   // One step of the branches that ask one number, behind all that changes steps.
@@ -1714,7 +1720,7 @@ positional fn emitted(
   if w.universal {
     for target in stack([Targets.Which.x64_wide, .arm64]) {
       if Targets.row(target).processor != row.processor
-          and not other_native(&w, &m, roots.used(), order, target, &sheet, &told) {
+          and not other_native(&w, &m, roots, order, target, &sheet, &told) {
         return false
       }
     }
@@ -1722,7 +1728,19 @@ positional fn emitted(
   if not row.registers { return true }
   var local = order
   if w.universal and row.processor == .x86_64 { local.target = .x64_wide }
-  return linked(&w, &origins, &v, &m, roots.used(), local, &sheet, &told)
+  return linked(&w, &origins, &v, &m, roots, local, &sheet, &told)
+}
+
+// A native compose needs the declarations and calls of the web forms, without a module or its sections.
+positional fn other_web(w: &Maker, page: &Pir.Module, roots: [u32], sheet: &Composing.Sheet) -> bool {
+  for wide in stack([false, true]) {
+    let made = stack(WebTarget.Made)
+    if not WebTarget.frames_of(&w.room, &system(&w)[0], &page, wide, &w.cache, &made)
+        or not web_frames(&w, &sheet, &page, roots, &made, wide) {
+      return refuse(&w, sheet.name, if wide then "cannot measure web wide frames" else "cannot measure web base frames")
+    }
+  }
+  return true
 }
 
 // Native forms share the polished rows. Give the linker its own names, since it adds those of its helpers.
@@ -2173,12 +2191,15 @@ positional fn capture(
   which: u32,
 ) -> bool {
   let room = &w.room
-  if length(rows.frames) != length(rows.symbols) { return false }
+  if length(rows.frames) != length(rows.symbols) + length(rows.helpers) { return false }
   let names: &[[u8]] = room.zeros(length(rows.frames))
   let entries: &[u32] = room.zeros(length(roots))
   for k in 0..length(names) {
-    let symbol = rows.symbols[k] else { return false }
-    names[k] = room.copy(Pir.text(of = &m, symbol = symbol))
+    if let symbol = rows.symbols[k] {
+      names[k] = room.copy(Pir.text(of = &m, symbol = symbol))
+    } else {
+      names[k] = room.copy(rows.helpers[sat(k - length(rows.symbols))] else "")
+    }
     if names[k] == "" { return false }
   }
   for k in 0..length(entries) {
