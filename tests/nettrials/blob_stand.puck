@@ -323,7 +323,7 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
       "This request is not authorized to perform this operation using this permission.",
     )
   }
-  Stands.tally(&t, j.room.joined(["by ", d.text_of("sub")]))
+  Stands.tally(&t, j.room.joined(["by ", (d.text_of("sub") else "")]))
   return true
 }
 
@@ -409,7 +409,8 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   }
   if Stands.asked(&t, "sduoid") != "" {
     let claims = stack(JsonTrees.Tree)
-    if not Stands.is_ticket(&t, Stands.bearer(&t), &claims) or claims.text_of("oid") != Stands.asked(&t, "sduoid") {
+    if not Stands.is_ticket(&t, Stands.bearer(&t), &claims)
+        or (claims.text_of("oid") else "") != Stands.asked(&t, "sduoid") {
       return Stands.refuse_xml(
         &t,
         403,
@@ -603,7 +604,7 @@ export positional fn vault(t: &Stands.Talk) {
       )
       return
     }
-    if not d.read_from(t.body, &j.room) or d.text_of("value") == "" {
+    if not d.read_from(t.body, &j.room) or (d.text_of("value") else "") == "" {
       let _ = Stands.answer(
         &t,
         400,
@@ -612,7 +613,7 @@ export positional fn vault(t: &Stands.Talk) {
       )
       return
     }
-    let value = Stands.keep(&s, d.text_of("value"))
+    let value = Stands.keep(&s, d.text_of("value") else "")
     ThingStand.put(&t, "vault", name, stack([value]), "", [])
   } else if length(own) == 0 {
     let _ = Stands.answer(

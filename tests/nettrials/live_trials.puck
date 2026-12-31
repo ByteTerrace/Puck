@@ -369,7 +369,11 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
   let claims = stack(JsonTrees.Tree)
   let is_in = Credentials.get(&j, &who, &stack(Credentials.Want(scope = AzureBlobs.scope)), &grant)
       and Jwts.claims(&j, Secrets.disclosed(grant.value), &claims)
-  let mine = stack(BlobLinks.Terms(name = one, permissions = "r", delegated_user_object_id = claims.text_of("oid")))
+  let mine = stack(BlobLinks.Terms(
+    name = one,
+    permissions = "r",
+    delegated_user_object_id = claims.text_of("oid") else "",
+  ))
   let personal = AzureBlobs.delegated_link(&j, &box, &mine)
   TrialRuns.works(&r, &j, "a link for one user, with their token", is_in and reads(&j, personal, &who, one, "1"))
   let is_alone = reads(&j, personal, &nobody, one, "1")
@@ -497,7 +501,7 @@ positional fn application(r: &TrialRuns.Run, j: &Jobs.Job) {
       and Entra.client_credentials(&j, &who, &app, &options)
       and Credentials.get(&j, &who, &want, &grant)
       and Jwts.claims(&j, Secrets.disclosed(grant.value), &claims)
-  TrialRuns.works(&r, &j, "a token of its own", is_app and claims.text_of("oid") != "")
+  TrialRuns.works(&r, &j, "a token of its own", is_app and (claims.text_of("oid") else "") != "")
   // Another name of the same cloud, as an authority of one's own is one.
   let other = stack(Entra.Options(authority = "https://login.microsoft.com"))
   let is_there = Entra.client_credentials(&j, &who, &app, &other) and Credentials.get(&j, &who, &want, &grant)
@@ -511,7 +515,7 @@ positional fn application(r: &TrialRuns.Run, j: &Jobs.Job) {
     let is_same = is_in
         and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
         and Jwts.claims(&j, Secrets.disclosed(grant.value), &now)
-        and was.text_of("oid") != ""
+        and (was.text_of("oid") else "") != ""
         and was.text_of("oid") == now.text_of("oid")
         and was.text_of("aud") != now.text_of("aud")
     TrialRuns.works(&r, &j, "for its caller: a token for the next service, of the same user", is_same)
