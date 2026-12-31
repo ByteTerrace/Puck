@@ -20,6 +20,9 @@ foreign win64 "kernel32.dll" {
   fn GetLastError() -> u32
   fn QueryPerformanceCounter(count: ptr)
   fn QueryPerformanceFrequency(frequency: ptr)
+  fn FileTimeToSystemTime(time: ptr, to: ptr) -> i32
+  fn SystemTimeToFileTime(time: ptr, to: ptr) -> i32
+  fn SystemTimeToTzSpecificLocalTime(zone: ptr, time: ptr, to: ptr) -> i32
   fn GetSystemTimeAsFileTime(time: ptr)
   fn Sleep(milliseconds: u32)
 }
@@ -36,6 +39,7 @@ const holds: Services.Startup = Services.Startup(
   pause = pause,
   now = now,
   unix_nanoseconds = unix_nanoseconds,
+  minutes_ahead = minutes_ahead,
 )
 
 export fn rules() -> Paths.Rules { return .windows }
@@ -298,4 +302,21 @@ export fn unix_nanoseconds() -> u64 {
   let time = stack([0u64])
   GetSystemTimeAsFileTime(time = address(time))
   return sat(sat(time[0] - filetime_1970) * filetime_step)
+}
+
+const system_time_words: u32 = 2   // `SYSTEMTIME` in words of 64 bits
+
+export fn minutes_ahead(seconds: i64) -> i32 {
+  let time = stack([wrap(u64(sat(sat(seconds * 10000000) + 116444736000000000)))])
+  let shown = stack([u64; system_time_words])
+  let local = stack([u64; system_time_words])
+  let own = stack([0u64])
+  if FileTimeToSystemTime(time = address(time), to = address(shown)) == 0
+      or SystemTimeToTzSpecificLocalTime(zone = null, time = address(shown), to = address(local)) == 0
+      or SystemTimeToFileTime(time = address(local), to = address(own)) == 0 {
+    return 0
+  }
+  // The parts of a second are the same in both.
+  let ahead: i64 = wrap(own[0] - time[0])
+  return i32(clamp(ahead / (60 * 10000000), -1440, 1440))
 }

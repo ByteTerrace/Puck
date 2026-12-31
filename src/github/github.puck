@@ -1,0 +1,356 @@
+/// Sign-in to GitHub: a user types a code that the program shows into a page of GitHub, with any browser, and the
+/// program gets a token of a GitHub App for them (the device flow, RFC 8628). There is no secret in the program, and
+/// none to type into it.
+///
+///     let who = stack(Credentials.Credential)
+///     if not GitHub.device_code(&j, &who, "Iv23...", &stack(GitHub.Options)) { return false }
+///     if not GitPushes.run(&p, &r, &refs, &j, &who, &source, &why) { ... }
+///
+/// The credential does for Git over HTTPS and for the REST API. What it lets do is up to the permissions of the App and
+/// to the repositories that it is installed on. A token holds for 8 hours, and then the program goes on with a refresh
+/// token without asking anybody. A token goes to GitHub alone: for a repository on another server the credential gives
+/// nothing.
+///
+/// The module is raw because a credential has the addresses of its functions.
+raw module GitHub
+import Admissions
+import Base64
+import Credentials
+import Http
+import HttpMessages
+import HttpRequests
+import Jobs
+import JsonTrees
+import Lists
+import Secrets
+import Sha256
+import Supplies
+import Surroundings
+import Texts
+import Trusted
+import Urls
+
+/// How somebody signs in.
+export struct Options {
+  /// Where GitHub is, for a GitHub Enterprise Server of one's own. Nothing is `https://github.com`.
+  host: [u8] = ""
+  /// Whether the sign-in is kept for the next start of the program, in the file of [Credentials.keep_in].
+  lasts: bool = false
+  /// How long (s) a user has for a sign-in, or 0 for as long as GitHub says, which is 15 minutes.
+  patience: u32 = 0
+  /// The address of a `fn(prompt: ptr) -> u32` that shows the code, which it reads with [prompt_at], and returns 1 once
+  /// it is shown. With 0 the program says it on its console.
+  shows_code: u64 = 0
+}
+
+/// What to show the user: where to go with any browser, and the code to type there. It is for that user alone, since
+/// whoever types it lets this program in as themselves. It holds for [seconds].
+export struct Prompt { address: [u8] code: [u8] seconds: u64 }
+
+foreign puck { fn shows(prompt: ptr) -> u32 }
+
+/// The prompt at [at], for the function of [Options.shows_code]. It holds during that call.
+export positional fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
+
+/// The address of GitHub, and that of its REST API.
+export const usual_host: [u8] = "https://github.com"
+export const usual_api: [u8] = "https://api.github.com"
+
+const name: [u8] = "GitHub"
+const usual_patience: u32 = 15 * 60
+const usual_interval: u64 = 5        // Seconds between two polls, and more for each `slow_down` (RFC 8628, section 3.5).
+const longest_code: u64 = 64
+const response_bytes: u64 = 1 << 20
+const usual_tries: u32 = 4           // For what can be asked again. A poll goes once.
+const delete = 127                   // The control character above the printable ones of ASCII.
+
+struct Setup { key: [u8] client: [u8] host: [u8] api: [u8] lasts: bool patience: u32 shows_code: u64 }
+
+/// Has [to] sign a user in to the GitHub App with the id [client] once something is asked of GitHub. The App has to
+/// have the device flow enabled. A page of the web cannot do it, since GitHub answers none there.
+export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, client: [u8], options: &Options) -> bool {
+  j.clear()
+  if Surroundings.is_page() { return j.fail(.unsupported, [name, ": it signs nobody in for a page of the web"]) }
+  if client == "" { return j.fail(.wrong, [name, ": there is no client id of a GitHub App"]) }
+  let base = &j.base_of()[0]
+  if options.lasts and base.file == "" {
+    return j.fail(.wrong, [name, ": to keep the sign-in, name a file with `Credentials.keep_in` before"])
+  }
+  let at = stack(Urls.Url)
+  let host = without_slash(if options.host == "" then usual_host else options.host)
+  if not Urls.read(text = host, to = &at) or not Trusted.may_go(&at) or (at.path != "/" and at.path != "") {
+    return j.fail(.wrong, [name, ": `", host, "` cannot be the address of a GitHub"])
+  }
+  // Each user who signs in is one of their own, but for the one that lasts.
+  let session = if options.lasts then "one" else j.new_uuid()
+  if session == "" { return false }
+  let own: &[Setup] = base.room.copy(stack([
+    Setup(
+      key = base.room.copy(key_of(&j, stack([name, host, session, client]))),
+      client = base.room.copy(client),
+      host = base.room.copy(host),
+      api = if host == usual_host then usual_api else base.room.copy(host),
+      lasts = options.lasts,
+      patience = if options.patience == 0 then usual_patience else options.patience,
+      shows_code = options.shows_code,
+    )
+  ]))
+  if length(own) != 1 or base.room.short { return j.short() }
+  to = Credentials.Credential(
+    name = name,
+    gives = u64(address(give)),
+    applies = u64(address(put_on)),
+    hears = u64(address(hear)),
+    own = u64(address(own)),
+    key = own[0].key,
+    lasts = options.lasts,
+  )
+  return true
+}
+
+/// Forgets the user of [who], also in the file of [Credentials.keep_in]. The next request asks them to sign in again.
+/// GitHub itself takes the App back at a user's word alone, in their settings.
+export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
+  if who.gives != u64(address(give)) {
+    return j.fail(.wrong, ["sign-out: `", who.name, "` is no user who signed in to GitHub here"])
+  }
+  return Credentials.forget_for(&j, &who)
+}
+
+positional fn without_slash(url: [u8]) -> [u8] {
+  return if Texts.ends_with(text = url, end = "/") then url[0..sat(length(url) - 1)] else url
+}
+
+positional fn key_of(j: &Jobs.Job, parts: [[u8]]) -> [u8] {
+  let h = stack(Sha256.Hasher(u8))
+  for one in parts {
+    let count = stack([u8; 8])
+    store(u64, count, length(one))
+    h.update(count)
+    h.update(one)
+  }
+  let digest = stack([u8; Sha256.digest_bytes])
+  h.finish(digest)
+  return j.room.hex(digest)
+}
+
+// ---- The functions of the credential
+
+positional fn setup_at(at: ptr) -> [Setup] where length(result) == 1 { return view_from_pointer([Setup], at, 1) }
+
+// Whether the token may go to [origin]. Whoever clones from a stranger hands over the same credential as for GitHub, and
+// a kept token is found without a look at where it goes, so this is asked ahead of getting one and of sending one.
+positional fn is_ours(j: &Jobs.Job, s: Setup, origin: [u8]) -> bool {
+  return origin == s.host
+      or origin == s.api
+      or j.fail(.unavailable, [name, ": the token is for ", s.host, " and not for ", origin])
+}
+
+fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let s = setup_at(own)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  if not is_ours(&j, s, wanted.origin) { return 0 }
+  if let is_in = go_on(&j, s, &grant) { return if is_in then 1 else 0 }
+  if wanted.is_quiet {
+    let _ = j.fail(.signed_out, [name, ": the user has to sign in again"])
+    return 0
+  }
+  return if sign_in(&j, s, &grant) then 1 else 0
+}
+
+// Git takes the token as a password, and the API as it is.
+fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let s = setup_at(own)[0]
+  let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
+  if not is_ours(&j, s, Credentials.want_at(want)[0].origin) { return 0 }
+  let token = Secrets.disclosed(Credentials.grant_at(grant)[0].value)
+  let is_api = Credentials.want_at(want)[0].origin == s.api and (s.api != s.host or is_enterprise(s, asked.message.url))
+  var value = j.room.joined(["Bearer ", token])
+  if not is_api {
+    let both = j.room.joined(["x-access-token:", token])
+    let to: &[u8] = j.room.zeros(Base64.encoded_length(length(both), .plain))
+    let word = Base64.encode(bytes = both, to = &to, form = .plain) else ""
+    value = j.room.joined(["Basic ", word])
+  }
+  Credentials.put_header(&j, &asked, "Authorization", value)
+  return if j.room.short then 0 else 1
+}
+
+// On a server of one's own the API lies beside the repositories.
+positional fn is_enterprise(s: Setup, url: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = url))
+  return r.consume_prefix(s.host) and r.consume_prefix("/api/")
+}
+
+// A token that the user or an owner took back ends before its time: with another one it can go on.
+fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+  let answer = view_from_pointer([HttpRequests.Response], response, 1)[0]
+  if answer.status != u32(HttpMessages.Status.unauthorized) { return 0 }
+  Credentials.want_at(want)[0].is_new = true
+  return 1
+}
+
+// ---- What goes to GitHub
+
+positional fn put(j: &Jobs.Job, form: &Lists.List(u8), key: [u8], value: [u8]) {
+  if form.count > 0 { j.room.push(&form, '&') }
+  j.room.push_all(&form, key)
+  j.room.push(&form, '=')
+  let one = stack([u8; 3])
+  for c in value { j.room.push_all(&form, Urls.encoded(c, false, &one)) }
+}
+
+// Posts [form], and reads the object that comes back into [to]. GitHub says a no with the status of a yes, so only the
+// member `error` tells them apart.
+positional fn post(j: &Jobs.Job, s: Setup, path: [u8], form: &Lists.List(u8), tries: u32, to: &JsonTrees.Tree) -> bool {
+  if j.room.short { return j.short() }
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "POST", url = j.room.joined([s.host, path]), body = form.used()),
+    headers = j.room.copy(stack([
+      Http.Header(name = "Content-Type", value = "application/x-www-form-urlencoded"),
+      Http.Header(name = "Accept", value = "application/json")
+    ])),
+    most = response_bytes,
+    tries = tries,
+  ))
+  let response = stack(HttpRequests.Response)
+  if not HttpRequests.send(&j, &request, &response) { return false }
+  let is_read = to.read_from(response.body, &j.room)
+  let code = if is_read then to.text_of("error") else ""
+  let text = if is_read then to.text_of("error_description") else "that is not the answer of a GitHub"
+  if is_read and code == "" and response.status == u32(HttpMessages.Status.ok) { return true }
+  let _ = HttpRequests.fail_with_status(&j, &response, name, code, text)
+  j.why = why_of(code, j.why)
+  return false
+}
+
+// Why somebody gets no token who is told [code], or [other] if that says nothing.
+positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
+  if code == "bad_refresh_token" or code == "expired_token" or code == "incorrect_device_code" { return .signed_out }
+  if code == "access_denied" { return .refused }
+  if code == "incorrect_client_credentials" or code == "device_flow_disabled" or code == "unsupported_grant_type" {
+    return .wrong
+  }
+  return if code == "" then other else .failed
+}
+
+// Asks for a token with [form].
+positional fn ask(j: &Jobs.Job, s: Setup, form: &Lists.List(u8), tries: u32, to: &Admissions.Grant) -> bool {
+  put(&j, &form, "client_id", s.client)
+  let d = stack(JsonTrees.Tree)
+  if not post(&j, s, "/login/oauth/access_token", &form, tries, &d) { return false }
+  let token = d.text_of("access_token")
+  if token == "" or not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
+    return j.fail(.failed, [name, ": it answered without a token"])
+  }
+  to.value = Secrets.lying(token)
+  // An App can have tokens that never end. Then nothing says when, and there is no refresh token.
+  let life = d.amount_of("expires_in") else 0
+  if life != 0 { to.expires = j.in_seconds(life) }
+  let refresh = d.text_of("refresh_token")
+  if refresh != "" {
+    // Each one does once, so the new one has to be kept before anything else can go wrong.
+    let next = stack(Admissions.Grant(value = Secrets.lying(refresh)))
+    let long = d.amount_of("refresh_token_expires_in") else 0
+    if long != 0 { next.expires = j.in_seconds(long) }
+    Credentials.remember_for(&j, &stack(refresh_of(s)), refresh_name(s), &next)
+  }
+  return true
+}
+
+// It has the key of the credential, so that [Credentials.forget_for] takes both.
+positional fn refresh_of(s: Setup) -> Credentials.Credential {
+  return Credentials.Credential(name = "refresh token", key = s.key, lasts = s.lasts)
+}
+
+positional fn refresh_name(s: Setup) -> Admissions.Name {
+  return Credentials.name_of(&stack(refresh_of(s)), &stack(Credentials.Want), "")
+}
+
+// Goes on with the refresh token of an earlier sign-in. Returns `none` if there is none or it does not do any more.
+positional fn go_on(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool? {
+  let refresh = stack(Admissions.Grant)
+  if not Credentials.recall(&j, refresh_name(s), &refresh) { return none }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "refresh_token")
+  put(&j, &form, "refresh_token", Secrets.disclosed(refresh.value))
+  // One that went through and whose answer was lost is spent, so it is not sent again.
+  if ask(&j, s, &form, 1, &to) { return true }
+  if j.why != .signed_out { return false }
+  Credentials.forget(&j, refresh_name(s))
+  return none
+}
+
+// Whether `address` and [code] can be shown: an address of this GitHub, and nothing in either that changes what stands
+// on a console.
+positional fn can_show(host: [u8], place: [u8], code: [u8]) -> bool {
+  let at = stack(Urls.Url)
+  let own = stack(Urls.Url)
+  return Urls.read(text = place, to = &at)
+      and Urls.read(text = host, to = &own)
+      and Urls.same_origin(a = &at, b = &own)
+      and code != ""
+      and length(code) <= longest_code
+      and all(for c in code { c > ' ' and c < delete })
+      and all(for c in place { c > ' ' and c < delete })
+}
+
+example {
+  can_show(usual_host, "https://github.com/login/device", "WDJB-MJHT")
+  not can_show(usual_host, "https://github.com.example/login/device", "WDJB-MJHT")
+  not can_show(usual_host, "http://github.com/login/device", "WDJB-MJHT")
+  not can_show(usual_host, "https://github.com/login/device", "\u{1b}[2J")
+      and not can_show(usual_host, "https://github.com/", "")
+}
+
+// Shows the code and polls as slowly as GitHub wants, until the user is in, says no, or the time is over.
+positional fn sign_in(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool {
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "client_id", s.client)
+  let d = stack(JsonTrees.Tree)
+  if not post(&j, s, "/login/device/code", &form, usual_tries, &d) { return false }
+  let from = Surroundings.now()
+  let code = Secrets.lying(d.text_of("device_code"))
+  let seconds = d.amount_of("expires_in") else 0
+  let prompt = stack(Prompt(address = d.text_of("verification_uri"), code = d.text_of("user_code"), seconds = seconds))
+  if not Secrets.is_there(code) or seconds == 0 or not can_show(s.host, prompt.address, prompt.code) {
+    return j.fail(.failed, [name, ": it answered without a code that can be shown"])
+  }
+  if s.shows_code == 0 {
+    Surroundings.say(j.room.joined(["To sign in, open ", prompt.address, " and type the code ", prompt.code, "\n"]))
+  } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
+    return j.fail(.signed_out, [name, ": the program did not show the code"])
+  }
+  let until = sat(from + min(seconds, s.patience) * Surroundings.second)
+  let previous = j.until
+  j.until = if previous == 0 then until else min(previous, until)
+  let interval = d.amount_of("interval") else 0
+  let is_in = poll(&j, s, code, if interval == 0 then usual_interval else interval, &to)
+  j.until = previous
+  return is_in
+}
+
+positional fn poll(j: &Jobs.Job, s: Setup, code: Secrets.Secret, first: u64, to: &Admissions.Grant) -> bool {
+  var interval = first
+  while true unbounded {
+    let pause = sat(interval * 1000)
+    if pause >= j.left(greatest(u32)) { break }
+    Surroundings.sleep(u32(pause))
+    let form = stack(Lists.List(u8))
+    put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+    put(&j, &form, "device_code", Secrets.disclosed(code))
+    j.clear()
+    if ask(&j, s, &form, 1, &to) { return true }
+    let told = Jobs.code(&j)
+    if told == "slow_down" {
+      interval = interval + usual_interval
+    } else if told != "authorization_pending" {
+      if not HttpRequests.is_retryable(j.status, j.why) { return false }
+      interval = interval * 2
+    }
+  }
+  return j.fail(.late, [name, ": nobody typed the code in time. Start again"])
+}

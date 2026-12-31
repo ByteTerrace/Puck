@@ -30,6 +30,7 @@ foreign win64 "kernel32.dll" {
     kind_size: u32,
   ) -> i32
   fn GetFileAttributesW(path: ptr) -> u32
+  fn GetFileInformationByHandle(file: ptr, information: ptr) -> i32
   fn DeleteFileW(path: ptr) -> i32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
   fn RemoveDirectoryW(path: ptr) -> i32
@@ -71,6 +72,10 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  look = look_at,
+  make_link = make_link,
+  read_link = read_link,
+  let_run = let_run,
   lock = lock,
   unlock = unlock,
 )
@@ -735,3 +740,55 @@ export fn lock(path: [u8]) -> Services.Answer {
 }
 
 export fn unlock(file: u64) -> u32 { return close(file = file) }
+
+// ---- What there is to see of a file
+
+const information_words = 13                   // of 32 bits: `BY_HANDLE_FILE_INFORMATION`
+const from_1601: i64 = 11644473600             // seconds from 1601, where Windows begins to count, to 1970
+const steps_per_second: i64 = 10000000
+
+// The time in the words from [at] on, in nanoseconds since 1970.
+positional fn time_at(words: &[u32; information_words], at: u32 in 0..information_words - 1) -> i64 {
+  let steps: i64 = wrap((u64(words[at + 1]) << 32) | words[at])
+  return sat(sat(steps - from_1601 * steps_per_second) * 100)
+}
+
+/// What Windows calls the creation of a file stands for [Services.Seen.changed], as Git for Windows has it.
+export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
+  let words = stack([u32; information_words])
+  let kind = kind_of(path = path, follows = follows)
+  if kind.code != 0 { return kind.code }
+  let code = at_path(path = path, does = (name, count) {
+    let own = opened(
+      name = name,
+      access = file_read_attributes,
+      share = everybody,
+      disposition = is_there,
+      flags = if follows then folder_too else itself,
+      security = null,
+    )
+    var said_of = own.code
+    if own.code == 0 {
+      said_of = told(GetFileInformationByHandle(file = ptr(own.value), information = address(words)))
+      let _ = CloseHandle(handle = ptr(own.value))
+    }
+    Services.Answer(code = said_of)
+  }).code
+  if code != 0 { return code }
+  to = Services.Seen(
+    kind = Services.Kind(u32(kind.value) else 0) else .other,
+    size = (u64(words[8]) << 32) | words[9],
+    changed = time_at(words, 1),
+    written = time_at(words, 5),
+    disk = words[7],
+    number = (u64(words[11]) << 32) | words[12],
+  )
+  return 0
+}
+
+/// Windows lets a user make links only with a right of its own, so nothing here counts on them.
+export fn make_link(path: [u8], target: [u8]) -> u32 { return not_supported }
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+/// The name of a file says whether it can be run.
+export fn let_run(path: [u8], runs: bool) -> u32 { return 0 }

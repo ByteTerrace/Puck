@@ -4,7 +4,7 @@ A program with stand-ins for the services, which check what they get with [arith
 and tokens in it are made up.
 
 ```
-puckc link src/azure tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
+puckc link src/azure src/github tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
 out/nettrials.exe out/trial
 ```
 

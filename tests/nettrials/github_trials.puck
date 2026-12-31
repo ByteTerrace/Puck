@@ -1,0 +1,165 @@
+/// The trials of `src/github` against the [GitHubStand].
+raw module GitHubTrials
+import Credentials
+import GitHub
+import GitHubStand
+import Http
+import HttpRequests
+import Jobs
+import Stands
+import Surroundings
+import Texts
+import TrialRuns
+
+/// Runs all of them.
+export positional fn all(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "GitHub")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  users(&r, &j)
+  mistakes(&r, &j)
+  TrialRuns.end_job(&j)
+  if r.folder != "" { kept(&r) }
+}
+
+fn show_code(prompt: ptr) -> u32 {
+  let own = GitHub.prompt_at(prompt)
+  let is_place = Texts.ends_with(text = own.address, end = "/login/device")
+  return if is_place and own.code == "MADE-UP00" and own.seconds == 899 then 1 else 0
+}
+
+fn show_nothing(prompt: ptr) -> u32 { return 0 }
+
+positional fn options_for(r: &TrialRuns.Run) -> GitHub.Options {
+  return GitHub.Options(host = TrialRuns.origin(&r, .github), patience = 60, shows_code = u64(address(show_code)))
+}
+
+// Whether [who] gets [path], and what is there is [expected].
+positional fn gets(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credential, path: [u8], expected: [u8]) -> bool {
+  let origin = TrialRuns.origin(&r, .github)
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = j.room.joined([origin, path]))))
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(origin = origin))
+  return Credentials.send(&j, &who, &want, &request, &response) and response.body == expected
+}
+
+positional fn uses_git(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credential) -> bool {
+  return gets(&r, &j, &who, "/somebody/things/info/refs", "the repository")
+}
+
+positional fn uses_api(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credential) -> bool {
+  return gets(&r, &j, &who, "/api/v3/user", "{\"login\":\"somebody\"}")
+}
+
+positional fn users(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let who = stack(Credentials.Credential)
+  let options = stack(options_for(&r))
+  let is_made = GitHub.device_code(&j, &who, GitHubStand.client, &options)
+  TrialRuns.works(&r, &j, "a user who types the code, for Git", is_made and uses_git(&r, &j, &who))
+  let codes = TrialRuns.count(&r, "github codes")
+  TrialRuns.works(
+    &r,
+    &j,
+    "and for the API with the same token",
+    uses_api(&r, &j, &who) and TrialRuns.count(&r, "github codes") == codes,
+  )
+  // Its token is kept by now, and must not go there either.
+  let elsewhere = TrialRuns.origin(&r, .page)
+  let away = stack(Credentials.Want(origin = elsewhere))
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([elsewhere, "/"])),
+  ))
+  let shut = TrialRuns.count(&r, "github shut")
+  TrialRuns.fails(&r, &j, "another server", Credentials.apply(&j, &who, &away, &request), .unavailable, "not for")
+  TrialRuns.step(&r, &j, 28600)
+  let refreshes = TrialRuns.count(&r, "github refreshes")
+  let is_on = uses_git(&r, &j, &who)
+  let has_asked = TrialRuns.count(&r, "github refreshes") == refreshes + 1
+  TrialRuns.works(&r, &j, "8 hours later it goes on without the user", is_on and has_asked)
+  TrialRuns.step(&r, &j, 28600)
+  TrialRuns.works(
+    &r,
+    &j,
+    "and after 16 with the next refresh token",
+    uses_api(&r, &j, &who) and TrialRuns.count(&r, "github codes") == codes,
+  )
+  TrialRuns.teach(&r, "github revokes", "yes")
+  let is_new = uses_api(&r, &j, &who)
+  TrialRuns.works(
+    &r,
+    &j,
+    "a token that was taken back has another one follow",
+    is_new and TrialRuns.count(&r, "github shut") == shut + 1 and TrialRuns.count(&r, "github codes") == codes,
+  )
+  TrialRuns.step(&r, &j, 28800)
+  TrialRuns.teach(&r, "github user", "gone")
+  TrialRuns.works(
+    &r,
+    &j,
+    "whose refresh token is over has to sign in again",
+    uses_git(&r, &j, &who) and TrialRuns.count(&r, "github codes") == codes + 1,
+  )
+  TrialRuns.teach(&r, "github user", "")
+  let is_out = GitHub.sign_out(&j, &who) and uses_git(&r, &j, &who)
+  TrialRuns.works(&r, &j, "and so has who signed out", is_out and TrialRuns.count(&r, "github codes") == codes + 2)
+}
+
+positional fn mistakes(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let who = stack(Credentials.Credential)
+  let options = stack(options_for(&r))
+  TrialRuns.fails(&r, &j, "no App", GitHub.device_code(&j, &who, "", &options), .wrong, "client id")
+  let is_wrong = GitHub.device_code(&j, &who, "Iv23another", &options) and uses_git(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "an App that GitHub does not know", is_wrong, .wrong, "incorrect_client_credentials")
+  let is_made = GitHub.device_code(&j, &who, GitHubStand.client, &options)
+  TrialRuns.teach(&r, "github user", "no")
+  TrialRuns.fails(&r, &j, "a user who says no", is_made and uses_git(&r, &j, &who), .refused, "access_denied")
+  TrialRuns.teach(&r, "github user", "")
+  TrialRuns.teach(&r, "github address", "https://github.com.example/login/device")
+  TrialRuns.fails(&r, &j, "a code for a page elsewhere", uses_git(&r, &j, &who), .failed, "can be shown")
+  TrialRuns.teach(&r, "github address", "")
+  j.limit(1)
+  TrialRuns.fails(&r, &j, "nobody types the code in time", uses_git(&r, &j, &who), .late, "nobody typed")
+  j.limit(0)
+  let hidden = stack(options_for(&r))
+  hidden.shows_code = u64(address(show_nothing))
+  let is_shown = GitHub.device_code(&j, &who, GitHubStand.client, &hidden) and uses_git(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "a program that does not show the code", is_shown, .signed_out, "did not show")
+  let bare = stack(options_for(&r))
+  bare.host = "http://github.example"
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a GitHub without TLS",
+    GitHub.device_code(&j, &who, GitHubStand.client, &bare),
+    .wrong,
+    "cannot be the address",
+  )
+}
+
+// A sign-in that the next start of the program goes on with.
+positional fn kept(r: &TrialRuns.Run) {
+  let path = TrialRuns.side(&r)[0].base_of()[0].room.joined([r.folder, "/github.sealed"])
+  let _ = Surroundings.remove_file(TrialRuns.side(&r)[0].room.joined([path, "\0"]))
+  let is_open = Surroundings.protect(false, "x", &stack([u8; 1024])) == none
+  var codes: u64 = 0
+  for run in 0..2 {
+    let j = &TrialRuns.new_job(&r)[0] else { return }
+    let who = stack(Credentials.Credential)
+    let options = stack(options_for(&r))
+    options.lasts = true
+    if run == 0 {
+      let is_made = GitHub.device_code(&j, &who, GitHubStand.client, &options)
+      TrialRuns.fails(&r, &j, "a sign-in that lasts, and no file for it", is_made, .wrong, "keep_in")
+    }
+    let is_in = Credentials.keep_in(&j, path, is_open)
+        and GitHub.device_code(&j, &who, GitHubStand.client, &options)
+        and uses_git(&r, &j, &who)
+    let now = TrialRuns.count(&r, "github codes")
+    if run == 0 {
+      TrialRuns.works(&r, &j, "a sign-in that lasts", is_in)
+      codes = now
+    } else {
+      TrialRuns.works(&r, &j, "the next start of the program finds it", is_in and now == codes)
+    }
+    TrialRuns.end_job(&j)
+  }
+}

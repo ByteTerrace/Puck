@@ -1,5 +1,5 @@
 /// The ground on which the stand-ins of the trials stand: a small web server on this machine, with what all of them
-/// remember. It takes requests at five doors, one for each service with an address of its own, checks every one with
+/// remember. It takes requests at six doors, one for each service with an address of its own, checks every one with
 /// code apart from that of the library, and keeps what it is given.
 ///
 /// All that it knows is made up, and good for nothing anywhere else. It answers a page of any origin (CORS), since that
@@ -25,10 +25,10 @@ import Urls
 import Xml
 
 /// The services, each with an address of its own. The number of the door is what is added to the first port.
-export enum Door: u32 { entra = 0 blobs = 1 vault = 2 host = 3 page = 4 }
+export enum Door: u32 { entra = 0 blobs = 1 vault = 2 host = 3 page = 4 github = 5 }
 
 /// How many there are.
-export const doors: u32 = 5
+export const doors: u32 = 6
 
 /// What a sign-in waits for: a code, a refresh token or the code of a device.
 export struct Pending {

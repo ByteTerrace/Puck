@@ -156,6 +156,38 @@ positional fn kind_at(path: [u8], follows: bool, why: &SystemErrors.Failure) -> 
   return none
 }
 
+/// Has [to] tell of what lies at [path], and of a link itself unless it [follows].
+export positional fn look_at(path: [u8], follows: bool, to: &Services.Seen, why: &SystemErrors.Failure) -> bool {
+  let code = asked(asks = () { Services.Answer(code = Disk.look_at(path = path, follows = follows, to = &to)) }).code
+  return code == 0 or refused(&why, code, path)
+}
+
+/// Makes a link at [path] that leads to [target], as that stands there. If anything is there, it is refused with
+/// `there_already`, and with `not_supported` where a system lets no user make one, as on Windows.
+export positional fn make_link(path: [u8], target: [u8], why: &SystemErrors.Failure) -> bool {
+  if not may_name(path, &why) { return false }
+  let code = Disk.make_link(path = path, target = target)
+  return code == 0 or refused(&why, code, path)
+}
+
+/// Returns where the link at [path] leads to, as that stands there, with its memory from [room].
+export positional fn read_link(path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> [u8]? {
+  let to = stack([u8; longest_target])
+  let own = asked(asks = () { Disk.read_link(path = path, to = to) })
+  if own.code == 0 and own.value <= length(to) { return room.copy(to[0..own.value]) }
+  let _ = if own.code == 0 then refuse(&why, .too_long, path) else refused(&why, own.code, path)
+  return none
+}
+
+const longest_target: u64 = 4096
+
+/// Has the file at [path] be one that can be run by whoever can read it, or by nobody. Where only the name of a file
+/// says so, as on Windows, it does nothing.
+export positional fn let_run(path: [u8], runs: bool, why: &SystemErrors.Failure) -> bool {
+  let code = asked(asks = () { Services.Answer(code = Disk.let_run(path = path, runs = runs)) }).code
+  return code == 0 or refused(&why, code, path)
+}
+
 /// Whether a file lies at [path], or behind a link there. It is `false` too where the system does not tell: whoever has
 /// to know which asks [kind_behind].
 export positional fn is_file(path: [u8]) -> bool { return kind_behind(path, stack(SystemErrors.Failure)) == .file }

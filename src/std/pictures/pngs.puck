@@ -98,7 +98,7 @@ export positional fn png(
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 262144]))
+  arena.over(stack([u8; 1 << 19]))
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let one = png(&r, stack([1u8, 2, 3, 0]), 1, 1, .blue_first)

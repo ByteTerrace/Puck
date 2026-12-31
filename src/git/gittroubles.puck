@@ -1,0 +1,93 @@
+/// Why something could not be done with a repository.
+///
+///     let why = stack(GitTroubles.Trouble)
+///     let id = refs.resolve("HEAD", &why) else { return tell(&why) }
+///
+/// Whatever can fail gives `false` or `none` and says in `why` what was in the way. It writes `why` only then.
+module GitTroubles
+import GitIds
+import SystemErrors
+import Texts
+
+/// What was in the way.
+export enum Kind {
+  none
+  disk             /// The system refused a file, as [Trouble.disk] says.
+  no_memory
+  absent           /// There is no such object, reference or repository.
+  damaged          /// A file of the repository, or what a server sent, is not what its format says.
+  forged           /// The bytes of an object are not those that its name stands for, or were made for a collision.
+  not_supported    /// It has a form that this library does not read.
+  refused          /// A name or a path that would harm whoever takes it, or a rule of the repository.
+  held             /// Another program has the lock.
+  changed          /// Another program was quicker, and what was to be replaced is no longer there.
+  too_large
+  network          /// The server cannot be reached, or broke off.
+  no_rights        /// The server wants a sign-in, or this one may not do it.
+  server           /// The server said no, in the words of [Trouble.at].
+}
+
+/// Why something failed.
+export struct Trouble {
+  kind: Kind = .none
+  /// What was wrong, in a few words that a program can show.
+  what: [u8] = ""
+  /// The path, the reference or the words of the server that it is about, or nothing.
+  at: [u8] = ""
+  /// The object that it is about.
+  id: GitIds.Id = GitIds.Id()
+  disk: SystemErrors.Failure = SystemErrors.Failure()
+}
+
+/// Says in [why] what was in the way. Returns `false`.
+export positional fn refuse(why: &Trouble, kind: Kind, what: [u8], at: [u8]) -> bool {
+  why = Trouble(kind = kind, what = what, at = at)
+  return false
+}
+
+/// Says that something is wrong with the object [id]. Returns `false`.
+export positional fn refuse_id(why: &Trouble, kind: Kind, what: [u8], id: GitIds.Id) -> bool {
+  why = Trouble(kind = kind, what = what, id = id)
+  return false
+}
+
+/// Says that the system refused a file. Returns `false`.
+export positional fn refuse_disk(why: &Trouble, disk: &SystemErrors.Failure) -> bool {
+  why = Trouble(kind = if disk.kind == .no_memory then .no_memory else .disk, at = disk.path, disk = disk)
+  return false
+}
+
+/// The most bytes that [said_of] writes.
+export const longest: u32 = 1024
+
+/// Returns in one line why something failed.
+export positional fn said_of(why: &Trouble, naming: GitIds.Naming, to: &[u8; longest]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(if why.what != "" then why.what else match why.kind {
+        no_memory { "the system gives no memory" }
+        disk { "" }
+        absent { "there is no such thing" }
+        damaged { "it is damaged" }
+        not_supported { "this is not supported" }
+        else { "it was refused" }
+      })
+  if not GitIds.is_nothing(why.id) {
+    w.write(" ")
+    w.write(GitIds.digits(why.id, naming, stack([u8; GitIds.most_digits])))
+  }
+  if why.at != "" {
+    if w.used != 0 { w.write(": ") }
+    w.write(why.at)
+  }
+  if why.kind == .disk {
+    if w.used != 0 { w.write(": ") }
+    w.write(SystemErrors.said_of(&why.disk, stack([u8; SystemErrors.longest])))
+  }
+  return w.shortened()
+}
+
+example {
+  let why = stack(Trouble)
+  not refuse(&why, .absent, "no such branch", "main")
+  said_of(&why, .sha1, stack([u8; longest])) == "no such branch: main"
+}

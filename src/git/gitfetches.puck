@@ -1,0 +1,388 @@
+/// Gets what another repository has and this one lacks (`fetch` of `gitprotocol-v2`).
+///
+///     let f = stack(GitFetches.Fetch(url = "https://github.com/a/b", threads = 8))
+///     if not GitFetches.run(&f, &r, &refs, &j, &who, &system, &source, &why) { ... }
+///     for one in f.changes.used() { one.name, one.before, one.after }
+///
+/// Nothing of the repository changes until all that came is right ([GitReceives]). Then the references move, each one
+/// by itself.
+module GitFetches
+import Credentials
+import Git
+import GitHistory
+import GitIds
+import GitLines
+import GitReceives
+import GitRefs
+import GitServers
+import GitTroubles
+import Jobs
+import Lists
+import Memory
+import Pages
+import Supplies
+import Texts
+
+/// Which references of the other side become which here, as `+refs/heads/*:refs/remotes/origin/*` says it.
+export struct Spec {
+  from: [u8] = ""
+  to: [u8] = ""
+  /// Whether a reference may also go to a commit that does not come behind the one that it stands at.
+  is_forced: bool = false
+}
+
+/// Reads [text] as a [Spec], or returns `none`.
+export positional fn spec_of(text: [u8]) -> Spec? {
+  let r = stack(Texts.Cursor(rest = text))
+  let is_forced = r.consume_prefix("+")
+  let from = r.read_part(':')
+  if from == "" or stars(from) > 1 or (stars(r.rest) != stars(from) and r.rest != "") { return none }
+  return Spec(from = from, to = r.rest, is_forced = is_forced)
+}
+
+positional fn stars(text: [u8]) -> u32 { return count(for c in text where c == '*') }
+
+/// Returns what the reference [name] of the other side is called here by [spec], or nothing if it is not meant.
+export positional fn mapped(room: &Supplies.Supply, spec: Spec, name: [u8]) -> [u8] {
+  let star = Texts.end_of_part(spec.from, '*')
+  if star == length(spec.from) { return if name == spec.from then spec.to else "" }
+  let front = spec.from[0..star]
+  let end = spec.from[star + 1..]
+  let is_fit = length(name) >= length(front) + length(end) and Texts.starts_with(text = name, front = front)
+  if not is_fit or not Texts.ends_with(text = name, end = end) { return "" }
+  let middle = name[length(front)..length(name) - length(end)]
+  let place = Texts.end_of_part(spec.to, '*')
+  let behind = spec.to[place + 1..] else ""
+  return room.joined(stack([spec.to[0..place], middle, behind]))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let spec = spec_of("+refs/heads/*:refs/remotes/o/*") else Spec()
+  spec.is_forced and mapped(&room, spec, "refs/heads/a/b") == "refs/remotes/o/a/b"
+  mapped(&room, spec, "refs/tags/a") == "" and spec_of("a*:b") == none and spec_of("") == none
+  mapped(&room, spec_of("refs/heads/a:refs/heads/b") else Spec(), "refs/heads/a") == "refs/heads/b"
+}
+
+/// What to get, and what came of it.
+export struct Fetch {
+  url: [u8] = ""
+  specs: [Spec] = []
+  /// How many commits deep, or 0 for all of the history.
+  depth: u32 = 0
+  /// Whether tags come along that lead to what is fetched. With [all_tags] each one comes.
+  follows_tags: bool = true
+  all_tags: bool = false
+  threads: u32 = 4
+  note: GitRefs.Note = GitRefs.Note()
+  /// What the other side has.
+  refs: Lists.List(GitRefs.Ref)
+  /// The references that moved here, and those that were not allowed to.
+  changes: Lists.List(GitRefs.Change)
+  refused: Lists.List(GitRefs.Change)
+  objects: u32 = 0
+  bytes: u64 = 0
+}
+
+/// Gets what [f] asks for into [r].
+export positional fn run(
+  f: &Fetch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  j: &Jobs.Job,
+  who: &Credentials.Credential,
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let s = stack(GitServers.Server)
+  if not s.open(&j, f.url, &who, &from, &why) { return false }
+  return go(&f, &r, &refs, &s, &j, &system, &from, &why)
+}
+
+/// Does [run] with a server that is open already.
+export positional fn go(
+  f: &Fetch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if s.naming != r.naming {
+    return GitTroubles.refuse(&why, .not_supported, "the two repositories name their objects in different ways", s.url)
+  }
+  let fronts = stack(Lists.List([u8]))
+  r.room.push(&fronts, "HEAD")
+  if f.follows_tags or f.all_tags { r.room.push(&fronts, "refs/tags/") }
+  for spec in f.specs { r.room.push(&fronts, spec.from[0..Texts.end_of_part(spec.from, '*')]) }
+  if not s.list(&j, fronts.used(), &f.refs, &why) { return false }
+  let wants = stack(Lists.List(GitIds.Id))
+  let moves = stack(Lists.List(Move))
+  for one in f.refs.used() {
+    for spec in f.specs {
+      let name = mapped(&r.room, spec, one.name)
+      if name != "" and not GitIds.is_nothing(one.id) {
+        r.room.push(&moves, Move(name = name, id = one.id, is_forced = spec.is_forced))
+      }
+    }
+    if f.all_tags and Texts.starts_with(text = one.name, front = "refs/tags/") {
+      r.room.push(&moves, Move(name = one.name, id = one.id))
+    }
+  }
+  for one in moves.used() {
+    let is_known = any(for it in wants.used() { it == one.id }) or r.store.has(one.id)
+    if not is_known { r.room.push(&wants, one.id) }
+  }
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if (wants.count != 0 or f.depth != 0) and moves.count != 0 {
+    if f.depth != 0 { wants.clear() }
+    if f.depth != 0 { for one in moves.used() { r.room.push(&wants, one.id) } }
+    if not get(&f, &r, &refs, &s, &j, wants.used(), &system, &from, &why) { return false }
+  }
+  if f.follows_tags and not f.all_tags { follow_tags(&f, &r, &refs, &moves) }
+  return move_all(&f, &r, &refs, moves.used(), &from, &why)
+}
+
+struct Move { name: [u8] = "" id: GitIds.Id = GitIds.Id() is_forced: bool = false }
+
+// The tags of the other side that are not here, and that lead to a commit that is.
+positional fn follow_tags(f: &Fetch, r: &Git.Repository, refs: &GitRefs.Refs, moves: &Lists.List(Move)) {
+  for one in f.refs.used() {
+    if not Texts.starts_with(text = one.name, front = "refs/tags/") or GitIds.is_nothing(one.id) { continue }
+    if refs.read(&r, one.name, stack(GitTroubles.Trouble)) != none { continue }
+    let has_target = GitIds.is_nothing(one.peeled) or r.store.has(one.peeled)
+    if has_target and r.store.has(one.id) { r.room.push(&moves, Move(name = one.name, id = one.id)) }
+  }
+}
+
+positional fn move_all(
+  f: &Fetch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  moves: [Move],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let h = stack(GitHistory.History)
+  h.open(&from)
+  let all = stack(Lists.List(GitRefs.Ref))
+  // Into an empty repository they go all at once.
+  if not refs.list(&r, "refs/", &all, &why) { return false }
+  if all.count == 0 and length(moves) != 0 {
+    for one in moves {
+      let peeled = first(for it in f.refs.used() where it.id == one.id) else GitRefs.Ref()
+      r.room.push(&all, GitRefs.Ref(name = one.name, id = one.id, peeled = peeled.peeled))
+      r.room.push(&f.changes, GitRefs.Change(name = one.name, after = one.id))
+    }
+    return refs.write_all(&r, all.used(), &why)
+  }
+  let changes = stack(Lists.List(GitRefs.Change))
+  for one in moves {
+    let now = refs.read(&r, one.name, stack(GitTroubles.Trouble)) else GitRefs.Ref()
+    if now.id == one.id { continue }
+    let change = GitRefs.Change(name = one.name, before = now.id, after = one.id)
+    if not GitIds.is_nothing(now.id) and not one.is_forced {
+      let is_tag = Texts.starts_with(text = one.name, front = "refs/tags/")
+      let is_ahead = not is_tag and (h.is_before(&r.store, now.id, one.id, stack(GitTroubles.Trouble)) else false)
+      if not is_ahead {
+        r.room.push(&f.refused, change)
+        continue
+      }
+    }
+    // A branch and a tag of two settings can end at one name.
+    if not any(for it in changes.used() { it.name == one.name }) { r.room.push(&changes, change) }
+  }
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let count = refs.change_all(&r, changes.used(), f.note, &why)
+  r.room.push_all(&f.changes, changes.used()[0..count] else [])
+  return count == changes.count
+}
+
+// ---- What is there already
+
+// How many commits are named at first, and at most at a time: each round doubles them.
+const first_haves: u32 = 16
+const most_haves: u32 = 16384
+// After so many that the other side does not know, once it knew one, no more are named.
+const most_in_vain: u32 = 256
+
+struct Talk { common: Lists.List(GitIds.Id) in_vain: u32 is_ready: bool is_over: bool }
+
+// Asks for [wants], names what is here round after round until the other side knows enough, and takes the pack.
+positional fn get(
+  f: &Fetch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  wants: [GitIds.Id],
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let h = stack(GitHistory.History)
+  h.open(&from)
+  let own = stack(Lists.List(GitRefs.Ref))
+  if not refs.list(&r, "refs/", &own, &why) { return false }
+  for one in own.used() {
+    // A tag of something else than a commit has no history.
+    if not GitIds.is_nothing(one.id) { let _ = h.add(&r.store, one.id, false, stack(GitTroubles.Trouble)) }
+  }
+  let head = refs.resolve(&r, "HEAD", stack(GitTroubles.Trouble)) else GitRefs.Ref()
+  if not GitIds.is_nothing(head.id) { let _ = h.add(&r.store, head.id, false, stack(GitTroubles.Trouble)) }
+  let talk = stack(Talk)
+  var count = first_haves
+  let digits = stack([u8; GitIds.most_digits])
+  let body = stack(Lists.List(u8))
+  while true bound 1 << 16 {
+    body.clear()
+    s.put_command(&r.room, &body, "fetch")
+    for word in stack(["thin-pack\n", "ofs-delta\n", "no-progress\n", "include-tag\n"]) {
+      GitLines.put(&r.room, &body, stack([word]))
+    }
+    for id in wants { GitLines.put(&r.room, &body, stack(["want ", GitIds.digits(id, r.naming, digits), "\n"])) }
+    for id in r.store.shallow.used() {
+      GitLines.put(&r.room, &body, stack(["shallow ", GitIds.digits(id, r.naming, digits), "\n"]))
+    }
+    if f.depth != 0 { GitLines.put(&r.room, &body, stack(["deepen ", r.room.decimal(f.depth), "\n"])) }
+    for id in talk.common.used() {
+      GitLines.put(&r.room, &body, stack(["have ", GitIds.digits(id, r.naming, digits), "\n"]))
+    }
+    var named: u32 = 0
+    while not talk.is_over and named < count bound most_haves {
+      let trouble = stack(GitTroubles.Trouble)
+      if not h.next(&r.store, &trouble) {
+        talk.is_over = true
+        if trouble.kind != .none {
+          why = trouble
+          return false
+        }
+        break
+      }
+      GitLines.put(&r.room, &body, stack(["have ", GitIds.digits(h.id, r.naming, digits), "\n"]))
+      named = named + 1
+    }
+    let is_enough = talk.common.count != 0 and talk.in_vain >= most_in_vain
+    let is_last = named == 0 or talk.is_over or is_enough or talk.is_ready
+    if is_last { GitLines.put(&r.room, &body, stack(["done\n"])) }
+    GitLines.put_flush(&r.room, &body)
+    if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if not s.ask(&j, "/git-upload-pack", GitServers.asks_upload, body.used(), &why) { return false }
+    talk.in_vain = sat(talk.in_vain + named)
+    if not hear(&f, &r, &s, &j, &h, &talk, wants, &system, &from, &why) { return false }
+    if f.objects != 0 or is_last { return true }
+    count = min(count * 2, most_haves)
+  }
+  return false
+}
+
+// Reads the parts of a response: what the other side knows, where the history was cut, and the pack.
+positional fn hear(
+  f: &Fetch,
+  r: &Git.Repository,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  h: &GitHistory.History,
+  talk: &Talk,
+  wants: [GitIds.Id],
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let cut = stack(Lists.List(GitIds.Id))
+  r.room.push_all(&cut, r.store.shallow.used())
+  var is_cut = false
+  while true bound 64 {
+    let kind = s.lines.next(&j.connection)
+    if kind == .flush { break }
+    if kind != .line { return s.broken(&j, &why) }
+    let part = GitLines.text(&s.lines)
+    if part == "packfile" {
+      if not take_pack(&f, &r, &s, &j, wants, cut.used(), &system, &from, &why) { return false }
+      if is_cut and not r.set_shallow(cut.used(), &why) { return false }
+      break
+    }
+    let is_known = part == "acknowledgments"
+    let is_shallow = part == "shallow-info"
+    if not is_known and not is_shallow { return s.broken(&j, &why) }
+    var ends = false
+    while true bound greatest(u32) {
+      let next = s.lines.next(&j.connection)
+      if next == .delimiter { break }
+      if next == .flush {
+        ends = true
+        break
+      }
+      if next != .line { return s.broken(&j, &why) }
+      let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
+      if is_known {
+        if line.rest == "ready" { talk.is_ready = true }
+        if not line.consume_prefix("ACK ") { continue }
+        let id = GitIds.parse(line.read_part(' '), r.naming) else { return s.broken(&j, &why) }
+        r.room.push(&talk.common, id)
+        talk.in_vain = 0
+        if not h.leave_out(&r.store, id, &why) { return false }
+        continue
+      }
+      let is_whole = line.consume_prefix("unshallow ")
+      if not is_whole and not line.consume_prefix("shallow ") { return s.broken(&j, &why) }
+      let id = GitIds.parse(line.rest, r.naming) else { return s.broken(&j, &why) }
+      is_cut = true
+      let _ = cut.remove_where((it) { it == id })
+      if not is_whole { r.room.push(&cut, id) }
+    }
+    if ends { break }
+  }
+  j.connection.finish_response()
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+// The bands of the part with the pack.
+const band_pack: u8 = 1
+const band_words: u8 = 2
+const band_error: u8 = 3
+
+positional fn take_pack(
+  f: &Fetch,
+  r: &Git.Repository,
+  s: &GitServers.Server,
+  j: &Jobs.Job,
+  wants: [GitIds.Id],
+  shallow: [GitIds.Id],
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let v = stack(GitReceives.Receiver)
+  if not v.begin(&r.store, &system, f.threads, shallow, &from, &why) { return false }
+  while true bound greatest(u32) {
+    let kind = s.lines.next(&j.connection)
+    if kind == .flush { break }
+    let band = s.lines.line[0] else 0
+    if kind != .line or band < band_pack or band > band_error {
+      v.drop()
+      return s.broken(&j, &why)
+    }
+    let part = s.lines.line[1..] else ""
+    if band == band_error {
+      v.drop()
+      j.connection.close()
+      return GitTroubles.refuse(&why, .server, "the server says no", r.room.copy(Texts.trimmed(part)))
+    }
+    if band == band_pack and not v.feed(part, &why) {
+      v.drop()
+      j.connection.close()
+      return false
+    }
+  }
+  let done = v.finish(&r.store, wants, &why) else { return false }
+  f.objects = done.objects
+  f.bytes = done.bytes
+  return r.store.refresh(&why)
+}

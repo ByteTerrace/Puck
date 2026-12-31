@@ -1,0 +1,220 @@
+/// Makes commits: files go into the index, the index into a tree, and that into a commit that a branch stands at.
+///
+///     if not GitCommits.add(&w, &r, "src/a.puck", &why) { ... }
+///     let who = GitCommits.identity_of(&r, now, minutes, &why) else { ... }
+///     let id = GitCommits.commit(&w, &r, &refs, "Mend the door\n", who, who, &why) else { ... }
+module GitCommits
+import FileSystem
+import Git
+import Arenas
+import GitFiles
+import GitIds
+import GitIndexes
+import GitObjects
+import GitRefs
+import GitTrees
+import GitTroubles
+import GitWorktrees
+import Lists
+import Services
+import Supplies
+import SystemErrors
+import Texts
+
+/// Has the index have [path] as it is on the disk now: a file, a link, or one that is gone. The index is not written:
+/// [store] does that.
+export positional fn add(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  let seen = stack(Services.Seen)
+  let disk = stack(SystemErrors.Failure)
+  let before = w.index.find(path) else GitIndexes.Entry()
+  if not w.has_real_folder(path) or not FileSystem.look_at(w.path_of(path), false, &seen, &disk) {
+    w.index.remove(path)
+    return true
+  }
+  if seen.kind != .file and seen.kind != .link {
+    return GitTroubles.refuse(&why, .refused, "this is no file", path)
+  }
+  let bytes = w.bytes_of(&r, path, seen.kind == .link, &why) else { return false }
+  let id = r.store.write(.blob, bytes, &why) else { return false }
+  let mode = w.mode_of(&seen, before.mode)
+  let entry = stack(GitIndexes.Entry(
+    path = w.index.room.copy(path),
+    id = id,
+    mode = mode,
+    stat = GitIndexes.stat_of(&seen),
+    is_seen = true,
+  ))
+  w.index.put(&entry)
+  return not w.index.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+/// Has the index have all that is on the disk, but for what is ignored. The index is not written.
+export positional fn add_all(w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
+  let items = stack(Lists.List(GitWorktrees.Item))
+  let was = w.shows_all
+  w.shows_all = true
+  let is_right = w.find_changes(&r, &items, &why)
+  w.shows_all = was
+  if not is_right { return false }
+  for one in items.used() {
+    if Texts.ends_with(text = one.path, end = "/") {
+      return GitTroubles.refuse(&why, .not_supported, "another repository lies in this folder", one.path)
+    }
+    // A folder can have come in the place of a file.
+    if one.disk == .deleted {
+      w.index.remove(one.path)
+    } else if not add(&w, &r, one.path, &why) {
+      return false
+    }
+  }
+  return true
+}
+
+/// Writes the index to the disk.
+export positional fn store(w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
+  let lock = stack(GitFiles.Lock)
+  if not GitFiles.take(&lock, r.own("index"), &w.room, &why) { return false }
+  // A file that changed right behind the last look, in the same step of the clock, would look the same from now on.
+  let now = stack(Services.Seen)
+  let _ = FileSystem.look_at(lock.lock, false, &now, stack(SystemErrors.Failure))
+  let all = w.index.entries.used()
+  for i in 0..length(all) {
+    let own = &all[i]
+    if not w.index.is_in_doubt(&own, now.written) or own.stage != 0 { continue }
+    own.is_seen = false
+    if w.compare(&r, &own, stack(GitTroubles.Trouble)) == .modified { own.stat.size = 0 }
+  }
+  return w.index.write(&lock, &why)
+}
+
+/// Returns who commits, by the settings `user.name` and `user.email`, at so many [seconds] since 1970 on a clock that
+/// is [minutes] ahead of UTC.
+export positional fn identity_of(r: &Git.Repository, seconds: i64, minutes: i32, why: &GitTroubles.Trouble) -> [u8]? {
+  let name = clean(&r.room, r.config.get("user.name"))
+  let mail = clean(&r.room, r.config.get("user.email"))
+  if name == "" or mail == "" {
+    let _ = GitTroubles.refuse(&why, .refused, "nobody has said who commits: set user.name and user.email", "")
+    return none
+  }
+  let far = if minutes < 0 then u32(-i64(minutes)) else u32(minutes)
+  let zone = far / 60 % 100 * 100 + far % 60
+  let digits = stack([u8; Texts.longest_number])
+  return r.room.joined(stack([
+    name,
+    " <",
+    mail,
+    "> ",
+    r.room.decimal(max(seconds, 0)),
+    if minutes < 0 then " -" else " +",
+    Texts.padded(zone, 4, digits)
+  ]))
+}
+
+// The name without what would end it: Git leaves these out too.
+positional fn clean(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for c in Texts.trimmed(text) { if c != '<' and c != '>' and c != '\n' and c != '\0' { room.push(&to, c) } }
+  return to.used()
+}
+
+/// Returns [text] as the message of a commit: no blanks at the ends of its lines, no more than one empty line in a row,
+/// none at the start, and an end of line at the end.
+export positional fn message_of(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = text))
+  var has_gap = false
+  while r.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed_end(r.read_part('\n'))
+    if line == "" {
+      has_gap = to.count != 0
+      continue
+    }
+    if has_gap { room.push(&to, '\n') }
+    has_gap = false
+    room.push_all(&to, line)
+    room.push(&to, '\n')
+  }
+  return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  message_of(&room, "\n\na  \n\n\n b\t\n\n") == "a\n\n b\n"
+      and message_of(&room, " \n") == ""
+      and message_of(&room, "x") == "x\n"
+  clean(&room, " A <b>\n") == "A b"
+}
+
+/// Makes a commit of what the index has, behind the one that `HEAD` stands at and [others], and has the branch stand at
+/// it. Returns its name. [message] is taken as [message_of] does it. If nothing has changed, the kind is
+/// [GitTroubles.Kind.absent], unless there are [others] or it [may_be_empty].
+export positional fn commit(
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  message: [u8],
+  author: [u8],
+  committer: [u8],
+  others: [GitIds.Id],
+  may_be_empty: bool,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let words = message_of(&r.room, message)
+  if words == "" {
+    let _ = GitTroubles.refuse(&why, .refused, "the commit has no message", "")
+    return none
+  }
+  if r.config.is_on("commit.gpgsign", false) {
+    let _ = GitTroubles.refuse(&why, .not_supported, "the settings want commits signed, which this library cannot", "")
+    return none
+  }
+  let tree = GitTrees.write(&w.index, &r.store, &r.room, &why) else { return none }
+  let head = refs.resolve(&r, "HEAD", &why) else { return none }
+  let text = stack(Lists.List(u8))
+  let digits = stack([u8; GitIds.most_digits])
+  r.room.push_all(&text, "tree ")
+  r.room.push_all(&text, GitIds.digits(tree, r.naming, digits))
+  if not GitIds.is_nothing(head.id) {
+    let c = stack(GitObjects.Commit)
+    let before = stack(Lists.List(u8))
+    if not r.store.read_as(head.id, .commit, &before, &r.room, &why) { return none }
+    let is_same = c.parse(before.used(), r.naming) and c.tree == tree
+    if is_same and length(others) == 0 and not may_be_empty {
+      let _ = GitTroubles.refuse(&why, .absent, "nothing has changed since the last commit", "")
+      return none
+    }
+    put_parent(&r, &text, head.id)
+  }
+  for one in others { put_parent(&r, &text, one) }
+  for part in stack(["\nauthor ", author, "\ncommitter ", committer, "\n\n", words]) { r.room.push_all(&text, part) }
+  if r.room.short {
+    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    return none
+  }
+  let fault = GitObjects.fault_of(.commit, text.used(), r.naming)
+  if fault != "" {
+    let _ = GitTroubles.refuse(&why, .refused, fault, "")
+    return none
+  }
+  let id = r.store.write(.commit, text.used(), &why) else { return none }
+  let first = words[0..Texts.end_of_part(words, '\n')]
+  let what = if GitIds.is_nothing(head.id) then "commit (initial): "
+      else if length(others) != 0 then "commit (merge): "
+      else "commit: "
+  let note = GitRefs.Note(who = committer, what = r.room.joined(stack([what, first])))
+  let change = GitRefs.Change(name = head.name, before = head.id, after = id)
+  if head.name == "HEAD" {
+    if not refs.detach(&r, id, note, &why) { return none }
+  } else if not refs.change(&r, change, note, &why) {
+    return none
+  }
+  return id
+}
+
+positional fn put_parent(r: &Git.Repository, to: &Lists.List(u8), id: GitIds.Id) {
+  r.room.push_all(&to, "\nparent ")
+  r.room.push_all(&to, GitIds.digits(id, r.naming, stack([u8; GitIds.most_digits])))
+}

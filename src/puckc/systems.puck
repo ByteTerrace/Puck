@@ -185,7 +185,10 @@ const wholes: [Whole; Program] = [
     "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win src/std"
   ),
   system_memory = ("system-memory", "src/system/* src/system/memory/* src/std"),
-  net = ("net", "src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"),
+  net = (
+    "net",
+    "src/azure src/git src/github src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+  ),
   // The trials of `src/azure` in a page, and those of `src/system` there.
   net_page = (
     "net-page",
@@ -193,11 +196,11 @@ const wholes: [Whole; Program] = [
   ),
   tools = (
     "tools",
-    "tools src/puckc/repositories.puck src/host/letters.puck src/host/team.puck src/host/gates.puck src/host/faults.puck src/host/win src/compiler/files.puck src/compiler/form.puck src/compiler/grammar.puck src/compiler/kinds.puck src/compiler/purposes.puck src/compiler/said.puck src/compiler/words.puck src/std"
+    "tools src/git src/github src/net/native src/puckc/repositories.puck src/host/letters.puck src/host/team.puck src/host/gates.puck src/host/faults.puck src/host/win src/compiler/files.puck src/compiler/form.puck src/compiler/grammar.puck src/compiler/kinds.puck src/compiler/purposes.puck src/compiler/said.puck src/compiler/words.puck src/std"
   ),
   trials = (
     "trials",
-    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/edittrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/edittrials tests/gittrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/git src/github src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
   ),
   // Two worlds of one name are two programs.
   worlds = (

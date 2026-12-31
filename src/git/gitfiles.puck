@@ -1,0 +1,138 @@
+/// The small files of a repository: read whole into a list that is used again, and changed under the lock that every
+/// Git keeps to, a file `<name>.lock` beside them.
+module GitFiles
+import FileSystem
+import GitTroubles
+import Lists
+import Startup
+import Supplies
+import SystemErrors
+
+/// Has [to] hold the file at [path], and [slack] bytes more of room behind it. If it returns `false` because nothing is
+/// there, the kind is [GitTroubles.Kind.absent].
+export positional fn read(
+  path: [u8],
+  to: &Lists.List(u8),
+  slack: u32,
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  to.clear()
+  let file = stack(FileSystem.File)
+  if not FileSystem.open(&file, path, .reads, &disk) { return refused(&why, &disk, path) }
+  var is_right = read_open(&file, &to, slack, &room, &disk)
+  if room.short { is_right = false }
+  let _ = FileSystem.close(&file, stack(SystemErrors.Failure))
+  if is_right { return true }
+  return if room.short then GitTroubles.refuse(&why, .no_memory, "", path) else refused(&why, &disk, path)
+}
+
+positional fn read_open(
+  file: &FileSystem.File,
+  to: &Lists.List(u8),
+  slack: u32,
+  room: &Supplies.Supply,
+  disk: &SystemErrors.Failure,
+) -> bool {
+  let size = FileSystem.size_of(&file, &disk) else { return false }
+  room.reserve(&to, sat(size + slack))
+  let all = to.memory[0..size] else { return false }
+  let count = FileSystem.read_at(&file, 0, all, &disk) else { return false }
+  if count > length(to.memory) { return false }
+  to.count = u32(count)
+  return true
+}
+
+/// Says that the system refused [path], and `absent` if that is why.
+export positional fn refused(why: &GitTroubles.Trouble, disk: &SystemErrors.Failure, path: [u8]) -> bool {
+  if disk.kind == .absent or disk.kind == .is_no_folder {
+    return GitTroubles.refuse(&why, .absent, "there is no such file", path)
+  }
+  return GitTroubles.refuse_disk(&why, &disk)
+}
+
+/// A file that nobody else changes meanwhile. Between [take] and [replace] or [drop] stands `<path>.lock`, which no
+/// other Git goes past. If the program ends in between, it stays, as with Git, and somebody has to take it away.
+export struct Lock { path: [u8] = "" lock: [u8] = "" is_held: bool = false }
+
+/// Locks the file at [path], which need not be there. If another program has it, the kind is [GitTroubles.Kind.held].
+export positional fn take(l: &Lock, path: [u8], room: &Supplies.Supply, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  l.path = path
+  l.lock = room.joined(stack([path, ".lock"]))
+  l.is_held = false
+  if room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
+  let file = stack(FileSystem.File)
+  if not FileSystem.create_folders(folder_of(path), .visible, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  if not FileSystem.open(&file, l.lock, .creates, &disk) {
+    if disk.kind == .there_already {
+      return GitTroubles.refuse(&why, .held, "another program has locked this, or one ended before it was done", l.lock)
+    }
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  l.is_held = true
+  if not FileSystem.close(&file, &disk) {
+    l.drop()
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  return true
+}
+
+/// Does the same, and waits up to so many [milliseconds] for another program that has it.
+export positional fn take_in(
+  l: &Lock,
+  path: [u8],
+  milliseconds: u32,
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  var nap: u32 = 1
+  while true unbounded {
+    let own = stack(GitTroubles.Trouble)
+    if l.take(path, &room, &own) { return true }
+    if own.kind != .held or Startup.now() >= until {
+      why = own
+      return false
+    }
+    Startup.pause(milliseconds = nap)
+    nap = min(2 * nap, 16)
+  }
+  return false
+}
+
+/// Puts [bytes] in the place of what the locked file held, in one step, and gives the lock back, whatever comes.
+export positional fn replace(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  if not l.is_held { return GitTroubles.refuse(&why, .held, "this is not locked", l.path) }
+  let file = stack(FileSystem.File)
+  var is_right = FileSystem.open(&file, l.lock, .empties, &disk)
+  is_right = is_right and FileSystem.append(&file, bytes, &disk)
+  if is_right and lasts == .stored { is_right = FileSystem.store_file(&file, &disk) }
+  is_right = FileSystem.close(&file, if is_right then &disk else stack(SystemErrors.Failure)) and is_right
+  is_right = is_right and FileSystem.move(l.lock, l.path, lasts, .anything, &disk)
+  if is_right {
+    l.is_held = false
+    return true
+  }
+  l.drop()
+  return GitTroubles.refuse_disk(&why, &disk)
+}
+
+/// Gives the lock back and leaves the file as it was.
+export positional fn drop(l: &Lock) {
+  if l.is_held { let _ = FileSystem.remove(l.lock, stack(SystemErrors.Failure)) }
+  l.is_held = false
+}
+
+/// Returns the folder that [path] lies in, whose parts have a `/` between them.
+export positional fn folder_of(path: [u8]) -> [u8] {
+  for i in 0..length(path) {
+    let at = length(path) - 1 - i
+    if path[at] == '/' { return if at == 0 then "/" else path[0..at] }
+  }
+  return "."
+}
+
+example { folder_of("a/b/c") == "a/b" and folder_of("/a") == "/" and folder_of("a") == "." }

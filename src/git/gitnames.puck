@@ -1,0 +1,103 @@
+/// Which names a repository may give the files that it puts on a disk. A repository is made by strangers, and a name
+/// can be one that a system takes for something else: for the folder `.git` itself, whose files decide what Git does,
+/// for a device, or for a file in another folder.
+///
+/// What Windows and macOS take for `.git` is refused on every system, since a commit goes from one to the other. What
+/// only Windows cannot name is refused there alone.
+module GitNames
+import Paths
+import Texts
+import Views
+
+// The letters that the disks of macOS leave out as they compare names.
+const joiners: [[u8]; 16] = [
+  "\u{200C}",
+  "\u{200D}",
+  "\u{200E}",
+  "\u{200F}",
+  "\u{202A}",
+  "\u{202B}",
+  "\u{202C}",
+  "\u{202D}",
+  "\u{202E}",
+  "\u{206A}",
+  "\u{206B}",
+  "\u{206C}",
+  "\u{206D}",
+  "\u{206E}",
+  "\u{206F}",
+  "\u{FEFF}",
+]
+
+/// Returns whether a file or folder may be called [name] on a system with these [rules].
+export positional fn is_part(name: [u8], rules: Paths.Rules) -> bool {
+  if name == "" or name == "." or name == ".." { return false }
+  if any(for c in name { c == '/' or c == '\0' }) { return false }
+  if is_git(name) { return false }
+  if rules != .windows { return true }
+  return Paths.is_fit(name, rules)
+}
+
+/// Returns whether each part of [path] passes [is_part], and none is missing.
+export positional fn is_path(path: [u8], rules: Paths.Rules) -> bool {
+  let r = stack(Texts.Cursor(rest = path))
+  while true bound Views.most {
+    let has_more = Texts.end_of_part(r.rest, '/') < length(r.rest)
+    if not is_part(r.read_part('/'), rules) { return false }
+    if not has_more { return true }
+  }
+  return false
+}
+
+/// Returns whether some system takes [name] for `.git`: whatever the letters are, with letters that macOS does not see,
+/// with the short name that Windows makes for it, and with the ends that Windows cuts off.
+export positional fn is_git(name: [u8]) -> bool {
+  return is_called(name, ".git") or (ends_there(name, "git~1"))
+}
+
+/// Returns whether a link called [name] is to be refused, because Git reads the file with that name for what to do.
+export positional fn is_no_link(name: [u8]) -> bool { return is_called(name, ".gitmodules") }
+
+positional fn is_called(name: [u8], word: [u8]) -> bool {
+  if ends_there(name, word) { return true }
+  if not any(for c in name { c >= 128 }) { return false }
+  let r = stack(Texts.Cursor(rest = name))
+  var at: u64 = 0
+  while r.rest != "" bound Views.most {
+    if any(for joiner in joiners { r.consume_prefix(joiner) }) { continue }
+    if at >= length(word) or Texts.lowercase(c = r.rest[0] else 0) != word[at] { return false }
+    at = at + 1
+    r.rest = r.rest[1..] else ""
+  }
+  return at == length(word)
+}
+
+// Whether [name] is [word], and behind it only what Windows cuts off: spaces and points up to the end, up to a `:`,
+// behind which a stream of a file is named, or up to a `\`.
+positional fn ends_there(name: [u8], word: [u8]) -> bool {
+  let front = name[0..length(word)] else { return false }
+  if not Texts.is_same_word(a = front, b = word) { return false }
+  for c in name[length(word)..] {
+    if c == ':' or c == '\\' { return true }
+    if c != ' ' and c != '.' { return false }
+  }
+  return true
+}
+
+example {
+  is_part("a", .linux) and is_part(".gitignore", .linux) and is_part("a:b", .linux) and is_part("con\\x", .linux)
+  is_part(".git2", .linux) and is_part("git", .linux) and is_part("..a", .linux) and is_part("git~2", .linux)
+  not is_part("", .linux) and not is_part(".", .linux) and not is_part("..", .linux) and not is_part("a/b", .linux)
+  not is_part(".git", .linux) and not is_part(".GIT", .linux) and not is_part("GIT~1", .linux)
+  not is_part(".git ", .linux) and not is_part(".git. .", .linux) and not is_part(".git::$INDEX_ALLOCATION", .linux)
+  not is_part(".git\\config", .linux) and not is_part(".g\u{200C}it", .linux) and not is_part("\u{FEFF}.Git", .linux)
+  is_part(".g\u{200C}itx", .linux) and is_part("ä.git", .linux)
+  not is_part("con", .windows) and not is_part("a:b", .windows) and not is_part("a.", .windows)
+  not is_part("a\\b", .windows) and is_part("a b", .windows)
+}
+
+example {
+  is_path("a/b/.c", .linux) and not is_path("a//b", .linux) and not is_path("/a", .linux) and not is_path("a/", .linux)
+  not is_path("a/.git/config", .linux) and not is_path("../a", .linux) and not is_path("", .linux)
+  is_no_link(".gitmodules") and is_no_link(".GITMODULES") and not is_no_link(".gitignore")
+}

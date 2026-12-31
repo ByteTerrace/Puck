@@ -1,0 +1,236 @@
+/// Works in repositories on the disk, in each form that they can have. See the README.
+raw module GitTrials takes Program, Console, Environment, Heaps, FileSystem, Memory
+import Console
+import Environment
+import FileSystem
+import Git
+import GitCommits
+import GitHistory
+import GitIds
+import GitRefs
+import GitRevisions
+import GitSides
+import GitTroubles
+import GitWorktrees
+import Heaps
+import Lists
+import Memory
+import Program
+import Supplies
+import SystemErrors
+
+const who = "Ada <ada@example.org> 1700000000 -0530"
+
+struct Run without == {
+  top: [u8] = ""
+  room: Supplies.Supply
+  r: Git.Repository
+  refs: GitRefs.Refs
+  held: u32 = 0
+  failed: u32 = 0
+  said: Lists.List(u8)
+}
+
+positional fn note(what: [u8]) -> GitRefs.Note { return GitRefs.Note(who = who, what = what) }
+
+positional fn holds(t: &Run, what: [u8], is_so: bool) {
+  if is_so {
+    t.held = sat(t.held + 1)
+    return
+  }
+  t.failed = sat(t.failed + 1)
+  t.room.push_all(&t.said, "did not hold: ")
+  t.room.push_all(&t.said, what)
+  t.room.push_all(&t.said, "\n")
+}
+
+positional fn goes(t: &Run, what: [u8], is_done: bool, why: &GitTroubles.Trouble) {
+  let words = GitTroubles.said_of(&why, t.r.naming, stack([u8; GitTroubles.longest]))
+  t.holds(if is_done then what else t.room.joined(stack([what, ": ", words])), is_done)
+  why = GitTroubles.Trouble()
+}
+
+positional fn is_refused(t: &Run, what: [u8], is_done: bool, kind: GitTroubles.Kind, why: &GitTroubles.Trouble) {
+  t.holds(what, not is_done and why.kind == kind)
+  why = GitTroubles.Trouble()
+}
+
+positional fn path(t: &Run, name: [u8]) -> [u8] { return t.room.joined(stack([t.top, "/", name])) }
+
+positional fn put(t: &Run, name: [u8], text: [u8]) {
+  let _ = FileSystem.write(t.path(name), text, .visible, FileSystem.How(), stack(SystemErrors.Failure))
+}
+
+positional fn is_there(t: &Run, name: [u8]) -> bool {
+  let kind = FileSystem.kind_of(t.path(name), stack(SystemErrors.Failure)) else { return false }
+  return kind != .absent
+}
+
+// Commits all files of the first worktree.
+positional fn commit(t: &Run, what: [u8], from: &Memory.Source) -> GitIds.Id {
+  let w = stack(GitWorktrees.Worktree)
+  let why = stack(GitTroubles.Trouble)
+  if not w.open(&t.r, &from, &why) or not GitCommits.add_all(&w, &t.r, &why) { return GitIds.Id() }
+  return GitCommits.commit(&w, &t.r, &t.refs, what, who, who, [], false, &why) else GitIds.Id()
+}
+
+positional fn work(t: &Run, shape: Git.Shape, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("a new repository", t.r.create(t.path("one"), shape, Git.User(), &from, &why), &why)
+  t.refs.open(&from)
+  t.put("one/a", "1\n")
+  let first = t.commit("first", &from)
+  t.put("one/b/c", "2\n")
+  let second = t.commit("second", &from)
+  t.put("one/a", "3\n")
+  let third = t.commit("third", &from)
+  t.holds("three commits", not any(for it in stack([first, second, third]) { GitIds.is_nothing(it) }))
+  t.references(first, third)
+  t.sides(second, third, &from)
+  t.cut(first, second, third, &from)
+  t.refs.close()
+  t.r.close()
+}
+
+positional fn references(t: &Run, first: GitIds.Id, third: GitIds.Id) {
+  let why = stack(GitTroubles.Trouble)
+  let all = stack(Lists.List(GitRefs.Change))
+  for i in 0..300 {
+    let name = t.room.joined(stack(["refs/heads/many/", t.room.decimal(i)]))
+    t.room.push(&all, GitRefs.Change(name = name, after = first))
+  }
+  let count = t.refs.change_all(&t.r, all.used(), note("made"), &why)
+  t.goes("300 references at once", count == 300, &why)
+  let there = stack(Lists.List(GitRefs.Ref))
+  let is_read = t.refs.list(&t.r, "refs/heads/many/", &there, &why)
+  t.goes(
+    "they are there",
+    is_read and there.count == 300 and all(for it in there.used() { it.id.number == first.number }),
+    &why,
+  )
+  for i in 0..300 {
+    if i % 3 == 0 { continue }
+    let name = t.room.joined(stack(["refs/heads/many/", t.room.decimal(i)]))
+    if not t.refs.change(&t.r, GitRefs.Change(name = name, before = first), note("gone"), &why) { break }
+  }
+  t.goes("two of three go", why.kind == .none, &why)
+  t.goes("a tidy repository", t.refs.tidy(&t.r, &why), &why)
+  t.refs.refresh()
+  there.clear()
+  t.goes("100 are left", t.refs.list(&t.r, "refs/heads/many/", &there, &why) and there.count == 100, &why)
+
+  let main = "refs/heads/main"
+  let late = GitRefs.Change(name = main, before = first, after = first)
+  t.is_refused("a change that comes too late", t.refs.change(&t.r, late, note("late"), &why), .changed, &why)
+  let under = GitRefs.Change(name = "refs/heads/main/under", after = first)
+  t.is_refused("a reference below another", t.refs.change(&t.r, under, note("under"), &why), .refused, &why)
+  let above = GitRefs.Change(name = "refs/heads/many", after = first)
+  t.is_refused("a reference above others", t.refs.change(&t.r, above, note("above"), &why), .refused, &why)
+  let bad = GitRefs.Change(name = "refs/heads/a..b", after = first)
+  t.is_refused("a bad name", t.refs.change(&t.r, bad, note("bad"), &why), .refused, &why)
+
+  let lines = stack(Lists.List(GitRefs.Line))
+  t.goes("a log", t.refs.read_log(&t.r, main, &lines, &why) and lines.count == 3, &why)
+  let last = lines.used()[0] else GitRefs.Line()
+  t.holds(
+    "its last line",
+    last.after.number == third.number and last.what == "commit: third" and last.who.name == "Ada",
+  )
+  t.holds("its time and place", last.who.time == 1700000000 and last.who.zone == -330)
+}
+
+positional fn sides(t: &Run, second: GitIds.Id, third: GitIds.Id, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let new = GitRefs.Note(who = who, what = "worktree: added")
+  let a = stack(GitSides.Added(top = t.path("side"), branch = "side", is_new = true, start = second))
+  t.goes("a worktree", GitSides.add(&a, &t.r, &t.refs, new, Git.User(), &from, &why), &why)
+  t.holds("with its files", a.written == 2 and t.is_there("side/b/c"))
+  let again = stack(GitSides.Added(top = t.path("again"), branch = "side"))
+  t.is_refused(
+    "a branch that is checked out",
+    GitSides.add(&again, &t.r, &t.refs, new, Git.User(), &from, &why),
+    .refused,
+    &why,
+  )
+  t.holds("nothing is left of that", not t.is_there("again"))
+  let alone = stack(GitSides.Added(top = t.path("deep/alone"), start = third))
+  t.goes("one without a branch", GitSides.add(&alone, &t.r, &t.refs, new, Git.User(), &from, &why), &why)
+  let all = stack(Lists.List(GitSides.Side))
+  t.goes("three worktrees", GitSides.list(&t.r, &t.refs, &all, &why) and all.count == 3, &why)
+  t.holds(
+    "where they stand",
+    any(for it in all.used() { it.branch == "refs/heads/side" and it.head.number == second.number }),
+  )
+  t.holds("and the other", any(for it in all.used() { it.branch == "" and it.head.number == third.number }))
+  t.put("side/new", "x")
+  let side = t.path("side")
+  t.is_refused(
+    "one with a new file stays",
+    GitSides.remove(&t.r, &t.refs, side, false, Git.User(), &from, &why),
+    .refused,
+    &why,
+  )
+  t.goes("unless it is forced", GitSides.remove(&t.r, &t.refs, side, true, Git.User(), &from, &why), &why)
+  t.holds("then it is gone", not t.is_there("side") and not t.is_there("one/.git/worktrees/side"))
+  let one = t.path("deep/alone")
+  t.goes("a clean one goes", GitSides.remove(&t.r, &t.refs, one, false, Git.User(), &from, &why), &why)
+  let first = t.path("one")
+  t.is_refused("the first stays", GitSides.remove(&t.r, &t.refs, first, true, Git.User(), &from, &why), .refused, &why)
+}
+
+// A history that is cut ends there for all who walk it, whether the parent is here or not.
+positional fn cut(t: &Run, first: GitIds.Id, second: GitIds.Id, third: GitIds.Id, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("a cut", t.r.set_shallow(stack([second]), &why), &why)
+  let h = stack(GitHistory.History)
+  h.open(&from)
+  t.goes("a walk", h.add(&t.r.store, third, false, &why), &why)
+  t.holds("from the last commit", h.next(&t.r.store, &why) and h.id.number == third.number)
+  t.holds("to the one at the cut", h.next(&t.r.store, &why) and h.id.number == second.number)
+  t.holds("and no further", not h.next(&t.r.store, &why) and why.kind == .none)
+  t.holds("no name leads there", GitRevisions.resolve(&t.refs, &t.r, "HEAD~2", &why) == none)
+  why = GitTroubles.Trouble()
+  t.goes("a cut that is gone", t.r.set_shallow([], &why), &why)
+  let back = GitRevisions.resolve(&t.refs, &t.r, "HEAD~2", &why) else GitIds.Id()
+  t.holds("and all is there again", back.number == first.number)
+}
+
+const stack_bytes: u64 = 8 << 20
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = stack_bytes) }
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let disk = stack(SystemErrors.Failure)
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.open(start, &disk) or not p.environment.arguments(&p.room, &words, &disk) { return p.end(2) }
+  let folder = (words.used()[0] else Environment.Argument()).text
+  let top = p.environment.whole_path(folder, &p.room, &disk) else ""
+  if folder == "" or top == "" or not FileSystem.create_folder(top, &disk) {
+    Console.write_error("gittrials <a folder that is not there yet>\n")
+    return p.end(2)
+  }
+  let heap = stack(Heaps.Heap)
+  heap.open(by = &p.system)
+  let t = stack(Run)
+  t.room.open(&heap.source)
+  for form in 0..2 {
+    for naming in 0..2 {
+      let shape = Git.Shape(
+        naming = if naming == 0 then .sha1 else .sha256,
+        form = if form == 0 then .files else .tables,
+      )
+      t.top = p.room.joined(stack([
+        top, if form == 0 then "/files-" else "/tables-", if naming == 0 then "sha1" else "sha256"
+      ]))
+      let _ = FileSystem.create_folder(t.top, &disk)
+      t.work(shape, &heap.source)
+    }
+  }
+  t.room.push_all(&t.said, t.room.decimal(t.held))
+  t.room.push_all(&t.said, " held, ")
+  t.room.push_all(&t.said, t.room.decimal(t.failed))
+  t.room.push_all(&t.said, " did not\n")
+  Console.write(t.said.used())
+  return p.end(if t.failed == 0 and not t.room.short then 0 else 1)
+}

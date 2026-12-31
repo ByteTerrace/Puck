@@ -1,0 +1,648 @@
+/// One file of the form `reftable`, in which a repository keeps its references and their logs
+/// ([reftable](https://git-scm.com/docs/reftable)). Such a table never changes: it is made once, whole, and then read
+/// in any place without the rest.
+///
+///     let by = stack(GitTables.Reader)
+///     let c = stack(GitTables.Cursor)
+///     by.room.open(&source)
+///     if t.seek(&c, GitTables.refs, "refs/heads/", &by, &why) { while t.next(&c, &by, &why) { ... c.key.used() } }
+///
+///     m.begin(naming, 1, 1, GitTables.How())
+///     if m.add(GitTables.refs, name, GitTables.one_name, 1, bytes, &why) and m.finish(&why) { ... m.bytes.used() }
+///
+/// A table has rows in the order of their keys, first the references and then the logs, in blocks that a search goes to
+/// at once. The keys of a block leave out what they share with the one before. Of the parts that the form allows, a
+/// [Maker] leaves out the search from an object to its references, which no reader needs.
+module GitTables
+import Arenas
+import Crcs
+import Deflates
+import FileSystem
+import GitIds
+import GitTroubles
+import Inflates
+import Lists
+import Memory
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+/// The two parts of a table that rows come from, by the letters of their blocks.
+export const refs: u8 = 'r'
+export const logs: u8 = 'g'
+const steps: u8 = 'i'
+
+/// What a row is: something that is gone, which hides the same key in older tables, or, of a reference, its object, or
+/// that and what a tag leads to at last, or the name of another reference. A row of a log is [gone] or [one_name].
+export const gone: u8 = 0
+export const one_name: u8 = 1
+export const two_names: u8 = 2
+export const a_reference: u8 = 3
+
+const magic: u32 = 0x52454654          // "REFT"
+const sha1_sign: u32 = 0x73686131
+const sha256_sign: u32 = 0x73323536
+/// No block says that it is longer, since it has three bytes for that.
+export const most_block: u32 = (1 << 24) - 1
+// How deep an index can lie in others. Each level has at least two entries for one above.
+const most_levels: u32 = 32
+
+positional fn head_of(naming: GitIds.Naming) -> u32 in 24..=28 { return if naming == .sha1 then 24 else 28 }
+
+positional fn big(bytes: [u8], at: u64, count: u32) -> u64 {
+  var number: u64 = 0
+  for k in 0..count { number = (number << 8) | (bytes[at + k] else 0) }
+  return number
+}
+
+// Where a number of the form that `reftable` and packs share ends, and what it is.
+struct Number { value: u64 = 0 end: u64 = 0 }
+
+positional fn number_at(bytes: [u8], at: u64) -> Number? {
+  var value: u64 = 0
+  for k in 0..10 {
+    let c = bytes[at + k] else { return none }
+    if k != 0 {
+      if value >= 1 << 56 { return none }
+      value = (value + 1) << 7
+    }
+    value = value | (c & 127)
+    if c < 128 { return Number(value = value, end = at + k + 1) }
+  }
+  return none
+}
+
+/// Puts [number] behind [to], in the form that `reftable` and packs share.
+export positional fn put_number(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
+  let all = stack([u8; 10])
+  var at: u64 = 9
+  var rest = number
+  all[at] = wrap(u8(rest & 127))
+  while rest >= 128 and at != 0 bound 10 {
+    rest = (rest >> 7) - 1
+    at -= 1
+    all[at] = wrap(u8(rest & 127)) | 128
+  }
+  room.push_all(&to, all[at..])
+}
+
+/// Takes such a number from the front of [bytes].
+export positional fn take_number(bytes: &Texts.Cursor) -> u64? {
+  let own = number_at(bytes.rest, 0) else { return none }
+  bytes.rest = bytes.rest[own.end..] else ""
+  return own.value
+}
+
+/// Takes a text with its length before it from the front of [bytes].
+export positional fn take_text(bytes: &Texts.Cursor) -> [u8]? {
+  let count = take_number(&bytes) else { return none }
+  return bytes.read_bytes(count)
+}
+
+/// Puts [text] behind [to], with its length before it.
+export positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  put_number(&room, &to, length(text))
+  room.push_all(&to, text)
+}
+
+property(number: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  put_number(&r, &to, number >> 8)
+  put_text(&r, &to, "ab")
+  let c = stack(Texts.Cursor(rest = to.used()))
+  take_number(&c) == number >> 8 and take_text(&c) == "ab" and c.rest == "" and take_number(&c) == none
+}
+
+// ---- Reading
+
+/// A table that is open. Close it once.
+export struct Table {
+  /// What the list of the tables calls it.
+  name: [u8] = ""
+  size: u64 = 0
+  /// Each change of a repository has a number. The table has those from [first] to [last].
+  first: u64 = 0
+  last: u64 = 0
+  file: FileSystem.File = FileSystem.File()
+  is_sha256: bool = false
+  block: u32 = 0           // Where each block of references and of an index begins, or 0 if one follows the other.
+  end: u64 = 0             // Behind the last block.
+  has_refs: bool = false
+  has_logs: bool = false
+  refs_index: u64 = 0
+  logs_at: u64 = 0
+  logs_index: u64 = 0
+}
+
+positional fn naming_of(t: &Table) -> GitIds.Naming { return if t.is_sha256 then .sha256 else .sha1 }
+
+/// Opens the table at [path], which the list calls [name].
+export positional fn open(t: &Table, path: [u8], name: [u8], naming: GitIds.Naming, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  t = Table(name = name, is_sha256 = naming == .sha256)
+  if not FileSystem.open(&t.file, path, .reads, &disk) {
+    if disk.kind == .absent { return GitTroubles.refuse(&why, .absent, "there is no such table", path) }
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  if t.read_ends(&disk) { return true }
+  t.close()
+  if disk.code != 0 { return GitTroubles.refuse_disk(&why, &disk) }
+  return GitTroubles.refuse(&why, .damaged, "a table of references is damaged", path)
+}
+
+/// Closes [t].
+export positional fn close(t: &Table) { let _ = FileSystem.close(&t.file, stack(SystemErrors.Failure)) }
+
+// Reads the head and the foot, which say where all else lies.
+positional fn read_ends(t: &Table, disk: &SystemErrors.Failure) -> bool {
+  let head = head_of(naming_of(&t))
+  let foot = head + 44
+  let front = stack([u8; 29])
+  let back = stack([u8; 72])
+  t.size = FileSystem.size_of(&t.file, &disk) else { return false }
+  if t.size < head + foot { return false }
+  t.end = t.size - foot
+  let had = FileSystem.read_at(&t.file, 0, &front[0..=head], &disk) else { return false }
+  let got = FileSystem.read_at(&t.file, t.end, &back[0..foot], &disk) else { return false }
+  if had != head + 1 or got != foot or not Views.equals(a = front[0..head], b = back[0..head]) { return false }
+  let is_new = t.is_sha256
+  if big(front, 0, 4) != magic or front[4] != (if is_new then 2 else 1) { return false }
+  if is_new and big(front, 24, 4) != sha256_sign { return false }
+  if big(back, foot - 4, 4) != Crcs.of(data = back[0..foot - 4], kind = .crc32) { return false }
+  t.block = u32(big(front, 5, 3) & most_block)
+  t.first = big(front, 8, 8)
+  t.last = big(front, 16, 8)
+  t.refs_index = big(back, head, 8)
+  t.logs_at = big(back, head + 24, 8)
+  t.logs_index = big(back, head + 32, 8)
+  t.has_refs = front[head] == refs and t.end > head
+  t.has_logs = t.logs_at != 0 or (front[head] == logs and t.end > head)
+  return t.first <= t.last and max(t.refs_index, t.logs_at, t.logs_index) <= t.end
+}
+
+/// What tables are read with. Give it memory with [Supplies.open] of its [room].
+export struct Reader without == {
+  room: Supplies.Supply
+  unpacker: Inflates.Unpacker
+  packed: Lists.List(u8)
+}
+
+/// A place in a table, and the row that lies there.
+export struct Cursor {
+  key: Lists.List(u8)
+  kind: u8 = 0
+  /// Of a reference, the number of its change.
+  change: u64 = 0
+  /// What follows the key and the kind, until the next row is read.
+  value: [u8] = ""
+  part: u8 = 0
+  bytes: Lists.List(u8)          // The block, that of a log unpacked.
+  at: u64 = 0                    // Where the block begins in the file, and the one behind it.
+  behind: u64 = 0
+  place: u64 = 0                 // Of the next row in the block.
+  rows_end: u64 = 0
+  is_loaded: bool = false
+  is_waiting: bool = false       // Whether the row was read already, and [next] has to tell it.
+  is_over: bool = false
+}
+
+/// Has [c] read its block again, since it is to go through another table now.
+export positional fn forget(c: &Cursor) { c.is_loaded = false }
+
+positional fn damaged(t: &Table, why: &GitTroubles.Trouble) -> bool {
+  return GitTroubles.refuse(&why, .damaged, "a table of references is damaged", t.name)
+}
+
+// Takes in the block that begins at [at], if it is one of [part]. If not, the cursor is over.
+positional fn load_block(t: &Table, c: &Cursor, part: u8, at: u64, by: &Reader, why: &GitTroubles.Trouble) -> bool {
+  let head: u64 = if at == 0 then head_of(naming_of(&t)) else 0
+  let start = head + 4
+  c.is_waiting = false
+  c.is_over = false
+  if c.is_loaded and c.part == part and c.at == at {
+    c.place = start
+    c.key.clear()
+    return true
+  }
+  c.is_loaded = false
+  c.place = 0
+  c.rows_end = 0
+  if at >= t.end or t.end - at < start {
+    c.is_over = true
+    return true
+  }
+  let left = t.end - at
+  let disk = stack(SystemErrors.Failure)
+  c.bytes.clear()
+  if not read_more(&t, &c.bytes, at, min(left, u64(max(t.block, 4096)) + 1), &by, &why) { return false }
+  let letter = c.bytes.used()[head] else 0
+  if letter != part {
+    c.is_over = true
+    return letter == refs or letter == logs or letter == steps or letter == 'o' or letter == 0 or damaged(&t, &why)
+  }
+  let count = big(c.bytes.used(), head + 1, 3)
+  if count < start + 2 { return damaged(&t, &why) }
+  if part == logs {
+    // The length is that of the rows before they were packed, which hardly makes them longer.
+    let most = min(left, count + count / 8 + 1024)
+    if not read_more(&t, &c.bytes, at, most, &by, &why) { return false }
+    by.packed.clear()
+    by.room.push_all(&by.packed, c.bytes.used())
+    by.room.reserve(&c.bytes, sat(count + Inflates.slack_behind))
+    if by.room.short { return GitTroubles.refuse(&why, .no_memory, "", t.name) }
+    let from = by.packed.used()[start..] else { return damaged(&t, &why) }
+    let to = &c.bytes.memory[start..count] else { return damaged(&t, &why) }
+    let done = by.unpacker.unpack(from, &to)
+    if done.is != .whole or done.count != count - start { return damaged(&t, &why) }
+    if count > length(c.bytes.memory) { return damaged(&t, &why) }
+    c.bytes.count = u32(count)
+    c.behind = sat(at + start + done.taken)
+  } else {
+    if count > left { return damaged(&t, &why) }
+    if not read_more(&t, &c.bytes, at, count, &by, &why) { return false }
+    // Zeros fill it up to where the next one begins, unless that follows at once.
+    let is_close = t.block == 0 or (count < t.block and (c.bytes.used()[count] else 0) != 0)
+    c.behind = sat(at + (if is_close then count else max(count, t.block)))
+  }
+  let marks = big(c.bytes.used(), count - 2, 2)
+  if marks == 0 or 3 * marks + 2 > count - start { return damaged(&t, &why) }
+  c.rows_end = count - 2 - 3 * marks
+  c.bytes.truncate(count)
+  c.at = at
+  c.part = part
+  c.place = start
+  c.key.clear()
+  c.is_loaded = true
+  return true
+}
+
+// Has [to] hold the first [count] bytes from [at] on, of which some can be there.
+positional fn read_more(
+  t: &Table,
+  to: &Lists.List(u8),
+  at: u64,
+  count: u64,
+  by: &Reader,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let had = to.count
+  if count <= had { return true }
+  let disk = stack(SystemErrors.Failure)
+  by.room.reserve(&to, sat(count + Inflates.slack_behind))
+  let rest = &to.memory[had..count] else { return GitTroubles.refuse(&why, .no_memory, "", t.name) }
+  let got = FileSystem.read_at(&t.file, at + had, &rest, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
+  if got != count - had or count > length(to.memory) { return damaged(&t, &why) }
+  to.count = u32(count)
+  return true
+}
+
+// Reads the row at the place of [c], which is in its block.
+positional fn read_row(t: &Table, c: &Cursor, by: &Reader, why: &GitTroubles.Trouble) -> bool {
+  let rows = c.bytes.used()[0..c.rows_end] else { return damaged(&t, &why) }
+  let shared = number_at(rows, c.place) else { return damaged(&t, &why) }
+  let own = number_at(rows, shared.end) else { return damaged(&t, &why) }
+  let r = stack(Texts.Cursor(rest = rows[own.end..] else ""))
+  let more = r.read_bytes(own.value >> 3) else { return damaged(&t, &why) }
+  let last = c.key.used()[shared.value..] else { return damaged(&t, &why) }
+  // Rows that go back would have a reader miss some.
+  if not Views.is_less(a = last, b = more) { return damaged(&t, &why) }
+  c.key.truncate(shared.value)
+  by.room.push_all(&c.key, more)
+  if by.room.short { return GitTroubles.refuse(&why, .no_memory, "", t.name) }
+  c.kind = wrap(u8(own.value & 7))
+  if c.part == refs {
+    let step = take_number(&r) else { return damaged(&t, &why) }
+    c.change = sat(t.first + step)
+  }
+  let behind_key = r.rest
+  let name = u64(GitIds.bytes_of(naming_of(&t)))
+  if c.part == steps {
+    let _ = take_number(&r) else { return damaged(&t, &why) }
+  } else if c.kind == gone {
+  } else if c.part == refs and c.kind == a_reference {
+    let _ = take_text(&r) else { return damaged(&t, &why) }
+  } else {
+    let is_known = c.kind == one_name or (c.kind == two_names and c.part == refs)
+    let count = if c.part == logs or c.kind == two_names then 2 * name else name
+    if not is_known or r.read_bytes(count) == none { return damaged(&t, &why) }
+    if c.part == logs {
+      let is_whole = take_text(&r) != none and take_text(&r) != none and take_number(&r) != none
+      if not is_whole or r.read_bytes(2) == none or take_text(&r) == none { return damaged(&t, &why) }
+    }
+  }
+  c.value = behind_key[0..length(behind_key) - length(r.rest)] else ""
+  c.place = sat(c.rows_end - length(r.rest))
+  return true
+}
+
+/// Goes to the next row. Returns `false` behind the last one of the part, and if something is wrong, which [why] says.
+export positional fn next(t: &Table, c: &Cursor, by: &Reader, why: &GitTroubles.Trouble) -> bool {
+  if c.is_waiting {
+    c.is_waiting = false
+    return true
+  }
+  while not c.is_over and c.place >= c.rows_end bound greatest(u32) {
+    // A block that takes no room would never end.
+    if c.behind <= c.at { return damaged(&t, &why) }
+    if not t.load_block(&c, c.part, c.behind, &by, &why) { return false }
+  }
+  return not c.is_over and t.read_row(&c, &by, &why)
+}
+
+/// Goes before the first row of [part], [refs] or [logs], whose key is not before [key], so that [next] tells it.
+/// Returns `false` only if something is wrong.
+export positional fn seek(t: &Table, c: &Cursor, part: u8, key: [u8], by: &Reader, why: &GitTroubles.Trouble) -> bool {
+  c.is_waiting = false
+  c.is_over = not (if part == refs then t.has_refs else t.has_logs)
+  if c.is_over { return true }
+  var at = if part == refs then 0 else t.logs_at
+  var index = if part == refs then t.refs_index else t.logs_index
+  for _ in 0..most_levels {
+    if index == 0 { break }
+    if not t.go_to(&c, steps, index, key, &by, &why) { return false }
+    if c.is_over { return true }
+    let step = number_at(c.value, 0) else { return damaged(&t, &why) }
+    at = step.value
+    // Each index lies behind what it leads to, so this comes to an end.
+    if at >= index { return damaged(&t, &why) }
+    let letter = stack([u8; 1])
+    let disk = stack(SystemErrors.Failure)
+    let place = if at == 0 then u64(head_of(naming_of(&t))) else at
+    let _ = FileSystem.read_at(&t.file, place, letter, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
+    index = if letter[0] == steps then at else 0
+  }
+  return t.go_to(&c, part, at, key, &by, &why)
+}
+
+// The same from the block at [at] on, whose part is [part].
+positional fn go_to(
+  t: &Table,
+  c: &Cursor,
+  part: u8,
+  at: u64,
+  key: [u8],
+  by: &Reader,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not t.load_block(&c, part, at, &by, &why) { return false }
+  while not c.is_over bound greatest(u32) {
+    if not t.skip_to_mark(&c, key, &by, &why) { return false }
+    while c.place < c.rows_end bound most_block {
+      if not t.read_row(&c, &by, &why) { return false }
+      if not Views.is_less(a = c.key.used(), b = key) {
+        c.is_waiting = true
+        return true
+      }
+    }
+    if c.behind <= c.at { return damaged(&t, &why) }
+    if not t.load_block(&c, part, c.behind, &by, &why) { return false }
+  }
+  return true
+}
+
+// Some rows of a block have their whole key, and the block says at its end where. This goes to the last of those whose
+// key is before [key].
+positional fn skip_to_mark(t: &Table, c: &Cursor, key: [u8], by: &Reader, why: &GitTroubles.Trouble) -> bool {
+  let all = c.bytes.used()
+  var low: u64 = 0
+  var high = (length(all) - 2 - min(c.rows_end, length(all) - 2)) / 3
+  while low < high bound 1 << 16 {
+    let middle = low + (high - low) / 2
+    let place = big(all, c.rows_end + 3 * middle, 3)
+    let shared = number_at(all, place) else { return damaged(&t, &why) }
+    let own = number_at(all, shared.end) else { return damaged(&t, &why) }
+    let whole = all[own.end..own.end + (own.value >> 3)] else { return damaged(&t, &why) }
+    if shared.value != 0 or place >= c.rows_end { return damaged(&t, &why) }
+    if Views.is_less(a = whole, b = key) { low = middle + 1 } else { high = middle }
+  }
+  if low != 0 { c.place = big(all, c.rows_end + 3 * (low - 1), 3) }
+  c.key.clear()
+  return true
+}
+
+// ---- Making
+
+/// How a table is made.
+export struct How {
+  /// The bytes of a block, in which each row has to go.
+  block: u32 in 512..=most_block = 4096
+  /// After so many rows one has its whole key.
+  interval: u32 in 1..=65535 = 16
+}
+
+/// Where the last key of a block lies in [Maker.keys], and where the block begins.
+export struct Step { from: u32 = 0 count: u32 = 0 at: u64 = 0 }
+
+/// What makes tables, one after the other. [open_maker] gives it memory, and each table begins with [begin].
+export struct Maker {
+  /// The table, once it is finished.
+  bytes: Lists.List(u8)
+  /// Whether it has any rows. One without is not worth a file.
+  has_rows: bool = false
+  room: Supplies.Supply
+  how: How = How()
+  naming: GitIds.Naming = .sha1
+  first: u64
+  last: u64
+  part: u8                       // The part that is being made, or 0.
+  is_open: bool                  // Whether a block is.
+  start: u32                     // Where that begins.
+  gap: u32                       // Zeros that go before the next block, if that is none of a log.
+  rows: u32
+  key: Lists.List(u8)
+  own: Lists.List(u8)
+  marks: Lists.List(u32)
+  steps: Lists.List(Step)        // The last key of each block, and where it begins.
+  keys: Lists.List(u8)
+  next_steps: Lists.List(Step)
+  next_keys: Lists.List(u8)
+  packed: Lists.List(u8)
+  packer: Deflates.Packer
+  refs_index: u64
+  logs_at: u64
+  logs_index: u64
+}
+
+/// Gives [m] memory from [from].
+export positional fn open_maker(m: &Maker, from: &Memory.Source) { m.room.open(&from) }
+
+/// Has [m] make a table with the changes from [first] to [last]. The memory of an earlier one serves again.
+export positional fn begin(m: &Maker, naming: GitIds.Naming, first: u64, last: u64, how: How) {
+  m.naming = naming
+  m.first = first
+  m.last = last
+  m.how = how
+  m.bytes.clear()
+  m.has_rows = false
+  m.part = 0
+  m.is_open = false
+  m.gap = 0
+  m.steps.clear()
+  m.keys.clear()
+  m.key.clear()
+  m.refs_index = 0
+  m.logs_at = 0
+  m.logs_index = 0
+  m.put_head()
+}
+
+positional fn put_big(m: &Maker, number: u64, count: u32 in 1..=8) {
+  for k in 0..count { m.room.push(&m.bytes, wrap(u8(number >> (8 * (count - 1 - k))))) }
+}
+
+positional fn put_head(m: &Maker) {
+  m.put_big(magic, 4)
+  m.put_big(if m.naming == .sha1 then 1 else 2, 1)
+  m.put_big(m.how.block, 3)
+  m.put_big(m.first, 8)
+  m.put_big(m.last, 8)
+  if m.naming == .sha256 { m.put_big(sha256_sign, 4) }
+}
+
+/// Adds a row to [part], behind all that are there: [refs] come before [logs], and each key is behind the last one. A
+/// [value] begins behind the number of the change, which is [change] for a reference and part of the key for a log.
+export positional fn add(
+  m: &Maker,
+  part: u8,
+  key: [u8],
+  kind: u8,
+  change: u64,
+  value: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if m.part != part {
+    if m.part != 0 and not m.end_part(&why) { return false }
+    m.part = part
+    m.key.clear()
+  } else if not Views.is_less(a = m.key.used(), b = key) {
+    return GitTroubles.refuse(&why, .refused, "two rows of a table have one name or are out of order", key)
+  }
+  m.has_rows = true
+  return m.put_row(part, key, kind, change, value, &why)
+}
+
+positional fn put_row(
+  m: &Maker,
+  letter: u8,
+  key: [u8],
+  kind: u8,
+  change: u64,
+  value: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  for turn in 0..2 {
+    if not m.is_open { m.begin_block(letter) }
+    let is_whole = m.rows % m.how.interval == 0
+    let shared = if is_whole then 0 else Texts.shared_prefix_length(a = m.key.used(), b = key)
+    let more = key[shared..] else ""
+    m.own.clear()
+    put_number(&m.room, &m.own, shared)
+    put_number(&m.room, &m.own, (length(more) << 3) | kind)
+    m.room.push_all(&m.own, more)
+    if letter == refs { put_number(&m.room, &m.own, sat(change - m.first)) }
+    m.room.push_all(&m.own, value)
+    let is_mark = shared == 0 and m.marks.count < 65535
+    let marks = u64(m.marks.count) + (if is_mark then 1 else 0)
+    let used = u64(m.bytes.count) - min(m.start, m.bytes.count)
+    if used + m.own.count + 3 * marks + 2 <= m.how.block {
+      if is_mark { m.room.push(&m.marks, u32(used & most_block)) }
+      m.room.push_all(&m.bytes, m.own.used())
+      m.key.clear()
+      m.room.push_all(&m.key, key)
+      m.rows = sat(m.rows + 1)
+      return not m.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+    }
+    if turn == 1 or m.rows == 0 { break }
+    if not m.end_block(&why) { return false }
+  }
+  return GitTroubles.refuse(&why, .too_large, "this is too long for a block of a table of references", key)
+}
+
+positional fn begin_block(m: &Maker, letter: u8) {
+  if letter == logs { m.gap = 0 }
+  for _ in 0..m.gap { m.room.push(&m.bytes, 0) }
+  m.gap = 0
+  // The first block has the head of the file in it.
+  m.start = if m.bytes.count == head_of(m.naming) then 0 else m.bytes.count
+  if letter == logs and m.logs_at == 0 { m.logs_at = m.start }
+  m.room.push(&m.bytes, letter)
+  m.put_big(0, 3)
+  m.marks.clear()
+  m.rows = 0
+  m.is_open = true
+}
+
+positional fn end_block(m: &Maker, why: &GitTroubles.Trouble) -> bool {
+  let head: u32 = if m.start == 0 then head_of(m.naming) else 0
+  for one in m.marks.used() { m.put_big(one, 3) }
+  m.put_big(m.marks.count, 2)
+  let count = m.bytes.count - min(m.start, m.bytes.count)
+  let place = u64(m.start) + head
+  for k in 0..3 { let _ = m.bytes.set(index = i64(place + 1 + k), item = wrap(u8(count >> (16 - 8 * k)))) }
+  if (m.bytes.used()[place] else 0) == logs {
+    if length(m.packer.heads) == 0 { m.packer.open(&m.room) }
+    m.packed.clear()
+    m.packer.pack(m.bytes.used()[place + 4..] else "", &m.room, &m.packed)
+    m.bytes.truncate(place + 4)
+    m.room.push_all(&m.bytes, m.packed.used())
+  } else {
+    m.gap = sat(m.how.block - count)
+  }
+  m.room.push(&m.steps, Step(from = m.keys.count, count = m.key.count, at = m.start))
+  m.room.push_all(&m.keys, m.key.used())
+  m.is_open = false
+  return not m.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+// So many blocks are looked through one after the other. For more there is an index.
+const few: u32 = 3
+
+positional fn end_part(m: &Maker, why: &GitTroubles.Trouble) -> bool {
+  if m.is_open and not m.end_block(&why) { return false }
+  var index: u64 = 0
+  while m.steps.count > few bound most_levels {
+    // The index of many blocks takes some itself, which the next one leads to.
+    let all = stack(Lists.List(Step))
+    let text = stack(Lists.List(u8))
+    all = m.steps
+    text = m.keys
+    m.steps = m.next_steps
+    m.keys = m.next_keys
+    m.next_steps = all
+    m.next_keys = text
+    m.steps.clear()
+    m.keys.clear()
+    m.key.clear()
+    index = u64(m.bytes.count) + m.gap
+    for one in all.used() {
+      m.packed.clear()
+      put_number(&m.room, &m.packed, one.at)
+      let key: [u8] = text.used()[one.from..u64(one.from) + one.count] else ""
+      if not m.put_row(steps, key, 0, 0, m.packed.used(), &why) { return false }
+    }
+    if m.is_open and not m.end_block(&why) { return false }
+  }
+  if m.part == refs { m.refs_index = index } else { m.logs_index = index }
+  m.steps.clear()
+  m.keys.clear()
+  return true
+}
+
+/// Ends the table, which then lies in [Maker.bytes].
+export positional fn finish(m: &Maker, why: &GitTroubles.Trouble) -> bool {
+  if m.part != 0 and not m.end_part(&why) { return false }
+  let from = m.bytes.count
+  m.put_head()
+  m.put_big(m.refs_index, 8)
+  m.put_big(0, 8)
+  m.put_big(0, 8)
+  m.put_big(m.logs_at, 8)
+  m.put_big(m.logs_index, 8)
+  m.put_big(Crcs.of(data = m.bytes.used()[from..] else "", kind = .crc32), 4)
+  return not m.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}

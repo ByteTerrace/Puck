@@ -1,0 +1,257 @@
+/// The rules for files that lie in files of a repository: what it ignores (`gitignore`), and how a file is to be
+/// treated (`gitattributes`).
+///
+///     let rules = stack(GitRules.Rules)
+///     rules.open(&source)
+///     rules.add("*.o\n/out/\n", "", .ignores)
+///     rules.is_ignored("a/b.o", false)
+///
+/// The rule that was added last wins. So add those of the user first, then those of the folders from the top down.
+/// Whoever goes through folders takes those of a folder away again as it leaves: [Rules.rules] can be shortened.
+module GitRules
+import Arenas
+import GitPatterns
+import Lists
+import Memory
+import Supplies
+import Texts
+import Views
+
+/// What a file with rules says.
+export enum Says { ignores treats }
+
+/// A line of such a file.
+export struct Rule {
+  pattern: [u8] = ""
+  /// The folder that it lies in, with a `/` at its end, or nothing for the top.
+  folder: [u8] = ""
+  /// What it says of a file, as `text eol=lf`.
+  words: [u8] = ""
+  /// Whether it takes back what another rule ignores.
+  is_not: bool = false
+  is_for_folders: bool = false
+  /// Whether it goes for the path from [folder] on, and not for the name in each folder.
+  is_path: bool = false
+  /// What it is for, if it has no letter with a meaning in it.
+  is_plain: bool = false
+}
+
+/// The rules that hold now.
+export struct Rules {
+  rules: Lists.List(Rule)
+  room: Supplies.Supply
+  /// Whether `A` and `a` are the same here.
+  folds: bool = false
+  /// So many of the first rules are for a treatment that wins over all others.
+  firm: u32 = 0
+}
+
+/// Begins without rules, and with memory from [from].
+export positional fn open(r: &Rules, from: &Memory.Source) {
+  r.rules = Lists.List(memory = [])
+  r.room.open(&from)
+}
+
+/// Adds the rules in [text], a file in [folder], which ends with a `/` or is empty. The texts have to stay.
+export positional fn add(r: &Rules, text: [u8], folder: [u8], says: Says) {
+  let lines = stack(Texts.Cursor(rest = text))
+  let _ = lines.consume_prefix("\u{FEFF}")
+  while lines.rest != "" bound Views.most {
+    var line = lines.read_part('\n')
+    if Texts.ends_with(text = line, end = "\r") { line = line[0..sat(length(line) - 1)] }
+    if says == .ignores { r.add_ignored(line, folder) } else { r.add_treated(line, folder) }
+  }
+}
+
+positional fn has_meaning(pattern: [u8]) -> bool { return any(for c in pattern { any(for it in "*?[\\" { it == c }) }) }
+
+// The line without the spaces at its end that no `\` keeps.
+positional fn without_blanks(line: [u8]) -> [u8] {
+  var end = length(line)
+  while end > 0 and (line[end - 1]) == ' ' bound Views.most {
+    if end > 1 and (line[end - 2]) == '\\' { break }
+    end = end - 1
+  }
+  return line[0..end]
+}
+
+positional fn add_ignored(r: &Rules, line: [u8], folder: [u8]) {
+  let own = stack(Texts.Cursor(rest = without_blanks(line)))
+  if own.rest == "" or Texts.starts_with(text = own.rest, front = "#") { return }
+  let is_not = own.consume_prefix("!")
+  let rule = stack(Rule(folder = folder, is_not = is_not))
+  if Texts.ends_with(text = own.rest, end = "/") {
+    rule.is_for_folders = true
+    own.rest = own.rest[0..sat(length(own.rest) - 1)]
+  }
+  r.push(&rule, own.rest)
+}
+
+positional fn push(r: &Rules, rule: &Rule, pattern: [u8]) {
+  let own = stack(Texts.Cursor(rest = pattern))
+  rule.is_path = any(for c in pattern { c == '/' })
+  let _ = own.consume_prefix("/")
+  if own.rest == "" { return }
+  rule.pattern = own.rest
+  rule.is_plain = not has_meaning(own.rest)
+  r.room.push(&r.rules, rule)
+}
+
+positional fn add_treated(r: &Rules, line: [u8], folder: [u8]) {
+  let own = stack(Texts.Cursor(rest = Texts.trimmed(line)))
+  if own.rest == "" or Texts.starts_with(text = own.rest, front = "#") { return }
+  var end = first_position(for c in own.rest where c == ' ' or c == '\t') else length(own.rest)
+  var pattern = own.rest[0..end] else own.rest
+  var words = own.rest[end..] else ""
+  if own.consume_prefix("\"") {
+    // A name with spaces stands in quotes. Those with a `\` in them are read as they are.
+    pattern = own.read_until('"') else { return }
+    words = own.rest
+  }
+  // A folder has no treatment of its own.
+  if Texts.starts_with(text = pattern, front = "!") or Texts.ends_with(text = pattern, end = "/") { return }
+  let rule = stack(Rule(folder = folder, words = Texts.trimmed(words)))
+  r.push(&rule, pattern)
+}
+
+/// Returns whether [rule] is for [path], which goes from the top on.
+export positional fn is_for(r: &Rules, rule: &Rule, path: [u8], is_folder: bool) -> bool {
+  if rule.is_for_folders and not is_folder { return false }
+  let rest = path[length(rule.folder)..] else { return false }
+  if not Texts.starts_with(text = path, front = rule.folder) { return false }
+  var name = rest
+  if not rule.is_path {
+    let slash = Texts.last_position(rest, '/') else greatest(u64)
+    if slash != greatest(u64) { name = rest[slash + 1..] }
+  }
+  if rule.is_plain { return if r.folds then Texts.is_same_word(a = name, b = rule.pattern) else name == rule.pattern }
+  let end = rule.pattern[1..] else ""
+  // `*.o` is what most of them are.
+  if not r.folds and not rule.is_path and (rule.pattern[0] else 0) == '*' and not has_meaning(end) {
+    return Texts.ends_with(text = name, end = end)
+  }
+  return GitPatterns.matches(rule.pattern, name, GitPatterns.How(folds = r.folds))
+}
+
+/// Returns whether [path] is ignored by a rule of its own, not because a folder above it is.
+export positional fn is_ignored(r: &Rules, path: [u8], is_folder: bool) -> bool {
+  let all = r.rules.used()
+  for i in 0..length(all) {
+    let rule = &all[length(all) - 1 - i]
+    if rule.words == "" and r.is_for(&rule, path, is_folder) { return not rule.is_not }
+  }
+  return false
+}
+
+// ---- How files are treated
+
+/// What is said of an attribute.
+export enum State { unsaid on off auto }
+
+/// The end of the lines of a file on the disk.
+export enum Ends { unsaid lf crlf }
+
+/// How a file is treated.
+export struct Treatment {
+  /// Whether it is text, whose lines end with `\n` in the repository.
+  text: State = .unsaid
+  ends: Ends = .unsaid
+  /// The program that Git would run over it (`filter=lfs`), its encoding on the disk, and whether `$Id$` is filled in.
+  /// This library does none of them.
+  filter: [u8] = ""
+  encoding: [u8] = ""
+  has_ident: bool = false
+}
+
+/// Returns how [path] is treated.
+export positional fn treatment_of(r: &Rules, path: [u8]) -> Treatment {
+  var own = Treatment()
+  var filter_said = false
+  let all = r.rules.used()
+  let firm = min(u64(r.firm), length(all))
+  for i in 0..length(all) {
+    let rule = &all[if i < firm then firm - 1 - i else length(all) - 1 - (i - firm)]
+    if not r.is_for(&rule, path, false) { continue }
+    let line = stack(Treated)
+    line.read(rule.words)
+    if own.text == .unsaid { own.text = line.text }
+    if own.ends == .unsaid { own.ends = line.ends }
+    if line.has_filter and not filter_said {
+      own.filter = line.filter
+      filter_said = true
+    }
+    if own.encoding == "" { own.encoding = line.encoding }
+    own.has_ident = own.has_ident or line.has_ident
+  }
+  return own
+}
+
+struct Treated {
+  text: State = .unsaid
+  ends: Ends = .unsaid
+  filter: [u8] = ""
+  has_filter: bool = false
+  encoding: [u8] = ""
+  has_ident: bool = false
+}
+
+// Reads the words of one line, of which the last one wins.
+positional fn read(t: &Treated, words: [u8]) {
+  let r = stack(Texts.Cursor(rest = words))
+  while r.rest != "" bound Views.most {
+    let word = r.read_part(if any(for c in r.rest { c == ' ' }) then ' ' else '\t')
+    for part in stack([word]) {
+      let own = Texts.trimmed(part)
+      let value = stack(Texts.Cursor(rest = own))
+      if own == "text" { t.text = .on }
+      if own == "-text" or own == "binary" { t.text = .off }
+      if own == "text=auto" { t.text = .auto }
+      if own == "!text" { t.text = .unsaid }
+      if own == "eol=lf" { t.ends = .lf }
+      if own == "eol=crlf" { t.ends = .crlf }
+      if own == "ident" { t.has_ident = true }
+      if own == "-filter" or own == "!filter" {
+        t.has_filter = true
+        t.filter = ""
+      }
+      if value.consume_prefix("filter=") {
+        t.has_filter = true
+        t.filter = value.rest
+      }
+      if value.consume_prefix("working-tree-encoding=") { t.encoding = value.rest }
+    }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let r = stack(Rules)
+  r.open(&arena.source)
+  r.add("*.o\r\n# no\n\n!keep.o\n/out/\ndoc/*.txt\nbuild/\nfoo/**/bar\n\\#a\nb\\ \n", "", .ignores)
+  r.add("*.c\n/top\n", "sub/", .ignores)
+  r.is_ignored("a.o", false) and r.is_ignored("x/y/a.o", false) and not r.is_ignored("x/keep.o", false)
+  r.is_ignored("out", true) and not r.is_ignored("out", false) and not r.is_ignored("a/out", true)
+  r.is_ignored("doc/a.txt", false) and not r.is_ignored("doc/x/a.txt", false) and not r.is_ignored("x/doc/a.txt", false)
+  r.is_ignored("a/build", true) and r.is_ignored("foo/bar", false) and r.is_ignored("foo/x/y/bar", false)
+  r.is_ignored("#a", false) and r.is_ignored("b ", false) and not r.is_ignored("b", false)
+  r.is_ignored("sub/x/a.c", false) and not r.is_ignored("a.c", false) and r.is_ignored("sub/top", false)
+  not r.is_ignored("sub/x/top", false) and not r.room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let r = stack(Rules)
+  r.open(&arena.source)
+  r.add("* text=auto eol=lf\n*.png binary\n*.bat\ttext  eol=crlf\n*.big filter=lfs -text\n\"a b\" -text\n", "", .treats)
+  r.add("*.big -filter\n", "x/", .treats)
+  let c = r.treatment_of("d/a.c")
+  c.text == .auto and c.ends == .lf and c.filter == ""
+  r.treatment_of("a.png").text == .off and r.treatment_of("a.bat") == Treatment(text = .on, ends = .crlf)
+  r.treatment_of("a.big").filter == "lfs"
+      and r.treatment_of("x/a.big").filter == ""
+      and r.treatment_of("a b").text == .off
+  r.firm = 2
+  r.treatment_of("a.png").text == .off and r.treatment_of("a b").text == .auto
+}

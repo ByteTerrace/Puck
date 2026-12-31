@@ -1,0 +1,444 @@
+/// The history of a repository: which commits came before which, the newest first, and how two of them stand to each
+/// other.
+///
+///     let h = stack(GitHistory.History)
+///     h.open(&source)
+///     h.add(&store, head, false, &why)              // from here on
+///     h.add(&store, known, true, &why)              // without this one and all before it
+///     while h.next(&store, &why) unbounded { h.id, h.commit.subject() }
+///
+/// The order is that of the times of the committers, as with `git log`: a commit is shown when all newer ones that lead
+/// to it have been. A clock that was wrong can put a parent before its child, as it does with Git.
+module GitHistory
+import GitIds
+import GitObjects
+import GitStores
+import GitTroubles
+import Growable
+import Indexes
+import Lists
+import Maps
+import Memory
+import Supplies
+
+// What is known of a commit.
+const is_read: u32 = 1
+const is_queued: u32 = 2
+const is_left_out: u32 = 4      // A commit that the caller has, or one before it.
+const on_left: u32 = 8
+const on_right: u32 = 16
+const is_common: u32 = 32       // Before a commit that both sides have, so no answer itself.
+const waits: u32 = 64           // It is in the queue.
+const had_turn: u32 = 128
+const both: u32 = on_left | on_right
+
+/// A commit in the history. [parents] is the place of its first one in [History.parents].
+export struct Node { time: i64 = 0 parents: u32 = 0 count: u32 = 0 marks: u32 = 0 }
+
+/// One that waits for its turn.
+export struct Waiting { time: i64 = 0 order: u32 = 0 node: u32 = 0 }
+
+/// A walk through a history.
+export struct History {
+  /// The commit that [next] came to, and its text. They stay until the next one.
+  id: GitIds.Id = GitIds.Id()
+  commit: GitObjects.Commit
+  text: Lists.List(u8)
+  room: Supplies.Supply
+  ids: Maps.Map(GitIds.Id, Node)
+  parents: Lists.List(u32)
+  queue: Lists.List(Waiting)
+  order: u32 = 0
+  /// Whether some commits are to be left out, so that all has to be found before the first is shown.
+  is_limited: bool = false
+  /// The commits still to be shown where [is_limited].
+  found: Lists.List(u32)
+  shown: u32 = 0
+  is_begun: bool = false
+  /// Whether [next] follows only the first parent of each commit.
+  first_only: bool = false
+  witness: u32 = 0             // One that still waits and is not done, as was seen last.
+}
+
+/// Begins with no commit, and memory from [from].
+export positional fn open(h: &History, from: &Memory.Source) {
+  h.room.open(&from)
+  h.text = Lists.List(memory = [])
+  h.first_only = false
+  h.clear()
+}
+
+/// Forgets where it was, for another walk.
+export positional fn clear(h: &History) {
+  h.ids = Maps.Map(entries = Lists.List(memory = []), index = Indexes.Index(slots = []))
+  h.parents = Lists.List(memory = [])
+  h.queue = Lists.List(memory = [])
+  h.found = Lists.List(memory = [])
+  h.order = 0
+  h.is_limited = false
+  h.shown = 0
+  h.is_begun = false
+}
+
+// ---- What waits, the newest first
+
+positional fn is_first(a: Waiting, b: Waiting) -> bool {
+  return a.time > b.time or (a.time == b.time and a.order < b.order)
+}
+
+positional fn enqueue(h: &History, node: u32, time: i64) {
+  let own = h.entry(node)
+  if length(own) == 0 or own[0].value.marks & waits != 0 { return }
+  own[0].value.marks = own[0].value.marks | waits
+  h.room.push(&h.queue, Waiting(time = time, order = h.order, node = node))
+  h.order = wrap(h.order + 1)
+  let all = h.queue.used()
+  if length(all) == 0 { return }
+  var at = length(all) - 1
+  while at > 0 bound 64 {
+    let above = (at - 1) / 2
+    if not is_first(all[at], all[above]) { break }
+    let moved = all[at]
+    all[at] = all[above]
+    all[above] = moved
+    at = above
+  }
+}
+
+positional fn dequeue(h: &History) -> u32? {
+  let all = h.queue.used()
+  if length(all) == 0 { return none }
+  let first = all[0].node
+  let gone = h.entry(first)
+  if length(gone) != 0 { gone[0].value.marks = gone[0].value.marks & ~waits }
+  all[0] = all[length(all) - 1]
+  let _ = h.queue.pop()
+  let rest = h.queue.used()
+  var at: u64 = 0
+  while at < length(rest) bound 64 {
+    let left = 2 * at + 1
+    if left >= length(rest) { break }
+    let under = if left + 1 < length(rest) and is_first(rest[left + 1], rest[left]) then left + 1 else left
+    if under >= length(rest) or not is_first(rest[under], rest[at]) { break }
+    let own = rest[at]
+    rest[at] = rest[under]
+    rest[under] = own
+    at = under
+  }
+  return first
+}
+
+// ---- Commits
+
+positional fn node_of(h: &History, id: GitIds.Id) -> u32 {
+  var at = greatest(u32)
+  let has_grown = h.room.grow((from) {
+    at = Growable.find_or_put(into = &h.ids, key = id, first = Node(), from = &from) else greatest(u32)
+    at != greatest(u32)
+  })
+  return if has_grown then at else greatest(u32)
+}
+
+positional fn entry(h: &History, node: u32) -> &[Maps.Entry(GitIds.Id, Node)] {
+  return h.ids.entries.used()[node..u64(node) + 1] else []
+}
+
+// Reads the commit [node] into [History.commit], and its parents, if they are not known yet.
+positional fn learn(h: &History, store: &GitStores.Store, node: u32, why: &GitTroubles.Trouble) -> bool {
+  let own = h.entry(node)
+  if length(own) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if own[0].value.marks & is_read != 0 { return true }
+  let id = own[0].key
+  if not h.load(&store, id, &why) { return false }
+  var value = own[0].value
+  value.time = h.commit.time_of()
+  value.parents = h.parents.count
+  value.marks = value.marks | is_read
+  value.count = store.parents_of(id, &h.commit)
+  for i in 0..value.count { h.room.push(&h.parents, 0) }
+  if h.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  own[0].value = value
+  for i in 0..value.count {
+    // The table can move as it grows.
+    let parent = h.node_of(h.commit.parent(i))
+    let place = h.parents.used()[u64(value.parents) + i..u64(value.parents) + i + 1] else { break }
+    place[0] = parent
+  }
+  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+/// Reads the commit [id] into [History.commit].
+export positional fn load(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  if not store.read_as(id, .commit, &h.text, &h.room, &why) { return false }
+  h.id = id
+  return h.commit.parse(h.text.used(), store.naming) or GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
+}
+
+// The commit that [id] is or, as a tag, leads to.
+positional fn peeled(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
+  var at = id
+  for _ in 0..16 {
+    let kind = store.read(at, &h.text, &h.room, &why) else { return none }
+    if kind == .commit { return at }
+    let t = stack(GitObjects.Tag)
+    if kind != .tag or not t.parse_tag(h.text.used(), store.naming) { break }
+    at = t.target
+  }
+  let _ = GitTroubles.refuse_id(&why, .refused, "this leads to no commit:", id)
+  return none
+}
+
+/// Has the walk begin at [id], a commit or a tag of one, too, or leaves it out with all before it if [leaves_out].
+export positional fn add(
+  h: &History,
+  store: &GitStores.Store,
+  id: GitIds.Id,
+  leaves_out: bool,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let commit = h.peeled(&store, id, &why) else { return false }
+  let node = h.node_of(commit)
+  if not h.learn(&store, node, &why) { return false }
+  let own = h.entry(node)
+  if length(own) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if leaves_out {
+    h.is_limited = true
+    own[0].value.marks = own[0].value.marks | is_left_out
+  }
+  if own[0].value.marks & is_queued == 0 {
+    own[0].value.marks = own[0].value.marks | is_queued
+    h.enqueue(node, own[0].value.time)
+  }
+  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+// Puts the parents of [node] into the queue, with the marks [adds] and all that go down with them.
+positional fn follow(h: &History, store: &GitStores.Store, node: u32, adds: u32, why: &GitTroubles.Trouble) -> bool {
+  let own = h.entry(node)
+  if length(own) == 0 { return true }
+  let value = own[0].value
+  let count = if h.first_only and adds == 0 then min(value.count, 1) else value.count
+  for i in 0..count {
+    let parent = h.parents.used()[u64(value.parents) + i] else { break }
+    if not h.learn(&store, parent, &why) { return false }
+    let there = h.entry(parent)
+    if length(there) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    let marks = there[0].value.marks
+    there[0].value.marks = marks | adds | is_queued
+    if marks & is_queued == 0 { h.enqueue(parent, there[0].value.time) }
+  }
+  return true
+}
+
+// How many commits more it looks at where all that wait are left out, for clocks that were wrong. Git takes as many.
+const slop: u32 = 5
+
+// Finds all commits that are to be shown, where others are left out.
+positional fn limit(h: &History, store: &GitStores.Store, why: &GitTroubles.Trouble) -> bool {
+  var spare = slop
+  while true bound greatest(u32) {
+    let node = h.dequeue() else { break }
+    let own = h.entry(node)
+    if length(own) == 0 { break }
+    let is_out = own[0].value.marks & is_left_out != 0
+    if is_out {
+      if not h.spread(&store, node, &why) { return false }
+    } else {
+      h.room.push(&h.found, node)
+    }
+    if not h.follow(&store, node, if is_out then is_left_out else 0, &why) { return false }
+    if h.has_open(is_left_out) {
+      spare = slop
+    } else {
+      if spare == 0 { break }
+      spare = spare - 1
+    }
+  }
+  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+positional fn marks_of(h: &History, node: u32) -> u32 {
+  let own = h.entry(node)
+  return if length(own) == 0 then 0 else own[0].value.marks
+}
+
+// Whether one still waits that has not all of the marks [done].
+positional fn has_open(h: &History, done: u32) -> bool {
+  let marks = h.marks_of(h.witness)
+  if marks & waits != 0 and marks & done != done { return true }
+  for one in h.queue.used() {
+    if h.marks_of(one.node) & done != done {
+      h.witness = one.node
+      return true
+    }
+  }
+  return false
+}
+
+// Leaves out what was already seen before the commit [node], which is left out itself.
+positional fn spread(h: &History, store: &GitStores.Store, node: u32, why: &GitTroubles.Trouble) -> bool {
+  let todo = stack(Lists.List(u32))
+  h.room.push(&todo, node)
+  while true bound greatest(u32) {
+    let next = todo.pop() else { break }
+    let own = h.entry(next)
+    if length(own) == 0 { break }
+    let value = own[0].value
+    if value.marks & is_read == 0 { continue }
+    for i in 0..value.count {
+      let parent = h.parents.used()[u64(value.parents) + i] else { break }
+      let there = h.entry(parent)
+      if length(there) == 0 or there[0].value.marks & is_left_out != 0 { continue }
+      there[0].value.marks = there[0].value.marks | is_left_out
+      h.room.push(&todo, parent)
+    }
+  }
+  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+/// Leaves out the commit [id] and all before it from here on, if the walk has come to it. It is for one that the caller
+/// learns of on the way, as from a server that says that it has it.
+export positional fn leave_out(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  let node = h.ids.place_of(id) else { return true }
+  let own = h.entry(node)
+  if length(own) == 0 { return true }
+  own[0].value.marks = own[0].value.marks | is_left_out
+  return h.spread(&store, node, &why)
+}
+
+/// Goes on to the next commit, which is then in [History.id] and [History.commit]. Returns `false` at the end, and if
+/// something is wrong, which [why] says then.
+export positional fn next(h: &History, store: &GitStores.Store, why: &GitTroubles.Trouble) -> bool {
+  if h.is_limited {
+    if not h.is_begun {
+      h.is_begun = true
+      if not h.limit(&store, &why) { return false }
+    }
+    while h.shown < h.found.count bound greatest(u32) {
+      let node = h.found.used()[h.shown] else { break }
+      h.shown += 1
+      let own = h.entry(node)
+      if length(own) == 0 or own[0].value.marks & is_left_out != 0 { continue }
+      return h.load(&store, own[0].key, &why)
+    }
+    return false
+  }
+  while true bound greatest(u32) {
+    let node = h.dequeue() else { return false }
+    let is_out = h.marks_of(node) & is_left_out != 0
+    if not h.follow(&store, node, if is_out then is_left_out else 0, &why) { return false }
+    if is_out {
+      // Where all that wait are left out, all before them are too.
+      if not h.has_open(is_left_out) { return false }
+      continue
+    }
+    let own = h.entry(node)
+    if length(own) == 0 { return false }
+    return h.id == own[0].key or h.load(&store, own[0].key, &why)
+  }
+  return false
+}
+
+// ---- How two commits stand to each other
+
+/// How many commits one side has that the other one lacks, and the newest that both have, or nothing.
+export struct Distance { ahead: u32 = 0 behind: u32 = 0 base: GitIds.Id = GitIds.Id() }
+
+/// Returns how [ours] stands to [theirs]. It forgets the walk that [h] was on.
+export positional fn compare(
+  h: &History,
+  store: &GitStores.Store,
+  ours: GitIds.Id,
+  theirs: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> Distance? {
+  h.clear()
+  for side in 0..2 {
+    let commit = h.peeled(&store, if side == 0 then ours else theirs, &why) else { return none }
+    let node = h.node_of(commit)
+    if not h.learn(&store, node, &why) { return none }
+    let own = h.entry(node)
+    if length(own) == 0 { return none }
+    let is_new = own[0].value.marks & is_queued == 0
+    own[0].value.marks = own[0].value.marks | is_queued | (if side == 0 then on_left else on_right)
+    if is_new { h.enqueue(node, own[0].value.time) }
+  }
+  var spare = slop
+  let distance = stack(Distance)
+  while true bound greatest(u32) {
+    let node = h.dequeue() else { break }
+    let own = h.entry(node)
+    if length(own) == 0 { break }
+    let marks = own[0].value.marks
+    own[0].value.marks = marks | had_turn
+    let has_both = marks & both == both
+    if has_both and marks & is_common == 0 and GitIds.is_nothing(distance.base) { distance.base = own[0].key }
+    let down = (marks & both) | (if has_both then is_common else 0)
+    if not h.paint(&store, node, down, &distance, &why) { return none }
+    if h.has_open(both) {
+      spare = slop
+    } else {
+      if spare == 0 { break }
+      spare = spare - 1
+    }
+  }
+  if h.room.short {
+    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    return none
+  }
+  for one in h.ids.used() {
+    let sides = one.value.marks & both
+    if sides == on_left { sat(distance.ahead += 1) }
+    if sides == on_right { sat(distance.behind += 1) }
+  }
+  return distance
+}
+
+// Puts the marks [adds] on the parents of [node], and on all before them that had their turn already. The others come
+// into the queue.
+positional fn paint(
+  h: &History,
+  store: &GitStores.Store,
+  node: u32,
+  adds: u32,
+  base: &Distance,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let todo = stack(Lists.List(u32))
+  h.room.push(&todo, node)
+  while true bound greatest(u32) {
+    let next = todo.pop() else { break }
+    let own = h.entry(next)
+    if length(own) == 0 { break }
+    let value = own[0].value
+    for i in 0..value.count {
+      let parent = h.parents.used()[u64(value.parents) + i] else { break }
+      if not h.learn(&store, parent, &why) { return false }
+      let there = h.entry(parent)
+      if length(there) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+      let marks = there[0].value.marks
+      if marks & adds == adds { continue }
+      there[0].value.marks = marks | adds
+      if marks & had_turn == 0 {
+        h.enqueue(parent, there[0].value.time)
+        continue
+      }
+      let has_both = (marks | adds) & both == both
+      if has_both and (marks | adds) & is_common == 0 and GitIds.is_nothing(base.base) { base.base = there[0].key }
+      h.room.push(&todo, parent)
+    }
+  }
+  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+/// Returns whether [early] is [late] or a commit before it.
+export positional fn is_before(
+  h: &History,
+  store: &GitStores.Store,
+  early: GitIds.Id,
+  late: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> bool? {
+  let distance = h.compare(&store, early, late, &why) else { return none }
+  return distance.ahead == 0
+}
