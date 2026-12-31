@@ -1,0 +1,207 @@
+/// Small pictures that stand for big ones: a picture is made smaller, packed as "QOI" has it (the Quite OK Image
+/// Format, version 1.0 of 2022, qoiformat.org) and unpacked again. Whoever sends a picture makes its preview, and
+/// whoever gets one reads it with what is here and not with the many formats of a system. So what somebody else sends
+/// only ever meets this one small reader, which writes nowhere but into its room.
+module Previews
+
+/// The widest and the highest preview.
+export const wide_most: u32 = 400
+export const high_most: u32 = 300
+export const pixels_most: u32 = 120000
+/// The most bytes of a packed one: 4 for each pixel, the front and the end.
+export const bytes_most: u32 = 480022
+
+export struct Size { wide: u32 in 0..=wide_most = 0 high: u32 in 0..=high_most = 0 }
+
+/// The size of the preview of a picture of [wide] by [high] pixels, in the same shape and never bigger than that is.
+export positional fn size_for(wide: u32, high: u32) -> Size {
+  if wide == 0 or high == 0 { return Size() }
+  let w = u64(wide)
+  let h = u64(high)
+  if w <= wide_most and h <= high_most { return Size(wide = u32(w), high = u32(h)) }
+  if w * high_most >= h * wide_most {
+    return Size(wide = wide_most, high = u32(clamp(h * wide_most / w, 1, high_most)))
+  }
+  return Size(wide = u32(clamp(w * high_most / h, 1, wide_most)), high = high_most)
+}
+
+example {
+  size_for(4000, 3000) == Size(wide = 400, high = 300)
+  size_for(100, 1000) == Size(wide = 30, high = 300)
+  size_for(20, 10) == Size(wide = 20, high = 10)
+  size_for(100000, 1) == Size(wide = 400, high = 1)
+}
+
+positional fn place_of(c: u32) -> u32 in 0..64 {
+  // The sum of the format, with red in the bits from 16 on.
+  return (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 5 + (c & 255) * 7 + (c >> 24) * 11) & 63
+}
+
+/// Packs [pixels] of [size], with red in the bits from 16 on and what covers in those from 24 on. Returns the bytes, 0
+/// if [to] is too short.
+export positional fn pack(pixels: [u32], size: Size, to: &[u8]) -> u32 {
+  let count = size.wide * size.high
+  if count == 0 or length(pixels) < count { return 0 }
+  var at: u64 = 14
+  let front = stack([
+    u8('q'),
+    'o',
+    'i',
+    'f',
+    0,
+    0,
+    u8(size.wide >> 8),
+    u8(size.wide & 255),
+    0,
+    0,
+    u8(size.high >> 8),
+    u8(size.high & 255),
+    4,
+    0
+  ])
+  for i in 0..14u32 { to[i] = front[i] else { return 0 } }
+  let seen = stack([u32; 64])
+  var last: u32 = 0xFF000000
+  var same: u32 in 0..=62 = 0
+  for i in 0..count {
+    let c = pixels[i]
+    // No pixel takes more than 5 bytes, and one can end a run before it.
+    if at + 6 > length(to) { return 0 }
+    if c == last {
+      same = min(same + 1, 62)
+      if same == 62 or i + 1 == count {
+        to[at] = u8(0xC0 | (same - 1))
+        at = sat(at + 1)
+        same = 0
+      }
+      continue
+    }
+    if same > 0 {
+      to[at] = u8(0xC0 | (same - 1))
+      at = sat(at + 1)
+      same = 0
+    }
+    let place = place_of(c)
+    if seen[place] == c {
+      to[at] = u8(place)
+      at = sat(at + 1)
+      last = c
+      continue
+    }
+    seen[place] = c
+    if c >> 24 == last >> 24 {
+      let r = i32((c >> 16) & 255) - i32((last >> 16) & 255)
+      let g = i32((c >> 8) & 255) - i32((last >> 8) & 255)
+      let b = i32(c & 255) - i32(last & 255)
+      let rg = r - g
+      let bg = b - g
+      if r >= -2 and r <= 1 and g >= -2 and g <= 1 and b >= -2 and b <= 1 {
+        to[at] = u8(0x40 | ((r + 2) << 4) | ((g + 2) << 2) | (b + 2))
+        at = sat(at + 1)
+      } else if g >= -32 and g <= 31 and rg >= -8 and rg <= 7 and bg >= -8 and bg <= 7 {
+        to[at] = u8(0x80 | (g + 32))
+        to[at + 1] = u8(((rg + 8) << 4) | (bg + 8))
+        at = sat(at + 2)
+      } else {
+        to[at] = 0xFE
+        to[at + 1] = u8((c >> 16) & 255)
+        to[at + 2] = u8((c >> 8) & 255)
+        to[at + 3] = u8(c & 255)
+        at = sat(at + 4)
+      }
+    } else {
+      to[at] = 0xFF
+      to[at + 1] = u8((c >> 16) & 255)
+      to[at + 2] = u8((c >> 8) & 255)
+      to[at + 3] = u8(c & 255)
+      to[at + 4] = u8(c >> 24)
+      at = sat(at + 5)
+    }
+    last = c
+  }
+  if at + 8 > length(to) { return 0 }
+  for i in 0..8u32 { to[at + i] = if i == 7 then 1 else 0 }
+  return u32(min(at + 8, 0xFFFFFFFF))
+}
+
+/// Unpacks what somebody sent into [to]. Returns its size, or none that is empty if [bytes] are no preview: another
+/// front, a size that is too big, or an end before the last pixel.
+export positional fn unpack(bytes: [u8], to: &[u32]) -> Size {
+  let front = bytes[0..4] else ""
+  if length(bytes) < 22 or front != "qoif" { return Size() }
+  let wide = number(bytes, 4)
+  let high = number(bytes, 8)
+  if wide == 0 or wide > wide_most or high == 0 or high > high_most { return Size() }
+  let count = wide * high
+  if length(to) < count { return Size() }
+  let seen = stack([u32; 64])
+  var last: u32 = 0xFF000000
+  var at: u64 = 14
+  var same: u32 in 0..=62 = 0
+  for i in 0..count {
+    if same > 0 {
+      same = sat(same - 1)
+    } else {
+      let one = byte(bytes, at) else { return Size() }
+      at = sat(at + 1)
+      if one == 0xFE or one == 0xFF {
+        let r = byte(bytes, at) else { return Size() }
+        let g = byte(bytes, sat(at + 1)) else { return Size() }
+        let b = byte(bytes, sat(at + 2)) else { return Size() }
+        var a = last >> 24
+        if one == 0xFF { a = byte(bytes, sat(at + 3)) else { return Size() } }
+        at = sat(at + (if one == 0xFF then 4 else 3))
+        last = (a << 24) | (u32(r) << 16) | (u32(g) << 8) | b
+      } else if one < 0x40 {
+        last = seen[one & 63]
+      } else if one < 0x80 {
+        last = moved(last, i32((one >> 4) & 3) - 2, i32((one >> 2) & 3) - 2, i32(one & 3) - 2)
+      } else if one < 0xC0 {
+        let more = byte(bytes, at) else { return Size() }
+        at = sat(at + 1)
+        let g = i32(one & 63) - 32
+        last = moved(last, g + i32(more >> 4) - 8, g, g + i32(more & 15) - 8)
+      } else {
+        same = one & 63 else 0
+      }
+      seen[place_of(last)] = last
+    }
+    to[i] = last else { return Size() }
+  }
+  return Size(wide = wide, high = high)
+}
+
+positional fn byte(bytes: [u8], at: u64) -> u8? { return if at < length(bytes) then bytes[at] else none }
+positional fn number(bytes: [u8], at: u32 in 0..=8) -> u32 {
+  var n: u32 = 0
+  for i in 0..4u32 { n = wrap(n << 8) | (bytes[at + i] else 0) }
+  return n
+}
+positional fn moved(c: u32, r: i32 in -48..=48, g: i32 in -48..=48, b: i32 in -48..=48) -> u32 {
+  let red = u32(i32((c >> 16) & 255) + 256 + r) & 255
+  let green = u32(i32((c >> 8) & 255) + 256 + g) & 255
+  let blue = u32(i32(c & 255) + 256 + b) & 255
+  return (c & 0xFF000000) | (red << 16) | (green << 8) | blue
+}
+
+example {
+  let from = stack([u32; 1200])
+  let back = stack([u32; 1200])
+  let to = stack([u8; 8000])
+  // Flat ground, a slope, noise and glass, so that each form comes up.
+  for i in 0..1200u32 {
+    from[i] = if i < 300 then 0xFF102030
+        else if i < 600 then 0xFF000000 | ((i * 0x10101) & 0xFFFFFF)
+        else if i < 900 then wrap(i * 0x9E3779B1) | 0xFF000000
+        else wrap(i * 0x85EBCA77)
+  }
+  let size = Size(wide = 40, high = 30)
+  let count = pack(from, size, &to)
+  count > 2000 and count < 6000
+  unpack(to[0..count], &back) == size and back == from
+  // One that is cut off, one that is too big, and one that is something else.
+  unpack(to[0..count / 2], &back) == Size()
+  to[6] = 200
+  unpack(to[0..count], &back) == Size()
+  unpack("GIF89a and more than that, twenty and two", &back) == Size()
+}

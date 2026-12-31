@@ -1,0 +1,197 @@
+/// Links between two sides that prove their keys to each other: the Noise protocol, revision 34, as
+/// `Noise_XX_P256_AESGCM_SHA256`. Each side has a key pair for good, and hears that of the other within the handshake,
+/// where nobody else can. With new keys for each link, what went over it stays closed if a key for good is lost later.
+///
+/// The three messages of the handshake go by turns, first that of who called. Then [seal] and [open] go on with a key
+/// for each way, and every message has to come, in its order.
+module NoiseLinks
+import Hkdf
+import Hpke
+import Sha256
+import Surroundings
+
+/// The most bytes of a message, with the 16 that prove it.
+export const message_most: u32 = 65535
+/// How much longer each message of the handshake is than what it carries along.
+export const first_size: u32 = 65
+export const second_size: u32 = 65 + 65 + 16 + 16
+export const third_size: u32 = 65 + 16 + 16
+
+export struct Way { key: [u8; 32] number: u64 = 0 }
+
+export struct Link {
+  calls: bool = false                /// Whether this side called.
+  step: u8 in 0..=3 = 0                       /// How many messages of the handshake are done, 3 at the end.
+  has_key: bool = false
+  own: Hpke.Pair
+  short: Hpke.Pair                   /// For this link alone.
+  other_short: [u8; 65]
+  other: [u8; 65]                    /// The key of the other side, once `step` is 3, or 2 for who called.
+  hash: [u8; 32]
+  chain: [u8; 32]
+  now: Way
+  sends: Way
+  takes: Way
+}
+
+const name: [u8] = "Noise_XX_P256_AESGCM_SHA256"
+
+positional fn mix_hash(l: &Link, bytes: [u8]) {
+  let s = stack(Sha256.Hasher)
+  s.begin()
+  s.update(l.hash)
+  s.update(bytes)
+  s.finish(l.hash)
+}
+
+// Two keys from the chain and [secret].
+positional fn two(chain: [u8; 32], secret: [u8], first: &[u8; 32], second: &[u8; 32]) -> bool {
+  let key = stack([u8; 32])
+  let more = stack([u8; 33])
+  if not Hkdf.extract(chain, secret, &key) or not Surroundings.hmac(key, [1], &first) { return false }
+  for i in 0..32 { more[i] = first[i] }
+  more[32] = 2
+  return Surroundings.hmac(key, more, &second)
+}
+
+positional fn mix_key(l: &Link, secret: [u8]) -> bool {
+  let first = stack([u8; 32])
+  if not two(l.chain, secret, &first, &l.now.key) { return false }
+  l.chain = first
+  l.now.number = 0
+  l.has_key = true
+  return true
+}
+
+positional fn agree(l: &Link, own: Hpke.Pair, other: [u8; 65]) -> bool {
+  let secret = stack([u8; 32])
+  let is_made = Surroundings.agree(own.private, own.public, other, &secret) and mix_key(&l, secret)
+  for i in 0..32 { secret[i] = 0 }
+  return is_made
+}
+
+positional fn crypt(w: &Way, opens: bool, more: [u8], bytes: [u8], to: &[u8]) -> u64? {
+  let nonce = stack([u8; 12])
+  for i in 0..8 { nonce[4 + i] = u8((w.number >> (56 - 8 * i)) & 255) }
+  let made = Surroundings.seal(opens, w.key, nonce, more, bytes, &to) else { return none }
+  w.number = w.number + 1 else { return none }
+  return made
+}
+
+// Writes [bytes], encrypted once there is a key, to [to]. Returns how many bytes that are.
+positional fn put(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
+  var count: u64 = length(bytes)
+  if l.has_key {
+    count = crypt(&l.now, false, l.hash, bytes, &to) else { return none }
+  } else {
+    if length(to) < length(bytes) { return none }
+    for i in 0..length(bytes) { to[i] = bytes[i] }
+  }
+  mix_hash(&l, to[0..count]) else { return none }
+  return count
+}
+
+positional fn take(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
+  let hash = stack([u8; 32])
+  hash = l.hash
+  mix_hash(&l, bytes)
+  if l.has_key { return crypt(&l.now, true, hash, bytes, &to) }
+  if length(to) < length(bytes) { return none }
+  for i in 0..length(bytes) { to[i] = bytes[i] }
+  return length(bytes)
+}
+
+/// Begins a link for the side with the key [own]. [about] has to be the same on both sides, and is not sent.
+export positional fn begin(l: &Link, calls: bool, own: Hpke.Pair, about: [u8]) -> bool {
+  l = Link(calls = calls)
+  l.own = own
+  for i in 0..length(name) { l.hash[i] = name[i] }
+  l.chain = l.hash
+  mix_hash(&l, about)
+  return Hpke.make(&l.short)
+}
+
+positional fn end(l: &Link) -> bool {
+  let first = stack([u8; 32])
+  let second = stack([u8; 32])
+  if not two(l.chain, "", &first, &second) { return false }
+  l.sends = Way()
+  l.takes = Way()
+  // The first key is for the way from who called.
+  if l.calls {
+    l.sends.key = first
+    l.takes.key = second
+  } else {
+    l.sends.key = second
+    l.takes.key = first
+  }
+  for i in 0..32 {
+    first[i] = 0
+    second[i] = 0
+    l.short.private[i] = 0
+    l.chain[i] = 0
+    l.now.key[i] = 0
+  }
+  return true
+}
+
+/// Writes the next message of the handshake to [to], with [bytes] along. The first carries them open, the second for
+/// whoever called, and the third for the one that was called alone. Returns how many bytes it has, or `none` if it is
+/// not the turn of this side.
+export positional fn write(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
+  if l.step > 2 or (l.step & 1 == 0) != l.calls { return none }
+  var at: u64 = 0
+  if l.step < 2 {
+    if length(to) < 65 { return none }
+    for i in 0..65 { to[i] = l.short.public[i] }
+    mix_hash(&l, l.short.public)
+    at = 65
+  }
+  if l.step == 1 and not agree(&l, l.short, l.other_short) { return none }
+  if l.step > 0 {
+    let some = put(&l, l.own.public, &to[at..]) else { return none }
+    at = sat(at + some)
+    // The own key for good with the short one of the other side.
+    if not agree(&l, l.own, l.other_short) { return none }
+  }
+  let more = put(&l, bytes, &to[at..]) else { return none }
+  l.step = min(l.step, 2) + 1
+  if l.step == 3 and not end(&l) { return none }
+  return sat(at + more)
+}
+
+/// Reads the next message of the handshake, and writes what came along to [to]. Returns how many bytes that are, or
+/// `none` if it is not one of this handshake. Then the link is over.
+export positional fn read(l: &Link, message: [u8], to: &[u8]) -> u64? {
+  if l.step > 2 or (l.step & 1 == 0) == l.calls { return none }
+  var rest = message
+  if l.step < 2 {
+    let key = rest[0..65] else { return none }
+    for i in 0..65 { l.other_short[i] = key[i] }
+    mix_hash(&l, key)
+    rest = rest[65..]
+  }
+  if l.step == 1 and not agree(&l, l.short, l.other_short) { return none }
+  if l.step > 0 {
+    let hidden = rest[0..81] else { return none }
+    if take(&l, hidden, &l.other) != 65 { return none }
+    rest = rest[81..]
+    if not agree(&l, l.short, l.other) { return none }
+  }
+  let count = take(&l, rest, &to) else { return none }
+  l.step = min(l.step, 2) + 1
+  if l.step == 3 and not end(&l) { return none }
+  return count
+}
+
+/// Encrypts [bytes] into [to], which gets 16 more. Only after the handshake.
+export positional fn seal(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
+  if l.step != 3 or length(bytes) > message_most - 16 { return none }
+  return crypt(&l.sends, false, "", bytes, &to)
+}
+
+/// Decrypts the next message into [to]. After a `none` the link is over.
+export positional fn open(l: &Link, message: [u8], to: &[u8]) -> u64? {
+  if l.step != 3 { return none }
+  return crypt(&l.takes, true, "", message, &to)
+}

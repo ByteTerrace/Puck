@@ -1,5 +1,5 @@
 /// What the modules of this folder need of the system that a program runs on: a clock, chance, variables, files,
-/// connections and sealed bytes. Nothing here calls a system. The program hands over a table of functions at its start,
+/// connections, ciphers and sealed bytes. Nothing here calls a system. The program hands over a table of functions at its start,
 /// those of `src/net/native` or of `src/net/web`, and everything in this folder goes through that. So the same
 /// credential and the same upload run on Windows, on Linux and in a page. Without a table every call is answered as by
 /// a system that has nothing.
@@ -49,9 +49,22 @@ export enum Task: u32 {
   file_move = 30
   say = 31
   memory = 32          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
+  seal = 33
+  public_of = 34
+  agree = 35
+  sign_short = 36
+  is_signed = 37
+  open_door = 38
+  address_of = 39
+  post = 40
+  take_post = 41
+  wait_links = 42
+  file_look = 43
+  file_make = 44
+  why_not = 45
 }
 
-const tasks: u32 = 33
+const tasks: u32 = 46
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
@@ -100,6 +113,9 @@ foreign puck {
   fn closes(number: u64)
   fn keeps_file(path: ptr, bytes: ptr, count: u64) -> u32
   fn removes(path: ptr) -> u32
+  fn looks(path: ptr, to: ptr, code: ptr) -> u32
+  fn makes(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32
+  fn says_why() -> u32
   fn moves_file(from: ptr, to: ptr) -> u32
   fn connects(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
   fn secures(link: u64, host: ptr, count: u64, pin: ptr, pin_count: u64, until: u64) -> u32
@@ -110,6 +126,16 @@ foreign puck {
   fn accepts(door: u64, until: u64) -> u64
   fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
   fn reads_fetched(number: u64, to: ptr, room: u64) -> i64
+  fn seals(ask: ptr) -> i64
+  fn finds_public(private: ptr, to: ptr) -> u32
+  fn agrees(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
+  fn signs_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
+  fn checks_short(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
+  fn opens_door(is_box: u32, port: u32, near: u32, got: ptr) -> u64
+  fn finds_address(link: u64, to: ptr) -> u32
+  fn posts(box: u64, to: ptr, bytes: ptr, count: u64) -> u32
+  fn waits_links(list: ptr, count: u32, until: u64)
+  fn takes_post(box: u64, from: ptr, to: ptr, room: u64, until: u64) -> i64
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
   fn visits(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
   fn keeps_text(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
@@ -231,6 +257,53 @@ export positional fn open_file(path: [u8], use: Use) -> u64 {
   return opens(at = f, path = address(path), how = u32(use))
 }
 
+/// Whether a file could be opened: it is `there`, there is `none`, or it is `closed`, which is all else, such as no
+/// permission, a share that is away or another program that holds it.
+export enum Look { there none closed }
+
+/// Opens the file [path] for reading and writes it to [file], or says what the system says: only `none` means that
+/// there is no such file. [code] gets the number of the error.
+export positional fn look(path: [u8], file: &[u64; 1], code: &[u32; 1]) -> Look {
+  let f = own(.file_look)
+  file[0] = 0
+  code[0] = 0
+  if f == null or not ends_with_zero(path) { return .closed }
+  return match looks(at = f, path = address(path), to = address(file), code = address(code)) {
+    0 { .there }
+    1 { .none }
+    else { .closed }
+  }
+}
+
+/// What came of making a file. `already` says that there is one, which is as it was.
+export enum Made { made already failed }
+
+/// Makes the file [path] with [bytes] for this user alone if there is none. It appears whole, and one that is there
+/// stays whole, also if two programs do this at once. [code] gets the number of the error if it `failed`.
+export positional fn make_file(path: [u8], bytes: [u8], code: &[u32; 1]) -> Made {
+  let f = own(.file_make)
+  code[0] = 0
+  if f == null or not ends_with_zero(path) { return .failed }
+  return match makes(
+    at = f,
+    path = address(path),
+    bytes = address(bytes),
+    count = length(bytes),
+    code = address(code),
+  ) {
+    0 { .made }
+    1 { .already }
+    else { .failed }
+  }
+}
+
+/// The number of the error for which a file was last not kept, moved, read or written, or a door not opened, by
+/// whatever thread.
+export positional fn why_not() -> u32 {
+  let f = own(.why_not)
+  return if f == null then 0 else says_why(at = f)
+}
+
 /// Returns the bytes of [file].
 export positional fn size_of(file: u64) -> u64? {
   let f = own(.file_size)
@@ -258,7 +331,8 @@ export positional fn close_file(file: u64) {
 }
 
 /// Puts [bytes] in the place of the file [path] in one step, as a file that only the user of the program can read.
-/// Makes the folder that it lies in if there is none.
+/// Makes the folder that it lies in if there is none. A loss of power leaves the old file or the new one. It also takes
+/// the place of a file that could not be read, so whoever keeps something looks first ([look]).
 export positional fn keep_file(path: [u8], bytes: [u8]) -> bool {
   let f = own(.file_keep)
   return f != null
@@ -360,6 +434,62 @@ export positional fn accept(door: u64, until: Timers.Reading) -> u64 {
   return if f == null then 0 else accepts(at = f, door = door, until = until.nanoseconds)
 }
 
+/// Opens a door for connections that [accept] waits at, or a box for datagrams if [is_box], for IPv6 and IPv4, or for
+/// IPv4 alone where the system has no IPv6. For [port] 0 the system chooses one, and [got] has it. Other machines reach
+/// it unless it is [near]. If it returns 0, [why_not] has the number of the error.
+export positional fn open_door(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -> u64 {
+  let f = own(.open_door)
+  if f == null { return 0 }
+  return opens_door(
+    at = f,
+    is_box = if is_box then 1 else 0,
+    port = port,
+    near = if near then 1 else 0,
+    got = address(got),
+  )
+}
+
+/// Writes the address of who is at the other end of [link] to [to]: the 16 bytes of IPv6, where one of IPv4 is mapped
+/// into them, and the port.
+export positional fn address_of(link: u64, to: &[u8; 18]) -> bool {
+  let f = own(.address_of)
+  return f != null and finds_address(at = f, link = link, to = address(to)) == 1
+}
+
+/// Sends a datagram from [box] to the address [to]. It can get lost, and nobody hears of that. Returns `false` if none
+/// ever gets there: the box has IPv4 alone, and the address is one of IPv6.
+export positional fn post(box: u64, to: [u8; 18], bytes: [u8]) -> bool {
+  let f = own(.post)
+  return f != null and posts(at = f, box = box, to = address(to), bytes = address(bytes), count = length(bytes)) != 0
+}
+
+/// Takes the next datagram out of [box], waiting until [until], and writes who sent it to [from]. Returns `none` if
+/// none came.
+export positional fn take_post(box: u64, from: &[u8; 18], to: &[u8], until: Timers.Reading) -> u64? {
+  let f = own(.take_post)
+  if f == null { return none }
+  return told(
+    takes_post(
+      at = f,
+      box = box,
+      from = address(from),
+      to = address(to),
+      room = length(to),
+      until = until.nanoseconds,
+    ),
+    length(to),
+  )
+}
+
+/// Waits until something has come over one of [links], which are connections and boxes, or until the timer is at
+/// [until].
+export positional fn wait_links(links: [u64], until: Timers.Reading) {
+  let f = own(.wait_links)
+  if f != null and length(links) > 0 {
+    waits_links(at = f, list = address(links), count = u32(min(length(links), 16)), until = until.nanoseconds)
+  }
+}
+
 // ---- Requests of a page
 
 /// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header. It ends when
@@ -402,7 +532,91 @@ export positional fn fetch_end(number: u64) {
   if f != null and number != 0 { closes(at = f, number = number) }
 }
 
-// ---- Sealed for one user
+// ---- Ciphers, and sealed for one user
+
+/// What [seal] hands to the system, as addresses and counts.
+export struct Sealing {
+  opens: u32
+  key_count: u32
+  key: ptr
+  nonce: ptr
+  more: ptr
+  more_count: u64
+  bytes: ptr
+  count: u64
+  to: ptr
+  room: u64
+}
+
+/// Encrypts [bytes] into [to] by AES-GCM (SP 800-38D), with 16 bytes more that prove them and [more], or [opens] what
+/// was made so. Returns how many bytes [to] got, or `none` if [opens] and the proof is wrong, and then [to] has nothing
+/// of it. [key] has 16 or 32 bytes, and [nonce] has 12 that the same key never sees twice.
+export positional fn seal(opens: bool, key: [u8], nonce: [u8; 12], more: [u8], bytes: [u8], to: &[u8]) -> u64? {
+  let f = own(.seal)
+  if f == null or (length(key) != 16 and length(key) != 32) { return none }
+  let ask = stack(Sealing(
+    opens = if opens then 1 else 0,
+    key_count = u32(length(key)),
+    key = address(key),
+    nonce = address(nonce),
+    more = address(more),
+    more_count = length(more),
+    bytes = address(bytes),
+    count = length(bytes),
+    to = address(to),
+    room = length(to),
+  ))
+  return told(seals(at = f, ask = address(ask)), length(to))
+}
+
+/// Writes the public key that goes with [private], a number of P-256, to [to]: a 4 and the two coordinates. Returns
+/// `false` for a number that is no key.
+export positional fn public_of(private: [u8; 32], to: &[u8; 65]) -> bool {
+  let f = own(.public_of)
+  return f != null and finds_public(at = f, private = address(private), to = address(to)) == 1
+}
+
+/// Writes what [private] with its [public] key and the public key [other] have in common to [to] (ECDH, SP 800-56A).
+/// Returns `false` if [other] is no point of the curve.
+export positional fn agree(private: [u8; 32], public: [u8; 65], other: [u8; 65], to: &[u8; 32]) -> bool {
+  let f = own(.agree)
+  return f != null
+      and agrees(
+        at = f,
+        private = address(private),
+        public = address(public),
+        other = address(other),
+        to = address(to),
+      ) == 1
+}
+
+/// Signs [message] with [private] (ECDSA with P-256 and SHA-256, FIPS 186-5), and writes r and s to [to].
+export positional fn sign_short(private: [u8; 32], public: [u8; 65], message: [u8], to: &[u8; 64]) -> bool {
+  let f = own(.sign_short)
+  return f != null
+      and signs_short(
+        at = f,
+        private = address(private),
+        public = address(public),
+        message = address(message),
+        count = length(message),
+        to = address(to),
+      ) == 1
+}
+
+/// Whether [signature] is one of [sign_short] for [message], by who has the key behind [public].
+export positional fn is_signed(public: [u8; 65], message: [u8], signature: [u8; 64]) -> bool {
+  let f = own(.is_signed)
+  return f != null
+      and checks_short(
+        at = f,
+        public = address(public),
+        message = address(message),
+        count = length(message),
+        signature = address(signature),
+      ) == 1
+}
+
 
 /// Seals [bytes] so that only this user of this machine can open them, or [opens] what was sealed so. Returns `none`
 /// where the system has nothing for it.

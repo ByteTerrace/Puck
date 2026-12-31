@@ -1,0 +1,125 @@
+/// Small files that a program keeps for somebody, read as a whole or not at all, and what is said when that fails.
+///
+/// "There is none" and "it cannot be read" are two answers. Only after the first one may a program begin anew. After
+/// any other the old file is still there and may be read again tomorrow: a folder without permission, a share that is
+/// away, a file that another program holds. So [read] tells them apart by what the system says, and whoever keeps
+/// something writes nothing over what it could not read.
+module WholeFiles
+import Surroundings
+import SystemErrors
+import Texts
+
+export enum Found { there none closed strange }
+
+/// What came of a file: how many bytes, or the number of the error if it is `closed`.
+export struct Read { found: Found = .none count: u64 = 0 code: u32 = 0 }
+
+/// Reads all of the file [path], which ends with a NUL, into [to]. `closed` says that it is there and the system does
+/// not give it, or not to its end, or that nobody knows whether it is there. `strange` says that it is longer than
+/// [to].
+export positional fn read(path: [u8], to: &[u8]) -> Read {
+  let file = stack([u64; 1])
+  let code = stack([u32; 1])
+  match Surroundings.look(path, file, code) {
+    none { return Read() }
+    closed { return Read(found = .closed, code = code[0]) }
+    there { }
+  }
+  let size = Surroundings.size_of(file[0]) else greatest(u64)
+  if size == greatest(u64) {
+    let why = Surroundings.why_not()
+    Surroundings.close_file(file[0])
+    return Read(found = .closed, code = why)
+  }
+  if size > length(to) {
+    Surroundings.close_file(file[0])
+    return Read(found = .strange, count = size)
+  }
+  var at: u64 = 0
+  var why: u32 = 0
+  while at < size bound 1 << 20 {
+    let rest = &to[at..size] else { break }
+    let got = Surroundings.read_file(file[0], at, &rest) else 0
+    if got == 0 {
+      why = Surroundings.why_not()
+      break
+    }
+    at = min(sat(at + got), size)
+  }
+  Surroundings.close_file(file[0])
+  return if at == size then Read(found = .there, count = size) else Read(found = .closed, code = why)
+}
+
+/// Whether there is a file [path], where `closed` says that nobody knows.
+export positional fn is_there(path: [u8]) -> Found {
+  let file = stack([u64; 1])
+  let code = stack([u32; 1])
+  let look = Surroundings.look(path, file, code)
+  if look == .there { Surroundings.close_file(file[0]) }
+  return match look {
+    there { .there }
+    none { .none }
+    closed { .closed }
+  }
+}
+
+/// What stands between a program and what it kept.
+export enum Why {
+  none
+  closed               /// The system does not give the file.
+  strange              /// It is cut short or damaged, or another version of the program wrote it.
+  orphan               /// It is missing although what needs it is there.
+  sealed               /// The place of the system for secrets does not open the key.
+  full                 /// Nothing can be written there.
+  taken                /// Another program works with the folder.
+  nowhere              /// There is no folder, or its path is too long.
+}
+
+export const name_most: u32 = 24
+export struct Trouble { why: Why = .none code: u32 = 0 count: u32 in 0..=name_most = 0 name: [u8; name_most] }
+
+export positional fn say(t: &Trouble, why: Why, code: u32, name: [u8]) {
+  t.why = why
+  t.code = code
+  t.count = u32(min(length(name), name_most))
+  for i in 0..t.count { t.name[i] = name[i] }
+}
+
+/// Writes what is wrong in one sentence.
+export positional fn write(w: &Texts.Writer, t: Trouble, is_windows: bool) {
+  let room = stack([u8; SystemErrors.longest])
+  match t.why {
+    none { }
+    closed {
+      w.write("`")
+      w.write(t.name[0..t.count])
+      w.write("` cannot be read: ")
+      w.write(SystemErrors.why(t.code, is_windows, room))
+    }
+    strange {
+      w.write("`")
+      w.write(t.name[0..t.count])
+      w.write("` is not whole, or another version of the program wrote it")
+    }
+    orphan {
+      w.write("`")
+      w.write(t.name[0..t.count])
+      w.write("` is missing, and what lies beside it needs it")
+    }
+    sealed { w.write("the system does not open the key for this user on this machine") }
+    full {
+      w.write("nothing can be written there: ")
+      w.write(SystemErrors.why(t.code, is_windows, room))
+    }
+    taken { w.write("another program works with this folder already") }
+    nowhere { w.write("the system does not say which folder it is, or its path is too long") }
+  }
+}
+
+example {
+  let t = stack(Trouble)
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  say(&t, .closed, 13, "key")
+  write(&w, t, false)
+  w.shortened() == "`key` cannot be read: no permission"
+}

@@ -7,12 +7,14 @@ import GamepadSources
 import PlayerDevices
 import Refusals
 import Devices
-import Speakers
+import SoundWays
 import Texts
 import Utf16
 import Utf8
 import WinGamepads
+import WinSounds
 import InputRequests
+import SoundWays
 
 foreign win64 {
   fn module_handle(name: ptr) -> ptr
@@ -1178,18 +1180,10 @@ export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) ->
   return true
 }
 
-export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
-  return Speakers.play_audio(host = host, entries = com(host = host), audio = &audio, stage = stage)
-}
-
-export fn close_audio(host: Host, audio: &[u8; 4096]) {
-  Speakers.close_audio(entries = com(host = host), audio = &audio)
-}
-
-fn com(host: Host) -> Speakers.Entries {
-  return Speakers.Entries(
-    begin = host.sym(library = "ole32.dll", symbol = "CoInitializeEx"),
-    end = host.sym(library = "ole32.dll", symbol = "CoUninitialize"),
-    create = host.sym(library = "ole32.dll", symbol = "CoCreateInstance"),
-  )
+export fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  for i in 0..WinSounds.needs {
+    w.entries[i] = host.sym(library = WinSounds.library_of(i), symbol = WinSounds.name_of(i))
+  }
+  return WinSounds.begin(&w)
 }

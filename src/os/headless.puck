@@ -49,8 +49,4 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 /// Returns `false` without writing to [timing] because there is no display clock.
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
-/// Returns `false` to end the sound loop without consuming samples from [stage].
-export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool { return false }
-
-/// The sound thread can call this unconditionally when [play_audio] ends the loop, even on a headless node.
-export fn close_audio(host: Host, audio: &[u8; 4096]) { }
+export fn sounds(host: Host, ways: ptr) -> bool { return false }

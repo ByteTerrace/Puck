@@ -1,0 +1,65 @@
+/// Makes a file or a folder one that cannot be read or written, and one that can be again, as the system does it: with
+/// a refusal for everybody on Windows, and with the modes on Linux. For trials of what a program does then. The root of
+/// a Linux is refused nothing, so [is_shut] has to be asked before a trial counts.
+// Raw: runs programs of the system.
+raw module Blocks
+import Os
+import Surroundings
+import Texts
+import WholeFiles
+
+positional fn run(front: [u8], path: [u8], behind: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 1200])))
+  w.write(front)
+  write_path(&w, path)
+  w.write(behind)
+  w.write("\0")
+  let to = stack([u8; 2000])
+  let code = stack([u32; 1])
+  let _ = Surroundings.run(w.shortened(), &to, 20000, code)
+}
+
+/// Writes a path as the shell of the system takes it: that of Windows reads what follows a / as a wish.
+export positional fn write_path(w: &Texts.Writer, path: [u8]) {
+  for c in path { w.write([if is_windows and c == '/' then '\\' else c]) }
+}
+
+const is_windows: bool = Os.system == "win"
+
+/// Lets nobody read the file at [path], or lets everybody again. The path has no NUL behind it.
+export positional fn shut(path: [u8], yes: bool) {
+  if is_windows {
+    if yes { run("icacls \"", path, "\" /deny *S-1-1-0:(R)") } else { run("icacls \"", path, "\" /remove:d *S-1-1-0") }
+  } else if yes {
+    run("chmod 000 '", path, "'")
+  } else {
+    run("chmod 600 '", path, "'")
+  }
+}
+
+/// Lets nobody write into the folder at [path], or lets everybody again.
+export positional fn shut_folder(path: [u8], yes: bool) {
+  if is_windows {
+    if yes {
+      run("icacls \"", path, "\" /deny *S-1-1-0:(WD,AD,DC,WA)")
+    } else {
+      run("icacls \"", path, "\" /remove:d *S-1-1-0")
+    }
+  } else if yes {
+    run("chmod 500 '", path, "'")
+  } else {
+    run("chmod 700 '", path, "'")
+  }
+}
+
+foreign c { fn own_number() -> u32 }
+
+/// Ends this program at once, as when somebody pulls the plug on it: nothing is written to its end and nothing let go.
+export positional fn die() {
+  let asks = if is_windows then Os.symbol(library = "kernel32.dll", name = "GetCurrentProcessId")
+      else Os.symbol(library = "libc.so.6", name = "getpid")
+  if asks != null { Os.end_process(process = own_number(at = asks)) }
+}
+
+/// Whether the file at [path], with a NUL behind it, is really one that this program cannot read.
+export positional fn is_shut(path: [u8]) -> bool { return WholeFiles.is_there(path) == .closed }

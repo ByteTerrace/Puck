@@ -1,0 +1,1285 @@
+/// Groups whose members share keys that nobody else has: Messaging Layer Security (RFC 9420) with the suite
+/// `MLS_128_DHKEMP256_AES128GCM_SHA256_P256`. Everything that changes a group makes new keys for all. Who was taken out
+/// reads nothing after, and who comes in nothing before.
+///
+/// The one who carries the messages has to bring those that change a group to all members in one order. It sees which
+/// group they are for, in which epoch, and how long they are. It cannot read them, and members notice if it changes
+/// one.
+///
+/// Not here are resuming a group from another one (§11), joining without being asked (§8.3, §12.4.3.2) and other
+/// suites. What asks for them is refused.
+///
+///     g.begin(id = "...", own = signer, name = "Ada")             // a group of one
+///     g.change(next, adds = [package], removes = 0, ...)          // the message for all, and a welcome for who is new
+///     g.take_over(next)                                           // once it is known that it came first
+///     g.open(next, message, ...)                                  // on every other machine
+module MlsGroups
+import Hkdf
+import Hpke
+import MlsEpochs
+import MlsKeys
+import MlsTrees
+import MlsWires
+import Sha256
+import Surroundings
+
+export const id_most: u32 = 64
+export const name_most: u32 = 64
+/// The most members that come in at once.
+export const adds_most: u32 = 8
+/// The most bytes of a package, which says that somebody can be added.
+export const package_most: u32 = 1280
+const asked_most: u32 = 16
+
+/// A secret that members have by other means, and the name that the group has for it (§8.4).
+export struct Outside {
+  id_count: u32 in 0..=64 = 0
+  id: [u8; 64]
+  count: u32 in 0..=64 = 0
+  secret: [u8; 64]
+}
+
+/// The suggestion of a member to change the group, until a change takes it up.
+export struct Asked {
+  name: [u8; 32] place: u32 = 0 count: u32 in 0..=package_most + 64 = 0 bytes: [u8; package_most + 64]
+}
+
+export struct Group {
+  is_there: bool = false
+  id_count: u32 in 0..=id_most = 0
+  id: [u8; id_most]
+  number: u64 = 0                                    /// The epoch.
+  tree: MlsTrees.Tree
+  own: u32 in 0..MlsTrees.leaves_most = 0           /// The own leaf.
+  signer: Hpke.Pair
+  leaf: Hpke.Pair
+  knows: u64 = 0                                     /// A bit for each parent whose private key is in [privates].
+  privates: [[u8; 32]; MlsTrees.leaves_most]
+  has_confirmed: bool = false
+  confirmed: [u8; 32]
+  interim: [u8; 32]
+  first: [u8; 32]                                    /// What goes from this epoch into the keys of the next one.
+  confirm: [u8; 32]
+  exporter: [u8; 32]
+  authenticator: [u8; 32]                            /// The same for two members if both see the same group.
+  now: MlsEpochs.Epoch
+  before: MlsEpochs.Epoch                            /// For what somebody said just before the last change.
+  has_before: bool = false
+  asked: [Asked; asked_most]
+  outside: [Outside; 2]
+}
+
+/// What somebody makes to be added to a group. The private halves stay with who made it.
+export struct Package {
+  first: Hpke.Pair
+  leaf: Hpke.Pair
+  count: u32 in 0..=package_most = 0
+  bytes: [u8; package_most]
+}
+
+/// What came of a message.
+export enum Came { nothing said asked changed removed }
+
+/// A message that was opened. What was said has `count` bytes in the room that was handed over.
+export struct Opened { came: Came = .nothing place: u32 = 0 number: u64 = 0 count: u32 = 0 }
+
+// ---- What the parts say
+
+struct PackageFacts { first: [u8; 65] leaf: [u8] = "" signed: [u8] = "" signature: [u8] = "" facts: MlsTrees.Facts }
+
+positional fn read_package(r: &MlsWires.Reader, to: &PackageFacts) {
+  let before = r.rest
+  if r.take16() != 1 or r.take16() != MlsKeys.suite { r.is_bad = true }
+  r.take_exactly(&to.first)
+  to.leaf = MlsTrees.read_leaf(&r, &to.facts)
+  if not MlsTrees.are_known(r.take_row(), "") { r.is_bad = true }
+  to.signed = r.passed(before)
+  to.signature = r.take_row()
+}
+
+positional fn is_package_right(p: &PackageFacts, seconds: u64) -> bool {
+  return p.facts.source == .package
+      and p.first != p.facts.key
+      and (seconds == 0 or (p.facts.begins <= seconds and seconds <= p.facts.ends))
+      and MlsKeys.is_signed(p.facts.signer, "KeyPackageTBS", p.signed, p.signature)
+      and MlsTrees.is_leaf_signed(p.leaf, p.facts, "", 0)
+}
+
+positional fn put_leaf_front(w: &MlsWires.Writer, key: [u8; 65], signer: [u8; 65], name: [u8]) {
+  w.put_row(key)
+  w.put_row(signer)
+  w.put16(1)
+  w.put_row(name)
+  // Version 1, this suite, no other extensions or proposals, and names as the way to say who one is.
+  w.put_row([0, 1])
+  w.put_row([0, 2])
+  w.put_row("")
+  w.put_row("")
+  w.put_row([0, 1])
+}
+
+/// Makes a package for [name], which others can use until [ends], in seconds since 1970.
+export positional fn make_package(to: &Package, own: Hpke.Pair, name: [u8], begins: u64, ends: u64) -> bool {
+  to.count = 0
+  if length(name) > name_most or not Hpke.make(&to.first) or not Hpke.make(&to.leaf) { return false }
+  let signature = stack([u8; 72])
+  let l = stack(MlsWires.Writer(to = stack([u8; MlsTrees.leaf_most])))
+  put_leaf_front(&l, to.leaf.public, own.public, name)
+  l.put8(1)
+  l.put64(begins)
+  l.put64(ends)
+  l.put_row("")
+  let some = MlsKeys.sign(own, "LeafNodeTBS", l.written(), &signature) else { return false }
+  l.put_row(signature[0..min(some, 72)])
+  let w = stack(MlsWires.Writer(to = to.bytes))
+  w.put16(1)
+  w.put16(MlsKeys.suite)
+  w.put_row(to.first.public)
+  w.put(l.written())
+  w.put_row("")
+  let more = MlsKeys.sign(own, "KeyPackageTBS", w.written(), &signature) else { return false }
+  w.put_row(signature[0..min(more, 72)])
+  if l.is_full or w.is_full { return false }
+  to.count = u32(min(w.at, package_most))
+  return true
+}
+
+/// Who a package is for: the key that it is signed with, which is written to [signer], and the name that it says.
+/// Returns `none` if it is none, or not signed by that key.
+export positional fn read_name(package: [u8], signer: &[u8; 65], seconds: u64) -> [u8]? {
+  let r = stack(MlsWires.Reader(rest = package))
+  let p = stack(PackageFacts)
+  read_package(&r, &p)
+  if r.is_bad or length(r.rest) != 0 or not is_package_right(&p, seconds) { return none }
+  signer = p.facts.signer
+  return MlsTrees.name_in(p.leaf, p.facts)
+}
+
+struct Change { proposals: [u8] = "" has_path: bool = false leaf: [u8] = "" nodes: [u8] = "" facts: MlsTrees.Facts }
+
+// The name of a secret from outside with the chance that was drawn for it, as `PreSharedKeyID` has it.
+positional fn read_outside(r: &MlsWires.Reader) -> [u8] {
+  if r.take8() != 1 { r.is_bad = true }
+  let id = r.take_row()
+  let _ = r.take_row()
+  return id
+}
+
+// Goes over one proposal and returns it.
+positional fn read_proposal(r: &MlsWires.Reader, kind: &[u16; 1]) -> [u8] {
+  let before = r.rest
+  kind[0] = r.take16()
+  let facts = stack(MlsTrees.Facts)
+  match kind[0] {
+    1 {
+      let p = stack(PackageFacts)
+      read_package(&r, &p)
+    }
+    2 { let _ = MlsTrees.read_leaf(&r, &facts) }
+    3 { let _ = r.take32() }
+    4 { let _ = read_outside(&r) }
+    else { r.is_bad = true }
+  }
+  return r.passed(before)
+}
+
+positional fn read_change(r: &MlsWires.Reader, to: &Change) {
+  to.proposals = r.take_row()
+  match r.take8() {
+    0 { }
+    1 {
+      to.has_path = true
+      to.leaf = MlsTrees.read_leaf(&r, &to.facts)
+      to.nodes = r.take_row()
+    }
+    else { r.is_bad = true }
+  }
+}
+
+// ---- Keys
+
+positional fn put_context(w: &MlsWires.Writer, g: Group, tree_hash: [u8; 32]) {
+  w.put16(1)
+  w.put16(MlsKeys.suite)
+  w.put_row(g.id[0..g.id_count])
+  w.put64(g.number)
+  w.put_row(tree_hash)
+  if g.has_confirmed { w.put_row(g.confirmed) } else { w.put_row("") }
+  w.put_row("")
+}
+
+const zero: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+// What a new member is told, from which it and the others make all keys of the epoch.
+positional fn joiner_of(first: [u8; 32], change: [u8; 32], context: [u8], to: &[u8; 32]) -> bool {
+  let before = stack([u8; 32])
+  let is_made = Hkdf.extract(first, change, &before) and MlsKeys.expand(before, "joiner", context, &to)
+  MlsEpochs.forget(&before)
+  return is_made
+}
+
+/// Has [g] know a secret from outside before [join] or [open] meets its name. There is room for two.
+export positional fn know(g: &Group, id: [u8], secret: [u8]) -> bool {
+  if length(id) == 0 or length(id) > 64 or length(secret) > 64 { return false }
+  for i in 0..2 {
+    let one = &g.outside[i]
+    if one.id_count != 0 { continue }
+    for k in 0..length(id) { one.id[k] = id[k] }
+    for k in 0..length(secret) { one.secret[k] = secret[k] }
+    one.id_count = u32(length(id))
+    one.count = u32(length(secret))
+    return true
+  }
+  return false
+}
+
+// Mixes the secrets whose names stand behind each other in [ids] (§8.4). Without one it is all zeros.
+positional fn mix(g: Group, ids: [u8], count: u32, to: &[u8; 32]) -> bool {
+  to = zero
+  let r = stack(MlsWires.Reader(rest = ids))
+  for index in 0..min(count, 256) {
+    let before = r.rest
+    let id = read_outside(&r)
+    let label = stack(MlsWires.Writer(to = stack([u8; 256])))
+    label.put(r.passed(before))
+    label.put16(u16(index))
+    label.put16(u16(min(count, 256)))
+    let key = stack([u8; 32])
+    var is_known = false
+    for i in 0..2 {
+      if g.outside[i].id_count == 0 or g.outside[i].id[0..g.outside[i].id_count] != id { continue }
+      is_known = Hkdf.extract(zero, g.outside[i].secret[0..g.outside[i].count], &key)
+    }
+    let salt = stack([u8; 32])
+    let next = stack([u8; 32])
+    if r.is_bad
+        or label.is_full
+        or not is_known
+        or not MlsKeys.expand(key, "derived psk", label.written(), &salt)
+        or not Hkdf.extract(salt, to, &next) {
+      return false
+    }
+    to = next
+  }
+  return length(r.rest) == 0
+}
+
+// The key of the welcome behind [joiner].
+positional fn welcome_of(joiner: [u8; 32], outside: [u8; 32], to: &MlsEpochs.Key) -> bool {
+  let member = stack([u8; 32])
+  let welcome = stack([u8; 32])
+  let is_made = Hkdf.extract(joiner, outside, &member)
+      and MlsKeys.derive(member, "welcome", &welcome)
+      and MlsKeys.expand(welcome, "nonce", "", &to.nonce)
+      and MlsKeys.expand(welcome, "key", "", &to.key)
+  MlsEpochs.forget(&member)
+  MlsEpochs.forget(&welcome)
+  return is_made
+}
+
+positional fn begin_with(g: &Group, epoch: [u8; 32], context: [u8]) -> bool {
+  let secret = stack([u8; 32])
+  let is_made = MlsKeys.derive(epoch, "encryption", &secret)
+      and MlsEpochs.begin(&g.now, g.number, context, g.tree, secret)
+      and MlsKeys.derive(epoch, "sender data", &g.now.sender)
+      and MlsKeys.derive(epoch, "membership", &g.now.membership)
+      and MlsKeys.derive(epoch, "exporter", &g.exporter)
+      and MlsKeys.derive(epoch, "confirm", &g.confirm)
+      and MlsKeys.derive(epoch, "authentication", &g.authenticator)
+      and MlsKeys.derive(epoch, "init", &g.first)
+  MlsEpochs.forget(&secret)
+  return is_made
+}
+
+positional fn begin_epoch(g: &Group, joiner: [u8; 32], outside: [u8; 32], context: [u8]) -> bool {
+  let member = stack([u8; 32])
+  let epoch = stack([u8; 32])
+  let is_made = Hkdf.extract(joiner, outside, &member)
+      and MlsKeys.expand(member, "epoch", context, &epoch)
+      and begin_with(&g, epoch, context)
+  MlsEpochs.forget(&member)
+  MlsEpochs.forget(&epoch)
+  return is_made
+}
+
+// The proof of who has the keys of the epoch, over all changes so far.
+positional fn tag_of(g: Group, to: &[u8; 32]) -> bool {
+  if g.has_confirmed { return Surroundings.hmac(g.confirm, g.confirmed, &to) }
+  return Surroundings.hmac(g.confirm, "", &to)
+}
+
+positional fn end_transcript(g: &Group, tag: [u8; 32]) {
+  let w = stack(MlsWires.Writer(to = stack([u8; 80])))
+  if g.has_confirmed { w.put(g.confirmed) }
+  w.put_row(tag)
+  Sha256.hash(data = w.written(), out = g.interim)
+}
+
+/// Begins a group in which nobody else is.
+export fn begin(g: &Group, id: [u8], own: Hpke.Pair, name: [u8]) -> bool {
+  g = Group()
+  if length(id) == 0 or length(id) > id_most { return false }
+  for i in 0..length(id) { g.id[i] = id[i] }
+  g.id_count = u32(length(id))
+  let p = stack(Package)
+  if not make_package(&p, own, name, 0, greatest(u64)) { return false }
+  let r = stack(MlsWires.Reader(rest = p.bytes[0..p.count]))
+  let f = stack(PackageFacts)
+  read_package(&r, &f)
+  if r.is_bad { return false }
+  g.tree.put_leaf(0, f.leaf)
+  g.signer = own
+  g.leaf = p.leaf
+  let hash = stack([u8; 32])
+  MlsTrees.hash_of(g.tree, &hash)
+  let w = stack(MlsWires.Writer(to = stack([u8; MlsEpochs.context_most])))
+  put_context(&w, g, hash)
+  let epoch = stack([u8; 32])
+  let tag = stack([u8; 32])
+  if not Surroundings.random(&epoch) or not begin_with(&g, epoch, w.written()) or not tag_of(g, &tag) { return false }
+  MlsEpochs.forget(&epoch)
+  end_transcript(&g, tag)
+  g.is_there = true
+  return true
+}
+
+/// Fills [to] with a secret that all members have in this epoch and nobody else, for what [label] and [context] say
+/// (§8.5).
+export positional fn export_secret(g: Group, label: [u8], context: [u8], to: &[u8]) -> bool {
+  let own = stack([u8; 32])
+  let hash = stack([u8; 32])
+  Sha256.hash(data = context, out = hash)
+  let is_made = MlsKeys.derive(g.exporter, label, &own) and MlsKeys.expand(own, "exported", hash, &to)
+  MlsEpochs.forget(&own)
+  return is_made
+}
+
+// ---- Messages
+
+enum Kind { said asked changed }
+
+positional fn number_of(kind: Kind) -> u8 { return match kind { said { 1 } asked { 2 } changed { 3 } } }
+
+// The content of a message as it is signed and hashed: who says what in which epoch.
+positional fn put_content(w: &MlsWires.Writer, g: Group, epoch: u64, place: u32, more: [u8], kind: Kind, body: [u8]) {
+  w.put_row(g.id[0..g.id_count])
+  w.put64(epoch)
+  w.put8(1)
+  w.put32(place)
+  w.put_row(more)
+  w.put8(number_of(kind))
+  w.put(body)
+}
+
+// What is signed: the content with how it goes and what the group is.
+positional fn put_signed(w: &MlsWires.Writer, wire: u16, content: [u8], context: [u8]) {
+  w.put16(1)
+  w.put16(wire)
+  w.put(content)
+  w.put(context)
+}
+
+// Encrypts [body] with the proofs [proofs], and writes the message to [to].
+positional fn put_private(
+  g: &Group,
+  kind: Kind,
+  more: [u8],
+  body: [u8],
+  proofs: [u8],
+  padding: u32,
+  to: &MlsWires.Writer,
+) -> bool {
+  let key = stack(MlsEpochs.Key)
+  let generation = stack([u32; 1])
+  let guard = stack([u8; 4])
+  if not MlsEpochs.next_key(&g.now, g.own, kind == .said, &key, generation) or not Surroundings.random(&guard) {
+    return false
+  }
+  for i in 0..4 { key.nonce[i] = key.nonce[i] ^ guard[i] }
+  let head = stack(MlsWires.Writer(to = stack([u8; 2048])))
+  head.put_row(g.id[0..g.id_count])
+  head.put64(g.number)
+  head.put8(number_of(kind))
+  let short = head.at
+  head.put_row(more)
+  let plain = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  plain.put(body)
+  plain.put(proofs)
+  for _ in 0..padding / 16 { plain.put(zero[0..16]) }
+  let sealed = stack([u8; MlsKeys.text_most + 16])
+  if head.is_full or plain.is_full { return false }
+  let count = Surroundings.seal(false, key.key, key.nonce, head.written(), plain.written(), &sealed) else {
+    return false
+  }
+  let sample = sealed[0..min(count, 32)] else { return false }
+  let who = stack(MlsWires.Writer(to = stack([u8; 12])))
+  who.put32(g.own)
+  who.put32(generation[0])
+  who.put(guard)
+  let hidden = stack([u8; 28])
+  if not MlsKeys.expand(g.now.sender, "key", sample, &key.key)
+      or not MlsKeys.expand(g.now.sender, "nonce", sample, &key.nonce)
+      or Surroundings.seal(
+        false,
+        key.key,
+        key.nonce,
+        head.written()[0..short] else "",
+        who.written(),
+        &hidden,
+      ) == none {
+    return false
+  }
+  to.put16(1)
+  to.put16(2)
+  to.put(head.written())
+  to.put_row(hidden)
+  to.put_row(sealed[0..count] else "")
+  return not to.is_full
+}
+
+/// Says [bytes] to all members. [more] is not hidden, but nobody can change it. [padding] bytes, 16 by 16, hide how
+/// much it is. Returns how many bytes of [to] the message has.
+export fn say(g: &Group, more: [u8], bytes: [u8], padding: u32, to: &[u8]) -> u64? {
+  let body = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  body.put_row(bytes)
+  let content = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  put_content(&content, g, g.number, g.own, more, .said, body.written())
+  let signed = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  put_signed(&signed, 2, content.written(), g.now.context_of())
+  if body.is_full or content.is_full or signed.is_full { return none }
+  let signature = stack([u8; 72])
+  let count = MlsKeys.sign(g.signer, "FramedContentTBS", signed.written(), &signature) else { return none }
+  let proofs = stack(MlsWires.Writer(to = stack([u8; 80])))
+  proofs.put_row(signature[0..min(count, 72)])
+  let w = stack(MlsWires.Writer(to = to))
+  if not put_private(&g, .said, more, body.written(), proofs.written(), padding, &w) { return none }
+  return w.at
+}
+
+// A message as it was opened: its content, whoever made sure of it.
+struct Message {
+  wire: u16 = 0
+  kind: Kind = .said
+  epoch: u64 = 0
+  place: u32 = 0
+  more: [u8] = ""
+  body: [u8] = ""
+  signature: [u8] = ""
+  tag: [u8] = ""
+}
+
+// Reads the body of a message and its proofs. The rest is what fills it up.
+positional fn read_body(r: &MlsWires.Reader, to: &Message) {
+  let before = r.rest
+  let kind = stack([u16; 1])
+  match to.kind {
+    said { let _ = r.take_row() }
+    asked { let _ = read_proposal(&r, kind) }
+    changed {
+      let c = stack(Change)
+      read_change(&r, &c)
+    }
+  }
+  to.body = r.passed(before)
+  to.signature = r.take_row()
+  if to.kind == .changed { to.tag = r.take_row() }
+}
+
+positional fn kind_of(number: u8) -> Kind? {
+  return match number { 1 { .said } 2 { .asked } 3 { .changed } else { none } }
+}
+
+// Opens the message in [r] with the keys of [e] into [room], which the parts of [to] lie in from then on.
+positional fn read_private(g: Group, e: &MlsEpochs.Epoch, r: &MlsWires.Reader, room: &[u8], to: &Message) -> bool {
+  let before = r.rest
+  let id = r.take_row()
+  to.epoch = r.take64()
+  let kind = kind_of(r.take8()) else { return false }
+  let short = r.passed(before)
+  to.kind = kind
+  to.more = r.take_row()
+  let long = r.passed(before)
+  let hidden = r.take_row()
+  let sealed = r.take_row()
+  if r.is_bad or length(r.rest) != 0 or id != g.id[0..g.id_count] or to.epoch != e.number { return false }
+  let key = stack(MlsEpochs.Key)
+  let sample = sealed[0..min(length(sealed), 32)]
+  let who = stack([u8; 12])
+  if not MlsKeys.expand(e.sender, "key", sample, &key.key)
+      or not MlsKeys.expand(e.sender, "nonce", sample, &key.nonce)
+      or Surroundings.seal(true, key.key, key.nonce, short, hidden, &who) != 12 {
+    return false
+  }
+  let w = stack(MlsWires.Reader(rest = who))
+  to.place = w.take32()
+  let generation = w.take32()
+  if not MlsEpochs.key_of(&e, to.place, kind == .said, generation, &key) { return false }
+  for i in 0..4 { key.nonce[i] = key.nonce[i] ^ who[8 + i] }
+  let count = Surroundings.seal(true, key.key, key.nonce, long, sealed, &room) else { return false }
+  let own = stack(MlsWires.Reader(rest = room[0..count] else ""))
+  read_body(&own, &to)
+  return not own.is_bad and all(for c in own.rest { c == 0 })
+}
+
+// Reads a message that is not encrypted, only signed and proven (§6.2).
+positional fn read_public(g: Group, r: &MlsWires.Reader, to: &Message) -> bool {
+  let before = r.rest
+  let id = r.take_row()
+  to.epoch = r.take64()
+  let sort = r.take8()
+  to.place = r.take32()
+  to.more = r.take_row()
+  let kind = kind_of(r.take8()) else { return false }
+  to.kind = kind
+  if kind == .said or sort != 1 { return false }
+  read_body(&r, &to)
+  let all = r.passed(before)
+  let proof = r.take_row()
+  if r.is_bad or length(r.rest) != 0 or id != g.id[0..g.id_count] or to.epoch != g.number { return false }
+  // The proof is over what is signed and the proofs in the message.
+  let content = r_content(all, to)
+  let w = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  put_signed(&w, 1, content, g.now.context_of())
+  w.put(all[length(content)..] else "")
+  let own = stack([u8; 32])
+  return not w.is_full and Surroundings.hmac(g.now.membership, w.written(), &own) and Hkdf.is_same(own, proof)
+}
+
+// The front of [all] up to the end of the body of [m].
+positional fn r_content(all: [u8], m: Message) -> [u8] {
+  let w = stack(MlsWires.Writer(to = stack([u8; 128])))
+  w.put_row(m.signature)
+  if m.kind == .changed { w.put_row(m.tag) }
+  let count = length(all) - w.at else { return "" }
+  return all[0..count]
+}
+
+// Whether the member that a message names signed it. Writes the content to [content].
+positional fn is_message_signed(g: Group, e: MlsEpochs.Epoch, m: Message, content: &MlsWires.Writer) -> bool {
+  if m.place >= MlsTrees.leaves_most or (e.members >> m.place) & 1 == 0 { return false }
+  put_content(&content, g, m.epoch, m.place, m.more, m.kind, m.body)
+  let w = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  put_signed(&w, m.wire, content.written(), e.context_of())
+  if w.is_full or content.is_full { return false }
+  return MlsKeys.is_signed(e.signers[m.place], "FramedContentTBS", w.written(), m.signature)
+}
+
+/// Opens [message]. What was said goes into [room], and [to] says by whom. A change of the group is made in [next], and
+/// if all of it is right, that takes the place of [g]. [seconds] since 1970 says whether who is added may still be,
+/// where 0 takes everybody. Nothing changes if the result is `none`, but keys that were used stay used.
+export fn open(g: &Group, next: &Group, message: [u8], seconds: u64, room: &[u8], to: &Opened) -> bool {
+  to = Opened()
+  if not g.is_there { return false }
+  let r = stack(MlsWires.Reader(rest = message))
+  let m = stack(Message)
+  if r.take16() != 1 { return false }
+  m.wire = r.take16()
+  let peek = stack(r)
+  let _ = peek.take_row()
+  let number = peek.take64()
+  let is_now = number == g.number
+  let is_read = match m.wire {
+    1 { is_now and read_public(g, &r, &m) }
+    2 {
+      if is_now then read_private(g, &g.now, &r, &room, &m)
+          else g.has_before and number == g.before.number and read_private(g, &g.before, &r, &room, &m)
+    }
+    else { false }
+  }
+  if not is_read { return false }
+  let content = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  let is_signed = if is_now then is_message_signed(g, g.now, m, &content)
+      else is_message_signed(g, g.before, m, &content)
+  if not is_signed { return false }
+  to.place = m.place
+  to.number = number
+  match m.kind {
+    said {
+      // What was said moves to the front of the room.
+      let own = stack(MlsWires.Reader(rest = m.body))
+      let text = own.take_row()
+      let skip = length(m.body) - length(text) else { return false }
+      for i in 0..length(text) bound MlsKeys.text_most else { return false } {
+        room[i] = room[skip + i] else { return false }
+      }
+      to.came = .said
+      to.count = u32(min(length(text), MlsKeys.text_most))
+      return true
+    }
+    asked {
+      if not is_now or not remember(&g, m, content.written()) { return false }
+      to.came = .asked
+      return true
+    }
+    changed {
+      if not is_now { return false }
+      let own = stack(MlsWires.Reader(rest = m.body))
+      let c = stack(Change)
+      read_change(&own, &c)
+      if own.is_bad { return false }
+      let what = apply(&g, &next, m, &c, content.written(), seconds)
+      if what == .nothing { return false }
+      if what == .changed { take_over(&g, next) } else { g.is_there = false }
+      to.came = what
+      return true
+    }
+  }
+}
+
+/// Has [next], which came of a change of [g], take its place. The keys of before stay for what is still under way.
+export positional fn take_over(g: &Group, next: Group) {
+  let before = stack(MlsEpochs.Epoch)
+  before = g.now
+  g = next
+  g.before = before
+  g.has_before = true
+}
+
+// Keeps what a member suggests, under the name that a change can take it up by.
+positional fn remember(g: &Group, m: Message, content: [u8]) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  w.put16(m.wire)
+  w.put(content)
+  w.put_row(m.signature)
+  for i in 0..asked_most {
+    let one = &g.asked[i]
+    if one.count != 0 { continue }
+    if w.is_full
+        or length(m.body) > package_most + 64
+        or not MlsKeys.name_of("MLS 1.0 Proposal Reference", w.written(), &one.name) {
+      return false
+    }
+    for k in 0..length(m.body) { one.bytes[k] = m.body[k] }
+    one.count = u32(length(m.body))
+    one.place = m.place
+    return true
+  }
+  return false
+}
+
+// ---- Changes
+
+// What a list of proposals comes to.
+struct Sum {
+  is_right: bool = true
+  needs_path: bool = false
+  touched: u64 = 0                       // The leaves that were updated or removed.
+  new: u64 = 0                           // Those that were added.
+  outside: u32 = 0                       // How many secrets from outside go in, and their names.
+  ids: [u8; 1024]
+  ids_count: u32 in 0..=1024 = 0
+}
+
+// Does the proposals of the kind [wanted] in the row [list] to the tree of [g], as [from] sent them.
+positional fn apply_kind(was: Group, g: &Group, list: [u8], from: u32, wanted: u16, seconds: u64, sum: &Sum) {
+  let r = stack(MlsWires.Reader(rest = list))
+  let kind = stack([u16; 1])
+  while length(r.rest) > 0 and not r.is_bad and sum.is_right bound 256 else { sum.is_right = false return } {
+    var one: [u8] = ""
+    var place = from
+    match r.take8() {
+      1 { one = read_proposal(&r, kind) }
+      2 {
+        let name = r.take_row()
+        for i in 0..asked_most {
+          if was.asked[i].count != 0 and name == was.asked[i].name {
+            one = was.asked[i].bytes[0..was.asked[i].count]
+            place = was.asked[i].place
+          }
+        }
+      }
+      else { r.is_bad = true }
+    }
+    let own = stack(MlsWires.Reader(rest = one))
+    kind[0] = own.take16()
+    if r.is_bad or own.is_bad or kind[0] == 0 or kind[0] > 4 {
+      sum.is_right = false
+      return
+    }
+    if kind[0] == 2 or kind[0] == 3 { sum.needs_path = true }
+    if kind[0] != wanted { continue }
+    sum.is_right = match wanted {
+      1 { add_one(&g, &own, seconds, &sum) }
+      2 { place != from and update_one(&g, &own, place, &sum) }
+      4 { mix_one(&own, &sum) }
+      else { remove_one(&g, own.take32(), from, &sum) }
+    }
+  }
+  if r.is_bad { sum.is_right = false }
+}
+
+positional fn mix_one(r: &MlsWires.Reader, sum: &Sum) -> bool {
+  let before = r.rest
+  let _ = read_outside(&r)
+  let own = r.passed(before)
+  if r.is_bad or length(own) > 1024 - sum.ids_count { return false }
+  for i in 0..length(own) { sum.ids[sum.ids_count + i] = own[i] else { return false } }
+  sum.ids_count = min(sum.ids_count + u32(length(own)), 1024)
+  sum.outside = sat(sum.outside + 1)
+  return true
+}
+
+positional fn is_new_to(t: MlsTrees.Tree, facts: MlsTrees.Facts) -> bool {
+  return MlsTrees.count_key(t, facts.key) == 0 and MlsTrees.count_signer(t, facts.signer) == 0
+}
+
+positional fn add_one(g: &Group, r: &MlsWires.Reader, seconds: u64, sum: &Sum) -> bool {
+  let p = stack(PackageFacts)
+  read_package(&r, &p)
+  if r.is_bad or not is_package_right(&p, seconds) or not is_new_to(g.tree, p.facts) { return false }
+  let place = MlsTrees.add(&g.tree, p.leaf) else { return false }
+  sum.new = sum.new | (1u64 << (place & 63))
+  return true
+}
+
+positional fn update_one(g: &Group, r: &MlsWires.Reader, place: u32, sum: &Sum) -> bool {
+  let facts = stack(MlsTrees.Facts)
+  let leaf = MlsTrees.read_leaf(&r, &facts)
+  if r.is_bad or place >= MlsTrees.leaves_most or (sum.touched >> place) & 1 == 1 or facts.source != .update {
+    return false
+  }
+  if not MlsTrees.is_leaf_signed(leaf, facts, g.id[0..g.id_count], place)
+      or MlsTrees.count_key(g.tree, facts.key) != 0 {
+    return false
+  }
+  g.tree.leaves[place].count = 0
+  if MlsTrees.count_signer(g.tree, facts.signer) != 0 { return false }
+  MlsTrees.put_leaf(&g.tree, place, leaf)
+  MlsTrees.blank_path(&g.tree, place)
+  sum.touched = sum.touched | (1u64 << place)
+  return true
+}
+
+positional fn remove_one(g: &Group, place: u32, from: u32, sum: &Sum) -> bool {
+  if place >= MlsTrees.leaves_most or place == from or (sum.touched >> place) & 1 == 1 { return false }
+  if g.tree.leaves[place].count == 0 { return false }
+  // The tree gets smaller only once all are out, and a place below the width stays one.
+  MlsTrees.remove(&g.tree, place)
+  sum.touched = sum.touched | (1u64 << place)
+  return true
+}
+
+// Does all proposals in the order of §12.3: updates, removals, additions.
+positional fn apply_all(was: Group, g: &Group, list: [u8], from: u32, seconds: u64, sum: &Sum) {
+  apply_kind(was, &g, list, from, 2, seconds, &sum)
+  if sum.is_right { apply_kind(was, &g, list, from, 3, seconds, &sum) }
+  if sum.is_right { apply_kind(was, &g, list, from, 1, seconds, &sum) }
+  if sum.is_right { apply_kind(was, &g, list, from, 4, seconds, &sum) }
+}
+
+// Forgets the keys of parents that have none any more.
+positional fn forget_blank(g: &Group) {
+  for i in 0..MlsTrees.leaves_most {
+    if g.tree.parents[i].is_there { continue }
+    g.knows = g.knows & ~(1u64 << i)
+    MlsEpochs.forget(&g.privates[i])
+  }
+}
+
+// Takes the secret of a node on, down the line of [path] from its [at]th node to the top. Each has to have the public key
+// that goes with it. [secret] is what comes after the last one in the end.
+positional fn climb(g: &Group, path: MlsTrees.Path, at: u32, secret: &[u8; 32]) -> bool {
+  for k in at..path.count {
+    let node = stack([u8; 32])
+    let pair = stack(Hpke.Pair)
+    let own = (path.nodes[k] / 2) & 63
+    if not MlsKeys.derive(secret, "node", &node) or not Hpke.derive(node, &pair) { return false }
+    MlsEpochs.forget(&node)
+    if g.tree.parents[own].key != pair.public { return false }
+    g.privates[own] = pair.private
+    g.knows = g.knows | (1u64 << own)
+    MlsEpochs.forget(&pair.private)
+    if not MlsKeys.derive(secret, "path", &node) { return false }
+    secret = node
+    MlsEpochs.forget(&node)
+  }
+  return true
+}
+
+// The nodes that a secret for the half [node] is encrypted for: those of its resolution but the new members.
+positional fn receivers(t: MlsTrees.Tree, node: u32, new: u64, to: &MlsTrees.Nodes) {
+  let all = stack(MlsTrees.Nodes)
+  MlsTrees.resolve(t, node, &all)
+  to.count = 0
+  for i in 0..all.count {
+    let one = u32(all.all[i])
+    if one & 1 == 0 and (new >> ((one / 2) & 63)) & 1 == 1 { continue }
+    if to.count >= 128 { return }
+    to.all[to.count] = u8(one & 127)
+    to.count = to.count + 1
+  }
+}
+
+// Reads the new keys of the way from [from] to the top, and finds the secret of the lowest node that the own leaf is below
+// as well. What follows it is worked out in [secret].
+positional fn take_path(was: Group, g: &Group, c: &Change, from: u32, new: u64, secret: &[u8; 32]) -> bool {
+  let t = &g.tree
+  if c.facts.source != .commit
+      or not MlsTrees.is_leaf_signed(c.leaf, c.facts, g.id[0..g.id_count], from)
+      or MlsTrees.count_key(t, c.facts.key) != 0 {
+    return false
+  }
+  t.leaves[from & 63].count = 0
+  if MlsTrees.count_signer(t, c.facts.signer) != 0 { return false }
+  MlsTrees.put_leaf(&t, from, c.leaf)
+  MlsTrees.blank_path(&t, from)
+  let path = stack(MlsTrees.Path)
+  MlsTrees.path_of(t, from, &path)
+  // First all public keys, since the context of what is encrypted has the hash of the whole new tree.
+  let r = stack(MlsWires.Reader(rest = c.nodes))
+  for k in 0..path.count {
+    let own = &t.parents[(path.nodes[k] / 2) & 63]
+    let key = stack([u8; 65])
+    r.take_exactly(&key)
+    if r.is_bad or MlsTrees.count_key(t, key) != 0 { return false }
+    own.is_there = true
+    own.key = key
+    let _ = r.take_row()
+  }
+  if r.is_bad or length(r.rest) != 0 { return false }
+  forget_blank(&g)
+  let hash = stack([u8; 32])
+  let has_hash = MlsTrees.hash_path(&t, path, &hash)
+  if has_hash != c.facts.has_hash or (has_hash and hash != c.facts.hash) { return false }
+  let context = stack(MlsWires.Writer(to = stack([u8; MlsEpochs.context_most])))
+  MlsTrees.hash_of(t, &hash)
+  put_context(&context, g, hash)
+  if context.is_full { return false }
+  let nodes = stack(MlsWires.Reader(rest = c.nodes))
+  let all = stack(MlsTrees.Nodes)
+  var is_found = false
+  for k in 0..path.count {
+    let _ = nodes.take_row()
+    let list = stack(MlsWires.Reader(rest = nodes.take_row()))
+    let half = u32(path.others[k])
+    receivers(t, half, new, &all)
+    for i in 0..all.count {
+      let sent = stack([u8; 65])
+      list.take_exactly(&sent)
+      let sealed = list.take_row()
+      let one = u32(all.all[i])
+      if list.is_bad { return false }
+      if is_found or not MlsTrees.is_below(g.own, half) { continue }
+      let pair = stack(Hpke.Pair)
+      if one == 2 * g.own {
+        pair = g.leaf
+      } else if one & 1 == 1 and (g.knows >> ((one / 2) & 63)) & 1 == 1 {
+        pair.private = g.privates[(one / 2) & 63]
+        pair.public = t.parents[(one / 2) & 63].key
+      } else {
+        continue
+      }
+      let made = MlsKeys.decrypt(pair, "UpdatePathNode", context.written(), sent, sealed, &secret) else 0
+      MlsEpochs.forget(&pair.private)
+      if made != 32 or not climb(&g, path, k, &secret) { return false }
+      is_found = true
+    }
+    if length(list.rest) != 0 { return false }
+  }
+  return is_found
+}
+
+// The end of a change that all sides do alike: the hashes over all changes, the keys of the new epoch and its proof.
+// Writes the secret of new members to [joiner].
+positional fn finish(
+  was: Group,
+  g: &Group,
+  wire: u16,
+  content: [u8],
+  signature: [u8],
+  secret: [u8; 32],
+  sum: Sum,
+  joiner: &[u8; 32],
+  outside: &[u8; 32],
+) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  w.put(was.interim)
+  w.put16(wire)
+  w.put(content)
+  w.put_row(signature)
+  if w.is_full { return false }
+  Sha256.hash(data = w.written(), out = g.confirmed)
+  g.has_confirmed = true
+  let hash = stack([u8; 32])
+  MlsTrees.hash_of(g.tree, &hash)
+  let context = stack(MlsWires.Writer(to = stack([u8; MlsEpochs.context_most])))
+  put_context(&context, g, hash)
+  return not context.is_full
+      and joiner_of(was.first, secret, context.written(), &joiner)
+      and mix(was, sum.ids[0..sum.ids_count], sum.outside, &outside)
+      and begin_epoch(&g, joiner, outside, context.written())
+}
+
+positional fn begin_next(was: Group, g: &Group) -> bool {
+  g = was
+  g.number = was.number + 1 else { return false }
+  for i in 0..asked_most { g.asked[i].count = 0 }
+  return true
+}
+
+// Does what the message [m] with the change [c] says to [was], in [g].
+positional fn apply(was: Group, g: &Group, m: Message, c: &Change, content: [u8], seconds: u64) -> Came {
+  if not begin_next(was, &g) or m.place == was.own { return .nothing }
+  let sum = stack(Sum)
+  apply_all(was, &g, c.proposals, m.place, seconds, &sum)
+  if not sum.is_right or ((sum.needs_path or length(c.proposals) == 0) and not c.has_path) { return .nothing }
+  if g.tree.leaves[g.own].count == 0 or (sum.new >> g.own) & 1 == 1 { return .removed }
+  forget_blank(&g)
+  let secret = stack([u8; 32])
+  if c.has_path and not take_path(was, &g, &c, m.place, sum.new, &secret) { return .nothing }
+  let joiner = stack([u8; 32])
+  let outside = stack([u8; 32])
+  let tag = stack([u8; 32])
+  let is_made = finish(was, &g, m.wire, content, m.signature, secret, sum, &joiner, &outside)
+      and tag_of(g, &tag)
+      and Hkdf.is_same(tag, m.tag)
+  MlsEpochs.forget(&secret)
+  MlsEpochs.forget(&joiner)
+  if not is_made { return .nothing }
+  end_transcript(&g, tag)
+  return .changed
+}
+
+/// What a change is: packages of new members, each with its length in front as [MlsWires.put_row] writes it, and a bit
+/// for each leaf that goes. With neither, only the own keys are new.
+export struct Wish { adds: [u8] = "" removes: u64 = 0 }
+
+/// What [change] made: the message for all members and the welcome for the new ones, by their bytes.
+export struct Made { message: u64 = 0 welcome: u64 = 0 }
+
+/// Changes the group in [next]: makes new keys for this member, and does what [wish] says. The message goes to all, and
+/// the group is [next] by [take_over] once nobody else's message for the same epoch was there before.
+export fn change(g: &Group, next: &Group, wish: Wish, seconds: u64, message: &[u8], welcome: &[u8], to: &Made) -> bool {
+  to = Made()
+  if not g.is_there or not begin_next(g, &next) { return false }
+  // The proposals, all in the message itself.
+  let list = stack(MlsWires.Writer(to = stack([u8; adds_most * (package_most + 8) + 1024])))
+  for i in 0..MlsTrees.leaves_most {
+    if (wish.removes >> i) & 1 == 0 { continue }
+    list.put8(1)
+    list.put16(3)
+    list.put32(i)
+  }
+  let packages = stack(MlsWires.Reader(rest = wish.adds))
+  var count: u32 = 0
+  while length(packages.rest) > 0 and not packages.is_bad bound adds_most + 1 else { return false } {
+    list.put8(1)
+    list.put16(1)
+    list.put(packages.take_row())
+    count = sat(count + 1)
+  }
+  if packages.is_bad or list.is_full or count > adds_most { return false }
+  let sum = stack(Sum)
+  apply_all(g, &next, list.written(), g.own, seconds, &sum)
+  if not sum.is_right { return false }
+
+  // New keys for the own leaf and what is above it.
+  let t = &next.tree
+  let own = g.own
+  let secrets = stack([[u8; 32]; MlsTrees.path_most + 1])
+  if not Hpke.make(&next.leaf) or not Surroundings.random(&secrets[0]) { return false }
+  MlsTrees.blank_path(&t, own)
+  let path = stack(MlsTrees.Path)
+  MlsTrees.path_of(t, own, &path)
+  for k in 0..path.count {
+    let node = stack([u8; 32])
+    let pair = stack(Hpke.Pair)
+    let one = &t.parents[(path.nodes[k] / 2) & 63]
+    if not MlsKeys.derive(secrets[k], "node", &node)
+        or not Hpke.derive(node, &pair)
+        or not MlsKeys.derive(secrets[k], "path", &secrets[k + 1]) {
+      return false
+    }
+    one.is_there = true
+    one.key = pair.public
+    MlsEpochs.forget(&pair.private)
+    MlsEpochs.forget(&node)
+  }
+  forget_blank(&next)
+  let above = stack([u8; 32])
+  let has_hash = MlsTrees.hash_path(&t, path, &above)
+  let facts = stack(MlsTrees.Facts)
+  if not MlsTrees.facts_of(g.tree.leaves[own], &facts) { return false }
+  let name = MlsTrees.name_in(g.tree.leaves[own].bytes[0..g.tree.leaves[own].count], facts)
+  let leaf = stack(MlsWires.Writer(to = stack([u8; MlsTrees.leaf_most + 128])))
+  put_leaf_front(&leaf, next.leaf.public, g.signer.public, name)
+  leaf.put8(3)
+  if has_hash { leaf.put_row(above) } else { leaf.put_row("") }
+  leaf.put_row("")
+  let end = leaf.at
+  leaf.put_row(g.id[0..g.id_count])
+  leaf.put32(own)
+  let signature = stack([u8; 72])
+  let some = MlsKeys.sign(g.signer, "LeafNodeTBS", leaf.written(), &signature) else { return false }
+  leaf.at = end
+  leaf.put_row(signature[0..min(some, 72)])
+  if leaf.is_full { return false }
+  MlsTrees.put_leaf(&t, own, leaf.written())
+  let hash = stack([u8; 32])
+  let context = stack(MlsWires.Writer(to = stack([u8; MlsEpochs.context_most])))
+  MlsTrees.hash_of(t, &hash)
+  put_context(&context, next, hash)
+
+  // The secret of each node, encrypted for the other half below it.
+  let body = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  body.put_row(list.written())
+  body.put8(1)
+  body.put(leaf.written())
+  let nodes = body.at
+  let all = stack(MlsTrees.Nodes)
+  for k in 0..path.count {
+    body.put_row(t.parents[(path.nodes[k] / 2) & 63].key)
+    let row = body.at
+    receivers(t, path.others[k], sum.new, &all)
+    for i in 0..all.count {
+      let one = u32(all.all[i])
+      let key = stack([u8; 65])
+      let sent = stack([u8; 65])
+      let sealed = stack([u8; 48])
+      if one & 1 == 1 {
+        key = t.parents[(one / 2) & 63].key
+      } else {
+        if not MlsTrees.facts_of(t.leaves[(one / 2) & 63], &facts) { return false }
+        key = facts.key
+      }
+      if not MlsKeys.encrypt(key, "UpdatePathNode", context.written(), secrets[k], &sent, &sealed) { return false }
+      body.put_row(sent)
+      body.put_row(sealed)
+    }
+    body.end_row(row)
+  }
+  body.end_row(nodes)
+
+  // Signed in the old epoch, and proven in the new one.
+  let content = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  put_content(&content, g, g.number, own, "", .changed, body.written())
+  let signed = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  put_signed(&signed, 2, content.written(), g.now.context_of())
+  if body.is_full or content.is_full or signed.is_full { return false }
+  let more = MlsKeys.sign(g.signer, "FramedContentTBS", signed.written(), &signature) else { return false }
+  let secret = stack([u8; 32])
+  secret = secrets[path.count]
+  let last = stack([u8; 32])
+  last = secrets[0]
+  if not climb(&next, path, 0, &last) { return false }
+  let joiner = stack([u8; 32])
+  let outside = stack([u8; 32])
+  let tag = stack([u8; 32])
+  if not finish(g, &next, 2, content.written(), signature[0..min(more, 72)], secret, sum, &joiner, &outside)
+      or not tag_of(next, &tag) {
+    return false
+  }
+  end_transcript(&next, tag)
+  let proofs = stack(MlsWires.Writer(to = stack([u8; 128])))
+  proofs.put_row(signature[0..min(more, 72)])
+  proofs.put_row(tag)
+  let out = stack(MlsWires.Writer(to = message))
+  if not put_private(&g, .changed, "", body.written(), proofs.written(), 0, &out) { return false }
+  to.message = out.at
+  if sum.new != 0 {
+    let w = stack(MlsWires.Writer(to = welcome))
+    if not put_welcome(next, wish.adds, sum.new, path, secrets, joiner, tag, &w) { return false }
+    to.welcome = w.at
+  }
+  for i in 0..=MlsTrees.path_most { MlsEpochs.forget(&secrets[i]) }
+  MlsEpochs.forget(&secret)
+  MlsEpochs.forget(&last)
+  MlsEpochs.forget(&joiner)
+  return true
+}
+
+// What the new members at the places [new] need to be in the group (§12.4.3.1).
+positional fn put_welcome(
+  g: Group,
+  adds: [u8],
+  new: u64,
+  path: MlsTrees.Path,
+  secrets: [[u8; 32]; MlsTrees.path_most + 1],
+  joiner: [u8; 32],
+  tag: [u8; 32],
+  to: &MlsWires.Writer,
+) -> bool {
+  let info = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
+  info.put(g.now.context_of())
+  let extensions = info.at
+  info.put16(2)
+  let tree = info.at
+  MlsTrees.put_tree(&info, g.tree)
+  info.end_row(tree)
+  info.end_row(extensions)
+  info.put_row(tag)
+  info.put32(g.own)
+  let signature = stack([u8; 72])
+  if info.is_full { return false }
+  let count = MlsKeys.sign(g.signer, "GroupInfoTBS", info.written(), &signature) else { return false }
+  info.put_row(signature[0..min(count, 72)])
+  let key = stack(MlsEpochs.Key)
+  let sealed = stack([u8; MlsKeys.text_most + 16])
+  if info.is_full or not welcome_of(joiner, zero, &key) { return false }
+  let some = Surroundings.seal(false, key.key, key.nonce, "", info.written(), &sealed) else { return false }
+  let hidden: [u8] = sealed[0..some] else { return false }
+  to.put16(1)
+  to.put16(3)
+  to.put16(MlsKeys.suite)
+  let row = to.at
+  let packages = stack(MlsWires.Reader(rest = adds))
+  // The packages came into the free places from the left on.
+  for place in 0..MlsTrees.leaves_most {
+    if (new >> place) & 1 == 0 { continue }
+    let package = packages.take_row()
+    let r = stack(MlsWires.Reader(rest = package))
+    let p = stack(PackageFacts)
+    read_package(&r, &p)
+    let name = stack([u8; 32])
+    if r.is_bad or not MlsKeys.name_of("MLS 1.0 KeyPackage Reference", package, &name) { return false }
+    let own = stack(MlsWires.Writer(to = stack([u8; 80])))
+    own.put_row(joiner)
+    // The lowest node that both the sender and the new member are below.
+    if let k = first(for k in 0..path.count where MlsTrees.is_below(place, path.nodes[k]) { k }) {
+      own.put8(1)
+      own.put_row(secrets[k & 7])
+    } else {
+      own.put8(0)
+    }
+    own.put_row("")
+    let sent = stack([u8; 65])
+    let secret = stack([u8; 96])
+    let all = own.written()
+    if not MlsKeys.encrypt(p.first, "Welcome", hidden, all, &sent, &secret) { return false }
+    to.put_row(name)
+    to.put_row(sent)
+    to.put_row(secret[0..length(all) + 16] else "")
+  }
+  to.end_row(row)
+  to.put_row(hidden)
+  return not to.is_full
+}
+
+/// Goes into the group that [welcome] is for, with the [package] that this member made and signed with [own]. [tree] is
+/// the one of the group if it does not come in the welcome itself.
+export fn join(g: &Group, own: Hpke.Pair, package: Package, welcome: [u8], tree: [u8]) -> bool {
+  // Only what it knows from outside stays.
+  let outside = stack([Outside; 2])
+  outside = g.outside
+  g = Group()
+  g.outside = outside
+  let r = stack(MlsWires.Reader(rest = welcome))
+  if r.take16() != 1 or r.take16() != 3 or r.take16() != MlsKeys.suite { return false }
+  let list = stack(MlsWires.Reader(rest = r.take_row()))
+  let hidden = r.take_row()
+  if r.is_bad or length(r.rest) != 0 { return false }
+  let bytes = package.bytes[0..package.count]
+  let name = stack([u8; 32])
+  if not MlsKeys.name_of("MLS 1.0 KeyPackage Reference", bytes, &name) { return false }
+  let plain = stack([u8; 256])
+  var count: u64 = 0
+  while length(list.rest) > 0 and not list.is_bad and count == 0 bound 1024 else { return false } {
+    let whom = list.take_row()
+    let sent = stack([u8; 65])
+    list.take_exactly(&sent)
+    let sealed = list.take_row()
+    if list.is_bad or whom != name { continue }
+    count = MlsKeys.decrypt(package.first, "Welcome", hidden, sent, sealed, &plain) else { return false }
+  }
+  let own_secrets = stack(MlsWires.Reader(rest = plain[0..count] else ""))
+  let joiner = stack([u8; 32])
+  let secret = stack([u8; 32])
+  own_secrets.take_exactly(&joiner)
+  let has_secret = own_secrets.take8()
+  if has_secret == 1 { own_secrets.take_exactly(&secret) }
+  let ids = own_secrets.take_row()
+  let list_of_ids = stack(MlsWires.Reader(rest = ids))
+  var count_of_ids: u32 = 0
+  while length(list_of_ids.rest) > 0 and not list_of_ids.is_bad bound 256 else { return false } {
+    let _ = read_outside(&list_of_ids)
+    count_of_ids = sat(count_of_ids + 1)
+  }
+  let mixed = stack([u8; 32])
+  if own_secrets.is_bad or has_secret > 1 or not mix(g, ids, count_of_ids, &mixed) or length(own_secrets.rest) != 0 {
+    return false
+  }
+
+  // What the group is, as one of its members signed it.
+  let key = stack(MlsEpochs.Key)
+  let room = stack([u8; MlsKeys.text_most])
+  if not welcome_of(joiner, mixed, &key) { return false }
+  let some = Surroundings.seal(true, key.key, key.nonce, "", hidden, &room) else { return false }
+  let all: [u8] = room[0..some] else { return false }
+  let info = stack(MlsWires.Reader(rest = all))
+  if info.take16() != 1 or info.take16() != MlsKeys.suite { return false }
+  let id = info.take_row()
+  g.number = info.take64()
+  let tree_hash = stack([u8; 32])
+  info.take_exactly(&tree_hash)
+  let confirmed = info.take_row()
+  if length(confirmed) == 32 {
+    g.has_confirmed = true
+    for i in 0..32 { g.confirmed[i] = confirmed[i] }
+  } else if length(confirmed) != 0 {
+    return false
+  }
+  // This has no word for what a group can ask of its members beyond the usual.
+  if length(info.take_row()) != 0 or length(id) > id_most or length(id) == 0 { return false }
+  let context = info.passed(all)
+  let extensions = stack(MlsWires.Reader(rest = info.take_row()))
+  let tag = stack([u8; 32])
+  info.take_exactly(&tag)
+  let signer = info.take32()
+  let signed = info.passed(all)
+  let signature = info.take_row()
+  if info.is_bad or length(info.rest) != 0 or signer >= MlsTrees.leaves_most { return false }
+  for i in 0..length(id) { g.id[i] = id[i] }
+  g.id_count = u32(length(id))
+  var rows = tree
+  while length(extensions.rest) > 0 and not extensions.is_bad bound 64 else { return false } {
+    let kind = extensions.take16()
+    let data = extensions.take_row()
+    if kind == 2 { rows = data }
+  }
+  let hash = stack([u8; 32])
+  let facts = stack(MlsTrees.Facts)
+  if extensions.is_bad or not MlsTrees.read_tree(rows, &g.tree) { return false }
+  MlsTrees.hash_of(g.tree, &hash)
+  if hash != tree_hash or not MlsTrees.is_right(g.tree, id) { return false }
+  if not MlsTrees.facts_of(g.tree.leaves[signer], &facts)
+      or not MlsKeys.is_signed(facts.signer, "GroupInfoTBS", signed, signature) {
+    return false
+  }
+
+  // The own place, and the private keys on the way from there to the top.
+  let mine = stack(MlsWires.Reader(rest = bytes))
+  let p = stack(PackageFacts)
+  read_package(&mine, &p)
+  var is_found = false
+  for i in 0..g.tree.width {
+    if g.tree.leaves[i].count == 0 or g.tree.leaves[i].bytes[0..g.tree.leaves[i].count] != p.leaf { continue }
+    g.own = i
+    is_found = true
+  }
+  if not is_found or mine.is_bad { return false }
+  g.signer = own
+  g.leaf = package.leaf
+  if has_secret == 1 {
+    let path = stack(MlsTrees.Path)
+    MlsTrees.path_of(g.tree, signer, &path)
+    let k = first(for k in 0..path.count where MlsTrees.is_below(g.own, path.nodes[k]) { k }) else { return false }
+    if not climb(&g, path, u32(k & 7), &secret) { return false }
+  }
+  let own_tag = stack([u8; 32])
+  if not begin_epoch(&g, joiner, mixed, context) or not tag_of(g, &own_tag) or not Hkdf.is_same(own_tag, tag) {
+    return false
+  }
+  end_transcript(&g, tag)
+  MlsEpochs.forget(&joiner)
+  MlsEpochs.forget(&secret)
+  g.is_there = true
+  return true
+}
+
+/// The name of the member at [place], and its key in [signer]. Returns nothing if nobody is there.
+export positional fn member(g: Group, place: u32, signer: &[u8; 65]) -> [u8] {
+  let facts = stack(MlsTrees.Facts)
+  if place >= MlsTrees.leaves_most or not MlsTrees.facts_of(g.tree.leaves[place], &facts) { return "" }
+  signer = facts.signer
+  return MlsTrees.name_in(g.tree.leaves[place].bytes[0..g.tree.leaves[place].count], facts)
+}

@@ -1,0 +1,147 @@
+/// The part of ALSA that [LinuxSounds] uses, for a [Cards.Card] in the place of a device.
+// Raw: stands for a library that takes addresses.
+raw module CardStand
+import Bytes
+import Cards
+import LinuxSounds
+import Os
+import SoundWays
+
+foreign sysv "libc.so.6" { fn getpid() -> i32 }
+
+/// The number of this process.
+export fn process() -> u32 { return u32(max(getpid(), 0)) }
+
+const mic: u64 = 16
+const speaker: u64 = 8
+const broken_pipe: i64 = -32
+const no_device: i32 = -19
+
+cell dry
+
+positional fn card() -> ptr { return Cards.own() }
+
+foreign sysv {
+  fn open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32 {
+    let c = &Cards.Card(card())
+    c.opens = sat(c.opens + 1)
+    let own = Bytes.borrow_c_string(p = name)
+    if not c.is_there or mode != 1 or (own != "default" and own != "headset") { return no_device }
+    if stream == 0 { c.nth = if own == "headset" then 1 else 0 } else { c.mic_opens = sat(c.mic_opens + 1) }
+    c.objects = sat(c.objects + 1)
+    store(ptr, out, ptr(if stream == 0 then speaker else mic))
+    return 0
+  }
+  fn set(pcm: ptr, format: i32, access: i32, channels: u32, rate: u32, resample: i32, long: u32) -> i32 {
+    if format != 14 or access != 3 or rate != 48000 { return -22 }
+    if u64(pcm) == mic { return if channels == 1 then 0 else -22 }
+    store(u32, address(dry), 0)
+    Cards.begin(&Cards.Card(card()), min(long, 100000) * 48 / 1000)
+    return if channels == 2 then 0 else -22
+  }
+  fn get(pcm: ptr, buffer: ptr, period: ptr) -> i32 {
+    store(u64, buffer, Cards.Card(card()).buffer)
+    store(u64, period, Cards.Card(card()).buffer / 4)
+    return 0
+  }
+  fn avail(pcm: ptr) -> i64 {
+    let c = &Cards.Card(card())
+    if not c.is_there { return no_device }
+    // A stream that ran dry has ended.
+    if c.is_begun and c.is_played and c.written == c.played {
+      c.is_begun = false
+      store(u32, address(dry), 1)
+    }
+    return if load(u32, address(dry)) != 0 then broken_pipe else i64(sat(c.buffer - Cards.level(c)))
+  }
+  fn write(pcm: ptr, samples: ptr, count: u64) -> i64 {
+    let c = &Cards.Card(card())
+    if load(u32, address(dry)) != 0 { return broken_pipe }
+    let some = min(count, sat(c.buffer - Cards.level(c)), 8192)
+    if some == 0 { return -11 }
+    Cards.put(&c, view_from_pointer([float32x2], samples, some))
+    return i64(some)
+  }
+  fn read(pcm: ptr, samples: ptr, count: u64) -> i64 {
+    let c = &Cards.Card(card())
+    if not c.is_there { return no_device }
+    let some = min(count, c.mic_has, 4096)
+    if some == 0 { return -11 }
+    for i in 0..some { store(u32, samples + 4 * i, raw(Cards.hear(&c))) }
+    return i64(some)
+  }
+  fn state(pcm: ptr) -> i32 { return if Cards.Card(card()).is_begun then 3 else 2 }
+  fn start(pcm: ptr) -> i32 {
+    let c = &Cards.Card(card())
+    if u64(pcm) == mic {
+      c.mic_open = true
+      c.mic_next = sat(c.now + 10000000)
+      c.mic_has = 0
+    } else {
+      Cards.start(&c)
+    }
+    return 0
+  }
+  fn recover(pcm: ptr, why: i32, silent: i32) -> i32 {
+    if why != broken_pipe { return why }
+    store(u32, address(dry), 0)
+    Cards.begin(&Cards.Card(card()), Cards.Card(card()).buffer)
+    return 0
+  }
+  fn close(pcm: ptr) -> i32 {
+    let c = &Cards.Card(card())
+    if c.objects == 0 { c.objects = 1000000 }
+    c.objects = sat(c.objects - 1)
+    if u64(pcm) == mic { c.mic_open = false } else { c.is_open = false }
+    return 0
+  }
+  fn list(number: i32, kind: ptr, out: ptr) -> i32 {
+    store(ptr, out, address(all_hints))
+    return 0
+  }
+  fn hint(own: ptr, id: ptr) -> ptr {
+    let wants_way = Bytes.borrow_c_string(p = id) == "IOID"
+    return match u64(own) {
+      1 { if wants_way then null else "null" }
+      2 { if wants_way then null else "default" }
+      3 { if wants_way then "Output" else "headset" }
+      else { if wants_way then "Input" else "desk mic" }
+    }
+  }
+  fn free_hints(of: ptr) -> i32 { return 0 }
+  fn free(place: ptr) { }
+}
+
+const all_hints: [u64; 5] = [1, 2, 3, 4, 0]
+
+// The nth function that [LinuxSounds.name_of] names, or null for those of memory.
+positional fn entry(nth: u32) -> ptr {
+  return match nth {
+    0 { address(open) }
+    1 { address(set) }
+    2 { address(get) }
+    3 { address(avail) }
+    4 { address(write) }
+    5 { address(read) }
+    6 { address(state) }
+    7 { address(start) }
+    8 { address(recover) }
+    9 { address(close) }
+    10 { address(list) }
+    11 { address(hint) }
+    12 { address(free_hints) }
+    13 { address(free) }
+    else { null }
+  }
+}
+
+/// Has [w] use the stand-in, and the memory of the system.
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  for i in 0..LinuxSounds.needs {
+    w.entries[i] = entry(i)
+    if w.entries[i] == null {
+      w.entries[i] = Os.symbol(library = LinuxSounds.library_of(i), name = LinuxSounds.name_of(i))
+    }
+  }
+  return LinuxSounds.begin(&w)
+}

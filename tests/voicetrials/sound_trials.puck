@@ -1,0 +1,293 @@
+/// Trials of what is done to a voice between the microphone and the coder, without either: the samples come from files
+/// with 48,000 whole numbers of 16 bits a second.
+///
+///     sound_trials echo <played> <spoken> <out>
+///
+/// Puts the echo of what is played, by a made-up room of 120 ms, over what is spoken in the second half, with some
+/// noise. It says how much of the echo went, and writes what is left.
+///
+///     sound_trials talk <spoken> clean|raw <out> <loss in 100> <ms on the way> <ms more at times> <clock in 1,000,000> <minutes>
+///
+/// Says what is spoken over a made-up network to another device, whose clock runs faster by the number that is given,
+/// and writes what that hears. `raw` leaves out what is done against noise. With 0 minutes the file goes over it once.
+raw module SoundTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+import Arenas
+import Cleaners
+import Echoes
+import Native
+import Os
+import Pages
+import Spectra
+import Talks
+import Texts
+
+const block: u32 = Echoes.block
+const most: u32 = 48000 * 40
+const room_long: u32 = 5760
+
+struct Room {
+  turns: Spectra.Turns
+  echo: Echoes.Echo
+  cleaner: Cleaners.Cleaner
+  played: [i16; most]
+  spoken: [i16; most]
+  heard: [float32; most]
+  out: [i16; most]
+  talks: [Talks.Talk; 2]
+  way: [float32; room_long]
+  taps: [u16 in 0..room_long; 1000]           // Where the way is not zero.
+}
+
+positional fn told(text: [u8], count: i64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  if count < 0 { w.write("-") }
+  w.write_number(u64(abs(clamp(count, -1000000000, 1000000000))))
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+}
+
+positional fn read(path: [u8; 1024], to: &[i16; most]) -> u32 {
+  let file = Os.open_read(path = address(path))
+  if file == 0 { return 0 }
+  let bytes = view_from_pointer(&[u8], address(to), size(to))
+  var count: u64 = 0
+  while count < length(bytes) bound 1 << 24 else { return 0 } {
+    let got = Os.read(file = file, to = &bytes[count..]) else 0
+    if got == 0 { break }
+    count = min(sat(count + got), length(bytes))
+  }
+  Os.close(file = file)
+  return u32(min(count / 2, most))
+}
+
+// Ten times the logarithm to the base of ten, near enough: 3.0103 for each doubling.
+positional fn decibels(power: float32) -> i64 {
+  var rest = power
+  var tenths: i64 in -100000..=100000 = 0
+  if rest <= 0.0 { return -999 }
+  while rest >= 2.0 bound 200 else { return 0 } {
+    rest = rest * 0.5
+    tenths = min(tenths + 301, 100000)
+  }
+  while rest < 1.0 bound 200 else { return 0 } {
+    rest = rest * 2.0
+    tenths = max(tenths - 301, -100000)
+  }
+  return (tenths + Spectra.nearest((rest - 1.0) * 301.0)) / 100
+}
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let kept = stack([[u8; 1024]; 4])
+  for i in 0..4 { let _ = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
+  let numbers = stack([u32 in 0..=1000000; 5])
+  for i in 0..5 {
+    let word = stack([u8; 1024])
+    numbers[i] = u32(min(
+      Texts.parse_u64(text = Os.argument(start = start, index = i + 5, to = &word) else "") else 0,
+      1000000,
+    ))
+  }
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  Spectra.begin(&own.turns)
+  if kept[0][0] == 't' {
+    let whole = read(kept[1], &own.spoken) / block
+    let is_raw = kept[2][0] == 'r'
+    return talk(&own, min(whole, most / block) * block, kept[3], numbers, is_raw)
+  }
+  let whole = min(read(kept[1], &own.played), read(kept[2], &own.spoken)) / block
+  let count: u32 in 0..=most = min(whole, most / block) * block
+  if count == 0 { return 2 }
+  return echo(&own, count, kept[3])
+}
+
+positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 {
+  // A room: the first sound after 12 ms, and then more and more of them, which get quieter.
+  var state: u32 = 12345
+  var loud: float32 = 0.05
+  var taps: u32 in 0..=1000 = 0
+  for i in 576..room_long {
+    state = wrap(state * 1664525 + 1013904223)
+    let chance = float32(i32(state >> 16) - 32768) * 0.0000305
+    if (i % 7 == 0 or i < 700) and taps < 1000 {
+      own.way[i] = chance * loud
+      own.taps[taps] = u16(i)
+      taps = taps + 1
+    }
+    loud = loud * 0.9994
+  }
+  let half = count / 2
+  for i in 0..count {
+    var sum_: float32 = 0.0
+    if i >= room_long { for k in 0..taps { sum_ = sum_ + own.way[own.taps[k]] * float32(own.played[i - own.taps[k]]) } }
+    state = wrap(state * 1664525 + 1013904223)
+    let noise = float32(i32(state >> 16) - 32768) * 0.0005
+    let voice: float32 = if i >= half then float32(own.spoken[i]) else 0.0
+    own.heard[i] = clamp((sum_ + noise + voice) * 0.0000305, -1.0, 1.0)
+  }
+  var before: float32 = 0.0
+  var after: float32 = 0.0
+  var voice: float32 = 0.0
+  var wrong: float32 = 0.0
+  var quiet: float32 = 0.0
+  var spoken_blocks: i64 = 0
+  let begun = Os.now_ns()
+  var at: u32 in 0..=most = 0
+  let played = stack([float32; block])
+  let heard = stack([float32; block])
+  let rest = stack([float32; block])
+  let clean = stack([float32; block])
+  while at + block <= count bound most else { return 1 } {
+    for i in 0..block {
+      played[i] = float32(own.played[at + i]) * 0.0000305 else { return 1 }
+      heard[i] = own.heard[at + i] else { return 1 }
+    }
+    Echoes.cancel(&own.echo, own.turns, played, heard, &rest)
+    Cleaners.clean(&own.cleaner, own.turns, Cleaners.Wishes(), rest, own.echo.left, &clean)
+    if at < half and Cleaners.is_voice(own.cleaner) { spoken_blocks = min(spoken_blocks + 1, 100000) }
+    for i in 0..block {
+      own.out[at + i] = i16(clamp(Spectra.nearest(clean[i] * 32767.0), -32768, 32767)) else { return 1 }
+      // After three seconds it should know the room.
+      if at > 144000 and at < half {
+        before = before + heard[i] * heard[i]
+        after = after + rest[i] * rest[i]
+        quiet = quiet + clean[i] * clean[i]
+      }
+      if at > half {
+        let own_voice: float32 = float32(own.spoken[at + i]) * 0.0000305
+        voice = voice + own_voice * own_voice
+        wrong = wrong + (rest[i] - own_voice) * (rest[i] - own_voice)
+      }
+    }
+    at = min(at + block, most)
+  }
+  let time = Os.now_ns() - begun else 0
+  told("dB of the echo that went by the filter ", decibels(before / (after + 0.0000001)))
+  told("dB that went in all ", decibels(before / (quiet + 0.0000001)))
+  told("dB of the voice over what is wrong in it, while both speak ", decibels(voice / (wrong + 0.0000001)))
+  told("blocks taken for a voice while only the loudspeaker spoke ", spoken_blocks)
+  told("of ", i64(half / block))
+  told("ns a block ", i64(min(time / (count / block + 1), 1000000000)))
+  let _ = Os.remove(path = address(path))
+  let file = Os.open_over(path = address(path))
+  let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(count) * 2))
+  Os.close(file = file)
+  return 0
+}
+
+struct Way { is_there: bool = false at: u64 = 0 count: u32 = 0 bytes: [u8; Talks.frame_bytes] }
+
+positional fn talk(
+  own: &Room,
+  count: u32 in 0..=most,
+  path: [u8; 1024],
+  numbers: [u32 in 0..=1000000; 5],
+  is_raw: bool,
+) -> u32 {
+  if count == 0 { return 2 }
+  let a = &own.talks[0]
+  let b = &own.talks[1]
+  let base = stack([u8; 16])
+  if not Talks.begin(&a, 1)
+      or not Talks.begin(&b, 2)
+      or not Talks.use_keys(&a, base, 1, 0)
+      or not Talks.use_keys(&b, base, 1, 1) {
+    return 1
+  }
+  a.wishes = Talks.Wishes()
+  b.wishes = Talks.Wishes()
+  a.wishes.cancels = false
+  a.wishes.cleaning.levels = false
+  a.wishes.cleaning.quiets = not is_raw
+  a.wishes.is_open = not is_raw
+  a.wishes.holds = true
+  let ways = stack([Way; 64])
+  var state: u32 = 7
+  // Both clocks in millionths of a sample.
+  var here: u64 = 0
+  var there: u64 = 0
+  let step_there = u64(block) * (1000000 + numbers[3])
+  let rounds = if numbers[4] == 0 then count / block else min(numbers[4], 600) * 6000
+  let heard = stack([float32; block])
+  let nothing = stack([float32; block])
+  let left = stack([float32; block])
+  let right = stack([float32; block])
+  var sent: u64 = 0
+  var bytes: u64 = 0
+  var lost: u64 = 0
+  var speaks: u64 = 0
+  var hears: u64 = 0
+  let to = stack([u8; Talks.frame_bytes])
+  for n in 0..min(rounds, 1 << 24) {
+    let at = (n * block) % count
+    for i in 0..block { heard[i] = float32(own.spoken[at + i]) * 0.0000305 else { return 1 } }
+    let begun = Os.now_ns()
+    let size = Talks.speak(&a, heard, nothing, &to)
+    wrap(speaks += Os.now_ns() - begun)
+    wrap(here += u64(block) * 1000000)
+    if size > 0 {
+      wrap(sent += 1)
+      wrap(bytes += size)
+      state = wrap(state * 1664525 + 1013904223)
+      if (state >> 16) % 100 < numbers[0] {
+        wrap(lost += 1)
+      } else {
+        state = wrap(state * 1664525 + 1013904223)
+        // Mostly on time, and now and then much later, so that one overtakes another.
+        let chance = (state >> 16) % 1000
+        let late = if chance > 900 then u64(numbers[2]) * 48000000 * (chance - 900) / 100
+            else u64(numbers[2]) * 48000 * chance / 10
+        for k in 0..64 {
+          if ways[k].is_there { continue }
+          ways[k].is_there = true
+          ways[k].at = wrap(here + u64(numbers[1]) * 48000000 + late)
+          ways[k].count = size
+          ways[k].bytes = to
+          break
+        }
+      }
+    }
+    while there + step_there <= here bound 4 else { return 1 } {
+      wrap(there += step_there)
+      for k in 0..64 {
+        if not ways[k].is_there or ways[k].at > there { continue }
+        ways[k].is_there = false
+        Talks.take(&b, ways[k].bytes[0..ways[k].count] else "")
+      }
+      let began = Os.now_ns()
+      Talks.hear(&b, &left, &right)
+      wrap(hears += Os.now_ns() - began)
+      let place = u64(n) * block
+      if place < most - block {
+        for i in 0..block {
+          own.out[place + i] = i16(clamp(
+            Spectra.nearest((left[i] + right[i]) * 0.7071 * 32767.0),
+            -32768,
+            32767,
+          )) else { break }
+        }
+      }
+    }
+  }
+  told("frames sent ", i64(min(sent, 1 << 40)))
+  told("bytes in a frame ", i64(min(bytes / max(sent, 1), 1000)))
+  told("lost on the way ", i64(min(lost, 1 << 40)))
+  let v = &b.voices[0]
+  told("played ", i64(min(v.tally.played, 1 << 40)))
+  told("mended by the next one ", i64(min(v.tally.repaired, 1 << 40)))
+  told("made up ", i64(min(v.tally.concealed, 1 << 40)))
+  told("too late ", i64(min(v.tally.late, 1 << 40)))
+  told("ms that it waits ", i64(v.wants / 48))
+  told("ns to speak 10 ms ", i64(min(speaks / max(rounds, 1), 1 << 40)))
+  told("ns to hear 10 ms ", i64(min(hears / max(rounds, 1), 1 << 40)))
+  let _ = Os.remove(path = address(path))
+  let file = Os.open_over(path = address(path))
+  let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(min(count, rounds * block)) * 2))
+  Os.close(file = file)
+  return 0
+}

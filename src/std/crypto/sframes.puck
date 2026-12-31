@@ -1,0 +1,164 @@
+/// Media that only the members of a group can open, one frame at a time and in any order: SFrame (RFC 9605) with the
+/// suite `AES_128_GCM_SHA256_128`. Who carries the frames sees a number for the sender and a count.
+///
+/// Everybody in a group has one base key for an epoch. The sender has its number in the group in the one for its key,
+/// and chance above it, so nothing is encrypted twice alike if a program starts anew ([kid_of]).
+module SFrames
+import Hkdf
+import MlsGroups
+import Surroundings
+
+/// How much longer a frame gets at most.
+export const more_most: u32 = 1 + 8 + 8 + 16
+
+/// The keys behind one key number.
+export struct Keys { kid: u64 = 0 key: [u8; 16] salt: [u8; 12] }
+
+/// The base key of the epoch of [g] (§5.2).
+export positional fn base_of(g: MlsGroups.Group, to: &[u8; 16]) -> bool {
+  return MlsGroups.export_secret(g, "SFrame 1.0 Base Key", "", &to)
+}
+
+/// The number for the key of the member at [place] in [epoch], where [chance] is new for every stream that begins.
+export positional fn kid_of(epoch: u64, place: u32, chance: u32) -> u64 {
+  return (u64(chance) << 10) | (u64(place & 63) << 4) | (epoch & 15)
+}
+/// The place of the member who sends with the key [kid], and the low bits of its epoch.
+export positional fn place_of(kid: u64) -> u32 in 0..64 { return u32((kid >> 4) & 63) }
+export positional fn epoch_of(kid: u64) -> u32 in 0..16 { return u32(kid & 15) }
+
+/// Works out the keys for [kid] (§4.4.2).
+export positional fn derive(base: [u8; 16], kid: u64, to: &Keys) -> bool {
+  let secret = stack([u8; 32])
+  let label = stack([u8; 33])
+  let end = stack([u8; 10])
+  put(kid, 8, &end)
+  end[9] = 4
+  if not Hkdf.extract("", base, &secret) { return false }
+  to.kid = kid
+  let is_made = Hkdf.expand(secret, joined("SFrame 1.0 Secret key ", end, &label), &to.key)
+      and Hkdf.expand(secret, joined("SFrame 1.0 Secret salt ", end, &label), &to.salt)
+  for i in 0..32 { secret[i] = 0 }
+  return is_made
+}
+
+positional fn joined(a: [u8], b: [u8; 10], to: &[u8; 33]) -> [u8] {
+  let count = min(length(a), 23)
+  for i in 0..count { to[i] = a[i] }
+  for i in 0..10 { to[count + i] = b[i] }
+  return to[0..count + 10]
+}
+
+// The number with the high byte first in [count] bytes.
+positional fn put(value: u64, count: u32 in 0..=8, to: &[u8]) {
+  for i in 0..count { to[i] = u8((value >> (8 * (count - 1 - i))) & 255) else { return } }
+}
+
+positional fn bytes_for(value: u64) -> u32 in 1..=8 { return max((71 - lzcnt(value)) / 8, 1) }
+
+// Writes the header (§4.3) and returns its length.
+positional fn put_header(kid: u64, count: u64, to: &[u8; 17]) -> u32 in 1..=17 {
+  let k = bytes_for(kid)
+  let c = bytes_for(count)
+  let is_long_kid = kid >= 8
+  let is_long_count = count >= 8
+  let high: u64 = if is_long_kid then 0x80 | (u64(k - 1) << 4) else kid << 4
+  let low: u64 = if is_long_count then 8 | u64(c - 1) else count
+  to[0] = u8((high | low) & 255)
+  var at: u32 in 1..=17 = 1
+  if is_long_kid {
+    put(kid, k, &to[1..])
+    at = 1 + k
+  }
+  if is_long_count {
+    put(count, c, &to[at..])
+    at = min(at + c, 17)
+  }
+  return at
+}
+
+/// What stands in front of a frame.
+export struct Header { kid: u64 = 0 count: u64 = 0 size: u32 in 0..=17 = 0 }
+
+/// Reads the front of [frame]. The size is 0 if it is none.
+export positional fn read_header(frame: [u8]) -> Header {
+  let first = frame[0] else { return Header() }
+  let k: u32 = if first & 0x80 != 0 then ((first >> 4) & 7) + 1 else 0
+  let c: u32 = if first & 8 != 0 then (first & 7) + 1 else 0
+  if length(frame) < u64(1 + k + c) { return Header() }
+  var kid: u64 = if k == 0 then (first >> 4) & 7 else 0
+  var count: u64 = if c == 0 then first & 7 else 0
+  for i in 0..k { kid = (kid << 8) | frame[1 + i] else { return Header() } }
+  for i in 0..c { count = (count << 8) | frame[1 + k + i] else { return Header() } }
+  return Header(kid = kid, count = count, size = min(1 + k + c, 17))
+}
+
+positional fn nonce_of(k: Keys, count: u64, to: &[u8; 12]) {
+  to = k.salt
+  for i in 0..8 { to[4 + i] = to[4 + i] ^ u8((count >> (56 - 8 * i)) & 255) }
+}
+
+/// Encrypts [bytes] as the frame [count] of the sender with [k] into [to], and returns how long it is. No count may
+/// come twice. [more] is not sent, but has to be the same on the other side.
+export positional fn seal(k: Keys, count: u64, more: [u8], bytes: [u8], to: &[u8]) -> u64? {
+  let front = stack([u8; 17])
+  let size = put_header(k.kid, count, &front)
+  let nonce = stack([u8; 12])
+  let about = stack([u8; 64])
+  nonce_of(k, count, &nonce)
+  if length(more) > 40 or length(to) < size { return none }
+  for i in 0..size {
+    to[i] = front[i] else { return none }
+    about[i] = front[i]
+  }
+  for i in 0..length(more) { about[size + i] = more[i] }
+  let made = Surroundings.seal(false, k.key, nonce, about[0..size + length(more)], bytes, &to[size..]) else {
+    return none
+  }
+  return sat(made + size)
+}
+
+/// Opens [frame], whose header is [h], with the keys for it.
+export positional fn open(k: Keys, h: Header, more: [u8], frame: [u8], to: &[u8]) -> u64? {
+  let nonce = stack([u8; 12])
+  let about = stack([u8; 64])
+  if h.size == 0 or h.kid != k.kid or length(more) > 40 or length(frame) < h.size { return none }
+  nonce_of(k, h.count, &nonce)
+  for i in 0..h.size { about[i] = frame[i] else { return none } }
+  for i in 0..length(more) { about[h.size + i] = more[i] }
+  return Surroundings.seal(true, k.key, nonce, about[0..h.size + length(more)], frame[h.size..], &to)
+}
+
+/// Which counts of a sender have come: each is taken once, and none that is more than 63 behind the newest.
+export struct Seen { newest: u64 = 0 mask: u64 = 0 }
+
+/// Whether [count] is new, which it is not from then on.
+export positional fn is_new(s: &Seen, count: u64) -> bool {
+  if s.mask == 0 or count > s.newest {
+    let step: u64 = if s.mask == 0 then 64 else sat(count - s.newest)
+    s.mask = if step >= 64 then 1 else (s.mask << step) | 1
+    s.newest = count
+    return true
+  }
+  let back = s.newest - count
+  if back >= 64 or (s.mask >> back) & 1 == 1 { return false }
+  s.mask = s.mask | (1u64 << back)
+  return true
+}
+
+example {
+  let front = stack([u8; 17])
+  put_header(3, 5, &front) == 1 and front[0] == 0x35
+  put_header(0x123, 0x4567, &front) == 5
+  front[1] == 1 and front[2] == 0x23 and front[3] == 0x45 and front[4] == 0x67 and front[0] == 0x99
+  read_header(front[0..5]) == Header(kid = 0x123, count = 0x4567, size = 5)
+  read_header(front[0..4]).size == 0
+  let s = stack(Seen)
+  is_new(&s, 10) and is_new(&s, 12) and is_new(&s, 11) and not is_new(&s, 11) and not is_new(&s, 10)
+  is_new(&s, 200) and not is_new(&s, 12) and is_new(&s, 150) and not is_new(&s, 100)
+}
+property(kid: u64, count: u64) {
+  let front = stack([u8; 17])
+  let size = put_header(kid, count, &front)
+  read_header(front[0..size]) == Header(kid = kid, count = count, size = size)
+}

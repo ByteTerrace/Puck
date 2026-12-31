@@ -1,0 +1,222 @@
+/// A clearing with a fire and two huts, where friends who talk in the voice program hear each other by where they
+/// stand: near and clear, far and faint, from the left or the right, and dull through a wall.
+///
+///     puckc run worlds/clearing --network
+///
+/// Begin to talk in the voice program and allow the world there. The left stick, the arrows or WASD walk. Everything
+/// that comes from the voices is a letter of a tick, so a recording has it (`spec/voice.md` §9).
+module Clearing
+import Gamepads
+import Mails
+import Nearby
+import Texts
+
+input steer: Gamepads.Gamepad
+input letters: Mails.Box
+// Where the voice program is, such as `127.0.0.1:18778`, which nothing means, and where the player begins, such as `6 -2`.
+input voice: [u8]
+input stand: [u8]
+
+// The middle and the half size of a wall, in meters, with y down. A hut has a door on the side of the fire.
+struct Wall { x: fixed64 y: fixed64 wide: fixed64 high: fixed64 }
+const walls: [Wall] = [
+  Wall(x = -8, y = -4.5, wide = 2.5, high = 0.15),
+  Wall(x = -8, y = -0.5, wide = 2.5, high = 0.15),
+  Wall(x = -10.4, y = -2.5, wide = 0.15, high = 2.1),
+  Wall(x = -5.6, y = -3.8, wide = 0.15, high = 0.8),
+  Wall(x = -5.6, y = -1.1, wide = 0.15, high = 0.7),
+  Wall(x = 8, y = 0.5, wide = 2.5, high = 0.15),
+  Wall(x = 8, y = 4.5, wide = 2.5, high = 0.15),
+  Wall(x = 10.4, y = 2.5, wide = 0.15, high = 2.1),
+  Wall(x = 5.6, y = 1.1, wide = 0.15, high = 0.7),
+  Wall(x = 5.6, y = 3.8, wide = 0.15, high = 0.8)
+]
+
+const half: fixed64x2 = (11.7, 6.4)
+const step_most: fixed64 = 0.07
+const body: fixed64 = 0.3
+
+export state {
+  at: fixed64x2 in -12..=12 = (0, 2)
+  facing: fixed64x2 in -1..=1 = (0, -1)
+  begun: bool = false
+  ticks: u32 = 0
+  friends: Nearby.Friends
+  post: Mails.Box
+}
+
+tick {
+  if not begun {
+    begun = true
+    at = clamp((metres(stand, 0, 0), metres(stand, 1, 2)), -half, half)
+  }
+  ticks = sat(ticks + 1)
+  let push = steer.push
+  if abs(push.x) + abs(push.y) > 0.1 { facing = push }
+  // One way after the other, so that a wall lets somebody slide along it.
+  let there = clamp(at + push * step_most, -half, half)
+  if not is_blocked((there.x, at.y)) { at.x = there.x }
+  if not is_blocked((at.x, there.y)) { at.y = there.y }
+
+  friends.take(letters)
+  for i in 0..Nearby.friends_most {
+    let one = &friends.all[i]
+    if not one.is_there or not one.has_place { continue }
+    one.heard = Nearby.hearing(
+      one.place,
+      (at.x, at.y, 0),
+      (0, -1),
+      walls_between((at.x, at.y), (one.place.x, one.place.y)),
+      Nearby.Carry(),
+    )
+  }
+  post = Mails.Box(port = 0, near = true)
+  // Any port but that of the voice program will do, for that answers to where a letter came from.
+  let theirs = Mails.port_of(voice, Nearby.usual_port)
+  post.port = if theirs < 65000 then theirs + 40 else theirs - 40
+  if ticks % 4 == 1 {
+    let program = Nearby.Program(
+      address = if length(voice) == 0 then 0x7F000001 else Mails.address_of(voice),
+      port = theirs,
+    )
+    friends.say(&post, "the clearing", (at.x, at.y, 0), 0, program)
+  }
+}
+
+// The [nth] whole number of [text], in meters.
+positional fn metres(text: [u8], nth: u32, otherwise: fixed64 in -12..=12) -> fixed64 in -12..=12 {
+  let word = Texts.nth_part(text, ' ', nth)
+  if length(word) == 0 { return otherwise }
+  let is_below = word[0] == '-'
+  let digits = if is_below then word[1..] else word
+  let n = min(Texts.parse_u64(text = digits) else 0, 12)
+  return if is_below then -fixed64(n) else fixed64(n)
+}
+
+positional fn is_blocked(p: fixed64x2 in -12..=12) -> bool {
+  return any(for w in walls { abs(p.x - w.x) < w.wide + body and abs(p.y - w.y) < w.high + body })
+}
+
+// How many walls stand between two places: those whose rectangle the straight line goes through.
+positional fn walls_between(a: fixed64x2 in -128..=128, b: fixed64x2 in -128..=128) -> u32 {
+  return count(for w in walls where is_crossed(a.x - w.x, b.x - a.x, w.wide, a.y - w.y, b.y - a.y, w.high))
+}
+
+// Which part of the way from 0 to 1 lies no further than `wide` from the middle.
+positional struct Part { first: fixed64 in 0..=2 last: fixed64 in -1..=1 }
+positional fn part_in(from: fixed64 in -256..=256, by: fixed64 in -256..=256, wide: fixed64 in 0..=16) -> Part {
+  if abs(by) < 0.001 { return if abs(from) < wide then Part(0, 1) else Part(2, -1) }
+  let one = (-wide - from) / by else 0
+  let two = (wide - from) / by else 0
+  return Part(clamp(min(one, two), 0, 2), clamp(max(one, two), -1, 1))
+}
+
+positional fn is_crossed(
+  x: fixed64 in -256..=256,
+  by_x: fixed64 in -256..=256,
+  wide: fixed64 in 0..=16,
+  y: fixed64 in -256..=256,
+  by_y: fixed64 in -256..=256,
+  high: fixed64 in 0..=16,
+) -> bool {
+  let a = part_in(x, by_x, wide)
+  let b = part_in(y, by_y, high)
+  return max(a.first, b.first) <= min(a.last, b.last)
+}
+
+example {
+  // Across the clearing nothing is in the way. Into a hut there is one wall, through it there are two, and by the door
+  // there is none.
+  walls_between((-3, 0), (3, 0)) == 0
+  walls_between((-8, 2), (-8, -2)) == 1
+  walls_between((-8, 2), (-8, -6)) == 2
+  walls_between((-3, -2.4), (-8, -2.4)) == 0
+  walls_between((1, 1), (1, 1)) == 0
+  is_blocked((-8, -0.6)) and not is_blocked((-8, -2)) and not is_blocked((-5.6, -2.4))
+}
+
+// ---- The picture
+
+// The middle of the picture is the middle of the clearing, which fits into any window.
+fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
+  let unit = min(size.x / 24, size.y / 13.5) * 2
+  return (p.x * unit / size.x, p.y * unit / size.y, 0, 1)
+}
+const corners: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+// Goes from 1 to 0 and back while [turn] goes on by 1.
+positional fn wave(turn: float32) -> float32 { return abs((turn - float32(sat(floor(turn)))) * 2 - 1) }
+
+fn hue_color(hue: u32) -> float32x3 {
+  let turn = float32(hue) / 256
+  return (0.35 + 0.6 * wave(turn), 0.35 + 0.6 * wave(turn + 0.6667), 0.35 + 0.6 * wave(turn + 0.3333))
+}
+
+// The light of the fire at a place, which breathes a little.
+fn fire(p: float32x2, turn: float32) -> float32 {
+  let breath = 0.92 + 0.08 * wave(turn * 0.021) + 0.05 * wave(turn * 0.049)
+  return breath / (1 + (p.x * p.x + p.y * p.y) * 0.16)
+}
+
+pass ground: graphics(screen, clear = (0.01, 0.015, 0.02, 1)) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p = corners[i] * (12, 6.75)
+    return (on_screen(p = p, size = screen_size), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let light = fire(p = p, turn = float32(latest(ticks) % 100000))
+    let far = sqrt(p.x * p.x + p.y * p.y)
+    let core = clamp(1.2 - far * 1.4, 0, 1)
+    let grass: float32x3 = (0.012, 0.026, 0.02) + (0.3, 0.11, 0.025) * light
+    return (grass + (1, 0.75, 0.35) * core, 1)
+  }
+  draw 6
+}
+
+pass huts: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2) {
+    let w = walls[n]
+    let p = (float32(w.x), float32(w.y)) + corners[i] * (float32(w.wide), float32(w.high))
+    return (on_screen(p = p, size = screen_size), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let light = fire(p = p, turn = float32(latest(ticks) % 100000))
+    return ((0.045, 0.032, 0.026) + (0.5, 0.24, 0.1) * light, 1)
+  }
+  draw 6, instances = 10
+}
+
+// The friends as lights in their colors, bigger and with a ring while they speak, and the player here in white.
+pass people: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at_: float32x2, tone: float32x3, loud: float32) {
+    let is_me = n == Nearby.friends_most
+    let k = min(u32(n), Nearby.friends_most - 1)
+    let one = shown(friends.all[k])
+    let is_seen = is_me or (one.is_there and one.has_place)
+    if not is_seen { return ((2, 2, 0, 1), (0, 0), (0, 0, 0), 0) }
+    let p: float32x2 = if is_me then shown(at) else (float32(one.place.x), float32(one.place.y))
+    let loud: float32 = if is_me or not one.speaks then 0 else 0.3 + float32(one.level) / 365
+    let tone: float32x3 = if is_me then (0.95, 0.93, 0.88) else hue_color(hue = one.hue)
+    return (on_screen(p = p + corners[i], size = screen_size), corners[i], tone, loud)
+  }
+  fragment(at_: float32x2, tone: float32x3, loud: float32) -> color0 {
+    let far = sqrt(at_.x * at_.x + at_.y * at_.y)
+    let disc = clamp((0.3 - far) * 30, 0, 1)
+    let ring = clamp((0.05 - abs(far - 0.4 - 0.2 * loud)) * 30, 0, 1) * clamp(loud * 4, 0, 1)
+    let glow = clamp(1 - far, 0, 1) * loud * 0.5
+    let all = clamp(disc + ring + glow, 0, 1)
+    return (tone * all, all)
+  }
+  draw 6, instances = 21
+}
+
+world clearing {
+  rate 60
+  seat pad
+  seat letters
+  data voice
+  data stand
+  Clearing(steer = pad, letters = letters, voice = voice, stand = stand)
+  export mail = Clearing.post
+  budget { cpu 256 KiB, gpu 1 MiB }
+}
