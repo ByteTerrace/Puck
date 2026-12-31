@@ -404,7 +404,13 @@ positional fn write_8(r: &Run, there: u64, value: u64) -> bool {
 // Clears the stack buffer of the entry [one] of the function [own], which stands at [here], and fills its unused tail
 // with 0xCD, kept out of [fast].
 positional discrete fn clears_buffer(
-    r: &Run, own: &Size, frame: &[u64], one: &Runcode.Code, active: &Frame, here: u32) -> bool {
+  r: &Run,
+  own: &Size,
+  frame: &[u64],
+  one: &Runcode.Code,
+  active: &Frame,
+  here: u32,
+) -> bool {
   let at = buffers_at + u64(active.buffers) + one.c
   var used = one.number
   if one.each != 0 { used = frame[one.a] else { return false } }
