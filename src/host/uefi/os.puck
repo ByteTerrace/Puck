@@ -1003,11 +1003,8 @@ fn find_volume() {
     let found = stack(8)
     if Firmware.do_2(volume, 8, volume, found) != 0 { continue }
     s.root = load(ptr, found)
-    let trial = opened("/puck-volume-trial", Firmware.mode_create, 0)
-    if trial != 0 {
-      let _ = Firmware.do_1(ptr(trial), Firmware.file_delete_at, ptr(trial))
-      break
-    }
+    let trial = open_new(path = "/puck-volume-trial")
+    if trial != 0 and done(Firmware.do_1(ptr(trial), Firmware.file_delete_at, ptr(trial))) { break }
     let _ = Firmware.do_1(s.root, Firmware.file_close_at, s.root)
     s.root = null
   }
@@ -1686,6 +1683,14 @@ positional fn opened(path: ptr, mode: u64, attributes: u64) -> u64 {
 /// Opens an existing file for reading. Returns `0` on failure.
 export fn open_read(path: ptr) -> u64 { return opened(path, Firmware.mode_read, 0) }
 
+// File.Open with CREATE also opens an existing file. Only a definite absence permits creating one.
+positional fn may_create(status: u64) -> bool { return status == Firmware.not_found }
+
+example {
+  may_create(Firmware.not_found)
+  not may_create(Firmware.access_denied) and not may_create(Firmware.unsupported) and not may_create(0)
+}
+
 /// Creates a new file for writing. Returns `0` on failure, also if there is one.
 export fn open_new(path: ptr) -> u64 {
   if Machine(m()).in_memory != 0 {
@@ -1703,6 +1708,7 @@ export fn open_new(path: ptr) -> u64 {
     Machine(m()).status = Firmware.access_denied
     return 0
   }
+  if not may_create(Machine(m()).status) { return 0 }
   return opened(path, Firmware.mode_create, 0)
 }
 
@@ -2381,7 +2387,14 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
     if t.low == 0 { return false }
   }
   if s.publish != null {
-    t.stack_pointer = u64(ArmFirmware.thread(s.code, ptr(wrap(t.low + bytes)), start, given, address(thread_ended), address(t)))
+    t.stack_pointer = u64(ArmFirmware.thread(
+      s.code,
+      ptr(wrap(t.low + bytes)),
+      start,
+      given,
+      address(thread_ended),
+      address(t),
+    ))
   } else {
     // What [switch_stack] takes off: r15, r14, r13, r12, rbx, rbp and where it returns to.
     let top = ptr(wrap(t.low + bytes - 56))
