@@ -714,6 +714,9 @@ export fn reserve(bytes: u64) -> ptr {
   return mapped(bytes = bytes, protection = prot_read | prot_write, flags = map_private | map_anonymous)
 }
 
+/// Whether instructions that a program has just written into its memory can run, once [protect] let them.
+export const runs_code = true
+
 /// Changes page protection to read-execute (`PROT_READ | PROT_EXEC`) or read-only (`PROT_READ`). Returns `false` on
 /// failure.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {

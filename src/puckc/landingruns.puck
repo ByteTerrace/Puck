@@ -231,6 +231,27 @@ export positional fn run_beside(m: &Shell.Shell, program: [u8], jobs: &[Job], be
   }
 }
 
+// The flag that a node needs in front of a page, if it takes it: one that has the promise integration without it
+// refuses it.
+const node_flag: [u8] = "--experimental-wasm-jspi"
+
+/// Finds the `node` that runs a page, and puts behind [to] the words that it needs in front of a script. Returns it, or
+/// `none` once the group was told why no page runs.
+export positional fn node_for_a_page(of: &Setup, m: &Shell.Shell, t: &Tally, to: &Lists.List(u8)) -> [u8]? {
+  let node = m.find_program("node")
+  if node == "" {
+    t.tells_bad(&m, ["node is not on this machine: no page was run"])
+    return none
+  }
+  let probe = words(&m, [node_flag, "-e", "0"])
+  let takes = run_into(&m, node, probe, of.in_folder(&m, ".status/node")) else {
+    t.tells_bad(&m, ["node does not run"])
+    return none
+  }
+  if takes == 0 { put_word(&m, &to, node_flag) }
+  return node
+}
+
 // ---- Git
 
 /// Has Git do [all] in the checkout, with what it says in the file [log]. Returns its exit code, or `none` once this

@@ -609,17 +609,18 @@ export const not_every_way: [u8] = "No check failed, but not every block ran eve
 // [partial] which did not run both ways and [unrun] the lines of cases that were not run,
 // or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
 // judge, one of these leaves the exit code at 0.
-positional fn opening(unread: [u8], partial: [u8], unrun: [u8]) -> [u8] {
+positional fn opening(unread: [u8], partial: [u8], unrun: [u8], uncoded: bool) -> [u8] {
   if unread != "" { return "No check failed, but not every block was held." }
-  if partial != "" { return not_every_way }
+  if partial != "" or uncoded { return not_every_way }
   return if unrun == "" then all_passed else "No check failed, but not every line of a case was run."
 }
 
 example {
-  opening("", "", "") == "All checks passed."
-  opening("1 block was not held", "", "") == "No check failed, but not every block was held."
-  opening("", "1 block was not run both ways", "") == "No check failed, but not every block ran every way."
-  opening("", "", "1 line was not run") == "No check failed, but not every line of a case was run."
+  opening("", "", "", false) == "All checks passed."
+  opening("1 block was not held", "", "", false) == "No check failed, but not every block was held."
+  opening("", "1 block was not run both ways", "", false) == "No check failed, but not every block ran every way."
+  opening("", "", "1 line was not run", false) == "No check failed, but not every line of a case was run."
+  opening("", "", "", true) == "No check failed, but not every block ran every way."
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
@@ -651,8 +652,9 @@ positional fn praise(
     told.twice = sat(told.twice + one.twice)
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
-  Shell.say(opening(unread, partial, unrun))
-  if told.examples == 0 and told.properties == 0 and told.identities == 0 {
+  let has_tests = told.examples != 0 or told.properties != 0 or told.identities != 0
+  Shell.say(opening(unread, partial, unrun, has_tests and not coded))
+  if not has_tests {
     Shell.say(" No tests to run.\n")
     return
   }
@@ -677,6 +679,11 @@ positional fn praise(
   if tries.passes { Shell.say(", with and without the optimization passes") }
   if tries.upper { Shell.say(", all of it for ISA 2 too") }
   if tries.web and coded { Shell.say(", and as WebAssembly") }
+  if not coded {
+    Shell.say(": this system runs no machine code that `puckc` makes, so none ran as native code")
+    // What `puckc` tries as WebAssembly it reads back and runs as machine code ([Making.through_web]).
+    if tries.web { Shell.say(" or as WebAssembly") }
+  }
   if tries.reads {
     Shell.say(if unread == "" then ", and as ARM64 code in the reader of `puckc`"
         else ", and the others as ARM64 code in the reader of `puckc`")
