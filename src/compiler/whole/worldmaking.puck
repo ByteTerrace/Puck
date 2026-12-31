@@ -70,6 +70,7 @@ import Supplies
 import Swaps
 import Targets
 import Texts
+import Types
 import Upholding
 import Verifier
 import Versions
@@ -1051,6 +1052,7 @@ positional fn numbered_sheets(
   chosen: &Lists.List(u32),
   given: &[[u8]],
 ) -> bool {
+  if w.room.short { return refuse(&w, "puckc", no_memory) }
   // The sheets of the modules as they say themselves stand in front.
   let modules = sheets.count
   let keys = stack(Lists.List([u8]))
@@ -1058,21 +1060,41 @@ positional fn numbered_sheets(
     let own = changed(changes, sat(u32(n)))
     if length(own) == 0 { continue }
     let module = instances[n].module
-    let key = key_of(&w, module, own)
-    given[n] = numbers_said(&w, own) else { return false }
+    let said = numbers_said(&w, own)
+    given[n] = said else { return false }
+    let key = key_of(&w, module, said)
+    if w.room.short { return refuse(&w, "puckc", no_memory) }
     var at = first_position(for it in keys.used() where it == key) else length(keys.used())
     if at == length(keys.used()) {
-      w.room.push(&keys, key)
       let sheet = stack(Composing.Sheet)
       if not fill(&w, module, order, &sheet) { return false }
       if not numbered(&w, module, order, own, &sheet) { return false }
+      w.room.push(&keys, key)
       w.room.push(&sheets, sheet)
       w.room.push(&of_sheet, module)
       w.room.push(&numbers, key)
+      if w.room.short { return refuse(&w, "puckc", no_memory) }
     }
     let _ = chosen.set(index = n, item = clamp(u64(modules) + min(at, greatest(u32)), 0, greatest(u32)))
   }
   return true
+}
+
+example {
+  let w = stack(Maker)
+  w.kept.over(stack([u8; 1]))
+  w.room.open(&w.kept.source)
+  w.program.kept.over(stack([u8; 256]))
+  w.program.room.open(&w.program.kept.source)
+  let instances = stack([Worlds.Instance(key = "a", at = 0, was = [], module = 0, given = [])])
+  let given: &[[u8]] = w.room.zeros(length(instances))
+  let sheets = stack(Lists.List(Composing.Sheet))
+  let of_sheet = stack(Lists.List(u32))
+  let numbers = stack(Lists.List([u8]))
+  let chosen = stack(Lists.List(u32))
+  w.room.short and length(given) == 0
+  not numbered_sheets(&w, instances, [], Order(), &sheets, &of_sheet, &numbers, &chosen, given)
+  w.program.wrong == 1 and w.program.messages.used() == "puckc: out of memory\n"
 }
 
 // Fills the rest of [asked], which has the sheets, with what [order] and the sources say, composes the plan of it into
@@ -1217,24 +1239,20 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
   return is_whole or refuse(&w, name, "cannot evaluate a numeric argument to a world instance")
 }
 
-// What tells a sheet with the numbers [own] of the module of the unit [k] from any other.
-positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
-  let key = stack(Lists.List(u8))
+// The name of the module followed by the same [numbers] that the digest takes for this instance.
+positional fn key_of(w: &Maker, k: u32, numbers: [u8]) -> [u8] {
   let t = &Sourcing.table(&w.program)[0] else { return "" }
   let unit = w.program.units.get(k) else { return "" }
-  w.room.push_all(&key, t.run(unit.name))
-  w.room.push_all(&key, numbers_said(&w, own))
-  return key.used()
+  return w.room.joined([t.run(unit.name), numbers])
 }
 
 // The numbers [own] with their names, and nothing of the module that has them. They stand in the order of the names, as
 // the digest of the source takes this in, and where a module declares an input says nothing of what it does.
 positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
-  let sorted = stack(Lists.List(Change))
-  for one in own { w.room.push(&sorted, one) }
-  w.room.sort(items = sorted.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  let sorted = w.room.copy(own)
+  w.room.sort(items = sorted, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   let said = stack(Lists.List(u8))
-  for one in sorted.used() {
+  for one in sorted {
     w.room.push(&said, 0)
     w.room.push_all(&said, one.name)
     w.room.push(&said, 0)
@@ -1243,6 +1261,31 @@ positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
     for value in one.values { put_bits(&w.room, &said, value.bits()) }
   }
   return said.used()
+}
+
+example {
+  let w = stack(Maker)
+  w.kept.over(stack([u8; 8192]))
+  w.room.open(&w.kept.source)
+  let t = stack(Types.Table)
+  w.program.types = address(t)
+  w.room.push(&t.runs, "North")
+  w.room.push(&t.runs, "South")
+  w.room.push(&w.program.units, Sourcing.Unit(name = 0))
+  w.room.push(&w.program.units, Sourcing.Unit(name = 1))
+  let a = Change(instance = 0, input = 1, name = "a", said = "", type = "", values = [])
+  let value = stack([Edges.of(7)])
+  let b = Change(instance = 0, input = 0, name = "b", said = "7", type = "u32", values = value)
+  let own = stack([b, a])
+  let said = numbers_said(&w, own)
+  let front: [u8] = [0, 'a', 0, '0', 0, 0, 'b', 0, '1', 0]
+  length(said) == length(front) + size(u256)
+  said[0..length(front)] == front
+  load(u256, said[length(front)..]) == 7
+  own[0].name == "b"
+  key_of(&w, 0, said) == w.room.joined(["North", said])
+  key_of(&w, 1, said) == w.room.joined(["South", said])
+  not w.room.short
 }
 
 // Puts the number [bits] behind [to] in as many bytes for each number, so that where one ends does not hang on it.

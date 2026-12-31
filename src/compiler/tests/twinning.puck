@@ -306,8 +306,16 @@ example {
   same.inside == 0
   // One run that ends before the other.
   compare(Code(bytes = sample, base = base), first[0..record_words], first).what == .way
-  // An address that is worked out and not used can be a secret, and so can one that only fills room. A move from
-  // there cannot.
+}
+
+// An address that is worked out and not used can be a secret, and so can one that only fills room. A move from
+// there cannot.
+example {
+  let base: u64 = 1 << 32
+  let first = stack([u64; 3 * record_words])
+  let second = stack([u64; 3 * record_words])
+  let held = stack([u64; 16])
+  held[0] = 9
   for k in 0..3u32 {
     let at: u64 = if k == 0 then 15 else if k == 1 then 19 else 0
     held[8] = 64
