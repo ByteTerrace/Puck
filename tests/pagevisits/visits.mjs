@@ -6,8 +6,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [,, puckc, folder, given] = process.argv;
@@ -31,7 +30,7 @@ const holds = (what, is_so) => {
 
 // ---- The browser
 
-const profile = mkdtempSync(join(tmpdir(), 'visits-'));
+const profile = mkdtempSync(join(dirname(resolve(folder)), 'visits-profile-'));
 const server = spawn(puckc, ['page', '--out', folder, '--serve-existing', '--port', `${port}`], { stdio: 'ignore' });
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   '--enable-unsafe-webgpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
