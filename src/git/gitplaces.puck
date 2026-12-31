@@ -58,9 +58,22 @@ positional fn look(p: &Places, parts: [[u8]], to: &Services.Seen) -> Look {
   return if disk.kind == .absent or disk.kind == .is_no_folder then .absent else .unknown
 }
 
-// Whether both are one file. A disk that gives no numbers has nothing to tell them by.
+// Whether both are one file. A disk that gives no numbers (0) cannot prove they are the same.
 positional fn is_one(a: &Services.Seen, b: &Services.Seen) -> bool {
-  return a.kind == b.kind and a.disk == b.disk and a.number == b.number and a.size == b.size and a.written == b.written
+  return a.number != 0
+      and a.kind == b.kind
+      and a.disk == b.disk
+      and a.number == b.number
+      and a.size == b.size
+      and a.written == b.written
+}
+
+example {
+  let zero_a = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 0, disk = 1))
+  let zero_b = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 0, disk = 1))
+  let real_a = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 7, disk = 1))
+  let real_b = stack(Services.Seen(kind = .file, size = 10, written = 100, number = 7, disk = 1))
+  not is_one(&zero_a, &zero_b) and is_one(&real_a, &real_b)
 }
 
 /// Forgets what lay there, after something has changed or before it can have.

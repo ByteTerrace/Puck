@@ -427,6 +427,7 @@ positional fn is_ours(r: &Git.Repository, one: Side) -> bool {
   let theirs = r.room.joined(stack([r.whole(link.rest, one.top), "/HEAD"]))
   return FileSystem.look_at(theirs, true, &a, &disk)
       and FileSystem.look_at(r.room.joined(stack([one.git, "/HEAD"])), true, &b, &disk)
+      and a.number != 0
       and a.number == b.number
       and a.disk == b.disk
 }

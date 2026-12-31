@@ -240,6 +240,7 @@ positional fn is_here(r: &Repository, why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
   let is_same = FileSystem.look_at(there, true, &a, &disk)
       and FileSystem.look_at(r.top, true, &b, &disk)
+      and a.number != 0
       and a.number == b.number
       and a.disk == b.disk
   if there == r.top or is_same { return true }
