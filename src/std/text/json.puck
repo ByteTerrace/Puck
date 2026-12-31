@@ -937,8 +937,9 @@ positional fn past_digits(text: [u8], from: u64) -> u64 where from <= result {
 /// to its end, and its names are as long as it is.
 export const most_names: u32 = 2 * deepest
 
-// As many as most values have, which take little room.
-const few_names: u32 = 32
+/// So many names are compared in a small frame, as most values have no more. Only for more is the frame of [most_names]
+/// taken.
+export const few_names: u32 = 32
 
 const high_half: u64 = u64(greatest(u32)) << 32
 
@@ -1047,8 +1048,8 @@ positional fn end_object(r: &Reader, names: &Names) -> bool {
 }
 
 // The name whose `"` stands at [at], as it is written.
-positional fn name_at(text: [u8], at: u32) -> [u8] {
-  let from = u64(at) + 1
+positional fn name_at(text: [u8], at: u64) -> [u8] {
+  let from = sat(at + 1)
   return text[from..text_end(text, from)] else ""
 }
 
@@ -1083,81 +1084,16 @@ positional fn differ_in(r: &Reader, from: u64, memory: &[u64]) -> bool {
   return end_object(&r, &names)
 }
 
-/// Takes each entry out of [to] whose name comes again behind it, if the reader allows a name twice. [to] is what the
-/// object at [from] has. Returns `false`, and notes it, if there are more than there is room to compare.
-export positional fn keep_last(r: &Reader, to: &Lists.List(Entry(T)), from: u64) -> bool where T in any {
-  if r.allows & .repeated_names == .none or to.count < 2 { return true }
-  let is_done = if length(r.names) != 0 then last_in(&to, r.names)
-      else last_in(&to, stack([u64; 2 * few_names])) or last_of_many(&to)
-  if not is_done { let _ = stop(&r, .many, from) }
-  return is_done
-}
-
-positional fn last_of_many(to: &Lists.List(Entry(T))) -> bool where T in any {
-  return last_in(&to, stack([u64; 2 * most_names]))
-}
-
-// Does that with a word for each entry in one half of [memory], or returns `false` if they do not fit there.
-positional fn last_in(to: &Lists.List(Entry(T)), memory: &[u64]) -> bool where T in any {
-  let all = to.used()
-  let half = length(memory) / 2
-  if length(all) > half { return false }
-  let words = &memory[0..length(all)]
-  let room = &memory[half..half + length(all)]
-  for i in 0..length(all) { words[i] = numbered(all[i].name, i) }
-  var is_twice = false
-  each_twice(all = words, scratch = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
-    is_twice = true
-  })
-  if not is_twice { return true }
-  // Those that are the same stand beside each other in `words`, the last one behind the others.
-  for i in 0..length(room) { room[i] = 0 }
-  for i in 1..length(words) {
-    let a: u32 = wrap(u32(words[i - 1]))
-    let b: u32 = wrap(u32(words[i]))
-    if (words[i - 1] ^ words[i]) & high_half == 0 and not is_entry_before(all, a, b) {
-      room[a] = 1 else { return true }
-    }
-  }
-  var kept: u32 = 0
-  for i in 0..length(all) {
-    if room[i] != 0 { continue }
-    all[kept] = all[i] else { return true }
-    kept = sat(kept + 1)
-  }
-  to.truncate(kept)
-  return true
-}
-
-positional fn is_entry_before(all: [Entry(T)], a: u32, b: u32) -> bool where T in any {
-  let one = all[a] else { return false }
-  let other = all[b] else { return false }
-  return is_plain_before(one.name, other.name)
-}
-
-/// Returns whether the member [name], whose value stands at [at], comes again behind that in its object. What is wrong
-/// on the way there is told by whoever reads it.
-export positional fn comes_again(r: &Reader, at: u64, name: [u8]) -> bool {
-  let own = stack(over_again(&r))
-  var value = at
-  while value != 0 bound Views.most {
-    let next = next_member(&own, past_known(&own, value))
-    if next == 0 or is_end(&own, next) { return false }
-    let end = pass_text(&own, next)
-    if end == 0 { return false }
-    if says(r.text[next + 1..end - 1] else "", name, r.allows) { return true }
-    value = value_behind(&own, end)
-  }
-  return false
-}
-
-// A reader for a second way through a part of the text, where no names are compared.
-positional fn over_again(r: &Reader) -> Reader {
+/// Returns a reader for a second way through a part of the text of [r], with its depth and what it allows. It compares
+/// no names, has no fault and no [Reader.buffer], and what it goes over is not read by it: [r] stays where it was.
+export positional fn over_again(r: &Reader) -> Reader {
   return Reader(text = r.text, allows = r.allows | .repeated_names, most_deep = r.most_deep, deep = r.deep)
 }
 
-// Goes past a value that is checked by whoever reads it. Only remarks can have quotes and brackets that do not count.
-positional fn past_known(r: &Reader, at: u64) -> u64 {
+/// Goes past the value at [at], which whoever reads it checks, and returns the place behind it. It is not checked here:
+/// only where [r] allows remarks is it gone over as [pass] does, since a remark can have quotes and brackets that do
+/// not count.
+export positional fn past_known(r: &Reader, at: u64) -> u64 {
   return if r.allows & .comments == .none then past_value(r.text, at) else pass(&r, at)
 }
 
@@ -2535,8 +2471,9 @@ positional fn past_part(part: [u8], at: u64, byte: u8) -> u64? {
 // does not know whether its reader allowed one.
 positional fn is_name(raw: [u8], name: [u8]) -> bool { return says(raw, name, .halves) }
 
-// Does that for a text that a reader who [allows] that takes.
-positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
+/// Returns whether [raw], a text as it stands between its quotes, says [name] for a reader who [allows] that: byte for
+/// byte, or by its escapes. An escape that the reader refuses says nothing.
+export positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
   if raw == name { return first_position(for c in raw where c == '\\') == none }
   // Every escape is longer than what it says.
   if length(raw) <= length(name) { return false }
@@ -2695,87 +2632,13 @@ export struct Entry { name: [u8] value: T } where T in any
 /// In JSON it is that value or `null`, and a member of this type may be left out.
 export struct Perhaps { of: [T] = [] } where T in any
 
-/// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
-/// among them, and the last one counts if the reader allows it twice. If not, whoever reads the object tells of that.
-/// The [Text.end] is 0 if there is none, and that is noted.
-export positional fn tag_of(r: &Reader, at: u64, name: [u8]) -> Text {
-  let own = stack(over_again(&r))
-  var value: u64 = 0
-  var here = into_object(&own, at)
-  while here != 0 and not is_end(&own, here) bound Views.most {
-    let end = pass_text(&own, here)
-    let next = if end == 0 then 0 else value_behind(&own, end)
-    if next == 0 { break }
-    if says(r.text[here + 1..end - 1] else "", name, r.allows) {
-      value = next
-      if r.allows & .repeated_names == .none { break }
-    }
-    here = next_member(&own, past_known(&own, next))
-  }
-  if value != 0 { return read_text(&r, value) }
-  if own.fault != .none { return Text(text = "", end = stop(&r, own.fault, own.fault_at)) }
-  let _ = stop(&r, .missing, at)
-  return Text(text = "", end = stop_in(&r, name, ""))
-}
-
-workload(n: u32 in 0..=20, seed: u64) {
-  let text = stack([u8; 80])
-  let own = put_example(&text, n, seed)
-  tag_of(&stack(Reader(text = own)), 0, "name")
-}
-
-/// Goes past the object at [at], which has nothing but the member [name].
-export positional fn only_tag(r: &Reader, at: u64, name: [u8]) -> u64 {
-  var here = into_object(&r, at)
-  if here == 0 { return 0 }
-  var has_tag = false
-  var has_others = false
-  while not is_end(&r, here) bound Views.most {
-    let end = pass_text(&r, here)
-    if end == 0 { return 0 }
-    let own = r.text[here + 1..end - 1] else ""
-    let value = value_behind(&r, end)
-    if value == 0 { return 0 }
-    let is_tag = says(own, name, r.allows)
-    if is_tag and has_tag and r.allows & .repeated_names == .none { return again(&r, own, here) }
-    has_tag = has_tag or is_tag
-    has_others = has_others or not is_tag
-    here = if is_tag then pass(&r, value) else unknown(&r, own, here, value, name)
-    if here == 0 { return 0 }
-    here = next_member(&r, here)
-    if here == 0 { return 0 }
-  }
-  if has_others and not names_differ(&r, at) { return 0 }
-  return out_of(&r, here)
-}
-
-workload(turn: u8 in 0..=9) {
-  let text = stack([u8; 40])
-  let from = "{\"type\":\"gone0\"}                      "
-  for i in 0..40 { text[i] = from[i] else ' ' }
-  text[13] = '0' + turn
-  only_tag(&stack(Reader(text = text)), 0, "type")
-}
-
-/// Returns the place of the value that counts in an object that has the member [name] alone, whose value stands at
-/// [at]: if the reader allows it more than once, that of the last one in a row.
-export positional fn last_of(r: &Reader, at: u64, name: [u8]) -> u64 {
-  if r.allows & .repeated_names == .none { return at }
-  let own = stack(over_again(&r))
-  var value = at
-  while true bound Views.most {
-    let next = next_member(&own, pass(&own, value))
-    if next == 0 or is_end(&own, next) or not has_name(&own, next, name) { return value }
-    value = value_behind(&own, pass_text(&own, next))
-    if value == 0 { return at }
-  }
-  return at
-}
-
 /// Returns whether the name that stands at [at] says [name].
 export positional fn has_name(r: &Reader, at: u64, name: [u8]) -> bool {
-  return says(name_at(r.text, wrap(u32(at))), name, r.allows)
+  return says(name_at(r.text, at), name, r.allows)
 }
+
+// A place behind the text holds no name, also where its low 32 bits are those of one that does.
+example { not has_name(&stack(Reader(text = "\"a\":1")), 1 << 32, "a") }
 
 /// Writes the name [name] of a member and its colon, behind a `{` if it [is_first] and else behind a `,`.
 export positional fn put_name(w: &Writer, at: u64, is_first: bool, name: [u8]) -> u64 {
