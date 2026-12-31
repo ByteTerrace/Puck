@@ -28,6 +28,21 @@ export positional fn plus(reading: Reading, after: Durations.Duration) -> Readin
   return Reading(nanoseconds = sat(reading.nanoseconds + after.nanoseconds))
 }
 
+/// Whether [length] is over at [now], counted from [from]. It is also over where [from] is `none`, so what never was is
+/// due at once: `if not now.has_passed(tried, Durations.seconds(1)) { return }`.
+export positional fn has_passed(now: Reading, from: Reading?, length: Durations.Duration) -> bool {
+  let began = from else { return true }
+  return not since(now, began).is_shorter(length)
+}
+
+property(from: Reading, length: Durations.Duration) {
+  let end = plus(from, length)
+  has_passed(end, none, length) and has_passed(from, from, Durations.Duration())
+  // At its end and no nanosecond before it, unless that end is behind the last reading there is.
+  has_passed(end, from, length) == (since(end, from) == length)
+  end.nanoseconds == from.nanoseconds or not has_passed(Reading(nanoseconds = sat(end.nanoseconds - 1)), from, length)
+}
+
 /// Whether the timer showed [reading] before [other].
 export positional fn is_before(reading: Reading, other: Reading) -> bool {
   return reading.nanoseconds < other.nanoseconds

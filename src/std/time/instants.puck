@@ -87,6 +87,19 @@ export positional fn unix_seconds(at: Instant) -> i64 in first_unix..=last_unix 
 
 property(seconds: i64 in first_unix..=last_unix) { unix_seconds(from_unix(seconds)) == seconds }
 
+/// Returns the start of the Unix second [seconds], or `none` behind [last_unix]. This is for a count of seconds since
+/// 1970 as another program wrote it, which can be any number.
+export positional fn from_unix_count(seconds: u64) -> Instant? {
+  if seconds > last_unix { return none }
+  return from_unix(i64(seconds))
+}
+
+example {
+  from_unix_count(0) == from_unix(0) and from_unix_count(1700000000) == from_unix(1700000000)
+  from_unix_count(u64(last_unix)) == from_unix(last_unix) and from_unix_count(u64(last_unix) + 1) == none
+  from_unix_count(greatest(u64)) == none
+}
+
 /// Returns the start of a Unix millisecond from [first_unix_milliseconds] through [last_unix_milliseconds], as web
 /// pages, JSON and databases count them. Zero is midnight UTC on January 1, 1970. Negative counts go back from there.
 export positional fn from_unix_milliseconds(

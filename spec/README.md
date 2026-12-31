@@ -15,6 +15,7 @@
 | A page of the web | [What it has and gives a program](web.md) |
 | A program and its system | [Files, arguments and output](system.md) |
 | Text that others read and write | [JSON](json.md) |
+| Friends who talk | [Circles, hosts, sound and voices in a world](voice.md) · [Parts of a window that trade places](presenter.md) |
 | Services of a cloud | [Credentials and storage](identity.md) |
 | Distribution | [Signed releases and installation](release.md) · [HTTP channel](channel.md) |
 

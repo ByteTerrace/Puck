@@ -716,25 +716,26 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
   return verified(&h, &told)
 }
 
-/// Writes the steps of [steps] as WebAssembly and has them be what a reader makes of that, so that [program] runs what
-/// a browser would be given. Only what [names] reach stays. The cells of the program lie behind its constants then, as
-/// in a page. For each name in [cells] of a cell [places] gets where it lies in the constants of that program, from 1
-/// ([web_place]).
-export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], places: &[u32]) -> bool {
+// Has [steps] be what the WebAssembly of the functions [names] is written of: what they reach alone. [kept] gets those
+// of the names that are functions, and [roots] their symbols, in the same order.
+positional fn toward_web(
+  h: &Making,
+  names: [[u8]],
+  kept: &Lists.List([u8]),
+  roots: &Lists.List(u32),
+  origins: &Inspecting.Origins,
+  told: &Texts.Writer,
+) -> bool {
   let by = &system(&h)[0]
   // What is kept of the steps below may add names, which go where nobody else looks for one.
   if not own_steps(&h) { return false }
-  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   h.is_again = h.again.arena.open(by = &by, first = first_bytes)
   if not h.is_again { return refuse(&h, no_memory) }
   h.again.arena.count_as(u32(Purposes.Purpose.making))
   h.again.room.open(&h.again.arena.source)
   h.again.rows.open(&h.way.source)
-  let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
-  let kept = stack(Lists.List([u8]))
-  let roots = stack(Lists.List(u32))
   for name in names {
     let one = Pir.find(of = &h.steps, name = name) else { continue }
     h.way_room.push(&kept, name)
@@ -744,6 +745,41 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   // A page that is linked gets its `br_table` here, and so does the module that is read back.
   if not branched(&h, &told) { return false }
   if not Inspecting.web(&h.program, &origins, &h.versions, &h.steps, &by) { return false }
+  return true
+}
+
+/// Writes the steps of [steps] as WebAssembly for a browser to run, as [through_web] does, but with code that counts
+/// the turns of its loops ([WebTarget.Order.counts]), of ISA 2 if [upper] says so. [kept] gets the names of its
+/// exports, by their numbers. Returns `false`, and tells why, if there is no such module.
+export positional fn web_module(
+  h: &Making,
+  names: [[u8]],
+  upper: bool,
+  kept: &Lists.List([u8]),
+  made: &WebTarget.Made,
+) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
+  let roots = stack(Lists.List(u32))
+  if not toward_web(&h, names, &kept, &roots, stack(Inspecting.Origins), &told) { return false }
+  let exports = WebTarget.numbered(&h.way_room, roots.used())
+  let order = WebTarget.Order(is_wide = upper, counts = true)
+  if not WebTarget.write(&h.way_room, &system(&h)[0], &h.steps, exports, order, &told, &made) {
+    return said(&h, "", &told)
+  }
+  return not h.way_room.short or refuse(&h, no_memory)
+}
+
+/// Writes the steps of [steps] as WebAssembly and has them be what a reader makes of that, so that [program] runs what
+/// a browser would be given. Only what [names] reach stays. The cells of the program lie behind its constants then, as
+/// in a page. For each name in [cells] of a cell [places] gets where it lies in the constants of that program, from 1
+/// ([web_place]).
+export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], places: &[u32]) -> bool {
+  let by = &system(&h)[0]
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
+  let origins = stack(Inspecting.Origins)
+  let kept = stack(Lists.List([u8]))
+  let roots = stack(Lists.List(u32))
+  if not toward_web(&h, names, &kept, &roots, &origins, &told) { return false }
   let made = stack(WebTarget.Made)
   let exports = WebTarget.numbered(&h.way_room, roots.used())
   if not WebTarget.write(&h.way_room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {

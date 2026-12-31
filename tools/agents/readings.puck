@@ -3,7 +3,7 @@
 module Readings
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Supplies
 import Texts
@@ -96,7 +96,7 @@ export positional fn set(to: &Lists.List(u8), text: [u8], more: &Supplies.Supply
 export positional fn text(v: Json.Value, more: &Supplies.Supply) -> [u8] {
   if v.kind() != .text { return "" }
   let r = stack(Json.Reader(text = v.text, allows = .halves))
-  return JsonRooms.read_text(&r, v.at, &more).text
+  return JsonSupplies.read_text(&r, v.at, &more).text
 }
 
 /// The number that [v] is, or `none`.

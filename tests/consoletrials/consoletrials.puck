@@ -16,7 +16,7 @@ import Durations
 import Environment
 import FileSystem
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonRpc
 import Lists
 import Program
@@ -236,7 +236,7 @@ positional fn call(m: &Program.Program, t: &Talk, tool: [u8], given: [u8]) -> [u
 positional fn text(m: &Program.Program, name: [u8], of: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, m.room.joined(["\"", name, "\":"]))
-  JsonRooms.push_text(&to, of, &m.room)
+  JsonSupplies.push_text(&to, of, &m.room)
   return to.used()
 }
 

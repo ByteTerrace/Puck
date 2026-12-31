@@ -4,7 +4,7 @@
 raw module Replies
 import Arenas
 import Excerpts
-import JsonRooms
+import JsonSupplies
 import Lists
 import Os
 import Pages
@@ -141,7 +141,7 @@ export positional fn write(r: &Reply, text: [u8]) { r.page.write(text) }
 
 /// Puts [text] behind it as a string.
 export positional fn write_text(r: &Reply, text: [u8]) {
-  JsonRooms.push_text(&r.page.text, JsonRooms.as_text(text, &r.page.room), &r.page.room)
+  JsonSupplies.push_text(&r.page.text, JsonSupplies.as_text(text, &r.page.room), &r.page.room)
 }
 
 /// Puts [number] behind it.

@@ -3,7 +3,7 @@
 module JsonRepeated
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Lists
 import Maps
@@ -33,7 +33,7 @@ positional fn said_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   begin(&t, stack([u8; 4096]))
   let other = stack(Held)
   let s = stack(Json.Reader(text = text, allows = allows))
-  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
+  if JsonSupplies.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
   if own.a != other.a or own.p != other.p or r.fault != s.fault or r.fault_at != s.fault_at {
     return "with a supply it is another"
   }
@@ -156,7 +156,7 @@ example {
   let own = stack(Told)
   let text = "{\"text\":\"a\",\"list\":[1],\"text\":null,\"list\":null,\"list\":[2,3]}"
   let r = stack(Json.Reader(text = text, allows = .repeated_names))
-  JsonRooms.read_in(r = &r, to = &own, more = &t.more) and own.text == "" and own.list == stack([2u32, 3])
+  JsonSupplies.read_in(r = &r, to = &own, more = &t.more) and own.text == "" and own.list == stack([2u32, 3])
 }
 
 // ---- Enums
@@ -175,7 +175,7 @@ positional fn both_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   begin(&t, stack([u8; 4096]))
   let other = stack(Both)
   let s = stack(Json.Reader(text = text, allows = allows))
-  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right or r.fault_at != s.fault_at or own != other {
+  if JsonSupplies.read_in(r = &s, to = &other, more = &t.more) != is_right or r.fault_at != s.fault_at or own != other {
     return "with a supply it is another"
   }
   if not is_right { return r.message(&to) }
@@ -301,7 +301,7 @@ positional fn entries_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   begin(&t, stack([u8; 4096]))
   let other = stack(Views)
   let s = stack(Json.Reader(text = text, allows = allows))
-  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
+  if JsonSupplies.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
   if not is_right { return if r.fault_at == s.fault_at then r.message(&to) else "with a supply it is another" }
   let said = entries_say(own.all.used(), &to)
   return if said == entries_say(other.all, stack([u8; 200])) then said else "with a supply it is another"
@@ -320,7 +320,7 @@ example {
 struct Mapped { all: Maps.Map(u32, Point) }
 
 positional fn read_map(text: [u8], allows: Json.Allows, t: &Tried, to: &Mapped) -> bool {
-  return JsonRooms.read_in(r = &stack(Json.Reader(text = text, allows = allows)), to = &to, more = &t.more)
+  return JsonSupplies.read_in(r = &stack(Json.Reader(text = text, allows = allows)), to = &to, more = &t.more)
 }
 
 example {
@@ -354,7 +354,7 @@ positional fn put_entries(to: &[u8], n: u32) -> [u8] {
 positional fn has_last_half(text: [u8], n: u32, t: &Tried) -> bool {
   let own = stack(Views)
   let r = stack(Json.Reader(text = text, allows = .repeated_names))
-  if not JsonRooms.read_in(r = &r, to = &own, more = &t.more) or length(own.all) != n { return false }
+  if not JsonSupplies.read_in(r = &r, to = &own, more = &t.more) or length(own.all) != n { return false }
   var next = n
   for one in own.all {
     if one.value != Point(x = next) { return false }
@@ -377,14 +377,14 @@ example {
   let t = stack(Tried)
   let memory = stack([u8; 1000000])
   begin(&t, memory)
-  JsonRooms.check(&stack(Json.Reader(text = text)), &t.more)
+  JsonSupplies.check(&stack(Json.Reader(text = text)), &t.more)
   begin(&t, memory)
   let text_of_twice = put_many(&room, 9000, 8999)
   let twice = stack(Json.Reader(text = text_of_twice))
-  not JsonRooms.check(&twice, &t.more) and twice.fault == .repeated
+  not JsonSupplies.check(&twice, &t.more) and twice.fault == .repeated
   begin(&t, stack([u8; 1000]))
   let short = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
-  not JsonRooms.check(&short, &t.more) and short.fault == .room
+  not JsonSupplies.check(&short, &t.more) and short.fault == .room
   // So it is with entries, of which each name alone comes twice.
   begin(&t, memory)
   not stack(JsonTrees.Tree).read_from(text_of_twice, &t.more)

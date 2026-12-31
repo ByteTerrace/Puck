@@ -1,0 +1,5 @@
+/// Stands where `src/net/native` has the system of Windows and Linux, so that the voice program begins alike in a page.
+raw module Native
+import PageSide
+
+export fn begin() { PageSide.begin() }

@@ -2,7 +2,9 @@
 /// wrong. A trial gives each thread one function, says what it found with [wrong], and ends with [wait]. The module is
 /// `raw` because it starts threads and shares memory between them.
 raw module Crews
+import Durations
 import Os
+import Timers
 
 /// The most threads of a crew.
 export const most: u32 = 8
@@ -16,9 +18,9 @@ export struct Crew {
   arrived: u32        // the threads that wait in [meet]
   meetings: u32       // how often all have met
   is_wrong: u32       // 1 once a thread found something
-  began: u64
-  until: u64
-  time: u64            // How long the trial takes, in nanoseconds.
+  began: Timers.Reading
+  until: Timers.Reading
+  time: Durations.Duration  // How long the trial takes.
   wrong_after: u64    /// nanoseconds from the start to the first thing that was wrong
   what: [u8]          // what that was
 }
@@ -30,9 +32,9 @@ export struct Seat { shared: ptr place: u32 }
 /// what the trial is about. Returns false if the system gives none.
 export fn begin(crew: &Crew, size: u32 in 1..=most, shared: ptr, work: ptr, milliseconds: u32) -> bool {
   crew.size = size
-  crew.began = Os.now_ns()
-  crew.time = u64(milliseconds) * 1000000
-  crew.until = wrap(crew.began + crew.time)
+  crew.began = Os.timer()
+  crew.time = Durations.milliseconds(milliseconds)
+  crew.until = crew.began.plus(crew.time)
   for place in 0..size {
     crew.seats[place] = Seat(shared = shared, place = place)
     if not Os.thread(start = work, given = address(crew.seats[place]), stack = 1 << 18) {
@@ -49,13 +51,13 @@ export fn is_over(crew: &Crew) -> bool { return load(u32, address(crew.is_over))
 
 /// Ends the time of all once it has passed.
 export fn watch_clock(crew: &Crew) {
-  if Os.now_ns() >= crew.until { let _ = atomic_exchange(u32, address(crew.is_over), 1) }
+  if not Os.timer().is_before(crew.until) { let _ = atomic_exchange(u32, address(crew.is_over), 1) }
 }
 
 /// Says that [what] is wrong, which ends the time of all. The first one counts.
 export positional fn wrong(crew: &Crew, what: [u8]) {
   if atomic_exchange(u32, address(crew.is_wrong), 1) == 0 {
-    crew.wrong_after = wrap(Os.now_ns() - crew.began)
+    crew.wrong_after = Os.timer().since(crew.began).nanoseconds
     crew.what = what
   }
   let _ = atomic_exchange(u32, address(crew.is_over), 1)
@@ -67,7 +69,7 @@ export fn meet(crew: &Crew) {
   let before = atomic_add(u32, address(crew.meetings), 0)
   if atomic_add(u32, address(crew.arrived), 1) == sat(crew.size - 1) {
     let _ = atomic_exchange(u32, address(crew.arrived), 0)
-    if before == 0 { crew.until = wrap(Os.now_ns() + crew.time) }
+    if before == 0 { crew.until = Os.timer().plus(crew.time) }
     let _ = atomic_add(u32, address(crew.meetings), 1)
     return
   }

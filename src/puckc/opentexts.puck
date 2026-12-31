@@ -12,6 +12,7 @@
 raw module OpenTexts
 import Arenas
 import BuildCaches
+import Checkouts
 import Commands
 import Crews
 import FileNames
@@ -481,9 +482,7 @@ export positional fn files_of(d: &Desk, words: [Shell.Path], to: &Lists.List(Lis
   }
   if d.home == "" { return true }
   let library = stack(Lists.List(Shell.Path))
-  if not m.list_all(m.room.joined([d.home, "/src/std"]), ".puck", &library) { return false }
-  // What a card has no instruction for is made of this one.
-  m.room.push(&library, Shell.Path(text = m.room.joined([d.home, "/src/compiler/shader_math.puck"])))
+  if not Checkouts.list_library(&m, d.home, &library) { return false }
   for one in library.used() { put_listed(&m.room, &to, one.text, false) }
   return true
 }

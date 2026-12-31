@@ -6,7 +6,7 @@ import Arenas
 import CommandLine
 import Commands
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Os
 import Shell
@@ -73,7 +73,7 @@ positional fn hear(m: &Shell.Shell, said: [u8], code: u32, told: &Lists.List(u8)
     if not Texts.starts_with(text = line, front = event_front) { continue }
     let r = stack(Json.Reader(text = line, allows = .unknown_names))
     let end = stack(End)
-    if not JsonRooms.read_in(r = &r, to = &end, more = &m.room) or end.event != "end" { continue }
+    if not JsonSupplies.read_in(r = &r, to = &end, more = &m.room) or end.event != "end" { continue }
     has_ended = true
     m.room.push_all(&told, end.told)
   }

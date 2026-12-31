@@ -8,19 +8,32 @@
 raw module Native
 import Bytes
 import Console
+import Curves
+import Doors
 import FileSystem
 import Os
 import Pages
 import Seals
 import Services
+import Sha256
 import Sockets
 import Surroundings
 import SystemErrors
+import Timers
 import Tls
+
+// What an address in the calls of the table points to.
+struct Number { bytes: [u8; 32] }
+struct Point { bytes: [u8; 65] }
+struct Pair { bytes: [u8; 64] }
+struct Place { bytes: [u8; 18] }
 
 struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
 
 cell table
+
+/// The socket of a [link] or a box that this gave, for a program that waits for many at once by [Doors.wait].
+export positional fn socket_of(link: u64) -> u64 { return if link == 0 then 0 else Link(ptr(link)).socket }
 
 /// Hands the functions of this system to [Surroundings].
 export fn begin() {
@@ -45,6 +58,9 @@ export fn begin() {
   Surroundings.put(&t, .file_keep, address(keep_file))
   Surroundings.put(&t, .file_remove, address(remove_file))
   Surroundings.put(&t, .file_move, address(move_file))
+  Surroundings.put(&t, .file_look, address(look_file))
+  Surroundings.put(&t, .file_make, address(make_file))
+  Surroundings.put(&t, .why_not, address(why_not))
   Surroundings.put(&t, .connect, address(connect))
   Surroundings.put(&t, .secure, address(secure))
   Surroundings.put(&t, .send, address(send))
@@ -53,6 +69,16 @@ export fn begin() {
   Surroundings.put(&t, .hang_up, address(hang_up))
   Surroundings.put(&t, .listen, address(listen))
   Surroundings.put(&t, .accept, address(accept))
+  Surroundings.put(&t, .seal, address(seal))
+  Surroundings.put(&t, .public_of, address(public_of))
+  Surroundings.put(&t, .agree, address(agree))
+  Surroundings.put(&t, .sign_short, address(sign_short))
+  Surroundings.put(&t, .is_signed, address(is_signed))
+  Surroundings.put(&t, .open_door, address(open_door))
+  Surroundings.put(&t, .address_of, address(address_of))
+  Surroundings.put(&t, .post, address(post))
+  Surroundings.put(&t, .take_post, address(take_post))
+  Surroundings.put(&t, .wait_links, address(wait_links))
   Surroundings.put(&t, .protect, address(protect))
   Surroundings.put(&t, .say, address(say))
   Surroundings.take(at)
@@ -76,8 +102,11 @@ const accept_slice = 200
 positional fn told(count: u64) -> i64 { return i64(min(count, most_told)) }
 
 fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
-fn timer() -> u64 { return Os.now_ns() }
-fn clock() -> u64 { return Os.unix_seconds() }
+// A system gives [Surroundings] bare numbers and takes them: the nanoseconds of its timer, also as a deadline, and the
+// seconds since 1970.
+fn timer() -> u64 { return Os.timer().nanoseconds }
+fn clock() -> u64 { return u64(max(Os.now().unix_seconds(), 0)) }
+positional fn deadline(nanoseconds: u64) -> Timers.Reading { return Timers.Reading(nanoseconds = nanoseconds) }
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
 
@@ -112,20 +141,62 @@ fn open_file(path: ptr, how: u32) -> u64 {
   return if FileSystem.open(&f, own_path, use, stack(SystemErrors.Failure)) then f.number else 0
 }
 
+// The last error of a file or a door, for whoever has to put it into words.
+cell said
+positional fn note(code: u32) { let _ = atomic_exchange(u32, address(said), code) }
+fn why_not() -> u32 { return atomic_add(u32, address(said), 0) }
+
+// 0 with the file, 1 if there is none, or 2.
+fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
+  let own = Bytes.borrow_c_string(p = path) else { return 2 }
+  let f = stack(FileSystem.File)
+  let why = stack(SystemErrors.Failure)
+  if FileSystem.open(&f, own, .reads, &why) {
+    store(u64, to, f.number)
+    return 0
+  }
+  store(u32, code, why.code)
+  note(why.code)
+  return if why.kind == .absent or why.kind == .is_no_folder then 1 else 2
+}
+
+// 0 if it is made, 1 if there is one, or 2.
+fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
+  let own = Bytes.borrow_c_string(p = path) else { return 2 }
+  let how = FileSystem.How(over = .nothing, rights = .private)
+  let why = stack(SystemErrors.Failure)
+  if FileSystem.write(own, text(bytes, count), .stored, how, &why) { return 0 }
+  store(u32, code, why.code)
+  note(why.code)
+  return if why.kind == .there_already then 1 else 2
+}
+
 fn size_of(file: u64) -> i64 {
-  let count = FileSystem.size_of(&stack(file_of(file)), stack(SystemErrors.Failure)) else { return -1 }
+  let why = stack(SystemErrors.Failure)
+  let count = FileSystem.size_of(&stack(file_of(file)), &why) else {
+    note(why.code)
+    return -1
+  }
   return i64(count) else -1
 }
 
 fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
   let to = &space_at(bytes, count)
-  let got = FileSystem.read_at(&stack(file_of(file)), place, &to, stack(SystemErrors.Failure)) else { return -1 }
+  let why = stack(SystemErrors.Failure)
+  let got = FileSystem.read_at(&stack(file_of(file)), place, &to, &why) else {
+    note(why.code)
+    return -1
+  }
   return i64(got) else -1
 }
 
 fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
   let all = text(bytes, count)
-  if not FileSystem.write_at(&stack(file_of(file)), place, all, stack(SystemErrors.Failure)) { return -1 }
+  let why = stack(SystemErrors.Failure)
+  if not FileSystem.write_at(&stack(file_of(file)), place, all, &why) {
+    note(why.code)
+    return -1
+  }
   return i64(length(all))
 }
 
@@ -140,22 +211,33 @@ fn remove_file(path: ptr) -> u32 {
 fn move_file(from: ptr, to: ptr) -> u32 {
   let draft = Bytes.borrow_c_string(p = from) else { return 0 }
   let place = Bytes.borrow_c_string(p = to) else { return 0 }
-  return if FileSystem.move(draft, place, .stored, .anything, stack(SystemErrors.Failure)) then 1 else 0
+  let why = stack(SystemErrors.Failure)
+  if FileSystem.move(draft, place, .stored, .anything, &why) { return 1 }
+  note(why.code)
+  return 0
 }
 
-// It can be made again by another sign-in, and the notes of a download may not outlast the bytes that they are of. So
-// nobody waits for the disk.
-fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
+// A file for this user alone.
+fn keep_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32 {
   let how = FileSystem.How(rights = .private)
   let own = Bytes.borrow_c_string(p = path) else { return 0 }
-  return if FileSystem.write(own, text(bytes, count), .visible, how, stack(SystemErrors.Failure)) then 1 else 0
+  let why = stack(SystemErrors.Failure)
+  let least = FileSystem.Lasts(lasts) else .stored
+  if FileSystem.write(own, text(bytes, count), least, how, &why) { return 1 }
+  note(why.code)
+  return 0
 }
 
 // ---- Connections
 
 fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
   let to = stack([u64; 1])
-  let met = Sockets.connect(host = text(host, count), port = clamp(port, 1, greatest(u16)), until = until, to = to)
+  let met = Sockets.connect(
+    host = text(host, count),
+    port = clamp(port, 1, greatest(u16)),
+    until = deadline(until),
+    to = to,
+  )
   store(u32, why, u32(match met {
       there { Surroundings.Met.there }
       unknown_name { .unknown_name }
@@ -179,7 +261,7 @@ fn secure(link: u64, host: ptr, count: u64, pin: ptr, pin_count: u64, until: u64
     socket = own.socket,
     host = text(host, count),
     pin = text(pin, pin_count),
-    until = until,
+    until = deadline(until),
   )
   return u32(match met {
     fine { Surroundings.Met.there }
@@ -195,8 +277,8 @@ fn secure(link: u64, host: ptr, count: u64, pin: ptr, pin_count: u64, until: u64
 fn send(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
   let own = &Link(ptr(link))
   let all = text(bytes, count)
-  let is_sent = if own.is_secret then Tls.send(t = &own.tls, bytes = all, until = until)
-      else Sockets.send(s = own.socket, bytes = all, until = until)
+  let is_sent = if own.is_secret then Tls.send(t = &own.tls, bytes = all, until = deadline(until))
+      else Sockets.send(s = own.socket, bytes = all, until = deadline(until))
   return if is_sent then 1 else 0
 }
 
@@ -204,10 +286,10 @@ fn receive(link: u64, to: ptr, space: u64, until: u64) -> i64 {
   let own = &Link(ptr(link))
   let all = &space_at(to, space)
   if own.is_secret {
-    let count = Tls.receive(t = &own.tls, to = &all, until = until) else { return -1 }
+    let count = Tls.receive(t = &own.tls, to = &all, until = deadline(until)) else { return -1 }
     return told(count)
   }
-  let count = Sockets.receive(s = own.socket, to = &all, until = until) else { return -1 }
+  let count = Sockets.receive(s = own.socket, to = &all, until = deadline(until)) else { return -1 }
   return told(count)
 }
 
@@ -223,6 +305,50 @@ fn hang_up(number: u64) {
   if own.is_secret { own.tls.close() }
   Os.close_socket(s = own.socket)
   Os.release(at = ptr(number))
+}
+
+fn open_door(is_box: u32, port: u32, near: u32, got: ptr) -> u64 {
+  let own = Os.reserve(bytes = size(Link))
+  if own == null { return 0 }
+  let to = stack([u32; 1])
+  let code = stack([u32; 1])
+  let s = Doors.open(is_box != 0, port, near != 0, to, code)
+  if s == 0 {
+    note(code[0])
+    Os.release(at = own)
+    return 0
+  }
+  store(u32, got, to[0])
+  Link(own).socket = s
+  return u64(own)
+}
+
+fn address_of(link: u64, to: ptr) -> u32 {
+  return if Doors.address_of(Link(ptr(link)).socket, &Place(to).bytes) then 1 else 0
+}
+
+// 0 if none ever gets there from this box.
+fn post(box: u64, to: ptr, bytes: ptr, count: u64) -> u32 {
+  return if Doors.send(Link(ptr(box)).socket, Place(to).bytes, text(bytes, count)) == .no_way then 0 else 1
+}
+
+fn take_post(box: u64, from: ptr, to: ptr, space: u64, until: u64) -> i64 {
+  let s = Link(ptr(box)).socket
+  while true unbounded {
+    let got = Doors.take(s, &Place(from).bytes, &space_at(to, space)) else {
+      if not Sockets.ready(s = s, sends = false, until = deadline(until)) { return -1 }
+      continue
+    }
+    return told(got)
+  }
+  return -1
+}
+
+fn wait_links(list: ptr, count: u32, until: u64) {
+  let all = stack([Doors.Watched; 16])
+  let some = min(count, 16)
+  for i in 0..some { all[i] = Doors.Watched(socket = Link(ptr(load(u64, list + 8 * i))).socket) }
+  Doors.wait(&all[0..some], deadline(until))
 }
 
 fn listen(port: u32, got: ptr) -> u64 {
@@ -244,7 +370,8 @@ fn listen(port: u32, got: ptr) -> u64 {
 
 fn accept(door: u64, until: u64) -> u64 {
   let own = &Link(ptr(door))
-  while Os.now_ns() < until unbounded {
+  let end = deadline(until)
+  while Os.timer().is_before(end) unbounded {
     let one = Os.accept(s = own.socket)
     if one != 0 {
       let at = Os.reserve(bytes = size(Link))
@@ -255,12 +382,47 @@ fn accept(door: u64, until: u64) -> u64 {
       Link(at).socket = one
       return u64(at)
     }
-    let _ = Sockets.ready(s = own.socket, sends = false, until = min(until, Sockets.in_time(accept_slice)))
+    let _ = Sockets.ready(s = own.socket, sends = false, until = Timers.earlier(end, Sockets.in_time(accept_slice)))
   }
   return 0
 }
 
-// ---- Sealed bytes, and the console
+// ---- Ciphers, sealed bytes and the console
+
+fn seal(ask: ptr) -> i64 {
+  let a = &Surroundings.Sealing(ask)
+  let made = Curves.seal(
+    a.opens != 0,
+    text(a.key, a.key_count),
+    text(a.nonce, 12),
+    text(a.more, a.more_count),
+    text(a.bytes, a.count),
+    &space_at(a.to, a.room),
+  ) else { return -1 }
+  return told(made)
+}
+
+fn public_of(private: ptr, to: ptr) -> u32 {
+  return if Curves.public_of(Number(private).bytes, &Point(to).bytes) then 1 else 0
+}
+
+fn agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32 {
+  let is_made = Curves.agree(Number(private).bytes, Point(public).bytes, Point(other).bytes, &Number(to).bytes)
+  return if is_made then 1 else 0
+}
+
+fn sign_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32 {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = text(message, count), out = digest)
+  let is_made = Curves.sign(Number(private).bytes, Point(public).bytes, digest, &Pair(to).bytes)
+  return if is_made then 1 else 0
+}
+
+fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = text(message, count), out = digest)
+  return if Curves.is_signed(Point(public).bytes, digest, Pair(signature).bytes) then 1 else 0
+}
 
 fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
   return Seals.protect(opens != 0, text(bytes, count), &space_at(to, space))

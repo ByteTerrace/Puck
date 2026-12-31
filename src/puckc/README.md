@@ -640,6 +640,11 @@ Puck files that Git has under `src`, `tools` and `tests` to those programs. A fi
 and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
 The list is empty.
 
+`web-check` is the group that runs the compiler inside a page: it makes a page, and under node
+[`checks.mjs`](../../tests/pagevisits/checks.mjs) has the compiler of the page build and check each world, whose answers
+are held against those of `check` here. A world that the page cannot build or answers otherwise is wrong. The page runs
+the tests as WebAssembly, so it has to finish all that machine code finishes here.
+
 The groups are [a table](landings.puck): the name of each, what it waits for and on how many cores it runs, what it
 runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
 The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,

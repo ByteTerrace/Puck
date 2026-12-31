@@ -1,0 +1,13 @@
+/// The sound of Windows for this program: the devices are those of the whole engine ([SoundWays]).
+// Raw: has the addresses of functions of the system.
+raw module OwnSounds
+import Os
+import SoundWays
+import WinSounds
+
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  for i in 0..WinSounds.needs {
+    w.entries[i] = Os.symbol(library = WinSounds.library_of(i), name = WinSounds.name_of(i))
+  }
+  return WinSounds.begin(&w)
+}
