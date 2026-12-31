@@ -250,7 +250,12 @@ positional fn rule_of(op: Op) -> Rule {
   return all[low] else all[0]
 }
 
-example { all(for row in all { rule_of(row.op) == row }) }
+property(op: Op) { rule_of(op).op == op }
+
+example {
+  rule_of(.unreachable).name == "unreachable"
+  rule_of(.i64_atomic_rmw_cmpxchg).name == "i64.atomic.rmw.cmpxchg"
+}
 
 /// The name that the specification has for [op].
 export positional fn name_of(op: Op) -> [u8] { return rule_of(op).name }
