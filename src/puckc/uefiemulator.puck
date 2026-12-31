@@ -96,13 +96,15 @@ export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
   let devices = usb_devices(&m, order.usb) else {
     return Checkouts.refuse(first = "unknown USB device in `", second = order.usb, third = "`")
   }
-  let timeout_bin = find_tool(&m, "timeout") else {
+  let timeout_bin = m.find_program("timeout")
+  if timeout_bin == "" {
     return Checkouts.refuse(first = "cannot find `timeout` to run the UEFI emulator", second = "", third = "")
   }
-  let podman_bin = find_tool(&m, "podman") else {
+  let podman_bin = m.find_program("podman")
+  if podman_bin == "" {
     return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
   }
-  let megabytes = folder_megabytes(&m, folder)
+  let megabytes = folder_megabytes(&m, folder) else { return Checkouts.cannot(&m, "measure", folder) }
   let script = build_boot_script(&m, &order, megabytes, devices)
   // `Os.run_program` enforces `argument_room` (4096 bytes) per NUL-terminated argument.
   if length(script) >= 4000 {
@@ -116,7 +118,7 @@ export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
   push_arg(&m, &args, "--rm")
   push_arg(&m, &args, "--network")
   push_arg(&m, &args, "none")
-  if order.arch == "x86-64" {
+  if order.arch == "x86-64" and (order.cpu == "" or order.cpu == "host") {
     push_arg(&m, &args, "--device")
     push_arg(&m, &args, "/dev/kvm")
   }
@@ -126,14 +128,16 @@ export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
   push_arg(&m, &args, "sh")
   push_arg(&m, &args, "-c")
   push_arg(&m, &args, script)
-  let code = Os.run_program(path = address(m.room.joined([timeout_bin, "\0"])), arguments = args.used())
-      else greatest(u32)
-  // Move the console log written inside the volume mount to `<folder>-console.txt` beside it.
   let staging = m.room.joined([folder, "/.puck-console.txt"])
   let console = m.room.joined([folder, "-console.txt"])
+  if not m.remove_files(stack([Shell.Path(text = staging), Shell.Path(text = console)])) { return 1 }
+  let code = Os.run_program(path = address(m.room.joined([timeout_bin, "\0"])), arguments = args.used())
+      else greatest(u32)
   if let text = m.read(staging) {
-    let _ = m.write(console, text, false)
-    Shell.remove(staging)
+    if not m.write(console, text, false) { return Checkouts.cannot(&m, "write", console) }
+    if not m.remove_files(stack([Shell.Path(text = staging)])) { return 1 }
+  } else if code == 0 {
+    return Checkouts.cannot(&m, "read", staging)
   }
   if code == greatest(u32) {
     return Checkouts.refuse(first = "cannot start `", second = timeout_bin, third = "`")
@@ -168,10 +172,12 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if disk != "" and not Shell.is_file(disk) {
     return Checkouts.refuse(first = "there is no disk image at `", second = disk_arg, third = "`")
   }
-  let timeout_bin = find_tool(&m, "timeout") else {
+  let timeout_bin = m.find_program("timeout")
+  if timeout_bin == "" {
     return Checkouts.refuse(first = "cannot find `timeout` to run the UEFI emulator", second = "", third = "")
   }
-  let podman_bin = find_tool(&m, "podman") else {
+  let podman_bin = m.find_program("podman")
+  if podman_bin == "" {
     return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
   }
   Shell.make_folders(m.room.joined([out, "/"]))
@@ -194,14 +200,16 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "netboot arguments are too long", second = "", third = "")
   }
   let args = stack(Lists.List(u8))
-  push_arg(&m, &args, m.room.decimal(sat(seconds + 40)))
+  push_arg(&m, &args, m.room.decimal(sat(seconds + 120 + 40)))
   push_arg(&m, &args, podman_bin)
   push_arg(&m, &args, "run")
   push_arg(&m, &args, "--rm")
   push_arg(&m, &args, "--network")
   push_arg(&m, &args, "none")
-  push_arg(&m, &args, "--device")
-  push_arg(&m, &args, "/dev/kvm")
+  if cpu == "host" {
+    push_arg(&m, &args, "--device")
+    push_arg(&m, &args, "/dev/kvm")
+  }
   push_arg(&m, &args, "-v")
   push_arg(&m, &args, m.room.joined([home, ":", home]))
   push_arg(&m, &args, "-v")
@@ -224,15 +232,6 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "cannot start `", second = timeout_bin, third = "`")
   }
   return code
-}
-
-// Locates [name] in standard POSIX binary folders since `Os.run_program` invokes `execv` without PATH lookup.
-positional fn find_tool(m: &Shell.Shell, name: [u8]) -> [u8]? {
-  for prefix in stack(["/usr/bin/", "/bin/", "/usr/local/bin/"]) {
-    let path = m.room.joined([prefix, name])
-    if Shell.is_file(path) { return path }
-  }
-  return none
 }
 
 positional fn push_arg(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
@@ -273,14 +272,16 @@ export positional fn usb_devices(m: &Shell.Shell, spec: [u8]) -> [u8]? {
   return out.used()
 }
 
-// Sizes the FAT image to hold [folder] plus room for runtime saves (at least 64 MiB).
-positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64 {
+// The image leaves a second copy of the store for drafts and 64 MiB for FAT and saves.
+positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64? {
   let files = stack(Lists.List(Shell.Path))
-  let _ = m.list_all(folder, "", &files)
+  if not m.list_all(folder, "", &files) or files.count == 0 { return none }
   var bytes: u64 = 0
   for one in files.used() {
-    let content = m.read(one.text) else ""
-    bytes += length(content)
+    let file = stack(Shell.File)
+    if not file.open_file(one.text) { return none }
+    file.close_file()
+    bytes = bytes + file.left else { return none }
   }
   let mb = bytes / 1048576 + 1
   return mb * 2 + 64
@@ -311,7 +312,7 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
         " -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd"
       ])
       else m.room.joined([
-        "qemu-system-x86_64 -machine q35 -enable-kvm -cpu ", cpu,
+        "qemu-system-x86_64 -machine q35 ", if cpu == "host" then "-enable-kvm" else "-accel tcg", " -cpu ", cpu,
         " -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
       ])
   let vars: [u8] = if is_arm64 then "/usr/share/AAVMF/AAVMF_VARS.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
@@ -319,8 +320,8 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
   let secs = m.room.decimal(order.seconds)
   let procs = m.room.decimal(order.processors)
   return m.room.joined([
-    "cp ", vars, " /tmp/vars.fd && truncate -s ", mb, "M /tmp/vol.img && ",
-    "mformat -i /tmp/vol.img -F :: && rm -f /volume/picture.ppm /volume/.puck-console.txt && ",
+    "set -e\ncp ", vars, " /tmp/vars.fd\ntruncate -s ", mb, "M /tmp/vol.img\n",
+    "mformat -i /tmp/vol.img -F ::\nrm -f /volume/picture.ppm /volume/.puck-console.txt\n",
     "mcopy -i /tmp/vol.img -s /volume/* ::\n", "python3 -c 'import socket,time\n", "t0=time.time();end=t0+", secs,
     ";d=[]\n", "for x in \"", order.keys, "\".split(\",\"):\n", " p=x.split(\":\")\n",
     " if len(p)>=2:d.append((float(p[0]),\"sendkey \"+p[1]+\" \"+(p[2] if len(p)>2 else \"100\")))\n", "for x in \"",
@@ -336,13 +337,14 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
     " try:return s.recv(65536).decode(errors=\"replace\")\n", " except OSError:return \"\"\n", "ask(\"\");q=0\n",
     "while time.time()<end:\n", " while d and time.time()-t0>=d[0][0]:ask(d.pop(0)[1],0.02)\n",
     " if time.time()-q>=0.3:\n", "  q=time.time()\n", "  if \"shutdown\" in ask(\"info status\",0.05):break\n",
-    " time.sleep(0.01)\n", "ask(\"screendump /volume/picture.ppm\");ask(\"quit\")' &\n", "( ", machine, " -smp ", procs,
-    " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ", "-drive format=raw,file=/tmp/vol.img ", devices,
+    " time.sleep(0.01)\n", "ask(\"screendump /volume/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n", "( ", machine,
+    " -smp ", procs, " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ", "-drive format=raw,file=/tmp/vol.img ",
+    devices,
     " -device virtio-rng-pci -serial stdio -display none -netdev user,id=net0 -device virtio-net-pci,netdev=net0 ",
-    "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait; echo $? > /tmp/code ) | ",
+    "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait && touch /tmp/finished ) | ",
     "sed -u -e 's/\\x1b\\[[0-9;=?]*[A-Za-z]//g' -e 's/\\r//g' | tee /volume/.puck-console.txt\n",
-    "code=$(cat /tmp/code 2>/dev/null || echo 1)\n",
-    "mcopy -i /tmp/vol.img -s -n -o ::puck ::console.txt /volume/ >/dev/null 2>&1 || true\n", "exit $code"
+    "test -f /tmp/finished\nwait $watch\ntest -s /volume/picture.ppm\n", "if test -d /volume/puck; then\n",
+    " mcopy -i /tmp/vol.img -s -o ::puck ::console.txt /volume/\nfi\n"
   ])
 }
 
@@ -377,7 +379,7 @@ export positional fn build_netboot_script(
   let procs = m.room.decimal(processors)
   let cores_text = m.room.decimal(cores)
   return m.room.joined([
-    "rm -f ",
+    "set -e\nrm -f ",
     q_pic,
     " ",
     q_ser,
@@ -391,7 +393,7 @@ export positional fn build_netboot_script(
     cores_text,
     " &\nserver=$!\n",
     "python3 -c 'import socket,time\ne=time.time()+120\nwhile time.time()<e:\n",
-    " try:socket.create_connection((\"127.0.0.1\",8080),1).close();break\n except OSError:time.sleep(0.2)'\n",
+    " try:socket.create_connection((\"127.0.0.1\",8080),1).close();break\n except OSError:time.sleep(0.2)\nelse:raise SystemExit(1)'\n",
     "cp ",
     vars_fd,
     " /tmp/vars.fd\n",
@@ -403,12 +405,10 @@ export positional fn build_netboot_script(
     "def ask(l):\n s.sendall((l+\"\\n\").encode());time.sleep(0.3)\n",
     " try:return s.recv(65536).decode(errors=\"replace\")\n except OSError:return \"\"\n",
     "ask(\"\")\nwhile time.time()<e and \"shutdown\" not in ask(\"info status\"):pass\n",
-    "ask(\"screendump \"+",
-    shell_quote(&m, m.room.joined([out, "/picture.ppm"])),
-    ");ask(\"quit\")' &\n",
+    "ask(\"screendump /tmp/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n",
     "qemu-system-x86_64 -machine ",
     machine,
-    " -enable-kvm -cpu ",
+    if cpu == "host" then " -enable-kvm -cpu " else " -accel tcg -cpu ",
     cpu,
     " -smp ",
     procs,
@@ -425,6 +425,9 @@ export positional fn build_netboot_script(
     " -netdev user,id=net0,ipv6=off,bootfile=http://10.0.2.2:8080/EFI/BOOT/BOOTx64.EFI",
     " -device virtio-net-pci,netdev=net0,romfile=,bootindex=0",
     " -no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait < /dev/null\n",
+    "wait $watch\ncp /tmp/picture.ppm ",
+    q_pic,
+    "\n",
     "( sleep 5; kill $server 2>/dev/null; sleep 1; kill $server 2>/dev/null; sleep 2; kill -9 $server 2>/dev/null ) &\n",
     "wait $server"
   ])
@@ -437,7 +440,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 65536]))
+  arena.over(stack([u8; 65536])) == true
   let m = stack(Shell.Shell)
   m.room.open(&arena.source)
   (usb_devices(&m, "") else "x") == ""
@@ -446,6 +449,11 @@ example {
   usb_devices(&m, "gamepad") == none
   shell_quote(&m, "a'b") == "'a'\\''b'"
   let x64 = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", seconds = 30)), 64, "")
+  let tcg = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", cpu = "SandyBridge")), 64, "")
+  Texts.find(text = tcg, part = "-accel tcg -cpu SandyBridge") != none
+  Texts.find(text = x64, part = "-enable-kvm -cpu host") != none
+  Texts.find(text = x64, part = "|| true") == none
+  Texts.find(text = x64, part = "wait $watch") != none
   let arm = build_boot_script(&m, &stack(DiskOrder(arch = "arm64", seconds = 30)), 64, "")
   length(x64) < 4000 and length(arm) < 4000
   Texts.find(text = x64, part = "qemu-system-x86_64") != none
@@ -455,4 +463,6 @@ example {
   Texts.find(text = net, part = "OVMF_CODE_4M.secboot.fd") != none
   Texts.find(text = net, part = "--cores 3") != none
   Texts.find(text = net, part = "PUCK_CORES") == none
+  Texts.find(text = net, part = "screendump /tmp/picture.ppm") != none
+  Texts.find(text = net, part = "cp /tmp/picture.ppm '/tmp/out/picture.ppm'") != none
 }
