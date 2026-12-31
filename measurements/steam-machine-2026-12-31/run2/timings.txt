@@ -1,0 +1,41 @@
+8b14ff1301bde5c23110fe223124f8669ef81d1a
+make1 exit 0 |                Service runtime: 47.805s                    Memory peak: 3.3G (swap: 0B)  |   all together, at most at one moment: 1006.8 MiB, 3951.6 MiB
+  all together, at most at one moment: 1019.4 MiB, 3974.1 MiB
+  all together, at most at one moment: 24.2 MiB, 3974.1 MiB
+make2 exit 0 |                Service runtime: 45.144s                    Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 1003.3 MiB, 1400.8 MiB
+  all together, at most at one moment: 1016.2 MiB, 1419.0 MiB
+  all together, at most at one moment: 24.2 MiB, 1419.0 MiB
+make3 exit 0 |                Service runtime: 45.681s                    Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 1003.3 MiB, 1419.4 MiB
+  all together, at most at one moment: 1016.2 MiB, 1423.4 MiB
+  all together, at most at one moment: 24.2 MiB, 1423.4 MiB
+puckc: 2 = 3
+out/second1/n1/puckc out/second1/n2/puckc differ: byte 25, line 1
+puckc.exe: 2 = 3
+out/second1/n1/puckc.exe out/second1/n2/puckc.exe differ: byte 105, line 1
+783f33f4ad8e63179881ddca62fac6365bb7b2c3047cfdc126427e9cee194906  out/second1/n2/puckc
+34cd93babe8f9c9fe6f073fde6cd70deecb5f11b70ee3efc5eeda1d9209ba405  out/second1/n2/puckc.exe
+make-all-1 exit 0 |                Service runtime: 43.885s                    Memory peak: 1.4G (swap: 0B)  |   all together, at most at one moment: 1004.8 MiB, 1481.0 MiB
+  all together, at most at one moment: 1017.7 MiB, 1492.2 MiB
+  all together, at most at one moment: 24.2 MiB, 1492.2 MiB
+check-all-1 exit 0 |                Service runtime: 1min 1.489s                    Memory peak: 4.1G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3836.9 MiB
+make-one-1 exit 0 |                Service runtime: 1min 46.064s                    Memory peak: 1.2G (swap: 0B)  |   all together, at most at one moment: 1000.7 MiB, 1321.3 MiB
+  all together, at most at one moment: 1013.7 MiB, 1332.5 MiB
+  all together, at most at one moment: 24.2 MiB, 1332.5 MiB
+check-one-1 exit 0 |                Service runtime: 2min 33.744s                    Memory peak: 2.8G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3183.5 MiB
+make-all-2 exit 0 |                Service runtime: 44.099s                    Memory peak: 1.4G (swap: 0B)  |   all together, at most at one moment: 1004.8 MiB, 1481.0 MiB
+  all together, at most at one moment: 1017.7 MiB, 1495.8 MiB
+  all together, at most at one moment: 24.2 MiB, 1495.8 MiB
+check-all-2 exit 0 |                Service runtime: 1min 1.764s                    Memory peak: 4.1G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3810.7 MiB
+make-one-2 exit 0 |                Service runtime: 1min 46.436s                    Memory peak: 1.2G (swap: 0B)  |   all together, at most at one moment: 1000.7 MiB, 1321.3 MiB
+  all together, at most at one moment: 1013.7 MiB, 1332.5 MiB
+  all together, at most at one moment: 24.2 MiB, 1332.5 MiB
+check-one-2 exit 0 |                Service runtime: 2min 33.613s                    Memory peak: 2.9G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3183.5 MiB
+make-all-3 exit 0 |                Service runtime: 44.443s                    Memory peak: 1.4G (swap: 0B)  |   all together, at most at one moment: 1004.8 MiB, 1477.1 MiB
+  all together, at most at one moment: 1017.7 MiB, 1483.2 MiB
+  all together, at most at one moment: 24.2 MiB, 1483.2 MiB
+check-all-3 exit 0 |                Service runtime: 1min 1.345s                    Memory peak: 4.1G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 4006.5 MiB
+make-one-3 exit 0 |                Service runtime: 1min 46.447s                    Memory peak: 1.2G (swap: 0B)  |   all together, at most at one moment: 1000.7 MiB, 1321.3 MiB
+  all together, at most at one moment: 1013.7 MiB, 1332.5 MiB
+  all together, at most at one moment: 24.2 MiB, 1332.5 MiB
+check-one-3 exit 0 |                Service runtime: 2min 33.387s                    Memory peak: 2.8G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3183.5 MiB
+done

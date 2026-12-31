@@ -1,0 +1,13 @@
+checktrials-absolute exit 1 |  Service runtime: 49.775s  Memory peak: 560.3M (swap: 0B)
+link-pagegit exit 1 |  Service runtime: 2.093s  Memory peak: 191.3M (swap: 0B)
+link-interfaces exit 0 |  Service runtime: 611ms  Memory peak: 121.7M (swap: 0B)
+bedtime exit 0 |  Service runtime: 2.685s  Memory peak: 163.7M (swap: 0B)
+pagegit-as-readme exit 1 |  Service runtime: 2.106s  Memory peak: 190.2M (swap: 0B)
+pagegit-without-tool exit 0 |  Service runtime: 2.793s  Memory peak: 230.1M (swap: 0B)
+pagegit-check exit 0 |  Service runtime: 2.475s  Memory peak: 235.4M (swap: 0B)
+default-make-1 exit 0 |  Service runtime: 45.324s  CPU time consumed: 2min 22.164s  Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 24.2 MiB, 1418.4 MiB
+default-check-1 exit 0 |  Service runtime: 1min 1.648s  CPU time consumed: 3min 47.653s  Memory peak: 3.4G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3204.9 MiB
+default-make-2 exit 0 |  Service runtime: 45.431s  CPU time consumed: 2min 22.317s  Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 24.2 MiB, 1422.4 MiB
+default-check-2 exit 0 |  Service runtime: 1min 1.795s  CPU time consumed: 3min 47.183s  Memory peak: 3.4G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3218.1 MiB
+default-make-3 exit 0 |  Service runtime: 45.950s  CPU time consumed: 2min 22.325s  Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 24.2 MiB, 1417.3 MiB
+default-check-3 exit 0 |  Service runtime: 1min 1.455s  CPU time consumed: 3min 46.721s  Memory peak: 3.4G (swap: 0B)  |   all together, at most at one moment: 173.2 MiB, 3204.9 MiB
