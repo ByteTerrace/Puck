@@ -307,6 +307,27 @@ positional fn decode_symbol(f: &Read, tree: &Tree) -> u32? {
   return none
 }
 
+// How many bytes the copy has that begins with the letter [symbol], or none if no length has it.
+positional fn length_read(f: &Read, symbol: u32) -> u64? {
+  if symbol < first_length { return none }
+  let k = symbol - first_length
+  if k >= length_groups { return none }
+  let extra = bits_of(&f, length_more[k] % 16) else { return none }
+  return u64(length_starts[k]) + extra
+}
+
+// Copies [some] bytes behind the first [count] of [to] from as far back as the group [place] says, and returns how many
+// are there then, or none if they are not all there or have no room.
+positional fn copied(f: &Read, place: u32, some: u64, to: &[u8], count: u64) -> u64? {
+  if place >= place_groups { return none }
+  let extra = bits_of(&f, place_more[place] % 16) else { return none }
+  let back = u64(place_starts[place]) + extra
+  let past = sat(count + some)
+  if back > f.window or back > count or past > length(to) { return none }
+  for at in count..past bound longest else { return none } { to[at] = to[at - back] else { return none } }
+  return past
+}
+
 positional fn decode_block(f: &Read, lit: &Tree, dist: &Tree, to: &[u8], start: u64) -> u64? {
   let most = length(to)
   var count = start
@@ -319,20 +340,9 @@ positional fn decode_block(f: &Read, lit: &Tree, dist: &Tree, to: &[u8], start: 
       continue
     }
     if s == ends { return count }
-    let k = s - first_length
-    if k >= length_groups { return none }
-    let extra = bits_of(&f, length_more[k] % 16) else { return none }
-    let some = u64(length_starts[k]) + extra
+    let some = length_read(&f, s) else { return none }
     let p = decode_symbol(&f, &dist) else { return none }
-    if p >= place_groups { return none }
-    let dextra = bits_of(&f, place_more[p] % 16) else { return none }
-    let back = u64(place_starts[p]) + dextra
-    if back > f.window or back > count or count + some > most { return none }
-    for _ in 0..some bound longest else { return none } {
-      let from = to[count - back] else { return none }
-      to[count] = from else { return none }
-      count += 1
-    }
+    count = copied(&f, p, some, &to, count) else { return none }
   }
   return none
 }
@@ -380,21 +390,10 @@ export positional fn inflate_into(bytes: [u8], to: &[u8]) -> u64? where result <
           continue
         }
         if s == ends { break }
-        let k = s - first_length
-        if k >= length_groups { return none }
-        let extra = bits_of(&f, length_more[k] % 16) else { return none }
-        let some = u64(length_starts[k]) + extra
+        let some = length_read(&f, s) else { return none }
         let pattern = bits_of(&f, place_code_bits) else { return none }
         let p = place_bits[pattern] else { return none }
-        if p >= place_groups { return none }
-        let dextra = bits_of(&f, place_more[p] % 16) else { return none }
-        let back = u64(place_starts[p]) + dextra
-        if back > f.window or back > count or count + some > most { return none }
-        for _ in 0..some bound longest else { return none } {
-          let from = to[count - back] else { return none }
-          to[count] = from else { return none }
-          count += 1
-        }
+        count = copied(&f, p, some, &to, count) else { return none }
       }
     } else if kind == 2 {
       let lit = stack(Tree)
