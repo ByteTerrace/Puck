@@ -11,6 +11,7 @@
 /// The tool reads the module only for the names and types of its exports. It generates Puck code in `made`, and the
 /// compiler reports any errors in that code.
 raw module InterfaceMaker takes Arenas, Bytes, Children, Console, Disk, Environment, InterfaceMaker, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
+import Arenas
 import Children
 import Console
 import Environment
@@ -39,6 +40,8 @@ struct Work {
   out: [u8]
   made: [u8]
   puckc: [u8]
+  cores: [u8]
+  cache_at: [u8]
   tag: [u8]
   letters: [u8]
   bold_letters: [u8]
@@ -57,7 +60,6 @@ struct Work {
   has_attributes: bool
   has_heard: bool
   has_effects: bool
-  has_loads: bool
   has_pictures: bool
   begins: bool
 }
@@ -77,12 +79,14 @@ entry(start: ptr) -> u32 {
     if word == "--letters" { w.letters = next sat(n += 2) continue }
     if word == "--bold-letters" { w.bold_letters = next sat(n += 2) continue }
     if word == "--tag" { w.tag = next sat(n += 2) continue }
+    if word == "--cores" { w.cores = next sat(n += 2) continue }
+    if word == "--cache-at" { w.cache_at = next sat(n += 2) continue }
     if word == "--puckc" { w.puckc = next sat(n += 2) continue }
     w.source = word
     sat(n += 1)
   }
   if w.source == "" {
-    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--bold-letters <bold.ttf>] [--tag <name-of-element>] [--puckc <compiler>]\n")
+    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--bold-letters <bold.ttf>] [--tag <name-of-element>] [--puckc <compiler>] [--cores <count>] [--cache-at <folder>]\n")
     return w.p.end(2)
   }
   if made(&w) { return w.p.end(0) }
@@ -115,11 +119,10 @@ positional fn made(w: &Work) -> bool {
   w.is_live = has(w.text, "export fn update(")
   w.has_theme = has(w.text, "export const theme")
   w.has_says = has(w.text, "export fn says(")
-  w.direct_says = w.has_says and can_write_said(&w)
+  w.direct_says = w.has_says and can_send_fields(&w)
   w.has_attributes = has(w.text, "export struct Attributes")
   w.has_heard = has(w.text, "export fn hear_")
   w.has_effects = has(w.text, "do: &Requests.Wants(")
-  w.has_loads = w.has_effects and has(w.text, ".load(")
   w.begins = has(w.text, "export fn begin(")
   w.made = w.p.room.joined([w.out, "/made"])
   if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
@@ -320,15 +323,14 @@ positional fn snake(room: &Supplies.Supply, name: [u8]) -> [u8] {
 positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "live" { return w.is_live }
   if flag == "theme" { return w.has_theme }
+  if flag == "fields" { return w.direct_says }
+  if flag == "json" { return w.has_says and not w.direct_says }
   if flag == "says" { return w.has_says }
-  if flag == "direct_says" { return w.direct_says }
-  if flag == "json_says" { return w.has_says and not w.direct_says }
   if flag == "attributes" { return w.has_attributes }
   if flag == "hears" { return w.has_heard }
   if flag == "talks" { return w.has_heard or w.has_attributes }
   if flag == "reads" { return w.has_heard or w.has_attributes or (w.begins and w.tag != "") }
   if flag == "effects" { return w.has_effects }
-  if flag == "loads" { return w.has_loads }
   if flag == "begins" { return w.begins }
   if flag == "part" { return w.tag != "" }
   if flag == "field" { return has(w.text, "export fn form_value(") }
@@ -371,7 +373,7 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
           or word == "source_dir"
           or word == "attribute_lines"
           or word == "heard_lines"
-          or word == "said_lines" {
+          or word == "fields" {
         room.push_all(&to, value)
         at = at[sat(end + 1)..] else ""
       } else {
@@ -387,11 +389,10 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
 positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "Name" { return w.module_name }
   if word == "name" { return w.name }
-  if word == "Saying" { return saying(&w) }
   if word == "class_names" { return quoted_variants(&w, "Class", true) }
+  if word == "Saying" { return saying(&w) }
   if word == "saying_names" { return quoted_variants(&w, saying(&w), false) }
-  if word == "said_lines" { return if w.direct_says then said_lines(&w) else "" }
-  if word == "used_kinds" { return used_kinds(&w) }
+  if word == "fields" { return if w.direct_says then send_fields(&w) else "" }
   if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
   if word == "BoldLetters" { return w.p.room.joined([w.module_name, "BoldLetters"]) }
   if word == "Pictures" { return w.p.room.joined([w.module_name, "Pictures"]) }
@@ -453,6 +454,8 @@ positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
   }
   let platform: [u8] = if is_web then "web" else if Environment.is_windows() then "windows" else "linux"
   for one in stack(["--platform", platform, "--out-file", to]) { room.push(&words, one) }
+  if w.cores != "" { room.push(&words, "--cores") room.push(&words, w.cores) }
+  if w.cache_at != "" { room.push(&words, "--cache-at") room.push(&words, w.cache_at) }
   return run(&w, w.puckc, words.used())
 }
 
@@ -484,7 +487,7 @@ positional fn members(w: &Work, name: [u8], each: fn(name: [u8], type: [u8])) {
   let all = behind_all(w.text, w.p.room.joined(["export struct ", name, " {"]))
   members_of(all[0..Texts.end_of_part(all, '}')], each)
 }
-positional fn members_of(all: [u8], each: fn(name: [u8], type: [u8])) {
+positional fn members_of(all: [u8], each: fn(name: [u8], type: [u8])) -> bool extra {
   var rest = all
   while rest != "" bound 4096 {
     rest = Texts.trimmed(rest)
@@ -494,9 +497,9 @@ positional fn members_of(all: [u8], each: fn(name: [u8], type: [u8])) {
       continue
     }
     let member = word_of(rest)
-    if member == "" { return }
+    if member == "" { return rest == "" }
     rest = Texts.trimmed(rest[length(member)..] else "")
-    if (rest[0] else 0) != ':' { return }
+    if (rest[0] else 0) != ':' { return false }
     rest = rest[1..] else ""
     // The type extends to the next name followed by a colon, or to a comment.
     var end: u64 = 0
@@ -511,6 +514,7 @@ positional fn members_of(all: [u8], each: fn(name: [u8], type: [u8])) {
     each(name = member, type = Texts.trimmed(rest[0..end] else ""))
     rest = rest[end..] else ""
   }
+  return true
 }
 
 positional fn is_fixed(type: [u8]) -> bool { return Texts.starts_with(text = type, front = "fixed64") }
@@ -599,119 +603,45 @@ positional fn is_unsigned_word(type: [u8]) -> bool {
   let w = word_of(type)
   return w == "u8" or w == "u16" or w == "u32" or w == "u64"
 }
-positional fn is_integer_word(type: [u8]) -> bool {
-  let w = word_of(type)
-  return is_unsigned_word(type) or w == "i8" or w == "i16" or w == "i32" or w == "i64" or w == "u128" or w == "i128"
-}
-positional fn can_write_said(w: &Work) -> bool {
+
+// Text and flags can cross the page boundary as they are. Other records use Json.write.
+positional fn can_send_fields(w: &Work) -> bool {
   if saying(&w) == "" { return false }
-  var ok = true
-  members(&w, "Said", (member, type) {
-    if member != "what" {
-      let is_plain = not has(type, "?")
-          and (Texts.starts_with(text = type, front = "[u8]")
-              or Texts.starts_with(text = type, front = "bool")
-              or is_fixed(type)
-              or is_integer_word(type))
-      if not is_plain { ok = false }
-    }
+  var plain = true
+  let list = behind_all(w.text, "export struct Said {")
+  let all = list[0..Texts.end_of_part(list, '}')]
+  if has(all, "{") { return false }
+  let complete = members_of(all, (member, type) {
+    let kind = Texts.trimmed(Texts.nth_part(Texts.nth_part(type, '=', 0), ',', 0))
+    if member != "what" and kind != "[u8]" and kind != "bool" { plain = false }
   })
-  return ok
+  return complete and plain
 }
 
-positional fn said_lines(w: &Work) -> [u8] {
+positional fn send_fields(w: &Work) -> [u8] {
   let to = stack(Lists.List(u8))
   let room = &w.p.room
   members(&w, "Said", (member, type) {
     if member != "what" {
-      if to.count > 0 { room.push(&to, '\n') }
-      if Texts.starts_with(text = type, front = "[u8]") {
-        room.push_all(
-          &to,
-          room.joined([
-            "  if one.", member, " != \"\" { w.write(\",\\\"", member, "\\\":\") put_json(&w, one.", member, ") }"
-          ]),
-        )
-      } else if Texts.starts_with(text = type, front = "bool") {
-        room.push_all(
-          &to,
-          room.joined([
-            "  w.write(if one.", member, " then \",\\\"", member, "\\\":true\" else \",\\\"", member, "\\\":false\")"
-          ]),
-        )
-      } else if is_fixed(type) {
-        room.push_all(
-          &to,
-          room.joined(["  w.write(\",\\\"", member, "\\\":\") Texts.write_fixed64(w = &w, value = one.", member, ")"]),
-        )
-      } else {
-        room.push_all(
-          &to,
-          room.joined(["  w.write(\",\\\"", member, "\\\":\") Texts.write_number(w = &w, value = one.", member, ")"]),
-        )
-      }
+      let send: [u8] = if word_of(type) == "bool" then "send_flag" else "send_text"
+      room.push_all(&to, room.joined(["    ", send, "(\"", member, "\", one.", member, ")\n"]))
     }
   })
   return to.used()
 }
 
-// Bitmask of `Parts.Kind` values that the module constructs directly, so a live sheet can drop unused base rules.
-positional fn used_kinds(w: &Work) -> [u8] {
-  if has(w.text, ".put(") { return "StyleSheets.all_kinds" }
-  let methods: [[u8]] = [
-    ".page(",
-    ".header(",
-    ".nav(",
-    ".main(",
-    ".footer(",
-    ".section(",
-    ".article(",
-    ".aside(",
-    ".group(",
-    ".form(",
-    ".list(",
-    ".steps(",
-    ".item(",
-    ".details(",
-    ".summary(",
-    ".label(",
-    ".heading(",
-    ".paragraph(",
-    ".passage(",
-    ".status(",
-    ".text(",
-    ".words(",
-    ".strong(",
-    ".emphasis(",
-    ".code(",
-    ".link(",
-    ".button(",
-    ".field(",
-    ".area(",
-    ".check(",
-    ".choice(",
-    ".image(",
-    ".rule(",
-    ".progress(",
-    ".pick(",
-    ".option(",
-    ".range(",
-    ".file(",
-    ".dialog(",
-    ".log(",
-    ".place(",
-    ".slot(",
-  ]
-  var mask: u64 = 0
-  for k in 0..length(methods) {
-    if has(w.text, methods[k]) { mask = mask | (1u64 << (k & 63)) }
-  }
-  if has(w.text, ".controls(") { mask = mask | (1u64 << 8) }
-  if has(w.text, ".press_button(") or has(w.text, ".send(") or has(w.text, ".press_send(") {
-    mask = mask | (1u64 << 26)
-  }
-  if has(w.text, ".line(") { mask = mask | (1u64 << 17) }
-  return w.p.room.decimal(mask)
+example {
+  let w = stack(Work)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  w.p.room.open(&arena.source)
+  w.text = "export struct Said { what: Saying text: [u8] = \"\" on: bool = false }"
+  can_send_fields(&w)
+  send_fields(&w) == "    send_text(\"text\", one.text)\n    send_flag(\"on\", one.on)\n"
+  w.text = "export struct Said { what: Saying text: [u8]? = none }"
+  not can_send_fields(&w)
+  w.text = "export struct Said { what: Saying amount: u32 }"
+  not can_send_fields(&w)
 }
 
 // Calls [each] for every function of the module that receives messages from the page. [takes] contains its parameters

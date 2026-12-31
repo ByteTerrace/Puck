@@ -231,7 +231,8 @@ export async function open(module, root = document.body, blank = {}, how = null,
   // While a component is not on the page, answers wait in `missed` until it returns.
   let is_dead = false, is_busy = false, is_asleep = false, leaves = false, start, missed = [];
   const { run, memory, state } = await load(module, bytes => {
-    const text = (from, count) => new TextDecoder().decode(bytes(from, count));
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    const text = (from, count) => decoder.decode(bytes(from, count));
     return {
       ui: {
         ...how?.imports(bytes),
@@ -240,6 +241,9 @@ export async function open(module, root = document.body, blank = {}, how = null,
           how.placed(Number(places));
         },
         apply: (from, count) => { top = apply(root, top, bytes(from, count), how !== null); },
+        begin_event: (name, size) => said.push({ __proto__: null, what: text(name, size) }),
+        event_text: (name, size, from, count) => { said.at(-1)[text(name, size)] = text(from, count); },
+        event_flag: (name, size, flag) => { said.at(-1)[text(name, size)] = !!flag; },
         tell: (from, count) => said.push(JSON.parse(text(from, count))),
         value: (from, count) => value(text(from, count)),
         after: (milliseconds, number) => wait(milliseconds >>> 0, () => answer([number, 1])),

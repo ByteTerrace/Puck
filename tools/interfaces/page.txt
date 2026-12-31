@@ -99,7 +99,7 @@ entry(start: ptr) -> u32 {
     sheet = StyleSheets.Sheet(
       theme = theme,
       classes = classes,
-%live:      kinds = StyleSheets.kinds_of(&ui) | {used_kinds},
+%live:      kinds = StyleSheets.all_kinds,
 %!live:      kinds = StyleSheets.kinds_of(&ui),
       is_part = {is_part},
 %font:      text_file = "{font}",

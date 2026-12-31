@@ -1,7 +1,7 @@
 /// Handles the events of [{Name}] for its page and its canvas.
 raw module {Name}Steps takes {Name}Steps
-%loads:import HtmlTexts
-%json_says:import Json
+%effects:import HtmlTexts
+%json:import Json
 import LivePages
 %effects:import Patches
 %effects:import Requests
@@ -10,16 +10,28 @@ import Texts
 
 foreign sysv "ui" {
   fn apply(steps: ptr, count: u64)
-%says:  fn tell(text: ptr, count: u64)
+%fields:  fn begin_event(name: ptr, size: u64)
+%fields:  fn event_text(name: ptr, size: u64, text: ptr, count: u64)
+%fields:  fn event_flag(name: ptr, size: u64, flag: u32)
+%json:  fn tell(text: ptr, count: u64)
 %field:  /// Sets the value that a form sends for the component.
 %field:  fn value(text: ptr, count: u64)
 %effects:  /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
 %effects:  fn after(milliseconds: u32, number: u32)
-%loads:  fn load(address: ptr, count: u64, number: u32)
+%effects:  fn load(address: ptr, count: u64, number: u32)
 }
 
+%fields:const saying_names: [[u8]; {Name}.{Saying}] = [{saying_names}]
+%fields:
+%fields:positional fn send_text(name: [u8], text: [u8]) {
+%fields:  event_text(name = address(name), size = length(name), text = address(text), count = length(text))
+%fields:}
+%fields:
+%fields:positional fn send_flag(name: [u8], flag: bool) {
+%fields:  event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0)
+%fields:}
+%fields:
 const class_names: [[u8]; {Name}.Class] = [{class_names}]
-%direct_says:const saying_names: [[u8]; {Name}.{Saying}] = [{saying_names}]
 
 export struct Live { page: LivePages.Page({Name}.Class, {Event}, {parts}, {bytes}) model: {Model} }
 
@@ -88,64 +100,28 @@ export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 %effects:  {Name}.update(model = &live.model, event = event, value = value, do = &do)
 %!effects:positional fn does(live: &Live, event: {Event}, value: [u8]) {
 %live:%!effects:  {Name}.update(model = &live.model, event = event, value = value)
-%direct_says:  {Name}.says(event = event, model = live.model, say = (one) {
-%direct_says:    // This can use the buffer for steps, because the steps for the page are written later.
-%direct_says:    let text = stack(Texts.Writer(to = live.page.steps))
-%direct_says:    write_said(&text, one)
-%direct_says:    let all = text.written() else { fault("what the interface says is too long") }
-%direct_says:    tell(text = address(all), count = length(all))
-%direct_says:  })
-%json_says:  {Name}.says(event = event, model = live.model, say = (one) {
-%json_says:    // This can use the buffer for steps, because the steps for the page are written later.
-%json_says:    let text = stack(Json.Writer(to = live.page.steps))
-%json_says:    if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
-%json_says:    let all = text.written() else ""
-%json_says:    tell(text = address(all), count = length(all))
-%json_says:  })
+%fields:  {Name}.says(event = event, model = live.model, say = (one) {
+%fields:    let what = saying_names[one.what]
+%fields:    begin_event(name = address(what), size = length(what))
+{fields}
+%fields:  })
+%json:  {Name}.says(event = event, model = live.model, say = (one) {
+%json:    // This can use the buffer for steps, because the steps for the page are written later.
+%json:    let text = stack(Json.Writer(to = live.page.steps))
+%json:    if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
+%json:    let all = text.written() else { fault("what the interface says is too long") }
+%json:    tell(text = address(all), count = length(all))
+%json:  })
 }
-
-%direct_says:const hex_digits: [u8] = "0123456789abcdef"
-%direct_says:
-%direct_says:positional fn put_json(w: &Texts.Writer, text: [u8]) {
-%direct_says:  w.write("\"")
-%direct_says:  var from: u64 = 0
-%direct_says:  for i in 0..length(text) {
-%direct_says:    let c = text[i]
-%direct_says:    if c >= 0x20 and c != '"' and c != '\\' { continue }
-%direct_says:    if i > from { w.write(text[from..i]) }
-%direct_says:    if c == '"' or c == '\\' or c == '\n' or c == '\r' or c == '\t' {
-%direct_says:      let esc: [u8] = if c == '"' then "\\\""
-%direct_says:          else if c == '\\' then "\\\\"
-%direct_says:          else if c == '\n' then "\\n"
-%direct_says:          else if c == '\r' then "\\r"
-%direct_says:          else "\\t"
-%direct_says:      w.write(esc)
-%direct_says:    } else {
-%direct_says:      w.write(['\\', 'u', '0', '0', hex_digits[c >> 4], hex_digits[c & 15]])
-%direct_says:    }
-%direct_says:    from = i + 1
-%direct_says:  }
-%direct_says:  if from < length(text) { w.write(text[from..]) }
-%direct_says:  w.write("\"")
-%direct_says:}
-%direct_says:
-%direct_says:positional fn write_said(w: &Texts.Writer, one: {Name}.Said) {
-%direct_says:  w.write("{\"what\":\"")
-%direct_says:  w.write(saying_names[one.what])
-%direct_says:  w.write("\"")
-{said_lines}
-%direct_says:  w.write("}")
-%direct_says:}
 
 %effects:positional fn ask(live: &Live, do: &Requests.Wants({Name}.Event)) {
 %effects:  var is_short = do.short
 %effects:  for n in 0..do.count {
 %effects:    let number = live.page.open.take(&do, n) else { is_short = true break }
-%loads:    let from = do.address_of(n)
-%loads:    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
-%loads:    // An unsafe address is passed on as an empty one, which the page fails to load.
-%loads:    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
-%effects:%!loads:    after(milliseconds = do.all[n].milliseconds, number = number)
+%effects:    let from = do.address_of(n)
+%effects:    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
+%effects:    // An unsafe address is passed on as an empty one, which the page fails to load.
+%effects:    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
 %effects:  }
 %effects:  if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
 %effects:}
