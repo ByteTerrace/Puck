@@ -3,15 +3,17 @@ module Rel1
 export struct Wrap { v: &[T] } where T in any
 
 // The checker itself, not the optimizer: an index by a secret read through the open struct.
+// says SEC05 no edit
 export fn look(a: &Wrap(secret u64), t: [u8; 256]) -> u8 {
   let k = a.v[0] else { return 0 }
-  return t[k & 255]  // says SEC02
+  return t[k & 255]
 }
 
 // A secret written into public memory, and a branch on it.
+// says SEC05 no edit
 export fn tell(a: &Wrap(secret u64), out: &[u64; 1]) -> u64 {
   let k = a.v[0] else { return 0 }
-  out[0] = k  // says SEC04
+  out[0] = k
   if k == 7 { return 1 }
   return 2
 }

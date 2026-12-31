@@ -116,6 +116,8 @@ export positional fn stamp(
     put(&room, &said, f.ranks)
     put_converts(&c, &room, &said, f.converts)
     put(&room, &said, f.payloads)
+    put(&room, &said, f.buries_secret)
+    put(&room, &said, f.buries_view)
     put_types(&c, &read, &said, f.instances)
     put(&room, &said, f.again)
     put(&room, &said, f.unsure)

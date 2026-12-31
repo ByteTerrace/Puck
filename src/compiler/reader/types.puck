@@ -124,6 +124,8 @@ export flags Traits: u32 {
   /// A `none` in it is not 0, or may not be 0 until the open types are known.
   fills = 67108864
   holds_id = 134217728       /// It is an id type that a module declares, or holds one.
+  /// Memory of it, or behind it, keeps a view or a reference of what hides a secret (`spec/secrets.md` §1).
+  buries = 268435456
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -216,6 +218,11 @@ export struct Row {
   /// One bit for each open type it contains, and for each that an enum payload contains.
   parameters: u64 = 0
   payloads: u64 = 0
+  /// One bit for each open type a secret for which makes it lead to one, or bury one, and for each that a view of
+  /// secrets does.
+  leading: u64 = 0
+  buries_secret: u64 = 0
+  buries_view: u64 = 0
 }
 
 /// The most of these that a type of a program has: all who walk through one count on that.
@@ -1377,10 +1384,23 @@ positional fn know_parts(t: &Table, row: &Row, of: Row) {
     row.parameters = if it.form == .open then row.compared_opens else of.parameters
     row.payloads = of.payloads
   }
+  // Behind a view and in an array lies memory, and the members of a struct are laid there.
+  let shows = it.form == .view or it.form == .reference or it.form == .owner
+  let keeps = shows or it.form == .array or it.form == .population
+  row.leading = if shows then of.parameters else of.leading
+  row.buries_secret = of.buries_secret | (if keeps then of.leading else 0)
+  row.buries_view = of.buries_view | (if keeps then of.parameters else 0)
+  if of.has(.buries) or (keeps and of.has(.leads)) { row.traits = row.traits | .buries }
   for part in t.parts(it.parts) {
     if part.type == 0 { continue }
     let held = t.row(part.type)
     inner = max(inner, held.deep)
+    if it.form == .record or it.form == .choice {
+      row.leading = row.leading | held.leading
+      row.buries_secret = row.buries_secret | held.buries_secret | held.leading
+      row.buries_view = row.buries_view | held.buries_view | held.parameters
+      if held.traits & (.buries | .leads) != .none { row.traits = row.traits | .buries }
+    }
     row.has_large_enum = row.has_large_enum or held.has_large_enum
     if it.form == .record or it.form == .choice {
       sat(row.atom_count += held.atom_count)

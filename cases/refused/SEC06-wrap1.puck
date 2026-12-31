@@ -2,11 +2,12 @@ module Wrap1
 
 export struct Wrap { v: [T] } where T in any
 
+// says SEC05 no edit, SEC05 no edit
 export fn same(a: &Wrap(secret u64), b: &Wrap(secret u64)) -> bool {
   let n = min(length(a.v), length(b.v))
   var ok = true
   for i in 0..n {
-    ok = ok and (a.v[i] == b.v[i])  // says SEC06
+    ok = ok and (a.v[i] == b.v[i])
   }
   return reveal(ok)
 }
