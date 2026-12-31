@@ -693,7 +693,10 @@ positional fn missing(p: &Parser, say: [u8], what: [u8], insert: [u8]) {
     what,
     insert,
   )
-  let sure = Texts.has_word(") ] , : > . ( [ { } = -> ;", insert) and not (insert == ")" and p.is_unsure())
+  // In front of an `else` a bracket may belong in front of it or behind the value of it.
+  let sure = Texts.has_word(") ] , : > . ( [ { } = -> ;", insert)
+      and not (insert == ")" and p.is_unsure())
+      and not (p.word == "else" and Texts.has_word(") ] }", insert))
   p.book.more(
     p.before,
     p.before,
