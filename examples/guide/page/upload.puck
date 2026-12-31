@@ -1,0 +1,105 @@
+/// The form of the page that uploads a text: what somebody types, and what the program says of it. `page.js` runs that
+/// program ([PageUpload](page_upload.puck)).
+module Upload
+import HtmlTexts
+import Logs
+import Parts
+import Styles
+
+export const page = HtmlTexts.Document(title = "Upload", language = "en", icon = "data:,", script = "page.js")
+
+export enum Class: u8 { page = 0 title = 1 form = 2 field = 3 input = 4 text = 5 send = 6 log = 7 }
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(
+    flow = .column,
+    gap = .rem(1.5),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(40),
+    padding = Styles.all(.rem(1.5)),
+  ),
+  title = Styles.Style(size = .rem(1.75), weight = .bold),
+  form = Styles.Style(flow = .column, align = .start, gap = .rem(1)),
+  field = Styles.Style(flow = .column, gap = .rem(0.25), width = .percent(100)),
+  input = Styles.Style(
+    padding = Styles.all(.rem(0.625)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(8),
+  ),
+  text = Styles.Style(
+    height = .rem(10),
+    padding = Styles.all(.rem(0.625)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(8),
+  ),
+  send = Styles.Style(
+    padding = Styles.sides(.rem(0.625), .rem(1.25)),
+    color = .on_accent,
+    background = .accent,
+    round = .px(8),
+    hover = Styles.Look(background = .accent_strong),
+    disabled = Styles.Look(opacity = 0.5),
+  ),
+  log = Styles.Style(face = .code, blanks = .kept)
+]
+
+export struct Model {
+  name: Parts.Written(256)
+  text: Parts.Written(16384)
+  is_busy: bool = false
+  said: Logs.Log(bool, 100, 8192)
+}
+
+export enum Event { name text send }
+
+export fn begin(model: &Model) {
+  model.name.set("hello.txt")
+  model.text.set("Hello from a page.")
+}
+
+/// What the program says, in pieces.
+export fn hear_line(model: &Model, text: [u8]) { model.said.add(false, text) }
+/// The program has ended, and somebody can send the next text.
+export fn hear_end(model: &Model) { model.is_busy = false }
+
+export enum Saying { send }
+export struct Said { what: Saying name: [u8] = "" text: [u8] = "" }
+
+export fn update(model: &Model, event: Event, value: [u8]) {
+  match event {
+    name { model.name.set(value) }
+    text { model.text.set(value) }
+    send { model.is_busy = true }
+  }
+}
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  if event == .send { say(said = Said(what = .send, name = model.name.shown(), text = model.text.shown())) }
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, 128, 32768), model: Model) {
+  ui.page(none, () {
+    ui.main(.page, () {
+      ui.heading(.title, 1, "Upload")
+      ui.form(.form, "", .send, () {
+        ui.label(.field, () {
+          ui.words("Name")
+          ui.field(.input, .name, Parts.Field(value = model.name.shown(), is_required = true))
+        })
+        ui.label(.field, () {
+          ui.words("Text")
+          ui.area(.text, .text, Parts.Field(value = model.text.shown(), is_required = true))
+        })
+        ui.press_send(.send, "Sign in and upload", Parts.Press(is_disabled = model.is_busy))
+      })
+      ui.log(.log, "What the program says", () {
+        for n in 0..model.said.count { ui.line(none, model.said.key_at(n), model.said.text_at(n)) }
+      })
+    })
+  })
+}
