@@ -1175,7 +1175,7 @@ positional fn write_from(
     word {
       put(&w, &c, ["at = match ", place, " {\n"])
       for one in c.s.parts(it) {
-        put(&w, &c, [" ", c.s.text(one.name), " { ", said(&c, named(&c, called(&c, one))), " }\n"])
+        put(&w, &c, [c.s.text(one.name), " { ", said(&c, named(&c, called(&c, one))), " }\n"])
       }
       put(&w, &c, ["}\n"])
     }
@@ -1248,7 +1248,7 @@ positional fn write_variant(w: &Work, c: &Writing.Writer, place: [u8], type: u32
   for one in c.s.parts(type) {
     let name = named(&c, called(&c, one))
     if one.type == 0 {
-      put(&w, &c, [" ", c.s.text(one.name), " {\n"])
+      put(&w, &c, [c.s.text(one.name), " {\n"])
       if tag == 0 {
         put(&w, &c, ["at = ", said(&c, name), "\n}\n"])
       } else {
@@ -1259,7 +1259,7 @@ positional fn write_variant(w: &Work, c: &Writing.Writer, place: [u8], type: u32
       continue
     }
     let v = fresh(&w, &c, "v")
-    put(&w, &c, [" ", c.s.text(one.name), "(", v, ") {\n"])
+    put(&w, &c, [c.s.text(one.name), "(", v, ") {\n"])
     if tag != 0 {
       let own = function(&w, &c, Job(type = one.type, tag = tag, says = c.s.run(called(&c, one))))
       put(&w, &c, ["at = ", own, "(&w, ", v, ", at)\n}\n"])
@@ -1332,7 +1332,7 @@ positional fn write_map(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
       return
     }
     put(&w, &c, ["for ", one, " in ", entries, " {\nat = w.put_name(at, ", n, " == 0, match ", one, ".key {\n"])
-    for own in all { put(&w, &c, [" ", c.s.text(own.name), " { ", quoted(&c, called(&c, own)), " }\n"]) }
+    for own in all { put(&w, &c, [c.s.text(own.name), " { ", quoted(&c, called(&c, own)), " }\n"]) }
     put(&w, &c, ["})\n", n, " = 1\n"])
   } else {
     let all = fresh(&w, &c, "all")
