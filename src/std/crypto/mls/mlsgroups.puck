@@ -303,11 +303,8 @@ positional fn begin_epoch(g: &Group, joiner: [u8; 32], outside: [u8; 32], contex
   return is_made
 }
 
-// The proof of who has the keys of the epoch, over all changes so far.
-positional fn tag_of(g: Group, to: &[u8; 32]) -> bool {
-  Hmac.mac_revealed(g.confirm, if g.has_confirmed then g.confirmed else "", &to)
-  return true
-}
+// What who has the keys of the epoch proves: all changes so far.
+positional fn changes_of(g: Group) -> [u8] { return if g.has_confirmed then g.confirmed else "" }
 
 positional fn end_transcript(g: &Group, tag: [u8; 32]) {
   let w = stack(MlsWires.Writer(to = stack([u8; 80])))
@@ -337,7 +334,8 @@ export fn begin(g: &Group, id: [u8], own: Hpke.Pair, name: [u8]) -> bool {
   put_context(&w, g, hash)
   let epoch = stack([u8; 32])
   let tag = stack([u8; 32])
-  if not Surroundings.random(&epoch) or not begin_with(&g, epoch, w.written()) or not tag_of(g, &tag) { return false }
+  if not Surroundings.random(&epoch) or not begin_with(&g, epoch, w.written()) { return false }
+  Hmac.mac_revealed(g.confirm, changes_of(g), &tag)
   MlsEpochs.forget(&epoch)
   end_transcript(&g, tag)
   g.is_there = true
@@ -929,13 +927,12 @@ positional fn apply(was: Group, g: &Group, m: Message, c: &Change, content: [u8]
   if c.has_path and not take_path(was, &g, &c, m.place, sum.new, &secret) { return .nothing }
   let joiner = stack([u8; 32])
   let outside = stack([u8; 32])
-  let tag = stack([u8; 32])
   let is_made = finish(was, &g, m.wire, content, m.signature, secret, sum, &joiner, &outside)
-      and tag_of(g, &tag)
-      and Hkdf.is_same(tag, m.tag)
+      and Hkdf.is_proof_of(g.confirm, changes_of(g), m.tag)
   MlsEpochs.forget(&secret)
   MlsEpochs.forget(&joiner)
   if not is_made { return .nothing }
+  let tag = m.tag[0..32] else { return .nothing }
   end_transcript(&g, tag)
   return .changed
 }
@@ -1065,10 +1062,10 @@ export fn change(g: &Group, next: &Group, wish: Wish, seconds: u64, message: &[u
   let joiner = stack([u8; 32])
   let outside = stack([u8; 32])
   let tag = stack([u8; 32])
-  if not finish(g, &next, 2, content.written(), signature[0..min(more, 72)], secret, sum, &joiner, &outside)
-      or not tag_of(next, &tag) {
+  if not finish(g, &next, 2, content.written(), signature[0..min(more, 72)], secret, sum, &joiner, &outside) {
     return false
   }
+  Hmac.mac_revealed(next.confirm, changes_of(next), &tag)
   end_transcript(&next, tag)
   let proofs = stack(MlsWires.Writer(to = stack([u8; 128])))
   proofs.put_row(signature[0..min(more, 72)])
@@ -1265,8 +1262,7 @@ export fn join(g: &Group, own: Hpke.Pair, package: Package, welcome: [u8], tree:
     let k = first(for k in 0..path.count where MlsTrees.is_below(g.own, path.nodes[k]) { k }) else { return false }
     if not climb(&g, path, u32(k & 7), &secret) { return false }
   }
-  let own_tag = stack([u8; 32])
-  if not begin_epoch(&g, joiner, mixed, context) or not tag_of(g, &own_tag) or not Hkdf.is_same(own_tag, tag) {
+  if not begin_epoch(&g, joiner, mixed, context) or not Hkdf.is_proof_of(g.confirm, changes_of(g), tag) {
     return false
   }
   end_transcript(&g, tag)

@@ -40,18 +40,17 @@ export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
   return true
 }
 
-/// Whether [proof] is the HMAC of [message] that who has [key] makes. A function of its own also for this: in the frame
-/// of a large caller the check of what becomes of a secret gives up (SEC20).
+/// Whether [proof] is the HMAC of [message] that who has [key] makes, in a time that does not tell where they differ.
+/// The right one stays a secret, also if somebody sent a wrong one.
 export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
-  let own = stack([u8; 32])
-  Hmac.mac_revealed(key, message, &own)
-  return is_same(own, proof)
+  let own = stack([secret u8; Hmac.mac_bytes])
+  Hmac.mac(key, message, &own)
+  return reveal(own == proof)
 }
-
-/// Whether two proofs are the same, in a time that does not tell where they differ.
-export positional fn is_same(a: [u8], b: [u8]) -> bool {
-  if length(a) != length(b) { return false }
-  var other: u8 = 0
-  for i in 0..length(a) { other = other | (a[i] ^ b[i]) }
-  return other == 0
+property(key: [u8; 32], message: [u8], at: u32 in 0..32, change: u8 in 1..) {
+  let proof = stack([u8; 32])
+  Hmac.mac_revealed(key, message, &proof)
+  is_proof_of(key, message, proof) and not is_proof_of(key, message, proof[0..at]) and not is_proof_of(key, message, "")
+  proof[at] = proof[at] ^ change
+  not is_proof_of(key, message, proof)
 }

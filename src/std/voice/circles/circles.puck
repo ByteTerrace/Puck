@@ -1216,13 +1216,11 @@ positional fn let_in(c: &Circle, i: u32 in 0..doors_most) {
     removes = 1u64 << there
     is_right = true
   } else {
-    let mine = stack([u8; 32])
     for k in 0..invitations_most {
       if not c.invited[k].is_there or c.invited[k].ends < clock(c) { continue }
       if not Invitations.name_of(c.invited[k].secret, &tag) or tag != d.name { continue }
       if not Invitations.key_of(c.invited[k].secret, false, &own) { return }
-      Hmac.mac_revealed(own, package, &mine)
-      is_right = Hkdf.is_same(mine, d.proof) and may_be(c, c.invited[k], who)
+      is_right = Hkdf.is_proof_of(own, package, d.proof) and may_be(c, c.invited[k], who)
       let _ = Invitations.key_of(c.invited[k].secret, true, &c.answer)
     }
   }
