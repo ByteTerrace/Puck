@@ -265,7 +265,6 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     let fail_unsupported = w.m.n.new_label()
     let guard_done = w.m.n.new_label()
     let clear_done = w.m.n.new_label()
-    let free_done = w.m.n.new_label()
     let done = w.m.n.new_label()
     // Only the record is told of: nothing of Puck unwinds into the firmware, so nobody asks for what it keeps.
     enter(&w, frame)
@@ -347,19 +346,21 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     // Clear EFI_MEMORY_RP on the guard page before freeing the stack pages back to the firmware.
     w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 22]), .near, clear_done)
     w.m.read(9, 22, clear_memory_attributes_at, 8, false)
-    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, clear_done)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, fail_unsupported)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 22])
     w.m.i(orr_r, "fdnm", [1, 1, zr, 21])
     w.m.set_number(2, uefi_page_bytes)
     w.m.set_number(3, efi_memory_rp)
     w.m.i(blr, "n", [9])
+    // The firmware must not get a page that it cannot read.
+    w.m.n.jump(Arm64Instructions.made(cbnz, "fd", [1, 0]), .near, done)
     w.m.n.bind(clear_done)
     w.m.read(9, 20, free_pages_at, 8, false)
-    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, free_done)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, fail_unsupported)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 21])
     w.m.set_number(1, uefi_stack_pages)
     w.m.i(blr, "n", [9])
-    w.m.n.bind(free_done)
+    w.m.n.jump(Arm64Instructions.made(cbnz, "fd", [1, 0]), .near, done)
     w.m.i(orr_r, "fdnm", [1, 0, zr, 23])
     w.m.n.jump(Arm64Instructions.begin(b_uncond), .jump, done)
 

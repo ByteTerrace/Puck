@@ -517,27 +517,41 @@ positional fn emit_stack_alloc(e: &Handmade.Walk, refused: u32, no_stack: u32) {
 // Clears `EFI_MEMORY_RP` if r15 is non-null and frees the 4097 pages at r14 via `BootServices` (r13).
 positional fn emit_stack_free(e: &Handmade.Walk) {
   let n = &e.notes
+  let missing = n.new_label()
+  let failed = n.new_label()
   let clear_done = n.new_label()
   n.load(r8, 0)
   named(&e, "cmp", 8, 2, r15, r8)
   n.jump_if_so(.equal, clear_done)
   n.move(Notes.register(rax), Notes.slot(r15, clear_memory_attributes_at, 1), 0, false)
   named(&e, "cmp", 8, 2, rax, r8)
-  n.jump_if_so(.equal, clear_done)
+  n.jump_if_so(.equal, missing)
   n.move(Notes.register(rcx), Notes.register(r15), 0, false)
   n.move(Notes.register(rdx), Notes.register(r14), 0, false)
   n.load(r8, uefi_page_bytes)
   n.load(r9, efi_memory_rp)
   n.call_register(rax)
+  // A page that is still protected cannot go back into the firmware allocator.
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.unequal, failed)
   n.bind(clear_done, 0)
   let free_done = n.new_label()
   n.load(r8, 0)
   n.move(Notes.register(rax), Notes.slot(r13, free_pages_at, 1), 0, false)
   named(&e, "cmp", 8, 2, rax, r8)
-  n.jump_if_so(.equal, free_done)
+  n.jump_if_so(.equal, missing)
   n.move(Notes.register(rcx), Notes.register(r14), 0, false)
   n.load(rdx, uefi_stack_pages)
   n.call_register(rax)
+  n.load(r8, 0)
+  named(&e, "cmp", 8, 2, rax, r8)
+  n.jump_if_so(.equal, free_done)
+  n.jump(failed)
+  n.bind(missing, 0)
+  n.load(rax, unsupported)
+  n.bind(failed, 0)
+  n.move(Notes.slot(rsp, uefi_result_at, 1), Notes.register(rax), 0, false)
   n.bind(free_done, 0)
 }
 
@@ -695,6 +709,8 @@ struct Simulated {
   has_table: bool = true
   has_console: bool = true
   has_attr: bool = true
+  clear_fails: bool = false
+  free_fails: bool = false
   alloc_fails: bool = false
   cr4: u64 = 0x668
   xcr0: u64 = 1
@@ -822,7 +838,7 @@ positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
       } else if target == free_fn {
         s.free_base = regs[rcx]
         s.free_pages = regs[rdx]
-        regs[rax] = 0
+        regs[rax] = if s.free_fails then unsupported else 0
       } else if target == locate_fn {
         let g0 = sim_read64(mem, regs[rcx])
         let g1 = sim_read64(mem, wrap(regs[rcx] + 8))
@@ -839,9 +855,9 @@ positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
         regs[rax] = 0
       } else if target == clear_attr_fn and regs[rcx] == attr_at {
         if regs[rdx] == fake_stack_base and regs[r8] == uefi_page_bytes and regs[r9] == efi_memory_rp {
-          s.guard_cleared = true
+          s.guard_cleared = not s.clear_fails
         }
-        regs[rax] = 0
+        regs[rax] = if s.clear_fails then unsupported else 0
       } else {
         s.unknown = true
         return false
@@ -1081,6 +1097,13 @@ example {
   ok.entry_rsp == 0x20000000 + uefi_stack_bytes and ok.guard_set and ok.guard_cleared
   (ok.entry_cr4 & keeps_states) == keeps_states and (ok.entry_xcr0 & required_states) == required_states
   ok.cr4 == 0x668 and ok.xcr0 == 1
+
+  let stuck = stack(Simulated(clear_fails = true))
+  sim_run(decoded, &stuck)
+  stuck.guard_set and not stuck.guard_cleared and stuck.free_pages == 0 and stuck.returned == unsupported
+  let kept = stack(Simulated(free_fails = true))
+  sim_run(decoded, &kept)
+  kept.guard_cleared and kept.free_pages == uefi_stack_pages and kept.returned == unsupported
 
   // Without EFI_MEMORY_ATTRIBUTE_PROTOCOL: still allocates, switches stack, and frees without touching attributes.
   let no_attr = stack(Simulated(has_attr = false))

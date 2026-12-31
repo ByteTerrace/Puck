@@ -26,7 +26,9 @@ more than the stack of a thread (`R008`, 16 MiB minus 64 KiB, with 8 MiB charged
 Windows and Linux). The firmware calls with at least 128 KiB and promises no more (UEFI §2.3.4, §2.3.6), so the start
 takes 4,097 pages via `BootServices->AllocatePages` for a 16 MiB stack above a 4 KiB guard page (marked `EFI_MEMORY_RP`
 where `EFI_MEMORY_ATTRIBUTE_PROTOCOL` is present, UEFI §37.7.1), switches to it before calling `entry`, and frees it on
-return. It has no [handler of stops](executables.md#4-a-program-that-stops-itself). `--isa upper` is refused: who
+return. Where the firmware cannot set the guard, the stack still has its full size. If clearing the guard fails, the
+start keeps the allocation so the firmware cannot reuse an unreadable page. Failure to clear or free returns an error.
+It has no [handler of stops](executables.md#4-a-program-that-stops-itself). `--isa upper` is refused: who
 starts a program here has not asked what the processor has.
 
 ## 2. The image
