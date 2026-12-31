@@ -116,6 +116,9 @@ const most_folders: u32 = 1 << 15
 
 positional fn discover(r: &Repository, at: [u8], why: &GitTroubles.Trouble) -> bool {
   let rules = Startup.rules()
+  let disk = stack(SystemErrors.Failure)
+  let kind = FileSystem.kind_behind(at, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
+  if kind != .folder { return GitTroubles.refuse(&why, .absent, "there is no such folder", at) }
   var folder = at
   while true bound most_folders else {
     return GitTroubles.refuse(&why, .too_large, "the folders are too deep", at)

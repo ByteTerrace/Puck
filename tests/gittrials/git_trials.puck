@@ -381,6 +381,13 @@ positional fn breaks_off(t: &GitRuns.Run, from: &Memory.Source) {
 // Which files can be added, and what another program does meanwhile.
 positional fn files(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
+  let inside = stack(Git.Repository)
+  let missing = inside.open(t.path("one/missing"), Git.User(), &from, &why)
+  t.is_refused("no repository from a missing folder", missing, .absent, &why)
+  if missing { inside.close() }
+  let below = inside.open(t.path("one/b"), Git.User(), &from, &why)
+  t.goes("a real folder has its parent's repository", below and inside.top == t.r.top, &why)
+  if below { inside.close() }
   t.put("outside", "a secret\n")
   for name in stack([".git/config", "../outside", "b/../../outside", "", "/a", "b//c"]) {
     t.is_refused("a file with a bad name", t.stages(name, &from, &why), .refused, &why)
