@@ -343,18 +343,38 @@ export positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
 }
 
 // Puts the line of a release behind [to] that has the code table of the plan [plan].
-export positional fn put_code(
+positional fn put_code(
   m: &Shell.Shell,
   to: &Lists.List(Shell.Path),
   plan: [u8],
   objects: [u8],
   processor: [u8],
-) {
+) -> bool {
   let line = stack(Lists.List(u8))
   let table = table_of(&m, plan, objects, processor)
+  let bytes = if table == "" then "" else (object(&m, objects, m.room.hex(table)) else "")
+  if bytes == "" {
+    return Checkouts.refuse(
+      first = "missing or empty code table for ",
+      second = processor,
+      third = m.room.joined([" plan ", m.room.hex(plan)]),
+    ) == 0
+  }
   m.room.push_all(&line, m.room.joined(["code ", processor, " ", m.room.hex(plan)]))
-  put_listed(&m, &line, table, length(object(&m, objects, m.room.hex(table)) else ""))
+  put_listed(&m, &line, table, length(bytes))
   m.room.push(&to, Shell.Path(text = line.used()))
+  return true
+}
+
+positional fn table_name(text: [u8], to: &[u8]) -> bool {
+  return length(to) == Pens.digest_bytes and Texts.read_hex(text = Texts.trimmed_end(text), to = &to)
+}
+
+example {
+  let name = stack([u8; Pens.digest_bytes])
+  table_name("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n", name)
+  not table_name("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefz", name)
+  not table_name("", name)
 }
 
 // The digest of the code table of the plan [plan], or nothing where the folder has none. The file that leads to it lies
@@ -362,7 +382,7 @@ export positional fn put_code(
 positional fn table_of(m: &Shell.Shell, plan: [u8], objects: [u8], processor: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(Pens.digest_bytes)
   let text = m.read(m.room.joined([Paths.folder_of(objects), "/code/", processor, "/", m.room.hex(plan)])) else ""
-  if Texts.read_hex(text = text[0..64] else "", to = &made) { return made }
+  if table_name(text, &made) { return made }
   return ""
 }
 
@@ -2048,8 +2068,8 @@ positional fn install(
   }
   let codes = stack(Lists.List(Shell.Path))
   let processor = Processors.names[u32(if system == .web then Processors.Processor.web else arch)]
-  put_code(&m, &codes, node, p.objects, processor)
-  for one in worlds { put_code(&m, &codes, one.digest, p.objects, processor) }
+  if not put_code(&m, &codes, node, p.objects, processor) { return false }
+  for one in worlds { if not put_code(&m, &codes, one.digest, p.objects, processor) { return false } }
   m.sort_paths(&codes.used())
   for one in codes.used() { m.room.push_all(&all, one.text) }
   let manifest = digest_of(&m, all.used())
