@@ -168,6 +168,18 @@ export const opt_platform: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the target system.",
 )
+export const opt_platform_link: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "windows|linux|web|uefi",
+  kind = .choice,
+  says = "Select the target system. UEFI is the firmware of a machine with no system.",
+)
+export const opt_arch: CommandLines.Option = CommandLines.Option(
+  name = "--arch",
+  value = "x86-64|arm64",
+  kind = .choice,
+  says = "Select the processor of a program for UEFI. Without it that is x86-64.",
+)
 export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "web",
@@ -967,11 +979,12 @@ export positional fn with_command(
       summary = "Link one entry module and its dependencies into a program.",
       details = "Choose a platform. The code goes through the passes. Defaults to the entry name with the platform suffix and baseline code. An upper program refuses processors without ISA 2. Product, company and version go together on Windows only.",
       options = [
-        opt_platform, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product, opt_company, opt_version,
-        opt_version_text, opt_description, opt_root
+        opt_platform_link, opt_arch, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product, opt_company,
+        opt_version, opt_version_text, opt_description, opt_root
       ],
       notes = [
-        noted(opt_platform, "Required for every link."),
+        noted(opt_platform_link, "Required for every link."),
+        noted(opt_arch, "Requires --platform uefi."),
         noted(opt_subsystem, "Requires --platform windows."),
         noted(opt_product, link_identity),
         noted(opt_company, link_identity),
@@ -1235,6 +1248,28 @@ positional fn has_second_set(parsed: &CommandLines.Parsed) -> bool {
   return false
 }
 
+// What `link` refuses of the system, the processor and what a file for Windows says of itself. [n] counts the paths.
+positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> CommandLines.Problem {
+  if n == 0 and not CommandLines.given(&parsed, opt_root) { return refused("supply paths or", opt_root.name) }
+  let platform = CommandLines.value(&parsed, opt_platform) else ""
+  if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
+  if platform != "uefi" and CommandLines.given(&parsed, opt_arch) { return refused("only UEFI takes", opt_arch.name) }
+  if platform == "uefi" and (CommandLines.value(&parsed, opt_isa) else "") == "upper" {
+    return refused("a program for UEFI is made for every processor and takes no", opt_isa.name)
+  }
+  let identity = stack([opt_product, opt_company, opt_version, opt_version_text, opt_description])
+  if platform != "windows" {
+    for o in identity { if CommandLines.given(&parsed, o) { return refused("only Windows accepts", o.name) } }
+    if CommandLines.given(&parsed, opt_subsystem) { return refused("only Windows accepts", opt_subsystem.name) }
+  }
+  if any(for o in identity { CommandLines.given(&parsed, o) }) {
+    for o in identity[0..3] {
+      if not CommandLines.given(&parsed, o) { return refused("missing product option", o.name) }
+    }
+  }
+  return CommandLines.Problem()
+}
+
 // What `ask` refuses of the options that say what to show.
 positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   if CommandLines.given(&parsed, opt_alike) {
@@ -1286,21 +1321,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
     }
   }
   if name == verb_ask { return ask_combinations(&parsed) }
-  if name == verb_link {
-    if n == 0 and not CommandLines.given(&parsed, opt_root) { return refused("supply paths or", opt_root.name) }
-    let platform = CommandLines.value(&parsed, opt_platform) else ""
-    if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
-    let identity = stack([opt_product, opt_company, opt_version, opt_version_text, opt_description])
-    if platform != "windows" {
-      for o in identity { if CommandLines.given(&parsed, o) { return refused("only Windows accepts", o.name) } }
-      if CommandLines.given(&parsed, opt_subsystem) { return refused("only Windows accepts", opt_subsystem.name) }
-    }
-    if any(for o in identity { CommandLines.given(&parsed, o) }) {
-      for o in identity[0..3] {
-        if not CommandLines.given(&parsed, o) { return refused("missing product option", o.name) }
-      }
-    }
-  }
+  if name == verb_link { return link_combinations(&parsed, n) }
   if name == verb_run or name == verb_profile {
     if CommandLines.given(&parsed, opt_frames) {
       if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_frames, opt_ticks) }
@@ -1557,6 +1578,9 @@ example {
   accepts("compose", ["a"])
   accepts("page", ["--serve-existing", "--port", "8080"])
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
+  accepts("link", ["a", "--platform", "uefi", "--arch", "arm64"])
+  not accepts("link", ["a", "--platform", "linux", "--arch", "arm64"])
+  not accepts("link", ["a", "--platform", "uefi", "--isa", "upper"])
   accepts("cache", ["--remove", "--older", "7"])
   accepts("states", ["stroll"])
   accepts("ask", ["A", "--root", "a"])
@@ -1639,7 +1663,18 @@ positional fn stands_right(command: CommandLines.Command, shared: [CommandLines.
 }
 
 example {
-  for name in verbs {
+  // In two halves, each an example of its own: all of them take more steps than the interpreter gives one.
+  for k in 0..14 {
+    let name = verbs[k]
+    (with_command(name, (command, shared) { stands_right(command, shared) }) else 0) == 1
+    count(for other in verbs where name == other) == 1
+    not any(for c in name { c == '-' })
+  }
+}
+
+example {
+  for k in 14..length(verbs) {
+    let name = verbs[k]
     (with_command(name, (command, shared) { stands_right(command, shared) }) else 0) == 1
     count(for other in verbs where name == other) == 1
     not any(for c in name { c == '-' })

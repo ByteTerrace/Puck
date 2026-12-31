@@ -1,8 +1,8 @@
-/// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of `link`:
-/// the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only behind the
-/// check.
+/// The steps of a whole program as a file that Windows, Linux or the firmware of UEFI starts, for x86-64 or ARM64, by
+/// the linker of `link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone,
+/// and only behind the check.
 ///
-///     press.open(which, windows, wider, crew, &by)
+///     press.open(which, windows, returns, wider, crew, &by)
 ///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
@@ -46,11 +46,16 @@ const nowhere: u32 = Pir.nowhere
 // program takes. Linux gives what its user set for all programs, which is mostly far less.
 const way_in: u64 = 1 << 16
 const most_stack: u64 = Os.deep_stack
+// The firmware calls an application of UEFI with 128 KiB of stack and promises no more (UEFI 2.11 §2.3.4, §2.3.6). Its
+// timer interrupts on the same stack, so a page of it is left for that and for the start of the program.
+const firmware_stack: u64 = 128 << 10
+const firmware_keeps: u64 = 1 << 12
 
 export struct Press {
   linker: Placing.Linker
   linked: Linked.Program
   windows: bool
+  returns: bool            /// Whether a program returns to who started it, as an application of UEFI does.
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
   is_guarded: bool         /// Whether a program for the upper target begins with the guard. Set it before [link_up].
@@ -69,11 +74,13 @@ export positional fn open(
   p: &Press,
   which: Targets.Which,
   windows: bool,
+  returns: bool,
   wider: bool,
   crew: Crews.Crew,
   by: &Pages.System,
 ) -> bool {
   p.windows = windows
+  p.returns = returns
   p.is_wide = Targets.is_above(which)
   p.is_guarded = p.is_wide
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
@@ -82,6 +89,7 @@ export positional fn open(
     wide = which,
     platform = platform,
     executable = true,
+    returns = returns,
     wider = wider,
   )
   if not p.linker.open(goal, &by) { return false }
@@ -114,7 +122,8 @@ export positional fn link_up(
   // The linker adds names. A table of names that [m] shares with [steps] would be written where [steps] looks a name up,
   // and growing it can give back what [steps] still shows.
   Edited.own_names(&l.room, &m)
-  put_exit(&p, &m)
+  // The firmware hears what `entry` returns (UEFI 2.11 §4.1.1), so its program calls nothing to end.
+  if not p.returns { put_exit(&p, &m) }
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)
@@ -128,7 +137,7 @@ export positional fn link_up(
   // Nothing of the program goes out before its bytes hold what was declared.
   if not p.stays_here and not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
   if p.is_shown { return true }
-  return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
+  return Binaries.fill(&l.room, &m, &p.linked, p.windows, p.returns, &image, &told)
 }
 
 /// Makes the file of the program of `linked`. Returns `none`, and tells why, where there is none. The file can be read
@@ -234,15 +243,19 @@ positional fn deepest(p: &Press) -> u64 {
 // largest, what it takes and what most of that comes from.
 positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bool {
   let most = p.deepest()
-  if sat(most + way_in) <= most_stack { return true }
+  let room: u64 = if p.returns then firmware_stack - firmware_keeps else most_stack - way_in
+  if most <= room { return true }
   for one in p.linked.functions.used() {
     if one.stack != most { continue }
     told.write("R008 `")
     told.write(Pir.text(of = &m, symbol = one.piece.name))
     told.write("` and what it calls take ")
     told.write_number(most)
-    told.write(" bytes of stack, and a thread of a program has at most ")
-    told.write_number(most_stack - way_in)
+    let who: [u8] = if p.returns then "an application of UEFI" else "a thread of a program"
+    told.write(" bytes of stack, and ")
+    told.write(who)
+    told.write(" has at most ")
+    told.write_number(room)
     if one.recurses != Depths.nowhere {
       told.write("\nnote: Most of it comes from `")
       told.write(Pir.text(of = &m, symbol = one.recurses))
@@ -268,14 +281,15 @@ positional fn deepen(p: &Press, file: &[u8]) {
 
 positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
   let from = &p.linker.room.from
-  if not p.windows { return Elffile.write(image = &image, from = &from, told = &told) }
+  if not p.windows and not p.returns { return Elffile.write(image = &image, from = &from, told = &told) }
   let file = Pefile.write(
     image = &image,
-    subsystem = if window then .window else .console,
+    subsystem = if p.returns then .efi_application else if window then .window else .console,
     who = &p.who,
     from = &from,
     told = &told,
   ) else { return none }
-  deepen(&p, file)
+  // The firmware reads no size of a stack from the file.
+  if not p.returns { deepen(&p, file) }
   return file
 }

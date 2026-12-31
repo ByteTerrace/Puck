@@ -1,0 +1,94 @@
+/// Trials of the files in memory that a machine without a disk keeps its store in (`src/host/uefi/memoryfiles.puck`),
+/// under a system, since the module takes its memory from whoever begins it.
+///
+///     puckc link tests/memoryfiletrials src/host/uefi/memoryfiles.puck src/std src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out out/memoryfiletrials
+///     out/memoryfiletrials
+///
+/// ends with 0 if all held, and otherwise with the number of the first trial that did not.
+raw module MemoryFileTrials takes Bytes, Pages, Cpu, Faults, Gates, MemoryFiles, Os
+import Bytes
+import MemoryFiles
+import Os
+
+// Memory for the files: one piece after the other of what the cell names, and nothing comes back.
+cell lent
+fn lend(bytes: u64) -> ptr {
+  let memory = load(ptr, address(lent))
+  store(ptr, address(lent), memory + (min(bytes, 65536) + 15) / 16 * 16)
+  return memory
+}
+fn take_back(memory: ptr) { }
+
+// Counts the file `a` as 1 and the folder `store` as 100, at the `u32` that it is given.
+fn see(given: ptr, name: ptr) {
+  let text = Bytes.borrow_c_string(p = name)
+  store(u32, given, wrap(load(u32, given) + (if text == "a" then 1 else if text == "store" then 100 else 1000)))
+}
+
+entry(start: ptr) -> u32 {
+  store(ptr, address(lent), Os.reserve(bytes = 1 << 20))
+  if not MemoryFiles.begin(take = address(lend), give = address(take_back), most = 8) { return 1 }
+  // A file needs its folder.
+  if MemoryFiles.open(path = "/puck/a", mode = .over) != 0 or MemoryFiles.failure() != .absent { return 2 }
+  if not MemoryFiles.create_directory(path = "/puck") or MemoryFiles.create_directory(path = "/puck") { return 3 }
+  if not MemoryFiles.is_directory(path = "/puck/") { return 4 }
+  if MemoryFiles.open(path = "/puck/a", mode = .existing) != 0 or MemoryFiles.failure() != .absent { return 5 }
+  let a = MemoryFiles.open(path = "/puck/a", mode = .new)
+  if a == 0 or MemoryFiles.open(path = "/puck/a", mode = .new) != 0 or MemoryFiles.failure() != .taken { return 6 }
+  if not MemoryFiles.write(file = a, bytes = "hello") or MemoryFiles.size_of(file = a) != 5 { return 7 }
+  let got = stack([u8; 8])
+  if MemoryFiles.read(file = a, to = &got[..]) != 5 or got[0..5] != "hello" { return 8 }
+  if MemoryFiles.read(file = a, to = &got[..]) != 0 { return 9 }
+  // What is added goes to the end, wherever another handle stands.
+  let b = MemoryFiles.open(path = "/puck/a", mode = .append)
+  if not MemoryFiles.write(file = b, bytes = ", you") or not MemoryFiles.seek(file = a, at = 3) { return 10 }
+  if not MemoryFiles.write(file = a, bytes = "LO") or MemoryFiles.size_of(file = b) != 10 { return 11 }
+  if MemoryFiles.read(file = b, to = &got[..]) != 8 or got[0..8] != "helLO, y" { return 12 }
+  // A file that is renamed over keeps its bytes for who has it open, and the name has the new ones.
+  let c = MemoryFiles.open(path = "/puck/c", mode = .new)
+  if not MemoryFiles.write(file = c, bytes = "new") or not MemoryFiles.rename(from = "/puck/c", to = "/puck/a") {
+    return 13
+  }
+  if MemoryFiles.open(path = "/puck/c", mode = .existing) != 0 { return 14 }
+  if MemoryFiles.size_of(file = a) != 10 or MemoryFiles.size_of(file = c) != 3 { return 15 }
+  MemoryFiles.close(file = a)
+  MemoryFiles.close(file = b)
+  MemoryFiles.close(file = c)
+  let again = MemoryFiles.open(path = "/puck/a", mode = .existing)
+  if MemoryFiles.size_of(file = again) != 3 { return 16 }
+  MemoryFiles.close(file = again)
+  // A folder with files stays, and is renamed with them.
+  if MemoryFiles.remove(path = "/puck") or MemoryFiles.failure() != .taken { return 17 }
+  if not MemoryFiles.rename(from = "/puck", to = "/store") or MemoryFiles.is_directory(path = "/puck") { return 18 }
+  let seen = stack([u32; 1])
+  let listed = MemoryFiles.each(path = "/store", folders = false, given = address(seen), visit = address(see))
+  if not listed or seen[0] != 1 { return 19 }
+  if not MemoryFiles.each(path = "/", folders = true, given = address(seen), visit = address(see)) { return 19 }
+  if seen[0] != 101 { return 19 }
+  if not MemoryFiles.remove(path = "/store/a") or MemoryFiles.remove(path = "/store/a") { return 20 }
+  if not MemoryFiles.remove(path = "/store") or MemoryFiles.is_directory(path = "/store") { return 21 }
+  // The table has 8 rows, and a row that is free is taken again.
+  for k in 0..20 {
+    let one = MemoryFiles.open(path = "/x", mode = .over)
+    if one == 0 { return 22 }
+    MemoryFiles.close(file = one)
+    if not MemoryFiles.remove(path = "/x") { return 23 }
+  }
+  // A folder does not go into itself, and a path too long is refused, not cut.
+  if not MemoryFiles.create_directory(path = "/d") or MemoryFiles.rename(from = "/d", to = "/d/e") { return 24 }
+  let long = stack([u8; 1024])
+  for k in 0..1024 { long[k] = 'a' }
+  long[0] = '/'
+  if MemoryFiles.open(path = long, mode = .new) != 0 or MemoryFiles.failure() != .too_long { return 25 }
+  // A rename that would give a file in the folder too long a path changes no path at all.
+  let inner = MemoryFiles.open(path = "/d/f", mode = .new)
+  if inner == 0 or MemoryFiles.rename(from = "/d", to = long[0..1022]) { return 26 }
+  if MemoryFiles.failure() != .too_long or not MemoryFiles.is_directory(path = "/d") { return 27 }
+  MemoryFiles.close(file = inner)
+  if not MemoryFiles.remove(path = "/d/f") or not MemoryFiles.remove(path = "/d") { return 28 }
+  // A call that finds no place among the open files makes no file.
+  for _ in 0..MemoryFiles.most_open { if MemoryFiles.open(path = "/y", mode = .over) == 0 { return 29 } }
+  if MemoryFiles.open(path = "/z", mode = .new) != 0 or MemoryFiles.failure() != .full { return 30 }
+  if MemoryFiles.remove(path = "/z") or MemoryFiles.failure() != .absent { return 31 }
+  return if MemoryFiles.is_directory(path = "/") then 0 else 32
+}

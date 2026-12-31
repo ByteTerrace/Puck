@@ -438,6 +438,9 @@ const rows: [Row] = [
   (1, 0x1F, 0x1F, .always, nothing, (0, 0), (0, 0)),
   (1, 0xB9, 0xB9, .always, nothing, (0, 0), (0, 0)),
   (1, 0x01, 0x01, .always, cx_in | ax_out | dx_out, (40, alu, 40), (40, alu, 40)),
+  // CR4 to and from a register, which only the start of a program for UEFI runs, once. Nobody measured them: they are
+  // taken to cost what the other instruction of that start does that waits for all before it.
+  (1, 0x20, 0x22, .always, rm_in | rm_out, (40, alu, 40), (40, alu, 40)),
   (1, 0x31, 0x31, .always, ax_out | dx_out, (36, alu, 36), (36, alu, 36)),
   // `rdpmc`, one every so many cycles (uops.info, 2026-12-25).
   (1, 0x33, 0x33, .always, cx_in | ax_out | dx_out, (21, alu, 21), (22, alu, 22)),

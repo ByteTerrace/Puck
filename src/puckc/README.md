@@ -751,6 +751,9 @@ system behind `--platform`. A path on the command line that has a module of that
 too, by which [every linked program for x86-64 says why it stops](../../spec/executables.md#4-a-program-that-stops-itself),
 and refuses a program with another module of that name.
 
+`puckc link --platform uefi [--arch x86-64|arm64]` makes an application for the firmware of a machine with no
+system ([spec/uefi.md](../../spec/uefi.md)).
+
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.
 
