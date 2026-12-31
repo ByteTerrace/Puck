@@ -34,6 +34,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Timers
 import Trying
 import Workers
 
@@ -100,7 +101,7 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   let options = stack(Options)
   options.only = CommandLines.value(&typed, CommandLine.opt_only) else ""
   options.all = CommandLines.given(&typed, CommandLine.opt_all)
-  let begun = Shell.now()
+  let begun = Os.timer()
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let first = stack(Making.Making)
@@ -760,7 +761,14 @@ positional fn say_places(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, a
 }
 
 // Reports the results for [from] and returns the number of locations with a missed mutation.
-positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, begun: u64) -> u32 {
+positional fn say(
+  p: &Excerpts.Page,
+  tree: &Grammar.Tree,
+  from: Source,
+  all: bool,
+  of: &Told,
+  begun: Timers.Reading,
+) -> u32 {
   let cases = of.cases.used()
   let found = say_places(&p, &tree, from, all, &of, .unnoticed)
   let _ = say_places(&p, &tree, from, all, &of, .unjudged)
@@ -799,7 +807,8 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
   )
   write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
   p.write(" (")
-  p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
+  // In tenths of a second.
+  p.write_steps(Os.timer().since(begun).whole_milliseconds() / 100, 1)
   p.write(" s)\n")
   return found
 }

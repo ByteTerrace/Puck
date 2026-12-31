@@ -468,7 +468,7 @@ positional fn recorded(
     begun = null,
     stopped = null,
     ended = null,
-    seconds = 0,
+    most = none,
     quiet = true,
   ))
   let _ = Performing.play_watched(&m, words.used(), &told, address(watcher))

@@ -8,6 +8,7 @@ raw module McpCommands
 import CommandLine
 import Consoles
 import Consoling
+import Durations
 import Json
 import JsonRooms
 import Letters
@@ -16,6 +17,7 @@ import Mcp
 import Os
 import Shell
 import Texts
+import Timers
 
 /// How many commands a session knows, those that are over among them. What came of one can be asked until another needs
 /// its place.
@@ -44,7 +46,7 @@ export struct Command {
   edits_path: [u8] = ""          // The file with the edits that it makes, or nothing.
   process: u32 = 0
   is_cut: bool = false           // Whether [end] ended it.
-  began: u64 = 0
+  began: Timers.Reading = Timers.Reading(nanoseconds = 0)    /// When [begin] handed it on.
 }
 
 /// It stays where it is as long as one of them runs.
@@ -105,7 +107,7 @@ export positional fn begin(
   sat(t.count += 1)
   c.nth = t.count
   c.tool = tool
-  c.began = Os.now_ns()
+  c.began = Os.timer()
   c.box = address(box)
   let memory = Os.reserve(bytes = word_bytes)
   if memory == null { return "the system gives no memory" }
@@ -214,13 +216,13 @@ export positional fn forget(c: &Command) {
 
 /// Ends all commands, but for those that write: for them it waits until the clock has [until]. Nobody begins one after
 /// that.
-export positional fn end_all(t: &Table, until: u64) {
+export positional fn end_all(t: &Table, until: Timers.Reading) {
   for k in 0..most_commands { if t.all[k].is_there { let _ = end(&t.all[k]) } }
   for k in 0..most_commands {
     let c = &t.all[k]
     if not c.is_there { continue }
-    while not is_over(&c) and Os.now_ns() < until unbounded {
-      let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = 100000000)
+    while not is_over(&c) and Os.timer().is_before(until) unbounded {
+      let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = Durations.milliseconds(100).nanoseconds)
     }
     if is_over(&c) { forget(&c) }
   }
@@ -237,7 +239,7 @@ export positional fn open(t: &Table, m: &Shell.Shell) -> [Consoling.Before] {
   return all.used()
 }
 
-positional fn seconds_of(c: &Command) -> u64 { return sat(Os.now_ns() - c.began) / 1000000000 }
+positional fn seconds_of(c: &Command) -> u64 { return Os.timer().since(c.began).whole_seconds() }
 
 // ---- What it came to
 

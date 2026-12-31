@@ -14,6 +14,7 @@ import Arenas
 import BuildCaches
 import Commands
 import Crews
+import Durations
 import FileNames
 import Files
 import Letters
@@ -30,15 +31,16 @@ import Supplies
 import Systems
 import TextChanges
 import Texts
+import Timers
 import Views
 
 /// The number of nothing.
 export const nowhere: u32 = greatest(u32)
 
-// How long (ns) nobody may have typed before a program is checked.
-const quiet: u64 = 300000000
-// How long (ns) a check runs before the editor hears of its progress.
-const slow: u64 = 500000000
+// How long nobody may have typed before a program is checked.
+const quiet: Durations.Duration = Durations.milliseconds(300)
+// How long a check runs before the editor hears of its progress.
+const slow: Durations.Duration = Durations.milliseconds(500)
 // How long (ms) the server waits, when it ends, for the check that it ended to let go.
 const last_waited: u32 = 10000
 // The most programs, which may not move while somebody goes over them.
@@ -83,7 +85,7 @@ export struct Held {
   came: Looks.Came                // How it came out, once [done] says so.
   done: u32
   bell: u64                       // The letter that says so, drafted ahead, so that nothing is lost without memory.
-  begun: u64                      // When, by [Os.now_ns].
+  begun: Timers.Reading           // When, by [Os.timer].
 }
 
 /// The files that are checked together.
@@ -93,7 +95,7 @@ export struct Program {
   is_stale: bool = true             /// Whether a file of it has another text since.
   has_failed: bool = false          /// Whether its last check could not come to its end.
   was_opened: bool = false          /// Whether an editor ever opened a text of it.
-  since: u64 = 0                    /// When a text of it was last typed, by [Os.now_ns], or 0.
+  since: Timers.Reading? = none     /// When a text of it was last typed, by [Os.timer], if one was.
 }
 
 /// A file of a program, and whether it was named to be checked.
@@ -283,7 +285,7 @@ export positional fn open_document(d: &Desk, uri: [u8], path: [u8], version: [u8
   if not is_there or not change(&d, at, version, text) { return nowhere }
   // Whoever opens a text has not typed, so it waits for nobody.
   if let one = &d.programs.used()[own.program] {
-    one.since = 0
+    one.since = none
     one.was_opened = true
   }
   return at
@@ -408,7 +410,7 @@ export positional fn stale(d: &Desk, path: [u8]) {
     if not is_its { continue }
     one.is_stale = true
     one.has_failed = false
-    one.since = Os.now_ns()
+    one.since = Os.timer()
     if let own = &held_of(d.running)[0] {
       if own.program == k {
         own.is_cut = true
@@ -656,7 +658,7 @@ positional fn start(d: &Desk, at: u32) {
   }
   if made != 0 {
     let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
-    own.begun = Os.now_ns()
+    own.begun = Os.timer()
     d.running = made
     d.told_progress = false
     if not Letters.post(&d.work, .message, m.room.decimal(made)) {
@@ -831,35 +833,39 @@ positional fn take_back(d: &Desk, at: u32) {
 }
 
 /// Does the work that nobody asked for: takes a check that is done, or begins the next one. It checks nothing itself.
-/// Returns for how long (ns) one can wait for the next letter, which is 0 if something was done.
-export positional fn go_on(d: &Desk) -> u64 {
+/// Returns for how long one can wait for the next letter: a length of zero if something was done, and `none` if nothing
+/// is due, so that one can wait until it comes.
+export positional fn go_on(d: &Desk) -> Durations.Duration? {
   if d.running != 0 {
     let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
     if atomic_add(u32, address(own.done), 0) != 0 {
       collect(&d)
-      return 0
+      return Durations.Duration()
     }
-    if not d.shows_progress or d.told_progress { return greatest(u64) }
-    let due = sat(own.begun + slow)
-    let now = Os.now_ns()
-    if now < due { return due - now }
+    if not d.shows_progress or d.told_progress { return none }
+    let due = own.begun.plus(slow)
+    let now = Os.timer()
+    if now.is_before(due) { return due.since(now) }
     d.told_progress = true
     begin_progress(&d)
-    return greatest(u64)
+    return none
   }
-  let now = Os.now_ns()
-  var least = greatest(u64)
+  let now = Os.timer()
+  var least: Durations.Duration? = none
   for k in 0..d.programs.count {
     let p = d.programs.get(k) else { break }
     // A program that was opened is checked, and what is said of it stays true, though its texts are closed again before
     // the first check comes out: what is wrong in its files is said all the same.
     if not p.is_stale or p.has_failed or not p.was_opened { continue }
-    let due = if p.since == 0 then 0 else sat(p.since + quiet)
-    if now >= due {
+    // Where nothing was typed, nothing is waited for.
+    var due = now
+    if let typed = p.since { due = typed.plus(quiet) }
+    if not now.is_before(due) {
       start(&d, k)
-      return 0
+      return Durations.Duration()
     }
-    least = min(least, due - now)
+    let rest = due.since(now)
+    least = Durations.shorter(least else rest, rest)
   }
   return least
 }

@@ -6,6 +6,7 @@ import Traces
 import CommandLine
 import Arenas
 import Bytes
+import Durations
 import Lists
 import Os
 import Pages
@@ -14,6 +15,7 @@ import Purposes
 import SystemErrors
 import Supplies
 import Texts
+import Timers
 import Views
 import Xxh128
 
@@ -47,8 +49,8 @@ export struct Shell {
   /// Whether the interpreter also runs what the passes make of the blocks, and the processor what is written.
   tries_passes: bool
   scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
-  last: u64           /// When the last phase ended,
-  began: u64          /// and when the command began.
+  last: Timers.Reading   /// When the last phase ended,
+  began: Timers.Reading  /// and when the command began.
   most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder of a cache that several checkouts share, or nothing ([cache_in]).
   /// Whether the command takes what is cached and puts nothing there, as one does that works on a copy which goes.
@@ -101,7 +103,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.system.counts = m.tells_memory
   m.system.secret = hashes
   if m.guards and not Arenas.guard(by = &m.system) { return false }
-  m.last = now()
+  m.last = Os.timer()
   m.began = m.last
   m.traced = ""
   m.start = start
@@ -461,7 +463,7 @@ export positional fn version(path: [u8]) -> u128 {
 /// For how many seconds nobody wrote the file at [path] or took it, to some hours, or `none` if there is none.
 export positional fn unused(path: [u8]) -> u64? {
   let last = Os.marked(path = ended(path, stack([u8; 1024]))) else { return none }
-  return sat(Os.unix_seconds() - last)
+  return sat(u64(max(Os.now().unix_seconds(), 0)) - last)
 }
 
 /// Does [read] for a file of the cache, and [mark]s it.
@@ -516,10 +518,10 @@ export positional fn make_lasting_folders(path: [u8]) {
 /// ends with that.
 export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
 
-// For how long (ns) a file waits for its place while another program has the one there open. Windows lets nobody take the
+// For how long a file waits for its place while another program has the one there open. Windows lets nobody take the
 // place of a file until then, and the node opens the file `edit` of a run every 5 ms. The store waits as long
 // (`spec/release.md` §4).
-const patience: u64 = 500000000
+const patience: Durations.Duration = Durations.milliseconds(500)
 
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
 /// Who could open the file before can open the new one, and nobody else. When this returns, the new one lies on the
@@ -540,7 +542,7 @@ export positional fn write_program(m: &Shell, path: [u8], bytes: [u8], aside: [u
 /// lets nobody take the place of a file that another command reads just then, the command goes on and says so: the one
 /// before stays whole, and what is missing is made again another time.
 export positional fn write_cached(m: &Shell, path: [u8], bytes: [u8]) {
-  if m.only_reads_cache or m.placed(path, bytes, false, false, 0, "") { return }
+  if m.only_reads_cache or m.placed(path, bytes, false, false, Durations.Duration(), "") { return }
   warn(m.room.joined(["puckc: `", path, "` could not be written, so it is made again next time: ", m.why(), "\n"]))
 }
 
@@ -552,7 +554,15 @@ export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
 // `DurableFiles` of the host has a way of its own to do this. Its drafts lie under `tmp/` of one store, whose lock
 // says who may write and clears what a crash left, and are flushed with all folders above them. Here a draft lies
 // beside its file in any folder, and is flushed only if it [lasts]. What is left to share are the calls of [Os].
-positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64, aside: [u8]) -> bool {
+positional fn placed(
+  m: &Shell,
+  path: [u8],
+  bytes: [u8],
+  runs: bool,
+  lasts: bool,
+  waits: Durations.Duration,
+  aside: [u8],
+) -> bool {
   if m.lacks() { return false }
   // What is cached can lie elsewhere, and is not of the program.
   if lasts and not m.may_write(path) {
@@ -560,7 +570,8 @@ positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool
     return false
   }
   let above = folders_of(path)
-  let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
+  // What the timer shows tells the draft apart from that of another command.
+  let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.timer().nanoseconds), ".new"])])
   let at = ended(draft, stack([u8; 1024]))
   let to = ended(path, stack([u8; 1024]))
   let file = Os.open_like(path = at, like = to)
@@ -600,14 +611,14 @@ positional fn keeps_name(m: &Shell, path: [u8]) -> bool {
   return false
 }
 
-// Moves the file at [from] to [to], and waits up to [waits] ns for who has one of them open.
-positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: u64) -> bool {
-  let until = sat(Os.now_ns() + waits)
+// Moves the file at [from] to [to], and waits up to [waits] for who has one of them open.
+positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: Durations.Duration) -> bool {
+  let until = Os.timer().plus(waits)
   while true unbounded {
     let is_there = if lasts then Os.rename(from = from, to = to) else Os.replace(from = from, to = to)
     if is_there { return true }
     m.heed()
-    if not Os.in_use() or Os.now_ns() >= until { return false }
+    if not Os.in_use() or not Os.timer().is_before(until) { return false }
     Os.sleep_ms(milliseconds = 1)
   }
   return false
@@ -648,10 +659,10 @@ export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
   for one in files {
     if not m.may_remove(one.text) { return false }
     let at = ended(one.text, stack([u8; 1024]))
-    let until = sat(Os.now_ns() + patience)
+    let until = Os.timer().plus(patience)
     while not Os.remove(path = at) and not Os.absent() unbounded {
       m.heed()
-      if Os.in_use() and Os.now_ns() < until {
+      if Os.in_use() and Os.timer().is_before(until) {
         Os.sleep_ms(milliseconds = 1)
         continue
       }
@@ -945,14 +956,12 @@ positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
   warn(m.room.joined(["  ", title, ": ", first, " MiB, ", last, " MiB\n"]))
 }
 
-/// The nanoseconds of a clock that only goes forward.
-export fn now() -> u64 { return Os.now_ns() }
-
 /// Tells the trace that the phase [name] ends now, if `--trace` asks for one. Nothing else says how long a phase took.
 export positional fn lap(m: &Shell, name: [u8]) {
   if m.trace.book == 0 { return }
-  let time = now()
-  Traces.ended(m.trace, m.last, name)
+  let time = Os.timer()
+  // A trace counts in bare nanoseconds.
+  Traces.ended(m.trace, m.last.nanoseconds, name)
   m.last = time
 }
 

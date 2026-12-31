@@ -74,7 +74,7 @@ export positional fn seed(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     if (m.read(to) else "") == bytes { continue }
     is_new = true
     // This program can be the one that gives way. Nobody can take it away until it has ended, so the next `seed` does that.
-    let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.now_ns()), Shell.suffix])
+    let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.timer().nanoseconds), Shell.suffix])
     if not m.write_program(to, bytes, aside) { return Checkouts.cannot(&m, "write", to) }
     Shell.remove(aside)
   }

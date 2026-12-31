@@ -1,8 +1,10 @@
 /// Connections to a host by its name, over IPv4 and IPv6, with a time after which nobody waits any more. The module is
 /// raw because sockets take addresses. A page has none of these.
 raw module Sockets
+import Durations
 import Os
 import Texts
+import Timers
 
 foreign c {
   fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
@@ -14,7 +16,6 @@ foreign c {
 
 fn library() -> ptr { return if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
 
-const millisecond = 1000000      // Nanoseconds.
 // The most milliseconds of one look at a socket, behind which the clock is read again.
 const slice_most = 200
 // SOCK_STREAM and IPPROTO_TCP.
@@ -43,27 +44,29 @@ const port_room = 80
 // The most addresses of one name that are tried.
 const addresses_most = 16
 
-/// The nanoseconds of the clock at which [milliseconds] are over.
-export positional fn in_time(milliseconds: u32) -> u64 { return sat(Os.now_ns() + u64(milliseconds) * millisecond) }
+/// What the timer shows when [milliseconds] from now are over.
+export positional fn in_time(milliseconds: u32) -> Timers.Reading {
+  return Os.timer().plus(Durations.milliseconds(milliseconds))
+}
 
-/// Waits until [s] can send, or else until something has come. Returns `false` once the clock is at [until], or if the
+/// Waits until [s] can send, or else until something has come. Returns `false` once the timer is at [until], or if the
 /// connection broke.
-export fn ready(s: u64, sends: bool, until: u64) -> bool {
+export fn ready(s: u64, sends: bool, until: Timers.Reading) -> bool {
   while true unbounded {
-    let now = Os.now_ns()
-    if now >= until { return false }
-    let slice = min((until - now) / millisecond + 1, slice_most)
+    let now = Os.timer()
+    if not now.is_before(until) { return false }
+    let slice = min(until.since(now).whole_milliseconds() + 1, slice_most)
     let is_ready = Os.poll(s = s, sends = sends, milliseconds = u32(slice)) else { return false }
     if is_ready { return true }
   }
   return false
 }
 
-/// Sends all of [bytes], or returns `false` once the clock is at [until], also if the other end still takes some.
-export fn send(s: u64, bytes: [u8], until: u64) -> bool {
+/// Sends all of [bytes], or returns `false` once the timer is at [until], also if the other end still takes some.
+export fn send(s: u64, bytes: [u8], until: Timers.Reading) -> bool {
   var rest = bytes
   while length(rest) > 0 unbounded {
-    if Os.now_ns() >= until { return false }
+    if not Os.timer().is_before(until) { return false }
     let done = Os.send(s = s, bytes = rest)
     if done > 0 {
       rest = rest[done..] else { return false }
@@ -75,10 +78,10 @@ export fn send(s: u64, bytes: [u8], until: u64) -> bool {
 }
 
 /// Receives what has come into [to], and waits for it until [until]. Returns how much that is, 0 at the end, or `none`
-/// if the connection broke or the clock is at [until]. Then it is `none` also where more has come: whoever sends
+/// if the connection broke or the timer is at [until]. Then it is `none` also where more has come: whoever sends
 /// without a pause gets no more time than the silent.
-export fn receive(s: u64, to: &[u8], until: u64) -> u64? {
-  while Os.now_ns() < until unbounded {
+export fn receive(s: u64, to: &[u8], until: Timers.Reading) -> u64? {
+  while Os.timer().is_before(until) unbounded {
     let got = Os.receive(s = s, to = &to)
     if got >= 0 { return min(u64(got), length(to)) }
     if not Os.unfinished() or not ready(s = s, sends = false, until = until) { return none }
@@ -119,7 +122,7 @@ positional fn connect_v6(s: u64, to: ptr) -> bool {
 /// socket to [to]. No connection begins behind [until], but the lookup of the name is not cut short: `getaddrinfo` has
 /// no limit to set, and asks the name servers for as long as the settings of the system say. A thread of its own could
 /// be left behind with it, but that would be one more for each try while no name server answers.
-export fn connect(host: [u8], port: u32 in 1..=greatest(u16), until: u64, to: &[u64; 1]) -> Met {
+export fn connect(host: [u8], port: u32 in 1..=greatest(u16), until: Timers.Reading, to: &[u64; 1]) -> Met {
   to[0] = 0
   // Winsock starts with the first socket of [Os].
   let first = Os.open_socket()
@@ -144,7 +147,7 @@ export fn connect(host: [u8], port: u32 in 1..=greatest(u16), until: u64, to: &[
   let all = load(ptr, found)
   var one = all
   for _ in 0..addresses_most {
-    if one == null or to[0] != 0 or Os.now_ns() >= until { break }
+    if one == null or to[0] != 0 or not Os.timer().is_before(until) { break }
     let family = load(i32, one + family_at)
     // The two systems have the name and the address in another order.
     let at = load(ptr, one + (if Os.system == "win" then windows_address_at else linux_address_at))

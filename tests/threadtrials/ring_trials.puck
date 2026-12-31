@@ -26,7 +26,7 @@ const between_clocks: u64 = 1024
 
 /// Starts the two threads. The trial begins as zeros.
 export fn begin(t: &Trial, sound: bool, milliseconds: u32) -> bool {
-  t.events.open(Os.now_ns())
+  t.events.open(Os.timer().nanoseconds)
   return Crews.begin(
     crew = &t.crew,
     size = 2,

@@ -8,6 +8,7 @@ raw module LineChannel
 import Arenas
 import Consoles
 import Consoling
+import Durations
 import InputLines
 import JsonRooms
 import Letters
@@ -49,8 +50,10 @@ export positional fn begin(c: &Channel, m: &Shell.Shell, root: [u8], bond: u64, 
 /// Waits until the answers to all lines are out, but not for long: the worlds have ended.
 export positional fn finish(c: &Channel) {
   atomic_exchange(u32, address(c.is_over), 1)
-  let until = sat(Os.now_ns() + 5000000000)
-  while atomic_add(u32, address(c.is_done), 0) == 0 and Os.now_ns() < until unbounded { Os.sleep_ms(milliseconds = 2) }
+  let until = Os.timer().plus(Durations.seconds(5))
+  while atomic_add(u32, address(c.is_done), 0) == 0 and Os.timer().is_before(until) unbounded {
+    Os.sleep_ms(milliseconds = 2)
+  }
 }
 
 // ---- The answers
@@ -124,7 +127,7 @@ positional fn work(c: &Channel, w: &Work) {
       continue
     }
     if is_closed or is_over { return }
-    Letters.wait(&c.lines.box, 100000000)
+    Letters.wait(&c.lines.box, Durations.milliseconds(100).nanoseconds)
   }
 }
 
@@ -136,8 +139,8 @@ positional fn is_nothing(line: [u8]) -> bool {
 positional fn take(c: &Channel, w: &Work, line: [u8], is_over: bool) {
   if is_nothing(line) { return }
   // The host may still be starting, or just be opening the console.
-  let until = sat(Os.now_ns() + 30000000000)
-  while Consoling.reach(&w.m, &w.place) != "" and Os.now_ns() < until unbounded {
+  let until = Os.timer().plus(Durations.seconds(30))
+  while Consoling.reach(&w.m, &w.place) != "" and Os.timer().is_before(until) unbounded {
     if is_over or w.place.node.speaks != 0 or atomic_add(u32, address(c.is_over), 0) != 0 { break }
     Os.sleep_ms(milliseconds = 2)
   }

@@ -65,6 +65,7 @@ export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8])
 }
 import CommandLines
 import ContentStore
+import Durations
 import StorePaths
 import Arenas
 import Blueprints
@@ -93,6 +94,7 @@ import Supplies
 import Systems
 import Terminal
 import Texts
+import Timers
 import Views
 import Xxh128
 
@@ -289,7 +291,7 @@ export struct Watcher {
   begun: ptr           /// A `fn(given: ptr, process: u32)` for when the host runs, with the number of its process,
   stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
   ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the `Performing.Run`.
-  seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
+  most: Durations.Duration?  /// How long the host runs until the run is ended, or `none` for one that ends by itself.
   /// Whether neither this command nor the host says anything of the run. `state.txt` has what the worlds held at its
   /// end.
   quiet: bool
@@ -303,7 +305,7 @@ export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
 
 /// What a run has under way between two looks at it.
 export struct Flight {
-  by: Watcher = Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
+  by: Watcher = Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = false)
   begun: u64 = 0           /// How much of the log there was when the host began,
   recorded: u64 = 0        /// how many bytes of records there were then,
   from: u64 = 0            /// and how many of them have been heard.
@@ -313,9 +315,9 @@ export struct Flight {
   is_told: bool = false
   is_hard: bool = false
   asked: u32 = 0
-  asked_at: u64 = 0        /// When the end was asked for,
-  started_at: u64 = 0      /// and when the host ran, for [Watcher.seconds].
-  wait: u64 = 0            /// How long the next look waits.
+  asked_at: Timers.Reading? = none    /// When the end was asked for,
+  started_at: Timers.Reading? = none  /// and when the host ran, for [Watcher.most].
+  wait: Durations.Duration = Durations.Duration()  /// How long the next look waits.
   played: [Shell.Path] = []
   ends_told: bool = false
 }
@@ -425,8 +427,8 @@ export struct Saved { world: [u8] plan: [u8] before: [u8] }
 export struct Given { name: [u8] text: [u8] is_file: bool }
 
 // What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
-// to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
-export const one_asking: u64 = 1000000000
+// to `run` and to all of its group. Only what comes later asks for the end at once.
+export const one_asking: Durations.Duration = Durations.seconds(1)
 
 // More ticks than any run comes to, which so ends when somebody asks for that.
 export const no_end: u64 = 1 << 62
@@ -715,9 +717,12 @@ export positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]
   return true
 }
 
-// How long to wait before the next look, in nanoseconds, if the last one took [spent]: looking takes a tenth of the time
-// of one processor at most, and a save waits for 5 ms at most where the files are few.
-export fn pause(spent: u64) -> u64 { return clamp(sat(spent * 10), 5000000, 100000000) }
+// How long to wait before the next look, if the last one took [spent]: looking takes a tenth of the time of one
+// processor at most, and a save waits for 5 ms at most where the files are few.
+export fn pause(spent: Durations.Duration) -> Durations.Duration {
+  let tenfold = spent.times(10) else Durations.longest
+  return Durations.longer(Durations.shorter(tenfold, Durations.milliseconds(100)), Durations.milliseconds(5))
+}
 
 /// Reads the files that [o] gives the worlds and finds the machines that it names, into [o]. It comes before a store is
 /// taken: a misspelled input must not destroy a save with `--fresh`. Returns 0, or the exit code once it said why.
@@ -936,7 +941,7 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   f.recorded = length(Saves.records_of(&m, p.root))
   f.from = min(p.from, f.recorded)
   f.follows = o.ticks == 0 and o.frames == 0 and by.given == null
-  f.wait = pause(spent = 0)
+  f.wait = pause(spent = Durations.Duration())
   if by.quiet {
     let path = m.room.joined([p.root, "/said.txt"])
     Shell.remove(path)
@@ -956,29 +961,29 @@ export positional fn tend(
   paths: [Shell.Path],
   known: [Made],
 ) -> bool {
-  let began = Shell.now()
+  let began = Os.timer()
   let times = Os.times_asked()
-  if times != 0 and f.asked_at == 0 {
+  if times != 0 and f.asked_at == none {
     f.asked_at = began
     Os.close(file = p.bond.kept)
     p.bond.kept = 0
   }
-  if sat(began - f.asked_at) <= one_asking { f.asked = times }
+  if let asked = f.asked_at { if not one_asking.is_shorter(began.since(asked)) { f.asked = times } }
   // Another program that wants the worlds to end asks the host, so its number lies where one can find it.
   if process != 0 and not f.is_told {
     f.is_told = m.write(m.room.joined([p.root, process_name]), m.room.decimal(process), false)
   }
-  if process != 0 and f.started_at == 0 {
+  if process != 0 and f.started_at == none {
     f.started_at = began
   }
   if times != f.asked and process != 0 and not f.is_hard {
     f.is_hard = true
     Os.end_process(process = process)
   }
-  let is_new = f.follows and f.asked_at == 0 and has_changed(&m, &w, paths)
+  let is_new = f.follows and f.asked_at == none and has_changed(&m, &w, paths)
   f.from = hear(&m, p.root, f.from, known, &f.edited)
-  f.wait = pause(spent = sat(Shell.now() - began))
-  if not is_new and not (is_early(e = &f.edited) and f.follows and f.asked_at == 0) { return false }
+  f.wait = pause(spent = Os.timer().since(began))
+  if not is_new and not (is_early(e = &f.edited) and f.follows and f.asked_at == none) { return false }
   f.edited = Edited(first = length(known))
   return true
 }

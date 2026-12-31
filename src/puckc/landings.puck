@@ -17,6 +17,7 @@ import Reviewing
 import Sourcing
 import Supplies
 import Texts
+import TimesOfDay
 import Views
 
 /// The groups of a landing, in the order of the table.
@@ -1116,7 +1117,7 @@ const name_width: u32 = 15
 const verdict_width: u32 = 7
 const taken_width: u32 = 36
 
-const second: u64 = 1000000000
+const second = TimesOfDay.nanoseconds_of_second
 const mebibyte: u64 = 1 << 20
 
 // [number] of [unit] in digits, rounded up, or `-` where there is none.
