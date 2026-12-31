@@ -1445,8 +1445,8 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 }
 
 /// Does what [run_program_into] does, and puts the number of the process into the `u32` at [started] once it runs,
-/// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
-/// this function returns.
+/// unless that is null: another thread can then call [ask_end], or [end_started] at any time. The number means that
+/// process until this function returns. Before the call [started] holds 0.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
 }
@@ -1519,6 +1519,10 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr, cost: 
   let information = stack(process_information_bytes)
   // Suppress OS crash dialogs so the launcher handles trial crashes and rollbacks silently.
   SetErrorMode(mode = sem_failcriticalerrors | sem_nogpfaulterrorbox)
+  if started != null and atomic_add(u32, started, 0) == unwanted {
+    if nothing != null { CloseHandle(handle = nothing) }
+    return none
+  }
   var job = costing_job()
   var is_begun = job != null
       and created(application = application, command = command, startup = startup, job = job, information = information)
@@ -1538,7 +1542,10 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr, cost: 
   if nothing != null { CloseHandle(handle = nothing) }
   if not is_begun { return none }
   let process = load(ptr, information)
-  if started != null { atomic_exchange(u32, started, load(u32, information + process_id_at)) }
+  // Whichever of this and [end_started] comes second sees what the other left, and ends the process.
+  if started != null and atomic_exchange(u32, started, load(u32, information + process_id_at)) == unwanted {
+    let _ = TerminateProcess(process = process, code = 1)
+  }
   let is_over = WaitForSingleObject(handle = process, milliseconds = infinite) == wait_object_0
   let code = stack(8)
   let told = GetExitCodeProcess(process = process, code = code) != 0
@@ -1687,6 +1694,17 @@ export fn end_process(process: u32) {
   if handle == null { return }
   let _ = TerminateProcess(process = handle, code = 1)
   CloseHandle(handle = handle)
+}
+
+// What [end_started] leaves in place of the number of a process. No process has it.
+const unwanted: u32 = greatest(u32)
+
+/// Ends the program that [run_program_told] or [run_program_costed] runs with this [started], at once. If it has no
+/// process yet, it gets none, or the one that is being made is ended. So it can be called as soon as another thread is
+/// to make that call, and again until that returns, but not after. The thread that makes it has to live on until then.
+export fn end_started(started: ptr) {
+  let process = atomic_exchange(u32, started, unwanted)
+  if process != 0 and process != unwanted { end_process(process = process) }
 }
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.
