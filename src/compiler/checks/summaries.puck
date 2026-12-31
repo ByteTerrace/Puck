@@ -32,7 +32,7 @@ export enum Verb: u32 {
   puts = 2      /// The second lies in the first from the call on, and with [sure] nothing else does.
   ends = 3      /// The memory that was taken from the first is given back, from the mark on that a parameter says.
   reads = 4     /// What lay there at the call is read,
-  late = 5      /// also behind something that was given back,
+  late = 5      /// also behind what the second names with [present], or behind any earlier end,
   after = 6     /// or behind a block that was run. The second says when what is read there was looked up ([at_call]).
   moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
   owns = 14     /// Memory that the function took from there is read behind a block that ran since.

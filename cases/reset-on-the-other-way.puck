@@ -1,0 +1,16 @@
+// The end of the text stands first in the summary, but only the other two ends precede the read.
+module ResetOnTheOtherWay
+import Arenas
+
+struct Desk { a: Arenas.Arena b: Arenas.Arena c: Arenas.Arena text: [u8] }
+
+export positional fn fill(d: &Desk) { d.text = alloc([u8; 1], &d.a.source) else "" }
+
+positional fn show(d: &Desk, other: &Arenas.Arena, reset: bool) -> u8 {
+  if reset { d.a.reset(0) return 0 }
+  d.b.reset(0)
+  other.reset(0)
+  return d.text[0] else 0
+}
+
+export positional fn call(d: &Desk, reset: bool) -> u8 { return show(&d, &d.c, reset) }
