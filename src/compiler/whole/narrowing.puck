@@ -10,8 +10,8 @@
 ///
 /// What leads to what is taken from the facts of each text, as a check takes it ([Verdicts.reach_all]). Of a source that
 /// is away a program still has the names of its modules, since a message can propose one and a name that leads nowhere
-/// can hang on whether there is a module of it. A program that looks for more than that says so ([Sourcing.Program.
-/// lacks_file]), and [widen] gives it everything.
+/// can hang on whether there is a module of it. A program that looks for more than that says so
+/// ([Sourcing.Program.lacks_file]), and [widen] gives it everything.
 raw module Narrowing
 import Assembling
 import Effort
