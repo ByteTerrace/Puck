@@ -711,11 +711,17 @@ positional fn lies_said(p: &Program) -> [u8] {
 // say which one it is: `Rows(u8)` and `Rows(u32)` have both in common, and what is known of one does not hold for the
 // other.
 positional fn lie_said(p: &Program, t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
-  if p.digests.digests.count == 0 { p.digests.room.open(&p.room.from) }
   let said = stack(Lists.List(u8))
-  room.push_all(&said, Recalling.type_digest(&t, &p.digests, one.type))
+  room.push_all(&said, digest_of(&p, &t, one.type))
   push_lie(&room, &said, one)
   return said.used()
+}
+
+// The digest of [type], which stays in [Program.digests]. Who asks first opens their room, and that can be [lie_said] or
+// [take_taught]: what other modules taught is known before anything is said of what was learned here.
+positional fn digest_of(p: &Program, t: &Types.Table, type: u32) -> [u8] {
+  if not p.digests.room.is_open { p.digests.room.open(&p.room.from) }
+  return Recalling.type_digest(&t, &p.digests, type)
 }
 
 // What [lie_said] has behind the type. [lie_in] reads it again.
@@ -848,7 +854,7 @@ positional fn take_taught(p: &Program) {
   for type in 1..u32(min(t.rows.count, greatest(u32))) {
     let is = t.row(type).is
     if is.form != .record or homes.get(is.home) == none { continue }
-    let digest = p.room.copy(Recalling.type_digest(&t, &p.digests, type))
+    let digest = p.room.copy(digest_of(&p, &t, type))
     let from = Views.partition_point(items = all, before = (it) { Views.is_less(a = it.said, b = digest) })
     for one in (all[from..] else []) {
       if not Texts.starts_with(text = one.said, front = digest) { break }
