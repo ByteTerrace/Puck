@@ -1,0 +1,29 @@
+/// `i + j` stays below the length: one end goes up as the other goes down. The flags that go on beside them are no
+/// numbers that count, so they take nothing of what the proof may spend on this.
+module Main
+
+fn total(v: &[u8], m: u32) -> u32 {
+  var i: u32 = 0
+  var j = u32(min(length(v), 100))
+  var a = m > 3
+  var b = m > 4
+  var c = m > 5
+  var d = m > 6
+  while j > 0 bound 100 {
+    j -= 1
+    if v[i + j] > 200 { return i }
+    if a and b and c and d { return 7 }
+    a = b
+    b = c
+    c = d
+    d = m % 7 == 1
+    i += 1
+  }
+  return 1
+}
+
+example {
+  total(v = stack([1, 2, 3]), m = 1) == 1
+  total(v = stack([1, 2, 201]), m = 1) == 0
+  total(v = stack([1, 2, 3]), m = 8) == 7
+}
