@@ -82,8 +82,7 @@ struct Desk {
   unit: u32
   tree: ptr         // Its [Grammar.Tree].
   steps: ptr        // The original [Pir.Module],
-  wrong: u32        // how much is wrong with the original beside the blocks that the interpreter gave up,
-  given_up: u32     // and how many blocks of it that gave up.
+  given_up: u32     // and how many blocks of it the interpreter gave up. Nothing else is wrong with it.
   cases: ptr
   count: u32
   next: u32
@@ -110,8 +109,9 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   let told = stack(Examining.Told)
   let left = stack(Lists.List(Trying.Block))
   let is_whole = tried(&first, Commands.deep_crew(&m), &told, &m.system, &left)
-  // What the interpreter gave up is told as wrong here, and only machine code could say more of it.
-  if not is_whole or (first.program.wrong != 0 and (length(told.units) == 0 or told.failed != 0)) {
+  // What the interpreter gave up is told as wrong here, and only machine code could say more of it. Anything beside that
+  // is a mistake. A module that has one, or names one that has, runs no block, so no failed block would tell of it.
+  if not is_whole or first.program.wrong != left.count {
     Shell.say(first.program.messages.used())
     Making.close(&first)
     let what = (paths.get(0) else Shell.Path()).text
@@ -178,19 +178,21 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
     let path = (quiet.get(0) else Shell.Path()).text
     return Checkouts.refuse(first = "", second = path, third = " has no `example`, `property` or `identity`")
   }
-  if options.only != "" and not matched {
-    return Checkouts.refuse(
-      first = "no mutations for a function or constant named `",
-      second = options.only,
-      third = "`. Select a module by its file path.",
-    )
-  }
+  // They come first, since a name that is found nowhere else can stand in one of them.
   if quiet.count > 0 {
     for k in 0..quiet.count {
       Shell.say(if k == 0 then "Skipped files with no tests: " else ", ")
       Shell.say((quiet.get(k) else Shell.Path()).text)
     }
     Shell.say("\n")
+  }
+  if options.only != "" and not matched {
+    return Checkouts.refuse(
+      first = if quiet.count == 0 then "no mutations for a function or constant named `"
+          else "the files with tests have no mutations for a function or constant named `",
+      second = options.only,
+      third = "`. Select a module by its file path.",
+    )
   }
   return if found == 0 and unjudged == 0 then CommandLine.success else CommandLine.failed
 }
@@ -247,7 +249,6 @@ positional fn mutate_module(
     unit = unit,
     tree = address(tree),
     steps = address(h.steps),
-    wrong = sat(h.program.wrong - given_up),
     given_up = given_up,
     cases = address(to.cases.used()),
     count = to.cases.count,
@@ -481,7 +482,7 @@ positional fn checked(room: &Supplies.Supply, d: &Desk, by: &Pages.System, text:
   if not tried(&h, Crews.Crew(), &told, &by, &left) { room.short = true }
   let came = stack(Came)
   came.is_taken = length(told.units) != 0 and Sourcing.is_sound(&h.program, d.unit)
-  came.fails = sat(h.program.wrong - left.count) > d.wrong
+  came.fails = h.program.wrong != left.count
   came.given_up = left.count
   came.is_same = came.is_taken and is_same(&h.steps, &view_from_pointer(&[Pir.Module], d.steps, 1)[0])
   if came.is_taken {

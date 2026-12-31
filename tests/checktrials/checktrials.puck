@@ -57,6 +57,8 @@
 ///   asked with `icacls` or `stat`.
 /// - Whether the code of a long constant is given back once it has run, and what it was read in before the next one is
 ///   read, by the memory that `--memory` tells. And whether the proof of a long chain of comparisons keeps to little.
+/// - Whether `mutate` refuses a program with a mistake and shows it, says of no file with tests that it has none, and
+///   takes a program with a block that the interpreter gives up.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
@@ -160,6 +162,7 @@ fn command(start: ptr) -> u32 {
   try_rights(&r)
   try_answered(&r)
   try_seven(&r)
+  try_mutate(&r)
   try_profile(&r)
   Console.write_number(r.good)
   Console.write(" held, ")
@@ -2785,6 +2788,78 @@ positional fn try_seven(r: &Run) {
   let work = told_memory(one.text, "  what reading and proving work in:") else greatest(u64)
   let is_so = one.code == 0 and work <= most_proof
   hold(&r, "what a proof knows does not double with each comparison", is_so, one.text)
+}
+
+// ---- What `mutate` takes
+
+// A module, one that names it, and one beside them.
+const low: [u8] = """
+module Low
+export positional fn twice(a: u32 in 0..100) -> u32 { return 2 * a }
+example { twice(3) == 6 }
+"""
+const high: [u8] = """
+module High
+import Low
+export positional fn more(a: u32 in 0..100) -> u32 { return min(Low.twice(a), 500) + 1 }
+example { more(3) == 7 }
+"""
+const sound_one: [u8] = """
+module Aside
+export positional fn less(a: u32 in 1..100) -> u32 { return a - 1 }
+example { less(3) == 2 }
+"""
+
+// [low] with a mistake.
+const low_unknown: [u8] = """
+module Low
+export positional fn twice(a: u32 in 0..100) -> u32 { return 2 * b }
+example { twice(3) == 6 }
+"""
+
+// A module without any test.
+const untried: [u8] = "module Untried\nexport positional fn same(a: u32) -> u32 { return a ^ 0 }\n"
+
+// Its second block takes more steps than the interpreter goes, and reaches the function.
+const endless: [u8] = """
+module Long
+export positional fn sum(count: u32) -> u32 {
+  var all: u32 = 0
+  for k in 0..count { all = wrap(all + k) }
+  return all
+}
+example { sum(3) == 3 }
+example { sum(20000000) != 1 }
+"""
+
+positional fn try_mutate(r: &Run) {
+  write(&r, "sound/low.puck", low)
+  write(&r, "sound/high.puck", high)
+  let sound = stack(["mutate", path(&r, "sound")])
+  says(&r, "the mutations of two modules of which one names the other are noticed", sound, true, "function of High: ")
+  write(&r, "bad/low.puck", low_unknown)
+  write(&r, "bad/high.puck", high)
+  write(&r, "bad/aside.puck", sound_one)
+  let bad = said_of(&r, stack(["mutate", path(&r, "bad")]))
+  let is_told = bad.code == 1 and Texts.find(text = bad.text, part = "error N001: Unknown name `b`") != none
+  hold(&r, "a program with a mistake is not mutated, though a module beside it has none", is_told, bad.text)
+  let is_untold = Texts.find(text = bad.text, part = "no tests") == none
+  hold(&r, "  and its files are not told to have no tests", is_untold, bad.text)
+  let only = said_of(&r, stack(["mutate", path(&r, "bad"), "--only", "more"]))
+  let is_only = only.code == 1
+      and Texts.find(text = only.text, part = "error N001: Unknown name `b`") != none
+      and Texts.find(text = only.text, part = "no mutations for") == none
+  hold(&r, "  nor a function of them to have no mutations", is_only, only.text)
+  write(&r, "quiet/aside.puck", sound_one)
+  write(&r, "quiet/untried.puck", untried)
+  let quiet = said_of(&r, stack(["mutate", path(&r, "quiet"), "--only", "same"]))
+  let is_named = quiet.code == 1
+      and Texts.find(text = quiet.text, part = "Skipped files with no tests: ") != none
+      and Texts.find(text = quiet.text, part = "the files with tests have no mutations for") != none
+  hold(&r, "where a name is not found, the files without tests are told", is_named, quiet.text)
+  write(&r, "long/long.puck", endless)
+  let long_words = stack(["mutate", path(&r, "long")])
+  says(&r, "a block that the interpreter gives up leaves mutations not judged", long_words, false, " not judged")
 }
 
 positional fn try_profile(r: &Run) {
