@@ -1307,6 +1307,13 @@ positional fn finish_change(c: &Circle, entry: u64) {
   if g == 0 { tell_all(&c) }
 }
 
+// Whether [proof] is the one that who has [key] makes of [message].
+positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
+  let own = stack([u8; 32])
+  Hmac.mac_revealed(key, message, &own)
+  return Hkdf.is_same(own, proof)
+}
+
 // Goes into the group that a mail is for.
 positional fn take_mail(c: &Circle, bytes: [u8]) {
   let q = stack(MlsWires.Reader(rest = bytes))
@@ -1317,10 +1324,8 @@ positional fn take_mail(c: &Circle, bytes: [u8]) {
   if q.is_bad or sort > 1 { return }
   if sort == 0 and c.has_invitation {
     let key = stack([u8; 32])
-    let own = stack([u8; 32])
     if not Invitations.key_of(c.secret, true, &key) { return }
-    Hmac.mac_revealed(key, welcome, &own)
-    if not Hkdf.is_same(own, proof) { return }
+    if not is_proof_of(key, welcome, proof) { return }
   } else if sort == 0 and not has_people(c) {
     return
   }

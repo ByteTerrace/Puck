@@ -542,9 +542,14 @@ positional fn read_public(g: Group, r: &MlsWires.Reader, to: &Message) -> bool {
   let w = stack(MlsWires.Writer(to = stack([u8; MlsKeys.text_most])))
   put_signed(&w, 1, content, g.now.context_of())
   w.put(all[length(content)..] else "")
+  return not w.is_full and is_proof_of(g.now.membership, w.written(), proof)
+}
+
+// Whether [proof] is the one that who has [key] makes of [message]. It stands apart from [read_public], whose frame is
+// too large for the check of what becomes of a secret (SEC20).
+positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
   let own = stack([u8; 32])
-  if w.is_full { return false }
-  Hmac.mac_revealed(g.now.membership, w.written(), &own)
+  Hmac.mac_revealed(key, message, &own)
   return Hkdf.is_same(own, proof)
 }
 

@@ -3,7 +3,7 @@
 ///
 ///     puckc link tests/soundtrials/card_trials.puck tests/soundtrials/cards.puck tests/soundtrials/win src/os/soundlinks.puck
 ///         src/os/soundways.puck src/os/win/winsounds.puck src/std src/host/gates.puck src/host/faults.puck src/host/win
-///         --platform windows --out out/card_trials.exe
+///         --platform windows --out-file out/card_trials.exe
 ///
 /// and for Linux with `linux` in the place of `win`. No device of the machine is opened. It says how long the samples
 /// of a world and those of a voice take from where they are made to the card, in microseconds, and ends with 1 if one

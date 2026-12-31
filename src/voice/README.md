@@ -9,15 +9,15 @@ wire, [`spec/presenter.md`](../../spec/presenter.md) how the window works.
 From the root of the checkout, for Windows:
 
 ```
-bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/voice/voice.exe
-bootstrap/seed/puckc link src/voice/host src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/voice/voicehost.exe
+bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/voice/voice.exe
+bootstrap/seed/puckc link src/voice/host src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/voice/voicehost.exe
 ```
 
 For Linux:
 
 ```
-bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/linux src/os/linux/linuxgamepads.puck src/os/soundlinks.puck src/os/soundways.puck src/os/linux/linuxsounds.puck src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out out/voice/voice
-bootstrap/seed/puckc link src/voice/host src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out out/voice/voicehost
+bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/linux src/os/linux/linuxgamepads.puck src/os/soundlinks.puck src/os/soundways.puck src/os/linux/linuxsounds.puck src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/voice/voice
+bootstrap/seed/puckc link src/voice/host src/std src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/voice/voicehost
 ```
 
 ## Five minutes
