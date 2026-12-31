@@ -1725,6 +1725,33 @@ positional fn say_of(
 /// comments tells.
 export positional fn is_remark(one: Said.Mistake) -> bool { return Said.remarks(one) or one.code == .D001 }
 
+/// Returns the paths of the added sources with a test whose syntax is wrong, with commas between them, or nothing. It
+/// asks for no [read].
+export positional fn torn_tests(p: &Program) -> [u8] {
+  let names = stack(Lists.List(u8))
+  var before: u64 = 0
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    // The modules of one file stand behind each other, and one that only its name is known of has none.
+    if unit.file == before { continue }
+    before = unit.file
+    let file = &file_of(&p, k)[0] else { continue }
+    if not any(for one in file.mistakes { not is_remark(one) and SourceFacts.is_test_at(&file.tree, one.start) }) {
+      continue
+    }
+    if names.count != 0 { p.room.push_all(&names, ", ") }
+    p.room.push_all(&names, unit.path)
+  }
+  return names.used()
+}
+
+/// Has [p] tell what is wrong with the syntax of its sources and nothing else, in front of [read]. What was remarked on
+/// them goes: a check that knows some of them has remarks that one without a cache would first have to find.
+export positional fn end_at_syntax(p: &Program) {
+  let _ = p.told.remove_where(predicate = (it) { is_remark(it.said) })
+  settle(&p)
+}
+
 // Puts the messages that are not yet there behind the others, as `puckc` shows them: each once, by path and place, those of a module that
 // imports one with a mistake behind all others, since they may go with that, the remarks behind the mistakes, and
 // those that say the same of one name as one. The count is that of what was said, and [Program.told] is put into the

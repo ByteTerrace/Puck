@@ -273,7 +273,8 @@ positional fn say_round(
     let last: [u8] = ", so everything was checked anew without it. Report with these sources\n"
     tell(m.room.joined([first, came.fell, last]), asked.json)
   }
-  say_unjudged(&m, &v, asked)
+  // What an earlier check could not judge says nothing of one that judged nothing.
+  if not round.is_ended { say_unjudged(&m, &v, asked) }
   let told = round.more
   if code == 0 and asked.tries.arm64 != "" {
     let why = Emulating.wrong(&m, sources, asked.tries.arm64)
@@ -335,6 +336,7 @@ positional fn fallen(m: &Shell.Shell, v: &Verdicts.Book) -> [u8] {
 // those that nothing tried to their end.
 struct Round {
   code: u32 = 0
+  is_ended: bool = false  /// Whether it ended at the syntax ([ends_at_syntax]).
   ran: Verdicts.Counts = Verdicts.Counts()
   untried: Examining.Untried = Examining.Untried()
   unended: Examining.Untried = Examining.Untried()
@@ -345,6 +347,28 @@ struct Round {
 
 // What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
 struct More { cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" unread: Examining.Named = Examining.Named() }
+
+// Whether the syntax is wrong in a test of a source of [p]. Then it is told, and that the check ends there. All who name
+// such a source would have to be checked again for a test that nobody else uses, so nothing else is judged until it can
+// be read. The number told is that of the sources asked for, whatever is known of them, so a check says the same with
+// a cache and without.
+positional fn ends_at_syntax(m: &Shell.Shell, v: &Verdicts.Book, p: &Sourcing.Program, json: bool) -> bool {
+  let torn = Sourcing.torn_tests(&p)
+  if torn == "" { return false }
+  Sourcing.end_at_syntax(&p)
+  say(&m, &p, json)
+  let asked = count(for one in v.sources where one.is_asked)
+  let line = m.room.joined([
+    "puckc: the check ended at the syntax, which is wrong in a test of ",
+    torn,
+    ". Of the ",
+    m.room.decimal(asked),
+    if asked == 1 then " source" else " sources",
+    " to check nothing else was judged, and no test ran\n"
+  ])
+  tell(line, json)
+  return true
+}
 
 // Checks the sources that [v] asks for, runs their blocks in each of [ways], says what is wrong with them, and has [v]
 // keep what is right. The ways behind the first one run where that found nothing wrong. Returns `false`, and says
@@ -367,6 +391,13 @@ positional fn reading(
   h.program.lines_known = LineBooks.of(&m)
   w.program.effort = asked.tries.effort
   Verdicts.hand_over(&m, &v, &h)
+  if ends_at_syntax(&m, &v, &h.program, asked.json) {
+    round.code = wrong
+    round.is_ended = true
+    Worldmaking.close(&w)
+    Making.close(&h)
+    return true
+  }
   let steps = asked.tries.effort.test_steps
   if v.left == 0 {
     say_halves(&m, &v, &round, named_as(host, ways[0] else .plain), steps)
