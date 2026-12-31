@@ -403,24 +403,12 @@ positional fn commit_held(
   let digits = stack([u8; GitIds.most_digits])
   r.room.push_all(&text, "tree ")
   r.room.push_all(&text, GitIds.digits(tree, r.naming, digits))
-  let h = stack(GitHistory.History)
-  h.open(&r.room.from)
-  if not GitIds.is_nothing(head.id) {
-    if not h.load(&r.store, head.id, &why) { return none }
-    let is_same = h.commit.tree == tree
-    if is_same and others.count == 0 and not made.may_be_empty {
-      let _ = GitTroubles.refuse(&why, .absent, "nothing has changed since the last commit", "")
-      return none
-    }
-    put_parent(&r, &text, head.id)
-  } else if w.index.entries.count == 0 and others.count == 0 and not made.may_be_empty {
+  let needs_change = others.count == 0 and not made.may_be_empty
+  if needs_change and GitIds.is_nothing(head.id) and w.index.entries.count == 0 {
     let _ = GitTroubles.refuse(&why, .absent, "the first commit would have no files", "")
     return none
   }
-  for one in others.used() {
-    if not h.load(&r.store, one, &why) { return none }
-    put_parent(&r, &text, one)
-  }
+  if not put_parents(&r, &text, head.id, tree, others.used(), needs_change, &why) { return none }
   for part in stack(["\nauthor ", made.author, "\ncommitter ", made.committer, "\n\n", words]) {
     r.room.push_all(&text, part)
   }
@@ -450,6 +438,32 @@ positional fn commit_held(
   }
   GitStates.end_merge(&r, &refs)
   return id
+}
+
+// Each parent must be readable as a commit before the branch can lead to it.
+positional fn put_parents(
+  r: &Git.Repository,
+  text: &Lists.List(u8),
+  head: GitIds.Id,
+  tree: GitIds.Id,
+  others: [GitIds.Id],
+  needs_change: bool,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let h = stack(GitHistory.History)
+  h.open(&r.room.from)
+  if not GitIds.is_nothing(head) {
+    if not h.load(&r.store, head, &why) { return false }
+    if needs_change and h.commit.tree == tree {
+      return GitTroubles.refuse(&why, .absent, "nothing has changed since the last commit", "")
+    }
+    put_parent(&r, &text, head)
+  }
+  for one in others {
+    if not h.load(&r.store, one, &why) { return false }
+    put_parent(&r, &text, one)
+  }
+  return true
 }
 
 positional fn put_parent(r: &Git.Repository, to: &Lists.List(u8), id: GitIds.Id) {

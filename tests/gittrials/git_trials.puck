@@ -150,6 +150,11 @@ positional fn sides(t: &GitRuns.Run, second: GitIds.Id, third: GitIds.Id, from: 
     any(for it in all.used() { it.branch == "refs/heads/side" and it.head.number == second.number }),
   )
   t.holds("and the other", any(for it in all.used() { it.branch == "" and it.head.number == third.number }))
+  removals(&t, &from)
+}
+
+positional fn removals(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
   for note in stack(["side/.puck-old-notes", "one/.git/worktrees/side/puck-old-0/1"]) {
     t.put(note, "mine")
     let took = GitSides.remove(&t.r, &t.refs, t.path("side"), .nothing, Git.User(), &from, &why)
@@ -584,12 +589,7 @@ positional fn takes(
   return v.finish(&t.r.store, stack([id]), &why) != none
 }
 
-// A thin pack fits until the receiver puts the missing base in it.
-positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
-  let why = stack(GitTroubles.Trouble)
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
-  let base = t.r.store.write(.blob, "base", &why) else GitIds.Id()
-  let id = GitIds.of(t.r.naming, .blob, "next") else GitIds.Id()
+positional fn thin_pack(t: &GitRuns.Run, base: GitIds.Id) -> [u8] {
   let pack = stack(Lists.List(u8))
   t.room.push_all(&pack, "PACK\0\0\0\u{2}\0\0\0\u{1}")
   // Kind 7 names the base. Replace its four bytes with these four.
@@ -602,11 +602,21 @@ positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
   t.room.push_all(&pack, Deflates.zlib(&t.room, change))
   GitIds.write(GitIds.of_whole(t.r.naming, pack.used()), t.r.naming, sum)
   t.room.push_all(&pack, sum[0..bytes])
+  return pack.used()
+}
+
+// A thin pack fits until the receiver puts the missing base in it.
+positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let base = t.r.store.write(.blob, "base", &why) else GitIds.Id()
+  let id = GitIds.of(t.r.naming, .blob, "next") else GitIds.Id()
+  let pack = thin_pack(&t, base)
   for limited in stack([true, false]) {
     let v = stack(GitReceives.Receiver)
-    let limits = if limited then GitReceives.Limits(most_bytes = pack.count) else GitReceives.Limits()
+    let limits = if limited then GitReceives.Limits(most_bytes = length(pack)) else GitReceives.Limits()
     let begun = v.begin(&t.r.store, &system, 1, [], limits, &from, &why)
-    let fed = begun and v.feed(pack.used(), &why)
+    let fed = begun and v.feed(pack, &why)
     t.goes("the thin pack fits", fed, &why)
     if not fed {
       if begun { v.drop() }
