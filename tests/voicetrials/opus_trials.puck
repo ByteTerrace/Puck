@@ -7,16 +7,20 @@
 ///
 ///     opus_trials lose <packets> <samples> <rate> <channels> <losses> <repairs>
 ///
+///     opus_trials rounds [packets]
+///
 /// The first writes the samples, tells how many packets ended in another state than the file says, and ends with 1 if
 /// one did. The second does the opposite. The use is 0 for talk, 1 for sound and 2 for quick, and `how` adds up 1 for
 /// packets of one length, 2 for bounded ones, 4 for repairs and 8 for pauses. The third decodes without the packets for
 /// which the file of losses has a `1`, one letter for each packet, and uses what the packet behind a missing one says
-/// of it if the last word is 1.
+/// of it if the last word is 1. The last one needs no file: it has the codec open what it packs itself ([OpusRounds]),
+/// 25 packets each time, whose bytes add up to the same on every machine, or as many as it is told and says their sums.
 raw module OpusTrials takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages
 import Arenas
 import OpusDecoder
 import OpusEncoder
 import OpusPackets
+import OpusRounds
 import Os
 import Pages
 import Texts
@@ -53,8 +57,39 @@ entry(start: ptr) -> u32 {
   if words[0] == "lose" {
     return lose(&kept[1], &kept[2], number(words[3]), number(words[4]), &kept[5], words[6] == "1")
   }
+  if words[0] == "rounds" { return rounds(number(words[1])) }
   let _ = Os.warn(text = "opus_trials decode|lose <packets> <samples> <rate> <channels> ...\n")
   return 2
+}
+
+positional struct Round {
+  what: [u8]
+  how: OpusEncoder.Settings
+  use: OpusEncoder.Use
+  channels: u32 in 1..=2
+  count: u32 in 1..=960
+  bytes: u32           // Of 25 packets.
+}
+const all_rounds: [Round] = [
+  ("speech at one channel ", OpusEncoder.Settings(bits = 14000), .talk, 1, 960, 836),
+  ("speech with repairs ", OpusEncoder.Settings(bits = 28000, repairs = true, loss = 10), .talk, 1, 960, 1470),
+  ("music in packets of one length ", OpusEncoder.Settings(bits = 96000, is_even = true), .sound, 2, 960, 6000),
+  ("the quickest, 10 ms ", OpusEncoder.Settings(bits = 48000, effort = 5), .quick, 1, 480, 1585),
+  ("speech with pauses ", OpusEncoder.Settings(bits = 16000, effort = 5, pauses = true), .talk, 1, 960, 890)
+]
+
+positional fn rounds(packets: u32) -> u32 {
+  let place = Os.reserve(bytes = size(OpusRounds.Pair))
+  if place == null { return 1 }
+  var other: u64 = 0
+  for one in all_rounds {
+    let count = if packets == 0 then 25 else packets
+    let bytes = OpusRounds.there_and_back(&OpusRounds.Pair(place), one.how, one.use, one.channels, one.count, count)
+    told(one.what, bytes)
+    if bytes == 0 or (count == 25 and bytes != one.bytes) { wrap(other += 1) }
+  }
+  told("rounds that did not hold ", other)
+  return if other == 0 then 0 else 1
 }
 
 positional fn number(text: [u8]) -> u32 { return u32(Texts.parse_u64(text = text) else 0) else 0 }
