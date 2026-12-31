@@ -1378,6 +1378,21 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           frame[one.to & mask] = Crcs.update(state = frame[one.a & mask], data = bytes, kind = .crc32c)
           wrap(here += 1)
         }
+        choices {
+          let yes = frame[one.a & mask] != 0
+          for _ in 0..one.many {
+            let part = &code[here & code_mask]
+            let slot = if yes then part.b else part.c
+            frame[part.to & mask] = frame[slot & mask]
+            wrap(here += 1)
+          }
+        }
+        capped_index {
+          let x = frame[one.a & mask]
+          if x > one.number { break }
+          frame[one.to & mask] = wrap(frame[one.b & mask] + wrap(x * one.c))
+          wrap(here += 2)
+        }
         carries {
           var bit = frame[one.c & mask]
           for _ in 0..one.many {
@@ -1513,11 +1528,11 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         }
         load_row {
           if not r.reads_row(frame, &one, wrap(frame[one.a & mask] + one.number)) { break }
-          wrap(here += 1)
+          wrap(here += one.c)
         }
         store_row {
           if not r.writes_row(frame, &one, wrap(frame[one.b & mask] + one.number)) { break }
-          wrap(here += 1)
+          wrap(here += one.c)
         }
         buffer {
           if not r.clears_buffer(frame, &one, active.buffers) { break }
@@ -1639,7 +1654,7 @@ positional fn fixed_of(number: i128) -> u64 {
 // Reads the numbers of a [Runcode.How.load_row] at [there]. Returns `false` where not all of them are there.
 positional fn reads_row(r: &Run, words: &[u64], one: &Runcode.Code, there: u64) -> bool {
   let each = u32(one.each)
-  let from = r.bytes(there, u64(one.many) * each) else { return false }
+  let from = r.row_bytes(&one, there) else { return false }
   let count = if each == 16 then 2 * u32(one.many) else u32(one.many)
   let to = &words[one.to..][0..count] else { return false }
   let size = min(each, 8)
@@ -1650,7 +1665,7 @@ positional fn reads_row(r: &Run, words: &[u64], one: &Runcode.Code, there: u64) 
 // Writes those of a [Runcode.How.store_row], or none of them.
 positional fn writes_row(r: &Run, words: &[u64], one: &Runcode.Code, there: u64) -> bool {
   let each = u32(one.each)
-  let to = r.bytes(there, u64(one.many) * each) else { return false }
+  let to = r.row_bytes(&one, there) else { return false }
   let count = if each == 16 then 2 * u32(one.many) else u32(one.many)
   let from = words[one.a..][0..count] else { return false }
   let size = min(each, 8)
@@ -2791,4 +2806,18 @@ positional fn pauses(r: &Run, base: u32, here: u32, left: u64, paid: bool) -> bo
   r.now = r.frames.last() else { return false }
   if paid { return r.resumes(here, left) }
   return r.rests(here, left)
+}
+
+// A single vector is one access. For a series of scalars, even the last address must be in
+// the same part of memory. Otherwise the reference has to find where the first part ends.
+positional fn row_bytes(r: &Run, one: &Runcode.Code, there: u64) -> &[u8]? {
+  let count = u64(one.many) * one.each
+  if one.c > 1 {
+    let end = if there < buffers_at then buffers_at
+        else if there < tables_at then tables_at
+        else if there < cells_at then cells_at
+        else functions_at
+    if there >= end or count > end - there { return none }
+  }
+  return r.bytes(there, count)
 }

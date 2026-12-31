@@ -146,6 +146,7 @@ export enum How: u8 {
   /// 16-bit slots in the low half of [Code.number]. A return uses just the first.
   call = 95
   leave = 96            /// Ends the call and gives the words in such slots.
+  /// For each row, [Code.c] is the number of entries covered. A vector has one, a series of scalars has [Code.many].
   load_row = 97         /// Reads [Code.many] numbers of [Code.each] bytes that lie side by side, all or none,
   store_row = 98        /// or writes them.
   /// A buffer of [Code.number] bytes at [Code.c] in the frame. Clear it all, or the first `x` bytes for [Code.each]
@@ -169,6 +170,8 @@ export enum How: u8 {
   across = 115          /// One word of the pair x, y shifted down by [Code.c].
   holds_big = 116       /// Claim that wrap(x - [Code.number]) is at most y.
   widen_signed = 117    /// Put x into two words with its sign.
+  choices = 118         /// Consecutive selections that ask the same question.
+  capped_index = 119    /// Check x against [Code.number], then index from y by x times [Code.c].
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -1557,6 +1560,7 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
       a = if op == .store then raw_x else m.in_frame(raw_x, &from),
       b = if op == .store then m.in_frame(raw_y, &from) else 0,
       number = number,
+      c = 1,
     )
     m.put(k, row, &from)
     return true
@@ -1724,7 +1728,7 @@ positional fn puts_branch(m: &Maker, b: &Pir.Body, step: Pir.Step, asks: u32, k:
   let last = m.behind(&b, asks) else Code()
   if last.how == .equal_imm {
     m.join(k, Code(how = .branch_equal_imm, to = to, a = last.a, number = last.number, c = other))
-  } else if last.how == .unequal_imm {
+  } else if last.how == .unequal_imm or last.how == .bits_xor_imm {
     m.join(k, Code(how = .branch_equal_imm, to = other, a = last.a, number = last.number, c = to))
   } else if last.how == .less_imm {
     m.join(k, Code(how = .branch_less_imm, to = to, a = last.a, number = last.number, c = other))
@@ -1915,7 +1919,13 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   }
   if how == .erase or how == .holds_big { return code.a < words and code.b < words }
   // Only [groups] may issue these, after the slots of all their entries have been checked.
-  if how.within(.count_marks, .branch_wide) or how == .round_pair or how == .fields or how == .walk or how == .across {
+  if how.within(.count_marks, .branch_wide)
+      or how == .round_pair
+      or how == .fields
+      or how == .walk
+      or how == .across
+      or how == .choices
+      or how == .capped_index {
     return false
   }
   if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
@@ -1985,6 +1995,26 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
     if how == .load_1 {
       m.groups_marks(&b, at, copy_at)
       behind = at + u64(code[at].many) * mark_entries
+    } else if how == .select {
+      let head = &code[at]
+      var count: u16 = 1
+      for k in at + 1..min(length(code), at + greatest(u16)) {
+        if code[k].how != how or code[k].a != head.a or code[k - 1].to == head.a { break }
+        wrap(count += 1)
+      }
+      if count > 1 {
+        head.how = .choices
+        head.many = count
+        behind = at + count
+      }
+    } else if how == .holds_to {
+      let next = code[at + 1] else { continue }
+      if next.how == .index and next.b == code[at].a and next.number <= greatest(u32) {
+        code[at].how = .capped_index
+        code[at].b = next.a
+        code[at].c = wrap(u32(next.number))
+        code[at].to = next.to
+      }
     } else if how == .other {
       let sub = code[at].each
       if sub == u8(Other.multiply_wide) or sub == u8(Other.shift_down_wide) {
@@ -2002,6 +2032,9 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
       fields(&code, at)
     } else if how == .multiply_fits {
       m.groups_scatter(&b, at, copy_at)
+    }
+    if code[at].how.within(.load_1, .store_8) and (code[at + 1].how else .stays) == how {
+      behind = series(&code, at)
     }
   }
 }
@@ -2409,4 +2442,35 @@ positional fn across(m: &Maker, b: &Pir.Body, at: u64) {
   down.how = .across
   down.b = up.a
   down.to = join.to
+}
+
+// Several scalar accesses can use a vector's span check when both their addresses and their
+// frame slots are consecutive. A load over the base must end the row.
+positional fn series(code: &[Code], at: u64) -> u64 {
+  let row = &code[at..] else { return at }
+  let head = &row[0] else { return at }
+  let how = head.how
+  let reads = how.within(.load_1, .load_8)
+  let each: u8 = if how == .load_1 or how == .store_1 then 1
+      else if how == .load_2 or how == .store_2 then 2
+      else if how == .load_4 or how == .store_4 then 4
+      else 8
+  var count: u16 = 1
+  for k in 1..min(length(row), greatest(u16)) {
+    let one = &row[k]
+    if one.how != how or one.number != wrap(head.number + k * each) { break }
+    if reads {
+      if one.a != head.a or one.to != head.to + k or row[k - 1].to == head.a { break }
+    } else if one.b != head.b or one.a != head.a + k {
+      break
+    }
+    wrap(count += 1)
+  }
+  if count != 1 {
+    head.how = if reads then .load_row else .store_row
+    head.each = each
+    head.many = count
+    head.c = count
+  }
+  return wrap(at + count)
 }
