@@ -1,9 +1,9 @@
-/// Effects are requests of an interface that take time: an event after a delay, or a text from an address.
+/// What an interface requests that takes time: an event after a delay, or a text from an address.
 ///
 /// `update` itself only changes the model. It requests here what takes time, and the answer arrives as an event like
 /// any other, so the same events lead to the same model:
 ///
-///     export fn update(model: &Model, event: Event, value: [u8], do: &Effects.Wants(Event)) {
+///     export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
 ///       match event {
 ///         open { model.is_loading = true do.load("prices.txt", .came, .failed) }
 ///         came { model.is_loading = false model.prices.set(value) }
@@ -14,7 +14,7 @@
 ///     }
 ///
 /// A request cannot be canceled. If the model no longer needs an answer, `update` ignores it.
-module Effects
+module Requests
 import Views
 
 /// The maximum number of requests in one `update`, and the maximum total size of their addresses in bytes.

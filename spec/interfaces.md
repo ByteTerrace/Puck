@@ -9,7 +9,8 @@ source of its own.
   [About](../examples/guide/interface/about.puck) is a page without a program, and
   [Amount](../examples/guide/interface/amount.puck) a web component.
 - In use: the [page of the web player](../src/host/web/panel/panel.puck), the
-  [upload form](../examples/guide/page/upload.puck), and the [signs](../worlds/gloves/signs.puck) of the world `gloves`.
+  [upload form](../examples/guide/page/upload_form.puck), and the [signs](../worlds/gloves/signs.puck) of the world
+  `gloves`.
 - Code: [`src/std/interfaces`](../src/std/interfaces/parts.puck). Tool:
   [`tools/interfaces`](../tools/interfaces/interfaces.puck).
 
@@ -24,7 +25,7 @@ source of its own.
 | `const page: HtmlTexts.Document` | Title, language and description of the page, its icon, and its own script if it has one. | pages |
 | `const theme: Styles.Theme` | Colors by day and by night, and the font families. | optional |
 | `fn begin(model)` | Runs once, before the first tree. | optional |
-| a parameter `do: &Effects.Wants(Event)` of `update` and `begin` | What takes time: `do.after(2000, .hide)` and `do.load("prices.txt", .came, .failed)`. The answer is an event like any other. | timers and loading |
+| a parameter `do: &Requests.Wants(Event)` of `update` and `begin` | What takes time: `do.after(2000, .hide)` and `do.load("prices.txt", .came, .failed)`. The answer is an event like any other. | timers and loading |
 | `fn hear_<name>(model, …)` | What the surrounding page can tell the program: `page.tell('<name>', …)`. | optional |
 | `struct Said` with a member `what`, and `fn says(event, model, say)` | What the surrounding page hears: an event named by `what`, whose `detail` has the other members. | optional |
 | `struct Attributes` and `fn given(model, attributes)` | The attributes of the element. Each is a property too. | web components |
@@ -240,7 +241,8 @@ tracks that add up to less than 1 beside a track that the item does not span.
 - **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.
 - **Controls:** no date or color field.
 - **Numbers:** a `u64` or `i64` beyond 2⁵³ is rounded in an event of the page.
-- **Effects:** at most 8 in one `update` and 256 on their way. What is beyond that is left out, and the console says so.
+- **Requests:** at most 8 in one `update` and 256 on their way. Further ones are left out, and the
+  console says so.
 - **Tool:** making all targets of one module takes about 14 seconds, of which the page takes 3.
 
 ## 10. Library or compiler

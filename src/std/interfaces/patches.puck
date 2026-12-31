@@ -35,7 +35,7 @@ export enum Wrong: u8 {
   too_large = 1                /// The view has more parts or text than [Parts.Ui] can hold.
   several = 2                  /// It has more than one root part.
   misplaced = 3                /// A part is inside one that cannot contain it ([Parts.holds]).
-  too_much_asked = 4           /// More [Effects] were requested than fit, and some were left out.
+  too_much_asked = 4           /// An `update` made more [Requests] than fit, and some were left out.
 }
 
 /// Returns what prevents a page from showing the tree, or `.nothing`.

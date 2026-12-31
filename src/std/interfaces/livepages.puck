@@ -4,7 +4,7 @@
 /// therefore builds that tree again in its own memory and changes nothing on the page until an event. Then it returns
 /// the changes as the steps of [Patches].
 module LivePages
-import Effects
+import Requests
 import Parts
 import Patches
 import Texts
@@ -20,7 +20,7 @@ export enum Act: u32 {
   begin = 6                    /// Like [given], for an empty container, which receives the whole tree.
   key = 7                      /// A [Parts.Key], whose number is in [Told.many].
   close = 8                    /// The user wants to close a [Parts.dialog].
-  /// The answer to a request of [Effects]. [Told.way] contains its number, and 1 if it succeeded.
+  /// The answer to a request of [Requests]. [Told.way] contains its number, and 1 if it succeeded.
   answer = 9
   hear = 10                    /// A message from the page to the program by name, which the caller has already handled.
   draw = 11                    /// A drawn target needs a picture. [Told.way] is the path to the part with the focus.
@@ -50,7 +50,7 @@ export struct Page {
   shows: u32 in 0..2 = 0               /// Which of [trees] the page shows.
   trees: [Parts.Ui(C, E, N, B); 2]
   has_moved: [bool; N]
-  open: Effects.Open(E)
+  open: Requests.Open(E)
   steps: [u8; B * step_bytes + N * tag_bytes]
 } where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes
 

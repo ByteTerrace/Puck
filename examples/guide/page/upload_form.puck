@@ -1,6 +1,6 @@
 /// The form of the page that uploads a text: what somebody types, and what the program says of it. `page.js` runs that
 /// program ([PageUpload](page_upload.puck)).
-module Upload
+module UploadForm
 import HtmlTexts
 import Logs
 import Parts

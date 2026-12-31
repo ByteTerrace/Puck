@@ -1,5 +1,5 @@
-/// Signs the visitor of a page in and puts what they typed into a container, as them. [page.js](page.js) runs it,
-/// with the names of the account in its first lines.
+/// Signs the visitor of a page in and puts what they typed into a container, as them. [page.js](page.js) runs it, with
+/// the names of the account in its first lines.
 raw module PageUpload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Os, PageSide, Pages, Pkce, Secrets, Services, Startup, Storage, Streams, Surroundings
 import AzureBlobs
 import Credentials

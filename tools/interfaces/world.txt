@@ -1,7 +1,7 @@
 /// Shows [{Name}] as a world: the same view, styles and events as the page, drawn by the graphics card.
 module {Name}World
 import Drawings
-%effects:import Effects
+%effects:import Requests
 import Gestures
 import Parts
 import PlayerDevices
@@ -24,7 +24,7 @@ const texels: u32 = length({Letters}.ink)
 
 export state {
 %live:  model: {Name}.Model
-%effects:  later: Effects.Later({Name}.Event)
+%effects:  later: Requests.Later({Name}.Event)
   screen: Screens.Screen({parts}, {words})
   touched: Drawings.Touched
   moods: Drawings.Moods
@@ -88,7 +88,7 @@ tick {
     value = &value,
     done = &done,
   )
-%effects:  let do = stack(Effects.Wants({Name}.Event))
+%effects:  let do = stack(Requests.Wants({Name}.Event))
 %begins:%effects:  if not is_open { {Name}.begin(model = &model, do = &do) done.is_changed = true }
 %begins:%!effects:  if not is_open { {Name}.begin(model = &model) done.is_changed = true }
 %live:  if let event = done.event {
@@ -97,7 +97,7 @@ tick {
 %live:  }
 %effects:  // Requests that do not fit are left out.
 %effects:  later.take_all(&do, now)
-%effects:  while true bound Effects.most_open {
+%effects:  while true bound Requests.most_open {
 %effects:    let event = later.next(now) else { break }
 %effects:    {Name}.update(model = &model, event = event, value = "", do = &do)
 %effects:    later.take_all(&do, now)

@@ -109,7 +109,7 @@ positional fn made(w: &Work) -> bool {
   w.has_says = has(w.text, "export fn says(")
   w.has_attributes = has(w.text, "export struct Attributes")
   w.has_heard = has(w.text, "export fn hear_")
-  w.has_effects = has(w.text, "do: &Effects.Wants(")
+  w.has_effects = has(w.text, "do: &Requests.Wants(")
   w.begins = has(w.text, "export fn begin(")
   w.made = w.p.room.joined([w.out, "/made"])
   if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }

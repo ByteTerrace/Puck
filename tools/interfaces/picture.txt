@@ -2,7 +2,7 @@
 raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Drawings
-%effects:import Effects
+%effects:import Requests
 import Environment
 import FileSystem
 import HtmlTexts
@@ -38,7 +38,7 @@ entry(start: ptr) -> u32 {
 %live:  let model = stack({Name}.Model)
   let moods = stack(Drawings.Moods)
   let touched = stack(Drawings.Touched)
-%effects:  let do = stack(Effects.Wants({Name}.Event))
+%effects:  let do = stack(Requests.Wants({Name}.Event))
 %begins:%effects:  {Name}.begin(model = &model, do = &do)
 %begins:%!effects:  {Name}.begin(model = &model)
 %live:  {Name}.view(ui = &ui, model = model)

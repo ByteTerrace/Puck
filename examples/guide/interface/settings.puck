@@ -3,7 +3,7 @@
 ///
 /// It is the same on a page, on a canvas and in a world. A world has no addresses, so the news fail there.
 module Settings
-import Effects
+import Requests
 import HtmlTexts
 import Parts
 import Styles
@@ -126,12 +126,12 @@ export struct Model {
 
 export enum Event { name level volume words notes save saved_long(u32) ask keep forget came missing }
 
-export fn begin(model: &Model, do: &Effects.Wants(Event)) {
+export fn begin(model: &Model, do: &Requests.Wants(Event)) {
   model.notes.set("Turn left at the mill.")
   do.load("news.txt", .came, .missing)
 }
 
-export fn update(model: &Model, event: Event, value: [u8], do: &Effects.Wants(Event)) {
+export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
   match event {
     name { model.name.set(value) }
     level { if let nth = first_position(for it in levels where it == value) { model.level = clamp(nth) } }

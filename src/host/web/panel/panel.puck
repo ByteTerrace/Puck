@@ -3,7 +3,7 @@
 ///
 /// `page.js` puts the world into its place, and does what is asked for here. `tools/interfaces` makes the page of this.
 module Panel
-import Effects
+import Requests
 import HtmlTexts
 import Logs
 import Parts
@@ -237,7 +237,7 @@ export struct Said {
   is_yes: bool = false
 }
 
-export fn update(model: &Model, event: Event, value: [u8], do: &Effects.Wants(Event)) {
+export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
   model.settles = false
   match event {
     nothing { }

@@ -1,6 +1,6 @@
 /// Handles the events of [{Name}] for its page and its canvas.
 raw module {Name}Steps takes {Name}Steps
-%effects:import Effects
+%effects:import Requests
 %effects:import HtmlTexts
 %says:import Json
 import LivePages
@@ -40,7 +40,7 @@ export positional fn step(live: &Live) -> u32 {
 %attributes:    }
 %attributes:    {Name}.given(model = &live.model, attributes = given)
 %attributes:  }
-%effects:  let do = stack(Effects.Wants({Name}.Event))
+%effects:  let do = stack(Requests.Wants({Name}.Event))
 %begins:  if {begins_when} { {begin_call} }
 %hears:  if told.act == .hear {
 %hears:    let name = LivePages.piece(handed, 0) else ""
@@ -63,7 +63,7 @@ export positional fn step(live: &Live) -> u32 {
 
 /// Handles [event], which was triggered in the picture of a canvas, and updates the page.
 export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
-%effects:  let do = stack(Effects.Wants({Name}.Event))
+%effects:  let do = stack(Requests.Wants({Name}.Event))
 %effects:  does(&live, event, value, &do)
 %!effects:  does(&live, event, value)
   let steps = LivePages.changes(
@@ -83,7 +83,7 @@ export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 %field:  value(text = address(all), count = length(all))
 %field:}
 
-%effects:positional fn does(live: &Live, event: {Event}, value: [u8], do: &Effects.Wants({Name}.Event)) {
+%effects:positional fn does(live: &Live, event: {Event}, value: [u8], do: &Requests.Wants({Name}.Event)) {
 %effects:  {Name}.update(model = &live.model, event = event, value = value, do = &do)
 %!effects:positional fn does(live: &Live, event: {Event}, value: [u8]) {
 %live:%!effects:  {Name}.update(model = &live.model, event = event, value = value)
@@ -96,7 +96,7 @@ export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 %says:  })
 }
 
-%effects:positional fn ask(live: &Live, do: &Effects.Wants({Name}.Event)) {
+%effects:positional fn ask(live: &Live, do: &Requests.Wants({Name}.Event)) {
 %effects:  var is_short = do.short
 %effects:  for n in 0..do.count {
 %effects:    let number = live.page.open.take(&do, n) else { is_short = true break }

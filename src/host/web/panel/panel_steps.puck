@@ -1,6 +1,6 @@
 /// Handles the events of [Panel] for its page and its canvas.
 raw module PanelSteps takes PanelSteps
-import Effects
+import Requests
 import HtmlTexts
 import Json
 import LivePages
@@ -26,7 +26,7 @@ export positional fn step(live: &Live) -> u32 {
   let told = &live.page.told
   let handed: [u8] = told.value[0..told.many] else ""
 
-  let do = stack(Effects.Wants(Panel.Event))
+  let do = stack(Requests.Wants(Panel.Event))
   if told.act == .hear {
     let name = LivePages.piece(handed, 0) else ""
     var is_known = false
@@ -102,7 +102,7 @@ export positional fn step(live: &Live) -> u32 {
 
 /// Handles [event], which was triggered in the picture of a canvas, and updates the page.
 export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
-  let do = stack(Effects.Wants(Panel.Event))
+  let do = stack(Requests.Wants(Panel.Event))
   does(&live, event, value, &do)
   let steps = LivePages.changes(
     page = &live.page,
@@ -113,7 +113,7 @@ export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
   ask(&live, &do)
 }
 
-positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Effects.Wants(Panel.Event)) {
+positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Requests.Wants(Panel.Event)) {
   Panel.update(model = &live.model, event = event, value = value, do = &do)
   Panel.says(event = event, model = live.model, say = (one) {
     // This can use the buffer for steps, because the steps for the page are written later.
@@ -124,7 +124,7 @@ positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Effects.Wa
   })
 }
 
-positional fn ask(live: &Live, do: &Effects.Wants(Panel.Event)) {
+positional fn ask(live: &Live, do: &Requests.Wants(Panel.Event)) {
   var is_short = do.short
   for n in 0..do.count {
     let number = live.page.open.take(&do, n) else { is_short = true break }
