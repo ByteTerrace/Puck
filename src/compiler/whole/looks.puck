@@ -9,10 +9,11 @@
 ///     Looks.close(&h)
 ///
 /// It reads the program as `puckc check` does ([Sourcing]), worlds and nodes too ([Worldmaking]), and says the same in
-/// the same order. What only a run of the blocks finds, or the making of code, is not among it ([Examining]): a failed
-/// `example`, a line with `=>` that does not hold, a broken rule. And a world is held against its modules where nothing
-/// is wrong with these. `puckc check` holds it only where every block passed as well, so with a failed block this says
-/// more.
+/// the same order, but for a test whose syntax is wrong. `puckc check` ends there. Here the program is read without
+/// that test ([without_torn_tests]), and what is wrong with its syntax and why it is not judged are said beside. What
+/// only a run of the blocks finds, or the making of code, is not among it ([Examining]): a failed `example`, a line
+/// with `=>` that does not hold, a broken rule. And a world is held against its modules where nothing is wrong with
+/// these. `puckc check` holds it only where every block passed as well, so with a failed block this says more.
 ///
 /// **A check that was ended says nothing.** [hold] is the one that says how it came out, and only behind [Came.whole]
 /// is there anything to ask. So nothing that was left out can be taken for right.
@@ -35,6 +36,7 @@ import Crews
 import Effort
 import Establishing
 import Files
+import Grammar
 import Lists
 import Modules
 import NameTable
@@ -44,9 +46,11 @@ import Proven
 import Purposes
 import Reading
 import Said
+import SourceFacts
 import Sourcing
 import Subjects
 import Supplies
+import Texts
 import Typing
 import Worldmaking
 
@@ -73,7 +77,26 @@ export struct Message {
   words: [u8] = ""
   edits: [Said.Edit] = []
   is_remark: bool = false
+  /// Why something is not judged, which is shown with no code, or nothing for a message of [said].
+  reason: [u8] = ""
 }
+
+/// What is left of a file without the tests whose syntax is wrong ([without_torn_tests]).
+export struct Mended {
+  file: u64 = 0          /// The address of the [Files.File] of the text without them, or 0 where no test is torn.
+  first: Said.Mistake    /// The first mistake in the first of them, whose words are those of the file that has it,
+  at: u32 = 0            /// and the bytes of the word that begins that test.
+  end: u32 = 0
+  is_bounded: bool = false  /// Whether the text left has no mistake of syntax that its tests made.
+}
+
+/// A file that was added without its torn tests: what of its own text is said beside the reading.
+export struct TornFile { path: [u8] = "" own: u64 = 0 left: Mended }
+
+// The words that begin an item of a module, or what holds items, and what may stand behind each to begin one: a name,
+// a `{` or a `(`.
+const braced: [u8] = "example state tick begin migrate"
+const bracketed: [u8] = "property identity entry"
 
 /// A module or an interface of the program.
 export struct Part {
@@ -110,7 +133,7 @@ export struct Held {
   lent: Lists.List(Lent)
   came: Came
   holds_plans: bool             // Whether the worlds and nodes were held against their modules.
-  is_ended: bool                // Whether only the syntax is told ([end_at_syntax]).
+  torn: Lists.List(TornFile)
   messages: Lists.List(Message)
   unplaced: [u8]
   known: &[Known]               // By the units of the program.
@@ -140,8 +163,132 @@ positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
 /// nodes are checked if [is_asked], and else read as far as others need them. The file stays the caller's, who keeps it
 /// open until [close].
 export positional fn add(h: &Held, path: [u8], file: u64, is_asked: bool) {
-  Sourcing.add_read(&h.program, path, file, is_asked)
-  if file != 0 { h.room.push(&h.lent, Lent(path = h.room.copy(path), file = file, is_asked = is_asked)) }
+  let used = take_torn(&h, path, file, &system(&h)[0])
+  Sourcing.add_read(&h.program, path, used, is_asked)
+  if used != 0 { h.room.push(&h.lent, Lent(path = h.room.copy(path), file = used, is_asked = is_asked)) }
+}
+
+// The file that the program takes for [file] at [path]: itself, or what is left of it without its torn tests, which
+// [close] gives back.
+positional fn take_torn(h: &Held, path: [u8], file: u64, by: &Pages.System) -> u64 {
+  if file == 0 { return 0 }
+  let left = without_torn_tests(&h.room, file, &by)
+  if left.file == 0 { return file }
+  h.room.push(&h.torn, TornFile(path = h.room.copy(path), own = file, left = left))
+  return left.file
+}
+
+/// Takes the tests whose syntax is wrong out of the text of the [Files.File] at the address [file]: spaces stand where
+/// they stood, so all else is where it was. A test goes to the last `}` in front of the next line that begins an item,
+/// and to that line, or the end of the text, where there is none. The file that [Mended.file] names is the caller's,
+/// who closes it. Without memory, and where no test is torn, that is 0.
+export positional fn without_torn_tests(room: &Supplies.Supply, file: u64, by: &Pages.System) -> Mended {
+  let none = stack(Mended(first = Said.Mistake(start = 0, end = 0, code = .S001)))
+  var found = none
+  if file == 0 { return found }
+  let own = &file_at(file)[0]
+  let tree = &own.tree
+  let source = tree.tokens.source
+  // `puckc check` sees no torn test in a file without a module or an interface, of which the program has nothing.
+  if not has_part(&tree) or not any(for one in own.mistakes { is_torn(&tree, one) }) { return found }
+  let text: &[u8] = room.copy(source)
+  if length(text) != length(source) { return found }
+  var is_first = true
+  for one in own.mistakes {
+    if not is_torn(&tree, one) { continue }
+    let test = test_of(&tree, one.start) else { continue }
+    let span = tree.span(test)
+    if is_first {
+      found.first = one
+      found.at = span.start
+      found.end = sat(span.start + word_length(source[span.start..] else ""))
+      is_first = false
+    }
+    let next = next_item(source, span.start)
+    var end = next
+    while end > span.start and (source[sat(end - 1)] else 0) != '}' bound greatest(u32) { end = sat(end - 1) }
+    if end <= span.start { end = next }
+    for k in span.start..min(end, u32(length(text))) {
+      if let byte = &text[k] { if byte != '\n' and byte != '\r' { byte = ' ' } }
+    }
+  }
+  if is_first { return found }
+  found.file = u64(Files.read(source = text, asked = .tree, by = &by))
+  if found.file == 0 { return found }
+  let left = &file_at(found.file)[0]
+  // A mistake of syntax that the text had not is left only where the end of a test was taken wrong.
+  found.is_bounded = all(for one in left.mistakes {
+    Sourcing.is_remark(one) or any(for had in own.mistakes { had.code == one.code and had.start == one.start })
+  })
+  return found
+}
+
+positional fn has_part(tree: &Grammar.Tree) -> bool {
+  var top: u32 = 1
+  while top < tree.node(0).next bound greatest(u32) {
+    if tree.kind(top) == .Module or tree.kind(top) == .Interface { return true }
+    top = max(tree.node(top).next, sat(top + 1))
+  }
+  return false
+}
+
+positional fn is_torn(tree: &Grammar.Tree, one: Said.Mistake) -> bool {
+  return not Sourcing.is_remark(one) and SourceFacts.is_test_at(&tree, one.start)
+}
+
+// The test in which the byte [at] lies, as [SourceFacts.is_test_at] counts it.
+positional fn test_of(tree: &Grammar.Tree, at: u32) -> u32? {
+  for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    if tree.kind(id) != .Example { continue }
+    let span = tree.span(id)
+    if span.start <= at and at <= span.end { return id }
+  }
+  return none
+}
+
+positional fn is_letter(c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' }
+
+positional fn word_length(text: [u8]) -> u32 {
+  for k in 0..u32(min(length(text), 64)) { if not is_letter(text[k] else ' ') { return k } }
+  return u32(min(length(text), 64))
+}
+
+// Whether the [line], without the blanks in front, begins an item: a doc comment, or the word of one with what comes
+// behind such a word there. `state == x` in a test begins none.
+positional fn begins_item(line: [u8]) -> bool {
+  if Texts.starts_with(text = line, front = "///") { return true }
+  let n = word_length(line)
+  let word = line[0..n] else ""
+  if n == 0 { return false }
+  let is_word = any(for one in Grammar.items { one == word }) or Texts.has_word("module interface world node raw", word)
+  if not is_word { return false }
+  var k = n
+  while (line[k] else 0) == ' ' bound greatest(u32) { k = sat(k + 1) }
+  let next = line[k] else 0
+  if next == '{' { return Texts.has_word(braced, word) }
+  if next == '(' { return Texts.has_word(bracketed, word) }
+  return k > n and is_letter(next)
+}
+
+// Where the next line behind the byte [at] begins an item, or the end of [text].
+positional fn next_item(text: [u8], at: u32) -> u32 {
+  let end = u32(min(length(text), greatest(u32)))
+  var k = at
+  while k < end bound greatest(u32) {
+    if (text[k] else 0) == '\n' {
+      var word = sat(k + 1)
+      while (text[word] else 0) == ' ' bound greatest(u32) { word = sat(word + 1) }
+      if begins_item(text[word..] else "") { return sat(k + 1) }
+    }
+    k = sat(k + 1)
+  }
+  return end
+}
+
+example {
+  let text = "example {\n  state == 1\n  a\nfn b() { }\n"
+  next_item(text, 0) == 27 and begins_item("property(a: u8) {") and begins_item("export fn a")
+  not begins_item("state == 1") and not begins_item("a == 1") and begins_item("/// Doc") and begins_item("example {")
 }
 
 /// Has the program know that there is a module or an interface [name] somewhere, which nothing in it leads to: a
@@ -179,13 +326,10 @@ export positional fn hold(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache
   let by = &system(&h)[0]
   p.keeps_names = true
   p.cache = cache
-  end_at_syntax(&h, "")
   let is_read = Sourcing.read(&p, true, own, &by)
   if not is_read { return stopped(&h, &watch, p.messages.used()) }
-  if not h.is_ended {
-    take_messages(&h, "")
-    h.unplaced = unplaced_of(&p)
-  }
+  take_messages(&h, "")
+  h.unplaced = unplaced_of(&p)
   let came = hold_plans(&h, own, cache, &watch)
   return if came == .whole then settled(&h) else came
 }
@@ -216,46 +360,31 @@ export positional fn look(
   to.room.open(&to.arena.source)
   if of.came != .whole or file == 0 { return ends(&to, .needs_whole, "") }
   let p = &to.program
-  let lending = Sourcing.lend(&p, &of.program, path, file, &by)
+  let used = take_torn(&to, path, file, &by)
+  let lending = Sourcing.lend(&p, &of.program, path, used, &by)
   if lending == .others { return ends(&to, .needs_whole, "") }
   if lending == .no_memory { return ends(&to, .failed, "out of memory looking at a text\n") }
-  let tree = &file_at(file)[0].tree
+  let tree = &file_at(used)[0].tree
   let has_plan = any(for node in 0..u32(length(tree.nodes)) { tree.kind(node) == .World or tree.kind(node) == .Node })
-  to.room.push(&to.lent, Lent(path = to.room.copy(path), file = file, is_asked = true, has_plan = has_plan))
+  to.room.push(&to.lent, Lent(path = to.room.copy(path), file = used, is_asked = true, has_plan = has_plan))
   var own = crew
   own.watch = u64(address(watch))
   p.cache = cache
-  end_at_syntax(&to, path)
   let is_read = Sourcing.read(&p, true, own, &by)
   if not is_read and not Crews.goes_on(own) { return ends(&to, .gave_way, "") }
   // Both are said of no place, so without this the text would look right.
   if p.goes_round or p.lacks_file { return ends(&to, .needs_whole, "") }
   if not is_read { return ends(&to, .failed, p.messages.used()) }
-  if not to.is_ended {
-    take_messages(&to, path)
-    to.unplaced = unplaced_of(&p)
-  }
+  take_messages(&to, path)
+  to.unplaced = unplaced_of(&p)
   return settled(&to)
-}
-
-// Where the syntax of a test is wrong, `puckc check` tells the syntax and nothing else, and so does [h]: its messages
-// of the file [path], or of all files for nothing, are taken here, in front of the reading. That still runs, so that
-// [names] and [worth] can be asked while somebody types a test.
-positional fn end_at_syntax(h: &Held, path: [u8]) {
-  let torn = Sourcing.torn_tests(&h.program)
-  if torn == "" { return }
-  Sourcing.end_at_syntax(&h.program)
-  take_messages(&h, path)
-  h.is_ended = true
-  h.unplaced = h.room.joined([
-    "puckc: the check ended at the syntax, which is wrong in a test of ", torn, ", so nothing else was judged\n"
-  ])
 }
 
 // Takes what the program of [h] says of the file [path], or of all files for nothing.
 positional fn take_messages(h: &Held, path: [u8]) {
   for one in h.program.told.used() {
     if path != "" and one.path != path { continue }
+    if is_withheld(&h, one.path, one.said) { continue }
     h.room.push(
       &h.messages,
       Message(
@@ -266,6 +395,35 @@ positional fn take_messages(h: &Held, path: [u8]) {
         is_remark = Sourcing.is_remark(one.said),
       ),
     )
+  }
+  take_torn_messages(&h, path)
+}
+
+// Whether the message [said] of the reading of the file [path] is not said, since torn tests were taken out of it:
+// all of it where their end is not sure, what its text says itself, and `E018`, as a test that is not read may start
+// the script.
+positional fn is_withheld(h: &Held, path: [u8], said: Said.Mistake) -> bool {
+  let torn = first(for one in h.torn.used() where one.path == path { one }) else { return false }
+  if not torn.left.is_bounded or said.code == .E018 { return true }
+  return any(for had in file_at(torn.own)[0].mistakes { had.code == said.code and had.start == said.start })
+}
+
+// Takes for each file that was added without its torn tests what its own text says of its syntax, and why its test is
+// not judged.
+positional fn take_torn_messages(h: &Held, path: [u8]) {
+  for torn in h.torn.used() {
+    if path != "" and torn.path != path { continue }
+    let own = &file_at(torn.own)[0]
+    for said in own.mistakes {
+      // In a file of which nothing more is judged only the mistakes are said.
+      if Sourcing.is_remark(said) { continue }
+      h.room.push(&h.messages, Message(path = torn.path, said = said, words = own.words, edits = own.edits))
+    }
+    let at = Said.Mistake(start = torn.left.at, end = torn.left.end, code = torn.left.first.code)
+    let why: [u8] = if torn.left.is_bounded
+        then "This test does not read, so it is neither judged nor run. All else is judged without it"
+        else "The syntax is wrong here and puckc cannot tell where this test ends, so nothing more of this file is judged"
+    h.room.push(&h.messages, Message(path = torn.path, said = at, is_remark = true, reason = why))
   }
 }
 
@@ -363,6 +521,8 @@ positional fn take_plans(h: &Held, w: &Sourcing.Program) -> Came {
 
 /// Gives back all memory of [h], and leaves the files open that were lent to it.
 export positional fn close(h: &Held) {
+  // The program only borrows these, and reads none of them on its way out.
+  for one in h.torn.used() { file_at(one.left.file)[0].arena.close() }
   Sourcing.close(&h.program)
   h.arena.close()
 }
@@ -381,7 +541,7 @@ export positional fn unplaced(h: &Held) -> [u8] { return h.unplaced }
 /// file that nobody asked for, a world that was not held since something else is wrong, and before a check that came
 /// out [Came.whole] it is `false`, though no message says that something is wrong there.
 export positional fn is_right(h: &Held, path: [u8]) -> bool {
-  if h.came != .whole or h.is_ended { return false }
+  if h.came != .whole or any(for one in h.torn.used() { one.path == path }) { return false }
   let p = &h.program
   if any(for one in h.messages.used() { one.path == path and not one.is_remark }) { return false }
   for k in 0..p.units.count {
