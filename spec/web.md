@@ -14,7 +14,8 @@ place, and nothing else is.
 
 | File | Content |
 |---|---|
-| `index.html` `page.js` `system.js` `card.js` | the page: what is on it, what a program finds (§5), and the picture (§6) |
+| `index.html` `panel.css` `panel.js` `panel.wasm` `interface.js` | what is on the page: an [interface](interfaces.md) written in [Puck](../src/host/web/panel/panel.puck), and what keeps it alive |
+| `page.js` `system.js` `card.js` | what the page does: the programs and their files, what a program finds (§5), and the picture (§6) |
 | `host.wasm` | the host for every game |
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |

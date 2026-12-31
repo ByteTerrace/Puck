@@ -1,12 +1,17 @@
 # Interfaces
 
-One Puck module describes an interface. From that module the same command makes a page of HTML and CSS, a live page, a web
-component, a canvas program, and a world that draws with the graphics card in a browser or natively. No target has a
+One Puck module describes an interface. From that module the same command makes a page of HTML and CSS, a live page, a
+web component, a canvas program, and a world that draws with the graphics card in a browser or natively. No target has a
 source of its own.
 
-- Example: [the shelf](../examples/guide/interface/shelf.puck), a live page. [About](../examples/guide/interface/about.puck)
-  is a page without a program, and [Amount](../examples/guide/interface/amount.puck) a web component.
-- Code: [`src/std/interfaces`](../src/std/interfaces/parts.puck). Tool: [`tools/interfaces`](../tools/interfaces/interfaces.puck).
+- Examples: [the shelf](../examples/guide/interface/shelf.puck), a live page, and
+  [settings](../examples/guide/interface/settings.puck), one with every kind of control.
+  [About](../examples/guide/interface/about.puck) is a page without a program, and
+  [Amount](../examples/guide/interface/amount.puck) a web component.
+- In use: the [page of the web player](../src/host/web/panel/panel.puck), the
+  [upload form](../examples/guide/page/upload.puck), and the [signs](../worlds/gloves/signs.puck) of the world `gloves`.
+- Code: [`src/std/interfaces`](../src/std/interfaces/parts.puck). Tool:
+  [`tools/interfaces`](../tools/interfaces/interfaces.puck).
 
 ## 1. What an author writes
 
@@ -16,12 +21,20 @@ source of its own.
 | `fn view(ui, model)` | Builds the tree of parts from the model. It reads nothing else and keeps nothing. | every interface |
 | `struct Model` | Everything that can change. | live interfaces |
 | `enum Event` and `fn update(model, event, value)` | Everything that can happen, and what it does. `value` is the text of the field, or `on` for a checked box. | live interfaces |
-| `const page: HtmlTexts.Document` | Title, language and description of the page. | pages |
+| `const page: HtmlTexts.Document` | Title, language and description of the page, its icon, and its own script if it has one. | pages |
 | `const theme: Styles.Theme` | Colors by day and by night, and the font families. | optional |
-| `struct Attributes` and `fn given(model, attributes)` | What the surrounding page can set. | web components |
-| `enum Said` and `fn says(event, model) -> Said?` | What the surrounding page hears. | web components |
+| `fn begin(model)` | Runs once, before the first tree. | optional |
+| a parameter `do: &Effects.Wants(Event)` of `update` and `begin` | What takes time: `do.after(2000, .hide)` and `do.load("prices.txt", .came, .failed)`. The answer is an event like any other. | timers and loading |
+| `fn hear_<name>(model, …)` | What the surrounding page can tell the program: `page.tell('<name>', …)`. | optional |
+| `struct Said` with a member `what`, and `fn says(event, model, say)` | What the surrounding page hears: an event named by `what`, whose `detail` has the other members. | optional |
+| `struct Attributes` and `fn given(model, attributes)` | The attributes of the element. Each is a property too. | web components |
+| `fn form_value(model, to)` | What a form sends for the element. | web components |
 
 `view` without a `model` parameter is a static interface. Its page has no script, and an event in it is an error.
+
+`update` is a function of its arguments, so the same events lead to the same model. `Model` begins with the values that
+its members have in the source. On a page its memory begins as zeros, so a member cannot be a `?` whose `none` is not
+zero: number the variants of such an enum from 1. The tool says so where it matters.
 
 The view must describe *what* a part is: a heading, a button, a list. Appearance comes only from its class. That is what
 lets one tree become good HTML as well as a picture.
@@ -29,7 +42,7 @@ lets one tree become good HTML as well as a picture.
 ## 2. Targets
 
 ```
-interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of-element>]
+interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of-element>] [--puckc <compiler>]
 ```
 
 | Target | Files | What runs | Memory and layout |
@@ -44,9 +57,15 @@ interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of
 The canvas, the world and the picture need `--letters`, because Puck measures and draws text with a baked font. The page
 then loads the same font file, so all targets measure the same letters.
 
-**Which target to choose.** Use a page for anything that people read, search, translate, or use with a screen reader. Use
-a world for an interface inside a game. Use the canvas only where a page cannot go: a browser cannot see into a canvas, so
-a screen reader cannot either.
+**Which target to choose.** Use a page for anything that people read, search, translate, or use with a screen reader.
+Use a world for an interface inside a game. Use the canvas only where a page cannot go. The canvas contains the page
+itself as elements that nobody sees, and both have one model: a screen reader reads those elements, Tab moves through
+them, and a press on one changes the picture. Browser search, translation and selection by the browser do not work
+there.
+
+**How large.** A page goes up to 16,384 parts and 1 MiB of text. A canvas and a picture go up to about 400 parts with
+8,192 bytes of text, or 320 with 32,768, because their places lie on a stack of 1 MiB. The canvas draws up to 8.3
+million pixels, which is a 3840 × 2160 window, and enlarges a smaller picture beyond that.
 
 **Mixing static and live.** A page is complete before its program arrives: it can be read, and its links and forms work.
 The program builds its own first tree with the same `view` and changes nothing until an event. A static page can contain
@@ -56,16 +75,32 @@ live web components, each with its own model.
 
 1. The browser reports an event by the child numbers on the path to the element. The HTML therefore needs no ids or data
    attributes.
-2. The program finds the event of that part or of the nearest ancestor that has one, and calls `update`.
-3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List items
-   with a key keep their element when they move.
-4. `interface.js` applies the resulting steps. It is about 170 lines and does not depend on the interface.
+2. The program finds the event of that part or of the nearest ancestor that has one, and calls `update`. A key can have
+   an event too (`on_key`), for the part that has the focus or one around it.
+3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List
+   items with a key keep their element when they move.
+4. `interface.js` applies the resulting steps. It is about 460 lines and does not depend on the interface.
 
-Focus, selection and scroll position survive, because elements that stay are never replaced. A field shows what the model
-says: if `update` rejects typed text, the field gets the old text back.
+**What survives a change.** Elements that stay are never replaced, so they keep their focus, selection and scroll
+position, also where they change places. A field shows what the model says: if `update` rejects typed text, the field
+gets the old text back, with the caret where it was. While an input method composes a word, nothing is written into its
+field. What somebody typed, checked or opened in a part without an event stays until the program itself changes it.
 
-The program needs a browser with 64-bit WebAssembly memory, which is what Puck emits. Without it a live page can still be
-read, but its buttons do nothing.
+**What belongs to others.** The script counts only the elements of the interface. Elements that a browser extension or a
+translator puts between them change nothing. A `place` is an empty element with an id for the page to fill, and a `slot`
+shows what stands between the tags of a component. Fields, forms and dialogs in there are not the interface's.
+
+**When something goes wrong.** If a tree has no room, has two parts on the outside, or holds something that HTML would
+put elsewhere, the page stays as it was and the console says why. The next good tree continues from there. A fault stops
+the program: the page stays as it was, and a form with an address still sends itself.
+
+**Security.** Text never becomes markup. Links, forms, pictures and loaded addresses take no scheme but `https`, `http`,
+`mailto` and `tel`. A form without an address has `method="dialog"`, so that a browser never puts its fields into the
+address of the page. The page needs no inline script or style. Under Trusted Types it needs the policy `puck`.
+
+**Browsers.** The program needs 64-bit WebAssembly memory, which is what Puck emits: Chrome and Edge from 133, Firefox
+from 134, Safari from 27.3. In an older one a live page can be read and its links and forms with an address work, but
+nothing else does.
 
 ## 4. Parts and their elements
 
@@ -80,14 +115,24 @@ Each part becomes exactly one element. There are no wrappers.
 | `form` | `form` | sends its event on Enter or a send button |
 | `list` `steps` `item` | `ul` `ol` `li` | neither target shows markers; an item can have a key |
 | `details` `summary` | the elements | the author's view decides only the first state |
-| `label` `field` `area` `check` `choice` | `label`, `input`, `textarea`, `input type=checkbox/radio` | |
+| `dialog` | `dialog` | opens over everything while the view has it; Escape is its event |
+| `log` | `div role="log"` | shows its last line unless somebody scrolled up; [`Logs`](../src/std/interfaces/logs.puck) keeps the lines |
+| `place` `slot` | `div id`, `slot` | filled by the page |
+| `label` | `label` | around one control |
+| `field` `area` | `input`, `textarea` | text, search, email, password, number, phone, address or code; an area of code can take Tab |
+| `check` `choice` | `input type=checkbox/radio` | |
+| `pick` `option` | `select`, `option` | |
+| `range` `file` | `input type=range/file` | the program gets the name of a file, and the page the file |
 | `heading` | `h1` to `h6` | the level is an argument |
 | `paragraph` `passage` | `p` | a passage contains words and inline parts |
 | `status` | `p role="status"` | screen readers announce its changes |
 | `text` `words` `strong` `emphasis` `code` | `span`, text, `strong`, `em`, `code` | |
-| `link` | `a` | refuses addresses that run a program, such as `javascript:` |
-| `button` `press_button` | `button type="button"` | `is_chosen` becomes `aria-pressed` |
+| `link` | `a` | |
+| `button` `press_button` `send` | `button` | `is_chosen` becomes `aria-pressed` |
 | `image` `rule` `progress` | `img` with its size, `hr`, `progress` | |
+
+A passage and a label hold only text and controls, a list only items, a pick only options, and a form no form. HTML
+would move anything else to another place.
 
 ## 5. Layout and styles
 
@@ -115,22 +160,26 @@ All boxes include their padding and border (`border-box`). Lengths are rounded t
 - *Visual reordering* (`order`, reversed rows). Reading order, Tab order and visual order are always the same.
 - *States that change sizes.* A `Look` holds only paint, so nothing moves under the pointer and hover needs no layout.
 - *Selectors.* A class belongs to one part. The generated sheet has no specificity conflicts.
-- *Floats, tables, absolute positions, writing modes, `calc()`.* `layers` covers overlays.
+- *Floats, tables, absolute positions, writing modes, `calc()`.* `layers` covers overlays, with `own` and `own_down` for
+  where a part stands in them.
 
-**Checked at build time** ([`Reviews`](../src/std/interfaces/reviews.puck)). The tool refuses to write a page with a control
-without a name, a field without a label, a missing or second `h1`, a skipped heading level, an unsafe link, text whose
-contrast is below WCAG AA by day or by night, or a construct that a browser would lay out differently from Puck. A live
-view is checked in its first state.
+**Checked at build time** ([`Reviews`](../src/std/interfaces/reviews.puck)). The tool refuses to write a page with a
+control without a name, a field without a label, a missing or second `h1`, a skipped heading level, an unsafe link, text
+whose contrast is below WCAG AA by day or by night, or a construct that a browser would lay out differently from Puck. A
+live view is checked in its first state. It also names what a browser accepts and then does not show: a label for
+nothing or for two fields, buttons to choose from without a common name, a send button outside a form, a picture without
+a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/interfaces/reviews.puck) lists them all.
 
 ## 6. What clean output means
 
 - One element per part, with the semantic element of that part.
 - Class names are the author's names. One rule per class, with nested states and widths.
-- No ids, data attributes, inline styles or generated hashes.
+- No ids except those of a `place`, and no data attributes, inline styles or generated hashes.
+- A component comes with its content in a declarative shadow root, so it can be read before its program is there.
 - Rules for elements and colors that a static page does not use are left out.
 - A static page has no script. The script of a live page is two lines.
-- The output passes the [Nu HTML checker](https://validator.github.io/validator/) for HTML and CSS without a message, except that it
-  does not know the standard property `container-type` of a component yet.
+- The output passes the [Nu HTML checker](https://validator.github.io/validator/) for HTML and CSS without a message,
+  except that it does not know the standard property `container-type` of a component yet.
 
 ## 7. How agreement is checked
 
@@ -142,6 +191,11 @@ view is checked in its first state.
 | A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
 | The layout stays as it was when it agreed with Chrome | 240 generated pages with a recorded sum of all places | all pass |
 | Every module does what it says | examples and properties beside the code, in the interpreter and as native code | all pass |
+| A live page always shows its tree | 1,500 random trees one after the other with keys, moves and every kind of part, against the same tree written whole. Outside the repository. | all are the same |
+| The tests notice a mistake | `puckc mutate` on the trees, patches, live pages, effects | every mutation that can be compared is found |
+
+None of this has run in a real browser yet. The live parts ran in jsdom, and the layouts were compared with measurements
+that Chrome made for others.
 
 ## 8. Cost
 
@@ -158,10 +212,14 @@ The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, nat
 | File of the shelf | Bytes | Compressed (gzip) |
 |---|---|---|
 | HTML | 4,489 | 1,100 |
-| CSS | 5,977 | 1,700 |
-| Program | 30,110 | 14,300 |
-| `interface.js`, not minified | 8,277 | 3,300 |
-| Canvas program, with its font | about 264,000 | |
+| CSS | 6,728 | 1,900 |
+| Program | 43,122 | 18,600 |
+| `interface.js`, not minified | 26,367 | 9,200 |
+| Canvas program, with its font | 343,866 | 137,200 |
+
+The page of the web player loads about 40 KB more, compressed, than the one written by hand, beside a compiler of 13 MB.
+Its interface is 400 lines of Puck in place of 45 lines of HTML and 97 of JavaScript, which also carry its styles and
+its keyboard.
 
 A world skips its work in ticks without input or motion.
 
@@ -174,17 +232,16 @@ tracks that add up to less than 1 beside a track that the item does not span.
   ligatures, right-to-left text, combining marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
 - **Drawn images:** an image keeps its place but its pixels are not drawn.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
-- **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is fixed
-  at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of the night. A world cannot open a link. The GPU blends
-  in linear light and a browser in sRGB, so the edges of letters differ slightly.
-- **Fields:** no clipboard on a drawn target except paste on the canvas, no selection with the pointer, and the caret of an
-  area moves by characters and not by lines.
-- **Controls:** no `select`, date, slider or file field, and no dialog.
-- **Effects:** `update` cannot start a request or a timer. An event of a component can ask the surrounding page.
-- **Components:** no slots, no form participation, and no declarative shadow DOM, so an element is empty until its program
-  has arrived.
-- **Drawn targets and screen readers:** nothing yet. The tree that is drawn is the tree that makes the HTML, so a canvas
-  could carry that HTML as its fallback content.
+- **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is
+  fixed at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of
+  the night. A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
+  light and a browser in sRGB, so the edges of letters differ slightly. The letters lie in the state of the world, which
+  takes 256 KiB, since a shader reads no constant table of more than 256 numbers.
+- **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.
+- **Controls:** no date or color field.
+- **Numbers:** a `u64` or `i64` beyond 2⁵³ is rounded in an event of the page.
+- **Effects:** at most 8 in one `update` and 256 on their way. What is beyond that is left out, and the console says so.
+- **Tool:** making all targets of one module takes about 14 seconds, of which the page takes 3.
 
 ## 10. Library or compiler
 
@@ -198,15 +255,15 @@ All of this is a library and a tool. The compiler needed one repair and no new l
 The repair: `link --platform web` kept functions whose only call had been inlined. The program of the shelf fell from
 92,348 to 30,110 bytes, and every other web program gets smaller too.
 
-What the compiler could add later: generating the glue that the tool writes from templates today, resolving styles that do
-not depend on the model at compile time, and accepting a font file as a constant.
+What the compiler could add later: generating the glue that the tool writes from templates today, resolving styles that
+do not depend on the model at compile time, and accepting a font file as a constant.
 
 ## 11. Prior art
 
 | Source | Taken | Left out, and why |
 |---|---|---|
 | [CSS specifications](https://www.w3.org/TR/css-2024/) | the layout algorithms and their names | margins, floats, order, specificity: they hide errors or change meaning by context |
-| [Elm](https://guide.elm-lang.org/architecture/) | model, update, view; events as data | commands and subscriptions, for now |
+| [Elm](https://guide.elm-lang.org/architecture/) | model, update, view; events as data | subscriptions: a timer that asks for itself again does that |
 | [elm-ui](https://github.com/mdgriffith/elm-ui) | spacing belongs to the parent | its own layout vocabulary and the wrappers it needs in HTML |
 | [Yoga](https://www.yogalayout.dev/) and React Native | one layout on native targets | flexbox alone; a different default from the web |
 | [Taffy](https://github.com/DioxusLabs/taffy) | testing against layouts measured in Chrome | its code |
