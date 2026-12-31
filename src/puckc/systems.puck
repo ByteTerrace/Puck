@@ -110,6 +110,9 @@ export positional fn compiler(m: &Shell.Shell, root: [u8], system: System, to: &
 export positional fn services(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
   paths(&m, root, "src/system/*", &to)
   paths(&m, root, m.room.joined(["src/system/", all[system].name, "/*"]), &to)
+  if system == .uefi {
+    paths(&m, root, "src/host/uefi/firmware.puck src/host/uefi/memoryfiles.puck", &to)
+  }
 }
 
 /// Puts the paths in [line], with a blank between them, behind [to], each below [root]. `*` stands for all files right
@@ -159,12 +162,13 @@ export enum Program: u8 {
   worlds = 12
   worlds_fall = 13
   doom = 14
+  system_uefi = 15
 }
 
 /// All of them, by their numbers.
 export const programs: [Program] = [
   .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
-  .trials, .worlds, .worlds_fall, .doom
+  .trials, .worlds, .worlds_fall, .doom, .system_uefi
 ]
 
 // What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
@@ -210,7 +214,8 @@ const wholes: [Whole; Program] = [
   ),
   worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std"),
   // A game and not a part of the engine: its modules have names that other programs can want, as `Games` and `States`.
-  doom = ("doom", "src/doom src/std")
+  doom = ("doom", "src/doom src/std"),
+  system_uefi = ("system-uefi", "tests/uefisystemtrials src/std")
 ]
 
 /// What `--program` calls it.
@@ -236,6 +241,7 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     host_web { hosted(&m, root, .web, &to) }
     launcher, net, tools, trials { services(&m, root, .windows, &to) }
     net_page { services(&m, root, .web, &to) }
+    system_uefi { services(&m, root, .uefi, &to) }
     system_memory, worlds, worlds_fall, doom { }
   }
   paths(&m, root, wholes[which].files, &to)
@@ -252,7 +258,7 @@ example {
 }
 
 // Each program is called by one word, which names it again.
-property(one: u32 in 0..=14) {
+property(one: u32 in 0..=15) {
   let which = programs[one] else { return }
   u32(which) == one and (program_named(program_word(which)) else .puckc) == which
 }

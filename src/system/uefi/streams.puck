@@ -1,0 +1,38 @@
+/// Standard output and error on UEFI firmware ([Services.Streams]), written through
+/// `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL->OutputString` (UEFI §12.4) as UCS-2 with `\r\n` line endings. Standard input reads
+/// nothing.
+raw module Streams
+import Firmware
+import Services
+import Startup
+
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
+
+// Linux `errno.h` numbers.
+const no_file_open: u32 = 9
+const not_supported: u32 = 95
+
+export fn standard(which: Services.Standard) -> u64 {
+  return match which { input { 0 } output { 1 } error { 2 } }
+}
+
+export fn read(stream: u64, to: &[u8]) -> Services.Answer { return Services.Answer(code = no_file_open) }
+
+export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
+  if stream != 1 and stream != 2 { return Services.Answer(code = no_file_open) }
+  let out = Startup.console_out()
+  if out == null { return Services.Answer(code = no_file_open) }
+  if length(bytes) == 0 { return Services.Answer(value = 0) }
+  // Write in chunks that fit the stack UCS-2 buffer (each ASCII '\n' expands to 2 code units).
+  let wide = stack([u16; 512])
+  var at: u64 = 0
+  while at < length(bytes) bound greatest(u32) {
+    let take = min(length(bytes) - at, 250u64)
+    let _ = Firmware.widen(to = address(wide), room = 512, text = bytes[at..at + take], as_path = false)
+    let _ = Firmware.do_2(out, Firmware.output_string_at, out, address(wide))
+    at = at + take
+  }
+  return Services.Answer(value = length(bytes))
+}
+
+export fn replace(which: Services.Standard, stream: u64) -> u32 { return not_supported }

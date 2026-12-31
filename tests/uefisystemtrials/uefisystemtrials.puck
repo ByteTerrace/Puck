@@ -1,0 +1,99 @@
+/// Trials of `src/system/uefi` (`Program`, `Console`, `Environment`, `Time` and `FileSystem` over `MemoryFiles`):
+///
+///     puckc link tests/uefisystemtrials src/std --platform uefi --arch x86-64 --out-file out/uefisystemtrials-x64.efi
+///     puckc link tests/uefisystemtrials src/std --platform uefi --arch arm64 --out-file out/uefisystemtrials-arm64.efi
+///
+/// Under UEFI firmware it verifies memory allocation (`Program.open`), console output (`Console.write`), working folder
+/// and environment refusal, monotonic timer and pause (`Time`), in-memory file
+/// create/read/write/append/move/list/remove via `FileSystem` (and `Disk` directly where `Startup.random` is absent on
+/// firmware without `EFI_RNG_PROTOCOL`), and `not_supported` for durable flushes (`Lasts.stored`) and child processes
+/// (`Children`). Prints `puck: uefi system ok` and returns 0 on success, or returns the failing trial number (non-zero,
+/// which UEFI receives as an `EFI_ERROR`).
+raw module UefiSystemTrials
+import Children
+import Console
+import Disk
+import Durations
+import Environment
+import FileSystem
+import Lists
+import Program
+import Services
+import SystemErrors
+import Time
+
+// Exercises `Disk` operations directly (works regardless of whether firmware exposes `EFI_RNG_PROTOCOL`).
+positional fn check_disk(p: &Program.Program) -> u32 {
+  let why = stack(SystemErrors.Failure)
+  if not FileSystem.create_folder("/trial", &why) { return 10 }
+  if FileSystem.kind_of("/trial", &why) != .folder { return 11 }
+  // Opening a new file, writing at an offset, appending, reading, and querying size.
+  let f = Disk.open(path = "/trial/one.txt", use = .creates)
+  if f.code != 0 or f.value == 0 { return 12 }
+  if Disk.open(path = "/trial/one.txt", use = .creates).code == 0 { return 13 }
+  if Disk.write_at(file = f.value, at = 0, bytes = "hello").code != 0 { return 14 }
+  if Disk.size_of(file = f.value).value != 5 { return 15 }
+  let buf = stack([u8; 32])
+  let r1 = Disk.read(file = f.value, to = &buf)
+  if r1.code != 0 or r1.value != 5 or buf[0..5] != "hello" { return 16 }
+  // Durable flush must refuse with not_supported (95).
+  if SystemErrors.kind_of(Disk.flush(file = f.value), false) != .not_supported { return 17 }
+  if SystemErrors.kind_of(Disk.flush_at(path = "/trial/one.txt"), false) != .not_supported { return 18 }
+  if Disk.close(file = f.value) != 0 { return 19 }
+  // Append and read back via FileSystem.read.
+  let a = Disk.open(path = "/trial/one.txt", use = .appends)
+  if a.code != 0 { return 20 }
+  if Disk.append(file = a.value, bytes = " uefi").code != 0 { return 21 }
+  let _ = Disk.close(file = a.value)
+  let whole = FileSystem.read("/trial/one.txt", 64, &p.room, &why) else { return 22 }
+  if whole != "hello uefi" { return 23 }
+  // Move (non-durable) succeeds; durable move refuses with not_supported.
+  if SystemErrors.kind_of(
+    Disk.move(from = "/trial/one.txt", to = "/trial/two.txt", replaces = true, lasts = true).code,
+    false,
+  ) != .not_supported {
+    return 24
+  }
+  if not FileSystem.move("/trial/one.txt", "/trial/two.txt", .visible, .anything, &why) { return 25 }
+  if FileSystem.is_file("/trial/one.txt") or not FileSystem.is_file("/trial/two.txt") { return 26 }
+  // Listing folder entries.
+  let entries = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list("/trial", &p.room, &entries, &why) { return 27 }
+  if entries.count != 1 or (entries.get(0) else FileSystem.Entry()).path != "/trial/two.txt" { return 28 }
+  // Removing non-empty folder fails with not_empty; removing file then folder succeeds.
+  if FileSystem.remove_folder("/trial", &why) or why.kind != .not_empty { return 29 }
+  if not FileSystem.remove("/trial/two.txt", &why) { return 30 }
+  if not FileSystem.remove_folder("/trial", &why) { return 31 }
+  return 0
+}
+
+entry(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return 1 }
+  let here = p.environment.working_folder(&p.room, &why) else { return 2 }
+  if here != "/" { return 3 }
+  if p.environment.variable("HOME", &p.room, &why) != none or why.kind != .absent { return 4 }
+  if p.environment.own_path(&p.room, &why) != none or why.kind != .not_supported { return 5 }
+  let t0 = Time.timer()
+  Time.pause(Durations.milliseconds(5))
+  let t1 = Time.timer()
+  if t1.is_before(t0) { return 6 }
+  let disk_code = check_disk(&p)
+  if disk_code != 0 { return p.end(disk_code) }
+  // If firmware provides EFI_RNG_PROTOCOL, FileSystem.write(.visible) works and .stored refuses with not_supported.
+  let chance = stack([u8; 8])
+  if Environment.random(&chance, &why) {
+    if not FileSystem.write("/draft.txt", "ok", .visible, FileSystem.How(), &why) { return 40 }
+    if FileSystem.read("/draft.txt", 32, &p.room, &why) != "ok" { return 41 }
+    if FileSystem.write("/durable.txt", "no", .stored, FileSystem.How(), &why) or why.kind != .not_supported {
+      return 42
+    }
+    if not FileSystem.remove("/draft.txt", &why) { return 43 }
+  }
+  // Processes refuse with not_supported.
+  let child = stack(Children.Child)
+  if child.start(Children.Order(path = "/none"), [], &why) or why.kind != .not_supported { return 50 }
+  let _ = Console.write("puck: uefi system ok\n")
+  return p.end(0)
+}
