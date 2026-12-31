@@ -65,6 +65,8 @@ property(key: secret u32, op: u32 in 0..12) {
   log[0] == 6
   reveal(chosen(op = greatest(u32), key = key, log = &log)) == wrap(~k * 5 + k)
   log[0] == 14
+  reveal(chosen(op = 13, key = key, log = &log)) == wrap(~k * 5 + k)
+  log[0] == 30
 }
 
 // The call at the limit takes its fallback. The earlier calls still finish their additions.
@@ -76,12 +78,15 @@ fn counted(n: u32) -> u32 depth 4 bound 32 {
 
 fn again(n: u32) -> u32 { return counted(n = n) else 100 }
 
-fn through(n: u32) -> u32 { return again(n = n) }
+fn through(n: u32) -> u32 { return wrap(again(n = n) + 10) }
 
 const actions: [fn(n: u32) -> u32; 2] = [through, again]
 
 example {
-  counted(n = 3) == 3
-  counted(n = 4) == 104
-  counted(n = 7) == 104
+  counted(n = 0) == 0
+  counted(n = 1) == 1
+  counted(n = 2) == 12
+  counted(n = 3) == 13
+  counted(n = 4) == 124
+  counted(n = 7) == 124
 }
