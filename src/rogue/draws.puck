@@ -1,0 +1,115 @@
+/// Numbers to ask both the port and the reference with, and a digest of what they answer: `reference/draws.h` has the
+/// same, line for line.
+module Draws
+import Doubles
+import Frames
+import Singles
+import Texts
+
+const basis: u32 = 2166136261
+
+export struct Draw {
+  word: u32 = 0
+  digest: u32 = basis
+  shows: bool = false
+}
+
+const special: [u32; 16] = [
+  0x00000000, 0x80000000, 0x3F800000, 0xBF800000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x00000001, 0x807FFFFF,
+  0x00800000, 0x7F7FFFFF, 0x3F7FFFFF, 0x3F800001, 0x4B000000, 0xCF000000, 0x4EFFFFFF
+]
+
+export positional fn begin_case(d: &Draw, group: u32, n: u32) {
+  d.word = wrap(group * 0x9E3779B1 + n * 0x85EBCA77)
+}
+
+export positional fn next(d: &Draw) -> u32 {
+  wrap(d.word += 0x9E3779B9)
+  var z = d.word
+  z = wrap((z ^ (z >> 16)) * 0x21F0AAAD)
+  z = wrap((z ^ (z >> 15)) * 0x735A2D97)
+  return z ^ (z >> 15)
+}
+
+export positional fn fold(d: &Draw, to: &Texts.Writer, w: u32) {
+  if d.shows {
+    to.write(Texts.hexadecimal(value = w, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+    to.write("\n")
+  }
+  note(&d, w)
+}
+
+/// A number goes into the digest without a word on it.
+export positional fn note(d: &Draw, w: u32) {
+  for i in 0..4 { d.digest = wrap((d.digest ^ ((w >> (i * 8)) & 255)) * 16777619) }
+}
+export positional fn note_single(d: &Draw, x: Singles.Single) { note(&d, if x.is_none() then Singles.nothing.bits else x.bits) }
+export positional fn note_point(d: &Draw, p: Frames.Point) {
+  note_single(&d, p.x)
+  note_single(&d, p.y)
+  note_single(&d, p.z)
+}
+export positional fn note_byte(d: &Draw, b: u8) { d.digest = wrap((d.digest ^ b) * 16777619) }
+/// Begins a new digest.
+export positional fn begin(d: &Draw) { d.digest = basis }
+/// Bytes go into the digest one by one.
+export positional fn note_bytes(d: &Draw, bytes: [u8]) {
+  var digest = d.digest
+  for b in bytes { digest = wrap((digest ^ b) * 16777619) }
+  d.digest = digest
+}
+
+export positional fn fold_single(d: &Draw, to: &Texts.Writer, x: Singles.Single) {
+  fold(&d, &to, if x.is_none() then Singles.nothing.bits else x.bits)
+}
+export positional fn fold_double(d: &Draw, to: &Texts.Writer, x: Doubles.Double) {
+  let bits = if x.bits & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 then Doubles.nothing.bits else x.bits
+  fold(&d, &to, wrap(bits))
+  fold(&d, &to, wrap(bits >> 32))
+}
+export positional fn fold_point(d: &Draw, to: &Texts.Writer, p: Frames.Point) {
+  fold_single(&d, &to, p.x)
+  fold_single(&d, &to, p.y)
+  fold_single(&d, &to, p.z)
+}
+
+/// Any number: a special one, any bits, or one near [beside], where sums cancel and ties are made.
+export positional fn any_single(d: &Draw, beside: u32) -> u32 {
+  let r = next(&d)
+  let b = next(&d)
+  return match r & 7 {
+    0 { special[b & 15] }
+    1 { beside ^ (b & 0x80000007) }
+    2 { wrap(beside + (b & 0x07FFFFFF) - 0x04000000) }
+    3 { b & 0xFFFF0000 }
+    4 { (beside & 0x7F800000) | (b & 0x807FFFFF) }
+    else { b }
+  }
+}
+
+export positional fn any_double(d: &Draw, beside: u64) -> u64 {
+  let r = next(&d)
+  let low = next(&d)
+  let b = u64(low) | (u64(next(&d)) << 32)
+  return match r & 7 {
+    0 { Doubles.longer(Singles.Single(bits = special[b & 15])).bits }
+    1 { beside ^ (b & 0x8000000000000007) }
+    2 { wrap(beside + (b & 0x00FFFFFFFFFFFFFF) - 0x0080000000000000) }
+    3 { b & 0xFFFFFFFF00000000 }
+    4 { (beside & 0x7FF0000000000000) | (b & 0x800FFFFFFFFFFFFF) }
+    else { b }
+  }
+}
+
+/// A number from -`most` to `most` in 2^20 steps, where `most` is 2 to the power [power].
+export positional fn within(d: &Draw, power: i32 in -2..=20) -> Singles.Single {
+  let n: i32 = wrap(next(&d))
+  return Singles.whole(n >> 11).times(Singles.Single(bits = u32(power - 20 + 127) << 23))
+}
+
+export positional fn point_within(d: &Draw, power: i32 in -2..=20) -> Frames.Point {
+  let x = within(&d, power)
+  let y = within(&d, power)
+  let z = within(&d, power)
+  return Frames.Point(x = x, y = y, z = z)
+}

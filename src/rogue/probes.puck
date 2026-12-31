@@ -1,0 +1,2748 @@
+/// The questions of `reference/reference.c`, asked of the port. Both write a digest of the answers to each block of
+/// questions, so the first line that differs names a block, and [show] writes each word of one question.
+module Probes
+import Aims
+import Cameras
+import Chases
+import Crafts
+import Curves
+import Doubles
+import Draws
+import Flights
+import Frames
+import Grounds
+import Guns
+import Helms
+import Hulls
+import Landscapes
+import Launchers
+import Lenses
+import Lights
+import Looks
+import Paths
+import Poses
+import Scenes
+import Shadows
+import Shines
+import Shots
+import Sights
+import Singles
+import Sprays
+import Strolls
+import Texts
+import Textures
+import Waters
+import Waves
+import Zones
+
+export enum Group: u8 {
+  numbers = 0 long_numbers = 1 waves = 2 frames = 3 grounds = 4 rough_grounds = 5 sights = 6 poses = 7 curves = 8
+  hulls = 9 lights = 10 sprays = 11 textures = 12 scenes = 13 crafts = 14 shines = 15
+  trails = 16 rings = 17 shadows = 18 flights = 19 steering = 20 guns = 21 shots = 22 launchers = 23 cameras = 24 aims = 25 paths = 26 strolls = 27 chases = 28
+}
+/// All of them, in the order of the lines.
+export const all: [Group; 29] = [
+  .numbers, .long_numbers, .waves, .frames, .grounds, .rough_grounds, .sights, .poses, .curves, .hulls, .lights,
+  .sprays, .textures, .scenes, .crafts, .shines, .trails, .rings, .shadows, .flights,
+  .steering, .guns, .shots, .launchers, .cameras,
+  .aims, .paths, .strolls, .chases,
+]
+const names: [[u8]; Group] = [
+  numbers = "numbers",
+  long_numbers = "long numbers",
+  waves = "waves",
+  frames = "frames",
+  grounds = "grounds",
+  rough_grounds = "rough grounds",
+  sights = "sights",
+  poses = "poses",
+  curves = "curves",
+  hulls = "hulls",
+  lights = "lights",
+  sprays = "sprays",
+  textures = "textures",
+  scenes = "scenes",
+  crafts = "crafts",
+  shines = "shines",
+  trails = "trails",
+  rings = "rings",
+  shadows = "shadows",
+  flights = "flights",
+  steering = "steering",
+  guns = "guns",
+  shots = "shots",
+  launchers = "launchers",
+  cameras = "cameras",
+  aims = "aims",
+  paths = "paths",
+  strolls = "strolls",
+  chases = "chases",
+]
+// The questions of a block.
+const counts: [u32; Group] = [
+  numbers = 4096,
+  long_numbers = 4096,
+  waves = 1024,
+  frames = 64,
+  grounds = 256,
+  rough_grounds = 256,
+  sights = 8,
+  poses = 256,
+  curves = 256,
+  hulls = 256,
+  lights = 16,
+  sprays = 64,
+  textures = 16,
+  scenes = 32,
+  crafts = 64,
+  shines = 256,
+  trails = 64,
+  rings = 64,
+  shadows = 32,
+  flights = 64,
+  steering = 64,
+  guns = 64,
+  shots = 64,
+  launchers = 64,
+  cameras = 32,
+  aims = 64,
+  paths = 64,
+  strolls = 64,
+  chases = 64,
+]
+
+const zero = Singles.zero
+const half: Singles.Single = Singles.of("0.5")
+
+positional fn mark(is: bool, bit: u32 in 0..8) -> u32 { return if is then 1u32 << bit else 0 }
+
+positional fn numbers(d: &Draws.Draw, to: &Texts.Writer) {
+  let a = Singles.Single(bits = Draws.any_single(&d, 0x3F800000))
+  let b = Singles.Single(bits = Draws.any_single(&d, a.bits))
+  let n = Draws.next(&d)
+  Draws.fold(&d, &to, a.bits)
+  Draws.fold(&d, &to, b.bits)
+  Draws.fold_single(&d, &to, a.plus(b))
+  Draws.fold_single(&d, &to, a.minus(b))
+  Draws.fold_single(&d, &to, a.times(b))
+  Draws.fold_single(&d, &to, a.over(b))
+  Draws.fold_single(&d, &to, a.root())
+  Draws.fold(
+    &d,
+    &to,
+    mark(a.less(b), 0) | mark(a.at_most(b), 1) | mark(a.above(b), 2) | mark(a.at_least(b), 3) | mark(a.same(b), 4),
+  )
+  Draws.fold_single(&d, &to, Singles.whole(wrap(n >> (n & 31))))
+  Draws.fold(&d, &to, wrap(a.cut()))
+  Draws.fold(&d, &to, wrap(Singles.whole(wrap(n)).times(Singles.of("0.0000152587890625")).cut()))
+}
+
+positional fn long_numbers(d: &Draws.Draw, to: &Texts.Writer) {
+  let a = Doubles.Double(bits = Draws.any_double(&d, Doubles.one.bits))
+  let b = Doubles.Double(bits = Draws.any_double(&d, a.bits))
+  let s = Singles.Single(bits = Draws.any_single(&d, a.shorter().bits))
+  Draws.fold_double(&d, &to, a.plus(b))
+  Draws.fold_double(&d, &to, a.minus(b))
+  Draws.fold_double(&d, &to, a.times(b))
+  Draws.fold_double(&d, &to, a.over(b))
+  Draws.fold(&d, &to, mark(a.less(b), 0) | mark(a.above(b), 1))
+  Draws.fold_single(&d, &to, a.shorter())
+  Draws.fold_double(&d, &to, Doubles.longer(s))
+  Draws.fold(&d, &to, wrap(a.cut()))
+  Draws.fold_double(&d, &to, Doubles.whole(wrap(Draws.next(&d))))
+}
+
+positional fn waves(d: &Draws.Draw, to: &Texts.Writer) {
+  let a = Singles.Single(bits = Draws.any_single(&d, 0x3F800000))
+  let b = Draws.within(&d, 4)
+  let c = Draws.within(&d, 16)
+  for x in stack([a, b, c]) {
+    Draws.fold_single(&d, &to, Waves.sine(x))
+    Draws.fold_single(&d, &to, Waves.cosine(x))
+  }
+}
+
+positional fn fold_frame(d: &Draws.Draw, to: &Texts.Writer, m: Frames.Frame, count: u32 in 0..=12) {
+  for i in 0..count { Draws.fold_single(&d, &to, m.m[i]) }
+}
+positional fn fold_quat(d: &Draws.Draw, to: &Texts.Writer, q: Frames.Quat) {
+  for i in 0..4 { Draws.fold_single(&d, &to, q.q[i]) }
+}
+
+positional fn frames(d: &Draws.Draw, to: &Texts.Writer) {
+  let p = Draws.point_within(&d, 9)
+  let q = Draws.point_within(&d, 9)
+  let r = Draws.point_within(&d, 0)
+  let e = Draws.point_within(&d, 8)
+  let g = Draws.point_within(&d, 8)
+  let t = Draws.within(&d, 0)
+  let angle = Draws.within(&d, 10)
+  let nowhere = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+  Draws.fold_single(&d, &to, Frames.arc_sine(r.x.times(Singles.of("1.0625"))))
+  Draws.fold_single(&d, &to, Frames.arc_cosine(r.y))
+  Draws.fold_single(&d, &to, Frames.bearing(p.x, p.y))
+  Draws.fold_single(&d, &to, Frames.bearing(r.x, r.y.times(Singles.of("0.001"))))
+  Draws.fold_single(&d, &to, Frames.rest_of(p.x, q.x))
+  let m = stack(Frames.Frame)
+  let n = stack(Frames.Frame)
+  let o = stack(Frames.Frame)
+  Frames.set_euler(&m, p, e)
+  fold_frame(&d, &to, m, 12)
+  Frames.set_euler(&n, nowhere, e)
+  fold_frame(&d, &to, n, 9)
+  Frames.set_euler(&n, nowhere, g)
+  fold_frame(&d, &to, n, 12)
+  n.m[9] = q.x
+  n.m[10] = q.y
+  n.m[11] = q.z
+  Frames.product(m, n, &o)
+  fold_frame(&d, &to, o, 12)
+  Draws.fold_point(&d, &to, Frames.moved(o, r))
+  Draws.fold_point(&d, &to, Frames.turned(o, q))
+  Frames.inverse(o, &n)
+  fold_frame(&d, &to, n, 12)
+  Draws.fold_point(&d, &to, Frames.Point(x = m.m[9], y = m.m[10], z = m.m[11]))
+  Draws.fold_point(&d, &to, Frames.euler_of(m))
+  Draws.fold_point(&d, &to, Frames.mixed_euler(e, g, t))
+  for axis in stack([Frames.Axis.x, .y, .z]) {
+    Frames.set_turn(&n, axis, angle)
+    fold_frame(&d, &to, n, 12)
+  }
+  Frames.turn_by(&m, .x, angle)
+  Frames.turn_by(&m, .y, e.x)
+  Frames.turn_by(&m, .z, e.y)
+  Frames.scale_by(&m, r.x, r.y, r.z)
+  fold_frame(&d, &to, m, 12)
+  let a = stack(Frames.Quat)
+  let b = stack(Frames.Quat)
+  let c = stack(Frames.Quat)
+  Frames.quat_around(p, angle, &a)
+  fold_quat(&d, &to, a)
+  Frames.quat_around(r, e.z, &b)
+  fold_quat(&d, &to, b)
+  Frames.quat_product(a, b, &c)
+  fold_quat(&d, &to, c)
+  Frames.set_quat(&n, c)
+  fold_frame(&d, &to, n, 12)
+  Frames.quat_of(n, &c)
+  fold_quat(&d, &to, c)
+  Draws.fold_point(&d, &to, Frames.quat_turned(a, q))
+  Frames.quat_mixed(a, b, t.times(half).plus(half), &c)
+  fold_quat(&d, &to, c)
+  Frames.quat_mixed(a, a, t, &c)
+  fold_quat(&d, &to, c)
+  for i in 0..4 { b.q[i] = a.q[i].negated() }
+  Frames.quat_mixed(a, b, t, &c)
+  fold_quat(&d, &to, c)
+  let place = Frames.scaled(r, Singles.of("100"))
+  n.m[9] = place.x
+  n.m[10] = place.y
+  n.m[11] = place.z
+  let fixed = stack([u16; 32])
+  Frames.write_fixed(n, &fixed)
+  for i in 0..32 { Draws.fold(&d, &to, fixed[i]) }
+  Draws.fold_single(&d, &to, Frames.length_of(p))
+  Draws.fold_single(&d, &to, Frames.dot(p, q))
+  Draws.fold_single(&d, &to, Frames.cross_flat(p, q))
+  let side = Frames.cross(p, q)
+  Draws.fold_point(&d, &to, side)
+  Draws.fold_point(&d, &to, Frames.unit(side))
+  let small = Frames.scaled(Frames.scaled(r, r.x), Singles.of("0.0001"))
+  Draws.fold_point(&d, &to, Frames.safe_unit(small))
+  Draws.fold_point(&d, &to, Frames.reached(p, t, q))
+  Draws.fold_point(&d, &to, Frames.mixed(p, q, t))
+}
+
+positional fn fold_hit(d: &Draws.Draw, to: &Texts.Writer, hit: Grounds.Hit) {
+  Draws.fold_point(&d, &to, hit.at)
+  Draws.fold_point(&d, &to, hit.normal)
+}
+
+positional fn grounds(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let two = Singles.of("2")
+  let kind = Draws.next(&d)
+  let hit = stack(Grounds.Hit)
+  var from = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+  from.x = Draws.within(&d, 6)
+  from.z = Draws.within(&d, 6)
+  if kind & 1 != 0 {
+    from.x = Singles.whole(from.x.times(two).cut()).times(half)
+    from.z = Singles.whole(from.z.times(two).cut()).times(half)
+  }
+  Draws.fold_single(&d, &to, Grounds.height_at(m, from.x, from.z, &hit))
+  fold_hit(&d, &to, hit)
+  from.y = hit.at.y.plus(Draws.within(&d, 3))
+  Draws.fold_single(&d, &to, Grounds.smooth_at(m, from.x, from.z, &hit))
+  fold_hit(&d, &to, hit)
+  let is_off_x = from.x.less(m.least_x) or from.x.at_least(m.greatest_x)
+  let is_off_z = from.z.less(m.least_z) or from.z.at_least(m.greatest_z)
+  let is_wet = Grounds.is_wet(m, if is_off_x then Singles.zero else from.x, if is_off_z then Singles.zero else from.z)
+  Draws.fold(&d, &to, mark(is_wet, 0))
+  var by = Draws.point_within(&d, if kind & 6 == 0 then 6 else 3)
+  by.y = by.y.times(Singles.of("0.25"))
+  if kind & 8 != 0 { by.x = Singles.zero }
+  if kind & 16 != 0 { by.z = Singles.zero }
+  let is = Grounds.is_between(m, from, by, &hit)
+  Draws.fold(&d, &to, mark(is, 0))
+  if is {
+    fold_hit(&d, &to, hit)
+    Draws.fold_single(&d, &to, hit.part)
+    Draws.fold_single(&d, &to, hit.far)
+  }
+}
+
+positional fn sights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, v: &Sights.View) {
+  for i in 0..Sights.side * Sights.side {
+    v.tops[i] = 0
+    v.bottoms[i] = 0
+  }
+  for i in 0..80 {
+    v.lefts[i] = 0
+    v.rights[i] = 0
+  }
+  let kind = Draws.next(&d)
+  var at = Draws.point_within(&d, 6)
+  at.y = at.y.times(Singles.of("0.25"))
+  var turn = Draws.point_within(&d, 8)
+  if kind & 3 != 0 {
+    turn.x = turn.x.times(Singles.of("0.125"))
+    turn.z = turn.z.times(Singles.of("0.0625"))
+  }
+  let degrees = Draws.within(&d, 4).plus(Singles.of("50"))
+  let reaches = Sights.Reach(
+    high = Singles.of("12"),
+    low = Singles.of("-4"),
+    near = Singles.of("16"),
+    far = if kind & 4 != 0 then Singles.of("24") else Singles.of("19.75"),
+  )
+  let frame = stack(Frames.Frame)
+  let bands = stack([zero, Singles.of("196"), Singles.of("144"), Singles.of("64"), Singles.of("36")])
+  for i in 0..3 {
+    Frames.set_euler(&frame, at, turn)
+    let reach = Sights.reach_at(reaches, at.y)
+    let how = stack(Sights.Detail(
+      wide = if kind & 8 != 0 then Singles.one else Singles.of("1.3176471"),
+      reach = reach,
+      bands = bands,
+      apart = Sights.apart_at(if kind & 16 != 0 then Singles.of("0.5") else Singles.one, reach),
+    ))
+    Draws.fold_single(&d, &to, Sights.end_of(reach))
+    Sights.look(&v, m, frame, degrees, how)
+    for k in 0..5 { Draws.fold_point(&d, &to, v.points[k]) }
+    Draws.fold_point(&d, &to, v.middle)
+    Draws.fold_single(&d, &to, v.far)
+    Draws.fold(&d, &to, wrap(v.column))
+    Draws.fold(&d, &to, wrap(v.row))
+    Draws.fold(&d, &to, wrap(v.columns))
+    Draws.fold(&d, &to, wrap(v.rows))
+    for row in 0..min(v.rows, 64) {
+      for column in 0..min(v.columns, 64) {
+        let top: u8 = wrap(v.tops[row * 64 + column])
+        let bottom: u8 = wrap(v.bottoms[row * 64 + column])
+        Draws.fold(&d, &to, u32(top) | (u32(bottom) << 8))
+      }
+    }
+    var n = v.first
+    while n != Sights.no_tile bound Sights.most else { } {
+      let t = &v.tiles[n] else { break }
+      let x: u16 = wrap(t.x)
+      let z: u16 = wrap(t.z)
+      Draws.fold(&d, &to, u32(t.column) | (u32(t.row) << 8) | mark(n == v.near, 7))
+      Draws.fold_single(&d, &to, t.far)
+      Draws.fold(&d, &to, u32(x) | (u32(z) << 16))
+      for k in 0..5 { Draws.fold(&d, &to, u32(t.steps[k]) | (u32(t.parts[k]) << 16)) }
+      n = t.behind
+    }
+    at = at.sum(Draws.point_within(&d, 1))
+    turn = turn.sum(Draws.point_within(&d, 2))
+  }
+}
+
+positional fn fold_pose(d: &Draws.Draw, to: &Texts.Writer, p: Poses.Pose) {
+  Draws.fold_point(&d, &to, p.at)
+  Draws.fold_point(&d, &to, p.ahead)
+  Draws.fold_point(&d, &to, p.up)
+}
+
+positional fn poses(d: &Draws.Draw, to: &Texts.Writer) {
+  let kind = Draws.next(&d)
+  let p = stack(Poses.Pose)
+  let m = stack(Frames.Frame)
+  let n = stack(Frames.Frame)
+  p.at = Draws.point_within(&d, 7)
+  p.ahead = Draws.point_within(&d, 0)
+  p.up = Draws.point_within(&d, 0)
+  if kind & 1 != 0 { p.ahead.x = p.ahead.x.times(Singles.of("0.0000003")) }
+  if kind & 2 != 0 { p.up.y = p.up.y.times(Singles.of("0.0000003")) }
+  if kind & 4 != 0 { p.ahead.z = zero }
+  let scale = Draws.point_within(&d, 3)
+  let angles = Draws.point_within(&d, 8)
+  Poses.write_frame(p, scale, &m)
+  fold_frame(&d, &to, m, 12)
+  Poses.write_frame(p, Frames.Point(x = scale.y, y = scale.y, z = scale.y), &n)
+  fold_frame(&d, &to, n, 12)
+  Draws.fold_point(&d, &to, Poses.angles_of(p))
+  let q = stack(Poses.Pose)
+  Poses.set_frame(&q, m)
+  fold_pose(&d, &to, q)
+  Poses.straighten_clean(&p)
+  fold_pose(&d, &to, p)
+  Draws.fold_point(&d, &to, Poses.angles_of(p))
+  Poses.set_angles(&p, angles)
+  fold_pose(&d, &to, p)
+  Draws.fold_point(&d, &to, Poses.angles_of(p))
+  let corner = Draws.point_within(&d, 2)
+  let size = Draws.point_within(&d, 3)
+  let at = Draws.point_within(&d, 2)
+  let in_all = Poses.is_in_box(at, corner, size, false)
+  Draws.fold(&d, &to, mark(in_all, 0) | mark(Poses.is_in_box(at, corner, size, true), 1))
+  // A box in front of a camera, or somewhere.
+  Frames.set_euler(&m, Draws.point_within(&d, 4), Draws.point_within(&d, 8))
+  Frames.set_euler(&n, Draws.point_within(&d, 4), Draws.point_within(&d, 8))
+  let low = Draws.point_within(&d, 3)
+  let high = Draws.point_within(&d, 3)
+  let near = Singles.of("0.25")
+  let sees = Sights.sees_box(m, near, n, low, high, false)
+  Draws.fold(&d, &to, mark(sees, 0) | mark(Sights.sees_box(m, near, n, low, high, true), 1))
+}
+
+positional fn curves(d: &Draws.Draw, to: &Texts.Writer) {
+  let kind = Draws.next(&d)
+  let c = stack(Curves.Curve)
+  c.count = 4 + kind % 13
+  let last = c.count - 3
+  let step = Singles.one.over(Singles.whole(last))
+  for i in 0..c.count { c.points[i] = Draws.point_within(&d, 6) }
+  for i in 0..c.count {
+    // From 0 to 1, evenly or not.
+    let by = Draws.within(&d, 0)
+    let even = Singles.whole(i).times(step)
+    c.times[i] = if kind & 0x100 != 0 and i != 0 and i < last then even.plus(by.times(step).times(Singles.of("0.45")))
+        else even
+  }
+  if kind & 0xE00 == 0 { c.points[2] = c.points[1] }
+  let offset = Draws.point_within(&d, 3)
+  var angles = Draws.point_within(&d, 7)
+  var t = Draws.within(&d, 0)
+  for i in 0..6 {
+    let part = if i == 0 then t else if i == 1 then c.times[(kind >> 16) % c.count] else t.size_of()
+    Draws.fold_point(&d, &to, Curves.place_at(c, part))
+    let look = Curves.look_along(c, offset, part, Singles.of("0.75"), angles)
+    angles = look.angles
+    Draws.fold_point(&d, &to, look.at)
+    Draws.fold_point(&d, &to, angles)
+    Draws.fold_single(&d, &to, Curves.eased(part))
+    t = Draws.within(&d, 0)
+  }
+  Draws.fold_single(&d, &to, Curves.eased(Draws.within(&d, 1)))
+}
+
+positional fn fold_met(d: &Draws.Draw, to: &Texts.Writer, is: bool, h: Hulls.Hit) {
+  Draws.fold(&d, &to, mark(is, 0))
+  if not is { return }
+  Draws.fold_point(&d, &to, h.at)
+  Draws.fold_point(&d, &to, h.normal)
+  Draws.fold_single(&d, &to, h.part)
+  Draws.fold_single(&d, &to, h.far)
+  Draws.fold_single(&d, &to, h.size)
+  Draws.fold(&d, &to, h.of)
+}
+
+positional fn hulls(d: &Draws.Draw, to: &Texts.Writer) {
+  let kind = Draws.next(&d)
+  let b = stack(Hulls.Body)
+  b.middle = Draws.point_within(&d, 0)
+  b.wide = Draws.within(&d, 7).size_of()
+  b.doubled = kind & 0x40 != 0
+  b.scaled_by = if kind & 0x400 != 0 then .y else if kind & 0x800 != 0 then .z else .x
+  // Parts that hang on others, turned freely, by quarters or not at all.
+  for i in 0..6u32 {
+    var turn = Draws.point_within(&d, 8)
+    let how = Draws.next(&d)
+    let at = Draws.point_within(&d, 1)
+    if how & 3 == 0 { turn = Frames.Point(x = zero, y = zero, z = zero) }
+    if how & 3 == 1 { turn = Frames.Point(x = zero, y = Singles.whole(i32((how >> 8) & 3) * 90), z = zero) }
+    Frames.set_euler(&b.parts[i].frame, at, turn)
+    let scale = Draws.point_within(&d, 1)
+    if how & 0x1C == 0 { Frames.scale_by(&b.parts[i].frame, scale.x, scale.y, scale.z) }
+    b.parts[i].within = if i == 0 then Hulls.no_part else u8((how >> 16) % i)
+  }
+  b.count = (kind >> 16) & 7
+  for i in 0..b.count {
+    let what = Draws.next(&d)
+    let low = Draws.point_within(&d, 1)
+    let high = Draws.point_within(&d, 1)
+    b.shapes[i].part = if what & 7 >= 6 then 0 else u8(what & 7)
+    if what & 0x100 != 0 {
+      b.shapes[i].kind = .cylinder
+      b.shapes[i].low = low
+      b.shapes[i].high = Frames.Point(x = high.x.size_of(), y = high.y.size_of(), z = zero)
+    } else {
+      b.shapes[i].kind = .box
+      b.shapes[i].low = Frames.Point(x = low.x, y = low.y, z = low.z)
+      let size = Frames.Point(x = high.x.size_of(), y = high.y.size_of(), z = high.z.size_of())
+      b.shapes[i].high = low.sum(size)
+    }
+  }
+  let hit = stack(Hulls.Hit)
+  for i in 0..8 {
+    let how = Draws.next(&d)
+    var from = Draws.point_within(&d, 3)
+    if how & 1 != 0 { from = Frames.scaled(from, Singles.of("0.25")) }
+    // Mostly toward the model, and often along an axis.
+    var by = Draws.point_within(&d, 1).difference(from)
+    if how & 6 == 0 { by = Draws.point_within(&d, 4) }
+    if how & 0x10 != 0 { by = Frames.scaled(by, Singles.of("2")) }
+    if how & 0x700 == 0 or how & 0x700 == 0x100 { by.x = zero }
+    if how & 0x700 == 0x200 or how & 0x700 == 0x100 { by.y = zero }
+    if how & 0x700 == 0x300 or how & 0x700 == 0 { by.z = zero }
+    let is = Hulls.meets_shape(b, from, by, &hit)
+    fold_met(&d, &to, is and b.count != 0, hit)
+    let is_all = Hulls.meets(b, from, by, &hit)
+    fold_met(&d, &to, is_all, hit)
+    Draws.fold_single(&d, &to, Hulls.part_to_ball(b, from, by))
+  }
+}
+
+positional fn lamp(d: &Draws.Draw, l: &Lights.Lamp, x: Singles.Single, z: Singles.Single) {
+  let two = Singles.of("2")
+  let by = Draws.point_within(&d, 3)
+  l.at = Frames.Point(x = x.times(two).plus(by.x), y = by.y, z = z.times(two).plus(by.z))
+  l.colour = Draws.point_within(&d, 8)
+  l.wide = Draws.within(&d, 4).size_of()
+  l.is_box = Draws.next(&d) & 7 == 0
+}
+
+positional fn lights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, n: &Lights.Night) {
+  let kind = Draws.next(&d)
+  Lights.clear(&n, if kind & 7 == 0 then 24 else 1024)
+  n.sky = Frames.scaled(Draws.point_within(&d, 6), Singles.of("1"))
+  n.sky = Frames.Point(x = n.sky.x.size_of(), y = n.sky.y.size_of(), z = n.sky.z.size_of())
+  n.sun = Draws.point_within(&d, 7)
+  n.sun_from = Frames.unit(Draws.point_within(&d, 0))
+  let column = Draws.next(&d) % Landscapes.wide
+  let row = Draws.next(&d) % Landscapes.deep
+  let x = Singles.whole(column)
+  let z = Singles.whole(row)
+  let own = stack([u32; 4])
+  let is_first = kind & 8 != 0
+  if is_first { hold(&n, column, row, kind, &own) }
+  let count = (kind >> 8) % 13
+  for i in 0..12 {
+    lamp(&d, &n.lamps[i], x, z)
+    Draws.fold(&d, &to, Lights.stand(&n, m, i, false))
+    if i < count { Draws.fold(&d, &to, Lights.stand(&n, m, i, true)) }
+  }
+  if not is_first { hold(&n, column, row, kind, &own) }
+  for i in 0..10 {
+    let g = &n.glows[i]
+    lamp(&d, &g.lamp, x, z)
+    let how = Draws.next(&d)
+    for k in 0..16 {
+      let c = Draws.next(&d)
+      for j in 0..3 { g.colours[k][j] = u8((c >> (j * 8)) & 255) }
+    }
+    g.changes = how & 1 != 0
+    g.ends = how & 6 == 0
+    g.first = u8((how >> 8) & 3)
+    g.last = u8(6 + ((how >> 10) & 7))
+    g.speed = Draws.within(&d, 2).size_of()
+    let at = g.lamp.at
+    let wide = g.lamp.wide
+    let colour = g.lamp.colour
+    Lights.begin(&g)
+    if not g.changes {
+      g.lamp.colour = Frames.Point(x = bytes_of(colour.x), y = bytes_of(colour.y), z = bytes_of(colour.z))
+    }
+    Lights.move_to(&n, m, i, at.sum(m.origin), wide)
+  }
+  let colours = stack([[u8; 3]; 25])
+  let heights = stack([i8; 25])
+  let dry = stack(Waters.Sea)
+  let is_out = stack([bool; 10])
+  for _ in 0..4 {
+    let time = Draws.within(&d, 1).size_of()
+    for i in 0..10 {
+      let by = Draws.point_within(&d, 1)
+      let how = Draws.next(&d)
+      if is_out[i] { continue }
+      if how & 1 != 0 {
+        let at = Frames.Point(x = x.plus(x).plus(by.x), y = by.y, z = z.plus(z).plus(by.z))
+        Lights.move_to(&n, m, i, at.sum(m.origin), by.x.size_of().plus(Singles.of("2")))
+      }
+      if not Lights.pass(&n, m, i, time) or how & 0xF00 == 0 {
+        Lights.go_out(&n, i)
+        is_out[i] = true
+      }
+      Draws.fold(&d, &to, mark(is_out[i], 0))
+    }
+    for i in 0..4 {
+      let fine: u8 in 0..=2 = u8(Draws.next(&d) % 3)
+      if own[i] >= Lights.tiles_most { continue }
+      Lights.paint(&n, m, dry, own[i], 0, fine, &colours, &heights)
+      let by: u32 = 1u32 << fine
+      for k in 0..25u32 {
+        if (k % 5) & (by - 1) != 0 or (k / 5) & (by - 1) != 0 { continue }
+        Draws.fold(&d, &to, u32(colours[k][0]) | (u32(colours[k][1]) << 8) | (u32(colours[k][2]) << 16))
+      }
+    }
+  }
+}
+positional fn bytes_of(x: Singles.Single) -> Singles.Single { return Singles.whole(x.cut() & 255) }
+
+// Four tiles close to each other, of which some can be one.
+positional fn hold(n: &Lights.Night, column: u32, row: u32, kind: u32, own: &[u32; 4]) {
+  for i in 0..4 {
+    let x = min(column + ((kind >> (16 + i * 2)) & 3), Landscapes.wide - 1)
+    let z = min(row + ((kind >> (24 + i * 2)) & 3), Landscapes.deep - 1)
+    own[i] = Lights.tile_at(&n, x, z, Landscapes.wide) else Lights.tiles_most
+  }
+}
+
+positional fn lens(d: &Draws.Draw, l: &Lenses.Lens, power: i32 in 0..=20) {
+  let at = Draws.point_within(&d, power)
+  let turn = Draws.point_within(&d, 8)
+  Frames.set_euler(&l.eye, at, turn)
+  l.degrees = Draws.within(&d, 4).plus(Singles.of("50"))
+  l.near = Singles.of("0.25")
+  l.far = Singles.of("32").plus(Draws.within(&d, 4))
+  // The picture has 320 by 240 points on a screen that is a little wider or narrower than that.
+  let screen = Singles.one.plus(Draws.within(&d, 0).times(Singles.of("0.25")))
+  l.wide = Singles.of("320").over(Singles.of("240")).times(Singles.of("240").over(Singles.of("320"))).times(screen)
+}
+
+positional fn low(n: i32) -> u32 { return u32(n & 0xFFFF) }
+
+positional fn sprays(d: &Draws.Draw, to: &Texts.Writer, p: &Sprays.Pool) {
+  let kind = Draws.next(&d)
+  let how = Draws.next(&d)
+  Sprays.clear(&p)
+  let dice = stack(Sprays.Dice)
+  dice.word = Draws.next(&d) | 1
+  for i in 0..256 {
+    p.pictures[i] = u16(i)
+    p.inks[i] = Draws.next(&d)
+  }
+  let s = stack(Sprays.Spray)
+  let m = stack(Frames.Frame)
+  s.radius = Draws.within(&d, 3).size_of()
+  s.at = Draws.point_within(&d, 3)
+  s.speed = Draws.point_within(&d, 2)
+  s.speed_varies = if kind & 1 != 0 then Draws.within(&d, 1).size_of() else zero
+  Frames.set_euler(&m, s.at, Draws.point_within(&d, 8))
+  s.ahead = Frames.Point(x = m.m[2], y = m.m[5], z = m.m[8])
+  s.side = Frames.Point(x = m.m[0], y = m.m[3], z = m.m[6])
+  s.wide = if kind & 2 != 0 then Draws.within(&d, 1).size_of() else zero
+  s.spread_ahead = if kind & 4 != 0 then i16(1 + (how & 255)) else 0
+  s.spread_side = if kind & 8 != 0 then i16(1 + ((how >> 8) & 255)) else 0
+  s.rate = Draws.within(&d, 6).size_of()
+  s.rate_varies = if kind & 0x10 != 0 then Draws.within(&d, 4).size_of() else zero
+  s.rate_falls = if kind & 0x20 != 0 then Draws.within(&d, 3) else zero
+  s.life = Draws.within(&d, 2).size_of()
+  s.life_varies = if kind & 0x40 != 0 then Draws.within(&d, 1).size_of() else zero
+  s.drag = if kind & 0x80 != 0 then Draws.within(&d, 0).times(half).size_of() else zero
+  s.pictures = 0
+  s.colours = 0
+  s.picture_count = u8((kind >> 8) & 15)
+  s.colour_count = u8((kind >> 12) & 15)
+  s.picture_speed = u16((how >> 16) & 0xFFF)
+  s.size_first = u16(1 + ((kind >> 16) & 255))
+  s.size_last = if kind & 0x1000000 != 0 then u16((kind >> 17) & 127) else 0
+  s.most = if kind & 0x6000000 != 0 then 0 else u16(1 + ((how >> 28) & 15))
+  s.ways = Sprays.Ways(u16(((kind >> 27) & 0x1B) | ((kind & 0x100) >> 3)))
+  Sprays.begin(&s)
+  s.force_count = (how >> 24) % 3
+  for i in 0..s.force_count {
+    let f = &s.forces[i]
+    let what = Draws.next(&d)
+    f.at = Draws.point_within(&d, 3)
+    f.pull = Draws.point_within(&d, 2)
+    f.square = Draws.within(&d, 8).size_of()
+    f.strong = Draws.within(&d, 4)
+    f.is_point = what & 1 != 0
+  }
+  var is_there = true
+  s.hangs = kind & 0x200 != 0
+  if s.hangs {
+    s.hangs_at = Draws.point_within(&d, 1)
+    s.follows = Draws.within(&d, 0)
+  }
+  let on = stack(Poses.Pose)
+  Poses.set_angles(&on, Draws.point_within(&d, 8))
+  on.at = s.at
+  let l = stack(Lenses.Lens)
+  for _ in 0..8 {
+    let time = Draws.within(&d, 0).times(half).size_of()
+    let what = Draws.next(&d)
+    lens(&d, &l, 3)
+    on.at = on.at.sum(Draws.point_within(&d, 1))
+    if what & 0x1F00 == 0 { is_there = false }
+    let lives = Sprays.pass(&s, &dice, time)
+    Draws.fold(&d, &to, mark(not lives, 0))
+    if not lives or what & 15 == 0 { break }
+    if what & 0x30 == 0 { let _ = Sprays.pass(&s, &dice, time) }
+    Sprays.move(&s, &p, &dice, on, is_there)
+    Draws.fold_point(&d, &to, s.at)
+    Draws.fold_single(&d, &to, s.rate)
+    Draws.fold_single(&d, &to, s.owed)
+    Draws.fold(&d, &to, mark(s.is_over, 0) | mark(Sprays.is_seen(s, l), 1) | (u32(p.free) << 16))
+    var i = s.first
+    for _ in 0..Sprays.grains_most {
+      let g = &p.grains[i] else { break }
+      Draws.fold(&d, &to, low(g.place[0]) | (low(g.place[1]) << 16))
+      Draws.fold(&d, &to, low(g.place[2]) | (u32(g.look) << 16))
+      Draws.fold(&d, &to, u32(g.material))
+      Draws.fold_single(&d, &to, g.size)
+      if g.look & 0x200 != 0 { Draws.fold(&d, &to, g.ink) }
+      i = g.behind
+    }
+  }
+  Sprays.end(&s, &p)
+  Draws.fold(&d, &to, u32(p.free))
+}
+
+// The words that the original writes for a look.
+positional fn fold_look(d: &Draws.Draw, to: &Texts.Writer, l: Looks.Look, s: Textures.Store, corners: u32, names_it: bool) {
+  Draws.fold(
+    &d,
+    &to,
+    corners | (if l.is_flat then 0x1000 else 0) | (if l.one_depth then 0 else 1) | (if l.has_fog then 0x10000 else 0),
+  )
+  let noise = u32(l.noise) | (u32(l.clear_noise) << 4)
+  Draws.fold(
+    &d,
+    &to,
+    (if l.is_flat then 0 else 0x80000) | (if l.is_smooth then 0x2000 else 0) | (if noise & 15 == 0 then 8 else u32(l.noise))
+        | (if noise >> 4 == 0 then 0x80 else noise & 0xF0),
+  )
+  let first: u32 = if l.is_cut and not l.is_seen_through then 0 else 0x2000
+  let second: u32 = if l.one_edge then 0 else 0x40
+  Draws.fold(&d, &to, first | second | ((u32(l.blends) | (if l.is_seen_through then 0x80 else 0)) << 16))
+  Draws.fold(
+    &d,
+    &to,
+    (if l.in_two_steps then 0x100000 else 0) | (if l.is_cut then 1 else 0) | (if l.one_depth then 8 else 0),
+  )
+  Draws.fold(&d, &to, u32(l.mixes))
+  if l.texture >= Textures.textures_most { return }
+  fold_texture(&d, &to, s.textures[l.texture])
+  if names_it { Draws.fold(&d, &to, u32(l.texture)) }
+}
+positional fn fold_texture(d: &Draws.Draw, to: &Texts.Writer, t: Textures.Texture) {
+  let is_index = t.form == .index4 or t.form == .index8
+  let more = (max(t.count, 1) - 1) & 7
+  Draws.fold(&d, &to, (if more != 0 then 0x10000 else 0) | (if is_index then 0x8000 else 0) | 1 | (more << 11))
+  let across = (max(t.wide, 1) - 1) << 9
+  let down = (max(t.deep, 1) - 1) << 9
+  Draws.fold(&d, &to, ((across >> 16) << 16) | (down >> 16))
+  Draws.fold(&d, &to, (across << 16) | (down & 0xFFFF))
+}
+
+// The ways to mix that take two steps, as `set_tables` has them.
+positional fn set_steps(a: &Looks.Air) {
+  for i in 0..128u32 { a.steps[i] = u8(1 + (((i * 7) >> 3) & 1)) }
+}
+
+/// What a texture of the questions is made of.
+export struct Paint { bytes: [u8; 65536] used: u32 in 0..=65536 }
+
+positional fn paint(p: &Paint, d: &Draws.Draw, count: u32, thins: bool) -> u32 {
+  let from = p.used
+  for i in 0..count {
+    let word = Draws.next(&d) & (if thins then 0x07070707 else 0xFFFFFFFF)
+    for k in 0..4u32 {
+      if let b = &p.bytes[p.used] { b = u8((word >> (k * 8)) & 255) }
+      p.used = min(p.used + 1, 65536)
+    }
+  }
+  return from
+}
+
+// A texture of any kind that the game uses.
+positional fn texture(d: &Draws.Draw, s: &Textures.Store, p: &Paint) -> u16 {
+  let kind = Draws.next(&d)
+  let how = Draws.next(&d)
+  var wide: u32 in 0..=64 = 4u32 << (kind & 3)
+  var deep: u32 in 0..=64 = 4u32 << ((kind >> 2) & 3)
+  let form = (kind >> 4) % 6
+  var marks: u32 = match (kind >> 8) % 3 { 0 { 0 } 1 { 0x8000 } else { 0x4000 } }
+  if form >= 4 and kind & 0x10000 != 0 { marks = 0x2000 }
+  marks = marks | ((kind >> 8) & 0x200) | ((kind >> 10) & 0x100) | ((kind >> 12) & 0x80) | ((kind >> 14) & 0x40)
+  var count: u32 in 0..=4 = 1
+  if form != 3 and kind & 0x600000 == 0 {
+    count = 1 + (how & 3)
+    for _ in 0..3 {
+      if wide >> (max(count, 1) - 1) < 2 or deep >> (max(count, 1) - 1) < 2 { count = max(count, 2) - 1 }
+    }
+  }
+  let data = stack(Textures.Data)
+  if count == 1 and form != 3 and marks & 0xC000 == 0 and kind & 0x1800000 == 0 {
+    marks = marks | (if kind & 0x2000000 != 0 then 0x800 else 0x400)
+    data.grey_down = (how >> 2) & 1
+  }
+  if count == 1 and kind & 0xC000000 == 0 {
+    if form != 3 or marks & 0xC000 != 0 { wide = max(wide, 4) - ((how >> 4) & 3) }
+    deep = max(deep, 4) - ((how >> 6) & 3)
+    marks = marks & 0xF03F
+  }
+  let words = (wide * deep + 32) * (if form == 3 then 4 else 2)
+  let is_double = marks & 0xC00 != 0
+  for k in 0..4 {
+    if k < count or (k == 1 and is_double) { data.pictures[k] = paint(&p, &d, (words + 3) / 4, (how >> 8) & 3 == 0) }
+  }
+  data.palette = p.used
+  if form < 2 { data.palette = paint(&p, &d, if form == 1 then 256 else 16, false) }
+  let key = if (how >> 10) & 3 == 0 then 0 else Draws.next(&d) & 0x07070707
+  data.key = [u8(key & 255), u8((key >> 8) & 255), u8((key >> 16) & 255)]
+  data.form = match form { 0 { .index4 } 1 { .index8 } 2 { .colour16 } 3 { .colour32 } 4 { .grey4 } else { .grey8 } }
+  data.marks = Textures.Marks(u16(marks))
+  data.wide = wide
+  data.deep = deep
+  data.count = count
+  return Textures.add(&s, data, p.bytes[..])
+}
+
+positional fn fold_level(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  s: Textures.Store,
+  t: Textures.Texture,
+  level: u32,
+) {
+  let is_grey = level >= t.count
+  let l = if is_grey then t.grey else t.levels[level & 3]
+  let wide = min(l.last + 1, 1024)
+  let deep = min(l.deep, 1024)
+  Draws.fold(&d, &to, wide | (deep << 8) | (l.halved << 16) | (l.halved << 20))
+  for y in -3..i32(deep) + 3 {
+    for x in -3..i32(wide) + 3 {
+      let c = if is_grey then Textures.grey_at(s, t, x, y) else Textures.colour_at(s, t, level & 3, x, y)
+      Draws.fold(&d, &to, c)
+    }
+  }
+}
+
+positional fn textures(d: &Draws.Draw, to: &Texts.Writer, s: &Textures.Store, p: &Paint) {
+  Textures.clear(&s)
+  p.used = 0
+  let which = texture(&d, &s, &p)
+  let kind = Draws.next(&d)
+  let air = stack(Looks.Air)
+  set_steps(&air)
+  air.has_fog = kind & 1 != 0
+  let t = &s.textures[which] else { return }
+  let turning = stack(Textures.Turning)
+  if t.form == .index4 or t.form == .index8 {
+    turning.first = wrap(t.inks + ((kind >> 8) & 7))
+    turning.count = 2 + ((kind >> 11) & 7)
+    Textures.set_speed(&turning, Draws.within(&d, 3).size_of())
+    turning.goes_up = kind & 0x4000 == 0
+  }
+  for round in 0..2u32 {
+    let object = kind & 0x2F0000 & ~(round << 16)
+    let sprite: Looks.Kind = if kind & 8 != 0 then .sprite else .surface
+    let look = Looks.look_of(s, air, which, Looks.Rules(object), sprite, round != 0)
+    fold_look(&d, &to, look, s, 0, false)
+    let is_double = t.marks & Textures.Marks(0xC00) != .none
+    for level in 0..(t.count + (if is_double then 1 else 0)) { fold_level(&d, &to, s, t, level) }
+    let time = Draws.within(&d, 0).size_of()
+    if turning.count != 0 { Textures.turn(&turning, &s, time) }
+  }
+  let wide = 4u32 << ((kind >> 20) & 3)
+  let deep = 4u32 << ((kind >> 22) & 3)
+  let from = paint(&p, &d, (wide * deep * 3 + 4 + 3) / 4, false)
+  let small = stack([u8; 1024])
+  Textures.halve(p.bytes[from..] else "", wide, deep, &small)
+  Draws.fold(&d, &to, (wide >> 1) | (deep << 15))
+  for i in 0..(wide * deep / 4) {
+    let b = small[i * 3..i * 3 + 3] else { break }
+    Draws.fold(&d, &to, u32(b[0]) | (u32(b[1]) << 8) | (u32(b[2]) << 16))
+  }
+}
+
+positional fn model_lamp(d: &Draws.Draw, l: &Scenes.Lamp) {
+  let kind = Draws.next(&d)
+  l.kind = match kind % 3 { 0 { .all } 1 { .way } else { .point } }
+  l.at = Draws.point_within(&d, 3)
+  l.ahead = Draws.point_within(&d, 0)
+  l.colour.x = Draws.within(&d, 0).size_of()
+  l.colour.y = Draws.within(&d, 0).size_of()
+  l.colour.z = Draws.within(&d, 0).size_of()
+  l.wide = if kind & 0x300 != 0 then Draws.within(&d, 3).size_of().plus(Singles.one) else zero
+}
+
+positional fn fine(x: Singles.Single) -> i16 { return wrap(x.times(Singles.of("256")).cut()) }
+// A point as it is, or as 16 bits have it.
+positional fn vector(d: &Draws.Draw, power: i32 in -1..=20, is_exact: bool) -> Frames.Point {
+  let v = Draws.point_within(&d, power)
+  if is_exact { return v }
+  let by: Singles.Single = Singles.of("0.00390625")
+  return Frames.Point(
+    x = Singles.whole(fine(v.x)).times(by),
+    y = Singles.whole(fine(v.y)).times(by),
+    z = Singles.whole(fine(v.z)).times(by),
+  )
+}
+
+positional fn rules(d: &Draws.Draw) -> u32 {
+  var r = Draws.next(&d) & 0x317F8003
+  let more = Draws.next(&d)
+  let first = more & 7
+  let second = (more >> 3) & 7
+  r = (r & 0xFE3FFFFF) | ((if first > 4 then 0 else first) << 22) | ((if second > 4 then 0 else second) << 25)
+  return if more & 0x100 != 0 then r & 0xFFEFFFFF else r
+}
+
+positional fn low_half(n: u32) -> i16 { return wrap(n) }
+positional fn short(x: Singles.Single) -> i16 { return wrap(x.times(Singles.of("4096")).cut()) }
+
+positional fn face(d: &Draws.Draw, f: &Scenes.Face) {
+  let how = Draws.next(&d)
+  var marks = Draws.next(&d) & 0xFE
+  let points = Draws.next(&d)
+  let normals = Draws.next(&d)
+  if how & 0xF000 == 0 { marks = marks | 0x100 }
+  f.side = Scenes.Side(u16(marks))
+  f.material = u16((how >> 4) & 7)
+  for k in 0..4u32 {
+    f.corners[k].point = u16(((points >> (k * 8)) & 255) % 12)
+    f.corners[k].normal = u16(((normals >> (k * 8)) & 255) % 8)
+    f.corners[k].ink = Draws.next(&d)
+  }
+  for k in 0..8 {
+    // Exact places on the texture come in 16 bits too in the end.
+    let at = if how & 1 != 0 then short(Draws.within(&d, 2)) else low_half(Draws.next(&d))
+    if k % 2 == 0 { f.corners[k / 2].across = at } else { f.corners[k / 2].down = at }
+  }
+}
+
+positional fn scene(d: &Draws.Draw, s: &Scenes.Scene, t: &Textures.Store, p: &Paint, a: &Looks.Air) {
+  Textures.clear(&t)
+  for i in 0..32768 { p.bytes[i] = 0 }
+  let kinds = stack([u32; 4])
+  let own = stack([u16; 4])
+  for i in 0..4 {
+    kinds[i] = Draws.next(&d)
+    own[i] = Textures.nothing
+  }
+  for i in 0..8 {
+    let how = Draws.next(&d)
+    let m = &s.materials[i]
+    m.soft = Draws.within(&d, 0).size_of().bits
+    m.lit = Draws.within(&d, 0).size_of().bits
+    m.shine = (if how & 0x300 != 0 then zero else Draws.within(&d, 0).size_of()).bits
+    m.sharp = u8(1 + ((how >> 16) & 63))
+    m.texture = Textures.nothing
+    if i != 0 and how & 7 < 2 { continue }
+    let which = (how >> 4) & 3
+    // A texture is there from the first material on that has it.
+    if own[which] == Textures.nothing { own[which] = plain_texture(&t, p, kinds[which]) }
+    m.texture = own[which]
+  }
+  s.first_lamp = 0
+  s.lamp_count = 3
+  for i in 0..3 { model_lamp(&d, &s.lamps[i]) }
+  var faces: u32 in 0..=1000 = 0
+  for i in 0..4u32 {
+    let how = Draws.next(&d)
+    let m = &s.meshes[i]
+    let r = rules(&d)
+    m.rules = Looks.Rules(r)
+    m.far = Draws.within(&d, 4)
+    m.points = i * 12
+    m.normals = i * 8
+    for k in 0..12 { s.points[i * 12 + k] = vector(&d, 2, r & 1 != 0) }
+    for k in 0..8 { s.normals[i * 8 + k] = vector(&d, 0, r & 2 != 0) }
+    m.faces = min(faces, 1000)
+    m.face_count = (how & 15) + ((how >> 4) & 15)
+    for _ in 0..m.face_count {
+      face(&d, &s.faces[faces])
+      faces = min(faces + 1, 1000)
+    }
+    m.lamps = 3 + i
+    m.lamp_count = if how & 0x300 != 0 then 0 else 1
+    model_lamp(&d, &s.lamps[3 + i])
+  }
+  var sprites: u32 in 0..64 = 0
+  for i in 0..2 {
+    let count = 1 + (Draws.next(&d) & 255) % 12
+    s.flocks[i].rules = Looks.Rules(rules(&d) & 0xFFD7FFFC)
+    s.flocks[i].first = sprites
+    s.flocks[i].count = count
+    for _ in 0..count {
+      picture(&d, s.materials, &s.sprites[sprites])
+      sprites = min(sprites + 1, 63)
+    }
+  }
+  s.root = Scenes.nothing
+  var things: u32 in 0..32 = 0
+  for i in 0..5u32 {
+    let how = Draws.next(&d)
+    let parent = (how & 255) % (i + 1)
+    let at = Draws.point_within(&d, 2)
+    let turn = Draws.point_within(&d, 8)
+    let scale = Draws.point_within(&d, 1)
+    Frames.set_euler(&s.nodes[i].frame, at, turn)
+    if how & 0x300 == 0 { Frames.scale_by(&s.nodes[i].frame, scale.x, scale.y, scale.z) }
+    s.nodes[i].child = Scenes.nothing
+    s.nodes[i].things = Scenes.nothing
+    if parent == i {
+      s.nodes[i].next = s.root
+      s.root = u16(i)
+    } else {
+      s.nodes[i].next = s.nodes[parent].child
+      s.nodes[parent].child = u16(i)
+    }
+    for k in 0..2u32 {
+      if (how >> (12 + k)) & 1 == 0 { continue }
+      s.things[things] = Scenes.Thing(what = .mesh, of = u16(((how >> (16 + k * 4)) & 15) % 3), next = s.nodes[i].things)
+      s.nodes[i].things = u16(things)
+      things = min(things + 1, 31)
+    }
+  }
+  for i in 0..3u32 {
+    let k = Draws.next(&d) % 5
+    s.things[things] = Scenes.Thing(
+      what = if i == 2 then .mesh else .flock,
+      of = if i == 2 then 3 else u16(i),
+      next = s.nodes[k].things,
+    )
+    s.nodes[k].things = u16(things)
+    things = min(things + 1, 31)
+  }
+}
+positional fn plain_texture(t: &Textures.Store, p: Paint, how: u32) -> u16 {
+  let form = (how & 255) % 6
+  let data = stack(Textures.Data)
+  data.form = match form { 0 { .index4 } 1 { .index8 } 2 { .colour16 } 3 { .colour32 } 4 { .grey4 } else { .grey8 } }
+  data.wide = 4u32 << ((how >> 8) & 3)
+  data.deep = 4u32 << ((how >> 10) & 3)
+  data.count = if form != 3 and how & 0x1000 != 0 then 2 else 1
+  var marks: u32 = match (how >> 16) % 3 { 0 { 0 } 1 { 0x8000 } else { 0x4000 } }
+  if form >= 4 and how & 0x2000 != 0 { marks = 0x2000 }
+  if data.count == 1 and form != 3 and marks & 0xC000 == 0 and how & 0x4000 != 0 { marks = marks | 0x400 }
+  data.marks = Textures.Marks(u16(marks))
+  return Textures.add(&t, data, p.bytes[..])
+}
+positional fn picture(d: &Draws.Draw, m: [Looks.Material; Looks.materials_most], s: &Scenes.Sprite) {
+  let how = Draws.next(&d)
+  let more = Draws.next(&d)
+  let at = Draws.point_within(&d, 3)
+  let ahead = Draws.point_within(&d, 0)
+  s.at = [fine(at.x), fine(at.y), fine(at.z)]
+  s.ahead = [fine(ahead.x), fine(ahead.y), fine(ahead.z)]
+  s.turn = Scenes.Turn(u16(how & (if how & 0x30000 != 0 then 0x1F00 else 0x1F03)))
+  if how & 0xC0000 == 0 { s.ahead = [0, 0, 0] }
+  let v = Draws.point_within(&d, 1)
+  s.degrees = v.x.times(Singles.of("64"))
+  s.wide = v.y.size_of()
+  s.high = v.z.size_of()
+  s.middle_x = u16((more >> 8) & 255)
+  s.middle_y = u16((more >> 16) & 255)
+  s.material = u16((how >> 24) & 7)
+  let texture = m[s.material].texture
+  if texture == Textures.nothing { s.material = 0 }
+  s.ink = Draws.next(&d)
+}
+
+// The other end first.
+positional fn turned_ink(c: u32) -> u32 {
+  return ((c & 255) << 24) | ((c & 0xFF00) << 8) | ((c >> 8) & 0xFF00) | (c >> 24)
+}
+
+positional fn fold_words(d: &Draws.Draw, to: &Texts.Writer, w: [u32; 16]) {
+  // Two numbers at a time, first what stands in front of the point of all and then what stands behind.
+  for i in 0..8 { Draws.fold(&d, &to, (w[i * 2] & 0xFFFF0000) | (w[i * 2 + 1] >> 16)) }
+  for i in 0..8 { Draws.fold(&d, &to, (w[i * 2] << 16) | (w[i * 2 + 1] & 0xFFFF)) }
+}
+
+positional fn scenes(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene, p: &Scenes.Picture, t: &Textures.Store, b: &Paint) {
+  let v = stack(Scenes.View)
+  lens(&d, &v.lens, 3)
+  v.projection = Lenses.projection_of(v.lens)
+  let kind = Draws.next(&d)
+  let air = stack(Looks.Air)
+  set_steps(&air)
+  air.has_fog = kind & 1 != 0
+  air.edges = u8(((kind >> 1) & 255) % 3)
+  let tint = Draws.next(&d) & 0xFFFFFF
+  let near = Draws.within(&d, 4).size_of()
+  let far = Draws.within(&d, 6).size_of()
+  scene(&d, &s, &t, &b, &air)
+  Scenes.draw(&p, s, t, air, v)
+  for i in 0..p.pass_count {
+    let pass = p.passes[i]
+    for k in 0..pass.count {
+      let it = pass.first + k
+      if it < Scenes.drawn_most { drawn(&d, &to, p, t, p.drawn[it], pass.frame, turned_ink(tint) & 0xFFFFFF00) }
+    }
+  }
+  let fog = Lenses.fog_of(v.projection, v.lens, near, far)
+  Draws.fold(&d, &to, wrap(fog.by))
+  Draws.fold(&d, &to, wrap(fog.from))
+  Draws.fold(&d, &to, turned_ink(tint) | 255)
+  let q = v.projection
+  fold_words(&d, &to, [wrap(q.x), 0, 0, 0, 0, wrap(q.y), 0, 0, 0, 0, wrap(q.z), 0x10000, 0, 0, wrap(q.offset), 0])
+  for i in 0..p.frame_count {
+    let w = stack([u32; 16])
+    for row in 0..3 {
+      for column in 0..3 { w[column * 4 + row] = p.frames[i].m[row * 3 + column].times(Singles.of("65536")).nearest() }
+      w[12 + row] = p.frames[i].m[9 + row].times(Singles.of("16777216")).nearest()
+    }
+    w[15] = 0x10000
+    fold_words(&d, &to, w)
+  }
+}
+
+positional fn drawn(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  p: Scenes.Picture,
+  t: Textures.Store,
+  it: Scenes.Drawn,
+  frame: u16,
+  tint: u32,
+) {
+  let l = p.looks[it.look] else { return }
+  Draws.fold(&d, &to, u32(it.count))
+  fold_look(&d, &to, l, t, (if it.is_smooth then 0x200 else 0) | (if it.is_two_sided then 0 else 0x2000), true)
+  Draws.fold(&d, &to, if frame == Scenes.no_frame then 0xFFFF else u32(frame) + 1)
+  if it.count == 1 {
+    Draws.fold(&d, &to, low(it.spots[0].at[0]) | (low(it.spots[0].at[1]) << 16))
+    Draws.fold(&d, &to, low(it.spots[0].at[2]))
+    Draws.fold(&d, &to, u32(it.mirrors))
+    Draws.fold(&d, &to, turned_ink(it.ink))
+    Draws.fold(&d, &to, tint)
+    Draws.fold(&d, &to, (it.wide << 16) | (it.high & 0xFFFF))
+    if l.texture >= Textures.textures_most { return }
+    Draws.fold(&d, &to, (t.textures[l.texture].wide << 21) | ((t.textures[l.texture].deep << 5) & 0xFFE0))
+    return
+  }
+  let is_picture = l.mixes & 0x100 != 0
+  Draws.fold(&d, &to, mark(it.has_ink, 0))
+  if it.has_ink { Draws.fold(&d, &to, if is_picture then turned_ink(it.ink) else it.ink) }
+  if l.one_depth { Draws.fold(&d, &to, it.far << 16) }
+  for i in 0..it.count {
+    Draws.fold(&d, &to, low(it.spots[i].at[0]) | (low(it.spots[i].at[1]) << 16))
+    Draws.fold(&d, &to, low(it.spots[i].at[2]))
+    if not is_picture { Draws.fold(&d, &to, it.spots[i].ink) }
+    // Of a square or a triangle with a texture. All others have no place on one.
+    if it.has_places { Draws.fold(&d, &to, low(it.spots[i].across) | (low(it.spots[i].down) << 16)) }
+  }
+}
+
+// Four faces, of which only the colours count.
+positional fn inks(d: &Draws.Draw, f: &[Scenes.Face]) {
+  for i in 0..4 {
+    let to = &f[i] else { return }
+    to.side = Scenes.Side(u16(Draws.next(&d) & 0x18))
+    for k in 0..4 { to.corners[k].ink = Draws.next(&d) }
+  }
+}
+positional fn fold_inks(d: &Draws.Draw, to: &Texts.Writer, f: Scenes.Face) {
+  let count = if f.side & .corner_inks == .none then 1 else if f.side & .square != .none then 4 else 3
+  for k in 0..count { Draws.fold(&d, &to, f.corners[k & 3].ink) }
+}
+
+positional fn crafts(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene, m: &Crafts.Model, own: &[Crafts.Craft; 3]) {
+  let kind = Draws.next(&d)
+  let count = 1 + (kind & 255) % 6
+  let turns = stack(Crafts.Turns)
+  turns.even = (kind >> 12) & 1
+  m.part_count = count
+  for i in 0..count {
+    let how = Draws.next(&d)
+    let at = Draws.point_within(&d, 1)
+    Frames.set_euler(&m.parts[i].frame, at, Draws.point_within(&d, 8))
+    m.parts[i].child = Crafts.nothing
+    m.parts[i].next = Crafts.nothing
+    m.parts[i].under = Crafts.nothing
+    if i != 0 {
+      let under = (how & 255) % i
+      m.parts[i].under = u8(under)
+      m.parts[i].next = m.parts[under].child
+      m.parts[under].child = u8(i)
+    }
+  }
+  m.level_count = 1 + ((kind >> 8) & 3)
+  for i in 0..m.level_count {
+    let how = Draws.next(&d)
+    var at: u32 in 0..64 = 0
+    var used: u32 = 0
+    for k in 0..count {
+      for _ in 0..((how >> (k * 3)) & 3) {
+        m.levels[i].meshes[at] = u16(((how >> 18) + at * 3) & 7)
+        at = min(at + 1, 63)
+        wrap(used += 1)
+      }
+      m.levels[i].meshes[at] = Scenes.nothing
+      at = min(at + 1, 63)
+    }
+    m.levels[i].count = used
+    if i == 0 { m.room = wrap(used + ((kind >> 16) & 7)) }
+  }
+  for i in 0..4 { m.far[i] = Draws.within(&d, 3).size_of().plus(Singles.whole(i * 4)) }
+  m.reach = Draws.within(&d, 0).size_of()
+  for i in 0..4 {
+    m.mounts[i].part = u8(Draws.next(&d) % count)
+    m.mounts[i].at = Draws.point_within(&d, 1)
+    m.mounts[i].ahead = Draws.point_within(&d, 0)
+    m.mounts[i].up = Draws.point_within(&d, 0)
+  }
+  for i in 0..3 { Crafts.begin(&own[i], m) }
+  let l = stack(Lenses.Lens)
+  lens(&d, &l, 3)
+  let on = stack(Poses.Pose)
+  for tick in 0..6u32 {
+    let used = stack(Crafts.Used)
+    s.root = Scenes.nothing
+    for i in 0..3 {
+      let how = Draws.next(&d)
+      Poses.set_angles(&on, Draws.point_within(&d, 8))
+      on.at = Draws.point_within(&d, 4)
+      let radius = Draws.within(&d, 1).size_of()
+      var is = false
+      if how & 3 != 0 {
+        is = Crafts.is_drawn(&own[i], m, l, on.at, radius, tick, &turns)
+      } else {
+        is = Crafts.stand_scaled(&own[i], m, l, on, radius, Draws.within(&d, 1).size_of())
+        fold_frame(&d, &to, own[i].frames[0], 12)
+      }
+      Draws.fold(&d, &to, mark(is, 0))
+      Draws.fold(&d, &to, own[i].level)
+      if not is { continue }
+      let was = s.root
+      let first = used.nodes
+      let _ = Crafts.put(&s, &used, own[i], m)
+      Draws.fold(&d, &to, mark(was == Scenes.nothing, 0))
+      for k in 0..count {
+        var t = s.nodes[first + k].things else Scenes.nothing
+        for _ in 0..8 {
+          if t >= Scenes.things_most { break }
+          Draws.fold(&d, &to, u32(s.things[t].of))
+          t = s.things[t].next
+        }
+        Draws.fold(&d, &to, 0xFFFF)
+      }
+    }
+    let k = Draws.next(&d) & 3
+    fold_pose(&d, &to, Crafts.mounted(own[tick % 3], m, k))
+  }
+  inks(&d, &s.faces[..])
+  let by = Draws.point_within(&d, 1)
+  for i in 0..4 {
+    for k in 0..4 { s.faces[i].corners[k].ink = Crafts.scaled_ink(s.faces[i].corners[k].ink, by) }
+    fold_inks(&d, &to, s.faces[i])
+  }
+}
+
+positional fn fold_places(d: &Draws.Draw, to: &Texts.Writer, f: Scenes.Face) {
+  for k in 0..(if f.side & .square != .none then 4 else 3) {
+    Draws.fold(&d, &to, low(f.corners[k].across) | (low(f.corners[k].down) << 16))
+  }
+}
+
+positional fn shines(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene) {
+  let kind = Draws.next(&d)
+  for k in 0..12 { s.points[k] = vector(&d, 1, false) }
+  for k in 0..8 { s.normals[k] = vector(&d, 0, false) }
+  for k in 0..6 { face(&d, &s.faces[k]) }
+  s.meshes[0].faces = 0
+  s.meshes[0].face_count = 6
+  s.meshes[0].points = 0
+  s.meshes[0].normals = 0
+  let at = Draws.point_within(&d, 2)
+  let frame = stack(Frames.Frame)
+  Frames.set_euler(&frame, at, Draws.point_within(&d, 8))
+  let eye = Draws.point_within(&d, 3)
+  Shines.map_canopy(&s, 0, frame, eye)
+  for k in 0..6 { fold_places(&d, &to, s.faces[k]) }
+  Shines.map_chrome(&s, 0, frame, eye)
+  for k in 0..6 { fold_places(&d, &to, s.faces[k]) }
+  let from = stack([Frames.Point; 16])
+  let flames = stack([Frames.Point; 16])
+  for i in 0..16 {
+    let z = if i == 15 then 0x100 else Draws.next(&d) % 20 + (if i > 9 then 12 else 0)
+    from[i].z = Singles.whole(i32(if i == 0 then z & 15 else z)).times(Singles.of("0.00390625"))
+    flames[i] = Frames.Point(x = zero, y = zero, z = zero)
+  }
+  let least = Draws.within(&d, 2).size_of()
+  let greatest = least.plus(Singles.one).plus(Draws.within(&d, 2).size_of())
+  let speed = Draws.within(&d, 4).size_of()
+  let dice = stack(Sprays.Dice)
+  dice.word = Draws.next(&d) | 1
+  Shines.flicker(&flames[..], from[..], Shines.flame_at(speed, least, greatest), &dice)
+  for i in 0..16 { Draws.fold(&d, &to, low(fine(flames[i].z))) }
+  for _ in 0..4 {
+    let how = Draws.next(&d)
+    let f = stack(Shines.Flare)
+    f.ink = Draws.next(&d)
+    f.is_wide = how & 0x40 != 0
+    f.phase = if how & 0x300 != 0 then .on else match (how >> 10) & 3 { 0 { .on } 1 { .fades } 2 { .off } else { .comes } }
+    f.steps = i16((how >> 16) & 255)
+    f.before = Draws.within(&d, 0)
+    let from_eye = Draws.point_within(&d, 3)
+    let ahead = Draws.point_within(&d, 0)
+    let on = stack(Poses.Pose)
+    on.at = Draws.point_within(&d, 3)
+    on.ahead = Draws.point_within(&d, 0)
+    let sprite = stack(Scenes.Sprite)
+    let is = Shines.look_at(f, on, from_eye, ahead, &sprite)
+    Draws.fold(&d, &to, mark(is, 0))
+    Draws.fold(&d, &to, sprite.ink)
+    if is {
+      Draws.fold_single(&d, &to, sprite.degrees)
+      Draws.fold(&d, &to, low(sprite.at[0]) | (low(sprite.at[1]) << 16))
+      Draws.fold(&d, &to, low(sprite.at[2]))
+    }
+  }
+}
+
+positional fn trails(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene) {
+  let kind = Draws.next(&d)
+  let t = stack(Shines.Trail)
+  let wide = Draws.within(&d, -1).size_of()
+  let offset = Draws.point_within(&d, 0)
+  let colours = stack([u32; 8])
+  for i in 0..8 { colours[i] = Draws.next(&d) }
+  let on = stack(Poses.Pose)
+  Poses.set_angles(&on, Draws.point_within(&d, 8))
+  on.at = Draws.point_within(&d, 3)
+  Shines.begin_trail(&t, wide, i32(1 + (kind & 63)), u8(colours[0] >> 24))
+  s.meshes[0].faces = 0
+  s.meshes[0].points = 0
+  for i in 0..7 {
+    for k in 0..4 { s.faces[i].corners[k].ink = colours[0] }
+  }
+  let l = stack(Lenses.Lens)
+  let m = stack(Frames.Frame)
+  var is_there = true
+  for _ in 0..14 {
+    let how = Draws.next(&d)
+    let time = Draws.within(&d, -1).size_of()
+    lens(&d, &l, 3)
+    let by = Draws.point_within(&d, if how & 0x1F0000 == 0 then 7 else 0)
+    if how & 0xF0 != 0 { on.at = on.at.sum(by) }
+    if how & 0xF00 == 0 { is_there = false }
+    if how & 0x7000 == 0 { t.fades = 0x80 }
+    let eye = Draws.point_within(&d, 3)
+    let lives = Shines.pass_trail(&t, time, is_there)
+    Draws.fold(&d, &to, mark(not lives, 0))
+    if not lives { break }
+    if how & 7 == 0 { continue }
+    if is_there {
+      Poses.write_frame(on, Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one), &m)
+      let at = Frames.moved(m, offset)
+      Shines.follow(&t, on.at, at, Shines.side_of(at, on.ahead, eye))
+    }
+    let is = Shines.is_trail_seen(&t, l)
+    Draws.fold(&d, &to, u32(t.count))
+    Draws.fold_single(&d, &to, t.owed)
+    Draws.fold_point(&d, &to, t.origin)
+    Draws.fold(&d, &to, mark(is, 0))
+    if not is { continue }
+    Shines.write_trail(t, &s, 0, if kind & 0x100 != 0 then colours[..] else colours[0..0])
+    Draws.fold(&d, &to, t.pieces)
+    for i in 0..t.pieces {
+      for k in 0..4 {
+        let at = s.points[s.faces[i].corners[k].point] else { break }
+        Draws.fold(&d, &to, low(fine(at.x)) | (low(fine(at.y)) << 16))
+        Draws.fold(&d, &to, low(fine(at.z)))
+        Draws.fold(&d, &to, low(s.faces[i].corners[k].down))
+        Draws.fold(&d, &to, s.faces[i].corners[k].ink)
+      }
+    }
+  }
+}
+
+positional fn rings(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene) {
+  let kind = Draws.next(&d)
+  inks(&d, &s.faces[..])
+  for i in 0..4 { s.faces[4 + i].side = s.faces[i].side }
+  let r = stack(Shines.Ring)
+  Poses.set_angles(&r.on, Draws.point_within(&d, 8))
+  r.on.at = Draws.point_within(&d, 3)
+  r.scale = Draws.point_within(&d, 1)
+  let ink = Draws.next(&d)
+  r.comes_back = kind & 0x100 != 0
+  let size = Draws.within(&d, 1).size_of()
+  let last = Draws.within(&d, 3).size_of()
+  Shines.begin_ring(&r, size, last, Singles.of("0.25").plus(Draws.within(&d, 1).size_of()))
+  let m = stack(Frames.Frame)
+  for _ in 0..8 {
+    let lives = Shines.pass_ring(&r, Draws.within(&d, -1).size_of())
+    Draws.fold(&d, &to, mark(not lives, 0))
+    if not lives { break }
+    let _ = Shines.write_ring(r, &m)
+    fold_frame(&d, &to, m, 12)
+    let tint = (ink & 0xFFFFFF) | (Shines.ring_clear(r) << 24)
+    for i in 0..4 {
+      Crafts.tint_face(&s.faces[4 + i], s.faces[i], tint)
+      fold_inks(&d, &to, s.faces[4 + i])
+    }
+    let steps = if kind & 3 == 2 then Singles.of("20") else Singles.of("6")
+    Draws.fold(&d, &to, if kind & 3 < 2 then 0 else Shines.film_at(r, steps))
+  }
+}
+
+positional fn shadows(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let hit = stack(Grounds.Hit)
+  let own = stack([Shadows.Shadow; 6])
+  let on = stack([Poses.Pose; 6])
+  let moves = stack([bool; 6])
+  let sun = Draws.point_within(&d, 0)
+  let dice = stack(Sprays.Dice)
+  dice.word = Draws.next(&d) | 1
+  let asked = stack(Shadows.Asked(tick = 0xFFFFFFFF, count = 0))
+  for i in 0..6 {
+    let how = Draws.next(&d)
+    let aside = if how & 1 != 0 then Draws.within(&d, 0) else zero
+    let ahead = if how & 2 != 0 then Draws.within(&d, 0) else zero
+    let wide = Draws.within(&d, 1).size_of()
+    Shadows.begin(&own[i], wide, Draws.within(&d, 1).size_of())
+    own[i].aside = aside
+    own[i].ahead = ahead
+    own[i].high = if how & 4 != 0 then Singles.of("2") else Singles.of("8")
+    own[i].most = if how & 8 != 0 then Singles.one else Singles.of("0.75")
+    Poses.set_angles(&on[i], Draws.point_within(&d, 8))
+    on[i].at = Draws.point_within(&d, 3)
+    let ground = Grounds.height_at(m, on[i].at.x, on[i].at.z, &hit)
+    on[i].at.y = ground.minus(Draws.within(&d, 2).size_of())
+    moves[i] = how & 0x30 != 0
+    if moves[i] { continue }
+    own[i].at = Frames.Point(x = on[i].at.x, y = ground, z = on[i].at.z)
+    Shadows.lay(&own[i], m, on[i])
+    for k in 0..9 { Draws.fold_point(&d, &to, own[i].spots[k]) }
+  }
+  let l = stack(Lenses.Lens)
+  lens(&d, &l, 3)
+  for tick in 0..10u32 {
+    var eye = Draws.point_within(&d, 4)
+    eye.y = Grounds.height_at(m, eye.x, eye.z, &hit).minus(Draws.within(&d, 2).size_of())
+    for i in 0..6 {
+      on[i].at = on[i].at.sum(Draws.point_within(&d, -1))
+      let is = Shadows.throw(&own[i], m, on[i], moves[i], sun, l, eye, tick, &asked, &dice)
+      Draws.fold(&d, &to, mark(is, 0))
+      Draws.fold(&d, &to, low(own[i].wait) | (low(own[i].shown) << 16))
+      if not is { continue }
+      Draws.fold(&d, &to, u32(own[i].clear))
+      Draws.fold_point(&d, &to, own[i].at)
+      for k in 0..9 { Draws.fold_point(&d, &to, own[i].spots[k]) }
+    }
+  }
+}
+
+// ---- Flight
+
+positional fn fold_points(d: &Draws.Draw, to: &Texts.Writer, p: [Frames.Point]) {
+  for x in p { Draws.fold_point(&d, &to, x) }
+}
+
+positional fn fold_flyer(d: &Draws.Draw, to: &Texts.Writer, f: Flights.Flyer) {
+  let angles = Frames.Point(x = f.yaw, y = f.pitch, z = f.roll)
+  let rates = Frames.Point(x = f.yaw_rate, y = f.pitch_rate, z = f.roll_rate)
+  fold_points(&d, &to, stack([f.on.at, f.on.ahead, f.on.up, f.way, angles, rates]))
+  fold_frame(&d, &to, f.frame, 12)
+  for x in stack([f.speed, f.health, f.grace, f.roll_kick, f.spin, f.pitch_kick]) { Draws.fold_single(&d, &to, x) }
+  Draws.fold(&d, &to, u32(u16(f.state)))
+  for x in stack([f.left, f.falls_left, f.high]) { Draws.fold_single(&d, &to, x) }
+  if f.has_under { fold_points(&d, &to, f.under[..]) }
+  Draws.fold_single(&d, &to, f.near_pitch)
+  Draws.fold_single(&d, &to, f.near_roll)
+  Draws.fold(&d, &to, mark(f.recovers, 0) | mark(f.shields, 1) | mark(f.scrapes, 2))
+  // The original has no word for [Flights.Did.flies_on].
+  Draws.fold(&d, &to, u32(u16(f.did) & 0xFFF) | (u32(f.force) << 16))
+  if f.did & .strikes != .none { Draws.fold(&d, &to, u32(f.struck) | (u32(f.harm) << 16)) }
+}
+
+positional fn size_within(d: &Draws.Draw, power: i32 in -2..=20) -> Singles.Single {
+  return Draws.within(&d, power).size_of()
+}
+
+// What stands about a place.
+positional fn things(d: &Draws.Draw, bodies: &[Hulls.Body; 3], near: Frames.Point) {
+  for i in 0..3 {
+    let what = Draws.next(&d)
+    let at = Draws.point_within(&d, 1)
+    let turn = Draws.point_within(&d, 8)
+    let low = Draws.point_within(&d, 0)
+    let high = Draws.point_within(&d, 1)
+    Frames.set_euler(&bodies[i].parts[0].frame, at.sum(near), turn)
+    bodies[i].wide = Singles.of("16")
+    bodies[i].keeps = false
+    bodies[i].count = 1
+    bodies[i].shapes[0].low = low
+    bodies[i].shapes[0].kind = .box
+    if what & 0x100 != 0 {
+      bodies[i].shapes[0].kind = .cylinder
+      bodies[i].shapes[0].high = Frames.Point(x = high.x.size_of(), y = high.y.size_of(), z = zero)
+    } else {
+      let size = Frames.Point(x = high.x.size_of(), y = high.y.size_of(), z = high.z.size_of())
+      bodies[i].shapes[0].high = low.sum(size)
+    }
+  }
+}
+positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let one = Singles.one
+  let kind = Draws.next(&d)
+  let f = stack(Flights.Flyer)
+  f.traits.make = Flights.Make(u8((kind & 255) % 9))
+  f.traits.health = Singles.of("40").plus(size_within(&d, 7))
+  f.health = if kind & 0x100 != 0 then size_within(&d, 6) else f.traits.health
+  f.grace = if kind & 0x600 == 0 then one else if kind & 0x600 == 0x200 then size_within(&d, 0) else zero
+  f.turn_scale = one.plus(size_within(&d, 0))
+  f.traits.bank_turn = one.plus(size_within(&d, 0))
+  f.traits.hover = size_within(&d, 3)
+  f.traits.roll_gain = Draws.within(&d, 5)
+  f.traits.pitch_gain = Draws.within(&d, 5)
+  f.yaw_gain = Draws.within(&d, 6)
+  f.traits.bank_most = Singles.of("30").plus(size_within(&d, 6))
+  f.traits.climb_most = if kind & 0x800 != 0 then Frames.half_turn else Singles.of("45")
+  f.traits.dead_x = Singles.of("0.1")
+  f.traits.dead_y = Singles.of("0.15")
+  f.traits.recovers = size_within(&d, 0)
+  f.traits.levels = size_within(&d, 1)
+  f.traits.roll_kick = size_within(&d, 4)
+  f.spin = size_within(&d, if kind & 0x300000 != 0 then 3 else 8)
+  f.traits.pitch_kick = size_within(&d, 4)
+  f.traits.pitch_kick_falls = size_within(&d, 3)
+  f.speed = size_within(&d, if kind & 0x1000 != 0 then 4 else 2)
+  f.state = match kind & 0xE000 {
+    0 { .falls }
+    0x2000 { .lies | .no_shadow | .hidden }
+    0x4000 { .flies | .fresh }
+    else { .flies }
+  }
+  f.left = size_within(&d, -1)
+  f.falls_left = size_within(&d, 0)
+  f.near_pitch = size_within(&d, 0)
+  f.near_roll = size_within(&d, 0)
+  f.shields = true
+
+  let b = stack(Flights.Bounds)
+  b.least_x = m.least_x.plus(size_within(&d, 4))
+  b.greatest_x = m.greatest_x.minus(size_within(&d, 4))
+  b.least_z = m.least_z.plus(size_within(&d, 4))
+  b.greatest_z = m.greatest_z.minus(size_within(&d, 4))
+  b.top = if kind & 0xC00000 != 0 then Singles.of("-15") else size_within(&d, 3).negated()
+  b.bottom = if kind & 0x10000 != 0 then Singles.of("15") else size_within(&d, 3)
+  b.is_space = kind & 0x60000 == 0
+  b.heals = kind & 0x80000 == 0
+  let how = Draws.next(&d)
+  var wishes: Flights.Wishes = .none
+  if how & 1 != 0 { wishes = wishes | .levels_pitch }
+  if how & 2 != 0 { wishes = wishes | .levels_roll }
+  if how & 4 != 0 { wishes = wishes | .inverted }
+  if how & 0x40 != 0 { wishes = wishes | .even_stick }
+  if how & 0x700 != 0 { wishes = wishes | .banks }
+  if how & 0x7000 == 0 { wishes = wishes | .unharmed }
+
+  let ground = stack(Grounds.Hit)
+  f.on.at.x = Draws.within(&d, 6)
+  f.on.at.z = Draws.within(&d, 6)
+  let clear = size_within(&d, if how & 0x10000 != 0 then 0 else 4)
+  f.on.at.y = Grounds.height_at(m, f.on.at.x, f.on.at.z, &ground).minus(clear)
+  var angles = Draws.point_within(&d, 8)
+  if how & 0x60000 != 0 {
+    angles.x = angles.x.times(Singles.of("0.125"))
+    angles.z = angles.z.times(Singles.of("0.125"))
+  }
+  Poses.set_angles(&f.on, angles)
+  Poses.write_frame(f.on, Frames.Point(x = one, y = one, z = one), &f.frame)
+  let turned = Frames.euler_of(f.frame)
+  f.yaw = turned.x
+  f.pitch = turned.y
+  f.roll = turned.z
+  f.way = f.on.ahead.scaled(f.speed)
+  let spots = stack([Poses.Pose; 5])
+  let offsets = stack([Frames.Point; 5])
+  for i in 0..5 {
+    offsets[i] = Draws.point_within(&d, -1)
+    spots[i].ahead = Draws.point_within(&d, 0)
+    spots[i].up = Draws.point_within(&d, 0)
+  }
+  let bodies = stack([Hulls.Body; 3])
+  let said = (how >> 20) & 7
+  let count = if said > 3 then 0 else said
+  things(&d, &bodies, f.on.at)
+  var lean = Draws.point_within(&d, 0)
+  for _ in 0..12 {
+    let now = Draws.next(&d)
+    let x = Draws.within(&d, 0)
+    if now & 3 == 0 { lean.x = if now & 0x10 != 0 then x else zero }
+    let y = Draws.within(&d, 0)
+    if now & 0xC == 0 { lean.y = if now & 0x20 != 0 then y else zero }
+    let mode = (now >> 12) & 3
+    let stick = Flights.Stick(
+      x = lean.x,
+      y = lean.y,
+      rolls = now & 0xC0 == 0,
+      holds = now & 0xF00 == 0,
+      wishes = wishes,
+      is_close = mode >= 2,
+      is_inside = mode == 3,
+    )
+    var time = Singles.of("0.033333335")
+    if now & 0xF0000 == 0 { time = zero } else if now & 0x70000 == 0x10000 { time = size_within(&d, -2) }
+    if now & 0x780000 == 0 { f.knock = Draws.point_within(&d, 5) }
+    let seed = Draws.next(&d) | 1
+    if now & 0x3000000 == 0 {
+      f.did = .none
+      f.force = Flights.no_force
+      let at = Draws.point_within(&d, 0).sum(f.on.at)
+      let harm = u16((now >> 26) & 31)
+      let from: Frames.Point? = if now & 0x80000000 != 0 then at else none
+      Flights.hurt(&f, m, wishes, harm, from)
+      if f.did & .begins_to_fall != .none { Flights.lean_over(&f, &stack(Sprays.Dice(word = seed))) }
+      fold_flyer(&d, &to, f)
+    }
+    for i in 0..5 { spots[i].at = f.on.at.sum(offsets[i]) }
+    Flights.fly(&f, stick, spots, m, &bodies, in_order[0..count], b, time)
+    if f.did & .begins_to_fall != .none { Flights.lean_over(&f, &stack(Sprays.Dice(word = seed))) }
+    fold_flyer(&d, &to, f)
+  }
+}
+
+positional fn joint(d: &Draws.Draw, j: &Crafts.Joint) {
+  j.has = Crafts.Has(u8(Draws.next(&d) & 15))
+  j.pivot = Draws.point_within(&d, 0)
+  j.size = Draws.point_within(&d, 1)
+  for i in 0..4 { j.turn.q[i] = Draws.within(&d, 0) }
+  j.place = Draws.point_within(&d, 0)
+}
+
+positional fn keys_of(how: u32) -> Helms.Keys {
+  var k: Helms.Keys = .none
+  if how & 3 == 0 { k = k | .brakes }
+  if how & 0xC != 0 { k = k | .thrusts }
+  if how & 0x30 == 0 { k = k | .left_brake }
+  if how & 0xC0 == 0 { k = k | .right_brake }
+  if how & 0xF00 == 0 { k = k | .special }
+  if how & 0x7000 == 0 { k = k | .rolls }
+  if how & 0x38000 == 0 { k = k | .holds }
+  return k
+}
+
+positional fn fold_traits(d: &Draws.Draw, to: &Texts.Writer, t: Flights.Traits) {
+  for x in stack([
+    t.health, t.faster, t.slower, t.bank_turn, t.hover, t.roll_gain, t.pitch_gain, t.bank_most, t.climb_most, t.dead_x,
+    t.dead_y, t.recovers, t.levels, t.roll_kick, t.pitch_kick, t.pitch_kick_falls
+  ]) { Draws.fold_single(&d, &to, x) }
+}
+
+positional fn steering(d: &Draws.Draw, to: &Texts.Writer) {
+  let nowhere = Frames.Point(x = zero, y = zero, z = zero)
+  let kind = Draws.next(&d)
+  let make = Flights.Make(u8((kind & 255) % 9))
+  let joints = stack([Crafts.Joint; 4])
+  for i in 0..4 { joint(&d, &joints[i]) }
+  let f = stack(Flights.Flyer)
+  let h = stack(Helms.Helm)
+  h.tows = make == .speeder and kind & 0x400 != 0
+  Helms.begin(&f, &h, make, kind & 0x800 != 0, kind & 0x100 != 0, kind & 0x200 != 0)
+  f.force = Flights.no_force
+  fold_traits(&d, &to, f.traits)
+  fold_flyer(&d, &to, f)
+  Draws.fold(&d, &to, mark(Helms.banks(make), 0))
+  var keys: Helms.Keys = .none
+  var held = zero
+  var stick = zero
+  let part = stack(Frames.Frame)
+  let flaps = stack([Frames.Frame; 4])
+  for _ in 0..48 {
+    let how = Draws.next(&d)
+    let time = if how >> 28 == 0 then size_within(&d, -2) else Singles.of("0.033333335")
+    if how & 0x1C0000 == 0 { keys = keys_of(Draws.next(&d)) }
+    if how & 0xE00000 == 0 { stick = Draws.within(&d, 0) }
+    if how & 0x7000000 == 0 { Frames.set_euler(&f.frame, nowhere, Draws.point_within(&d, 8)) }
+    if make == .speeder and how & 0x3FF == 0 { h.tows = not h.tows }
+    held = if keys & .thrusts != .none then held.plus(time) else zero
+    f.state = if how & 0x3C00 == 0 then .falls else .flies
+    Helms.steer(&f, &h, keys, held, stick, time)
+    let moves = Helms.move_flaps(f, &h, keys, stick)
+    for x in stack([
+      f.speed, f.wanted, f.yaw_gain, f.turn_scale, h.burst, Helms.distance(make), Helms.stretch(f, h)
+    ]) { Draws.fold_single(&d, &to, x) }
+    match make {
+      xwing {
+        Draws.fold_single(&d, &to, h.fold)
+        Draws.fold(&d, &to, mark(h.folded, 0))
+        Draws.fold_single(&d, &to, h.scale)
+        for i in 0..2 {
+          Frames.set_euler(&part, nowhere, Frames.Point(x = zero, y = zero, z = h.parts[i]))
+          fold_frame(&d, &to, part, 9)
+        }
+      }
+      awing {
+        for i in 0..4 {
+          if moves { Crafts.bend(&flaps[i], joints[i], none, h.parts[i / 2], none, false) }
+          fold_frame(&d, &to, flaps[i], 12)
+        }
+      }
+      vwing, naboo {
+        for i in 0..2 {
+          Crafts.bend(&part, joints[i], h.parts[i], none, none, make == .naboo)
+          fold_frame(&d, &to, part, 12)
+        }
+      }
+      speeder {
+        Draws.fold_single(&d, &to, h.brakes[0])
+        Draws.fold_single(&d, &to, h.brakes[1])
+        for i in 0..4 {
+          Crafts.bend(&part, joints[i], h.parts[i], none, none, true)
+          fold_frame(&d, &to, part, 12)
+        }
+      }
+      ywing, falcon, tie, t16 { }
+    }
+    Helms.pass_trail(&h, time)
+    Draws.fold(&d, &to, u32(u8(h.trail_wanted)) | (u32(u8(h.trail)) << 8))
+    Draws.fold_single(&d, &to, h.trail_left)
+  }
+}
+
+positional fn pose(d: &Draws.Draw, p: &Poses.Pose, power: i32 in -2..=20) {
+  Poses.set_angles(&p, Draws.point_within(&d, 8))
+  p.at = Draws.point_within(&d, power)
+}
+
+positional fn marks(d: &Draws.Draw, own: &[Guns.Mark; 6], near: Frames.Point?) {
+  for i in 0..6 {
+    let how = Draws.next(&d)
+    var at = Draws.point_within(&d, 3)
+    let turn = Draws.point_within(&d, 8)
+    let middle = Draws.point_within(&d, 0)
+    if let n = near { at = at.sum(n) }
+    let frame = stack(Frames.Frame)
+    Frames.set_euler(&frame, at, turn)
+    own[i].id = u16(300 + i)
+    own[i].is_hidden = how & 7 == 0
+    own[i].at = if how & 0x18 != 0 then Frames.moved(frame, middle) else at
+    own[i].way = Draws.point_within(&d, 3)
+  }
+}
+
+positional fn fold_target(d: &Draws.Draw, to: &Texts.Writer, g: Guns.Guns) {
+  Draws.fold(&d, &to, u32(g.target))
+  if g.target != Guns.no_one { Draws.fold_point(&d, &to, g.at) }
+}
+
+positional fn guns(d: &Draws.Draw, to: &Texts.Writer) {
+  let kind = Draws.next(&d)
+  let make = Flights.Make(u8((kind & 255) % 9))
+  let joints = stack([Crafts.Joint; 6])
+  for i in 0..6 { joint(&d, &joints[i]) }
+  let f = stack(Flights.Flyer)
+  let h = stack(Helms.Helm)
+  Helms.begin(&f, &h, make, false, false, false)
+  let g = stack(Guns.Guns)
+  let kit = stack(Guns.Kit)
+  for i in 0..4 { kit.seats[i] = Draws.point_within(&d, -1) }
+  kit.turret_seat = Draws.point_within(&d, -1)
+  kit.sight_seat = Draws.within(&d, 0)
+  for i in 0..2 {
+    let at = Draws.point_within(&d, 0)
+    Frames.set_euler(&kit.bases[i], at, Draws.point_within(&d, 8))
+    kit.pivots[i] = Draws.point_within(&d, -1)
+  }
+  let targets = stack([Guns.Mark; 6])
+  marks(&d, &targets, none)
+  let volley = stack(Guns.Volley)
+  let part = stack(Frames.Frame)
+  let scale = stack(Frames.Frame)
+  let size: Singles.Single = Singles.of("0.021875")
+  var pressed: Guns.Triggers = .none
+  for _ in 0..40 {
+    let how = Draws.next(&d)
+    let time = if how >> 28 == 0 then size_within(&d, -2) else Singles.of("0.033333335")
+    var now = pressed & .fires
+    if how & 7 == 0 {
+      now = if how & 0x18 != 0 then .fires else .none
+      if how & 0x60 == 0 { now = now | .changes }
+    }
+    pressed = now
+    if how & 0x380 == 0 {
+      pose(&d, &f.on, 2)
+      marks(&d, &targets, none)
+    }
+    if how & 0xC00 == 0 {
+      for i in 0..4 { pose(&d, &kit.barrels[i], 2) }
+      pose(&d, &kit.turret, 2)
+    }
+    Poses.write_frame(f.on, Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one), &f.frame)
+    Frames.set_scale(&scale, size, size, size)
+    Frames.product(f.frame, scale, &kit.shown)
+    f.state = if how & 0xF000 == 0 then .falls else .flies
+    if make == .xwing and how & 0x1C0000 == 0 { h.folded = not h.folded }
+    let is_inside = (how >> 16) & 3 == 3
+    let has_hand = Guns.update(&g, f, h, kit, pressed, targets, is_inside, time, &volley)
+    Draws.fold(&d, &to, volley.count)
+    for i in 0..volley.count {
+      let shot = volley.shots[i]
+      fold_pose(&d, &to, shot.on)
+      Draws.fold_single(&d, &to, shot.speed)
+      Draws.fold(&d, &to, if shot.is_green then 2 else 0)
+    }
+    Draws.fold_single(&d, &to, g.left)
+    Draws.fold(&d, &to, g.gun)
+    Draws.fold(&d, &to, g.mode)
+    Draws.fold(&d, &to, mark(has_hand, 0))
+    let a = g.turrets[0]
+    let b = g.turrets[1]
+    match make {
+      ywing {
+        Draws.fold(&d, &to, u32(g.target))
+        Draws.fold_single(&d, &to, a.yaw_to)
+        Draws.fold_single(&d, &to, a.yaw)
+        Crafts.bend(&part, joints[0], a.pitch, a.yaw, none, false)
+        fold_frame(&d, &to, part, 12)
+      }
+      awing {
+        Draws.fold(&d, &to, u32(g.target))
+        for x in stack([a.pitch, a.pitch_to, g.sides[0], g.sides[1]]) { Draws.fold_single(&d, &to, x) }
+        for i in 4..6 {
+          Crafts.bend(&part, joints[i], a.pitch, none, none, false)
+          fold_frame(&d, &to, part, 12)
+        }
+      }
+      vwing {
+        Draws.fold_single(&d, &to, g.spin)
+        Draws.fold_single(&d, &to, g.heat)
+        Draws.fold(&d, &to, mark(g.is_hot, 0) | mark(g.waits, 1) | (u32(g.fired) << 2))
+        fold_target(&d, &to, g)
+      }
+      falcon {
+        Draws.fold(&d, &to, u32(a.target) | (u32(b.target) << 16))
+        for x in stack([a.yaw_to, b.yaw_to, a.yaw, b.yaw, a.pitch_to, b.pitch_to, a.pitch, b.pitch]) {
+          Draws.fold_single(&d, &to, x)
+        }
+        for i in 0..4 {
+          let t = g.turrets[i / 2]
+          let angle = if i == 3 then t.pitch.negated() else t.pitch
+          if i & 1 == 0 {
+            Crafts.bend(&part, joints[i], none, t.yaw, none, false)
+          } else {
+            Crafts.bend(&part, joints[i], angle, none, none, false)
+          }
+          fold_frame(&d, &to, part, 12)
+        }
+      }
+      xwing, speeder, tie, naboo { fold_target(&d, &to, g) }
+      t16 { }
+    }
+  }
+}
+
+const shot_kinds: [Shots.Kind; 16] = [
+  .laser, .homing, .green, .walker, .tie, .heavy, .trooper, .ion,
+  .bomb, .dropped, .missile, .chaser, .torpedo, .cluster, .missile, .cluster,
+]
+
+const in_order: [u8; 3] = [0, 1, 2]
+positional fn shots(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let kind = Draws.next(&d)
+  let order = stack(Shots.Order)
+  order.kind = shot_kinds[kind & 15]
+  order.id = 50
+  order.is_own = kind & 0x10 != 0
+  order.owner = if order.is_own then 5 else if kind & 0x20 != 0 then 100 else Shots.no_one
+  order.is_lit = kind & 0x1000 != 0 and kind & 0x3C0 != 0
+  order.harm = u16(kind >> 16)
+  order.turn = ((kind >> 10) & 3) % 3
+  order.ball = size_within(&d, 0)
+  order.on.at.x = Draws.within(&d, 5)
+  order.on.at.z = Draws.within(&d, 5)
+  let ground = Grounds.height_at(m, order.on.at.x, order.on.at.z, &stack(Grounds.Hit))
+  order.on.at.y = ground.minus(size_within(&d, 2))
+  Poses.set_angles(&order.on, Draws.point_within(&d, 8))
+  order.way = Draws.point_within(&d, 2)
+  let size = Draws.point_within(&d, 2)
+  order.size = Frames.Point(x = size.x.size_of(), y = size.y.size_of(), z = size.z.size_of())
+  order.speed = size_within(&d, 4)
+  order.strength = size_within(&d, 1)
+  let bodies = stack([Hulls.Body; 3])
+  let ids = stack([100u16, 101, 102])
+  things(&d, &bodies, order.on.at.sum(order.on.ahead.scaled(Singles.of("2"))))
+  let targets = stack([Guns.Mark; 6])
+  marks(&d, &targets, order.on.at.sum(order.on.ahead.scaled(Singles.of("14"))))
+  let s = stack(Shots.Shot)
+  Shots.begin(&s, order)
+  let how = Draws.next(&d)
+  let is_missile = Shots.is_missile(order.kind)
+  let is_bomb = Shots.is_bomb(order.kind)
+  let aimed = (how & 7) % 6
+  var has_target = false
+  if is_missile {
+    let a = stack(Shots.Aim)
+    a.pause = if how & 8 != 0 then size_within(&d, -2) else zero
+    a.life = if how & 0x30 != 0 then size_within(&d, 1) else zero
+    a.most = if how & 0x40 != 0 then size_within(&d, 4) else zero
+    a.turn_rate = size_within(&d, 4)
+    a.shuns_ground = how & 0x80 != 0
+    if how & 0x300 != 0 {
+      Shots.send_missile(&s, a)
+      has_target = true
+    }
+  } else if not is_bomb {
+    let turn_rate = size_within(&d, 3)
+    let cone = if how & 0x38 != 0 then size_within(&d, 7) else zero
+    if how & 0xC00 != 0 {
+      Shots.send_laser(&s, turn_rate, cone)
+      has_target = true
+    }
+    let far = if how & 0x1000 != 0 then size_within(&d, 4) else zero
+    let reach: Shots.Reach = match ((how >> 13) & 3) % 3 { 0 { .as_ever } 1 { .goes_off } else { .passes } }
+    if how & 0x18000 != 0 { Shots.stretch(&s, far, reach) }
+  }
+  if how & 0x60000 == 0 { Shots.strengthen(&s, size_within(&d, 3)) }
+  for i in 0u32..64 {
+    let now = Draws.next(&d)
+    let time = if now & 7 == 0 then size_within(&d, -2) else Singles.of("0.033333335")
+    if now & 0x3F00 == 0 { has_target = false }
+    let at: Frames.Point? = if has_target then targets[aimed].at else none
+    Shots.meet(&s, m, at, &bodies, in_order, ids[..], i + (kind >> 28), time)
+    let met = s.met
+    let where = s.where
+    let harm = s.harm
+    if s.did & .ends == .none { Shots.go(&s, m, at, met != Shots.no_one and now & 8 != 0, time) }
+    let ends = s.did & .ends != .none
+    let bursts = s.did & .bursts != .none
+    Draws.fold(&d, &to, mark(ends, 0))
+    Draws.fold(&d, &to, mark(bursts, 0))
+    if bursts or s.did & .lands != .none { Draws.fold_point(&d, &to, s.where) }
+    var count: u32 = if met == Shots.no_one then 0 else 1
+    if is_bomb and ends {
+      for k in 0..3 {
+        if ids[k] != met and Shots.harm_near(s, bodies[k]) != none { count += 1 }
+      }
+    }
+    Draws.fold(&d, &to, count)
+    if met != Shots.no_one {
+      Draws.fold(&d, &to, u32(met))
+      Draws.fold(&d, &to, u32(harm))
+      Draws.fold_point(&d, &to, where)
+    }
+    if is_bomb and ends {
+      for k in 0..3 {
+        if ids[k] == met { continue }
+        if let more = Shots.harm_near(s, bodies[k]) {
+          Draws.fold(&d, &to, u32(ids[k]))
+          Draws.fold(&d, &to, u32(more))
+          Draws.fold_point(&d, &to, Frames.Point(x = zero, y = zero, z = zero))
+        }
+      }
+    }
+    if s.did & .splits != .none {
+      let parts = stack(Shots.Parts)
+      Shots.split(s, targets, &parts)
+      Draws.fold(&d, &to, 7)
+      for k in 0..7 {
+        Draws.fold_point(&d, &to, parts.on[k].at)
+        Draws.fold_point(&d, &to, parts.on[k].ahead)
+        Draws.fold_point(&d, &to, parts.on[k].up)
+        Draws.fold(&d, &to, if parts.has_targets then u32(parts.targets[k]) else 0xFFFF)
+      }
+    } else {
+      Draws.fold(&d, &to, 0)
+    }
+    if ends { break }
+    if is_bomb {
+      fold_points(&d, &to, stack([s.on.at, s.tails[0], s.tails[1], s.way]))
+      Draws.fold(&d, &to, u32(s.harm))
+      continue
+    }
+    fold_pose(&d, &to, s.on)
+    Draws.fold_point(&d, &to, s.way)
+    Draws.fold_point(&d, &to, s.size)
+    Draws.fold_single(&d, &to, s.age)
+    Draws.fold(&d, &to, u32(s.harm))
+    if is_missile {
+      let is_burnt = mark(s.state & .burnt != .none, 0)
+      let shuns = mark(s.state & .shuns_ground != .none, 1)
+      Draws.fold(&d, &to, is_burnt | shuns | mark(s.state & .homes != .none, 2))
+      Draws.fold_single(&d, &to, s.speed)
+      Draws.fold_single(&d, &to, s.gain)
+    } else {
+      Draws.fold(&d, &to, mark(s.state & .homes != .none, 0))
+      Draws.fold(&d, &to, mark(s.is_lit, 0))
+    }
+  }
+}
+
+const launcher_kinds: [Launchers.Kind; 8] = [
+  .charge, .missile, .homing_missile, .bomb, .torpedo, .cluster, .homing_torpedo, .homing_cluster,
+]
+
+positional fn launchers(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let kind = Draws.next(&d)
+  let type = launcher_kinds[kind & 7]
+  let f = stack(Flights.Flyer)
+  f.traits.make = if kind & 8 != 0 then .xwing else .ywing
+  let is_inside = (kind >> 4) & 3 == 3
+  let loads = stack([Launchers.Load; 10])
+  for i in 0..10 {
+    loads[i].speed = size_within(&d, 3)
+    loads[i].strength = size_within(&d, 3)
+    loads[i].most = size_within(&d, 3)
+    loads[i].turn_rate = size_within(&d, 3)
+  }
+  let seat = Draws.point_within(&d, -1)
+  let l = stack(Launchers.Launcher)
+  let count = u8((kind >> 8) & 3)
+  Launchers.begin(&l, type, if count == 0 then Launchers.endless else count, kind & 0x40 != 0, false)
+  let targets = stack([Guns.Mark; 6])
+  let mount = stack(Poses.Pose)
+  let bay = stack(Poses.Pose)
+  var held = false
+  var folds = false
+  for tick in 0..60 {
+    let how = Draws.next(&d)
+    let usual = Singles.of(if kind & 0x400 != 0 then "0.1" else "0.033333335")
+    let time = if how >> 28 == 0 then size_within(&d, -1) else usual
+    if how & 7 == 0 { held = not held }
+    if how & 0xF8 == 0 { folds = not folds }
+    let is_folded = folds and f.traits.make == .xwing
+    if tick == 0 or how & 0xF00 == 0 {
+      f.on.at.x = Draws.within(&d, 5)
+      f.on.at.z = Draws.within(&d, 5)
+      let ground = Grounds.height_at(m, f.on.at.x, f.on.at.z, &stack(Grounds.Hit))
+      f.on.at.y = ground.minus(size_within(&d, 3))
+      var angles = Draws.point_within(&d, 8)
+      angles.x = angles.x.times(Singles.of("0.0625"))
+      angles.z = angles.z.times(Singles.of("0.25"))
+      Poses.set_angles(&f.on, angles)
+      if how & 0x3000 != 0 {
+        f.on.up = Frames.Point(x = f.on.up.x.negated(), y = f.on.up.y.size_of(), z = f.on.up.z.negated())
+      }
+      f.way = Draws.point_within(&d, 2)
+      marks(&d, &targets, none)
+      for i in 0..6 {
+        let far = Singles.of("2").plus(size_within(&d, 4))
+        targets[i].at = Frames.reached(f.on.at, far, f.on.ahead).sum(Draws.point_within(&d, -1))
+      }
+      pose(&d, &mount, 2)
+      pose(&d, &bay, 2)
+      mount.at = mount.at.sum(f.on.at)
+      bay.at = f.on.at
+    }
+    var now_at: Frames.Point? = none
+    if how & 0x1F0000 != 0 {
+      for t in targets { if t.id == l.target { now_at = t.at } }
+    }
+    Launchers.update(&l, f, held, is_folded, bay.at, targets, now_at, m, time)
+    let fires = l.did & .fires != .none
+    Draws.fold(&d, &to, mark(fires, 0))
+    Draws.fold(&d, &to, mark(l.did & .refuses != .none, 0))
+    Draws.fold(&d, &to, u32(u8(l.state)))
+    Draws.fold(&d, &to, u32(l.left))
+    Draws.fold(&d, &to, u32(l.shown))
+    Draws.fold_single(&d, &to, l.timer)
+    Draws.fold_single(&d, &to, l.power)
+    Draws.fold(&d, &to, mark(l.is_locked, 0))
+    if l.state == .aims and Launchers.way_of(type) == .looks {
+      Draws.fold(&d, &to, u32(l.target))
+      Draws.fold_single(&d, &to, l.look_left)
+    }
+    if l.is_locked { Draws.fold_point(&d, &to, l.at) }
+    if type == .bomb and l.state != .rests {
+      Draws.fold(&d, &to, mark(l.has_spot, 0))
+      if l.has_spot { Draws.fold_point(&d, &to, l.at) }
+    }
+    if type == .charge { Draws.fold_single(&d, &to, l.charge) }
+    if fires {
+      let order = stack(Shots.Order)
+      let aim = stack(Shots.Aim)
+      let by: Frames.Point? = if is_inside and f.traits.make == .ywing then seat else none
+      let has_aim = Launchers.load(&l, f, if type == .bomb then bay else mount, loads, by, &order, &aim)
+      Draws.fold(&d, &to, 1)
+      fold_pose(&d, &to, order.on)
+      Draws.fold_single(&d, &to, order.speed)
+      Draws.fold(&d, &to, u32(u8(order.kind)))
+      Draws.fold_single(&d, &to, order.strength)
+      Draws.fold_point(&d, &to, order.size)
+      Draws.fold(&d, &to, mark(order.is_lit, 0))
+      if type == .bomb { Draws.fold_point(&d, &to, order.way) }
+      Draws.fold(&d, &to, mark(has_aim, 0))
+      if has_aim and type != .homing_cluster {
+        Draws.fold(&d, &to, u32(l.target))
+        Draws.fold_single(&d, &to, aim.pause)
+        Draws.fold_single(&d, &to, aim.life)
+        Draws.fold_single(&d, &to, aim.most)
+        Draws.fold_single(&d, &to, aim.turn_rate)
+        Draws.fold(&d, &to, mark(aim.shuns_ground, 0))
+      }
+    }
+    let turned = stack(Frames.Frame)
+    let own = stack(Frames.Frame)
+    let both = stack(Frames.Frame)
+    let into = stack(Frames.Frame)
+    let aside = Draws.point_within(&d, if how & 0x600000 != 0 then 3 else 6)
+    Frames.set_euler(&turned, Frames.Point(x = zero, y = zero, z = zero), aside)
+    Poses.write_frame(f.on, Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one), &own)
+    Frames.product(own, turned, &both)
+    Frames.inverse(both, &into)
+    var x = zero
+    var y = zero
+    var shows = false
+    if now_at != none or l.state != .aims {
+      if let at = Launchers.locked_place(&l, into, Singles.of("45")) {
+        x = at.x.times(Singles.of("160"))
+        y = at.y.times(Singles.of("120"))
+        shows = true
+      }
+    }
+    Draws.fold(&d, &to, mark(l.is_locked, 0))
+    Draws.fold(&d, &to, mark(shows, 0))
+    Draws.fold_single(&d, &to, x)
+    Draws.fold_single(&d, &to, y)
+  }
+}
+
+struct Usual { mode: Cameras.Mode kind: Cameras.Kind state: Cameras.State }
+const usual_cameras: [Usual; 6] = [
+  Usual(mode = .inside, kind = .rides, state = .none),
+  Usual(mode = .behind, kind = .follows, state = .none),
+  Usual(mode = .near, kind = .follows, state = .none),
+  Usual(mode = .near, kind = .follows, state = .none),
+  Usual(mode = .near, kind = .follows, state = .level | .keeps_behind),
+  Usual(mode = .free, kind = .turns, state = .seeks),
+]
+const other_modes: [Cameras.Mode; 8] = [.near, .behind, .circles, .free, .free, .near, .behind, .free]
+const other_kinds: [Cameras.Kind; 8] = [.rides, .turns, .turns, .fixed, .follows, .turns, .follows, .turns]
+const camera_states: [Cameras.State; 8] = [
+  .none, .level, .keeps_behind, .seeks, .flat, .seeks | .keeps_behind, .none, .stays,
+]
+const camera_buttons: [Cameras.Button; 8] = [.none, .next, .next, .outside, .first, .second, .third, .next]
+
+positional fn watch_craft(w: &Cameras.Watched, on: Poses.Pose) {
+  Poses.write_frame(on, Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one), &w.frame)
+  w.angles = Frames.euler_of(w.frame)
+}
+
+positional fn cameras(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let one = Singles.one
+  let kind = Draws.next(&d)
+  let c = stack(Cameras.Cameras)
+  let w = stack(Cameras.Watched)
+  c.view.width = if kind & 0x100 != 0 then 320 else 448
+  c.view.height = if kind & 0x200 != 0 then 240 else 360
+  c.view.degrees = Singles.of("45").plus(size_within(&d, 5))
+  c.view.near = Singles.of("0.1171875")
+  w.is_space = kind & 0x1C00 == 0
+  w.make = Flights.Make(u8((kind & 255) % 9))
+  c.chosen = ((kind >> 13) & 7) % 5
+  w.state = .flies
+  if kind & 0x10000 != 0 { w.stick.wishes = .banks }
+  w.is_level = kind & 0x60000 == 0
+  w.looks_back = kind & 0x80000 != 0
+  w.looks_down = kind & 0x300000 == 0
+  c.limits.yaw = size_within(&d, 7)
+  c.limits.least = size_within(&d, 6).negated()
+  c.limits.most = size_within(&d, 6)
+  let setups = stack([Cameras.Setup; 6])
+  for i in 0..6 {
+    let how = Draws.next(&d)
+    let s = &setups[i]
+    s.mode = usual_cameras[i].mode
+    s.kind = usual_cameras[i].kind
+    s.state = usual_cameras[i].state
+    if how & 7 == 0 {
+      s.mode = other_modes[(how >> 3) & 7]
+      s.kind = other_kinds[(how >> 3) & 7]
+    }
+    if how & 0xC0 == 0 { s.state = camera_states[(how >> 8) & 7] }
+    // The one in the cockpit looks at nothing that it could stay behind.
+    if s.mode == .inside { s.state = s.state & ~.keeps_behind }
+    s.speed = one.plus(size_within(&d, 3))
+    s.at = Draws.point_within(&d, 2)
+    s.angles = Draws.point_within(&d, 2)
+    s.offset = Draws.point_within(&d, 3)
+    s.aim = Draws.point_within(&d, 3)
+    let none_at = Frames.Point(x = zero, y = zero, z = zero)
+    if how & 0x800 != 0 { s.at = none_at }
+    if how & 0x3000 != 0 {
+      s.offset.x = zero
+      s.aim.x = zero
+    }
+    if how & 0xC000 != 0 { s.angles = none_at }
+    if s.kind == .rides and how & 0x10000 != 0 { s.offset = none_at }
+  }
+  let on = stack(Poses.Pose)
+  on.at.x = Draws.within(&d, 5)
+  on.at.z = Draws.within(&d, 5)
+  let ground = Grounds.height_at(m, on.at.x, on.at.z, &stack(Grounds.Hit))
+  on.at.y = ground.minus(size_within(&d, if kind & 0x400000 != 0 then 0 else 3))
+  var angles = Draws.point_within(&d, 8)
+  angles.y = angles.y.times(Singles.of("0.125"))
+  angles.z = angles.z.times(Singles.of("0.25"))
+  var rates = Draws.point_within(&d, 3)
+  let speed = size_within(&d, 3)
+  let bodies = stack([Hulls.Body; 3])
+  things(&d, &bodies, on.at)
+  Poses.set_angles(&on, angles)
+  watch_craft(&w, on)
+  Cameras.begin(&c, setups, w, m)
+  let usual = Singles.of(if kind & 0x800000 != 0 then "0.1" else "0.033333335")
+  for tick in 0..80 {
+    let how = Draws.next(&d)
+    let time = if how >> 28 == 0 then size_within(&d, -2) else usual
+    on.at = Frames.reached(on.at, speed.times(time), on.ahead)
+    let x = Draws.within(&d, 0)
+    let y = Draws.within(&d, 0)
+    if how & 7 == 0 {
+      rates.x = x.times(Singles.of("16"))
+      rates.y = y.times(Singles.of("4"))
+      rates.z = x.times(Singles.of("32"))
+    }
+    angles = angles.sum(rates)
+    Poses.set_angles(&on, angles)
+    watch_craft(&w, on)
+    if how & 0x18 == 0 and (tick & 1 != 0 or kind & 0x1000000 == 0) {
+      w.stick.rolls = how & 0x20 != 0
+      w.stick.holds = how & 0x40 != 0
+      w.stick.is_close = how & 0x80 != 0
+      w.stick.x = if how & 0x100 != 0 then x else zero
+      w.stick.y = if how & 0x200 != 0 then y else zero
+    }
+    w.state = match how & 0xF00000 { 0 { .flies | .turns_back } 0x100000 { .falls } else { .flies } }
+    let far = size_within(&d, 2)
+    let near = size_within(&d, 2)
+    let scale = size_within(&d, 1)
+    Cameras.set_distance(&c, w, far, near, scale, not w.stick.is_close, time)
+    let dice = stack(Sprays.Dice(word = how | 1))
+    if how & 0x1F000000 == 0 and tick > 8 {
+      if how & 0x800 != 0 {
+        Cameras.watch_burst(&c, w, m, &dice)
+      } else {
+        Cameras.watch_fall(&c, w, speed, m, &dice)
+      }
+      w.is_dying = how & 0x3000 == 0
+    }
+    if how & 0x1C00 == 0 {
+      Cameras.press(&c, w, m, camera_buttons[(how >> 13) & 7], kind & 0x1C00 == 0x400)
+    }
+    if how & 0x70000 == 0 { things(&d, &bodies, c.all[c.now].at) }
+    Cameras.update(&c, w, m, &bodies, in_order[..], time)
+    Draws.fold(&d, &to, c.now)
+    Draws.fold(&d, &to, c.chosen)
+    for i in 0..10 {
+      let it = &c.all[i]
+      Draws.fold(&d, &to, u32(u16(it.state)))
+      if it.state & .on == .none { continue }
+      Draws.fold_point(&d, &to, it.at)
+      Draws.fold_point(&d, &to, it.angles)
+      fold_frame(&d, &to, it.frame, 12)
+      for n in stack([it.speed, it.far, it.yaw, it.pitch, it.rolling, it.hidden_for]) { Draws.fold_single(&d, &to, n) }
+    }
+  }
+}
+
+const aim_lists: [Aims.Lists; 9] = [
+  .rebel_air, .player, .empire_air, .empire_buildings, .empire_ground, .rebel_buildings, .rebel_ground, .rebel_marked,
+  .empire_marked,
+]
+
+positional fn aims(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let kind = Draws.next(&d)
+  let side: Aims.Side = if (kind >> 14) & 1 != 0 then .empire else .rebels
+  let own: u16 = if kind & 0x8000 != 0 then 100 else 5
+  let on = stack(Poses.Pose)
+  on.at.x = Draws.within(&d, 5)
+  on.at.z = Draws.within(&d, 5)
+  let ground = Grounds.height_at(m, on.at.x, on.at.z, &stack(Grounds.Hit))
+  on.at.y = ground.minus(size_within(&d, 2))
+  var angles = Draws.point_within(&d, 8)
+  angles.y = angles.y.times(Singles.of("0.0625"))
+  Poses.set_angles(&on, angles)
+  let dice = stack(Sprays.Dice(word = Draws.next(&d) | 1))
+  let t = stack(Aims.Target)
+  let cone = size_within(&d, 7)
+  let far = size_within(&d, 6)
+  let player_cone = size_within(&d, 7)
+  Aims.begin_target(&t, cone, far, player_cone, size_within(&d, 6), &dice)
+  if (kind >> 16) & 7 == 0 { t.first = Aims.Goal(u8(((kind >> 19) & 15) % 11)) }
+  if (kind >> 23) & 7 == 0 { t.second = Aims.Goal(u8(((kind >> 26) & 15) % 11)) }
+  let g = stack(Aims.Gun)
+  let period = size_within(&d, 2)
+  let rests = size_within(&d, 2)
+  let count = size_within(&d, 3)
+  let varies = size_within(&d, 0)
+  let shot_speed = size_within(&d, 4)
+  let shot_far = size_within(&d, 6)
+  let spread = size_within(&d, 6)
+  Aims.begin_gun(
+    &g, period, if kind >> 30 != 0 then rests else zero, count, if kind & 0x100 != 0 then varies else zero, shot_speed,
+    shot_far, spread,
+  )
+  let bodies = stack([Hulls.Body; 3])
+  let ids = stack([100u16, 101, 102])
+  things(&d, &bodies, on.at)
+  let others = stack([Aims.Other; 8])
+  let sides = stack([Aims.Side; 3])
+  let chances = Aims.Chances(also = i32(kind & 127), first = i32((kind >> 7) & 127))
+  let wobble = stack(Aims.Spread)
+  for tick in 0..24 {
+    let how = Draws.next(&d)
+    let time = if how & 7 == 0 then size_within(&d, 0) else Singles.of("0.25")
+    if tick == 0 or how & 0x38 == 0 {
+      for i in 0..8 {
+        let what = Draws.next(&d)
+        let o = &others[i]
+        o.id = u16(200 + i)
+        o.is_dead = what & 15 == 0
+        o.side = Aims.Side(u8(if what & 0x100 != 0 then (what >> 6) & 3 else 3 - ((what >> 4) & 3)))
+        o.on.at = Draws.point_within(&d, 3).sum(on.at)
+        o.way = Draws.point_within(&d, 3)
+        let middle = Draws.point_within(&d, 0).sum(o.on.at)
+        o.middle = if what & 0x200 != 0 then middle else o.on.at
+        o.lists = .none
+        for k in 0..9 {
+          if (if k == 1 then i == 3 else (what >> (10 + k)) & 1 != 0) { o.lists = o.lists | aim_lists[k] }
+        }
+      }
+      for i in 0..3 { sides[i] = Aims.Side(u8(3 - (Draws.next(&d) & 3))) }
+    }
+    let first = Aims.Goal(u8(((how >> 6) & 15) % 11))
+    let second = Aims.Goal(u8(((how >> 10) & 15) % 11))
+    t.told = if how & 0x60000 == 0 then u16(200 + ((how >> 14) & 7)) else Aims.no_one
+    Aims.look(&t, on, side, first, second, others, chances, &dice, time)
+    Draws.fold(&d, &to, u32(t.id))
+    Draws.fold_single(&d, &to, t.left)
+    Draws.fold(&d, &to, mark(t.is_idle, 0) | mark(t.had_player, 1))
+    let there: u32? = Aims.still(&t, others)
+    Draws.fold(&d, &to, mark(there != none, 0))
+    Draws.fold(&d, &to, u32(t.id))
+    var is_seen = false
+    if let i = there { if i < 8 { is_seen = Aims.sees_near(on, others[i].on.at, t.far, t.least) } }
+    Draws.fold(&d, &to, mark(is_seen, 0))
+    let more = (how >> 20) & 3
+    let delay = size_within(&d, -1)
+    var fired: u32 = 0
+    if let part = Aims.pull(&g, time) {
+      fired = u32(part) + 1
+      if u32(part) < more { Aims.follow_up(&g, delay) }
+      Aims.finish(&g, &dice)
+    }
+    Draws.fold(&d, &to, fired)
+    Draws.fold_single(&d, &to, g.left)
+    Draws.fold_single(&d, &to, g.delay)
+    Draws.fold(&d, &to, wrap(g.shot))
+    Draws.fold(&d, &to, mark(g.is_armed, 0))
+    Draws.fold(&d, &to, u32(g.part))
+    let aim = stack(Poses.Pose)
+    aim = on
+    if (how >> 22) & 1 == 0 and g.spread != 0 { wobble = Aims.throw_spread(g, &dice) }
+    Aims.spread_out(g, &aim, wobble)
+    Draws.fold_point(&d, &to, aim.ahead)
+    Draws.fold_point(&d, &to, aim.up)
+    if let i = there {
+      let speed = size_within(&d, 4)
+      let most = size_within(&d, 6)
+      Aims.turn_toward(&aim, others[min(i, 7)], if how & 0x800000 != 0 then speed else zero, most)
+      Draws.fold_point(&d, &to, aim.ahead)
+      Draws.fold_point(&d, &to, aim.up)
+    }
+    Draws.fold(&d, &to, mark(Aims.is_free(&g, t, aim, own, side, bodies[..], stack([0u8, 1, 2]), ids[..], sides[..], m), 0))
+    Draws.fold(&d, &to, mark(g.is_blocked, 0))
+    Draws.fold_single(&d, &to, g.free)
+  }
+}
+
+const happenings: [Paths.What; 8] = [.note, .speed, .swing, .leave, .target, .wait, .nose, .tell]
+const note_kinds: [u32; 8] = [0, 0, 0, 0, 4, 1, 0, 7]
+
+positional fn draw_path(d: &Draws.Draw, m: Grounds.Map, p: &Paths.Path) {
+  let how = Draws.next(&d)
+  p.curve.count = 4 + (how & 255) % 9
+  let last = p.curve.count - 3
+  for k in 0..p.curve.count { p.curve.points[k] = Draws.point_within(&d, 3) }
+  for k in 0..p.curve.count { p.curve.times[k] = Singles.whole(k).times(Singles.one.over(Singles.whole(last))) }
+  p.at.x = Draws.within(&d, 4)
+  p.at.z = Draws.within(&d, 4)
+  p.at.y = Grounds.height_at(m, p.at.x, p.at.z, &stack(Grounds.Hit)).minus(size_within(&d, 2))
+  p.long = half.plus(size_within(&d, 4))
+  p.is_backward = (how >> 8) & 1 != 0
+  p.end_counter = u8((how >> 9) & 3)
+  p.end_by = i32((how >> 11) & 3) - 1
+  p.end_flag = u8((how >> 13) & 3)
+  p.end_to = u8((how >> 15) & 1)
+  for k in 0..8 {
+    let b = Draws.next(&d)
+    p.branches[k].choice = Paths.Choice(u8(b & 7))
+    p.branches[k].a = i32((b >> 3) & 3)
+    p.branches[k].b = i32((b >> 5) & 3)
+    p.branches[k].time = Singles.whole((b >> 3) & 3)
+    p.branches[k].count = 1 + ((b >> 7) & 3)
+    for j in 0..4 { p.branches[k].to[j] = u16(((b >> (9 + 2 * j)) & 3) % 3) }
+  }
+  p.events_count = (how >> 16) & 3
+}
+positional fn draw_event(d: &Draws.Draw, k: u32 in 0..3) -> Paths.Event {
+  let e = Draws.next(&d)
+  let when = Singles.whole(k).plus(size_within(&d, 0)).times(Singles.of("0.25"))
+  let value = size_within(&d, 2)
+  let time = size_within(&d, 1)
+  let long = if (e >> 21) & 3 == 0 then zero else time
+  return Paths.Event(
+    when = when,
+    what = happenings[e & 7],
+    need_flag = if (e >> 3) & 7 == 0 then u8(1 + ((e >> 6) & 1)) else if (e >> 3) & 15 == 1 then 0x81 else 0,
+    need_counter = if (e >> 7) & 7 == 0 then u8(1 + ((e >> 10) & 1)) else 0,
+    need_count = i32((e >> 11) & 3) - 1,
+    flag = u8((e >> 13) & 3),
+    to = u8((e >> 15) & 1),
+    counter = u8((e >> 16) & 3),
+    by = i32((e >> 18) & 3) - 1,
+    value = value,
+    is_part = (e >> 20) & 1 != 0,
+    time = long,
+    is_up = (e >> 23) & 1 != 0,
+    is_done = (e >> 23) & 1 != 0,
+    wait = Paths.Wait(
+      left = long,
+      flag = if (e >> 24) & 3 == 0 then u8(1 + ((e >> 26) & 1)) else 0,
+      to = u8((e >> 27) & 1),
+      counter = if (e >> 28) & 3 == 0 then u8(1 + ((e >> 30) & 1)) else 0,
+      count = 1,
+    ),
+    first = Aims.Goal(u8(((e >> 3) & 15) % 11)),
+    second = Aims.Goal(u8(((e >> 7) & 15) % 11)),
+  )
+}
+
+positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[Paths.Path; 3]) {
+  let kind = Draws.next(&d)
+  let events = stack([Paths.Event; 9])
+  for i in 0..3 {
+    draw_path(&d, m, &roads[i])
+    roads[i].events = i * 3
+    for k in 0..3 { events[i * 3 + k] = draw_event(&d, k) }
+  }
+  let dice = stack(Sprays.Dice(word = Draws.next(&d) | 1))
+  var how = Draws.next(&d)
+  let f = stack(Paths.Follower)
+  let on = stack(Poses.Pose)
+  let way = stack(Frames.Point)
+  let t = stack(Aims.Target)
+  let g = stack(Aims.Gun)
+  let signs = stack(Zones.Memory)
+  t.first = .player
+  t.second = .player
+  let speed = half.plus(size_within(&d, 3))
+  let after = size_within(&d, 0)
+  let lift = size_within(&d, 1)
+  let roll = Draws.within(&d, 8)
+  let leaning = size_within(&d, 1)
+  let start = Paths.Start(
+    path = how % 3,
+    speed = speed,
+    after = after,
+    lift = if kind & 0x100 != 0 then lift else zero,
+    lift_roll = roll,
+    leaning = leaning,
+  )
+  Paths.begin(&f, start, roads[..], events[..], &on, false)
+  let ways = Paths.Ways(u16(kind & 0x1F)) | (if kind & 0xE0 == 0 then .keeps else .none)
+  let most = size_within(&d, 3)
+  let bank = size_within(&d, 0)
+  let turn_most = size_within(&d, 4)
+  if (kind >> 12) & 1 != 0 { Paths.set_swing(&f, most, bank, turn_most) }
+  f.high = size_within(&d, 2)
+  if (kind >> 13) & 7 == 0 { Paths.stand_up(&f) }
+  fold_pose(&d, &to, on)
+  let said = stack(Paths.Said)
+  for tick in 0..32 {
+    how = Draws.next(&d)
+    let long = Singles.of("0.0625").plus(size_within(&d, -2))
+    let time = if how & 7 != 0 then Singles.of("0.033333335") else long
+    if (how >> 3) & 31 == 0 {
+      let by = Draws.point_within(&d, 2)
+      Paths.push_away(&f, on, if (how >> 26) & 3 == 0 then Frames.Point(x = zero, y = zero, z = zero) else by)
+    }
+    if (how >> 8) & 31 == 0 {
+      let to_speed = size_within(&d, 3)
+      let least = size_within(&d, 0)
+      let within = size_within(&d, 0)
+      Paths.set_speed(&f, roads[..], to_speed, least, if (how >> 28) & 1 != 0 then within else zero, (how >> 13) & 1 != 0)
+    }
+    if (how >> 14) & 15 == 0 {
+      signs.marks[(how >> 18) & 1] = u8((how >> 19) & 1)
+      wrap(signs.counters[(how >> 20) & 1] += 1)
+    }
+    if (how >> 21) & 63 == 0 {
+      let again_speed = half.plus(size_within(&d, 3))
+      let again_after = size_within(&d, 0)
+      let again = Paths.Start(
+        path = (how >> 27) % 3,
+        speed = again_speed,
+        after = again_after,
+        lift = zero,
+        lift_roll = zero,
+        leaning = size_within(&d, 1),
+      )
+      Paths.begin(&f, again, roads[..], events[..], &on, true)
+    }
+    Paths.go(&f, &on, &way, roads[..], events[..], m, ways, &signs, &t, &g, &dice, time, &said)
+    let kind_told = if (said.did & .has_event) == .none then 0u32 else note_kinds[u8(events[said.event % 9].what)]
+    if kind_told == 1 { f.wait = said.wait }
+    Draws.fold(&d, &to, u32(u16(said.did)))
+    Draws.fold(&d, &to, kind_told)
+    fold_pose(&d, &to, on)
+    Draws.fold_point(&d, &to, way)
+    Draws.fold_point(&d, &to, f.angles)
+    Draws.fold_single(&d, &to, f.part)
+    Draws.fold(&d, &to, wrap(f.laps))
+    if f.part.above(Singles.of("9")) { break }
+    Draws.fold(&d, &to, f.path)
+    Draws.fold_single(&d, &to, f.speed)
+    Draws.fold(&d, &to, u32(u8(t.first)) | (u32(u8(t.second)) << 8))
+    for i in 0..3 {
+      Draws.fold(&d, &to, u32(signs.marks[i]))
+      Draws.fold(&d, &to, wrap(signs.counters[i]))
+    }
+  }
+}
+
+// Where someone begins to move by itself, and the area that it stays in.
+struct Begun without == { on: Poses.Pose at: Frames.Point size: Frames.Point dice: Sprays.Dice }
+positional fn begin_move(d: &Draws.Draw, m: Grounds.Map, kind: u32) -> Begun {
+  let on = stack(Poses.Pose)
+  on.at.x = Draws.within(&d, 5)
+  on.at.z = Draws.within(&d, 5)
+  let ground = Grounds.height_at(m, on.at.x, on.at.z, &stack(Grounds.Hit))
+  on.at.y = ground.minus(size_within(&d, 2))
+  var a = Draws.point_within(&d, 8)
+  a.x = a.x.times(Singles.of("0.0625"))
+  a.z = a.z.times(Singles.of("0.0625"))
+  Poses.set_angles(&on, a)
+  var size = Draws.point_within(&d, 3)
+  size = Frames.Point(
+    x = Singles.one.plus(size.x.size_of()),
+    y = Singles.one.plus(size.y.size_of()),
+    z = Singles.one.plus(size.z.size_of()),
+  )
+  let by = Draws.point_within(&d, 2)
+  let back = if kind & 1 != 0 then size.scaled(half) else Frames.Point(x = zero, y = zero, z = zero)
+  return Begun(on = on, at = by.sum(on.at.difference(back)), size = size, dice = Sprays.Dice(word = Draws.next(&d) | 1))
+}
+
+positional fn strolls(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let kind = Draws.next(&d)
+  let b = begin_move(&d, m, kind)
+  let on = stack(b.on)
+  let dice = stack(b.dice)
+  let way = stack(Frames.Point)
+  let s = stack(Strolls.Stroll)
+  let speed = size_within(&d, 3)
+  Strolls.begin(&s, on, Strolls.Area(is_box = kind & 1 != 0, at = b.at, size = b.size), speed, size_within(&d, 3))
+  let wait = size_within(&d, 0)
+  let wait_varies = size_within(&d, 0)
+  let turn = size_within(&d, 6)
+  let turn_varies = size_within(&d, 6)
+  let rate = size_within(&d, 2)
+  if kind & 2 != 0 {
+    Strolls.set_whims(
+      &s, Strolls.Whims(wait = wait, wait_varies = wait_varies, turn = turn, turn_varies = turn_varies, rate = rate),
+    )
+  }
+  for tick in 0..48 {
+    let how = Draws.next(&d)
+    let long = size_within(&d, -2)
+    let time = if how & 7 != 0 then Singles.of("0.033333335") else long
+    Strolls.go(&s, &on, &way, m, kind & 4 != 0, &dice, time)
+    fold_pose(&d, &to, on)
+    Draws.fold_point(&d, &to, way)
+  }
+}
+
+positional fn chases(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
+  let kind = Draws.next(&d)
+  let b = begin_move(&d, m, kind)
+  let on = stack(b.on)
+  let dice = stack(b.dice)
+  let way = stack(Frames.Point)
+  let bodies = stack([Hulls.Body; 3])
+  things(&d, &bodies, on.at)
+  let around = stack([Chases.Thing; 3])
+  var list: u32 in 0..=3 = 0
+  for i in 0..3 {
+    bodies[i].wide = size_within(&d, 2)
+    list = min(list + ((kind >> (16 + i)) & 1), 3)
+    around[i] = Chases.Thing(id = u16(100 + i), list = u8(list), is_ball = list & 1 != 0)
+  }
+  let c = stack(Chases.Chase)
+  let slot = (kind >> 19) & 7
+  let is_watched = slot >= 4 or (kind >> 22) & 1 != 0
+  let speed = half.plus(size_within(&d, 3))
+  let turn = size_within(&d, 8)
+  let area = Chases.Area(
+    kind = if kind & 6 == 0 then .everywhere else if kind & 1 != 0 then .box else .ball,
+    at = b.at,
+    size = b.size,
+  )
+  Chases.begin(&c, on, area, speed, turn, i32(((kind >> 23) & 15) % 11))
+  let ways = (if (kind >> 27) & 3 == 0 then Paths.Ways.over_ground else .none)
+      | (if (kind >> 29) & 3 == 0 then Paths.Ways.over_things else .none)
+  let prey = stack(Chases.Prey(is_there = true, at = on.at, way = way, is_watched = is_watched))
+  for tick in 0..32 {
+    let how = Draws.next(&d)
+    let long = Singles.of("0.0625").plus(size_within(&d, -2))
+    let time = if how & 7 != 0 then Singles.of("0.033333335") else long
+    if tick == 0 or (how >> 3) & 7 == 0 {
+      prey.at = Draws.point_within(&d, if (how >> 6) & 1 != 0 then 2 else 5).sum(on.at)
+      prey.way = Draws.point_within(&d, 2)
+      prey.is_there = (how >> 7) & 7 != 0
+    }
+    if (how >> 10) & 15 == 0 { c.others = 17 + i32((how >> 14) & 3) }
+    Chases.go(
+      &c, &on, &way, if kind & 0x8000 != 0 then 100 else 5, prey, m, bodies[..], stack([0u8, 1, 2]), around[..], ways, &dice, time,
+    )
+    Draws.fold(&d, &to, if (c.did & .crashed) != .none then 6 else 0)
+    Draws.fold(&d, &to, u32(c.struck))
+    Draws.fold(&d, &to, if c.struck == Aims.no_one then 0 else u32(c.harm))
+    fold_pose(&d, &to, on)
+    Draws.fold_point(&d, &to, way)
+    for i in 0..7 {
+      let up = u32(c.sense.grid[i][0])
+      Draws.fold(&d, &to, up | (u32(c.sense.grid[i][1]) << 8) | (u32(c.sense.grid[i][2]) << 16))
+    }
+    Draws.fold_point(&d, &to, c.goal)
+    Draws.fold_single(&d, &to, c.speed)
+    Draws.fold_single(&d, &to, c.speed_goal)
+    Draws.fold_single(&d, &to, c.chase_speed)
+    Draws.fold_single(&d, &to, c.dodge_speed)
+    Draws.fold_single(&d, &to, c.turn_rate)
+    Draws.fold_single(&d, &to, c.close_left)
+    Draws.fold(&d, &to, mark(c.dodges, 0) | mark(c.returns, 1))
+    Draws.fold(&d, &to, u32(c.sense.blocker))
+  }
+  // What it has felt can also be anything.
+  for tick in 0..8 {
+    let how = Draws.next(&d)
+    let normal = Draws.point_within(&d, 0)
+    let little = Singles.of("0.0001")
+    let far = little.plus(size_within(&d, 0).times(c.sense.range.minus(little)))
+    for i in 0..7 {
+      for j in 0..3 {
+        let w = Draws.next(&d)
+        c.sense.grid[i][j] = if w & 0x300 == 0 then 0xFF else if how & 0x10 != 0 then u8(w & 0xFF)
+            else u8((w & 3) * ((how >> 5) & 31))
+      }
+    }
+    if how & 1 != 0 { Chases.guess(&c.sense, Chases.ways_ahead[((how >> 2) & 3) % 3], normal, far, how & 2 != 0) }
+    for i in 0..7 {
+      let up = u32(c.sense.grid[i][0])
+      Draws.fold(&d, &to, up | (u32(c.sense.grid[i][1]) << 8) | (u32(c.sense.grid[i][2]) << 16))
+    }
+    let w = Chases.pick(c.sense, &dice)
+    Draws.fold(&d, &to, u32(w.side))
+    Draws.fold_single(&d, &to, w.pitch)
+    Draws.fold_single(&d, &to, w.yaw)
+  }
+}
+
+/// What the questions work with, which is too large for a stack.
+export struct Things without == {
+  sight: Sights.View
+  night: Lights.Night
+  pool: Sprays.Pool
+  store: Textures.Store
+  paint: Paint
+  scene: Scenes.Scene
+  picture: Scenes.Picture
+  model: Crafts.Model
+  crafts: [Crafts.Craft; 3]
+  paths: [Paths.Path; 3]
+}
+
+positional fn ask(
+  group: Group,
+  n: u32,
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  m: Grounds.Map,
+  t: &Things,
+) {
+  Draws.begin_case(&d, u8(group), n)
+  match group {
+    numbers { numbers(&d, &to) }
+    long_numbers { long_numbers(&d, &to) }
+    waves { waves(&d, &to) }
+    frames { frames(&d, &to) }
+    grounds, rough_grounds { grounds(&d, &to, m) }
+    sights { sights(&d, &to, m, &t.sight) }
+    poses { poses(&d, &to) }
+    curves { curves(&d, &to) }
+    hulls { hulls(&d, &to) }
+    lights { lights(&d, &to, m, &t.night) }
+    sprays { sprays(&d, &to, &t.pool) }
+    textures { textures(&d, &to, &t.store, &t.paint) }
+    scenes { scenes(&d, &to, &t.scene, &t.picture, &t.store, &t.paint) }
+    crafts { crafts(&d, &to, &t.scene, &t.model, &t.crafts) }
+    shines { shines(&d, &to, &t.scene) }
+    trails { trails(&d, &to, &t.scene) }
+    rings { rings(&d, &to, &t.scene) }
+    shadows { shadows(&d, &to, m) }
+    flights { flights(&d, &to, m) }
+    steering { steering(&d, &to) }
+    guns { guns(&d, &to) }
+    shots { shots(&d, &to, m) }
+    launchers { launchers(&d, &to, m) }
+    cameras { cameras(&d, &to, m) }
+    aims { aims(&d, &to, m) }
+    paths { paths(&d, &to, m, &t.paths) }
+    strolls { strolls(&d, &to, m) }
+    chases { chases(&d, &to, m) }
+  }
+}
+
+/// Makes the ground for the questions of [group].
+export positional fn prepare(group: Group, m: &Grounds.Map) {
+  Landscapes.make(&m, group == .rough_grounds)
+  if group == .sights { Landscapes.fix_some(&m) }
+  if group == .lights { Landscapes.dry(&m) }
+}
+
+/// Asks all questions of a block and writes its line.
+export positional fn run(
+  group: Group,
+  block: u32,
+  to: &Texts.Writer,
+  m: Grounds.Map,
+  t: &Things,
+) {
+  let d = stack(Draws.Draw)
+  for n in 0..counts[group] { ask(group, wrap(block * counts[group] + n), &d, &to, m, &t) }
+  to.write(names[group])
+  to.write(" ")
+  write_line(&to, block, d.digest)
+}
+
+positional fn write_line(to: &Texts.Writer, n: u32, digest: u32) {
+  to.write_number(n)
+  to.write(" ")
+  to.write(Texts.hexadecimal(value = digest, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+  to.write("\n")
+}
+
+/// Writes each word that one question folds.
+export positional fn show(group: Group, n: u32, to: &Texts.Writer, m: Grounds.Map, t: &Things) {
+  let d = stack(Draws.Draw(shows = true))
+  ask(group, n, &d, &to, m, &t)
+}
+
+/// Writes a line with a digest for each of [count] questions from [first] on.
+export positional fn list(
+  group: Group,
+  first: u32,
+  count: u32,
+  to: &Texts.Writer,
+  m: Grounds.Map,
+  t: &Things,
+) {
+  for i in 0..count {
+    let d = stack(Draws.Draw)
+    ask(group, wrap(first + i), &d, &to, m, &t)
+    write_line(&to, wrap(first + i), d.digest)
+  }
+}

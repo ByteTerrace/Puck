@@ -1,0 +1,361 @@
+/// Textures: the kinds that the game has, brought into one, and what stands at a place of them. The original has this in
+/// `coldtbl_tex.c`, in the order of bytes that the graphics processor of the console reads.
+module Textures
+import Singles
+
+// Numbers that the original writes out.
+const n256: Singles.Single = Singles.of("256")
+const n2: Singles.Single = Singles.of("2")
+
+export const textures_most: u32 = 512
+export const texels_most: u32 = 2097152
+export const inks_most: u32 = 16384
+export const levels_most: u32 = 4
+/// A texture that is none.
+export const nothing: u16 = 0xFFFF
+
+/// What a point of the data is: a number in a palette, a colour or a grey.
+export enum Form: u8 { index4 = 0 index8 = 1 colour16 = 2 colour32 = 3 grey4 = 4 grey8 = 5 }
+
+export flags Marks: u16 {
+  none = 0
+  mirrors_down = 0x40
+  mirrors_across = 0x80
+  repeats_down = 0x100
+  repeats_across = 0x200
+  has_grey8 = 0x400                           // A second picture tells how much one sees through it.
+  has_grey4 = 0x800
+  is_clear = 0x2000                           // One sees through it, without a word on where.
+  has_key = 0x4000                            // One colour of it isn't there at all.
+  has_alpha = 0x8000                          // Each point says how much one sees through it.
+}
+
+/// A picture in one size. A row can have more points than belong to it, since the console reads 8 bytes at a time, and
+/// those show where the picture doesn't repeat.
+export struct Level {
+  wide: u32
+  deep: u32
+  last: u32                                   // The last column that is read.
+  first: u32
+  halved: u32 in 0..=15                       // So many times half as large as what a place on the surface says.
+}
+
+export struct Texture {
+  form: Form = .index4
+  marks: Marks = .none
+  wide: u32
+  deep: u32
+  count: u32 in 0..=levels_most
+  levels: [Level; levels_most]
+  grey: Level                                 // The second picture, if it has one.
+  grey_down: u32 in 0..=15                    // So many times half as large as the first one.
+  inks: u32                                   // Where its palette begins.
+  name: [u8; 16]
+}
+
+export struct Store {
+  textures: [Texture; textures_most]
+  count: u32 in 0..=textures_most
+  texels: [u32; texels_most]                  // Red in the lowest byte. For the two with a palette the number in it.
+  used: u32 in 0..=texels_most
+  inks: [u32; inks_most]
+  inked: u32 in 0..=inks_most
+}
+
+/// What a texture is made of: its data, and where the pictures and the palette of it begin.
+export struct Data {
+  form: Form
+  marks: Marks
+  wide: u32 in 0..=1024
+  deep: u32 in 0..=1024
+  count: u32 in 0..=levels_most
+  grey_down: u32 in 0..=15
+  key: [u8; 3]                                // The colour that isn't there.
+  pictures: [u32; levels_most]
+  palette: u32
+}
+
+export positional fn clear(s: &Store) {
+  s.count = 0
+  s.used = 0
+  s.inked = 0
+}
+
+/// The texture with this name, or none. The game takes the one that it has already instead of another one with the same
+/// name, whatever that looks like.
+export positional fn find(s: Store, name: [u8; 16]) -> u16 {
+  for i in 0..s.count { if s.textures[i].name == name { return u16(i) } }
+  return nothing
+}
+
+// Five bits as eight.
+positional fn wider(five: u32) -> u32 { return ((five & 31) << 3) | ((five & 31) >> 2) }
+positional fn ink(r: u32, g: u32, b: u32, a: u32) -> u32 {
+  return (r & 255) | ((g & 255) << 8) | ((b & 255) << 16) | ((a & 255) << 24)
+}
+// A colour of three bytes, of which the highest five bits stay.
+positional fn coarse(r: u32, g: u32, b: u32, a: u32) -> u32 {
+  return ink(wider(r >> 3), wider(g >> 3), wider(b >> 3), a)
+}
+positional fn byte(of: [u8], at: u32) -> u32 in 0..=255 { return if let b = of[at] then u32(b) else 0 }
+
+/// Reads a palette with [count] colours to [to].
+export positional fn read_inks(bytes: [u8], from: u32, marks: Marks, key: [u8; 3], to: &[u32], count: u32) {
+  let size: u32 = if marks & .has_alpha != .none then 4 else 3
+  for i in 0..count {
+    let at = wrap(from + i * size)
+    let r = byte(bytes, at)
+    let g = byte(bytes, wrap(at + 1))
+    let b = byte(bytes, wrap(at + 2))
+    let is_there = if marks & .has_alpha != .none then byte(bytes, wrap(at + 3)) != 0
+        else marks & .has_key == .none or r != key[0] or g != key[1] or b != key[2]
+    if let place = &to[i] { place = coarse(r, g, b, if is_there then 255 else 0) }
+  }
+}
+
+/// Adds a texture and says which it is. None is added when there is no room.
+export positional fn add(s: &Store, d: Data, bytes: [u8]) -> u16 {
+  let t = &s.textures[s.count] else { return nothing }
+  let is_index = d.form == .index4 or d.form == .index8
+  let inks: u32 = if d.form == .index4 then 16 else if d.form == .index8 then 256 else 0
+  if s.inked + inks > inks_most { return nothing }
+  t.form = d.form
+  t.marks = d.marks
+  t.wide = d.wide
+  t.deep = d.deep
+  t.count = d.count
+  t.grey_down = d.grey_down
+  t.inks = s.inked
+  if is_index { read_inks(bytes, d.palette, d.marks, d.key, &s.inks[s.inked..], inks) }
+  var pitch = pitch_of(d.form, d.marks, d.wide)
+  for i in 0..d.count {
+    if not read_level(&s, &t.levels[i], d.form, d.marks, d.key, bytes, d.pictures[i], d.wide >> i, d.deep >> i, pitch) {
+      return nothing
+    }
+    // The game forgets this for greys of two bytes, whose smaller levels so show larger than they should.
+    let has_two = d.marks & .has_alpha != .none or d.marks & .has_key != .none
+    t.levels[i].halved = if d.form == .grey8 and has_two then 0 else i
+    pitch = pitch_of(d.form, d.marks, pitch >> 1)
+  }
+  let has_4 = d.marks & .has_grey4 != .none
+  if has_4 or d.marks & .has_grey8 != .none {
+    let form: Form = if has_4 then .grey4 else .grey8
+    let wide = d.wide >> d.grey_down
+    let row = pitch_of(form, .none, wide)
+    if not read_level(&s, &t.grey, form, .none, d.key, bytes, d.pictures[1], wide, d.deep >> d.grey_down, row) {
+      return nothing
+    }
+    t.grey.halved = d.grey_down
+  }
+  let made = u16(s.count)
+  s.count = min(s.count + 1, textures_most)
+  s.inked = min(s.inked + inks, inks_most)
+  return made
+}
+
+// The points in a row, so that it ends with 8 bytes.
+positional fn pitch_of(form: Form, marks: Marks, wide: u32 in 0..=1024) -> u32 in 0..=1024 {
+  let has_two = marks & .has_alpha != .none or marks & .has_key != .none
+  let by: u32 = match form {
+    index4 { 16 }
+    index8 { 8 }
+    colour16, colour32 { 4 }
+    grey4 { if has_two then 8 else 16 }
+    grey8 { if has_two then 4 else 8 }
+  }
+  return min((wide + by - 1) & ~(by - 1), 1024)
+}
+
+positional fn read_level(
+  s: &Store,
+  l: &Level,
+  form: Form,
+  marks: Marks,
+  key: [u8; 3],
+  bytes: [u8],
+  from: u32,
+  wide: u32 in 0..=1024,
+  deep: u32 in 0..=1024,
+  pitch: u32 in 0..=1024,
+) -> bool {
+  if s.used + pitch * deep > texels_most { return false }
+  l.wide = pitch
+  l.deep = deep
+  l.last = max(if form == .index4 then wide else pitch, 1) - 1
+  l.first = s.used
+  let has_alpha = marks & .has_alpha != .none
+  let has_key = not has_alpha and marks & .has_key != .none
+  // A row of half bytes ends with a whole one, but for the one with a key, which goes on where the last one ended.
+  let is_half = form == .index4 or (form == .grey4 and not has_alpha and not has_key)
+  let count = if is_half then min((wide + 1) & 0x7FE, pitch) else min(wide, pitch)
+  var at = from
+  for y in 0..deep {
+    let row = wrap(l.first + y * pitch)
+    var last: u32 = 0
+    for x in 0..count {
+      let b = byte(bytes, at)
+      var c: u32 = 0
+      match form {
+        index4, grey4 {
+          if form == .grey4 and has_alpha {
+            c = ((b >> 4) * 0x111111) | ((b & 15) * 0x11000000)
+            wrap(at += 1)
+          } else {
+            let half = if x & 1 == 0 then b >> 4 else b & 15
+            if x & 1 != 0 { wrap(at += 1) }
+            c = if form == .index4 then half
+                else if has_key then (half * 0x111111) | (if half != u32(key[0] >> 4) then 0xFF000000 else 0)
+                else half * 0x11111111
+          }
+        }
+        index8, grey8 {
+          wrap(at += 1)
+          if form == .index8 {
+            c = b
+          } else if has_alpha {
+            c = (b * 0x10101) | (byte(bytes, at) << 24)
+            wrap(at += 1)
+          } else if has_key {
+            c = (b * 0x10101) | (if b != u32(key[0]) then 0xFF000000 else 0)
+          } else {
+            c = b * 0x1010101
+          }
+        }
+        colour16 {
+          let n = (b << 8) | byte(bytes, wrap(at + 1))
+          wrap(at += 2)
+          let is_key = n & 0x7FFF
+              == (u32(key[0] >> 3) << 10) | (u32(key[1] >> 3) << 5) | u32(key[2] >> 3)
+          let is_there = if has_alpha then n & 0x8000 != 0 else not has_key or not is_key
+          c = ink(wider(n >> 10), wider(n >> 5), wider(n), if is_there then 255 else 0)
+        }
+        colour32 {
+          let g = byte(bytes, wrap(at + 1))
+          let r = byte(bytes, wrap(at + 2))
+          wrap(at += 3)
+          let next = byte(bytes, at)
+          var a: u32 = 255
+          if has_alpha {
+            a = next
+            wrap(at += 1)
+          } else if has_key {
+            // The game asks the point behind this one whether it is the colour that isn't there.
+            let is_key = next == u32(key[0]) and byte(bytes, wrap(at + 1)) == u32(key[1])
+                and byte(bytes, wrap(at + 2)) == u32(key[2])
+            a = if is_key then 0 else 255
+          }
+          c = ink(b, g, r, a)
+        }
+      }
+      last = c
+      if let to = &s.texels[wrap(row + x)] { to = c }
+    }
+    let rest: u32 = if form == .colour16 then last
+        else if form == .colour32 and not has_alpha and not has_key then 0xFF000000
+        else 0
+    for x in count..pitch {
+      if let to = &s.texels[wrap(row + x)] { to = rest }
+    }
+  }
+  s.used = min(s.used + pitch * deep, texels_most)
+  return true
+}
+
+// How often a side can be halved before it is a point, which says after how many points it repeats.
+positional fn bits_of(side: u32) -> u32 in 0..=32 { return 32 - lzcnt(max(side, 1) - 1) }
+
+// The place on a side that is read for [x], [halved] times smaller than the first level.
+positional fn at_side(x: i32, side: u32, halved: u32, repeats: bool, mirrors: bool, last: u32) -> u32 {
+  let all = bits_of(side)
+  if not repeats or all <= halved { return if x <= 0 then 0 else min(u32(x), last) }
+  let bits = clamp(all - min(halved, all), 0, 16)
+  let there = if mirrors and (x >> bits) & 1 != 0 then ~x else x
+  return u32(there & ((1i32 << bits) - 1))
+}
+
+positional fn has(t: Texture, mark: Marks) -> bool { return t.marks & mark != .none }
+
+positional fn read(s: Store, t: Texture, l: Level, wide: u32, deep: u32, halved: u32, x: i32, y: i32) -> u32 {
+  let across = at_side(x, wide, halved, has(t, .repeats_across), has(t, .mirrors_across), l.last)
+  let down = at_side(y, deep, halved, has(t, .repeats_down), has(t, .mirrors_down), max(l.deep, 1) - 1)
+  return s.texels[wrap(l.first + down * l.wide + across)] else 0
+}
+
+/// The colour at a place of a level, which can lie outside of it.
+export positional fn colour_at(s: Store, t: Texture, level: u32 in 0..levels_most, x: i32, y: i32) -> u32 {
+  let n = read(s, t, t.levels[level], t.wide, t.deep, level, x, y)
+  if t.form != .index4 and t.form != .index8 { return n }
+  return s.inks[wrap(t.inks + n)] else 0
+}
+/// The grey at a place of the second picture.
+export positional fn grey_at(s: Store, t: Texture, x: i32, y: i32) -> u32 {
+  return read(s, t, t.grey, t.wide >> t.grey_down, t.deep >> t.grey_down, 0, x, y)
+}
+
+// ---- Palettes that go round
+
+/// Colours of a palette that change places, as water and lights do that way.
+export struct Turning {
+  first: u32
+  count: u32
+  goes_up: bool
+  speed: u16                                  // Steps in a second, with 8 bits behind the point.
+  place: u16
+}
+
+export positional fn set_speed(t: &Turning, speed: Singles.Single) {
+  t.speed = u16(speed.times(n256).cut() & 0xFFFF)
+  t.place = 0
+}
+
+export positional fn turn(t: &Turning, s: &Store, time: Singles.Single) {
+  let place = Singles.whole(i32(t.place)).plus(time.times(Singles.whole(i32(t.speed))))
+  t.place = u16(place.cut() & 0xFFFF)
+  for _ in 0..(t.place >> 8) { step(t, &s) }
+  t.place = t.place & 255
+}
+
+positional fn step(t: Turning, s: &Store) {
+  if t.count == 0 { return }
+  let last = wrap(t.first + t.count - 1)
+  let held = s.inks[if t.goes_up then last else t.first] else 0
+  for i in 1..t.count {
+    let to = if t.goes_up then wrap(last - i + 1) else wrap(t.first + i - 1)
+    let from = if t.goes_up then wrap(last - i) else wrap(t.first + i)
+    let c = s.inks[from] else 0
+    if let place = &s.inks[to] { place = c }
+  }
+  if let place = &s.inks[if t.goes_up then t.first else last] { place = held }
+}
+
+// ---- Half the size
+
+positional fn copy(from: [u8], wide: u32, x: u32, y: u32, to: &[u8], at: u32) {
+  for i in 0..3 {
+    if let place = &to[wrap(at + i)] { place = u8(byte(from, wrap((x + y * wide) * 3 + i))) }
+  }
+}
+
+/// Writes a picture with three bytes to a point to [to], half as wide and half as deep. The game takes the first point,
+/// the last one and what lies between them at even steps. It means to mix four points for each, but they are one.
+export positional fn halve(from: [u8], wide: u32 in 0..=1024, deep: u32 in 0..=1024, to: &[u8]) {
+  let across = wide >> 1
+  let down = deep >> 1
+  if across == 0 or down == 0 { return }
+  let two = n2
+  let x_step = Singles.whole(wide).minus(two).over(Singles.whole(across).minus(two))
+  let y_step = Singles.whole(deep).minus(two).over(Singles.whole(down).minus(two)).cut()
+  var at: u32 = 0
+  var y: u32 = 0
+  for j in 0..down {
+    if j == down - 1 and j != 0 { y = max(deep, 1) - 1 }
+    var x: i32 = 1
+    for i in 0..across {
+      let column = if i == 0 then 0 else if i == across - 1 then max(wide, 1) - 1 else u32(max(x, 0))
+      copy(from, wide, column, y, &to, at)
+      wrap(at += 3)
+      if i != 0 { x = Singles.whole(x).plus(x_step).cut() }
+    }
+    y = if j == 0 then 1 else wrap(y + u32(max(y_step, 0)))
+  }
+}

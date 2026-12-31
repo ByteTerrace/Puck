@@ -1,0 +1,269 @@
+/// What the pilots and the base say to each other: messages wait in a queue, music and effects get softer while one is
+/// said, and the game can hold it all or end it. The original has this in `speech_mgr.c`.
+module Radios
+import Cartridges
+import Instruments
+import Mixers
+import Singles
+import Speeches
+
+// Numbers that the original writes out.
+const n127: Singles.Single = Singles.of("127")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n2: Singles.Single = Singles.of("2")
+
+const messages: u32 = 756
+const waiting_most: u32 = 16
+const slots: u32 = 8
+const map_at: u32 = 0x800931E0
+const never_said: u32 = 0x28C
+const nobody: u32 = 0xFFFFFFFF
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+
+/// How a message is said. [has_caption] is for its words on the screen, [makes_room] has the music get softer first.
+/// [if_idle] is for messages that matter only when nothing else waits, [at_once] throws away what waits, [is_last] lets
+/// nothing in after this one, but what has [breaks_in] still comes, and [while_held] is said even where all is held.
+export struct Way {
+  has_caption: bool = false
+  makes_room: bool = false
+  if_idle: bool = false
+  at_once: bool = false
+  is_last: bool = false
+  breaks_in: bool = false
+  while_held: bool = false
+}
+/// The same as the game has it in a number.
+export positional fn way_of(flags: u32) -> Way {
+  return Way(
+    has_caption = flags & 1 != 0, makes_room = flags & 6 != 0, if_idle = flags & 8 != 0, at_once = flags & 0x10 != 0,
+    is_last = flags & 0x20 != 0, breaks_in = flags & 0x40 != 0, while_held = flags & 0x80 != 0,
+  )
+}
+export struct Message without == {
+  id: u32 = 0
+  loud: u32 in 0..=255 = 0
+  delay: Singles.Single = Singles.zero
+  way: Way
+}
+export struct Radio without == {
+  queue: [Message; waiting_most]
+  first: u32 in 0..waiting_most = 0
+  waiting: u32 in 0..=waiting_most = 0
+  slot: u32 in 0..=slots = 0                  // One more than the place of what is said now, or 0.
+  message: u32 = 0
+  delay: Singles.Single = Singles.zero
+  leaves: Singles.Single = Singles.zero       // What is said fades out as this gets to 0.
+  own: Singles.Single = Singles.one           // How loud speech is in the game's settings,
+  scale: Singles.Single = Singles.one         // what a scene makes of that,
+  loud: Singles.Single = Singles.one          // and both together.
+  ids: [u32; slots]
+  louds: [u32 in 0..=255; slots]
+  next: u32 in 0..slots = 0
+  has_room: bool = false                      // Music and effects are softer.
+  is_locked: bool = false
+  is_held: bool = false
+  is_off: bool = false
+  caption: u32? = none                        // The message whose words the screen shows from now on.
+}
+
+export positional fn begin(r: &Radio, loud: u32 in 0..=255) {
+  clear(&r)
+  r.own = Singles.whole(i32(loud)).over(n127)
+  r.loud = r.own
+  r.scale = one
+  for i in 0..slots { r.ids[i] = nobody }
+  r.next = 0
+  r.has_room = false
+  r.is_locked = false
+  r.is_held = false
+  r.is_off = false
+}
+positional fn clear(r: &Radio) {
+  r.first = 0
+  r.waiting = 0
+  r.slot = 0
+  r.delay = zero
+  r.leaves = zero
+}
+
+/// Whether what a place of the 8 has is still being said, the first being 1.
+export positional fn is_said(r: Radio, s: Speeches.Speaker, slot: u32) -> bool {
+  if slot == 0 or slot > slots { return false }
+  let id = r.ids[(slot - 1) % slots]
+  return id != nobody and Speeches.is_said(s, id)
+}
+/// Ends what a place says.
+export positional fn stop(r: &Radio, s: &Speeches.Speaker, slot: u32) {
+  if slot == 0 or slot > slots { return }
+  let n = (slot - 1) % slots
+  if r.ids[n] == nobody { return }
+  Speeches.stop(&s, r.ids[n])
+  r.ids[n] = nobody
+}
+export positional fn stop_all(r: &Radio, s: &Speeches.Speaker) {
+  for i in 1..slots + 1 { stop(&r, &s, i) }
+  r.next = 0
+}
+export positional fn stop_newest(r: &Radio, s: &Speeches.Speaker) {
+  stop(&r, &s, r.next + 1)
+  r.next = (r.next + slots - 1) % slots
+}
+positional fn loud_of(r: Radio, loud: u32 in 0..=255) -> u32 in 0..=255 {
+  return u32(wrap(u32(r.loud.times(Singles.whole(i32(loud))).cut())) & 255)
+}
+/// Says a message now, without the queue. What comes back is its place, or 0.
+export positional fn say(r: &Radio, s: &Speeches.Speaker, rom: [u8], id: u32, loud: u32 in 0..=255) -> u32 in 0..=slots {
+  if id >= messages { return 0 }
+  r.next = (r.next + 1) % slots
+  stop(&r, &s, r.next + 1)
+  let index: u32 = wrap(Cartridges.signed_half_at(rom, Cartridges.table_at(map_at + id * 2)))
+  let own = Speeches.say(&s, rom, index, 0, 0xFF, loud_of(r, loud), 0x40, 0) else { return 0 }
+  r.ids[r.next] = own
+  r.louds[r.next] = loud
+  return r.next + 1
+}
+
+positional fn may(r: Radio, way: Way, is_quiet: bool) -> bool {
+  if r.is_off or is_quiet { return false }
+  if r.is_locked and not way.breaks_in { return false }
+  return r.waiting == 0 or not way.if_idle
+}
+positional fn make_place(r: &Radio, s: &Speeches.Speaker, way: Way) {
+  if not way.at_once { return }
+  stop(&r, &s, r.slot)
+  clear(&r)
+}
+// The music needs half a second to get softer.
+positional fn delay_of(r: Radio, way: Way, delay: Singles.Single) -> Singles.Single {
+  return if delay.less(half) and not r.has_room and way.makes_room then half else delay
+}
+/// Puts a message behind those that wait, so many seconds after the one before. [is_quiet] is for a game that wants no
+/// speech now.
+export positional fn queue(
+  r: &Radio, s: &Speeches.Speaker, id: u32, loud: u32 in 0..=255, delay: Singles.Single, way: Way, is_quiet: bool,
+) {
+  if (id < 0x80000000 and id >= messages) or id == never_said or not may(r, way, is_quiet) { return }
+  make_place(&r, &s, way)
+  if r.waiting < waiting_most {
+    var own = delay
+    if r.waiting == 0 {
+      own = delay_of(r, way, delay)
+      r.delay = own
+    }
+    r.queue[(r.first + r.waiting) % waiting_most] = Message(id = id & 0xFFFF, loud = loud, delay = own, way = way)
+    r.waiting = r.waiting + 1
+  }
+  if way.is_last { r.is_locked = true }
+}
+/// Puts a message in front of those that wait.
+export positional fn queue_first(
+  r: &Radio, s: &Speeches.Speaker, id: u32, loud: u32 in 0..=255, delay: Singles.Single, way: Way, is_quiet: bool,
+) {
+  if not may(r, way, is_quiet) { return }
+  make_place(&r, &s, way)
+  if r.waiting < waiting_most {
+    let own = delay_of(r, way, delay)
+    r.delay = own
+    r.first = (r.first + waiting_most - 1) % waiting_most
+    r.queue[r.first] = Message(id = id & 0xFFFF, loud = loud, delay = own, way = way)
+    r.waiting = r.waiting + 1
+  }
+  if way.is_last { r.is_locked = true }
+}
+
+/// How loud speech is in the game's settings, 127 being as it was recorded.
+export positional fn set_own(r: &Radio, s: &Speeches.Speaker, board: &Mixers.Board, loud: u32 in 0..=255) {
+  r.own = Singles.whole(i32(loud)).over(n127)
+  set_scale(&r, &s, &board, r.scale)
+}
+export positional fn set_scale(r: &Radio, s: &Speeches.Speaker, board: &Mixers.Board, scale: Singles.Single) {
+  r.scale = scale
+  r.loud = r.own.times(scale)
+  for i in 0..slots {
+    if r.ids[i] != nobody and Speeches.is_said(s, r.ids[i]) {
+      Speeches.set_mix(&s, &board, r.ids[i], loud_of(r, r.louds[i]), 0x40, 0)
+    }
+  }
+}
+/// Ends all that is said and waits, and says nothing until [go_on].
+export positional fn end(r: &Radio, s: &Speeches.Speaker) {
+  stop(&r, &s, r.slot)
+  clear(&r)
+  r.is_off = true
+}
+/// Has what is said now fade out, forgets what waits, and lets nothing in that doesn't break in.
+export positional fn fade_out(r: &Radio) {
+  let own = r.slot
+  clear(&r)
+  r.slot = own
+  r.leaves = one
+  r.is_locked = true
+}
+export positional fn go_on(r: &Radio) {
+  r.is_locked = false
+  r.is_off = false
+}
+/// Has what is said now fade out, and what waits wait until [let_go].
+export positional fn hold(r: &Radio) {
+  r.is_held = true
+  r.leaves = one
+}
+export positional fn let_go(r: &Radio) { r.is_held = false }
+export positional fn is_idle(r: Radio, s: Speeches.Speaker) -> bool {
+  // With 16 that wait, the original takes the queue for empty.
+  return r.waiting % waiting_most == 0 and not is_said(r, s, r.slot)
+}
+
+/// Goes on by [by] seconds.
+export positional fn advance(
+  r: &Radio, s: &Speeches.Speaker, band: &Instruments.Band, board: &Mixers.Board, rom: [u8], by: Singles.Single,
+) {
+  r.caption = none
+  if r.waiting != 0 {
+    follow_queue(&r, &s, &band, rom, by)
+  } else if r.has_room and not is_said(r, s, r.slot) {
+    r.delay = r.delay.plus(by)
+    if r.delay.at_least(n0_25) {
+      Instruments.hold(&band, 127, 300, Instruments.all_usual)
+      r.has_room = false
+    }
+  }
+  if not r.leaves.above(zero) { return }
+  r.leaves = r.leaves.minus(n2.times(by))
+  if r.leaves.less(zero) {
+    r.leaves = zero
+    stop(&r, &s, r.slot)
+  }
+  if r.slot != 0 and is_said(r, s, r.slot) {
+    let n = (r.slot - 1) % slots
+    let loud: u32 = wrap(Singles.whole(i32(r.louds[n])).times(r.loud).times(r.leaves).cut())
+    Speeches.set_mix(&s, &board, r.ids[n], loud & 255, 0x40, 0)
+  }
+}
+positional fn follow_queue(
+  r: &Radio, s: &Speeches.Speaker, band: &Instruments.Band, rom: [u8], by: Singles.Single,
+) {
+  if is_said(r, s, r.slot) { return }
+  let m = r.queue[r.first]
+  if r.is_held and not (r.leaves.at_most(zero) and m.way.while_held) { return }
+  if r.delay.at_most(zero) {
+    r.slot = say(&r, &s, rom, m.id, m.loud)
+    r.message = m.id
+    if m.way.has_caption { r.caption = m.id }
+    r.first = (r.first + 1) % waiting_most
+    r.waiting = sat(r.waiting - 1)
+    r.delay = if r.waiting % waiting_most != 0 then r.queue[r.first].delay else zero
+  } else if not r.has_room and m.way.makes_room {
+    r.delay = r.delay.minus(by)
+    if r.delay.less(half) {
+      Instruments.hold(&band, 70, 600, Instruments.usual_music)
+      Instruments.hold(&band, 90, 600, Instruments.usual_effects)
+      r.has_room = true
+    }
+  } else {
+    r.delay = r.delay.minus(by)
+    if r.delay.less(zero) { r.delay = zero }
+  }
+}

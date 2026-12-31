@@ -1,0 +1,510 @@
+/// Reads the levels of the game: the ground with its lamps, and what the level has on it. The original has this in
+/// `world_load.c`, `world_water.c` and `level_objects.c`.
+module Levels
+import Cartridges
+import Frames
+import Grounds
+import Inflates
+import Lights
+import Singles
+import Waters
+
+// Numbers that the original writes out.
+const n256: Singles.Single = Singles.of("256")
+const n255: Singles.Single = Singles.of("255")
+const n0_00390625: Singles.Single = Singles.of("0.00390625")
+const n8: Singles.Single = Singles.of("8")
+const n15: Singles.Single = Singles.of("15")
+const n16: Singles.Single = Singles.of("16")
+const n24: Singles.Single = Singles.of("24")
+const n0_25: Singles.Single = Singles.of("0.25")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+
+const tile_size: u32 = 30
+const lamp_size: u32 = 32
+
+// What the original keeps in the highest bits of a place of the map, and with a tile.
+const always_coarse: u16 = 0x8000
+const always_half: u16 = 0x4000
+const has_water: u16 = 0x2000
+const is_even: u8 = 1
+const is_halved: u8 = 2
+
+/// The light of a level that is not on its ground.
+export struct Light without == {
+  things: Frames.Point                        // How bright the colours of its models are, up to 1.
+  has_sun: bool = false
+  shine: Frames.Point                         // The colour of the sun for what lamps shine on, of the length 1.
+  lamps: u32 in 0..=Lights.lamps_most = 0
+}
+
+/// Whether the console has 8 MB instead of 4. Some lamps are only there then.
+export enum Room: u8 { small = 0 large = 1 }
+
+positional fn signed_byte(b: [u8], at: u32) -> i8 { return wrap(i8(Cartridges.byte_at(b, at))) }
+
+/// Reads the heights and the tiles of the file `hmp`.
+export positional fn read_ground(b: [u8], m: &Grounds.Map) {
+  m.origin = Cartridges.point_at(b, 0)
+  m.height = Cartridges.single_at(b, 0x10).times(n256)
+  m.wide = min(Cartridges.half_at(b, 0x24), 128)
+  m.deep = min(Cartridges.half_at(b, 0x26), 128)
+  m.least_x = m.origin.x
+  m.least_z = m.origin.z
+  m.greatest_x = m.origin.x.plus(two.times(Singles.whole(i32(m.wide))))
+  m.greatest_z = m.origin.z.plus(two.times(Singles.whole(i32(m.deep))))
+  let tiles = Cartridges.word_at(b, 0x1C)
+  for i in 0..min(Cartridges.half_at(b, 0x18), Grounds.tiles_most) {
+    let at = wrap(tiles + i * tile_size)
+    let t = &m.tiles[i]
+    t.picture = u16(Cartridges.half_at(b, at))
+    t.flags = u8(Cartridges.byte_at(b, wrap(at + 2)))
+    t.least = signed_byte(b, wrap(at + 3))
+    t.greatest = signed_byte(b, wrap(at + 4))
+    for k in 0..25u32 { t.heights[k] = signed_byte(b, wrap(at + 5 + k)) }
+    // One that is nearly flat is always drawn coarse.
+    var steps: i32 = 0
+    for row in 1..4u32 {
+      for column in 1..4u32 {
+        let k = row * 5 + column
+        let h = i32(t.heights[k])
+        steps = steps + abs(h - t.heights[k - 1]) + abs(h - t.heights[k + 1])
+            + abs(h - t.heights[k - 5]) + abs(h - t.heights[k + 5])
+      }
+    }
+    if steps < 20 { t.flags = t.flags | is_even }
+  }
+  for i in 0..m.wide * m.deep {
+    var cell = u16(Cartridges.half_at(b, 0x28 + i * 2))
+    if m.tiles[cell & 0x1FFF].flags & is_even != 0 { cell = cell | always_coarse }
+    m.cells[i] = cell
+  }
+}
+/// How many different tiles the file `hmp` has, and how many pictures for them.
+export positional fn tiles_of(b: [u8]) -> u32 { return min(Cartridges.half_at(b, 0x18), Grounds.tiles_most) }
+export positional fn pictures_of(b: [u8]) -> u32 { return Cartridges.half_at(b, 0x1A) }
+
+positional fn negated(p: Frames.Point) -> Frames.Point {
+  return Frames.Point(x = p.x.negated(), y = p.y.negated(), z = p.z.negated())
+}
+positional fn over_255(b: u32) -> Singles.Single { return Singles.whole(i32(b & 255)).over(n255) }
+
+/// Reads the sky, the sun and the lamps of the file `hmp`, and has them shine on [m]. [more] is how many places of
+/// lamps that move the level has.
+export positional fn read_lights(b: [u8], m: Grounds.Map, room: Room, tiles: u32, more: u32, n: &Lights.Night, l: &Light) {
+  let at = Cartridges.word_at(b, 0x20)
+  l.lamps = 0
+  l.has_sun = false
+  n.sun = Frames.Point(x = zero, y = zero, z = zero)
+  n.sun_from = n.sun
+  n.sky.x = Singles.whole(Cartridges.byte_at(b, wrap(at + 4)))
+  n.sky.y = Singles.whole(Cartridges.byte_at(b, wrap(at + 5)))
+  n.sky.z = Singles.whole(Cartridges.byte_at(b, wrap(at + 6)))
+  l.things.x = over_255(Cartridges.byte_at(b, wrap(at + 8)))
+  l.things.y = over_255(Cartridges.byte_at(b, wrap(at + 9)))
+  l.things.z = over_255(Cartridges.byte_at(b, wrap(at + 10)))
+  var nodes: u32 = 0
+  for i in 0..min(Cartridges.word_at(b, at), 4096) {
+    let own = wrap(at + 12 + i * lamp_size)
+    let kind = Cartridges.byte_at(b, wrap(own + 12))
+    let takes = Cartridges.byte_at(b, wrap(own + 13)) != 0
+    let colour = Cartridges.point_at(b, own)
+    let place = Cartridges.point_at(b, wrap(own + 16))
+    if kind == 0 {
+      if l.has_sun or (room == .small and Cartridges.byte_at(b, wrap(own + 15)) != 0) { continue }
+      l.has_sun = true
+      n.sun_from = Frames.unit(place)
+      n.sun = if takes then negated(colour) else colour
+      l.shine = Frames.unit(Frames.Point(
+        x = n.sun.x.over(n255),
+        y = n.sun.y.over(n255),
+        z = n.sun.z.over(n255),
+      ))
+    } else if kind == 1 {
+      let which = l.lamps
+      if which >= Lights.lamps_most { continue }
+      let lamp = &n.lamps[which]
+      lamp.colour = if takes then negated(colour) else colour
+      lamp.at = place
+      lamp.wide = Cartridges.single_at(b, wrap(own + 28))
+      lamp.is_box = Cartridges.byte_at(b, wrap(own + 14)) != 0
+      nodes = wrap(nodes + Lights.stand(&n, m, which, false))
+      l.lamps = which + 1
+    }
+  }
+  Lights.clear(&n, clamp(sat(nodes + tiles + more), 1, Lights.nodes_most))
+  if nodes == 0 { return }
+  for i in 0..l.lamps { let _ = Lights.stand(&n, m, i, true) }
+}
+
+/// The five kinds of records in the file `dat`.
+export enum Shelf: u32 { actor = 0 point = 0x10 path = 0x18 area = 0x30 zone = 0x38 }
+export positional fn count_of(b: [u8], of: Shelf) -> u32 { return min(Cartridges.word_at(b, u32(of)), 65536) }
+/// Where the record [n] of a kind begins.
+export positional fn record_at(b: [u8], of: Shelf, n: u32) -> u32 {
+  let list = Cartridges.word_at(b, wrap(u32(of) + 4))
+  return wrap(list + Cartridges.word_at(b, wrap(list + n * 4)))
+}
+/// The name of a record, or a text that one has at [place].
+export positional fn text_of(b: [u8], record: u32, place: u32) -> [u8] {
+  let at = Cartridges.word_at(b, wrap(record + place))
+  return if at == 0 then "" else Cartridges.name_at(b, wrap(record + at), 64)
+}
+export const name_place: u32 = 0x0C
+export const model_place: u32 = 0x5C
+
+/// Where the record of a kind with this name begins.
+export positional fn named(b: [u8], of: Shelf, name: [u8]) -> u32? {
+  for i in 0..count_of(b, of) {
+    let at = record_at(b, of, i)
+    if text_of(b, at, name_place) == name { return at }
+  }
+  return none
+}
+
+/// Where a record is that has a name, and of which kind.
+export struct Found { shelf: Shelf n: u32 at: u32 }
+/// Finds a record of any kind by its name, as the game does: by a table that the file itself has.
+export positional fn find(b: [u8], name: [u8]) -> Found? {
+  var sum: u16 = 0xFFFF
+  for c in name { sum = wrap(sum * 33 + c) }
+  let table = Cartridges.word_at(b, names_at)
+  if table == 0 { return none }
+  let chain = Cartridges.word_at(b, wrap(table + u32(sum & 0xFF) * 4))
+  if chain == 0 { return none }
+  for i in 0..256u32 {
+    let entry = wrap(table + chain + i * 8)
+    let kind = Cartridges.word_at(b, entry)
+    let n = Cartridges.word_at(b, wrap(entry + 4))
+    if kind == 0xFFFFFFFF { return none }
+    let shelf: Shelf = match kind { 2 { .point } 3 { .path } 6 { .area } 7 { .zone } else { .actor } }
+    if n >= count_of(b, shelf) { continue }
+    let at = record_at(b, shelf, n)
+    if text_of(b, at, name_place) == name { return Found(shelf = shelf, n = n, at = at) }
+  }
+  return none
+}
+const names_at: u32 = 0x44
+
+positional fn column_of(x: Singles.Single, least: Singles.Single) -> i32 { return x.minus(least).times(half).cut() }
+
+// Has the tiles of an area always coarse, or always half.
+positional fn mark_area(m: &Grounds.Map, from: Frames.Point, by: Frames.Point, cell: u16, tile: u8) {
+  let first_x = max(column_of(from.x, m.least_x), 0)
+  let last_x = min(column_of(from.x.plus(by.x), m.least_x), i32(m.wide) - 1)
+  let first_z = max(column_of(from.z, m.least_z), 0)
+  let last_z = min(column_of(from.z.plus(by.z), m.least_z), i32(m.deep) - 1)
+  for z in first_z..last_z + 1 {
+    for x in first_x..last_x + 1 {
+      let place = &m.cells[i64(z) * m.wide + x] else { continue }
+      place = place | cell
+      let t = &m.tiles[place & 0x1FFF]
+      t.flags = t.flags | tile
+    }
+  }
+}
+/// Reads which parts of the ground the file `dat` has drawn coarser.
+export positional fn mark_areas(b: [u8], m: &Grounds.Map) {
+  for i in 0..count_of(b, .area) {
+    let at = record_at(b, .area, i)
+    let from = Cartridges.point_at(b, wrap(at + 0x10))
+    let by = Cartridges.point_at(b, wrap(at + 0x28))
+    match Cartridges.half_at(b, at) {
+      4 { mark_area(&m, from, by, always_half, is_halved) }
+      5 { mark_area(&m, from, by, always_coarse, is_even) }
+      else { }
+    }
+  }
+}
+
+/// Reads the water from the place where the player begins, and has the tiles below it wet.
+export positional fn read_water(b: [u8], m: &Grounds.Map, tiles: u32, w: &Waters.Sea) {
+  w.is_there = false
+  w.at_x = zero
+  w.at_z = zero
+  let at = named(b, .actor, "player_StartPosition") else named(b, .point, "player_StartPosition") else { return }
+  let high: i32 = wrap(Cartridges.word_at(b, wrap(at + 0x60)))
+  if high == 0 { return }
+  m.water = wrap(0x7F - high)
+  w.level = m.water
+  let water = m.water
+  w.swing = Singles.whole(wrap(Cartridges.word_at(b, wrap(at + 0x64))))
+  w.speed_x = Cartridges.single_at(b, wrap(at + 0x68))
+  w.speed_z = Cartridges.single_at(b, wrap(at + 0x6C))
+  w.high = w.swing.times(m.height).times(n0_00390625)
+  let level = Singles.whole(water)
+  for i in 0..min(tiles, Grounds.tiles_most) {
+    let t = &m.tiles[i]
+    if t.least >= water {
+      t.flags = t.flags | Waters.is_sea
+      t.least = wrap(level.minus(w.swing).cut())
+      t.greatest = wrap(level.plus(w.swing).cut())
+      w.is_there = true
+    } else if t.greatest >= water {
+      t.flags = t.flags | Waters.is_shore
+      t.greatest = wrap(level.plus(w.swing).cut())
+      w.is_there = true
+    }
+  }
+  for i in 0..m.wide * m.deep {
+    let cell = m.cells[i]
+    if m.tiles[cell & 0x1FFF].flags & (Waters.is_sea | Waters.is_shore) != 0 { m.cells[i] = (cell | has_water) & 0x3FFF }
+  }
+}
+
+// ---- Tiles that are always drawn coarse
+
+// The height a part of the way from one place of a tile to another, as the original divides.
+positional fn between(t: Grounds.Tile, from: u32 in 0..25, to: u32 in 0..25, times: i32 in 1..=3, by: i32 in 2..=4) -> i8 {
+  let a = i32(t.heights[from])
+  return wrap(a + (t.heights[to] - a) * times / by)
+}
+positional fn middle(t: Grounds.Tile, from: u32 in 0..25, to: u32 in 0..25) -> i8 { return between(t, from, to, 1, 2) }
+
+// With four squares: the heights between them lie on their planes. A side is left alone where the next tile isn't so.
+positional fn smooth_halved(t: &Grounds.Tile, mask: u8) {
+  if mask & 0x40 != 0 {
+    t.heights[1] = middle(t, 0, 2)
+    t.heights[3] = middle(t, 2, 4)
+  }
+  if mask & 0x10 != 0 {
+    t.heights[5] = middle(t, 0, 10)
+    t.heights[15] = middle(t, 10, 20)
+  }
+  if mask & 0x20 != 0 {
+    t.heights[9] = middle(t, 4, 14)
+    t.heights[19] = middle(t, 14, 24)
+  }
+  if mask & 0x80 != 0 {
+    t.heights[21] = middle(t, 20, 22)
+    t.heights[23] = middle(t, 22, 24)
+  }
+  t.heights[6] = middle(t, 0, 12)
+  t.heights[7] = middle(t, 2, 12)
+  t.heights[8] = middle(t, 2, 14)
+  t.heights[11] = middle(t, 10, 12)
+  t.heights[13] = middle(t, 12, 14)
+  t.heights[16] = middle(t, 10, 22)
+  t.heights[17] = middle(t, 12, 22)
+  t.heights[18] = middle(t, 12, 24)
+}
+
+// With one square.
+positional fn smooth_even(t: &Grounds.Tile, mask: u8) {
+  for k in 1..4u32 {
+    let times = i32(k)
+    if mask & 4 != 0 { t.heights[k] = between(t, 0, 4, times, 4) }
+    if mask & 2 != 0 { t.heights[k * 5 + 4] = between(t, 4, 24, times, 4) }
+    if mask & 1 != 0 { t.heights[k * 5] = between(t, 0, 20, times, 4) }
+    if mask & 8 != 0 { t.heights[20 + k] = between(t, 20, 24, times, 4) }
+    t.heights[k * 6] = between(t, 0, 24, times, 4)
+  }
+  let right = i32(t.heights[4])
+  let low = t.heights[24] - right
+  let left = i32(t.heights[0])
+  let down = t.heights[20] - left
+  let first = i32(t.heights[6])
+  let mid = i32(t.heights[12])
+  let last = i32(t.heights[18])
+  let across = low / 4 + right - first
+  t.heights[7] = wrap(first + across / 3)
+  t.heights[13] = wrap(mid + (low / 2 + right - mid) / 2)
+  t.heights[8] = wrap(first + across * 2 / 3)
+  let base = down * 3 / 4 + left
+  t.heights[16] = wrap(base + (last - base) / 3)
+  t.heights[17] = wrap(base + (last - base) * 2 / 3)
+  let side = down / 2 + left
+  t.heights[11] = wrap(side + (mid - side) / 2)
+}
+
+/// Puts the heights of tiles that are always coarse where they are drawn, so nothing sinks into them or floats above.
+export positional fn smooth(m: &Grounds.Map, tiles: u32) {
+  let masks = stack([u8; Grounds.tiles_most])
+  for i in 0..Grounds.tiles_most { masks[i] = 0xFF }
+  for z in 0..m.deep {
+    for x in 0..m.wide {
+      let at = z * m.wide + x
+      let mask = &masks[m.cells[at] & 0x1FFF] else { continue }
+      if x > 0 { mask = mask & kept_of(m.cells[at - 1], 0x10, 1) }
+      if x + 1 < m.wide { mask = mask & kept_of(m.cells[at + 1], 0x20, 2) }
+      if z > 0 { mask = mask & kept_of(m.cells[at - m.wide] else 0, 0x40, 4) }
+      // The game asks for the wrong side here, so the last one goes along with tiles below that aren't even.
+      if z + 1 < m.deep { mask = mask & kept_of(m.cells[at + m.wide], 0x80, 0x80) }
+    }
+  }
+  for i in 0..min(tiles, Grounds.tiles_most) {
+    let t = &m.tiles[i]
+    if t.flags & (Waters.is_sea | Waters.is_shore) != 0 { continue }
+    if t.flags & is_halved != 0 { smooth_halved(&t, masks[i]) } else if t.flags & is_even != 0 { smooth_even(&t, masks[i]) }
+  }
+}
+positional fn kept_of(cell: u16, of_half: u8, of_even: u8) -> u8 {
+  return (if cell & (always_coarse | always_half) == 0 then ~of_half else 0xFF) & (if cell & always_coarse == 0 then ~of_even else 0xFF)
+}
+
+/// The bytes of a file, for which [room] has to be large enough, or none.
+export positional fn open(rom: [u8], path: [u8], desk: &Inflates.Desk, room: &[u8]) -> [u8] {
+  let f = Cartridges.find(rom, path) else { return "" }
+  if not Cartridges.read(&desk, rom, f, &room) { return "" }
+  return room[0..f.long] else ""
+}
+const paths: [u8] = "level/lv_0/hmp"
+/// How many levels there are. Some are only for films and menus, and three are secret ones.
+export const levels_most: u32 = 21
+
+/// The file with the things of the level [n].
+export positional fn open_things(rom: [u8], n: u32, desk: &Inflates.Desk, room: &[u8]) -> [u8] {
+  let path = stack([u8; 14])
+  for i in 0..14 { path[i] = paths[i] }
+  path[9] = letter_of(min(n, levels_most - 1))
+  path[11] = 'd'
+  path[12] = 'a'
+  path[13] = 't'
+  return open(rom, path[..], &desk, &room)
+}
+/// Reads the ground of the level [n] with all that lies in it, and leaves the file with its things in [things]. Gives
+/// how many different tiles it has.
+export positional fn load(
+  rom: [u8],
+  n: u32 in 0..levels_most,
+  desk: &Inflates.Desk,
+  room: &[u8],
+  things: &[u8],
+  m: &Grounds.Map,
+  night: &Lights.Night,
+  l: &Light,
+  sea: &Waters.Sea,
+) -> u32 {
+  let path = stack([u8; 14])
+  for i in 0..14 { path[i] = paths[i] }
+  path[9] = letter_of(n)
+  let hmp = open(rom, path[..], &desk, &room)
+  let tiles = tiles_of(hmp)
+  read_ground(hmp, &m)
+  read_lights(hmp, m, .large, 2048, 2000, &night, &l)
+  let dat = open_things(rom, n, &desk, &things)
+  mark_areas(dat, &m)
+  read_water(dat, &m, tiles, &sea)
+  // One of the secret ones stays as it is.
+  if n != 17 { smooth(&m, tiles) }
+  return tiles
+}
+
+// ---- The pictures of the ground, the haze and how far one sees
+
+/// The most pictures that the ground of a level has, with those that take turns.
+export const pictures_most: u32 = 512
+export const runs_most: u32 = 16
+/// Pictures that take turns at one place.
+export struct Run without == { place: u32 first: u32 count: u32 at: Singles.Single speed: Singles.Single }
+export struct Album {
+  pictures: [u16; pictures_most]              // Which of all pictures of the game stands at each place.
+  count: u32 in 0..=pictures_most = 0
+  runs: [Run; runs_most]
+  run_count: u32 in 0..=runs_most = 0
+}
+
+/// Reads which pictures the ground has, from the file beside its folder. The first ones belong to the tiles.
+export positional fn read_album(rom: [u8], n: u32 in 0..levels_most, desk: &Inflates.Desk, room: &[u8], of_tiles: u32, a: &Album) {
+  let path = stack([u8; 14])
+  let form: [u8] = "level/lv_0_TEX"
+  for i in 0..14 { path[i] = form[i] }
+  path[9] = letter_of(n)
+  let b = open(rom, path[..], &desk, &room)
+  a.count = u32(min(length(b) / 4, pictures_most))
+  a.run_count = 0
+  for i in 0..a.count { a.pictures[i] = u16(Cartridges.half_at(b, i * 4)) }
+  // Behind them stand those that take turns: the place that they stand for, how many they are and how fast.
+  var at = of_tiles
+  var phase = zero
+  while at + 3 <= a.count and a.run_count < runs_most bound runs_most else { } {
+    let place = a.pictures[at]
+    if place == 0xFFFF { break }
+    let count = u32(a.pictures[at + 1])
+    let speed = Singles.whole(a.pictures[at + 2])
+    a.runs[a.run_count] = Run(
+      place = place,
+      first = at + 3,
+      count = count,
+      at = phase,
+      speed = if speed.same(zero) then two else if speed.above(n8) then n8 else speed,
+    )
+    a.run_count = min(a.run_count + 1, runs_most)
+    phase = phase.plus(one.over(n15))
+    at = at + (count + 3)
+  }
+}
+/// Lets time go by for the pictures that take turns.
+export positional fn turn_pages(a: &Album, time: Singles.Single) {
+  for i in 0..a.run_count { a.runs[i].at = a.runs[i].at.plus(a.runs[i].speed.times(time)) }
+}
+/// Which place of the album a tile has now, whose own number is [place].
+export positional fn place_of(a: Album, place: u16) -> u32 {
+  for i in 0..a.run_count {
+    if a.runs[i].place != place or a.runs[i].count == 0 { continue }
+    let step = u32(max(a.runs[i].at.cut(), 0)) % max(a.runs[i].count, 1)
+    return wrap(a.runs[i].first + step)
+  }
+  return place
+}
+/// How many pictures the tiles of a level have.
+export positional fn pages_of(rom: [u8], n: u32 in 0..levels_most, desk: &Inflates.Desk, room: &[u8]) -> u32 {
+  let path = stack([u8; 14])
+  for i in 0..14 { path[i] = paths[i] }
+  path[9] = letter_of(n)
+  return pictures_of(open(rom, path[..], &desk, &room))
+}
+/// The bytes of a file that isn't packed, where they lie.
+export positional fn file_of(rom: [u8], path: [u8]) -> [u8] {
+  let f = Cartridges.find(rom, path) else { return "" }
+  if f.packed != 0 { return "" }
+  return rom[f.at..][0..f.long] else ""
+}
+
+const bands_at: u32 = 0x80091F64
+/// From how far on a tile is drawn coarser, from the game's own table.
+export positional fn read_bands(rom: [u8], to: &[Singles.Single; 5]) {
+  for i in 0..5u32 { to[i] = Cartridges.single_at(rom, wrap(Cartridges.table_at(bands_at) + i * 4)) }
+}
+
+export positional fn letter_of(n: u32 in 0..levels_most) -> u8 { return u8(if n < 10 then '0' + n else 'a' + n - 10) }
+
+/// What the game's own table says of a level: how its ground and its sky are drawn, and the colour of the haze, with
+/// blue in the lowest byte.
+export struct Table without == { ground: u32 dome: u32 strip: u32 off: Singles.Single by: Singles.Single top: u32 haze: u32 }
+const table_at: u32 = 0x800937D0
+export positional fn table_of(rom: [u8], n: u32 in 0..levels_most) -> Table {
+  let at = wrap(Cartridges.table_at(table_at) + n * 0x30)
+  return Table(
+    ground = Cartridges.word_at(rom, wrap(at + 0x0C)),
+    dome = Cartridges.word_at(rom, wrap(at + 0x14)),
+    strip = Cartridges.word_at(rom, wrap(at + 0x18)),
+    off = Cartridges.single_at(rom, wrap(at + 0x1C)),
+    by = Cartridges.single_at(rom, wrap(at + 0x20)),
+    top = Cartridges.word_at(rom, wrap(at + 0x24)),
+    haze = Cartridges.word_at(rom, wrap(at + 0x28)) >> 8,
+  )
+}
+
+/// How far the tiles of the ground reach for a camera as high as [y]: the higher it is, the farther.
+export positional fn reach_of(n: u32, y: Singles.Single) -> Singles.Single {
+  let low = Singles.of(if n == 12 then "-2" else "2")
+  let high = Singles.of(if n == 12 then "-20" else "-8")
+  let near = n16
+  let far = n24
+  if y.above(low) { return near }
+  if y.less(high) { return far }
+  return near.plus(far.minus(near).times(y.minus(low)).over(high.minus(low)))
+}
+/// Where all that one sees ends, and where the haze begins on the way there.
+export positional fn end_of(reach: Singles.Single) -> Singles.Single {
+  let f = reach.minus(reach.times(n0_25)).plus(one)
+  return f.plus(f)
+}
+export positional fn haze_from(n: u32, end: Singles.Single) -> Singles.Single {
+  return end.times(Singles.of(if n == 2 then "0.3" else "0.9"))
+}

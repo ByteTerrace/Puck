@@ -1,0 +1,70 @@
+/// The water of a level. Its waves are four tiles that come again and again, two across and two down, and the ground
+/// takes their heights wherever it lies below the water. The original has this in `world_water.c`.
+module Waters
+import Frames
+import Singles
+import Waves
+
+const zero = Singles.zero
+const pi: Singles.Single = Singles.of("3.1415927")
+const eighth: Singles.Single = Singles.of("0.7853982")
+const steps: Singles.Single = Singles.of("256")
+
+/// Marks of a tile: all of it is water, or some of it is.
+export const is_sea: u8 = 8
+export const is_shore: u8 = 0x10
+
+export struct Sea without == {
+  is_there: bool = false
+  level: i32 = 0                              // How high it is, in the steps of the ground.
+  swing: Singles.Single                       // How high the waves are in those steps,
+  high: Singles.Single                        // and in the world.
+  speed_x: Singles.Single
+  speed_z: Singles.Single
+  at_x: Singles.Single                        // How far the waves have come.
+  at_z: Singles.Single
+  heights: [[i8; 25]; 4]
+}
+
+/// Which of the four tiles lies at a place of the map.
+export positional fn which(column: i32, row: i32) -> u32 in 0..4 { return u32((row & 1) * 2 + (column & 1)) }
+
+/// Lets [time] go by.
+export positional fn pass(s: &Sea, time: Singles.Single) {
+  if not s.is_there { return }
+  s.at_x = s.at_x.plus(s.speed_x.times(pi).times(time))
+  s.at_z = s.at_z.plus(s.speed_z.times(pi).times(time))
+  let level = Singles.whole(s.level)
+  let across = stack([Singles.Single; 8])
+  var x = s.at_x
+  for i in 0..8 {
+    across[i] = Waves.sine(x)
+    x = x.plus(eighth)
+  }
+  var z = s.at_z
+  for tiles in 0..2u32 {
+    for row in 0..5u32 {
+      let wave = Waves.sine(z).times(s.swing)
+      for column in 0..9u32 {
+        let h: i8 = wrap(across[column & 7].times(wave).plus(level).cut())
+        if column < 5 { s.heights[tiles * 2][row * 5 + column] = h }
+        if column >= 4 { s.heights[tiles * 2 + 1][row * 5 + column - 4] = h }
+      }
+      z = z.plus(eighth)
+    }
+    z = z.minus(eighth)
+  }
+}
+
+positional fn high(s: Sea, of: u32 in 0..4, x: i32 in -1..=5, z: i32 in -1..=5) -> i32 in -128..=127 {
+  let beside = (if x < 0 or x > 4 then 1u32 else 0) | (if z < 0 or z > 4 then 2 else 0)
+  let on_x = if x < 0 then 3 else if x > 4 then 1 else x
+  let on_z = if z < 0 then 3 else if z > 4 then 1 else z
+  return s.heights[(of ^ beside) & 3][on_z * 5 + on_x]
+}
+/// The direction that stands on the water at a point of one of the four tiles, for a ground of that height.
+export positional fn normal_at(s: Sea, of: u32 in 0..4, height: Singles.Single, x: i32 in 0..=4, z: i32 in 0..=4) -> Frames.Point {
+  let dx = high(s, of, x - 1, z) - high(s, of, x + 1, z)
+  let dz = high(s, of, x, z - 1) - high(s, of, x, z + 1)
+  return Frames.unit(Frames.Point(x = Singles.whole(dx), y = steps.over(height), z = Singles.whole(dz)))
+}

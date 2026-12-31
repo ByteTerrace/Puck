@@ -1,0 +1,220 @@
+/// What those who stand in the levels and move about there have in common: how they are set down as their records say,
+/// the lists that they are in, how they are hit, and the pieces that fly off.
+module Commons
+import Actors
+import Aims
+import Blasts
+import Bolts
+import Cartridges
+import Doubles
+import Frames
+import Levels
+import Minds
+import Moves
+import Poses
+import Rosters
+import Singles
+import Stages
+import Waves
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n3_1415927: Singles.Single = Singles.of("3.1415927")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n64_064064: Singles.Single = Singles.of("64.064064")
+const n12_8: Singles.Single = Singles.of("12.8")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+
+// ---- Their records
+
+export const place_at: u32 = 0x10
+export const angles_at: u32 = 0x1C
+export const scale_at: u32 = 0x28
+export const model_at: u32 = 0x5C
+export const health_at: u32 = 0x6C
+export const gains_at: u32 = 0x70                    // What the mission learns when one falls.
+/// The word of an actor's record at [at], as it is, as a whole number, or as a number with parts.
+export positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
+export positional fn whole_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> i32 { return wrap(word_of(s, slot, at)) }
+export positional fn put_word(s: &Stages.Stage, slot: u32 in 0..most, at: u32, to: u32) { Cartridges.put_word(&s.things[..], wrap(s.records[slot] + at), to) }
+export positional fn single_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Singles.Single { return Singles.Single(bits = word_of(s, slot, at)) }
+export positional fn point_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point { return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at)) }
+
+/// A text of its record, and how long that is.
+export positional fn copy_text(s: Stages.Stage, slot: u32 in 0..most, at: u32, to: &[u8; 64]) -> u32 in 0..=64 {
+  let from = Levels.text_of(s.things[..], s.records[slot], at)
+  let long = min(length(from), 64)
+  for i in 0..long { to[i] = from[i] }
+  return u32(long)
+}
+/// Whom its record says that it goes after.
+export positional fn goal_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Aims.Goal { return Aims.Goal(u8(min(word_of(s, slot, at), 10))) }
+
+// ---- Where they stand
+
+/// How large one is, and how large the ball around it.
+export struct Size without == { scale: Singles.Single reach: Singles.Single }
+
+/// Gives an actor its model, and puts it where its record says. With [is_round] the record gives how large the model
+/// is, or else by how much it grows.
+export positional fn set_down(s: &Stages.Stage, slot: u32 in 0..most, model: [u8], is_round: bool) -> Size { return set_down_turned(&s, slot, model, is_round, zero) }
+/// The same, but turned by [turn] degrees more.
+export positional fn set_down_turned(s: &Stages.Stage, slot: u32 in 0..most, model: [u8], is_round: bool, turn: Singles.Single) -> Size {
+  let _ = Stages.dress(&s, slot, model)
+  let n = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  var scale = point_of(s, slot, scale_at)
+  if is_round { scale = scale.scaled(one.over(s.library.models[n].radius)) }
+  let angles = stack(point_of(s, slot, angles_at))
+  if not turn.same(zero) { angles.y = angles.y.plus(turn) }
+  let a = &s.pool.actors[slot]
+  a.has_pose = true
+  a.on.at = point_of(s, slot, place_at)
+  a.on.set_angles(angles)
+  a.way = nowhere
+  let m = stack(Frames.Frame)
+  Rosters.turn_frame(&m, scale, angles, a.on.at)
+  Stages.put(&s, slot, m)
+  return Size(scale = scale.x, reach = s.library.models[n].reach.times(scale.x))
+}
+/// Lays it down again where it is now, with the angles of its record.
+export positional fn lay(s: &Stages.Stage, slot: u32 in 0..most, size: Size, is_round: bool) {
+  let wide = point_of(s, slot, scale_at)
+  let m = stack(Frames.Frame)
+  Rosters.turn_frame(&m, if is_round then even(size.scale) else wide, point_of(s, slot, angles_at), s.pool.actors[slot].on.at)
+  Stages.put(&s, slot, m)
+}
+export const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+export positional fn even(by: Singles.Single) -> Frames.Point { return Frames.Point(x = by, y = by, z = by) }
+
+/// Lets one that hovers go up and down. [phase] says where it is with that, from -1 to 1.
+export positional fn bob(s: &Stages.Stage, slot: u32 in 0..most, phase: &Singles.Single, high: Singles.Single) {
+  phase = phase.plus(s.time)
+  if phase.above(one) { phase = phase.minus(n2) }
+  let on = &s.pool.actors[slot].on
+  let m = stack(Frames.Frame)
+  Poses.write_frame(on, even(one), &m)
+  let up = Waves.sine(phase.times(n3_1415927)).times(high).times(n0_25)
+  on.at = on.at.sum(Frames.turned(m, Frames.Point(x = zero, y = up, z = zero)))
+}
+/// Where one begins with that.
+export positional fn throw_phase(s: &Stages.Stage) -> Singles.Single { return Stages.around(&s).over(n64_064064) }
+
+/// For how many ticks the player has been far away.
+export struct Away { ticks: u32 in 0..=21 }
+/// Has one go that the player has left behind.
+export positional fn leaves(s: &Stages.Stage, slot: u32 in 0..most, far: &Away) -> bool {
+  if Stages.is_near(s, s.pool.actors[slot].on.at) {
+    far.ticks = 0
+    return false
+  }
+  far.ticks = min(far.ticks + 1, 21)
+  if far.ticks <= 20 { return false }
+  Stages.destroy(&s, s.pool.actors[slot].id)
+  return true
+}
+
+// ---- Their lists
+
+/// The nodes of one in the lists that it is in.
+export struct Ranks without == { solid: u16 = nothing target: u16 = nothing side: u16 = nothing wanted: u16 = nothing }
+export positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 { return Actors.add(&s.pool, u16(list), slot) }
+positional fn mark(s: &Stages.Stage, slot: u32 in 0..most, is_empire: bool, is_marked: bool) -> u16 {
+  return if is_marked then enter(&s, slot, if is_empire then .marked_enemies else .marked_friends) else nothing
+}
+/// Enters one into its lists, first among what can be hit.
+export positional fn enlist(s: &Stages.Stage, slot: u32 in 0..most, target: Actors.List, side: Actors.List, is_empire: bool, is_marked: bool) -> Ranks {
+  let solid = enter(&s, slot, .solid)
+  let wanted = enter(&s, slot, target)
+  let own = enter(&s, slot, side)
+  return Ranks(solid = solid, target = wanted, side = own, wanted = mark(&s, slot, is_empire, is_marked))
+}
+/// Enters one into its lists, first among those of its side.
+export positional fn enlist_by_side(s: &Stages.Stage, slot: u32 in 0..most, target: Actors.List, side: Actors.List, is_empire: bool, is_marked: bool) -> Ranks {
+  let own = enter(&s, slot, side)
+  let marked = mark(&s, slot, is_empire, is_marked)
+  let solid = enter(&s, slot, .solid)
+  return Ranks(solid = solid, target = enter(&s, slot, target), side = own, wanted = marked)
+}
+
+/// Somebody flies into one that follows a path, and it gets out of the way, faster the greater [by] is.
+export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, who: u16, by: Singles.Single) {
+  let of = Stages.slot_of(s, who) else { return }
+  let way = s.pool.actors[slot].on.at.difference(s.pool.actors[of].on.at)
+  let long = way.length_of()
+  if long.above(zero) { Moves.push(s, &c, slot, way.shared(long).scaled(by)) }
+}
+
+// ---- Their end
+
+/// Has one be hit that can be heard so far away. It answers whether that was the end of it.
+export positional fn suffers(
+  s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow, far: Singles.Single, bow: Singles.Single, loudest: u8, softest: u8,
+) -> bool {
+  if Minds.health_of(s, c, slot) <= 0 { return false }
+  Bolts.show_hit(&s, by)
+  hear(&s, slot, far, bow, 0x29, loudest, softest)
+  return Minds.harm(&s, &c, slot, i32(by.harm)) <= 0
+}
+export positional fn hear(s: &Stages.Stage, slot: u32 in 0..most, far: Singles.Single, bow: Singles.Single, effect: u16, loudest: u8, softest: u8) {
+  Stages.sound_at(&s, s.pool.actors[slot].on.at, s.pool.actors[slot].way, far, bow, effect, loudest, softest)
+}
+/// Has it fall silent.
+export positional fn hush(s: &Stages.Stage, slot: u32 in 0..most) {
+  for i in 0..2 { if s.belongs[slot].sounds[i] { Stages.stop_sound(&s, slot, i) } }
+}
+/// Takes one that has fallen out of its lists, and tells the mission.
+export positional fn fell(s: &Stages.Stage, slot: u32 in 0..most, r: Ranks) {
+  for node in stack([r.solid, r.target, r.side, r.wanted]) { Stages.leave(&s, slot, node) }
+  let _ = enter(&s, slot, .others)
+  tell_end(&s, slot)
+}
+/// The same for one that others still go after.
+export positional fn fell_in_place(s: &Stages.Stage, slot: u32 in 0..most, r: Ranks) {
+  Stages.leave(&s, slot, r.solid)
+  Stages.leave(&s, slot, r.wanted)
+  tell_end(&s, slot)
+}
+positional fn tell_end(s: &Stages.Stage, slot: u32 in 0..most) {
+  Minds.tell_mission(&s, slot, gains_at)
+  Minds.count_kill(&s, slot)
+  s.pool.actors[slot].marks = s.pool.actors[slot].marks | .dead
+}
+
+/// Has one go, and wait again where its record says unless it has fallen. With [stays] that is where it is now.
+export positional fn bury(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, stays: bool) {
+  Minds.bury(&s, &c, slot, Minds.health_of(s, c, slot) <= 0, stays, gains_at)
+}
+
+/// Pieces that fly off: how far apart, how fast, and how each is. What chance adds is 64 over what stands behind it.
+export struct Pieces without == {
+  from: Singles.Single                        // How far from the middle they begin.
+  cone: i32
+  slow: Singles.Single
+  fast: Singles.Single
+  rate: Doubles.Double
+  rate_by: Singles.Single = n12_8
+  size: Doubles.Double
+  size_by: Singles.Single
+  life: Doubles.Double
+  life_by: Singles.Single
+  drops: Singles.Single = Singles.zero        // How large the drops are that fly with them, and how fast.
+  drops_speed: Singles.Single = Singles.zero
+}
+export positional fn scatter(s: &Stages.Stage, at: Frames.Point, count: i32, p: Pieces) {
+  for _ in 0..count bound 32 {
+    let out = Stages.throw_way(&s, 0, p.cone, 0, 0)
+    let from = out.scaled(p.from).sum(at)
+    let way = Stages.throw_length(&s, out, p.slow, p.fast)
+    let rate = Stages.farther(&s, p.rate_by, p.rate, one)
+    let size = Stages.farther(&s, p.size_by, p.size, one)
+    let life = Stages.farther(&s, p.life_by, p.life, one)
+    Blasts.debris(&s, from, way, rate, size, life)
+    if p.drops.above(zero) { Blasts.sparks(&s, from, p.drops, p.drops_speed) }
+  }
+}
+/// A number that the original has as a single one and adds up as a double one.
+export positional fn long_of(text: [u8]) -> Doubles.Double { return Doubles.longer(Singles.of(text)) }

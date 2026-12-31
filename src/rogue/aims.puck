@@ -1,0 +1,455 @@
+/// What anyone but the player goes after, and when the guns of these fire: whom a tank, a tower or another craft picks
+/// as its target, how it aims ahead of it, whether the way is free, and the pauses between shots.
+module Aims
+import Doubles
+import Frames
+import Grounds
+import Hulls
+import Poses
+import Shots
+import Singles
+import Sprays
+import Waves
+
+// Numbers that the original writes out.
+const n0_033333335: Singles.Single = Singles.of("0.033333335")
+const n5: Singles.Single = Singles.of("5")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n45: Singles.Single = Singles.of("45")
+const n100: Singles.Single = Singles.of("100")
+const n2_8222222: Singles.Single = Singles.of("2.8222222")
+const n64: Singles.Single = Singles.of("64")
+const n0_35433072: Singles.Single = Singles.of("0.35433072")
+
+const zero = Singles.zero
+const one = Singles.one
+const quarter: Singles.Single = Singles.of("0.25")
+const to_radians: Singles.Single = Singles.of("0.017453292")
+const radian = Frames.radian
+
+export const no_one: u16 = 0xFFFF
+
+/// Whose side someone is on.
+export enum Side: u8 { neutral = 0 empire = 1 rebels = 2 none = 3 }
+
+/// The lists of the level that someone is in. The player is in a list of his own and in one of the rebels.
+export flags Lists: u16 {
+  none = 0
+  rebel_air = 0x1
+  player = 0x2
+  empire_air = 0x4
+  empire_buildings = 0x8
+  empire_ground = 0x10
+  rebel_buildings = 0x20
+  rebel_ground = 0x40
+  rebel_marked = 0x80
+  empire_marked = 0x100
+}
+
+export struct Other without == {
+  id: u16
+  lists: Lists
+  side: Side = .none
+  is_dead: bool = false
+  on: Poses.Pose
+  way: Frames.Point
+  middle: Frames.Point                      // Of its model, or where it is if it has none.
+}
+
+/// What to go after. An idle one leaves alone whoever has a side.
+export enum Goal: u8 {
+  player = 0
+  ground = 1
+  air = 2
+  buildings = 3
+  any = 4
+  marked = 5
+  nothing = 6
+  idle_player = 7
+  idle_ground = 8
+  idle_air = 9
+  idle_buildings = 10
+}
+
+/// Whom someone goes after.
+export struct Target without == {
+  least: Singles.Single                     // How far beside its way it sees, as a cosine, and how far.
+  far: Singles.Single
+  player_least: Singles.Single              // The same for the player.
+  player_far: Singles.Single
+  left: Singles.Single                      // How long until it looks again.
+  told: u16 = no_one                        // One that it goes after first, whatever its goals are.
+  first: Goal = .nothing
+  second: Goal = .nothing
+  id: u16 = no_one
+  looks: bool = false
+  is_idle: bool = false
+  had_player: bool = false                  // It has gone after the player, and then looks for someone else.
+}
+
+export positional fn begin_target(
+  t: &Target,
+  cone: Singles.Single,
+  far: Singles.Single,
+  player_cone: Singles.Single,
+  player_far: Singles.Single,
+  d: &Sprays.Dice,
+) {
+  t.least = Waves.cosine(cone.times(to_radians))
+  t.far = far.times(quarter)
+  t.player_least = Waves.cosine(player_cone.times(to_radians))
+  t.player_far = player_far.times(quarter)
+  t.left = Singles.whole(Sprays.next(&d) % 30).times(n0_033333335)
+  t.is_idle = false
+  t.had_player = false
+  t.looks = true
+}
+
+// Whether [to] is near enough on the ground and not too far beside the way of [on].
+positional fn sees(on: Poses.Pose, to: Frames.Point, far: Singles.Single, least: Singles.Single) -> bool {
+  let way = to.difference(on.at)
+  if way.x.times(way.x).plus(way.z.times(way.z)).above(far.times(far)) { return false }
+  return not cosine_to(on, way).less(least)
+}
+positional fn cosine_to(on: Poses.Pose, way: Frames.Point) -> Singles.Single {
+  return Frames.dot(on.ahead, way).over(on.ahead.length_of().times(way.length_of()))
+}
+/// The same, and what is right beside counts if it is not behind.
+export positional fn sees_near(on: Poses.Pose, to: Frames.Point, far: Singles.Single, least: Singles.Single) -> bool {
+  let way = to.difference(on.at)
+  let flat2 = way.x.times(way.x).plus(way.z.times(way.z))
+  if far.times(far).less(flat2) { return false }
+  let near = cosine_to(on, way)
+  return (flat2.less(one) and near.at_least(zero)) or not near.less(least)
+}
+
+// Who is the nearest so far.
+struct Best without == { id: u16 = no_one far: Singles.Single }
+// The nearest of a list. The list ends for it at the first one who is dead.
+positional fn nearest(
+  on: Poses.Pose,
+  others: [Other],
+  list: Lists,
+  far: Singles.Single,
+  least: Singles.Single,
+  is_idle: bool,
+  best: &Best,
+) {
+  for o in others {
+    if o.lists & list == .none { continue }
+    if o.is_dead { break }
+    if is_idle and o.side != .neutral { continue }
+    if not sees(on, o.on.at, far, least) { continue }
+    let long = o.on.at.difference(on.at).length_of()
+    if best.id == no_one or long.less(best.far) {
+      best.far = long
+      best.id = o.id
+    }
+  }
+}
+
+struct Hunt { lists: [Lists; 4] count: u32 in 1..=4 = 1 is_idle: bool skips_player: bool }
+positional fn hunt_of(goal: Goal, side: Side, to: &Hunt) {
+  let is_empire = side == .empire
+  let ground: Lists = if is_empire then .rebel_ground else .empire_ground
+  let air: Lists = if is_empire then .rebel_air else .empire_air
+  let buildings: Lists = if is_empire then .rebel_buildings else .empire_buildings
+  let marked: Lists = if is_empire then .rebel_marked else .empire_marked
+  let is_idle = goal == .idle_player or goal == .idle_ground or goal == .idle_air or goal == .idle_buildings
+  let one_list: Lists = match goal {
+    player, idle_player { .player }
+    ground, idle_ground { ground }
+    air, idle_air { air }
+    buildings, idle_buildings { buildings }
+    marked, any, nothing { marked }
+  }
+  to.lists[0] = one_list
+  to.lists[1] = air
+  to.lists[2] = ground
+  to.lists[3] = buildings
+  to.count = if goal == .any then 4 else 1
+  to.is_idle = is_idle
+  to.skips_player = is_idle or goal == .player
+}
+
+/// How likely someone of the empire looks for the player too, and first, in parts of 100. Both hang on the level of
+/// difficulty and are from the cartridge.
+export struct Chances without == { also: i32 first: i32 }
+
+/// Looks for a target once a second. The goals of [t] win over [first] and [second], which are those of its kind.
+export positional fn look(
+  t: &Target,
+  on: Poses.Pose,
+  side: Side,
+  first: Goal,
+  second: Goal,
+  others: [Other],
+  chances: Chances,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+) {
+  if not t.looks { return }
+  t.left = t.left.minus(time)
+  if t.left.above(zero) { return }
+  t.left = one
+  if t.told != no_one {
+    for o in others {
+      if o.id == t.told and not o.is_dead {
+        t.id = t.told
+        return
+      }
+    }
+  }
+  var goal = if t.first != .nothing then t.first else first
+  let other_goal = if t.second != .nothing then t.second else second
+  let best = stack(Best)
+  let hunt = stack(Hunt)
+  hunt_of(goal, side, &hunt)
+  for k in 0..2 {
+    if k == 1 {
+      if best.id != no_one or other_goal == .nothing { break }
+      goal = other_goal
+      hunt_of(goal, side, &hunt)
+    }
+    if goal == .nothing {
+      t.id = no_one
+      return
+    }
+    best.id = no_one
+    best.far = zero
+    for i in 0..hunt.count { nearest(on, others, hunt.lists[i], t.far, t.least, hunt.is_idle, &best) }
+  }
+  var is_idle = hunt.is_idle
+  if not hunt.skips_player and side == .empire {
+    let looks_too = best.id == no_one or Sprays.next(&d) % 100 < chances.also
+    let is_first = Sprays.next(&d) % 100 < chances.first
+    if looks_too or is_first {
+      let far = if is_first then t.player_far else t.far
+      let least = if is_first then t.player_least else t.least
+      let own = stack(Best)
+      if not is_first {
+        own.id = best.id
+        own.far = best.far
+      }
+      nearest(on, others, .player, far, least, false, &own)
+      if own.id != no_one and (is_first or own.id != best.id or own.far.less(best.far)) {
+        // Whoever goes after the player then shoots at anyone who is in the way.
+        best.id = own.id
+        is_idle = true
+      }
+    }
+  }
+  var is_player = false
+  for o in others { if o.id == best.id and o.lists & .player != .none { is_player = true } }
+  if is_player or t.had_player {
+    t.had_player = not t.had_player
+    t.left = n5
+  }
+  t.is_idle = is_idle
+  t.id = best.id
+}
+
+/// Where the target is, if it still can be one. One that cannot is let go.
+export positional fn still(t: &Target, others: [Other]) -> u32? {
+  if not t.looks or t.id == no_one { return none }
+  for i in 0..length(others) {
+    if others[i].id == t.id and not others[i].is_dead { return i }
+  }
+  t.id = no_one
+  return none
+}
+
+/// Where a shot of [speed] meets someone who goes on as before.
+export positional fn ahead_of(from: Frames.Point, at: Frames.Point, way: Frames.Point, speed: Singles.Single) -> Frames.Point {
+  let far = at.difference(from).length_of()
+  let time = if speed.above(zero) then far.over(speed) else zero
+  return Frames.reached(at, time, way)
+}
+
+/// Turns [on] by [most] degrees at most toward where a shot meets [o].
+export positional fn turn_toward(on: &Poses.Pose, o: Other, speed: Singles.Single, most: Singles.Single) {
+  let way = ahead_of(on.at, o.middle, o.way, speed).difference(on.at)
+  let near = cosine_to(on, way)
+  let angle = Frames.arc_cosine(near).times(radian)
+  if not angle.size_of().above(n0_1) { return }
+  let least = most.negated()
+  let turn = if angle.above(most) then most else if angle.less(least) then least else angle
+  let axis = Frames.cross(on.ahead, way)
+  let q = stack(Frames.Quat)
+  Frames.quat_around(if axis.length_of().same(zero) then axis else axis.unit(), turn, &q)
+  on.ahead = Frames.quat_turned(q, on.ahead)
+  on.up = Frames.quat_turned(q, on.up)
+}
+
+// ---- Guns
+
+/// A gun that fires so many shots in a time, and then waits.
+export struct Gun without == {
+  period: Singles.Single                    // How long all shots of a round take,
+  rests: Singles.Single                     // and how long it waits after them.
+  varies: Singles.Single
+  left: Singles.Single
+  delay: Singles.Single                     // Until the next one of several that belong to a shot.
+  strength: Singles.Single = Singles.one
+  count: i32 = 1                            // The shots of a round,
+  shot: i32 = 0                             // and those that are fired.
+  part: u8 = 0
+  is_on: bool = false
+  is_armed: bool = false
+  begins_round: bool = false
+  is_blocked: bool = false                  // The ground is in its way,
+  free: Singles.Single                      // and how far the way is free.
+  far: i32 = 0                              // In hundredths.
+  speed: i32 = 0
+  spread: i32 = 0                           // How far beside its aim it fires.
+}
+
+// A number as the original keeps it, with its lower 16 bits.
+positional fn short(x: Singles.Single) -> i32 {
+  let low = x.cut() & 0xFFFF
+  return if low >= 0x8000 then low - 0x10000 else low
+}
+export positional fn begin_gun(
+  g: &Gun,
+  period: Singles.Single,
+  rests: Singles.Single,
+  shots: Singles.Single,
+  varies: Singles.Single,
+  speed: Singles.Single,
+  far: Singles.Single,
+  cone: Singles.Single,
+) {
+  let most: Singles.Single = n45
+  let hundred: Singles.Single = n100
+  let count = short(shots)
+  g.period = period
+  g.rests = rests
+  g.varies = varies
+  g.count = if count == 0 then 1 else count
+  g.left = zero
+  g.delay = zero
+  g.shot = 0
+  g.part = 0
+  g.is_on = true
+  g.is_armed = true
+  g.strength = one
+  g.is_blocked = false
+  g.free = zero
+  g.far = short(far.times(hundred))
+  g.speed = short(speed.times(hundred))
+  g.spread = (if cone.above(most) then most else cone).times(n2_8222222).cut()
+}
+
+/// Lets time pass for a gun. If it fires, this is which part of a shot. Then [finish] it, once the shot is on its way.
+export positional fn pull(g: &Gun, time: Singles.Single) -> u8? {
+  g.begins_round = false
+  if not g.is_on { return none }
+  g.left = g.left.minus(time)
+  if not g.left.at_most(zero) and not g.delay.above(zero) { return none }
+  if g.delay.above(zero) {
+    g.delay = g.delay.minus(time)
+    if not g.delay.at_most(zero) or not g.is_armed { return none }
+    g.delay = zero
+    g.part = wrap(g.part + 1)
+    return g.part
+  }
+  g.delay = zero
+  g.part = 0
+  if not g.is_armed {
+    g.left = zero
+    g.is_armed = true
+    g.shot = 0
+    return none
+  }
+  g.begins_round = true
+  return 0
+}
+/// Says that another part of the shot that [pull] just told of follows after [delay].
+export positional fn follow_up(g: &Gun, delay: Singles.Single) { g.delay = delay }
+export positional fn finish(g: &Gun, d: &Sprays.Dice) {
+  if not g.begins_round { return }
+  g.begins_round = false
+  wrap(g.shot += 1)
+  if g.shot >= g.count {
+    if not g.rests.same(zero) {
+      g.is_armed = false
+      g.left = g.rests
+      return
+    }
+    g.shot = 0
+  }
+  g.left = g.period.over(Singles.whole(g.count))
+  if g.varies.same(zero) { return }
+  let sixty_four: Singles.Single = n64
+  let thrown = Singles.whole(Sprays.next(&d) & 0x7F).minus(sixty_four).over(sixty_four.over(g.varies))
+  g.left = Doubles.longer(g.left).plus(Doubles.longer(thrown.size_of())).shorter()
+}
+
+/// How far a shot goes beside its aim, which a second gun can share.
+export struct Spread without == { up: Singles.Single aside: Singles.Single }
+export positional fn throw_spread(g: Gun, d: &Sprays.Dice) -> Spread {
+  if g.spread == 0 { return Spread(up = zero, aside = zero) }
+  let sixty_four: Singles.Single = n64
+  let by = sixty_four.over(Singles.whole(g.spread).times(n0_35433072))
+  let up = Singles.whole(Sprays.next(&d) & 0x7F).minus(sixty_four).over(by)
+  let aside = Singles.whole(Sprays.next(&d) & 0x7F).minus(sixty_four).over(by)
+  return Spread(up = up, aside = aside)
+}
+export positional fn spread_out(g: Gun, on: &Poses.Pose, s: Spread) {
+  if g.spread == 0 { return }
+  let over = stack(Frames.Quat)
+  let around = stack(Frames.Quat)
+  let both = stack(Frames.Quat)
+  Frames.quat_around_unit(Frames.cross(on.up, on.ahead), s.up, &over)
+  Frames.quat_around_unit(on.up, s.aside, &around)
+  Frames.quat_product(around, over, &both)
+  on.ahead = Frames.quat_turned(both, on.ahead)
+  on.up = Frames.quat_turned(both, on.up)
+}
+
+/// Whether the way of a shot from [on] first meets someone whom it may, or no one. [which] of [bodies] can be met, with
+/// their numbers in [ids] and in [sides] whose side they are on.
+export positional fn is_free(
+  g: &Gun,
+  t: Target,
+  on: Poses.Pose,
+  own: u16,
+  side: Side,
+  bodies: [Hulls.Body],
+  which: [u8],
+  ids: [u16],
+  sides: [Side],
+  m: Grounds.Map,
+) -> bool {
+  let far = Singles.whole(g.far).over(n100)
+  var way = on.ahead.scaled(far)
+  let hit = stack(Grounds.Hit)
+  g.free = far
+  if Grounds.is_between(m, on.at, way, &hit) {
+    way = hit.at.difference(on.at)
+    g.free = hit.far
+  }
+  g.is_blocked = not g.free.same(far)
+  let met = stack(Shots.Found)
+  met.count = 0
+  let body_hit = stack(Hulls.Hit)
+  for i in 0..min(min(length(which), length(ids)), length(sides)) {
+    if met.count == 8 or which[i] >= length(bodies) { break }
+    if not Hulls.meets(bodies[which[i]], on.at, way, &body_hit) { continue }
+    if met.count < Shots.found_most {
+      // The place in the lists stands for who it is.
+      met.ids[met.count] = u16(i & 0xFFFF)
+      met.keys[met.count] = body_hit.part
+      met.count += 1
+    }
+  }
+  Shots.sort(&met)
+  for k in 0..met.count {
+    let i = u32(met.ids[k])
+    if i >= length(ids) or i >= length(sides) { return false }
+    if ids[i] == own { continue }
+    if side != .empire { return sides[i] == .empire }
+    return if t.is_idle then sides[i] == .neutral else sides[i] != .empire
+  }
+  return true
+}

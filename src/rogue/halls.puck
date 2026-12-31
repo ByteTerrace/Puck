@@ -1,0 +1,100 @@
+/// All that sounds in a level, put together as the game does it: its songs, what is said over the radio, effects, and
+/// the ear that hears them, which is where the camera is. It gives as many samples at a time as somebody wants.
+module Halls
+import Emitters
+import Frames
+import Inflates
+import Instruments
+import Jukeboxes
+import Mixers
+import Radios
+import Singles
+import Speeches
+import Sprays
+import Studios
+
+// Numbers that the original writes out.
+const n0_016666667: Singles.Single = Singles.of("0.016666667")
+const n2: Singles.Single = Singles.of("2")
+const n50: Singles.Single = Singles.of("50")
+const n37_5: Singles.Single = Singles.of("37.5")
+const n0_75: Singles.Single = Singles.of("0.75")
+
+export struct Hall without == {
+  studio: Studios.Studio
+  jukebox: Jukeboxes.Jukebox
+  speaker: Speeches.Speaker
+  radio: Radios.Radio
+  speech: [Mixers.Speech; 1]
+  sound: Mixers.Sound
+  used: u32 in 0..=Mixers.block = Mixers.block
+  before: Frames.Point                        // Where the ear was the last time.
+  has_ear: bool = false
+}
+const zero = Singles.zero
+const usual_group: u32 = 0x24                 // The effects that each level has.
+const effects_loud: u32 = 122
+
+/// Gets all that the level's sound needs. [things] is the level's own file. False if something isn't there.
+export positional fn begin(h: &Hall, desk: &Inflates.Desk, rom: [u8], level: u32, things: [u8]) -> bool {
+  var is_good = Studios.begin(&h.studio, &desk, rom, Studios.Size())
+  is_good = Speeches.begin(&h.speaker, rom) and is_good
+  is_good = Studios.push(&h.studio, usual_group) and is_good
+  Instruments.fade(&h.studio.band, 0, 0, Instruments.usual_music, .nothing, 0)
+  Instruments.fade(&h.studio.band, effects_loud, 1000, Instruments.usual_effects, .nothing, 0)
+  Radios.begin(&h.radio, 127)
+  Jukeboxes.begin(&h.jukebox)
+  is_good = Jukeboxes.load_short(&h.studio.bank) and is_good
+  is_good = Jukeboxes.load_level(rom, things, level, &h.studio.bank) and is_good
+  h.used = Mixers.block
+  h.has_ear = false
+  return is_good
+}
+/// Goes on by a 60th of a second, with the ear at the camera.
+export positional fn advance(
+  h: &Hall, desk: &Inflates.Desk, rom: [u8], level: u32, camera: Frames.Frame, signs: Jukeboxes.Signs, dice: &Sprays.Dice,
+) {
+  let by = n0_016666667
+  listen(&h, camera, by)
+  Speeches.advance(&h.speaker, &h.studio, rom)
+  Radios.advance(&h.radio, &h.speaker, &h.studio.band, &h.studio.board, rom, by)
+  Jukeboxes.advance(&h.jukebox, &h.studio, &desk, rom, level, signs, &dice, by)
+  Emitters.advance(&h.studio.space, &h.studio.band, h.studio.bank, &h.studio.board)
+  Mixers.note_places(&h.studio.board)
+}
+positional fn listen(h: &Hall, camera: Frames.Frame, by: Singles.Single) {
+  let at = Frames.Point(x = camera.m[9], y = camera.m[10], z = camera.m[11])
+  let ahead = Frames.Point(x = camera.m[2], y = camera.m[5], z = camera.m[8])
+  let up = Frames.Point(x = camera.m[1].negated(), y = camera.m[4].negated(), z = camera.m[7].negated())
+  if not h.has_ear {
+    h.has_ear = true
+    h.before = at
+    Emitters.listen(&h.studio.space, 0, Emitters.Ear(at = at, goes = ahead, ahead = ahead, up = up, loud = 127), n2, n2, n50, false)
+    return
+  }
+  var goes = Frames.Point(
+    x = at.x.minus(h.before.x).over(by), y = at.y.minus(h.before.y).over(by), z = at.z.minus(h.before.z).over(by),
+  )
+  let speed = Frames.length_of(goes)
+  // Faster than this it doesn't sound faster.
+  if speed.above(n37_5) {
+    let share = n50.over(speed.over(n0_75))
+    goes = Frames.Point(x = goes.x.times(share), y = goes.y.times(share), z = goes.z.times(share))
+  }
+  h.before = at
+  Emitters.move_listener(&h.studio.space, 0, Emitters.Ear(at = at, goes = goes, ahead = ahead, up = up, loud = 127))
+}
+/// The next samples.
+export positional fn play(h: &Hall, rom: [u8], to: &[i16x2]) {
+  for i in 0..length(to) {
+    if h.used >= Mixers.block {
+      h.used = 0
+      Speeches.read_on(h.speaker, h.studio.board, &h.speech[0])
+      Studios.mix(&h.studio, rom, h.speech[..], &h.sound)
+      Speeches.follow(&h.speaker, h.studio.board)
+    }
+    let n = min(h.used, Mixers.block - 1)
+    to[i] = h.sound.frames[n]
+    h.used = n + 1
+  }
+}

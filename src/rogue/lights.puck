@@ -1,0 +1,480 @@
+/// The colours of the ground. Each corner of a tile has the light of the sky, of the sun and of the lamps around it.
+/// Those of a lamp that stands are worked out once, and those of one that moves are added each time. Each tile of the
+/// map has a list of the lamps that reach it. Down in the world is up in `y`, so a normal of the ground with a `y`
+/// above 0 looks into the ground, and so does light that reaches it.
+module Lights
+import Frames
+import Grounds
+import Singles
+import Waters
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const quarter: Singles.Single = Singles.of("0.25")
+const step: Singles.Single = Singles.of("0.00390625")
+const steps: Singles.Single = Singles.of("256")
+const least_slope: Singles.Single = Singles.of("0.01")
+const least_far: Singles.Single = Singles.of("0.0001")
+
+export const nodes_most: u32 = 32768
+export const lamps_most: u32 = 256
+export const glows_most: u32 = 192
+export const tiles_most: u32 = 2048
+/// The most tiles that a lamp can reach while it moves.
+export const reached_most: u32 = 64
+export const nothing: u16 = 0xFFFF
+// Behind the first node of a place stands this bit where that is a tile.
+const is_tile: u16 = 0x8000
+
+export struct Lamp without == {
+  colour: Frames.Point                      // Red, green and blue up to 256, and below 0 it takes light away.
+  at: Frames.Point                          // In tiles, once the lamp stands on the map.
+  wide: Singles.Single
+  is_box: bool                              // It lights all in a box, whatever way that looks.
+}
+
+/// A lamp that moves, or whose colour goes through a list.
+export struct Glow without == {
+  lamp: Lamp
+  nodes: [u16; reached_most]
+  has_moved: bool
+  changes: bool
+  ends: bool                                // It goes out behind the last colour.
+  base: u8                                  // Of the colour that comes first in [Glow.colours].
+  first: u8
+  last: u8
+  speed: Singles.Single
+  now: Singles.Single
+  colours: [[u8; 3]; 16]
+}
+
+/// The colours of a tile, five rows of five.
+export struct Tile without == {
+  column: u32
+  row: u32
+  node: u16
+  steps: u8                                 // How fine its colours are worked out: 0 has all, 1 each other one.
+  colours: [[u8; 3]; 25]
+}
+
+export enum Kind: u8 { tile = 0 glow = 1 lamp = 2 }
+export struct Node { before: u16 behind: u16 kind: Kind = .tile place: u32 of: u16 }
+
+export struct Night without == {
+  sky: Frames.Point
+  sun: Frames.Point
+  sun_from: Frames.Point
+  count: u16                                // The nodes that there are,
+  free: u16                                 // and the first one that has nothing yet.
+  nodes: [Node; nodes_most]
+  heads: [u16; Grounds.cells_most]
+  lamps: [Lamp; lamps_most]
+  glows: [Glow; glows_most]
+  sea: [[[u8; 3]; 25]; 4]                     // The colours of the water.
+  tiles: [Tile; tiles_most]
+  used: u32 in 0..=tiles_most
+}
+
+/// Takes all lamps and tiles off the map and makes room for [count] nodes.
+export positional fn clear(n: &Night, count: u32 in 1..=nodes_most) {
+  for i in 0..count {
+    n.nodes[i] = Node(
+      before = if i == 0 then nothing else u16(i - 1),
+      behind = if i + 1 == count then nothing else u16(i + 1),
+      kind = .tile,
+      place = 0,
+      of = 0,
+    )
+  }
+  n.count = u16(count)
+  n.free = 0
+  n.used = 0
+  for i in 0..Grounds.cells_most { n.heads[i] = nothing }
+}
+
+positional fn behind(n: Night, node: u16) -> u16 { return n.nodes[node].behind else nothing }
+positional fn before(n: Night, node: u16) -> u16 { return n.nodes[node].before else nothing }
+
+// Takes the first free node.
+positional fn take(n: &Night) -> u16 {
+  let node = n.free
+  let next = behind(n, node)
+  if let t = &n.nodes[next] { t.before = before(n, node) }
+  n.free = next
+  return node
+}
+
+// Puts [node] into the list of [place], behind all that come before [kind] and in front of the others.
+positional fn put(n: &Night, node: u16, place: u32, kind: Kind, of: u16) {
+  if place >= Grounds.cells_most { return }
+  var at = n.heads[place]
+  var last = nothing
+  if at != nothing { at = at & ~is_tile }
+  while at != nothing bound nodes_most else { } {
+    let is_there = if kind == .lamp then (n.nodes[at].kind else .lamp) == .lamp
+        else (n.nodes[at].kind else .lamp) != .tile
+    if is_there { break }
+    last = at
+    at = behind(n, at)
+  }
+  if let t = &n.nodes[node] {
+    t.before = last
+    t.behind = at
+    t.kind = kind
+    t.place = place
+    t.of = of
+  }
+  if let t = &n.nodes[at] { t.before = node }
+  if let t = &n.nodes[last] { t.behind = node } else { n.heads[place] = node }
+}
+
+// Takes a node out of its list.
+positional fn give_back(n: &Night, node: u16) {
+  let next = behind(n, node)
+  let last = before(n, node)
+  let place = n.nodes[node].place else { return }
+  if let t = &n.nodes[next] { t.before = last }
+  if let t = &n.nodes[last] { t.behind = next } else if let head = &n.heads[place] { head = next }
+  n.nodes[node].behind = n.free
+  n.nodes[node].before = nothing
+  if let t = &n.nodes[n.free] { t.before = node }
+  n.free = node
+}
+
+/// Takes all tiles off the map, whose colours are then worked out anew. The lamps stay.
+export positional fn forget_tiles(n: &Night) {
+  for i in 0..n.used { give_back(&n, n.tiles[i].node) }
+  n.used = 0
+}
+
+/// How many more tiles there is room for.
+export positional fn tiles_left(n: Night) -> u32 { return tiles_most - n.used }
+
+/// The colours of the tile at a place, which is on the map from then on, or none if there is no room.
+export positional fn tile_at(n: &Night, column: u32 in 0..128, row: u32 in 0..128, wide: u32 in 0..=128) -> u32? {
+  let place = row * wide + column
+  let head = n.heads[place] else { return none }
+  if head != nothing and head & is_tile != 0 { return n.nodes[head & ~is_tile].of }
+  if n.free == nothing or n.used >= tiles_most { return none }
+  let own = n.used
+  let node = take(&n)
+  if let t = &n.nodes[node] {
+    t.before = nothing
+    t.behind = head
+    t.kind = .tile
+    t.place = place
+    t.of = u16(own)
+  }
+  if let t = &n.nodes[head] { t.before = node }
+  n.heads[place] = node | is_tile
+  n.used = own + 1
+  n.tiles[own].column = column
+  n.tiles[own].row = row
+  n.tiles[own].node = node
+  n.tiles[own].steps = 3
+  return own
+}
+
+// How far a height lies outside of what a tile has of heights.
+positional fn above_or_below(y: Singles.Single, least: i8, greatest: i8, scale: Singles.Single) -> Singles.Single {
+  let up = Singles.whole(least).times(scale).minus(y)
+  if not up.less(zero) { return up }
+  let down = y.minus(Singles.whole(greatest).times(scale))
+  return if down.less(zero) then zero else down
+}
+
+// From a place to the nearest point of a tile that begins at [at].
+positional fn beside(place: Singles.Single, at: i32, from: Singles.Single) -> Singles.Single {
+  let d = place.minus(Singles.whole(at))
+  return if d.above(from) then d.minus(one) else d
+}
+
+positional fn tile_scale(m: Grounds.Map) -> Singles.Single { return m.height.times(step).times(half) }
+
+/// Has the lamp [lamp], which stands, reach the tiles around it, and gives how many. Without [stays] it only counts,
+/// and too many, as the game does.
+export positional fn stand(n: &Night, m: Grounds.Map, lamp: u32 in 0..lamps_most, stays: bool) -> u32 {
+  let at = Frames.scaled(n.lamps[lamp].at, half)
+  let r = n.lamps[lamp].wide.times(half)
+  let r2 = r.times(r)
+  let is_box = n.lamps[lamp].is_box
+  let scale = tile_scale(m)
+  if stays {
+    n.lamps[lamp].at = at
+    n.lamps[lamp].wide = r
+  }
+  let first_z = max(at.z.minus(r).cut(), 0)
+  let last_z = min(at.z.plus(r).cut(), i32(m.deep) - 1)
+  let first_x = max(at.x.minus(r).cut(), 0)
+  let last_x = min(at.x.plus(r).cut(), i32(m.wide) - 1)
+  var count: u32 = 0
+  for z in first_z..last_z + 1 {
+    var place = i64(z) * m.wide + first_x
+    for x in first_x..last_x + 1 {
+      let t = m.cells[place] & 0x1FFF
+      let dz = beside(at.z, z, zero)
+      let dx = beside(at.x, x, zero)
+      let dy = above_or_below(at.y, m.tiles[t].least, m.tiles[t].greatest, scale)
+      if is_box or Frames.dot3(dx, dx, dy, dy, dz, dz).less(r2) {
+        wrap(count += 1)
+        // It goes on without the next tile then.
+        if not stays { continue }
+        if n.free == nothing { return count }
+        let node = take(&n)
+        put(&n, node, u32(place), .lamp, u16(lamp))
+      }
+      place = min(place + 1, 1000000)
+    }
+  }
+  return count
+}
+
+// Has a lamp that moves reach the tiles around it.
+positional fn shine(n: &Night, m: Grounds.Map, glow: u32 in 0..glows_most) {
+  let at = n.glows[glow].lamp.at
+  let r = n.glows[glow].lamp.wide
+  let r2 = r.times(r)
+  let scale = tile_scale(m)
+  let first_z = max(at.z.minus(r).cut(), 0)
+  let last_z = min(at.z.plus(r).cut(), i32(m.deep) - 1)
+  let first_x = max(at.x.minus(r).cut(), 0)
+  let last_x = min(at.x.plus(r).cut(), i32(m.wide) - 1)
+  let from_x = at.x.minus(Singles.whole(first_x))
+  var used: u32 = 0
+  for z in first_z..last_z + 1 {
+    let dz = beside(at.z, z, half)
+    let dz2 = dz.times(dz)
+    for x in first_x..last_x + 1 {
+      let dx = beside(from_x, wrap(x - first_x), half)
+      let flat = dz2.plus(dx.times(dx))
+      if not flat.less(r2) { continue }
+      let place = i64(z) * m.wide + x
+      let t = m.cells[place] & 0x1FFF
+      let dy = above_or_below(at.y, m.tiles[t].least, m.tiles[t].greatest, scale)
+      if not flat.plus(dy.times(dy)).less(r2) { continue }
+      if n.free == nothing {
+        n.glows[glow].nodes[used] = nothing else { }
+        return
+      }
+      let node = take(&n)
+      n.glows[glow].nodes[used] = node else { return }
+      put(&n, node, u32(place), .glow, u16(glow))
+      wrap(used += 1)
+      if used == reached_most { return }
+    }
+  }
+  n.glows[glow].nodes[used] = nothing else { }
+}
+
+/// Takes a lamp that moves off the map.
+export positional fn go_out(n: &Night, glow: u32 in 0..glows_most) {
+  for i in 0..reached_most {
+    let node = n.glows[glow].nodes[i]
+    if node == nothing { break }
+    give_back(&n, node)
+  }
+  n.glows[glow].nodes[0] = nothing
+}
+
+/// Puts a lamp that moves to a place of the world.
+export positional fn move_to(
+  n: &Night,
+  m: Grounds.Map,
+  glow: u32 in 0..glows_most,
+  at: Frames.Point,
+  wide: Singles.Single,
+) {
+  let g = &n.glows[glow]
+  g.lamp.at = Frames.scaled(at.difference(m.origin), half)
+  g.lamp.wide = wide.times(half)
+  g.has_moved = true
+}
+
+positional fn colour_at(g: Glow, i: i32) -> Frames.Point {
+  let k = clamp(i - i32(g.base), 0, 15)
+  return Frames.Point(
+    x = Singles.whole(g.colours[k][0]),
+    y = Singles.whole(g.colours[k][1]),
+    z = Singles.whole(g.colours[k][2]),
+  )
+}
+
+/// Begins a lamp that moves, with its colours in place already.
+export positional fn begin(g: &Glow) {
+  g.nodes[0] = nothing
+  g.lamp.is_box = false
+  g.now = Singles.whole(g.first)
+  g.lamp.colour = colour_at(g, g.first)
+}
+
+/// Lets [time] go by for a lamp that moves. It is false once the lamp is over and has to [go_out].
+export positional fn pass(n: &Night, m: Grounds.Map, glow: u32 in 0..glows_most, time: Singles.Single) -> bool {
+  let g = &n.glows[glow]
+  if g.changes {
+    g.now = g.now.plus(time.times(g.speed))
+    var i = g.now.cut()
+    if i >= g.last {
+      if g.ends { return false }
+      g.now = g.now.minus(Singles.whole(i)).plus(Singles.whole(g.first))
+      i = g.now.cut()
+    }
+    g.lamp.colour = colour_at(g, i)
+  }
+  if g.has_moved {
+    g.has_moved = false
+    go_out(&n, glow)
+    shine(&n, m, glow)
+  }
+  return true
+}
+
+positional fn brighter(c: Frames.Point, by: Frames.Point, part: Singles.Single) -> Frames.Point {
+  return c.sum(Frames.scaled(by, part))
+}
+
+// Adds a lamp to a colour. The normals and the ways from a lamp both go into the ground.
+positional fn lit(c: Frames.Point, l: Lamp, is_box: bool, normal: Frames.Point, at: Frames.Point) -> Frames.Point {
+  let d = at.difference(l.at)
+  if is_box {
+    let x = d.x.size_of()
+    let z = d.z.size_of()
+    if x.at_least(l.wide) or z.at_least(l.wide) { return c }
+    let part = if x.above(z) then x.over(l.wide) else z.over(l.wide)
+    return brighter(c, l.colour, one.minus(part).root())
+  }
+  let toward = Frames.dot(normal, d)
+  let far2 = Frames.dot(d, d)
+  if not toward.above(least_slope) or not far2.less(l.wide.times(l.wide)) { return c }
+  // No lamp is this near and yet has a way of more than 0.01 into the ground.
+  if far2.less(least_far) { return c.sum(l.colour) }
+  return brighter(c, l.colour, toward.times(one.over(far2.root()).minus(one.over(l.wide))))
+}
+
+positional fn byte(x: Singles.Single) -> u8 {
+  if x.at_least(steps) { return 255 }
+  if x.less(zero) { return 0 }
+  return wrap(x.cut())
+}
+positional fn write(to: &[u8; 3], c: Frames.Point) {
+  to[0] = byte(c.x)
+  to[1] = byte(c.y)
+  to[2] = byte(c.z)
+}
+
+// The height of a point of a tile, or in the next tile of one that lies beside it. At the border the tile itself
+// comes again.
+positional fn high(m: Grounds.Map, column: u32, row: u32, x: i32 in -1..=5, z: i32 in -1..=5) -> i32 in -128..=127 {
+  let by_x = if x < 0 and column > 0 then -1 else if x > 4 and i64(column) + 1 < m.wide then 1 else 0
+  let by_z = if z < 0 and row > 0 then -1 else if z > 4 and i64(row) + 1 < m.deep then 1 else 0
+  let on_x = if x < 0 then 3 else if x > 4 then 1 else x
+  let on_z = if z < 0 then 3 else if z > 4 then 1 else z
+  let t = (m.cells[(i64(row) + by_z) * m.wide + column + by_x] else 0) & 0x1FFF
+  return m.tiles[t].heights[on_z * 5 + on_x]
+}
+
+/// The direction that stands on the ground at a point of a tile, longer than one, but for its length.
+export positional fn normal_at(
+  m: Grounds.Map,
+  column: u32,
+  row: u32,
+  x: i32 in 0..=4,
+  z: i32 in 0..=4,
+) -> Frames.Point {
+  let dx = high(m, column, row, x - 1, z) - high(m, column, row, x + 1, z)
+  let dz = high(m, column, row, x, z - 1) - high(m, column, row, x, z + 1)
+  let n = Frames.Point(x = Singles.whole(dx), y = steps.over(m.height), z = Singles.whole(dz))
+  return Frames.unit(n)
+}
+
+// The light of the sky and of the sun.
+positional fn open_light(n: Night, normal: Frames.Point) -> Frames.Point {
+  let toward = Frames.dot(normal, n.sun_from)
+  return if toward.above(zero) then brighter(n.sky, n.sun, toward) else n.sky
+}
+
+/// Works out the colours of the water for its waves as they are now. No lamp that stands shines on it.
+export positional fn paint_sea(n: &Night, m: Grounds.Map, s: Waters.Sea) {
+  if not s.is_there { return }
+  for of in 0..4u32 {
+    for k in 0..25i32 { write(&n.sea[of][k], open_light(n, Waters.normal_at(s, of, m.height, k % 5, k / 5))) }
+  }
+}
+
+/// Works out the colours of a tile that is drawn as fine as [fine] says, with all lamps, and how high its points are
+/// with the waves. Those of the points that it is not drawn with stay as they are. [wave] says which of the four tiles
+/// of water it has: beyond the map the ground goes on as its last tile, but the waves go on as they are.
+export positional fn paint(
+  n: &Night,
+  m: Grounds.Map,
+  s: Waters.Sea,
+  tile: u32 in 0..tiles_most,
+  wave: u32 in 0..4,
+  fine: u8 in 0..=2,
+  to: &[[u8; 3]; 25],
+  heights: &[i8; 25],
+) {
+  let is_new = fine < n.tiles[tile].steps
+  if is_new { n.tiles[tile].steps = fine }
+  let column = n.tiles[tile].column
+  let row = n.tiles[tile].row
+  let first = behind(n, n.tiles[tile].node)
+  let head = n.heads[row * i64(m.wide) + column] else 0
+  let standing = behind(n, head & ~is_tile)
+  let is_glowing = (n.nodes[first].kind else .tile) == .glow
+  let scale = tile_scale(m)
+  let t = (m.cells[row * i64(m.wide) + column] else 0) & 0x1FFF
+  let is_sea = m.tiles[t].flags & Waters.is_sea != 0 and s.is_there
+  let is_wet = is_sea or (m.tiles[t].flags & Waters.is_shore != 0 and s.is_there)
+  for k in 0..25 {
+    // Water has its own height and light, wherever the ground is lower.
+    let is_under = is_sea or (is_wet and m.tiles[t].heights[k] >= s.level)
+    heights[k] = if is_under then s.heights[wave][k] else m.tiles[t].heights[k]
+  }
+  if not is_new and not is_glowing and not is_wet {
+    for k in 0..25 {
+      for i in 0..3 { to[k][i] = n.tiles[tile].colours[k][i] }
+    }
+    return
+  }
+  for z in 0..5i32 {
+    for x in 0..5i32 {
+      let by = 1i32 << fine
+      if z & (by - 1) != 0 or x & (by - 1) != 0 { continue }
+      let k = z * 5 + x
+      let normal = if is_sea then Waters.normal_at(s, wave, m.height, x, z) else normal_at(m, column, row, x, z)
+      let at = Frames.Point(
+        x = Singles.whole(wrap(column)).plus(Singles.whole(x).times(quarter)),
+        y = Singles.whole(heights[k]).times(scale),
+        z = Singles.whole(wrap(row)).plus(Singles.whole(z).times(quarter)),
+      )
+      if is_new {
+        var c = open_light(n, normal)
+        var node = standing
+        var count: u32 in 0..=9 = 0
+        while node != nothing and count < 9 bound nodes_most else { } {
+          if (n.nodes[node].kind else .tile) == .lamp {
+            let i = min(n.nodes[node].of, lamps_most - 1)
+            c = lit(c, n.lamps[i], n.lamps[i].is_box, normal, at)
+            count += 1
+          }
+          node = behind(n, node)
+        }
+        write(&n.tiles[tile].colours[k], c)
+      }
+      let is_under = is_sea or (is_wet and m.tiles[t].heights[k] >= s.level)
+      for i in 0..3 { to[k][i] = if is_under then n.sea[wave][k][i] else n.tiles[tile].colours[k][i] }
+      if not is_glowing { continue }
+      var c = Frames.Point(x = Singles.whole(to[k][0]), y = Singles.whole(to[k][1]), z = Singles.whole(to[k][2]))
+      var node = first
+      for _ in 0..8 {
+        if (n.nodes[node].kind else .tile) != .glow { break }
+        let i = min(n.nodes[node].of, glows_most - 1)
+        c = lit(c, n.glows[i].lamp, false, normal, at)
+        node = behind(n, node)
+      }
+      write(&to[k], c)
+    }
+  }
+}

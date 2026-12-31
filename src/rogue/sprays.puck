@@ -1,0 +1,390 @@
+/// Smoke, sparks and dust: what sends out grains, where these go and how they look on the way. The original has this in
+/// `particles.c`.
+module Sprays
+import Frames
+import Lenses
+import Poses
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_008726646: Singles.Single = Singles.of("0.008726646")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n256: Singles.Single = Singles.of("256")
+const n4: Singles.Single = Singles.of("4")
+
+export const grains_most: u32 = 128
+export const forces_most: u32 = 2
+export const sheets_most: u32 = 4096
+export const nothing: u16 = 0xFFFF
+
+const zero = Singles.zero
+const one = Singles.one
+const hundred: Singles.Single = Singles.of("100")
+const by_256th: Singles.Single = Singles.of("0.00390625")
+
+/// The numbers that the game throws. All that need one ask the same.
+export struct Dice { word: u32 }
+export positional fn next(d: &Dice) -> i32 in 0..0x8000 {
+  d.word = wrap(d.word * 0xA8351D63)
+  return i32((d.word >> 6) & 0x7FFF)
+}
+// From 0 to 99 parts of 100.
+positional fn part(d: &Dice, of: Singles.Single) -> Singles.Single {
+  return of.times(Singles.whole(next(&d) % 100)).over(hundred)
+}
+
+export flags Ways: u16 {
+  none = 0
+  see_through = 0x1                           // Its grains are drawn from far to near.
+  turns = 0x2                                 // It looks where the thing that it hangs on looks.
+  any_side = 0x8                              // A grain can be mirrored, and turned by a quarter.
+  stops = 0x10                                // The last picture of a grain stays.
+  even = 0x20                                 // The pictures change at a speed of their own.
+}
+
+export struct Force without == { at: Frames.Point pull: Frames.Point square: Singles.Single strong: Singles.Single is_point: bool }
+
+export struct Spray without == {
+  radius: Singles.Single                      // Of the ball that must be seen for it to be drawn.
+  at: Frames.Point
+  speed: Frames.Point                         // Of a grain, before its way is spread.
+  speed_varies: Singles.Single
+  ahead: Frames.Point
+  side: Frames.Point
+  wide: Singles.Single                        // How far from the middle a grain can begin.
+  spread_ahead: i16
+  spread_side: i16
+  rate: Singles.Single                        // Grains in a second.
+  rate_varies: Singles.Single
+  rate_falls: Singles.Single
+  life: Singles.Single
+  life_varies: Singles.Single
+  drag: Singles.Single
+  pictures: u32 in 0..sheets_most             // The first one, and that of the colours.
+  colours: u32 in 0..sheets_most
+  picture_count: u8
+  colour_count: u8
+  picture_speed: u16
+  size_first: u16
+  size_last: u16
+  most: u16                                   // So many grains and no more, if it isn't 0.
+  ways: Ways
+  // What changes.
+  owed: Singles.Single
+  time: Singles.Single
+  first: u16
+  forces: [Force; forces_most]
+  force_count: u32 in 0..=forces_most
+  hangs: bool
+  hangs_at: Frames.Point
+  pushed: Frames.Point                        // What the thing that it hangs on gives to its grains.
+  follows: Singles.Single
+  is_over: bool
+}
+
+export struct Grain without == {
+  before: u16
+  behind: u16
+  at: Frames.Point
+  speed: Frames.Point
+  left: Singles.Single
+  ways: Ways = .none
+  // Both sheets are read at the high byte of a place, which goes up to the end.
+  pictures: u32
+  picture_end: u16
+  picture: u16
+  picture_speed: u16
+  colours: u32
+  colour: u16
+  colour_speed: u16
+  size_speed: i16
+  // What is drawn: a place in 1024 parts of the unit of the world, as it comes out in 16 bits.
+  place: [i16; 3]
+  look: u16
+  material: u16
+  size: Singles.Single
+  ink: u32
+}
+
+export struct Pool without == {
+  grains: [Grain; grains_most]
+  free: u16
+  pictures: [u16; sheets_most]
+  inks: [u32; sheets_most]
+}
+
+export positional fn clear(p: &Pool) {
+  for i in 0..grains_most {
+    p.grains[i].before = if i != 0 then u16(i - 1) else nothing
+    p.grains[i].behind = if i != grains_most - 1 then u16(i + 1) else nothing
+  }
+  p.free = 0
+}
+
+/// How many grains nobody has.
+export positional fn count_free(p: Pool) -> u32 {
+  var n: u32 = 0
+  var i = p.free
+  while i < grains_most and n < grains_most bound grains_most else { } {
+    n += 1
+    i = p.grains[i].behind
+  }
+  return n
+}
+
+/// Makes it ready to begin.
+export positional fn begin(s: &Spray) {
+  s.owed = zero
+  s.time = zero
+  s.first = nothing
+  s.force_count = 0
+  s.hangs = false
+  s.hangs_at = Frames.Point(x = zero, y = zero, z = zero)
+  s.pushed = s.hangs_at
+  s.is_over = false
+}
+
+/// Lets [time] pass. It is gone for good once this is false.
+export positional fn pass(s: &Spray, d: &Dice, time: Singles.Single) -> bool {
+  if s.is_over {
+    s.owed = zero
+    if s.first == nothing { return false }
+  } else {
+    let more = s.rate.plus(part(&d, s.rate_varies))
+    s.owed = s.owed.plus(time.times(more))
+  }
+  s.time = s.time.plus(time)
+  return true
+}
+
+/// Sends out what is owed and moves all grains by the time since the last call. [on] is what it hangs on, if that is
+/// still there. Then what is to be drawn stands in the grains from [Spray.first] on.
+export positional fn move(s: &Spray, p: &Pool, d: &Dice, on: Poses.Pose, is_there: bool) {
+  var by = Frames.Point(x = zero, y = zero, z = zero)
+  if s.hangs and s.time.above(zero) {
+    if is_there {
+      let m = stack(Frames.Frame)
+      Poses.write_frame(on, Frames.Point(x = one, y = one, z = one), &m)
+      by = Frames.moved(m, s.hangs_at).difference(s.at)
+      s.at = s.at.sum(by)
+      s.pushed = Frames.scaled(Frames.shared(by, s.time), s.follows)
+      if s.ways & .turns != .none and s.owed.above(one) {
+        s.ahead = on.ahead
+        s.side = Frames.cross(on.ahead, on.up)
+      }
+    } else {
+      s.is_over = true
+    }
+  }
+  let back: Singles.Single = n0_25
+  by = Frames.Point(x = by.x.negated().times(back), y = by.y.negated().times(back), z = by.z.negated().times(back))
+  if s.owed.at_least(one) {
+    // Those of one step begin along the way that it went.
+    var n = one
+    while n.at_most(s.owed) bound 65536 {
+      let t = n.over(s.owed).plus(one.negated())
+      send(&s, &p, &d, Frames.scaled(by, t))
+      if s.most != 0 {
+        s.most -= 1
+        if s.most == 0 {
+          s.is_over = true
+          break
+        }
+      }
+      n = n.plus(one)
+    }
+    s.owed = s.owed.minus(n.minus(one))
+  }
+  s.rate = s.rate.minus(s.rate_falls.times(s.time))
+  if s.rate.less(zero) { s.is_over = true }
+  fly(&s, &p, by)
+  s.time = zero
+}
+
+/// Takes all of its grains away.
+export positional fn end(s: &Spray, p: &Pool) {
+  var i = s.first
+  for _ in 0..grains_most {
+    let g = &p.grains[i] else { break }
+    let next_one = g.behind
+    drop(&s, &p, i)
+    i = next_one
+  }
+}
+
+/// Whether the camera sees anything of it.
+export positional fn is_seen(s: Spray, l: Lenses.Lens) -> bool {
+  return s.first != nothing and Lenses.sees_ball(l, s.at, s.radius).is
+}
+
+// Turns by so many degrees around a line whose length is 1.
+positional fn turn_around(q: &Frames.Quat, line: Frames.Point, degrees: Singles.Single) {
+  let half = degrees.times(n0_008726646)
+  let by = Waves.sine(half)
+  q.q[0] = Waves.cosine(half)
+  q.q[1] = line.x.times(by)
+  q.q[2] = line.y.times(by)
+  q.q[3] = line.z.times(by)
+}
+positional fn spread(q: &Frames.Quat, d: &Dice, line: Frames.Point, by: i16) {
+  if by == 0 {
+    q.q[0] = one
+    for i in 1..4 { q.q[i] = zero }
+    return
+  }
+  let n = next(&d) % i32(by)
+  turn_around(&q, line, Singles.whole(n - i32(by) / 2))
+}
+
+positional fn low_word(x: Singles.Single) -> u16 { return u16(x.cut() & 0xFFFF) }
+
+positional fn send(s: &Spray, p: &Pool, d: &Dice, from: Frames.Point) {
+  let i = p.free
+  let g = &p.grains[i] else { return }
+  p.free = g.behind
+  if let other = &p.grains[p.free] { other.before = nothing }
+  g.behind = s.first
+  if let other = &p.grains[g.behind] { other.before = i }
+  g.before = nothing
+  s.first = i
+  g.ways = s.ways
+
+  let first = stack(Frames.Quat)
+  let second = stack(Frames.Quat)
+  let both = stack(Frames.Quat)
+  g.at = from
+  if not s.wide.same(zero) {
+    let around = Frames.cross(s.ahead, s.side)
+    Frames.quat_around(around, Singles.whole(next(&d) % 360), &first)
+    let way = Frames.quat_turned(first, s.ahead)
+    let far = s.wide.times(Singles.whole(next(&d) % 100)).over(hundred)
+    g.at = Frames.scaled(way, far).sum(from)
+  }
+  spread(&first, &d, s.ahead, s.spread_ahead)
+  spread(&second, &d, s.side, s.spread_side)
+  Frames.quat_product(first, second, &both)
+  let scale = if s.speed_varies.same(zero) then one
+      else part(&d, s.speed_varies).plus(one).minus(s.speed_varies.times(n0_5))
+  let speed = Frames.quat_turned(both, s.speed)
+  g.speed = (if s.speed_varies.same(zero) then speed else Frames.scaled(speed, scale)).sum(s.pushed)
+  g.left = s.life.plus(part(&d, s.life_varies))
+
+  g.look = 0
+  if s.ways & .any_side != .none { g.look = u16(next(&d) & 0x1C00) }
+  g.pictures = s.pictures
+  g.picture = 0
+  g.picture_end = 0x100
+  g.picture_speed = 0
+  if s.picture_count >= 2 {
+    g.picture_end = u16(s.picture_count) << 8
+    g.picture_speed = if s.ways & .stops != .none or s.ways & .even != .none then s.picture_speed
+        else low_word(Singles.whole(i32(g.picture_end)).over(g.left))
+  }
+  g.material = p.pictures[g.pictures]
+  g.colours = s.colours
+  g.colour = 0
+  g.colour_speed = 0
+  if s.colour_count != 0 {
+    g.colour_speed = low_word(Singles.whole(i32(s.colour_count) << 8).over(g.left))
+    g.look = g.look | 0x200
+    g.ink = p.inks[g.colours]
+  }
+  g.size = Singles.whole(i32(s.size_first)).times(by_256th)
+  g.size_speed = 0
+  if s.size_last != 0 and s.size_last != s.size_first {
+    g.size_speed = wrap(Singles.whole(i32(s.size_last) - i32(s.size_first)).over(g.left).cut())
+  }
+  if s.ways & .see_through != .none { g.look = g.look | 0x100 }
+}
+
+// Takes a grain out of the list of the spray and puts it in front of the free ones.
+positional fn drop(s: &Spray, p: &Pool, i: u16) {
+  let g = &p.grains[i] else { return }
+  let before = g.before
+  let behind = g.behind
+  if let other = &p.grains[before] { other.behind = behind } else { s.first = behind }
+  if let other = &p.grains[behind] { other.before = before }
+  g.behind = p.free
+  if let other = &p.grains[p.free] { other.before = i }
+  g.before = nothing
+  p.free = i
+}
+
+positional fn fly(s: &Spray, p: &Pool, by: Frames.Point) {
+  let time = s.time
+  var even = Frames.Point(x = zero, y = zero, z = zero)
+  var has_points = false
+  for i in 0..s.force_count {
+    if s.forces[i].is_point { has_points = true } else { even = even.sum(s.forces[i].pull) }
+  }
+  even = Frames.scaled(even, time)
+  var i = s.first
+  for _ in 0..grains_most {
+    let g = &p.grains[i] else { break }
+    let next_one = g.behind
+    g.left = g.left.minus(time)
+    if g.left.less(zero) {
+      drop(&s, &p, i)
+      i = next_one
+      continue
+    }
+    i = next_one
+    var push = even
+    if has_points {
+      for k in 0..s.force_count {
+        if s.forces[k].is_point { push = pulled(push, s.forces[k], s.at, g.at, time) }
+      }
+    }
+    g.speed = g.speed.sum(push)
+    var way = Frames.scaled(g.speed, time)
+    if not s.drag.same(zero) { way = way.difference(Frames.scaled(way, s.drag)) }
+    g.at = g.at.sum(way.sum(by))
+    g.place[0] = in_place(g.at.x)
+    g.place[1] = in_place(g.at.y)
+    g.place[2] = in_place(g.at.z)
+    let was = g.picture >> 8
+    g.picture = low_word(Singles.whole(i32(g.picture)).plus(Singles.whole(i32(g.picture_speed)).times(time)))
+    if g.picture >> 8 != was {
+      if g.picture >= g.picture_end {
+        if g.ways & .stops != .none {
+          g.picture = max(g.picture_end, 0x100) - 0x100
+          g.picture_speed = 0
+        } else {
+          g.picture -= g.picture_end
+        }
+      }
+      g.material = p.pictures[g.pictures + (g.picture >> 8)] else 0
+    }
+    let shade = g.colour >> 8
+    g.colour = low_word(Singles.whole(i32(g.colour)).plus(Singles.whole(i32(g.colour_speed)).times(time)))
+    if g.colour >> 8 != shade { g.ink = p.inks[g.colours + (g.colour >> 8)] else 0 }
+    g.size = g.size.plus(Singles.whole(i32(g.size_speed)).times(by_256th).times(time))
+    let least: Singles.Single = n0_0001
+    if g.size.less(least) { g.size = least }
+  }
+}
+
+// What a point pulls at a grain, the more the nearer it is, on top of [push].
+positional fn pulled(
+  push: Frames.Point,
+  f: Force,
+  from: Frames.Point,
+  at: Frames.Point,
+  time: Singles.Single,
+) -> Frames.Point {
+  let apart = at.sum(from).difference(f.at)
+  let square = Frames.dot(apart, apart)
+  if not square.less(f.square) { return push }
+  let far = square.root()
+  let much = one.minus(square.over(f.square)).times(time)
+  let by = f.strong.times(much).over(far)
+  let near = if by.same(zero) then push else push.sum(Frames.scaled(f.at.difference(at).difference(from), by))
+  return near.sum(Frames.scaled(f.pull, much))
+}
+
+positional fn in_place(x: Singles.Single) -> i16 {
+  return wrap(x.times(n256).times(n4).cut())
+}

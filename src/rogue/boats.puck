@@ -1,0 +1,355 @@
+/// Boats with two guns: the assault boat, with a head behind and one before, and the wave skimmer. The original has them
+/// in `attackcraft.c`.
+module Boats
+import Cartridges
+import Actors
+import Aims
+import Blasts
+import Commons
+import Crafts
+import Doubles
+import Frames
+import Heads
+import Levels
+import Minds
+import Moves
+import Poses
+import Routes
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+const n15: Singles.Single = Singles.of("15")
+const n8: Singles.Single = Singles.of("8")
+const n0_6: Singles.Single = Singles.of("0.6")
+const less70: Singles.Single = Singles.of("-70")
+const n20: Singles.Single = Singles.of("20")
+const n45: Singles.Single = Singles.of("45")
+const n60: Singles.Single = Singles.of("60")
+const n30: Singles.Single = Singles.of("30")
+const n14: Singles.Single = Singles.of("14")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n2: Singles.Single = Singles.of("2")
+const less1: Singles.Single = Singles.of("-1")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_0375: Singles.Single = Singles.of("0.0375")
+const less0_7: Singles.Single = Singles.of("-0.7")
+const less1_52: Singles.Single = Singles.of("-1.52")
+const n1_52: Singles.Single = Singles.of("1.52")
+const less0_1: Singles.Single = Singles.of("-0.1")
+const less0_8: Singles.Single = Singles.of("-0.8")
+const n0_35: Singles.Single = Singles.of("0.35")
+const n12: Singles.Single = Singles.of("12")
+const n50: Singles.Single = Singles.of("50")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n13_333: Singles.Single = Singles.of("13.333")
+const n40: Singles.Single = Singles.of("40")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n3: Singles.Single = Singles.of("3")
+const long_12: Doubles.Double = Doubles.of("12")
+const long_1: Doubles.Double = Doubles.of("1")
+const long_2_5: Doubles.Double = Doubles.of("2.5")
+const n64: Singles.Single = Singles.of("64")
+const n32: Singles.Single = Singles.of("32")
+const n320: Singles.Single = Singles.of("320")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n6: Singles.Single = Singles.of("6")
+const n4: Singles.Single = Singles.of("4")
+const n5: Singles.Single = Singles.of("5")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const ten: Singles.Single = Singles.of("10")
+const loud: Singles.Single = Singles.of("24")
+const half_turn = Frames.half_turn
+
+// Where a record says what.
+const goes_far_at: u32 = 0x88
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const lift_at: u32 = 0x94
+const lift_roll_at: u32 = 0x98
+const after_at: u32 = 0x9C
+const high_at: u32 = 0xA0
+const hovers_at: u32 = 0xA4
+const side_at: u32 = 0xA8
+const is_wanted_at: u32 = 0xAC
+const goal_at: u32 = 0xB0
+const other_goal_at: u32 = 0xB4
+const cone_at: u32 = 0xB8
+const far_at: u32 = 0xBC
+const turn_rate_at: u32 = 0xC0
+const player_cone_at: u32 = 0xC4
+const player_far_at: u32 = 0xC8
+const period_at: u32 = 0xCC
+const rests_at: u32 = 0xD0
+const shots_at: u32 = 0xD4
+const varies_at: u32 = 0xD8
+const lead_at: u32 = 0xDC
+
+export enum Make: u8 { assault = 0 skimmer = 1 }
+export positional fn make_of(kind: u32) -> Make? { return match kind { 0x3E { .assault } 0x40 { .skimmer } else { none } } }
+
+export struct Boat without == {
+  make: Make = .assault
+  size: Commons.Size
+  phase: Singles.Single
+  heads: [Heads.Head; 2]                      // The one before, and the one behind.
+  recoils: [Heads.Recoil; 2]
+  wake_left: Singles.Single
+  falls: bool = false
+  far: Commons.Away = Commons.Away(ticks = 0)
+  swivel: u32 in 0..Crafts.parts_most = 0
+  barrels: [u32 in 0..Crafts.parts_most; 2]
+  ranks: Commons.Ranks = Commons.Ranks()
+  guns: [Frames.Point; 2]                     // Where they are,
+  aside: Singles.Single                       // and how far off its back the one behind can turn.
+}
+export struct Fleet {
+  all: [Boat; most]
+  guns: [[Frames.Point; 2]; 2]
+  aside: Singles.Single
+}
+
+const guns_at: [u32; 2] = [0x800FCBF8, 0x800FCC58]
+const aside_at: u32 = 0x800FCC1C
+/// Reads from the cartridge what is the same for all boats of a make.
+export positional fn read(rom: [u8], q: &Fleet) {
+  for make in 0..2u32 {
+    for i in 0..2u32 { q.guns[make][i] = Cartridges.point_at(rom, wrap(Cartridges.table_at(guns_at[make]) + i * 12)) }
+  }
+  q.aside = Cartridges.single_at(rom, Cartridges.table_at(aside_at))
+}
+
+export positional fn begin(s: &Stages.Stage, q: &Fleet, c: &Minds.Council, slot: u32 in 0..most, make: Make) {
+  let t = &q.all[slot]
+  let is_assault = make == .assault
+  let size = stack(Commons.set_down(&s, slot, if is_assault then "assault_boat" else "waveskimmer", true))
+  let level = Heads.Head(yaw = zero, pitch = zero)
+  t = Boat(
+    make = make, size = size, phase = zero, heads = [level, level], recoils = [Heads.Recoil(), Heads.Recoil()], wake_left = zero, barrels = [0, 0], guns = [q.guns[u8(make)][0], q.guns[u8(make)][1]], aside = q.aside,
+  )
+  t.phase = Commons.throw_phase(&s)
+  if is_assault { t.swivel = Stages.part_of(s, slot, "top_trn") }
+  t.barrels[0] = Stages.part_of(s, slot, if is_assault then "brrl_trn" else "gun_2")
+  t.barrels[1] = Stages.part_of(s, slot, if is_assault then "rohr_trn" else "gun_1")
+  let is_empire = Commons.word_of(s, slot, side_at) == 1
+  t.ranks = Commons.enlist(
+    &s, slot, if is_empire then .fifth_wanted else .fourth_wanted, if is_empire then .enemies_on_ground else .friends_on_ground, is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
+  )
+  Minds.make(&s, &c, slot, 0)
+  let _ = Minds.begin_health(&s, &c, slot)
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
+  let d = s.difficulty * 4
+  Aims.begin_target(
+    &c.all[slot].target, Commons.single_of(s, slot, cone_at + d), Commons.single_of(s, slot, far_at + d), Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d), &s.dice,
+  )
+  for i in 0..(if is_assault then 2 else 1) bound 2 {
+    Aims.begin_gun(
+      &c.all[slot].guns[i & 1], Commons.single_of(s, slot, period_at), Commons.single_of(s, slot, rests_at), Commons.single_of(s, slot, shots_at),
+      Commons.single_of(s, slot, varies_at), ten, n15, zero,
+    )
+  }
+  let path = Levels.text_of(s.things[..], s.records[slot], path_at)
+  if (path[0] else 0) != '-' {
+    if let n = Routes.named(s.things[..], path) {
+      Moves.attach(&s, &c, slot, n, Moves.Start(
+        speed = Commons.single_of(s, slot, speed_at), after = Commons.single_of(s, slot, after_at), lift = Commons.single_of(s, slot, lift_at),
+        lift_roll = Commons.single_of(s, slot, lift_roll_at), leaning = zero,
+      ), false)
+      Moves.set_ways(&c, slot, .on_ground | .leans_with_ground)
+      Moves.set_high(&c, slot, Commons.single_of(s, slot, high_at))
+    }
+    Stages.begin_sound(&s, slot, 0, Stages.Sound(
+      effect = 0x4B, loudest = 0x78, softest = 0, flags = 0xF, group = 1, at = s.pool.actors[slot].on.at, way = s.pool.actors[slot].way,
+      reach = n8, bow = n0_6,
+    ))
+  }
+  Stages.light_lamps(&s, slot)
+}
+
+// ---- Its guns
+
+positional fn within(x: Singles.Single, least: Singles.Single, greatest: Singles.Single) -> Singles.Single {
+  return if x.above(greatest) then greatest else if x.less(least) then least else x
+}
+positional fn base_of(t: Boat, i: u32 in 0..2) -> Singles.Single { return if t.make == .assault and i == 1 then half_turn else zero }
+// The gun before turns only up and down, and so do both of the skimmer. The one behind turns to all sides but ahead.
+positional fn limit(t: &Boat, i: u32 in 0..2) {
+  let h = &t.heads[i]
+  if t.make == .skimmer or i == 0 {
+    h.yaw = zero
+    h.pitch = if t.make == .skimmer then within(h.pitch, less70, n20) else within(h.pitch, zero, n45)
+    return
+  }
+  let widest: Singles.Single = t.aside
+  let highest: Singles.Single = n60
+  if h.yaw.above(half_turn) {
+    if Frames.turn.minus(h.yaw).above(widest) { h.yaw = Frames.turn.minus(widest) }
+  } else if h.yaw.above(widest) { h.yaw = widest }
+  if h.pitch.above(half_turn) {
+    if Frames.turn.minus(h.pitch).above(highest) { h.pitch = Frames.turn.minus(highest) }
+  } else if h.pitch.negated().less(zero) { h.pitch = zero.negated() }
+}
+positional fn turn(s: &Stages.Stage, t: &Boat, c: &Minds.Council, slot: u32 in 0..most, i: u32 in 0..2) {
+  let on = s.pool.actors[slot].on
+  let fastest = Commons.single_of(s, slot, turn_rate_at + s.difficulty * 4).times(s.time.times(n30))
+  let looks = if t.make == .assault and i == 1 then Poses.Pose(at = on.at, ahead = on.ahead.scaled(one.negated()), up = on.up) else on
+  if Minds.sees_target(&s, &c, slot, looks, .all) {
+    let of = Minds.target_of(&s, &c, slot) else { return }
+    let at = Aims.ahead_of(on.at, Stages.middle_of(s, of), s.pool.actors[of].way, ten)
+    let m = stack(Frames.Frame)
+    let back = stack(Frames.Frame)
+    Poses.write_frame(on, Commons.even(one), &m)
+    Frames.inverse(m, &back)
+    let to = Frames.moved(back, at).sum(t.guns[i].scaled(t.size.scale)).unit()
+    if Heads.is_turning(Heads.turn(&t.heads[i], to, Heads.ahead, base_of(t, i), fastest)) { limit(&t, i) }
+    return
+  }
+  let _ = Heads.turn(&t.heads[i], Heads.ahead, Heads.ahead, zero, fastest)
+}
+
+positional fn aim(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, name: [u8], i: u32) -> Poses.Pose {
+  let on = stack(s.pool.actors[slot].on)
+  if let mount = Stages.mount_of(s, slot, name, i) { on = Stages.mounted(s, slot, mount) }
+  let turn = Commons.single_of(s, slot, lead_at + s.difficulty * 4)
+  if not turn.same(zero) { Minds.lead(&s, &c, slot, &on, ten, turn) }
+  return on
+}
+positional fn send(s: &Stages.Stage, c: Minds.Council, slot: u32 in 0..most, on: Poses.Pose, is_lit: bool, far: Singles.Single) {
+  let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .green, on = on, speed = ten, is_lit = is_lit, far = far))
+}
+positional fn fire(s: &Stages.Stage, t: &Boat, c: &Minds.Council, slot: u32 in 0..most, gun: u32 in 0..2) {
+  let is_assault = t.make == .assault
+  if gun == 1 {
+    let on = stack(aim(&s, &c, slot, "a", 0))
+    if not Minds.is_free(s, &c, slot, 1, on) { return }
+    t.recoils[1].fired = zero
+    send(&s, c, slot, on, true, Minds.room_of(c, slot, 1))
+  } else {
+    let first = stack(aim(&s, &c, slot, if is_assault then "b_c" else "a", 0))
+    let second = stack(aim(&s, &c, slot, if is_assault then "b_c" else "b", if is_assault then 1 else 0))
+    if not Minds.is_free(s, &c, slot, 0, first) { return }
+    let far = Minds.room_of(c, slot, 0)
+    if not Minds.is_free(s, &c, slot, 0, second) { return }
+    t.recoils[0].fired = zero
+    if not is_assault { t.recoils[1].fired = zero }
+    send(&s, c, slot, first, true, far)
+    send(&s, c, slot, second, false, Minds.room_of(c, slot, 0))
+  }
+  Commons.hear(&s, slot, n14, n0_1, 0x1C, if is_assault then 0x78 else 110, 0x28)
+}
+positional fn shoot(s: &Stages.Stage, t: &Boat, c: &Minds.Council, slot: u32 in 0..most, i: u32 in 0..2) {
+  let on = s.pool.actors[slot].on
+  let looks = Poses.Pose(at = on.at, ahead = Heads.look(t.heads[i], base_of(t, i), on.ahead), up = Heads.look(t.heads[i], base_of(t, i), on.up))
+  if not Minds.sees_target(&s, &c, slot, looks, .player) { return }
+  if Aims.pull(&c.all[slot].guns[i], s.time) == none { return }
+  fire(&s, &t, &c, slot, i)
+  Aims.finish(&c.all[slot].guns[i], &s.dice)
+}
+
+// ---- What it does
+
+positional fn stand(s: &Stages.Stage, t: Boat, slot: u32 in 0..most) {
+  Stages.stand(&s, slot, Commons.even(t.size.scale))
+  let back = if t.make == .skimmer then stack([n2, n2]) else stack([half, less1])
+  Stages.bend(&s, slot, t.swivel, none, t.heads[1].yaw, none, false)
+  for i in 0..2 {
+    Stages.bend(
+      &s, slot, t.barrels[i], t.heads[i].pitch, none, Frames.Point(x = zero, y = zero, z = t.recoils[i].now.negated().times(back[i])), true,
+    )
+  }
+}
+positional fn leave_wake(s: &Stages.Stage, t: &Boat, slot: u32 in 0..most) {
+  t.wake_left = t.wake_left.minus(s.time)
+  if not t.wake_left.at_most(zero) { return }
+  t.wake_left = n0_1
+  let a = &s.pool.actors[slot]
+  let is_assault = t.make == .assault
+  let part = t.size.scale.over(if is_assault then n0_05 else n0_0375)
+  if not a.way.length_of().above(zero) { return }
+  for i in 0..(if is_assault then 1 else 2) bound 2 {
+    let on = stack(a.on)
+    var offset = Frames.Point(x = zero, y = zero, z = part.times(less0_7))
+    if not is_assault {
+      if let mount = Stages.mount_of(s, slot, "wk1", u32(i)) { on = Stages.mounted(s, slot, mount) }
+      on.at.y = on.at.y.minus(n0_1)
+      offset = Frames.Point(x = part.times(if i == 0 then less1_52 else n1_52), y = less0_1, z = part.times(less0_8))
+    }
+    Blasts.wake(&s, a.id, on, Blasts.Wash(
+      size = part.times(if is_assault then half else n0_35), first_angle = if is_assault then n8 else n12,
+      second_angle = n50, long = one, life = n0_6, offset = offset, drops = part.times(n0_8),
+    ), false)
+  }
+}
+
+positional fn burst(s: &Stages.Stage, t: Boat, slot: u32 in 0..most) {
+  let is_assault = t.make == .assault
+  let at = s.pool.actors[slot].on.at
+  let middle = Stages.middle_of(s, slot)
+  let large = t.size.scale.times(if is_assault then n13_333 else n40)
+  Blasts.explode(&s, middle, t.size.reach.times(n2_5))
+  Blasts.light_up(&s, at, 0)
+  Commons.hear(&s, slot, loud, if is_assault then half else n0_7, 0x20, 0x7D, 0x50)
+  if not is_assault {
+    Blasts.ring(&s, .fire, true, middle, none, large.times(n0_75), large.times(n1_2), one, n0_6)
+    Blasts.ring(&s, .second, true, middle, none, large.times(half), large.times(n0_7), one, n0_4)
+  }
+  let count = if is_assault then Stages.throw(&s) % 3 + 4 else Stages.throw(&s) % 5 + 10
+  Commons.scatter(&s, middle, count, Commons.Pieces(
+    from = t.size.reach.times(half), cone = 60, slow = n2, fast = n3, rate = long_12,
+    size = if is_assault then long_1 else long_2_5, size_by = if is_assault then n64 else n32,
+    life = Commons.long_of("0.2"), life_by = n320,
+  ))
+  if is_assault {
+    Blasts.splash_at(&s, at, large.times(n1_5), large.times(n2_5), large.times(n3), large.times(n6), one)
+  } else {
+    Blasts.splash_at(&s, at, large.times(n4), large.times(n6), large.times(n5), large.times(ten), n2)
+  }
+  Stages.destroy(&s, s.pool.actors[slot].id)
+}
+
+export positional fn update(s: &Stages.Stage, q: &Fleet, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  for i in 0..2 { Heads.recover(&t.recoils[i], s.time) }
+  if t.falls {
+    burst(&s, t, slot)
+    return
+  }
+  Moves.pass_zones(&s, slot)
+  let _ = Moves.go(&s, &c, slot)
+  Commons.bob(&s, slot, &t.phase, Commons.single_of(s, slot, hovers_at))
+  stand(&s, t, slot)
+  Minds.look(&s, &c, slot, Commons.goal_of(s, slot, goal_at), Commons.goal_of(s, slot, other_goal_at), s.time)
+  for i in 0..2 { turn(&s, &t, &c, slot, i) }
+  for i in 0..2 { shoot(&s, &t, &c, slot, i) }
+  leave_wake(&s, &t, slot)
+  if Commons.word_of(s, slot, goes_far_at) == 0 { t.far.ticks = 0 } else if Commons.leaves(&s, slot, &t.far) { return }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+
+export positional fn draw(s: &Stages.Stage, q: Fleet, slot: u32 in 0..most) {
+  Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x78)
+  let _ = Stages.is_drawn(&s, slot, q.all[slot].size.reach)
+}
+
+/// It is hit.
+export positional fn hit(s: &Stages.Stage, q: &Fleet, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
+  let is_assault = q.all[slot].make == .assault
+  if Commons.suffers(&s, &c, slot, by, if is_assault then n20 else loud, if is_assault then half else n0_4, 0x7D, 0x50) {
+    q.all[slot].falls = true
+    Commons.fell_in_place(&s, slot, q.all[slot].ranks)
+    Minds.let_go(&s, &c, slot)
+    Commons.hush(&s, slot)
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
