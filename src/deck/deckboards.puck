@@ -2,8 +2,8 @@
 /// this while a game runs. The boards are [NROM](https://www.nesdev.org/wiki/NROM),
 /// [MMC1](https://www.nesdev.org/wiki/MMC1) and [MMC3](https://www.nesdev.org/wiki/MMC3).
 ///
-/// Another board is a variant of [DeckCartridges.Board], an arm in [begin], [write] and [map], and members of [Board] for
-/// its registers. All else reads the windows, which are the same for every board.
+/// Another board is a variant of [DeckCartridges.Board], an arm in [begin], [write] and [map], and members of [Board]
+/// for its registers. All else reads the windows, which are the same for every board.
 module DeckBoards
 import DeckCartridges
 
@@ -171,7 +171,9 @@ positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
     plain { }
     mmc1 {
       if of.registers[program] & 0x10 != 0 { return none }
-      let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1 else if of.ram == 32768 then (outer(of) >> 2) & 3 else 0
+      let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1
+          else if of.ram == 32768 then (outer(of) >> 2) & 3
+          else 0
       return ((bank << 13) | inside) & (of.ram - 1)
     }
     mmc3 {

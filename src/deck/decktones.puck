@@ -1,7 +1,8 @@
-/// What is heard of a machine: its five channels as [the wires in the console mix them](https://www.nesdev.org/wiki/APU_Mixer),
-/// and as many samples a second as somebody wants to have of that. A machine notes with [change] when the mix goes up or
-/// down, to the cycle, and [take] turns what was noted into samples. Each change is spread over the samples around it as a
-/// step without anything above what they can hold, so that high tones do not come back as false low ones.
+/// What is heard of a machine: its five channels as [the wires in the console mix
+/// them](https://www.nesdev.org/wiki/APU_Mixer), and as many samples a second as somebody wants to have of that. A
+/// machine notes with [change] when the mix goes up or down, to the cycle, and [take] turns what was noted into
+/// samples. Each change is spread over the samples around it as a step without anything above what they can hold, so
+/// that high tones do not come back as false low ones.
 module DeckTones
 import Angles
 
@@ -13,7 +14,8 @@ const most_changes: u32 = 1 << 15
 /// One of what was noted.
 export struct Change { at: u32 level: u32 in 0..=2 * loudest = 0 }
 
-/// What was heard since somebody last took it. This is no part of the machine, which goes on the same with or without it.
+/// What was heard since somebody last took it. This is no part of the machine, which goes on the same with or without
+/// it.
 export struct Tones {
   /// Whether anything is noted at all.
   is_on: bool = false
@@ -40,13 +42,25 @@ positional fn pulses_at(n: u32) -> u16 {
 
 const whole: u64 = 1 << 32
 /// Returns the mix of the levels of the channels.
-export fn mix(one: u8 in 0..16, two: u8 in 0..16, triangle: u8 in 0..16, noise: u8 in 0..16, samples: u8 in 0..128) -> u32 in 0..=2 * loudest {
+export fn mix(
+  one: u8 in 0..16,
+  two: u8 in 0..16,
+  triangle: u8 in 0..16,
+  noise: u8 in 0..16,
+  samples: u8 in 0..128,
+) -> u32 in 0..=2 * loudest {
   return mix_pulses(one, two) + mix_others(triangle, noise, samples)
 }
 
 /// The part of the two pulses in the mix, and that of the others, which add up to it.
-export positional fn mix_pulses(one: u8 in 0..16, two: u8 in 0..16) -> u32 in 0..=loudest { return min(u32(pulses[one + two]), loudest) }
-export positional fn mix_others(triangle: u8 in 0..16, noise: u8 in 0..16, samples: u8 in 0..128) -> u32 in 0..=loudest {
+export positional fn mix_pulses(one: u8 in 0..16, two: u8 in 0..16) -> u32 in 0..=loudest {
+  return min(u32(pulses[one + two]), loudest)
+}
+export positional fn mix_others(
+  triangle: u8 in 0..16,
+  noise: u8 in 0..16,
+  samples: u8 in 0..128,
+) -> u32 in 0..=loudest {
   let flow = u64(triangle) * (whole / 8227) + u64(noise) * (whole / 12241) + u64(samples) * (whole / 22638)
   return u32(min(flow * (15979 * u64(loudest) / 100) / (whole + 100 * flow), loudest))
 }
@@ -70,7 +84,9 @@ const middle: u32 = reach / 2 - 1
 
 // The share that each sample gets of a change, times 2^15: a sine over its angle, which lets pass what is below 0.42 of the
 // rate, in the window of Blackman. What rounding took from the whole lies in the middle.
-const shares: [i32; (places + 1) * reach] = [for i in 0..(places + 1) * reach { if i % reach == middle then rest(i / reach) else share(i / reach, i % reach) }]
+const shares: [i32; (places + 1) * reach] = [
+  for i in 0..(places + 1) * reach { if i % reach == middle then rest(i / reach) else share(i / reach, i % reach) }
+]
 
 positional fn rest(place: u32 in 0..=places) -> i32 in -32768..=32767 {
   var left: i32 = 1 << 15
@@ -102,14 +118,18 @@ positional fn wave(part: i64 in -5000000..=5000000, turn: i64 in 1..=6400) -> i6
 
 // ---- The samples
 
-/// Turns what was noted up to the tick [now] into as many samples as [to] has room for, each up to 32,767 to both sides, and
-/// begins to note anew.
+/// Turns what was noted up to the tick [now] into as many samples as [to] has room for, each up to 32,767 to both
+/// sides, and begins to note anew.
 export positional fn take(t: &Tones, now: u64, to: &[i16]) {
   let cycles = max(sat(now / ticks - t.begun), 1)
   let count = min(length(to), 1 << 31)
   // The samples in a cycle, times 2^32.
   let pace = (count << 32) / cycles
-  let filters = Filters(slow = part_of(90, cycles, count), slower = part_of(440, cycles, count), soft = part_of(14000, cycles, count))
+  let filters = Filters(
+    slow = part_of(90, cycles, count),
+    slower = part_of(440, cycles, count),
+    soft = part_of(14000, cycles, count),
+  )
   let row = stack([i32; block + reach])
   for i in 0..reach { row[i] = t.tail[i] }
   var nth: u32 = 0

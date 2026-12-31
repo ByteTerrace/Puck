@@ -1,8 +1,8 @@
 /// What the numbers of a picture look like. The picture unit sends no colors but [a signal for a
-/// television](https://www.nesdev.org/wiki/NTSC_video): in each of the twelve parts of a turn it has one of two voltages, and
-/// a television takes the brightness from their mean and the hue from where in the turn the higher one lies. Consoles and
-/// televisions differ in what comes of that, so no one table is right. This one has the voltages that were measured on an
-/// RP2C02G, and turns nothing up or down.
+/// television](https://www.nesdev.org/wiki/NTSC_video): in each of the twelve parts of a turn it has one of two
+/// voltages, and a television takes the brightness from their mean and the hue from where in the turn the higher one
+/// lies. Consoles and televisions differ in what comes of that, so no one table is right. This one has the voltages
+/// that were measured on an RP2C02G, and turns nothing up or down.
 module DeckColors
 import Angles
 
@@ -39,7 +39,8 @@ positional fn color_of(code: u32 in 0..512) -> u32 {
     u += part_of_white * cosine(part + 4)
     v += part_of_white * cosine(part + 1)
   }
-  return channel(y, 946882 * i128(u) + 623557 * i128(v)) | (channel(y, -274788 * i128(u) - 635691 * i128(v)) << 8)
+  return channel(y, 946882 * i128(u) + 623557 * i128(v))
+      | (channel(y, -274788 * i128(u) - 635691 * i128(v)) << 8)
       | (channel(y, -1108545 * i128(u) + 1709007 * i128(v)) << 16)
 }
 

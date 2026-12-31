@@ -1,6 +1,6 @@
-/// A machine of 1985 that plays cartridges: what a world or a program that wants one calls. [insert] switches a [Deck] on
-/// with the bytes of a cartridge file, [press] says what the players hold, [run] and [run_picture] have it go on, and then
-/// [Deck.picture] has what is seen and [hear] what was heard.
+/// A machine of 1985 that plays cartridges: what a world or a program that wants one calls. [insert] switches a [Deck]
+/// on with the bytes of a cartridge file, [press] says what the players hold, [run] and [run_picture] have it go on,
+/// and then [Deck.picture] has what is seen and [hear] what was heard.
 ///
 /// A deck holds no address of anything, and the file is given anew with each call. So a copy of a deck is a save of the
 /// whole machine in the midst of whatever it did, and goes on from there. The part of it that a battery kept in the
@@ -31,9 +31,9 @@ export struct Deck {
   tones: DeckTones.Tones
 }
 
-/// Puts the cartridge file [image] in and switches the machine on. All that was in the deck before is lost. Returns why it
-/// does not take that file, or `none`. Consoles differ in how the clocks of their chips lie to each other when they come
-/// on, and [phase] says which of the four ways it is. It hardly matters to any game.
+/// Puts the cartridge file [image] in and switches the machine on. All that was in the deck before is lost. Returns why
+/// it does not take that file, or `none`. Consoles differ in how the clocks of their chips lie to each other when they
+/// come on, and [phase] says which of the four ways it is. It hardly matters to any game.
 export positional fn insert(deck: &Deck, image: [u8], phase: u32 in 0..4) -> DeckCartridges.Refusal? {
   let hears = deck.tones.is_on
   deck = Deck()
@@ -62,7 +62,9 @@ export positional fn run_picture(deck: &Deck, image: [u8]) {
 }
 
 /// Says which buttons the player at [port] holds from now on.
-export positional fn press(deck: &Deck, port: u32 in 0..2, buttons: DeckMachines.Buttons) { deck.machine.press(port, buttons) }
+export positional fn press(deck: &Deck, port: u32 in 0..2, buttons: DeckMachines.Buttons) {
+  deck.machine.press(port, buttons)
+}
 
 /// Presses the button of the console that has the game begin anew. What is in its memory stays.
 export positional fn reset(deck: &Deck, image: [u8]) {
@@ -86,12 +88,11 @@ export positional fn kept(deck: &Deck) -> &[u8] {
 const program: [u8] = [
   0xA9, 0x08, 0x8D, 0x01, 0x20,         // the background on
   0xA9, 0x01, 0x8D, 0x15, 0x40,         // the first pulse on, loud and long
-  0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0xFD, 0x8D, 0x02, 0x40, 0xA9, 0x00, 0x8D, 0x03, 0x40,
-  0xAD, 0x02, 0x20, 0x10, 0xFB,         // waits for the end of the picture
+  0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0xFD, 0x8D, 0x02, 0x40, 0xA9, 0x00, 0x8D, 0x03, 0x40, 0xAD, 0x02, 0x20, 0x10,
+  0xFB,         // waits for the end of the picture
   0xEE, 0x00, 0x60,                     // counts at $6000
-  0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x2A, 0x8D, 0x07, 0x20,
-  0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20,
-  0x4C, 0x19, 0x80
+  0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x2A, 0x8D, 0x07, 0x20, 0xA9, 0x00, 0x8D, 0x06,
+  0x20, 0x8D, 0x06, 0x20, 0x4C, 0x19, 0x80
 ]
 const cartridge_bytes: u32 = 16 + 16384 + 8192
 positional fn make(image: &[u8; cartridge_bytes]) {

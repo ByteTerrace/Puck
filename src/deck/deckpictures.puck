@@ -1,10 +1,10 @@
-/// The picture unit, a [2C02G](https://www.nesdev.org/wiki/PPU): 262 lines of 341 dots, of which 240 times 256 show. This
-/// module does one dot at a time, in the order in which the chip does, so that a program that changes a register in the
-/// midst of a line finds what it would find there.
+/// The picture unit, a [2C02G](https://www.nesdev.org/wiki/PPU): 262 lines of 341 dots, of which 240 times 256 show.
+/// This module does one dot at a time, in the order in which the chip does, so that a program that changes a register
+/// in the midst of a line finds what it would find there.
 ///
 /// A dot ends with [step], and [turn] is the middle of the one that follows. The processor reads a register in two
-/// halves, [open_read] while its line M2 is high and [close_read] as it falls, since the chip takes some of its answer at one
-/// and some at the other.
+/// halves, [open_read] while its line M2 is high and [close_read] as it falls, since the chip takes some of its answer
+/// at one and some at the other.
 module DeckPictures
 import DeckBoards
 
@@ -122,7 +122,9 @@ const fifth: u8 = 16
 
 positional fn first_half(a: &Access) {
   let l = a.latches
-  a.latches = (if a.waits and not a.is_open then first else 0) | (l & (second | fourth)) | ((~l & (second | fourth)) << 1)
+  a.latches = (if a.waits and not a.is_open then first else 0)
+      | (l & (second | fourth))
+      | ((~l & (second | fourth)) << 1)
   settle(&a)
 }
 
@@ -195,7 +197,13 @@ export positional fn is_read_line(line: u32) -> bool { return line < tall or lin
 export positional fn asks(p: Picture) -> bool { return p.is_blank and p.control & 0x80 != 0 }
 
 /// Does the next dot. It is over at the tick [now] of the clock, and its color stands in [to].
-export positional fn step(p: &Picture, board: &DeckBoards.Board, chips: DeckBoards.Chips, to: &[u16; pixels], now: u64) {
+export positional fn step(
+  p: &Picture,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; pixels],
+  now: u64,
+) {
   advance(&p)
   if p.mask_waits != 0 {
     p.mask_waits -= 1
@@ -430,7 +438,9 @@ export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoar
     let slot = ((dot - 1) >> 3) & 7
     let one = &p.sprites[slot]
     // A slot that nothing was found for has no line in common with this one, and stays empty.
-    let bits: u8 = if not is_on_line(p, p.sprite_y) then 0 else if one.attributes & 0x40 != 0 then turned(value) else value
+    let bits: u8 = if not is_on_line(p, p.sprite_y) then 0
+        else if one.attributes & 0x40 != 0 then turned(value)
+        else value
     if step == 5 { one.low = bits }
     if step == 7 { one.high = bits }
   } else if step == 3 {
@@ -511,7 +521,8 @@ positional fn go_on(p: &Picture) {
   p.found_at = (p.found_at + 1) & 31
 }
 
-/// Does what the dot does to look for the objects of the next line: 64 dots to clear what was found, and 192 to go over all objects.
+/// Does what the dot does to look for the objects of the next line: 64 dots to clear what was found, and 192 to go over
+/// all objects.
 export positional fn look(p: &Picture) {
   let dot = p.dot
   if dot == 0 {
@@ -596,7 +607,9 @@ export positional fn pixel(p: &Picture, x: u32 in 0..wide) -> u16 {
     let bit = 15 - p.fine
     let pattern = u32(((p.shift_low >> bit) & 1) | (((p.shift_high >> bit) & 1) << 1))
     if pattern != 0 {
-      behind = pattern | u32(((p.shift_attribute_low >> bit) & 1) << 2) | u32(((p.shift_attribute_high >> bit) & 1) << 3)
+      behind = pattern
+          | u32(((p.shift_attribute_low >> bit) & 1) << 2)
+          | u32(((p.shift_attribute_high >> bit) & 1) << 3)
     }
   }
   let shows = is_drawing and p.mask & 0x10 != 0 and (x >= 8 or p.mask & 0x04 != 0)
@@ -628,8 +641,8 @@ export positional fn pixel(p: &Picture, x: u32 in 0..wide) -> u16 {
   return (if p.mask & 1 != 0 then seen & 0x30 else seen) | ((u16(p.mask) & 0xE0) << 1)
 }
 
-/// Does what the button for a reset does here. The registers for scrolling and drawing go back to 0 and take nothing until
-/// the picture is over, while the memory stays.
+/// Does what the button for a reset does here. The registers for scrolling and drawing go back to 0 and take nothing
+/// until the picture is over, while the memory stays.
 export fn reset(p: &Picture) {
   p.control = 0
   p.mask_written = 0
@@ -678,7 +691,9 @@ export positional fn close_read(p: &Picture, address: u16) -> u8 {
     2 {
       p.keeps_blank_out = false
       p.is_second = false
-      let flags: u8 = (if p.blank_read then 0x80 else 0) | (if p.hits then 0x40 else 0) | (if p.overflows then 0x20 else 0)
+      let flags: u8 = (if p.blank_read then 0x80 else 0)
+          | (if p.hits then 0x40 else 0)
+          | (if p.overflows then 0x20 else 0)
       set_bus(&p, flags, 0xE0)
     }
     4 { set_bus(&p, if is_read_line(p.line) and draws(p) then p.object_shown else p.objects[p.object_at], 0xFF) }

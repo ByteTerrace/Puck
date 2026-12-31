@@ -1,7 +1,7 @@
 /// The sound unit, which lies in the chip of the processor: [two pulses, a triangle, noise and a channel that plays
-/// samples](https://www.nesdev.org/wiki/APU), and the counter that clocks them four times a picture. It goes one cycle of
-/// the processor at a time with [step]. What it gives are the five levels of [levels], and mixing them is the work of
-/// another module.
+/// samples](https://www.nesdev.org/wiki/APU), and the counter that clocks them four times a picture. It goes one cycle
+/// of the processor at a time with [step]. What it gives are the five levels of [levels], and mixing them is the work
+/// of another module.
 module DeckSounds
 import DeckTones
 
@@ -13,7 +13,9 @@ const lengths: [u8; 32] = [
 // The eight steps of a pulse, the first one in the highest bit.
 const duties: [u8; 4] = [0x40, 0x60, 0x78, 0x9F]
 const noise_periods: [u16 in 4..=4068; 16] = [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068]
-const sample_periods: [u16 in 54..=428; 16] = [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54]
+const sample_periods: [u16 in 54..=428; 16] = [
+  428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54
+]
 
 /// A loudness that stays, or that falls from 15 in steps.
 export struct Envelope {
@@ -23,8 +25,8 @@ export struct Envelope {
   level: u8 in 0..16 = 0
 }
 
-/// How long a tone still sounds. A write lands behind the clock of its own cycle, and one that finds the counter clocked
-/// away under it is lost.
+/// How long a tone still sounds. A write lands behind the clock of its own cycle, and one that finds the counter
+/// clocked away under it is lost.
 export struct Length {
   left: u8 = 0
   holds: bool = false
@@ -109,12 +111,16 @@ export struct Sound {
 }
 
 /// The levels of the five channels.
-export struct Levels { one: u8 in 0..16 two: u8 in 0..16 triangle: u8 in 0..16 noise: u8 in 0..16 samples: u8 in 0..128 }
+export struct Levels {
+  one: u8 in 0..16 two: u8 in 0..16 triangle: u8 in 0..16 noise: u8 in 0..16 samples: u8 in 0..128
+}
 
 /// Whether the unit asks the processor for an interrupt.
 export fn asks(s: Sound) -> bool { return (s.irq and not s.hides) or s.samples.irq }
 
-positional fn loudness(e: Envelope) -> u8 in 0..16 { return if e.register & 0x10 != 0 then e.register & 15 else e.level }
+positional fn loudness(e: Envelope) -> u8 in 0..16 {
+  return if e.register & 0x10 != 0 then e.register & 15 else e.level
+}
 
 positional fn clock_envelope(e: &Envelope) {
   if e.begins {
@@ -178,7 +184,9 @@ positional fn clock_sweep(p: &Pulse, is_first: bool) {
 }
 
 // It goes down from 15 and up again.
-positional fn triangle_level(place: u32 in 0..32) -> u8 in 0..16 { return u8(if place < 16 then 15 - place else place - 16) }
+positional fn triangle_level(place: u32 in 0..32) -> u8 in 0..16 {
+  return u8(if place < 16 then 15 - place else place - 16)
+}
 
 /// Returns the levels as they stand.
 export fn levels(s: Sound) -> Levels {
@@ -370,12 +378,16 @@ export positional fn play(s: &Sound, now: u64, cycles: u64, to: &DeckTones.Tones
 /// How many cycles come in which nothing happens but that tones move on. The counter does something in the next one.
 export positional fn calm_cycles(s: Sound) -> u32 in 0..=37282 {
   if s.resets_in != 0 or s.clears or s.samples.starts_in != 0 or s.samples.stops_in != 0 { return 0 }
-  if not is_settled(s.one.length) or not is_settled(s.two.length) or not is_settled(s.triangle.length)
+  if not is_settled(s.one.length)
+      or not is_settled(s.two.length)
+      or not is_settled(s.triangle.length)
       or not is_settled(s.noise.length) {
     return 0
   }
   let at = s.cycle
-  let next: u32 = if at < 7457 then 7457 else if at < 14913 then 14913 else if at < 22371 then 22371
+  let next: u32 = if at < 7457 then 7457
+      else if at < 14913 then 14913
+      else if at < 22371 then 22371
       else if s.is_long then (if at < 37281 then 37281 else 0)
       else if at < 29828 then 29828
       else if at < 29830 then 0
@@ -563,9 +575,13 @@ export positional fn read_status(s: &Sound, open: u8) -> u8 {
 
 /// Returns what a read of $4015 would.
 export positional fn status(s: Sound, open: u8) -> u8 {
-  return (if s.one.length.left != 0 then 1 else 0) | (if s.two.length.left != 0 then 2 else 0)
-      | (if s.triangle.length.left != 0 then 4 else 0) | (if s.noise.length.left != 0 then 8 else 0)
-      | (if s.samples.left != 0 then 0x10 else 0) | (open & 0x20) | (if s.irq then 0x40 else 0)
+  return (if s.one.length.left != 0 then 1 else 0)
+      | (if s.two.length.left != 0 then 2 else 0)
+      | (if s.triangle.length.left != 0 then 4 else 0)
+      | (if s.noise.length.left != 0 then 8 else 0)
+      | (if s.samples.left != 0 then 0x10 else 0)
+      | (open & 0x20)
+      | (if s.irq then 0x40 else 0)
       | (if s.samples.irq then 0x80 else 0)
 }
 

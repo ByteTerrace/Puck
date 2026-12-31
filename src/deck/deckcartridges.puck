@@ -24,7 +24,8 @@ export enum Region: u8 { ntsc = 0 pal = 1 both = 2 dendy = 3 }
 /// Why a file is no cartridge of this machine.
 export enum Refusal: u8 {
   signature = 0        /// It does not begin as such a file does.
-  header = 1           /// It says to be NES 2.0 and has bits that this gives no meaning, so nothing in it can be trusted.
+  /// It says to be NES 2.0 and has bits that this gives no meaning, so nothing in it can be trusted.
+  header = 1
   length = 2           /// It ends before the last of its chips.
   console = 3          /// It is for an arcade machine or a later console.
   board = 4            /// It has a board that the machine does not have.
@@ -54,7 +55,7 @@ export struct Cartridge {
   work: u32 in 0..=ram_most = 0          /// bytes of memory at $6000 that forget
   kept: u32 in 0..=ram_most = 0          /// bytes behind those that a battery keeps
   drawn: u32 in 0..=ram_most = 0         /// bytes of pattern memory
-  trainer_at: u32 in 0..=header_size = 0 /// 512 bytes for $7000, or 0
+  trainer_at: u32 in 0..=header_size = 0  /// 512 bytes for $7000, or 0
 }
 
 /// Returns how many bytes of memory the board of [cartridge] has. Its work memory comes first, then what a battery
@@ -63,8 +64,8 @@ export fn memory_of(cartridge: Cartridge) -> u64 {
   return u64(cartridge.work) + cartridge.kept + cartridge.drawn
 }
 
-/// Returns the bytes of [memory] that a battery keeps. They are the save, and a file of just them is what other machines
-/// read too.
+/// Returns the bytes of [memory] that a battery keeps. They are the save, and a file of just them is what other
+/// machines read too.
 export positional fn kept_of(cartridge: Cartridge, memory: &[u8]) -> &[u8] {
   return &memory[cartridge.work..u64(cartridge.work) + cartridge.kept] else []
 }
@@ -126,7 +127,6 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   if length(image) < u64(to.patterns_at) + patterns { return .length }
   return none
 }
-
 
 // The largest chips that a board can choose from. The program chips of the boards here end at 512 KiB.
 const programs_most: u32 = 1 << 19

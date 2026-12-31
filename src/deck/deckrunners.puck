@@ -1,15 +1,15 @@
 /// The fast way of the machine. [run] ends where [DeckMachines.step] would, bit for bit, and is what a player calls.
 ///
-/// The processor runs ahead by whole instructions as long as nothing can reach it but memory, and the picture and the sound
-/// follow as soon as somebody asks for them. What comes in between, such as an interrupt, a byte for the channel of
-/// samples or a register, goes cycle by cycle as in [DeckMachines].
+/// The processor runs ahead by whole instructions as long as nothing can reach it but memory, and the picture and the
+/// sound follow as soon as somebody asks for them. What comes in between, such as an interrupt, a byte for the channel
+/// of samples or a register, goes cycle by cycle as in [DeckMachines].
 module DeckRunners
 import DeckBoards
 import DeckLines
+import DeckMachines
 import DeckPictures
 import DeckProcessors
 import DeckSounds
-import DeckMachines
 import DeckTones
 
 // How far the parts are that follow, and how long the processor hears nothing of them.
@@ -29,8 +29,13 @@ struct Lag {
 const never: u64 = 1 << 62
 
 /// Goes [ticks] ticks on, as [DeckMachines.step] would.
-export positional fn run(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    tones: &DeckTones.Tones, ticks: u32) {
+export positional fn run(
+  deck: &DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  tones: &DeckTones.Tones,
+  ticks: u32,
+) {
   let before = u32((DeckMachines.cycle_ticks - deck.now % DeckMachines.cycle_ticks) % DeckMachines.cycle_ticks)
   if before >= ticks {
     deck.step(chips, &to, &tones, ticks)
@@ -42,8 +47,13 @@ export positional fn run(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, t
   deck.step(chips, &to, &tones, (ticks - before) % u32(DeckMachines.cycle_ticks))
 }
 
-positional fn run_cycles(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    tones: &DeckTones.Tones, end: u64) {
+positional fn run_cycles(
+  deck: &DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  tones: &DeckTones.Tones,
+  end: u64,
+) {
   let notes = stack(DeckLines.Notes)
   let at = deck.now / DeckMachines.cycle_ticks
   let lag = stack(Lag(picture = deck.now, sound = at, picture_calls = at, sound_calls = at))
@@ -59,7 +69,8 @@ positional fn run_cycles(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, t
       follow_picture(&deck, chips, &to, &notes, &lag, deck.now)
       lag.picture_calls = calls_of_picture(deck, now)
     }
-    if deck.object_asks and now + 520 < min(min(lag.sound_calls, lag.picture_calls), end)
+    if deck.object_asks
+        and now + 520 < min(min(lag.sound_calls, lag.picture_calls), end)
         and copy_objects(&deck, chips, &to, &notes, &lag, now) {
       continue
     }
@@ -67,12 +78,17 @@ positional fn run_cycles(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, t
     // What a burst leaves on the bus is not kept, so a cycle has to follow it.
     if calm > longest and is_free(deck) {
       let left = u32(min(calm, 100000))
-      burst(&deck, chips, left, Ports(
-        status = lag.status,
-        status_for = u32(min(sat(lag.status_calls - now), 100000)),
-        heard = lag.heard,
-        heard_for = u32(min(sat(lag.heard_calls - now), 100000)),
-      ))
+      burst(
+        &deck,
+        chips,
+        left,
+        Ports(
+          status = lag.status,
+          status_for = u32(min(sat(lag.status_calls - now), 100000)),
+          heard = lag.heard,
+          heard_for = u32(min(sat(lag.heard_calls - now), 100000)),
+        ),
+      )
     }
     cycle(&deck, chips, &to, &tones, &notes, &lag)
   }
@@ -88,8 +104,14 @@ positional fn follow_sound(deck: &DeckMachines.Machine, tones: &DeckTones.Tones,
   lag.sound = until
 }
 
-positional fn follow_picture(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    notes: &DeckLines.Notes, lag: &Lag, until: u64) {
+positional fn follow_picture(
+  deck: &DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  notes: &DeckLines.Notes,
+  lag: &Lag,
+  until: u64,
+) {
   if until <= lag.picture { return }
   let _ = DeckLines.go(&deck.picture, &notes, &deck.board, chips, &to, lag.picture, until, deck.phase, false)
   lag.picture = until
@@ -97,8 +119,14 @@ positional fn follow_picture(deck: &DeckMachines.Machine, chips: DeckBoards.Chip
 
 // Copies all 256 bytes for the objects at once, from the cycle [now] on, where nobody else wants the bus and the picture
 // unit does not look at them. Returns false where that is not so.
-positional fn copy_objects(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    notes: &DeckLines.Notes, lag: &Lag, now: u64) -> bool {
+positional fn copy_objects(
+  deck: &DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  notes: &DeckLines.Notes,
+  lag: &Lag,
+  now: u64,
+) -> bool {
   let is_get = deck.sound.is_get != ((now ^ lag.sound) & 1 != 0)
   if not is_get or not deck.is_halted or deck.object_at != 0 or deck.object_is_read { return false }
   if deck.processor.access().address & 0xFFE0 == 0x4000 { return false }
@@ -151,9 +179,14 @@ positional fn calls_of_picture(deck: DeckMachines.Machine, now: u64) -> u64 {
   if DeckBoards.follows_line(of = deck.board) { return now }
   var first: u32 = never_dots
   if deck.picture.control & 0x80 != 0 {
-    first = min(DeckLines.dots_to(deck.picture, DeckPictures.blank_line, 1), DeckLines.dots_to(deck.picture, DeckPictures.ready_line, 1))
+    first = min(
+      DeckLines.dots_to(deck.picture, DeckPictures.blank_line, 1),
+      DeckLines.dots_to(deck.picture, DeckPictures.ready_line, 1),
+    )
   }
-  if deck.board.kind == .mmc3 and deck.board.counts and not deck.board.irq { first = min(first, dots_to_count(deck.picture, deck.board, deck.now)) }
+  if deck.board.kind == .mmc3 and deck.board.counts and not deck.board.irq {
+    first = min(first, dots_to_count(deck.picture, deck.board, deck.now))
+  }
   if first == never_dots { return never }
   // One could be left out.
   return max(sat(tick_of(deck.now, deck.phase, sat(first - 1)) - 1) / DeckMachines.cycle_ticks, now)
@@ -166,7 +199,9 @@ const never_dots: u32 = 0xFFFFFFFF
 
 // How many dots pass at least before the counter of an MMC3 can ask for its interrupt.
 positional fn dots_to_count(p: DeckPictures.Picture, board: DeckBoards.Board, now: u64) -> u32 {
-  if p.mask_waits != 0 or p.v_waits != 0 or p.writes != DeckPictures.Access() or p.reads != DeckPictures.Access() { return 0 }
+  if p.mask_waits != 0 or p.v_waits != 0 or p.writes != DeckPictures.Access() or p.reads != DeckPictures.Access() {
+    return 0
+  }
   if not DeckPictures.draws(p) { return never_dots }
   let is_tall = p.control & 0x20 != 0
   // With all tiles in the lower half only the address of the chip can raise line 12, which stands on it behind the picture.
@@ -180,7 +215,8 @@ positional fn dots_to_count(p: DeckPictures.Picture, board: DeckBoards.Board, no
   // can the first and the last line without a picture, on which it follows the address of the chip.
   let extra: u32 = if p.line >= DeckPictures.tall - 1 or p.line + turns >= DeckPictures.tall - 1 then 2 else 1
   let lines = sat(turns - extra) / (if is_tall then 5 else 1)
-  let next: u32 in 0..200000 = if (p.line == DeckPictures.tall - 1 and p.dot >= 256) or (p.line == DeckPictures.tall and p.dot < 8) then 0
+  let next: u32 in 0..200000 = if (p.line == DeckPictures.tall - 1 and p.dot >= 256)
+      or (p.line == DeckPictures.tall and p.dot < 8) then 0
       else if not DeckPictures.is_read_line(p.line) then DeckLines.dots_to(p, DeckPictures.ready_line, 0)
       else if p.dot < 8 and p.line == DeckPictures.ready_line then 0
       else if p.dot < 256 then 256 - p.dot
@@ -190,8 +226,14 @@ positional fn dots_to_count(p: DeckPictures.Picture, board: DeckBoards.Board, no
 }
 
 // Does one cycle, with the picture and the sound where the processor meets them.
-positional fn cycle(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    tones: &DeckTones.Tones, notes: &DeckLines.Notes, lag: &Lag) {
+positional fn cycle(
+  deck: &DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  tones: &DeckTones.Tones,
+  notes: &DeckLines.Notes,
+  lag: &Lag,
+) {
   let now = deck.now / DeckMachines.cycle_ticks
   let is_get = deck.sound.is_get != ((now ^ lag.sound) & 1 != 0)
   deck.begin_cycle(is_get)
@@ -201,7 +243,10 @@ positional fn cycle(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[
   // A read of $2002 changes nothing that the picture hangs on, so where its flags are known the picture can wait.
   let is_status = address & 0xE007 == 0x2002 and not deck.writes and now < lag.status_calls
   // Nor does the picture hang yet on a write that only says where a later line begins.
-  let is_early = address & 0xE000 == 0x2000 and deck.writes and not hears and comes_early(deck, lag, address, deck.value)
+  let is_early = address & 0xE000 == 0x2000
+      and deck.writes
+      and not hears
+      and comes_early(deck, lag, address, deck.value)
   let is_port = address & 0xE000 == 0x2000 and not is_status and not is_early
   // An access to $2007 takes longer than its cycle, and $2002 looks in the midst of it.
   let opens = is_port and (address & 7 == 7 or (address & 7 == 2 and not deck.writes))
@@ -212,7 +257,8 @@ positional fn cycle(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[
   let sees = deck.writes and address >= 0x8000 and deck.board.shows(address, deck.value)
   if is_port or hears or sees { follow_picture(&deck, chips, &to, &notes, &lag, deck.now) }
   // The registers in the chip can answer at any address.
-  if (deck.processor.access().address & 0xFFE0 == 0x4000 or address & 0xFFE0 == 0x4000) and address != 0x4014
+  if (deck.processor.access().address & 0xFFE0 == 0x4000 or address & 0xFFE0 == 0x4000)
+      and address != 0x4014
       and address != 0x4016 {
     follow_sound(&deck, &tones, &lag, now)
     lag.sound_calls = now + 1
@@ -257,8 +303,14 @@ positional fn comes_early(deck: DeckMachines.Machine, lag: Lag, address: u16, va
 }
 
 // Finds out how long the flags in $2002 stay as they are.
-positional fn note_status(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    notes: &DeckLines.Notes, lag: &Lag, now: u64) {
+positional fn note_status(
+  deck: &DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  notes: &DeckLines.Notes,
+  lag: &Lag,
+  now: u64,
+) {
   if now < lag.status_calls { return }
   lag.status = refused
   let until = deck.now
@@ -275,18 +327,30 @@ const longest: u64 = 8
 // Whether the processor stands before an instruction and nothing waits for it to end.
 positional fn is_free(deck: DeckMachines.Machine) -> bool {
   let p = deck.processor
-  return p.is_at_opcode() and not p.nmi_waits and (not p.irq or p.flags & DeckProcessors.masked != 0)
-      and not deck.object_asks and not deck.is_halted and not deck.strobe and not deck.strobe_written
+  return p.is_at_opcode()
+      and not p.nmi_waits
+      and (not p.irq or p.flags & DeckProcessors.masked != 0)
+      and not deck.object_asks
+      and not deck.is_halted
+      and not deck.strobe
+      and not deck.strobe_written
 }
 
 const refused: u32 = 0x100
 const none_wanted: u32 = 0x100
 
 // Returns the byte at an address that only holds bytes, or [refused].
-positional fn see(deck: DeckMachines.Machine, chips: DeckBoards.Chips, address: u32 in 0..0x10000, status: u32 in 0..=0x100) -> u32 in 0..=0x100 {
+positional fn see(
+  deck: DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  address: u32 in 0..0x10000,
+  status: u32 in 0..=0x100,
+) -> u32 in 0..=0x100 {
   if address < 0x2000 { return deck.ram[address & 0x7FF] }
   if address >= 0x8000 {
-    let byte = chips.image[u64(deck.board.program_windows[(address >> 13) & 3]) + (address & 0x1FFF)] else { return refused }
+    let byte = chips.image[u64(deck.board.program_windows[(address >> 13) & 3]) + (address & 0x1FFF)] else {
+      return refused
+    }
     return byte
   }
   if address & 0xE007 == 0x2002 { return status }
@@ -295,13 +359,22 @@ positional fn see(deck: DeckMachines.Machine, chips: DeckBoards.Chips, address: 
 
 // The same for an address that stands in the instruction, which can be $4015 too: what is read there hangs on the byte
 // before, and that is the high half of the address.
-positional fn see_named(deck: DeckMachines.Machine, chips: DeckBoards.Chips, address: u32 in 0..0x10000, status: u32 in 0..=0x100,
-    heard: u32 in 0..=0x100) -> u32 in 0..=0x100 {
+positional fn see_named(
+  deck: DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  address: u32 in 0..0x10000,
+  status: u32 in 0..=0x100,
+  heard: u32 in 0..=0x100,
+) -> u32 in 0..=0x100 {
   return if address == 0x4015 then heard else see(deck, chips, address, status)
 }
 
 // The same for memory that also takes a byte, now and in the next cycle.
-positional fn see_kept(deck: DeckMachines.Machine, chips: DeckBoards.Chips, address: u32 in 0..0x10000) -> u32 in 0..=0x100 {
+positional fn see_kept(
+  deck: DeckMachines.Machine,
+  chips: DeckBoards.Chips,
+  address: u32 in 0..0x10000,
+) -> u32 in 0..=0x100 {
   if address < 0x2000 { return deck.ram[address & 0x7FF] }
   if address < 0x6000 or address >= 0x8000 { return refused }
   let at = deck.board.plain_ram() else { return refused }
@@ -333,8 +406,11 @@ positional fn drives(deck: DeckMachines.Machine, address: u16) -> bool {
 }
 
 positional fn flags_of(rest: u8, c: u32, v: u32, nz: u32) -> u8 {
-  return rest | (if c != 0 then DeckProcessors.carry else 0) | (if v != 0 then DeckProcessors.overflow else 0)
-      | (if nz & 0x8080 != 0 then DeckProcessors.negative else 0) | (if nz & 0xFF == 0 then DeckProcessors.zero else 0)
+  return rest
+      | (if c != 0 then DeckProcessors.carry else 0)
+      | (if v != 0 then DeckProcessors.overflow else 0)
+      | (if nz & 0x8080 != 0 then DeckProcessors.negative else 0)
+      | (if nz & 0xFF == 0 then DeckProcessors.zero else 0)
 }
 
 // Where the bytes of a program lie that follow each other in the machine and in the file: up to four windows of 8 KiB.
@@ -345,8 +421,12 @@ positional fn code_at(board: DeckBoards.Board, pc: u16) -> Code {
   var low: u32 = (pc >> 13) & 3
   var high = low
   for _ in 0..3 {
-    if low != 0 and board.program_windows[low] == board.program_windows[low - 1] + DeckBoards.program_window { low -= 1 }
-    if high < 3 and board.program_windows[high + 1] == board.program_windows[high] + DeckBoards.program_window { high += 1 }
+    if low != 0 and board.program_windows[low] == board.program_windows[low - 1] + DeckBoards.program_window {
+      low -= 1
+    }
+    if high < 3 and board.program_windows[high + 1] == board.program_windows[high] + DeckBoards.program_window {
+      high += 1
+    }
   }
   return Code(first = u16(0x8000 + low * 0x2000), at = board.program_windows[low], size = (high - low + 1) * 0x2000)
 }
@@ -361,7 +441,10 @@ struct Ports {
 
 // For how many cycles all of them that are known stay as they are.
 positional fn shorter(status: u32, heard: u32, ports: Ports) -> u32 in 0..=100000 {
-  return min(if status == refused then 100000 else ports.status_for, if heard == refused then 100000 else ports.heard_for)
+  return min(
+    if status == refused then 100000 else ports.status_for,
+    if heard == refused then 100000 else ports.heard_for,
+  )
 }
 
 // Runs instructions that need nothing but memory, for less than [most] cycles.

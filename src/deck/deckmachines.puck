@@ -16,7 +16,9 @@ export const cycle_ticks: u64 = 12
 export const open_tick: u64 = 8
 
 /// The buttons of a pad, as they come out of it.
-export flags Buttons: u8 { none = 0 a = 0x01 b = 0x02 select = 0x04 start = 0x08 up = 0x10 down = 0x20 left = 0x40 right = 0x80 }
+export flags Buttons: u8 {
+  none = 0 a = 0x01 b = 0x02 select = 0x04 start = 0x08 up = 0x10 down = 0x20 left = 0x40 right = 0x80
+}
 
 /// What the bus does in a cycle, and for whom.
 export enum Use: u8 {
@@ -65,7 +67,12 @@ export struct Machine {
 
 /// Puts the cartridge that [cartridge] describes into [deck] and switches it on. The [phase] is how the dots of the
 /// picture lie to the cycles of the processor, one of four ways that a real machine falls into by chance.
-export positional fn begin(deck: &Machine, cartridge: DeckCartridges.Cartridge, chips: DeckBoards.Chips, phase: u32 in 0..4) {
+export positional fn begin(
+  deck: &Machine,
+  cartridge: DeckCartridges.Cartridge,
+  chips: DeckBoards.Chips,
+  phase: u32 in 0..4,
+) {
   deck = Machine()
   deck.phase = phase
   DeckBoards.begin(&deck.board, cartridge)
@@ -75,8 +82,8 @@ export positional fn begin(deck: &Machine, cartridge: DeckCartridges.Cartridge, 
   }
 }
 
-/// Presses the button for a reset. All memory stays as it is. Call it between two cycles, where [Machine.now] is a multiple of
-/// [cycle_ticks].
+/// Presses the button for a reset. All memory stays as it is. Call it between two cycles, where [Machine.now] is a
+/// multiple of [cycle_ticks].
 export fn reset(deck: &Machine) {
   deck.processor.reset_line()
   deck.picture.reset()
@@ -89,8 +96,13 @@ export fn reset(deck: &Machine) {
 export positional fn press(deck: &Machine, port: u32 in 0..2, buttons: Buttons) { deck.pads[port].buttons = buttons }
 
 /// Goes [ticks] ticks on, each one for itself. This says what the machine does, and is not the fast way.
-export positional fn step(deck: &Machine, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    tones: &DeckTones.Tones, ticks: u32) {
+export positional fn step(
+  deck: &Machine,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  tones: &DeckTones.Tones,
+  ticks: u32,
+) {
   for _ in 0..ticks {
     let at = deck.now % cycle_ticks
     if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
@@ -105,7 +117,10 @@ export positional fn step(deck: &Machine, chips: DeckBoards.Chips, to: &[u16; De
     if part == 2 { deck.picture.turn(&deck.board, chips, deck.now) }
     if at == cycle_ticks - 1 {
       fall(&deck, chips)
-      deck.processor.end_cycle(irq = (deck.board_asks and deck.board.irq) or deck.sound.asks(), nmi = deck.picture.asks())
+      deck.processor.end_cycle(
+        irq = (deck.board_asks and deck.board.irq) or deck.sound.asks(),
+        nmi = deck.picture.asks(),
+      )
       deck.sound.step()
       if tones.is_on { DeckSounds.tell(deck.sound, sat(deck.now / cycle_ticks - 1), &tones) }
       deck.use = .processor

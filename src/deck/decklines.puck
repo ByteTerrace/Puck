@@ -1,5 +1,5 @@
-/// The fast way through a picture. [go] does whole lines at once where nothing disturbs one, whole tiles where a line was
-/// disturbed, and dots where that happens, and leaves everything as [DeckPictures.step] would have.
+/// The fast way through a picture. [go] does whole lines at once where nothing disturbs one, whole tiles where a line
+/// was disturbed, and dots where that happens, and leaves everything as [DeckPictures.step] would have.
 module DeckLines
 import DeckBoards
 import DeckPictures
@@ -85,21 +85,37 @@ positional fn note_rows(p: DeckPictures.Picture, notes: &Notes) {
 positional fn tile(notes: Notes, low: u8, high: u8, set: u32 in 0..4) -> u64 {
   let ones = spread[low]
   let twos = spread[high]
-  return notes.ground ^ (ones & notes.mixes[3 * set]) ^ (twos & notes.mixes[3 * set + 1])
-      ^ (ones & twos & notes.mixes[3 * set + 2]) ^ ((ones | twos) & (solid * every))
+  return notes.ground
+      ^ (ones & notes.mixes[3 * set])
+      ^ (twos & notes.mixes[3 * set + 1])
+      ^ (ones & twos & notes.mixes[3 * set + 2])
+      ^ ((ones | twos) & (solid * every))
 }
 
 // Whether nothing is under way that a later dot would end.
 positional fn is_calm(p: DeckPictures.Picture) -> bool {
-  return p.finds_hit == 0 and not p.finds_overflow and not p.restarts
-      and not p.keeps_blank_out and p.reads == DeckPictures.Access() and p.writes == DeckPictures.Access()
+  return p.finds_hit == 0
+      and not p.finds_overflow
+      and not p.restarts
+      and not p.keeps_blank_out
+      and p.reads == DeckPictures.Access()
+      and p.writes == DeckPictures.Access()
 }
 
 /// Goes on from the tick [from] to the tick [until], as calls of [DeckPictures.step] and [DeckPictures.turn] would, and
-/// returns the tick that it came to. That is [until], or with [halts] the end of the last line before it, if the line that
-/// follows can be done at once later.
-export positional fn go(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards.Board, chips: DeckBoards.Chips,
-    to: &[u16; DeckPictures.pixels], from: u64, until: u64, phase: u32 in 0..4, halts: bool) -> u64 {
+/// returns the tick that it came to. That is [until], or with [halts] the end of the last line before it, if the line
+/// that follows can be done at once later.
+export positional fn go(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  from: u64,
+  until: u64,
+  phase: u32 in 0..4,
+  halts: bool,
+) -> u64 {
   var now = from
   while now < until bound 4000000000 {
     let part = (now + phase) & 3
@@ -142,7 +158,9 @@ export positional fn go(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoa
       }
     } else if not DeckPictures.is_read_line(p.line) or not is_drawn {
       // The last line can lose its last dot to a drawing that is only about to begin.
-      if many != 0 and (p.mask_waits == 0 or p.line != DeckPictures.ready_line) { done = rest(&p, &board, chips, &to, next, many) }
+      if many != 0 and (p.mask_waits == 0 or p.line != DeckPictures.ready_line) {
+        done = rest(&p, &board, chips, &to, next, many)
+      }
     } else if p.dot < DeckPictures.wide {
       if notes.lags { done = visible(&p, &notes, &board, chips, &to, next, u32(min(many, 256))) }
     } else {
@@ -173,8 +191,14 @@ export positional fn go(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoa
 }
 
 // Does up to [many] dots of a line that the chip does not read for, and returns how many.
-positional fn rest(p: &DeckPictures.Picture, board: &DeckBoards.Board, chips: DeckBoards.Chips,
-    to: &[u16; DeckPictures.pixels], now: u64, many: u64) -> u32 {
+positional fn rest(
+  p: &DeckPictures.Picture,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  now: u64,
+  many: u64,
+) -> u32 {
   let dot = p.dot
   let line = p.line
   if (dot == 0 and line >= DeckPictures.blank_line) or dot >= DeckPictures.dots - 1 or p.begins_wait != 0 or p.loads {
@@ -250,8 +274,14 @@ positional fn byte_at(board: DeckBoards.Board, chips: DeckBoards.Chips, at: u32)
 }
 
 // Does the next line, whose first dot is over at [now], and returns how many dots it has.
-positional fn whole(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards.Board, chips: DeckBoards.Chips,
-    to: &[u16; DeckPictures.pixels], now: u64) -> u64 in 340..=341 {
+positional fn whole(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  now: u64,
+) -> u64 in 340..=341 {
   let is_ready = p.line == DeckPictures.ready_line - 1
   if p.line == DeckPictures.ready_line {
     p.line = 0
@@ -322,8 +352,14 @@ positional fn whole(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards.
 }
 
 // Draws the tiles of a line from [row] on: the two that stand in line, and behind them [count] more from the address on.
-positional fn draw_tiles(p: DeckPictures.Picture, notes: Notes, board: DeckBoards.Board, chips: DeckBoards.Chips,
-    row: &[u8; room], count: u32 in 0..=32) {
+positional fn draw_tiles(
+  p: DeckPictures.Picture,
+  notes: Notes,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  row: &[u8; room],
+  count: u32 in 0..=32,
+) {
   if p.mask & 0x08 == 0 {
     for i in 0..room / 8 { store(u64, &row[8 * i..], notes.ground) }
     return
@@ -364,8 +400,14 @@ const hidden_bit: u8 = 0x40
 positional fn bytes_of(bits: u64) -> u64 { return wrap((bits & every) * 0xFF) }
 
 // Lays the sprites over [count] dots of the line from [from] on, which stand in [row] from [at] on, and moves them on.
-positional fn draw_sprites(p: &DeckPictures.Picture, notes: Notes, row: &[u8; room], at: u32 in 0..8, from: u32 in 0..256,
-    count: u32 in 1..=256) {
+positional fn draw_sprites(
+  p: &DeckPictures.Picture,
+  notes: Notes,
+  row: &[u8; room],
+  at: u32 in 0..8,
+  from: u32 in 0..256,
+  count: u32 in 1..=256,
+) {
   let shows = p.mask & 0x10 != 0
   let clips = p.mask & 0x04 == 0
   // The places of those that show something, and what they show, the first one on top.
@@ -402,7 +444,8 @@ positional fn draw_sprites(p: &DeckPictures.Picture, notes: Notes, row: &[u8; ro
     if seen == 0 { continue }
     let start = at + place
     let set: u32 = one.attributes & 3
-    let colors = (ones & notes.sprite_mixes[3 * set]) ^ (twos & notes.sprite_mixes[3 * set + 1])
+    let colors = (ones & notes.sprite_mixes[3 * set])
+        ^ (twos & notes.sprite_mixes[3 * set + 1])
         ^ (ones & twos & notes.sprite_mixes[3 * set + 2])
     let marks = (shown_bit | (if one.attributes & 0x20 != 0 then hidden_bit else 0)) * every
     let before = load(u64, over[start..])
@@ -461,7 +504,11 @@ const steps: u32 = 96
 
 // The step in which the chip takes one object more to be on the line than it has room for, or [steps]. The last one that
 // it had room for is [last]. Those before took a step each, and four where they were found.
-positional fn step_past(p: DeckPictures.Picture, line: u32 in 0..DeckPictures.tall, last: u32 in 0..64) -> u32 in 0..=steps {
+positional fn step_past(
+  p: DeckPictures.Picture,
+  line: u32 in 0..DeckPictures.tall,
+  last: u32 in 0..64,
+) -> u32 in 0..=steps {
   var step = last + 25
   var byte: u32 in 0..4 = 0
   let tall = DeckPictures.height_of(p)
@@ -477,8 +524,12 @@ positional fn step_past(p: DeckPictures.Picture, line: u32 in 0..DeckPictures.ta
 const never: u32 = 0xFFFFFFFF
 
 /// Returns how many dots pass at least before one of the three flags in $2002 can change.
-export positional fn dots_to_flag(p: DeckPictures.Picture, notes: &Notes, board: DeckBoards.Board,
-    chips: DeckBoards.Chips) -> u32 {
+export positional fn dots_to_flag(
+  p: DeckPictures.Picture,
+  notes: &Notes,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+) -> u32 {
   if not is_calm(p) or p.spoils or p.mask_waits | p.v_waits != 0 { return 0 }
   var first = min(dots_to(p, DeckPictures.blank_line, 1), dots_to(p, DeckPictures.ready_line, 1)) - 1
   if not DeckPictures.draws(p) { return first }
@@ -532,7 +583,12 @@ positional fn dot_of_hit(p: DeckPictures.Picture, board: DeckBoards.Board, chips
 }
 
 // Whether a tile shows at this dot of the next line, counted from the left end of the first tile.
-positional fn is_solid(p: DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips, at: u32 in 0..262) -> bool {
+positional fn is_solid(
+  p: DeckPictures.Picture,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  at: u32 in 0..262,
+) -> bool {
   let tile = at >> 3
   if tile < 2 { return ((p.shift_low | p.shift_high) >> (15 - at)) & 1 != 0 }
   let column = (p.v & 31) + tile - 2
@@ -549,8 +605,13 @@ positional fn load_sprites(p: &DeckPictures.Picture, board: DeckBoards.Board, ch
 
 // Hands one of them on, and reads its line of the pattern. Nobody needs that where it is not on the line, but the byte
 // stays on the wires, and [keeps] says whether that matters.
-positional fn load_sprite(p: &DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips, slot: u32 in 0..8,
-    keeps: bool) {
+positional fn load_sprite(
+  p: &DeckPictures.Picture,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  slot: u32 in 0..8,
+  keeps: bool,
+) {
   let one = &p.sprites[slot]
   let y = p.found[4 * slot]
   let name = u16(p.found[4 * slot + 1])
@@ -633,8 +694,15 @@ export positional fn catch_up(p: &DeckPictures.Picture, notes: &Notes) {
 }
 
 // Does up to [many] dots of a line that shows and that something disturbed, and returns how many.
-positional fn visible(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards.Board, chips: DeckBoards.Chips,
-    to: &[u16; DeckPictures.pixels], now: u64, many: u32 in 0..=256) -> u32 in 0..=256 {
+positional fn visible(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  now: u64,
+  many: u32 in 0..=256,
+) -> u32 in 0..=256 {
   let line = p.line
   let from = p.dot
   if many == 0 or line >= DeckPictures.tall or from >= DeckPictures.wide { return 0 }
@@ -642,7 +710,9 @@ positional fn visible(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoard
   let row = stack([u8; room])
   var count = min(many, 8 - (from & 7))
   var at: u32 in 0..8 = 0
-  if from & 7 == 0 and many >= 8 and is_next_even(p.shift_attribute_low, from, p.loads)
+  if from & 7 == 0
+      and many >= 8
+      and is_next_even(p.shift_attribute_low, from, p.loads)
       and is_next_even(p.shift_attribute_high, from, p.loads) {
     count = min(many, DeckPictures.wide - from) & 0x1F8
     at = p.fine
@@ -659,8 +729,15 @@ positional fn visible(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoard
 }
 
 // Draws whole tiles, and reads those that come two later.
-positional fn show_tiles(p: &DeckPictures.Picture, notes: Notes, board: &DeckBoards.Board, chips: DeckBoards.Chips,
-    row: &[u8; room], now: u64, count: u32 in 0..=32) {
+positional fn show_tiles(
+  p: &DeckPictures.Picture,
+  notes: Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  row: &[u8; room],
+  now: u64,
+  count: u32 in 0..=32,
+) {
   if p.dot != 0 { p.shift_tiles() }
   if p.loads { p.load_tile() }
   draw_tiles(p, notes, board, chips, &row, count)
@@ -692,8 +769,14 @@ positional fn show_tiles(p: &DeckPictures.Picture, notes: Notes, board: &DeckBoa
 }
 
 // Draws dots inside a tile.
-positional fn show_dots(p: &DeckPictures.Picture, board: &DeckBoards.Board, chips: DeckBoards.Chips, row: &[u8; room],
-    now: u64, count: u32 in 0..=8) {
+positional fn show_dots(
+  p: &DeckPictures.Picture,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  row: &[u8; room],
+  now: u64,
+  count: u32 in 0..=8,
+) {
   let from = p.dot
   let kept: u8 = if p.mask & 1 != 0 then 0x30 else 0x3F
   let bit = 15 - p.fine
@@ -720,8 +803,15 @@ positional fn show_dots(p: &DeckPictures.Picture, board: &DeckBoards.Board, chip
 
 // Does up to [many] dots behind those that show, but for the last two, and returns how many. The objects can be found at
 // once only if it [goes_on] behind these dots.
-positional fn hidden(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards.Board, chips: DeckBoards.Chips, now: u64,
-    many: u32 in 0..=82, goes_on: bool) -> u32 {
+positional fn hidden(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  now: u64,
+  many: u32 in 0..=82,
+  goes_on: bool,
+) -> u32 {
   let from = p.dot
   let line = p.line
   let count = min(many, sat(last_hidden - from))
@@ -739,8 +829,13 @@ positional fn hidden(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards
       continue
     }
     // A whole sprite, but for the first one, in whose place other things are done too.
-    if dot & 7 == 1 and dot > 264 and dot <= 313 and from + count >= dot + 7 and p.found_at == ((dot - 257) >> 1)
-        and not p.is_full and line < DeckPictures.tall {
+    if dot & 7 == 1
+        and dot > 264
+        and dot <= 313
+        and from + count >= dot + 7
+        and p.found_at == ((dot - 257) >> 1)
+        and not p.is_full
+        and line < DeckPictures.tall {
       let slot = ((dot - 257) >> 3) & 7
       load_sprite(&p, board, chips, slot, true)
       p.dot = min(dot + 7, last_hidden)
@@ -794,7 +889,9 @@ positional fn hidden(p: &DeckPictures.Picture, notes: &Notes, board: &DeckBoards
     p.load(min(dot, last_hidden))
     if p.loads { p.load_tile() }
     p.loads = dot & 7 == 0 and dot > 320 and dot < 337
-    if board.watches() and (dot & 3 == 0 or dot == from + 1) { board.see(p.lines_of(), wrap(now + 4 * (dot - from - 1))) }
+    if board.watches() and (dot & 3 == 0 or dot == from + 1) {
+      board.see(p.lines_of(), wrap(now + 4 * (dot - from - 1)))
+    }
   }
   return count
 }

@@ -1,9 +1,9 @@
 /// Runs the machine of `src/deck` against what others have published about the real one. No file of theirs is in the
-/// checkout, so each command takes them by path.
+/// checkout, so each command takes them by path. [The page beside this](README.md) says which.
 raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
 import Console
-import Environment
 import DeckMachines
+import Environment
 import FileSystem
 import Json
 import JsonSupplies
@@ -109,7 +109,9 @@ positional fn number_behind(line: [u8], label: [u8], is_hex: bool) -> u32 {
   var n: u32 = 0
   let text = Texts.trimmed(line[at + length(label)..])
   for c in text {
-    let digit: u32 = if c >= '0' and c <= '9' then c - '0' else if is_hex and c >= 'A' and c <= 'F' then c - 'A' + 10 else 99
+    let digit: u32 = if c >= '0' and c <= '9' then c - '0'
+        else if is_hex and c >= 'A' and c <= 'F' then c - 'A' + 10
+        else 99
     if digit == 99 { break }
     n = wrap(n * (if is_hex then 16 else 10) + digit)
   }
@@ -135,10 +137,14 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
     let dot = (deck.picture.dot + 1) % 341
     let from: u64 = Texts.find(text = line, part = "PPU:") else 0
     let seen = line[from..]
-    let is_same = cpu.pc == number_behind(line, "", true) and cpu.a == number_behind(line, "A:", true)
-        and cpu.x == number_behind(line, "X:", true) and cpu.y == number_behind(line, "Y:", true)
-        and cpu.flags == number_behind(line, " P:", true) and cpu.s == number_behind(line, "SP:", true)
-        and deck.now / 12 == number_behind(line, "CYC:", false) and dot == number_behind(seen, ",", false)
+    let is_same = cpu.pc == number_behind(line, "", true)
+        and cpu.a == number_behind(line, "A:", true)
+        and cpu.x == number_behind(line, "X:", true)
+        and cpu.y == number_behind(line, "Y:", true)
+        and cpu.flags == number_behind(line, " P:", true)
+        and cpu.s == number_behind(line, "SP:", true)
+        and deck.now / 12 == number_behind(line, "CYC:", false)
+        and dot == number_behind(seen, ",", false)
     if not is_same {
       Console.write(line)
       Console.write("\n")
@@ -238,8 +244,8 @@ positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain:
   DeckMachines.press(&stand.deck, 0, .none)
   // At its end the cartridge puts a jump to its menu at $0700.
   var pictures: u32 = 0
-  while (stand.peek(0x700) != 0x4C or stand.peek(0x701) != 0x08 or stand.peek(0x702) != 0x93) and pictures < 4500
-      bound 6000 {
+  while (stand.peek(0x700) != 0x4C or stand.peek(0x701) != 0x08 or stand.peek(0x702) != 0x93)
+      and pictures < 4500 bound 6000 {
     stand.go(Stands.picture_ticks)
     pictures += 1
   }
@@ -275,7 +281,14 @@ positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain:
 // Runs a cartridge on two machines, one in the plain way and one in the fast one, with the same buttons pressed by chance,
 // and compares them whole after pieces of any length. With the seed 0 only Start is pressed, once. Returns false and tells
 // where, if they are not the same.
-positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], first_seed: u64, pictures: u64, jolts: bool) -> bool {
+positional fn agree(
+  plain: &Stands.Stand,
+  fast: &Stands.Stand,
+  image: [u8],
+  first_seed: u64,
+  pictures: u64,
+  jolts: bool,
+) -> bool {
   var seed = first_seed
   let starts = seed == 0
   let phase = u32(WildCartridges.after(seed) & 3)
@@ -292,7 +305,12 @@ positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], firs
   while plain.deck.now < end bound 10000000 {
     seed = WildCartridges.after(seed)
     // Mostly whole pictures, and now and then pieces down to a tick.
-    let ticks = u32((seed >> 8) % (match seed & 7 { 0 { 40 } 1 { 1400 } 2, 3 { 40000 } else { if jolts then 100000 else 2 * Stands.picture_ticks } }))
+    let ticks = u32((seed >> 8) % (match seed & 7 {
+          0 { 40 }
+          1 { 1400 }
+          2, 3 { 40000 }
+          else { if jolts then 100000 else 2 * Stands.picture_ticks }
+        }))
     let picture = plain.deck.now / Stands.picture_ticks
     if starts or (seed >> 40) & 7 == 0 {
       let chosen = DeckMachines.Buttons(u8((seed >> 48) & 0xFF))
@@ -330,13 +348,29 @@ positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], firs
     Console.write_number(kept.deck.now)
     Console.write(", so many further and what stands there: ")
     for _ in 0..bad {
-      if plain.deck.now % DeckMachines.cycle_ticks == 0 and plain.deck.processor.step == 0 and plain.deck.now + 1700 > kept.deck.now + bad {
+      if plain.deck.now % DeckMachines.cycle_ticks == 0
+          and plain.deck.processor.step == 0
+          and plain.deck.now + 1700 > kept.deck.now + bad {
         Console.write("\n  ")
         Console.write_number(sat(plain.deck.now - kept.deck.now))
         let pc = plain.deck.processor.pc
-        for number in stack([u32(pc), u32(plain.peek(pc)), u32(plain.peek(wrap(pc + 1))), u32(plain.peek(wrap(pc + 2))),
-            u32(plain.deck.processor.a), u32(plain.deck.processor.x), u32(plain.deck.processor.y), u32(plain.deck.processor.s),
-            u32(plain.deck.processor.flags), plain.deck.picture.line, plain.deck.picture.dot, u32(plain.deck.picture.v), u32(plain.deck.picture.t), plain.deck.picture.v_waits, u32(plain.deck.picture.mask)]) {
+        for number in stack([
+          u32(pc),
+          u32(plain.peek(pc)),
+          u32(plain.peek(wrap(pc + 1))),
+          u32(plain.peek(wrap(pc + 2))),
+          u32(plain.deck.processor.a),
+          u32(plain.deck.processor.x),
+          u32(plain.deck.processor.y),
+          u32(plain.deck.processor.s),
+          u32(plain.deck.processor.flags),
+          plain.deck.picture.line,
+          plain.deck.picture.dot,
+          u32(plain.deck.picture.v),
+          u32(plain.deck.picture.t),
+          plain.deck.picture.v_waits,
+          u32(plain.deck.picture.mask)
+        ]) {
           Console.write(" ")
           Console.write_number(number)
         }
@@ -348,7 +382,44 @@ positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], firs
     for stand in 0..2 {
       let one = if stand == 0 then &plain else &fast
       let cpu = one.deck.processor
-      for number in stack([u32(cpu.a), u32(cpu.x), u32(cpu.y), u32(cpu.s), u32(cpu.flags), u32(cpu.pc), cpu.step, cpu.sequence, u32(cpu.address), (if cpu.irq then 1 else 0), (if cpu.nmi then 1 else 0), (if cpu.nmi_waits then 1 else 0), (if cpu.nmi_line then 1 else 0), (if cpu.answers_irq then 1 else 0), (if cpu.answers_nmi then 1 else 0), (if cpu.blocks_nmi then 1 else 0), u32(one.deck.bus), u32(one.deck.inner), one.deck.sound.cycle, (if one.deck.sound.irq then 1 else 0), (if one.deck.sound.hides then 1 else 0), (if one.deck.sound.is_long then 1 else 0), (if one.deck.sound.clears then 1 else 0), one.deck.sound.resets_in, (if one.deck.sound.samples.irq then 1 else 0), u32(one.deck.sound.samples.left), u32(one.deck.sound.samples.control), (if one.deck.board.irq then 1 else 0), (if one.deck.board_asks then 1 else 0), u32(one.deck.board.counter), 7777, u32(one.deck.picture.v), u32(one.deck.picture.t), one.deck.picture.v_waits, u32(one.deck.picture.control), u32(one.deck.picture.mask)]) { Console.write_number(number) Console.write(" ") }
+      for number in stack([
+        u32(cpu.a),
+        u32(cpu.x),
+        u32(cpu.y),
+        u32(cpu.s),
+        u32(cpu.flags),
+        u32(cpu.pc),
+        cpu.step,
+        cpu.sequence,
+        u32(cpu.address),
+        (if cpu.irq then 1 else 0),
+        (if cpu.nmi then 1 else 0),
+        (if cpu.nmi_waits then 1 else 0),
+        (if cpu.nmi_line then 1 else 0),
+        (if cpu.answers_irq then 1 else 0),
+        (if cpu.answers_nmi then 1 else 0),
+        (if cpu.blocks_nmi then 1 else 0),
+        u32(one.deck.bus),
+        u32(one.deck.inner),
+        one.deck.sound.cycle,
+        (if one.deck.sound.irq then 1 else 0),
+        (if one.deck.sound.hides then 1 else 0),
+        (if one.deck.sound.is_long then 1 else 0),
+        (if one.deck.sound.clears then 1 else 0),
+        one.deck.sound.resets_in,
+        (if one.deck.sound.samples.irq then 1 else 0),
+        u32(one.deck.sound.samples.left),
+        u32(one.deck.sound.samples.control),
+        (if one.deck.board.irq then 1 else 0),
+        (if one.deck.board_asks then 1 else 0),
+        u32(one.deck.board.counter),
+        7777,
+        u32(one.deck.picture.v),
+        u32(one.deck.picture.t),
+        one.deck.picture.v_waits,
+        u32(one.deck.picture.control),
+        u32(one.deck.picture.mask)
+      ]) { Console.write_number(number) Console.write(" ") }
       Console.write("\n")
     }
     Console.write(wrong)

@@ -1,10 +1,11 @@
 /// The processor of the machine, a 2A03: a 6502 without decimal numbers, all 256 opcodes, one bus access a cycle. This
-/// module says what each cycle does and leaves the bus to its caller, who asks with [access] which access comes, makes it,
-/// and hands the byte to [take], or to [hold] while the processor is stopped. [end_cycle] then samples the interrupts.
+/// module says what each cycle does and leaves the bus to its caller, who asks with [access] which access comes, makes
+/// it, and hands the byte to [take], or to [hold] while the processor is stopped. [end_cycle] then samples the
+/// interrupts.
 ///
 /// The accesses of each opcode come from the traces of [Visual 6502](http://www.visual6502.org) as
-/// [NESdev](https://www.nesdev.org/wiki/CPU) has them, and
-/// [SingleStepTests](https://github.com/SingleStepTests/65x02) checks 10,000 starts of each, cycle by cycle.
+/// [NESdev](https://www.nesdev.org/wiki/CPU) has them, and [SingleStepTests](https://github.com/SingleStepTests/65x02)
+/// checks 10,000 starts of each, cycle by cycle.
 module DeckProcessors
 
 /// The flags in [Processor.flags].
@@ -35,22 +36,20 @@ export enum Mode: u8 {
 
 /// The operation of each opcode, sixteen to a row.
 export const operations: [Operation; 256] = [
-  .brk, .ora, .jam, .slo, .nop, .ora, .asl, .slo, .php, .ora, .asl, .anc, .nop, .ora, .asl, .slo,
-  .bpl, .ora, .jam, .slo, .nop, .ora, .asl, .slo, .clc, .ora, .nop, .slo, .nop, .ora, .asl, .slo,
-  .jsr, .and_, .jam, .rla, .bit, .and_, .rol, .rla, .plp, .and_, .rol, .anc, .bit, .and_, .rol, .rla,
-  .bmi, .and_, .jam, .rla, .nop, .and_, .rol, .rla, .sec, .and_, .nop, .rla, .nop, .and_, .rol, .rla,
-  .rti, .eor, .jam, .sre, .nop, .eor, .lsr, .sre, .pha, .eor, .lsr, .alr, .jmp, .eor, .lsr, .sre,
-  .bvc, .eor, .jam, .sre, .nop, .eor, .lsr, .sre, .cli, .eor, .nop, .sre, .nop, .eor, .lsr, .sre,
-  .rts, .adc, .jam, .rra, .nop, .adc, .ror, .rra, .pla, .adc, .ror, .arr, .jmp, .adc, .ror, .rra,
-  .bvs, .adc, .jam, .rra, .nop, .adc, .ror, .rra, .sei, .adc, .nop, .rra, .nop, .adc, .ror, .rra,
-  .nop, .sta, .nop, .sax, .sty, .sta, .stx, .sax, .dey, .nop, .txa, .ane, .sty, .sta, .stx, .sax,
-  .bcc, .sta, .jam, .sha, .sty, .sta, .stx, .sax, .tya, .sta, .txs, .tas, .shy, .sta, .shx, .sha,
-  .ldy, .lda, .ldx, .lax, .ldy, .lda, .ldx, .lax, .tay, .lda, .tax, .lxa, .ldy, .lda, .ldx, .lax,
-  .bcs, .lda, .jam, .lax, .ldy, .lda, .ldx, .lax, .clv, .lda, .tsx, .las, .ldy, .lda, .ldx, .lax,
-  .cpy, .cmp, .nop, .dcp, .cpy, .cmp, .dec, .dcp, .iny, .cmp, .dex, .axs, .cpy, .cmp, .dec, .dcp,
-  .bne, .cmp, .jam, .dcp, .nop, .cmp, .dec, .dcp, .cld, .cmp, .nop, .dcp, .nop, .cmp, .dec, .dcp,
-  .cpx, .sbc, .nop, .isc, .cpx, .sbc, .inc, .isc, .inx, .sbc, .nop, .sbc, .cpx, .sbc, .inc, .isc,
-  .beq, .sbc, .jam, .isc, .nop, .sbc, .inc, .isc, .sed, .sbc, .nop, .isc, .nop, .sbc, .inc, .isc
+  .brk, .ora, .jam, .slo, .nop, .ora, .asl, .slo, .php, .ora, .asl, .anc, .nop, .ora, .asl, .slo, .bpl, .ora, .jam,
+  .slo, .nop, .ora, .asl, .slo, .clc, .ora, .nop, .slo, .nop, .ora, .asl, .slo, .jsr, .and_, .jam, .rla, .bit, .and_,
+  .rol, .rla, .plp, .and_, .rol, .anc, .bit, .and_, .rol, .rla, .bmi, .and_, .jam, .rla, .nop, .and_, .rol, .rla, .sec,
+  .and_, .nop, .rla, .nop, .and_, .rol, .rla, .rti, .eor, .jam, .sre, .nop, .eor, .lsr, .sre, .pha, .eor, .lsr, .alr,
+  .jmp, .eor, .lsr, .sre, .bvc, .eor, .jam, .sre, .nop, .eor, .lsr, .sre, .cli, .eor, .nop, .sre, .nop, .eor, .lsr,
+  .sre, .rts, .adc, .jam, .rra, .nop, .adc, .ror, .rra, .pla, .adc, .ror, .arr, .jmp, .adc, .ror, .rra, .bvs, .adc,
+  .jam, .rra, .nop, .adc, .ror, .rra, .sei, .adc, .nop, .rra, .nop, .adc, .ror, .rra, .nop, .sta, .nop, .sax, .sty,
+  .sta, .stx, .sax, .dey, .nop, .txa, .ane, .sty, .sta, .stx, .sax, .bcc, .sta, .jam, .sha, .sty, .sta, .stx, .sax,
+  .tya, .sta, .txs, .tas, .shy, .sta, .shx, .sha, .ldy, .lda, .ldx, .lax, .ldy, .lda, .ldx, .lax, .tay, .lda, .tax,
+  .lxa, .ldy, .lda, .ldx, .lax, .bcs, .lda, .jam, .lax, .ldy, .lda, .ldx, .lax, .clv, .lda, .tsx, .las, .ldy, .lda,
+  .ldx, .lax, .cpy, .cmp, .nop, .dcp, .cpy, .cmp, .dec, .dcp, .iny, .cmp, .dex, .axs, .cpy, .cmp, .dec, .dcp, .bne,
+  .cmp, .jam, .dcp, .nop, .cmp, .dec, .dcp, .cld, .cmp, .nop, .dcp, .nop, .cmp, .dec, .dcp, .cpx, .sbc, .nop, .isc,
+  .cpx, .sbc, .inc, .isc, .inx, .sbc, .nop, .sbc, .cpx, .sbc, .inc, .isc, .beq, .sbc, .jam, .isc, .nop, .sbc, .inc,
+  .isc, .sed, .sbc, .nop, .isc, .nop, .sbc, .inc, .isc
 ]
 
 /// Returns where the operand of [opcode] lies.
@@ -62,7 +61,10 @@ export positional fn mode_of(opcode: u8) -> Mode {
     0x02 { return if opcode >= 0x80 then .immediate else .special }
     0x01, 0x03 { return .indirect_x }
     0x04..=0x07 { return .zero_page }
-    0x08 { return if operation == .php or operation == .plp or operation == .pha or operation == .pla then .special else .implied }
+    0x08 {
+      return if operation == .php or operation == .plp or operation == .pha or operation == .pla then .special
+          else .implied
+    }
     0x09, 0x0B { return .immediate }
     0x0A { return if opcode < 0x80 then .accumulator else .implied }
     0x0C { return if row == 3 then .indirect else .absolute }
@@ -186,8 +188,12 @@ positional fn beat_of(sequence: u32 in 0..sequences, step: u32 in 0..8) -> Beat 
     accumulator { return .accumulator }
     immediate { return .immediate }
     zero_page { return if step == 1 then .zero else operand_beat_of(operation, step - 2) }
-    zero_page_x { return if step == 1 then .zero else if step == 2 then .index_x else operand_beat_of(operation, step - 3) }
-    zero_page_y { return if step == 1 then .zero else if step == 2 then .index_y else operand_beat_of(operation, step - 3) }
+    zero_page_x {
+      return if step == 1 then .zero else if step == 2 then .index_x else operand_beat_of(operation, step - 3)
+    }
+    zero_page_y {
+      return if step == 1 then .zero else if step == 2 then .index_y else operand_beat_of(operation, step - 3)
+    }
     absolute {
       if step == 1 { return .low }
       if step == 2 { return if operation == .jmp then .jump else .high }

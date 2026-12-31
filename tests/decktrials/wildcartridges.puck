@@ -1,5 +1,5 @@
-/// Cartridges full of programs by chance, which use the registers of the machine more than any game does. They need no file
-/// and no right, and what they do is of no interest but for being the same each time.
+/// Cartridges full of programs by chance, which use the registers of the machine more than any game does. They need no
+/// file and no right, and what they do is of no interest but for being the same each time.
 module WildCartridges
 import DeckProcessors
 
@@ -97,8 +97,25 @@ export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
   for bank in 0..programs * 2 {
     let from = 16 + bank * 8192
     let code: [u8] = [
-      0xA2, u8(next(&c) & 0xFF), 0x9A, 0x58, 0xA9, u8(0x18 | (next(&c) & 0xFF)), 0x8D, 0x01, 0x20,
-      0xA9, u8(next(&c) & 0xFF), 0x8D, 0x00, 0x20, 0xAD, 0x02, 0x20, 0x10, 0xEC
+      0xA2,
+      u8(next(&c) & 0xFF),
+      0x9A,
+      0x58,
+      0xA9,
+      u8(0x18 | (next(&c) & 0xFF)),
+      0x8D,
+      0x01,
+      0x20,
+      0xA9,
+      u8(next(&c) & 0xFF),
+      0x8D,
+      0x00,
+      0x20,
+      0xAD,
+      0x02,
+      0x20,
+      0x10,
+      0xEC
     ]
     for i in 0..length(code) { if from + 0x1F00 + u32(i) < most { image[from + 0x1F00 + u32(i)] = code[i] } }
     for i in 0..3u32 {

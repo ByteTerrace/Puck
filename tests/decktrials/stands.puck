@@ -2,9 +2,9 @@
 raw module Stands
 import DeckBoards
 import DeckCartridges
+import DeckMachines
 import DeckPictures
 import DeckRunners
-import DeckMachines
 import DeckTones
 import MulCrc
 import WildCartridges
@@ -55,8 +55,8 @@ export positional fn stir(s: &Stand, chance: u64) {
   for i in 0..length(memory) { memory[i] = u8(c.next() & 0xFF) }
 }
 
-/// Has the processor go on somewhere else with other registers, if it stands between two instructions, and puts something
-/// else into a part of the memory. A program by chance gets nowhere for long without that.
+/// Has the processor go on somewhere else with other registers, if it stands between two instructions, and puts
+/// something else into a part of the memory. A program by chance gets nowhere for long without that.
 export positional fn jolt(s: &Stand, chance: u64) {
   let more = wrap(chance * 0x9E3779B97F4A7C15)
   for i in 0..8u32 { s.deck.ram[(u32(more >> 53) + i) & 2047] = u8((chance >> (8 * i)) & 0xFF) }
@@ -72,7 +72,13 @@ export positional fn jolt(s: &Stand, chance: u64) {
   if chance >> 60 < 5 {
     for i in 0..5u32 {
       let to = 0x8000 | u16((more >> 3) & 0x6001)
-      DeckBoards.write(&s.deck.board, s.chips, to, u8((more >> (16 + 7 * i)) & 0x7F), sat(s.deck.now / DeckMachines.cycle_ticks - 30) + 4 * i)
+      DeckBoards.write(
+        &s.deck.board,
+        s.chips,
+        to,
+        u8((more >> (16 + 7 * i)) & 0x7F),
+        sat(s.deck.now / DeckMachines.cycle_ticks - 30) + 4 * i,
+      )
     }
   }
   if chance >> 60 == 5 {
@@ -97,11 +103,29 @@ export positional fn jolt(s: &Stand, chance: u64) {
 export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   if a.deck.now != b.deck.now { return "the clock" }
   if a.deck.processor != b.deck.processor { return "the processor" }
-  if view_from_pointer([u8], address(a.deck.board), size(DeckBoards.Board)) != view_from_pointer([u8], address(b.deck.board), size(DeckBoards.Board)) { return "the board" }
+  if view_from_pointer([u8], address(a.deck.board), size(DeckBoards.Board)) != view_from_pointer(
+        [u8],
+        address(b.deck.board),
+        size(DeckBoards.Board),
+      ) {
+    return "the board"
+  }
   if a.deck.sound != b.deck.sound { return "the sound" }
   if a.deck.ram != b.deck.ram { return "the memory" }
-  if view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) != view_from_pointer([u8], address(b.deck.picture), size(DeckPictures.Picture)) { return "the picture unit" }
-  if view_from_pointer([u8], address(a.deck), size(DeckMachines.Machine)) != view_from_pointer([u8], address(b.deck), size(DeckMachines.Machine)) { return "the rest of the machine" }
+  if view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) != view_from_pointer(
+        [u8],
+        address(b.deck.picture),
+        size(DeckPictures.Picture),
+      ) {
+    return "the picture unit"
+  }
+  if view_from_pointer([u8], address(a.deck), size(DeckMachines.Machine)) != view_from_pointer(
+        [u8],
+        address(b.deck),
+        size(DeckMachines.Machine),
+      ) {
+    return "the rest of the machine"
+  }
   if a.picture != b.picture { return "the picture" }
   if a.memory != b.memory { return "the memory of the board" }
   if a.tones.count != b.tones.count or a.tones.level != b.tones.level { return "what is heard" }
@@ -121,7 +145,10 @@ export positional fn place(a: &Stand, b: &Stand) -> u64 {
 export positional fn go(s: &Stand, ticks: u32) { if s.is_plain { step(&s, ticks) } else { run(&s, ticks) } }
 
 /// What a machine holds at a moment.
-export struct Moment { deck: DeckMachines.Machine picture: [u16; DeckPictures.pixels] memory: [u8; 1 << 19] level: u32 in 0..=2 * DeckTones.loudest = 0 }
+export struct Moment {
+  deck: DeckMachines.Machine picture: [u16; DeckPictures.pixels] memory: [u8; 1 << 19]
+  level: u32 in 0..=2 * DeckTones.loudest = 0
+}
 
 export positional fn keep(s: &Stand, to: &Moment) {
   to.deck = s.deck
@@ -144,9 +171,27 @@ export positional fn digest(s: &Stand, all: u64) -> u64 {
   let c = s.deck.processor
   let p = &s.deck.picture
   for n in stack([
-      s.deck.now, u64(c.pc), u64(c.a), u64(c.x), u64(c.y), u64(c.s), u64(c.flags), u64(c.step), u64(s.deck.bus), u64(p.v),
-      u64(p.t), u64(p.control), u64(p.mask), u64(p.object_at), if p.hits then 1 else 0, if p.overflows then 1 else 0,
-      u64(s.tones.count), u64(s.tones.level), u64(s.deck.sound.status(0)), u64(s.deck.sound.cycle), u64(s.deck.sound.samples.left)
+    s.deck.now,
+    u64(c.pc),
+    u64(c.a),
+    u64(c.x),
+    u64(c.y),
+    u64(c.s),
+    u64(c.flags),
+    u64(c.step),
+    u64(s.deck.bus),
+    u64(p.v),
+    u64(p.t),
+    u64(p.control),
+    u64(p.mask),
+    u64(p.object_at),
+    if p.hits then 1 else 0,
+    if p.overflows then 1 else 0,
+    u64(s.tones.count),
+    u64(s.tones.level),
+    u64(s.deck.sound.status(0)),
+    u64(s.deck.sound.cycle),
+    u64(s.deck.sound.samples.left)
   ]) {
     sum = wrap((sum ^ (sum >> 32) ^ n) * 0x9E3779B97F4A7C15)
   }
