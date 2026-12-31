@@ -64,19 +64,21 @@ export fn write(
     paints = mark_look(paints, s.disabled)
     shadows = shadows | shadow_bit(s.hover) | shadow_bit(s.pressed) | shadow_bit(s.chosen) | shadow_bit(s.disabled)
   }
-  font_file(&to, sheet.theme.text_font, sheet.text_file, "400")
-  font_file(&to, sheet.theme.text_font, sheet.bold_text_file, "700")
-  font_file(&to, sheet.theme.code_font, sheet.code_file, "400")
-  root(&to, sheet, paints, shadows)
-  base(&to, sheet)
-  for n in 0..sheet.classes bound 65536 {
+  let fonts = stack(sheet)
+  if fonts.theme.text_font == "" and fonts.text_file != "" { fonts.theme.text_font = "InterfaceText, sans-serif" }
+  font_file(&to, fonts.theme.text_font, fonts.text_file, "400")
+  font_file(&to, fonts.theme.text_font, fonts.bold_text_file, "700")
+  font_file(&to, fonts.theme.code_font, fonts.code_file, "400")
+  root(&to, fonts, paints, shadows)
+  base(&to, fonts)
+  for n in 0..fonts.classes bound 65536 {
     let s = style(n = n)
     // A class with the default style gets no rule.
     if s == Styles.Style() { continue }
     to.write("\n.")
     name(w = &to, n = n)
     to.write(" {\n")
-    body(&to, s, sheet)
+    body(&to, s, fonts)
     to.write("}\n")
   }
 }
@@ -578,4 +580,18 @@ example {
   all[from..] == "\n.tool-bar {\n  display: flex;\n  gap: 0.5rem;\n  width: 50%;\n  background-color: var(--surface);\n\n  @media (prefers-reduced-motion: no-preference) {\n    transition: 120ms ease-out;\n    transition-property: background-color, translate;\n  }\n\n  @media (hover: hover) {\n    &:hover {\n      background-color: var(--soft);\n      translate: 0 -1px;\n    }\n  }\n\n  @media (width >= 40rem) {\n    gap: 1rem;\n  }\n}\n"
   // Colors that nothing uses are left out.
   Texts.find(text = all, part = "--surface:") != none and Texts.find(text = all, part = "--danger:") == none
+}
+
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 4096])))
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(), classes = 0, kinds = 0, text_file = "one.ttf", bold_text_file = "two.ttf"),
+    style = (_) { Styles.Style() },
+    name = (_, _) { },
+  )
+  let all = to.written() else { return false }
+  Texts.find(text = all, part = "font-family: InterfaceText;") != none
+  Texts.find(text = all, part = "url(\"two.ttf\");\n  font-weight: 700;") != none
+  Texts.find(text = all, part = "InterfaceText, sans-serif;") != none
 }
