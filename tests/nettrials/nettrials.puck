@@ -16,6 +16,7 @@ import GitHubStand
 import GitHubTrials
 import GitServerTrials
 import GitStand
+import GitToolTrials
 import JobTrials
 import Jobs
 import Lists
@@ -160,5 +161,6 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   GitHubTrials.all(&r)
   GitServerTrials.all(&r, &p.system)
   AzureTrials.all(&r)
+  GitToolTrials.all(&r)
   return finish(&r, &side)
 }
