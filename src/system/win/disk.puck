@@ -9,6 +9,7 @@ import Bytes
 import Paths
 import Services
 import Utf16
+import Views
 
 foreign win64 "kernel32.dll" {
   fn CreateFileW(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
@@ -31,6 +32,18 @@ foreign win64 "kernel32.dll" {
   ) -> i32
   fn GetSystemTimeAsFileTime(time: ptr)
   fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
+  fn CreateSymbolicLinkW(path: ptr, target: ptr, flags: u32) -> u8
+  fn DeviceIoControl(
+    file: ptr,
+    control: u32,
+    input: ptr,
+    input_size: u32,
+    output: ptr,
+    output_size: u32,
+    got: ptr,
+    overlapped: ptr,
+  ) -> i32
+  fn GetFinalPathNameByHandleW(file: ptr, path: ptr, size: u32, flags: u32) -> u32
   fn GetFileAttributesW(path: ptr) -> u32
   fn SetFileAttributesW(path: ptr, attributes: u32) -> i32
   fn GetFileInformationByHandle(file: ptr, information: ptr) -> i32
@@ -123,6 +136,13 @@ const find_ex_search_name_match = 0
 const find_first_ex_large_fetch = 0x2
 const pattern_end = 6                          // bytes of `\*` and the NUL behind the path of a folder
 
+const symbolic_link_directory: u32 = 1         // `SYMBOLIC_LINK_FLAG_DIRECTORY`
+const symbolic_link_unprivileged: u32 = 2      // `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE`
+const get_reparse_point: u32 = 0x000900A8      // `FSCTL_GET_REPARSE_POINT`
+const symbolic_link_tag: u32 = 0xA000000C      // `IO_REPARSE_TAG_SYMLINK`
+const reparse_most: u32 = 16384                // `MAXIMUM_REPARSE_DATA_BUFFER_SIZE`
+const symbolic_link_relative: u32 = 1          // `SYMLINK_FLAG_RELATIVE`
+
 // By the names of `winerror.h`.
 const invalid_function: u32 = 1
 const no_memory: u32 = 8
@@ -143,6 +163,8 @@ const too_long: u32 = 206
 const no_directory: u32 = 267
 const broken_off: u32 = 995
 const is_directory: u32 = 336
+const no_privilege: u32 = 1314
+const not_a_link: u32 = 4390
 
 // The status behind the number for a refusal where a call found a file by its name that a move took the name from
 // before the call had it open: STATUS_FILE_DELETED.
@@ -787,9 +809,15 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
     Services.Answer(code = said_of)
   }).code
   if code != 0 { return code }
+  var bytes = (u64(words[8]) << 32) | words[9]
+  // The size of a link is that of where it leads, as on Linux and as Git for Windows has it. A junction keeps 0.
+  if not follows and kind.value == u32(Services.Kind.link) {
+    let leads = read_link(path = path, to = stack([u8; 1]))
+    if leads.code == 0 { bytes = leads.value }
+  }
   to = Services.Seen(
     kind = Services.Kind(u32(kind.value) else 0) else .other,
-    size = (u64(words[8]) << 32) | words[9],
+    size = bytes,
     changed = time_at(words, 1),
     written = time_at(words, 5),
     disk = words[7],
@@ -798,9 +826,193 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
   return 0
 }
 
-/// Windows lets a user make links only with a right of its own, so nothing here counts on them.
-export fn make_link(path: [u8], target: [u8]) -> u32 { return not_supported }
-export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+// ---- Symbolic links
+
+// [path], whose separators are `/`, without the front that names it to the system: `/??/` of the name that a link keeps,
+// or `//?/` of a path of Windows. It writes into [path].
+fn plain(path: &[u8]) -> [u8] {
+  let all: [u8] = path
+  let front = all[0..4] else ""
+  if front != "/??/" and front != "//?/" { return path }
+  if (all[4..8] else "") == "UNC/" {
+    path[6] = '/' else { return path }
+    return path[6..]
+  }
+  if (path[5] else ' ') == ':' { return path[4..] }
+  // A disk without a letter, `\\?\Volume{...}`, needs the front.
+  path[1] = '/' else { return path }
+  return path
+}
+
+fn is_plain(path: [u8], made: [u8]) -> bool {
+  let own = stack([u8; 64])
+  Bytes.copy(to = address(own), from = address(path), count = length(path))
+  return plain(path = own[0..min(length(path), 64)]) == made
+}
+
+example {
+  is_plain(path = "/??/C:/a", made = "C:/a") and is_plain(path = "//?/C:/a", made = "C:/a")
+  is_plain(path = "/??/UNC/s/t", made = "//s/t")
+  is_plain(path = "/??/Volume{1}/a", made = "//?/Volume{1}/a")
+  is_plain(path = "../a", made = "../a") and is_plain(path = "", made = "")
+}
+
+// Writes to [to] the path under which the folder at [name] really lies, behind all links on the way. The
+// [Services.Answer.value] is how many units it has, also if it is more than [to] has.
+fn real_path(name: ptr, to: &[u16]) -> Services.Answer {
+  let own = opened(
+    name = name,
+    access = file_read_attributes,
+    share = everybody,
+    disposition = is_there,
+    flags = folder_too,
+    security = null,
+  )
+  if own.code != 0 { return own }
+  let count = GetFinalPathNameByHandleW(file = ptr(own.value), path = address(to), size = u32(length(to)), flags = 0)
+  let _ = close(file = own.value)
+  return Services.Answer(value = count)
+}
+
+// Whether [target], as a link at [path] would follow it, is a folder now. A relative one goes on from the folder that
+// the link really lies in, which is another one than [path] says where a link leads there.
+fn leads_to_folder(path: [u8], target: [u8]) -> bool {
+  let heap = GetProcessHeap()
+  let units_bytes: u64 = 2 * longest
+  let name_bytes: u64 = 3 * longest
+  let room_bytes: u64 = text_per_unit * longest
+  let all = HeapAlloc(heap = heap, flags = 0, bytes = units_bytes + name_bytes + room_bytes)
+  if all == null { return false }
+  let units = view_from_pointer(&[u16], all, longest)
+  let name = view_from_pointer(&[u8], all + units_bytes, name_bytes)
+  let room = view_from_pointer(&[u8], all + units_bytes + name_bytes, room_bytes)
+  let folder = Paths.folder_by(path, .windows)
+  let done = at_path(path = if folder == "" then "." else folder, does = (at, _) { real_path(name = at, to = &units) })
+  var is_folder = false
+  if done.code == 0 and done.value != 0 and done.value < longest {
+    let real = Utf16.to_name(units = units[0..min(done.value, longest)], to = &name) else ""
+    let text = &name[0..min(length(real), length(name))]
+    for i in 0..length(text) { if text[i] == '\\' { text[i] = '/' } }
+    let goal = behind(path = target, here = plain(path = text), room = &room, to = &units)
+    if goal.code == 0 {
+      let attributes = GetFileAttributesW(path = address(units))
+      is_folder = attributes != invalid_file_attributes and attributes & file_attribute_directory != 0
+    }
+  }
+  let _ = HeapFree(heap = heap, flags = 0, at = all)
+  return is_folder
+}
+
+/// Windows has two kinds of symbolic link, one to a file and one to a folder, and neither is followed where the other
+/// would be right. The kind is that of what lies at [target] now: where nothing does, it is one to a file, also if a
+/// folder comes there later, so whoever makes both makes the folder first. A `/` of [target] is stored as `\`, without
+/// which Windows does not follow it.
+///
+/// Making one needs the right `SeCreateSymbolicLinkPrivilege`, which administrators have, or the Developer Mode of
+/// Windows. Without both this is refused as `not_supported`, as by a disk that knows no links.
+export fn make_link(path: [u8], target: [u8]) -> u32 {
+  if target == "" or any(for c in target { c == '\0' }) { return no_name }
+  let kind = if leads_to_folder(path = path, target = target) then symbolic_link_directory else 0
+  let flags = kind | symbolic_link_unprivileged
+  let done = at_path(path = path, does = (name, count) {
+    linked(name = name, count = count, target = target, flags = flags)
+  })
+  return done.code
+}
+
+// Makes the link at the exact path [name]. What [target] says stays as it is, but for `/`.
+fn linked(name: ptr, count: u64, target: [u8], flags: u32) -> Services.Answer {
+  let heap = GetProcessHeap()
+  let all = HeapAlloc(heap = heap, flags = 0, bytes = 2 * longest)
+  if all == null { return Services.Answer(code = no_memory) }
+  let goal = view_from_pointer(&[u16], all, longest)
+  var code = too_long
+  if let units = Utf16.from_name(text = target, to = &goal) {
+    let end = length(units)
+    if end < longest {
+      goal[end] = '\0' else { }
+      for i in 0..end { if goal[i] == '/' { goal[i] = '\\' } }
+      code = if CreateSymbolicLinkW(path = name, target = all, flags = flags) != 0 then 0 else said()
+    }
+  } else if length(target) < longest {
+    code = no_name
+  }
+  let _ = HeapFree(heap = heap, flags = 0, at = all)
+  if code == no_privilege { code = not_supported }
+  return Services.Answer(code = if code == 0 then 0 else meant(code = code, name = name, count = count))
+}
+
+/// Reads symbolic links only, of either kind, and gives the target with `/` between its parts, as Git stores it.
+///
+/// A junction is a [Services.Kind.link] too, so that nothing goes into it or takes away what it leads to, but it is no
+/// symbolic link: it names a folder by its place on this machine, and every user can make one. It is refused as
+/// `not_supported`, so that nobody stores it as a link. What is no link at all is refused as that.
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
+  return at_path(path = path, does = (name, count) { pointed(name = name, count = count, to = &to) })
+}
+
+// Does [read_link] with the exact path [name].
+fn pointed(name: ptr, count: u64, to: &[u8]) -> Services.Answer {
+  let own = opened(
+    name = name,
+    access = file_read_attributes,
+    share = everybody,
+    disposition = is_there,
+    flags = itself,
+    security = null,
+  )
+  if own.code != 0 { return Services.Answer(code = meant(code = own.code, name = name, count = count)) }
+  let heap = GetProcessHeap()
+  // No unit takes more than three bytes.
+  let name_bytes: u64 = 3 * reparse_most / 2
+  let all = HeapAlloc(heap = heap, flags = 0, bytes = reparse_most + name_bytes)
+  var answer = Services.Answer(code = no_memory)
+  if all != null {
+    let got = stack([0u32])
+    let code = told(DeviceIoControl(
+      file = ptr(own.value),
+      control = get_reparse_point,
+      input = null,
+      input_size = 0,
+      output = all,
+      output_size = reparse_most,
+      got = address(got),
+      overlapped = null,
+    ))
+    let text = view_from_pointer(&[u8], all + reparse_most, name_bytes)
+    answer = if code != 0 then Services.Answer(code = code)
+        else link_target(buffer = all, got = got[0], text = text, to = &to)
+    let _ = HeapFree(heap = heap, flags = 0, at = all)
+  }
+  let _ = close(file = own.value)
+  return answer
+}
+
+// `REPARSE_DATA_BUFFER` of a symbolic link, before the units of its two names. Offsets and lengths are in bytes.
+struct Reparse {
+  tag: u32 bytes: u16 reserved: u16 substitute_at: u16 substitute_bytes: u16 print_at: u16 print_bytes: u16 flags: u32
+}
+const names_at: u32 = 20
+
+// Takes the target out of the [got] bytes of a reparse point at [buffer]. The name that Windows follows is the
+// substitute one: the other one is only for showing, and may be empty.
+fn link_target(buffer: ptr, got: u32, text: &[u8], to: &[u8]) -> Services.Answer {
+  let head = &Reparse(buffer)
+  if got < names_at or head.tag != symbolic_link_tag {
+    let is_junction = got >= 4 and head.tag & name_surrogate != 0
+    return Services.Answer(code = if is_junction then not_supported else not_a_link)
+  }
+  let at = u32(head.substitute_at)
+  let bytes = u32(head.substitute_bytes)
+  if names_at + at + bytes > got { return Services.Answer(code = not_a_link) }
+  let units = view_from_pointer(&[u16], buffer + names_at + at, bytes / 2)
+  let made = Utf16.to_name(units = units, to = &text) else { return Services.Answer(code = too_long) }
+  let own = &text[0..min(length(made), length(text))]
+  for i in 0..length(own) { if own[i] == '\\' { own[i] = '/' } }
+  let target: [u8] = if head.flags & symbolic_link_relative != 0 then own else plain(path = own)
+  if length(target) <= length(to) { Views.copy(to = &to, from = target) }
+  return Services.Answer(value = length(target))
+}
 
 /// The name of a file says whether it can be run.
 export fn let_run(path: [u8], runs: bool) -> u32 { return 0 }
