@@ -55,8 +55,9 @@ positional fn read_open(
 // So often a file is read again that somebody makes longer or shorter meanwhile: half of one is not what it says.
 const most_reads: u32 = 8
 
-/// Returns [path] from the root on, where it is meant from [here], as the system goes there: a `..` behind a link leads
-/// to the folder above the one that the link leads to. It is empty if there is no memory or no such place.
+/// Returns [path] from the root on, where it is meant from [here], as the system goes there. On Linux a `..` behind a
+/// link leads to the folder above the one that the link leads to, and Windows takes it by the text. It is empty if
+/// there is no memory or no such place.
 export positional fn whole(room: &Supplies.Supply, path: [u8], here: [u8]) -> [u8] {
   let rules = Startup.rules()
   let to: &[u8] = room.zeros(length(path) + length(here) + 2)
@@ -67,8 +68,8 @@ export positional fn whole(room: &Supplies.Supply, path: [u8], here: [u8]) -> [u
 }
 
 /// Does the same, and goes behind every symbolic link: two paths of one file are the same then. A junction of Windows
-/// is no symbolic link and stays. On Windows a `..` goes by the text, also behind a link, in [path] and in the target of
-/// a link, and a [path] that does not go from a root on stays as it is.
+/// is no symbolic link and stays. On Windows a `..` goes by the text, also behind a link, in [path] and in the target
+/// of a link, and a [path] that does not go from a root on stays as it is.
 export positional fn real(room: &Supplies.Supply, path: [u8]) -> [u8] {
   return if Startup.rules() == .windows then resolved(&room, path) else walk(&room, path, "/", true)
 }
