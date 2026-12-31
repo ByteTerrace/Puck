@@ -159,3 +159,16 @@ export positional fn finish(n: &Notes) -> bool {
   }
   return not n.room.short
 }
+
+// A jump by a condition holds 19 bits of instructions, 1 MiB to each side, and one by a bit 14, 32 KiB (Arm ARM
+// C1.3.2). One that does not reach becomes the opposite one over a `b` ([finish]).
+example {
+  let cbz = Arm64Instructions.row_of("cbz Rd,Ji")
+  let near = Arm64Instructions.begin(cbz)
+  aimed(near, (1 << 20) - 4) != none and aimed(near, 1 << 20) == none
+  aimed(near, -(1 << 20)) != none and aimed(near, -(1 << 20) - 4) == none
+  let bit = Arm64Instructions.begin(Arm64Instructions.row_of("tbz Rd,^r,Ji"))
+  aimed(bit, (1 << 15) - 4) != none and aimed(bit, 1 << 15) == none
+  aimed(bit, -(1 << 15)) != none and aimed(bit, -(1 << 15) - 4) == none
+  opposite(cbz, near) == Arm64Instructions.begin(Arm64Instructions.row_of("cbnz Rd,Ji"))
+}
