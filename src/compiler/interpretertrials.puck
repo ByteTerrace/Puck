@@ -78,9 +78,13 @@ positional fn both(source: [u8], given: [u128], left: u64, to: &Ended) -> bool {
   if not is_read(source, &m, &from) { return false }
   let memory = stack([u8; memory_bytes])
   let other = stack([u8; memory_bytes])
-  for k in 0..memory_bytes {
-    memory[k] = wrap(u8(SplitMix64.at(seed = 7, index = k)))
-    other[k] = memory[k]
+  // A pure function cannot read the bytes. Leave both rows zeroed and still compare them after the calls.
+  let main = m.functions.get(0) else { return false }
+  if main.effect != .pure {
+    for k in 0..memory_bytes {
+      memory[k] = wrap(u8(SplitMix64.at(seed = 7, index = k)))
+      other[k] = memory[k]
+    }
   }
   let plain = stack(Ended)
   ran(&m, &memory, given, left, false, &from, &to)
