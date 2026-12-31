@@ -31,6 +31,7 @@
 /// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
 ///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
 ///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
+/// - Whether a program for the web has no function that nothing calls once its only call has its lines instead.
 /// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
 ///   what is written into it did.
 /// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
@@ -137,6 +138,7 @@ fn command(start: ptr) -> u32 {
   try_not_kept(&r)
   try_unsettled(&r)
   try_link(&r)
+  try_unreached(&r)
   try_recall(&r)
   try_run(&r)
   try_names(&r)
@@ -1397,6 +1399,49 @@ positional fn text_of(r: &Run, name: [u8]) -> [u8] {
 }
 
 const found: [u8] = "the changed byte of a cached result was found"
+
+// A program with a function that is called once, and the same with its lines in the place of that call.
+const apart: [u8] = """
+raw module Main
+fn mixed(n: u32) -> u32 {
+  var x = n
+  for i in 0..64 { x = wrap(x * 33) ^ (x >> 7) ^ i }
+  return x
+}
+entry(start: ptr) -> u32 { return mixed(n = if start == null then 1 else 2) }
+"""
+const in_place: [u8] = """
+raw module Main
+entry(start: ptr) -> u32 {
+  var x: u32 = if start == null then 1 else 2
+  for i in 0..64 { x = wrap(x * 33) ^ (x >> 7) ^ i }
+  return x
+}
+"""
+
+positional fn try_unreached(r: &Run) {
+  for nth in 0..2u32 {
+    let name: [u8] = if nth == 0 then "apart" else "in_place"
+    let source = r.program.room.joined(["unreached/", name, "/main.puck"])
+    write(&r, source, if nth == 0 then apart else in_place)
+    let out = path(&r, r.program.room.joined(["unreached/", name, ".wasm"]))
+    let words = stack(["link", path(&r, source), "--platform", "web", "--out-file", out])
+    says(&r, "a program for the web is linked", words, true, "")
+  }
+  let bytes = text_of(&r, "unreached/apart.wasm")
+  hold(
+    &r,
+    "  and has no function that nothing calls",
+    bytes != "" and bytes == text_of(&r, "unreached/in_place.wasm"),
+    "",
+  )
+  hold(
+    &r,
+    "  and names its entry but no unused arithmetic helper",
+    Texts.find(text = bytes, part = "entry") != none and Texts.find(text = bytes, part = "float_s128") == none,
+    "",
+  )
+}
 
 positional fn try_link(r: &Run) {
   write(&r, "link/built.puck", built)

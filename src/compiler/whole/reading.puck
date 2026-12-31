@@ -65,8 +65,8 @@ const most_rounds: u32 = 1 << 20
 
 const nowhere: u32 = Core.nowhere
 
-// The addresses that each arena of a module begins with.
-const first_bytes: u64 = 1 << 24
+/// The addresses that each arena of a module begins with.
+export const first_bytes: u64 = 1 << 24
 
 /// What a module is read in: what stays of it, what lasts as long as one item, and the state between.
 export struct Read {
@@ -85,6 +85,9 @@ export struct Read {
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
   is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
+  /// The word of this that may still lead into memory that the reading is done with, as `Clearing` last found. Then
+  /// that memory stays.
+  leftover: u32? = none
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -429,50 +432,6 @@ positional fn has_room(s: &Subjects.Subject) -> bool {
       and not s.book.supply.short
 }
 
-/// Gives back what only the reading of [to] and of its tests need. Who reads no tests does so behind [all], and what
-/// the module says stays.
-export positional fn settle(to: &Read, by: &Pages.System) {
-  to.machine.close()
-  to.proving.close()
-  to.work.close()
-  // What was committed ahead of what the module holds goes back: there are hundreds of modules. A `reset` to the mark
-  // itself gives nothing back, so it goes past the mark by a block first.
-  let mark = to.kept.in_use()
-  let _: &[u8] = to.writer.s.kept.zeros(1)
-  to.kept.reset_keeping(to = mark, spare = 0)
-  packs(&to, &by)
-}
-
-// The rows of the bodies grew in turns in one arena, which leaves as much behind as they have. They are copied into an
-// arena of their own, each in one block, and the old one goes. Without memory for that they stay where they are.
-positional fn packs(to: &Read, by: &Pages.System) {
-  let fresh = stack(Arenas.Arena)
-  if not fresh.open(by = &by, first = first_bytes) { return }
-  fresh.count_as(u32(Purposes.Purpose.bodies))
-  let room = stack(Supplies.Supply)
-  room.open(&fresh.source)
-  let had = &to.writer.s.m.core
-  let made = stack(no_code())
-  let _ = room.put_all(&made.steps, had.steps.used())
-  let _ = room.put_all(&made.values, had.values.used())
-  let _ = room.put_all(&made.regions, had.regions.used())
-  let _ = room.put_all(&made.operands, had.operands.used())
-  let _ = room.put_all(&made.numbers, had.numbers.used())
-  let _ = room.put_all(&made.ways, had.ways.used())
-  let _ = room.put_all(&made.handed, had.handed.used())
-  if room.short {
-    fresh.close()
-    return
-  }
-  to.writer.s.m.core = made
-  to.code.close()
-  if not fresh.move(&to.code) { fault("the code was not closed") }
-  to.writer.s.code.open(&to.code.source)
-  let mark = to.code.in_use()
-  let _: &[u8] = to.writer.s.code.zeros(1)
-  to.code.reset_keeping(to = mark, spare = 0)
-}
-
 positional fn no_code() -> Core.Rows {
   return Core.Rows(
     steps = Lists.List(memory = []),
@@ -492,7 +451,7 @@ export positional fn bare(to: &Read) {
 }
 
 /// Keeps of the module of [to] what the way from its steps to a program reads, in memory of [room], and gives back the
-/// rest of it, which is nearly all: behind [bare] and [settle], where no more is read, checked or tried of it.
+/// rest of it, which is nearly all: behind [bare] and `Clearing.settle`, where no more is read, checked or tried of it.
 ///
 /// What stays is what the module is, and these rows. The check for secrets in the code asks its functions and their
 /// parameters what they take and give ([Inspecting]), and so does the writer of WebAssembly of what others call. The

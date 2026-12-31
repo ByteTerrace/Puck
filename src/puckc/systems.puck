@@ -164,12 +164,14 @@ export enum Program: u8 {
   voice_web = 17
   voice_host = 18
   voice_trials = 19
+  interfaces = 20
 }
 
 /// All of them, by their numbers.
 export const programs: [Program] = [
   .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
-  .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials
+  .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials,
+  .interfaces
 ]
 
 // What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
@@ -237,6 +239,11 @@ const wholes: [Whole; Program] = [
   voice_trials = (
     "voice-trials",
     "tests/voicetrials tests/soundtrials/* tests/soundtrials/win src/voice/app/keeps.puck src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+  ),
+  // The panel of the page, the interfaces that show how one is written, and the form of the upload.
+  interfaces = (
+    "interfaces",
+    "src/host/web/panel examples/guide/interface examples/guide/page/upload_form.puck src/std"
   )
 ]
 
@@ -264,7 +271,7 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     launcher, net, tools, trials, voice_windows, voice_host, voice_trials { services(&m, root, .windows, &to) }
     voice_linux { services(&m, root, .linux, &to) }
     net_page, voice_web { services(&m, root, .web, &to) }
-    system_memory, worlds, worlds_fall, doom { }
+    system_memory, worlds, worlds_fall, doom, interfaces { }
   }
   paths(&m, root, wholes[which].files, &to)
 }

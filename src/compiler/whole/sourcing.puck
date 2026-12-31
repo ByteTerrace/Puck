@@ -25,6 +25,7 @@ import Arenas
 import Auditing
 import BuildCaches
 import CachedLines
+import Clearing
 import Comments
 import Core
 import Crews
@@ -659,6 +660,12 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
       ]),
     )
     return false
+  }
+  for k in 0..p.units.count {
+    let read = &read_of(&p, k)[0] else { continue }
+    let word = read.leftover else { continue }
+    let types = &table(&p)[0] else { break }
+    Traces.stays(crew.trace, types.run((p.units.get(k) else Unit()).name), word)
   }
   Traces.phase(crew.trace, "check")
   take_taught(&p)
@@ -1454,8 +1461,12 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
-    // What only its tests need goes behind those ([read_tests]).
-    if not reads_tests_of(&names, unit.is_asked, unit.has_lines) { Reading.settle(&to, &by) }
+    // What only its tests need goes behind those ([read_tests]), which wait until all modules are read.
+    if not reads_tests_of(&names, unit.is_asked, unit.has_lines) {
+      Clearing.settle(&to, &by)
+    } else if is_whole {
+      Clearing.pause(&to, &by)
+    }
     return is_whole
   }
   Crews.hold(wave.crew, &wave.gate)
@@ -1621,7 +1632,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
       unit.wrote = if one.parsed == 0 then "" else (tree.tokens.source[end..] else "")
     }
   }
-  Reading.settle(&to, &by)
+  Clearing.settle(&to, &by)
   return true
 }
 

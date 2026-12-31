@@ -516,3 +516,44 @@ export positional fn page_played(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
   t.tells(&m, [m.room.decimal(played), " of ", m.room.decimal(folders.count), " folders played"])
   t.compared(&m, played)
 }
+
+/// `visits`: a page with the two visit worlds is made and visited in headless Chrome by `tests/pagevisits/visits.mjs`,
+/// checking the web player's panel, dialogs, saves, network prompt and live edits in a real browser.
+export positional fn page_visited(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let node = m.find_program("node")
+  if node == "" {
+    t.tells_bad(&m, ["node is not on this machine: no visit was run"])
+    return
+  }
+  if not Shell.is_file(m.room.joined([of.home, "/tests/pagevisits/visits.mjs"])) {
+    t.tells_bad(&m, ["tests/pagevisits/visits.mjs is not there"])
+    return
+  }
+  let page = of.in_folder(&m, "visits/page")
+  let made = LandingRuns.words(&m, ["page", "tests/pagevisits/caller", "tests/pagevisits/reader", "--out", page])
+  let code = of.run_seed(&m, &t, made, "visits-page.txt") else { return }
+  if code != 0 {
+    t.tells_bad(&m, ["puckc page ended with ", m.room.decimal(code), " (visits-page.txt)"])
+    return
+  }
+  let all = LandingRuns.words(&m, ["tests/pagevisits/visits.mjs", of.program, page])
+  let ended = LandingRuns.run_into(&m, node, all, of.in_folder(&m, "visits.txt")) else {
+    t.tells_bad(&m, ["node does not run"])
+    return
+  }
+  let lines = stack(Texts.Cursor(rest = of.text_in(&m, "visits.txt")))
+  let failed = stack(Lists.List(u8))
+  var held: u64 = 0
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = "held ") { wrap(held += 1) }
+    if Texts.starts_with(text = line, front = "FAIL") {
+      if failed.count != 0 { m.room.push_all(&failed, "; ") }
+      m.room.push_all(&failed, Texts.trimmed(line[4..] else line))
+    }
+  }
+  if ended != 0 { t.tells_bad(&m, ["visits.mjs ended with ", m.room.decimal(ended), " (visits.txt): ", failed.used()]) }
+  if held == 0 { t.tells_bad(&m, ["no check of the visit held"]) }
+  t.tells(&m, [m.room.decimal(held), " checks held"])
+  t.compared(&m, held)
+}

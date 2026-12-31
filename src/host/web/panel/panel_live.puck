@@ -1,0 +1,10 @@
+/// The program of the live page of [Panel].
+raw module PanelLive takes PanelLive, PanelSteps
+import PanelSteps
+
+/// Handles an event of the page. The page first calls it without an address to get the size of the memory that it must
+/// provide, and then passes that memory with each event. Returns a `LivePages.Becomes` for an event.
+entry(start: ptr) -> u32 {
+  if start == null { return u32(size(PanelSteps.Live)) }
+  return PanelSteps.step(&PanelSteps.Live(start))
+}

@@ -132,9 +132,69 @@ export positional fn has_run_short(hand: &Hand, c: &Writing.Writer) -> bool {
       or c.s.book.supply.short
 }
 
+/// Has everything in [c] that can show memory of its rooms `work` begin anew: lists, the draft and the texts of the
+/// last message. Who gives that memory back, or gives [c] other rooms, does this first. A list that is only cleared
+/// still shows its old memory, and the next push writes there. `Clearing` finds what is missing here.
+export positional fn renew(c: &Writing.Writer) {
+  c.s.given = Lists.List(memory = [])
+  c.s.worked = Lists.List(memory = [])
+  // The answers count places in `answered`, so these go together.
+  c.s.wanted = Lists.List(memory = [])
+  c.s.answers = Lists.List(memory = [])
+  c.s.answered = Lists.List(memory = [])
+  let draft = stack(Draft.Draft)
+  c.draft = draft
+  c.named = Lists.List(memory = [])
+  c.around = Lists.List(memory = [])
+  c.split = Lists.List(memory = [])
+  c.walks = Lists.List(memory = [])
+  c.makings = Lists.List(memory = [])
+  c.homes = Lists.List(memory = [])
+  c.s.book.a = ""
+  c.s.book.b = ""
+  c.s.book.c = ""
+  c.s.book.d = ""
+}
+
+positional fn shows(arena: &Arenas.Arena, c: &Writing.Writer) -> bool {
+  let words = view_from_pointer([u64], address(c), size(Writing.Writer) / 8)
+  return any(for one in words { arena.holds(at = ptr(one), bytes = 1) })
+}
+
+// Each member that [renew] has to begin anew, by itself: it shows the memory, and nothing does behind [renew].
+property(nth: u32 in 0..16) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let c = stack(Writing.Writer)
+  let room = &c.work
+  room.open(&arena.source)
+  match nth {
+    0 { room.reserve(&c.s.given, 1) }
+    1 { room.reserve(&c.s.worked, 1) }
+    2 { room.reserve(&c.s.wanted, 1) }
+    3 { room.reserve(&c.s.answers, 1) }
+    4 { room.reserve(&c.s.answered, 1) }
+    5 { room.reserve(&c.draft.steps, 1) }
+    6 { room.reserve(&c.named, 1) }
+    7 { room.reserve(&c.around, 1) }
+    8 { room.reserve(&c.split, 1) }
+    9 { room.reserve(&c.walks, 1) }
+    10 { room.reserve(&c.makings, 1) }
+    11 { room.reserve(&c.homes, 1) }
+    12 { c.s.book.a = room.copy("a") }
+    13 { c.s.book.b = room.copy("b") }
+    14 { c.s.book.c = room.copy("c") }
+    else { c.s.book.d = room.copy("d") }
+  }
+  not room.short and shows(&arena, &c)
+  renew(&c)
+  not shows(&arena, &c)
+}
+
 /// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.
 export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand) {
   c = main
+  renew(&c)
   c.s.kept.open(&hand.kept.source)
   c.s.code.open(&hand.kept.source)
   c.s.work.open(&hand.work.source)
@@ -144,8 +204,6 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   c.s.book.mistakes = Lists.List(memory = [])
   c.s.book.edits = Lists.List(memory = [])
   c.s.book.words = Lists.List(memory = [])
-  c.s.worked = Lists.List(memory = [])
-  c.s.given = Lists.List(memory = [])
   c.s.unsure = Lists.List(memory = [])
   c.s.refused = Lists.List(memory = [])
   c.s.wants = Lists.List(memory = [])
@@ -176,15 +234,8 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
     if k < used { words[k] = main.s.m.exacts.pool.words[k] else { break } }
   }
   m.exacts.pool = BigIntegers.Pool(words = words, used = used)
-  let draft = stack(Draft.Draft)
-  c.draft = draft
-  c.named = Lists.List(memory = [])
-  c.around = Lists.List(memory = [])
-  c.split = Lists.List(memory = [])
   c.untils = Lists.List(memory = [])
-  c.makings = Lists.List(memory = [])
   c.sets = Lists.List(memory = [])
-  c.homes = Lists.List(memory = [])
   c.loose = Lists.List(memory = [])
   c.counted = Lists.List(memory = [])
 }

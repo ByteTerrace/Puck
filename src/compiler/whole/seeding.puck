@@ -193,8 +193,13 @@ export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, 
   return true
 }
 
-// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.
-positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.System, lasting: &Supplies.Supply) -> [u8] {
+/// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.
+export positional fn linked(
+  m: &Shell.Shell,
+  paths: [Shell.Path],
+  system: Systems.System,
+  lasting: &Supplies.Supply,
+) -> [u8] {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths, &sources) { return "" }
   let h = stack(Making.Making)
@@ -211,6 +216,7 @@ positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.Syste
   h.counts_rows = m.tells_memory
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
+  Shell.warn(h.warned)
   Shell.warn(h.rows_counted.used())
   var made: [u8] = ""
   if is_made { made = lasting.copy(h.image) }

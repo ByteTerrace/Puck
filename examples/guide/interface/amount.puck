@@ -1,0 +1,97 @@
+/// How many of something: a number with a button at each side, as an element for the pages of others.
+///
+///     <puck-amount name="tickets" label="Tickets" value="2" most="8">seats</puck-amount>
+///
+/// In a form it is a field like any other: the form sends its number, and its reset button takes back what was chosen.
+/// What stands between the tags shows behind the number.
+module Amount
+import Parts
+import Styles
+import Texts
+
+export enum Class: u8 { amount = 0 step = 1 number = 2 }
+
+export const styles: [Styles.Style; Class] = [
+  amount = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.25),
+    width = .most,
+    padding = Styles.all(.rem(0.25)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(12),
+  ),
+  step = Styles.Style(
+    width = .rem(2.5),
+    height = .rem(2.5),
+    size = .rem(1.25),
+    background = .soft,
+    round = .px(8),
+    hover = Styles.Look(color = .on_accent, background = .accent),
+    disabled = Styles.Look(opacity = 0.4),
+    motion = .quick,
+  ),
+  number = Styles.Style(least_width = .rem(2.5), weight = .bold, lean = .center)
+]
+
+/// What the page around it says.
+export struct Attributes {
+  label: [u8]
+  value: u32 in 0..=9999 = 1
+  least: u32 in 0..=9999 = 0
+  most: u32 in 0..=9999 = 99
+}
+
+export struct Model {
+  label: Parts.Written(64)
+  value: u32 in 0..=9999 = 1
+  given: u32? = none                 /// The number that the page around it said last.
+  least: u32 in 0..=9999 = 0
+  most: u32 in 0..=9999 = 99
+}
+
+export enum Event { less more }
+
+/// What it says to the page around it, as an event of that name with the rest as its `detail`.
+export enum Saying { changed }
+export struct Said { what: Saying value: u32 }
+
+export fn given(model: &Model, attributes: Attributes) {
+  model.label.set(if attributes.label == "" then "Amount" else attributes.label)
+  model.least = min(attributes.least, attributes.most)
+  model.most = attributes.most
+  // What somebody chose stays when the page only changes something else.
+  if model.given != attributes.value { model.value = attributes.value }
+  model.given = attributes.value
+  model.value = clamp(clamp(model.value, model.least, model.most))
+}
+
+/// What a form sends.
+export fn form_value(model: Model, to: &Texts.Writer) { to.write_number(model.value) }
+export fn hear_reset(model: &Model) {
+  if let first = model.given { model.value = clamp(max(min(first, model.most), model.least)) }
+}
+
+export fn update(model: &Model, event: Event, value: [u8]) {
+  match event {
+    less { if model.value > model.least { model.value -= 1 } }
+    more { if model.value < model.most { model.value = min(model.value + 1, 9999) } }
+  }
+}
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  say(said = Said(what = .changed, value = model.value))
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, 8, 256), model: Model) {
+  let number = stack(Texts.Writer(to = stack([u8; 16])))
+  number.write_number(model.value)
+  ui.controls(.amount, model.label.shown(), () {
+    ui.press_button(.step, "\u{2212}", .less, Parts.Press(is_disabled = model.value <= model.least, label = "Less"))
+    ui.status(.number, number.shortened())
+    ui.slot("", () { })
+    ui.press_button(.step, "+", .more, Parts.Press(is_disabled = model.value >= model.most, label = "More"))
+  })
+}

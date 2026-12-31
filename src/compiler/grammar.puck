@@ -502,7 +502,9 @@ positional fn begins_item(p: &Parser, i: u32) -> bool {
   // `id` begins an item only in front of one: it is a name everywhere else, so it is none of [items].
   if not is_item(word) and word != "raw" and word != "id" and not Texts.has_word(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
-  return next == .Name or next == .OpenBrace or (next == .OpenParen and Texts.has_word("property identity entry", word))
+  return next == .Name
+      or (next == .OpenBrace and Texts.has_word("state begin tick migrate example", word))
+      or (next == .OpenParen and Texts.has_word("property identity entry", word))
 }
 
 positional fn starts_item(p: &Parser) -> bool {
@@ -994,6 +996,17 @@ positional fn resume(p: &Parser, column: i32) {
   }
 }
 
+// A declaration name at the left margin can also head an arm inside a match. Only a single
+// binding can follow the variant name there. A declaration such as `entry(start: ptr)` has a colon.
+positional fn could_be_arm(p: &Parser, i: u32) -> bool {
+  let next = p.kind_at(wrap(i + 1))
+  return next == .OpenBrace
+      or (next == .OpenParen
+          and p.kind_at(wrap(i + 2)) == .Name
+          and p.kind_at(wrap(i + 3)) == .CloseParen
+          and p.kind_at(wrap(i + 4)) == .OpenBrace)
+}
+
 positional fn enter_item(p: &Parser) {
   p.tell_unclear()
   if not p.fresh or p.column_of(p.at) == 0 { p.find_way() }
@@ -1002,7 +1015,7 @@ positional fn enter_item(p: &Parser) {
   p.column = 0
   p.skew = 0
   for i in p.at..p.count {
-    if i != p.at and p.begins_item(i) { break }
+    if i != p.at and p.begins_item(i) and (p.skew <= 0 or not p.could_be_arm(i)) { break }
     let kind = p.kind_at(i)
     if kind == .OpenBrace or kind == .CloseBrace { wrap(p.skew += opens(kind)) }
   }
@@ -2174,7 +2187,7 @@ positional fn arms(p: &Parser) {
   if not p.expect(.OpenBrace) { return }
   wrap(p.column += 2)
   while p.goes_on() bound Views.most {
-    if (p.starts_item() and p.next == .Name) or p.begins_item(p.at) or p.outdented() { break }
+    if p.outdented() or (p.starts_item() and not p.could_be_arm(p.at)) { break }
     let from = p.mark()
     p.resume(p.column)
     if p.accept_word("else") {
@@ -3236,4 +3249,8 @@ example {
   d1("module M\nbench walk() { }\n", .S004, 9)
   d1("module M\nfn f() -> u32 {\n  retrun 1\n}\n", .S004, 27)
   d1("module M\nfn f(a: bool, b: bool) -> bool {\n  return a an b\n}\n", .S004, 53)
+}
+
+example {
+  holds("module M\nfn f(x: E) { match x {\nstate { }\ntick { }\nentry(n) { }\n} }\n", [.Match, .Arm, .Bindings])
 }

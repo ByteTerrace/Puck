@@ -1,0 +1,17 @@
+// A line of a block that gives a value once ended the block with the number of the line as that value. The call then
+// came out as something else than 7, so the example passed.
+module InAValueBlock
+
+positional fn around(n: u32, body: fn() -> u32) -> u32 {
+  if n == 0 { return 0 }
+  return body()
+}
+
+example {
+  any(for n in 0..3 {
+    around(n, () {
+      n == 0  // says X004 "Example failed"
+      0
+    }) == 7
+  }) == false
+}

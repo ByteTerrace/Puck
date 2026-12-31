@@ -1,0 +1,4 @@
+import { define } from './element.js';
+const at = name => new URL(name, import.meta.url);
+%field:export const {Name}Element = define('{tag}', at('{name}.wasm'), at('{name}.css'), {attributes}, {blank}, {heard}, true);
+%!field:export const {Name}Element = define('{tag}', at('{name}.wasm'), at('{name}.css'), {attributes}, {blank}, {heard});

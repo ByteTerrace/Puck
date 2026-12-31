@@ -1,0 +1,215 @@
+/// Bakes a font file into a module of Puck: `letterbaker <font.ttf> <to.puck> <Module> [texels] [band]`.
+///
+/// The module has [Fonts] words for a layout, and ink for [FontInks] with four texels to a word: the true distance
+/// alone, so an outline stays smooth at every size, and a corner gets as round as a texel is wide. It has the letters
+/// of Western Europe and the signs that an interface needs. Kerning and ligatures are left out, so a page that has to
+/// look the same switches both off.
+raw module LetterBaker takes Arenas, Bytes, Console, Disk, Environment, LetterBaker, Memory, Pages, Program, Services, Startup, Streams, Threads
+import Console
+import Environment
+import FileSystem
+import Fonts
+import Lists
+import Program
+import SystemErrors
+import Texts
+import TrueTypes
+
+struct Run { first: u32 last: u32 }
+// In their order, one behind the other.
+const runs: [Run] = [
+  Run(first = 0x20, last = 0x7E),
+  Run(first = 0xA0, last = 0xFF),
+  Run(first = 0x2010, last = 0x2026),
+  Run(first = 0x20AC, last = 0x20AC),
+  Run(first = 0x2190, last = 0x2193),
+  Run(first = 0x2212, last = 0x2212),
+  Run(first = 0x25B8, last = 0x25B8),
+  Run(first = 0x25BE, last = 0x25BE)
+]
+
+struct Work {
+  outline: TrueTypes.Outline
+  from: [fixed64x2; TrueTypes.most_lines]
+  to: [fixed64x2; TrueTypes.most_lines]
+}
+
+entry(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count < 3 {
+    Console.write_error("letters <font.ttf> <to.puck> <Module> [texels] [band]\n")
+    return p.end(2)
+  }
+  let given = words.used()
+  let bytes = FileSystem.read(given[0].text else "", 1 << 26, &p.room, &why) else { return failed(&p, &why) }
+  let face = TrueTypes.open(bytes) else {
+    Console.write_error("this is no font with quadratic curves\n")
+    return p.end(1)
+  }
+  let texels: u32 in 8..=128 = clamp(number(given, 3, 32))
+  let band: u32 in 1..=16 = clamp(number(given, 4, 4))
+  let work = stack(Work)
+  let rows = stack(Lists.List(u32))
+  let ranges = stack(Lists.List(u32))
+  let ink = stack(Lists.List(u8))
+  // Glyph 0 stands for what is not there.
+  bake(&p, face, 0, texels, band, &work, &rows, &ink)
+  var glyphs: u32 = 1
+  for run in runs {
+    var first: u32? = none
+    for scalar in run.first..=run.last bound 65536 {
+      let glyph = TrueTypes.glyph_of(face, scalar)
+      if glyph != 0 {
+        if first == none { first = scalar p.room.push_all(&ranges, [scalar, scalar, glyphs]) }
+        if ranges.count >= 2 { let _ = ranges.set(index = ranges.count - 2, item = scalar) }
+        bake(&p, face, glyph, texels, band, &work, &rows, &ink)
+        sat(glyphs += 1)
+      } else {
+        first = none
+      }
+    }
+  }
+  if work.outline.short {
+    Console.write_error("a letter is too wide for its texels, or its outline is too long, stands too deep or is placed by points\n")
+    return p.end(1)
+  }
+  let all = stack(Lists.List(u32))
+  let cap: u32 = wrap(face.cap_height)
+  p.room.push_all(
+    &all,
+    [
+      Fonts.mark,
+      face.units,
+      texels,
+      band,
+      wrap(face.ascent),
+      wrap(face.descent),
+      wrap(face.ascent - face.descent + face.gap),
+      cap,
+      wrap(face.x_height),
+      wrap(face.underline_at),
+      face.underline_size,
+      ranges.count / 3,
+      glyphs,
+      1,
+      1,
+      0
+    ],
+  )
+  p.room.push_all(&all, ranges.used())
+  p.room.push_all(&all, rows.used())
+  p.room.push(&all, 0)
+  let to = stack(Texts.Writer(to = p.room.zeros(all.count * 12 + u64(ink.count) * 6 + 4096)))
+  to.write("/// The letters of a font, baked by `tools/letters`: ")
+  to.write_number(texels)
+  to.write(" texels to the em. Bake it anew and change nothing here.\nmodule ")
+  to.write(given[2].text else "")
+  to.write("\nimport Fonts\n\n/// What a layout asks ([Fonts]).\nexport const metrics: [u32] = [")
+  for i in 0..all.count { list(&to, i, all.get(i) else 0) }
+  to.write("\n]\nexport const font: Fonts.Font = Fonts.sealed(words = metrics)\n\n/// The distances, four texels to a word with the first one lowest.\nexport const ink: [u32] = [")
+  for i in 0..(ink.count + 3) / 4 {
+    var word: u32 = 0
+    for k in 0..4 { word = word | (u32(ink.get(i * 4 + k) else 0) << (8 * k)) }
+    list(&to, i, word)
+  }
+  to.write("\n]\n\n/// The word of [FontInks.distance] for the texel [n].\nexport positional fn texel(n: u32) -> u32 {\n  return (((ink[n >> 2] else 0) >> ((n & 3) * 8)) & 255) * 0x1010101\n}\n")
+  let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }
+  if not FileSystem.write(given[1].text else "", code, .stored, FileSystem.How(), &why) {
+    return failed(&p, &why)
+  }
+  return p.end(0)
+}
+
+// The number that the word [nth] of [given] is, or [other] if there is none.
+positional fn number(given: [Environment.Argument], nth: u32, other: u64) -> u64 {
+  if nth >= length(given) { return other }
+  return Texts.parse_u64(text = given[nth].text) else other
+}
+
+positional fn failed(p: &Program.Program, why: &SystemErrors.Failure) -> u32 {
+  for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+  return p.end(1)
+}
+
+positional fn list(to: &Texts.Writer, i: u32, n: u32) {
+  to.write(if i % 12 == 0 then "\n  " else " ")
+  to.write_number(n)
+  to.write(",")
+}
+
+positional fn pair(a: i32, b: i32) -> u32 {
+  let low: u32 = wrap(a)
+  let high: u32 = wrap(b)
+  return (low & 0xFFFF) | (high << 16)
+}
+
+positional fn scaled(at: i32x2, scale: fixed64) -> fixed64x2 {
+  return (fixed64(clamp(at.x, -100000, 100000)) * scale, fixed64(clamp(at.y, -100000, 100000)) * scale)
+}
+
+// Puts the row of a glyph behind [rows] and its distances behind [ink].
+positional fn bake(
+  p: &Program.Program,
+  face: TrueTypes.Face,
+  glyph: u32,
+  texels: u32 in 8..=128,
+  band: u32 in 1..=16,
+  work: &Work,
+  rows: &Lists.List(u32),
+  ink: &Lists.List(u8),
+) {
+  let o = &work.outline
+  o.count = 0
+  TrueTypes.outline(face, glyph, i32x2(0), &o) else { o.short = true }
+  let advance = TrueTypes.advance(face, glyph)
+  if o.count == 0 {
+    p.room.push_all(&rows, [advance, 0, 0, 0, 0])
+    return
+  }
+  var low = o.lines[0].from
+  var high = low
+  let scale = fixed64(texels) / fixed64(face.units)
+  for i in 0..o.count {
+    low = min(low, o.lines[i].from, o.lines[i].to)
+    high = max(high, o.lines[i].from, o.lines[i].to)
+    work.from[i] = scaled(o.lines[i].from, scale)
+    work.to[i] = scaled(o.lines[i].to, scale)
+  }
+  let least = floor(scaled(low, scale))
+  let most = -floor(-scaled(high, scale))
+  let corner: i32x2 = (clamp(least.x - band), clamp(least.y - band))
+  let past: i32x2 = (clamp(most.x + band), clamp(most.y + band))
+  if max(i64(past.x) - corner.x, i64(past.y) - corner.y) > greatest(u8) { o.short = true }
+  let wide: u32 in 0..=255 = clamp(past.x - corner.x)
+  let tall: u32 in 0..=255 = clamp(past.y - corner.y)
+  p.room.push_all(
+    &rows,
+    [advance | (wide << 16) | (tall << 24), pair(low.x, high.x), pair(corner.x, corner.y), ink.count, 0],
+  )
+  for y in 0..tall {
+    for x in 0..wide {
+      let at: fixed64x2 = (fixed64(corner.x) + fixed64(x) + 0.5, fixed64(corner.y) + fixed64(y) + 0.5)
+      var nearest: fixed64 = 100000
+      var turns: i32 = 0
+      for i in 0..o.count {
+        let a = work.from[i] - at
+        let b = work.to[i] - at
+        let way = b - a
+        let long = way.x * way.x + way.y * way.y
+        let along = if long > 0 then clamp(-(a.x * way.x + a.y * way.y) / long, 0, 1) else 0
+        let near = a + way * along
+        nearest = min(nearest, near.x * near.x + near.y * near.y)
+        // A ray to the right that the line crosses upward or downward.
+        if (a.y <= 0) != (b.y <= 0) and a.x + way.x * (-a.y / way.y else 0) > 0 {
+          wrap(turns += if b.y > a.y then 1 else -1)
+        }
+      }
+      let far = sqrt(max(nearest, 0))
+      let signed = if turns != 0 then far else -far
+      p.room.push(&ink, clamp(u8(clamp(floor(128 + signed * 128 / fixed64(band) + 0.5), 0, 255))))
+    }
+  }
+}

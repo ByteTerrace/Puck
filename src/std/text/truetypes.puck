@@ -1,0 +1,441 @@
+/// Reads what a TrueType font says of its letters: how far each advances, and the lines of its outline.
+///
+/// This is for a tool that bakes a font (`tools/letters`), and not for a program that shows text: a letter of a font
+/// file is curves, and a program wants a table of metrics and a picture of distances. It takes fonts with outlines of
+/// quadratic curves (`glyf`). Hinting, ligatures and variations are passed over, and one with cubic curves (`CFF`) is
+/// refused.
+///
+/// Whatever the bytes are, it reads nothing outside of them. A table that is cut gives glyphs without an outline.
+module TrueTypes
+import Views
+
+/// How many lines an outline can have, and how many parts one can be put together of.
+export const most_lines: u32 = 4096
+export const deepest: u32 = 5
+// A curve is this many lines.
+const turns: i32 = 8
+// Past every place in a file, whose own numbers have 32 bits.
+const far: u64 = 1 << 40
+
+/// A font file and where its tables lie.
+export struct Face {
+  bytes: [u8]
+  units: u32 in 1..=65535 = 1        /// To an em.
+  ascent: i32 = 0
+  descent: i32 = 0                   /// Below the baseline, so less than 0.
+  gap: i32 = 0                       /// Between two lines, besides both.
+  cap_height: i32 = 0
+  x_height: i32 = 0
+  underline_at: i32 = 0
+  underline_size: u32 = 0
+  glyphs: u32 = 0
+  metrics: u32 = 0
+  has_long_places: bool = false
+  places: u64 in 0..=greatest(u32) = 0
+  outlines: u64 in 0..=greatest(u32) = 0
+  widths: u64 in 0..=greatest(u32) = 0
+  codes: u64 in 0..=far = 0
+}
+
+/// A straight piece of an outline, in units. The letter lies to the right of its way.
+export struct Line { from: i32x2 = i32x2(0) to: i32x2 = i32x2(0) }
+
+/// The outline of a glyph.
+export struct Outline {
+  count: u32 in 0..=most_lines = 0
+  lines: [Line; most_lines]
+  /// Whether something had no room, or a part lies where only hinting says.
+  short: bool = false
+}
+
+positional fn byte(f: Face, at: u64) -> u32 in 0..=255 { return f.bytes[at] else 0 }
+positional fn half(f: Face, at: u64 in 0..=4 * far) -> u32 in 0..=65535 { return f.byte(at) * 256 + f.byte(at + 1) }
+positional fn signed(f: Face, at: u64 in 0..=2 * far) -> i32 in -32768..=32767 {
+  let n: i16 = wrap(f.half(at))
+  return n
+}
+positional fn word(f: Face, at: u64 in 0..=2 * far) -> u32 { return (f.half(at) << 16) | f.half(at + 2) }
+
+// Where the table [name] begins, or 0.
+positional fn table(f: Face, name: [u8]) -> u64 in 0..=greatest(u32) {
+  for i in 0..f.half(4) {
+    let row = 12 + u64(i) * 16
+    let here = f.bytes[row..][0..4] else ""
+    if here == name { return f.word(row + 8) }
+  }
+  return 0
+}
+
+/// Returns the font that [bytes] are, or `none` if they are none with quadratic curves.
+export positional fn open(bytes: [u8]) -> Face? {
+  var f = Face(bytes = bytes)
+  // Reject a truncated directory before following its count for each requested table.
+  if 12 + 16 * f.half(4) > length(bytes) { return none }
+  let head = f.table("head")
+  let horizontal = f.table("hhea")
+  let most = f.table("maxp")
+  f.outlines = f.table("glyf")
+  f.places = f.table("loca")
+  f.widths = f.table("hmtx")
+  if head == 0 or horizontal == 0 or most == 0 or f.outlines == 0 or f.places == 0 or f.widths == 0 { return none }
+  f.units = max(f.half(head + 18), 1)
+  f.has_long_places = f.half(head + 50) != 0
+  f.ascent = f.signed(horizontal + 4)
+  f.descent = f.signed(horizontal + 6)
+  f.gap = f.signed(horizontal + 8)
+  f.metrics = f.half(horizontal + 34)
+  f.glyphs = f.half(most + 4)
+  let windows = f.table("OS/2")
+  if windows != 0 and f.half(windows) >= 2 {
+    f.x_height = f.signed(windows + 86)
+    f.cap_height = f.signed(windows + 88)
+  }
+  let post = f.table("post")
+  if post != 0 {
+    f.underline_at = f.signed(post + 8)
+    f.underline_size = f.half(post + 10)
+  }
+  let map = f.table("cmap")
+  if map == 0 or map + 4 + 8 * f.half(map + 2) > length(bytes) { return none }
+  // The widest table of Unicode that there is.
+  for i in 0..f.half(map + 2) {
+    let row = map + 4 + u64(i) * 8
+    let system = f.half(row)
+    let at = map + f.word(row + 4)
+    if system != 0 and system != 3 { continue }
+    let form = f.half(at)
+    if form == 12 or (form == 4 and f.codes == 0) { f.codes = at }
+  }
+  return f
+}
+
+/// The glyph of a scalar, or 0 if the font has none for it.
+export positional fn glyph_of(f: Face, scalar: u32) -> u32 {
+  if f.codes == 0 { return 0 }
+  if f.half(f.codes) == 12 {
+    let groups = f.word(f.codes + 12)
+    if f.codes + 16 + u64(groups) * 12 > length(f.bytes) { return 0 }
+    for i in 0..groups {
+      let row = f.codes + 16 + u64(i) * 12
+      let first = f.word(row)
+      if scalar >= first and scalar <= f.word(row + 4) { return wrap(f.word(row + 8) + (scalar - first)) }
+    }
+    return 0
+  }
+  if scalar > 65535 { return 0 }
+  let twice = u64(f.half(f.codes + 6))
+  if twice % 2 != 0 or f.codes + 16 + 4 * twice > length(f.bytes) { return 0 }
+  for i in 0..twice / 2 {
+    let end = f.codes + 14 + i * 2
+    if scalar > f.half(end) { continue }
+    let start = f.half(end + twice + 2)
+    if scalar < start { return 0 }
+    let delta = f.half(end + 2 * twice + 2)
+    let offset_at = end + 3 * twice + 2
+    let offset = f.half(offset_at)
+    if offset == 0 { return (scalar + delta) % 65536 }
+    let glyph = f.half(offset_at + offset + u64(scalar - start) * 2)
+    return if glyph == 0 then 0 else (glyph + delta) % 65536
+  }
+  return 0
+}
+
+/// How far the pen goes over a glyph, in units.
+export positional fn advance(f: Face, glyph: u32) -> u32 in 0..=65535 {
+  if f.metrics == 0 { return 0 }
+  return f.half(f.widths + u64(min(glyph, f.metrics - 1)) * 4)
+}
+
+positional fn put(to: &Outline, from: i32x2, until: i32x2) {
+  if from == until { return }
+  if to.count >= most_lines { to.short = true return }
+  to.lines[to.count] = Line(from = from, to = until)
+  to.count += 1
+}
+
+positional fn curve(to: &Outline, from: i32x2, by: i32x2, until: i32x2) {
+  var last = from
+  for k in 1..=turns {
+    let there = turns - k
+    // Rounded to the nearest unit.
+    let x = (i64(from.x) * there * there + 2 * i64(by.x) * there * k + i64(until.x) * k * k + 32) >> 6
+    let y = (i64(from.y) * there * there + 2 * i64(by.y) * there * k + i64(until.y) * k * k + 32) >> 6
+    let next: i32x2 = (wrap(x), wrap(y))
+    put(&to, last, next)
+    last = next
+  }
+}
+
+/// Puts the outline of [glyph] behind what [to] has, moved by [by] units.
+export positional fn outline(
+  f: Face,
+  glyph: u32,
+  by: i32x2 in -100000..=100000,
+  to: &Outline,
+) depth deepest bound 100000 {
+  if glyph >= f.glyphs { return }
+  let place = f.places + u64(glyph) * (if f.has_long_places then 4 else 2)
+  let from: u64 = if f.has_long_places then f.word(place) else f.half(place) * 2
+  let past: u64 = if f.has_long_places then f.word(place + 4) else f.half(place + 2) * 2
+  if past <= from { return }
+  let at = f.outlines + from
+  let rings = f.signed(at)
+  if rings < 0 {
+    f.parts(at + 10, by, &to)
+    return
+  }
+  if rings == 0 { return }
+  let ends = at + 10
+  let many = f.half(ends + u64(rings) * 2 - 2) + 1
+  let flags = ends + u64(rings) * 2 + 2 + f.half(ends + u64(rings) * 2)
+  // The flags are written with counts, so the places of the numbers behind them come of a first look.
+  var xs: u64 in 0..=far = flags
+  var wide: u64 in 0..=far = 0
+  var left = many
+  while left > 0 bound 65536 {
+    let flag = f.byte(xs)
+    var times: u32 = 1
+    if flag & 8 != 0 {
+      xs = clamp(xs + 1)
+      times += f.byte(xs)
+    }
+    xs = clamp(xs + 1)
+    if times > left { times = left }
+    left -= times
+    wide = clamp(wide + times * (if flag & 2 != 0 then 1 else if flag & 16 != 0 then 0 else 2))
+  }
+  var ys: u64 in 0..=far = clamp(xs + wide)
+  var flag_at: u64 in 0..=far = flags
+  var times: u32 = 0
+  var flag: u32 = 0
+  var pen = by
+  var ring: u32 = 0
+  var is_first = true
+  // A point off the curve bends the line, and between two of those lies one on it.
+  var start = i32x2(0)
+  var here = i32x2(0)
+  var bend: i32x2? = none
+  var first_bend: i32x2? = none
+  for i in 0..many {
+    if times == 0 {
+      flag = f.byte(flag_at)
+      flag_at = clamp(flag_at + 1)
+      times = 1
+      if flag & 8 != 0 { times += f.byte(flag_at) flag_at = clamp(flag_at + 1) }
+    }
+    times -= 1
+    var step = i32x2(0)
+    if flag & 2 != 0 {
+      step.x = if flag & 16 != 0 then i32(f.byte(xs)) else -i32(f.byte(xs))
+      xs = clamp(xs + 1)
+    } else if flag & 16 == 0 {
+      step.x = f.signed(xs)
+      xs = clamp(xs + 2)
+    }
+    if flag & 4 != 0 {
+      step.y = if flag & 32 != 0 then i32(f.byte(ys)) else -i32(f.byte(ys))
+      ys = clamp(ys + 1)
+    } else if flag & 32 == 0 {
+      step.y = f.signed(ys)
+      ys = clamp(ys + 2)
+    }
+    pen = clamp(pen + step, -100000, 100000)
+    let is_on = flag & 1 != 0
+    if is_first {
+      is_first = false
+      bend = none
+      first_bend = none
+      start = pen
+      here = pen
+      if not is_on { first_bend = pen }
+    } else if is_on {
+      if let b = bend {
+        curve(&to, here, b, pen)
+      } else if first_bend == none or here != start {
+        put(&to, here, pen)
+      } else {
+        // The ring began off the curve, so this is where it is on it first.
+        start = pen
+      }
+      here = pen
+      bend = none
+    } else {
+      if let b = bend {
+        let middle = (b + pen) >> 1
+        curve(&to, here, b, middle)
+        here = middle
+      }
+      bend = pen
+    }
+    if i == f.half(ends + u64(ring) * 2) {
+      let last = first_bend else {
+        if let b = bend { curve(&to, here, b, start) } else { put(&to, here, start) }
+        ring += 1
+        is_first = true
+        continue
+      }
+      if let b = bend {
+        let middle = (b + last) >> 1
+        curve(&to, here, b, middle)
+        here = middle
+      }
+      curve(&to, here, last, start)
+      ring += 1
+      is_first = true
+    }
+  }
+}
+
+// What the flags of a part say: whether its place has 16 bits, whether it is a place at all and not two points that
+// meet, how many numbers scale it, whether another part follows, and whether the scale is of the place too.
+const has_wide_place = 1
+const has_place = 2
+const has_scale = 8
+const goes_on = 32
+const has_two_scales = 64
+const has_four_scales = 128
+const scales_place = 0x800
+
+// Moves the lines of [to] from [first] on by [by], each point first times [across] and [up]: where a step to the right
+// and one upward lead, in parts of 2^14.
+positional fn move(to: &Outline, first: u32, across: i32x2, up: i32x2, by: i32x2) {
+  for n in first..to.count {
+    let line = to.lines[n]
+    to.lines[n] = Line(from = moved(line.from, across, up, by), to = moved(line.to, across, up, by))
+  }
+}
+const scale_bits = 14
+positional fn moved(at: i32x2, across: i32x2, up: i32x2, by: i32x2) -> i32x2 {
+  let half = 1 << (scale_bits - 1)
+  let x = (i64(at.x) * across.x + i64(at.y) * up.x + half) >> scale_bits
+  let y = (i64(at.x) * across.y + i64(at.y) * up.y + half) >> scale_bits
+  return (clamp(x + by.x), clamp(y + by.y))
+}
+
+// The parts of a glyph that is put together of others.
+positional fn parts(
+  f: Face,
+  at: u64 in 0..=far,
+  by: i32x2 in -100000..=100000,
+  to: &Outline,
+) depth deepest bound 100000 {
+  var here: u64 in 0..=far = at
+  while true bound 64 {
+    let flags = f.half(here)
+    let glyph = f.half(here + 2)
+    var place = i32x2(0)
+    here = clamp(here + 4)
+    if flags & has_wide_place != 0 {
+      place = (f.signed(here), f.signed(here + 2))
+      here = clamp(here + 4)
+    } else {
+      let x: i8 = wrap(f.byte(here))
+      let y: i8 = wrap(f.byte(here + 1))
+      place = (x, y)
+      here = clamp(here + 2)
+    }
+    var across: i32x2 = (1 << scale_bits, 0)
+    var up: i32x2 = (0, 1 << scale_bits)
+    if flags & has_scale != 0 {
+      across.x = f.signed(here)
+      up.y = across.x
+      here = clamp(here + 2)
+    } else if flags & has_two_scales != 0 {
+      across.x = f.signed(here)
+      up.y = f.signed(here + 2)
+      here = clamp(here + 4)
+    } else if flags & has_four_scales != 0 {
+      across = (f.signed(here), f.signed(here + 2))
+      up = (f.signed(here + 4), f.signed(here + 6))
+      here = clamp(here + 8)
+    }
+    let is_scaled = flags & (has_scale | has_two_scales | has_four_scales) != 0
+    if flags & has_place == 0 or (is_scaled and flags & scales_place != 0) { to.short = true }
+    let first = to.count
+    if is_scaled {
+      f.outline(glyph, i32x2(0), &to) else { to.short = true }
+      move(&to, first, across, up, by + place)
+    } else {
+      f.outline(glyph, clamp(by + place, -100000, 100000), &to) else { to.short = true }
+    }
+    if flags & goes_on == 0 { return }
+  }
+}
+
+// ---- Examples
+
+// A font of three glyphs, 200 units to an em: nothing, a square with one round corner for `A`, and for `B` that one moved.
+const small: [u8; 322] = [
+  0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 99, 109, 97, 112, 0, 0, 0, 0, 0, 0, 0, 124, 0, 0, 0, 44, 103, 108, 121, 102, 0, 0,
+  0, 0, 0, 0, 0, 168, 0, 0, 0, 40, 104, 101, 97, 100, 0, 0, 0, 0, 0, 0, 0, 208, 0, 0, 0, 54, 104, 104, 101, 97, 0, 0, 0,
+  0, 0, 0, 1, 6, 0, 0, 0, 36, 104, 109, 116, 120, 0, 0, 0, 0, 0, 0, 1, 42, 0, 0, 0, 10, 108, 111, 99, 97, 0, 0, 0, 0, 0,
+  0, 1, 52, 0, 0, 0, 8, 109, 97, 120, 112, 0, 0, 0, 0, 0, 0, 1, 60, 0, 0, 0, 6, 0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0,
+  4, 0, 32, 0, 0, 0, 4, 0, 4, 0, 1, 0, 0, 0, 66, 255, 255, 0, 0, 0, 65, 255, 255, 255, 192, 0, 1, 0, 0, 0, 0, 0, 1, 0,
+  0, 0, 0, 0, 100, 0, 100, 0, 3, 0, 0, 55, 51, 52, 35, 0, 100, 100, 0, 100, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+  0, 1, 10, 251, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 150, 255, 206, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 90, 0, 0, 0, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 20, 0,
+  1, 0, 0, 0, 3
+]
+
+example {
+  let f = open(small) else { return false }
+  f.units == 200 and f.ascent == 150 and f.descent == -50 and f.glyphs == 3
+  f.glyph_of(65) == 1 and f.glyph_of(66) == 2 and f.glyph_of(67) == 0 and f.glyph_of(0x1F600) == 0
+  f.advance(0) == 90 and f.advance(1) == 110 and f.advance(2) == 110
+  let one = stack(Outline)
+  f.outline(1, i32x2(0), &one) else { return false }
+  // Two straight sides, a curve of eight lines, and the way back.
+  one.count == 10 and one.lines[0] == Line(from = (0, 0), to = (100, 0)) and one.lines[9].to == i32x2(0)
+  // The middle of the curve is a quarter of its ends and half of its bend.
+  one.lines[4].to == (75, 75)
+  let two = stack(Outline)
+  f.outline(2, i32x2(0), &two) else { return false }
+  two.count == 10 and two.lines[0].from == (10, -5)
+}
+
+// A part at half its size, one that is turned by a quarter, and one whose place only two points say.
+example {
+  let bytes = stack([u8; length(small) + 28])
+  Views.copy(to = bytes, from = small)
+  let written = stack([
+    0u8, 10, 0, 1, 10, 251, 0x20, 0, 0, 130, 0, 1, 10, 251, 0, 0, 0x40, 0, 0xC0, 0, 0, 0, 0, 0, 0, 1, 0, 0
+  ])
+  Views.copy(to = &bytes[length(small)..], from = written)
+  var f = open(small) else { return false }
+  f.bytes = bytes
+  let half = stack(Outline)
+  f.parts(length(small), i32x2(0), &half)
+  half.count == 10 and half.lines[0] == Line(from = (10, -5), to = (60, -5)) and not half.short
+  let turned = stack(Outline)
+  f.parts(length(small) + 8, i32x2(0), &turned)
+  turned.count == 10 and turned.lines[0] == Line(from = (10, -5), to = (10, 95)) and not turned.short
+  let met = stack(Outline)
+  f.parts(length(small) + 22, i32x2(0), &met)
+  met.short
+}
+
+example {
+  let bytes = stack([u8; length(small)])
+  Views.copy(to = bytes, from = small)
+  let table_count = 4
+  bytes[table_count] = 255
+  open(bytes) == none
+  Views.copy(to = bytes, from = small)
+  let encodings = Face(bytes = small).table("cmap") + 2
+  bytes[encodings] = 255 else { return false }
+  open(bytes) == none
+}
+
+// Whatever is wrong in a file, it is read to an end, and nothing outside of it is touched.
+property(at: u32 in 0..length(small), by: u8, many: u32 in 0..=length(small)) {
+  let bytes = stack([u8; length(small)])
+  Views.copy(to = bytes, from = small)
+  bytes[at] = by
+  let to = stack(Outline)
+  if let f = open(bytes[0..many]) {
+    for glyph in 0..4 { f.outline(glyph, i32x2(0), &to) else { to.short = true } }
+    f.advance(f.glyph_of(66)) <= 65535
+  }
+  to.count <= most_lines
+}

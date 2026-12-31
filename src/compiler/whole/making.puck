@@ -157,7 +157,12 @@ export struct Making {
   way: Reserves.Reserve
   /// What lasts as long as one way, also for who runs that way: [end_way] takes all of it back.
   way_room: Supplies.Supply
-  is_own: bool                     // Whether the rows of [steps] lie in [way], where nobody else reads them.
+  // What a way copies the steps to, and what it writes of them as WebAssembly. [through_web] has steps of its own
+  // behind that and gives this back, while who runs the way still needs [way].
+  copied: Reserves.Reserve
+  /// Where the rows of [steps] grow while [is_own]: in [copied], and in [way] behind [through_web].
+  row_room: Supplies.Supply
+  is_own: bool                     // Whether the rows of [steps] are of this way alone, so nobody else reads them.
 }
 
 // The addresses that a long list of a copy of the steps gets at least.
@@ -175,6 +180,9 @@ export positional fn open(h: &Making, by: &Pages.System) -> bool {
   if not h.way.open(by = &by, long = long_list_bytes) { return false }
   h.way.count_as(u32(Purposes.Purpose.steps))
   h.way_room.open(&h.way.source)
+  if not h.copied.open(by = &by, long = long_list_bytes) { return false }
+  h.copied.count_as(u32(Purposes.Purpose.steps))
+  h.row_room.open(&h.copied.source)
   return Sourcing.open(&h.program, &by)
 }
 
@@ -349,7 +357,7 @@ positional fn lines_hold(h: &Making, crew: Crews.Crew) -> bool {
 // Holds the steps to their rules behind a pass.
 positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
   // What it works in is not looked at behind it, so where a way runs, that goes with the way.
-  let holds = if h.is_own then Verifier.verify(of = &h.steps, told = &told, from = &h.way_room.from)
+  let holds = if h.is_own then Verifier.verify(of = &h.steps, told = &told, from = &h.row_room.from)
       else Verifier.verify(of = &h.steps, told = &told, from = &h.room.from)
   if holds { return true }
   return said(&h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
@@ -377,7 +385,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
 positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
   if not h.is_polished { return true }
   // New rows lie where those of the steps do.
-  let fits = if h.is_own then Polishing.ways(&h.steps, &h.way_room, &system(&h)[0])
+  let fits = if h.is_own then Polishing.ways(&h.steps, &h.row_room, &system(&h)[0])
       else Polishing.ways(&h.steps, &h.versions.o.room, &system(&h)[0])
   if not fits { return refuse(&h, no_memory) }
   return verified(&h, &told)
@@ -396,7 +404,7 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
   // Its tables grow with the steps, so they lie where those do.
-  return if h.is_own then ByBlock.run(&h.steps, roots, &h.way_room, &by, &told)
+  return if h.is_own then ByBlock.run(&h.steps, roots, &h.row_room, &by, &told)
       else ByBlock.run(&h.steps, roots, &h.versions.o.room, &by, &told)
 }
 
@@ -679,8 +687,8 @@ export positional fn keep_polished(h: &Making) {
 }
 
 /// Gives back what a way made for itself, so that the next one can link a program and go through the web again. That is
-/// all of `way_room`, so each member of [h] that can show some of it is made anew here, whatever the way came to, and
-/// [steps] is what the way began from.
+/// all of `way_room` and `row_room`, so each member of [h] that can show some of them is made anew here, whatever the
+/// way came to, and [steps] is what the way began from.
 export positional fn end_way(h: &Making) {
   forgets_linked(&h)
   if h.is_again { h.again.arena.close() }
@@ -696,6 +704,8 @@ export positional fn end_way(h: &Making) {
   h.is_own = false
   h.way.reset()
   h.way_room.open(&h.way.source)
+  h.copied.reset()
+  h.row_room.open(&h.copied.source)
 }
 
 /// Puts the functions of the [text] behind the steps of [steps], and has [program] make code for those of the names
@@ -733,13 +743,13 @@ positional fn toward_web(
   if not h.is_again { return refuse(&h, no_memory) }
   h.again.arena.count_as(u32(Purposes.Purpose.making))
   h.again.room.open(&h.again.arena.source)
-  h.again.rows.open(&h.way.source)
+  h.again.rows.open(&h.copied.source)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
   for name in names {
     let one = Pir.find(of = &h.steps, name = name) else { continue }
     h.way_room.push(&kept, name)
-    h.way_room.push(&roots, one)
+    h.row_room.push(&roots, one)
   }
   if not Merged.keep_shared(&h.again, &h.steps, roots.used(), false) { return refuse(&h, no_memory) }
   // A page that is linked gets its `br_table` here, and so does the module that is read back.
@@ -761,12 +771,12 @@ export positional fn web_module(
   let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   let roots = stack(Lists.List(u32))
   if not toward_web(&h, names, &kept, &roots, stack(Inspecting.Origins), &told) { return false }
-  let exports = WebTarget.numbered(&h.way_room, roots.used())
+  let exports = WebTarget.numbered(&h.row_room, roots.used())
   let order = WebTarget.Order(is_wide = upper, counts = true)
-  if not WebTarget.write(&h.way_room, &system(&h)[0], &h.steps, exports, order, &told, &made) {
+  if not WebTarget.write(&h.row_room, &system(&h)[0], &h.steps, exports, order, &told, &made) {
     return said(&h, "", &told)
   }
-  return not h.way_room.short or refuse(&h, no_memory)
+  return not (h.way_room.short or h.row_room.short) or refuse(&h, no_memory)
 }
 
 /// Writes the steps of [steps] as WebAssembly and has them be what a reader makes of that, so that [program] runs what
@@ -781,8 +791,8 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   let roots = stack(Lists.List(u32))
   if not toward_web(&h, names, &kept, &roots, &origins, &told) { return false }
   let made = stack(WebTarget.Made)
-  let exports = WebTarget.numbered(&h.way_room, roots.used())
-  if not WebTarget.write(&h.way_room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
+  let exports = WebTarget.numbered(&h.row_room, roots.used())
+  if not WebTarget.write(&h.row_room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
     return said(&h, "", &told)
   }
   for k in 0..h.steps.cells.count {
@@ -792,15 +802,20 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   }
   let read = stack(Pir.Module)
   let written = stack(Edited.Written)
-  let ranges = WebTarget.ranges(&h.way_room, &made, &h.steps)
+  let ranges = WebTarget.ranges(&h.row_room, &made, &h.steps)
+  if h.row_room.short { return refuse(&h, no_memory) }
+  // What is read lies in the memory of the way and shows nothing of the steps that it was written of.
+  h.again.rows.open(&h.way.source)
   if not WebModules.read(&h.way_room, &h.again, &written, made.bytes, kept.used(), &h.steps, ranges, &read, &told) {
     return said(&h, "", &told)
   }
   h.steps = read
+  h.row_room.open(&h.way.source)
+  h.copied.reset()
   h.again.hold(&h.steps)
-  roots.clear()
-  for name in kept.used() { h.way_room.push(&roots, Merged.symbol_in(&h.way_room, &h.steps, name)) }
-  Merged.keep(&h.again, &h.steps, roots.used(), false)
+  let stay = stack(Lists.List(u32))
+  for name in kept.used() { h.way_room.push(&stay, Merged.symbol_in(&h.way_room, &h.steps, name)) }
+  Merged.keep(&h.again, &h.steps, stay.used(), false)
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
   return not h.way_room.short or refuse(&h, no_memory)
@@ -860,9 +875,9 @@ positional fn own_steps(h: &Making) -> bool {
   if h.is_own { return true }
   // [end_way] goes back to these. Where ways share their steps, it has them already.
   if not h.is_shared { h.written = h.steps }
-  Edited.own_rows(&h.way_room, &h.steps)
+  Edited.own_rows(&h.row_room, &h.steps)
   h.is_own = true
-  return not h.way_room.short or refuse(&h, no_memory)
+  return not h.row_room.short or refuse(&h, no_memory)
 }
 
 // The module of the functions that shaders call, `src/compiler/shader_math.puck`.
@@ -1298,6 +1313,15 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
     let found: [u8] = if name == start then "entry" else name
     if is_shown { h.room.push(&exports, WebTarget.Export(name = found, symbol = f.name)) }
   }
+  // Many a function has gone into the only one that called it, and nothing calls it any more.
+  let roots = stack(Lists.List(u32))
+  for one in exports.used() { h.room.push(&roots, one.symbol) }
+  h.is_again = h.again.arena.open(by = &by, first = first_bytes)
+  if not h.is_again { return refuse(&h, no_memory) }
+  h.again.arena.count_as(u32(Purposes.Purpose.making))
+  h.again.room.open(&h.again.arena.source)
+  h.again.rows.open(&h.kept.source)
+  if not Merged.keep_shared(&h.again, &m, roots.used(), false) { return refuse(&h, no_memory) }
   let made = stack(WebTarget.Made)
   let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
       and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)
@@ -1332,6 +1356,7 @@ export positional fn close(h: &Making) {
   if h.is_again { h.again.arena.close() }
   if h.begun { h.versions.close() }
   h.way.close()
+  h.copied.close()
   Sourcing.close(&h.program)
   h.noted.close()
   h.kept.close()

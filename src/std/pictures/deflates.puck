@@ -4,17 +4,19 @@
 /// is kept for long is worth a better search.
 module Deflates
 import Arenas
+import Bits
 import Lists
 import Multipliers
 import Supplies
+import Texts
 
 // The bytes of what is written, and the bits that do not fill one yet.
-struct Bits { to: Lists.List(u8) held: u64 = 0 count: u32 in 0..64 = 0 }
+struct Output { to: Lists.List(u8) held: u64 = 0 count: u32 in 0..64 = 0 }
 
 // The most bits that are written at once.
 const most_put = 16
 
-positional fn put(r: &Supplies.Supply, b: &Bits, bits: u32, count: u32 in 0..=most_put) {
+positional fn put(r: &Supplies.Supply, b: &Output, bits: u32, count: u32 in 0..=most_put) {
   b.held = b.held | wrap(u64(bits) << b.count)
   var left = b.count + count
   while left >= 8 bound 10 {
@@ -26,10 +28,9 @@ positional fn put(r: &Supplies.Supply, b: &Bits, bits: u32, count: u32 in 0..=mo
 }
 
 // The codes stand in the bytes with their highest bit first.
-positional fn turned(bits: u32, count: u32 in 1..=9) -> u32 {
-  var all: u32 = 0
-  for k in 0..count { all = all | (((bits >> k) & 1) << (count - 1 - k)) }
-  return all
+const code_width = 9
+positional fn turned(value: u32, count: u32 in 1..=code_width) -> u32 {
+  return u32(Bits.reverse(x = u64(value)) >> (bits(u64) - count))
 }
 
 // The letters end where the sign for the end stands, and the lengths follow (RFC 1951, section 3.2.5). The fixed codes have
@@ -44,7 +45,7 @@ const of_wide = 0x190
 const of_far = 0xC0
 
 // The code of each letter or length (RFC 1951 §3.2.6), its bits as they are written, and how many.
-positional struct Code { bits: u16 count: u8 in 1..=9 }
+positional struct Code { bits: u16 count: u8 in 1..=code_width }
 positional fn fixed(symbol: u32 in 0..symbols) -> Code {
   if symbol < nine_from { return Code(wrap(u16(turned(of_letters + symbol, 8))), 8) }
   if symbol < ends { return Code(wrap(u16(turned(of_wide + symbol - nine_from, 9))), 9) }
@@ -58,7 +59,8 @@ const code_counts: [u8; symbols] = [for k in 0..symbols { fixed(k).count }]
 const length_groups = 29
 const place_groups = 30
 const place_code_bits = 5
-const place_bits: [u8; place_groups] = [for k in 0..place_groups { wrap(u8(turned(k, place_code_bits))) }]
+const places = 1 << place_code_bits
+const place_bits: [u8; places] = [for k in 0..places { wrap(u8(turned(k, place_code_bits))) }]
 
 // Where each group of lengths and of distances begins, and how many bits more say which one it is (§3.2.5).
 const length_starts: [u16; length_groups] = [
@@ -86,12 +88,12 @@ const noted_most = 8
 const only_block = 3
 const head_bits = 3
 
-positional fn put_symbol(r: &Supplies.Supply, b: &Bits, symbol: u32 in 0..symbols) {
+positional fn put_symbol(r: &Supplies.Supply, b: &Output, symbol: u32 in 0..symbols) {
   put(&r, &b, code_bits[symbol], code_counts[symbol] % (most_put + 1))
 }
 
 // Writes that [count] bytes are those that stand [back] bytes before.
-positional fn put_copy(r: &Supplies.Supply, b: &Bits, count: u32 in 3..=longest, back: u32 in 1..=farthest) {
+positional fn put_copy(r: &Supplies.Supply, b: &Output, count: u32 in 3..=longest, back: u32 in 1..=farthest) {
   var k: u32 in 0..length_groups = 0
   for i in 1..length_groups { if length_starts[i] <= count { k = i } }
   put_symbol(&r, &b, first_length + k)
@@ -104,7 +106,7 @@ positional fn put_copy(r: &Supplies.Supply, b: &Bits, count: u32 in 3..=longest,
 
 /// Returns [bytes] in the form of zlib, in room of [r], which notes a shortage.
 export positional fn zlib(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
-  let b = stack(Bits(to = Lists.List(memory = [])))
+  let b = stack(Output(to = Lists.List(memory = [])))
   let last: &[u32] = r.zeros(slots)      // One more than where the same three bytes were last.
   if length(last) != slots { return "" }
   r.push_all(&b.to, stack([0x78u8, 0x01]))
@@ -147,12 +149,11 @@ const largest_prime = 65521
 
 // How many bytes from [second] on are those from [first] on, up to the longest copy.
 positional fn shared(bytes: [u8], first: u64, second: u64) -> u32 {
-  var count: u32 = 0
-  while count < longest bound longest {
-    let a = bytes[first + count] else { break }
-    let b = bytes[second + count] else { break }
-    if a != b { break }
-    count += 1
+  let left = bytes[first..] else { return 0 }
+  let right = bytes[second..] else { return 0 }
+  let n = min(length(right), u64(longest))
+  let count: u32 = Texts.shared_prefix_length(a = left, b = right[0..n]) else {
+    fault("a shared prefix exceeds the longest copy")
   }
   return count
 }
@@ -172,61 +173,334 @@ example { adler("Wikipedia") == 0x11E60398 }
 
 // ---- Reads it again
 
-struct Read { bytes: [u8] at: u64 = 0 }
-positional fn bit(f: &Read) -> u32 {
-  let one = f.bytes[f.at / 8] else 0
-  let own = (one >> (f.at % 8)) & 1
-  sat(f.at += 1)
+struct Read { bytes: [u8] window: u32 at: u64 = 0 }
+
+// A fixed code fits in nine bits. All the ways the next code can begin give the same entry for a shorter one.
+const patterns = 1 << code_width
+positional fn symbol_at(pattern: u32 in 0..patterns) -> u16 {
+  let code: u32 in 0..patterns = turned(pattern, code_width) else { fault("the fixed code is wider than its pattern") }
+  if code < of_letters << 1 { return u16(ends + (code >> 2)) }
+  if code < of_far << 1 { return u16((code >> 1) - of_letters) }
+  if code < of_wide { return u16(eight_from + (code >> 1) - of_far) }
+  return u16(code - of_wide + nine_from)
+}
+const fixed_symbols: [u16; patterns] = [for k in 0..patterns { symbol_at(k) }]
+
+// An extra zero byte may help select an entry. It must never supply a bit the entry consumes.
+positional fn fixed_symbol(f: &Read) -> u32? {
+  let at = f.at / 8
+  let low = f.bytes[at] else { return none }
+  let pair = u32(low) | (u32(f.bytes[at + 1] else 0) << 8)
+  let index = (pair >> (f.at % 8)) & (patterns - 1)
+  let symbol = fixed_symbols[index]
+  let n = code_counts[symbol] else { return none }
+  f.at += n else { return none }
+  if (f.at - 1) / 8 >= length(f.bytes) { return none }
+  return symbol
+}
+
+example {
+  for i in 0..patterns {
+    let symbol = fixed_symbols[i]
+    let width = code_counts[symbol] else { return false }
+    let bits = code_bits[symbol] else { return false }
+    let n: u32 in 1..=code_width = width else { return false }
+    bits == (i & ((1u32 << n) - 1))
+  }
+  let f = stack(Read(bytes = [0], window = farthest, at = 1))
+  fixed_symbol(&f) == ends and f.at == 8
+  f.at = 2
+  fixed_symbol(&f) == none
+}
+
+const most_bits = 15
+const most_tree = 320
+const order_count = 19
+const code_order: [u8; order_count] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+struct Tree { counts: [u16; most_bits + 1] symbols: [u16; most_tree] }
+
+positional fn bit_checked(f: &Read) -> u32? {
+  let byte_at = f.at / 8
+  if byte_at >= length(f.bytes) { return none }
+  let own = (u32(f.bytes[byte_at]) >> (f.at % 8)) & 1
+  f.at += 1
   return own
 }
-// The most bits more that say which length, and which distance.
-const length_more_most = 5
-const place_more_most = 13
 
-positional fn number(f: &Read, count: u32 in 0..=place_more_most) -> u32 {
-  var all: u32 = 0
-  for k in 0..count { all = all | (bit(&f) << k) }
-  return all
+positional fn bits_of(f: &Read, count: u32 in 0..=16) -> u32? {
+  if count == 0 { return 0 }
+  let at = f.at / 8
+  let shift = f.at % 8
+  f.at += count else { return none }
+  if (f.at - 1) / 8 >= length(f.bytes) { return none }
+  let low = f.bytes[at] else { return none }
+  let word = u32(low) | (u32(f.bytes[at + 1] else 0) << 8) | (u32(f.bytes[at + 2] else 0) << 16)
+  let mask: u32 = Bits.low_mask(count = count)
+  return (word >> shift) & mask
 }
 
-// The next letter or length by the table of the RFC, whose codes grow bit by bit.
-positional fn symbol(f: &Read) -> u32 {
+example {
+  let f = stack(Read(bytes = [0x80, 0x91, 0x04], window = farthest, at = 7))
+  bits_of(&f, 16) == 0x0923
+  bits_of(&f, 0) == 0 and f.at == 23
+  bits_of(&f, 2) == none
+}
+
+enum Alphabet { codes literals distances }
+
+positional fn build_tree(lengths: [u8], to: &Tree, alphabet: Alphabet) -> bool {
+  for k in 0..=most_bits { to.counts[k] = 0 }
+  let n = length(lengths)
+  if n > most_tree or (alphabet == .literals and (lengths[ends] else 0) == 0) { return false }
+  for i in 0..n {
+    let bits = lengths[i]
+    if bits > most_bits { return false }
+    if bits > 0 { to.counts[bits] = sat(to.counts[bits] + 1) }
+  }
+  // Check that the code space is not oversubscribed (Kraft inequality).
+  var left: i64 = 1
+  for bits in 1..=most_bits {
+    left = min(left, 65536) * 2 - i64(to.counts[bits])
+    if left < 0 { return false }
+  }
+  // A single one-bit code leaves one branch unused. A block of literals alone
+  // can also describe no distance codes at all.
+  if left != 0 {
+    if alphabet == .codes { return false }
+    let used = count(for bits in lengths where bits != 0)
+    if used == 0 { return alphabet == .distances }
+    if used != 1 or to.counts[1] != 1 { return false }
+  }
+  let offs = stack([u16; most_bits + 1])
+  var sum: u32 = 0
+  for bits in 1..=most_bits {
+    offs[bits] = u16(min(sum, most_tree))
+    sum = sum + to.counts[bits]
+  }
+  for i in 0..n {
+    let bits = lengths[i]
+    if bits == 0 or bits > most_bits { continue }
+    let at = offs[bits]
+    if at >= most_tree { return false }
+    to.symbols[at] = u16(i)
+    offs[bits] = at + 1
+  }
+  return true
+}
+
+positional fn decode_symbol(f: &Read, tree: &Tree) -> u32? {
   var code: u32 = 0
-  for _ in 0..7 { code = wrap(code * 2) + bit(&f) else 0 }
-  if code < eight_from - ends { return ends + code }
-  code = wrap(code * 2 + bit(&f))
-  if code < of_far { return sat(code - of_letters) }
-  if code < of_far + (symbols - eight_from) { return eight_from + code - of_far }
-  code = wrap(code * 2 + bit(&f))
-  return wrap(code - of_wide + nine_from)
+  var first: u32 = 0
+  var index: u32 = 0
+  for bits in 1..=most_bits {
+    let b = bit_checked(&f) else { return none }
+    code = wrap((code << 1) | b)
+    let count = u32(tree.counts[bits])
+    if code >= first and code - first < count {
+      let at = index + (code - first)
+      return if at < most_tree then u32(tree.symbols[at]) else none
+    }
+    index = index + count
+    first = wrap((first + count) << 1)
+  }
+  return none
 }
 
-positional fn inflated(bytes: [u8], to: &[u8]) -> u64? {
-  let f = stack(Read(bytes = bytes[2..] else ""))
-  if number(&f, head_bits) != only_block { return none }
-  var count: u64 = 0
-  while true bound 4096 else { return none } {
-    let s = symbol(&f)
+// How many bytes the copy has that begins with the letter [symbol], or none if no length has it.
+positional fn length_read(f: &Read, symbol: u32) -> u64? {
+  if symbol < first_length { return none }
+  let k = symbol - first_length
+  if k >= length_groups { return none }
+  let extra = bits_of(&f, length_more[k] % 16) else { return none }
+  return u64(length_starts[k]) + extra
+}
+
+// Copies [some] bytes behind the first [count] of [to] from as far back as the group [place] says, and returns how many
+// are there then, or none if they are not all there or have no room.
+positional fn copied(f: &Read, place: u32, some: u64, to: &[u8], count: u64) -> u64? {
+  if place >= place_groups { return none }
+  let extra = bits_of(&f, place_more[place] % 16) else { return none }
+  let back = u64(place_starts[place]) + extra
+  let past = sat(count + some)
+  if back > f.window or back > count or past > length(to) { return none }
+  for at in count..past bound longest else { return none } { to[at] = to[at - back] else { return none } }
+  return past
+}
+
+positional fn decode_block(f: &Read, lit: &Tree, dist: &Tree, to: &[u8], start: u64) -> u64? {
+  let most = length(to)
+  var count = start
+  while true bound 1 << 28 else { return none } {
+    let s = decode_symbol(&f, &lit) else { return none }
     if s < ends {
-      to[count] = wrap(u8(s)) else { return none }
+      if count >= most { return none }
+      to[count] = u8(s) else { return none }
       count += 1
       continue
     }
     if s == ends { return count }
-    let k = s - first_length
-    if k >= length_groups { return none }
-    let some = length_starts[k] + number(&f, length_more[k] % (place_more_most + 1)) % (1 << length_more_most)
-    var place: u32 = 0
-    for _ in 0..place_code_bits { place = wrap(place * 2 + bit(&f)) }
-    if place >= place_groups { return none }
-    let back = place_starts[place] + number(&f, place_more[place] % (place_more_most + 1)) % (1 << place_more_most)
-    for _ in 0..some {
-      let from = to[count - back] else { return none }
-      to[count] = from else { return none }
-      count += 1
-    }
+    let some = length_read(&f, s) else { return none }
+    let p = decode_symbol(&f, &dist) else { return none }
+    count = copied(&f, p, some, &to, count) else { return none }
   }
   return none
+}
+
+/// Decompresses a zlib stream (RFC 1950 wrapping RFC 1951 DEFLATE) into [to], returning the number of bytes written.
+/// Refuses any output longer than [to] or any stream whose header, blocks or Adler-32 checksum are invalid.
+export positional fn inflate_into(bytes: [u8], to: &[u8]) -> u64? where result <= length(to) {
+  if length(bytes) < 6 { return none }
+  let cmf = u32(bytes[0])
+  let flg = u32(bytes[1])
+  if (cmf & 15) != 8 or (cmf >> 4) > 7 or ((cmf << 8) | flg) % 31 != 0 or (flg & 32) != 0 { return none }
+  let payload = bytes[2..length(bytes) - 4] else { return none }
+  let most = length(to)
+  let f = stack(Read(bytes = payload, window = 256u32 << (cmf >> 4)))
+  var count: u64 = 0
+  var is_last = false
+  while not is_last bound 1 << 20 else { return none } {
+    let last_bit = bit_checked(&f) else { return none }
+    is_last = last_bit != 0
+    let kind = bits_of(&f, 2) else { return none }
+    if kind == 0 {
+      // Stored block: skip remaining bits in the current byte, then read len and ~len.
+      let rem = f.at % 8
+      if rem != 0 { sat(f.at += 8 - rem) }
+      let at = f.at / 8
+      if at + 4 > length(payload) { return none }
+      let len = u32(payload[at]) | (u32(payload[at + 1]) << 8)
+      let nlen = u32(payload[at + 2]) | (u32(payload[at + 3]) << 8)
+      if (len ^ nlen) != 0xFFFF { return none }
+      let start = at + 4
+      if start + len > length(payload) or count + len > most { return none }
+      for k in 0..u64(len) {
+        to[count] = payload[start + k] else { return none }
+        count += 1
+      }
+      f.at = (start + len) * 8
+    } else if kind == 1 {
+      // Fast path for fixed Huffman codes (RFC 1951 §3.2.6), avoiding table construction.
+      while true bound 1 << 28 else { return none } {
+        let s = fixed_symbol(&f) else { return none }
+        if s < ends {
+          if count >= most { return none }
+          to[count] = u8(s) else { return none }
+          count += 1
+          continue
+        }
+        if s == ends { break }
+        let some = length_read(&f, s) else { return none }
+        let pattern = bits_of(&f, place_code_bits) else { return none }
+        let p = place_bits[pattern] else { return none }
+        count = copied(&f, p, some, &to, count) else { return none }
+      }
+    } else if kind == 2 {
+      let lit = stack(Tree)
+      let dist = stack(Tree)
+      let lens = stack([u8; most_tree])
+      let code_tree = stack(Tree)
+      let code_lens = stack([u8; order_count])
+      let hlit_b = bits_of(&f, 5) else { return none }
+      let hdist_b = bits_of(&f, 5) else { return none }
+      let hclen_b = bits_of(&f, 4) else { return none }
+      let hlit = u32(hlit_b & 31) + 257
+      let hdist = u32(hdist_b & 31) + 1
+      let hclen = u32(hclen_b & 15) + 4
+      if hlit > 286 or hdist > 30 or hlit + hdist > most_tree { return none }
+      for i in 0..order_count { code_lens[i] = 0 }
+      for i in 0..hclen {
+        let v = bits_of(&f, 3) else { return none }
+        code_lens[code_order[i % order_count] % order_count] = u8(v & 7)
+      }
+      if not build_tree(code_lens, &code_tree, .codes) { return none }
+      var at: u32 = 0
+      let total = hlit + hdist
+      while at < total bound most_tree {
+        let sym = decode_symbol(&f, &code_tree) else { return none }
+        if sym < 16 {
+          lens[at % most_tree] = u8(sym)
+          at += 1
+        } else if sym == 16 {
+          if at == 0 { return none }
+          let rep_b = bits_of(&f, 2) else { return none }
+          let rep = rep_b + 3
+          let prev = lens[(at - 1) % most_tree]
+          if at + rep > total { return none }
+          for _ in 0..rep bound 6 { lens[at % most_tree] = prev at += 1 }
+        } else if sym == 17 {
+          let rep_b = bits_of(&f, 3) else { return none }
+          let rep = rep_b + 3
+          if at + rep > total { return none }
+          for _ in 0..rep bound 10 { lens[at % most_tree] = 0 at += 1 }
+        } else if sym == 18 {
+          let rep_b = bits_of(&f, 7) else { return none }
+          let rep = rep_b + 11
+          if at + rep > total { return none }
+          for _ in 0..rep bound 138 { lens[at % most_tree] = 0 at += 1 }
+        } else {
+          return none
+        }
+      }
+      let lit_lens = lens[0..hlit] else { return none }
+      let dist_lens = lens[hlit..total] else { return none }
+      if not build_tree(lit_lens, &lit, .literals) { return none }
+      if not build_tree(dist_lens, &dist, .distances) { return none }
+      let next = decode_block(&f, &lit, &dist, &to, count) else { return none }
+      count = next
+    } else {
+      return none
+    }
+  }
+  if count > length(to) or (f.at + 7) / 8 != length(payload) { return none }
+  let want = load(u32, bytes[length(bytes) - 4..])
+  if want != bswap(adler(to[0..count])) { return none }
+  return count
+}
+
+/// Decompresses a zlib stream (RFC 1950 wrapping RFC 1951 DEFLATE) into room of [r], refusing any output beyond [most]
+/// bytes or any stream whose header, blocks or Adler-32 checksum are invalid.
+export positional fn inflate(r: &Supplies.Supply, bytes: [u8], most: u64) -> [u8]? {
+  let buf: &[u8] = r.zeros(most)
+  if length(buf) != most { return none }
+  let count = inflate_into(bytes, &buf) else { return none }
+  return buf[0..count]
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let packed = zlib(&r, "hello hello hello world!")
+  (inflate(&r, packed, 1024) else "") == "hello hello hello world!"
+  // Stored block for "Hi" (zlib header 78 01, BFINAL=1 BTYPE=0, len=2, ~len=FFFD, "Hi", adler32=00FB00B2).
+  let stored = stack([0x78u8, 0x01, 0x01, 0x02, 0x00, 0xFD, 0xFF, 'H', 'i', 0x00, 0xFB, 0x00, 0xB2])
+  (inflate(&r, stored, 16) else "") == "Hi"
+  inflate(&r, stored, 1) == none
+}
+
+example {
+  let tree = stack(Tree)
+  not build_tree([1], &tree, .codes)
+  not build_tree([2, 2], &tree, .distances)
+  not build_tree([1, 1], &tree, .literals)
+  build_tree([0], &tree, .distances)
+  build_tree([1], &tree, .distances)
+  let to = stack([u8; 2])
+  inflate_into([0x78, 1, 1, 2, 0, 253, 255, 'H', 'i', 0, 0, 251, 0, 178], &to) == none
+}
+
+// A dynamic block from zlib uses a different tree from the fixed one our encoder writes.
+example {
+  let packed = stack([
+    120u8, 156, 237, 200, 183, 1, 0, 32, 12, 4, 177, 89, 223, 38, 152, 204, 254, 21, 53, 59, 156, 74, 73, 146, 153, 123,
+    202, 165, 70, 235, 99, 174, 125, 174, 72, 146, 36, 73, 146, 36, 255, 124, 54, 74, 75, 238
+  ])
+  let phrase = "aaaabbccdefghijklmnop"
+  let to = stack([u8; 2100])
+  inflate_into(packed, &to) == length(to)
+  all(for i in 0..length(to) { to[i] == phrase[i % length(phrase)] })
 }
 
 // What comes back is what went in, for bytes that repeat in many ways.
@@ -239,16 +513,18 @@ property(seed: [u8], step: u32 in 1..=9, turns: u32 in 0..=40, back: u32 in 1..=
   var n: u64 = 0
   for k in 0..turns {
     for one in seed {
-      if n >= 1024 { break }
+      if n >= length(from) { break }
       from[n] = wrap(one / step * wrap(u8(k & 3)))
       n += 1
     }
-    if n < 1024 and n >= back { from[n] = from[n - back] }
+    if n < length(from) and n >= back {
+      from[n] = from[n - back]
+      n += 1
+    }
   }
-  n = min(n, 1024)
   let made = zlib(&r, from[0..n])
-  let to = stack([u8; 1024])
-  let count = inflated(made, to) else { return false }
+  let to = stack([u8; length(from)])
+  let count = inflate_into(made, &to) else { return false }
   count == n and to[0..count] == from[0..n]
   load(u32, made[length(made) - 4..] else stack([u8; 4])) == bswap(adler(from[0..n]))
 }

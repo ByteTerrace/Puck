@@ -32,8 +32,8 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
 `net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `voice-windows`, `voice-linux`, `voice-web`,
-`voice-host` and `voice-trials`. [Systems](systems.puck) says what each is made of. Every Puck file under `src`, `tools`
-and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
+`voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+`src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
 
@@ -129,6 +129,11 @@ one moment of the phase, and what holds it. At the end it tells the most that ea
 own, and the most that all had together at one moment, with the phase of that. The system may count another number: it
 counts pages that were touched, and those of files too. What a [cache](#what-a-check-does-again) spares is no phase. A
 worker process tells its own.
+
+`memory that stays` counts the modules whose memory did not go back once they were read, since a word of what the
+compiler knows of them may still lead there. The program gets the same answer. Behind a change of the compiler such a
+line mostly says that a list still shows memory that was to go. A number that looks like an address can bring it too.
+A trace has a piece `stay` for each.
 
 The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
 where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another

@@ -1,0 +1,191 @@
+/// What an interface requests that takes time: an event after a delay, or a text from an address.
+///
+/// `update` itself only changes the model. It requests here what takes time, and the answer arrives as an event like
+/// any other, so the same events lead to the same model:
+///
+///     export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
+///       match event {
+///         open { model.is_loading = true do.load("prices.txt", .came, .failed) }
+///         came { model.is_loading = false model.prices.set(value) }
+///         failed { model.is_loading = false }
+///         saved { model.shows_saved = true do.after(2000, .hide) }
+///         hide { model.shows_saved = false }
+///       }
+///     }
+///
+/// A request cannot be canceled. If the model no longer needs an answer, `update` ignores it.
+module Requests
+import Views
+
+/// The maximum number of requests in one `update`, and the maximum total size of their addresses in bytes.
+export const most: u32 = 8
+export const most_bytes: u32 = 4096
+/// The maximum number of pending requests. Further requests are left out.
+export const most_open: u32 = 256
+
+/// A request for the text at an address, or for an event after a delay if [bytes] is 0.
+export struct Want {
+  milliseconds: u32 = 0
+  from: u32 = 0
+  bytes: u32 = 0
+}
+
+/// The requests of one `update`.
+export struct Wants {
+  count: u32 in 0..=most = 0
+  used: u32 in 0..=most_bytes = 0
+  /// Whether a request was left out because it did not fit or had an empty address.
+  short: bool = false
+  all: [Want; most]
+  comes: [E; most]
+  fails: [E; most]
+  addresses: [u8; most_bytes]
+} where E in zeroed
+
+/// Triggers [event] after a delay in [milliseconds]. Sets [Wants.short] and requests nothing if [do] is full.
+export positional fn after(do: &Wants(E), milliseconds: u32, event: E) where E in zeroed {
+  let n = do.count
+  if n >= most { do.short = true return }
+  do.all[n] = Want(milliseconds = milliseconds)
+  do.comes[n] = event
+  do.fails[n] = event
+  do.count = n + 1
+}
+
+/// Loads the text at [address] and triggers [comes] with that text as its value. If loading fails or the text is longer
+/// than the interface can receive, triggers [fails] with the reason as its value. Sets [Wants.short] and requests
+/// nothing if [address] is empty or does not fit.
+export positional fn load(do: &Wants(E), address: [u8], comes: E, fails: E) where E in zeroed {
+  let n = do.count
+  let from = do.used
+  if n >= most or address == "" or length(address) > most_bytes - from { do.short = true return }
+  Views.copy(to = do.addresses[from..], from = address) else { do.short = true return }
+  do.used = from + u32(length(address))
+  do.all[n] = Want(from = from, bytes = u32(length(address)))
+  do.comes[n] = comes
+  do.fails[n] = fails
+  do.count = n + 1
+}
+
+/// Returns the address of the request [n], or "" for a delay.
+export positional fn address_of(do: &Wants(E), n: u32 in 0..most) -> [u8] where E in zeroed {
+  return do.addresses[do.all[n].from..][0..do.all[n].bytes] else ""
+}
+
+/// The events of the pending requests, indexed by the numbers that identify their answers.
+export struct Open {
+  waits: [bool; most_open]
+  comes: [E; most_open]
+  fails: [E; most_open]
+} where E in zeroed
+
+/// Assigns a number to the request [n] and returns it, or `none` if too many are pending.
+export positional fn take(
+  open: &Open(E),
+  do: &Wants(E),
+  n: u32 in 0..most,
+) -> u32? where E in zeroed where result < most_open {
+  for at in 0..most_open {
+    if open.waits[at] { continue }
+    open.waits[at] = true
+    open.comes[at] = do.comes[n]
+    open.fails[at] = do.fails[n]
+    return at
+  }
+  return none
+}
+
+/// Returns the event for the answer to the request [number] and ends the request. Returns `none` if that request is not
+/// pending.
+export positional fn answer(open: &Open(E), number: u32, is_good: bool) -> E? where E in zeroed {
+  if number >= most_open or not open.waits[number] { return none }
+  open.waits[number] = false
+  return if is_good then open.comes[number] else open.fails[number]
+}
+
+const milliseconds_per_second = 1000
+/// The greatest number of ticks that [elapsed] can convert.
+export const most_ticks: i64 = greatest(i64) / milliseconds_per_second
+
+/// Whole milliseconds after [ticks] ticks. Rounding the length of each tick loses 40 ms per second at 60 Hz.
+export positional fn elapsed(ticks: i64 in 0..=most_ticks, per_second: u32 in 1..) -> i64 {
+  return ticks * milliseconds_per_second / i64(per_second)
+}
+
+/// The pending requests of an interface that is not on a page: in a world or on a canvas. The caller provides the time
+/// in milliseconds, so a world that counts its ticks repeats exactly.
+export struct Later {
+  /// `none` marks a free slot.
+  events: [E?; most_open]
+  due: [i64; most_open]
+} where E in zeroed
+
+/// Takes all requests from [do] and empties it. These targets cannot load an address, so such a request fails
+/// immediately. Returns `false` if a request was left out.
+export positional fn take_all(later: &Later(E), do: &Wants(E), now: i64) -> bool extra where E in zeroed {
+  var fits = not do.short
+  for n in 0..do.count {
+    let at = first_position(for it in later.events where it == none) else { fits = false break }
+    later.events[at] = if do.all[n].bytes == 0 then do.comes[n] else do.fails[n]
+    later.due[at] = sat(now + do.all[n].milliseconds)
+  }
+  do.count = 0
+  do.used = 0
+  return fits
+}
+
+/// Removes and returns the event that was due first, or returns `none` if no event is due at [now].
+export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
+  var found: u32? = none
+  for at in 0..most_open {
+    if later.events[at] == none or later.due[at] > now { continue }
+    if let f = found { if f < most_open { if later.due[f] <= later.due[at] { continue } } }
+    found = at
+  }
+  let at = found else { return none }
+  if at >= most_open { return none }
+  let event = later.events[at] else { return none }
+  later.events[at] = none
+  return event
+}
+
+/// Returns whether a request is still pending.
+export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
+  for one in later.events { if one != none { return true } }
+  return false
+}
+
+example {
+  let later = stack(Later(u8))
+  let do = stack(Wants(u8))
+  do.after(1000, 1)
+  later.take_all(&do, elapsed(1, 60))
+  later.next(elapsed(60, 60)) == none
+  later.next(elapsed(61, 60)) == 1
+  elapsed(60, 60) == 1000 and elapsed(30, 60) == 500
+}
+
+example {
+  let later = stack(Later(u8))
+  let do = stack(Wants(u8))
+  do.after(30, 1)
+  do.after(20, 2)
+  do.load("a.txt", 3, 4)
+  later.take_all(&do, 100) and do.count == 0
+  later.next(100) == 4 and later.next(100) == none and later.is_waiting()
+  later.next(200) == 2 and later.next(200) == 1 and later.next(200) == none and not later.is_waiting()
+}
+
+example {
+  let do = stack(Wants(u8))
+  do.after(20, 1)
+  do.load("a.txt", 2, 3)
+  do.count == 2 and do.address_of(0) == "" and do.address_of(1) == "a.txt" and do.all[0].milliseconds == 20
+  let open = stack(Open(u8))
+  open.take(&do, 0) == 0 and open.take(&do, 1) == 1
+  open.answer(1, false) == 3 and open.answer(1, true) == none and open.answer(0, true) == 1
+  open.take(&do, 1) == 0 and open.answer(0, true) == 2
+  open.answer(4000000000, true) == none
+  for _ in 0..20 { do.after(1, 1) }
+  do.count == most and do.short
+}

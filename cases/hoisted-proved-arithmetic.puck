@@ -1,0 +1,13 @@
+// Hoisting a chain of proved integer arithmetic out of a branch must demote the whole chain to wrap, not only the first
+// step whose operands may overflow. Otherwise a later step sees the demoted step's old proved range and stays proved,
+// failing when the earlier step wraps to the top of its type (for example `picked == rows - 1`).
+module HoistedProvedArithmetic
+
+fn offset(rows: u32 in 0..=65535, picked: u32 in 0..=65535) -> u32 {
+  return if picked >= rows then picked + 1 - rows else 0
+}
+
+property(rows: u32 in 0..=4, picked: u32 in 0..=4) {
+  let got = offset(rows = rows, picked = picked)
+  if picked >= rows then got == picked + 1 - rows else got == 0
+}

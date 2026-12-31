@@ -18,3 +18,13 @@ The files in [src/std/text/unicode](src/std/text/unicode/ReadMe.txt) are from it
 
 Copyright © 1991-2026 Unicode, Inc. Unicode License V3; its notice stands with the files in
 [LICENSE.txt](src/std/text/unicode/LICENSE.txt) and stays with them.
+
+## JetBrains Mono
+
+By the JetBrains Mono Project Authors: <https://github.com/JetBrains/JetBrainsMono>.
+
+[JetBrainsMono-Regular.ttf](worlds/gloves/JetBrainsMono-Regular.ttf) is the font as they publish it, unchanged. The
+[letters](worlds/gloves/letters.puck) of the world `gloves` are baked from it, and `tests/pagevisits` draws with it.
+
+Copyright 2020 The JetBrains Mono Project Authors. SIL Open Font License, Version 1.1; it stands with the file in
+[JetBrainsMono-LICENSE.txt](worlds/gloves/JetBrainsMono-LICENSE.txt) and stays with it.
