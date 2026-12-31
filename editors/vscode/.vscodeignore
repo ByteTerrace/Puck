@@ -7,3 +7,4 @@ server.mjs
 package-lock.json
 *.vsix
 .gitignore
+CONTRIBUTING.md
