@@ -1,0 +1,16 @@
+// Both blocks run. A later failure must not take the place of the first one.
+module InsideABlock
+
+positional fn visit(skip: bool, body: fn()) {
+  if skip { return }
+  body()
+}
+
+example {
+  visit(false, () {
+    visit(false, () {
+      3 == 4 // says X004 "Example failed"
+    })
+    5 == 6
+  })
+}

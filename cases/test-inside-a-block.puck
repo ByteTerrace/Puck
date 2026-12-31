@@ -26,7 +26,11 @@ example {
   let t = stack(Tree)
   let got = t.compute(() {
     not t.short
-    t.around(() { t.depth == 1 })
+    let child = stack(Tree)
+    child.around(() { t.depth == 1 and child.depth == 1 })
+    child.depth == 1
+    child.around(() { false })
+    child.short
     42
   })
   got == 42 and t.depth == 1
