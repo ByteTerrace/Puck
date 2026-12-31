@@ -9,6 +9,7 @@
 /// one keeps heads that publishers signed, and takes none without a signature. The module is raw because each
 /// connection has a thread.
 raw module BootServing
+import BootFiles
 import Booting
 import Bytes
 import Checkouts
@@ -185,9 +186,9 @@ fn converse(given: ptr) -> u32 {
 // firmware fetched itself reads from `arguments.txt` beside it.
 positional fn script(m: &Shell.Shell, machine: [u8], words: [u8], launch: [u8]) -> [u8] {
   return m.room.joined([
-    "#!ipxe\n", "iseq ${buildarch} x86_64 && set file BOOTx64.EFI ||\n",
-    "iseq ${buildarch} arm64 && set file BOOTAA64.EFI ||\n", "isset ${file} || goto unknown\n",
-    "chain EFI/BOOT/${file} --server ", machine, " --console-at ", machine, " --watchdog 60", words, " ", launch,
+    "#!ipxe\n", "iseq ${buildarch} x86_64 && set file ", BootFiles.program_x64, " ||\n",
+    "iseq ${buildarch} arm64 && set file ", BootFiles.program_arm64, " ||\n", "isset ${file} || goto unknown\n",
+    "chain EFI/BOOT${file} --server ", machine, " --console-at ", machine, " --watchdog 60", words, " ", launch,
     " || goto failed\n", ":unknown\n", "echo No Puck launcher for ${buildarch}\n", "exit 1\n", ":failed\n",
     "echo The Puck launcher did not start: ${errno}\n", "exit 1\n"
   ])

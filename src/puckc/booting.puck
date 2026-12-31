@@ -6,6 +6,7 @@
 /// writes to `<folder>-console.txt` is the console, and when it ends the folder holds what the machine wrote to its
 /// volume.
 raw module Booting
+import BootFiles
 import Checkouts
 import Lists
 import Os
@@ -13,30 +14,11 @@ import Shell
 import Texts
 import UefiEmulator
 
-/// Where the store lies on a boot medium, and the folder that the firmware looks for a program in (UEFI §3.5.1.1).
+/// The store on a boot medium.
 export const store: [u8] = "/puck"
-export const programs: [u8] = "/EFI/BOOT"
-
-/// The name that the firmware of an x86-64 machine starts from a medium (UEFI §3.5.1.1).
-export const program_x64: [u8] = "/BOOTx64.EFI"
-
-/// The name that the firmware of an ARM64 machine starts from a medium (UEFI §3.5.1.1).
-export const program_arm64: [u8] = "/BOOTAA64.EFI"
 
 /// The line by which the launcher says that it ended, in front of its code.
 export const ended: [u8] = "puck: ended "
-
-positional fn boot_file(arch: [u8]) -> [u8]? {
-  if arch == "arm64" { return program_arm64 }
-  if arch == "x86-64" { return program_x64 }
-  return none
-}
-
-example {
-  (boot_file("arm64") else "") == "/BOOTAA64.EFI"
-  (boot_file("x86-64") else "") == "/BOOTx64.EFI"
-  boot_file("web") == none
-}
 
 positional fn is_lock(path: [u8]) -> bool {
   return path == "/open" or path == "/running" or path == "/process"
@@ -68,9 +50,9 @@ positional fn copy_all(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
 /// Lays out the folder beside the store [root] as a boot medium has it: the launcher [program], its arguments [words]
 /// behind `run` and the store, and the store. Returns the folder, or `none` after saying what cannot be written.
 export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: [u8], arch: [u8]) -> [u8]? {
-  let file = boot_file(arch) else { return none }
+  let file = BootFiles.boot_file(arch) else { return none }
   let medium = m.room.joined([root, "-uefi"])
-  let folder = m.room.joined([medium, programs])
+  let folder = m.room.joined([medium, BootFiles.programs])
   if not m.clear(medium) { return none }
   let arguments = m.room.joined(["run ", store, words])
   if not m.write(m.room.joined([folder, file]), program, false)

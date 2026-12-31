@@ -11,6 +11,7 @@
 /// The module is raw because [Os.run_program] takes C-string pointers.
 raw module UefiEmulator
 import Arenas
+import BootFiles
 import Checkouts
 import CommandLine
 import CommandLines
@@ -161,11 +162,12 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let out_arg = CommandLines.value(&typed, CommandLine.opt_out) else ""
   let out = m.whole(out_arg)
   let seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else default_seconds
-  let cpu = CommandLines.value(&typed, CommandLine.opt_cpu) else "host"
+  let arch = CommandLines.value(&typed, CommandLine.opt_arch) else "x86-64"
+  let cpu = CommandLines.value(&typed, CommandLine.opt_cpu) else ""
   let processors = CommandLines.number(&typed, CommandLine.opt_processors) else default_processors
   let disk_arg = CommandLines.value(&typed, CommandLine.opt_disk) else ""
   let secure = CommandLines.given(&typed, CommandLine.opt_secure)
-  if not is_safe_word(cpu) {
+  if cpu != "" and not is_safe_word(cpu) {
     return Checkouts.refuse(first = "`--cpu` takes letters, digits and `_ : , . -`, not `", second = cpu, third = "`")
   }
   let disk: [u8] = if disk_arg == "" then "" else m.whole(disk_arg)
@@ -189,6 +191,7 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     puckc,
     out,
     seconds,
+    arch,
     cpu,
     processors,
     cores,
@@ -196,6 +199,7 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     secure,
     typed.forwarded,
   )
+  if script == "" { return Checkouts.refuse(first = "unknown boot processor `", second = arch, third = "`") }
   if length(script) >= 4000 {
     return Checkouts.refuse(first = "netboot arguments are too long", second = "", third = "")
   }
@@ -206,7 +210,7 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   push_arg(&m, &args, "--rm")
   push_arg(&m, &args, "--network")
   push_arg(&m, &args, "none")
-  if cpu == "host" {
+  if arch == "x86-64" and (cpu == "" or cpu == "host") {
     push_arg(&m, &args, "--device")
     push_arg(&m, &args, "/dev/kvm")
   }
@@ -302,20 +306,33 @@ export positional fn shell_quote(m: &Shell.Shell, word: [u8]) -> [u8] {
   return out.used()
 }
 
+// AAVMF needs a graphics device for GOP. Unlike q35 the virtual ARM machine comes with none.
+positional fn machine_of(m: &Shell.Shell, arch: [u8], model: [u8], secure: bool) -> [u8] {
+  let flash = " -drive if=pflash,format=raw,readonly=on,file="
+  if arch == "arm64" {
+    return m.room.joined([
+      "qemu-system-aarch64 -machine virt -accel tcg -cpu ", if model == "" then "cortex-a72" else model,
+      " -device virtio-gpu-pci", flash, "/usr/share/AAVMF/AAVMF_CODE.fd"
+    ])
+  }
+  let cpu: [u8] = if model == "" then "host" else model
+  return m.room.joined([
+    "qemu-system-x86_64 -machine q35",
+    if secure then ",smm=on -global driver=cfi.pflash01,property=secure,value=on" else "",
+    if cpu == "host" then " -enable-kvm" else " -accel tcg", " -cpu ", cpu, flash,
+    if secure then "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd" else "/usr/share/OVMF/OVMF_CODE_4M.fd"
+  ])
+}
+
+positional fn variables_of(arch: [u8], secure: bool) -> [u8] {
+  if arch == "arm64" { return "/usr/share/AAVMF/AAVMF_VARS.fd" }
+  return if secure then "/usr/share/OVMF/OVMF_VARS_4M.ms.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
+}
+
 // Builds the container shell script for disk-booting a UEFI folder.
 export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megabytes: u64, devices: [u8]) -> [u8] {
-  let is_arm64 = order.arch == "arm64"
-  let cpu: [u8] = if order.cpu != "" then order.cpu else if is_arm64 then "cortex-a72" else "host"
-  let machine = if is_arm64
-      then m.room.joined([
-        "qemu-system-aarch64 -machine virt -cpu ", cpu,
-        " -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd"
-      ])
-      else m.room.joined([
-        "qemu-system-x86_64 -machine q35 ", if cpu == "host" then "-enable-kvm" else "-accel tcg", " -cpu ", cpu,
-        " -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
-      ])
-  let vars: [u8] = if is_arm64 then "/usr/share/AAVMF/AAVMF_VARS.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
+  let machine = machine_of(&m, order.arch, order.cpu, false)
+  let vars = variables_of(order.arch, false)
   let mb = m.room.decimal(megabytes)
   let secs = m.room.decimal(order.seconds)
   let procs = m.room.decimal(order.processors)
@@ -354,6 +371,7 @@ export positional fn build_netboot_script(
   puckc: [u8],
   out: [u8],
   seconds: u64,
+  arch: [u8],
   cpu: [u8],
   processors: u64,
   cores: u64,
@@ -366,10 +384,9 @@ export positional fn build_netboot_script(
     m.room.push(&words, ' ')
     m.room.push_all(&words, shell_quote(&m, word))
   }
-  let code_fd: [u8] = if secure then "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd" else "/usr/share/OVMF/OVMF_CODE_4M.fd"
-  let vars_fd: [u8] = if secure then "/usr/share/OVMF/OVMF_VARS_4M.ms.fd" else "/usr/share/OVMF/OVMF_VARS_4M.fd"
-  let machine: [u8] = if secure then "q35,smm=on" else "q35"
-  let sec_flag: [u8] = if secure then " -global driver=cfi.pflash01,property=secure,value=on" else ""
+  let vars_fd = variables_of(arch, secure)
+  let machine = machine_of(&m, arch, cpu, secure)
+  let file = BootFiles.boot_file(arch) else { return "" }
   let drive: [u8] = if has_disk then " -drive format=raw,file=/disk.img" else ""
   let q_puckc = shell_quote(&m, puckc)
   let q_out = shell_quote(&m, out)
@@ -387,7 +404,9 @@ export positional fn build_netboot_script(
     q_puckc,
     " run",
     words.used(),
-    " --platform uefi --at 127.0.0.1:8080 --power-off --out ",
+    " --platform uefi --arch ",
+    arch,
+    " --at 127.0.0.1:8080 --power-off --out ",
     q_out,
     " --cores ",
     cores_text,
@@ -406,23 +425,19 @@ export positional fn build_netboot_script(
     " try:return s.recv(65536).decode(errors=\"replace\")\n except OSError:return \"\"\n",
     "ask(\"\")\nwhile time.time()<e and \"shutdown\" not in ask(\"info status\"):pass\n",
     "ask(\"screendump /tmp/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n",
-    "qemu-system-x86_64 -machine ",
     machine,
-    if cpu == "host" then " -enable-kvm -cpu " else " -accel tcg -cpu ",
-    cpu,
     " -smp ",
     procs,
     " -m 2G",
-    sec_flag,
-    " -drive if=pflash,format=raw,readonly=on,file=",
-    code_fd,
     " -drive if=pflash,format=raw,file=/tmp/vars.fd",
     drive,
     " -fw_cfg name=opt/org.tianocore/IPv4PXESupport,string=n -fw_cfg name=opt/org.tianocore/IPv6PXESupport,string=n",
     " -device virtio-rng-pci -serial file:",
     q_ser,
     " -display none",
-    " -netdev user,id=net0,ipv6=off,bootfile=http://10.0.2.2:8080/EFI/BOOT/BOOTx64.EFI",
+    " -netdev user,id=net0,ipv6=off,bootfile=http://10.0.2.2:8080",
+    BootFiles.programs,
+    file,
     " -device virtio-net-pci,netdev=net0,romfile=,bootindex=0",
     " -no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait < /dev/null\n",
     "wait $watch\ncp /tmp/picture.ppm ",
@@ -458,8 +473,39 @@ example {
   length(x64) < 4000 and length(arm) < 4000
   Texts.find(text = x64, part = "qemu-system-x86_64") != none
   Texts.find(text = arm, part = "qemu-system-aarch64") != none
-  let net = build_netboot_script(&m, "/bin/puckc", "/tmp/out", 60, "host", 4, 3, true, true, ["worlds/stroll"])
-  length(net) < 4000
+  let net = build_netboot_script(
+    &m,
+    "/bin/puckc",
+    "/tmp/out",
+    60,
+    "x86-64",
+    "host",
+    4,
+    3,
+    true,
+    true,
+    ["worlds/stroll"],
+  )
+  let remote = build_netboot_script(
+    &m,
+    "/bin/puckc",
+    "/tmp/out",
+    60,
+    "arm64",
+    "",
+    4,
+    3,
+    false,
+    false,
+    ["worlds/stroll"],
+  )
+  length(net) < 4000 and length(remote) > 0 and length(remote) < 4000
+  Texts.find(text = remote, part = "--arch arm64") != none
+  Texts.find(text = remote, part = "/EFI/BOOT/BOOTAA64.EFI") != none
+  Texts.find(text = remote, part = "AAVMF_CODE.fd") != none
+      and Texts.find(text = remote, part = "virtio-gpu-pci") != none
+  Texts.find(text = remote, part = "-enable-kvm") == none
+  Texts.find(text = net, part = "/EFI/BOOT/BOOTx64.EFI") != none
   Texts.find(text = net, part = "OVMF_CODE_4M.secboot.fd") != none
   Texts.find(text = net, part = "--cores 3") != none
   Texts.find(text = net, part = "PUCK_CORES") == none

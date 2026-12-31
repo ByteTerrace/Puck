@@ -1469,10 +1469,14 @@ positional fn run_combinations(name: [u8], parsed: &CommandLines.Parsed) -> Comm
 
 // What `emulate` refuses of its disk-boot and netboot options. [n] counts the operands.
 positional fn emulate_combinations(parsed: &CommandLines.Parsed, n: u64) -> CommandLines.Problem {
+  if (CommandLines.value(&parsed, opt_arch) else "") == "arm64" {
+    if CommandLines.given(&parsed, opt_secure) { return conflict(opt_arch, opt_secure) }
+    if (CommandLines.value(&parsed, opt_cpu) else "") == "host" { return conflict(opt_arch, opt_cpu) }
+  }
   if CommandLines.given(&parsed, opt_netboot) {
     if n > 0 { return refused("omit folder with", opt_netboot.name) }
     if not CommandLines.given(&parsed, opt_out) { return needs(opt_netboot, opt_out) }
-    for o in stack([opt_arch, opt_usb, opt_keys, opt_mouse, opt_unplug, opt_plug]) {
+    for o in stack([opt_usb, opt_keys, opt_mouse, opt_unplug, opt_plug]) {
       if CommandLines.given(&parsed, o) { return conflict(opt_netboot, o) }
     }
   } else if n != 1 {
@@ -1745,6 +1749,9 @@ example {
   not accepts("states", ["--platform", "uefi", "--keep"])
   accepts("emulate", ["folder", "--arch", "arm64", "--seconds", "30", "--cpu", "cortex-a72"])
   accepts("emulate", ["--netboot", "--out", "out/net", "--secure", "--", "worlds/stroll", "--ticks", "60"])
+  accepts("emulate", ["--netboot", "--arch", "arm64", "--out", "out/net", "--", "worlds/stroll"])
+  not accepts("emulate", ["--netboot", "--arch", "arm64", "--out", "out/net", "--secure", "--", "worlds/stroll"])
+  not accepts("emulate", ["--arch", "arm64", "--cpu", "host", "folder"])
   not accepts("emulate", [])
   not accepts("emulate", ["--netboot"])
   not accepts("emulate", ["folder", "--netboot", "--out", "out/net"])
