@@ -124,8 +124,9 @@ foreign puck {
       let way = snd_device_name_get_hint(at = entry(w, .hint), hint = hint, id = "IOID")
       if own_name != null {
         // Without a word it goes in both directions.
-        let sort: [u8] = if way == null then "" else Bytes.borrow_c_string(p = way)
-        let own = Bytes.borrow_c_string(p = own_name)
+        let sort: [u8] = (if way == null then "" else Bytes.borrow_c_string(p = way)) else ""
+        // A name that cannot be read counts as `null`, which is left out.
+        let own = Bytes.borrow_c_string(p = own_name) else "null"
         let is_of_that = sort == "" or sort == (if is_mic != 0 then "Input" else "Output")
         if is_of_that and own != "null" and length(own) < SoundWays.name_most {
           if number == nth {

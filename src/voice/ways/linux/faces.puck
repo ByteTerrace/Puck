@@ -4,7 +4,6 @@
 ///
 /// The module is raw because it calls functions by their addresses and reads what they fill.
 raw module Faces
-import Desks
 import Devices
 import GamepadSources
 import InputRequests
@@ -410,7 +409,9 @@ positional fn tell(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i3
 }
 
 positional fn spot(x: i32, y: i32) -> i32 {
-  return wrap(i32(wrap(u32(wrap(x)) & 0xFFFF) | (wrap(u32(wrap(y)) & 0xFFFF) << 16)))
+  let low: u32 = wrap(x)
+  let high: u32 = wrap(y)
+  return wrap((low & 0xFFFF) | ((high & 0xFFFF) << 16))
 }
 
 positional fn heard(f: &Face, ring: &Devices.Ring, e: ptr) {
@@ -745,7 +746,7 @@ export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool
   // Behind a letter means so many letters further on.
   var at = u32(max(to[0], 0))
   for turn in 0..u32(clamp(to[1], 0, 16)) {
-    if at < length(text) { at = sat(at + max(Utf8.decode(bytes = text, at = at).length, 1)) }
+    if at < length(text) { at = u32(min(u64(at) + u64(max(Utf8.decode(bytes = text, at = at).length, 1)), u64(greatest(u32)))) }
   }
   return min(at, length(text))
 }
