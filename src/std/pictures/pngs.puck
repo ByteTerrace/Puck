@@ -5,6 +5,7 @@ import Crcs
 import Deflates
 import Lists
 import Supplies
+import Texts
 
 /// How the four bytes of a pixel lie. The fourth one says nothing.
 export enum Order { red_first blue_first }
@@ -127,11 +128,13 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
   var high: u32 = 0
   var color_type: u8 = 0
   var has_head = false
+  var has_data = false
+  var past_data = false
   var has_end = false
   var palette: [u8] = ""
   var alpha_table: [u8] = ""
   let idat = stack(Lists.List(u8))
-  while sat(at + 12) <= length(bytes) bound 65536 {
+  while at + 12 <= length(bytes) bound 65536 else { return none } {
     let size = u64(be32(bytes, at))
     let body_start = at + 4
     let data_start = at + 8
@@ -143,6 +146,9 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
     let got_crc = wrap(u32(Crcs.of(data = bytes[body_start..crc_at] else "", kind = .crc32)))
     if want_crc != got_crc { return none }
     at = crc_at + 4
+    if not all(for c in kind { Texts.is_letter(c = c) }) { return none }
+    if not has_head and kind != "IHDR" { return none }
+    if has_data and kind != "IDAT" { past_data = true }
     if kind == "IHDR" {
       if size != 13 or has_head { return none }
       wide = be32(data, 0)
@@ -160,15 +166,31 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
       if u64(wide) * high > most_pixels { return none }
       has_head = true
     } else if kind == "PLTE" {
+      if has_data or palette != "" or alpha_table != "" or color_type == 0 or color_type == 4 { return none }
+      if size == 0 or size > 3 * 256 or size % 3 != 0 { return none }
       palette = data
     } else if kind == "tRNS" {
+      if has_data or alpha_table != "" or size == 0 { return none }
+      if color_type == 3 {
+        if size > length(palette) / 3 { return none }
+      } else {
+        // A transparent gray or RGB sample occupies two bytes per channel, even at depth eight.
+        if color_type != 0 and color_type != 2 { return none }
+        if size != (if color_type == 0 then 2 else 6) { return none }
+        for i in 0..size { if i % 2 == 0 and data[i] != 0 { return none } }
+      }
       alpha_table = data
     } else if kind == "IDAT" {
-      if not has_head { return none }
+      if past_data or (color_type == 3 and palette == "") { return none }
+      has_data = true
       r.push_all(&idat, data)
     } else if kind == "IEND" {
+      if not has_data or size != 0 or at != length(bytes) { return none }
       has_end = true
       break
+    } else if (kind[0] else 0) < 'a' {
+      // An unknown critical chunk can change the meaning of the pixels.
+      return none
     }
   }
   if not has_head or not has_end or r.short { return none }
@@ -179,7 +201,8 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
   if length(raw) != expected { return none }
   let both: &[u8] = r.zeros(2 * stride)
   if length(both) != 2 * stride { return none }
-  let out = stack(Lists.List(u32))
+  let out: &[u32] = r.zeros(u64(wide) * high)
+  if r.short { return none }
   for y in 0..high {
     let row = &both[if y % 2 == 0 then 0 else stride..][0..stride] else { return none }
     let above = both[if y % 2 == 0 then stride else 0..][0..stride] else { return none }
@@ -208,13 +231,18 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
             | (u32(row[i + 3] else 0) << 24)
       } else if color_type == 2 {
         let i = x * 3
-        px = u32(row[i] else 0) | (u32(row[i + 1] else 0) << 8) | (u32(row[i + 2] else 0) << 16) | 0xFF000000
+        px = u32(row[i] else 0) | (u32(row[i + 1] else 0) << 8) | (u32(row[i + 2] else 0) << 16)
+        if length(alpha_table) != 6
+            or px != (u32(alpha_table[1]) | (u32(alpha_table[3]) << 8) | (u32(alpha_table[5]) << 16)) {
+          px = px | 0xFF000000
+        }
       } else if color_type == 4 {
         let g = u32(row[x * 2] else 0)
         let a = u32(row[x * 2 + 1] else 0)
         px = g | (g << 8) | (g << 16) | (a << 24)
       } else if color_type == 3 {
         let idx = u64(row[x] else 0)
+        if idx >= length(palette) / 3 { return none }
         let r0 = u32(palette[idx * 3] else 0)
         let g0 = u32(palette[idx * 3 + 1] else 0)
         let b0 = u32(palette[idx * 3 + 2] else 0)
@@ -222,13 +250,14 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
         px = r0 | (g0 << 8) | (b0 << 16) | (a0 << 24)
       } else {
         let g = u32(row[x] else 0)
-        px = g | (g << 8) | (g << 16) | 0xFF000000
+        px = g | (g << 8) | (g << 16)
+        if length(alpha_table) != 2 or g != alpha_table[1] { px = px | 0xFF000000 }
       }
-      r.push(&out, px)
+      out[u64(y) * wide + x] = px else { return none }
     }
   }
   if r.short { return none }
-  return Picture(wide = wide, high = high, pixels = out.used())
+  return Picture(wide = wide, high = high, pixels = out)
 }
 
 example {
@@ -258,4 +287,46 @@ example {
   back.wide == 3 and back.high == 2 and length(back.pixels) == 6
   back.pixels[0] == 0xFF1E140A and back.pixels[5] == 0xFFB4AAA0
   read(&r, "not a png", 1024) == none
+}
+
+// A one-pixel stream with correct checksums lets each test change just the chunk it exercises.
+positional fn one_pixel(r: &Supplies.Supply, kind: u8, colors: [u8], key: [u8], row: [u8]) -> [u8] {
+  let file = stack(Lists.List(u8))
+  r.push_all(&file, signature)
+  put_chunk(&r, &file, "IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, kind, 0, 0, 0])
+  if colors != "" { put_chunk(&r, &file, "PLTE", colors) }
+  if key != "" { put_chunk(&r, &file, "tRNS", key) }
+  put_chunk(&r, &file, "IDAT", Deflates.zlib(&r, row))
+  put_chunk(&r, &file, "IEND", "")
+  return file.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 524288]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let file = one_pixel(&r, 2, "", [0, 1, 0, 2, 0, 3], [0, 1, 2, 3])
+  let rgb = read(&r, file, 1) else { return false }
+  rgb.pixels == stack([0x00030201u32])
+  read(&r, r.joined([file, "x"]), 1) == none
+  let gray = one_pixel(&r, 0, "", [0, 9], [0, 9])
+  let g = read(&r, gray, 1) else { return false }
+  g.pixels == stack([0x00090909u32])
+  not r.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 524288]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let file = one_pixel(&r, 3, [1, 2, 3], [128], [0, 0])
+  let palette = read(&r, file, 1) else { return false }
+  palette.pixels == stack([0x80030201u32])
+  let bad = one_pixel(&r, 3, [1, 2, 3], "", [0, 1])
+  read(&r, bad, 1) == none
+  let missing = one_pixel(&r, 3, "", "", [0, 0])
+  read(&r, missing, 1) == none
+  not r.short
 }
