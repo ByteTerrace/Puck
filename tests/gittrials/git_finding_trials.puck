@@ -644,8 +644,12 @@ positional fn paths(t: &GitRuns.Run) {
   t.holds("goes behind the link", GitFiles.whole(&t.room, "way/../new", t.top) == t.path("far/new"))
   t.holds("also from there", GitFiles.whole(&t.room, "../new", t.path("way")) == t.path("far/new"))
   t.holds("the link itself stays", GitFiles.whole(&t.room, "way/new", t.top) == t.path("way/new"))
+  // Behind every link, also one whose target goes up and through another one.
+  t.holds("a link to a link", FileSystem.make_link(t.path("far/in/again"), "../../way/file", &disk))
+  t.holds("real is behind them", GitFiles.real(&t.room, t.path("way/again")) == t.path("far/in/file"))
   t.holds("a circle ends", FileSystem.make_link(t.path("round"), "round", &disk))
   t.holds("without a path", GitFiles.whole(&t.room, "round/../new", t.top) == "")
+  t.holds("and nothing real", GitFiles.real(&t.room, t.path("round")) == "")
   t.drop("round")
 }
 
