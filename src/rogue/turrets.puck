@@ -131,10 +131,18 @@ export positional fn read(rom: [u8], b: &Battery) {
   }
 }
 
-positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
-positional fn single_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Singles.Single { return Singles.Single(bits = word_of(s, slot, at)) }
-positional fn point_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point { return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at)) }
-positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 { return Actors.add(&s.pool, u16(list), slot) }
+positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 {
+  return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn single_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Singles.Single {
+  return Singles.Single(bits = word_of(s, slot, at))
+}
+positional fn point_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point {
+  return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 {
+  return Actors.add(&s.pool, u16(list), slot)
+}
 
 // ---- The beginning
 
@@ -157,8 +165,16 @@ export positional fn begin(s: &Stages.Stage, b: &Battery, c: &Minds.Council, slo
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   let scale = one.over(s.library.models[model].radius).times(point_of(s, slot, scale_at).x)
   t = Turret(
-    make = make, scale = scale, reach = s.library.models[model].reach.times(scale), head = Heads.Head(yaw = zero, pitch = zero), turn_rate = zero, 
-    blast_time = zero, parts = [0, 0, 0], height = b.limits[i].height, highest = b.limits[i].highest, lowest = b.limits[i].lowest,
+    make = make,
+    scale = scale,
+    reach = s.library.models[model].reach.times(scale),
+    head = Heads.Head(yaw = zero, pitch = zero),
+    turn_rate = zero,
+    blast_time = zero,
+    parts = [0, 0, 0],
+    height = b.limits[i].height,
+    highest = b.limits[i].highest,
+    lowest = b.limits[i].lowest,
   )
   let a = &s.pool.actors[slot]
   a.class = u16(Cartridges.half_at(s.things[..], s.records[slot]) & 0xFFFF)
@@ -175,7 +191,9 @@ export positional fn begin(s: &Stages.Stage, b: &Battery, c: &Minds.Council, slo
     t.parts[1] = Stages.part_of(s, slot, "barrel_t")
     t.parts[2] = Stages.part_of(s, slot, if make == .launcher or make == .mega then "barrels" else "rohr_tra")
     t.side = enter(&s, slot, if is_empire then .enemy_buildings else .friendly_buildings)
-    if word_of(s, slot, is_wanted_at) != 0 { t.wanted = enter(&s, slot, if is_empire then .marked_enemies else .marked_friends) }
+    if word_of(s, slot, is_wanted_at) != 0 {
+      t.wanted = enter(&s, slot, if is_empire then .marked_enemies else .marked_friends)
+    }
   } else {
     let _ = enter(&s, slot, .others)
   }
@@ -191,14 +209,23 @@ positional fn think(s: &Stages.Stage, b: &Battery, c: &Minds.Council, slot: u32 
   let d = s.difficulty * 4
   t.turn_rate = single_of(s, slot, turn_rate_at + d)
   Aims.begin_target(
-    &c.all[slot].target, single_of(s, slot, cone_at + d), single_of(s, slot, far_at + d), single_of(s, slot, player_cone_at + d),
-    single_of(s, slot, player_far_at + d), &s.dice,
+    &c.all[slot].target,
+    single_of(s, slot, cone_at + d),
+    single_of(s, slot, far_at + d),
+    single_of(s, slot, player_cone_at + d),
+    single_of(s, slot, player_far_at + d),
+    &s.dice,
   )
   Minds.set_side(&s, &c, slot, Aims.Side(u8(word_of(s, slot, side_at) & 3)))
   Aims.begin_gun(
-    &c.all[slot].guns[0], single_of(s, slot, period_at), single_of(s, slot, rests_at), single_of(s, slot, shots_at), single_of(s, slot, varies_at),
+    &c.all[slot].guns[0],
+    single_of(s, slot, period_at),
+    single_of(s, slot, rests_at),
+    single_of(s, slot, shots_at),
+    single_of(s, slot, varies_at),
     if t.make == .launcher then five else ten,
-    if t.make == .launcher or t.make == .twin then n50 else n15, single_of(s, slot, spread_at + d),
+    if t.make == .launcher or t.make == .twin then n50 else n15,
+    single_of(s, slot, spread_at + d),
   )
 }
 
@@ -223,8 +250,18 @@ positional fn fire_pair(s: &Stages.Stage, t: &Turret, c: &Minds.Council, slot: u
   let left_far = Minds.room_of(c, slot, 0)
   if not Minds.is_free(s, &c, slot, 0, right) { return }
   let right_far = Minds.room_of(c, slot, 0)
-  let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .green, on = left, size = shot_size, speed = ten, is_lit = true, far = left_far))
-  let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .green, on = right, size = shot_size, speed = ten, far = right_far))
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(kind = .green, on = left, size = shot_size, speed = ten, is_lit = true, far = left_far),
+  )
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(kind = .green, on = right, size = shot_size, speed = ten, far = right_far),
+  )
   if t.make != .twin { t.recoil.fired = zero }
   hear(&s, slot, n18, 0x15)
 }
@@ -235,7 +272,12 @@ positional fn fire_one(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most
   Minds.spread(&s, &c, slot, &on, false)
   if not Minds.is_free(s, &c, slot, 0, on) { return }
   let far = Minds.room_of(c, slot, 0)
-  let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .laser, on = on, size = shot_size, speed = ten, is_lit = true, far = far))
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(kind = .laser, on = on, size = shot_size, speed = ten, is_lit = true, far = far),
+  )
   hear(&s, slot, n15, 0x15)
 }
 
@@ -257,7 +299,9 @@ positional fn fire_missiles(s: &Stages.Stage, t: &Turret, c: &Minds.Council, slo
   let after: i32 = wrap(left - (if is_pair then 2 else 1))
   Cartridges.put_word(&s.things[..], wrap(s.records[slot] + first + d), wrap(u32(after)))
   let how = Shots.Aim(
-    turn_rate = less1, most = zero, pause = Singles.whole(i32_of(word_of(s, slot, wrap(first + 12 + d)))).times(Stages.first_time),
+    turn_rate = less1,
+    most = zero,
+    pause = Singles.whole(i32_of(word_of(s, slot, wrap(first + 12 + d)))).times(Stages.first_time),
     life = zero,
   )
   let target = c.all[slot].target.id
@@ -282,7 +326,11 @@ positional fn shoot(s: &Stages.Stage, t: &Turret, c: &Minds.Council, slot: u32 i
     rebel { fire_one(&s, &c, slot) }
     launcher { if fire_missiles(&s, &t, &c, slot, missiles_at) { c.all[slot].guns[0].is_on = false } }
     twin {
-      if word_of(s, slot, is_launcher_at) == 0 { fire_pair(&s, &t, &c, slot) } else { let _ = fire_missiles(&s, &t, &c, slot, missiles_at + 4) }
+      if word_of(s, slot, is_launcher_at) == 0 {
+        fire_pair(&s, &t, &c, slot)
+      } else {
+        let _ = fire_missiles(&s, &t, &c, slot, missiles_at + 4)
+      }
     }
   }
   Aims.finish(&c.all[slot].guns[0], &s.dice)
@@ -307,7 +355,12 @@ positional fn turn(s: &Stages.Stage, t: &Turret, c: &Minds.Council, slot: u32 in
   if not Minds.sees_target(&s, &c, slot, looking(s, t, slot), .all) { return }
   let of = Minds.target_of(&s, &c, slot) else { return }
   let on = s.pool.actors[slot].on
-  let to = Aims.ahead_of(on.at, Stages.middle_of(s, of), s.pool.actors[of].way, if t.make == .launcher then five else ten)
+  let to = Aims.ahead_of(
+    on.at,
+    Stages.middle_of(s, of),
+    s.pool.actors[of].way,
+    if t.make == .launcher then five else ten,
+  )
   let m = stack(Frames.Frame)
   let back = stack(Frames.Frame)
   Poses.write_frame(on, equal, &m)
@@ -327,9 +380,22 @@ positional fn turn(s: &Stages.Stage, t: &Turret, c: &Minds.Council, slot: u32 in
   if not far.above(ten) {
     end_turning(&s, slot)
   } else if not s.belongs[slot].sounds[0] {
-    Stages.begin_sound(&s, slot, 0, Stages.Sound(
-      effect = 0x26, loudest = 0x64, softest = 0x28, flags = 7, group = 1, at = on.at, way = s.pool.actors[slot].way, reach = n8, bow = n0_1,
-    ))
+    Stages.begin_sound(
+      &s,
+      slot,
+      0,
+      Stages.Sound(
+        effect = 0x26,
+        loudest = 0x64,
+        softest = 0x28,
+        flags = 7,
+        group = 1,
+        at = on.at,
+        way = s.pool.actors[slot].way,
+        reach = n8,
+        bow = n0_1,
+      ),
+    )
   }
 }
 
@@ -363,7 +429,12 @@ positional fn burst(s: &Stages.Stage, t: &Turret, slot: u32 in 0..most) {
     let way = Stages.throw_length(&s, out, n3, four)
     let rate = Stages.farther(&s, if is_mega then n8 else n12_8, if is_mega then long_18 else long_12, one)
     let size = Stages.farther(&s, if is_mega then n25_6 else n42_666668, if is_mega then long_3 else long_2, one)
-    let life = Stages.farther(&s, if is_mega then n128 else n213_33333, if is_mega then long_0_5 else Doubles.longer(n0_3), one)
+    let life = Stages.farther(
+      &s,
+      if is_mega then n128 else n213_33333,
+      if is_mega then long_0_5 else Doubles.longer(n0_3),
+      one,
+    )
     Blasts.debris(&s, from, way, rate, size, life)
   }
 }
@@ -391,7 +462,9 @@ export positional fn update(s: &Stages.Stage, b: &Battery, c: &Minds.Council, sl
     is_wreck { }
   }
   if t.make != .launcher { Heads.recover(&t.recoil, s.time) }
-  if Stages.is_near(s, s.pool.actors[slot].on.at) { t.far_for = 0 } else {
+  if Stages.is_near(s, s.pool.actors[slot].on.at) {
+    t.far_for = 0
+  } else {
     t.far_for = min(t.far_for + 1, 21)
     if t.far_for > 20 {
       Stages.destroy(&s, s.pool.actors[slot].id)

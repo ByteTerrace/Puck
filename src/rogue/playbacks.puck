@@ -54,11 +54,28 @@ tick {
     match kind {
       1 {
         let form: Mixers.Form = if w[7] == 0 then .plain else .packed
-        Mixers.put(&board, n, Mixers.Sample(
-          info = w[1], address = w[2], offset = w[3], length = w[4], loop = w[5], loop_length = w[6], form = form,
-        ), w[8] != 0)
+        Mixers.put(
+          &board,
+          n,
+          Mixers.Sample(
+            info = w[1],
+            address = w[2],
+            offset = w[3],
+            length = w[4],
+            loop = w[5],
+            loop_length = w[6],
+            form = form,
+          ),
+          w[8] != 0,
+        )
       }
-      2 { Mixers.set_shape(&board, n, Mixers.Shape(rises = wrap(w[1]), falls = wrap(w[2]), stays = wrap(w[3]), fades = wrap(w[4]))) }
+      2 {
+        Mixers.set_shape(
+          &board,
+          n,
+          Mixers.Shape(rises = wrap(w[1]), falls = wrap(w[2]), stays = wrap(w[3]), fades = wrap(w[4])),
+        )
+      }
       3 { Mixers.release(&board, n, w[1] != 0) }
       4 { Mixers.start(&board, n) }
       5 { Mixers.let_go(&board, n) }
@@ -70,8 +87,9 @@ tick {
       20 {
         // What was said in this block, voice by voice.
         var i: u32 = 0
-        while word_at(said, u64(said_at) * (spoken_size / 4)) == blocks and u64(said_at) * spoken_size < length(said)
-          and i < Mixers.voices_most bound Mixers.voices_most else { } {
+        while word_at(said, u64(said_at) * (spoken_size / 4)) == blocks
+            and u64(said_at) * spoken_size < length(said)
+            and i < Mixers.voices_most bound Mixers.voices_most else { } {
           let from = said[u64(said_at) * spoken_size + 16..][0..1024] else { break }
           for k in 0..512u32 { speech[i].samples[k] = load(i16, from[k * 2..][0..2]) }
           said_at = said_at + 1
@@ -93,7 +111,9 @@ tick {
             wrong = wrong + 1
           }
         }
-        if wrong == 0 { agreed = sat(agreed + 1) } else {
+        if wrong == 0 {
+          agreed = sat(agreed + 1)
+        } else {
           to.write_number(blocks)
           to.write(" ")
           to.write_number(wrong)

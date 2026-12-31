@@ -283,7 +283,9 @@ export struct Stage without == {
 export positional fn slot_of(s: Stage, id: u16) -> u32 in 0..most? { return Actors.slot_of(s.pool, id) }
 export positional fn is_player(s: Stage, id: u16) -> bool { return id == s.player }
 /// Whom an actor follows, or no one once that has gone.
-export positional fn followed(s: Stage, slot: u32 in 0..most) -> u16 { return Actors.followed(s.pool, s.belongs[slot].follows) }
+export positional fn followed(s: Stage, slot: u32 in 0..most) -> u16 {
+  return Actors.followed(s.pool, s.belongs[slot].follows)
+}
 export positional fn follow(s: &Stage, slot: u32 in 0..most, id: u16) {
   s.belongs[slot].follows = Actors.follow(&s.pool, id)
 }
@@ -328,7 +330,10 @@ positional fn put_out(s: &Stage, id: u16) {
 export positional fn end_buzz(s: &Stage, slot: u32 in 0..most, of: u32 in 0..2) {
   let n = s.belongs[slot].buzz
   if n >= 4 { return }
-  note(&s, Sound(does = .stops, place = u16(buzz_places + of * 4 + n), at = nowhere, way = nowhere, reach = zero, bow = zero))
+  note(
+    &s,
+    Sound(does = .stops, place = u16(buzz_places + of * 4 + n), at = nowhere, way = nowhere, reach = zero, bow = zero),
+  )
   let left = s.buzz_left[of]
   if left < 4 {
     s.buzz_free[of][left] = n
@@ -423,11 +428,30 @@ export positional fn is_drawn(s: &Stage, slot: u32 in 0..most, radius: Singles.S
   let n = s.pool.actors[slot].model
   if n >= Rosters.models_most { return false }
   s.bodies[slot].keeps = false
-  return Crafts.is_drawn(&s.crafts[slot], s.library.models[n], s.lens, s.pool.actors[slot].on.at, radius, s.ticks, &s.turns)
+  return Crafts.is_drawn(
+    &s.crafts[slot],
+    s.library.models[n],
+    s.lens,
+    s.pool.actors[slot].on.at,
+    radius,
+    s.ticks,
+    &s.turns,
+  )
 }
 /// Works out the shadow of an actor, if the camera sees it.
 export positional fn shade(s: &Stage, slot: u32 in 0..most) {
-  let _ = Shadows.throw(&s.shadows[slot], s.ground, s.pool.actors[slot].on, true, s.night.sun_from, s.lens, eye_at(s), s.ticks, &s.asked, &s.dice)
+  let _ = Shadows.throw(
+    &s.shadows[slot],
+    s.ground,
+    s.pool.actors[slot].on,
+    true,
+    s.night.sun_from,
+    s.lens,
+    eye_at(s),
+    s.ticks,
+    &s.asked,
+    &s.dice,
+  )
 }
 /// The part of an actor's model with this name, or the first one.
 export positional fn part_of(s: Stage, slot: u32 in 0..most, name: [u8]) -> u32 in 0..Crafts.parts_most {
@@ -445,7 +469,15 @@ export positional fn part_of(s: Stage, slot: u32 in 0..most, name: [u8]) -> u32 
   return 0
 }
 /// Turns a part of an actor's model by so many degrees, and moves it by [by], before that if [is_first].
-export positional fn bend(s: &Stage, slot: u32 in 0..most, part: u32 in 0..Crafts.parts_most, x: Singles.Single?, y: Singles.Single?, by: Frames.Point?, is_first: bool) {
+export positional fn bend(
+  s: &Stage,
+  slot: u32 in 0..most,
+  part: u32 in 0..Crafts.parts_most,
+  x: Singles.Single?,
+  y: Singles.Single?,
+  by: Frames.Point?,
+  is_first: bool,
+) {
   if part == 0 { return }
   let n = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   Crafts.bend(&s.crafts[slot].frames[part], s.library.models[n].joints[part], x, y, by, is_first)
@@ -489,14 +521,24 @@ positional fn side_of(m: Frames.Frame, i: u32 in 0..3) -> Singles.Single {
 export positional fn size_of(s: Stage, slot: u32 in 0..most) -> Frames.Point {
   let n = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   let by = s.library.models[n].high.difference(s.library.models[n].low)
-  return Frames.Point(x = by.x.times(side_of(s.crafts[slot].frames[0], 0)), y = by.y.times(side_of(s.crafts[slot].frames[0], 1)), z = by.z.times(side_of(s.crafts[slot].frames[0], 2)))
+  return Frames.Point(
+    x = by.x.times(side_of(s.crafts[slot].frames[0], 0)),
+    y = by.y.times(side_of(s.crafts[slot].frames[0], 1)),
+    z = by.z.times(side_of(s.crafts[slot].frames[0], 2)),
+  )
 }
 
 // ---- The camera
 
-export positional fn eye_at(s: Stage) -> Frames.Point { return Frames.Point(x = s.eye.m[9], y = s.eye.m[10], z = s.eye.m[11]) }
-export positional fn eye_ahead(s: Stage) -> Frames.Point { return Frames.Point(x = s.eye.m[2], y = s.eye.m[5], z = s.eye.m[8]) }
-export positional fn far_from_eye(s: Stage, at: Frames.Point) -> Singles.Single { return at.difference(eye_at(s)).length_of() }
+export positional fn eye_at(s: Stage) -> Frames.Point {
+  return Frames.Point(x = s.eye.m[9], y = s.eye.m[10], z = s.eye.m[11])
+}
+export positional fn eye_ahead(s: Stage) -> Frames.Point {
+  return Frames.Point(x = s.eye.m[2], y = s.eye.m[5], z = s.eye.m[8])
+}
+export positional fn far_from_eye(s: Stage, at: Frames.Point) -> Singles.Single {
+  return at.difference(eye_at(s)).length_of()
+}
 
 /// Whether something is near enough to the player to be there.
 export positional fn is_near(s: Stage, at: Frames.Point) -> bool {
@@ -529,7 +571,12 @@ export positional fn beyond(s: &Stage, by: Singles.Single, least: [u8]) -> Singl
 }
 
 /// The same with another number for [by], and [times] as much.
-export positional fn farther(s: &Stage, by: Singles.Single, least: Doubles.Double, times: Singles.Single) -> Singles.Single {
+export positional fn farther(
+  s: &Stage,
+  by: Singles.Single,
+  least: Doubles.Double,
+  times: Singles.Single,
+) -> Singles.Single {
   return Doubles.longer(around(&s).over(by).size_of()).plus(least).times(Doubles.longer(times)).shorter()
 }
 
@@ -574,7 +621,12 @@ export positional fn throw_way_up(s: &Stage, cone: i32, first: i32) -> Frames.Po
   return Frames.quat_turned(q, on.up)
 }
 /// A way as long as something between the two.
-export positional fn throw_length(s: &Stage, way: Frames.Point, least: Singles.Single, greatest: Singles.Single) -> Frames.Point {
+export positional fn throw_length(
+  s: &Stage,
+  way: Frames.Point,
+  least: Singles.Single,
+  greatest: Singles.Single,
+) -> Frames.Point {
   let n = Singles.whole(throw(&s) & 0xFFF)
   return way.scaled(n.times(greatest.minus(least)).over(n4095).plus(least))
 }
@@ -588,7 +640,14 @@ export positional fn note(s: &Stage, o: Sound) {
 }
 /// A sound that is heard once, where it is now.
 export positional fn sound_at(
-  s: &Stage, at: Frames.Point, way: Frames.Point, reach: Singles.Single, bow: Singles.Single, effect: u16, loudest: u8, softest: u8,
+  s: &Stage,
+  at: Frames.Point,
+  way: Frames.Point,
+  reach: Singles.Single,
+  bow: Singles.Single,
+  effect: u16,
+  loudest: u8,
+  softest: u8,
 ) {
   note(&s, Sound(effect = effect, loudest = loudest, softest = softest, at = at, way = way, reach = reach, bow = bow))
 }
@@ -605,15 +664,48 @@ export positional fn stop_sound(s: &Stage, slot: u32 in 0..most, which: u32 in 0
   note(&s, Sound(does = .stops, place = u16(slot * 2 + which), at = nowhere, way = nowhere, reach = zero, bow = zero))
 }
 /// Moves the sound of an actor with it.
-export positional fn move_sound(s: &Stage, slot: u32 in 0..most, which: u32 in 0..2, at: Frames.Point, way: Frames.Point, loudest: u8) {
+export positional fn move_sound(
+  s: &Stage,
+  slot: u32 in 0..most,
+  which: u32 in 0..2,
+  at: Frames.Point,
+  way: Frames.Point,
+  loudest: u8,
+) {
   if not s.belongs[slot].sounds[which] { return }
-  note(&s, Sound(does = .moves, place = u16(slot * 2 + which), loudest = loudest, at = at, way = way, reach = zero, bow = zero))
+  note(
+    &s,
+    Sound(
+      does = .moves,
+      place = u16(slot * 2 + which),
+      loudest = loudest,
+      at = at,
+      way = way,
+      reach = zero,
+      bow = zero,
+    ),
+  )
 }
 /// One that is heard wherever one is, like that of a button.
 export positional fn ring(s: &Stage, effect: u16, loudest: u8) {
-  note(&s, Sound(does = .rings, effect = effect, loudest = loudest, at = nowhere, way = nowhere, reach = zero, bow = zero))
+  note(
+    &s,
+    Sound(does = .rings, effect = effect, loudest = loudest, at = nowhere, way = nowhere, reach = zero, bow = zero),
+  )
 }
 /// Has the radio say something. With `flags` it says how it goes before others.
 export positional fn say(s: &Stage, message: u16, loudest: u8, flags: u16) {
-  note(&s, Sound(does = .says, effect = message, loudest = loudest, flags = flags, at = nowhere, way = nowhere, reach = zero, bow = zero))
+  note(
+    &s,
+    Sound(
+      does = .says,
+      effect = message,
+      loudest = loudest,
+      flags = flags,
+      at = nowhere,
+      way = nowhere,
+      reach = zero,
+      bow = zero,
+    ),
+  )
 }

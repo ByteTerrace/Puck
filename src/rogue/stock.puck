@@ -152,7 +152,15 @@ positional fn note_mesh(d: &Draws.Draw, s: Scenes.Scene, m: Crafts.Model, mesh: 
   for i in 0..m.tag_count { if m.tags[i].mesh == mesh { Draws.note_bytes(&d, m.tags[i].name[..]) } }
 }
 
-positional fn note_model(d: &Draws.Draw, b: [u8], n: u32, s: Scenes.Scene, m: Crafts.Model, body: Hulls.Body, shelf: Blueprints.Shelf) {
+positional fn note_model(
+  d: &Draws.Draw,
+  b: [u8],
+  n: u32,
+  s: Scenes.Scene,
+  m: Crafts.Model,
+  body: Hulls.Body,
+  shelf: Blueprints.Shelf,
+) {
   let name = stack([u8; 16])
   let own = Blueprints.name_of(b, n)
   for i in 0..16 { name[i] = own[i] else 0 }
@@ -244,7 +252,14 @@ positional fn note_ground(d: &Draws.Draw, to: &Texts.Writer, level: u32, m: Grou
   end_line(&to, &d, "tiles", level)
 }
 
-positional fn note_night(d: &Draws.Draw, to: &Texts.Writer, level: u32, n: Lights.Night, l: Levels.Light, m: Grounds.Map) {
+positional fn note_night(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  level: u32,
+  n: Lights.Night,
+  l: Levels.Light,
+  m: Grounds.Map,
+) {
   Draws.note_point(&d, n.sky)
   Draws.note_point(&d, l.things)
   if l.has_sun {
@@ -285,7 +300,11 @@ tick {
       let finish = stack(Blueprints.Finish)
       finish.rules = Looks.Rules(number_at(line, 2))
       finish.is_tinted = number_at(line, 3) != 0
-      finish.tint = Frames.Point(x = Singles.Single(bits = number_at(line, 4)), y = Singles.Single(bits = number_at(line, 5)), z = Singles.Single(bits = number_at(line, 6)))
+      finish.tint = Frames.Point(
+        x = Singles.Single(bits = number_at(line, 4)),
+        y = Singles.Single(bits = number_at(line, 5)),
+        z = Singles.Single(bits = number_at(line, 6)),
+      )
       Textures.clear(&textures)
       if let f = Cartridges.find(rom, name[0..long]) {
         let is_read = Cartridges.read(&desk, rom, f, &file)

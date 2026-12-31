@@ -1,5 +1,5 @@
-/// The four layers of clouds that Taloraan has in place of a ground: squares of cloud on a grid that goes along with the
-/// camera. The original has this in `sky_weather.c`.
+/// The four layers of clouds that Taloraan has in place of a ground: squares of cloud on a grid that goes along with
+/// the camera. The original has this in `sky_weather.c`.
 module Clouds
 import Frames
 import Lenses
@@ -93,7 +93,11 @@ export positional fn pass(s: &Sky, middle: Frames.Point, lens: Lenses.Lens, d: &
         if a.cells[cell] == unknown { a.cells[cell] = u8(Sprays.next(&d) % 7) }
         let at = Frames.Point(x = middle.x.minus(a.off_x).plus(across), y = y, z = middle.z.minus(a.off_z).plus(row))
         if Lenses.sees_ball(lens, at, wide).is and s.count < seen_most {
-          s.seen[s.count] = Cloud(which = if l == 3 then wrap(a.cells[cell] + 7) else a.cells[cell], at = at, layer = u8(l))
+          s.seen[s.count] = Cloud(
+            which = if l == 3 then wrap(a.cells[cell] + 7) else a.cells[cell],
+            at = at,
+            layer = u8(l),
+          )
           s.count += 1
           if s.count >= seen_most { break }
         }

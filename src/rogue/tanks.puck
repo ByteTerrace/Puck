@@ -83,10 +83,19 @@ export struct Column { all: [Tank; most] }
 export positional fn begin(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot: u32 in 0..most) {
   let t = &q.all[slot]
   let size = stack(Commons.set_down(&s, slot, "tankdroid", true))
-  t = Tank(size = size, head = Heads.Head(yaw = zero, pitch = zero), high = size.scale.over(n0_075).times(less0_54), parts = [0, 0])
+  t = Tank(
+    size = size,
+    head = Heads.Head(yaw = zero, pitch = zero),
+    high = size.scale.over(n0_075).times(less0_54),
+    parts = [0, 0],
+  )
   let is_empire = Commons.word_of(s, slot, side_at) == 1
   t.ranks = Commons.enlist(
-    &s, slot, if is_empire then .fifth_wanted else .fourth_wanted, if is_empire then .enemies_on_ground else .friends_on_ground, is_empire,
+    &s,
+    slot,
+    if is_empire then .fifth_wanted else .fourth_wanted,
+    if is_empire then .enemies_on_ground else .friends_on_ground,
+    is_empire,
     Commons.word_of(s, slot, is_wanted_at) != 0,
   )
   t.parts[0] = Stages.part_of(s, slot, "toptrns")
@@ -95,13 +104,23 @@ export positional fn begin(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot
   Minds.make(&s, &c, slot, 0)
   let _ = Minds.begin_health(&s, &c, slot)
   Aims.begin_target(
-    &c.all[slot].target, Commons.single_of(s, slot, cone_at + d), Commons.single_of(s, slot, far_at + d), Commons.single_of(s, slot, player_cone_at + d),
-    Commons.single_of(s, slot, player_far_at + d), &s.dice,
+    &c.all[slot].target,
+    Commons.single_of(s, slot, cone_at + d),
+    Commons.single_of(s, slot, far_at + d),
+    Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d),
+    &s.dice,
   )
   for i in 0..2 {
     Aims.begin_gun(
-      &c.all[slot].guns[i], Commons.single_of(s, slot, period_at), Commons.single_of(s, slot, rests_at), Commons.single_of(s, slot, shots_at),
-      Commons.single_of(s, slot, varies_at), ten, n15, zero,
+      &c.all[slot].guns[i],
+      Commons.single_of(s, slot, period_at),
+      Commons.single_of(s, slot, rests_at),
+      Commons.single_of(s, slot, shots_at),
+      Commons.single_of(s, slot, varies_at),
+      ten,
+      n15,
+      zero,
     )
   }
   Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
@@ -111,10 +130,22 @@ export positional fn begin(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot
     Moves.attach(&s, &c, slot, n, Moves.Start(speed = Commons.single_of(s, slot, speed_at + d), leaning = zero), false)
     Moves.set_ways(&c, slot, .tells_speed | .tells_start | .on_ground)
   }
-  Stages.begin_sound(&s, slot, 1, Stages.Sound(
-    effect = 0x3A, loudest = 0x78, softest = 0, flags = 0xF, group = 1, at = s.pool.actors[slot].on.at, way = s.pool.actors[slot].way,
-    reach = n12, bow = n0_5,
-  ))
+  Stages.begin_sound(
+    &s,
+    slot,
+    1,
+    Stages.Sound(
+      effect = 0x3A,
+      loudest = 0x78,
+      softest = 0,
+      flags = 0xF,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = n12,
+      bow = n0_5,
+    ),
+  )
 }
 
 // The tank as its head looks.
@@ -137,20 +168,42 @@ positional fn turn(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 0
       to = to.unit()
     }
   }
-  let far = Heads.turn(&t.head, to, Heads.ahead, zero, Commons.single_of(s, slot, turn_rate_at + s.difficulty * 4).times(s.time.times(n30)))
+  let far = Heads.turn(
+    &t.head,
+    to,
+    Heads.ahead,
+    zero,
+    Commons.single_of(s, slot, turn_rate_at + s.difficulty * 4).times(s.time.times(n30)),
+  )
   if not Heads.is_turning(far) {
     if s.belongs[slot].sounds[0] { Stages.stop_sound(&s, slot, 0) }
     return
   }
   if sees {
     let highest: Singles.Single = n35
-    if t.head.pitch.above(highest) { t.head.pitch = highest } else if t.head.pitch.less(ten.negated()) { t.head.pitch = ten.negated() }
+    if t.head.pitch.above(highest) {
+      t.head.pitch = highest
+    } else if t.head.pitch.less(ten.negated()) {
+      t.head.pitch = ten.negated()
+    }
   }
   if far.above(ten) and not s.belongs[slot].sounds[0] {
-    Stages.begin_sound(&s, slot, 0, Stages.Sound(
-      effect = 0x49, loudest = 0x6E, softest = 0x28, flags = 7, group = 1, at = on.at, way = s.pool.actors[slot].way, reach = n8,
-      bow = n0_1,
-    ))
+    Stages.begin_sound(
+      &s,
+      slot,
+      0,
+      Stages.Sound(
+        effect = 0x49,
+        loudest = 0x6E,
+        softest = 0x28,
+        flags = 7,
+        group = 1,
+        at = on.at,
+        way = s.pool.actors[slot].way,
+        reach = n8,
+        bow = n0_1,
+      ),
+    )
   }
 }
 
@@ -164,9 +217,19 @@ positional fn fire_cannon(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u
   let far = Commons.single_of(s, slot, player_far_at + s.difficulty * 4).plus(ten).times(n0_25)
   let farthest: Singles.Single = n50
   t.recoil.fired = zero
-  let id = Minds.fire(&s, c, slot, Minds.Order(
-    kind = .green, on = on, size = Frames.Point(x = one, y = one, z = n1_5), speed = ten, is_lit = true, far = Minds.room_of(c, slot, 0),
-  ))
+  let id = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .green,
+      on = on,
+      size = Frames.Point(x = one, y = one, z = n1_5),
+      speed = ten,
+      is_lit = true,
+      far = Minds.room_of(c, slot, 0),
+    ),
+  )
   Bolts.stretch(&s, id, if far.above(farthest) then farthest else far, .as_ever)
   Commons.hear(&s, slot, ten, n0_3, 0xC, 0x7D, 0x28)
 }
@@ -176,9 +239,19 @@ positional fn fire_gun(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most
   if not turn.same(zero) { Minds.lead(&s, &c, slot, &on, ten, turn) }
   if not Minds.is_free(s, &c, slot, 1, on) { return }
   let half: Singles.Single = n0_5
-  let _ = Minds.fire(&s, c, slot, Minds.Order(
-    kind = .green, on = on, size = Frames.Point(x = half, y = half, z = n0_9), speed = ten, is_lit = true, far = Minds.room_of(c, slot, 1),
-  ))
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .green,
+      on = on,
+      size = Frames.Point(x = half, y = half, z = n0_9),
+      speed = ten,
+      is_lit = true,
+      far = Minds.room_of(c, slot, 1),
+    ),
+  )
   Commons.hear(&s, slot, ten, n0_1, 0x1C, 0x78, 0x28)
 }
 positional fn shoot(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 0..most) {
@@ -201,10 +274,22 @@ positional fn shoot(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 
 positional fn burst(s: &Stages.Stage, t: Tank, slot: u32 in 0..most) {
   let on = s.pool.actors[slot].on
   let count = Stages.throw(&s) % 2 + 3
-  Commons.scatter(&s, on.at, count, Commons.Pieces(
-    from = t.size.reach.times(n0_5), cone = 90, slow = n3, fast = n4, rate = long_27,
-    size = Commons.long_of("0.6"), size_by = n91_42857, life = Commons.long_of("0.2"), life_by = n320,
-  ))
+  Commons.scatter(
+    &s,
+    on.at,
+    count,
+    Commons.Pieces(
+      from = t.size.reach.times(n0_5),
+      cone = 90,
+      slow = n3,
+      fast = n4,
+      rate = long_27,
+      size = Commons.long_of("0.6"),
+      size_by = n91_42857,
+      life = Commons.long_of("0.2"),
+      life_by = n320,
+    ),
+  )
   let _ = Blasts.cloud(&s, on.at, nothing, one, n0_7, n1_2, n0_5)
   Blasts.mark(&s, on, t.size.scale.times(n8), t.size.scale.times(ten))
   Blasts.explode(&s, on.at, t.size.reach.times(n5))
@@ -232,7 +317,15 @@ export positional fn update(s: &Stages.Stage, q: &Column, c: &Minds.Council, slo
 export positional fn draw(s: &Stages.Stage, q: &Column, slot: u32 in 0..most) {
   let t = &q.all[slot]
   Stages.bend(&s, slot, t.parts[0], none, t.head.yaw, none, false)
-  Stages.bend(&s, slot, t.parts[1], t.head.pitch, none, Frames.Point(x = zero, y = zero, z = t.recoil.now.negated().times(n1_2)), true)
+  Stages.bend(
+    &s,
+    slot,
+    t.parts[1],
+    t.head.pitch,
+    none,
+    Frames.Point(x = zero, y = zero, z = t.recoil.now.negated().times(n1_2)),
+    true,
+  )
   Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x64)
   Stages.stand(&s, slot, Commons.even(t.size.scale))
   let _ = Stages.is_drawn(&s, slot, t.size.reach)

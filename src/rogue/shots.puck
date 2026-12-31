@@ -433,9 +433,8 @@ export positional fn looks(s: Shot, time: Singles.Single) -> bool {
   return s.state & .homes != .none or (age.at_least(s.waits) and s.state & .has_target != .none)
 }
 
-/// The first half of a tick. [which] says where in [bodies] the one of each number stands, and [to] where the target is,
-/// if it is still there. With [Did.meets] the shot does
-/// [Shot.harm] to [Shot.met].
+/// The first half of a tick. [which] says where in [bodies] the one of each number stands, and [to] where the target
+/// is, if it is still there. With [Did.meets] the shot does [Shot.harm] to [Shot.met].
 export positional fn meet(
   s: &Shot,
   m: Grounds.Map,
@@ -461,13 +460,7 @@ export positional fn meet(
 }
 
 /// The second half, unless the shot has ended. [is_stopped] says that what it met has stopped it.
-export positional fn go(
-  s: &Shot,
-  m: Grounds.Map,
-  to: Frames.Point?,
-  is_stopped: bool,
-  time: Singles.Single,
-) {
+export positional fn go(s: &Shot, m: Grounds.Map, to: Frames.Point?, is_stopped: bool, time: Singles.Single) {
   if s.did & .ends != .none { return }
   let under = stack(Grounds.Hit)
   if is_bomb(s.kind) {
@@ -499,8 +492,8 @@ export positional fn go(
     return
   }
   let is_over = s.goes_off and s.age.at_least(s.life)
-  let is_down = is_over or (s.state & .ghost == .none and
-    Grounds.height_at(m, s.on.at.x, s.on.at.z, &under).at_most(s.on.at.y))
+  let is_down = is_over
+      or (s.state & .ghost == .none and Grounds.height_at(m, s.on.at.x, s.on.at.z, &under).at_most(s.on.at.y))
   if is_down {
     s.where = Frames.Point(
       x = s.on.at.x.minus(s.way.x.times(time)),
@@ -528,7 +521,9 @@ export positional fn harm_near(s: Shot, b: Hulls.Body) -> u16? {
 
 /// The most that [ahead] finds.
 export const found_most: u32 = 32
-export struct Found without == { ids: [u16; found_most] keys: [Singles.Single; found_most] count: u32 in 0..=found_most }
+export struct Found without == {
+  ids: [u16; found_most] keys: [Singles.Single; found_most] count: u32 in 0..=found_most
+}
 
 positional fn swap(f: &Found, a: u32 in 0..found_most, b: u32 in 0..found_most) {
   let id = f.ids[a]

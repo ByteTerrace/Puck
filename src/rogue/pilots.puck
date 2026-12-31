@@ -1,6 +1,6 @@
 /// The player's craft as one who is in the level: its flight, its guns, what hangs on it and what follows it, its
-/// cameras, and what is heard of all that. How each of these goes is told in [Flights], [Helms], [Guns], [Launchers] and
-/// [Cameras]. The original has this in the file of each craft and in `craft_common.c`.
+/// cameras, and what is heard of all that. How each of these goes is told in [Flights], [Helms], [Guns], [Launchers]
+/// and [Cameras]. The original has this in the file of each craft and in `craft_common.c`.
 module Pilots
 import Actors
 import Blasts
@@ -91,7 +91,7 @@ export enum Key: u8 {
 export const keys_most: u32 = 18
 /// Which button of the pad stands for which key when nobody has changed that.
 export const usual_keys: [u16; 18] = [
-  0x1000, 0x20, 0x200, 0x8, 0x800, 0x100, 0x400, 0x800, 0x400, 0x2000, 0x2000, 0x10, 0x8000, 0x4000, 0x2, 0x4, 0x10, 0x1,
+  0x1000, 0x20, 0x200, 0x8, 0x800, 0x100, 0x400, 0x800, 0x400, 0x2000, 0x2000, 0x10, 0x8000, 0x4000, 0x2, 0x4, 0x10, 0x1
 ]
 /// How the player wants it, and what a secret word has changed.
 export flags Marks: u32 {
@@ -207,10 +207,24 @@ const speech_of_15: u32 = 15
 const no_line: u16 = 0x28C
 // The lines that are said once: first in all levels but one, and there.
 const lines: [[u16; 2]; 14] = [
-  [0x104, 0x28C], [0x272, 0x28C], [0x134, 0x28C], [0x122, 0x206], [0x123, 0x207], [0x124, 0x208], [0x12B, 0x20F],
-  [0x12E, 0x212], [0x12F, 0x213], [0x12D, 0x211], [0x130, 0x214], [0x131, 0x28C], [0x132, 0x28C], [0x133, 0x28C],
+  [0x104, 0x28C],
+  [0x272, 0x28C],
+  [0x134, 0x28C],
+  [0x122, 0x206],
+  [0x123, 0x207],
+  [0x124, 0x208],
+  [0x12B, 0x20F],
+  [0x12E, 0x212],
+  [0x12F, 0x213],
+  [0x12D, 0x211],
+  [0x130, 0x214],
+  [0x131, 0x28C],
+  [0x132, 0x28C],
+  [0x133, 0x28C],
 ]
-positional fn line(s: Stages.Stage, usual: u16, other: u16) -> u16 { return if s.level == speech_of_15 then other else usual }
+positional fn line(s: Stages.Stage, usual: u16, other: u16) -> u16 {
+  return if s.level == speech_of_15 then other else usual
+}
 
 positional fn say(s: &Stages.Stage, p: &Pilot, what: u16, loudest: u8, flags: u16) {
   Stages.say(&s, what, loudest, flags)
@@ -240,27 +254,43 @@ export positional fn warn(s: &Stages.Stage, p: &Pilot, usual: u16, other: u16, f
 
 const names: [[u8]; 9] = ["xwing", "ywing", "awing", "vwing", "snowspeeder", "falcon", "tie_inter", "t16", "koelsch"]
 const files: [[u8]; 9] = [
-  "pl_crafts/xwing", "pl_crafts/ywing", "pl_crafts/awing", "pl_crafts/vwing", "pl_crafts/snowspeeder", "pl_crafts/falcon",
-  "imp_stuff/tieinter", "pl_crafts/t16", "pl_crafts/koelsch",
+  "pl_crafts/xwing",
+  "pl_crafts/ywing",
+  "pl_crafts/awing",
+  "pl_crafts/vwing",
+  "pl_crafts/snowspeeder",
+  "pl_crafts/falcon",
+  "imp_stuff/tieinter",
+  "pl_crafts/t16",
+  "pl_crafts/koelsch",
 ]
 export positional fn file_of(m: Flights.Make) -> [u8] { return files[u8(m)] }
 
 const setups_at: u32 = 0x80092C68
 const lasers_at: [u32; 9] = [
-  0x800FB320, 0x800FB4A0, 0x800FB3F0, 0x800FB510, 0x800FB230, 0x800FB590, 0x800FB5A0, 0x800FB638, 0x800FB650,
+  0x800FB320, 0x800FB4A0, 0x800FB3F0, 0x800FB510, 0x800FB230, 0x800FB590, 0x800FB5A0, 0x800FB638, 0x800FB650
 ]
 const bands_at: [u32; 9] = [
-  0x800FB3AC, 0x800FB4CC, 0x800FB45C, 0x800FB55C, 0x800FB23C, 0x800FB580, 0x800FB5AC, 0x800FB630, 0x800FB69C,
+  0x800FB3AC, 0x800FB4CC, 0x800FB45C, 0x800FB55C, 0x800FB23C, 0x800FB580, 0x800FB5AC, 0x800FB630, 0x800FB69C
 ]
 const seats_at: [u32; 9] = [0x800FB3B4, 0x800FB4D4, 0x800FB470, 0x800FB564, 0x800FB244, 0, 0x800FB5B4, 0, 0x800FB6A4]
 const spot_names: [[u8]; 5] = ["zt", "zb", "zl", "zr", "zf"]
 
-positional fn single(rom: [u8], at: u32) -> Singles.Single { return Cartridges.single_at(rom, wrap(Cartridges.table_at(at))) }
-positional fn point(rom: [u8], at: u32) -> Frames.Point { return Cartridges.point_at(rom, wrap(Cartridges.table_at(at))) }
+positional fn single(rom: [u8], at: u32) -> Singles.Single {
+  return Cartridges.single_at(rom, wrap(Cartridges.table_at(at)))
+}
+positional fn point(rom: [u8], at: u32) -> Frames.Point {
+  return Cartridges.point_at(rom, wrap(Cartridges.table_at(at)))
+}
 positional fn word(rom: [u8], at: u32) -> u32 { return Cartridges.word_at(rom, Cartridges.table_at(at)) }
 positional fn byte(rom: [u8], at: u32) -> u8 { return rom[Cartridges.table_at(at)] else 0 }
 
-positional fn mount_or_none(s: Stages.Stage, slot: u32 in 0..most, name: [u8], which: u32) -> u32 in 0..=Crafts.mounts_most {
+positional fn mount_or_none(
+  s: Stages.Stage,
+  slot: u32 in 0..most,
+  name: [u8],
+  which: u32,
+) -> u32 in 0..=Crafts.mounts_most {
   let n = Stages.mount_of(s, slot, name, which) else { return Crafts.mounts_most }
   return n
 }
@@ -296,8 +326,15 @@ positional fn read_setups(rom: [u8], make: u8, to: &[Cameras.Setup; 6]) {
 
 // Where the speed, the strength, the most speed and the turn of each second weapon stand, of a plain and a better one.
 const loads_at: [[u32; 4]; 10] = [
-  [0, 0, 0, 0], [0, 0, 0, 0], [0x800FD03C, 0x800FD044, 0, 0], [0, 0x800FD06C, 0x800FD05C, 0x800FD064], [0, 0x800FD09C, 0, 0],
-  [0x800FD04C, 0x800FD054, 0, 0], [0, 0, 0, 0], [0x800FD08C, 0x800FD094, 0, 0], [0, 0x800FD084, 0x800FD074, 0x800FD07C],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0],
+  [0x800FD03C, 0x800FD044, 0, 0],
+  [0, 0x800FD06C, 0x800FD05C, 0x800FD064],
+  [0, 0x800FD09C, 0, 0],
+  [0x800FD04C, 0x800FD054, 0, 0],
+  [0, 0, 0, 0],
+  [0x800FD08C, 0x800FD094, 0, 0],
+  [0, 0x800FD084, 0x800FD074, 0x800FD07C],
   [0, 0, 0, 0],
 ]
 positional fn read_loads(rom: [u8], better: u32, to: &[Launchers.Load; 10]) {
@@ -318,13 +355,24 @@ positional fn name_at(rom: [u8], at: u32) -> [u8] {
 
 // The parts that move on each make.
 const moving: [[[u8]; 6]; 9] = [
-  ["wngrot_a", "wngrot_b", "", "", "", ""], ["tpgn_trn", "", "", "", "", ""],
-  ["f_trns_l", "f_trns_r", "rot_b", "rot_a", "l_gn_trn", "r_gn_trn"], ["f_trns_l", "f_trns_r", "", "", "", ""],
-  ["botrns_l", "botrns_r", "uptrns_l", "uptrns_r", "", ""], ["top_trns", "rohr_t_1", "top_tr_2", "rohr_t_2", "", ""],
-  ["", "", "", "", "", ""], ["", "", "", "", "", ""], ["f_trns_l", "f_trns_r", "", "", "", ""],
+  ["wngrot_a", "wngrot_b", "", "", "", ""],
+  ["tpgn_trn", "", "", "", "", ""],
+  ["f_trns_l", "f_trns_r", "rot_b", "rot_a", "l_gn_trn", "r_gn_trn"],
+  ["f_trns_l", "f_trns_r", "", "", "", ""],
+  ["botrns_l", "botrns_r", "uptrns_l", "uptrns_r", "", ""],
+  ["top_trns", "rohr_t_1", "top_tr_2", "rohr_t_2", "", ""],
+  ["", "", "", "", "", ""],
+  ["", "", "", "", "", ""],
+  ["f_trns_l", "f_trns_r", "", "", "", ""],
 ]
 // Where a part stands on a craft, whatever that itself does.
-positional fn stand_turret(s: Stages.Stage, slot: u32 in 0..most, model: u32 in 0..Rosters.models_most, part: u32 in 0..Crafts.parts_most, to: &Frames.Frame) {
+positional fn stand_turret(
+  s: Stages.Stage,
+  slot: u32 in 0..most,
+  model: u32 in 0..Rosters.models_most,
+  part: u32 in 0..Crafts.parts_most,
+  to: &Frames.Frame,
+) {
   Frames.set_scale(&to, one, one, one)
   var over = s.library.models[model].parts[part].under
   for _ in 0..Crafts.parts_most {
@@ -338,7 +386,9 @@ positional fn read_fittings(rom: [u8], s: Stages.Stage, slot: u32 in 0..most, be
   read_setups(rom, make, &to.setups)
   to.laser = point(rom, lasers_at[make])
   let guns: u32 = match s.make { xwing, tie { 4 } falcon, t16 { 0 } else { 2 } }
-  for i in 0..4u32 { if i < guns { to.seats[i] = point(rom, wrap(seats_at[make] + i * 12)) } else { to.seats[i] = nowhere } }
+  for i in 0..4u32 {
+    if i < guns { to.seats[i] = point(rom, wrap(seats_at[make] + i * 12)) } else { to.seats[i] = nowhere }
+  }
   to.turret_seat = if s.make == .ywing then point(rom, wrap(seats_at[1] + 36)) else nowhere
   to.sight_seat = to.seats[0].z
   to.charge_seat = point(rom, 0x800FD0BC)
@@ -359,9 +409,15 @@ positional fn read_fittings(rom: [u8], s: Stages.Stage, slot: u32 in 0..most, be
   to.cockpit_at = point(rom, wrap(0x800FBC80 + u32(make) * 12)).scaled(to.cockpit_scale)
   let e = wrap(0x800FB6F0 + u32(make) * 24)
   to.engine = Engine(
-    effect = u16(word(rom, e) >> 16), softest = byte(rom, wrap(e + 2)), loudest = byte(rom, wrap(e + 3)), bow = single(rom, wrap(e + 4)),
-    reach = single(rom, wrap(e + 8)), least = single(rom, wrap(e + 12)), greatest = single(rom, wrap(e + 16)),
-    by_speed = u16(word(rom, wrap(e + 20)) >> 16), by_climb = u16(word(rom, wrap(e + 20)) & 0xFFFF),
+    effect = u16(word(rom, e) >> 16),
+    softest = byte(rom, wrap(e + 2)),
+    loudest = byte(rom, wrap(e + 3)),
+    bow = single(rom, wrap(e + 4)),
+    reach = single(rom, wrap(e + 8)),
+    least = single(rom, wrap(e + 12)),
+    greatest = single(rom, wrap(e + 16)),
+    by_speed = u16(word(rom, wrap(e + 20)) >> 16),
+    by_climb = u16(word(rom, wrap(e + 20)) & 0xFFFF),
   )
   for i in 0..5 { to.spots[i] = mount_or_none(s, slot, spot_names[i], 0) }
   let gun: [u8] = match s.make { xwing { "a" } ywing { "a" } awing { "a" } speeder { "ab" } else { "a_b" } }
@@ -428,7 +484,9 @@ positional fn take_bounds(s: Stages.Stage, start: u32?, to: &Flights.Bounds) {
   to.least_z = s.ground.least_z.plus(margin)
   to.greatest_z = s.ground.greatest_z.minus(margin)
   to.middle = Frames.Point(
-    x = s.ground.least_x.plus(s.ground.greatest_x.minus(s.ground.least_x).times(half)), y = zero, z = s.ground.least_z.plus(s.ground.greatest_z.minus(s.ground.least_z).times(half)),
+    x = s.ground.least_x.plus(s.ground.greatest_x.minus(s.ground.least_x).times(half)),
+    y = zero,
+    z = s.ground.least_z.plus(s.ground.greatest_z.minus(s.ground.least_z).times(half)),
   )
   to.is_space = s.level == 10
   to.heals = s.difficulty != 3
@@ -464,7 +522,9 @@ positional fn place_at_start(s: Stages.Stage, p: &Pilot, comes_back: bool) {
 
 // ---- What others see of it
 
-positional fn scale_of(s: Stages.Stage) -> Singles.Single { return Singles.of(if s.make == .falcon then "0.021875" else "0.0125") }
+positional fn scale_of(s: Stages.Stage) -> Singles.Single {
+  return Singles.of(if s.make == .falcon then "0.021875" else "0.0125")
+}
 // Puts the model where the craft is. Its frame is not made anew from the pose, since the original has both.
 positional fn show(s: &Stages.Stage, p: Pilot) {
   let slot = Stages.slot_of(s, p.id) else { return }
@@ -491,8 +551,13 @@ positional fn wishes_of(m: Marks) -> Flights.Wishes {
 }
 positional fn stick_of(s: Stages.Stage, pad: Pad) -> Flights.Stick {
   return Flights.Stick(
-    x = pad.x, y = pad.y, rolls = is_on(pad, .rolls), holds = is_on(pad, .holds), wishes = wishes_of(pad.marks),
-    is_close = s.sight == .behind or s.sight == .inside, is_inside = s.sight == .inside,
+    x = pad.x,
+    y = pad.y,
+    rolls = is_on(pad, .rolls),
+    holds = is_on(pad, .holds),
+    wishes = wishes_of(pad.marks),
+    is_close = s.sight == .behind or s.sight == .inside,
+    is_inside = s.sight == .inside,
   )
 }
 positional fn watch(s: Stages.Stage, p: &Pilot, pad: Pad) {
@@ -565,7 +630,8 @@ export positional fn begin(rom: [u8], s: &Stages.Stage, p: &Pilot, scene: Scenes
   watch(s, &p, pad)
   p.cams.chosen = 2
   p.cams.limits = Cameras.Limits(
-    yaw = single(rom, wrap(0x800FBD34 + u32(u8(s.make)) * 12)), least = single(rom, wrap(0x800FBD38 + u32(u8(s.make)) * 12)),
+    yaw = single(rom, wrap(0x800FBD34 + u32(u8(s.make)) * 12)),
+    least = single(rom, wrap(0x800FBD38 + u32(u8(s.make)) * 12)),
     most = single(rom, wrap(0x800FBD3C + u32(u8(s.make)) * 12)),
   )
   Cameras.begin(&p.cams, p.has.setups, p.watched, s.ground)
@@ -587,9 +653,21 @@ export positional fn begin(rom: [u8], s: &Stages.Stage, p: &Pilot, scene: Scenes
   p.engine = s.pool.actors[engine].id
   Stages.follow(&s, engine, id)
   let e = &p.has.engine
-  Stages.begin_sound(&s, engine, 0, Stages.Sound(
-    effect = e.effect, loudest = e.loudest, softest = e.softest, flags = 0xF, at = p.f.on.at, way = p.f.way, reach = e.reach, bow = e.bow,
-  ))
+  Stages.begin_sound(
+    &s,
+    engine,
+    0,
+    Stages.Sound(
+      effect = e.effect,
+      loudest = e.loudest,
+      softest = e.softest,
+      flags = 0xF,
+      at = p.f.on.at,
+      way = p.f.way,
+      reach = e.reach,
+      bow = e.bow,
+    ),
+  )
   Stages.join(&s, engine, .engines)
   let glass = Stages.make(&s, .glass, .small, 100) else { return false }
   p.glass = s.pool.actors[glass].id
@@ -657,7 +735,15 @@ export positional fn begin_again(s: &Stages.Stage, p: &Pilot, pad: &Pad) {
 positional fn set_part(s: &Stages.Stage, slot: u32 in 0..most, part: u32 in 0..Crafts.parts_most, m: Frames.Frame) {
   s.crafts[slot].frames[part] = m
 }
-positional fn bend(s: &Stages.Stage, p: Pilot, slot: u32 in 0..most, i: u32 in 0..6, x: Singles.Single?, y: Singles.Single?, is_first: bool) {
+positional fn bend(
+  s: &Stages.Stage,
+  p: Pilot,
+  slot: u32 in 0..most,
+  i: u32 in 0..6,
+  x: Singles.Single?,
+  y: Singles.Single?,
+  is_first: bool,
+) {
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   let part = p.has.parts[i]
   if part == 0 { return }
@@ -672,7 +758,15 @@ positional fn move_parts(s: &Stages.Stage, p: Pilot, slot: u32 in 0..most) {
         let part = p.has.parts[i]
         if part == 0 { continue }
         let m = stack(Frames.Frame)
-        Frames.set_euler(&m, Frames.Point(x = s.crafts[slot].frames[part].m[9], y = s.crafts[slot].frames[part].m[10], z = s.crafts[slot].frames[part].m[11]), Frames.Point(x = zero, y = zero, z = p.h.parts[i]))
+        Frames.set_euler(
+          &m,
+          Frames.Point(
+            x = s.crafts[slot].frames[part].m[9],
+            y = s.crafts[slot].frames[part].m[10],
+            z = s.crafts[slot].frames[part].m[11],
+          ),
+          Frames.Point(x = zero, y = zero, z = p.h.parts[i]),
+        )
         set_part(&s, slot, part, m)
       }
     }
@@ -694,7 +788,12 @@ positional fn move_turrets(s: &Stages.Stage, p: Pilot, slot: u32 in 0..most) {
   }
 }
 
-positional fn mounted_or(s: Stages.Stage, slot: u32 in 0..most, mount: u32 in 0..=Crafts.mounts_most, on: Poses.Pose) -> Poses.Pose {
+positional fn mounted_or(
+  s: Stages.Stage,
+  slot: u32 in 0..most,
+  mount: u32 in 0..=Crafts.mounts_most,
+  on: Poses.Pose,
+) -> Poses.Pose {
   return if mount < Crafts.mounts_most then Stages.mounted(s, slot, mount) else on
 }
 
@@ -803,7 +902,10 @@ positional fn begin_fall(s: &Stages.Stage, p: &Pilot) {
 }
 
 // What the crew says of a hit.
-const hit_lines: [[u16; 6]; 2] = [[0x10F, 0x110, 0x111, 0x113, 0x114, 0x115], [0x1E4, 0x1F7, 0x1E8, 0x221, 0x1EE, 0x222]]
+const hit_lines: [[u16; 6]; 2] = [
+  [0x10F, 0x110, 0x111, 0x113, 0x114, 0x115],
+  [0x1E4, 0x1F7, 0x1E8, 0x221, 0x1EE, 0x222],
+]
 positional fn sixty_fourth(s: &Stages.Stage) -> Singles.Single {
   return Singles.whole(Stages.throw(&s) & 0x3F).times(n0_015625)
 }
@@ -819,8 +921,7 @@ positional fn speak_of_hit(s: &Stages.Stage, p: &Pilot) {
   let has_shields = s.make == .xwing or s.make == .ywing or s.make == .naboo
   if not has_shields or not p.f.shields {
     p.last_line = what
-  } else if sixty_fourth(&s).less(fifth) and p.last_line != 0x112
-      and p.f.health.over(p.f.traits.health).above(n0_25) {
+  } else if sixty_fourth(&s).less(fifth) and p.last_line != 0x112 and p.f.health.over(p.f.traits.health).above(n0_25) {
     what = 0x112
     p.last_line = what
   } else if sixty_fourth(&s).less(tenth) {
@@ -869,11 +970,18 @@ positional fn speak_of_shields(s: &Stages.Stage, p: &Pilot) {
 
 /// The craft is hit. It answers that this stops what has hit it.
 export positional fn hit(s: &Stages.Stage, p: &Pilot, by: Stages.Blow, pad: Pad) -> bool {
-  let hurts = pad.marks & .unharmed == .none and p.f.state & (.falls | .lies | .gone | .fresh) == .none and not s.is_over
+  let hurts = pad.marks & .unharmed == .none
+      and p.f.state & (.falls | .lies | .gone | .fresh) == .none
+      and not s.is_over
   if hurts {
     if by.has_place {
       Stages.sound_at(&s, p.f.on.at, p.f.way, far_24, n0_6, 0x1A, 0x7F, 0x5A)
-      let size = Singles.of(match s.make { xwing, awing, naboo { "0.2" } vwing, speeder, tie { "0.3" } ywing, t16 { "0.55" } falcon { "0.8" } })
+      let size = Singles.of(match s.make {
+        xwing, awing, naboo { "0.2" }
+        vwing, speeder, tie { "0.3" }
+        ywing, t16 { "0.55" }
+        falcon { "0.8" }
+      })
       let at = by.at.difference(by.normal.scaled(less0_1))
       match by.kind {
         missile, chaser, torpedo { Blasts.explode(&s, at, size.times(n0_6)) }
@@ -969,11 +1077,21 @@ const stir_wide: [[u8]; 9] = ["0.4", "0.4", "0.2", "0.4", "-0.2", "1", "0.2", "0
 const stir_drops: [[u8]; 9] = ["0.7", "0.7", "0.7", "0.7", "0.2", "1.8", "0.5", "1", "0.2"]
 positional fn stir(s: &Stages.Stage, p: Pilot, on: Poses.Pose, way: Frames.Point) {
   let is_low = s.make == .speeder
-  Blasts.stir(&s, p.id, on, way, Blasts.Wash(
-    size = Singles.of(stir_wide[u8(s.make)]), first_angle = Singles.of(if is_low then "4" else "10"),
-    second_angle = Singles.of(if is_low then "-85" else "60"), long = Singles.of(if is_low then "0.05" else "0.2"),
-    life = Singles.of(if is_low then "0.2" else "0.5"), offset = nowhere, drops = Singles.of(stir_drops[u8(s.make)]),
-  ))
+  Blasts.stir(
+    &s,
+    p.id,
+    on,
+    way,
+    Blasts.Wash(
+      size = Singles.of(stir_wide[u8(s.make)]),
+      first_angle = Singles.of(if is_low then "4" else "10"),
+      second_angle = Singles.of(if is_low then "-85" else "60"),
+      long = Singles.of(if is_low then "0.05" else "0.2"),
+      life = Singles.of(if is_low then "0.2" else "0.5"),
+      offset = nowhere,
+      drops = Singles.of(stir_drops[u8(s.make)]),
+    ),
+  )
 }
 
 /// What a tick of the craft leaves to those that it has touched.
@@ -1004,10 +1122,21 @@ export positional fn begin_flight(s: &Stages.Stage, p: &Pilot, pad: Pad, to: &St
   if did & .flies_on != .none { Zones.pass(s.things[..], &s.mission, &s.zones, p.f.heads_for) }
   if did & .stirs_dust != .none and s.sight != .inside { stir(&s, p, on, way) }
   if did & .begins_to_scrape != .none {
-    Stages.begin_sound(&s, slot, 0, Stages.Sound(
-      effect = if Stages.is_wet(s, on.at) then 126 else 125, loudest = 125, softest = 80, flags = 15, at = on.at, way = way,
-      reach = n18, bow = n0_6,
-    ))
+    Stages.begin_sound(
+      &s,
+      slot,
+      0,
+      Stages.Sound(
+        effect = if Stages.is_wet(s, on.at) then 126 else 125,
+        loudest = 125,
+        softest = 80,
+        flags = 15,
+        at = on.at,
+        way = way,
+        reach = n18,
+        bow = n0_6,
+      ),
+    )
   }
   if did & .ends_scraping != .none { Stages.stop_sound(&s, slot, 0) }
   if did & .strikes != .none {
@@ -1068,11 +1197,22 @@ positional fn hear_guns(s: &Stages.Stage, p: &Pilot, v: Guns.Volley) {
   match s.make {
     xwing {
       let is_one = v.count == 1
-      Stages.sound_at(&s, if is_one then last else on, way, twenty, fifth, if is_one then 1 else if v.count == 2 then 2 else 3, 0x5A, 0x28)
+      Stages.sound_at(
+        &s,
+        if is_one then last else on,
+        way,
+        twenty,
+        fifth,
+        if is_one then 1 else if v.count == 2 then 2 else 3,
+        0x5A,
+        0x28,
+      )
     }
     ywing, vwing { Stages.sound_at(&s, last, way, twenty, fifth, 1, 0x5A, 0x28) }
     awing { for i in 0..v.count { Stages.sound_at(&s, v.shots[i].on.at, way, twenty, fifth, 1, 0x5A, 0x28) } }
-    speeder { Stages.sound_at(&s, v.shots[1].on.at.sum(v.shots[0].on.at).scaled(half), way, twenty, fifth, 1, 0x5A, 0x28) }
+    speeder {
+      Stages.sound_at(&s, v.shots[1].on.at.sum(v.shots[0].on.at).scaled(half), way, twenty, fifth, 1, 0x5A, 0x28)
+    }
     falcon {
       Stages.sound_at(&s, last, way, twenty, fifth, 0x2E, 0x6E, 0x3C)
       let _ = say_once(&s, &p, 0x133, no_line, 9)
@@ -1108,12 +1248,26 @@ positional fn second_weapon(s: &Stages.Stage, p: &Pilot, pad: Pad, i: u32 in 0..
   }
   if Launchers.way_of(l.kind) == .grows {
     if was == .rests and l.state == .opens {
-      Stages.begin_sound(&s, slot, 1, Stages.Sound(
-        effect = 0x39, loudest = 0x64, softest = 0x3C, flags = 7, at = p.f.on.at, way = p.f.way, reach = n18, bow = fifth,
-      ))
+      Stages.begin_sound(
+        &s,
+        slot,
+        1,
+        Stages.Sound(
+          effect = 0x39,
+          loudest = 0x64,
+          softest = 0x3C,
+          flags = 7,
+          at = p.f.on.at,
+          way = p.f.way,
+          reach = n18,
+          bow = fifth,
+        ),
+      )
       p.is_charging[i] = true
     } else if was == .opens {
-      if l.state == .opens { Stages.move_sound(&s, slot, 1, p.f.on.at, p.f.way, 0x64) } else {
+      if l.state == .opens {
+        Stages.move_sound(&s, slot, 1, p.f.on.at, p.f.way, 0x64)
+      } else {
         Stages.stop_sound(&s, slot, 1)
         p.is_charging[i] = false
       }
@@ -1130,13 +1284,32 @@ positional fn second_weapon(s: &Stages.Stage, p: &Pilot, pad: Pad, i: u32 in 0..
   let o = stack(Shots.Order)
   let aim = stack(Shots.Aim)
   let homes = Launchers.load(&l, p.f, on, p.has.loads, seat, &o, &aim)
-  let id = Bolts.fire(&s, Bolts.Order(
-    kind = o.kind, owner = p.id, on = o.on, way = o.way, speed = o.speed, size = o.size, strength = o.strength, is_lit = o.is_lit,
-  ))
+  let id = Bolts.fire(
+    &s,
+    Bolts.Order(
+      kind = o.kind,
+      owner = p.id,
+      on = o.on,
+      way = o.way,
+      speed = o.speed,
+      size = o.size,
+      strength = o.strength,
+      is_lit = o.is_lit,
+    ),
+  )
   if homes { Bolts.aim_missile(&s, id, target, aim) }
   let is_ion = Launchers.way_of(l.kind) == .grows
   let effect: u16 = if is_ion then 0x33 else if l.kind == .bomb then 0x46 else 0x45
-  Stages.sound_at(&s, p.f.on.at, p.f.way, if is_ion then twenty else n18, fifth, effect, 0x78, if is_ion then 0x3C else 0)
+  Stages.sound_at(
+    &s,
+    p.f.on.at,
+    p.f.way,
+    if is_ion then twenty else n18,
+    fifth,
+    effect,
+    0x78,
+    if is_ion then 0x3C else 0,
+  )
   if uses_other { p.second_gun = p.second_gun ^ 1 }
   if s.make == .ywing and i == 0 and s.sight == .inside { p.looks_down_for = n2 }
 }
@@ -1208,7 +1381,9 @@ export positional fn arm(s: &Stages.Stage, p: &Pilot, pad: Pad) {
     for i in 0..2 {
       kit.bases[i] = p.has.bases[i]
       let part = p.has.parts[i * 2]
-      kit.pivots[i] = if s.library.models[model].joints[part].has & .pivot != .none then s.library.models[model].joints[part].pivot else nowhere
+      kit.pivots[i] = if s.library.models[model].joints[part].has & .pivot != .none
+          then s.library.models[model].joints[part].pivot
+          else nowhere
     }
   }
   kit.shown = s.crafts[slot].frames[0]
@@ -1225,10 +1400,19 @@ export positional fn arm(s: &Stages.Stage, p: &Pilot, pad: Pad) {
   for i in 0..v.count {
     let shot = &v.shots[i]
     let is_burst = s.make == .vwing and mode == 1
-    let id = Bolts.fire(&s, Bolts.Order(
-      kind = if shot.is_green then .green else .laser, owner = p.id, on = shot.on, way = nowhere, speed = shot.speed, size = p.has.laser,
-      strength = p.strength, is_lit = not is_burst or (u32(fired) + i) % 6 == 0,
-    ))
+    let id = Bolts.fire(
+      &s,
+      Bolts.Order(
+        kind = if shot.is_green then .green else .laser,
+        owner = p.id,
+        on = shot.on,
+        way = nowhere,
+        speed = shot.speed,
+        size = p.has.laser,
+        strength = p.strength,
+        is_lit = not is_burst or (u32(fired) + i) % 6 == 0,
+      ),
+    )
     if s.make == .t16 { Bolts.strengthen(&s, id, shot.strength) }
   }
   hear_guns(&s, &p, v)
@@ -1245,7 +1429,9 @@ export positional fn arm(s: &Stages.Stage, p: &Pilot, pad: Pad) {
       let _ = say_once(&s, &p, 0x12E, 0x212, 1)
       let _ = say_once(&s, &p, 0x12F, 0x213, 1)
     }
-    if mode == 1 and is_on(pad, .fires) and not is_pausing and v.count == 0 and p.guns.is_hot { let _ = say_once(&s, &p, 0x12D, 0x211, 1) }
+    if mode == 1 and is_on(pad, .fires) and not is_pausing and v.count == 0 and p.guns.is_hot {
+      let _ = say_once(&s, &p, 0x12D, 0x211, 1)
+    }
     if is_on(pad, .changes) and not is_pausing and p.guns.mode == 1 { warn(&s, &p, 0x12C, 0x210, 9) }
   }
   if goes_on and flies {
@@ -1327,7 +1513,13 @@ export positional fn pitch_of(p: Pilot) -> u16 {
 
 // Has the stage see what the camera sees.
 positional fn see(s: &Stages.Stage, p: Pilot) {
-  s.sight = match p.cams.all[p.cams.now].mode { free { .free } near { .near } behind { .behind } inside { .inside } circles { .circles } }
+  s.sight = match p.cams.all[p.cams.now].mode {
+    free { .free }
+    near { .near }
+    behind { .behind }
+    inside { .inside }
+    circles { .circles }
+  }
   s.is_watched = p.cams.now >= 4 or p.cams.all[p.cams.now].state & .apart != .none
 }
 /// Goes to the camera that the player asks for, and lets a tick pass for all of them.
@@ -1336,9 +1528,17 @@ export positional fn look(s: &Stages.Stage, p: &Pilot, pad: Pad) {
   let is_flying = p.f.state & .flies != .none and p.f.state & .turns_back == .none
   if is_flying {
     var b: Cameras.Button = .none
-    if is_on(pad, .outside) { b = .outside } else if is_on(pad, .next_view) { b = .next } else if is_on(pad, .first_view) {
+    if is_on(pad, .outside) {
+      b = .outside
+    } else if is_on(pad, .next_view) {
+      b = .next
+    } else if is_on(pad, .first_view) {
       b = .first
-    } else if is_on(pad, .second_view) { b = .second } else if is_on(pad, .third_view) { b = .third }
+    } else if is_on(pad, .second_view) {
+      b = .second
+    } else if is_on(pad, .third_view) {
+      b = .third
+    }
     Cameras.press(&p.cams, p.watched, s.ground, b, s.level == 20)
   }
   let all = stack(Around)
@@ -1356,7 +1556,18 @@ export positional fn draw(s: &Stages.Stage, p: &Pilot, slot: u32 in 0..most) {
     s.bodies[slot].keeps = false
     if p.f.state & .hidden != .none { return }
     if s.sight != .inside and p.f.state & .no_shadow == .none {
-      let _ = Shadows.throw(&p.shadow, s.ground, p.f.on, true, s.night.sun_from, s.lens, Stages.eye_at(s), s.ticks, &s.asked, &s.dice)
+      let _ = Shadows.throw(
+        &p.shadow,
+        s.ground,
+        p.f.on,
+        true,
+        s.night.sun_from,
+        s.lens,
+        Stages.eye_at(s),
+        s.ticks,
+        &s.asked,
+        &s.dice,
+      )
     }
     for i in 0..2 {
       let is_there = Launchers.locked_place(&p.launchers[i], s.lens.eye, s.lens.degrees) != none

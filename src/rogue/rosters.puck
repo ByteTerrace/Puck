@@ -79,7 +79,9 @@ export positional fn read_pair(rom: [u8], path: [u8], finish: Blueprints.Finish,
     let own = l.count
     if own >= models_most { return false }
     Blueprints.letters(b, wrap(8 + i * 0x74), &l.names[own])
-    if not Blueprints.read_model(b, i, &w.scene, &w.shelf, first, finish, &l.models[own], &l.bodies[own]) { return false }
+    if not Blueprints.read_model(b, i, &w.scene, &w.shelf, first, finish, &l.models[own], &l.bodies[own]) {
+      return false
+    }
     l.count = own + 1
   }
   return length(b) != 0
@@ -117,7 +119,9 @@ export positional fn kind_of(kind: u32, level: u32, record: [u8]) -> Kind {
     0x25 { a_kind("imp_stuff/tankdroid", "tankdroid", .sized) }
     0x27 { wingman_of(Cartridges.word_at(record, 0x8C)) }
     0x28 {
-      let path: [u8] = if level == 4 then "imp_stuff/g5turret" else if level == 17 then "imp_stuff/dsturret" else "imp_stuff/megaturret"
+      let path: [u8] = if level == 4 then "imp_stuff/g5turret"
+          else if level == 17 then "imp_stuff/dsturret"
+          else "imp_stuff/megaturret"
       a_kind(path, "megaturret", .turned)
     }
     0x29 { a_kind("imp_stuff/tie_d", "tie_d", .turned) }
@@ -233,7 +237,9 @@ export positional fn stock(
 export const distances_at: u32 = 0x80092D80
 export positional fn read_distances(rom: [u8], l: &Library) {
   for i in 0..l.count {
-    for k in 0..Crafts.levels_most { l.models[i].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4)) }
+    for k in 0..Crafts.levels_most {
+      l.models[i].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4))
+    }
   }
 }
 
@@ -288,7 +294,11 @@ export positional fn read_actors(things: [u8], level: u32, l: Library, r: &Roste
       let share = one.over(l.models[model].radius)
       a.scale = Frames.Point(x = share.times(a.scale.x), y = share.times(a.scale.y), z = share.times(a.scale.z))
     }
-    if own.way == .posed { Poses.write_frame(a.on, a.scale, &a.frame) } else { turn_frame(&a.frame, a.scale, angles, a.on.at) }
+    if own.way == .posed {
+      Poses.write_frame(a.on, a.scale, &a.frame)
+    } else {
+      turn_frame(&a.frame, a.scale, angles, a.on.at)
+    }
     var most = a.scale.x
     if a.scale.y.above(most) { most = a.scale.y }
     if a.scale.z.above(most) { most = a.scale.z }

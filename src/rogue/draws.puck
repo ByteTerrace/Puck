@@ -43,7 +43,9 @@ export positional fn fold(d: &Draw, to: &Texts.Writer, w: u32) {
 export positional fn note(d: &Draw, w: u32) {
   for i in 0..4 { d.digest = wrap((d.digest ^ ((w >> (i * 8)) & 255)) * 16777619) }
 }
-export positional fn note_single(d: &Draw, x: Singles.Single) { note(&d, if x.is_none() then Singles.nothing.bits else x.bits) }
+export positional fn note_single(d: &Draw, x: Singles.Single) {
+  note(&d, if x.is_none() then Singles.nothing.bits else x.bits)
+}
 export positional fn note_point(d: &Draw, p: Frames.Point) {
   note_single(&d, p.x)
   note_single(&d, p.y)

@@ -2,8 +2,8 @@
 /// seen through, by texture, then the rest from far to near. The original has this in `dl_renderer.c` and
 /// `coldtbl_tex.c`, and the light on corners in assembly.
 ///
-/// Things stand on [Node]s, which hang on each other. [draw] goes through them and leaves a list of [Pass]es, each a run
-/// of [Drawn] things in one frame. A mesh that stands at many places is lit and sorted once, for the first of them.
+/// Things stand on [Node]s, which hang on each other. [draw] goes through them and leaves a list of [Pass]es, each a
+/// run of [Drawn] things in one frame. A mesh that stands at many places is lit and sorted once, for the first of them.
 module Scenes
 import Frames
 import Lenses
@@ -150,7 +150,9 @@ export struct Drawn {
 export struct Pass { first: u32 count: u32 frame: u16 }
 
 /// The light that a normal has, from lamps, from everywhere and of what glints.
-export struct Kept without == { stamp: u32 normal: u16 sharp: u8 lit: Frames.Point soft: Frames.Point shine: Frames.Point }
+export struct Kept without == {
+  stamp: u32 normal: u16 sharp: u8 lit: Frames.Point soft: Frames.Point shine: Frames.Point
+}
 /// A lamp in the frame of what is drawn.
 export struct Bright without == { at: Frames.Point ahead: Frames.Point wide: Singles.Single }
 /// Where a mesh stands in what is drawn.
@@ -519,7 +521,13 @@ positional fn shaded(p: &Picture, s: Scene, m: Mesh, f: Face, i: u32 in 0..4, st
       | byte(ink, 16, k.lit.z.times(lit).plus(k.soft.z.times(soft)), k.shine.z, shine)
       | (ink & 0xFF000000)
 }
-positional fn byte(ink: u32, at: u32 in 0..24, light: Singles.Single, glint: Singles.Single, shine: Singles.Single) -> u32 {
+positional fn byte(
+  ink: u32,
+  at: u32 in 0..24,
+  light: Singles.Single,
+  glint: Singles.Single,
+  shine: Singles.Single,
+) -> u32 {
   let most: Singles.Single = n255
   var c = Singles.whole(i32((ink >> at) & 255))
   if light.at_most(one) { c = c.times(light) }

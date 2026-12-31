@@ -138,7 +138,9 @@ positional fn read_pages(bank: Banks.Bank, at: u32, to: &[u8; 128]) {
   }
 }
 // What a page says: the instrument, how much it matters, and how many voices it may have.
-positional fn page_at(bank: Banks.Bank, pages: u32, n: u32) -> u32 { return Cartridges.word_at(bank.project, wrap(pages + n * 8)) }
+positional fn page_at(bank: Banks.Bank, pages: u32, n: u32) -> u32 {
+  return Cartridges.word_at(bank.project, wrap(pages + n * 8))
+}
 positional fn set_program(q: &Sequence, bank: Banks.Bank, program: u32, channel: u32) {
   let is_drums = channel == drum_channel
   let page = (if is_drums then q.drum_of[program & 127] else q.page_of[program & 127])
@@ -159,7 +161,14 @@ export struct Opening {
 }
 /// Begins a song of a group. Gives the number that it is known by, or [Instruments.no_note] if it isn't there or 8
 /// others are.
-export positional fn play(s: &Player, band: &Instruments.Band, bank: Banks.Bank, group: u32, song: u32, how: Opening) -> u32 {
+export positional fn play(
+  s: &Player,
+  band: &Instruments.Band,
+  bank: Banks.Bank,
+  group: u32,
+  song: u32,
+  how: Opening,
+) -> u32 {
   let setup = Banks.setup_of(bank, group, song) else { return no_song }
   let base = Banks.song_at(bank, song) else { return no_song }
   var n: u32 in 0..=most = 0
@@ -179,7 +188,10 @@ export positional fn play(s: &Player, band: &Instruments.Band, bank: Banks.Bank,
   q.tempo = Cartridges.word_at(bank.songs, wrap(base + 16))
   Instruments.set_tempo(&band, n, q.tempo)
   let master = Cartridges.word_at(bank.songs, wrap(base + 12))
-  q.master = Track(base = if master == 0 then 0 else wrap(base + master), at = if master == 0 then 0 else wrap(base + master))
+  q.master = Track(
+    base = if master == 0 then 0 else wrap(base + master),
+    at = if master == 0 then 0 else wrap(base + master),
+  )
   q.ends = false
   let table = wrap(base + Cartridges.word_at(bank.songs, base))
   for i in 0..tracks {
@@ -203,7 +215,9 @@ export positional fn play(s: &Player, band: &Instruments.Band, bank: Banks.Bank,
     let page = if is_drums then q.drum_of[i & 127] else q.page_of[i & 127]
     if page == 0xFF { continue }
     let pages = if is_drums then setup.drums else setup.pages
-    if let place = &q.programs[Cartridges.byte_at(bank.project, wrap(pages + page * 8 + 4))] { place = page_at(bank, pages, page) }
+    if let place = &q.programs[Cartridges.byte_at(bank.project, wrap(pages + page * 8 + 4))] {
+      place = page_at(bank, pages, page)
+    }
   }
   for i in 0..16 {
     let at = wrap(setup.channels + i * 8)
@@ -282,7 +296,9 @@ positional fn end_notes(s: &Player, band: &Instruments.Band, board: &Mixers.Boar
 export positional fn pause(s: &Player, band: &Instruments.Band, board: &Mixers.Board, id: u32) {
   let n = seat_of(s, id) else { return }
   if not s.sequences[n].runs { return }
-  if id & comes_later == 0 { end_notes(&s, &band, &board, n) } else {
+  if id & comes_later == 0 {
+    end_notes(&s, &band, &board, n)
+  } else {
     s.sequences[n].crossing.ways = s.sequences[n].crossing.ways | holds_next
   }
 }
@@ -300,7 +316,9 @@ export positional fn stop_all(s: &Player, band: &Instruments.Band, board: &Mixer
 }
 export positional fn resume(s: &Player, id: u32) {
   let n = seat_of(s, id) else { return }
-  if id & comes_later == 0 { s.sequences[n].runs = true } else {
+  if id & comes_later == 0 {
+    s.sequences[n].runs = true
+  } else {
     s.sequences[n].crossing.ways = s.sequences[n].crossing.ways & ~holds_next
   }
 }
@@ -321,7 +339,9 @@ export positional fn mute(s: &Player, id: u32, low: u32, high: u32) {
 export positional fn set_speed(s: &Player, id: u32, speed: u32 in 0..=65535) {
   let n = seat_of(s, id) else { return }
   let q = &s.sequences[n]
-  if id & comes_later == 0 { q.speed = speed } else {
+  if id & comes_later == 0 {
+    q.speed = speed
+  } else {
     q.crossing.speed = speed
     q.crossing.ways = q.crossing.ways | has_speed
   }
@@ -333,7 +353,14 @@ export positional fn set_loop(s: &Player, id: u32, is_on: bool) {
   s.sequences[n].ends = not is_on
 }
 /// Fades a song, and then does with it what [after] says.
-export positional fn fade(s: &Player, band: &Instruments.Band, loud: u32 in 0..=255, time: u32 in 0..=65535, id: u32, after: Instruments.After) {
+export positional fn fade(
+  s: &Player,
+  band: &Instruments.Band,
+  loud: u32 in 0..=255,
+  time: u32 in 0..=65535,
+  id: u32,
+  after: Instruments.After,
+) {
   let n = seat_of(s, id) else { return }
   let q = &s.sequences[n]
   if id & comes_later == 0 {
@@ -352,7 +379,13 @@ export positional fn fade(s: &Player, band: &Instruments.Band, loud: u32 in 0..=
   if after == .mute { q.crossing.ways = q.crossing.ways | mutes_next }
 }
 /// Fades one song into another. Gives the number of the second one, which may still be one that [comes_later].
-export positional fn cross(s: &Player, band: &Instruments.Band, bank: Banks.Bank, board: &Mixers.Board, c: Crossing) -> u32 {
+export positional fn cross(
+  s: &Player,
+  band: &Instruments.Band,
+  bank: Banks.Bank,
+  board: &Mixers.Board,
+  c: Crossing,
+) -> u32 {
   let n = seat_of(s, c.from) else { return c.to }
   if c.ways & waits_for_mark != 0 {
     let q = &s.sequences[n]
@@ -362,7 +395,14 @@ export positional fn cross(s: &Player, band: &Instruments.Band, bank: Banks.Bank
     q.is_wanted = true
     return c.from | comes_later
   }
-  fade(&s, &band, 0, c.out_time, c.from, if c.ways & holds_former != 0 then .pause else if c.ways & mutes_former != 0 then .mute else .stop)
+  fade(
+    &s,
+    &band,
+    0,
+    c.out_time,
+    c.from,
+    if c.ways & holds_former != 0 then .pause else if c.ways & mutes_former != 0 then .mute else .stop,
+  )
   return begin_next(&s, &band, bank, c)
 }
 positional fn begin_next(s: &Player, band: &Instruments.Band, bank: Banks.Bank, c: Crossing) -> u32 {
@@ -374,12 +414,22 @@ positional fn begin_next(s: &Player, band: &Instruments.Band, bank: Banks.Bank, 
     if c.ways & has_speed != 0 { set_speed(&s, c.to, c.speed) }
     return c.to
   }
-  let id = play(&s, &band, bank, c.group, c.song, Opening(
-    mute_low = if c.ways & has_mutes != 0 then c.mute_low else greatest(u32),
-    mute_high = if c.ways & has_mutes != 0 then c.mute_high else greatest(u32),
-    speed = if c.ways & has_speed != 0 then c.speed else 0x100, fades = true, loud = c.loud, time = c.in_time,
-    is_held = c.ways & holds_next != 0,
-  ))
+  let id = play(
+    &s,
+    &band,
+    bank,
+    c.group,
+    c.song,
+    Opening(
+      mute_low = if c.ways & has_mutes != 0 then c.mute_low else greatest(u32),
+      mute_high = if c.ways & has_mutes != 0 then c.mute_high else greatest(u32),
+      speed = if c.ways & has_speed != 0 then c.speed else 0x100,
+      fades = true,
+      loud = c.loud,
+      time = c.in_time,
+      is_held = c.ways & holds_next != 0,
+    ),
+  )
   if id != no_song and c.ways & mutes_next != 0 { mute(&s, id, 0, 0) }
   return id
 }
@@ -450,8 +500,11 @@ positional fn read_tracks(q: &Sequence, band: &Instruments.Band, bank: Banks.Ban
       let wobbles = Cartridges.word_at(songs, wrap(pattern + 8))
       let channel = Cartridges.byte_at(songs, wrap(channels + i))
       q.patterns[i] = Pattern(
-        notes = wrap(pattern + 12), bends = if bends == 0 then 0 else wrap(q.base + bends),
-        wobbles = if wobbles == 0 then 0 else wrap(q.base + wobbles), bend = u16(middle), channel = wrap(channel),
+        notes = wrap(pattern + 12),
+        bends = if bends == 0 then 0 else wrap(q.base + bends),
+        wobbles = if wobbles == 0 then 0 else wrap(q.base + wobbles),
+        bend = u16(middle),
+        channel = wrap(channel),
         louder = i8(Cartridges.signed_byte_at(songs, wrap(t.at + 11))),
         higher = i8(Cartridges.signed_byte_at(songs, wrap(t.at + 10))),
       )
@@ -468,7 +521,12 @@ positional fn read_tracks(q: &Sequence, band: &Instruments.Band, bank: Banks.Ban
 
 // Plays the notes whose time has come. False once no pattern has any more of them.
 positional fn read_patterns(
-  s: &Player, band: &Instruments.Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0..most, is_fading: bool,
+  s: &Player,
+  band: &Instruments.Band,
+  bank: Banks.Bank,
+  board: &Mixers.Board,
+  n: u32 in 0..most,
+  is_fading: bool,
 ) -> bool {
   var is_any = false
   let songs = bank.songs[..]
@@ -502,7 +560,14 @@ positional fn read_patterns(
           let c = q.crossing
           let is_wanted = q.is_wanted
           let id = q.id
-          fade(&s, &band, 0, c.out_time, c.from, if c.ways & holds_former != 0 then .pause else if c.ways & mutes_former != 0 then .mute else .stop)
+          fade(
+            &s,
+            &band,
+            0,
+            c.out_time,
+            c.from,
+            if c.ways & holds_former != 0 then .pause else if c.ways & mutes_former != 0 then .mute else .stop,
+          )
           if is_wanted { s.later[n] = Later(asked = id | comes_later, id = begin_next(&s, &band, bank, c)) }
           q.waits = false
         }
@@ -512,8 +577,17 @@ positional fn read_patterns(
         let program = q.programs[channel] else no_song
         if program == no_song or s.free >= notes_most { continue }
         let id = Instruments.play_note(
-          &band, bank, &board, program, u32(clamp(i32(key) + p.higher, 0, 127)), u32(clamp(i32(loud) + p.louder, 0, 127)),
-          channel, n, i, min(u32(q.track_parts[i]), Instruments.parts - 1), if is_fading then -1 else 0,
+          &band,
+          bank,
+          &board,
+          program,
+          u32(clamp(i32(key) + p.higher, 0, 127)),
+          u32(clamp(i32(loud) + p.louder, 0, 127)),
+          channel,
+          n,
+          i,
+          min(u32(q.track_parts[i]), Instruments.parts - 1),
+          if is_fading then -1 else 0,
         )
         if id == no_song { continue }
         let note = s.free

@@ -76,14 +76,23 @@ export positional fn step(s: &Studio) {
 /// Has a voice say speech, whose samples are at [address] and go round after [length] of them. [Mixers.voices_most] if
 /// no voice is free for it.
 export positional fn speak(
-  s: &Studio, address: u32, length: u32, rate: u32, loud: u32 in 0..=255, side: u32 in 0..=255, back: u32 in 0..=255,
+  s: &Studio,
+  address: u32,
+  length: u32,
+  rate: u32,
+  loud: u32 in 0..=255,
+  side: u32 in 0..=255,
+  back: u32 in 0..=255,
 ) -> u32 in 0..=Mixers.voices_most {
   if not s.is_on { return Mixers.voices_most }
   let n = Instruments.block(&s.band, &s.board, 0xFF)
   if n >= Mixers.voices_most { return n }
-  Mixers.put(&s.board, n, Mixers.Sample(
-    info = rate | 0x400000, address = address, length = length, loop_length = length, form = .plain,
-  ), true)
+  Mixers.put(
+    &s.board,
+    n,
+    Mixers.Sample(info = rate | 0x400000, address = address, length = length, loop_length = length, form = .plain),
+    true,
+  )
   let pitch = Singles.packed(0, 0, rate).over(Singles.packed(0, 0, Mixers.rate)).times(n4096).cut()
   Mixers.set_pitch(&s.board, n, wrap(u32(pitch)) & 0xFFFF)
   Mixers.set_volume(&s.board, n, loud << 16, side << 16, back << 16, 0)

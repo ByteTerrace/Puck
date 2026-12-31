@@ -97,7 +97,9 @@ export positional fn begin(b: &Board, rom: [u8]) {
   for i in 0..130 { b.steps[i] = Cartridges.single_at(rom, Cartridges.table_at(steps_at + i * 4)) }
   for i in 0..4 { b.sides[i] = Cartridges.single_at(rom, Cartridges.table_at(sides_at + i * 4)) }
   for i in 0..64 {
-    for k in 0..4 { b.between[i][k] = i16(Cartridges.signed_half_at(rom, Cartridges.table_at(between_at + i * 8 + k * 2))) }
+    for k in 0..4 {
+      b.between[i][k] = i16(Cartridges.signed_half_at(rom, Cartridges.table_at(between_at + i * 8 + k * 2)))
+    }
   }
 }
 
@@ -157,7 +159,9 @@ export positional fn release(b: &Board, n: u32 in 0..voices_most, is_now: bool) 
   if is_now { fade(&v) }
 }
 export positional fn let_go(b: &Board, n: u32 in 0..voices_most) { b.voices[n].is_held = false }
-export positional fn set_pitch(b: &Board, n: u32 in 0..voices_most, pitch: u32) { b.voices[n].pitch = u16(min(pitch, 0x2000)) }
+export positional fn set_pitch(b: &Board, n: u32 in 0..voices_most, pitch: u32) {
+  b.voices[n].pitch = u16(min(pitch, 0x2000))
+}
 /// Ends the voice at once. What it had for the last sample goes down slowly.
 export positional fn break_off(b: &Board, n: u32 in 0..voices_most) {
   if b.voices[n].life == .silent { return }
@@ -237,7 +241,8 @@ positional fn shape(v: &Voice) -> bool {
       staying { }
     }
   }
-  let t = if v.phase_time == 0 then one else Singles.packed(0, 0, v.phase_at).over(Singles.whole(v.phase_time).times(full))
+  let t = if v.phase_time == 0 then one
+      else Singles.packed(0, 0, v.phase_at).over(Singles.whole(v.phase_time).times(full))
   v.level = v.goal.minus(v.from).times(t).plus(v.from)
   v.phase_at = wrap(v.phase_at + step)
   return true
@@ -306,9 +311,18 @@ export positional fn unpack(rom: [u8], address: u32, n: u32, to: &[i16; 32]) {
 export struct Speech { samples: [i16; window] }
 
 // How many times 32 values a part of a packed sample takes.
-positional fn pieces_of(from: u32, count: u32) -> u32 in 0..=16 { return min((wrap(count + (from & 31) + 31)) >> 5, window / 32) }
+positional fn pieces_of(from: u32, count: u32) -> u32 in 0..=16 {
+  return min((wrap(count + (from & 31) + 31)) >> 5, window / 32)
+}
 // Unpacks them to the window from [first] on.
-positional fn fill(rom: [u8], v: Voice, from: u32, pieces: u32 in 0..=16, first: u32 in 0..=window, to: &[i16; window]) {
+positional fn fill(
+  rom: [u8],
+  v: Voice,
+  from: u32,
+  pieces: u32 in 0..=16,
+  first: u32 in 0..=window,
+  to: &[i16; window],
+) {
   let own = stack([i16; 32])
   for i in 0..pieces {
     unpack(rom, v.address & 0xFFFFFFF, wrap((from >> 5) + i), &own)
@@ -373,10 +387,14 @@ positional fn read_from(v: Voice, ring: [i16], size: u32, to: &Speech) {
   for k in 0..long { to.samples[window - long + k] = around(ring, size, wrap(from + k)) }
   if let more = reach.again {
     let begins = v.loop & ~3u32
-    for k in 0..min(plain_of(v.loop, wrap(more - 6)), window - long) { to.samples[k] = around(ring, size, wrap(begins + k)) }
+    for k in 0..min(plain_of(v.loop, wrap(more - 6)), window - long) {
+      to.samples[k] = around(ring, size, wrap(begins + k))
+    }
   }
 }
-positional fn around(ring: [i16], size: u32, n: u32) -> i16 { return ring[if n >= size then wrap(n - size) else n] else 0 }
+positional fn around(ring: [i16], size: u32, n: u32) -> i16 {
+  return ring[if n >= size then wrap(n - size) else n] else 0
+}
 
 /// To be called before blocks are put together: [place_of] is one call behind.
 export positional fn note_places(b: &Board) {
@@ -434,7 +452,8 @@ export positional fn mix(b: &Board, rom: [u8], speech: [Speech], to: &Sound) {
       // The second part comes to the front of the window.
       if let more = reach.again { fill(rom, v, v.loop, min(pieces_of(v.loop, more), begins / 32), 0, &samples) }
     }
-    let ends = if reach.again == none and reach.back == none and not is_last then 0x7FFFFFFF else begins + ((skip + count) & 0xFFFF)
+    let ends = if reach.again == none and reach.back == none and not is_last then 0x7FFFFFFF
+        else begins + ((skip + count) & 0xFFFF)
     var goes_to = begins
     if is_last { goes_to = begins + ((skip + count - 32) & 0x7FFF) }
     if let more = reach.back { goes_to = begins + ((skip + more) & 0x7FFF) }

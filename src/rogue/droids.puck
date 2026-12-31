@@ -117,14 +117,30 @@ export positional fn begin(s: &Stages.Stage, q: &Swarm, c: &Minds.Council, slot:
   if wide.z.above(scale) { scale = wide.z }
   let reach = size.reach.over(size.scale).times(scale)
   t = Droid(
-    scale = scale, reach = reach, bob = one, bob_step = zero, bob_growth = zero, waited = zero, waits_for = zero, home = Commons.nowhere, room = one,
-    goal = Commons.nowhere, speed = zero, axis = Commons.nowhere, spin = zero, hum_left = zero,
+    scale = scale,
+    reach = reach,
+    bob = one,
+    bob_step = zero,
+    bob_growth = zero,
+    waited = zero,
+    waits_for = zero,
+    home = Commons.nowhere,
+    room = one,
+    goal = Commons.nowhere,
+    speed = zero,
+    axis = Commons.nowhere,
+    spin = zero,
+    hum_left = zero,
   )
   s.pool.actors[slot].way = Commons.even(tiny)
   Stages.stand(&s, slot, Commons.even(scale))
   let is_empire = Commons.word_of(s, slot, side_at) == 1
   t.ranks = Commons.enlist_by_side(
-    &s, slot, if is_empire then .enemy_droids else .friendly_droids, if is_empire then .enemies_in_air else .friends_in_air, is_empire,
+    &s,
+    slot,
+    if is_empire then .enemy_droids else .friendly_droids,
+    if is_empire then .enemies_in_air else .friends_in_air,
+    is_empire,
     Commons.word_of(s, slot, is_wanted_at) != 0,
   )
   Minds.make(&s, &c, slot, 0)
@@ -132,13 +148,23 @@ export positional fn begin(s: &Stages.Stage, q: &Swarm, c: &Minds.Council, slot:
   let _ = Minds.begin_health(&s, &c, slot)
   let d = s.difficulty * 4
   Aims.begin_target(
-    &c.all[slot].target, Commons.single_of(s, slot, cone_at + d), Commons.single_of(s, slot, far_at + d), Commons.single_of(s, slot, player_cone_at + d),
-    Commons.single_of(s, slot, player_far_at + d), &s.dice,
+    &c.all[slot].target,
+    Commons.single_of(s, slot, cone_at + d),
+    Commons.single_of(s, slot, far_at + d),
+    Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d),
+    &s.dice,
   )
   Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
   Aims.begin_gun(
-    &c.all[slot].guns[0], Commons.single_of(s, slot, period_at), Commons.single_of(s, slot, rests_at), Commons.single_of(s, slot, shots_at),
-    Commons.single_of(s, slot, varies_at), ten, n15, Commons.single_of(s, slot, spread_at + d),
+    &c.all[slot].guns[0],
+    Commons.single_of(s, slot, period_at),
+    Commons.single_of(s, slot, rests_at),
+    Commons.single_of(s, slot, shots_at),
+    Commons.single_of(s, slot, varies_at),
+    ten,
+    n15,
+    Commons.single_of(s, slot, spread_at + d),
   )
   c.all[slot].guns[0].strength = Commons.single_of(s, slot, strength_at)
   t.home = s.pool.actors[slot].on.at
@@ -155,10 +181,22 @@ export positional fn begin(s: &Stages.Stage, q: &Swarm, c: &Minds.Council, slot:
   Shadows.begin(&shadow, fifth, fifth)
   shadow.high = n7
   shadow.lean = fifth
-  Stages.begin_sound(&s, slot, 0, Stages.Sound(
-    effect = 0x1D, loudest = 0x6E, softest = 0, flags = 15, group = 1, at = s.pool.actors[slot].on.at, way = s.pool.actors[slot].way,
-    reach = n15, bow = n0_8,
-  ))
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = 0x1D,
+      loudest = 0x6E,
+      softest = 0,
+      flags = 15,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = n15,
+      bow = n0_8,
+    ),
+  )
   Stages.light_lamps(&s, slot)
 }
 
@@ -174,7 +212,9 @@ positional fn pick_goal(s: &Stages.Stage, t: &Droid, slot: u32 in 0..most) {
     let farthest = t.room.minus(t.reach)
     if out.length_of().above(farthest) { out = out.unit().scaled(farthest) }
     t.goal = t.home.sum(out)
-  } else { t.goal = s.pool.actors[slot].on.at }
+  } else {
+    t.goal = s.pool.actors[slot].on.at
+  }
   t.speed = Stages.farther(&s, n128, long_0_25, one)
   t.state = .drifts
 }
@@ -236,7 +276,9 @@ positional fn fall(s: &Stages.Stage, t: &Droid, slot: u32 in 0..most) {
       t.state = .bursts
       return
     }
-  } else { a.way.y = a.way.y.plus(s.time.times(n2_2)) }
+  } else {
+    a.way.y = a.way.y.plus(s.time.times(n2_2))
+  }
   a.on.at = a.on.at.sum(a.way.scaled(s.time))
   let who = Bolts.first_near(&s, slot, s.time)
   if who != nothing {
@@ -258,13 +300,22 @@ positional fn shoot(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most) {
   if not Minds.sees_target(&s, &c, slot, s.pool.actors[slot].on, .player) { return }
   if Aims.pull(&c.all[slot].guns[0], s.time) == none { return }
   if let to = Minds.aim_at(&s, &c, slot) {
-    let on = stack(Poses.Pose(at = s.pool.actors[slot].on.at, ahead = to.difference(s.pool.actors[slot].on.at), up = Frames.Point(x = zero, y = one, z = zero)))
+    let on = stack(Poses.Pose(
+      at = s.pool.actors[slot].on.at,
+      ahead = to.difference(s.pool.actors[slot].on.at),
+      up = Frames.Point(x = zero, y = one, z = zero),
+    ))
     let right = Frames.cross(on.up, on.ahead)
     on.up = Frames.cross(on.ahead, right).unit()
     on.ahead = on.ahead.unit()
     Minds.spread(&s, &c, slot, &on, false)
     if Minds.is_free(s, &c, slot, 0, on) {
-      let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .walker, on = on, speed = ten, is_lit = true, far = Minds.room_of(c, slot, 0)))
+      let _ = Minds.fire(
+        &s,
+        c,
+        slot,
+        Minds.Order(kind = .walker, on = on, speed = ten, is_lit = true, far = Minds.room_of(c, slot, 0)),
+      )
       Commons.hear(&s, slot, n20, half, 0x1C, 0x73, 0)
     }
   }
@@ -292,10 +343,24 @@ positional fn burst(s: &Stages.Stage, t: Droid, slot: u32 in 0..most) {
 positional fn splash(s: &Stages.Stage, t: Droid, slot: u32 in 0..most) {
   let at = s.pool.actors[slot].on.at
   let count = Stages.throw(&s) % 3 + 3
-  Commons.scatter(&s, at, count, Commons.Pieces(
-    from = t.reach.times(half), cone = 80, slow = one, fast = n2_5, rate = long_20, size = long_0_5,
-    size_by = n80, life = Commons.long_of("0.2"), life_by = n320, drops = n0_05, drops_speed = fifth,
-  ))
+  Commons.scatter(
+    &s,
+    at,
+    count,
+    Commons.Pieces(
+      from = t.reach.times(half),
+      cone = 80,
+      slow = one,
+      fast = n2_5,
+      rate = long_20,
+      size = long_0_5,
+      size_by = n80,
+      life = Commons.long_of("0.2"),
+      life_by = n320,
+      drops = n0_05,
+      drops_speed = fifth,
+    ),
+  )
   let wide: Singles.Single = n0_8
   Blasts.splash_at(&s, at, n0_05, wide, wide, one, one)
   Blasts.light_up(&s, at, 0)

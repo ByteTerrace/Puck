@@ -1,5 +1,5 @@
-/// Made-up things to look at: a small craft of six parts with three levels of detail, and the textures for it, for smoke,
-/// shadows and rings. None of it is the game's. Lengths are in 32 parts of the unit of the world here.
+/// Made-up things to look at: a small craft of six parts with three levels of detail, and the textures for it, for
+/// smoke, shadows and rings. None of it is the game's. Lengths are in 32 parts of the unit of the world here.
 module Hangars
 import Crafts
 import Frames
@@ -22,7 +22,9 @@ const n16: Singles.Single = Singles.of("16")
 const n1_8: Singles.Single = Singles.of("1.8")
 
 /// The materials, in this order.
-export enum Stuff: u8 { hull = 0 trim = 1 glass = 2 chrome = 3 flame = 4 smoke = 5 shadow = 6 ring = 7 plain = 8 band = 9 }
+export enum Stuff: u8 {
+  hull = 0 trim = 1 glass = 2 chrome = 3 flame = 4 smoke = 5 shadow = 6 ring = 7 plain = 8 band = 9
+}
 /// The points of a flame, of which the first half flickers.
 export const flame_points: u32 = 12
 /// The meshes that change with each tick.
@@ -77,7 +79,14 @@ positional fn paint(p: &Paper, of: Stuff, side: i32 in 1..=64) {
           let is_seam = x % 16 == 0 or y % 16 == 0 or (y % 32 >= 16 and x % 8 == 0)
           let shade = 176 + g / 2 - (if (x / 16 + y / 16 * 3) % 5 == 0 then 34 else 0) - (if is_seam then 74 else 0)
           let is_stripe = y >= 36 and y < 44
-          dot4(&p, at, if is_stripe then shade else shade - 4, if is_stripe then shade / 3 else shade, if is_stripe then shade / 4 else shade + 8, 255)
+          dot4(
+            &p,
+            at,
+            if is_stripe then shade else shade - 4,
+            if is_stripe then shade / 3 else shade,
+            if is_stripe then shade / 4 else shade + 8,
+            255,
+          )
         }
         trim {
           let shade = 88 + g - (if x % 8 == 0 or y % 8 == 0 then 40 else 0)
@@ -86,14 +95,25 @@ positional fn paint(p: &Paper, of: Stuff, side: i32 in 1..=64) {
         glass {
           // The sky as a dark pane shows it, with a few clouds.
           let is_cloud = (x * 3 + y * 5 + g) % 64 < 14
-          dot4(&p, at, if is_cloud then 150 else 34, if is_cloud then 176 else 62, if is_cloud then 200 else 104, if is_cloud then 214 else 168)
+          dot4(
+            &p,
+            at,
+            if is_cloud then 150 else 34,
+            if is_cloud then 176 else 62,
+            if is_cloud then 200 else 104,
+            if is_cloud then 214 else 168,
+          )
         }
         chrome {
           // Sky above, a bright line at its end, and the ground.
           let y2 = y * 256 / side
-          if y2 < 120 { dot4(&p, at, 90 + y2, 120 + y2, 176 + y2 / 2, 255) }
-          else if y2 < 140 { dot4(&p, at, 250, 250, 244, 255) }
-          else { dot4(&p, at, 108 - (y2 - 140) / 2 + g / 2, 92 - (y2 - 140) / 2, 70 - (y2 - 140) / 3, 255) }
+          if y2 < 120 {
+            dot4(&p, at, 90 + y2, 120 + y2, 176 + y2 / 2, 255)
+          } else if y2 < 140 {
+            dot4(&p, at, 250, 250, 244, 255)
+          } else {
+            dot4(&p, at, 108 - (y2 - 140) / 2 + g / 2, 92 - (y2 - 140) / 2, 70 - (y2 - 140) / 3, 255)
+          }
         }
         flame {
           let soft = max(256 - far, 0)
@@ -154,7 +174,11 @@ export positional fn furnish(s: &Scenes.Scene, t: &Textures.Store) {
 
 positional fn at(x: i32, y: i32, z: i32) -> Frames.Point {
   let part: Singles.Single = n0_03125
-  return Frames.Point(x = Singles.whole(x).times(part), y = Singles.whole(y).times(part), z = Singles.whole(z).times(part))
+  return Frames.Point(
+    x = Singles.whole(x).times(part),
+    y = Singles.whole(y).times(part),
+    z = Singles.whole(z).times(part),
+  )
 }
 
 positional fn add_point(s: &Scenes.Scene, b: &Built, m: Scenes.Mesh, p: Frames.Point) -> u16 {
@@ -171,7 +195,9 @@ positional fn add_normal(s: &Scenes.Scene, b: &Built, m: Scenes.Mesh, p: Frames.
 }
 
 /// How a run of faces looks.
-export struct Skin { stuff: Stuff side: Scenes.Side = .none ink: u32 last_ink: u32 across: i32 in 0..=4096 down: i32 in 0..=4096 }
+export struct Skin {
+  stuff: Stuff side: Scenes.Side = .none ink: u32 last_ink: u32 across: i32 in 0..=4096 down: i32 in 0..=4096
+}
 
 // Begins a mesh behind all that there is.
 positional fn begin(s: &Scenes.Scene, b: Built, mesh: u32 in 0..Scenes.meshes_most, rules: Looks.Rules) {
@@ -200,7 +226,8 @@ positional fn add_face(
 ) {
   let out = Frames.cross(p[1].difference(p[0]), p[2].difference(p[0]))
   let away = Frames.dot(out, p[0].difference(inside)).at_least(zero)
-  let flat = Frames.unit(if away then Frames.Point(x = out.x.negated(), y = out.y.negated(), z = out.z.negated()) else out)
+  let flat = Frames.unit(if away then Frames.Point(x = out.x.negated(), y = out.y.negated(), z = out.z.negated())
+      else out)
   if b.faces >= Scenes.faces_most { return }
   let own = b.faces
   s.faces[own].side = skin.side | .square | .textured | .corner_inks | .corner_normals
@@ -242,7 +269,12 @@ positional fn cut_at(n: u32) -> Cut {
 positional fn on_cut(c: Cut, k: u32, sides: u32) -> Frames.Point {
   let middle = (c.top + c.low) / 2
   if sides == 4 {
-    return match k & 3 { 0 { at(-c.wide, middle, c.z) } 1 { at(0, c.top, c.z) } 2 { at(c.wide, middle, c.z) } else { at(0, c.low, c.z) } }
+    return match k & 3 {
+      0 { at(-c.wide, middle, c.z) }
+      1 { at(0, c.top, c.z) }
+      2 { at(c.wide, middle, c.z) }
+      else { at(0, c.low, c.z) }
+    }
   }
   let in_x = c.wide * 5 / 9
   return match k % 6 {
@@ -276,7 +308,16 @@ positional fn add_long(
     for k in 0..sides {
       let left = i32(k) * skin.across
       let sheet = Sheet(left, left + skin.across, from, to)
-      add_face(&s, &b, mesh, [on_cut(first, k, sides), on_cut(first, k + 1, sides), on_cut(last, k + 1, sides), on_cut(last, k, sides)], middle, skin, is_smooth, sheet)
+      add_face(
+        &s,
+        &b,
+        mesh,
+        [on_cut(first, k, sides), on_cut(first, k + 1, sides), on_cut(last, k + 1, sides), on_cut(last, k, sides)],
+        middle,
+        skin,
+        is_smooth,
+        sheet,
+      )
     }
   }
   if not closes { return }
@@ -285,10 +326,37 @@ positional fn add_long(
     let inside = at(0, (c.top + c.low) / 2, c.z + (if end == 0 then -8 else 8))
     let sheet = upright(skin)
     if sides == 4 {
-      add_face(&s, &b, mesh, [on_cut(c, 0, 4), on_cut(c, 1, 4), on_cut(c, 2, 4), on_cut(c, 3, 4)], inside, skin, false, sheet)
+      add_face(
+        &s,
+        &b,
+        mesh,
+        [on_cut(c, 0, 4), on_cut(c, 1, 4), on_cut(c, 2, 4), on_cut(c, 3, 4)],
+        inside,
+        skin,
+        false,
+        sheet,
+      )
     } else {
-      add_face(&s, &b, mesh, [on_cut(c, 0, 6), on_cut(c, 1, 6), on_cut(c, 2, 6), on_cut(c, 3, 6)], inside, skin, false, sheet)
-      add_face(&s, &b, mesh, [on_cut(c, 3, 6), on_cut(c, 4, 6), on_cut(c, 5, 6), on_cut(c, 0, 6)], inside, skin, false, sheet)
+      add_face(
+        &s,
+        &b,
+        mesh,
+        [on_cut(c, 0, 6), on_cut(c, 1, 6), on_cut(c, 2, 6), on_cut(c, 3, 6)],
+        inside,
+        skin,
+        false,
+        sheet,
+      )
+      add_face(
+        &s,
+        &b,
+        mesh,
+        [on_cut(c, 3, 6), on_cut(c, 4, 6), on_cut(c, 5, 6), on_cut(c, 0, 6)],
+        inside,
+        skin,
+        false,
+        sheet,
+      )
     }
   }
 }
@@ -305,8 +373,10 @@ positional fn add_plate(
 ) {
   let h = thick
   let q = stack([
-    at(root[0].x, root[0].y, root[0].z), at(tip[0].x, tip[0].y, tip[0].z),
-    at(tip[1].x, tip[1].y, tip[1].z), at(root[1].x, root[1].y, root[1].z)
+    at(root[0].x, root[0].y, root[0].z),
+    at(tip[0].x, tip[0].y, tip[0].z),
+    at(tip[1].x, tip[1].y, tip[1].z),
+    at(root[1].x, root[1].y, root[1].z)
   ])
   let up = at(h.x, h.y, h.z)
   let sheet = upright(skin)
@@ -331,15 +401,15 @@ const cuts: [Cut; 27] = [
   (16, 4, -4, 4), (12, 7, -7, 7), (8, 7, -7, 7), (7, 5, -5, 5),  // nose
   (46, 2, 0, 3), (12, 9, -10, 6), (-14, 10, -10, 7), (-38, 5, -4, 4),  // plain body
   (12, 5, -5, 5), (-20, 6, -6, 6),  // plain pod
-  (46, 2, 0, 3), (-4, 11, -10, 6), (-38, 5, -4, 4),  // far body
+  (46, 2, 0, 3), (-4, 11, -10, 6), (-38, 5, -4, 4)  // far body
 ]
 const e: u16 = Scenes.nothing
 const places: [i32x3; 6] = [(0, 0, 0), (8, 0, -4), (-8, 0, -4), (10, 1, -24), (-10, 1, -24), (0, -6, -22)]
 const lists: [[u16; 20]; 3] = [
-    [0, 1, e, 2, e, 6, e, 3, 4, 5, e, 3, 4, 5, e, 7, e, 0, 0, 0],
-    [8, e, 9, e, 10, e, 11, 5, e, 11, 5, e, 7, e, 0, 0, 0, 0, 0, 0],
-    [12, e, 9, e, 10, e, e, e, e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  ]
+  [0, 1, e, 2, e, 6, e, 3, 4, 5, e, 3, 4, 5, e, 7, e, 0, 0, 0],
+  [8, e, 9, e, 10, e, 11, 5, e, 11, 5, e, 7, e, 0, 0, 0, 0, 0, 0],
+  [12, e, 9, e, 10, e, e, e, e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+]
 const spots: [i32x3; 5] = [(44, 4, 3), (-44, 4, 3), (0, 0, -22), (0, 0, -22), (0, 0, -8)]
 const owners: [u8; 5] = [1, 2, 3, 4, 4]
 
@@ -353,7 +423,14 @@ export positional fn build(s: &Scenes.Scene, b: &Built, m: &Crafts.Model) {
   add_long(&s, &b, 0, 0, 6, 6, hull, true, true)
   // Its canopy.
   begin(&s, b, canopy_mesh, flat)
-  let glass = Skin(stuff = .glass, side = .lit | .see_through, ink = white, last_ink = white, across = 1024, down = 1024)
+  let glass = Skin(
+    stuff = .glass,
+    side = .lit | .see_through,
+    ink = white,
+    last_ink = white,
+    across = 1024,
+    down = 1024,
+  )
   add_long(&s, &b, canopy_mesh, 6, 4, 4, glass, true, false)
   // Two wings that point ahead, a pod and a fin.
   begin(&s, b, 2, flat)
@@ -365,15 +442,41 @@ export positional fn build(s: &Scenes.Scene, b: &Built, m: &Crafts.Model) {
   begin(&s, b, 3, flat)
   add_long(&s, &b, 3, 10, 4, 6, trim, true, true)
   begin(&s, b, chrome_mesh, flat)
-  add_long(&s, &b, chrome_mesh, 14, 4, 6, Skin(stuff = .chrome, side = .lit, ink = white, last_ink = white, across = 0, down = 0), true, false)
+  add_long(
+    &s,
+    &b,
+    chrome_mesh,
+    14,
+    4,
+    6,
+    Skin(stuff = .chrome, side = .lit, ink = white, last_ink = white, across = 0, down = 0),
+    true,
+    false,
+  )
   // The flame: its points at the pod come first, so those flicker.
   begin(&s, b, flame_mesh, Looks.Rules.unlit | Looks.Rules.first_kind)
-  let hot = Skin(stuff = .plain, side = .see_through | .two_sided, ink = 0x40FF9040, last_ink = 0xE0FFE0A0, across = 0, down = 0)
+  let hot = Skin(
+    stuff = .plain,
+    side = .see_through | .two_sided,
+    ink = 0x40FF9040,
+    last_ink = 0xE0FFE0A0,
+    across = 0,
+    down = 0,
+  )
   let tail = Cut(-58, 1, -1, 1)
   let mouth = Cut(-22, 4, -4, 4)
   for k in 0..12u32 { let _ = add_point(&s, &b, s.meshes[flame_mesh], on_cut(if k < 6 then tail else mouth, k % 6, 6)) }
   for k in 0..6u32 {
-    add_face(&s, &b, flame_mesh, [on_cut(tail, k, 6), on_cut(tail, k + 1, 6), on_cut(mouth, k + 1, 6), on_cut(mouth, k, 6)], at(0, 0, -30), hot, true, upright(hot))
+    add_face(
+      &s,
+      &b,
+      flame_mesh,
+      [on_cut(tail, k, 6), on_cut(tail, k + 1, 6), on_cut(mouth, k + 1, 6), on_cut(mouth, k, 6)],
+      at(0, 0, -30),
+      hot,
+      true,
+      upright(hot),
+    )
     let f = &s.faces[s.meshes[flame_mesh].faces + k] else { break }
     for c in 0..4u32 {
       let own = s.points[s.meshes[flame_mesh].points + f.corners[c].point] else at(0, 0, 0)
@@ -437,7 +540,18 @@ export positional fn build_marks(s: &Scenes.Scene, b: &Built) {
   for n in 0..6u32 {
     begin(&s, b, first_trail + n, Looks.Rules.unlit | Looks.Rules.first_kind)
     let skin = Skin(stuff = .band, side = see, ink = 0xA0FFD0A0, last_ink = 0xA0FFD0A0, across = 4096, down = 4096)
-    for _ in 0..7 { add_face(&s, &b, first_trail + n, [at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)], at(0, 0, 0), skin, false, upright(skin)) }
+    for _ in 0..7 {
+      add_face(
+        &s,
+        &b,
+        first_trail + n,
+        [at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)],
+        at(0, 0, 0),
+        skin,
+        false,
+        upright(skin),
+      )
+    }
     // Its points are the sixteen first ones, and how far across they lie goes from one border to the other.
     for i in 0..7 {
       let f = &s.faces[s.meshes[first_trail + n].faces + i] else { break }
@@ -447,7 +561,18 @@ export positional fn build_marks(s: &Scenes.Scene, b: &Built) {
   for n in 0..4u32 {
     begin(&s, b, first_shadow + n, Looks.Rules.unlit | Looks.Rules.second_kind)
     let skin = Skin(stuff = .shadow, side = see, ink = 0xFF000000, last_ink = 0xFF000000, across = 2048, down = 2048)
-    for _ in 0..4 { add_face(&s, &b, first_shadow + n, [at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)], at(0, 0, 0), skin, false, upright(skin)) }
+    for _ in 0..4 {
+      add_face(
+        &s,
+        &b,
+        first_shadow + n,
+        [at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)],
+        at(0, 0, 0),
+        skin,
+        false,
+        upright(skin),
+      )
+    }
     for i in 0..4u32 {
       let f = &s.faces[s.meshes[first_shadow + n].faces + i] else { break }
       let column = i & 1
@@ -463,5 +588,14 @@ export positional fn build_marks(s: &Scenes.Scene, b: &Built) {
   }
   begin(&s, b, ring_mesh, Looks.Rules.unlit | Looks.Rules.first_kind)
   let skin = Skin(stuff = .ring, side = see, ink = 0xFF60B0FF, last_ink = 0xFF60B0FF, across = 4096, down = 4096)
-  add_face(&s, &b, ring_mesh, [at(-32, 0, 32), at(32, 0, 32), at(32, 0, -32), at(-32, 0, -32)], at(0, 9, 0), skin, false, upright(skin))
+  add_face(
+    &s,
+    &b,
+    ring_mesh,
+    [at(-32, 0, 32), at(32, 0, 32), at(32, 0, -32), at(-32, 0, -32)],
+    at(0, 9, 0),
+    skin,
+    false,
+    upright(skin),
+  )
 }

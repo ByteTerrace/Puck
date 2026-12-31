@@ -69,8 +69,8 @@ export positional fn add_texture(t: &Textures.Store, b: [u8], at: u32, base: u32
   return own
 }
 
-/// Adds the materials of a file and the textures that they have. The first one gets the number that
-/// [Shelf.materials] had before. False if there is no room.
+/// Adds the materials of a file and the textures that they have. The first one gets the number that [Shelf.materials]
+/// had before. False if there is no room.
 export positional fn read_materials(b: [u8], s: &Scenes.Scene, t: &Textures.Store, shelf: &Shelf) -> bool {
   let list = Cartridges.word_at(b, 4)
   for i in 0..Cartridges.half_at(b, 0) {
@@ -169,8 +169,20 @@ positional fn read_mesh(
   m.face_count = 0
   m.lamps = 0
   m.lamp_count = 0
-  let has_points = read_points(b, Cartridges.word_at(b, wrap(at + 0x24)), points, rules & 1 != 0, &s.points[first_point..])
-  let has_normals = read_points(b, Cartridges.word_at(b, wrap(at + 0x28)), normals, rules & 2 != 0, &s.normals[first_normal..])
+  let has_points = read_points(
+    b,
+    Cartridges.word_at(b, wrap(at + 0x24)),
+    points,
+    rules & 1 != 0,
+    &s.points[first_point..],
+  )
+  let has_normals = read_points(
+    b,
+    Cartridges.word_at(b, wrap(at + 0x28)),
+    normals,
+    rules & 2 != 0,
+    &s.normals[first_normal..],
+  )
   if not has_points or not has_normals { return Scenes.nothing }
   var list = Cartridges.word_at(b, wrap(at + 0x20))
   while list != 0 bound chain_most else { } {
@@ -289,7 +301,8 @@ export positional fn read_model(
       list = wrap(list + 4)
     }
   }
-  return read_mounts(b, Cartridges.word_at(b, wrap(at + 0x30)), &m) and read_shapes(b, Cartridges.word_at(b, wrap(at + 0x58)), &body)
+  return read_mounts(b, Cartridges.word_at(b, wrap(at + 0x30)), &m)
+      and read_shapes(b, Cartridges.word_at(b, wrap(at + 0x58)), &body)
 }
 
 positional fn read_mounts(b: [u8], from: u32, m: &Crafts.Model) -> bool {

@@ -32,7 +32,9 @@ const model_at: u32 = 0x80                    // and the name of the one that th
 export struct Generator without == { left: Singles.Single far_for: u32 in 0..=21 = 0 }
 export struct Works { all: [Generator; most] }
 
-positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
+positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 {
+  return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at))
+}
 positional fn whole_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> i32 { return wrap(word_of(s, slot, at)) }
 
 export positional fn begin(s: &Stages.Stage, w: &Works, slot: u32 in 0..most) {
@@ -77,12 +79,25 @@ positional fn pick(list: [u8], n: i32, born: &Minds.Born) -> i32 {
 
 /// The first part of a tick. It gives the record of the one that is to be sent out, or 0 for none, and in [born] from
 /// where. [goes_on] says whether there is a second part.
-export positional fn begin_tick(s: &Stages.Stage, w: &Works, slot: u32 in 0..most, born: &Minds.Born, goes_on: &Flag) -> u32 {
+export positional fn begin_tick(
+  s: &Stages.Stage,
+  w: &Works,
+  slot: u32 in 0..most,
+  born: &Minds.Born,
+  goes_on: &Flag,
+) -> u32 {
   let g = &w.all[slot]
   goes_on.is = false
   let needs = wrap(s.records[slot] + needs_at)
   let least: i32 = wrap(Cartridges.word_at(s.things[..], wrap(needs + 8)))
-  if not Zones.allows(s.mission, Cartridges.word_at(s.things[..], needs), Cartridges.word_at(s.things[..], wrap(needs + 4)), least) { return 0 }
+  if not Zones.allows(
+    s.mission,
+    Cartridges.word_at(s.things[..], needs),
+    Cartridges.word_at(s.things[..], wrap(needs + 4)),
+    least,
+  ) {
+    return 0
+  }
   let all = whole_of(s, slot, all_at)
   let alive = whole_of(s, slot, Minds.alive_at)
   let killed = whole_of(s, slot, Minds.killed_at)
@@ -124,7 +139,9 @@ export positional fn begin_tick(s: &Stages.Stage, w: &Works, slot: u32 in 0..mos
 export struct Flag { is: bool }
 export positional fn end_tick(s: &Stages.Stage, w: &Works, slot: u32 in 0..most) {
   let g = &w.all[slot]
-  if Stages.is_near(s, s.pool.actors[slot].on.at) { g.far_for = 0 } else {
+  if Stages.is_near(s, s.pool.actors[slot].on.at) {
+    g.far_for = 0
+  } else {
     g.far_for = min(g.far_for + 1, 21)
     if g.far_for > 20 { Stages.destroy(&s, s.pool.actors[slot].id) }
   }
@@ -132,5 +149,7 @@ export positional fn end_tick(s: &Stages.Stage, w: &Works, slot: u32 in 0..most)
 /// It waits again where it was, unless all that it sends out have come to an end.
 export positional fn bury(s: &Stages.Stage, slot: u32 in 0..most) {
   let all = whole_of(s, slot, all_at)
-  if whole_of(s, slot, Minds.killed_at) < all or all <= 0 { Grids.put(&s.grid, s.records[slot], Cartridges.point_at(s.things[..], wrap(s.records[slot] + place_at))) }
+  if whole_of(s, slot, Minds.killed_at) < all or all <= 0 {
+    Grids.put(&s.grid, s.records[slot], Cartridges.point_at(s.things[..], wrap(s.records[slot] + place_at)))
+  }
 }

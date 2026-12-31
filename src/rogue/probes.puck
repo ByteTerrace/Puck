@@ -38,14 +38,14 @@ import Zones
 export enum Group: u8 {
   numbers = 0 long_numbers = 1 waves = 2 frames = 3 grounds = 4 rough_grounds = 5 sights = 6 poses = 7 curves = 8
   hulls = 9 lights = 10 sprays = 11 textures = 12 scenes = 13 crafts = 14 shines = 15
-  trails = 16 rings = 17 shadows = 18 flights = 19 steering = 20 guns = 21 shots = 22 launchers = 23 cameras = 24 aims = 25 paths = 26 strolls = 27 chases = 28
+  trails = 16 rings = 17 shadows = 18 flights = 19 steering = 20 guns = 21 shots = 22 launchers = 23 cameras = 24
+  aims = 25 paths = 26 strolls = 27 chases = 28
 }
 /// All of them, in the order of the lines.
 export const all: [Group; 29] = [
   .numbers, .long_numbers, .waves, .frames, .grounds, .rough_grounds, .sights, .poses, .curves, .hulls, .lights,
-  .sprays, .textures, .scenes, .crafts, .shines, .trails, .rings, .shadows, .flights,
-  .steering, .guns, .shots, .launchers, .cameras,
-  .aims, .paths, .strolls, .chases,
+  .sprays, .textures, .scenes, .crafts, .shines, .trails, .rings, .shadows, .flights, .steering, .guns, .shots,
+  .launchers, .cameras, .aims, .paths, .strolls, .chases
 ]
 const names: [[u8]; Group] = [
   numbers = "numbers",
@@ -108,7 +108,7 @@ const counts: [u32; Group] = [
   aims = 64,
   paths = 64,
   strolls = 64,
-  chases = 64,
+  chases = 64
 ]
 
 const zero = Singles.zero
@@ -702,7 +702,14 @@ positional fn sprays(d: &Draws.Draw, to: &Texts.Writer, p: &Sprays.Pool) {
 }
 
 // The words that the original writes for a look.
-positional fn fold_look(d: &Draws.Draw, to: &Texts.Writer, l: Looks.Look, s: Textures.Store, corners: u32, names_it: bool) {
+positional fn fold_look(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  l: Looks.Look,
+  s: Textures.Store,
+  corners: u32,
+  names_it: bool,
+) {
   Draws.fold(
     &d,
     &to,
@@ -712,7 +719,9 @@ positional fn fold_look(d: &Draws.Draw, to: &Texts.Writer, l: Looks.Look, s: Tex
   Draws.fold(
     &d,
     &to,
-    (if l.is_flat then 0 else 0x80000) | (if l.is_smooth then 0x2000 else 0) | (if noise & 15 == 0 then 8 else u32(l.noise))
+    (if l.is_flat then 0 else 0x80000)
+        | (if l.is_smooth then 0x2000 else 0)
+        | (if noise & 15 == 0 then 8 else u32(l.noise))
         | (if noise >> 4 == 0 then 0x80 else noise & 0xF0),
   )
   let first: u32 = if l.is_cut and not l.is_seen_through then 0 else 0x2000
@@ -802,13 +811,7 @@ positional fn texture(d: &Draws.Draw, s: &Textures.Store, p: &Paint) -> u16 {
   return Textures.add(&s, data, p.bytes[..])
 }
 
-positional fn fold_level(
-  d: &Draws.Draw,
-  to: &Texts.Writer,
-  s: Textures.Store,
-  t: Textures.Texture,
-  level: u32,
-) {
+positional fn fold_level(d: &Draws.Draw, to: &Texts.Writer, s: Textures.Store, t: Textures.Texture, level: u32) {
   let is_grey = level >= t.count
   let l = if is_grey then t.grey else t.levels[level & 3]
   let wide = min(l.last + 1, 1024)
@@ -995,7 +998,11 @@ positional fn scene(d: &Draws.Draw, s: &Scenes.Scene, t: &Textures.Store, p: &Pa
     }
     for k in 0..2u32 {
       if (how >> (12 + k)) & 1 == 0 { continue }
-      s.things[things] = Scenes.Thing(what = .mesh, of = u16(((how >> (16 + k * 4)) & 15) % 3), next = s.nodes[i].things)
+      s.things[things] = Scenes.Thing(
+        what = .mesh,
+        of = u16(((how >> (16 + k * 4)) & 15) % 3),
+        next = s.nodes[i].things,
+      )
       s.nodes[i].things = u16(things)
       things = min(things + 1, 31)
     }
@@ -1056,7 +1063,14 @@ positional fn fold_words(d: &Draws.Draw, to: &Texts.Writer, w: [u32; 16]) {
   for i in 0..8 { Draws.fold(&d, &to, (w[i * 2] << 16) | (w[i * 2 + 1] & 0xFFFF)) }
 }
 
-positional fn scenes(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene, p: &Scenes.Picture, t: &Textures.Store, b: &Paint) {
+positional fn scenes(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  s: &Scenes.Scene,
+  p: &Scenes.Picture,
+  t: &Textures.Store,
+  b: &Paint,
+) {
   let v = stack(Scenes.View)
   lens(&d, &v.lens, 3)
   v.projection = Lenses.projection_of(v.lens)
@@ -1278,7 +1292,8 @@ positional fn shines(d: &Draws.Draw, to: &Texts.Writer, s: &Scenes.Scene) {
     let f = stack(Shines.Flare)
     f.ink = Draws.next(&d)
     f.is_wide = how & 0x40 != 0
-    f.phase = if how & 0x300 != 0 then .on else match (how >> 10) & 3 { 0 { .on } 1 { .fades } 2 { .off } else { .comes } }
+    f.phase = if how & 0x300 != 0 then .on
+        else match (how >> 10) & 3 { 0 { .on } 1 { .fades } 2 { .off } else { .comes } }
     f.steps = i16((how >> 16) & 255)
     f.before = Draws.within(&d, 0)
     let from_eye = Draws.point_within(&d, 3)
@@ -1660,9 +1675,9 @@ positional fn steering(d: &Draws.Draw, to: &Texts.Writer) {
     f.state = if how & 0x3C00 == 0 then .falls else .flies
     Helms.steer(&f, &h, keys, held, stick, time)
     let moves = Helms.move_flaps(f, &h, keys, stick)
-    for x in stack([
-      f.speed, f.wanted, f.yaw_gain, f.turn_scale, h.burst, Helms.distance(make), Helms.stretch(f, h)
-    ]) { Draws.fold_single(&d, &to, x) }
+    for x in stack([f.speed, f.wanted, f.yaw_gain, f.turn_scale, h.burst, Helms.distance(make), Helms.stretch(f, h)]) {
+      Draws.fold_single(&d, &to, x)
+    }
     match make {
       xwing {
         Draws.fold_single(&d, &to, h.fold)
@@ -1834,8 +1849,8 @@ positional fn guns(d: &Draws.Draw, to: &Texts.Writer) {
 }
 
 const shot_kinds: [Shots.Kind; 16] = [
-  .laser, .homing, .green, .walker, .tie, .heavy, .trooper, .ion,
-  .bomb, .dropped, .missile, .chaser, .torpedo, .cluster, .missile, .cluster,
+  .laser, .homing, .green, .walker, .tie, .heavy, .trooper, .ion, .bomb, .dropped, .missile, .chaser, .torpedo,
+  .cluster, .missile, .cluster
 ]
 
 const in_order: [u8; 3] = [0, 1, 2]
@@ -1970,7 +1985,7 @@ positional fn shots(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
 }
 
 const launcher_kinds: [Launchers.Kind; 8] = [
-  .charge, .missile, .homing_missile, .bomb, .torpedo, .cluster, .homing_torpedo, .homing_cluster,
+  .charge, .missile, .homing_missile, .bomb, .torpedo, .cluster, .homing_torpedo, .homing_cluster
 ]
 
 positional fn launchers(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
@@ -2105,12 +2120,12 @@ const usual_cameras: [Usual; 6] = [
   Usual(mode = .near, kind = .follows, state = .none),
   Usual(mode = .near, kind = .follows, state = .none),
   Usual(mode = .near, kind = .follows, state = .level | .keeps_behind),
-  Usual(mode = .free, kind = .turns, state = .seeks),
+  Usual(mode = .free, kind = .turns, state = .seeks)
 ]
 const other_modes: [Cameras.Mode; 8] = [.near, .behind, .circles, .free, .free, .near, .behind, .free]
 const other_kinds: [Cameras.Kind; 8] = [.rides, .turns, .turns, .fixed, .follows, .turns, .follows, .turns]
 const camera_states: [Cameras.State; 8] = [
-  .none, .level, .keeps_behind, .seeks, .flat, .seeks | .keeps_behind, .none, .stays,
+  .none, .level, .keeps_behind, .seeks, .flat, .seeks | .keeps_behind, .none, .stays
 ]
 const camera_buttons: [Cameras.Button; 8] = [.none, .next, .next, .outside, .first, .second, .third, .next]
 
@@ -2239,7 +2254,7 @@ positional fn cameras(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
 
 const aim_lists: [Aims.Lists; 9] = [
   .rebel_air, .player, .empire_air, .empire_buildings, .empire_ground, .rebel_buildings, .rebel_ground, .rebel_marked,
-  .empire_marked,
+  .empire_marked
 ]
 
 positional fn aims(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
@@ -2271,8 +2286,14 @@ positional fn aims(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let shot_far = size_within(&d, 6)
   let spread = size_within(&d, 6)
   Aims.begin_gun(
-    &g, period, if kind >> 30 != 0 then rests else zero, count, if kind & 0x100 != 0 then varies else zero, shot_speed,
-    shot_far, spread,
+    &g,
+    period,
+    if kind >> 30 != 0 then rests else zero,
+    count,
+    if kind & 0x100 != 0 then varies else zero,
+    shot_speed,
+    shot_far,
+    spread,
   )
   let bodies = stack([Hulls.Body; 3])
   let ids = stack([100u16, 101, 102])
@@ -2342,7 +2363,11 @@ positional fn aims(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
       Draws.fold_point(&d, &to, aim.ahead)
       Draws.fold_point(&d, &to, aim.up)
     }
-    Draws.fold(&d, &to, mark(Aims.is_free(&g, t, aim, own, side, bodies[..], stack([0u8, 1, 2]), ids[..], sides[..], m), 0))
+    Draws.fold(
+      &d,
+      &to,
+      mark(Aims.is_free(&g, t, aim, own, side, bodies[..], stack([0u8, 1, 2]), ids[..], sides[..], m), 0),
+    )
     Draws.fold(&d, &to, mark(g.is_blocked, 0))
     Draws.fold_single(&d, &to, g.free)
   }
@@ -2463,7 +2488,14 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
       let to_speed = size_within(&d, 3)
       let least = size_within(&d, 0)
       let within = size_within(&d, 0)
-      Paths.set_speed(&f, roads[..], to_speed, least, if (how >> 28) & 1 != 0 then within else zero, (how >> 13) & 1 != 0)
+      Paths.set_speed(
+        &f,
+        roads[..],
+        to_speed,
+        least,
+        if (how >> 28) & 1 != 0 then within else zero,
+        (how >> 13) & 1 != 0,
+      )
     }
     if (how >> 14) & 15 == 0 {
       signs.marks[(how >> 18) & 1] = u8((how >> 19) & 1)
@@ -2542,7 +2574,8 @@ positional fn strolls(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let rate = size_within(&d, 2)
   if kind & 2 != 0 {
     Strolls.set_whims(
-      &s, Strolls.Whims(wait = wait, wait_varies = wait_varies, turn = turn, turn_varies = turn_varies, rate = rate),
+      &s,
+      Strolls.Whims(wait = wait, wait_varies = wait_varies, turn = turn, turn_varies = turn_varies, rate = rate),
     )
   }
   for tick in 0..48 {
@@ -2595,7 +2628,18 @@ positional fn chases(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     }
     if (how >> 10) & 15 == 0 { c.others = 17 + i32((how >> 14) & 3) }
     Chases.go(
-      &c, &on, &way, if kind & 0x8000 != 0 then 100 else 5, prey, m, bodies[..], stack([0u8, 1, 2]), around[..], ways, &dice, time,
+      &c,
+      &on,
+      &way,
+      if kind & 0x8000 != 0 then 100 else 5,
+      prey,
+      m,
+      bodies[..],
+      stack([0u8, 1, 2]),
+      around[..],
+      ways,
+      &dice,
+      time,
     )
     Draws.fold(&d, &to, if (c.did & .crashed) != .none then 6 else 0)
     Draws.fold(&d, &to, u32(c.struck))
@@ -2625,7 +2669,8 @@ positional fn chases(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     for i in 0..7 {
       for j in 0..3 {
         let w = Draws.next(&d)
-        c.sense.grid[i][j] = if w & 0x300 == 0 then 0xFF else if how & 0x10 != 0 then u8(w & 0xFF)
+        c.sense.grid[i][j] = if w & 0x300 == 0 then 0xFF
+            else if how & 0x10 != 0 then u8(w & 0xFF)
             else u8((w & 3) * ((how >> 5) & 31))
       }
     }
@@ -2655,14 +2700,7 @@ export struct Things without == {
   paths: [Paths.Path; 3]
 }
 
-positional fn ask(
-  group: Group,
-  n: u32,
-  d: &Draws.Draw,
-  to: &Texts.Writer,
-  m: Grounds.Map,
-  t: &Things,
-) {
+positional fn ask(group: Group, n: u32, d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, t: &Things) {
   Draws.begin_case(&d, u8(group), n)
   match group {
     numbers { numbers(&d, &to) }
@@ -2704,13 +2742,7 @@ export positional fn prepare(group: Group, m: &Grounds.Map) {
 }
 
 /// Asks all questions of a block and writes its line.
-export positional fn run(
-  group: Group,
-  block: u32,
-  to: &Texts.Writer,
-  m: Grounds.Map,
-  t: &Things,
-) {
+export positional fn run(group: Group, block: u32, to: &Texts.Writer, m: Grounds.Map, t: &Things) {
   let d = stack(Draws.Draw)
   for n in 0..counts[group] { ask(group, wrap(block * counts[group] + n), &d, &to, m, &t) }
   to.write(names[group])
@@ -2732,14 +2764,7 @@ export positional fn show(group: Group, n: u32, to: &Texts.Writer, m: Grounds.Ma
 }
 
 /// Writes a line with a digest for each of [count] questions from [first] on.
-export positional fn list(
-  group: Group,
-  first: u32,
-  count: u32,
-  to: &Texts.Writer,
-  m: Grounds.Map,
-  t: &Things,
-) {
+export positional fn list(group: Group, first: u32, count: u32, to: &Texts.Writer, m: Grounds.Map, t: &Things) {
   for i in 0..count {
     let d = stack(Draws.Draw)
     ask(group, wrap(first + i), &d, &to, m, &t)

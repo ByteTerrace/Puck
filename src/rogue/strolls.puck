@@ -117,7 +117,9 @@ positional fn stay_in_box(s: &Stroll, on: Poses.Pose, next: Frames.Point) -> boo
   let angle = between(out, on.ahead)
   if s.turns {
     let edge = quarter.negated()
-    let is_far = from.x.less(edge) or from.x.above(size.x.plus(quarter)) or from.z.less(edge)
+    let is_far = from.x.less(edge)
+        or from.x.above(size.x.plus(quarter))
+        or from.z.less(edge)
         or from.z.above(size.z.plus(quarter))
     if is_far { aim_back(&s, on, out, angle) }
   } else if not s.is_back {

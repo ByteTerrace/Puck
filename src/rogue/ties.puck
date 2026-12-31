@@ -1,5 +1,5 @@
-/// TIE fighters of all kinds and the cars of the clouds: they fly along a path or go after the player, fire, drop bombs,
-/// and fall when they are shot. The original has them in `tie_fighter.c`.
+/// TIE fighters of all kinds and the cars of the clouds: they fly along a path or go after the player, fire, drop
+/// bombs, and fall when they are shot. The original has them in `tie_fighter.c`.
 module Ties
 import Actors
 import Aims
@@ -100,8 +100,18 @@ const bombs_at: u32 = 0xE4
 
 export enum Make: u8 { fighter = 0 interceptor = 1 bomber = 2 defender = 3 car = 4 }
 const models: [[u8]; 5] = ["tie_fighter", "tie_inter", "tie_bomber", "tie_d", "v_tcc_hi"]
-const shadow_wide: [Singles.Single; 4] = [Singles.of("0.24"), Singles.of("0.22"), Singles.of("0.35"), Singles.of("0.22")]
-const shadow_long: [Singles.Single; 4] = [Singles.of("0.24"), Singles.of("0.35"), Singles.of("0.23"), Singles.of("0.35")]
+const shadow_wide: [Singles.Single; 4] = [
+  Singles.of("0.24"),
+  Singles.of("0.22"),
+  Singles.of("0.35"),
+  Singles.of("0.22")
+]
+const shadow_long: [Singles.Single; 4] = [
+  Singles.of("0.24"),
+  Singles.of("0.35"),
+  Singles.of("0.23"),
+  Singles.of("0.35")
+]
 
 export enum State: u8 { begins = 0 flies = 1 falls = 2 is_down = 3 is_in_water = 4 vanishes = 5 }
 
@@ -129,39 +139,71 @@ export struct Tie without == {
 }
 export struct Squadron { all: [Tie; most] }
 
-positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
-positional fn single_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Singles.Single { return Singles.Single(bits = word_of(s, slot, at)) }
-positional fn point_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point { return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at)) }
-positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 { return Actors.add(&s.pool, u16(list), slot) }
+positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 {
+  return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn single_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Singles.Single {
+  return Singles.Single(bits = word_of(s, slot, at))
+}
+positional fn point_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point {
+  return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 {
+  return Actors.add(&s.pool, u16(list), slot)
+}
 
 // ---- The beginning
 
 /// Which one a record is of, if it is one of these.
 export positional fn make_of(kind: u32) -> Make? {
-  return match kind { 0x0C { .fighter } 0x12 { .interceptor } 0x13 { .bomber } 0x29 { .defender } 0x43 { .car } else { none } }
+  return match kind {
+    0x0C { .fighter }
+    0x12 { .interceptor }
+    0x13 { .bomber }
+    0x29 { .defender }
+    0x43 { .car }
+    else { none }
+  }
 }
 
 /// Begins one, from its record alone or as [born] says.
-export positional fn begin(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, slot: u32 in 0..most, make: Make, born: Minds.Born) {
+export positional fn begin(
+  s: &Stages.Stage,
+  q: &Squadron,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  make: Make,
+  born: Minds.Born,
+) {
   let t = &q.all[slot]
   let i = u8(make) % 5
   let scale = point_of(s, slot, scale_at)
   let _ = Stages.dress(&s, slot, models[i])
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   t = Tie(
-    make = make, reach = s.library.models[model].reach.times(scale.x), axis = nowhere, spin = zero, bomb_left = zero, bomb_period = zero,
-    bomb_strength = one, bomb_wide = zero,
+    make = make,
+    reach = s.library.models[model].reach.times(scale.x),
+    axis = nowhere,
+    spin = zero,
+    bomb_left = zero,
+    bomb_period = zero,
+    bomb_strength = one,
+    bomb_wide = zero,
   )
   let a = &s.pool.actors[slot]
   a.has_pose = true
   // From where it comes: a generator says so, or its own record.
   let name = stack([u8; 64])
   var long = copy_text(s, slot, path_at, &name)
-  if born.maker == 0 { a.on.at = point_of(s, slot, place_at) } else if born.on_path {
+  if born.maker == 0 {
+    a.on.at = point_of(s, slot, place_at)
+  } else if born.on_path {
     a.on.at = born.at
     long = born.long
     for k in 0..64 { name[k] = born.name[k] }
-  } else if long > 0 and name[0] == '+' { a.on.at = born.at } else {
+  } else if long > 0 and name[0] == '+' {
+    a.on.at = born.at
+  } else {
     a.on.at = nowhere
     name[0] = '-'
     long = 1
@@ -174,7 +216,9 @@ export positional fn begin(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, sl
   t.solid = enter(&s, slot, .solid)
   t.target = enter(&s, slot, if is_empire then .fifth_wanted else .fourth_wanted)
   t.side = enter(&s, slot, if is_empire then .enemies_in_air else .friends_in_air)
-  if word_of(s, slot, is_wanted_at) != 0 { t.wanted = enter(&s, slot, if is_empire then .marked_enemies else .marked_friends) }
+  if word_of(s, slot, is_wanted_at) != 0 {
+    t.wanted = enter(&s, slot, if is_empire then .marked_enemies else .marked_friends)
+  }
   think(&s, &c, slot, born.maker)
   let speed = single_of(s, slot, speed_at + s.difficulty * 4)
   if long > 0 and name[0] == '+' {
@@ -182,9 +226,20 @@ export positional fn begin(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, sl
     start_engine(&s, make, slot)
   } else if long == 0 or name[0] != '-' {
     if let n = Routes.named(s.things[..], name[0..long]) {
-      Moves.attach(&s, &c, slot, n, Moves.Start(
-        speed = speed, after = single_of(s, slot, after_at), lift = single_of(s, slot, lift_at), lift_roll = single_of(s, slot, lift_roll_at), leaning = two,
-      ), false)
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = speed,
+          after = single_of(s, slot, after_at),
+          lift = single_of(s, slot, lift_at),
+          lift_roll = single_of(s, slot, lift_roll_at),
+          leaning = two,
+        ),
+        false,
+      )
       Moves.set_swing(&c, slot, single_of(s, slot, swing_at), two, ten)
     }
     start_engine(&s, make, slot)
@@ -210,28 +265,53 @@ positional fn think(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, m
   let _ = Minds.begin_health(&s, &c, slot)
   let d = s.difficulty * 4
   Aims.begin_target(
-    &c.all[slot].target, single_of(s, slot, cone_at + d), single_of(s, slot, far_at + d), single_of(s, slot, player_cone_at + d),
-    single_of(s, slot, player_far_at + d), &s.dice,
+    &c.all[slot].target,
+    single_of(s, slot, cone_at + d),
+    single_of(s, slot, far_at + d),
+    single_of(s, slot, player_cone_at + d),
+    single_of(s, slot, player_far_at + d),
+    &s.dice,
   )
   Minds.set_side(&s, &c, slot, Aims.Side(u8(word_of(s, slot, side_at) & 3)))
   Aims.begin_gun(
-    &c.all[slot].guns[0], single_of(s, slot, period_at), single_of(s, slot, rests_at), single_of(s, slot, shots_at), single_of(s, slot, varies_at),
-    ten, n15, zero,
+    &c.all[slot].guns[0],
+    single_of(s, slot, period_at),
+    single_of(s, slot, rests_at),
+    single_of(s, slot, shots_at),
+    single_of(s, slot, varies_at),
+    ten,
+    n15,
+    zero,
   )
 }
 positional fn chase(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, area: [u8], speed: Singles.Single) {
   let skill: i32 = wrap(word_of(s, slot, skill_at))
   Moves.begin_chase(&s, &c, slot, area, speed, single_of(s, slot, turn_rate_at), skill)
   Moves.set_ways(
-    &c, slot, (if word_of(s, slot, over_ground_at) != 0 then .over_ground else .none) | (if word_of(s, slot, over_things_at) != 0 then .over_things else .none),
+    &c,
+    slot,
+    (if word_of(s, slot, over_ground_at) != 0 then .over_ground else .none)
+        | (if word_of(s, slot, over_things_at) != 0 then .over_things else .none),
   )
 }
 positional fn start_engine(s: &Stages.Stage, make: Make, slot: u32 in 0..most) {
   let is_car = make == .car
-  Stages.begin_sound(&s, slot, 0, Stages.Sound(
-    effect = if is_car then 0x50 else 6, loudest = 0x7F, softest = if is_car then 0x3C else 0x28, flags = 0xF, group = 1, at = s.pool.actors[slot].on.at,
-    way = s.pool.actors[slot].way, reach = Singles.of(if is_car then "12" else "21"), bow = n0_6,
-  ))
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = if is_car then 0x50 else 6,
+      loudest = 0x7F,
+      softest = if is_car then 0x3C else 0x28,
+      flags = 0xF,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = Singles.of(if is_car then "12" else "21"),
+      bow = n0_6,
+    ),
+  )
 }
 
 // ---- What it fires
@@ -240,7 +320,15 @@ positional fn aim(s: Stages.Stage, slot: u32 in 0..most, name: [u8], i: u32) -> 
   let mount = Stages.mount_of(s, slot, name, i) else { return s.pool.actors[slot].on }
   return Stages.mounted(s, slot, mount)
 }
-positional fn hear(s: &Stages.Stage, slot: u32 in 0..most, far: Singles.Single, bow: Singles.Single, effect: u16, loudest: u8, softest: u8) {
+positional fn hear(
+  s: &Stages.Stage,
+  slot: u32 in 0..most,
+  far: Singles.Single,
+  bow: Singles.Single,
+  effect: u16,
+  loudest: u8,
+  softest: u8,
+) {
   Stages.sound_at(&s, s.pool.actors[slot].on.at, s.pool.actors[slot].way, far, bow, effect, loudest, softest)
 }
 positional fn send(s: &Stages.Stage, c: Minds.Council, slot: u32 in 0..most, on: Poses.Pose) {
@@ -250,7 +338,10 @@ positional fn send(s: &Stages.Stage, c: Minds.Council, slot: u32 in 0..most, on:
 positional fn shoot(s: &Stages.Stage, t: Tie, c: &Minds.Council, slot: u32 in 0..most) {
   let part = Aims.pull(&c.all[slot].guns[0], s.time) else { return }
   if part == 0 {
-    Aims.follow_up(&c.all[slot].guns[0], match t.make { interceptor { n0_16666667 } car { n0_06666667 } else { Stages.first_time } })
+    Aims.follow_up(
+      &c.all[slot].guns[0],
+      match t.make { interceptor { n0_16666667 } car { n0_06666667 } else { Stages.first_time } },
+    )
   }
   let is_pair = t.make == .interceptor
   let on = stack(aim(s, slot, if is_pair and part != 0 then "c_d" else "a_b", if is_pair or part == 0 then 0 else 1))
@@ -279,10 +370,19 @@ positional fn drop_bombs(s: &Stages.Stage, t: &Tie, c: &Minds.Council, slot: u32
   Minds.add(&s, at, -1)
   t.bomb_left = t.bomb_period
   let way = s.pool.actors[slot].way
-  let id = Minds.fire(&s, c, slot, Minds.Order(
-    kind = .dropped, on = aim(s, slot, "c", 0), speed = zero, strength = t.bomb_strength,
-    way = if t.drops_straight then Frames.Point(x = zero, y = four, z = zero) else Frames.Point(x = way.x, y = way.y.plus(four), z = way.z),
-  ))
+  let id = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .dropped,
+      on = aim(s, slot, "c", 0),
+      speed = zero,
+      strength = t.bomb_strength,
+      way = if t.drops_straight then Frames.Point(x = zero, y = four, z = zero)
+          else Frames.Point(x = way.x, y = way.y.plus(four), z = way.z),
+    ),
+  )
   Bolts.widen(&s, id, t.bomb_wide)
   hear(&s, slot, n14, n0_8, 0x2F, 0x6E, 0x3C)
   wrap(t.bombs -= 1)
@@ -293,13 +393,23 @@ positional fn drop_bombs(s: &Stages.Stage, t: &Tie, c: &Minds.Council, slot: u32
 
 const user_note: u32 = 0
 /// The first part of a tick. It can fly into somebody, whom [Stages.Stage.struck] then says.
-export positional fn begin_tick(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, slot: u32 in 0..most, h: &Moves.Heard) {
+export positional fn begin_tick(
+  s: &Stages.Stage,
+  q: &Squadron,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  h: &Moves.Heard,
+) {
   let t = &q.all[slot]
   Moves.pass_zones(&s, slot)
   if t.state == .begins { t.state = .flies }
   if t.state == .flies {
     Moves.begin_step(&s, &c, slot, &h)
-    if h.has_note and t.make == .bomber and Cartridges.word_at(s.things[..], wrap(h.note + Routes.about_at)) == user_note { begin_bombs(s, &t, wrap(h.note + Routes.about_at)) }
+    if h.has_note
+        and t.make == .bomber
+        and Cartridges.word_at(s.things[..], wrap(h.note + Routes.about_at)) == user_note {
+      begin_bombs(s, &t, wrap(h.note + Routes.about_at))
+    }
     if h.struck != nothing { s.struck = Stages.Struck(who = h.struck, harm = h.harm) }
   } else if t.state == .falls {
     let a = &s.pool.actors[slot]
@@ -337,7 +447,10 @@ positional fn fall(s: &Stages.Stage, t: &Tie, slot: u32 in 0..most) {
 }
 
 // Pieces that fly off, each as somebody likes it.
-struct Pieces { cone: i32 slow: Singles.Single fast: Singles.Single rate: Singles.Single size_by: Singles.Single size: Doubles.Double life: Singles.Single drops: bool }
+struct Pieces {
+  cone: i32 slow: Singles.Single fast: Singles.Single rate: Singles.Single size_by: Singles.Single size: Doubles.Double
+  life: Singles.Single drops: bool
+}
 positional fn scatter(s: &Stages.Stage, t: Tie, slot: u32 in 0..most, count: i32, p: Pieces) {
   let at = s.pool.actors[slot].on.at
   for _ in 0..count bound 8 {
@@ -357,9 +470,22 @@ positional fn land(s: &Stages.Stage, t: Tie, slot: u32 in 0..most) {
   if t.state == .is_down {
     if t.burns {
       let count = Stages.throw(&s) % 2 + 3
-      scatter(&s, t, slot, count, Pieces(
-        cone = 90, slow = three, fast = four, rate = n27, size_by = n160, size = long_0_5, life = n0_2, drops = false,
-      ))
+      scatter(
+        &s,
+        t,
+        slot,
+        count,
+        Pieces(
+          cone = 90,
+          slow = three,
+          fast = four,
+          rate = n27,
+          size_by = n160,
+          size = long_0_5,
+          life = n0_2,
+          drops = false,
+        ),
+      )
     }
     Blasts.ring(&s, .wave, false, at, none, n0_0001, one, one, one)
     Blasts.explode(&s, at, t.reach.times(four))
@@ -367,10 +493,13 @@ positional fn land(s: &Stages.Stage, t: Tie, slot: u32 in 0..most) {
     hear(&s, slot, n24, n0_8, 0x20, 0x7F, 0x50)
   } else if t.state == .is_in_water {
     let count = Stages.throw(&s) % 3 + 5
-    scatter(&s, t, slot, count, Pieces(
-      cone = 80, slow = n1_5, fast = n3_5, rate = n12, size_by = n64, size = long_1,
-      life = n0_3, drops = true,
-    ))
+    scatter(
+      &s,
+      t,
+      slot,
+      count,
+      Pieces(cone = 80, slow = n1_5, fast = n3_5, rate = n12, size_by = n64, size = long_1, life = n0_3, drops = true),
+    )
     Blasts.splash_at(&s, at, n0_2, two, two, four, one)
     Blasts.light_up(&s, at, 0)
     hear(&s, slot, n20, n0_8, 0x72, 0x7F, 0x50)
@@ -379,10 +508,18 @@ positional fn land(s: &Stages.Stage, t: Tie, slot: u32 in 0..most) {
 }
 
 const the_ground: u16 = 0xFFFF
-positional fn blow_of_ground() -> Stages.Blow { return Stages.Blow(kind = .nothing, harm = the_ground, at = nowhere, normal = nowhere, room = one) }
+positional fn blow_of_ground() -> Stages.Blow {
+  return Stages.Blow(kind = .nothing, harm = the_ground, at = nowhere, normal = nowhere, room = one)
+}
 
 /// The rest of it.
-export positional fn end_tick(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, slot: u32 in 0..most, h: &Moves.Heard) {
+export positional fn end_tick(
+  s: &Stages.Stage,
+  q: &Squadron,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  h: &Moves.Heard,
+) {
   let t = &q.all[slot]
   match t.state {
     begins, flies {
@@ -404,7 +541,9 @@ export positional fn end_tick(s: &Stages.Stage, q: &Squadron, c: &Minds.Council,
       return
     }
   }
-  if word_of(s, slot, goes_far_at) == 0 or Stages.is_near(s, s.pool.actors[slot].on.at) { t.far_for = 0 } else {
+  if word_of(s, slot, goes_far_at) == 0 or Stages.is_near(s, s.pool.actors[slot].on.at) {
+    t.far_for = 0
+  } else {
     t.far_for = min(t.far_for + 1, 21)
     if t.far_for > 20 {
       Stages.destroy(&s, s.pool.actors[slot].id)
@@ -446,7 +585,15 @@ export positional fn hit(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, slot
   if Minds.health_of(s, c, slot) > 0 {
     Bolts.show_hit(&s, by)
     let is_car = t.make == .car
-    hear(&s, slot, Singles.of(if is_car then "12" else "24"), half, 0x29, if is_car then 0x6E else 0x7D, if is_car then 0x50 else 0x5A)
+    hear(
+      &s,
+      slot,
+      Singles.of(if is_car then "12" else "24"),
+      half,
+      0x29,
+      if is_car then 0x6E else 0x7D,
+      if is_car then 0x50 else 0x5A,
+    )
     if Minds.harm(&s, &c, slot, i32(by.harm)) <= 0 {
       for node in stack([t.solid, t.target, t.side, t.wanted]) { Stages.leave(&s, slot, node) }
       let _ = enter(&s, slot, .others)
@@ -476,10 +623,22 @@ positional fn give_up(s: &Stages.Stage, t: &Tie, slot: u32 in 0..most, by: Stage
     t.state = .vanishes
     if Stages.throw(&s) & 1 != 0 {
       let count = Stages.throw(&s) % 2 + 3
-      scatter(&s, t, slot, count, Pieces(
-        cone = 135, slow = three, fast = four, rate = n16, size_by = n106_666664, size = Doubles.longer(n0_9),
-        life = n0_3, drops = false,
-      ))
+      scatter(
+        &s,
+        t,
+        slot,
+        count,
+        Pieces(
+          cone = 135,
+          slow = three,
+          fast = four,
+          rate = n16,
+          size_by = n106_666664,
+          size = Doubles.longer(n0_9),
+          life = n0_3,
+          drops = false,
+        ),
+      )
     }
   } else {
     t.state = .falls

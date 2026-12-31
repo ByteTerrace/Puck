@@ -205,8 +205,12 @@ export const no_force: u8 = 0xFF
 
 // ---- Small things
 
-positional fn lies_ahead(f: Flyer) -> Frames.Point { return Frames.Point(x = f.frame.m[2], y = f.frame.m[5], z = f.frame.m[8]) }
-positional fn lies_right(f: Flyer) -> Frames.Point { return Frames.Point(x = f.frame.m[0], y = f.frame.m[3], z = f.frame.m[6]) }
+positional fn lies_ahead(f: Flyer) -> Frames.Point {
+  return Frames.Point(x = f.frame.m[2], y = f.frame.m[5], z = f.frame.m[8])
+}
+positional fn lies_right(f: Flyer) -> Frames.Point {
+  return Frames.Point(x = f.frame.m[0], y = f.frame.m[3], z = f.frame.m[6])
+}
 
 positional fn asleep(size: Singles.Single) -> Singles.Single { return Frames.arc_sine(size).times(radian) }
 
@@ -308,7 +312,8 @@ export positional fn explode(f: &Flyer, m: Grounds.Map) {
   f.force = 12
 }
 
-/// Has the craft fall, or explode at once if it points at the ground. After [Did.begins_to_fall] it needs a [lean_over].
+/// Has the craft fall, or explode at once if it points at the ground. After [Did.begins_to_fall] it needs a
+/// [lean_over].
 export positional fn fall(f: &Flyer, m: Grounds.Map) {
   if f.state & (.falls | .lies | .gone) != .none { return }
   if steepness(f).above(n60) and f.frame.m[5].less(zero) {
@@ -349,13 +354,7 @@ positional fn lose_shields(f: &Flyer) {
 }
 
 /// Has a shot hit the craft: [from] is where it met it, if it did, and [harm] what it does.
-export positional fn hurt(
-  f: &Flyer,
-  m: Grounds.Map,
-  wishes: Wishes,
-  harm: u16,
-  from: Frames.Point?,
-) {
+export positional fn hurt(f: &Flyer, m: Grounds.Map, wishes: Wishes, harm: u16, from: Frames.Point?) {
   if wishes & .unharmed != .none or f.state & (.falls | .lies | .gone | .fresh) != .none { return }
   let force = Singles.whole(harm)
   f.health = f.health.minus(if has_grace(&f) then zero else force)
@@ -756,7 +755,12 @@ positional fn faded(kick: Singles.Single, by: Singles.Single) -> Singles.Single 
 }
 
 // What is left of the stick without the part that has no meaning.
-positional fn beyond(x: Singles.Single, dead: Singles.Single, right: Singles.Single, left: Singles.Single) -> Singles.Single {
+positional fn beyond(
+  x: Singles.Single,
+  dead: Singles.Single,
+  right: Singles.Single,
+  left: Singles.Single,
+) -> Singles.Single {
   if not dead.less(x.size_of()) { return zero }
   return x.minus(if x.above(zero) then right else left.negated())
 }
@@ -927,14 +931,7 @@ positional fn heal(f: &Flyer, time: Singles.Single) {
 }
 
 // What touching something does to the craft.
-positional fn suffer(
-  f: &Flyer,
-  m: Grounds.Map,
-  wishes: Wishes,
-  met: Met,
-  is_ground: bool,
-  before: Frames.Point,
-) {
+positional fn suffer(f: &Flyer, m: Grounds.Map, wishes: Wishes, met: Met, is_ground: bool, before: Frames.Point) {
   f.recovers = false
   if met == .crashed { f.did = f.did | .crashes }
   if wishes & .unharmed != .none or f.state & (.falls | .lies | .gone | .fresh) != .none { return }

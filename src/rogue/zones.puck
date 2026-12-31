@@ -1,5 +1,5 @@
-/// Places in a level that notice who flies into them and out of them, and what a mission learns from that: 127 marks and
-/// as many counters. The original has this in `l3d_zones.c` and `worldobjects.c`.
+/// Places in a level that notice who flies into them and out of them, and what a mission learns from that: 127 marks
+/// and as many counters. The original has this in `l3d_zones.c` and `worldobjects.c`.
 module Zones
 import Cartridges
 import Doubles
@@ -46,8 +46,9 @@ export enum Begins: u8 { never = 0 near = 1 at_once = 2 }
 export positional fn begins(things: [u8], at: u32) -> Begins {
   let place: u32 = match Cartridges.half_at(things, at) {
     0x00, 0x14, 0x18, 0x4C, 0x52 { return .near }
-    0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x34,
-    0x35, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41, 0x42, 0x43, 0x46, 0x47, 0x48, 0x4A, 0x4D, 0x50 { 0x88 }
+    0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E,
+        0x2F, 0x30, 0x31, 0x34, 0x35, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41, 0x42, 0x43, 0x46, 0x47, 0x48, 0x4A,
+        0x4D, 0x50 { 0x88 }
     0x33, 0x36, 0x44, 0x4B, 0x4F, 0x32 { 0x6C }
     0x19 { 0x40 }
     else { return .never }
@@ -58,15 +59,21 @@ export positional fn begins(things: [u8], at: u32) -> Begins {
 export positional fn may_begin(things: [u8], at: u32, m: Memory) -> bool {
   let kind = Cartridges.half_at(things, at)
   let place: u32 = match kind {
-    0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x14, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32,
-    0x33, 0x34, 0x35, 0x36, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41, 0x42, 0x43, 0x44, 0x46, 0x47, 0x48, 0x4A, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x52 { 0x60 }
+    0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x14, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D,
+        0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41, 0x42, 0x43,
+        0x44, 0x46, 0x47, 0x48, 0x4A, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x52 { 0x60 }
     generator { 0x34 }
     else { return true }
   }
   return allows_at(things, wrap(at + place), m)
 }
 positional fn allows_at(things: [u8], at: u32, m: Memory) -> bool {
-  return allows(m, Cartridges.word_at(things, at), Cartridges.word_at(things, wrap(at + 4)), wrap(Cartridges.word_at(things, wrap(at + 8))))
+  return allows(
+    m,
+    Cartridges.word_at(things, at),
+    Cartridges.word_at(things, wrap(at + 4)),
+    wrap(Cartridges.word_at(things, wrap(at + 8))),
+  )
 }
 
 // Adds a zone to a list that ends with [nothing], if there is room.
@@ -120,7 +127,8 @@ export positional fn link(things: &[u8], ours: &[u16; zones_most]) {
     var from = wrap(text + 1)
     while Cartridges.byte_at(things, from) != 0 bound 64 else { } {
       var long: u32 = 0
-      while Cartridges.byte_at(things, wrap(from + long)) != 0 and Cartridges.byte_at(things, wrap(from + long)) != u32('|') bound 256 else { } { long = sat(long + 1) }
+      while Cartridges.byte_at(things, wrap(from + long)) != 0
+          and Cartridges.byte_at(things, wrap(from + long)) != u32('|') bound 256 else { } { long = sat(long + 1) }
       let name = stack([u8; 64])
       let count = min(long, 64)
       for k in 0..count { name[k] = things[wrap(from + k)] else 0 }
@@ -183,7 +191,14 @@ export positional fn pass(things: [u8], m: &Memory, ours: &[u16; zones_most], to
   }
 }
 /// The same for one that has a record in the level.
-export positional fn pass_record(things: &[u8], m: &Memory, record: u32, on: Poses.Pose, way: Frames.Point, time: Singles.Single) {
+export positional fn pass_record(
+  things: &[u8],
+  m: &Memory,
+  record: u32,
+  on: Poses.Pose,
+  way: Frames.Point,
+  time: Singles.Single,
+) {
   let to = on.at.sum(way.scaled(time))
   for i in 0..12u32 {
     let place = wrap(record + own_zones + i * 2)

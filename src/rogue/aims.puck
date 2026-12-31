@@ -260,7 +260,12 @@ export positional fn still(t: &Target, others: [Other]) -> u32? {
 }
 
 /// Where a shot of [speed] meets someone who goes on as before.
-export positional fn ahead_of(from: Frames.Point, at: Frames.Point, way: Frames.Point, speed: Singles.Single) -> Frames.Point {
+export positional fn ahead_of(
+  from: Frames.Point,
+  at: Frames.Point,
+  way: Frames.Point,
+  speed: Singles.Single,
+) -> Frames.Point {
   let far = at.difference(from).length_of()
   let time = if speed.above(zero) then far.over(speed) else zero
   return Frames.reached(at, time, way)

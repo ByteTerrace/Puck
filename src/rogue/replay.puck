@@ -1,9 +1,9 @@
 /// Lets the port fly what the original has flown. The recording `flight` holds for each tick what went into the
 /// original's `Craft_Fly` and what came out of it, and `ground` the map of the level. Every tick begins from the
-/// original's state, and [lines] tells each word in which the port ends otherwise: the tick, the place of the
-/// word in the state, and both. The recording `moves` holds the same for whoever moves by itself in the level, with the
-/// paths that they follow. `reference/README.md` says how a recording is made; none is kept here, since it has parts of
-/// the game's own data.
+/// original's state, and [lines] tells each word in which the port ends otherwise: the tick, the place of the word in
+/// the state, and both. The recording `moves` holds the same for whoever moves by itself in the level, with the paths
+/// that they follow. `reference/README.md` says how a recording is made; none is kept here, since it has parts of the
+/// game's own data.
 module Replay
 import Aims
 import Chases
@@ -53,9 +53,9 @@ positional fn next(r: &Reader) -> u32 {
   let at = r.at
   wrap(r.at += 4)
   return byte_at(r, at)
-    | (byte_at(r, wrap(at + 1)) << 8)
-    | (byte_at(r, wrap(at + 2)) << 16)
-    | (byte_at(r, wrap(at + 3)) << 24)
+      | (byte_at(r, wrap(at + 1)) << 8)
+      | (byte_at(r, wrap(at + 2)) << 16)
+      | (byte_at(r, wrap(at + 3)) << 24)
 }
 positional fn number(r: &Reader) -> Singles.Single { return Singles.Single(bits = next(&r)) }
 positional fn point(r: &Reader) -> Frames.Point {
@@ -168,7 +168,10 @@ positional fn read_flyer(r: &Reader, f: &Flights.Flyer) {
 const words_most: u32 = 59
 positional fn words_of(f: Flights.Flyer, to: &[u32; words_most]) {
   let points = stack([
-    f.on.at, f.on.ahead, f.on.up, f.way,
+    f.on.at,
+    f.on.ahead,
+    f.on.up,
+    f.way,
     Frames.Point(x = f.yaw, y = f.pitch, z = f.roll),
     Frames.Point(x = f.yaw_rate, y = f.pitch_rate, z = f.roll_rate)
   ])
@@ -179,8 +182,8 @@ positional fn words_of(f: Flights.Flyer, to: &[u32; words_most]) {
   }
   for i in 0..12 { to[18 + i] = f.frame.m[i].bits }
   let rest = stack([
-    f.speed, f.wanted, f.turn_scale, f.yaw_gain, f.health, f.grace, f.roll_kick, f.spin, f.pitch_kick,
-    f.knock.x, f.knock.y, f.knock.z
+    f.speed, f.wanted, f.turn_scale, f.yaw_gain, f.health, f.grace, f.roll_kick, f.spin, f.pitch_kick, f.knock.x,
+    f.knock.y, f.knock.z
   ])
   for i in 0..12 { to[30 + i] = rest[i].bits }
   to[42] = u32(u16(f.state))
@@ -230,7 +233,13 @@ positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n
   let is_inside = next(&r) == 3
   let waits = next(&r) != 0
   let s = Flights.Stick(
-    x = x, y = y, rolls = rolls, holds = holds, wishes = wishes, is_close = view == 2 or view == 3, is_inside = is_inside,
+    x = x,
+    y = y,
+    rolls = rolls,
+    holds = holds,
+    wishes = wishes,
+    is_close = view == 2 or view == 3,
+    is_inside = is_inside,
   )
   let b = stack(Flights.Bounds)
   b.least_x = number(&r)
@@ -370,15 +379,26 @@ positional fn read_event(r: &Reader) -> Paths.Event {
   for i in 0..5 { rest[i] = next(&r) }
   let first = Singles.Single(bits = rest[0])
   return Paths.Event(
-    when = when, what = what, need_flag = need_flag, need_counter = need_counter, need_count = need_count, flag = flag,
-    to = to, counter = counter, by = by,
+    when = when,
+    what = what,
+    need_flag = need_flag,
+    need_counter = need_counter,
+    need_count = need_count,
+    flag = flag,
+    to = to,
+    counter = counter,
+    by = by,
     value = if what == .target then Singles.Single(bits = rest[4]) else first,
     is_part = rest[1] != 0,
     time = Singles.Single(bits = if what == .nose then rest[1] else rest[2]),
     is_up = rest[0] != 0,
     is_done = rest[0] != 0,
     wait = Paths.Wait(
-      left = first, flag = u8(rest[1] & 255), to = u8(rest[2] & 255), counter = u8(rest[3] & 255), count = wrap(rest[4]),
+      left = first,
+      flag = u8(rest[1] & 255),
+      to = u8(rest[2] & 255),
+      counter = u8(rest[3] & 255),
+      count = wrap(rest[4]),
     ),
     first = Aims.Goal(u8(rest[0] % 11)),
     second = Aims.Goal(u8(rest[1] % 11)),
@@ -447,30 +467,55 @@ positional fn read_signs(r: &Reader, s: &Zones.Memory) {
   }
 }
 positional fn same_way(a: Paths.Wait, b: Paths.Wait) -> bool {
-  return a.left.bits == b.left.bits and a.flag == b.flag and a.to == b.to and a.counter == b.counter and a.count == b.count
+  return a.left.bits == b.left.bits
+      and a.flag == b.flag
+      and a.to == b.to
+      and a.counter == b.counter
+      and a.count == b.count
 }
 positional fn same_swing(a: Paths.Swing, b: Paths.Swing) -> bool {
-  return a.now.bits == b.now.bits and a.goal.bits == b.goal.bits and a.left.bits == b.left.bits and a.part.bits == b.part.bits
-      and a.change.bits == b.change.bits and a.from.bits == b.from.bits
+  return a.now.bits == b.now.bits
+      and a.goal.bits == b.goal.bits
+      and a.left.bits == b.left.bits
+      and a.part.bits == b.part.bits
+      and a.change.bits == b.change.bits
+      and a.from.bits == b.from.bits
 }
-positional fn same_point(a: Frames.Point, b: Frames.Point) -> bool { return a.x.bits == b.x.bits and a.y.bits == b.y.bits and a.z.bits == b.z.bits }
+positional fn same_point(a: Frames.Point, b: Frames.Point) -> bool {
+  return a.x.bits == b.x.bits and a.y.bits == b.y.bits and a.z.bits == b.z.bits
+}
 
 // Where the port and the original part: 0 for nowhere, or the part of the state that differs.
 positional fn follower_differs(a: Paths.Follower, b: Paths.Follower) -> u32 {
   if a.path != b.path or a.laps != b.laps or a.event != b.event { return 10 }
-  if not (a.rate.bits == b.rate.bits and a.part.bits == b.part.bits and a.event_at.bits == b.event_at.bits) { return 11 }
-  if not (same_point(a.angles, b.angles) and same_point(a.under, b.under) and same_point(a.on_curve, b.on_curve)) { return 12 }
-  if not (a.speed.bits == b.speed.bits and a.speed_goal.bits == b.speed_goal.bits and a.speed_part.bits == b.speed_part.bits
-      and a.speed_rate.bits == b.speed_rate.bits and a.speed_from.bits == b.speed_from.bits and a.speed_change.bits == b.speed_change.bits) {
+  if not (a.rate.bits == b.rate.bits and a.part.bits == b.part.bits and a.event_at.bits == b.event_at.bits) {
+    return 11
+  }
+  if not (same_point(a.angles, b.angles) and same_point(a.under, b.under) and same_point(a.on_curve, b.on_curve)) {
+    return 12
+  }
+  if not (a.speed.bits == b.speed.bits
+      and a.speed_goal.bits == b.speed_goal.bits
+      and a.speed_part.bits == b.speed_part.bits
+      and a.speed_rate.bits == b.speed_rate.bits
+      and a.speed_from.bits == b.speed_from.bits
+      and a.speed_change.bits == b.speed_change.bits) {
     return 13
   }
-  if not (a.swing.bits == b.swing.bits and a.swing_goal.bits == b.swing_goal.bits and a.swing_rate.bits == b.swing_rate.bits
-      and a.swing_time.bits == b.swing_time.bits and same_swing(a.bob, b.bob) and same_swing(a.roll, b.roll)) {
+  if not (a.swing.bits == b.swing.bits
+      and a.swing_goal.bits == b.swing_goal.bits
+      and a.swing_rate.bits == b.swing_rate.bits
+      and a.swing_time.bits == b.swing_time.bits
+      and same_swing(a.bob, b.bob)
+      and same_swing(a.roll, b.roll)) {
     return 14
   }
   if not same_point(a.last_way, b.last_way) { return 15 }
   for i in 0..4 { if a.turn.q[i].bits != b.turn.q[i].bits { return 16 } }
-  if not (a.push.bits == b.push.bits and a.push_part.bits == b.push_part.bits and a.nose.bits == b.nose.bits and a.nose_rate.bits == b.nose_rate.bits) {
+  if not (a.push.bits == b.push.bits
+      and a.push_part.bits == b.push_part.bits
+      and a.nose.bits == b.nose.bits
+      and a.nose_rate.bits == b.nose_rate.bits) {
     return 17
   }
   return 0
@@ -538,8 +583,14 @@ positional fn chase_differs(a: Chases.Chase, b: Chases.Chase) -> u32 {
   for i in 0..7 { for k in 0..3 { if a.sense.grid[i][k] != b.sense.grid[i][k] { return 30 } } }
   if a.sense.blocker != b.sense.blocker { return 31 }
   if not same_point(a.goal, b.goal) or a.dodges != b.dodges or a.returns != b.returns { return 32 }
-  if not (a.speed.bits == b.speed.bits and a.turn_rate.bits == b.turn_rate.bits and a.speed_goal.bits == b.speed_goal.bits) { return 33 }
-  if not (a.chase_speed.bits == b.chase_speed.bits and a.dodge_speed.bits == b.dodge_speed.bits and a.close_left.bits == b.close_left.bits) {
+  if not (a.speed.bits == b.speed.bits
+      and a.turn_rate.bits == b.turn_rate.bits
+      and a.speed_goal.bits == b.speed_goal.bits) {
+    return 33
+  }
+  if not (a.chase_speed.bits == b.chase_speed.bits
+      and a.dodge_speed.bits == b.dodge_speed.bits
+      and a.close_left.bits == b.close_left.bits) {
     return 34
   }
   return if a.straight.bits == b.straight.bits and a.last_far.bits == b.last_far.bits then 0 else 35
@@ -591,7 +642,9 @@ positional fn move(
     if differs == 0 and end == mode { differs = follower_differs(f, f_end) }
     // Whoever is told to wait does so, but not each of them.
     let has_wait = said.did & .has_event != .none
-    if differs == 0 and end == mode and not (same_way(f.wait, f_end.wait) or (has_wait and same_way(said.wait, f_end.wait))) {
+    if differs == 0
+        and end == mode
+        and not (same_way(f.wait, f_end.wait) or (has_wait and same_way(said.wait, f_end.wait))) {
       differs = 18
     }
     for i in 0..128 {
@@ -690,7 +743,10 @@ tick {
       to.write_number(moves_agreed[i])
       to.write(" of ")
       to.write_number(moves_count[i])
-      to.write(if i == 1 then " on paths, " else if i == 2 then " in balls, " else if i == 3 then " in boxes, " else " after the player agree\n")
+      to.write(if i == 1 then " on paths, "
+          else if i == 2 then " in balls, "
+          else if i == 3 then " in boxes, "
+          else " after the player agree\n")
     }
     to.write_number(agreed)
     to.write(" of ")

@@ -34,9 +34,14 @@ const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z
 
 positional fn in_16(x: Singles.Single) -> i16 { return wrap(x.cut()) }
 
-/// Has the faces of a mesh show the world in its glass: where a texture of the sky is seen hangs on the way from the eye
-/// to a corner alone. [on] is the frame of the mesh, and [eye] where the camera is.
-export positional fn map_canopy(s: &Scenes.Scene, mesh: u32 in 0..Scenes.meshes_most, on: Frames.Frame, eye: Frames.Point) {
+/// Has the faces of a mesh show the world in its glass: where a texture of the sky is seen hangs on the way from the
+/// eye to a corner alone. [on] is the frame of the mesh, and [eye] where the camera is.
+export positional fn map_canopy(
+  s: &Scenes.Scene,
+  mesh: u32 in 0..Scenes.meshes_most,
+  on: Frames.Frame,
+  eye: Frames.Point,
+) {
   let four: Singles.Single = n4
   for i in 0..s.meshes[mesh].face_count {
     let k = s.meshes[mesh].faces + i
@@ -52,7 +57,12 @@ export positional fn map_canopy(s: &Scenes.Scene, mesh: u32 in 0..Scenes.meshes_
 
 /// Has the faces of a mesh show the world as metal does, by the way from the eye that a corner throws back. The game
 /// takes the normal as it stands in the mesh, without the turn of the craft.
-export positional fn map_chrome(s: &Scenes.Scene, mesh: u32 in 0..Scenes.meshes_most, on: Frames.Frame, eye: Frames.Point) {
+export positional fn map_chrome(
+  s: &Scenes.Scene,
+  mesh: u32 in 0..Scenes.meshes_most,
+  on: Frames.Frame,
+  eye: Frames.Point,
+) {
   for i in 0..s.meshes[mesh].face_count {
     let k = s.meshes[mesh].faces + i
     if k >= Scenes.faces_most { break }
@@ -68,14 +78,18 @@ export positional fn map_chrome(s: &Scenes.Scene, mesh: u32 in 0..Scenes.meshes_
 }
 
 /// How far a flame can reach back, in 256 parts of the unit of the world and one more, for a speed between two others.
-export positional fn flame_at(speed: Singles.Single, least: Singles.Single, greatest: Singles.Single) -> u32 in 0..=0xFFFF {
+export positional fn flame_at(
+  speed: Singles.Single,
+  least: Singles.Single,
+  greatest: Singles.Single,
+) -> u32 in 0..=0xFFFF {
   let by = Doubles.longer(speed).plus(long_0_5).minus(Doubles.longer(least))
   let t = by.over(Doubles.longer(greatest.minus(least))).shorter()
   return u32((if t.less(zero) then zero else t).times(n1024).plus(one).cut() & 0xFFFF)
 }
 
-/// Has a flame flicker: each of its points up to the first one that lies 16 parts farther ahead than the first goes back
-/// by chance. [from] has the points as they were made.
+/// Has a flame flicker: each of its points up to the first one that lies 16 parts farther ahead than the first goes
+/// back by chance. [from] has the points as they were made.
 export positional fn flicker(points: &[Frames.Point], from: [Frames.Point], reach: u32 in 0..=0xFFFF, d: &Sprays.Dice) {
   let start = from[0] else nowhere
   let first = in_16(start.z.times(by_256))
@@ -100,7 +114,13 @@ export struct Flare without == {
 }
 
 /// Writes how a flare looks from [eye], where the camera looks along [ahead], and gives whether it is seen.
-export positional fn look_at(f: Flare, on: Poses.Pose, eye: Frames.Point, ahead: Frames.Point, to: &Scenes.Sprite) -> bool {
+export positional fn look_at(
+  f: Flare,
+  on: Poses.Pose,
+  eye: Frames.Point,
+  ahead: Frames.Point,
+  to: &Scenes.Sprite,
+) -> bool {
   let by = on.at.difference(eye)
   let way = Frames.unit(by)
   let turned = Frames.dot(on.ahead, way).negated().plus(if f.is_wide then n0_95 else n0_6)
@@ -168,7 +188,8 @@ export positional fn pass_trail(t: &Trail, time: Singles.Single, is_there: bool)
 /// one side.
 export positional fn side_of(at: Frames.Point, ahead: Frames.Point, eye: Frames.Point) -> Frames.Point {
   let side = Frames.unit(Frames.cross(ahead, at.difference(eye)))
-  return if side.x.above(zero) then Frames.Point(x = side.x.negated(), y = side.y.negated(), z = side.z.negated()) else side
+  return if side.x.above(zero) then Frames.Point(x = side.x.negated(), y = side.y.negated(), z = side.z.negated())
+      else side
 }
 
 positional fn pair_at(t: &Trail, i: u32 in 0..8, left: Frames.Point, right: Frames.Point) {
@@ -176,7 +197,11 @@ positional fn pair_at(t: &Trail, i: u32 in 0..8, left: Frames.Point, right: Fram
   t.spots[i * 2 + 1] = [in_16(right.x), in_16(right.y), in_16(right.z)]
 }
 positional fn spot(t: Trail, i: u32 in 0..16) -> Frames.Point {
-  return Frames.Point(x = Singles.whole(t.spots[i][0]), y = Singles.whole(t.spots[i][1]), z = Singles.whole(t.spots[i][2]))
+  return Frames.Point(
+    x = Singles.whole(t.spots[i][0]),
+    y = Singles.whole(t.spots[i][1]),
+    z = Singles.whole(t.spots[i][2]),
+  )
 }
 
 /// Draws the band on to [at], with [side] from there to its border. What it comes from is at [middle].
@@ -290,7 +315,9 @@ export positional fn pass_ring(r: &Ring, time: Singles.Single) -> bool {
 /// How much there is of it, up to 255.
 export positional fn ring_clear(r: Ring) -> u32 { return u32(r.left.times(n255).cut() & 255) }
 /// Which picture of a film with so many steps it shows.
-export positional fn film_at(r: Ring, steps: Singles.Single) -> u32 { return u32(max(one.minus(r.left).times(steps).cut(), 0)) }
+export positional fn film_at(r: Ring, steps: Singles.Single) -> u32 {
+  return u32(max(one.minus(r.left).times(steps).cut(), 0))
+}
 /// Writes the frame of a ring to [to] and gives its size.
 export positional fn write_ring(r: Ring, to: &Frames.Frame) -> Singles.Single {
   let turn = one.minus(r.left).times(n3_1415927)

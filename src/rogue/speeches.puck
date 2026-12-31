@@ -1,7 +1,7 @@
 /// What people say in the game. Each message is packed as mobile phones do it: 160 samples at a time, as the shape of a
 /// mouth and what goes through it. One message can be said at a time. It is unpacked a little ahead of the voice that
-/// plays it, to a ring that goes round. The original has this in `gsm_audio_decode.c`, in three routines written by hand
-/// for the console's processor, and in `speech_player.c`.
+/// plays it, to a ring that goes round. The original has this in `gsm_audio_decode.c`, in three routines written by
+/// hand for the console's processor, and in `speech_player.c`.
 module Speeches
 import Cartridges
 import Instruments
@@ -191,7 +191,13 @@ export positional fn begin(s: &Speaker, rom: [u8]) -> bool {
 /// Says message [index], and gives it a number that is right as long as it is said. [rate] is so many samples in a
 /// second, or 0 for as many as the message has. Nothing if another one is being said.
 export positional fn say(
-  s: &Speaker, rom: [u8], index: u32, rate: u32, rank: u32 in 0..=255, loud: u32 in 0..=255, side: u32 in 0..=255,
+  s: &Speaker,
+  rom: [u8],
+  index: u32,
+  rate: u32,
+  rank: u32 in 0..=255,
+  loud: u32 in 0..=255,
+  side: u32 in 0..=255,
   back: u32 in 0..=255,
 ) -> u32? {
   if index >= s.count or s.state != .idle { return none }
@@ -235,7 +241,12 @@ export positional fn stop(s: &Speaker, id: u32) {
   }
 }
 export positional fn set_mix(
-  s: &Speaker, board: &Mixers.Board, id: u32, loud: u32 in 0..=255, side: u32 in 0..=255, back: u32 in 0..=255,
+  s: &Speaker,
+  board: &Mixers.Board,
+  id: u32,
+  loud: u32 in 0..=255,
+  side: u32 in 0..=255,
+  back: u32 in 0..=255,
 ) {
   if not is_said(s, id) { return }
   if s.voice < Mixers.voices_most { Mixers.set_volume(&board, s.voice, loud << 16, side << 16, back << 16, 0) }
@@ -248,7 +259,10 @@ export struct Progress { time: Singles.Single said: Singles.Single }
 export positional fn progress_of(s: Speaker, id: u32) -> Progress {
   if not is_said(s, id) { return Progress(time = Singles.zero, said = Singles.zero) }
   let own = Singles.packed(0, 0, s.rate)
-  return Progress(time = s.time, said = if s.state == .playing then Singles.packed(0, 0, s.heard).over(own) else Singles.zero)
+  return Progress(
+    time = s.time,
+    said = if s.state == .playing then Singles.packed(0, 0, s.heard).over(own) else Singles.zero,
+  )
 }
 
 positional fn put_frame(s: &Speaker, own: [i16; frame]) {

@@ -114,13 +114,7 @@ export positional fn rest(l: &Launcher, is_folded: bool) {
 }
 
 // Finds what lies most nearly ahead. The one before stays for two seconds after another one is nearer.
-positional fn look(
-  l: &Launcher,
-  on: Poses.Pose,
-  marks: [Guns.Mark],
-  time: Singles.Single,
-  at: &Frames.Point,
-) -> u16 {
+positional fn look(l: &Launcher, on: Poses.Pose, marks: [Guns.Mark], time: Singles.Single, at: &Frames.Point) -> u16 {
   var best = Guns.no_one
   var best_far = zero
   var is_seen = false
@@ -492,9 +486,7 @@ export positional fn load(
       to.kind = if is_missile then .missile else .torpedo
       to.speed = four
       to.strength = own.strength
-      aim = Shots.Aim(
-        turn_rate = own.turn_rate, most = own.most, pause = zero, life = n10, shuns_ground = false,
-      )
+      aim = Shots.Aim(turn_rate = own.turn_rate, most = own.most, pause = zero, life = n10, shuns_ground = false)
       return true
     }
     drops {

@@ -1,6 +1,6 @@
 /// What all those have that act by themselves: whose side they are on, how much they still take, whom they go after and
-/// when their guns fire. [Aims] knows how that goes for one, and this is what ties it to a level. The original has it in
-/// `actor_ai_lifecycle.c` and `ai_targeting.c`.
+/// when their guns fire. [Aims] knows how that goes for one, and this is what ties it to a level. The original has it
+/// in `actor_ai_lifecycle.c` and `ai_targeting.c`.
 module Minds
 import Actors
 import Aims
@@ -120,7 +120,9 @@ export positional fn set_side(s: &Stages.Stage, c: &Council, slot: u32 in 0..mos
 
 // ---- What it takes
 
-positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
+positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 {
+  return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at))
+}
 
 /// Has it begin with the health that its record says, and gives that.
 export positional fn begin_health(s: &Stages.Stage, c: &Council, slot: u32 in 0..most) -> i32 {
@@ -146,7 +148,9 @@ export positional fn part_of(s: Stages.Stage, c: Council, slot: u32 in 0..most) 
 /// Takes so much from it, and gives what is left.
 export positional fn harm(s: &Stages.Stage, c: &Council, slot: u32 in 0..most, by: i32) -> i32 {
   let left: i32 = wrap(health_of(s, c, slot) - by)
-  if c.all[slot].maker != 0 { c.all[slot].health = left } else {
+  if c.all[slot].maker != 0 {
+    c.all[slot].health = left
+  } else {
     Cartridges.put_word(&s.things[..], wrap(s.records[slot] + health_at + s.difficulty * 4), wrap(u32(left)))
   }
   return left
@@ -174,8 +178,13 @@ positional fn gather(s: Stages.Stage, list: Actors.List, is: Aims.Lists, to: &Cr
     if let slot = Stages.slot_of(s, id) {
       if to.count >= 256 { return }
       to.all[to.count] = Aims.Other(
-        id = id, lists = is, side = side_of(s, slot), is_dead = s.pool.actors[slot].marks & .dead != .none, on = s.pool.actors[slot].on,
-        way = s.pool.actors[slot].way, middle = s.pool.actors[slot].on.at,
+        id = id,
+        lists = is,
+        side = side_of(s, slot),
+        is_dead = s.pool.actors[slot].marks & .dead != .none,
+        on = s.pool.actors[slot].on,
+        way = s.pool.actors[slot].way,
+        middle = s.pool.actors[slot].on.at,
       )
       to.count += 1
     }
@@ -184,7 +193,14 @@ positional fn gather(s: Stages.Stage, list: Actors.List, is: Aims.Lists, to: &Cr
 }
 
 /// Looks for a target, once a second. [first] and [second] are what one of its kind goes after.
-export positional fn look(s: &Stages.Stage, c: &Council, slot: u32 in 0..most, first: Aims.Goal, second: Aims.Goal, time: Singles.Single) {
+export positional fn look(
+  s: &Stages.Stage,
+  c: &Council,
+  slot: u32 in 0..most,
+  first: Aims.Goal,
+  second: Aims.Goal,
+  time: Singles.Single,
+) {
   let m = &c.all[slot]
   if not m.target.looks { return }
   let left = m.target.left.minus(time)
@@ -210,14 +226,28 @@ export positional fn look(s: &Stages.Stage, c: &Council, slot: u32 in 0..most, f
       if s.pool.actors[of].marks & .dead == .none and crowd.count < 256 {
         m.target.told = id
         crowd.all[crowd.count] = Aims.Other(
-          id = id, lists = .none, on = s.pool.actors[of].on, way = s.pool.actors[of].way, middle = s.pool.actors[of].on.at,
+          id = id,
+          lists = .none,
+          on = s.pool.actors[of].on,
+          way = s.pool.actors[of].way,
+          middle = s.pool.actors[of].on.at,
         )
         crowd.count += 1
       }
     }
   }
   let own = m.target.id
-  Aims.look(&m.target, s.pool.actors[slot].on, m.side, first, second, crowd.all[0..crowd.count], c.chances, &s.dice, time)
+  Aims.look(
+    &m.target,
+    s.pool.actors[slot].on,
+    m.side,
+    first,
+    second,
+    crowd.all[0..crowd.count],
+    c.chances,
+    &s.dice,
+    time,
+  )
   let id = m.target.id
   m.target.id = own
   let_go(&s, &c, slot)
@@ -246,7 +276,13 @@ export positional fn aim_at(s: &Stages.Stage, c: &Council, slot: u32 in 0..most)
 /// How far it looks, and how far beside its way: as far as for anybody, or for the player.
 export enum Sight: u8 { all = 0 player = 1 }
 /// Whether its target is in sight from [on].
-export positional fn sees_target(s: &Stages.Stage, c: &Council, slot: u32 in 0..most, on: Poses.Pose, how: Sight) -> bool {
+export positional fn sees_target(
+  s: &Stages.Stage,
+  c: &Council,
+  slot: u32 in 0..most,
+  on: Poses.Pose,
+  how: Sight,
+) -> bool {
   let of = target_of(&s, &c, slot) else { return false }
   let t = &c.all[slot].target
   return match how {
@@ -256,15 +292,34 @@ export positional fn sees_target(s: &Stages.Stage, c: &Council, slot: u32 in 0..
 }
 
 /// The same for a sight of its own.
-export positional fn sees_within(s: &Stages.Stage, c: &Council, slot: u32 in 0..most, on: Poses.Pose, far: Singles.Single, cone: Singles.Single) -> bool {
+export positional fn sees_within(
+  s: &Stages.Stage,
+  c: &Council,
+  slot: u32 in 0..most,
+  on: Poses.Pose,
+  far: Singles.Single,
+  cone: Singles.Single,
+) -> bool {
   let of = target_of(&s, &c, slot) else { return false }
   return Aims.sees_near(on, s.pool.actors[of].on.at, far.times(n0_25), Waves.cosine(cone.times(n0_017453292)))
 }
 /// Turns a shot of so much speed by [most] degrees at most toward where it meets its target.
-export positional fn lead(s: &Stages.Stage, c: &Council, slot: u32 in 0..most, on: &Poses.Pose, speed: Singles.Single, most_degrees: Singles.Single) {
+export positional fn lead(
+  s: &Stages.Stage,
+  c: &Council,
+  slot: u32 in 0..most,
+  on: &Poses.Pose,
+  speed: Singles.Single,
+  most_degrees: Singles.Single,
+) {
   let of = target_of(&s, &c, slot) else { return }
   let o = &s.pool.actors[of]
-  Aims.turn_toward(&on, Aims.Other(id = o.id, lists = .none, on = o.on, way = o.way, middle = Stages.middle_of(s, of)), speed, most_degrees)
+  Aims.turn_toward(
+    &on,
+    Aims.Other(id = o.id, lists = .none, on = o.on, way = o.way, middle = Stages.middle_of(s, of)),
+    speed,
+    most_degrees,
+  )
 }
 
 // ---- Its guns
@@ -278,7 +333,13 @@ export positional fn spread(s: &Stages.Stage, c: &Council, slot: u32 in 0..most,
 }
 
 /// Whether nobody of its own side is in the way of a shot from [on].
-export positional fn is_free(s: Stages.Stage, c: &Council, slot: u32 in 0..most, gun: u32 in 0..2, on: Poses.Pose) -> bool {
+export positional fn is_free(
+  s: Stages.Stage,
+  c: &Council,
+  slot: u32 in 0..most,
+  gun: u32 in 0..2,
+  on: Poses.Pose,
+) -> bool {
   let which = stack([u8; most])
   let ids = stack([u16; most])
   let sides = stack([Aims.Side; most])
@@ -297,7 +358,18 @@ export positional fn is_free(s: Stages.Stage, c: &Council, slot: u32 in 0..most,
     id = Actors.next_of(s.pool, &w)
   }
   let m = &c.all[slot]
-  return Aims.is_free(&m.guns[gun], m.target, on, s.pool.actors[slot].id, m.side, s.bodies[..], which[0..count], ids[0..count], sides[0..count], s.ground)
+  return Aims.is_free(
+    &m.guns[gun],
+    m.target,
+    on,
+    s.pool.actors[slot].id,
+    m.side,
+    s.bodies[..],
+    which[0..count],
+    ids[0..count],
+    sides[0..count],
+    s.ground,
+  )
 }
 
 /// What it fires.
@@ -317,10 +389,19 @@ export positional fn room_of(c: Council, slot: u32 in 0..most, gun: u32 in 0..2)
 }
 /// Fires a shot that goes as far as the way is free, and gives its number.
 export positional fn fire(s: &Stages.Stage, c: Council, slot: u32 in 0..most, o: Order) -> u16 {
-  let id = Bolts.fire(&s, Bolts.Order(
-    kind = o.kind, owner = s.pool.actors[slot].id, on = o.on, way = o.way, speed = o.speed, size = o.size,
-    strength = o.strength else c.all[slot].guns[0].strength, is_lit = o.is_lit,
-  ))
+  let id = Bolts.fire(
+    &s,
+    Bolts.Order(
+      kind = o.kind,
+      owner = s.pool.actors[slot].id,
+      on = o.on,
+      way = o.way,
+      speed = o.speed,
+      size = o.size,
+      strength = o.strength else c.all[slot].guns[0].strength,
+      is_lit = o.is_lit,
+    ),
+  )
   if o.far.at_least(zero) { Bolts.stretch(&s, id, o.far, if o.far.same(zero) then .passes else .goes_off) }
   return id
 }
@@ -368,7 +449,9 @@ export positional fn keep_place(s: &Stages.Stage, slot: u32 in 0..most) {
 }
 const angles_at: u32 = 0x1C
 /// One of the enemy that has fallen counts for the player.
-export positional fn count_kill(s: &Stages.Stage, slot: u32 in 0..most) { if side_of(s, slot) == .empire { wrap(s.kills += 1) } }
+export positional fn count_kill(s: &Stages.Stage, slot: u32 in 0..most) {
+  if side_of(s, slot) == .empire { wrap(s.kills += 1) }
+}
 /// What the mission learns from it: two counters, and between them a mark.
 export positional fn tell_mission(s: &Stages.Stage, slot: u32 in 0..most, first: u32) {
   Zones.set(&s.mission, word_of(s, slot, wrap(first + 8)), wrap(u8(word_of(s, slot, wrap(first + 12)))))

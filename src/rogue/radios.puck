@@ -37,8 +37,13 @@ export struct Way {
 /// The same as the game has it in a number.
 export positional fn way_of(flags: u32) -> Way {
   return Way(
-    has_caption = flags & 1 != 0, makes_room = flags & 6 != 0, if_idle = flags & 8 != 0, at_once = flags & 0x10 != 0,
-    is_last = flags & 0x20 != 0, breaks_in = flags & 0x40 != 0, while_held = flags & 0x80 != 0,
+    has_caption = flags & 1 != 0,
+    makes_room = flags & 6 != 0,
+    if_idle = flags & 8 != 0,
+    at_once = flags & 0x10 != 0,
+    is_last = flags & 0x20 != 0,
+    breaks_in = flags & 0x40 != 0,
+    while_held = flags & 0x80 != 0,
   )
 }
 export struct Message without == {
@@ -114,7 +119,13 @@ positional fn loud_of(r: Radio, loud: u32 in 0..=255) -> u32 in 0..=255 {
   return u32(wrap(u32(r.loud.times(Singles.whole(i32(loud))).cut())) & 255)
 }
 /// Says a message now, without the queue. What comes back is its place, or 0.
-export positional fn say(r: &Radio, s: &Speeches.Speaker, rom: [u8], id: u32, loud: u32 in 0..=255) -> u32 in 0..=slots {
+export positional fn say(
+  r: &Radio,
+  s: &Speeches.Speaker,
+  rom: [u8],
+  id: u32,
+  loud: u32 in 0..=255,
+) -> u32 in 0..=slots {
   if id >= messages { return 0 }
   r.next = (r.next + 1) % slots
   stop(&r, &s, r.next + 1)
@@ -142,7 +153,13 @@ positional fn delay_of(r: Radio, way: Way, delay: Singles.Single) -> Singles.Sin
 /// Puts a message behind those that wait, so many seconds after the one before. [is_quiet] is for a game that wants no
 /// speech now.
 export positional fn queue(
-  r: &Radio, s: &Speeches.Speaker, id: u32, loud: u32 in 0..=255, delay: Singles.Single, way: Way, is_quiet: bool,
+  r: &Radio,
+  s: &Speeches.Speaker,
+  id: u32,
+  loud: u32 in 0..=255,
+  delay: Singles.Single,
+  way: Way,
+  is_quiet: bool,
 ) {
   if (id < 0x80000000 and id >= messages) or id == never_said or not may(r, way, is_quiet) { return }
   make_place(&r, &s, way)
@@ -159,7 +176,13 @@ export positional fn queue(
 }
 /// Puts a message in front of those that wait.
 export positional fn queue_first(
-  r: &Radio, s: &Speeches.Speaker, id: u32, loud: u32 in 0..=255, delay: Singles.Single, way: Way, is_quiet: bool,
+  r: &Radio,
+  s: &Speeches.Speaker,
+  id: u32,
+  loud: u32 in 0..=255,
+  delay: Singles.Single,
+  way: Way,
+  is_quiet: bool,
 ) {
   if not may(r, way, is_quiet) { return }
   make_place(&r, &s, way)
@@ -218,7 +241,12 @@ export positional fn is_idle(r: Radio, s: Speeches.Speaker) -> bool {
 
 /// Goes on by [by] seconds.
 export positional fn advance(
-  r: &Radio, s: &Speeches.Speaker, band: &Instruments.Band, board: &Mixers.Board, rom: [u8], by: Singles.Single,
+  r: &Radio,
+  s: &Speeches.Speaker,
+  band: &Instruments.Band,
+  board: &Mixers.Board,
+  rom: [u8],
+  by: Singles.Single,
 ) {
   r.caption = none
   if r.waiting != 0 {
@@ -242,9 +270,7 @@ export positional fn advance(
     Speeches.set_mix(&s, &board, r.ids[n], loud & 255, 0x40, 0)
   }
 }
-positional fn follow_queue(
-  r: &Radio, s: &Speeches.Speaker, band: &Instruments.Band, rom: [u8], by: Singles.Single,
-) {
+positional fn follow_queue(r: &Radio, s: &Speeches.Speaker, band: &Instruments.Band, rom: [u8], by: Singles.Single) {
   if is_said(r, s, r.slot) { return }
   let m = r.queue[r.first]
   if r.is_held and not (r.leaves.at_most(zero) and m.way.while_held) { return }

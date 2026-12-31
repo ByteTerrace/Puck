@@ -28,7 +28,13 @@ positional fn angle_between(from: Frames.Point, to: Frames.Point) -> Singles.Sin
 
 /// Turns a head by [fastest] degrees at most toward [to], which is as the head's own craft sees it. [forward] is where
 /// it points at 0, and [base] is what its angles begin from. It answers how far it still was, before that.
-export positional fn turn(h: &Head, to: Frames.Point, forward: Frames.Point, base: Singles.Single, fastest: Singles.Single) -> Singles.Single {
+export positional fn turn(
+  h: &Head,
+  to: Frames.Point,
+  forward: Frames.Point,
+  base: Singles.Single,
+  fastest: Singles.Single,
+) -> Singles.Single {
   let m = stack(Frames.Frame)
   Frames.set_turn(&m, .x, h.pitch.plus(base))
   Frames.turn_by(&m, .y, h.yaw)
@@ -68,7 +74,9 @@ export positional fn recover(r: &Recoil, time: Singles.Single) {
   if r.fired.above(one) {
     r.fired = one
     r.now = zero
-  } else if r.fired.less(fifth) { r.now = r.fired.times(n5) } else {
+  } else if r.fired.less(fifth) {
+    r.now = r.fired.times(n5)
+  } else {
     r.now = one.minus(r.fired.minus(fifth).times(n1_25))
   }
 }

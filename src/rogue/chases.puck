@@ -1,5 +1,5 @@
-/// How someone goes after the player through the air: it feels ahead for the ground and for things in its way, picks the
-/// freest side to get past them, stays in its area, and fits its speed to how far away the player is.
+/// How someone goes after the player through the air: it feels ahead for the ground and for things in its way, picks
+/// the freest side to get past them, stays in its area, and fits its speed to how far away the player is.
 module Chases
 import Frames
 import Grounds
@@ -55,7 +55,9 @@ export struct Prey without == {
 const rows: u32 = 7
 export const free: u8 = 0xFF
 /// Seven ways from left to right, and in each how far it is free up, ahead and down, in parts of 255.
-export struct Sense without == { grid: [[u8; 3]; rows] range: Singles.Single clear: Singles.Single blocker: u16 = no_one }
+export struct Sense without == {
+  grid: [[u8; 3]; rows] range: Singles.Single clear: Singles.Single blocker: u16 = no_one
+}
 
 const yaw_spread: Singles.Single = Singles.of("11.25")
 const pitch_spread: Singles.Single = Singles.of("22.5")
@@ -118,7 +120,8 @@ export positional fn begin(
   c.chase_speed = zero
   let ten = n10
   let part = Singles.whole(skill).over(ten)
-  c.most_turn = if turn_rate.less(ten) then ten else if turn_rate.above(Frames.half_turn) then Frames.half_turn
+  c.most_turn = if turn_rate.less(ten) then ten
+      else if turn_rate.above(Frames.half_turn) then Frames.half_turn
       else turn_rate
   c.turn_rate = c.most_turn
   c.slowness = one.minus(part)
@@ -218,8 +221,10 @@ positional fn guess_beside(
   }
   s.grid[at][1] = if is_unknown then low_byte(far.times(scale)) else middle(s.grid[other][1], s.grid[row][1])
   let is_first = is_edge or row == 3
-  s.grid[at][0] = if is_first or s.grid[at][0] == free then low_byte(above) else middle(s.grid[row][0], s.grid[other][0])
-  s.grid[at][2] = if is_first or s.grid[at][2] == free then low_byte(below) else middle(s.grid[row][2], s.grid[other][2])
+  s.grid[at][0] = if is_first or s.grid[at][0] == free then low_byte(above)
+      else middle(s.grid[row][0], s.grid[other][0])
+  s.grid[at][2] = if is_first or s.grid[at][2] == free then low_byte(below)
+      else middle(s.grid[row][2], s.grid[other][2])
 }
 positional fn nearer(x: Singles.Single, range: Singles.Single) -> Singles.Single {
   return if x.above(range) then range else x
@@ -316,8 +321,11 @@ positional fn feel(
 }
 struct Cell { row: u32 in 0..rows column: u32 in 0..3 }
 const around: [Cell; 5] = [
-  Cell(row = 3, column = 1), Cell(row = 3, column = 0), Cell(row = 3, column = 2), Cell(row = 2, column = 1),
-  Cell(row = 4, column = 1),
+  Cell(row = 3, column = 1),
+  Cell(row = 3, column = 0),
+  Cell(row = 3, column = 2),
+  Cell(row = 2, column = 1),
+  Cell(row = 4, column = 1)
 ]
 
 // ---- Which way past it
@@ -553,7 +561,8 @@ positional fn change_speed(c: &Chase, time: Singles.Single) {
   let has_chase = not c.chase_speed.same(zero)
   let has_dodge = not c.dodge_speed.same(zero)
   let to = if has_dodge and (not has_chase or c.dodge_speed.above(c.chase_speed)) then c.dodge_speed
-      else if has_chase then c.chase_speed else zero
+      else if has_chase then c.chase_speed
+      else zero
   if not to.same(zero) {
     set_goal(&c, to, one)
   } else if not c.speed_goal.same(c.usual_speed) {

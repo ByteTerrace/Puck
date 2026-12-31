@@ -125,46 +125,31 @@ struct Kind without == {
   modes: u32 in 1..=4 = 2                   // How many ways to fire it has.
   far: Singles.Single = zero                // How far it aims by itself.
   least: Singles.Single = zero
-  lead: Singles.Single = n12_5 // The speed of a shot that it reckons with,
-  speed: Singles.Single = n12_5 // and what it has.
+  lead: Singles.Single = n12_5  // The speed of a shot that it reckons with,
+  speed: Singles.Single = n12_5  // and what it has.
   leans: Singles.Single = zero              // How far a shot leans toward what is aimed at,
   leans_inside: Singles.Single = zero       // and with the camera in the cockpit.
 }
 
 const kinds: [Kind; Flights.Make] = [
-  xwing = Kind(
-    pause = n0_1, long_pause = n0_5, modes = 3, far = n9,
-    least = n0_992, leans = n0_4, leans_inside = n0_8,
-  ),
-  ywing = Kind(
-    pause = n0_25, long_pause = n0_5, far = n11, least = n0_965,
-    lead = n10,
-  ),
-  awing = Kind(
-    pause = n0_1, long_pause = n0_4, far = n10,
-    least = n0_9659258, lead = n15, speed = n15,
-  ),
-  vwing = Kind(
-    pause = n0_2, long_pause = n0_05, far = n10, least = n0_987,
-    leans = n0_4, leans_inside = n0_8,
-  ),
-  speeder = Kind(
-    pause = n0_137, long_pause = zero, modes = 1, far = n10, least = n0_987,
-    leans_inside = n0_6,
-  ),
-  falcon = Kind(
-    pause = n0_1, long_pause = n0_5, modes = 4, far = n18,
-    least = n0_89,
-  ),
-  tie = Kind(
-    pause = n0_08, long_pause = n0_32, modes = 3, far = n8,
-    least = n0_992, leans_inside = n0_8,
-  ),
+  xwing = Kind(pause = n0_1, long_pause = n0_5, modes = 3, far = n9, least = n0_992, leans = n0_4, leans_inside = n0_8),
+  ywing = Kind(pause = n0_25, long_pause = n0_5, far = n11, least = n0_965, lead = n10),
+  awing = Kind(pause = n0_1, long_pause = n0_4, far = n10, least = n0_9659258, lead = n15, speed = n15),
+  vwing = Kind(pause = n0_2, long_pause = n0_05, far = n10, least = n0_987, leans = n0_4, leans_inside = n0_8),
+  speeder = Kind(pause = n0_137, long_pause = zero, modes = 1, far = n10, least = n0_987, leans_inside = n0_6),
+  falcon = Kind(pause = n0_1, long_pause = n0_5, modes = 4, far = n18, least = n0_89),
+  tie = Kind(pause = n0_08, long_pause = n0_32, modes = 3, far = n8, least = n0_992, leans_inside = n0_8),
   t16 = Kind(pause = n0_3, long_pause = n0_5, modes = 4),
   naboo = Kind(
-    pause = n0_08, long_pause = n0_32, far = n8, least = n0_992,
-    lead = n15, speed = n15, leans = n0_4, leans_inside = n0_8,
-  ),
+    pause = n0_08,
+    long_pause = n0_32,
+    far = n8,
+    least = n0_992,
+    lead = n15,
+    speed = n15,
+    leans = n0_4,
+    leans_inside = n0_8,
+  )
 ]
 
 export struct Turret without == {

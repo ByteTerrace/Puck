@@ -45,7 +45,9 @@ export flags Ways: u16 {
   even = 0x20                                 // The pictures change at a speed of their own.
 }
 
-export struct Force without == { at: Frames.Point pull: Frames.Point square: Singles.Single strong: Singles.Single is_point: bool }
+export struct Force without == {
+  at: Frames.Point pull: Frames.Point square: Singles.Single strong: Singles.Single is_point: bool
+}
 
 export struct Spray without == {
   radius: Singles.Single                      // Of the ball that must be seen for it to be drawn.

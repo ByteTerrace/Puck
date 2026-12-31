@@ -57,12 +57,12 @@ const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z
 // What is updated in a tick, one list after another,
 const updated: [Actors.List; 13] = [
   .shots, .enemy_shots, .player, .others, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings,
-  .enemies_on_ground, .friends_on_ground, .lamps, .engines, .places,
+  .enemies_on_ground, .friends_on_ground, .lamps, .engines, .places
 ]
 // and what is drawn.
 const drawn: [Actors.List; 12] = [
-  .shots, .enemy_shots, .player, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings, .enemies_on_ground,
-  .friends_on_ground, .others, .drawn_only, .signs,
+  .shots, .enemy_shots, .player, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings,
+  .enemies_on_ground, .friends_on_ground, .others, .drawn_only, .signs
 ]
 
 export struct Battle without == {
@@ -93,7 +93,10 @@ export struct Battle without == {
 /// What the game does with the level.
 export enum Mode: u8 { plays = 0 loses_craft = 1 begins_again = 2 is_lost = 3 is_won = 4 waits = 5 ends = 6 shows = 7 }
 /// What the next tick has to begin with.
-export flags Asks: u32 { none = 0 leaves = 0x1 lost_craft = 0x2 wins = 0x4 loses = 0x8 waits = 0x10 goes_on = 0x20 shows = 0x40 shown = 0x80 song_ends = 0x100 }
+export flags Asks: u32 {
+  none = 0 leaves = 0x1 lost_craft = 0x2 wins = 0x4 loses = 0x8 waits = 0x10 goes_on = 0x20 shows = 0x40 shown = 0x80
+  song_ends = 0x100
+}
 
 // ---- The beginning
 
@@ -158,7 +161,9 @@ positional fn clear(s: &Stages.Stage) {
 // Has all that stands in the level wait for its time.
 positional fn lay_out(s: &Stages.Stage) {
   Grids.begin(
-    &s.grid, s.things[..], Frames.Point(x = s.ground.least_x, y = zero, z = s.ground.least_z),
+    &s.grid,
+    s.things[..],
+    Frames.Point(x = s.ground.least_x, y = zero, z = s.ground.least_z),
     Frames.Point(x = s.ground.greatest_x, y = zero, z = s.ground.greatest_z),
   )
   Zones.link(&s.things[..], &s.zones)
@@ -181,7 +186,11 @@ positional fn lay_out(s: &Stages.Stage) {
 const place_at: u32 = 0x10
 // The kinds of records that somebody here answers for.
 positional fn is_known(kind: u32) -> bool {
-  return match kind { 0x00, 0x0C, 0x0D, 0x0E, 0x12, 0x13, 0x14, 0x19, 0x1E, 0x21, 0x25, 0x28, 0x29, 0x2A, 0x33, 0x36, 0x3E, 0x40, 0x41, 0x42, 0x43, 0x44, 0x46, 0x4B, 0x4F, 0x52 { true } else { false } }
+  return match kind {
+    0x00, 0x0C, 0x0D, 0x0E, 0x12, 0x13, 0x14, 0x19, 0x1E, 0x21, 0x25, 0x28, 0x29, 0x2A, 0x33, 0x36, 0x3E, 0x40, 0x41,
+        0x42, 0x43, 0x44, 0x46, 0x4B, 0x4F, 0x52 { true }
+    else { false }
+  }
 }
 
 // The places where a song begins, which are there from the first.
@@ -324,7 +333,9 @@ positional fn bury(b: &Battle) {
     }
     // Of those that a generator sends out, more than one has the same record.
     let place = wrap(s.records[slot] + 6)
-    if s.records[slot] != 0 and Cartridges.half_at(s.things[..], place) == u32(id) { Cartridges.put_half(&s.things[..], place, nothing) }
+    if s.records[slot] != 0 and Cartridges.half_at(s.things[..], place) == u32(id) {
+      Cartridges.put_half(&s.things[..], place, nothing)
+    }
     Stages.remove(&s, slot)
   }
 }
@@ -344,7 +355,12 @@ positional fn update_one(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
       let struck = stack(Pilots.Struck)
       Pilots.begin_flight(&s, &b.pilot, pad, &struck)
       if struck.who != nothing and not tell_push(&b, struck.who, s.player, pad) {
-        let _ = tell_hit(&b, struck.who, Stages.Blow(harm = struck.harm, at = nowhere, normal = nowhere, room = one), pad)
+        let _ = tell_hit(
+          &b,
+          struck.who,
+          Stages.Blow(harm = struck.harm, at = nowhere, normal = nowhere, room = one),
+          pad,
+        )
       }
       Pilots.end_flight(&s, &b.pilot, pad)
       if b.pilot.f.did & .is_over != .none and b.mode == .plays { b.asks = b.asks | .lost_craft }
@@ -459,7 +475,9 @@ positional fn answer(b: &Battle) {
     b.asks = b.asks & ~.lost_craft
     if s.gifts & 0x400000 != 0 { wrap(b.lives += 1) }
     wrap(b.lives -= 1)
-    if b.lives == 0 { b.asks = b.asks | .leaves } else {
+    if b.lives == 0 {
+      b.asks = b.asks | .leaves
+    } else {
       b.mode = .loses_craft
       b.step = 0
       b.since = zero
@@ -569,7 +587,9 @@ positional fn tell_push(b: &Battle, id: u16, by: u16, pad: Pilots.Pad) -> bool {
   }
   return false
 }
-positional fn blow_of(harm: u16) -> Stages.Blow { return Stages.Blow(kind = .nothing, harm = harm, at = nowhere, normal = nowhere, room = one) }
+positional fn blow_of(harm: u16) -> Stages.Blow {
+  return Stages.Blow(kind = .nothing, harm = harm, at = nowhere, normal = nowhere, room = one)
+}
 
 // Has one begin that a generator sends out.
 positional fn send_out(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pad) {
@@ -584,7 +604,9 @@ positional fn begin_as(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pa
   let things = s.things[..]
   let kind = Cartridges.half_at(things, record)
   let what = role_of(things, record, kind)
-  let slot = Stages.make(&s, what.kind, if born.maker != 0 then what.marks | .counts else what.marks, what.first) else { return }
+  let slot = Stages.make(&s, what.kind, if born.maker != 0 then what.marks | .counts else what.marks, what.first) else {
+    return
+  }
   bury(&b)
   s.records[slot] = record
   let id = s.pool.actors[slot].id
@@ -626,7 +648,8 @@ export positional fn come_near(b: &Battle, pad: Pilots.Pad) {
       while node < Grids.nodes_most bound 2048 else { } {
         let behind = s.grid.nodes[node].behind
         let record = s.grid.nodes[node].record
-        if Stages.is_near(s, Cartridges.point_at(s.things[..], wrap(record + place_at))) and Zones.may_begin(s.things[..], record, s.mission) {
+        if Stages.is_near(s, Cartridges.point_at(s.things[..], wrap(record + place_at)))
+            and Zones.may_begin(s.things[..], record, s.mission) {
           Grids.take(&s.grid, node, cell)
           begin_one(&b, record, pad)
         }

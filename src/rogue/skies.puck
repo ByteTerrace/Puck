@@ -44,7 +44,13 @@ positional fn sky_of(level: u32 in 0..Levels.levels_most) -> u32 in 0..Levels.le
 }
 
 // The way to something that stands over against the sun, or where the sun is.
-positional fn way_to(sun: Frames.Point, by: Singles.Single, x: Singles.Single, y: Singles.Single, z: Singles.Single) -> Frames.Point {
+positional fn way_to(
+  sun: Frames.Point,
+  by: Singles.Single,
+  x: Singles.Single,
+  y: Singles.Single,
+  z: Singles.Single,
+) -> Frames.Point {
   var way = Frames.Point(x = sun.x.negated(), y = zero, z = sun.z.negated())
   if way.x.same(zero) { way.x = one }
   way.y = way.x.times(way.x).plus(way.z.times(way.z)).root().negated().over(by)
@@ -56,7 +62,16 @@ positional fn way_to(sun: Frames.Point, by: Singles.Single, x: Singles.Single, y
   return Frames.turned(m, Frames.unit(way))
 }
 
-positional fn hang(rom: [u8], path: [u8], name: [u8], from: Frames.Point, scale: Singles.Single, s: &Sky, w: &Rosters.Works, l: &Rosters.Library) {
+positional fn hang(
+  rom: [u8],
+  path: [u8],
+  name: [u8],
+  from: Frames.Point,
+  scale: Singles.Single,
+  s: &Sky,
+  w: &Rosters.Works,
+  l: &Rosters.Library,
+) {
   let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = Looks.Rules(0x170008)))
   if Rosters.find(l, name) == Rosters.nothing and not Rosters.read_pair(rom, path, finish, &w, &l) { return }
   let m = &s.moons[s.count] else { return }
@@ -67,13 +82,23 @@ positional fn hang(rom: [u8], path: [u8], name: [u8], from: Frames.Point, scale:
 }
 
 /// Reads the sky of a level.
-export positional fn read(rom: [u8], level: u32 in 0..Levels.levels_most, n: Lights.Night, s: &Sky, w: &Rosters.Works, l: &Rosters.Library) {
+export positional fn read(
+  rom: [u8],
+  level: u32 in 0..Levels.levels_most,
+  n: Lights.Night,
+  s: &Sky,
+  w: &Rosters.Works,
+  l: &Rosters.Library,
+) {
   let t = stack(Levels.table_of(rom, level))
   let path = stack([u8; 11])
   let form: [u8] = "level/sky_0"
   for i in 0..11 { path[i] = form[i] }
   path[10] = Levels.letter_of(sky_of(level))
-  let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = Looks.Rules(t.dome | 0x3D0008)))
+  let finish = stack(Blueprints.Finish(
+    tint = Frames.Point(x = one, y = one, z = one),
+    rules = Looks.Rules(t.dome | 0x3D0008),
+  ))
   let _ = Rosters.read_pair(rom, path[..], finish, &w, &l)
   s.dome = Rosters.find(l, "sky")
   s.off = t.off

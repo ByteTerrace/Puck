@@ -182,9 +182,7 @@ tick {
   if time == 0 { high = floor }
   high = high.plus(floor.minus(high).times(n0_03))
   // It looks where it flies, somewhat down, and leans into the turn.
-  let along = Frames.unit(
-    Frames.Point(x = Waves.sine(angle).negated(), y = n0_32, z = Waves.cosine(angle)),
-  )
+  let along = Frames.unit(Frames.Point(x = Waves.sine(angle).negated(), y = n0_32, z = Waves.cosine(angle)))
   let lean = Frames.Point(x = Waves.cosine(angle).times(lean_by), y = Singles.one, z = Waves.sine(angle).times(lean_by))
   let side = Frames.unit(Frames.cross(lean, along))
   let over = Frames.cross(along, side)
@@ -251,7 +249,16 @@ tick {
     }
     if let own = Lights.tile_at(&night, u32(on_x), u32(on_z), Landscapes.wide) {
       let colours = stack([[u8; 3]; 25])
-      Lights.paint(&night, ground, stack(Waters.Sea), min(own, Lights.tiles_most - 1), 0, min(t.steps[0], 2), &colours, &stack([i8; 25]))
+      Lights.paint(
+        &night,
+        ground,
+        stack(Waters.Sea),
+        min(own, Lights.tiles_most - 1),
+        0,
+        min(t.steps[0], 2),
+        &colours,
+        &stack([i8; 25]),
+      )
       for k in 0..25 {
         p.colours[k] = u32(colours[k][0]) | (u32(colours[k][1]) << 8) | (u32(colours[k][2]) << 16)
       }
@@ -459,7 +466,8 @@ pass corner_ink: compute(8192) {
     let own = min(word & 0xFFFF, Scenes.drawn_most - 1)
     let look = min(latest(flight.picture.drawn[own].look), Scenes.looks_most - 1)
     let is_picture = latest(flight.picture.looks[look].mixes) & 0x100 != 0
-    let ink = if is_picture then latest(flight.picture.drawn[own].ink) else latest(flight.picture.drawn[own].spots[i % 4].ink)
+    let ink = if is_picture then latest(flight.picture.drawn[own].ink)
+        else latest(flight.picture.drawn[own].spots[i % 4].ink)
     return (float32(ink & 255), float32((ink >> 8) & 255), float32((ink >> 16) & 255), float32(ink >> 24)) / 255
   }
 }
@@ -537,21 +545,30 @@ pass solids: graphics(screen, depth) {
     if i >= 3 and latest(flight.picture.drawn[which].count) == 3 {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0)
     }
-    if not latest(flight.picture.drawn[which].is_two_sided) and looks_away(corner_at[own * 4], corner_at[own * 4 + 1], corner_at[own * 4 + 2]) {
+    if not latest(flight.picture.drawn[which].is_two_sided)
+        and looks_away(corner_at[own * 4], corner_at[own * 4 + 1], corner_at[own * 4 + 2]) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0)
     }
     let p = corner_at[own * 4 + k]
     let on = corner_on[own * 4 + k]
     let x = p.x / 0.4663 * screen_size.y / screen_size.x
     let look = min(latest(flight.picture.drawn[which].look), Scenes.looks_most - 1)
-    ((x, p.y / 0.4663, 0.25, p.z), (on.x, on.y, p.z), corner_ink[own * 4 + k], sheet[own], u32(latest(flight.picture.looks[look].blends)))
+    (
+      (x, p.y / 0.4663, 0.25, p.z),
+      (on.x, on.y, p.z),
+      corner_ink[own * 4 + k],
+      sheet[own],
+      u32(latest(flight.picture.looks[look].blends))
+    )
   }
   fragment(on: float32x3, ink: float32x4, sheet: u32x4, blends: u32) -> color0 {
     let s = on.x * (float32(sheet.y) - 1)
     let r = on.y * (float32(sheet.z) - 1)
     var texel: float32x4 = (0, 0, 0, 0)
     for n in 0..4 {
-      let at = wrap(sheet.x + point_of(r, n / 2, sheet.z, sheet.w != 0) * sheet.y + point_of(s, n % 2, sheet.y, sheet.w != 0))
+      let at = wrap(sheet.x
+          + point_of(r, n / 2, sheet.z, sheet.w != 0) * sheet.y
+          + point_of(s, n % 2, sheet.y, sheet.w != 0))
       let c = latest(flight.store.texels[min(at, Textures.texels_most - 1)])
       texel = texel + colour_of(c) * (weight_of(s, n % 2) * weight_of(r, n / 2))
     }
@@ -575,7 +592,8 @@ pass clears: graphics(screen, depth, blend = over) {
     if i >= 3 and latest(flight.picture.drawn[which].count) == 3 {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
     }
-    if not latest(flight.picture.drawn[which].is_two_sided) and looks_away(corner_at[own * 4], corner_at[own * 4 + 1], corner_at[own * 4 + 2]) {
+    if not latest(flight.picture.drawn[which].is_two_sided)
+        and looks_away(corner_at[own * 4], corner_at[own * 4 + 1], corner_at[own * 4 + 2]) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
     }
     let p = corner_at[own * 4 + k]
@@ -591,7 +609,9 @@ pass clears: graphics(screen, depth, blend = over) {
     let r = on.y * (float32(sheet.z) - 1)
     var texel: float32x4 = (0, 0, 0, 0)
     for n in 0..4 {
-      let at = wrap(sheet.x + point_of(r, n / 2, sheet.z, sheet.w != 0) * sheet.y + point_of(s, n % 2, sheet.y, sheet.w != 0))
+      let at = wrap(sheet.x
+          + point_of(r, n / 2, sheet.z, sheet.w != 0) * sheet.y
+          + point_of(s, n % 2, sheet.y, sheet.w != 0))
       let c = latest(flight.store.texels[min(at, Textures.texels_most - 1)])
       texel = texel + colour_of(c) * (weight_of(s, n % 2) * weight_of(r, n / 2))
     }

@@ -1,7 +1,7 @@
 /// Lets the port look at real levels where the original has looked. The recording `views` holds the camera of the
 /// original for some of its pictures, which tiles of the ground it drew from there, how fine, and digests of how high
-/// and how bright their points were. `--data rom=file` names the cartridge, and `--text "words=6"` the level.
-/// [lines] tells of each picture in which the port sees something else.
+/// and how bright their points were. `--data rom=file` names the cartridge, and `--text "words=6"` the level. [lines]
+/// tells of each picture in which the port sees something else.
 module Vistas
 import Crafts
 import Draws
@@ -109,8 +109,12 @@ positional fn compare(r: &Reader, v: &Sights.View, m: Grounds.Map, s: Waters.Sea
     }
     var own: u32 = 0
     for k in 0..5u32 { own = own | (u32(t.steps[k]) << (k * 4)) }
-    if own != kinds & 0xFFFFF or parts[0] != halves(t.parts[0], t.parts[1]) or parts[1] != halves(t.parts[2], t.parts[3])
-        or parts[2] != u32(t.parts[4]) { w.steps = sat(w.steps + 1) }
+    if own != kinds & 0xFFFFF
+        or parts[0] != halves(t.parts[0], t.parts[1])
+        or parts[1] != halves(t.parts[2], t.parts[3])
+        or parts[2] != u32(t.parts[4]) {
+      w.steps = sat(w.steps + 1)
+    }
     let on_x = u32(clamp(column, 0, max(i32(m.wide), 1) - 1))
     let on_z = u32(clamp(row, 0, max(i32(m.deep), 1) - 1))
     let fine = min(t.steps[0], 2)
@@ -127,7 +131,9 @@ positional fn compare(r: &Reader, v: &Sights.View, m: Grounds.Map, s: Waters.Sea
       if a.digest != high { w.heights = sat(w.heights + 1) }
       if kinds & 0x1000000 != 0 {
         w.glowing = sat(w.glowing + 1)
-      } else if b.digest != bright { w.light = sat(w.light + 1) }
+      } else if b.digest != bright {
+        w.light = sat(w.light + 1)
+      }
     }
     at = t.behind
   }
@@ -213,7 +219,15 @@ positional fn compare_models(own: &State, r: &Reader, to: &Texts.Writer) {
       if is_right { continue }
       c.level = level
       let from = &own.eyes[(if is_now then 0u32 else 1) ^ k]
-      let is_seen = Crafts.is_drawn(&c, own.library.models[model], from, a.on.at, a.radius, if c.turn == .even then 0 else 1, &turns)
+      let is_seen = Crafts.is_drawn(
+        &c,
+        own.library.models[model],
+        from,
+        a.on.at,
+        a.radius,
+        if c.turn == .even then 0 else 1,
+        &turns,
+      )
       is_right = is_seen and c.level == how & 255 and a.radius.bits == radius.bits
     }
     if not is_right {
@@ -249,13 +263,25 @@ tick {
     is_read = true
     let light = stack(Levels.Light)
     let level = u32(Texts.parse_u64(text = words) else 0) else 0
-    let _ = Levels.load(rom, min(level, Levels.levels_most - 1), &works.desk, &works.room, &things, &ground, &night, &light, &sea)
+    let _ = Levels.load(
+      rom,
+      min(level, Levels.levels_most - 1),
+      &works.desk,
+      &works.room,
+      &things,
+      &ground,
+      &night,
+      &light,
+      &sea,
+    )
     let of = min(level, Levels.levels_most - 1)
     Levels.read_album(rom, of, &works.desk, &works.room, Levels.pages_of(rom, of, &works.desk, &works.room), &album)
     failed = Rosters.stock(rom, min(level, Levels.levels_most - 1), things[..], light, &works, &library)
     Rosters.read_distances(rom, &library)
     Rosters.read_actors(things[..], level, library, &roster)
-    for i in 0..roster.count { Crafts.begin(&crafts[i], library.models[min(roster.actors[i].model, Rosters.models_most - 1)]) }
+    for i in 0..roster.count {
+      Crafts.begin(&crafts[i], library.models[min(roster.actors[i].model, Rosters.models_most - 1)])
+    }
   }
   let to = stack(Texts.Writer(to = &lines[used..]))
   while at < length(views) bound 64 {

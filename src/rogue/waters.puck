@@ -63,7 +63,13 @@ positional fn high(s: Sea, of: u32 in 0..4, x: i32 in -1..=5, z: i32 in -1..=5) 
   return s.heights[(of ^ beside) & 3][on_z * 5 + on_x]
 }
 /// The direction that stands on the water at a point of one of the four tiles, for a ground of that height.
-export positional fn normal_at(s: Sea, of: u32 in 0..4, height: Singles.Single, x: i32 in 0..=4, z: i32 in 0..=4) -> Frames.Point {
+export positional fn normal_at(
+  s: Sea,
+  of: u32 in 0..4,
+  height: Singles.Single,
+  x: i32 in 0..=4,
+  z: i32 in 0..=4,
+) -> Frames.Point {
   let dx = high(s, of, x - 1, z) - high(s, of, x + 1, z)
   let dz = high(s, of, x, z - 1) - high(s, of, x, z + 1)
   return Frames.unit(Frames.Point(x = Singles.whole(dx), y = steps.over(height), z = Singles.whole(dz)))

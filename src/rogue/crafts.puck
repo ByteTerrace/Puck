@@ -242,9 +242,16 @@ positional fn turn_by_quat(m: &Frames.Frame, q: Frames.Quat) {
   Frames.product(by, m, &m)
 }
 
-/// The frame of a part that is turned by so many degrees around its `x`, then around its `y`, and then moved by [by]. Some parts are turned
-/// before the turn that the model gives them, and most behind it.
-export positional fn bend(m: &Frames.Frame, j: Joint, x: Singles.Single?, y: Singles.Single?, by: Frames.Point?, is_first: bool) {
+/// The frame of a part that is turned by so many degrees around its `x`, then around its `y`, and then moved by [by].
+/// Some parts are turned before the turn that the model gives them, and most behind it.
+export positional fn bend(
+  m: &Frames.Frame,
+  j: Joint,
+  x: Singles.Single?,
+  y: Singles.Single?,
+  by: Frames.Point?,
+  is_first: bool,
+) {
   Frames.set_scale(&m, one, one, one)
   if j.has & .pivot != .none {
     move_by(&m, Frames.Point(x = j.pivot.x.negated(), y = j.pivot.y.negated(), z = j.pivot.z.negated()))

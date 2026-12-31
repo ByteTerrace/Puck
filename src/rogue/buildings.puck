@@ -1,5 +1,5 @@
-/// What stands in a level: buildings that can be shot to pieces, which leave a wreck, and all that cannot be harmed. The
-/// original has this in `destroyable.c`, `nondestructibles.c` and `level_objects.c`.
+/// What stands in a level: buildings that can be shot to pieces, which leave a wreck, and all that cannot be harmed.
+/// The original has this in `destroyable.c`, `nondestructibles.c` and `level_objects.c`.
 module Buildings
 import Actors
 import Blasts
@@ -75,18 +75,28 @@ export struct Building without == {
 }
 export struct Town { all: [Building; most] }
 
-positional fn record_word(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
-positional fn record_point(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point { return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at)) }
+positional fn record_word(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 {
+  return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn record_point(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point {
+  return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at))
+}
 /// How much a building still takes.
-export positional fn health_of(s: Stages.Stage, slot: u32 in 0..most) -> i32 { return wrap(record_word(s, slot, health_at + s.difficulty * 4)) }
+export positional fn health_of(s: Stages.Stage, slot: u32 in 0..most) -> i32 {
+  return wrap(record_word(s, slot, health_at + s.difficulty * 4))
+}
 
 // Which way something is stretched most. Its ball grows with that.
 positional fn longest_way(p: Frames.Point) -> Frames.Axis {
   if p.y.above(p.x) { return if p.z.less(p.y) then .y else .z }
   return if p.x.less(p.z) then .z else .x
 }
-positional fn largest(p: Frames.Point) -> Singles.Single { return match longest_way(p) { x { p.x } y { p.y } z { p.z } } }
-positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 { return Actors.add(&s.pool, u16(list), slot) }
+positional fn largest(p: Frames.Point) -> Singles.Single {
+  return match longest_way(p) { x { p.x } y { p.y } z { p.z } }
+}
+positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 {
+  return Actors.add(&s.pool, u16(list), slot)
+}
 
 positional fn stand_at(s: &Stages.Stage, slot: u32 in 0..most) {
   let a = &s.pool.actors[slot]
@@ -107,17 +117,23 @@ positional fn wreck(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
   let radius = s.library.models[model].radius
   s.pool.actors[slot].has_body = false
   if kind == 5 { return false }
-  let name = if kind >= 1 and kind <= 4 then wrecks[kind - 1] else Levels.text_of(s.things[..], s.records[slot], Levels.model_place)
+  let name = if kind >= 1 and kind <= 4 then wrecks[kind - 1]
+      else Levels.text_of(s.things[..], s.records[slot], Levels.model_place)
   let scale = record_point(s, slot, scale_at)
   let own = record_point(s, slot, wreck_scale_at)
   let _ = Stages.dress(&s, slot, name)
   s.pool.actors[slot].has_body = false
   let m = stack(Frames.Frame)
-  Rosters.turn_frame(&m, Frames.Point(
-    x = if own.x.same(zero) then scale.x.times(radius) else own.x.times(quarter),
-    y = if own.y.same(zero) then scale.y.times(radius) else own.y.times(quarter),
-    z = if own.z.same(zero) then scale.z.times(radius) else own.z.times(quarter),
-  ), record_point(s, slot, angles_at), s.pool.actors[slot].on.at)
+  Rosters.turn_frame(
+    &m,
+    Frames.Point(
+      x = if own.x.same(zero) then scale.x.times(radius) else own.x.times(quarter),
+      y = if own.y.same(zero) then scale.y.times(radius) else own.y.times(quarter),
+      z = if own.z.same(zero) then scale.z.times(radius) else own.z.times(quarter),
+    ),
+    record_point(s, slot, angles_at),
+    s.pool.actors[slot].on.at,
+  )
   Stages.put(&s, slot, m)
   Stages.join(&s, slot, .others)
   return true
@@ -154,7 +170,9 @@ export positional fn begin(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
   } else {
     s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
   }
-  if record_word(s, slot, is_wanted_at) != 0 { b.wanted = enter(&s, slot, if side == 1 then .marked_enemies else .marked_friends) }
+  if record_word(s, slot, is_wanted_at) != 0 {
+    b.wanted = enter(&s, slot, if side == 1 then .marked_enemies else .marked_friends)
+  }
   b.solid = enter(&s, slot, .solid)
 }
 positional fn copy_name(s: Stages.Stage, slot: u32 in 0..most, to: &[u8; 64]) -> u32 in 0..=64 {
@@ -217,7 +235,9 @@ export positional fn begin_scenery(s: &Stages.Stage, t: &Town, slot: u32 in 0..m
 
 /// Has them wait again where they were, unless nothing is left.
 export positional fn bury(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
-  if not t.all[slot].is_gone and s.pool.actors[slot].model != nothing { Grids.put(&s.grid, s.records[slot], record_point(s, slot, place_at)) }
+  if not t.all[slot].is_gone and s.pool.actors[slot].model != nothing {
+    Grids.put(&s.grid, s.records[slot], record_point(s, slot, place_at))
+  }
 }
 
 /// Lets a tick pass: one that the player has left behind goes.
@@ -322,7 +342,11 @@ export positional fn hit(s: &Stages.Stage, t: &Town, slot: u32 in 0..most, by: S
   } else if health_of(s, slot) > 0 {
     if record_word(s, slot, is_proof_at) == 0 or by.shooter != s.player {
       let left = health_of(s, slot)
-      Cartridges.put_word(&s.things[..], wrap(s.records[slot] + health_at + s.difficulty * 4), wrap(u32(wrap(left - i32(by.harm)))))
+      Cartridges.put_word(
+        &s.things[..],
+        wrap(s.records[slot] + health_at + s.difficulty * 4),
+        wrap(u32(wrap(left - i32(by.harm)))),
+      )
     }
     if by.has_place { chip(&s, by) }
     hear(&s, slot, 11)

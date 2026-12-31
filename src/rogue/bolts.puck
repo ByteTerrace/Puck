@@ -121,8 +121,19 @@ export positional fn fire(s: &Stages.Stage, o: Order) -> u16 {
     a.has_body = is_missile
   }
   var k = Shots.Order(
-    kind = o.kind, id = a.id, owner = o.owner, is_own = is_own, is_lit = o.is_lit and s.level != 10, on = o.on, way = o.way,
-    speed = o.speed, size = o.size, harm = harm_of(s, o.kind, is_own), strength = o.strength, ball = ball, turn = s.shot_count,
+    kind = o.kind,
+    id = a.id,
+    owner = o.owner,
+    is_own = is_own,
+    is_lit = o.is_lit and s.level != 10,
+    on = o.on,
+    way = o.way,
+    speed = o.speed,
+    size = o.size,
+    harm = harm_of(s, o.kind, is_own),
+    strength = o.strength,
+    ball = ball,
+    turn = s.shot_count,
   )
   let is_laser = not is_missile and not is_bomb
   if is_laser { wrap(s.shot_count += 1) }
@@ -161,7 +172,15 @@ positional fn begin_light(s: &Stages.Stage, slot: u32 in 0..most, kind: Shots.Ki
     if s.pool.actors[of].class == turret_class { Blasts.light_up(&s, shot.on.at, 0xB0) }
     return
   }
-  s.belongs[slot].child = Blasts.lamp(&s, shot.on.at, lamp_wide, colour_of(kind), sixty, false, wrap(s.pool.actors[slot].first + 10))
+  s.belongs[slot].child = Blasts.lamp(
+    &s,
+    shot.on.at,
+    lamp_wide,
+    colour_of(kind),
+    sixty,
+    false,
+    wrap(s.pool.actors[slot].first + 10),
+  )
 }
 
 positional fn begin_missile(s: &Stages.Stage, slot: u32 in 0..most, kind: Shots.Kind, is_own: bool) {
@@ -216,7 +235,13 @@ export positional fn aim_missile(s: &Stages.Stage, id: u16, target: u16, a: Shot
   Shots.send_missile(&s.shots[slot], a)
 }
 /// Sends a laser after somebody, if it is of a kind that can turn.
-export positional fn aim_laser(s: &Stages.Stage, id: u16, target: u16, turn_rate: Singles.Single, cone: Singles.Single) {
+export positional fn aim_laser(
+  s: &Stages.Stage,
+  id: u16,
+  target: u16,
+  turn_rate: Singles.Single,
+  cone: Singles.Single,
+) {
   let slot = Stages.slot_of(s, id) else { return }
   if s.pool.actors[slot].kind != .laser { return }
   let kind = s.shots[slot].kind
@@ -298,9 +323,22 @@ positional fn hear_chase(s: &Stages.Stage, slot: u32 in 0..most, to: Frames.Poin
   }
   c.left = zero
   if s.belongs[slot].sounds[0] { return }
-  Stages.begin_sound(&s, slot, 0, Stages.Sound(
-    effect = 0x40, loudest = 0x7F, softest = 0x28, flags = 7, group = 1, at = shot.on.at, way = shot.way, reach = far_heard, bow = bow,
-  ))
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = 0x40,
+      loudest = 0x7F,
+      softest = 0x28,
+      flags = 7,
+      group = 1,
+      at = shot.on.at,
+      way = shot.way,
+      reach = far_heard,
+      bow = bow,
+    ),
+  )
 }
 positional fn hush(s: &Stages.Stage, slot: u32 in 0..most) {
   if s.belongs[slot].sounds[0] { Stages.stop_sound(&s, slot, 0) }
@@ -334,7 +372,14 @@ export positional fn begin_tick(s: &Stages.Stage, slot: u32 in 0..most, to: &Sta
   if shot.did & .meets == .none { return nothing }
   if shot.owner == s.player { wrap(s.shots_met += 1) }
   to = Stages.Blow(
-    from = shot.id, shooter = shot.owner, kind = shot.kind, harm = shot.harm, has_place = true, at = shot.where, normal = shot.normal, room = shot.room,
+    from = shot.id,
+    shooter = shot.owner,
+    kind = shot.kind,
+    harm = shot.harm,
+    has_place = true,
+    at = shot.where,
+    normal = shot.normal,
+    room = shot.room,
   )
   return shot.met
 }
@@ -349,9 +394,18 @@ positional fn go_by(s: &Stages.Stage, slot: u32 in 0..most, of: u32 in 0..2) {
     if far2.above(near) {
       Stages.end_buzz(&s, slot, of)
     } else {
-      Stages.note(&s, Stages.Sound(
-        does = .moves, place = u16(Stages.buzz_places + of * 4 + n), loudest = 0x50, at = shot.on.at, way = shot.way, reach = zero, bow = zero,
-      ))
+      Stages.note(
+        &s,
+        Stages.Sound(
+          does = .moves,
+          place = u16(Stages.buzz_places + of * 4 + n),
+          loudest = 0x50,
+          at = shot.on.at,
+          way = shot.way,
+          reach = zero,
+          bow = zero,
+        ),
+      )
     }
     return
   }
@@ -360,10 +414,21 @@ positional fn go_by(s: &Stages.Stage, slot: u32 in 0..most, of: u32 in 0..2) {
   let free = s.buzz_free[of][min(left - 1, 3)]
   s.buzz_left[of] = left - 1
   s.belongs[slot].buzz = free
-  Stages.note(&s, Stages.Sound(
-    place = u16((Stages.buzz_places + of * 4 + free) & 0xFFFF), effect = if of == 0 then 0x28 else 0x32, loudest = 0x50,
-    softest = 0x14, flags = 0xF, group = 10, at = shot.on.at, way = shot.way, reach = n1_5, bow = half,
-  ))
+  Stages.note(
+    &s,
+    Stages.Sound(
+      place = u16((Stages.buzz_places + of * 4 + free) & 0xFFFF),
+      effect = if of == 0 then 0x28 else 0x32,
+      loudest = 0x50,
+      softest = 0x14,
+      flags = 0xF,
+      group = 10,
+      at = shot.on.at,
+      way = shot.way,
+      reach = n1_5,
+      bow = half,
+    ),
+  )
 }
 
 /// The second half. [is_stopped] says that what it has hit has stopped it.
@@ -403,7 +468,16 @@ positional fn end_laser(s: &Stages.Stage, slot: u32 in 0..most) {
   } else {
     return
   }
-  Stages.sound_at(&s, shot.on.at, nowhere, if is_wet then n18 else far_heard, half, if is_wet then 0x73 else 0xB, 0x78, 0x1E)
+  Stages.sound_at(
+    &s,
+    shot.on.at,
+    nowhere,
+    if is_wet then n18 else far_heard,
+    half,
+    if is_wet then 0x73 else 0xB,
+    0x78,
+    0x1E,
+  )
 }
 positional fn end_missile(s: &Stages.Stage, slot: u32 in 0..most) {
   let at = s.shots[slot].on.at
@@ -465,7 +539,10 @@ positional fn split(s: &Stages.Stage, slot: u32 in 0..most) {
   let parts = stack(Shots.Parts)
   Shots.split(s.shots[slot], marks[0..min(count.n, marks_most)], &parts)
   for i in 0..7 {
-    let id = fire(&s, Order(kind = .missile, owner = s.shots[slot].owner, on = parts.on[i], way = nowhere, speed = s.shots[slot].speed))
+    let id = fire(
+      &s,
+      Order(kind = .missile, owner = s.shots[slot].owner, on = parts.on[i], way = nowhere, speed = s.shots[slot].speed),
+    )
     if parts.has_targets { aim_missile(&s, id, parts.targets[i], Shots.part_aim) }
   }
 }

@@ -74,7 +74,13 @@ export struct Vehicle without == {
 }
 export struct Convoy { all: [Vehicle; most] }
 
-positional fn throw_shadow(s: &Stages.Stage, slot: u32 in 0..most, wide: Singles.Single, long: Singles.Single, ahead: Singles.Single) {
+positional fn throw_shadow(
+  s: &Stages.Stage,
+  slot: u32 in 0..most,
+  wide: Singles.Single,
+  long: Singles.Single,
+  ahead: Singles.Single,
+) {
   let shadow = &s.shadows[slot]
   Shadows.begin(&shadow, wide, long)
   shadow.high = one
@@ -92,8 +98,12 @@ export positional fn begin(s: &Stages.Stage, q: &Convoy, c: &Minds.Council, slot
   let side = Commons.word_of(s, slot, side_at)
   let is_empire = side == 1
   t.ranks = Commons.enlist(
-    &s, slot, if is_empire then .fifth_wanted else if side == 0 then .fourth_wanted else .third_wanted,
-    if is_empire then .enemies_on_ground else .friends_on_ground, is_empire, Commons.word_of(s, slot, is_wanted_at) != 0,
+    &s,
+    slot,
+    if is_empire then .fifth_wanted else if side == 0 then .fourth_wanted else .third_wanted,
+    if is_empire then .enemies_on_ground else .friends_on_ground,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
   )
   Minds.make(&s, &c, slot, 0)
   let _ = Minds.begin_health(&s, &c, slot)
@@ -101,10 +111,20 @@ export positional fn begin(s: &Stages.Stage, q: &Convoy, c: &Minds.Council, slot
   let path = Levels.text_of(s.things[..], s.records[slot], path_at)
   if (path[0] else 0) != '-' {
     if let n = Routes.named(s.things[..], path) {
-      Moves.attach(&s, &c, slot, n, Moves.Start(
-        speed = Commons.single_of(s, slot, speed_at), after = Commons.single_of(s, slot, after_at), lift = Commons.single_of(s, slot, lift_at),
-        lift_roll = Commons.single_of(s, slot, lift_roll_at), leaning = zero,
-      ), false)
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = Commons.single_of(s, slot, speed_at),
+          after = Commons.single_of(s, slot, after_at),
+          lift = Commons.single_of(s, slot, lift_at),
+          lift_roll = Commons.single_of(s, slot, lift_roll_at),
+          leaning = zero,
+        ),
+        false,
+      )
       if t.make != .medium {
         Moves.set_ways(&c, slot, .on_ground | .leans_with_ground)
         Moves.set_high(&c, slot, Commons.single_of(s, slot, high_at))
@@ -123,12 +143,32 @@ export positional fn begin(s: &Stages.Stage, q: &Convoy, c: &Minds.Council, slot
   if t.make == .hover { throw_shadow(&s, slot, n0_25.times(scale), scale, half.times(scale)) }
   t.has_shadow = t.make == .light or t.make == .hover
 }
-positional fn start(s: &Stages.Stage, t: &Vehicle, slot: u32 in 0..most, effect: u16, loudest: u8, reach: Singles.Single, bow: Singles.Single) {
+positional fn start(
+  s: &Stages.Stage,
+  t: &Vehicle,
+  slot: u32 in 0..most,
+  effect: u16,
+  loudest: u8,
+  reach: Singles.Single,
+  bow: Singles.Single,
+) {
   t.loudest = loudest
-  Stages.begin_sound(&s, slot, 0, Stages.Sound(
-    effect = effect, loudest = loudest, softest = 0, flags = 0xF, group = 1, at = s.pool.actors[slot].on.at, way = s.pool.actors[slot].way, reach = reach,
-    bow = bow,
-  ))
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = effect,
+      loudest = loudest,
+      softest = 0,
+      flags = 0xF,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = reach,
+      bow = bow,
+    ),
+  )
 }
 
 positional fn burst(s: &Stages.Stage, t: Vehicle, slot: u32 in 0..most) {
@@ -139,10 +179,22 @@ positional fn burst(s: &Stages.Stage, t: Vehicle, slot: u32 in 0..most) {
       Blasts.light_up(&s, on.at, 0)
       Blasts.explode(&s, on.at, t.size.reach.times(n1_2))
       let count = Stages.throw(&s) % 3 + 5
-      Commons.scatter(&s, on.at, count, Commons.Pieces(
-        from = t.size.reach.times(n0_25), cone = 70, slow = one, fast = n2, rate = long_12,
-        size = Commons.long_of("0.6"), size_by = n213_33333, life = Commons.long_of("0.2"), life_by = n320,
-      ))
+      Commons.scatter(
+        &s,
+        on.at,
+        count,
+        Commons.Pieces(
+          from = t.size.reach.times(n0_25),
+          cone = 70,
+          slow = one,
+          fast = n2,
+          rate = long_12,
+          size = Commons.long_of("0.6"),
+          size_by = n213_33333,
+          life = Commons.long_of("0.2"),
+          life_by = n320,
+        ),
+      )
       Blasts.mark(&s, on, scale, scale.times(n1_5))
       Commons.hear(&s, slot, n20, n0_8, 0x20, 0x7F, 0x50)
     }
@@ -151,10 +203,22 @@ positional fn burst(s: &Stages.Stage, t: Vehicle, slot: u32 in 0..most) {
       Blasts.ring_around(&s, .fire, slot, Poses.Pose(at = middle, ahead = on.ahead, up = on.up), n0_8, n1_2, n0_6)
       Blasts.explode(&s, on.at, t.size.reach.times(n5))
       Blasts.light_up(&s, on.at, 0)
-      Commons.scatter(&s, on.at, 15, Commons.Pieces(
-        from = t.size.reach.times(n0_25), cone = 50, slow = n1_5, fast = n4, rate = long_12,
-        size = long_2_5, size_by = n25_6, life = Commons.long_of("0.2"), life_by = n320,
-      ))
+      Commons.scatter(
+        &s,
+        on.at,
+        15,
+        Commons.Pieces(
+          from = t.size.reach.times(n0_25),
+          cone = 50,
+          slow = n1_5,
+          fast = n4,
+          rate = long_12,
+          size = long_2_5,
+          size_by = n25_6,
+          life = Commons.long_of("0.2"),
+          life_by = n320,
+        ),
+      )
       Blasts.mark(&s, on, scale.times(n6), scale.times(n10))
       Commons.hear(&s, slot, loud, n0_8, 0x22, 0x7F, 0x50)
     }

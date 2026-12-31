@@ -52,7 +52,13 @@ export positional fn begin(h: &Hall, desk: &Inflates.Desk, rom: [u8], level: u32
 }
 /// Goes on by a 60th of a second, with the ear at the camera.
 export positional fn advance(
-  h: &Hall, desk: &Inflates.Desk, rom: [u8], level: u32, camera: Frames.Frame, signs: Jukeboxes.Signs, dice: &Sprays.Dice,
+  h: &Hall,
+  desk: &Inflates.Desk,
+  rom: [u8],
+  level: u32,
+  camera: Frames.Frame,
+  signs: Jukeboxes.Signs,
+  dice: &Sprays.Dice,
 ) {
   let by = n0_016666667
   listen(&h, camera, by)
@@ -69,11 +75,21 @@ positional fn listen(h: &Hall, camera: Frames.Frame, by: Singles.Single) {
   if not h.has_ear {
     h.has_ear = true
     h.before = at
-    Emitters.listen(&h.studio.space, 0, Emitters.Ear(at = at, goes = ahead, ahead = ahead, up = up, loud = 127), n2, n2, n50, false)
+    Emitters.listen(
+      &h.studio.space,
+      0,
+      Emitters.Ear(at = at, goes = ahead, ahead = ahead, up = up, loud = 127),
+      n2,
+      n2,
+      n50,
+      false,
+    )
     return
   }
   var goes = Frames.Point(
-    x = at.x.minus(h.before.x).over(by), y = at.y.minus(h.before.y).over(by), z = at.z.minus(h.before.z).over(by),
+    x = at.x.minus(h.before.x).over(by),
+    y = at.y.minus(h.before.y).over(by),
+    z = at.z.minus(h.before.z).over(by),
   )
   let speed = Frames.length_of(goes)
   // Faster than this it doesn't sound faster.

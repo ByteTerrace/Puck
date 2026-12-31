@@ -72,8 +72,8 @@ positional fn ball_of(b: Body) -> Ball {
     wide = (if b.doubled then b.wide.times(four) else b.wide).times(length2(b.parts[0].frame, side)),
   )
 }
-/// Keeps the ball of [b] as it is now. The original does so from the first time that something asks for a model until it
-/// draws it, so whoever moves in between is met at its old place.
+/// Keeps the ball of [b] as it is now. The original does so from the first time that something asks for a model until
+/// it draws it, so whoever moves in between is met at its old place.
 export positional fn keep_ball(b: &Body) {
   if b.keeps { return }
   b.kept = ball_of(b)

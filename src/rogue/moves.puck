@@ -35,13 +35,29 @@ export positional fn attach(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0.
   m.how = .path
   Paths.begin(
     &m.follower,
-    Paths.Start(path = n, speed = at.speed, after = at.after, lift = at.lift, lift_roll = at.lift_roll, leaning = at.leaning),
-    c.atlas.paths[..], c.atlas.events[..], &s.pool.actors[slot].on, keeps,
+    Paths.Start(
+      path = n,
+      speed = at.speed,
+      after = at.after,
+      lift = at.lift,
+      lift_roll = at.lift_roll,
+      leaning = at.leaning,
+    ),
+    c.atlas.paths[..],
+    c.atlas.events[..],
+    &s.pool.actors[slot].on,
+    keeps,
   )
 }
 /// Has it go after the player, within the area with this name if there is one. [skill] goes from 0 to 10.
 export positional fn begin_chase(
-  s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, area: [u8], speed: Singles.Single, turn_rate: Singles.Single, skill: i32,
+  s: &Stages.Stage,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  area: [u8],
+  speed: Singles.Single,
+  turn_rate: Singles.Single,
+  skill: i32,
 ) {
   let m = &c.moves[slot]
   let things = s.things[..]
@@ -50,9 +66,15 @@ export positional fn begin_chase(
   if length(area) > 0 {
     if let found = Levels.find(things, area) {
       let at = Cartridges.point_at(things, wrap(found.at + 0x10))
-      if found.shelf == .area { in_area = Chases.Area(kind = .box, at = at, size = Cartridges.point_at(things, wrap(found.at + 0x28))) }
+      if found.shelf == .area {
+        in_area = Chases.Area(kind = .box, at = at, size = Cartridges.point_at(things, wrap(found.at + 0x28)))
+      }
       if found.shelf == .zone {
-        in_area = Chases.Area(kind = .ball, at = at, size = Frames.Point(x = Cartridges.single_at(things, wrap(found.at + 0x1C)), y = zero, z = zero))
+        in_area = Chases.Area(
+          kind = .ball,
+          at = at,
+          size = Frames.Point(x = Cartridges.single_at(things, wrap(found.at + 0x1C)), y = zero, z = zero),
+        )
       }
     }
   }
@@ -61,7 +83,13 @@ export positional fn begin_chase(
 const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
 
 /// How much it swings beside its path, how far it leans then, and how fast it can turn to where it swings.
-export positional fn set_swing(c: &Minds.Council, slot: u32 in 0..most, swing: Singles.Single, bank: Singles.Single, turn_most: Singles.Single) {
+export positional fn set_swing(
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  swing: Singles.Single,
+  bank: Singles.Single,
+  turn_most: Singles.Single,
+) {
   if c.moves[slot].how == .path { Paths.set_swing(&c.moves[slot].follower, swing, bank, turn_most) }
 }
 export positional fn set_ways(c: &Minds.Council, slot: u32 in 0..most, ways: Paths.Ways) { c.moves[slot].ways = ways }
@@ -75,7 +103,11 @@ export positional fn take_wait(c: &Minds.Council, slot: u32 in 0..most, h: Heard
 }
 /// How fast it goes.
 export positional fn speed_of(c: Minds.Council, slot: u32 in 0..most) -> Singles.Single {
-  return match c.moves[slot].how { path { c.moves[slot].follower.speed } chase { c.moves[slot].chase.speed } else { zero } }
+  return match c.moves[slot].how {
+    path { c.moves[slot].follower.speed }
+    chase { c.moves[slot].chase.speed }
+    else { zero }
+  }
 }
 /// A blow pushes it off its path.
 export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, by: Frames.Point) {
@@ -104,7 +136,10 @@ export struct Heard without == {
 struct Around without == { which: [u8; 256] things: [Chases.Thing; 256] count: u32 in 0..=256 }
 positional fn gather(s: &Stages.Stage, self: u16, a: &Around) {
   a.count = 0
-  let lists = stack([Actors.List.friends_in_air, .player, .enemies_in_air, .enemy_buildings, .enemies_on_ground, .friendly_buildings, .friends_on_ground])
+  let lists = stack([
+    Actors.List.friends_in_air, .player, .enemies_in_air, .enemy_buildings, .enemies_on_ground, .friendly_buildings,
+    .friends_on_ground
+  ])
   for k in 0..7u32 {
     let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
     var id = Actors.first_of(s.pool, u16(lists[k]), &w)
@@ -145,8 +180,18 @@ export positional fn begin_step(s: &Stages.Stage, c: &Minds.Council, slot: u32 i
         prey.way = s.pool.actors[p].way
       }
       Chases.go(
-        &m.chase, &a.on, &a.way, a.id, prey, s.ground, s.bodies[..], around.which[0..around.count], around.things[0..around.count], m.ways,
-        &s.dice, s.time,
+        &m.chase,
+        &a.on,
+        &a.way,
+        a.id,
+        prey,
+        s.ground,
+        s.bodies[..],
+        around.which[0..around.count],
+        around.things[0..around.count],
+        m.ways,
+        &s.dice,
+        s.time,
       )
       h.has_crashed = m.chase.did & .crashed != .none
       h.struck = m.chase.struck
@@ -160,7 +205,18 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
   let a = &s.pool.actors[slot]
   let before = m.follower.path
   h.goes_on = Paths.begin_step(
-    &m.follower, &a.on, &a.way, c.atlas.paths[..], c.atlas.events[..], m.ways, &s.mission, &mind.target, &mind.guns[0], &s.dice, s.time, &h.said,
+    &m.follower,
+    &a.on,
+    &a.way,
+    c.atlas.paths[..],
+    c.atlas.events[..],
+    m.ways,
+    &s.mission,
+    &mind.target,
+    &mind.guns[0],
+    &s.dice,
+    s.time,
+    &h.said,
   )
   if m.follower.path != before { Crafts.forget(&s.crafts[slot]) }
   let did = h.said.did
@@ -180,7 +236,9 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
       h.has_target = true
       let name = Levels.text_of(s.things[..], h.note, Routes.about_at + 8)
       mind.told = 0
-      if length(name) > 0 and (name[0] else 0) != '-' { if let found = Levels.find(s.things[..], name) { mind.told = found.at } }
+      if length(name) > 0 and (name[0] else 0) != '-' {
+        if let found = Levels.find(s.things[..], name) { mind.told = found.at }
+      }
     }
     tell { h.is_told = true }
     speed, swing, leave, nose { }
@@ -197,7 +255,16 @@ export positional fn end_step(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 
   if not h.goes_on { return }
   let a = &s.pool.actors[slot]
   Paths.end_step(
-    &c.moves[slot].follower, &a.on, a.way, c.atlas.paths[..], c.atlas.events[..], s.ground, c.moves[slot].ways, &s.dice, s.time, h.said,
+    &c.moves[slot].follower,
+    &a.on,
+    a.way,
+    c.atlas.paths[..],
+    c.atlas.events[..],
+    s.ground,
+    c.moves[slot].ways,
+    &s.dice,
+    s.time,
+    h.said,
   )
 }
 

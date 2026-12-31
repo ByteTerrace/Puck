@@ -304,7 +304,9 @@ positional fn choose(f: &Follower, p: Path, paths: [Path], s: Zones.Memory, d: &
         if f.laps <= p.branches[i].a { return f.path }
         fits = false
       }
-      flag { fits = (if p.branches[i].a == 0 or is_set(s, u32(max(p.branches[i].a, 0))) then 1 else 0) == p.branches[i].b }
+      flag {
+        fits = (if p.branches[i].a == 0 or is_set(s, u32(max(p.branches[i].a, 0))) then 1 else 0) == p.branches[i].b
+      }
       counter { fits = p.branches[i].a > 0 and count_of(s, u32(max(p.branches[i].a, 0))) >= p.branches[i].b }
       end {
         if p.branches[i].a == 1 { said.did = said.did | .is_done }
@@ -412,8 +414,7 @@ positional fn swing(f: &Follower, on: &Poses.Pose, way: Frames.Point, d: &Sprays
   if not f.swing.same(f.swing_goal) {
     let goal = f.swing_goal
     if f.swing_rate.same(zero) {
-      f.swing_rate = if f.swing_time.same(zero) then n100000
-          else goal.minus(f.swing).size_of().over(f.swing_time)
+      f.swing_rate = if f.swing_time.same(zero) then n100000 else goal.minus(f.swing).size_of().over(f.swing_time)
     }
     let by = f.swing_rate.times(time)
     let is_there = if f.swing.less(goal) then sway_up(&f, by, goal) else sway_down(&f, by, goal)
@@ -633,8 +634,8 @@ export positional fn end_step(
   if leans { lean(&f, &on, hit.normal, time) }
 }
 
-/// All three, for whoever does not care for what is set off. It goes on for [time] seconds, and gives where [on] is then
-/// and in [way] how it moves.
+/// All three, for whoever does not care for what is set off. It goes on for [time] seconds, and gives where [on] is
+/// then and in [way] how it moves.
 export positional fn go(
   f: &Follower,
   on: &Poses.Pose,

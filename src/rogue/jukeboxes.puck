@@ -48,8 +48,8 @@ export struct Entry without == {
 export struct Left without == { key: u32 id: u32 age: u32 = 0 is_mute: bool = false }
 export struct Pushed without == { id: u32 = 0 group: u32 = 0 song: u32 = 0 number: u32 = 0 loud: u32 in 0..=255 = 0 }
 
-/// What has to be so for the second song of a place: a flag that has a value, and a counter that has got to one, or, with
-/// a value below 0, has not got to its opposite. The first of each is 1, and 0 is none.
+/// What has to be so for the second song of a place: a flag that has a value, and a counter that has got to one, or,
+/// with a value below 0, has not got to its opposite. The first of each is 1, and 0 is none.
 export struct Terms { flag: u32 = 0 value: u32 = 0 counter: u32 = 0 count: i32 = 0 }
 /// What a place has. A [rounds] of 0 is any number up to [rounds_most].
 export struct Box {
@@ -159,7 +159,11 @@ positional fn forget(j: &Jukebox) {
 struct Song { group: u32 song: u32 loud: u32 in 0..=255 }
 positional fn song_of(rom: [u8], number: u32) -> Song {
   let at = Cartridges.table_at(wrap(songs_at + (number - first_song) * 6))
-  return Song(group = Cartridges.half_at(rom, at), song = Cartridges.half_at(rom, wrap(at + 2)), loud = Cartridges.byte_at(rom, wrap(at + 4)))
+  return Song(
+    group = Cartridges.half_at(rom, at),
+    song = Cartridges.half_at(rom, wrap(at + 2)),
+    loud = Cartridges.byte_at(rom, wrap(at + 4)),
+  )
 }
 positional fn count_songs(rom: [u8]) -> u32 in 0..=128 {
   for i in 0..128u32 { if song_of(rom, i + first_song).group == no_group { return i } }
@@ -318,7 +322,9 @@ positional fn change(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u
       Songs.fade(&s.songs, &s.band, j.next.loud, j.next.in_time, id, .nothing)
       j.next.id = id
       goes_on = true
-    } else if is_old { Songs.stop(&s.songs, &s.band, &s.board, id) }
+    } else if is_old {
+      Songs.stop(&s.songs, &s.band, &s.board, id)
+    }
     take_left(&j, n)
   }
   if not goes_on {
@@ -340,7 +346,9 @@ positional fn cross(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8
       to = id
       if j.left[n].is_mute { Songs.mute(&s.songs, id, nobody, nobody) }
       j.next.id = id
-    } else if not j.next.goes_on { Songs.stop(&s.songs, &s.band, &s.board, id) }
+    } else if not j.next.goes_on {
+      Songs.stop(&s.songs, &s.band, &s.board, id)
+    }
     take_left(&j, n)
   }
   if ways & Songs.has_next == 0 {
@@ -353,10 +361,25 @@ positional fn cross(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8
   }
   j.is_changing = true
   j.is_ending = false
-  let id = Songs.cross(&s.songs, &s.band, s.bank, &s.board, Songs.Crossing(
-    from = j.now.id, out_time = j.next.out_time, to = to, in_time = j.next.in_time, group = j.next.group, song = j.next.song,
-    loud = j.next.loud, mute_low = 0, mute_high = 0, speed = 0, ways = ways,
-  ))
+  let id = Songs.cross(
+    &s.songs,
+    &s.band,
+    s.bank,
+    &s.board,
+    Songs.Crossing(
+      from = j.now.id,
+      out_time = j.next.out_time,
+      to = to,
+      in_time = j.next.in_time,
+      group = j.next.group,
+      song = j.next.song,
+      loud = j.next.loud,
+      mute_low = 0,
+      mute_high = 0,
+      speed = 0,
+      ways = ways,
+    ),
+  )
   j.next.id = id
 }
 
@@ -411,7 +434,9 @@ positional fn choose(j: &Jukebox, s: &Studios.Studio, signs: Signs, dice: &Spray
     }
     j.short_wanted = false
   } else if is_free {
-    if j.box_is_new { follow_box(&j, signs, &dice, rom) } else if j.short_ended {
+    if j.box_is_new {
+      follow_box(&j, signs, &dice, rom)
+    } else if j.short_ended {
       j.short_ended = false
       if j.other_plays { copy(j.of_box, &j.due) } else { copy(j.saved, &j.due) }
       j.due.number = former_song
@@ -442,7 +467,9 @@ positional fn choose(j: &Jukebox, s: &Studios.Studio, signs: Signs, dice: &Spray
           j.due.out_time = 0
           j.due.in_time = 0
         }
-      } else { copy(j.saved, &j.due) }
+      } else {
+        copy(j.saved, &j.due)
+      }
       j.other_changed = false
     }
   }
@@ -480,7 +507,9 @@ positional fn follow_box(j: &Jukebox, signs: Signs, dice: &Sprays.Dice, rom: [u8
     j.box_is_new = false
     start_count(&j, &dice)
     copy(j.of_box, &j.due)
-  } else { copy(j.now, &j.due) }
+  } else {
+    copy(j.now, &j.due)
+  }
 }
 // Puts another song in the place of the first one, wherever that one is kept.
 positional fn replace(j: &Jukebox, s: &Studios.Studio, is_wanted: bool) {
@@ -538,7 +567,9 @@ export positional fn enter(j: &Jukebox, rom: [u8], box: Box) {
       e.song = j.saved.song
       e.loud = j.saved.loud
     }
-  } else { set_song(&e, rom, box.song) }
+  } else {
+    set_song(&e, rom, box.song)
+  }
   e.ends_former = box.ends_former
   e.mutes_former = false
   e.goes_on = e.number == former_song
@@ -551,7 +582,15 @@ export positional fn enter(j: &Jukebox, rom: [u8], box: Box) {
   j.wants = true
 }
 /// Has the first song of the level be another one: at once, or when it would come the next time.
-export positional fn set_first(j: &Jukebox, s: &Studios.Studio, rom: [u8], number: u32, out: Singles.Single, into: Singles.Single, at_once: bool) {
+export positional fn set_first(
+  j: &Jukebox,
+  s: &Studios.Studio,
+  rom: [u8],
+  number: u32,
+  out: Singles.Single,
+  into: Singles.Single,
+  at_once: bool,
+) {
   if number < first_song { return }
   let own = song_of(rom, number)
   let e = &j.instead
@@ -627,7 +666,14 @@ export positional fn restart(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk,
 
 /// Goes on by [by] seconds. The first time it begins the song of the level.
 export positional fn advance(
-  j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8], level: u32, signs: Signs, dice: &Sprays.Dice, by: Singles.Single,
+  j: &Jukebox,
+  s: &Studios.Studio,
+  d: &Inflates.Desk,
+  rom: [u8],
+  level: u32,
+  signs: Signs,
+  dice: &Sprays.Dice,
+  by: Singles.Single,
 ) {
   j.is_over = false
   if not j.has_begun {
@@ -710,5 +756,7 @@ export positional fn advance(
         change(&j, &s, &d, rom)
       }
     }
-  } else if j.has_instead and key_of(j.now) == key_of(j.first) { replace(&j, &s, true) }
+  } else if j.has_instead and key_of(j.now) == key_of(j.first) {
+    replace(&j, &s, true)
+  }
 }

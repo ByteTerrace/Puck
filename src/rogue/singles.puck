@@ -122,7 +122,9 @@ export positional fn plus(a: Single, b: Single) -> Single {
   if small == 0 and large < infinite { return Single(bits = if large == 0 then a.bits & b.bits else minus | large) }
   return sum(a, b)
 }
-property(a: u32, b: u32) { plus(Single(bits = a), Single(bits = b)).bits == sum(Single(bits = a), Single(bits = b)).bits }
+property(a: u32, b: u32) {
+  plus(Single(bits = a), Single(bits = b)).bits == sum(Single(bits = a), Single(bits = b)).bits
+}
 // The same of two that lie near one another.
 property(a: u32, far: i32 in -0x0E000000..=0x0E000000, is_less: bool) {
   let b = wrap(a + wrap(u32(far))) ^ (if is_less then sign else 0)

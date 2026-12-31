@@ -72,7 +72,18 @@ positional fn compare(own: &State, to: &Texts.Writer, phase: u32, id: u32, what:
 }
 
 const names: [[u8]; 12] = [
-  "x", "y", "z", "ahead x", "ahead y", "ahead z", "up x", "up y", "up z", "way x", "way y", "way z",
+  "x",
+  "y",
+  "z",
+  "ahead x",
+  "ahead y",
+  "ahead z",
+  "up x",
+  "up y",
+  "up z",
+  "way x",
+  "way y",
+  "way z",
 ]
 
 // Everybody that is there, in the order of the list of all.
@@ -102,7 +113,9 @@ positional fn compare_things(own: &State, to: &Texts.Writer, r: &Reader, phase: 
     p[1] = a.on.ahead
     p[2] = a.on.up
     p[3] = a.way
-    let is_bare = a.kind == .place or a.kind == .generator or (a.kind == .scenery and own.battle.town.all[slot].is_simple)
+    let is_bare = a.kind == .place
+        or a.kind == .generator
+        or (a.kind == .scenery and own.battle.town.all[slot].is_simple)
     for i in 0..4 {
       let x = next(&r)
       let y = next(&r)
@@ -146,7 +159,13 @@ positional fn begin(rom: [u8], own: &State, r: &Reader) -> bool {
   let state = stack([u32; 8])
   for i in 0..8 { state[i] = next(&r) }
   s.dice.word = 1
-  let is_good = Battles.begin(rom, &own.battle, &own.works, &own.pad, Pilots.Arms(kind = .nothing, count = u8(state[3] & 255)))
+  let is_good = Battles.begin(
+    rom,
+    &own.battle,
+    &own.works,
+    &own.pad,
+    Pilots.Arms(kind = .nothing, count = u8(state[3] & 255)),
+  )
   own.battle.lives = i8(i32(state[0] & 127))
   r.at = here
   return is_good

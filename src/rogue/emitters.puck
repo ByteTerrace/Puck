@@ -144,7 +144,13 @@ positional fn seen(l: Listener, at: Frames.Point, row: u32 in 0..=6, shift: Sing
 
 /// Has somebody listen, who goes by a name. [front] and [back] are how far away something is quite in front or behind.
 export positional fn listen(
-  s: &Space, name: u32, e: Ear, front: Singles.Single, back: Singles.Single, speed: Singles.Single, hears_doppler: bool,
+  s: &Space,
+  name: u32,
+  e: Ear,
+  front: Singles.Single,
+  back: Singles.Single,
+  speed: Singles.Single,
+  hears_doppler: bool,
 ) {
   if s.count < listeners_most { s.count += 1 }
   for i in 1..s.count { s.listeners[s.count - i] = s.listeners[s.count - i - 1] }
@@ -186,7 +192,10 @@ positional fn hear_by(l: Listener, m: Emitter, h: &Heard) {
   if m.flags & has_doppler != 0 or l.hears_doppler {
     let speed = Frames.length_of(Frames.difference(l.goes, m.goes))
     if speed.above(zero) {
-      let next = Frames.length_of(Frames.difference(Frames.reached(m.at, frame_time, m.goes), Frames.reached(l.at, frame_time, l.goes)))
+      let next = Frames.length_of(Frames.difference(
+        Frames.reached(m.at, frame_time, m.goes),
+        Frames.reached(l.at, frame_time, l.goes),
+      ))
       h.pitch = l.speed.over(if next.less(far) then l.speed.minus(speed) else l.speed.plus(speed))
     }
   }
@@ -225,13 +234,24 @@ export struct Order {
 export positional fn group_of(effect: u32) -> u32 { return effect | 0x80000000 }
 positional fn made(o: Order) -> Emitter {
   return Emitter(
-    flags = o.flags, at = o.at, goes = o.goes, reach = o.reach, loudest = part_of(o.loudest),
-    softest = part_of(o.softest), bow = o.bow, group = o.group, effect = o.effect,
+    flags = o.flags,
+    at = o.at,
+    goes = o.goes,
+    reach = o.reach,
+    loudest = part_of(o.loudest),
+    softest = part_of(o.softest),
+    bow = o.bow,
+    group = o.group,
+    effect = o.effect,
   )
 }
 /// Has something sound at a place once, and gives the number of the sound.
 export positional fn sound_once(
-  s: Space, band: &Instruments.Band, bank: Banks.Bank, board: &Mixers.Board, o: Order,
+  s: Space,
+  band: &Instruments.Band,
+  bank: Banks.Bank,
+  board: &Mixers.Board,
+  o: Order,
 ) -> u32 {
   var m = made(o)
   let h = stack(Heard())
@@ -251,7 +271,9 @@ export positional fn add(s: &Space, n: u32 in 0..most, o: Order) {
   s.first = n
 }
 export positional fn is_there(s: Space, n: u32 in 0..most) -> bool { return s.emitters[n].flags & is_active != 0 }
-export positional fn sound_of(s: Space, n: u32 in 0..most) -> u32 { return if is_there(s, n) then s.emitters[n].sound else no_note }
+export positional fn sound_of(s: Space, n: u32 in 0..most) -> u32 {
+  return if is_there(s, n) then s.emitters[n].sound else no_note
+}
 /// Moves it. [loudest] is how loud it is near by.
 export positional fn move(s: &Space, n: u32 in 0..most, at: Frames.Point, goes: Frames.Point, loudest: u32) {
   let m = &s.emitters[n]

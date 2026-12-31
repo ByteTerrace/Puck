@@ -1,5 +1,5 @@
-/// Four made-up crafts that fly over the hills, with all that [Scenes], [Crafts], [Shines], [Sprays] and [Shadows] draw:
-/// the light of the sun or of lamps, glass and chrome, flames, trails, smoke, shadows and rings.
+/// Four made-up crafts that fly over the hills, with all that [Scenes], [Crafts], [Shines], [Sprays] and [Shadows]
+/// draw: the light of the sun or of lamps, glass and chrome, flames, trails, smoke, shadows and rings.
 module Squadrons
 import Crafts
 import Doubles
@@ -107,7 +107,9 @@ export positional fn begin(f: &Flight) {
   f.built = Hangars.Built(faces = 0, points = 0, normals = 0)
   Hangars.build(&f.scene, &f.built, &f.model)
   Hangars.build_marks(&f.scene, &f.built)
-  for i in 0..Hangars.flame_points { f.flames[i] = f.scene.points[f.scene.meshes[Hangars.flame_mesh].points + i] else nowhere }
+  for i in 0..Hangars.flame_points {
+    f.flames[i] = f.scene.points[f.scene.meshes[Hangars.flame_mesh].points + i] else nowhere
+  }
   for i in 0..crafts_most {
     Crafts.begin(&f.crafts[i], f.model)
     Shadows.begin(&f.shadows[i], n1_35, n1_3)
@@ -243,7 +245,9 @@ export positional fn advance(
       if sprites >= Scenes.sprites_most { break }
       let flare = Shines.Flare(ink = 0xD0FFE4C0, is_wide = true, before = n0_1, phase = .on, steps = 0)
       let own = sprites
-      if not Shines.look_at(flare, Crafts.mounted(f.crafts[i], f.model, k), eye, ahead, &f.scene.sprites[own]) { continue }
+      if not Shines.look_at(flare, Crafts.mounted(f.crafts[i], f.model, k), eye, ahead, &f.scene.sprites[own]) {
+        continue
+      }
       let to = &f.scene.sprites[own]
       to.turn = Scenes.Turn.see_through | Scenes.Turn.turned | Scenes.Turn.tinted
       to.material = u16(u8(Hangars.Stuff.flame))
@@ -336,7 +340,9 @@ export positional fn advance(
   Shines.map_chrome(&f.scene, Hangars.chrome_mesh, pod, eye)
   let flame = f.scene.meshes[Hangars.flame_mesh].points
   let reach = Shines.flame_at(n4_1, zero, n24)
-  if let points = &f.scene.points[flame..][0..Hangars.flame_points] { Shines.flicker(&points, f.flames[..], reach, &f.dice) }
+  if let points = &f.scene.points[flame..][0..Hangars.flame_points] {
+    Shines.flicker(&points, f.flames[..], reach, &f.dice)
+  }
   for i in 0..crafts_most {
     if f.crafts[i].is_seen { let _ = Crafts.put(&f.scene, &used, f.crafts[i], f.model) }
   }

@@ -208,7 +208,7 @@ positional fn clear_corners(c: &Camera, v: View, m: Grounds.Map) {
   let corners = stack([
     Frames.moved(c.frame, a),
     Frames.moved(c.frame, Frames.Point(x = a.x.negated(), y = a.y, z = a.z)),
-    Frames.moved(c.frame, Frames.Point(x = a.x.negated(), y = a.y.negated(), z = a.z)),
+    Frames.moved(c.frame, Frames.Point(x = a.x.negated(), y = a.y.negated(), z = a.z))
   ])
   for corner in corners {
     let way = corner.difference(c.at)
@@ -587,9 +587,16 @@ positional fn seek(c: &Cameras, w: Watched, m: Grounds.Map, bodies: &[Hulls.Body
   it.hidden_for = zero
 }
 
-/// Lets a tick pass for all cameras that are on. [which] says where in [bodies] stands what can be in the way, without the
-/// craft itself.
-export positional fn update(c: &Cameras, w: Watched, m: Grounds.Map, bodies: &[Hulls.Body], which: [u8], time: Singles.Single) {
+/// Lets a tick pass for all cameras that are on. [which] says where in [bodies] stands what can be in the way, without
+/// the craft itself.
+export positional fn update(
+  c: &Cameras,
+  w: Watched,
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  time: Singles.Single,
+) {
   c.is_over = false
   for i in 0..10 {
     let it = &c.all[i]
@@ -880,13 +887,7 @@ export positional fn watch_burst(c: &Cameras, w: Watched, m: Grounds.Map, d: &Sp
 
 /// The craft falls, and one of four cameras looks on: from a place that it falls past, from around it, getting nearer
 /// or not, or from behind. In the cockpit it mostly stays there.
-export positional fn watch_fall(
-  c: &Cameras,
-  w: Watched,
-  speed: Singles.Single,
-  m: Grounds.Map,
-  d: &Sprays.Dice,
-) {
+export positional fn watch_fall(c: &Cameras, w: Watched, speed: Singles.Single, m: Grounds.Map, d: &Sprays.Dice) {
   let mode = c.all[c.now].mode
   if mode == .inside and Sprays.next(&d) & 3 != 0 { return }
   let it = &c.all[onlooker]
@@ -931,11 +932,7 @@ export positional fn watch_fall(
     it.speed = it.most
     it.far = n0_625
     let quarter: Singles.Single = n0_25
-    it.offset = Frames.Point(
-      x = throw(&d, n21_333334).times(quarter),
-      y = less0_375,
-      z = less0_75,
-    )
+    it.offset = Frames.Point(x = throw(&d, n21_333334).times(quarter), y = less0_375, z = less0_75)
     it.leans = n0_05
   }
   if how != 0 { it.frame.m = c.all[c.now].frame.m }

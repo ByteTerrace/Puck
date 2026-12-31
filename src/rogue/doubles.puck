@@ -84,7 +84,9 @@ export positional fn plus(a: Double, b: Double) -> Double {
   }
   return sum(a, b)
 }
-property(a: u64, b: u64) { plus(Double(bits = a), Double(bits = b)).bits == sum(Double(bits = a), Double(bits = b)).bits }
+property(a: u64, b: u64) {
+  plus(Double(bits = a), Double(bits = b)).bits == sum(Double(bits = a), Double(bits = b)).bits
+}
 // The same of two that lie near one another.
 property(a: u64, far: i64 in -0x0400000000000000..=0x0400000000000000, is_less: bool) {
   let b = wrap(a + wrap(u64(far))) ^ (if is_less then sign else 0)

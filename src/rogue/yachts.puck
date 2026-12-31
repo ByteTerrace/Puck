@@ -96,15 +96,27 @@ export positional fn begin(s: &Stages.Stage, q: &Harbour, c: &Minds.Council, slo
   let side = Commons.word_of(s, slot, side_at)
   let is_empire = side == 1
   let ranks = stack(Commons.enlist(
-    &s, slot, if is_empire then .fifth_wanted else if side == 0 then .fourth_wanted else .third_wanted,
-    if is_empire then .enemies_in_air else .friends_in_air, is_empire, Commons.word_of(s, slot, is_wanted_at) != 0,
+    &s,
+    slot,
+    if is_empire then .fifth_wanted else if side == 0 then .fourth_wanted else .third_wanted,
+    if is_empire then .enemies_in_air else .friends_in_air,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
   ))
   let left = Commons.whole_of(s, slot, engines_at + s.difficulty * 4)
   let full = if born.maker != 0 then 0 else Commons.whole_of(s, slot, full_at)
   let on = s.pool.actors[slot].on
   t = Yacht(
-    reach = size.reach.times(n1_25), engines_most = if full != 0 then full else if left != 0 then left else 1, engines = left, phase_x = zero,
-    phase_z = zero, rate = zero, rocks = zero, ahead = on.ahead, up = on.up, ranks = ranks,
+    reach = size.reach.times(n1_25),
+    engines_most = if full != 0 then full else if left != 0 then left else 1,
+    engines = left,
+    phase_x = zero,
+    phase_z = zero,
+    rate = zero,
+    rocks = zero,
+    ahead = on.ahead,
+    up = on.up,
+    ranks = ranks,
   )
   Minds.make(&s, &c, slot, born.maker)
   let _ = Minds.begin_health(&s, &c, slot)
@@ -117,25 +129,53 @@ export positional fn begin(s: &Stages.Stage, q: &Harbour, c: &Minds.Council, slo
   let _ = Stages.throw(&s)
   if t.state != .drifts and (name[0] != '-' or long == 0) {
     if let n = Routes.named(s.things[..], name[0..long]) {
-      Moves.attach(&s, &c, slot, n, Moves.Start(
-        speed = Commons.single_of(s, slot, speed_at), after = Commons.single_of(s, slot, after_at), lift = Commons.single_of(s, slot, lift_at),
-        lift_roll = Commons.single_of(s, slot, lift_roll_at), leaning = half,
-      ), false)
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = Commons.single_of(s, slot, speed_at),
+          after = Commons.single_of(s, slot, after_at),
+          lift = Commons.single_of(s, slot, lift_at),
+          lift_roll = Commons.single_of(s, slot, lift_roll_at),
+          leaning = half,
+        ),
+        false,
+      )
       Moves.set_ways(&c, slot, .tells_speed)
       slow_down(t, &c, slot, zero, zero)
       if Commons.word_of(s, slot, stands_up_at) != 0 { Paths.stand_up(&c.moves[slot].follower) }
     }
     t.state = .flies
-    Stages.begin_sound(&s, slot, 0, Stages.Sound(
-      effect = 0x35, loudest = 0x6E, softest = 0x28, flags = 0xF, group = 1, at = s.pool.actors[slot].on.at, way = s.pool.actors[slot].way,
-      reach = n10, bow = n0_1,
-    ))
+    Stages.begin_sound(
+      &s,
+      slot,
+      0,
+      Stages.Sound(
+        effect = 0x35,
+        loudest = 0x6E,
+        softest = 0x28,
+        flags = 0xF,
+        group = 1,
+        at = s.pool.actors[slot].on.at,
+        way = s.pool.actors[slot].way,
+        reach = n10,
+        bow = n0_1,
+      ),
+    )
   }
   if t.engines <= 0 { crackle(&s, slot) }
   Stages.light_lamps(&s, slot)
 }
 // It goes as fast as its engines still can.
-positional fn slow_down(t: Yacht, c: &Minds.Council, slot: u32 in 0..most, least: Singles.Single, time: Singles.Single) {
+positional fn slow_down(
+  t: Yacht,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  least: Singles.Single,
+  time: Singles.Single,
+) {
   if c.moves[slot].how != .path { return }
   let part = Singles.whole(t.engines).over(Singles.whole(t.engines_most))
   Paths.set_speed(&c.moves[slot].follower, c.atlas.paths[..], part, least, time, true)
@@ -158,8 +198,16 @@ positional fn rock(s: &Stages.Stage, t: &Yacht, slot: u32 in 0..most) {
   let nose = stack(Frames.Quat)
   let roll = stack(Frames.Quat)
   let both = stack(Frames.Quat)
-  Frames.quat_around_unit(Frames.Point(x = one, y = zero, z = zero), Waves.sine(t.phase_x.times(pi)).times(t.rocks), &nose)
-  Frames.quat_around_unit(Frames.Point(x = zero, y = zero, z = one), Waves.sine(t.phase_z.times(pi)).times(t.rocks), &roll)
+  Frames.quat_around_unit(
+    Frames.Point(x = one, y = zero, z = zero),
+    Waves.sine(t.phase_x.times(pi)).times(t.rocks),
+    &nose,
+  )
+  Frames.quat_around_unit(
+    Frames.Point(x = zero, y = zero, z = one),
+    Waves.sine(t.phase_z.times(pi)).times(t.rocks),
+    &roll,
+  )
   Frames.quat_product(roll, nose, &both)
   let on = &s.pool.actors[slot].on
   on.ahead = Frames.quat_turned(both, t.ahead)
@@ -177,10 +225,23 @@ positional fn fly(s: &Stages.Stage, t: &Yacht, c: &Minds.Council, slot: u32 in 0
 positional fn burst(s: &Stages.Stage, t: Yacht, slot: u32 in 0..most) {
   let at = s.pool.actors[slot].on.at
   let count = Stages.throw(&s) % 5 + 5
-  Commons.scatter(&s, at, count, Commons.Pieces(
-    from = t.reach.times(half), cone = 90, slow = two, fast = n4, rate = long_20, rate_by = n6_4, size = long_2,
-    size_by = n25_6, life = Commons.long_of("0.3"), life_by = n213_33333,
-  ))
+  Commons.scatter(
+    &s,
+    at,
+    count,
+    Commons.Pieces(
+      from = t.reach.times(half),
+      cone = 90,
+      slow = two,
+      fast = n4,
+      rate = long_20,
+      rate_by = n6_4,
+      size = long_2,
+      size_by = n25_6,
+      life = Commons.long_of("0.3"),
+      life_by = n213_33333,
+    ),
+  )
   Blasts.ring(&s, .wave, false, at, none, n0_0001, n2_5, one, one)
   Blasts.explode(&s, at, t.reach.times(n3))
   Commons.hear(&s, slot, loud, n0_8, 0x22, 0x7D, 0x50)

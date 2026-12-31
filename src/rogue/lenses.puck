@@ -1,5 +1,5 @@
-/// A camera and what hangs on it alone: whether it sees a ball, how the picture is projected, where the depth of a
-/// flat thing lies and where the fog begins. The original spreads this over `math_lib.c` and `dl_renderer.c`.
+/// A camera and what hangs on it alone: whether it sees a ball, how the picture is projected, where the depth of a flat
+/// thing lies and where the fog begins. The original spreads this over `math_lib.c` and `dl_renderer.c`.
 module Lenses
 import Doubles
 import Frames
@@ -87,7 +87,9 @@ positional fn sees_point(l: Lens, p: Frames.Point) -> bool {
 
 /// The projection in whole numbers with 16 bits behind the point: the scales of `x`, `y` and `z`, and what is added to
 /// `z`. All of it is for places 256 times as large as those of the world, and [w] goes into the graphics processor.
-export struct Projection without == { x: i32 y: i32 z: i32 offset: i32 w: u32 slope: Singles.Single begin: Singles.Single }
+export struct Projection without == {
+  x: i32 y: i32 z: i32 offset: i32 w: u32 slope: Singles.Single begin: Singles.Single
+}
 
 const unit: Singles.Single = Singles.of("65536")
 const small_unit: Singles.Single = Singles.of("0.0000152587890625")

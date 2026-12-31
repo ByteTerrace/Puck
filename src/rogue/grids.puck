@@ -55,7 +55,9 @@ export positional fn begin(g: &Grid, things: [u8], least: Frames.Point, greatest
   g.wide = clamp(u32(max(above(to.x).minus(g.least_x).over(four).cut(), 1)), 1, 1024)
   g.deep = clamp(u32(max(above(to.z).minus(g.least_z).over(four).cut(), 1)), 1, 1024)
   for i in 0..cells_most { g.cells[i] = nothing }
-  for i in 0..nodes_most { g.nodes[i] = Node(record = 0, before = nothing, behind = if i + 1 < nodes_most then u16(i + 1) else nothing) }
+  for i in 0..nodes_most {
+    g.nodes[i] = Node(record = 0, before = nothing, behind = if i + 1 < nodes_most then u16(i + 1) else nothing)
+  }
   g.free = 0
   g.other_count = 0
 }
@@ -84,7 +86,11 @@ export positional fn take(g: &Grid, id: u16, cell: u32) {
   if id >= nodes_most { return }
   let n = g.nodes[id]
   if n.behind < nodes_most { g.nodes[n.behind].before = n.before }
-  if n.before < nodes_most { g.nodes[n.before].behind = n.behind } else if cell < cells_most { g.cells[cell] = n.behind }
+  if n.before < nodes_most {
+    g.nodes[n.before].behind = n.behind
+  } else if cell < cells_most {
+    g.cells[cell] = n.behind
+  }
   g.nodes[id] = Node(record = 0, before = nothing, behind = g.free)
   g.free = id
 }
@@ -95,7 +101,9 @@ export positional fn around(g: Grid, at: Frames.Point) -> Around {
   let x = at.x.minus(g.least_x).times(quarter)
   let z = at.z.minus(g.least_z).times(quarter)
   return Around(
-    x0 = square_of(x.minus(reach), g.wide), x1 = square_of(x.plus(reach), g.wide),
-    z0 = square_of(z.minus(reach), g.deep), z1 = square_of(z.plus(reach), g.deep),
+    x0 = square_of(x.minus(reach), g.wide),
+    x1 = square_of(x.plus(reach), g.wide),
+    z0 = square_of(z.minus(reach), g.deep),
+    z1 = square_of(z.plus(reach), g.deep),
   )
 }

@@ -108,22 +108,44 @@ positional fn read_branch(things: [u8], record: u32, at: u32, b: &Paths.Branch) 
 const nowhere: u16 = 0xFFFF
 
 positional fn what_of(kind: u32) -> Paths.What {
-  return match kind { 0x1B { .speed } 0x1C { .swing } 0x1D { .leave } 0x20 { .target } 0x22 { .wait } 0x23 { .nose } 0x4E { .tell } else { .note } }
+  return match kind {
+    0x1B { .speed }
+    0x1C { .swing }
+    0x1D { .leave }
+    0x20 { .target }
+    0x22 { .wait }
+    0x23 { .nose }
+    0x4E { .tell }
+    else { .note }
+  }
 }
 positional fn event_of(things: [u8], at: u32, when: Singles.Single) -> Paths.Event {
   let what = what_of(Cartridges.half_at(things, at))
   let more = wrap(at + about_at)
   let first = number(things, more)
   return Paths.Event(
-    when = when, what = what, need_flag = byte(things, wrap(at + needs_at)), need_counter = byte(things, wrap(at + needs_at + 4)),
-    need_count = whole(things, wrap(at + needs_at + 8)), flag = byte(things, wrap(at + sets_at + 8)), to = byte(things, wrap(at + sets_at + 12)),
-    counter = byte(things, wrap(at + sets_at)), by = whole(things, wrap(at + sets_at + 4)),
-    value = if what == .target then number(things, wrap(more + 16)) else first, is_part = word(things, wrap(more + 4)) != 0,
-    time = number(things, wrap(more + (if what == .nose then 4 else 8))), is_up = first.bits != 0, is_done = first.bits != 0,
+    when = when,
+    what = what,
+    need_flag = byte(things, wrap(at + needs_at)),
+    need_counter = byte(things, wrap(at + needs_at + 4)),
+    need_count = whole(things, wrap(at + needs_at + 8)),
+    flag = byte(things, wrap(at + sets_at + 8)),
+    to = byte(things, wrap(at + sets_at + 12)),
+    counter = byte(things, wrap(at + sets_at)),
+    by = whole(things, wrap(at + sets_at + 4)),
+    value = if what == .target then number(things, wrap(more + 16)) else first,
+    is_part = word(things, wrap(more + 4)) != 0,
+    time = number(things, wrap(more + (if what == .nose then 4 else 8))),
+    is_up = first.bits != 0,
+    is_done = first.bits != 0,
     wait = Paths.Wait(
-      left = first, flag = byte(things, wrap(more + 4)), to = byte(things, wrap(more + 8)), counter = byte(things, wrap(more + 12)),
+      left = first,
+      flag = byte(things, wrap(more + 4)),
+      to = byte(things, wrap(more + 8)),
+      counter = byte(things, wrap(more + 12)),
       count = whole(things, wrap(more + 16)),
     ),
-    first = Aims.Goal(u8(word(things, more) % 11)), second = Aims.Goal(u8(word(things, wrap(more + 4)) % 11)),
+    first = Aims.Goal(u8(word(things, more) % 11)),
+    second = Aims.Goal(u8(word(things, wrap(more + 4)) % 11)),
   )
 }

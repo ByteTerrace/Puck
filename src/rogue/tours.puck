@@ -1,7 +1,7 @@
 /// A real level: its ground with its pictures, its light, its water, its sky and its models, as the port has read them
 /// from the cartridge. `--data rom=file` names that, and `--text "words=6"` the level. With `--data views=file` the
-/// camera goes the way that a recording has, and otherwise it goes round over the middle of the map. The song of the level
-/// plays with it.
+/// camera goes the way that a recording has, and otherwise it goes round over the middle of the map. The song of the
+/// level plays with it.
 module Tours
 import Crafts
 import Frames
@@ -206,9 +206,26 @@ positional fn read_pages(rom: [u8], own: &State) {
 positional fn read_level(rom: [u8], own: &State) {
   let light = stack(Levels.Light)
   let n = own.level
-  let of_tiles = Levels.load(rom, n, &own.works.desk, &own.works.room, &own.things, &own.ground, &own.night, &light, &own.sea)
+  let of_tiles = Levels.load(
+    rom,
+    n,
+    &own.works.desk,
+    &own.works.room,
+    &own.things,
+    &own.ground,
+    &own.night,
+    &light,
+    &own.sea,
+  )
   let _ = of_tiles
-  Levels.read_album(rom, n, &own.works.desk, &own.works.room, Levels.pages_of(rom, n, &own.works.desk, &own.works.room), &own.album)
+  Levels.read_album(
+    rom,
+    n,
+    &own.works.desk,
+    &own.works.room,
+    Levels.pages_of(rom, n, &own.works.desk, &own.works.room),
+    &own.album,
+  )
   own.failed = Rosters.stock(rom, n, own.things[..], light, &own.works, &own.library)
   Skies.read(rom, n, own.night, &own.sky, &own.works, &own.library)
   Rosters.read_distances(rom, &own.library)
@@ -279,9 +296,13 @@ positional fn write_shape(own: &State, to: u32 in 0..shapes_most, d: u32 in 0..S
   let look = &own.picture.looks[min(from.look, Scenes.looks_most - 1)]
   s.count = from.count
   s.frame = if frame == Scenes.no_frame then frames_most else min(frame, frames_most)
-  s.marks = (if from.is_two_sided then two_sided else 0) | (if look.texture < Textures.textures_most then has_places else 0)
-      | (if look.has_fog then 0 else is_plain) | (if look.is_cut then is_cut else 0) | (u32(from.mirrors) << 8)
-      | (if look.blends & 2 != 0 then on_ground else 0) | (if from.count == 1 then is_picture else 0)
+  s.marks = (if from.is_two_sided then two_sided else 0)
+      | (if look.texture < Textures.textures_most then has_places else 0)
+      | (if look.has_fog then 0 else is_plain)
+      | (if look.is_cut then is_cut else 0)
+      | (u32(from.mirrors) << 8)
+      | (if look.blends & 2 != 0 then on_ground else 0)
+      | (if from.count == 1 then is_picture else 0)
   s.wide = from.wide
   s.high = from.high
   s.ink = from.ink
@@ -353,7 +374,16 @@ positional fn draw_ground(own: &State) {
       p.parts[i] = t.parts[i]
     }
     if let which = Lights.tile_at(&own.night, on_x, on_z, own.ground.wide) {
-      Lights.paint(&own.night, own.ground, own.sea, min(which, Lights.tiles_most - 1), Waters.which(p.column, p.row), min(t.steps[0], 2), &colours, &heights)
+      Lights.paint(
+        &own.night,
+        own.ground,
+        own.sea,
+        min(which, Lights.tiles_most - 1),
+        Waters.which(p.column, p.row),
+        min(t.steps[0], 2),
+        &colours,
+        &heights,
+      )
       for k in 0..25 {
         let h: u8 = wrap(heights[k])
         p.points[k] = u32(colours[k][0]) | (u32(colours[k][1]) << 8) | (u32(colours[k][2]) << 16) | (u32(h) << 24)
@@ -397,7 +427,12 @@ tick {
   let reach = Levels.reach_of(level, y)
   v.lens.far = Levels.end_of(reach)
   v.projection = Lenses.projection_of(v.lens)
-  let how = stack(Sights.Detail(wide = n1_3333334, reach = reach, bands = stack([zero, zero, zero, zero, zero]), apart = zero))
+  let how = stack(Sights.Detail(
+    wide = n1_3333334,
+    reach = reach,
+    bands = stack([zero, zero, zero, zero, zero]),
+    apart = zero,
+  ))
   Levels.read_bands(rom, &how.bands)
   Sights.look(&sight, ground, frame, v.lens.degrees, how)
   if Lights.tiles_left(night) < tiles_drawn { Lights.forget_tiles(&night) }
@@ -410,7 +445,17 @@ tick {
   for i in 0..roster.count {
     if roster.actors[i].waits { continue }
     let model = min(roster.actors[i].model, Rosters.models_most - 1)
-    if not Crafts.is_drawn(&crafts[i], library.models[model], v.lens, roster.actors[i].on.at, roster.actors[i].radius, time, &both) { continue }
+    if not Crafts.is_drawn(
+      &crafts[i],
+      library.models[model],
+      v.lens,
+      roster.actors[i].on.at,
+      roster.actors[i].radius,
+      time,
+      &both,
+    ) {
+      continue
+    }
     let _ = Crafts.put(&scene, &u, crafts[i], library.models[model])
   }
   turns = both
@@ -524,7 +569,9 @@ pass corner_at: compute(32768) {
     let own = clamp(i / 4, 0, i32(shapes_most) - 1)
     let k = u32(i) % 4
     let count = latest(shapes[own].count)
-    if not is_there(u32(own), latest(sky_count), latest(clear_count), latest(solid_count)) or count == 0 { return (0, 0, 0, 0) }
+    if not is_there(u32(own), latest(sky_count), latest(clear_count), latest(solid_count)) or count == 0 {
+      return (0, 0, 0, 0)
+    }
     let from = if count == 1 then 0 else if k < count then k else 2
     let a = latest(shapes[own].x[from])
     let x = part(a & 0xFFFF)
@@ -550,7 +597,9 @@ pass corner_at: compute(32768) {
     return (at, 1)
   }
 }
-positional fn part(half: u32) -> float32 { return float32(if half >= 32768 then i32(half & 0xFFFF) - 65536 else i32(half & 0xFFFF)) / 256 }
+positional fn part(half: u32) -> float32 {
+  return float32(if half >= 32768 then i32(half & 0xFFFF) - 65536 else i32(half & 0xFFFF)) / 256
+}
 positional fn is_there(own: u32, skies: u32, clears: u32, solids: u32) -> bool {
   if own < skies_most { return own < skies }
   if own < skies_most + clears_most { return own - skies_most < clears }
@@ -632,7 +681,8 @@ pass skies: graphics(screen, depth, blend = over) {
     let p = corner_at[k * 4 + order[i]]
     let is_none = i >= 3 and latest(shapes[k].count) == 3
     // It lies behind all else.
-    let at: float32x4 = if is_none then (2, 2, 0, 1) else (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.0001, p.z)
+    let at: float32x4 = if is_none then (2, 2, 0, 1)
+        else (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.0001, p.z)
     (at, (corner_on[k * 4 + order[i]].x, corner_on[k * 4 + order[i]].y, p.z), corner_ink[k * 4 + order[i]], u32(k))
   }
   fragment(on: float32x3, ink: float32x4, own: u32) -> color0 {
@@ -640,7 +690,9 @@ pass skies: graphics(screen, depth, blend = over) {
     if latest(shapes[min(own, shapes_most - 1)].marks) & has_places != 0 {
       let from = sheet[min(own, shapes_most - 1)]
       t = (0, 0, 0, 0)
-      for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n) }
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
     }
     let much = clamp(t.w * ink.w, 0, 1)
     if much < 0.004 { discard }
@@ -680,7 +732,9 @@ pass land: graphics(screen, depth) {
     if page != 0xFFFFFFFF {
       let from = (page, 64 | (64u32 << 16), 64u32, 0u32)
       t = (0, 0, 0, 0)
-      for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n) }
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
     }
     let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
     (light(c + (ink_of(latest(haze)) - c) * haze_at(on.z, shown(haze_from), shown(haze_to))), 1)
@@ -698,7 +752,12 @@ pass solids: graphics(screen, depth) {
     }
     let p = corner_at[k * 4 + order[i]]
     let on = corner_on[k * 4 + order[i]]
-    ((p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.1, p.z), (on.x, on.y, p.z), corner_ink[k * 4 + order[i]], u32(k))
+    (
+      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.1, p.z),
+      (on.x, on.y, p.z),
+      corner_ink[k * 4 + order[i]],
+      u32(k)
+    )
   }
   fragment(on: float32x3, ink: float32x4, own: u32) -> color0 {
     let marks = latest(shapes[min(own, shapes_most - 1)].marks)
@@ -706,7 +765,9 @@ pass solids: graphics(screen, depth) {
     if marks & has_places != 0 {
       let from = sheet[min(own, shapes_most - 1)]
       t = (0, 0, 0, 0)
-      for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n) }
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
     }
     if marks & is_cut != 0 and t.w < 0.5 { discard }
     let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
@@ -728,7 +789,12 @@ pass clears: graphics(screen, depth, blend = over) {
     let on = corner_on[k * 4 + order[i]]
     // What lies on the ground is drawn a little nearer than it.
     let near = if marks & on_ground != 0 then 0.1056 else 0.1
-    ((p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), near, p.z), (on.x, on.y, p.z), corner_ink[k * 4 + order[i]], u32(k))
+    (
+      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), near, p.z),
+      (on.x, on.y, p.z),
+      corner_ink[k * 4 + order[i]],
+      u32(k)
+    )
   }
   fragment(on: float32x3, ink: float32x4, own: u32) -> color0 {
     let marks = latest(shapes[min(own, shapes_most - 1)].marks)
@@ -736,7 +802,9 @@ pass clears: graphics(screen, depth, blend = over) {
     if marks & has_places != 0 {
       let from = sheet[min(own, shapes_most - 1)]
       t = (0, 0, 0, 0)
-      for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n) }
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
     }
     let much = clamp(t.w * ink.w, 0, 1)
     if much < 0.004 { discard }
