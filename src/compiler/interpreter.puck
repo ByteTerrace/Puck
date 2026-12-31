@@ -326,12 +326,12 @@ positional fn read_8(r: &Run, there: u64) -> u64? {
 
 // Runs entries of the current call from [entry] on, whose straight run is paid for, and those of all that it calls and
 // goes back to, up to one that it leaves to [run]. Nothing of that one is done then, and the steps that nobody ran are
-// given back.
-positional discrete fn fast(r: &Run, entry: u32) {
-  let own = &r.sizes[r.now.function] else { return }
+// given back. Returns false if even the place at which to resume is missing. Returns `false` if it cannot say where the run stands, which ends it.
+positional discrete fn fast(r: &Run, entry: u32) -> bool {
+  let own = &r.sizes[r.now.function] else { return false }
   var code = own.made.code
   var pairs = own.made.pairs
-  var words = &r.words.memory[r.now.low..] else { return }
+  var words = &r.words.memory[r.now.low..r.end] else { return false }
   var left = r.left
   var here = entry
   while true unbounded {
@@ -352,13 +352,16 @@ positional discrete fn fast(r: &Run, entry: u32) {
         continue
       }
       holds {
-        if wrap(x - y) > (words[one.c] else 0) { break }
+        let z = words[one.c] else { break }
+        if wrap(x - y) > z { break }
         wrap(here += 1)
         continue
       }
       holds_wide {
-        let low = pair_at(words, one.b)
-        if wrap(pair_at(words, one.a) - low) > pair_at(words, one.c) { break }
+        let second = pair_at(words, one.b) else { break }
+        let first = pair_at(words, one.a) else { break }
+        let third = pair_at(words, one.c) else { break }
+        if wrap(first - second) > third { break }
         wrap(here += 1)
         continue
       }
@@ -475,7 +478,8 @@ positional discrete fn fast(r: &Run, entry: u32) {
       load_8 { made = read_8(&r, wrap(x + one.number)) else { break } }
       load_16 {
         let some = r.bytes(wrap(x + one.number), 16) else { break }
-        put_pair(&words, one.to, load(u128, some) else 0)
+        let number = load(u128, some) else { break }
+        if not put_pair(&words, one.to, number) { break }
         wrap(here += 1)
         continue
       }
@@ -504,8 +508,9 @@ positional discrete fn fast(r: &Run, entry: u32) {
         continue
       }
       store_16 {
+        let first = pair_at(words, one.a) else { break }
         let some = r.bytes(wrap(y + one.number), 16) else { break }
-        store(u128, some, pair_at(words, one.a)) else { break }
+        store(u128, some, first) else { break }
         wrap(here += 1)
         continue
       }
@@ -523,110 +528,132 @@ positional discrete fn fast(r: &Run, entry: u32) {
         made = load(u64, some) else { break }
       }
       widen {
-        put_pair(&words, one.to, Integers.u128_of(high = y, low = x))
+        if not put_pair(&words, one.to, Integers.u128_of(high = y, low = x)) { break }
         wrap(here += 1)
         continue
       }
       add_wide {
-        put_pair(&words, one.to, wrap(pair_at(words, one.a) + pair_at(words, one.b)))
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, wrap(first + second)) { break }
         wrap(here += 1)
         continue
       }
       subtract_wide {
-        put_pair(&words, one.to, wrap(pair_at(words, one.a) - pair_at(words, one.b)))
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, wrap(first - second)) { break }
         wrap(here += 1)
         continue
       }
       add_wide_fits {
-        let all: u128 = pair_at(words, one.a) + pair_at(words, one.b) else { break }
-        put_pair(&words, one.to, all)
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        let all: u128 = first + second else { break }
+        if not put_pair(&words, one.to, all) { break }
         wrap(here += 1)
         continue
       }
       subtract_wide_fits {
-        let all: u128 = pair_at(words, one.a) - pair_at(words, one.b) else { break }
-        put_pair(&words, one.to, all)
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        let all: u128 = first - second else { break }
+        if not put_pair(&words, one.to, all) { break }
         wrap(here += 1)
         continue
       }
       multiply_wide {
-        put_pair(&words, one.to, u128(x) * y)
+        if not put_pair(&words, one.to, u128(x) * y) { break }
         wrap(here += 1)
         continue
       }
       shift_up_wide {
-        let by = pair_at(words, one.b)
-        if by >= 128 { break }
-        put_pair(&words, one.to, wrap(pair_at(words, one.a) << (y & 127)))
+        let second = pair_at(words, one.b) else { break }
+        let first = pair_at(words, one.a) else { break }
+        if second >= 128 { break }
+        if not put_pair(&words, one.to, wrap(first << (y & 127))) { break }
         wrap(here += 1)
         continue
       }
       shift_down_wide {
-        let by = pair_at(words, one.b)
-        if by >= 128 { break }
-        put_pair(&words, one.to, pair_at(words, one.a) >> (y & 127))
+        let second = pair_at(words, one.b) else { break }
+        let first = pair_at(words, one.a) else { break }
+        if second >= 128 { break }
+        if not put_pair(&words, one.to, first >> (y & 127)) { break }
         wrap(here += 1)
         continue
       }
-      equal_wide { made = if pair_at(words, one.a) == pair_at(words, one.b) then 1 else 0 }
-      unequal_wide { made = if pair_at(words, one.a) != pair_at(words, one.b) then 1 else 0 }
-      less_wide { made = if pair_at(words, one.a) < pair_at(words, one.b) then 1 else 0 }
-      at_most_wide { made = if pair_at(words, one.a) <= pair_at(words, one.b) then 1 else 0 }
+      equal_wide {
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        made = if first == second then 1 else 0
+      }
+      unequal_wide {
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        made = if first != second then 1 else 0
+      }
+      less_wide {
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        made = if first < second then 1 else 0
+      }
+      at_most_wide {
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        made = if first <= second then 1 else 0
+      }
       add_carry {
-        let all = u128(x) + y + (words[one.c] else 0)
+        let z = words[one.c] else { break }
+        let all = u128(x) + y + z
         words[u64(one.to) + 1] = wrap(u64(all >> 64)) else { break }
         made = wrap(all)
       }
       subtract_borrow {
-        let less = u128(y) + (words[one.c] else 0)
+        let z = words[one.c] else { break }
+        let less = u128(y) + z
         words[u64(one.to) + 1] = if less > x then 1 else 0 else { break }
         made = wrap(u64(wrap(x - less)))
       }
       branch {
         here = if x != 0 then one.to else one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       branch_equal {
         here = if x == y then one.to else one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       branch_less {
         here = if x < y then one.to else one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       branch_at_most {
         here = if x <= y then one.to else one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       branch_less_signed {
         here = if as_signed(x) < as_signed(y) then one.to else one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       branch_at_most_signed {
         here = if as_signed(x) <= as_signed(y) then one.to else one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
@@ -634,8 +661,7 @@ positional discrete fn fast(r: &Run, entry: u32) {
         if not copies(words, pairs, one.number, one.many) { break }
         here = one.to
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
@@ -643,8 +669,7 @@ positional discrete fn fast(r: &Run, entry: u32) {
         words[one.to] = x else { break }
         here = one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
@@ -653,22 +678,21 @@ positional discrete fn fast(r: &Run, entry: u32) {
         words[one.to] = 0 else { break }
         here = one.c
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       next, next_less, next_always {
         let how = one.how
         let goes = if how == .next_less then x < y else how == .next_always or x != 0
-        let turns = wrap((words[one.to] else 0) + 1)
+        let before = words[one.to] else { break }
+        let turns = wrap(before + 1)
         if goes and turns != one.number & Runcode.bound_bits {
           if not copies(words, pairs, one.number >> Runcode.first_at, one.many) { break }
           words[one.to] = turns else { break }
           here = one.c
           left = paid(code, here, left) else {
-            r.rests(here, left)
-            return
+            return r.rests(here, left)
           }
           continue
         }
@@ -678,10 +702,14 @@ positional discrete fn fast(r: &Run, entry: u32) {
         continue
       }
       switch {
-        here = if x < one.many then (pairs[wrap(one.number + x)] else Runcode.Pair()).from else one.c
+        var way = one.c
+        if x < one.many {
+          let listed = pairs[wrap(one.number + x)] else { break }
+          way = listed.from
+        }
+        here = way
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
@@ -690,23 +718,21 @@ positional discrete fn fast(r: &Run, entry: u32) {
         let size = &r.sizes[one.c] else { break }
         code = size.made.code
         pairs = size.made.pairs
-        words = &r.words.memory[r.now.low..] else { return }
+        words = &r.words.memory[r.now.low..r.end] else { return false }
         here = 0
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
       leave {
         here = r.goes_out(&one) else { break }
-        let size = &r.sizes[r.now.function] else { return }
+        let size = &r.sizes[r.now.function] else { return false }
         code = size.made.code
         pairs = size.made.pairs
-        words = &r.words.memory[r.now.low..] else { return }
+        words = &r.words.memory[r.now.low..r.end] else { return false }
         left = paid(code, here, left) else {
-          r.rests(here, left)
-          return
+          return r.rests(here, left)
         }
         continue
       }
@@ -716,96 +742,131 @@ positional discrete fn fast(r: &Run, entry: u32) {
       index_load_8 { made = read_8(&r, wrap(wrap(x + wrap(y * one.number)) + one.c)) else { break } }
       below_index {
         if x > one.number or x >= y { break }
-        made = wrap((words[one.c] else 0) + wrap(x * one.each))
+        let z = words[one.c] else { break }
+        made = wrap(z + wrap(x * one.each))
       }
       below_load_1 {
         if x > one.number or x >= y { break }
-        made = read_1(&r, wrap((words[one.c] else 0) + wrap(x * one.each))) else { break }
+        let z = words[one.c] else { break }
+        made = read_1(&r, wrap(z + wrap(x * one.each))) else { break }
       }
       below_load_2 {
         if x > one.number or x >= y { break }
-        made = read_2(&r, wrap((words[one.c] else 0) + wrap(x * one.each))) else { break }
+        let z = words[one.c] else { break }
+        made = read_2(&r, wrap(z + wrap(x * one.each))) else { break }
       }
       below_load_4 {
         if x > one.number or x >= y { break }
-        made = read_4(&r, wrap((words[one.c] else 0) + wrap(x * one.each))) else { break }
+        let z = words[one.c] else { break }
+        made = read_4(&r, wrap(z + wrap(x * one.each))) else { break }
       }
       below_load_8 {
         if x > one.number or x >= y { break }
-        made = read_8(&r, wrap((words[one.c] else 0) + wrap(x * one.each))) else { break }
+        let z = words[one.c] else { break }
+        made = read_8(&r, wrap(z + wrap(x * one.each))) else { break }
       }
       widen_signed {
-        put_pair(&words, one.to, Integers.u128_of(high = if x >> 63 != 0 then greatest(u64) else 0, low = x))
+        if not put_pair(&words, one.to, Integers.u128_of(high = if x >> 63 != 0 then greatest(u64) else 0, low = x)) {
+          break
+        }
         wrap(here += 1)
         continue
       }
       multiply_wide_signed {
-        put_pair(&words, one.to, wrap(u128(i128(as_signed(x)) * as_signed(y))))
+        if not put_pair(&words, one.to, wrap(u128(i128(as_signed(x)) * as_signed(y)))) { break }
         wrap(here += 1)
         continue
       }
       add_wide_signed {
-        let all: i128 = signed_at(words, one.a) + signed_at(words, one.b) else { break }
-        put_pair(&words, one.to, wrap(u128(all)))
+        let first = signed_at(words, one.a) else { break }
+        let second = signed_at(words, one.b) else { break }
+        let all: i128 = first + second else { break }
+        if not put_pair(&words, one.to, wrap(u128(all))) { break }
         wrap(here += 1)
         continue
       }
       subtract_wide_signed {
-        let all: i128 = signed_at(words, one.a) - signed_at(words, one.b) else { break }
-        put_pair(&words, one.to, wrap(u128(all)))
+        let first = signed_at(words, one.a) else { break }
+        let second = signed_at(words, one.b) else { break }
+        let all: i128 = first - second else { break }
+        if not put_pair(&words, one.to, wrap(u128(all))) { break }
         wrap(here += 1)
         continue
       }
       shift_down_wide_signed {
-        if pair_at(words, one.b) >= 128 { break }
-        put_pair(&words, one.to, wrap(u128(signed_at(words, one.a) >> (y & 127))))
+        let second = pair_at(words, one.b) else { break }
+        let first = signed_at(words, one.a) else { break }
+        if second >= 128 { break }
+        if not put_pair(&words, one.to, wrap(u128(first >> (y & 127)))) { break }
         wrap(here += 1)
         continue
       }
-      less_wide_signed { made = if signed_at(words, one.a) < signed_at(words, one.b) then 1 else 0 }
-      at_most_wide_signed { made = if signed_at(words, one.a) <= signed_at(words, one.b) then 1 else 0 }
+      less_wide_signed {
+        let first = signed_at(words, one.a) else { break }
+        let second = signed_at(words, one.b) else { break }
+        made = if first < second then 1 else 0
+      }
+      at_most_wide_signed {
+        let first = signed_at(words, one.a) else { break }
+        let second = signed_at(words, one.b) else { break }
+        made = if first <= second then 1 else 0
+      }
       least_wide {
-        put_pair(&words, one.to, min(pair_at(words, one.a), pair_at(words, one.b)))
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, min(first, second)) { break }
         wrap(here += 1)
         continue
       }
       greatest_wide {
-        put_pair(&words, one.to, max(pair_at(words, one.a), pair_at(words, one.b)))
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, max(first, second)) { break }
         wrap(here += 1)
         continue
       }
       least_wide_signed {
-        put_pair(&words, one.to, wrap(u128(min(signed_at(words, one.a), signed_at(words, one.b)))))
+        let first = signed_at(words, one.a) else { break }
+        let second = signed_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, wrap(u128(min(first, second)))) { break }
         wrap(here += 1)
         continue
       }
       greatest_wide_signed {
-        put_pair(&words, one.to, wrap(u128(max(signed_at(words, one.a), signed_at(words, one.b)))))
+        let first = signed_at(words, one.a) else { break }
+        let second = signed_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, wrap(u128(max(first, second)))) { break }
         wrap(here += 1)
         continue
       }
       divide_wide {
-        let by = pair_at(words, one.b)
-        if by == 0 { break }
-        put_pair(&words, one.to, pair_at(words, one.a) / by)
+        let second = pair_at(words, one.b) else { break }
+        let first = pair_at(words, one.a) else { break }
+        if second == 0 { break }
+        if not put_pair(&words, one.to, first / second) { break }
         wrap(here += 1)
         continue
       }
       remainder_wide {
-        let by = pair_at(words, one.b)
-        if by == 0 { break }
-        put_pair(&words, one.to, pair_at(words, one.a) % by)
+        let second = pair_at(words, one.b) else { break }
+        let first = pair_at(words, one.a) else { break }
+        if second == 0 { break }
+        if not put_pair(&words, one.to, first % second) { break }
         wrap(here += 1)
         continue
       }
       multiply_wide_cut {
-        put_pair(&words, one.to, wrap(pair_at(words, one.a) * pair_at(words, one.b)))
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        if not put_pair(&words, one.to, wrap(first * second)) { break }
         wrap(here += 1)
         continue
       }
       multiply_wide_fits {
-        let all: u128 = pair_at(words, one.a) * pair_at(words, one.b) else { break }
-        put_pair(&words, one.to, all)
+        let first = pair_at(words, one.a) else { break }
+        let second = pair_at(words, one.b) else { break }
+        let all: u128 = first * second else { break }
+        if not put_pair(&words, one.to, all) { break }
         wrap(here += 1)
         continue
       }
@@ -831,37 +892,46 @@ positional discrete fn fast(r: &Run, entry: u32) {
     words[one.to] = made else { break }
     wrap(here += 1)
   }
-  let one = &code[here] else { return }
-  let size = &r.sizes[r.now.function] else { return }
-  let place = size.made.steps[here] else { return }
+  let one = &code[here] else { return false }
+  let size = &r.sizes[r.now.function] else { return false }
+  let place = size.made.steps[here] else { return false }
   r.now.at = place.own
   r.left = sat(left + one.rest - (place.own - place.first))
+  return true
 }
 
 // Copies the words of [many] pairs from [first] on, one after the other.
 positional fn copies(words: &[u64], pairs: [Runcode.Pair], first: u64, many: u32) -> bool {
   let some = pairs[first..][0..many] else { return false }
-  for k in 0..length(some) { words[some[k].to] = words[some[k].from] else 0 else { return false } }
+  for one in some {
+    let word = words[one.from] else { return false }
+    words[one.to] = word else { return false }
+  }
   return true
 }
 
 // The current call stands in front of the entry [here], which is not paid for, with [left] steps left.
-positional fn rests(r: &Run, here: u32, left: u64) {
+positional fn rests(r: &Run, here: u32, left: u64) -> bool {
   r.left = left
-  let size = &r.sizes[r.now.function] else { return }
-  let place = size.made.steps[here] else { return }
+  let size = &r.sizes[r.now.function] else { return false }
+  let place = size.made.steps[here] else { return false }
   r.now.at = place.first
+  return true
 }
 
 positional fn as_signed(word: u64) -> i64 { return wrap(i64(word)) }
 
 // The number of 128 bits in the slot [at] and the one behind it.
-positional fn pair_at(words: &[u64], at: u32) -> u128 {
-  return Integers.u128_of(high = words[u64(at) + 1] else 0, low = words[at] else 0)
+positional fn pair_at(words: &[u64], at: u32) -> u128? {
+  let two = words[at..][0..2] else { return none }
+  return Integers.u128_of(high = two[1], low = two[0])
 }
 
 // The same, read with its sign.
-positional fn signed_at(words: &[u64], at: u32) -> i128 { return wrap(i128(pair_at(words, at))) }
+positional fn signed_at(words: &[u64], at: u32) -> i128? {
+  let bits = pair_at(words, at) else { return none }
+  return wrap(i128(bits))
+}
 
 // The word of a `fixed64`, held to the ends of the type.
 positional fn fixed_of(number: i128) -> u64 {
@@ -891,9 +961,20 @@ positional fn writes_row(r: &Run, words: &[u64], one: &Runcode.Code, there: u64)
   return true
 }
 
-positional fn put_pair(words: &[u64], at: u32, number: u128) {
-  words[at] = wrap(u64(number)) else { return }
-  words[u64(at) + 1] = wrap(u64(number >> 64)) else { return }
+// Puts a number there. Returns `false` where there are no two slots, and then writes neither.
+positional fn put_pair(words: &[u64], at: u32, number: u128) -> bool {
+  let two = &words[at..][0..2] else { return false }
+  two[0] = wrap(u64(number))
+  two[1] = wrap(u64(number >> 64))
+  return true
+}
+
+// A missing upper word leaves even the lower one alone.
+example {
+  let words = stack([7u64, 11])
+  pair_at(words, 1) == none and signed_at(words, 1) == none
+  not put_pair(&words, 1, 13) and words[1] == 11
+  put_pair(&words, 0, greatest(u128)) and signed_at(words, 0) == -1
 }
 
 // The lowest [wide] bits of [x], turned down by [by]. What lies above them is for the caller to cut.
@@ -919,7 +1000,10 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
   let from = &r.words.memory[r.now.low..low] else { return false }
   let to = &r.words.memory[low..] else { return false }
   let some = caller.made.pairs[(one.number & greatest(u32))..][0..one.many] else { return false }
-  for k in 0..length(some) { to[k] = from[some[k].from] else 0 else { return false } }
+  for k in 0..length(some) {
+    let word = from[some[k].from] else { return false }
+    to[k] = word else { return false }
+  }
   let pool = size.made.pool
   let behind = &to[size.made.pool_at..] else { return false }
   for k in 0..length(pool) { behind[k] = pool[k] else { return false } }
@@ -950,7 +1034,10 @@ positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
   let from = &r.words.memory[own.low..] else { return none }
   let to = &r.words.memory[u64(last.low) + call.to..] else { return none }
   // They lie before those of this call.
-  for k in 0..length(some) { to[k] = from[some[k].from] else 0 else { return none } }
+  for k in 0..length(some) {
+    let word = from[some[k].from] else { return none }
+    to[k] = word else { return none }
+  }
   r.end = own.low
   r.top = own.buffers
   r.now = last
@@ -1106,8 +1193,7 @@ export positional fn go(r: &Run, from: &Memory.Source) -> Stop {
   let is_plain = r.only_plain or length(r.times) != 0
   while stop == .none unbounded {
     if not is_plain and r.pays() {
-      fast(&r, sat(r.entry_here() - 1))
-      if not r.shows() {
+      if not fast(&r, sat(r.entry_here() - 1)) or not r.shows() {
         stop = .unknown
         break
       }
