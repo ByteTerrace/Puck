@@ -55,8 +55,8 @@ positional fn says(
   return says_in(&t, &p, "words", words, &from, &why)
 }
 
-// Does [says] in another [folder] of this round.
-positional fn says_in(
+/// Runs [words] in [folder] of this round and saves the output in [GitRuns.Run.text].
+export positional fn says_in(
   t: &GitRuns.Run,
   p: &Program.Program,
   folder: [u8],

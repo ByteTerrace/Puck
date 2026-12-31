@@ -1,5 +1,5 @@
 /// What somebody has begun in a worktree and not ended: a merge, a row of commits that are made anew, a search for a
-/// fault. Git keeps that beside `HEAD`. This library begins none of it, and takes care not to end it by mistake.
+/// fault. Git keeps that beside `HEAD`. A merge can start here or in Git.
 module GitStates
 import FileSystem
 import Git

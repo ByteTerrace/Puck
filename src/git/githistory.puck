@@ -451,3 +451,68 @@ export positional fn is_before(
   let distance = h.compare(&store, early, late, &why) else { return none }
   return distance.ahead == 0
 }
+
+/// Returns the only merge base of [ours] and [theirs]. Refuses unrelated histories and criss-cross merges. A commit's
+/// timestamp cannot establish ancestry.
+export positional fn merge_base(
+  h: &History,
+  store: &GitStores.Store,
+  ours: GitIds.Id,
+  theirs: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let _ = h.compare(&store, ours, theirs, &why) else { return none }
+  // Every best common ancestor receives both marks. A common ancestor reached
+  // through a common child cannot be best. A clock skew can leave extra candidates.
+  let candidates = stack(Lists.List(GitIds.Id))
+  for one in h.ids.used() {
+    if one.value.marks & (both | is_common) == both { h.room.push(&candidates, one.key) }
+  }
+  if h.room.short {
+    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    return none
+  }
+  if candidates.count == 0 {
+    let _ = GitTroubles.refuse(&why, .refused, "cannot merge unrelated histories", "")
+    return none
+  }
+  if candidates.count == 1 { return candidates.last() }
+  return h.best_of(&store, candidates.used(), &why)
+}
+
+// Walk from the parents, so a candidate is visited only if another one includes it.
+positional fn best_of(
+  h: &History,
+  store: &GitStores.Store,
+  candidates: [GitIds.Id],
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  h.clear()
+  for id in candidates { if not h.add_parents(&store, id, &why) { return none } }
+  let trouble = stack(GitTroubles.Trouble)
+  while h.next(&store, &trouble) bound greatest(u32) { }
+  if trouble.kind != .none {
+    why = trouble
+    return none
+  }
+  var best: GitIds.Id? = none
+  for id in candidates {
+    if h.ids.place_of(id) != none { continue }
+    if best != none {
+      let _ = GitTroubles.refuse(&why, .not_supported, "multiple merge bases (criss-cross merge)", "")
+      return none
+    }
+    best = id
+  }
+  return best
+}
+
+positional fn add_parents(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  if not h.load(&store, id, &why) { return false }
+  // Adding the first parent reuses the buffer that holds the rest.
+  let parents = stack(Lists.List(GitIds.Id))
+  for i in 0..store.parents_of(id, &h.commit) { h.room.push(&parents, h.commit.parent(i)) }
+  if h.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  for parent in parents.used() { if not h.add(&store, parent, false, &why) { return false } }
+  return true
+}

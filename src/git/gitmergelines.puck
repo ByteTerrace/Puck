@@ -1,0 +1,190 @@
+/// Combines edits to the lines of one Git blob.
+module GitMergeLines
+import Arenas
+import LineDiffs
+import Lists
+import Supplies
+import Texts
+
+/// The proposed worktree bytes and whether they contain conflict markers.
+export struct Result {
+  /// Blob bytes before checkout converts line endings.
+  text: [u8] = ""
+  /// Whether the index must retain the original versions.
+  conflicts: bool = false
+}
+
+struct Side {
+  lines: [[u8]] = []
+  edits: [LineDiffs.Edit] = []
+  at: u64 = 0
+  start: u64 = 0
+  end: u64 = 0
+  changed: bool = false
+}
+
+positional fn append(to: &Lists.List(u8), lines: [[u8]], room: &Supplies.Supply) {
+  for line in lines { room.push_all(&to, line) }
+}
+
+positional fn ending(lines: [[u8]]) -> [u8] {
+  for line in lines {
+    if Texts.ends_with(text = line, end = "\r\n") { return "\r\n" }
+    if Texts.ends_with(text = line, end = "\n") { return "\n" }
+  }
+  return ""
+}
+
+// Keep context common to both replacements outside the markers. Git joins conflicts
+// separated by at most three matching lines.
+const gap: u64 = 3
+
+positional fn mark(to: &Lists.List(u8), a: [[u8]], b: [[u8]], name: [u8], lf: [u8], room: &Supplies.Supply) -> bool? {
+  let edits = LineDiffs.changes(a, b, &room) else { return none }
+  var at: u64 = 0
+  var first = edits[0] else LineDiffs.Edit()
+  for i in 0..length(edits) {
+    let last = edits[i]
+    let next = edits[i + 1] else LineDiffs.Edit()
+    if i + 1 < length(edits) and next.a <= sat(last.end_a + gap) { continue }
+    let context = a[at..first.a] else { return none }
+    append(&to, context, &room)
+    room.push_all(&to, "<<<<<<< HEAD")
+    room.push_all(&to, lf)
+    let alines = a[first.a..last.end_a] else { return none }
+    append(&to, alines, &room)
+    if to.last() != '\n' { room.push_all(&to, lf) }
+    room.push_all(&to, "=======")
+    room.push_all(&to, lf)
+    let blines = b[first.b..last.end_b] else { return none }
+    append(&to, blines, &room)
+    if to.last() != '\n' { room.push_all(&to, lf) }
+    room.push_all(&to, ">>>>>>> ")
+    room.push_all(&to, name)
+    room.push_all(&to, lf)
+    first = next
+    at = last.end_a
+  }
+  let context = a[at..] else { return none }
+  append(&to, context, &room)
+  return length(edits) != 0
+}
+
+// Consume all edits that start in this interval, extending it if necessary.
+// Adjacent replacements also overlap, including insertions at either boundary.
+positional fn take(s: &Side, end: u64) -> u64 {
+  var through = end
+  for i in s.at..length(s.edits) {
+    let e = s.edits[i]
+    if e.a > through { break }
+    s.changed = true
+    s.end = e.end_b
+    through = max(through, e.end_a)
+    s.at = i + 1
+  }
+  return through
+}
+
+positional fn replacement(s: &Side, end: u64, start: u64) -> [[u8]]? {
+  if s.changed {
+    let last = s.edits[s.at - 1] else { return none }
+    s.end = sat(s.end + end - last.end_a)
+  } else {
+    s.end = sat(s.start + end - start)
+  }
+  return s.lines[s.start..s.end] else none
+}
+
+/// Combines changes since [base]. Labels the second side with [name]. Returns `none` on allocation failure.
+export positional fn merge(base: [u8], ours: [u8], theirs: [u8], name: [u8], room: &Supplies.Supply) -> Result? {
+  let original = LineDiffs.lines(base, &room)
+  let a = stack(Side(lines = LineDiffs.lines(ours, &room)))
+  let b = stack(Side(lines = LineDiffs.lines(theirs, &room)))
+  a.edits = LineDiffs.changes(original, a.lines, &room) else { return none }
+  b.edits = LineDiffs.changes(original, b.lines, &room) else { return none }
+  let lf = if ending(a.lines) == "\n" or ending(b.lines) == "\n" or ending(original) == "\n" then "\n"
+      else if ending(a.lines) == "\r\n" or ending(b.lines) == "\r\n" or ending(original) == "\r\n" then "\r\n"
+      else "\n"
+  let to = stack(Lists.List(u8))
+  var at: u64 = 0
+  var conflicts = false
+  while a.at < length(a.edits) or b.at < length(b.edits) bound greatest(u32) {
+    let x = a.edits[a.at] else LineDiffs.Edit(a = length(original))
+    let y = b.edits[b.at] else LineDiffs.Edit(a = length(original))
+    let start = min(x.a, y.a)
+    let context = original[at..start] else { return none }
+    append(&to, context, &room)
+    a.start = sat(a.end + start - at)
+    b.start = sat(b.end + start - at)
+    a.changed = false
+    b.changed = false
+    let initial_a = a.at
+    let initial_b = b.at
+    var end = start
+    while true bound greatest(u32) {
+      let next = b.take(a.take(end))
+      if next == end { break }
+      end = next
+    }
+    if a.at == initial_a and b.at == initial_b { return none }
+    let left = a.replacement(end, start) else { return none }
+    let right = b.replacement(end, start) else { return none }
+    if a.changed and b.changed {
+      let marked = mark(&to, left, right, name, lf, &room) else { return none }
+      conflicts = conflicts or marked
+    } else {
+      append(&to, if a.changed then left else right, &room)
+    }
+    at = end
+  }
+  let context = original[at..] else { return none }
+  append(&to, context, &room)
+  if room.short { return none }
+  return Result(text = to.used(), conflicts = conflicts)
+}
+
+positional fn has(base: [u8], a: [u8], b: [u8], want: [u8], conflict: bool) -> bool {
+  return fits(base, a, b, want, conflict, stack([u8; 32768]))
+}
+
+positional fn fits(base: [u8], a: [u8], b: [u8], want: [u8], conflict: bool, memory: &[u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(&memory)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let got = merge(base, a, b, "side", &room) else { return false }
+  return got.text == want and got.conflicts == conflict
+}
+
+example {
+  has("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n", "A\nb\nC\n", false)
+  has("a\nb\nc\n", "a\nc\n", "a\nc\n", "a\nc\n", false)
+  has("a\nb\n", "z\na\nb\n", "a\nb\nx", "z\na\nb\nx", false)
+  has("", "left", "right", "<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> side\n", true)
+  has("a\r\n", "b\r\n", "c\r\n", "<<<<<<< HEAD\r\nb\r\n=======\r\nc\r\n>>>>>>> side\r\n", true)
+  has("a\nb\n", "x\nb\n", "a\ny\n", "<<<<<<< HEAD\nx\nb\n=======\na\ny\n>>>>>>> side\n", true)
+  has("", "a\nL\nz\n", "a\nR\nz\n", "a\n<<<<<<< HEAD\nL\n=======\nR\n>>>>>>> side\nz\n", true)
+}
+
+example {
+  not fits("a", "b", "c", "", true, stack([u8; 1]))
+  not has("", "", "", "", true)
+  has(
+    "",
+    "L\n1\n2\n3\nX\n",
+    "R\n1\n2\n3\nY\n",
+    "<<<<<<< HEAD\nL\n1\n2\n3\nX\n=======\nR\n1\n2\n3\nY\n>>>>>>> side\n",
+    true,
+  )
+  has(
+    "",
+    "L\n1\n2\n3\n4\nX\n",
+    "R\n1\n2\n3\n4\nY\n",
+    "<<<<<<< HEAD\nL\n=======\nR\n>>>>>>> side\n1\n2\n3\n4\n<<<<<<< HEAD\nX\n=======\nY\n>>>>>>> side\n",
+    true,
+  )
+  has("a\nb\nc\n", "A\nb\nC\n", "a\nB\nc\n", "<<<<<<< HEAD\nA\nb\nC\n=======\na\nB\nc\n>>>>>>> side\n", true)
+  has("a\nb\nc\nd\n", "a\nb\nX\nd\n", "A\nb\nc\nd\n", "A\nb\nX\nd\n", false)
+  has("a\n", "left", "right\r\n", "<<<<<<< HEAD\nleft\n=======\nright\r\n>>>>>>> side\n", true)
+  has("abc", "x", "y\r\n", "<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> side\r\n", true)
+}
