@@ -3,9 +3,11 @@
 ///
 /// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
 raw module FileAccess
+import Durations
 import FileErrors
 import Os
 import Texts
+import Timers
 
 /// Outcome of reading or writing a file. On [refused], [FileErrors.last] returns the OS error description.
 export enum Result {
@@ -25,21 +27,21 @@ fn refused(what: [u8], path: ptr) -> Result {
   return .refused
 }
 
-// Duration (500 ms) to retry while another program holds a file.
-const patience: u64 = 500000000
+// How long to retry while another program holds a file.
+const patience: Durations.Duration = Durations.milliseconds(500)
 
-/// Returns the monotonic deadline (in nanoseconds) for a retry wait starting now.
-export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
+/// Returns the deadline of the timer for a retry wait starting now.
+export fn waits_until() -> Timers.Reading { return Os.timer().plus(patience) }
 
 // Returns `true` after sleeping 1 ms if the last OS error was contention and the time is before [until].
-fn again(until: u64) -> bool {
-  if not Os.in_use() or Os.now_ns() >= until { return false }
+fn again(until: Timers.Reading) -> bool {
+  if not Os.in_use() or not Os.timer().is_before(until) { return false }
   Os.sleep_ms(milliseconds = 1)
   return true
 }
 
 // Asks for a file with [get] until it gives one, fails for another reason than contention, or it is [until].
-fn waited(until: u64, get: fn() -> u64) -> u64 {
+fn waited(until: Timers.Reading, get: fn() -> u64) -> u64 {
   var file = get()
   while file == 0 and again(until = until) unbounded { file = get() }
   return file
@@ -47,7 +49,7 @@ fn waited(until: u64, get: fn() -> u64) -> u64 {
 
 /// Locks the file at [path], retrying contention until [until], and returns the handle, or `0` after recording the
 /// error. [Os.in_use] then tells whether another program holds it.
-export fn lock_file(path: ptr, until: u64) -> u64 {
+export fn lock_file(path: ptr, until: Timers.Reading) -> u64 {
   let file = waited(until = until, get = () { Os.lock_file(path = path) })
   if file == 0 { let _ = FileErrors.note(what = "lock", path = path) }
   return file

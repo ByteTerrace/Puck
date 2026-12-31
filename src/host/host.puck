@@ -316,7 +316,8 @@ export fn last_line() -> [u8] {
   return view_from_pointer([u8], last + 8, min(load(u64, last), log_line_most))
 }
 
-fn now_ns() -> u64 { return Os.now_ns() }
+// `host.now()` of the ABI gives bare nanoseconds (`spec/abi.md`).
+fn now_ns() -> u64 { return Os.timer().nanoseconds }
 
 // sym: resolves a symbol from an already loaded library for OS modules.
 fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }
