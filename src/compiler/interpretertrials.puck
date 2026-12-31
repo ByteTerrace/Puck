@@ -21,6 +21,8 @@ struct Ended {
   left: u64 = 0
   count: u64 = 0
   gives: [u128; 12]
+  entries: u64 = 0
+  bytes: u64 = 0
   plain: u64 = 0
 }
 
@@ -50,6 +52,9 @@ positional fn ran(
   to.step = r.step
   to.left = r.left
   to.plain = r.plain
+  let size_of_main = &r.sizes[0] else { return }
+  to.entries = length(size_of_main.made.code)
+  to.bytes = size(size_of_main.made.code)
   let gives = r.handed()
   to.count = length(gives)
   if hands_over(to.stop) and length(gives) > length(to.gives) { to.stop = .unknown }
@@ -130,6 +135,7 @@ example {
   refuses(claims_and_loads, [base, 0, 0], 2)
   let to = stack(Ended)
   both(claims_and_loads, [base, 2, 3], 1000, &to) and to.stop == .done
+  to.entries == 4 and to.bytes == 128 and to.plain == 1
 }
 
 // Each way that the entries of a loop, a branch and a call can go, with every number of steps: a run that is given up
@@ -552,4 +558,25 @@ example {
   let to = stack(Ended)
   refuses(fixed_bits, [1 << 63], 0)
   both(fixed_bits, [(1 << 63) + 1], 100, &to) and to.stop == .done and to.gives[0] == (1 << 63) + 1
+}
+
+// A whole buffer, then one whose unused bytes must show that they were not cleared.
+const two_buffers: [u8] = """
+module m
+fn @main(%used: u64) -> (u64, u64) effect sim {
+  %a = stack 9
+  %b = stack 8, %used
+  %x = load u64, %a + 1
+  %y = load u64, %b + 0
+  return %x, %y
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(two_buffers, [3], 5, &to) and to.stop == .done
+  to.gives[0] == 0 and to.gives[1] == 0xCDCDCDCDCD000000
+  to.plain == 1 and to.entries == 5 and to.bytes == 160
+  both(two_buffers, [8], 5, &to) and to.stop == .done and to.gives[1] == 0
+  both(two_buffers, [9], 5, &to) and to.stop == .astray and to.step == 1 and to.left == 3
 }

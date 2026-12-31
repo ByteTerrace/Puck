@@ -879,6 +879,18 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         if x == 1 << 63 { break }
         made = fixed_of(i128(as_signed(x)) - as_signed(y))
       }
+      buffer {
+        let at = buffers_at + u64(r.now.buffers) + one.c
+        let used = if one.each == 0 then one.number else x
+        let all = r.bytes(at, one.number) else { break }
+        let target = &words[one.to] else { break }
+        if used > length(all) { break }
+        Views.clear(of = &all[0..used])
+        Views.fill(to = &all[used..], value = 0xCD)
+        target = at
+        wrap(here += 1)
+        continue
+      }
       load_row {
         if not r.reads_row(&words, &one, wrap(x + one.number)) { break }
         wrap(here += 1)

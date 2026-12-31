@@ -173,6 +173,8 @@ export enum How: u8 {
   subtract_fixed = 124
   load_row = 125        /// Reads [Code.many] numbers of [Code.each] bytes that lie side by side, all or none,
   store_row = 126       /// or writes them.
+  /// A buffer of [Code.number] bytes at [Code.c] in the frame. Clear it all, or the first x bytes for [Code.each] of 1.
+  buffer = 127
 }
 
 /// An entry. What it does not use is 0.
@@ -1187,6 +1189,12 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
   let y = m.places[(reads[1] else nowhere)] else 0
   let to = m.places[step.results.at] else 0
   let number: u64 = wrap(u64(step.number))
+  if op == .stack {
+    let at = m.side_of(k) else { return false }
+    let used: u8 = if length(reads) == 0 then 0 else 1
+    m.put(k, Code(how = .buffer, each = used, to = to, a = x, number = number, c = at), &from)
+    return true
+  }
   if op == .vector or op == .insert {
     let first = m.pairs.count
     var next = to
