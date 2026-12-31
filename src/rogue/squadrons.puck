@@ -1,0 +1,381 @@
+/// Four made-up crafts that fly over the hills, with all that [Scenes], [Crafts], [Shines], [Sprays] and [Shadows] draw:
+/// the light of the sun or of lamps, glass and chrome, flames, trails, smoke, shadows and rings.
+module Squadrons
+import Crafts
+import Doubles
+import Frames
+import Grounds
+import Hangars
+import Lenses
+import Lights
+import Looks
+import Poses
+import Scenes
+import Shadows
+import Shines
+import Singles
+import Sprays
+import Textures
+import Waves
+
+// Numbers that the original writes out.
+const n1_35: Singles.Single = Singles.of("1.35")
+const n1_3: Singles.Single = Singles.of("1.3")
+const n9: Singles.Single = Singles.of("9")
+const n0_06: Singles.Single = Singles.of("0.06")
+const n4: Singles.Single = Singles.of("4")
+const less0_09: Singles.Single = Singles.of("-0.09")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_02: Singles.Single = Singles.of("0.02")
+const n26: Singles.Single = Singles.of("26")
+const n6: Singles.Single = Singles.of("6")
+const n1_7: Singles.Single = Singles.of("1.7")
+const n0_6: Singles.Single = Singles.of("0.6")
+const less1_45: Singles.Single = Singles.of("-1.45")
+const n0_30: Singles.Single = Singles.of("0.30")
+const n0_43: Singles.Single = Singles.of("0.43")
+const n0_36: Singles.Single = Singles.of("0.36")
+const n0_95: Singles.Single = Singles.of("0.95")
+const n0_4: Singles.Single = Singles.of("0.4")
+const less2_6: Singles.Single = Singles.of("-2.6")
+const n2_9: Singles.Single = Singles.of("2.9")
+const n1: Singles.Single = Singles.of("1")
+const n11: Singles.Single = Singles.of("11")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n2_3: Singles.Single = Singles.of("2.3")
+const n0_7: Singles.Single = Singles.of("0.7")
+const less0_12: Singles.Single = Singles.of("-0.12")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_00390625: Singles.Single = Singles.of("0.00390625")
+const n2: Singles.Single = Singles.of("2")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_04: Singles.Single = Singles.of("0.04")
+const n0_55: Singles.Single = Singles.of("0.55")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n4_5: Singles.Single = Singles.of("4.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n4_1: Singles.Single = Singles.of("4.1")
+const n24: Singles.Single = Singles.of("24")
+const n65536: Singles.Single = Singles.of("65536")
+
+export const crafts_most: u32 = 4
+const trails_most: u32 = 6
+/// The most things that are drawn of either kind.
+export const shapes_most: u32 = 1024
+export const views_most: u32 = 64
+
+const zero = Singles.zero
+const one = Singles.one
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+const step: Singles.Single = Singles.of("0.016666667")
+
+export struct Flight without == {
+  scene: Scenes.Scene
+  picture: Scenes.Picture
+  store: Textures.Store
+  built: Hangars.Built
+  model: Crafts.Model
+  crafts: [Crafts.Craft; crafts_most]
+  turns: Crafts.Turns
+  poses: [Poses.Pose; crafts_most]
+  trails: [Shines.Trail; trails_most]
+  shadows: [Shadows.Shadow; crafts_most]
+  asked: Shadows.Asked
+  spray: Sprays.Spray
+  pool: Sprays.Pool
+  dice: Sprays.Dice
+  ring: Shines.Ring
+  rings: bool
+  flames: [Frames.Point; Hangars.flame_points]
+  // What the card draws: first those that nothing is seen through, then the others from far to near. Of each number
+  // the low half names what is drawn and the high half its frame.
+  solids: [u32; shapes_most]
+  solid_count: u32 in 0..=shapes_most
+  clears: [u32; shapes_most]
+  clear_count: u32 in 0..=shapes_most
+  // The frames in what the camera sees: how far to the right, down and ahead an axis goes, and the places.
+  rows: [fixed64x3; 192]
+  places: [fixed64x3; views_most]
+}
+
+/// Where the flight is on its way: an angle around the middle of the map.
+export struct Way without == { angle: Singles.Single radius: Singles.Single x: Singles.Single z: Singles.Single }
+
+export positional fn begin(f: &Flight) {
+  Hangars.furnish(&f.scene, &f.store)
+  f.built = Hangars.Built(faces = 0, points = 0, normals = 0)
+  Hangars.build(&f.scene, &f.built, &f.model)
+  Hangars.build_marks(&f.scene, &f.built)
+  for i in 0..Hangars.flame_points { f.flames[i] = f.scene.points[f.scene.meshes[Hangars.flame_mesh].points + i] else nowhere }
+  for i in 0..crafts_most {
+    Crafts.begin(&f.crafts[i], f.model)
+    Shadows.begin(&f.shadows[i], n1_35, n1_3)
+    f.shadows[i].high = n9
+  }
+  for i in 0..trails_most { Shines.begin_trail(&f.trails[i], n0_06, 14, 150) }
+  f.asked = Shadows.Asked(tick = 0xFFFFFFFF, count = 0)
+  Sprays.clear(&f.pool)
+  f.dice.word = 0x1234567
+  // Smoke that thins out and rises.
+  for i in 0..8u32 {
+    f.pool.pictures[i] = u16(u8(Hangars.Stuff.smoke))
+    let grey = 46 + i * 12
+    f.pool.inks[i] = grey | (grey << 8) | (grey << 16) | ((250 - i * 33) << 24)
+  }
+  let s = &f.spray
+  s.radius = n4
+  s.at = nowhere
+  s.speed = Frames.Point(x = zero, y = less0_09, z = zero)
+  s.speed_varies = n0_5
+  s.ahead = Frames.Point(x = zero, y = zero, z = one)
+  s.side = Frames.Point(x = one, y = zero, z = zero)
+  s.wide = n0_02
+  s.spread_ahead = 60
+  s.spread_side = 60
+  s.rate = n26
+  s.rate_varies = n6
+  s.rate_falls = zero
+  s.life = n1_7
+  s.life_varies = n0_6
+  s.drag = zero
+  s.pictures = 0
+  s.colours = 0
+  s.picture_count = 1
+  s.colour_count = 8
+  s.picture_speed = 0
+  s.size_first = 70
+  s.size_last = 330
+  s.most = 0
+  s.ways = Sprays.Ways.see_through | Sprays.Ways.any_side
+  Sprays.begin(&s)
+  s.hangs = true
+  s.hangs_at = Frames.Point(x = n0_6, y = zero, z = less1_45)
+  s.follows = zero
+}
+
+// Where a craft flies: in front of the camera on the same way, but to and fro and up and down.
+positional fn fly(p: &Poses.Pose, i: u32 in 0..crafts_most, w: Way, high: Singles.Single) {
+  let n = Singles.whole(i32(i))
+  let ahead = match i { 0 { n0_30 } 1 { n0_43 } 2 { n0_36 } else { n0_95 } }
+  let aside = match i { 0 { n0_4 } 1 { less2_6 } 2 { n2_9 } else { n1 } }
+  let phase = w.angle.times(n11).plus(n.times(n1_7))
+  let swing = Waves.sine(phase).times(n0_8)
+  let there = w.angle.plus(ahead)
+  let out = w.radius.plus(aside).plus(swing)
+  p.at = Frames.Point(
+    x = Waves.cosine(there).times(out).plus(w.x),
+    y = high.plus(n2_3).plus(Waves.cosine(phase.times(n0_7)).times(n0_5)),
+    z = Waves.sine(there).times(out).plus(w.z),
+  )
+  let drift = Waves.cosine(phase).times(n0_4)
+  let x = Waves.sine(there).negated().plus(Waves.cosine(there).times(drift))
+  let z = Waves.cosine(there).plus(Waves.sine(there).times(drift))
+  p.ahead = Frames.unit(Frames.Point(x = x, y = Waves.sine(phase.times(n0_7)).times(less0_12), z = z))
+  // It leans into its way.
+  let lean = n0_25.minus(Waves.cosine(phase).times(n0_6))
+  let up = Frames.Point(x = Waves.cosine(there).times(lean), y = one, z = Waves.sine(there).times(lean))
+  let side = Frames.unit(Frames.cross(up, p.ahead))
+  p.up = Frames.cross(p.ahead, side)
+}
+
+positional fn add_node(s: &Scenes.Scene, u: &Crafts.Used, at: Frames.Point, what: Scenes.What, of: u32) {
+  let node = u.nodes
+  let thing = u.things
+  if node >= Scenes.nodes_most or thing >= Scenes.things_most { return }
+  Frames.set_scale(&s.nodes[node].frame, one, one, one)
+  Frames.set_place(&s.nodes[node].frame, at)
+  s.nodes[node].child = Scenes.nothing
+  s.nodes[node].next = s.root
+  s.nodes[node].things = u16(thing)
+  s.things[thing] = Scenes.Thing(what = what, of = u16(min(of, 0xFFFF)), next = Scenes.nothing)
+  s.root = u16(node)
+  u.nodes = node + 1
+  u.things = thing + 1
+}
+
+positional fn part_of(c: Frames.Point) -> Frames.Point { return Frames.scaled(c, n0_00390625) }
+
+// The light of the sky, of the sun and of the lamps that fly.
+positional fn light_up(s: &Scenes.Scene, n: Lights.Night, m: Grounds.Map, is_night: bool) {
+  s.first_lamp = 0
+  s.lamp_count = if is_night then 5 else 2
+  s.lamps[0].kind = .all
+  s.lamps[0].colour = part_of(n.sky)
+  s.lamps[1].kind = .way
+  s.lamps[1].ahead = n.sun_from
+  s.lamps[1].colour = part_of(n.sun)
+  for i in 0..3 {
+    let l = &s.lamps[2 + i]
+    l.kind = .point
+    // A lamp has its place in tiles, two units each.
+    l.at = Frames.scaled(n.glows[i].lamp.at, n2).sum(m.origin)
+    l.colour = part_of(n.glows[i].lamp.colour)
+    l.wide = n9
+  }
+}
+
+/// Flies on and works out all that is drawn. [high] is how high the camera flies, and [tick] counts.
+export positional fn advance(
+  f: &Flight,
+  m: Grounds.Map,
+  n: Lights.Night,
+  is_night: bool,
+  v: Scenes.View,
+  eye: Frames.Point,
+  ahead: Frames.Point,
+  w: Way,
+  high: Singles.Single,
+  tick: u32,
+) {
+  let used = stack(Crafts.Used)
+  f.scene.root = Scenes.nothing
+  light_up(&f.scene, n, m, is_night)
+  for i in 0..crafts_most { fly(&f.poses[i], i, w, high) }
+
+  // Lights at the pods, which are drawn last and so go into the scene first.
+  var sprites: u32 in 0..=Scenes.sprites_most = 0
+  for i in 0..crafts_most {
+    let is = Crafts.is_drawn(&f.crafts[i], f.model, v.lens, f.poses[i].at, f.model.radius, tick, &f.turns)
+    Poses.write_frame(f.poses[i], Frames.Point(x = one, y = one, z = one), &f.crafts[i].frames[0])
+    if not is { continue }
+    for k in 2..4u32 {
+      if sprites >= Scenes.sprites_most { break }
+      let flare = Shines.Flare(ink = 0xD0FFE4C0, is_wide = true, before = n0_1, phase = .on, steps = 0)
+      let own = sprites
+      if not Shines.look_at(flare, Crafts.mounted(f.crafts[i], f.model, k), eye, ahead, &f.scene.sprites[own]) { continue }
+      let to = &f.scene.sprites[own]
+      to.turn = Scenes.Turn.see_through | Scenes.Turn.turned | Scenes.Turn.tinted
+      to.material = u16(u8(Hangars.Stuff.flame))
+      to.wide = n0_95
+      to.high = to.wide
+      to.middle_x = 0
+      to.middle_y = 0
+      sprites = own + 1
+    }
+  }
+  f.scene.flocks[0] = Scenes.Flock(rules = Looks.Rules.first_kind, first = 0, count = sprites)
+  if sprites > 0 { add_node(&f.scene, &used, eye, .flock, 0) }
+
+  // Smoke behind the second one.
+  let _ = Sprays.pass(&f.spray, &f.dice, step)
+  Sprays.move(&f.spray, &f.pool, &f.dice, f.poses[1], true)
+  if Sprays.is_seen(f.spray, v.lens) and sprites < Scenes.sprites_most {
+    let first = sprites
+    var g = f.spray.first
+    for _ in 0..Sprays.grains_most {
+      if g >= Sprays.grains_most or sprites >= Scenes.sprites_most { break }
+      let to = &f.scene.sprites[sprites]
+      for k in 0..3 { to.at[k] = f.pool.grains[g].place[k] }
+      to.turn = Scenes.Turn(f.pool.grains[g].look & 0x1F03)
+      to.material = f.pool.grains[g].material
+      to.wide = f.pool.grains[g].size
+      to.high = f.pool.grains[g].size
+      to.ink = f.pool.grains[g].ink
+      sprites += 1
+      g = f.pool.grains[g].behind
+    }
+    f.scene.flocks[1] = Scenes.Flock(rules = .none, first = first, count = sprites - first)
+    add_node(&f.scene, &used, f.spray.at, .flock, 1)
+  }
+
+  // Trails from the tips of the wings.
+  for i in 0..trails_most {
+    let t = &f.trails[i]
+    let on = Crafts.mounted(f.crafts[i / 2], f.model, i & 1)
+    let _ = Shines.pass_trail(&t, step, true)
+    Shines.follow(&t, f.poses[i / 2].at, on.at, Shines.side_of(on.at, f.poses[i / 2].ahead, eye))
+    if not Shines.is_trail_seen(&t, v.lens) { continue }
+    Shines.write_trail(t, &f.scene, Hangars.first_trail + i, f.pool.inks[0..0])
+    add_node(&f.scene, &used, t.origin, .mesh, Hangars.first_trail + i)
+  }
+
+  // Shadows, a little above the ground.
+  for i in 0..crafts_most {
+    let s = &f.shadows[i]
+    if not Shadows.throw(&s, m, f.poses[i], true, n.sun_from, v.lens, eye, tick, &f.asked, &f.dice) { continue }
+    let mesh = Hangars.first_shadow + i
+    for k in 0..9 { if let to = &f.scene.points[f.scene.meshes[mesh].points + k] { to = s.spots[k] } }
+    for k in 0..4 {
+      let face = &f.scene.faces[f.scene.meshes[mesh].faces + k] else { break }
+      for c in 0..4 { face.corners[c].ink = u32(s.clear) << 24 }
+    }
+    let lift = Frames.Point(x = s.at.x, y = s.at.y.minus(n0_04), z = s.at.z)
+    add_node(&f.scene, &used, lift, .mesh, mesh)
+  }
+
+  // A ring on the ground now and then.
+  if tick % 260 == 40 {
+    let hit = stack(Grounds.Hit)
+    let there = w.angle.plus(n0_55)
+    let x = Waves.cosine(there).times(w.radius).plus(w.x)
+    let z = Waves.sine(there).times(w.radius).plus(w.z)
+    f.ring.on.at = Frames.Point(x = x, y = Grounds.height_at(m, x, z, &hit).minus(n0_9), z = z)
+    Poses.set_angles(&f.ring.on, nowhere)
+    f.ring.on.at = Frames.Point(x = x, y = Grounds.height_at(m, x, z, &hit).minus(n0_9), z = z)
+    f.ring.scale = Frames.Point(x = one, y = one, z = one)
+    f.ring.comes_back = false
+    Shines.begin_ring(&f.ring, n0_3, n4_5, n1_5)
+    f.rings = true
+  }
+  if f.rings {
+    f.rings = Shines.pass_ring(&f.ring, step)
+    if f.rings and used.nodes < Scenes.nodes_most {
+      let own = used.nodes
+      add_node(&f.scene, &used, f.ring.on.at, .mesh, Hangars.ring_mesh)
+      let _ = Shines.write_ring(f.ring, &f.scene.nodes[own].frame)
+      let face = min(f.scene.meshes[Hangars.ring_mesh].faces, Scenes.faces_most - 1)
+      for c in 0..4 { f.scene.faces[face].corners[c].ink = 0x60B0FF | (Shines.ring_clear(f.ring) << 24) }
+    }
+  }
+
+  // The crafts. Glass and chrome show the world as the first one sees it.
+  Shines.map_canopy(&f.scene, Hangars.canopy_mesh, f.crafts[0].frames[0], eye)
+  let pod = stack(Frames.Frame)
+  Frames.product(f.crafts[0].frames[0], f.crafts[0].frames[3], &pod)
+  Shines.map_chrome(&f.scene, Hangars.chrome_mesh, pod, eye)
+  let flame = f.scene.meshes[Hangars.flame_mesh].points
+  let reach = Shines.flame_at(n4_1, zero, n24)
+  if let points = &f.scene.points[flame..][0..Hangars.flame_points] { Shines.flicker(&points, f.flames[..], reach, &f.dice) }
+  for i in 0..crafts_most {
+    if f.crafts[i].is_seen { let _ = Crafts.put(&f.scene, &used, f.crafts[i], f.model) }
+  }
+
+  let air = stack(Looks.Air)
+  air.has_fog = true
+  air.edges = 1
+  Scenes.draw(&f.picture, f.scene, f.store, air, v)
+  sort(&f)
+}
+
+positional fn plain(x: Singles.Single) -> fixed64 { return fixed64(x.times(n65536).cut()) / 65536 }
+
+// Brings what is drawn into the two lists for the card.
+positional fn sort(f: &Flight) {
+  f.solid_count = 0
+  f.clear_count = 0
+  for i in 0..min(f.picture.frame_count, views_most) {
+    let m = &f.picture.frames[i]
+    for k in 0..3u32 { f.rows[i * 3 + k] = (plain(m.m[k]), plain(m.m[3 + k]), plain(m.m[6 + k])) }
+    f.places[i] = (plain(m.m[9]), plain(m.m[10]), plain(m.m[11]))
+  }
+  for i in 0..f.picture.pass_count {
+    let p = f.picture.passes[i]
+    for k in 0..p.count {
+      let own = p.first + k
+      if own >= Scenes.drawn_most { break }
+      let look = f.picture.drawn[own].look
+      if look >= Scenes.looks_most { continue }
+      let word = u32(own) | (u32(p.frame) << 16)
+      if f.picture.looks[look].is_seen_through {
+        if f.clear_count >= shapes_most { return }
+        f.clears[f.clear_count] = word
+        f.clear_count += 1
+      } else {
+        if f.solid_count >= shapes_most { return }
+        f.solids[f.solid_count] = word
+        f.solid_count += 1
+      }
+    }
+  }
+}

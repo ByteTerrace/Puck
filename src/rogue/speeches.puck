@@ -1,0 +1,361 @@
+/// What people say in the game. Each message is packed as mobile phones do it: 160 samples at a time, as the shape of a
+/// mouth and what goes through it. One message can be said at a time. It is unpacked a little ahead of the voice that
+/// plays it, to a ring that goes round. The original has this in `gsm_audio_decode.c`, in three routines written by hand
+/// for the console's processor, and in `speech_player.c`.
+module Speeches
+import Cartridges
+import Instruments
+import Mixers
+import Singles
+import Studios
+
+// Numbers that the original writes out.
+const n160: Singles.Single = Singles.of("160")
+
+/// So many samples are unpacked together.
+export const frame: u32 = 160
+const ring_most: u32 = 4320
+// So many bytes of a message are read at a time, and they are there one tick later.
+const read_at_once: u32 = 1024
+const frames_each: u32 = 2                    // So many times 160 samples are unpacked in a tick at most.
+
+// ---- Unpacking
+
+export struct Decoder without == {
+  breath: [i16; frame]                        // What goes through the mouth: 160 samples, and it depends on earlier ones.
+  tube: [i32; 8]
+  low: i32 = 0
+  lag: u32 in 40..=120 = 40                   // So many samples ago it was much the same.
+  mouths: [[i16; 8]; 2]                       // The shape of the mouth for these 160 samples and for the ones before.
+  turn: u32 in 0..2 = 0
+  at: u32 = 96                                // In bits, from where the message begins.
+  loud: u32 = 0                               // So many times 160 samples come yet, or so many of silence.
+  still: u32 = 0
+}
+const small: [i32; 8] = [-4, -3, -2, -2, -1, -1, -1, -1]
+const finer: [u32 in 0..8; 8] = [7, 7, 3, 7, 1, 3, 5, 7]
+const shares: [i32; 4] = [0x0CCD, 0x2CCD, 0x5333, 0x7FFF]
+const mouth_bits: [u32; 8] = [6, 6, 5, 5, 4, 4, 3, 3]
+const mouth_first: [i32; 8] = [0x8000, 0x8000, 0x5000, 0x2C00, 0x20BC, 0x1200, 0xD56, 0x710]
+const mouth_scale: [i32; 8] = [0x3333, 0x3333, 0x3333, 0x3333, 0x4B17, 0x4444, 0x7ADE, 0x740C]
+
+// Words have their first byte at the top, and their first bit at the bottom.
+positional fn take(d: &Decoder, rom: [u8], from: u32, count: u32 in 1..=7) -> u32 in 0..=127 {
+  let word = wrap(from + (d.at >> 5) * 4)
+  let both = u64(Cartridges.word_at(rom, word)) | (u64(Cartridges.word_at(rom, wrap(word + 4))) << 32)
+  let bits = both >> (d.at & 31)
+  d.at = wrap(d.at + count)
+  return u32(bits & ((1u64 << count) - 1)) & 127
+}
+positional fn part_of(a: i32, b: i32) -> i32 { return i32(wrap(wrap(a * b) + 0x4000)) >> 15 }
+
+// Four times in 160 samples: what is new in the breath, and how much of an earlier one it has.
+positional fn breathe(d: &Decoder, rom: [u8], from: u32) {
+  let lag = take(&d, rom, from, 7)
+  let share = shares[take(&d, rom, from, 2) & 3]
+  let first = take(&d, rom, from, 2) & 3
+  let size = take(&d, rom, from, 6)
+  // A step's size has 3 bits, and how far it is moved.
+  let up: i32 = if size > 7 then i32((size - 8) >> 3) else small[size & 7]
+  let times = i32((if size > 7 then size & 7 else finer[size & 7]) * 2048 + 0x47FF)
+  let down = u32(clamp(6 - up, 0, 31))
+  let half: i32 = if down == 0 then wrap(i32(0x80000000u32)) else 1i32 << (down - 1)
+  let news = stack([i32; 40])
+  for i in 0..13u32 {
+    let own = i32(take(&d, rom, from, 3) & 7) * 0x2000 - 0x7000
+    news[first + 3 * i] = i32(wrap(i16(wrap(part_of(own, times) + half) >> down)))
+  }
+  if lag >= 40 and lag <= 120 { d.lag = lag }
+  for i in 0..120u32 { d.breath[i] = d.breath[i + 40] }
+  for i in 0..40u32 {
+    let past = i32(d.breath[120 - d.lag + i])
+    d.breath[120 + i] = wrap(part_of(past, share) + news[i])
+  }
+}
+// The shape of the mouth goes over from the one before in three steps.
+positional fn shaped(n: u32 in 0..4, now: i32, before: i32) -> i32 {
+  var a = now
+  var b = before
+  match n {
+    0 {
+      a = a >> 2
+      b = b >> 1
+      a = a + b + (b >> 1)
+    }
+    1 { a = (a >> 1) + (b >> 1) }
+    2 {
+      a = a >> 1
+      b = (b >> 2) + a
+      a = (a >> 1) + b
+    }
+    3 { }
+  }
+  let size = abs(clamp(a, -0x10000, 0x10000))
+  let bent = if size < 0x2B33 then size << 1 else if size < 0x4E66 then size + 0x2B33 else (size >> 2) + 0x6600
+  let most = min(bent, 0x7FFF)
+  return if a < 0 then -most else most
+}
+const part_ends: [u32; 4] = [13, 27, 40, 160]
+
+/// Unpacks the next 160 samples of the message that begins at [from] in the cartridge.
+export positional fn unpack(d: &Decoder, rom: [u8], from: u32, to: &[i16; frame]) {
+  if d.loud == 0 and d.still == 0 {
+    if take(&d, rom, from, 1) != 0 { d.still = take(&d, rom, from, 4) + 1 } else { d.loud = take(&d, rom, from, 7) + 1 }
+  }
+  if d.still != 0 {
+    d.still = d.still - 1
+    for i in 0..frame { to[i] = 0 }
+    return
+  }
+  d.loud = sat(d.loud - 1)
+  let now = d.turn
+  let before = 1 - now
+  for i in 0..8 {
+    let own = i32(take(&d, rom, from, mouth_bits[i])) * 1024 - mouth_first[i]
+    d.mouths[now][i] = wrap(part_of(own, mouth_scale[i]) * 2)
+  }
+  for i in 0..4 { breathe(&d, rom, from) }
+  d.turn = before
+  var at: u32 = 0
+  for n in 0..4 {
+    let mouth = stack([i32; 8])
+    for i in 0..8 { mouth[i] = shaped(n, i32(d.mouths[now][i]), i32(d.mouths[before][i])) }
+    for k in at..part_ends[n] {
+      var x = i32(d.breath[k])
+      for w in 0..8u32 {
+        let i = 7 - w
+        x = wrap(x - part_of(d.tube[i], mouth[i]))
+        if i < 7 { d.tube[i + 1] = wrap(part_of(mouth[i], x) + d.tube[i]) }
+      }
+      d.tube[0] = x
+      d.low = wrap(x + part_of(0x6E14, d.low))
+      to[k] = i16((clamp(d.low, -0x4000, 0x3FFF) * 2) & -8)
+    }
+    at = part_ends[n]
+  }
+  d.low = i32(wrap(i16(d.low)))
+}
+
+// ---- Saying a message
+
+/// Not at all; the first of it is being unpacked; it is said; it is over and the voice is given back soon.
+export enum State: u8 { idle = 0 starting = 1 playing = 2 stopping = 3 }
+/// Nothing comes; enough has to come first; it is ready; it plays; it is over.
+export enum Flow: u8 { off = 0 filling = 1 ready = 2 going = 3 over = 4 }
+/// The one that says something, and the messages of the cartridge.
+export struct Speaker without == {
+  bank: u32 = 0                               // Where the messages are in the cartridge, and how many.
+  count: u32 = 0
+  state: State = .idle
+  flow: Flow = .off
+  decoder: Decoder
+  from: u32 = 0
+  ring: [i16; ring_most]
+  size: u32 in 0..=ring_most = 0              // As much of the ring as is used.
+  rate: u32 = 8000
+  loud: u32 in 0..=255 = 0
+  side: u32 in 0..=255 = 0
+  back: u32 in 0..=255 = 0
+  rank: u32 in 0..=255 = 0
+  voice: u32 in 0..=Mixers.voices_most = Mixers.voices_most
+  id: u32 = 0
+  next: u32 = 0
+  frames: u32 = 0                             // So many times 160 samples come yet.
+  is_reading: bool = false
+  read: u32 = 0                               // In bytes: how much was read of the message, and used of that.
+  used: u32 = 0
+  words: u32 = 0                              // So many words of it come yet.
+  put: u32 = 0                                // In samples: how much came to the ring, and was played of it.
+  taken: u32 = 0
+  ends: i32 = 0                               // From the last of the message on: how much is to be played yet.
+  leaves: u32 = 0
+  heard: u32 = 0
+  at: u32 = 0                                 // Where the voice was in the ring.
+  is_followed: bool = false
+  time: Singles.Single                        // How long the message is, in seconds.
+}
+
+/// Finds the messages. False if the cartridge has none.
+export positional fn begin(s: &Speaker, rom: [u8]) -> bool {
+  s.state = .idle
+  s.flow = .off
+  s.next = 0
+  s.count = 0
+  s.voice = Mixers.voices_most
+  s.is_followed = false
+  let f = Cartridges.find(rom, "speech") else { return false }
+  s.bank = f.at
+  s.count = Cartridges.word_at(rom, f.at)
+  return true
+}
+/// Says message [index], and gives it a number that is right as long as it is said. [rate] is so many samples in a
+/// second, or 0 for as many as the message has. Nothing if another one is being said.
+export positional fn say(
+  s: &Speaker, rom: [u8], index: u32, rate: u32, rank: u32 in 0..=255, loud: u32 in 0..=255, side: u32 in 0..=255,
+  back: u32 in 0..=255,
+) -> u32? {
+  if index >= s.count or s.state != .idle { return none }
+  let entry = Cartridges.word_at(rom, wrap(s.bank + 4 + index * 4))
+  s.rate = if rate != 0 then rate else if entry >> 24 == 0 then 8000 else 16000
+  s.rank = rank
+  s.loud = loud
+  s.side = side
+  s.back = back
+  s.size = min((wrap(s.rate * 8) / 30 + 159) / frame * frame, ring_most)
+  s.decoder = Decoder()
+  s.from = wrap(s.bank + (entry & 0xFFFFFF))
+  s.flow = .filling
+  s.frames = 0
+  s.is_reading = false
+  s.read = 0
+  s.used = 0
+  s.words = 0
+  s.put = 0
+  s.taken = 0
+  s.ends = 0
+  s.voice = Mixers.voices_most
+  s.is_followed = false
+  s.state = .starting
+  s.id = s.next
+  s.next = wrap(s.next + 1)
+  return s.id
+}
+/// Whether message number [id] is still being said.
+export positional fn is_said(s: Speaker, id: u32) -> bool { return s.state != .idle and s.id == id }
+export positional fn stop(s: &Speaker, id: u32) {
+  if not is_said(s, id) { return }
+  match s.state {
+    starting { s.state = .idle }
+    playing {
+      s.flow = .over
+      s.state = .stopping
+      s.leaves = 4
+    }
+    idle, stopping { }
+  }
+}
+export positional fn set_mix(
+  s: &Speaker, board: &Mixers.Board, id: u32, loud: u32 in 0..=255, side: u32 in 0..=255, back: u32 in 0..=255,
+) {
+  if not is_said(s, id) { return }
+  if s.voice < Mixers.voices_most { Mixers.set_volume(&board, s.voice, loud << 16, side << 16, back << 16, 0) }
+  s.loud = loud
+  s.side = side
+  s.back = back
+}
+/// How long the message takes in seconds, and how much of it was said.
+export struct Progress { time: Singles.Single said: Singles.Single }
+export positional fn progress_of(s: Speaker, id: u32) -> Progress {
+  if not is_said(s, id) { return Progress(time = Singles.zero, said = Singles.zero) }
+  let own = Singles.packed(0, 0, s.rate)
+  return Progress(time = s.time, said = if s.state == .playing then Singles.packed(0, 0, s.heard).over(own) else Singles.zero)
+}
+
+positional fn put_frame(s: &Speaker, own: [i16; frame]) {
+  let at = s.put % max(s.size, 1)
+  for i in 0..frame { if let place = &s.ring[at + i] { place = own[i] } }
+  s.put = wrap(s.put + frame)
+}
+positional fn has_room(s: Speaker) -> bool { return wrap(s.put - s.taken) < sat(s.size - frame) }
+
+// Reads on, and unpacks a little.
+positional fn pump(s: &Speaker, rom: [u8]) {
+  var left: u32 = frames_each
+  if s.is_reading {
+    if s.read == 0 {
+      s.decoder.at = 96
+      s.frames = Cartridges.half_at(rom, wrap(s.from + 4))
+      s.words = Cartridges.word_at(rom, wrap(s.from + 8)) & 0xFFFFFF
+    }
+    s.read = wrap(s.read + read_at_once)
+    s.words = sat(s.words - read_at_once / 4)
+    s.is_reading = false
+  }
+  if (s.flow == .filling or s.flow == .ready or s.flow == .going) and wrap(s.read - s.used) <= 3072 {
+    if s.read == 0 or s.words != 0 { s.is_reading = true }
+  }
+  let own = stack([i16; frame])
+  while has_room(s) and left != 0 bound frames_each else { } {
+    if s.flow != .filling and s.frames == 0 { break }
+    if (s.read == 0 or s.words != 0) and wrap(s.read - s.used) < 37 { break }
+    unpack(&s.decoder, rom, s.from, &own)
+    s.used = (s.decoder.at >> 3) & ~3u32
+    put_frame(&s, own)
+    s.frames = wrap(s.frames - 1) & 0xFFFF
+    if s.frames == 0 { s.ends = i32(s.size) }
+    left = left - 1
+  }
+  if (s.flow == .going or s.flow == .over) and s.frames == 0 {
+    for i in 0..frame { own[i] = 0 }
+    while has_room(s) and left != 0 bound frames_each else { } {
+      put_frame(&s, own)
+      left = left - 1
+    }
+  }
+  if s.flow == .filling and wrap(s.put - s.taken) >= sat(s.size - 2 * frame) { s.flow = .ready }
+}
+
+/// Goes on by a 60th of a second.
+export positional fn advance(s: &Speaker, studio: &Studios.Studio, rom: [u8]) {
+  if s.state == .idle { return }
+  pump(&s, rom)
+  match s.state {
+    starting {
+      if s.flow != .ready { return }
+      s.time = Singles.packed(0, 0, s.frames).times(n160).over(Singles.packed(0, 0, s.rate))
+      s.heard = 0
+      s.state = .playing
+      s.flow = .going
+      s.voice = Studios.speak(&studio, 0, s.size, s.rate, s.loud, s.side, s.back)
+      if s.voice >= Mixers.voices_most {
+        s.flow = .over
+        s.state = .idle
+      } else {
+        s.is_followed = true
+        s.at = 0
+      }
+    }
+    playing {
+      if s.flow == .over {
+        s.state = .stopping
+        s.leaves = 4
+      }
+    }
+    stopping {
+      if s.leaves == 0 {
+        s.state = .idle
+        return
+      }
+      if s.leaves == 2 {
+        if s.voice < Mixers.voices_most and s.is_followed { Studios.hush(&studio, s.voice) }
+        s.is_followed = false
+        s.voice = Mixers.voices_most
+      }
+      s.leaves = sat(s.leaves - 1)
+    }
+    idle { }
+  }
+}
+/// Sees how far the voice has come. To be called each time after blocks were put together.
+export positional fn follow(s: &Speaker, board: Mixers.Board) {
+  if not s.is_followed or s.voice >= Mixers.voices_most { return }
+  let now = Mixers.place_of(board, s.voice)
+  if now == s.at { return }
+  let gone: u32 = if s.at < now then wrap(now - s.at) else wrap(s.size - s.at + now)
+  s.at = now
+  if s.flow == .going {
+    if s.ends > 0 {
+      s.ends = s.ends - i32(min(gone, 65535))
+      if s.ends <= 0 {
+        s.flow = .over
+        s.ends = 0
+      }
+    }
+    s.taken = wrap(s.taken + min(gone, wrap(s.put - s.taken)))
+  }
+  s.heard = wrap(s.heard + gone)
+}
+/// What the voice says in the next block, for the mixer.
+export positional fn read_on(s: Speaker, board: Mixers.Board, to: &Mixers.Speech) {
+  if s.voice < Mixers.voices_most { Mixers.read_ring(board, s.voice, s.ring[..], s.size, &to) }
+}

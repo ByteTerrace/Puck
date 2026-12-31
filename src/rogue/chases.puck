@@ -1,0 +1,656 @@
+/// How someone goes after the player through the air: it feels ahead for the ground and for things in its way, picks the
+/// freest side to get past them, stays in its area, and fits its speed to how far away the player is.
+module Chases
+import Frames
+import Grounds
+import Hulls
+import Paths
+import Poses
+import Singles
+import Sprays
+
+// Numbers that the original writes out.
+const n10: Singles.Single = Singles.of("10")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n10000000: Singles.Single = Singles.of("10000000")
+const n5: Singles.Single = Singles.of("5")
+const n1_8: Singles.Single = Singles.of("1.8")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n255: Singles.Single = Singles.of("255")
+const n0_33333334: Singles.Single = Singles.of("0.33333334")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n100: Singles.Single = Singles.of("100")
+const n0_075: Singles.Single = Singles.of("0.075")
+const n18: Singles.Single = Singles.of("18")
+const n64: Singles.Single = Singles.of("64")
+const n0_000001: Singles.Single = Singles.of("0.000001")
+const n66_666664: Singles.Single = Singles.of("66.666664")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const three: Singles.Single = Singles.of("3")
+const four: Singles.Single = Singles.of("4")
+const quarter_turn: Singles.Single = Singles.of("1.5707964")
+const radian = Frames.radian
+const no_one: u16 = 0xFFFF
+
+/// Who stands around. Beside them is said which body each one has. The things of each list follow each other.
+export struct Thing { id: u16 list: u8 is_ball: bool }
+
+/// Where it stays, if it does. A ball is around the place and as wide as `size.x`, and a box goes on from it.
+export enum Kind: u8 { everywhere = 0 box = 1 ball = 2 }
+export struct Area without == { kind: Kind = .everywhere at: Frames.Point size: Frames.Point }
+
+/// Whom it goes after.
+export struct Prey without == {
+  is_there: bool
+  at: Frames.Point
+  way: Frames.Point
+  is_watched: bool                          // The camera looks at it from outside.
+}
+
+const rows: u32 = 7
+export const free: u8 = 0xFF
+/// Seven ways from left to right, and in each how far it is free up, ahead and down, in parts of 255.
+export struct Sense without == { grid: [[u8; 3]; rows] range: Singles.Single clear: Singles.Single blocker: u16 = no_one }
+
+const yaw_spread: Singles.Single = Singles.of("11.25")
+const pitch_spread: Singles.Single = Singles.of("22.5")
+
+export flags Did: u8 { none = 0 crashed = 0x1 }
+
+export struct Chase without == {
+  area: Area
+  centre: Frames.Point
+  sense: Sense
+  goal: Frames.Point
+  usual_speed: Singles.Single
+  most_turn: Singles.Single
+  turn_rate: Singles.Single
+  slowness: Singles.Single                  // From 1 for a bad pilot to a tenth for a good one.
+  behind_turn: Singles.Single               // It turns so many times as fast once the player is behind it.
+  speed: Singles.Single
+  speed_goal: Singles.Single
+  speed_left: Singles.Single
+  speed_rate: Singles.Single
+  dodge_speed: Singles.Single
+  chase_speed: Singles.Single
+  dodges: bool = false
+  dodge_side: u8 = 0
+  last_side: u8 = 0
+  others: i32 = 0                           // So many times it found another side the freer one.
+  dodge_free: Singles.Single
+  dodge_left: Singles.Single
+  dodge_hold: Singles.Single
+  returns: bool = false
+  close_left: Singles.Single
+  straight: Singles.Single                  // It has gone straight for so long,
+  last_far: Singles.Single                  // and was so far from its goal.
+  did: Did = .none
+  struck: u16 = no_one                      // Whom it has flown into, and what that costs them.
+  harm: u16 = 0
+}
+
+/// Begins to chase. [skill] goes from 0 to 10.
+export positional fn begin(
+  c: &Chase,
+  on: Poses.Pose,
+  area: Area,
+  speed: Singles.Single,
+  turn_rate: Singles.Single,
+  skill: i32,
+) {
+  c.area = area
+  c.centre = match area.kind {
+    everywhere { on.at }
+    box { area.at.sum(area.size.scaled(half)) }
+    ball { Frames.Point(x = area.at.x, y = area.at.y.minus(area.size.x.times(half)), z = area.at.z) }
+  }
+  if area.kind == .everywhere { c.area.at = on.at }
+  c.dodges = false
+  c.usual_speed = speed
+  c.speed = speed
+  c.speed_goal = speed
+  c.dodge_speed = zero
+  c.chase_speed = zero
+  let ten = n10
+  let part = Singles.whole(skill).over(ten)
+  c.most_turn = if turn_rate.less(ten) then ten else if turn_rate.above(Frames.half_turn) then Frames.half_turn
+      else turn_rate
+  c.turn_rate = c.most_turn
+  c.slowness = one.minus(part)
+  if c.slowness.less(n0_1) { c.slowness = n0_1 }
+  c.last_far = n10000000
+  c.straight = zero
+  c.returns = false
+  c.behind_turn = part.plus(one)
+  c.sense.range = c.slowness.times(n5)
+  if c.sense.range.less(n1_8) { c.sense.range = one }
+  c.sense.clear = c.slowness.plus(c.slowness)
+  if c.sense.clear.less(one) { c.sense.clear = n0_4 }
+  c.close_left = zero
+  for i in 0..rows { for j in 0..3 { c.sense.grid[i][j] = free } }
+}
+
+// ---- What is in the way
+
+// What a look along a way finds: how far it is free, what the ground is like there, and who is in the way.
+struct Look without == { far: Singles.Single is_ground: bool = false normal: Frames.Point of: u16 = no_one }
+
+positional fn look_for_ground(m: Grounds.Map, from: Frames.Point, way: Frames.Point, range: Singles.Single) -> Look {
+  let nothing = Look(far = range, normal = way)
+  if range.same(zero) { return nothing }
+  let hit = stack(Grounds.Hit)
+  if not Grounds.is_between(m, from, way.scaled(range), &hit) { return nothing }
+  let _ = Grounds.smooth_at(m, hit.at.x, hit.at.z, &hit)
+  let least = n0_0001
+  return Look(far = if hit.far.at_most(least) then least else hit.far, is_ground = true, normal = hit.normal)
+}
+positional fn look_for_things(
+  bodies: [Hulls.Body],
+  which: [u8],
+  things: [Thing],
+  self: u16,
+  from: Frames.Point,
+  way: Frames.Point,
+  range: Singles.Single,
+) -> Look {
+  var look = Look(far = range, normal = way)
+  if range.same(zero) { return look }
+  let by = way.scaled(range)
+  let hit = stack(Hulls.Hit)
+  var ended: u32 = 0x100
+  for i in 0..min(length(which), length(things)) {
+    let k = which[i]
+    if k >= length(bodies) { break }
+    // A list ends for it where it stands in it itself.
+    if things[i].id == self { ended = u32(things[i].list) }
+    if u32(things[i].list) == ended { continue }
+    var far = look.far
+    if things[i].is_ball {
+      let part = Hulls.part_to_ball(bodies[k], from, by)
+      if part.above(zero) { far = part }
+    } else if Hulls.meets(bodies[k], from, by, &hit) {
+      far = hit.far
+    }
+    if far.less(look.far) {
+      look.far = far
+      look.of = things[i].id
+    }
+  }
+  return look
+}
+
+positional fn held(x: Singles.Single, range: Singles.Single) -> Singles.Single {
+  return if x.less(zero) then zero else if x.above(range) then range else x
+}
+positional fn low_byte(x: Singles.Single) -> u8 { return u8(u32(x.cut() & 0xFF)) }
+
+// Fills in what lies beside the way in [row]: [part] is how much farther it is there, and [far] how far on the way.
+positional fn guess_beside(
+  s: &Sense,
+  row: u32 in 0..rows,
+  at: u32 in 0..rows,
+  far: Singles.Single,
+  up: Singles.Single,
+  down: Singles.Single,
+  part: Singles.Single,
+  is_low: bool,
+) {
+  let scale = n255.over(s.range)
+  let other = clamp(2 * i32(at) - i32(row), 0, 6)
+  let is_edge = at == 0 or at == 6
+  let above = nearer(up.times(part), s.range).times(scale)
+  let below = nearer(down.times(part), s.range).times(scale)
+  let is_unknown = is_edge or s.grid[other][1] == free
+  if is_low {
+    if is_unknown or row == 3 {
+      s.grid[at][2] = low_byte(far.times(scale))
+      s.grid[at][1] = low_byte(above)
+    } else {
+      s.grid[at][1] = middle(s.grid[other][1], s.grid[row][1])
+      s.grid[at][2] = middle(s.grid[other][2], s.grid[row][2])
+    }
+    return
+  }
+  s.grid[at][1] = if is_unknown then low_byte(far.times(scale)) else middle(s.grid[other][1], s.grid[row][1])
+  let is_first = is_edge or row == 3
+  s.grid[at][0] = if is_first or s.grid[at][0] == free then low_byte(above) else middle(s.grid[row][0], s.grid[other][0])
+  s.grid[at][2] = if is_first or s.grid[at][2] == free then low_byte(below) else middle(s.grid[row][2], s.grid[other][2])
+}
+positional fn nearer(x: Singles.Single, range: Singles.Single) -> Singles.Single {
+  return if x.above(range) then range else x
+}
+positional fn middle(a: u8, b: u8) -> u8 { return u8((u32(a) + u32(b)) / 2) }
+
+/// Fills in what lies around a way that ends at the ground, from how the ground slopes there. [is_low] is a way that
+/// already looks down.
+export positional fn guess(s: &Sense, row: u32 in 1..=5, n: Frames.Point, far: Singles.Single, is_low: bool) {
+  let scale = n255.over(s.range)
+  let steep = one.minus(Frames.arc_sine(n.z).over(quarter_turn)).times(far)
+  let up = held(far.plus(steep), s.range)
+  let down = held(far.minus(steep), s.range)
+  let slant = Frames.arc_sine(n.x).over(quarter_turn).times(s.range.minus(far))
+  let left = far.plus(slant)
+  let right = far.minus(slant)
+  if is_low {
+    s.grid[row][1] = low_byte(up.times(scale))
+  } else {
+    s.grid[row][0] = low_byte(up.times(scale))
+    s.grid[row][2] = low_byte(down.times(scale))
+  }
+  guess_beside(&s, row, row - 1, left, up, down, left.over(far), is_low)
+  guess_beside(&s, row, row + 1, right, up, down, right.over(far), is_low)
+}
+
+/// The rows of the three ways that it looks along: the middle, the left and the right.
+export const ways_ahead: [u32 in 1..=5; 3] = [3, 1, 5]
+const ways_yaw: [Singles.Single; 3] = [zero, Singles.of("-0.6666667"), Singles.of("0.6666667")]
+
+// Feels along the ways ahead, first for the ground and then for things.
+positional fn feel(
+  s: &Sense,
+  on: Poses.Pose,
+  self: u16,
+  m: Grounds.Map,
+  bodies: [Hulls.Body],
+  which: [u8],
+  things: [Thing],
+  ways: Paths.Ways,
+) {
+  for i in 0..rows { for j in 0..3 { s.grid[i][j] = free } }
+  let side = Frames.cross(on.up, on.ahead)
+  let scale = n255.over(s.range)
+  let back = stack(Frames.Frame)
+  let there = stack(Frames.Frame)
+  Poses.write_frame(on, Frames.Point(x = one, y = one, z = one), &there)
+  Frames.inverse(there, &back)
+  let turns = stack([Frames.Quat; 3])
+  let looks = stack([Look; 3])
+  if (ways & .over_ground) == .none {
+    for i in 0..3 {
+      var way = on.ahead
+      if i != 0 {
+        Frames.quat_around_unit(on.up, yaw_spread.times(ways_yaw[i]), &turns[i])
+        way = Frames.quat_turned(turns[i], on.ahead)
+      }
+      looks[i] = look_for_ground(m, on.at, way, s.range)
+      s.grid[ways_ahead[i]][1] = low_byte(looks[i].far.times(scale))
+    }
+    let down = stack(Frames.Quat)
+    Frames.quat_around_unit(side, pitch_spread.negated(), &down)
+    let q = stack(Frames.Quat)
+    for i in 0..3 {
+      let row = ways_ahead[i]
+      if looks[i].is_ground {
+        guess(&s, row, Frames.turned(back, looks[i].normal), looks[i].far, false)
+        continue
+      }
+      if i == 0 { for k in 0..4 { q.q[k] = down.q[k] } } else { Frames.quat_product(turns[i], down, &q) }
+      let look = look_for_ground(m, on.at, Frames.quat_turned(q, on.ahead), s.range)
+      s.grid[row][2] = low_byte(look.far.times(scale))
+      if look.is_ground { guess(&s, row, Frames.turned(back, look.normal), look.far, true) }
+    }
+  }
+  if (ways & .over_things) != .none { return }
+  let q = stack(Frames.Quat)
+  let by = s.range.over(n255)
+  let third = n0_33333334
+  for i in 0..5 {
+    let cell = around[i]
+    var way = on.ahead
+    if i != 0 {
+      let axis = if i < 3 then side else on.up
+      let angle = if i < 3 then pitch_spread else yaw_spread.times(third)
+      Frames.quat_around_unit(axis, if i == 2 or i == 3 then angle.negated() else angle, &q)
+      way = Frames.quat_turned(q, on.ahead)
+    }
+    let range = Singles.whole(s.grid[cell.row][cell.column]).times(by)
+    let look = look_for_things(bodies, which, things, self, on.at, way, range)
+    if look.of != no_one { s.grid[cell.row][cell.column] = low_byte(look.far.times(scale)) }
+    if i == 0 { s.blocker = look.of }
+  }
+}
+struct Cell { row: u32 in 0..rows column: u32 in 0..3 }
+const around: [Cell; 5] = [
+  Cell(row = 3, column = 1), Cell(row = 3, column = 0), Cell(row = 3, column = 2), Cell(row = 2, column = 1),
+  Cell(row = 4, column = 1),
+]
+
+// ---- Which way past it
+
+/// The sides that it can dodge to, clockwise from up, or 8 for none.
+export const no_side: u8 = 8
+export struct Way without == { side: u8 = no_side pitch: Singles.Single yaw: Singles.Single }
+
+// The freest row so far in a column, and the nearest one that is free enough.
+struct Best without == { row: i32 = 3 far: Singles.Single near: i32 = -1 near_far: Singles.Single }
+
+/// Picks the side to dodge to, if anything is too near ahead.
+export positional fn pick(s: Sense, d: &Sprays.Dice) -> Way {
+  let nowhere = Way(pitch = zero, yaw = zero)
+  if s.grid[3][1] == free or not far_of(s, 3, 1).less(s.clear) { return nowhere }
+  // The left and the right half, and in each the columns up, ahead and down.
+  let best = stack([[Best; 3]; 2])
+  for half_of in 0..2 {
+    for j in 0..3 {
+      let b = &best[half_of][j]
+      b.far = far_of(s, 3, j)
+      b.near_far = b.far
+      b.row = 3
+      b.near = -1
+      for i in 1..=3 {
+        let row: u32 in 0..rows = if half_of == 0 then 3 - i else 3 + i
+        let far = far_of(s, row, j)
+        if far.above(s.clear) and b.near < 0 {
+          b.near = i32(row)
+          b.near_far = far
+        }
+        if far.above(b.far) {
+          b.far = far
+          b.row = i32(row)
+        }
+      }
+    }
+  }
+  let p = stack(Pick(far = one.negated()))
+  if best[0][1].near >= 0 or best[1][1].near >= 0 or best[0][0].near >= 0 or best[1][0].near >= 0 {
+    weigh_near(&p, best[0][1], 0, false, &d)
+    weigh_near(&p, best[1][1], 0, true, &d)
+    weigh_near(&p, best[0][0], 1, true, &d)
+    weigh_near(&p, best[1][0], 1, true, &d)
+  } else {
+    weigh(&p, best[0][1].row, best[0][1].far, 0, false, &d)
+    weigh(&p, best[1][1].row, best[1][1].far, 0, true, &d)
+    weigh(&p, best[0][0].row, best[0][0].far, 1, true, &d)
+    weigh(&p, best[1][0].row, best[1][0].far, 1, true, &d)
+    // Down is the last choice.
+    if p.far.less(s.clear) {
+      weigh_near(&p, best[0][2], -1, false, &d)
+      weigh_near(&p, best[1][2], -1, true, &d)
+    }
+    if p.far.less(s.clear) {
+      weigh(&p, best[0][2].row, best[0][2].far, -1, true, &d)
+      weigh(&p, best[1][2].row, best[1][2].far, -1, true, &d)
+    }
+  }
+  return Way(
+    side = if p.rise == 0 then (if p.row < 3 then 6 else if p.row > 3 then 2 else no_side)
+        else if p.rise > 0 then (if p.row < 3 then 7 else if p.row > 3 then 1 else 0)
+        else (if p.row < 3 then 5 else if p.row > 3 then 3 else 4),
+    pitch = pitch_spread.times(Singles.whole(p.rise)),
+    yaw = yaw_spread.over(three).times(Singles.whole(p.row - 3)),
+  )
+}
+struct Pick without == { row: i32 in 0..=6 = 0 rise: i32 in -1..=1 = 0 far: Singles.Single }
+
+// Takes a way if it is freer. Of two equal ones chance takes one, where [draws] says so.
+positional fn weigh(p: &Pick, row: i32, far: Singles.Single, rise: i32 in -1..=1, draws: bool, d: &Sprays.Dice) {
+  if far.above(p.far) or (draws and far.same(p.far) and Sprays.next(&d) & 1 != 0) {
+    p.row = clamp(row, 0, 6)
+    p.far = far
+    p.rise = rise
+  }
+}
+positional fn weigh_near(p: &Pick, b: Best, rise: i32 in -1..=1, draws: bool, d: &Sprays.Dice) {
+  if b.near >= 0 { weigh(&p, b.near, b.near_far, rise, draws, &d) }
+}
+positional fn far_of(s: Sense, row: u32 in 0..rows, column: u32 in 0..3) -> Singles.Single {
+  return Singles.whole(s.grid[row][column]).over(n255).times(s.range)
+}
+
+// ---- The flight
+
+// Begins to dodge to a side, by [far] of its usual way.
+positional fn dodge(c: &Chase, on: Poses.Pose, w: Way, far: Singles.Single) {
+  c.dodges = true
+  c.last_side = w.side
+  c.dodge_side = w.side
+  c.others = 0
+  c.dodge_free = ahead_of(c)
+  if c.dodge_free.less(c.sense.clear) { c.dodge_speed = c.speed.over(three) }
+  c.dodge_left = n0_2
+  let up = stack(Frames.Quat)
+  Frames.quat_around_unit(Frames.cross(on.up, on.ahead), w.pitch, &up)
+  let round = stack(Frames.Quat)
+  Frames.quat_around_unit(on.up, w.yaw, &round)
+  let both = stack(Frames.Quat)
+  Frames.quat_product(round, up, &both)
+  c.goal = goal_ahead(c, on.at, Frames.quat_turned(both, on.ahead), far)
+  c.dodge_hold = c.sense.range.over(c.speed)
+}
+positional fn ahead_of(c: Chase) -> Singles.Single {
+  return Singles.whole(c.sense.grid[3][1]).times(c.sense.range.over(n255))
+}
+positional fn goal_ahead(c: Chase, at: Frames.Point, way: Frames.Point, far: Singles.Single) -> Frames.Point {
+  return at.sum(way.scaled(c.speed).scaled(far).scaled(c.slowness))
+}
+
+// Finds where to go from what it feels ahead.
+positional fn steer(c: &Chase, on: Poses.Pose, w: Way, prey_at: Frames.Point, time: Singles.Single) {
+  let little = c.slowness.times(n0_4)
+  c.turn_rate = c.most_turn
+  if w.side == no_side {
+    c.dodge_speed = zero
+    if not c.dodges {
+      c.goal = prey_at
+      return
+    }
+    c.dodge_hold = c.dodge_hold.minus(time)
+    if c.dodge_hold.above(zero) { c.goal = goal_ahead(c, on.at, on.ahead, little) } else { c.dodges = false }
+    return
+  }
+  if not c.dodges {
+    dodge(&c, on, w, little)
+    return
+  }
+  let far = ahead_of(c)
+  if w.side == c.dodge_side {
+    c.dodge_left = c.dodge_left.minus(time)
+    if c.dodge_left.at_most(zero) {
+      // It gets no freer, so it turns away harder.
+      let is_freer = far.above(c.dodge_free)
+      if not is_freer { c.turn_rate = n100 }
+      dodge(&c, on, w, if is_freer then little else c.slowness)
+    } else {
+      c.others = 0
+      c.last_side = c.dodge_side
+    }
+  } else if w.side == c.last_side {
+    sat(c.others += 1)
+    if c.others >= 20 or far.less(one) { dodge(&c, on, w, little) }
+  } else {
+    c.last_side = w.side
+    c.others = 1
+  }
+}
+
+positional fn inner(x: Singles.Single) -> Singles.Single {
+  let far = x.minus(four)
+  return if far.at_most(zero) then half else far
+}
+positional fn is_beside(at: Singles.Single, middle_at: Singles.Single, far: Singles.Single) -> bool {
+  return middle_at.minus(far).less(at) and middle_at.plus(far).above(at)
+}
+// Turns back to the middle of its area once it has left it, until it is well inside.
+positional fn stay(c: &Chase, at: Frames.Point) {
+  match c.area.kind {
+    everywhere { return }
+    ball {
+      let far = at.difference(c.area.at).length_of()
+      if c.returns { c.returns = not far.less(inner(c.area.size.x)) } else { c.returns = far.at_least(c.area.size.x) }
+    }
+    box {
+      let size = c.area.size
+      if c.returns {
+        c.returns = not (is_beside(at.x, c.centre.x, inner(size.x.times(half)))
+            and is_beside(at.y, c.centre.y, inner(size.y.times(half)))
+            and is_beside(at.z, c.centre.z, inner(size.z.times(half))))
+      } else {
+        c.returns = not Poses.is_in_box(at, c.area.at, size, false)
+      }
+    }
+  }
+  if c.returns { c.goal = c.centre }
+}
+
+// How fast it wants to go for the sake of the player, or 0, and how much faster it turns.
+positional fn follow(c: &Chase, on: Poses.Pose, prey: Prey, time: Singles.Single) -> Singles.Single {
+  if c.close_left.above(zero) {
+    c.close_left = c.close_left.minus(time)
+    if c.close_left.less(zero) { c.close_left = zero }
+  }
+  if not prey.is_there {
+    c.chase_speed = zero
+    return one
+  }
+  let to = prey.at.difference(on.at)
+  let far = to.length_of()
+  if not Frames.dot(to, on.ahead).at_least(zero) {
+    c.chase_speed = zero
+    return c.behind_turn
+  }
+  let most = c.usual_speed.plus(one)
+  let was_close = c.close_left.above(zero)
+  let least = if was_close and not prey.is_watched then four.plus(c.slowness) else three
+  var near = c.sense.range.plus(n0_1)
+  if near.less(least) { near = least }
+  if far.at_most(near) {
+    c.chase_speed = prey.way.length_of()
+    if not prey.is_watched {
+      if was_close {
+        c.chase_speed = c.chase_speed.minus(c.chase_speed.over(n0_075))
+      } else {
+        c.close_left = two.plus(c.slowness)
+      }
+    }
+    if most.less(c.chase_speed) { c.chase_speed = most }
+  } else if far.at_least(n18) {
+    c.chase_speed = most
+  } else if prey.is_watched or c.close_left.same(zero) {
+    c.chase_speed = zero
+  } else {
+    c.close_left = zero
+  }
+  return one
+}
+
+positional fn set_goal(c: &Chase, to: Singles.Single, slower: Singles.Single) {
+  c.speed_goal = if to.less(one) then one else to
+  let long = if c.speed_goal.above(c.speed) then two else slower
+  c.speed_left = long.times(c.slowness).times(half)
+  c.speed_rate = c.speed_goal.minus(c.speed).over(c.speed_left)
+}
+positional fn change_speed(c: &Chase, time: Singles.Single) {
+  if not c.speed.same(c.speed_goal) {
+    c.speed_left = c.speed_left.minus(time)
+    c.speed = if c.speed_left.above(zero) then c.speed.plus(c.speed_rate.times(time)) else c.speed_goal
+    return
+  }
+  let has_chase = not c.chase_speed.same(zero)
+  let has_dodge = not c.dodge_speed.same(zero)
+  let to = if has_dodge and (not has_chase or c.dodge_speed.above(c.chase_speed)) then c.dodge_speed
+      else if has_chase then c.chase_speed else zero
+  if not to.same(zero) {
+    set_goal(&c, to, one)
+  } else if not c.speed_goal.same(c.usual_speed) {
+    set_goal(&c, c.usual_speed, n1_8)
+  }
+}
+
+positional fn turn_both(on: &Poses.Pose, by: Frames.Quat) {
+  on.ahead = Frames.quat_turned(by, on.ahead)
+  on.up = Frames.quat_turned(by, on.up)
+}
+positional fn turn_to_goal(c: &Chase, on: &Poses.Pose, d: &Sprays.Dice, faster: Singles.Single, time: Singles.Single) {
+  let to = c.goal.difference(on.at)
+  let far = to.length_of()
+  if far.same(zero) { return }
+  let way = Frames.unit(to)
+  let q = stack(Frames.Quat)
+  let angle = Frames.arc_cosine(Frames.dot(way, on.ahead)).times(radian)
+  if not angle.same(zero) {
+    let most = c.turn_rate.times(faster).times(time)
+    Frames.quat_around(Frames.cross(on.ahead, way), if most.less(angle) then most else angle, &q)
+    turn_both(&on, q)
+    Poses.straighten_clean(&on)
+    c.straight = zero
+  } else {
+    // It flies straight and yet gets no nearer, so it turns a little to somewhere.
+    c.straight = c.straight.plus(time)
+    if far.above(c.last_far) and c.straight.above(half) {
+      let by = Singles.whole((Sprays.next(&d) & 127) - 64).over(n64.over(c.turn_rate.times(time)))
+      Frames.quat_around_unit(on.up, by, &q)
+      turn_both(&on, q)
+      Poses.straighten_clean(&on)
+    }
+  }
+  c.last_far = far
+}
+
+// Rolls until its wings are level.
+positional fn roll_level(c: Chase, on: &Poses.Pose, time: Singles.Single) {
+  let side = Frames.cross(on.up, on.ahead)
+  let level = Frames.cross(Frames.Point(x = zero, y = one, z = zero), on.ahead)
+  let long = level.length_of()
+  if not long.above(n0_000001) { return }
+  let up = Frames.unit(Frames.cross(on.ahead, Frames.shared(level, long)))
+  var angle = Frames.arc_sine(Frames.dot(side, up)).negated().times(radian)
+  let most = c.turn_rate.times(time)
+  if angle.size_of().above(most) { angle = if angle.less(zero) then most.negated() else most }
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(on.ahead, angle, &q)
+  on.up = Frames.quat_turned(q, on.up)
+}
+
+/// Goes on for [time] seconds, and gives where [on] is then and in [way] how it moves. [self] is who chases.
+export positional fn go(
+  c: &Chase,
+  on: &Poses.Pose,
+  way: &Frames.Point,
+  self: u16,
+  prey: Prey,
+  m: Grounds.Map,
+  bodies: [Hulls.Body],
+  which: [u8],
+  things: [Thing],
+  ways: Paths.Ways,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+) {
+  c.did = .none
+  c.struck = no_one
+  feel(&c.sense, on, self, m, bodies, which, things, ways)
+  let side = pick(c.sense, &d)
+  steer(&c, on, side, if prey.is_there then prey.at else c.centre, time)
+  let ground = Grounds.height_at(m, on.at.x, on.at.z, &stack(Grounds.Hit))
+  if on.at.y.plus(half).at_least(ground) {
+    c.goal = Frames.Point(x = on.at.x, y = ground.minus(n10), z = on.at.z)
+    c.turn_rate = n100
+  }
+  stay(&c, on.at)
+  let faster = follow(&c, on, prey, time)
+  change_speed(&c, time)
+  turn_to_goal(&c, &on, &d, faster, time)
+  way = on.ahead.scaled(c.speed)
+  on.at = on.at.sum(way.scaled(time))
+  roll_level(c, &on, time)
+
+  if ground.at_most(on.at.y) {
+    c.did = .crashed
+  } else if c.sense.grid[3][1] == 0 and c.sense.blocker != no_one {
+    c.did = .crashed
+    for i in 0..min(length(which), length(things)) {
+      if things[i].id != c.sense.blocker or which[i] >= length(bodies) { continue }
+      let more = three.minus(bodies[which[i]].wide)
+      if more.above(zero) {
+        c.struck = things[i].id
+        c.harm = u16(u32(more.times(n66_666664).cut() & 0xFFFF))
+      }
+      break
+    }
+  }
+}

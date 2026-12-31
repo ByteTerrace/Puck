@@ -1,0 +1,1249 @@
+/// What flies about when something blows up, falls into water or meets the ground: blasts, smoke, debris, rings, embers,
+/// dark spots on the ground, trails and lamps. Each of them is an actor, and it is one of these three for each: what
+/// begins it, [update], and [draw], where some of them go on as well. The original has this in `explosions.c`,
+/// `debris_fx.c`, `ground_fx.c`, `water_spray.c`, `shockwave_fx.c`, `sfx_spawners.c` and `particles.c`.
+module Blasts
+import Actors
+import Crafts
+import Doubles
+import Frames
+import Grounds
+import Lights
+import Poses
+import Shadows
+import Shines
+import Singles
+import Sprays
+import Stages
+import Waves
+
+// Numbers that the original writes out.
+const n2_5: Singles.Single = Singles.of("2.5")
+const n0_00390625: Singles.Single = Singles.of("0.00390625")
+const n0_875: Singles.Single = Singles.of("0.875")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n0_85: Singles.Single = Singles.of("0.85")
+const n20: Singles.Single = Singles.of("20")
+const n512: Singles.Single = Singles.of("512")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n8: Singles.Single = Singles.of("8")
+const n5: Singles.Single = Singles.of("5")
+const n10: Singles.Single = Singles.of("10")
+const n3: Singles.Single = Singles.of("3")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_125: Singles.Single = Singles.of("0.125")
+const n6: Singles.Single = Singles.of("6")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n4: Singles.Single = Singles.of("4")
+const less0_0001: Singles.Single = Singles.of("-0.0001")
+const n4_5: Singles.Single = Singles.of("4.5")
+const n0_025: Singles.Single = Singles.of("0.025")
+const n60: Singles.Single = Singles.of("60")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_173648: Singles.Single = Singles.of("0.173648")
+const n120: Singles.Single = Singles.of("120")
+const n0_0005: Singles.Single = Singles.of("0.0005")
+const n360: Singles.Single = Singles.of("360")
+const n0_040000003: Singles.Single = Singles.of("0.040000003")
+const n0_01: Singles.Single = Singles.of("0.01")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n2_2: Singles.Single = Singles.of("2.2")
+const n0_015625: Singles.Single = Singles.of("0.015625")
+const n1_6: Singles.Single = Singles.of("1.6")
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n0_001: Singles.Single = Singles.of("0.001")
+const n7: Singles.Single = Singles.of("7")
+const n1280: Singles.Single = Singles.of("1280")
+const n0_18: Singles.Single = Singles.of("0.18")
+const less1: Singles.Single = Singles.of("-1")
+const n45: Singles.Single = Singles.of("45")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n900: Singles.Single = Singles.of("900")
+const n12: Singles.Single = Singles.of("12")
+const n106_666664: Singles.Single = Singles.of("106.666664")
+const n640: Singles.Single = Singles.of("640")
+const n1_3: Singles.Single = Singles.of("1.3")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n320: Singles.Single = Singles.of("320")
+const n18: Singles.Single = Singles.of("18")
+const n0_08: Singles.Single = Singles.of("0.08")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n0_37: Singles.Single = Singles.of("0.37")
+const n0_15: Singles.Single = Singles.of("0.15")
+const n30: Singles.Single = Singles.of("30")
+const n1_3333334: Singles.Single = Singles.of("1.3333334")
+const n64: Singles.Single = Singles.of("64")
+const less0_5: Singles.Single = Singles.of("-0.5")
+const less100: Singles.Single = Singles.of("-100")
+const n160: Singles.Single = Singles.of("160")
+const n0_13333334: Singles.Single = Singles.of("0.13333334")
+const n100: Singles.Single = Singles.of("100")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const quarter: Singles.Single = Singles.of("0.25")
+const by_256: Singles.Single = Singles.of("256")
+const full: Singles.Single = Singles.of("255")
+const pi: Singles.Single = Singles.of("3.1415927")
+const nothing = Actors.nothing
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+const plain: Frames.Point = Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one)
+const down: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.one, z = Singles.zero)
+const ahead: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.one)
+const most = Actors.actors_most
+
+// ---- The sheets that grains read their pictures and colours from
+
+/// The pictures of dust, smoke and drops, those of a blast, and those of two kinds of flashes.
+export const picture_grains: u32 = 0
+export const picture_blast: u32 = 64
+export const picture_between: u32 = 96                // Between two of the last ones.
+export const picture_flash: u32 = 128
+export const picture_spark: u32 = 136
+export const picture_puff: u32 = 144
+export const picture_bomb: u32 = 145
+/// The colours of the grains, 16 for each kind, then those of the ground and of the water.
+export const ink_grains: u32 = 0
+export const ink_dust: u32 = 128
+export const ink_water: u32 = 144
+
+const blast_pictures: u8 = 20
+// The levels that this has to know.
+const gerrard: u32 = 4
+const sullust: u32 = 13
+
+positional fn ink(red: u32, green: u32, blue: u32) -> u32 { return red | (green << 8) | (blue << 16) | 0xFF000000 }
+const white: u32 = 0xFFFFFFFF
+
+positional fn at_most_word(x: Singles.Single) -> u16 { return u16(x.cut() & 0xFFFF) }
+positional fn byte(x: Singles.Single) -> u32 { return u32(x.cut() & 255) }
+positional fn negated(v: Frames.Point) -> Frames.Point {
+  return Frames.Point(x = v.x.negated(), y = v.y.negated(), z = v.z.negated())
+}
+
+// ---- Pictures in the air
+
+positional fn part_of_255(s: &Stages.Stage) -> Singles.Single {
+  return Singles.whole(Stages.throw(&s) & 0xFF).over(full)
+}
+positional fn spark(s: &Stages.Stage, kind: Actors.Kind, at: Frames.Point) -> u32 in 0..most? {
+  let slot = Stages.make(&s, kind, .small, 10) else { return none }
+  s.sparks[slot] = Stages.Spark(
+    at = at, size = zero, growth = zero, high = zero, frame = zero, age = zero, clear = full,
+    look = u16(Stages.throw(&s) & 0x1C00),
+  )
+  return slot
+}
+
+/// A blast of a certain size.
+export positional fn explode(s: &Stages.Stage, at: Frames.Point, size: Singles.Single) {
+  let slot = spark(&s, .blast, at) else { return }
+  s.sparks[slot].size = part_of_255(&s).plus(n2_5).times(size.times(quarter))
+  Stages.join(&s, slot, .others)
+}
+
+positional fn flash_with(s: &Stages.Stage, at: Frames.Point, from: Singles.Single, to: Singles.Single, is_second: bool, colour: u32) {
+  let slot = spark(&s, .flash, at) else { return }
+  let k = &s.sparks[slot]
+  k.is_second = is_second
+  k.size = Stages.beyond(&s, n0_00390625, "0.625").times(from)
+  k.growth = to.times(n0_875).minus(k.size)
+  k.ink = colour
+  Stages.join(&s, slot, .others)
+}
+/// A flash that grows from one size to another.
+export positional fn flash(s: &Stages.Stage, at: Frames.Point, from: Singles.Single, to: Singles.Single, colour: u32) {
+  flash_with(&s, at, from, to, true, colour)
+}
+export positional fn flash_small(s: &Stages.Stage, at: Frames.Point, size: Singles.Single) {
+  flash_with(&s, at, size.times(n0_4), size.times(n0_85), false, white)
+}
+
+/// A puff of smoke, of a certain size and colour.
+export positional fn puff(s: &Stages.Stage, at: Frames.Point, size: Singles.Single, colour: u32) {
+  let slot = spark(&s, .puff, at) else { return }
+  s.sparks[slot].clear = Singles.whole(i32(colour >> 24))
+  s.sparks[slot].ink = colour
+  s.sparks[slot].size = part_of_255(&s).plus(n2_5).times(size.times(quarter))
+  Stages.join(&s, slot, .others)
+}
+
+positional fn fade_to(k: &Stages.Spark) { k.ink = (k.ink & 0xFFFFFF) | (byte(k.clear) << 24) }
+
+positional fn pass_spark(s: &Stages.Stage, slot: u32 in 0..most, kind: Actors.Kind) -> bool {
+  let k = &s.sparks[slot]
+  let time = s.time
+  let twenty: Singles.Single = n20
+  if kind == .blast {
+    k.frame = k.frame.plus(time.times(twenty))
+    return k.frame.cut() < blast_pictures
+  }
+  k.age = k.age.plus(time)
+  let fades: Singles.Single = n512
+  if kind == .puff {
+    k.size = k.size.times(n1_1)
+    k.clear = k.clear.minus(time.times(fades))
+    k.at.y = k.at.y.minus(time)
+    if not k.clear.above(zero) { return false }
+    fade_to(&k)
+    return true
+  }
+  if not k.is_second {
+    k.frame = k.frame.plus(time.times(twenty))
+    k.size = k.size.plus(k.growth.times(time))
+    if not k.age.at_least(half) { return true }
+    k.clear = k.clear.minus(time.times(fades))
+    if not k.clear.above(zero) { return false }
+    fade_to(&k)
+    return true
+  }
+  k.frame = two.times(k.age.times(n8))
+  k.clear = full.minus(two.times(k.age.times(full)))
+  k.size = k.size.plus(two.times(k.growth.times(time)))
+  if not k.age.at_most(half) { return false }
+  fade_to(&k)
+  return true
+}
+
+/// Which picture of the sheet such an actor shows.
+export positional fn picture_of(k: Stages.Spark, kind: Actors.Kind) -> u32 {
+  let n = u32(max(k.frame.cut(), 0))
+  if kind == .puff { return picture_puff }
+  if kind == .flash { return if k.is_second then picture_spark + n % 8 else picture_flash + n % 6 }
+  let first = min(n, 19)
+  let is_between = first < 19 and k.frame.minus(Singles.whole(i32(first))).above(half)
+  return if is_between then picture_between + first else picture_blast + first
+}
+
+// ---- What sends out grains
+
+// One with what the game gives it if nothing else is said. The caller changes that, for nothing goes on before the
+// next tick.
+positional fn spray(s: &Stages.Stage, at: Frames.Point) -> u32 in 0..most? {
+  let slot = Stages.make(&s, .spray, .own, 15) else { return none }
+  let p = &s.sprays[slot]
+  p.radius = n5
+  p.at = at
+  p.speed = nowhere
+  p.speed_varies = zero
+  p.ahead = ahead
+  p.side = Frames.Point(x = one, y = zero, z = zero)
+  p.wide = zero
+  p.spread_ahead = 0
+  p.spread_side = 0
+  p.rate = n10
+  p.rate_varies = zero
+  p.rate_falls = zero
+  p.life = two
+  p.life_varies = zero
+  p.drag = zero
+  p.pictures = picture_grains
+  p.colours = ink_grains
+  p.picture_count = 0
+  p.colour_count = 0
+  p.picture_speed = 0
+  p.size_first = 12
+  p.size_last = 0
+  p.most = 0
+  p.ways = .see_through
+  Sprays.begin(&p)
+  Stages.join(&s, slot, .others)
+  return slot
+}
+/// Has a spray hang on an actor, so far from its middle. Its grains get a part of how fast that moves.
+export positional fn hang(s: &Stages.Stage, slot: u32 in 0..most, on: u16, at: Frames.Point, follows: Singles.Single) {
+  if on == nothing { return }
+  if s.belongs[slot].follows == nothing { Stages.follow(&s, slot, on) }
+  s.sprays[slot].hangs = s.belongs[slot].follows != nothing
+  s.sprays[slot].hangs_at = at
+  s.sprays[slot].follows = follows
+}
+positional fn push(s: &Stages.Stage, slot: u32 in 0..most, by: Singles.Single) {
+  let p = &s.sprays[slot]
+  p.forces[0].pull = Frames.Point(x = zero, y = by, z = zero)
+  p.forces[0].is_point = false
+  p.force_count = 1
+}
+positional fn sizes(p: &Sprays.Spray, first: Singles.Single, last: Singles.Single) {
+  p.size_first = at_most_word(first.times(by_256).plus(one))
+  p.size_last = at_most_word(last.times(by_256).plus(one))
+}
+positional fn once_and_a_half(x: Singles.Single) -> Singles.Single { return x.times(n3).times(half) }
+positional fn number_of(s: Stages.Stage, slot: u32 in 0..most) -> u16 { return s.pool.actors[slot].id }
+
+/// The smoke that a piece of debris leaves behind. Without a flame it lives for [life], and with a [life] below 0 that
+/// long and burns.
+export positional fn smoke_behind(
+  s: &Stages.Stage, on: u16, at: Poses.Pose, life: Singles.Single, rate: Singles.Single, size: Singles.Single,
+) -> u16 {
+  let slot = spray(&s, at.at) else { return nothing }
+  let p = &s.sprays[slot]
+  p.ahead = at.ahead
+  p.side = Frames.cross(at.ahead, at.up)
+  p.pictures = picture_blast
+  p.life = life
+  p.rate = rate
+  p.drag = n0_8
+  if life.less(zero) {
+    p.life = life.negated()
+    p.picture_count = blast_pictures
+    p.ways = .see_through | .any_side
+  } else {
+    p.picture_count = 11
+    p.picture_speed = 0x1E00
+    p.colours = ink_grains + 16
+    p.colour_count = 16
+    p.ways = .see_through | .any_side | .stops
+  }
+  p.size_first = at_most_word(size.times(n0_125).times(by_256))
+  p.size_last = at_most_word(size.over(n6).times(by_256))
+  hang(&s, slot, on, nowhere, zero)
+  return number_of(s, slot)
+}
+
+// Smoke that rises.
+positional fn rising(
+  s: &Stages.Stage, at: Frames.Point, on: u16, high: Singles.Single, size: Singles.Single, rate: Singles.Single, count: Singles.Single,
+) -> u32 in 0..most? {
+  let slot = spray(&s, at) else { return none }
+  let p = &s.sprays[slot]
+  p.wide = high.times(n0_1).times(quarter)
+  p.rate = high.times(n4)
+  p.life = high.over(rate)
+  p.drag = n0_8
+  sizes(&p, size.times(half), once_and_a_half(size))
+  p.most = at_most_word(p.rate.times(count))
+  return slot
+}
+/// A cloud of dust that rises, from a thing if [on] is one.
+export positional fn cloud(
+  s: &Stages.Stage, at: Frames.Point, on: u16, high: Singles.Single, size: Singles.Single, rate: Singles.Single, count: Singles.Single,
+) -> u16 {
+  let slot = rising(&s, at, on, high, size, rate, count) else { return nothing }
+  let p = &s.sprays[slot]
+  p.speed.y = rate.negated()
+  p.pictures = picture_grains + 12
+  p.picture_count = 2
+  p.colour_count = 16
+  p.ways = .see_through | .turns
+  hang(&s, slot, on, nowhere, zero)
+  return number_of(s, slot)
+}
+/// Fire and smoke behind a thing that burns.
+export positional fn burn(
+  s: &Stages.Stage, at: Frames.Point, on: u16, high: Singles.Single, size: Singles.Single, rate: Singles.Single, count: Singles.Single,
+) -> u16 {
+  if on == nothing { return nothing }
+  let slot = rising(&s, at, on, high, size, if rate.same(zero) then one else rate, count) else { return nothing }
+  let p = &s.sprays[slot]
+  p.speed.y = less0_0001
+  p.pictures = picture_blast
+  p.picture_count = blast_pictures
+  p.picture_speed = 0x1400
+  p.ways = .see_through | .turns | .any_side | .stops
+  hang(&s, slot, on, nowhere, zero)
+  return number_of(s, slot)
+}
+
+positional fn drop_ink(s: Stages.Stage) -> u32 in 0..Sprays.sheets_most { return if s.level == gerrard then ink_grains + 48 else ink_grains + 32 }
+/// Drops that fly up.
+export positional fn drops(s: &Stages.Stage, at: Frames.Point, size: Singles.Single, speed: Singles.Single) {
+  let slot = spray(&s, at) else { return }
+  let p = &s.sprays[slot]
+  let wide = size.times(Stages.far_from_eye(s, at).over(n4_5))
+  p.speed.y = speed.negated()
+  p.wide = n0_025
+  p.spread_ahead = 30
+  p.spread_side = 30
+  p.rate = n60
+  p.life = half
+  p.drag = n0_05
+  p.pictures = picture_grains + 14
+  p.picture_count = 1
+  p.colours = drop_ink(s)
+  p.colour_count = 16
+  sizes(&p, wide.times(half), once_and_a_half(wide))
+  p.most = 20
+  p.ways = .see_through | .turns
+  push(&s, slot, two)
+}
+/// Drops from a thing that skims the water, or dust in the colours that begin at [colours].
+export positional fn drops_from(
+  s: &Stages.Stage, on: u16, at: Frames.Point, offset: Frames.Point, size: Singles.Single, speed: Singles.Single, colours: u32 in 0..Sprays.sheets_most?,
+) {
+  let slot = spray(&s, at) else { return }
+  let p = &s.sprays[slot]
+  p.speed.y = speed.negated()
+  p.wide = n0_025
+  p.spread_ahead = 30
+  p.spread_side = 30
+  p.life = half
+  p.drag = n0_05
+  p.pictures = picture_grains + 14
+  p.picture_count = 1
+  p.colours = colours else drop_ink(s)
+  p.colour_count = 16
+  sizes(&p, size.times(half), once_and_a_half(size))
+  p.most = 5
+  p.ways = .see_through | .turns
+  push(&s, slot, two)
+  hang(&s, slot, on, offset, zero)
+}
+/// Sparks to all sides, if the camera looks that way.
+export positional fn sparks(s: &Stages.Stage, at: Frames.Point, size: Singles.Single, speed: Singles.Single) {
+  let by = at.difference(Stages.eye_at(s))
+  let far = by.length_of()
+  if not far.above(zero) or not Frames.dot(Stages.eye_ahead(s), by).over(far).above(n0_173648) { return }
+  let count = if far.above(n6) then max(n120.over(far).cut(), 1) else 20
+  let slot = spray(&s, at) else { return }
+  let p = &s.sprays[slot]
+  let wide = far.over(n4_5).times(size)
+  p.speed.y = speed.negated()
+  p.wide = n0_025
+  p.spread_ahead = 360
+  p.spread_side = 360
+  p.rate = n120
+  p.life = one
+  p.pictures = picture_grains + 15
+  p.picture_count = 1
+  p.colours = ink_grains + 64
+  p.colour_count = 16
+  sizes(&p, once_and_a_half(wide), wide.times(n0_0005))
+  p.most = u16(count & 0xFFFF)
+  p.ways = .see_through | .turns | .any_side
+  push(&s, slot, half)
+}
+
+// ---- Debris
+
+const debris_name: [u8; 7] = "debris1"
+
+/// Throws a piece of debris from [at]. [size] is how large it is, below 0 for one that is only fire. Its smoke lasts for
+/// [life], and [rate] puffs of it come in a second.
+export positional fn debris(
+  s: &Stages.Stage, at: Frames.Point, way: Frames.Point, rate: Singles.Single, size: Singles.Single, life: Singles.Single,
+) {
+  let slot = Stages.make(&s, .chunk, .small, 15) else { return }
+  let a = &s.pool.actors[slot]
+  let c = &s.chunks[slot]
+  a.has_pose = true
+  a.way = way
+  a.on.at = at
+  a.on.up = down
+  a.on.ahead = Frames.Point(x = way.x, y = way.y, z = zero)
+  let turn: Singles.Single = n360
+  if way.x.same(zero) {
+    a.on.ahead = ahead
+    c.spin = turn
+  } else {
+    c.spin = a.on.ahead.length_of().times(turn)
+    a.on.ahead = a.on.ahead.unit()
+  }
+  c.axis = Frames.Point(x = way.z.negated(), y = zero, z = way.x)
+  if c.axis.x.same(zero) and c.axis.z.same(zero) { c.axis.x = one }
+  c.axis = c.axis.unit()
+  c.gravity = n4
+  c.drag = zero
+  c.bounce = half
+  c.life = two
+  c.age = zero
+  c.scale = size.times(n0_05)
+  var smokes = size
+  let is_fire = c.scale.less(zero) or Stages.throw(&s) & 3 == 0
+  if is_fire {
+    if c.scale.less(zero) { smokes = size.negated() }
+    c.gravity = zero
+    c.drag = n0_8
+    c.life = c.life.times(half)
+  }
+  c.has_model = not is_fire
+  if not is_fire { let _ = Stages.dress(&s, slot, debris_name) }
+  // A shot goes through it all the same.
+  a.has_body = false
+  Stages.join(&s, slot, .others)
+  let _ = smoke_behind(&s, number_of(s, slot), a.on, if is_fire then life.negated() else life, rate, smokes)
+}
+
+positional fn bounced(way: Frames.Point, normal: Frames.Point, by: Singles.Single, long: Singles.Single) -> Frames.Point {
+  return Frames.Point(
+    x = way.x.minus(by.times(normal.x)).times(long),
+    y = way.y.minus(by.times(normal.y)).times(long),
+    z = way.z.minus(by.times(normal.z)).times(long),
+  )
+}
+
+positional fn pass_chunk(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let a = &s.pool.actors[slot]
+  let c = &s.chunks[slot]
+  let time = s.time
+  if c.life.at_least(zero) {
+    c.life = c.life.minus(time)
+    if c.life.less(zero) { return false }
+  }
+  c.age = c.age.plus(time)
+  let hit = stack(Grounds.Hit)
+  if Grounds.height_at(s.ground, a.on.at.x, a.on.at.z, &hit).less(a.on.at.y) {
+    if Stages.is_wet(s, a.on.at) {
+      let _ = meet_ground(&s, a.on.at, a.on.ahead, nothing)
+      c.life = zero
+      return true
+    }
+    var long = a.way.length_of()
+    let way = a.way.shared(long)
+    let by = two.times(Frames.dot(way, hit.normal))
+    if by.above(zero) {
+      if c.age.less(quarter) and a.way.x.times(a.way.x).plus(a.way.z.times(a.way.z)).less(n0_040000003) { long = zero }
+      c.age = zero
+      long = long.times(c.bounce)
+      if long.less(n0_01) {
+        a.way = nowhere
+      } else {
+        if c.life.less(zero) {
+          c.life = c.life.plus(one)
+          if c.life.at_least(zero) {
+            c.life = zero
+            return true
+          }
+        }
+        a.way = bounced(way, hit.normal, by, long)
+      }
+    }
+  }
+  a.on.at = Frames.reached(a.on.at, time, a.way)
+  a.way.y = a.way.y.plus(c.gravity.times(time))
+  a.way = a.way.difference(a.way.scaled(c.drag).scaled(time))
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(c.axis, c.spin.times(time), &q)
+  a.on.ahead = Frames.quat_turned(q, a.on.ahead)
+  a.on.up = Frames.quat_turned(q, a.on.up)
+  a.on.straighten()
+  return true
+}
+
+// ---- Rings and splashes
+
+/// The models of the rings.
+export enum Ring: u8 { wave = 0 second = 1 fire = 2 flash = 3 }
+// A ring that grows from one size to another, stretched by [scale].
+positional fn ring_on(
+  s: &Stages.Stage, kind: Ring, comes_back: bool, on: Poses.Pose, scale: Frames.Point, from: Singles.Single, to: Singles.Single, life: Singles.Single,
+) {
+  let slot = Stages.make(&s, .ring, .small, 15) else { return }
+  let r = &s.rings[slot]
+  r.on = on
+  r.scale = scale
+  r.comes_back = comes_back
+  Shines.begin_ring(&r, from, to, life)
+  s.ring_kinds[slot] = u8(kind)
+  s.pool.actors[slot].has_pose = true
+  s.pool.actors[slot].on = on
+  s.pool.actors[slot].way = scale
+  Stages.join(&s, slot, .others)
+}
+/// A ring around [up] or, without that, around the way down.
+export positional fn ring(
+  s: &Stages.Stage, kind: Ring, comes_back: bool, at: Frames.Point, up: Frames.Point?, from: Singles.Single, to: Singles.Single, high: Singles.Single, life: Singles.Single,
+) {
+  let on = stack(Poses.Pose)
+  let way = up else down
+  on.at = at
+  on.up = way
+  on.ahead = plain.difference(way)
+  on.straighten()
+  ring_on(&s, kind, comes_back, on, Frames.Point(x = one, y = high, z = one), from, to, life)
+}
+
+/// A ring around something that stands in the level: how far it spreads each way comes from its model.
+export positional fn ring_around(s: &Stages.Stage, kind: Ring, slot: u32 in 0..most, on: Poses.Pose, from: Singles.Single, to: Singles.Single, life: Singles.Single) {
+  ring_on(&s, kind, false, on, Stages.size_of(s, slot), from, to, life)
+}
+
+positional fn splash(s: &Stages.Stage, shape: Stages.Shape, at: Frames.Point, size: Frames.Point, first: u8) -> u32 in 0..most? {
+  let slot = Stages.make(&s, .splash, .small, first) else { return none }
+  let w = &s.splashes[slot]
+  w = Stages.Splash(
+    shape = shape, on = Poses.Pose(at = at, ahead = ahead, up = down), size = size, age = zero, high = zero, arc = zero,
+    arc_speed = zero, strength = zero, growth = zero, rate = zero,
+  )
+  return slot
+}
+positional fn grows(w: &Stages.Splash, to: Singles.Single, life: Singles.Single) {
+  w.growth = to.minus(w.size.x)
+  w.rate = one.over(life)
+}
+/// Water that rises to a height and falls back, or something else of that colour.
+export positional fn column(
+  s: &Stages.Stage, shape: Stages.Shape, at: Frames.Point, colour: u32, from: Singles.Single, to: Singles.Single, high: Singles.Single, top: Singles.Single, life: Singles.Single,
+) {
+  let slot = splash(&s, shape, at, Frames.Point(x = from, y = high, z = from), 15) else { return }
+  let w = &s.splashes[slot]
+  grows(&w, to, life)
+  if shape == .column { w.ink = colour }
+  if shape != .ring {
+    w.high = top
+    w.arc = Frames.arc_sine(high.over(top))
+    w.arc_speed = pi.minus(w.arc)
+    w.strength = w.size.x.plus(w.growth)
+  }
+  Stages.join(&s, slot, .others)
+}
+/// Something falls into the water.
+export positional fn splash_at(
+  s: &Stages.Stage, at: Frames.Point, from: Singles.Single, to: Singles.Single, high: Singles.Single, top: Singles.Single, life: Singles.Single,
+) {
+  column(&s, .splash, at, white, from, to, high, top, life)
+  drops(&s, at, to.times(n0_75), top.times(n0_4))
+  ring(&s, .wave, false, on_waves(s, at), none, from.times(n0_3), to.times(arc_scale), one, life.times(n2_2))
+}
+positional fn on_waves(s: Stages.Stage, at: Frames.Point) -> Frames.Point {
+  return Frames.Point(x = at.x, y = at.y.minus(s.sea.high).minus(n0_05), z = at.z)
+}
+/// The spray around a thing that stands in the water or goes through it.
+export positional fn foam(s: &Stages.Stage, on: u16, size: Frames.Point) -> u16 {
+  let of = Stages.slot_of(s, on) else { return nothing }
+  let slot = splash(&s, .hangs, s.pool.actors[of].on.at, size, wrap(s.pool.actors[of].first + 1)) else { return nothing }
+  let w = &s.splashes[slot]
+  w.on = s.pool.actors[of].on
+  w.on.at.y = Stages.height(s, w.on.at.x, w.on.at.z)
+  Stages.follow(&s, slot, on)
+  s.ties[slot].of = on
+  w.arc = Stages.beyond(&s, n0_015625, "0")
+  w.arc_speed = w.size.y
+  w.high = Stages.beyond(&s, n0_015625, "0")
+  w.is_wet = true
+  w.strength = one
+  Stages.join(&s, slot, .others)
+  return number_of(s, slot)
+}
+
+positional fn swing(x: Singles.Single) -> Singles.Single { return Waves.sine(two.times(x.times(pi))).plus(one).times(half) }
+
+positional fn pass_splash(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let w = &s.splashes[slot]
+  let time = s.time
+  if w.shape == .hangs {
+    let id = Stages.followed(s, slot)
+    let of = Stages.slot_of(s, id) else { return false }
+    w.on.at = s.pool.actors[of].on.at
+    w.on.ahead = ahead
+    w.on.up = down
+    w.on.at.y = Stages.height(s, w.on.at.x, w.on.at.z)
+    w.is_wet = Grounds.is_wet(s.ground, w.on.at.x, w.on.at.z)
+    if w.is_wet {
+      w.strength = w.strength.plus(time)
+      if w.strength.above(one) { w.strength = one }
+    } else {
+      w.strength = w.strength.minus(two.times(time))
+      if w.strength.at_most(zero) { w.strength = zero }
+    }
+    w.arc = w.arc.plus(time)
+    if w.arc.at_least(one) { w.arc = w.arc.minus(one) }
+    w.high = w.high.plus(time.times(n1_6))
+    if w.high.at_least(one) { w.high = w.high.minus(one) }
+    w.size.y = w.arc_speed.plus(swing(w.arc).times(two.times(swing(w.high))))
+    if w.size.y.at_most(zero) { w.size.y = n0_0001 }
+    return true
+  }
+  w.age = w.age.plus(w.rate.times(time))
+  if not w.age.less(one) { return false }
+  let by = w.growth.times(w.rate).times(time)
+  w.size.x = w.size.x.plus(by)
+  w.size.z = w.size.z.plus(by)
+  w.ink = (w.ink & 0xFFFFFF) | (byte(full.minus(w.age.times(full))) << 24)
+  if w.shape == .ring { return true }
+  w.arc = w.arc.plus(w.arc_speed.times(w.rate).times(time))
+  w.size.y = Waves.sine(w.arc).times(w.high)
+  if w.size.y.at_most(zero) { w.size.y = n0_01 }
+  if w.shape == .splash and not w.is_wet and w.age.above(n0_4) {
+    w.is_wet = true
+    let to = w.strength.times(arc_scale)
+    ring(&s, .wave, false, on_waves(s, w.on.at), none, n0_01, to, one, one.over(w.rate).times(n2_2))
+  }
+  return true
+}
+
+// ---- Embers
+
+positional fn ember(s: &Stages.Stage, at: Frames.Point, size: Singles.Single, colour: u32, splash_colour: u32) {
+  let slot = Stages.make(&s, .ember, .small, 10) else { return }
+  let e = &s.embers[slot]
+  e = Stages.Ember(
+    on = Poses.Pose(at = at, ahead = ahead, up = down), way = nowhere, size = size, angle = zero, age = zero, ink = colour,
+    splash_ink = splash_colour,
+  )
+  e.on.ahead = Stages.throw_way(&s, 0, 50, 0, 0)
+  e.on.up = plain.difference(e.on.ahead)
+  e.on.straighten()
+  e.way = Stages.throw_length(&s, e.on.ahead, n0_8, n3_5)
+  Stages.join(&s, slot, .others)
+}
+positional fn near_size(s: &Stages.Stage, size: Singles.Single, by: Singles.Single) -> Singles.Single {
+  let own = size.plus(Stages.around(&s).over(by))
+  return if own.at_most(zero) then n0_001 else own
+}
+// How many come at a distance, up to a limit.
+positional fn many(far: Singles.Single, of: Singles.Single) -> i32 { return if far.above(zero) then of.over(far).cut() else 1 }
+
+/// Embers that fly out of lava.
+export positional fn embers(s: &Stages.Stage, at: Frames.Point, size: Singles.Single) {
+  let far = Stages.far_from_eye(s, at).over(n2_5)
+  let wide = size.times(far)
+  let from = Frames.Point(x = at.x, y = Stages.height(s, at.x, at.z), z = at.z)
+  for _ in 0..min(many(far, n7), 7) {
+    ember(&s, from, near_size(&s, wide, n1280), ink(0x80, 0x30, 0x30), ink(0x7C, 0x22, 0x06))
+  }
+  ring(&s, .fire, true, from, none, n0_05, n0_18, n0_4, half)
+  sparks(&s, from, n0_1, n0_4)
+}
+
+positional fn pass_ember(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let e = &s.embers[slot]
+  let time = s.time
+  e.on.at = Frames.reached(e.on.at, time, e.way)
+  e.way.y = e.way.y.plus(time.times(n5))
+  e.on.ahead = e.way.unit()
+  let up = Frames.Point(x = zero, y = less1, z = zero)
+  let angle = Frames.arc_cosine(Frames.dot(up, e.on.ahead)).times(Frames.radian)
+  let side = Frames.cross(e.on.at.difference(Stages.eye_at(s)), e.on.ahead)
+  let eighth: Singles.Single = n45
+  e.angle = (if side.y.at_least(zero) then angle.negated() else angle).plus(eighth)
+  if e.way.y.above(zero) {
+    e.age = e.age.plus(time.times(n10))
+    let last: Singles.Single = n5
+    if e.age.above(last) { e.age = last }
+  }
+  let ground = Stages.height(s, e.on.at.x, e.on.at.z)
+  if not ground.less(e.on.at.y) { return true }
+  let at = Frames.Point(x = e.on.at.x, y = ground.minus(n0_2), z = e.on.at.z)
+  let wide: Singles.Single = n0_2
+  column(&s, .column, at, e.splash_ink, n0_05, wide, wide, n0_4, half)
+  return false
+}
+
+/// The lava of a level throws something up near the camera, every now and then.
+export positional fn erupt(s: &Stages.Stage, places: [Frames.Point]) {
+  if s.level != sullust or not s.clock.above(s.strike_time) { return }
+  let near = stack([u8; 12])
+  var count: u32 in 0..=12 = 0
+  for i in 0..length(places) {
+    let by = places[i].difference(Stages.eye_at(s))
+    let far2 = Frames.dot(by, by)
+    if not far2.less(n900) { continue }
+    let far = far2.root()
+    if not far.above(zero) or not Frames.dot(Stages.eye_ahead(s), by).over(far).at_least(zero) { continue }
+    if count < 12 {
+      near[count] = u8(i & 255)
+      count += 1
+    }
+  }
+  if count == 0 {
+    s.strike_time = s.clock
+    return
+  }
+  let point = places[near[u32(Stages.throw(&s)) % count]] else { return }
+  let four: Singles.Single = n4
+  var far = Stages.far_from_eye(s, point)
+  if far.above(four) { far = four }
+  far = far.over(n2_5)
+  let size = n0_2.times(far)
+  var n = many(far, n12)
+  if n >= 8 { n = 12 }
+  var at = Frames.Point(x = point.x, y = Stages.height(s, point.x, point.z), z = point.z)
+  let apart: Singles.Single = n106_666664
+  for _ in 0..min(n, 12) {
+    let x = at.x.plus(Stages.around(&s).over(apart))
+    let z = at.z.plus(Stages.around(&s).over(apart))
+    ember(&s, Frames.Point(x = x, y = at.y, z = z), near_size(&s, size, n640), ink(0xF2, 0x90, 0x90), ink(0xA6, 0x39, 0x1C))
+  }
+  ring(&s, .fire, true, at, none, n0_4, n1_3, n0_4, half)
+  at.y = at.y.minus(n0_3)
+  sparks(&s, at, n0_2, n0_4)
+  puff(&s, at, n2_5, s.water_ink)
+  if Stages.throw(&s) & 3 != 0 {
+    let way = Stages.throw_way(&s, 0, 40, 0, 0)
+    at = at.sum(way.scaled(arc_scale))
+    let speed = Stages.throw_length(&s, way, half, n1_5)
+    let wide = Stages.around(&s).times(n0_015625).plus(n3).negated()
+    let life = Stages.around(&s).over(n320).plus(n0_8)
+    debris(&s, at, speed, n10, wide, life)
+  }
+  Stages.sound_at(&s, at, nowhere, n18, half, 124, 90, 20)
+  let more = Doubles.longer(Stages.beyond(&s, n0_015625, "0.5"))
+  let often = Doubles.longer(Singles.whole(i32(count)).over(n3))
+  s.strike_time = Doubles.longer(s.clock).plus(more.over(often)).shorter()
+}
+
+// ---- What a shot does to the ground and to what it meets
+
+/// Something of [who] meets the ground at [at] on its way along [way]. True if there is water.
+export positional fn meet_ground(s: &Stages.Stage, at: Frames.Point, way: Frames.Point, who: u16) -> bool {
+  if not Stages.is_wet(s, at) {
+    puff(&s, at, half, s.dust_ink)
+    if who != s.player { return false }
+    if s.mark_time.plus(n0_1).less(s.clock) {
+      s.mark_time = s.clock
+      scorch(&s, at.x, at.z, n0_08)
+    }
+    let chance = Stages.throw(&s) % 100
+    if chance < 2 {
+      let up = Frames.Point(x = way.x, y = less1, z = way.z)
+      debris(&s, at, up, n20, half, n0_1)
+    } else if chance < 10 {
+      let _ = cloud(&s, at, nothing, n1_2, quarter, n0_8, half)
+    }
+    if s.level == sullust and at.y.at_least(n10) { embers(&s, at, n0_1) }
+    return false
+  }
+  let on = Frames.Point(x = at.x, y = Stages.height(s, at.x, at.z).minus(s.sea.high), z = at.z)
+  if s.level != sullust {
+    let small: Singles.Single = n0_3
+    drops(&s, on, n0_1, n0_4)
+    puff(&s, on, half, s.water_ink)
+    column(&s, .ring, on, white, n0_05, n0_4, small, small, small)
+  } else if who == s.player {
+    embers(&s, at, n0_1)
+  }
+  return true
+}
+
+/// What hits something, as far as one can see.
+export enum Strike: u8 { laser = 0 ion = 1 missile = 2 bomb = 3 }
+/// What is seen where a shot of the kind [is] hits something. [normal] looks away from there.
+export positional fn strike(s: &Stages.Stage, at: Frames.Point, normal: Frames.Point, is: Strike) {
+  let from = if not s.is_played then at else at.difference(normal.scaled(n0_2))
+  match is {
+    bomb { }
+    ion { flash(&s, from, n0_4, n0_8, white) }
+    missile { explode(&s, from, arc_scale) }
+    laser {
+      sparks(&s, from, n0_05, n0_2)
+      explode(&s, from, n0_2)
+    }
+  }
+}
+
+// ---- Lamps
+
+/// A lamp that goes through 16 colours of the list from [first] on, [speed] of them in a second.
+export positional fn lamp(
+  s: &Stages.Stage, at: Frames.Point, wide: Singles.Single, first: u8, speed: Singles.Single, ends: bool, order: u8,
+) -> u16 {
+  let slot = Stages.make(&s, .lamp, .large, order) else { return nothing }
+  Stages.join(&s, slot, .lamps)
+  let g = &s.night.glows[slot]
+  g.changes = true
+  g.ends = ends
+  colour_lamp(&s, slot, first, speed)
+  Lights.begin(&g)
+  Lights.move_to(&s.night, s.ground, slot, at, wide)
+  return number_of(s, slot)
+}
+export positional fn colour_lamp(s: &Stages.Stage, slot: u32 in 0..most, first: u8, speed: Singles.Single) {
+  let g = &s.night.glows[slot]
+  g.base = first
+  g.first = first
+  g.last = wrap(first + 16)
+  g.speed = speed
+  g.now = Singles.whole(first)
+  for i in 0..16u32 { for k in 0..3 { g.colours[i][k] = s.glow_colours[(first + i) & 255][k] } }
+}
+export positional fn move_lamp(s: &Stages.Stage, id: u16, at: Frames.Point, wide: Singles.Single) {
+  let slot = Stages.slot_of(s, id) else { return }
+  Lights.move_to(&s.night, s.ground, slot, at, wide)
+}
+/// The light of a blast.
+export positional fn light_up(s: &Stages.Stage, at: Frames.Point, first: u8) {
+  let from = Frames.Point(x = at.x, y = at.y.minus(one), z = at.z)
+  let _ = lamp(&s, from, n6, first, n20, true, 15)
+}
+/// The blast of a bomb, as large as [size].
+export positional fn blow_up(s: &Stages.Stage, at: Frames.Point, size: Singles.Single) {
+  let high = size.times(n0_7)
+  ring(&s, .flash, false, at, none, size.times(n0_1), high, high, size.times(n0_37))
+  ring(&s, .second, false, at, none, size.times(n0_15), size.times(n1_5), size.times(half), high)
+  let over = Stages.height(s, at.x, at.z).minus(two)
+  if not over.less(at.y) { return }
+  let _ = lamp(&s, Frames.Point(x = at.x, y = over, z = at.z), n4, 0x30, n30, true, 15)
+}
+
+// ---- Trails
+
+positional fn begin_trail(
+  s: &Stages.Stage, of: u16, wide: Singles.Single, life: i32, mount: u32, at: Frames.Point, clear: u8, outlives: bool,
+) -> u16 {
+  let from = Stages.slot_of(s, of) else { return nothing }
+  let slot = Stages.make(&s, .trail, .own, wrap(s.pool.actors[from].first + 1)) else { return nothing }
+  // One that outlives what it comes from asks for its place by number, even when somebody else has that.
+  if not outlives { Stages.follow(&s, slot, of) }
+  s.ties[slot] = Stages.Tie(of = of, mount = mount, offset = at)
+  Shines.begin_trail(&s.trails[slot], wide, max(life, 1), clear)
+  Stages.join(&s, slot, .others)
+  return number_of(s, slot)
+}
+const no_mount: u32 = 0xFFFFFFFF
+/// A band behind an actor that lasts for [life] steps, from so far beside its middle.
+export positional fn trail(s: &Stages.Stage, of: u16, wide: Singles.Single, life: i32, at: Frames.Point, clear: u8, outlives: bool) -> u16 {
+  return begin_trail(&s, of, wide, life, no_mount, at, clear, outlives)
+}
+/// One from a mount of its model.
+export positional fn trail_from(s: &Stages.Stage, of: u16, wide: Singles.Single, life: i32, mount: u32, clear: u8, outlives: bool) -> u16 {
+  return begin_trail(&s, of, wide, life, mount, nowhere, clear, outlives)
+}
+/// Has a trail fade away.
+export positional fn stop_trail(s: &Stages.Stage, id: u16) {
+  let slot = Stages.slot_of(s, id) else { return }
+  if s.pool.actors[slot].kind == .trail { s.trails[slot].fades = 0x80 }
+}
+positional fn draw_trail(s: &Stages.Stage, slot: u32 in 0..most) {
+  if not s.trails[slot].has_moved { return }
+  var id = s.ties[slot].of
+  if s.belongs[slot].follows != nothing {
+    id = Stages.followed(s, slot)
+    if id == nothing { return }
+  }
+  let of = Stages.slot_of(s, id) else { return }
+  if not s.pool.actors[of].has_pose { return }
+  let on = &s.pool.actors[of].on
+  if s.ties[slot].mount < Crafts.mounts_most {
+    let from = stack(Poses.Pose)
+    from = Stages.mounted(s, of, s.ties[slot].mount)
+    Shines.follow(&s.trails[slot], on.at, from.at, Frames.cross(from.ahead, from.up))
+    return
+  }
+  let m = stack(Frames.Frame)
+  Poses.write_frame(on, plain, &m)
+  let at = Frames.moved(m, s.ties[slot].offset)
+  Shines.follow(&s.trails[slot], on.at, at, Shines.side_of(at, on.ahead, Stages.eye_at(s)))
+}
+
+// ---- Light that spreads
+
+/// A light that grows from one size to another within [life].
+export struct Spread without == {
+  from: Singles.Single
+  to: Singles.Single
+  speed: Singles.Single = n1_3333334
+  wide: Singles.Single = Singles.one
+  high: Singles.Single = Singles.one
+  pull: Singles.Single = n3
+  fades: Singles.Single = half
+  life: Singles.Single
+}
+export positional fn pulse(s: &Stages.Stage, at: Frames.Point, o: Spread) {
+  let slot = Stages.make(&s, .pulse, .small, 100) else { return }
+  s.pulses[slot] = Stages.Pulse(
+    at = at, size = o.from, rate = if o.life.above(zero) then one.over(o.life) else one, speed = o.speed, wide_by = o.wide,
+    high_by = o.high, pull = o.pull, growth = o.to.minus(o.from), wide = one, high = one, age = zero,
+    fades = if o.fades.same(zero) then Stages.first_time else o.fades,
+  )
+  Stages.join(&s, slot, .others)
+}
+positional fn pass_pulse(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let p = &s.pulses[slot]
+  p.age = p.age.plus(p.rate.times(s.time))
+  if not p.age.less(one) { return false }
+  let by = one.minus(Waves.cosine(p.age.times(pi).times(half))).times(p.growth)
+  p.wide = p.size.plus(by.times(p.speed.times(n3)).times(p.wide_by))
+  p.high = p.size.plus(by.times(p.speed.times(quarter)).times(p.high_by))
+  if p.pull.above(zero) {
+    let way = Stages.eye_at(s).difference(p.at)
+    p.at = p.at.sum(way.scaled(p.pull).scaled(s.time))
+  }
+  return true
+}
+/// How much there is of such a light, up to 255.
+export positional fn pulse_clear(p: Stages.Pulse) -> u32 {
+  if not p.age.above(p.fades) { return 255 }
+  return byte(one.minus(p.age).times(one.over(p.fades)).times(full))
+}
+
+// ---- Sparks on what is broken
+
+// How large the box around an actor's model is, and where its middle lies, seen from the actor.
+positional fn box_of(s: Stages.Stage, slot: u32 in 0..most, size: &Frames.Point) -> Frames.Point {
+  let n = min(s.pool.actors[slot].model, u16(63))
+  let m = stack(Frames.Frame)
+  m = s.bodies[slot].parts[0].frame
+  let low = s.library.models[n].low
+  let high = s.library.models[n].high
+  let from = Frames.moved(m, low)
+  let to = Frames.moved(m, high)
+  size.x = high.x.minus(low.x).times(Frames.Point(x = m.m[0], y = m.m[3], z = m.m[6]).length_of())
+  size.y = high.y.minus(low.y).times(Frames.Point(x = m.m[1], y = m.m[4], z = m.m[7]).length_of())
+  size.z = high.z.minus(low.z).times(Frames.Point(x = m.m[2], y = m.m[5], z = m.m[8]).length_of())
+  let middle = Frames.reached(from, half, to.difference(from))
+  let own = stack(Frames.Frame)
+  let into = stack(Frames.Frame)
+  Poses.write_frame(s.pool.actors[slot].on, plain, &own)
+  Frames.inverse(own, &into)
+  return Frames.moved(into, middle)
+}
+positional fn along(s: &Stages.Stage, size: Singles.Single, scale: Singles.Single) -> Singles.Single {
+  return Stages.around(&s).over(n64.over(size.times(half).times(scale)))
+}
+positional fn side(size: Singles.Single, scale: Singles.Single, is_near: bool) -> Singles.Single {
+  return size.times(if is_near then less0_5 else half).times(scale)
+}
+/// A place on the box around a model on a side that the camera sees, as seen from the actor.
+export positional fn place_on(s: &Stages.Stage, id: u16, scale: Singles.Single, was: Frames.Point) -> Frames.Point {
+  let slot = Stages.slot_of(s, id) else { return was }
+  let on = &s.pool.actors[slot].on
+  let by = on.at.difference(Stages.eye_at(s))
+  let far = by.length_of()
+  if far.same(zero) { return was }
+  let way = by.shared(far)
+  let to_front = Frames.dot(on.ahead, way)
+  let to_top = Frames.dot(on.up, way)
+  let to_side = Frames.dot(Frames.cross(on.up, on.ahead), way)
+  let size = stack(Frames.Point)
+  let middle = box_of(s, slot, &size)
+  let at = stack(Frames.Point)
+  match Stages.throw(&s) % 3 {
+    0 {
+      at.x = along(&s, size.x, scale)
+      at.y = along(&s, size.y, scale)
+      at.z = side(size.z, scale, to_front.at_least(zero))
+    }
+    1 {
+      at.x = along(&s, size.x, scale)
+      at.y = side(size.y, scale, to_top.at_least(zero))
+      at.z = along(&s, size.z, scale)
+    }
+    else {
+      at.x = side(size.x, scale, to_side.at_least(zero))
+      at.y = along(&s, size.y, scale)
+      at.z = along(&s, size.z, scale)
+    }
+  }
+  return middle.sum(at)
+}
+/// The same, in the world.
+export positional fn point_on(s: &Stages.Stage, id: u16, scale: Singles.Single) -> Frames.Point {
+  let slot = Stages.slot_of(s, id) else { return nowhere }
+  let far = Stages.far_from_eye(s, s.pool.actors[slot].on.at)
+  if far.same(zero) { return s.pool.actors[slot].on.at }
+  let at = place_on(&s, id, scale, nowhere)
+  let m = stack(Frames.Frame)
+  Poses.write_frame(s.pool.actors[slot].on, plain, &m)
+  return Frames.moved(m, at)
+}
+
+const arc_scale: Singles.Single = Singles.of("0.6")
+positional fn arc_size(s: &Stages.Stage, k: &Stages.Arc) {
+  k.size = Stages.beyond(&s, n0_00390625, "0.625").times(k.base)
+  k.growth = k.size.times(two).minus(k.size)
+}
+/// Sparks that run over an actor, with a flash at [at].
+export positional fn arcs(s: &Stages.Stage, at: Frames.Point?, id: u16, size: Singles.Single, stays: bool) {
+  if let from = at { flash(&s, from, size, size.plus(size), white) }
+  if not stays { return }
+  let slot = Stages.make(&s, .arc, .own, 10) else { return }
+  let k = &s.arcs[slot]
+  let _ = Stages.throw(&s)
+  k.base = size
+  arc_size(&s, &k)
+  let off: Singles.Single = less100
+  k.at = Frames.Point(x = off, y = off, z = off)
+  k.phase = Stages.around(&s).over(n160).size_of()
+  k.clear = full.minus(k.phase.times(full).times(two))
+  k.over = id
+  k.spread = arc_scale
+  Stages.follow(&s, slot, id)
+  Stages.join(&s, slot, .others)
+  k.place = place_on(&s, id, k.spread, k.place)
+}
+positional fn pass_arc(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let k = &s.arcs[slot]
+  if Stages.followed(s, slot) == nothing { return false }
+  k.phase = k.phase.plus(s.time)
+  k.clear = full.minus(k.phase.times(full).times(two))
+  k.size = k.size.plus(k.growth.times(s.time).times(two))
+  if not k.phase.at_most(half) {
+    k.clear = full
+    k.phase = zero
+    k.place = place_on(&s, k.over, k.spread, k.place)
+    arc_size(&s, &k)
+  }
+  let of = Stages.slot_of(s, k.over) else { return true }
+  let m = stack(Frames.Frame)
+  Poses.write_frame(s.pool.actors[of].on, plain, &m)
+  k.at = Frames.moved(m, k.place)
+  return true
+}
+
+// ---- Wakes
+
+/// What such a wake looks like.
+export struct Wash without == {
+  size: Singles.Single
+  first_angle: Singles.Single
+  second_angle: Singles.Single
+  long: Singles.Single
+  life: Singles.Single
+  offset: Frames.Point
+  drops: Singles.Single
+}
+positional fn sheet(on: Poses.Pose, right: Frames.Point, w: Wash, is_left: bool, to: &Poses.Pose) {
+  let a = stack(Frames.Quat)
+  let b = stack(Frames.Quat)
+  let c = stack(Frames.Quat)
+  let by = right.scaled(w.size.times(half))
+  to = on
+  to.at = if is_left then on.at.difference(by) else on.at.sum(by)
+  Frames.quat_around_unit(right, n5, &a)
+  Frames.quat_around_unit(on.ahead, if is_left then w.second_angle else w.second_angle.negated(), &b)
+  Frames.quat_product(a, b, &c)
+  Frames.quat_around_unit(on.up, if is_left then w.first_angle else w.first_angle.negated(), &b)
+  Frames.quat_product(c, b, &a)
+  to.ahead = Frames.quat_turned(a, on.ahead)
+  to.up = Frames.quat_turned(a, on.up)
+}
+/// Two sheets of water or dust behind an actor that stands at [on].
+export positional fn wake(s: &Stages.Stage, id: u16, on: Poses.Pose, w: Wash, is_dust: bool) {
+  let slot = Stages.make(&s, .wake, .large, 15) else { return }
+  let k = &s.wakes[slot]
+  let right = Frames.cross(on.up, on.ahead)
+  let by = Stages.around(&s).over(n64.over(w.size.times(half)))
+  drops_from(&s, id, Frames.reached(on.at, by, right), w.offset, w.drops, n0_3, if is_dust then ink_dust else none)
+  sheet(on, right, w, true, &k.left)
+  sheet(on, right, w, false, &k.right)
+  let fifth: Singles.Single = n0_2
+  k.ink = if is_dust then s.dust_ink | 0xFF000000 else white
+  k.scale = Frames.Point(x = fifth, y = fifth, z = w.long.times(fifth))
+  k.growth = Frames.Point(x = fifth, y = fifth, z = w.long.times(n0_4))
+  k.age = zero
+  k.rate = one.over(w.life)
+  Stages.join(&s, slot, .others)
+}
+/// One behind something that flies low, over water or dust, and no more often than eight times in a second.
+export positional fn stir(s: &Stages.Stage, id: u16, on: Poses.Pose, way: Frames.Point, w: Wash) {
+  if s.clock.less(s.wake_time) { return }
+  s.wake_time = s.clock.plus(n0_13333334)
+  if w.long.above(zero) and way.length_of().above(zero) { wake(&s, id, on, w, not Stages.is_wet(s, on.at)) }
+  if s.level != sullust { return }
+  let far = Stages.far_from_eye(s, on.at).over(n2_5)
+  let size = far.times(n0_05)
+  let from = Frames.Point(x = on.at.x, y = Stages.height(s, on.at.x, on.at.z), z = on.at.z)
+  for _ in 0..min(many(far, n7), 7) {
+    ember(&s, from, near_size(&s, size, n1280), ink(0xC4, 0x60, 0x60), ink(0xA6, 0x39, 0x1C))
+  }
+  sparks(&s, from, n0_1, half)
+}
+positional fn pass_wake(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let k = &s.wakes[slot]
+  k.age = k.age.plus(s.time.times(k.rate))
+  if not k.age.less(one) { return false }
+  k.ink = (k.ink & 0xFFFFFF) | (byte(full.minus(k.age.times(full))) << 24)
+  k.scale = k.scale.sum(k.growth.scaled(s.time).scaled(k.rate))
+  let by = s.time.times(n0_2)
+  k.left.at.y = k.left.at.y.plus(by)
+  k.right.at.y = k.right.at.y.plus(by)
+  return true
+}
+
+// ---- Dark spots on the ground
+
+positional fn spot(s: &Stages.Stage, kind: Actors.Kind, on: Poses.Pose, wide: Singles.Single, long: Singles.Single, list: Actors.List) -> u32 in 0..most? {
+  let slot = Stages.make(&s, kind, .small, 10) else { return none }
+  let k = &s.shadows[slot]
+  Shadows.begin(&k, wide, long)
+  k.lean = zero
+  k.high = n100
+  Shadows.lay_down(&k, s.ground, on, Stages.eye_at(s), s.ticks, &s.asked, &s.dice)
+  Stages.join(&s, slot, list)
+  return slot
+}
+/// One that stays while the player is near.
+export positional fn mark(s: &Stages.Stage, on: Poses.Pose, wide: Singles.Single, long: Singles.Single) {
+  let _ = spot(&s, .mark, on, wide, long, .drawn_only)
+}
+/// One that fades within two seconds.
+export positional fn scorch(s: &Stages.Stage, x: Singles.Single, z: Singles.Single, size: Singles.Single) {
+  let on = stack(Poses.Pose)
+  on.at = Frames.Point(x = x, y = zero, z = z)
+  on.ahead = ahead
+  on.up = down
+  let _ = spot(&s, .scorch, on, size, size, .others)
+}
+
+// ---- All of them
+
+/// Whether these are of this module.
+export positional fn is_known(k: Actors.Kind) -> bool {
+  return match k {
+    lamp, spray, trail, blast, flash, puff, chunk, ring, splash, ember, arc, pulse, wake, mark, scorch { true }
+    else { false }
+  }
+}
+
+/// Lets the time of a tick pass for one of them. It goes once that is over.
+export positional fn update(s: &Stages.Stage, slot: u32 in 0..most) {
+  let kind = s.pool.actors[slot].kind
+  let id = s.pool.actors[slot].id
+  let goes_on = match kind {
+    blast, flash, puff { pass_spark(&s, slot, kind) }
+    spray { Sprays.pass(&s.sprays[slot], &s.dice, s.time) }
+    trail {
+      Shines.pass_trail(&s.trails[slot], s.time, s.belongs[slot].follows == nothing or Stages.followed(s, slot) != nothing)
+    }
+    lamp { Lights.pass(&s.night, s.ground, slot, s.time) }
+    chunk { pass_chunk(&s, slot) }
+    ring { Shines.pass_ring(&s.rings[slot], s.time) }
+    splash { pass_splash(&s, slot) }
+    ember { pass_ember(&s, slot) }
+    arc { pass_arc(&s, slot) }
+    pulse { pass_pulse(&s, slot) }
+    wake { pass_wake(&s, slot) }
+    scorch { pass_scorch(&s, slot) }
+    else { true }
+  }
+  if not goes_on { Stages.destroy(&s, id) }
+}
+positional fn pass_scorch(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let k = &s.shadows[slot]
+  let left = k.most.minus(s.time.times(half))
+  if left.at_most(zero) { return false }
+  k.most = left
+  return true
+}
+
+/// What goes on in one of them when it is drawn.
+export positional fn draw(s: &Stages.Stage, slot: u32 in 0..most) {
+  match s.pool.actors[slot].kind {
+    spray {
+      let id = Stages.followed(s, slot)
+      let on = stack(Poses.Pose)
+      var is_there = false
+      if let of = Stages.slot_of(s, id) {
+        on = s.pool.actors[of].on
+        is_there = id != nothing
+      }
+      Sprays.move(&s.sprays[slot], &s.grains, &s.dice, on, is_there)
+    }
+    trail { draw_trail(&s, slot) }
+    chunk {
+      if s.chunks[slot].has_model {
+        let by = s.chunks[slot].scale
+        Stages.stand(&s, slot, Frames.Point(x = by, y = by, z = by))
+      }
+    }
+    mark {
+      if not Stages.is_near(s, s.shadows[slot].at) {
+        Stages.destroy(&s, s.pool.actors[slot].id)
+        return
+      }
+      draw_spot(&s, slot)
+    }
+    scorch { draw_spot(&s, slot) }
+    else { }
+  }
+}
+positional fn draw_spot(s: &Stages.Stage, slot: u32 in 0..most) {
+  let on = stack(Poses.Pose)
+  let _ = Shadows.throw(&s.shadows[slot], s.ground, on, false, s.night.sun_from, s.lens, Stages.eye_at(s), s.ticks, &s.asked, &s.dice)
+}

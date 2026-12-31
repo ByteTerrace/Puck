@@ -1,0 +1,153 @@
+/// A camera and what hangs on it alone: whether it sees a ball, how the picture is projected, where the depth of a
+/// flat thing lies and where the fog begins. The original spreads this over `math_lib.c` and `dl_renderer.c`.
+module Lenses
+import Doubles
+import Frames
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n0_008726646: Singles.Single = Singles.of("0.008726646")
+const long_3_1415926: Doubles.Double = Doubles.of("3.1415926")
+const long_180: Doubles.Double = Doubles.of("180")
+const n2: Singles.Single = Singles.of("2")
+const long_131072: Doubles.Double = Doubles.of("131072")
+const long_2: Doubles.Double = Doubles.of("2")
+const n511: Singles.Single = Singles.of("511")
+const n32: Singles.Single = Singles.of("32")
+const n0_5: Singles.Single = Singles.of("0.5")
+const long_0_0001: Doubles.Double = Doubles.of("0.0001")
+
+const zero = Singles.zero
+const one = Singles.one
+
+export struct Lens without == {
+  eye: Frames.Frame                           // Takes the world into what the camera sees.
+  degrees: Singles.Single                     // From the lower border of the picture to the upper one.
+  near: Singles.Single
+  far: Singles.Single
+  wide: Singles.Single                        // How much wider the picture is than high.
+}
+
+/// How far a ball is along the view, and whether some of it is in the picture.
+export struct Seen without == { is: bool far: Singles.Single }
+
+/// Whether the camera sees a ball. One without a size is a point.
+export positional fn sees_ball(l: Lens, at: Frames.Point, radius: Singles.Single) -> Seen {
+  let p = Frames.moved(l.eye, at)
+  return Seen(is = if radius.same(zero) then sees_point(l, p) else sees_wide(l, p, radius), far = p.z)
+}
+
+const most: Singles.Single = Singles.of("125")
+const least: Singles.Single = Singles.of("-125")
+
+positional fn is_near(x: Singles.Single, radius: Singles.Single) -> bool {
+  return not x.minus(radius).less(least) and not x.plus(radius).above(most)
+}
+
+positional fn cotangent(l: Lens) -> Singles.Single {
+  let half = l.degrees.times(n0_008726646)
+  return Waves.cosine(half).over(Waves.sine(half))
+}
+
+const side: Singles.Single = Singles.of("0.57735026")
+
+positional fn sees_wide(l: Lens, p: Frames.Point, radius: Singles.Single) -> bool {
+  // How much the frame scales, by a line along the diagonal.
+  let r = radius.times(Frames.length_of(Frames.turned(l.eye, Frames.Point(x = side, y = side, z = side))))
+  if not is_near(p.x, r) or not is_near(p.y, r) or not is_near(p.z, r) or not p.z.plus(r).above(zero) { return false }
+  let z = if p.z.less(l.near) then l.near else p.z
+  if not z.minus(r).less(l.far) { return false }
+  let k = cotangent(l).over(z)
+  let big = r.times(k)
+  let px = p.x.times(k)
+  let py = p.y.times(k)
+  let bottom = one.negated().minus(py)
+  let left = l.wide.negated().minus(px)
+  let right = l.wide.minus(px)
+  let top = one.minus(py)
+  // How far it is out of the picture to one side, or 0.
+  let across = if right.less(zero) then right else if left.above(zero) then left else zero
+  let along = if top.less(zero) then top else if bottom.above(zero) then bottom else zero
+  if across.same(zero) and along.same(zero) { return true }
+  if along.same(zero) { return across.size_of().less(big) }
+  if across.same(zero) { return along.size_of().less(big) }
+  return across.times(across).plus(along.times(along)).less(big.times(big))
+}
+
+positional fn sees_point(l: Lens, p: Frames.Point) -> bool {
+  if not is_near(p.x, zero) or not is_near(p.y, zero) or not is_near(p.z, zero) or not p.z.above(zero) { return false }
+  if not p.z.less(l.far) { return false }
+  let k = cotangent(l).over(p.z)
+  let px = p.x.times(k).over(l.wide)
+  let py = p.y.times(k)
+  let least_one = one.negated()
+  return px.above(least_one) and px.less(one) and py.above(least_one) and py.less(one)
+}
+
+/// The projection in whole numbers with 16 bits behind the point: the scales of `x`, `y` and `z`, and what is added to
+/// `z`. All of it is for places 256 times as large as those of the world, and [w] goes into the graphics processor.
+export struct Projection without == { x: i32 y: i32 z: i32 offset: i32 w: u32 slope: Singles.Single begin: Singles.Single }
+
+const unit: Singles.Single = Singles.of("65536")
+const small_unit: Singles.Single = Singles.of("0.0000152587890625")
+const by_256: Singles.Single = Singles.of("256")
+
+// What two ways through the whole numbers of the graphics processor leave of a number.
+positional fn fixed(x: Singles.Single) -> i32 {
+  return Singles.whole(x.times(unit).cut()).times(small_unit).times(unit).cut()
+}
+
+export positional fn projection_of(l: Lens) -> Projection {
+  let near = l.near.times(by_256)
+  let far = l.far.times(by_256)
+  let degree = long_3_1415926.over(long_180)
+  let half = Doubles.longer(l.degrees).times(degree).shorter().over(n2)
+  let cot = Waves.cosine(half).over(Waves.sine(half))
+  let sum = near.plus(far)
+  let apart = near.minus(far)
+  // The camera looks along `z` and the graphics processor against it, so the third row changes its sign.
+  let z = fixed(sum.over(apart).negated())
+  let offset = fixed(n2.times(near).times(far).over(apart))
+  let both = Doubles.longer(sum)
+  let word = long_131072.over(both).cut()
+  return Projection(
+    x = fixed(cot.over(l.wide)),
+    y = fixed(cot),
+    z = z,
+    offset = offset,
+    w = if not both.above(long_2) then 0xFFFF else if word & 0xFFFF == 0 then 1 else u32(word & 0xFFFF),
+    slope = Singles.whole(z).times(small_unit),
+    begin = Singles.whole(offset).times(small_unit),
+  )
+}
+
+/// Where something so far off lies between the front of the picture, -1, and its back, 1.
+export positional fn depth_of(p: Projection, near: Singles.Single, far: Singles.Single) -> Singles.Single {
+  let z = (if far.at_most(near) then near else far).times(by_256)
+  return p.slope.times(z).plus(p.begin).over(z)
+}
+
+/// The same in the unit of the depth picture, for a thing that has one depth all over.
+export positional fn flat_depth(p: Projection, near: Singles.Single, far: Singles.Single) -> u32 {
+  let half: Singles.Single = n511
+  return wrap(depth_of(p, near, far).times(half).plus(half).times(n32).cut())
+}
+
+/// Fog between two depths: what a depth is multiplied with, and what is added.
+export struct Fog without == { by: i32 from: i32 }
+
+/// Fog that begins at [near] and is all there is from [far] on.
+export positional fn fog_of(p: Projection, l: Lens, near: Singles.Single, far: Singles.Single) -> Fog {
+  let half: Singles.Single = n0_5
+  let last = place(p, l, far)
+  var first = place(p, l, near)
+  // A little less than the end, worked out in long numbers.
+  if last.at_most(first) { first = Doubles.longer(last).minus(long_0_0001).shorter() }
+  let apart = last.minus(first)
+  return Fog(by = half.over(apart).times(unit).cut(), from = half.minus(first).over(apart).times(unit).cut())
+}
+positional fn place(p: Projection, l: Lens, far: Singles.Single) -> Singles.Single {
+  let d = depth_of(p, l.near, far)
+  return if d.less(one.negated()) then zero else d.plus(one).times(n0_5)
+}

@@ -1,0 +1,711 @@
+/// Lets the port fly what the original has flown. The recording `flight` holds for each tick what went into the
+/// original's `Craft_Fly` and what came out of it, and `ground` the map of the level. Every tick begins from the
+/// original's state, and [lines] tells each word in which the port ends otherwise: the tick, the place of the
+/// word in the state, and both. The recording `moves` holds the same for whoever moves by itself in the level, with the
+/// paths that they follow. `reference/README.md` says how a recording is made; none is kept here, since it has parts of
+/// the game's own data.
+module Replay
+import Aims
+import Chases
+import Curves
+import Flights
+import Frames
+import Grounds
+import Hulls
+import Paths
+import Poses
+import Singles
+import Sprays
+import Strolls
+import Texts
+input ground: [u8]
+input flight: [u8]
+input moves: [u8]
+
+export const bodies_most: u32 = 128
+export const paths_most: u32 = 256
+export const events_most: u32 = 1024
+
+export state {
+  map: Grounds.Map
+  bodies: [Hulls.Body; bodies_most]
+  at: u32 = 0
+  tick_count: u32 = 0
+  agreed: u32 = 0
+  is_over: bool = false
+  paths: [Paths.Path; paths_most]
+  events: [Paths.Event; events_most]
+  events_used: u32 in 0..=events_most = 0
+  things: [Chases.Thing; bodies_most]
+  moves_at: u32 = 0
+  moves_count: [u32; 5]                     // On paths, in balls, in boxes and after the player, from 1 on,
+  moves_agreed: [u32; 5]                    // and how many of them end alike.
+  has_ground: bool = false
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+// Reads words from a recording, one after another.
+struct Reader { from: [u8] at: u32 }
+positional fn byte_at(r: Reader, at: u32) -> u32 { return u32(r.from[at] else 0) }
+positional fn half_at(r: Reader, at: u32) -> u16 { return wrap(byte_at(r, at) | (byte_at(r, wrap(at + 1)) << 8)) }
+positional fn next(r: &Reader) -> u32 {
+  let at = r.at
+  wrap(r.at += 4)
+  return byte_at(r, at)
+    | (byte_at(r, wrap(at + 1)) << 8)
+    | (byte_at(r, wrap(at + 2)) << 16)
+    | (byte_at(r, wrap(at + 3)) << 24)
+}
+positional fn number(r: &Reader) -> Singles.Single { return Singles.Single(bits = next(&r)) }
+positional fn point(r: &Reader) -> Frames.Point {
+  let x = number(&r)
+  let y = number(&r)
+  let z = number(&r)
+  return Frames.Point(x = x, y = y, z = z)
+}
+
+positional fn read_ground(r: &Reader, m: &Grounds.Map) {
+  m.height = number(&r)
+  m.origin = point(&r)
+  m.least_x = number(&r)
+  m.greatest_x = number(&r)
+  m.least_z = number(&r)
+  m.greatest_z = number(&r)
+  m.wide = min(next(&r), 128)
+  m.deep = min(next(&r), 128)
+  m.water = wrap(next(&r))
+  let count = min(next(&r), Grounds.tiles_most)
+  for i in 0..min(m.wide * m.deep, Grounds.cells_most) {
+    m.cells[i] = half_at(r, r.at)
+    wrap(r.at += 2)
+  }
+  for i in 0..count {
+    let at = r.at
+    m.tiles[i].picture = half_at(r, at)
+    m.tiles[i].flags = u8(byte_at(r, wrap(at + 2)) & 255)
+    m.tiles[i].least = wrap(byte_at(r, wrap(at + 3)))
+    m.tiles[i].greatest = wrap(byte_at(r, wrap(at + 4)))
+    for k in 0..25 { m.tiles[i].heights[k] = wrap(byte_at(r, wrap(at + 5 + k))) }
+    wrap(r.at += 30)
+  }
+}
+
+positional fn read_body(r: &Reader, b: &Hulls.Body) {
+  b.middle = point(&r)
+  b.wide = number(&r)
+  let marks = next(&r)
+  b.doubled = marks & 0x40 != 0
+  b.scaled_by = if marks & 0x400 != 0 then .y else if marks & 0x800 != 0 then .z else .x
+  b.keeps = next(&r) != 0
+  b.kept.middle = point(&r)
+  b.kept.wide = number(&r)
+  let parts = next(&r)
+  for i in 0..min(parts, 255) {
+    let within = u8(next(&r) & 255)
+    let frame = stack(Frames.Frame)
+    for k in 0..12 { frame.m[k] = number(&r) }
+    if i < Hulls.parts_most {
+      b.parts[i].within = within
+      b.parts[i].frame = frame
+    }
+  }
+  let _ = next(&r)
+  let shapes = next(&r)
+  b.count = min(shapes, Hulls.shapes_most)
+  for i in 0..min(shapes, 255) {
+    let kind = next(&r)
+    let part = u8(next(&r) & 255)
+    let low = point(&r)
+    let high = point(&r)
+    if i < Hulls.shapes_most {
+      b.shapes[i].kind = if kind == 0 then .box else .cylinder
+      b.shapes[i].part = part
+      b.shapes[i].low = low
+      b.shapes[i].high = high
+    }
+  }
+}
+
+positional fn read_flyer(r: &Reader, f: &Flights.Flyer) {
+  f.on.at = point(&r)
+  f.on.ahead = point(&r)
+  f.on.up = point(&r)
+  f.way = point(&r)
+  f.yaw = number(&r)
+  f.pitch = number(&r)
+  f.roll = number(&r)
+  f.yaw_rate = number(&r)
+  f.pitch_rate = number(&r)
+  f.roll_rate = number(&r)
+  for i in 0..12 { f.frame.m[i] = number(&r) }
+  f.speed = number(&r)
+  f.wanted = number(&r)
+  f.turn_scale = number(&r)
+  f.yaw_gain = number(&r)
+  f.health = number(&r)
+  f.grace = number(&r)
+  f.roll_kick = number(&r)
+  f.spin = number(&r)
+  f.pitch_kick = number(&r)
+  f.knock = point(&r)
+  f.state = Flights.State(wrap(next(&r)))
+  f.left = number(&r)
+  f.falls_left = number(&r)
+  f.high = number(&r)
+  f.under[0] = point(&r)
+  f.under[1] = point(&r)
+  f.has_under = next(&r) != 0
+  f.near_pitch = number(&r)
+  f.near_roll = number(&r)
+  f.recovers = next(&r) != 0
+  f.shields = next(&r) != 0
+  f.scrapes = next(&r) != 0
+  f.warned = min(next(&r), 2)
+}
+
+// The words of the state, as the recording has them.
+const words_most: u32 = 59
+positional fn words_of(f: Flights.Flyer, to: &[u32; words_most]) {
+  let points = stack([
+    f.on.at, f.on.ahead, f.on.up, f.way,
+    Frames.Point(x = f.yaw, y = f.pitch, z = f.roll),
+    Frames.Point(x = f.yaw_rate, y = f.pitch_rate, z = f.roll_rate)
+  ])
+  for i in 0..6 {
+    to[i * 3] = points[i].x.bits
+    to[i * 3 + 1] = points[i].y.bits
+    to[i * 3 + 2] = points[i].z.bits
+  }
+  for i in 0..12 { to[18 + i] = f.frame.m[i].bits }
+  let rest = stack([
+    f.speed, f.wanted, f.turn_scale, f.yaw_gain, f.health, f.grace, f.roll_kick, f.spin, f.pitch_kick,
+    f.knock.x, f.knock.y, f.knock.z
+  ])
+  for i in 0..12 { to[30 + i] = rest[i].bits }
+  to[42] = u32(u16(f.state))
+  to[43] = f.left.bits
+  to[44] = f.falls_left.bits
+  to[45] = f.high.bits
+  for i in 0..2 {
+    to[46 + i * 3] = f.under[i].x.bits
+    to[47 + i * 3] = f.under[i].y.bits
+    to[48 + i * 3] = f.under[i].z.bits
+  }
+  to[52] = u32(f.has_under)
+  to[53] = f.near_pitch.bits
+  to[54] = f.near_roll.bits
+  to[55] = u32(f.recovers)
+  to[56] = u32(f.shields)
+  to[57] = u32(f.scrapes)
+  to[58] = f.warned
+}
+
+positional fn wishes_of(marks: u32) -> Flights.Wishes {
+  var is: Flights.Wishes = .none
+  if marks & 1 != 0 { is = is | .levels_pitch }
+  if marks & 2 != 0 { is = is | .levels_roll }
+  if marks & 4 != 0 { is = is | .inverted }
+  if marks & 0x40 != 0 { is = is | .even_stick }
+  if marks & 0x01000000 != 0 { is = is | .banks }
+  if marks & 0x800000 != 0 { is = is | .unharmed }
+  return is
+}
+
+positional fn write_word(to: &Texts.Writer, n: u32) {
+  to.write(Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+
+// Flies one tick of the recording, and gives whether both ended alike.
+positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n: u32, to: &Texts.Writer) -> bool {
+  let time = number(&r)
+  let dice = stack(Sprays.Dice(word = next(&r)))
+  let mode = next(&r)
+  let x = number(&r)
+  let y = number(&r)
+  let rolls = next(&r) != 0
+  let holds = next(&r) != 0
+  let wishes = wishes_of(next(&r))
+  let view = next(&r)
+  let is_inside = next(&r) == 3
+  let waits = next(&r) != 0
+  let s = Flights.Stick(
+    x = x, y = y, rolls = rolls, holds = holds, wishes = wishes, is_close = view == 2 or view == 3, is_inside = is_inside,
+  )
+  let b = stack(Flights.Bounds)
+  b.least_x = number(&r)
+  b.greatest_x = number(&r)
+  b.least_z = number(&r)
+  b.greatest_z = number(&r)
+  b.middle = point(&r)
+  b.top = number(&r)
+  b.bottom = number(&r)
+  b.is_space = next(&r) == 10
+  b.heals = next(&r) != 3
+  let f = stack(Flights.Flyer)
+  f.traits.make = Flights.Make(u8(next(&r) % 9))
+  f.traits.health = number(&r)
+  f.traits.faster = number(&r)
+  f.traits.slower = number(&r)
+  f.traits.bank_turn = number(&r)
+  f.traits.hover = number(&r)
+  f.traits.roll_gain = number(&r)
+  f.traits.pitch_gain = number(&r)
+  f.traits.bank_most = number(&r)
+  f.traits.climb_most = number(&r)
+  f.traits.dead_x = number(&r)
+  f.traits.dead_y = number(&r)
+  f.traits.recovers = number(&r)
+  f.traits.levels = number(&r)
+  f.traits.roll_kick = number(&r)
+  f.traits.pitch_kick = number(&r)
+  f.traits.pitch_kick_falls = number(&r)
+  let spots = stack([Poses.Pose; 5])
+  for i in 0..5 {
+    spots[i].at = point(&r)
+    spots[i].ahead = point(&r)
+    spots[i].up = point(&r)
+  }
+  read_flyer(&r, &f)
+  let said = next(&r)
+  let count = min(said, bodies_most)
+  for i in 0..count { read_body(&r, &own[i]) }
+  // While the game is halted or waits for the player's end, the craft stays as it is.
+  if mode != 7 and not waits {
+    let which = stack([u8; bodies_most])
+    for i in 0..bodies_most { which[i] = u8(i) }
+    Flights.fly(&f, s, spots, m, &own, which[0..count], b, time)
+    if f.did & .begins_to_fall != .none { Flights.lean_over(&f, &dice) }
+  }
+
+  let mine = stack([u32; words_most])
+  words_of(f, &mine)
+  var alike = true
+  for i in 0..words_most {
+    let right = next(&r)
+    if mine[i] == right { continue }
+    alike = false
+    to.write_number(n)
+    to.write(" ")
+    to.write_number(i)
+    to.write(" ")
+    write_word(&to, mine[i])
+    to.write(" ")
+    write_word(&to, right)
+    to.write("\n")
+  }
+  return alike
+}
+
+// ---- Whoever moves by itself
+
+const kinds: [Paths.Choice; 9] = [.again, .laps, .flag, .counter, .any, .always, .end, .turn, .again]
+
+positional fn read_path(
+  r: &Reader,
+  all: &[Paths.Path; paths_most],
+  events: &[Paths.Event; events_most],
+  used_before: u32 in 0..=events_most,
+) -> u32 in 0..=events_most {
+  let p = &all[min(next(&r), paths_most - 1)]
+  let count = next(&r)
+  p.curve.count = clamp(count, 4, Curves.points_most)
+  for i in 0..min(count, 1024) {
+    let at = point(&r)
+    if i < Curves.points_most { p.curve.points[i] = at }
+  }
+  for i in 0..min(count, 1024) {
+    let time = number(&r)
+    if i < Curves.points_most { p.curve.times[i] = time }
+  }
+  p.at = point(&r)
+  p.long = number(&r)
+  p.is_backward = next(&r) != 0
+  p.end_flag = u8(next(&r) & 255)
+  p.end_to = u8(next(&r) & 255)
+  p.end_counter = u8(next(&r) & 255)
+  p.end_by = wrap(next(&r))
+  for i in 0..Paths.branches_most {
+    p.branches[i].choice = kinds[min(next(&r), 8)]
+    p.branches[i].a = wrap(next(&r))
+    p.branches[i].b = wrap(next(&r))
+    p.branches[i].time = number(&r)
+    let ways = min(next(&r), Paths.ways_most)
+    p.branches[i].count = max(ways, 1)
+    for k in 0..ways { p.branches[i].to[k] = u16(next(&r) & 0xFFFF) }
+  }
+  let marks = min(next(&r), 256)
+  p.events = used_before
+  p.events_count = marks
+  var last = used_before
+  for _ in 0..marks {
+    let e = read_event(&r)
+    if last < events_most {
+      events[last] = e
+      last += 1
+    }
+  }
+  return last
+}
+positional fn read_event(r: &Reader) -> Paths.Event {
+  let when = number(&r)
+  let what: Paths.What = match next(&r) {
+    0x1B { .speed }
+    0x1C { .swing }
+    0x1D { .leave }
+    0x20 { .target }
+    0x22 { .wait }
+    0x23 { .nose }
+    0x4E { .tell }
+    else { .note }
+  }
+  let need_flag = u8(next(&r) & 255)
+  let need_counter = u8(next(&r) & 255)
+  let need_count: i32 = wrap(next(&r))
+  let flag = u8(next(&r) & 255)
+  let to = u8(next(&r) & 255)
+  let counter = u8(next(&r) & 255)
+  let by: i32 = wrap(next(&r))
+  let rest = stack([u32; 5])
+  for i in 0..5 { rest[i] = next(&r) }
+  let first = Singles.Single(bits = rest[0])
+  return Paths.Event(
+    when = when, what = what, need_flag = need_flag, need_counter = need_counter, need_count = need_count, flag = flag,
+    to = to, counter = counter, by = by,
+    value = if what == .target then Singles.Single(bits = rest[4]) else first,
+    is_part = rest[1] != 0,
+    time = Singles.Single(bits = if what == .nose then rest[1] else rest[2]),
+    is_up = rest[0] != 0,
+    is_done = rest[0] != 0,
+    wait = Paths.Wait(
+      left = first, flag = u8(rest[1] & 255), to = u8(rest[2] & 255), counter = u8(rest[3] & 255), count = wrap(rest[4]),
+    ),
+    first = Aims.Goal(u8(rest[0] % 11)),
+    second = Aims.Goal(u8(rest[1] % 11)),
+  )
+}
+
+positional fn read_swing(r: &Reader) -> Paths.Swing {
+  let now = number(&r)
+  let goal = number(&r)
+  let left = number(&r)
+  let part = number(&r)
+  let change = number(&r)
+  return Paths.Swing(now = now, goal = goal, left = left, part = part, change = change, from = number(&r))
+}
+positional fn read_follower(r: &Reader, f: &Paths.Follower) {
+  f.path = next(&r)
+  f.angles = point(&r)
+  f.under = point(&r)
+  f.rate = number(&r)
+  f.part = number(&r)
+  f.laps = wrap(next(&r))
+  f.high = number(&r)
+  f.event = next(&r)
+  f.event_at = number(&r)
+  f.leaning = number(&r)
+  f.speed = number(&r)
+  f.speed_from = number(&r)
+  f.speed_goal = number(&r)
+  f.speed_change = number(&r)
+  f.speed_part = number(&r)
+  f.speed_rate = number(&r)
+  f.swing_goal = number(&r)
+  f.swing = number(&r)
+  f.swing_rate = number(&r)
+  f.swing_time = number(&r)
+  f.bank = number(&r)
+  f.bob = read_swing(&r)
+  f.roll = read_swing(&r)
+  f.last_way = point(&r)
+  for i in 0..4 { f.turn.q[i] = number(&r) }
+  f.turn_most = number(&r)
+  f.on_curve = point(&r)
+  f.lift = number(&r)
+  f.lift_roll = number(&r)
+  f.push_angle = number(&r)
+  f.push = number(&r)
+  f.push_part = number(&r)
+  f.push_rate = number(&r)
+  f.nose_rate = number(&r)
+  f.nose = number(&r)
+  f.wait = read_wait(&r)
+}
+positional fn read_wait(r: &Reader) -> Paths.Wait {
+  let left = number(&r)
+  let flag = u8(next(&r) & 255)
+  let to = u8(next(&r) & 255)
+  let counter = u8(next(&r) & 255)
+  return Paths.Wait(left = left, flag = flag, to = to, counter = counter, count = wrap(next(&r)))
+}
+positional fn read_signs(r: &Reader, s: &Zones.Memory) {
+  for i in 0..128 {
+    let w = next(&r)
+    s.marks[i] = u8(w & 255)
+    let count: i32 = wrap(w)
+    s.counters[i] = count >> 8
+  }
+}
+positional fn same_way(a: Paths.Wait, b: Paths.Wait) -> bool {
+  return a.left.bits == b.left.bits and a.flag == b.flag and a.to == b.to and a.counter == b.counter and a.count == b.count
+}
+positional fn same_swing(a: Paths.Swing, b: Paths.Swing) -> bool {
+  return a.now.bits == b.now.bits and a.goal.bits == b.goal.bits and a.left.bits == b.left.bits and a.part.bits == b.part.bits
+      and a.change.bits == b.change.bits and a.from.bits == b.from.bits
+}
+positional fn same_point(a: Frames.Point, b: Frames.Point) -> bool { return a.x.bits == b.x.bits and a.y.bits == b.y.bits and a.z.bits == b.z.bits }
+
+// Where the port and the original part: 0 for nowhere, or the part of the state that differs.
+positional fn follower_differs(a: Paths.Follower, b: Paths.Follower) -> u32 {
+  if a.path != b.path or a.laps != b.laps or a.event != b.event { return 10 }
+  if not (a.rate.bits == b.rate.bits and a.part.bits == b.part.bits and a.event_at.bits == b.event_at.bits) { return 11 }
+  if not (same_point(a.angles, b.angles) and same_point(a.under, b.under) and same_point(a.on_curve, b.on_curve)) { return 12 }
+  if not (a.speed.bits == b.speed.bits and a.speed_goal.bits == b.speed_goal.bits and a.speed_part.bits == b.speed_part.bits
+      and a.speed_rate.bits == b.speed_rate.bits and a.speed_from.bits == b.speed_from.bits and a.speed_change.bits == b.speed_change.bits) {
+    return 13
+  }
+  if not (a.swing.bits == b.swing.bits and a.swing_goal.bits == b.swing_goal.bits and a.swing_rate.bits == b.swing_rate.bits
+      and a.swing_time.bits == b.swing_time.bits and same_swing(a.bob, b.bob) and same_swing(a.roll, b.roll)) {
+    return 14
+  }
+  if not same_point(a.last_way, b.last_way) { return 15 }
+  for i in 0..4 { if a.turn.q[i].bits != b.turn.q[i].bits { return 16 } }
+  if not (a.push.bits == b.push.bits and a.push_part.bits == b.push_part.bits and a.nose.bits == b.nose.bits and a.nose_rate.bits == b.nose_rate.bits) {
+    return 17
+  }
+  return 0
+}
+positional fn stand_differs(on: Poses.Pose, way: Frames.Point, right: Poses.Pose, right_way: Frames.Point) -> u32 {
+  if not same_point(on.at, right.at) { return 1 }
+  if not same_point(on.ahead, right.ahead) { return 2 }
+  if not same_point(on.up, right.up) { return 3 }
+  return if same_point(way, right_way) then 0 else 4
+}
+
+positional fn read_stroll(r: &Reader, s: &Strolls.Stroll) {
+  s.goal = point(&r)
+  s.turn_rate = number(&r)
+  s.rate = number(&r)
+  s.speed = number(&r)
+  s.left = number(&r)
+  s.whims.turn = number(&r)
+  s.whims.turn_varies = number(&r)
+  s.whims.wait = number(&r)
+  s.whims.wait_varies = number(&r)
+  s.whims.rate = number(&r)
+  s.turns = next(&r) != 0
+  s.is_back = next(&r) != 0
+}
+positional fn stroll_differs(a: Strolls.Stroll, b: Strolls.Stroll) -> u32 {
+  if not same_point(a.goal, b.goal) { return 20 }
+  if not (a.rate.bits == b.rate.bits and a.left.bits == b.left.bits) { return 21 }
+  return if a.turns == b.turns and a.is_back == b.is_back then 0 else 22
+}
+
+positional fn read_chase(r: &Reader, c: &Chases.Chase) {
+  c.goal = point(&r)
+  c.usual_speed = number(&r)
+  c.most_turn = number(&r)
+  c.speed = number(&r)
+  c.turn_rate = number(&r)
+  c.dodge_speed = number(&r)
+  c.chase_speed = number(&r)
+  c.slowness = number(&r)
+  c.behind_turn = number(&r)
+  c.speed_goal = number(&r)
+  c.speed_left = number(&r)
+  c.speed_rate = number(&r)
+  c.sense.range = number(&r)
+  c.sense.clear = number(&r)
+  for i in 0..7 {
+    let w = next(&r)
+    for k in 0..3 { c.sense.grid[i][k] = u8((w >> (k * 8)) & 255) }
+  }
+  c.dodge_free = number(&r)
+  c.dodge_left = number(&r)
+  c.others = wrap(next(&r))
+  c.dodge_side = u8(next(&r) & 255)
+  c.last_side = u8(next(&r) & 255)
+  c.dodges = next(&r) != 0
+  c.returns = next(&r) & 0xFFFF != 0
+  c.sense.blocker = u16(next(&r) & 0xFFFF)
+  c.straight = number(&r)
+  c.last_far = number(&r)
+  c.dodge_hold = number(&r)
+  c.close_left = number(&r)
+}
+positional fn chase_differs(a: Chases.Chase, b: Chases.Chase) -> u32 {
+  for i in 0..7 { for k in 0..3 { if a.sense.grid[i][k] != b.sense.grid[i][k] { return 30 } } }
+  if a.sense.blocker != b.sense.blocker { return 31 }
+  if not same_point(a.goal, b.goal) or a.dodges != b.dodges or a.returns != b.returns { return 32 }
+  if not (a.speed.bits == b.speed.bits and a.turn_rate.bits == b.turn_rate.bits and a.speed_goal.bits == b.speed_goal.bits) { return 33 }
+  if not (a.chase_speed.bits == b.chase_speed.bits and a.dodge_speed.bits == b.dodge_speed.bits and a.close_left.bits == b.close_left.bits) {
+    return 34
+  }
+  return if a.straight.bits == b.straight.bits and a.last_far.bits == b.last_far.bits then 0 else 35
+}
+
+struct End without == { mode: u32 dice: u32 on: Poses.Pose way: Frames.Point }
+positional fn read_stand(r: &Reader, on: &Poses.Pose) -> Frames.Point {
+  on.at = point(&r)
+  on.ahead = point(&r)
+  on.up = point(&r)
+  return point(&r)
+}
+
+// Moves someone as in one step of the recording. Gives where the end differs from the original's, or 0.
+positional fn move(
+  r: &Reader,
+  mode: u32 in 1..=4,
+  m: Grounds.Map,
+  paths: [Paths.Path],
+  events: [Paths.Event],
+  own: &[Hulls.Body; bodies_most],
+  things: &[Chases.Thing; bodies_most],
+) -> u32 {
+  let time = number(&r)
+  let dice = stack(Sprays.Dice(word = next(&r)))
+  let ways = Paths.Ways(u16(next(&r) & 0xFF))
+  let self = u16(next(&r) & 0xFFFF)
+  let on = stack(Poses.Pose)
+  let way = stack(read_stand(&r, &on))
+  let right = stack(Poses.Pose)
+  var differs: u32 = 0
+  if mode == 1 {
+    let f = stack(Paths.Follower)
+    read_follower(&r, &f)
+    let signs = stack(Zones.Memory)
+    read_signs(&r, &signs)
+    let said = stack(Paths.Said)
+    let t = stack(Aims.Target)
+    let g = stack(Aims.Gun)
+    Paths.go(&f, &on, &way, paths, events, m, ways, &signs, &t, &g, &dice, time, &said)
+    let end = next(&r)
+    let dice_end = next(&r)
+    let right_way = read_stand(&r, &right)
+    let f_end = stack(Paths.Follower)
+    read_follower(&r, &f_end)
+    let signs_end = stack(Zones.Memory)
+    read_signs(&r, &signs_end)
+    differs = stand_differs(on, way, right, right_way)
+    if differs == 0 and end == mode { differs = follower_differs(f, f_end) }
+    // Whoever is told to wait does so, but not each of them.
+    let has_wait = said.did & .has_event != .none
+    if differs == 0 and end == mode and not (same_way(f.wait, f_end.wait) or (has_wait and same_way(said.wait, f_end.wait))) {
+      differs = 18
+    }
+    for i in 0..128 {
+      if signs.marks[i] != signs_end.marks[i] or signs.counters[i] != signs_end.counters[i] { differs = 19 }
+    }
+    return if differs == 0 and dice.word != dice_end then 5 else differs
+  }
+  if mode == 4 {
+    let c = stack(Chases.Chase)
+    read_chase(&r, &c)
+    c.area.kind = Chases.Kind(u8(min(next(&r) & 0xFFFF, 2)))
+    c.area.at = point(&r)
+    c.centre = point(&r)
+    c.area.size = point(&r)
+    let is_there = next(&r) != 0
+    let prey_at = point(&r)
+    let prey_way = point(&r)
+    let prey = Chases.Prey(is_there = is_there, at = prey_at, way = prey_way, is_watched = next(&r) != 0)
+    let count = min(next(&r), bodies_most)
+    let which = stack([u8; bodies_most])
+    for i in 0..count {
+      which[i] = u8(i)
+      let id = u16(next(&r) & 0xFFFF)
+      let list = u8(next(&r) & 255)
+      things[i] = Chases.Thing(id = id, list = list, is_ball = next(&r) != 0)
+      read_body(&r, &own[i])
+    }
+    Chases.go(&c, &on, &way, self, prey, m, own[0..count], which[0..count], things[0..count], ways, &dice, time)
+    let end = next(&r)
+    let dice_end = next(&r)
+    let right_way = read_stand(&r, &right)
+    let c_end = stack(Chases.Chase)
+    read_chase(&r, &c_end)
+    differs = stand_differs(on, way, right, right_way)
+    if differs == 0 and end == mode { differs = chase_differs(c, c_end) }
+    // Where it crashes, what flies apart takes numbers from the dice as well.
+    return if differs == 0 and dice.word != dice_end and c.did == .none then 5 else differs
+  }
+  let s = stack(Strolls.Stroll)
+  read_stroll(&r, &s)
+  s.area.is_box = mode == 3
+  s.area.at = point(&r)
+  s.area.size = point(&r)
+  Strolls.go(&s, &on, &way, m, ways & .on_ground != .none, &dice, time)
+  let end = next(&r)
+  let dice_end = next(&r)
+  let right_way = read_stand(&r, &right)
+  let s_end = stack(Strolls.Stroll)
+  read_stroll(&r, &s_end)
+  differs = stand_differs(on, way, right, right_way)
+  if differs == 0 and end == mode { differs = stroll_differs(s, s_end) }
+  return if differs == 0 and dice.word != dice_end then 5 else differs
+}
+
+tick {
+  if not has_ground {
+    let r = stack(Reader(from = ground, at = 0))
+    read_ground(&r, &map)
+    has_ground = true
+  }
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  if at < length(flight) {
+    let r = stack(Reader(from = flight, at = at))
+    let long = next(&r)
+    if fly(&r, map, &bodies, tick_count, &to) { agreed = sat(agreed + 1) }
+    at = sat(at + min(long, 1 << 20) * 4)
+    tick_count = sat(tick_count + 1)
+  } else if moves_at < length(moves) {
+    for _ in 0..32 {
+      if moves_at >= length(moves) { break }
+      let r = stack(Reader(from = moves, at = moves_at))
+      let long = next(&r)
+      let mode = next(&r)
+      if mode == 100 {
+        events_used = read_path(&r, &paths, &events, events_used)
+      } else if mode >= 1 and mode <= 4 {
+        let differs = move(&r, mode, map, paths[..], events[..], &bodies, &things)
+        if differs == 0 {
+          sat(moves_agreed[mode] += 1)
+        } else {
+          to.write("move ")
+          to.write_number(mode)
+          to.write(" ")
+          to.write_number(moves_count[mode])
+          to.write(" ")
+          to.write_number(differs)
+          to.write("\n")
+        }
+        sat(moves_count[mode] += 1)
+      }
+      moves_at = sat(moves_at + min(long, 1 << 20) * 4)
+    }
+  } else if not is_over {
+    is_over = true
+    for i in 1..5 {
+      to.write_number(moves_agreed[i])
+      to.write(" of ")
+      to.write_number(moves_count[i])
+      to.write(if i == 1 then " on paths, " else if i == 2 then " in balls, " else if i == 3 then " in boxes, " else " after the player agree\n")
+    }
+    to.write_number(agreed)
+    to.write(" of ")
+    to.write_number(tick_count)
+    to.write(" ticks agree\n")
+  }
+  used = u32(min(used + to.used, 262144))
+}
+
+world replay {
+  rate 60
+  data ground
+  data flight
+  data moves
+  Replay(ground = ground, flight = flight, moves = moves)
+  export lines = Replay.lines
+  budget { cpu 16 MiB, gpu 1 MiB }
+}

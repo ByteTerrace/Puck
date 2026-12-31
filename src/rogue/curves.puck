@@ -1,0 +1,129 @@
+/// Paths through the air: a smooth curve through points, each of which has its time, and how a camera looks that flies
+/// along one.
+module Curves
+import Frames
+import Singles
+
+// Numbers that the original writes out.
+const n0_999: Singles.Single = Singles.of("0.999")
+const n0_001: Singles.Single = Singles.of("0.001")
+const n0_0009: Singles.Single = Singles.of("0.0009")
+const n0_9375: Singles.Single = Singles.of("0.9375")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const three_halves: Singles.Single = Singles.of("1.5")
+const five_halves: Singles.Single = Singles.of("2.5")
+const degrees_270: Singles.Single = Singles.of("270")
+
+export const points_most: u32 = 64
+
+/// The curve goes through all points but the first and the last, which only say how it begins and ends. [times] has the
+/// time of the second point first, and rises.
+export struct Curve without == {
+  count: u32 in 4..=points_most = 4
+  points: [Frames.Point; points_most]
+  times: [Singles.Single; points_most]
+}
+
+/// Where the curve is at the time [t].
+export positional fn place_at(c: Curve, t: Singles.Single) -> Frames.Point {
+  // The part of the curve that has this time, counted from 1.
+  let last = c.count - 3
+  var low: u32 = 1
+  var high: u32 = last
+  while low < high bound 8 else { } {
+    let middle = (low + high) >> 1
+    let time = c.times[middle - 1]
+    if time.same(t) {
+      low = middle
+      high = middle
+    } else if time.less(t) {
+      low = min(middle + 1, points_most)
+    } else {
+      high = max(middle, 1) - 1
+    }
+  }
+  let starts = t.at_least(c.times[max(low, 1) - 1])
+  let i = clamp(if starts then low else max(low, 1) - 1, 1, last)
+  let from = c.times[i - 1]
+  let long = c.times[i].minus(from)
+  let u = if long.same(zero) then zero else t.minus(from).over(long)
+  let u2 = u.times(u)
+  let u3 = u2.times(u)
+  let a = u2.minus(half.times(u)).minus(half.times(u3))
+  let b = three_halves.times(u3).plus(one).minus(five_halves.times(u2))
+  let e = two.times(u2).plus(half.times(u)).minus(three_halves.times(u3))
+  let d = half.times(u3).minus(half.times(u2))
+  let p = c.points[i - 1]
+  let q = c.points[i]
+  let r = c.points[i + 1]
+  let s = c.points[i + 2]
+  return Frames.Point(
+    x = Frames.dot3(p.x, a, q.x, b, r.x, e).plus(s.x.times(d)),
+    y = Frames.dot3(p.y, a, q.y, b, r.y, e).plus(s.y.times(d)),
+    z = Frames.dot3(p.z, a, q.z, b, r.z, e).plus(s.z.times(d)),
+  )
+}
+
+// The angle whose sine is [of], in degrees and without its sign.
+positional fn turned_by(of: Singles.Single) -> Singles.Single {
+  return Frames.arc_sine(of).times(Frames.radian).size_of()
+}
+
+/// Where a camera is, and its angles in degrees.
+export struct Look without == { at: Frames.Point angles: Frames.Point }
+
+/// Flies along [c], moved by [offset]: gives the place at the part [part] of the way, and the angles that look to where
+/// the curve goes. The roll follows how much the camera turned since [last], as strongly as [leaning] says.
+export positional fn look_along(
+  c: Curve,
+  offset: Frames.Point,
+  part: Singles.Single,
+  leaning: Singles.Single,
+  last: Frames.Point,
+) -> Look {
+  var angles = last
+  let t = part.times(n0_999).plus(n0_001)
+  let from = place_at(c, t.minus(n0_0009)).sum(offset)
+  let to = place_at(c, t).sum(offset)
+  let by = to.difference(from)
+  let flat = Frames.unit(Frames.Point(x = by.x, y = zero, z = by.z))
+  if flat.x.less(zero) and flat.z.less(zero) {
+    angles.y = turned_by(flat.x.negated()).minus(Frames.half_turn)
+  } else if flat.x.at_least(zero) and flat.z.less(zero) {
+    angles.y = turned_by(flat.x).negated().minus(Frames.half_turn)
+  } else if flat.x.less(zero) and flat.z.at_least(zero) {
+    angles.y = turned_by(flat.x.negated()).negated()
+  } else {
+    angles.y = turned_by(flat.x)
+  }
+  let turn = stack(Frames.Frame)
+  Frames.set_turn(&turn, .y, angles.y.negated())
+  let ahead = Frames.moved(turn, by)
+  let steep = Frames.unit(Frames.Point(x = zero, y = ahead.y, z = ahead.z))
+  if steep.y.less(zero) and steep.z.less(zero) {
+    angles.x = turned_by(steep.z.negated()).minus(degrees_270)
+  } else if steep.y.at_least(zero) and steep.z.less(zero) {
+    angles.x = turned_by(steep.z.negated()).negated().minus(Frames.ninety)
+  } else if steep.y.less(zero) and steep.z.at_least(zero) {
+    angles.x = turned_by(steep.z).negated().minus(degrees_270)
+  } else {
+    angles.x = turned_by(steep.z).minus(Frames.ninety)
+  }
+  var change = angles.y.minus(last.y)
+  if change.above(Frames.half_turn) { change = change.minus(Frames.turn) }
+  if change.less(Frames.half_turn.negated()) { change = change.plus(Frames.turn) }
+  angles.z = angles.z.plus(change.times(leaning)).times(n0_9375)
+  return Look(at = to, angles = angles)
+}
+
+/// Goes from 0 to 1, slowly at both ends.
+export positional fn eased(part: Singles.Single) -> Singles.Single {
+  let t = if part.less(zero) then zero else if part.above(one) then one else part
+  if t.at_most(half) { return two.times(t).times(t) }
+  let rest = one.minus(t)
+  return one.minus(two.times(rest).times(rest))
+}

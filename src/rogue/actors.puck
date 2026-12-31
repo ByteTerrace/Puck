@@ -1,0 +1,383 @@
+/// Whoever is in a level: 192 at most, each of which stands in any of 32 lists. Lists are chains of nodes, and a node
+/// that stands for one of them is also its number. The original has this in `actor_mgr.c`, and the order in which it
+/// hands nodes out decides who is asked first, so this does the same.
+module Actors
+import Frames
+import Poses
+import Singles
+
+export const actors_most: u32 = 192
+export const nodes_most: u32 = 2048
+export const nothing: u16 = 0xFFFF
+/// How many lists one can stand in, with its own node.
+export const items_most: u32 = 16
+
+/// The lists that the level begins with. The first number is that of the node before all actors.
+export enum List: u16 {
+  all = 0
+  friends_in_air = 2
+  player = 3
+  beside_player = 4
+  shots = 5                                 // Those of the player and of no one else,
+  enemy_shots = 6                           // and all others.
+  enemies_in_air = 7
+  enemy_buildings = 8
+  enemies_on_ground = 9
+  friendly_buildings = 10
+  friends_on_ground = 11
+  others = 12                               // Mostly smoke, sparks and the like.
+  signs = 13                                // What is drawn over the picture.
+  marked_friends = 14
+  marked_enemies = 15
+  solid = 16                                // What a shot can meet.
+  wingmen = 17
+  can_be_towed = 18
+  troopers = 19
+  wingmen_seen = 20
+  first_wanted = 21
+  second_wanted = 22
+  third_wanted = 23
+  fourth_wanted = 24
+  fifth_wanted = 25
+  friendly_droids = 26
+  enemy_droids = 27
+  drawn_only = 28
+  lamps = 29
+  engines = 30
+  kept = 31
+  places = 32                               // Where a song plays.
+  fixed_to_others = 33
+}
+const lists: u16 = 32
+
+/// What an actor is, and so who answers for it.
+export enum Kind: u8 {
+  nothing = 0
+  world = 1
+  weather = 2
+  player = 3
+  engine = 4
+  glass = 5                                 // Canopy, chrome and flames of the player's craft.
+  cockpit = 6
+  sights = 7
+  place = 8
+  lamp = 9
+  spray = 10
+  trail = 11
+  laser = 12
+  missile = 13
+  bomb = 14
+  blast = 15
+  flash = 16
+  puff = 17
+  chunk = 18                                // Debris that bounces.
+  part = 19                                 // A part that came off a model.
+  ring = 20
+  splash = 21
+  ember = 22
+  arc = 23
+  pulse = 24
+  wake = 25
+  mark = 26                                 // A dark spot on the ground that stays,
+  scorch = 27                               // and one that fades.
+  fixed = 28                                // A place on another one.
+  building = 29
+  scenery = 30
+  turret = 31
+  tie = 32
+  boat = 33
+  walker = 34
+  probe = 35
+  person = 36
+  wingman = 37
+  tank = 38
+  vehicle = 39
+  generator = 40
+  shield = 41
+  item = 42
+  train = 43
+  shuttle = 44
+  convoy = 45
+  dish = 46
+  power = 47
+  yacht = 48
+  giant = 49
+}
+
+/// How large the original keeps what belongs to one. Nothing depends on that but the marks that one can compare.
+export flags Marks: u16 {
+  none = 0
+  small = 0x1
+  large = 0x2
+  own = 0x4
+  ends = 0x8                                // It is to go once nobody is busy with it.
+  dead = 0x10                               // It no longer counts among what stands.
+  counts = 0x20
+  hidden = 0x100                            // Nothing aims at it.
+  second_third = 0x200                      // Of a laser: in which tick it looks ahead.
+  last_third = 0x400
+}
+
+export struct Actor without == {
+  kind: Kind = .nothing
+  marks: Marks = .none
+  first: u8 = 0                             // The higher, the earlier it is asked.
+  busy: u8 = 0
+  id: u16 = nothing
+  items: [u16; items_most]
+  count: u32 in 0..=items_most = 0
+  has_pose: bool = false
+  on: Poses.Pose
+  way: Frames.Point                         // How far it goes in a second.
+  has_body: bool = false                    // A shot can meet it.
+  model: u16 = nothing
+  health: Singles.Single
+  has_health: bool = false
+  class: u16 = nothing                      // What it says it is.
+}
+
+export struct Node { who: u8 before: u16 behind: u16 }
+const no_one: u8 = 0xFF
+
+export struct Pool without == {
+  actors: [Actor; actors_most]
+  nodes: [Node; nodes_most]
+  free: u16                                 // The first node that nobody has.
+  slots: [u8; actors_most]                  // The free slots, of which the last one goes first.
+  left: u32 in 0..=actors_most
+}
+
+/// Begins with nobody and the 32 lists.
+export positional fn begin(p: &Pool) {
+  for i in 0..nodes_most {
+    p.nodes[i] = Node(who = no_one, before = if i == 0 then nothing else u16(i - 1), behind = u16(i + 1))
+  }
+  p.nodes[1].before = nothing
+  p.nodes[1].behind = nothing
+  p.nodes[2].before = nothing
+  p.nodes[nodes_most - 1].behind = nothing
+  p.free = 2
+  for i in 0..actors_most {
+    p.slots[i] = u8(i)
+    p.actors[i].kind = .nothing
+    p.actors[i].id = nothing
+  }
+  p.left = actors_most
+  for _ in 0..lists { let _ = new_list(&p) }
+}
+
+positional fn link(p: &Pool, node: u16, before: u16, behind: u16) {
+  if let n = &p.nodes[node] {
+    n.before = before
+    n.behind = behind
+  }
+  if let n = &p.nodes[before] { n.behind = node }
+  if let n = &p.nodes[behind] { n.before = node }
+}
+positional fn unlink(p: &Pool, node: u16) {
+  let own = p.nodes[node] else { return }
+  if let n = &p.nodes[own.behind] { n.before = own.before }
+  if let n = &p.nodes[own.before] { n.behind = own.behind }
+  give_back(&p, node)
+}
+positional fn give_back(p: &Pool, node: u16) {
+  if let n = &p.nodes[node] {
+    n.behind = p.free
+    n.before = nothing
+  }
+  if let n = &p.nodes[p.free] { n.before = node }
+  p.free = node
+}
+
+/// A list with nobody in it.
+export positional fn new_list(p: &Pool) -> u16 {
+  let id = p.free
+  let n = &p.nodes[id] else { return nothing }
+  let next = n.behind
+  n = Node(who = no_one, before = nothing, behind = nothing)
+  p.free = next
+  if let f = &p.nodes[next] { f.before = nothing }
+  return id
+}
+
+/// A list that belongs to an actor and goes with it.
+export positional fn own_list(p: &Pool, slot: u32 in 0..actors_most) -> u16 {
+  let id = new_list(&p)
+  let k = p.actors[slot].count
+  if id == nothing or k >= items_most { return id }
+  p.actors[slot].items[k] = id
+  p.actors[slot].count = k + 1
+  return id
+}
+
+/// The slot of the actor with this number. That of one who has gone still says which slot it had, as in the original.
+export positional fn slot_of(p: Pool, id: u16) -> u32 in 0..actors_most? {
+  let n = p.nodes[id] else { return none }
+  return if n.who < actors_most then u32(n.who) else none
+}
+
+/// Puts an actor into a list, behind those that go first, but before others that go as early as it does.
+export positional fn add(p: &Pool, list: u16, slot: u32 in 0..actors_most) -> u16 {
+  if p.actors[slot].count >= items_most { return nothing }
+  let first = p.actors[slot].first
+  let id = p.free
+  if id >= nodes_most { return nothing }
+  let next = p.nodes[id].behind
+  p.free = next
+  if let f = &p.nodes[next] { f.before = nothing }
+  var before = list
+  var now = list
+  while now != nothing bound nodes_most else { } {
+    let n = p.nodes[now] else { break }
+    if n.who < actors_most {
+      if first >= p.actors[n.who].first { break }
+      before = now
+    }
+    now = n.behind
+  }
+  if before >= nodes_most { return nothing }
+  let behind = p.nodes[before].behind
+  p.nodes[id].who = u8(slot)
+  link(&p, id, before, behind)
+  let k = p.actors[slot].count
+  if k < items_most {
+    p.actors[slot].items[k] = id
+    p.actors[slot].count = k + 1
+  }
+  return id
+}
+
+/// Takes an actor out of a list by the node that it has there.
+export positional fn remove(p: &Pool, node: u16, slot: u32 in 0..actors_most) {
+  let a = &p.actors[slot]
+  var i = a.count
+  for _ in 0..items_most {
+    if i == 0 { return }
+    i -= 1
+    if i < items_most and a.items[i] == node {
+      a.count = max(a.count, 1) - 1
+      for k in i..a.count { a.items[k] = a.items[k + 1] }
+      unlink(&p, node)
+      return
+    }
+  }
+}
+
+/// Gives a list back, and takes everybody out of it.
+export positional fn free_list(p: &Pool, list: u16) {
+  var node = list
+  while node != nothing bound nodes_most else { } {
+    let n = p.nodes[node] else { return }
+    if n.who < actors_most { remove(&p, node, n.who) } else { unlink(&p, node) }
+    node = n.behind
+  }
+}
+
+/// A list that has nobody but this one, for as long as it is there.
+export positional fn follow(p: &Pool, id: u16) -> u16 {
+  let slot = slot_of(p, id) else { return nothing }
+  let list = new_list(&p)
+  if list != nothing { let _ = add(&p, list, slot) }
+  return list
+}
+/// Whom such a list has, or [nothing] once it has gone.
+export positional fn followed(p: Pool, list: u16) -> u16 {
+  let n = p.nodes[list] else { return nothing }
+  let slot = slot_of(p, n.behind) else { return nothing }
+  return p.actors[slot].id
+}
+
+/// Whoever goes last of all and has nobody busy with it, which is to go when there is no room.
+export positional fn last_idle(p: Pool) -> u16 {
+  var node = p.nodes[1].before
+  while node != nothing bound nodes_most else { } {
+    let n = p.nodes[node] else { return nothing }
+    if n.who < actors_most and p.actors[n.who].busy == 0 { return node }
+    node = n.before
+  }
+  return nothing
+}
+
+/// Makes a new actor. There has to be room for it.
+export positional fn make(p: &Pool, kind: Kind, marks: Marks, first: u8) -> u32 in 0..actors_most? {
+  if p.left == 0 { return none }
+  p.left -= 1
+  let slot = p.slots[min(p.left, actors_most - 1)] % actors_most
+  let a = &p.actors[slot]
+  a.kind = kind
+  a.marks = marks
+  a.first = first
+  a.busy = 0
+  a.count = 0
+  a.has_pose = false
+  a.has_body = false
+  a.has_health = false
+  a.model = nothing
+  a.health = Singles.zero
+  a.class = nothing
+  let id = new_list(&p)
+  a.id = id
+  a.items[0] = id
+  a.count = 1
+  if let n = &p.nodes[id] { n.who = u8(slot) }
+  let _ = add(&p, u16(List.all), slot)
+  return slot
+}
+
+/// Takes an actor out of all lists and gives its slot back.
+export positional fn unmake(p: &Pool, slot: u32 in 0..actors_most) {
+  var i = p.actors[slot].count
+  for _ in 0..items_most {
+    if i == 0 { break }
+    i -= 1
+    unlink(&p, p.actors[slot].items[min(i, items_most - 1)])
+  }
+  p.actors[slot].count = 0
+  p.actors[slot].kind = .nothing
+  if p.left < actors_most {
+    p.slots[p.left] = u8(slot)
+    p.left += 1
+  }
+}
+
+/// A way through a list that goes on when some of it changes.
+export struct Walk { now: u16 next: u16 last: u16 }
+positional fn stand(p: Pool, w: &Walk, from: u16) -> u16 {
+  var node = from
+  while node != nothing bound nodes_most else { } {
+    let n = p.nodes[node] else { break }
+    if n.who < actors_most {
+      w.now = node
+      w.next = n.behind
+      w.last = behind(p, n.behind)
+      return p.actors[n.who].id
+    }
+    node = n.behind
+  }
+  return nothing
+}
+/// The first one of a list.
+export positional fn first_of(p: Pool, list: u16, w: &Walk) -> u16 {
+  w = Walk(now = nothing, next = nothing, last = nothing)
+  return stand(p, &w, list)
+}
+/// The next one. It is over early where the list has changed too much.
+export positional fn next_of(p: Pool, w: &Walk) -> u16 {
+  let now = p.nodes[w.now] else { return nothing }
+  if w.next != now.behind {
+    let n = p.nodes[w.next] else { return nothing }
+    if w.last != n.behind { return nothing }
+    if let t = p.nodes[w.last] { if w.next != t.before { return nothing } }
+  }
+  return stand(p, &w, w.next)
+}
+
+/// Who is before a node, and who behind it.
+export positional fn before(p: Pool, node: u16) -> u16 { return if let n = p.nodes[node] then n.before else nothing }
+export positional fn behind(p: Pool, node: u16) -> u16 { return if let n = p.nodes[node] then n.behind else nothing }
+
+/// Where a message goes on after the one at [node], before which stood [was] and behind it [next].
+export positional fn goes_on(p: Pool, node: u16, was: u16, next: u16) -> u16 {
+  if before(p, node) == was { return behind(p, node) }
+  return if next != nothing and before(p, next) != was then nothing else next
+}

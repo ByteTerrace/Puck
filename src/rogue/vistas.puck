@@ -1,0 +1,343 @@
+/// Lets the port look at real levels where the original has looked. The recording `views` holds the camera of the
+/// original for some of its pictures, which tiles of the ground it drew from there, how fine, and digests of how high
+/// and how bright their points were. `--data rom=file` names the cartridge, and `--text "words=6"` the level.
+/// [lines] tells of each picture in which the port sees something else.
+module Vistas
+import Crafts
+import Draws
+import Frames
+import Grounds
+import Lenses
+import Levels
+import Lights
+import Rosters
+import Sights
+import Singles
+import Texts
+import Waters
+
+// Numbers that the original writes out.
+const n40: Singles.Single = Singles.of("40")
+input rom: [u8]
+input words: [u8]
+input views: [u8]
+
+export state {
+  works: Rosters.Works
+  library: Rosters.Library
+  roster: Rosters.Roster
+  crafts: [Crafts.Craft; Rosters.actors_most]
+  is_met: [bool; Rosters.actors_most]
+  eyes: [Lenses.Lens; 2]                      // The camera of this tick and of the one before.
+  tick_at: u32 = 0
+  player: Frames.Point
+  models: u32 = 0
+  models_agreed: u32 = 0
+  others: u32 = 0
+  wrong: u32 = 0
+  gone: u32 = 0
+  failed: u32 = 0
+  things: [u8; 262144]
+  ground: Grounds.Map
+  night: Lights.Night
+  sea: Waters.Sea
+  sight: Sights.View
+  album: Levels.Album
+  turning: u32 = 0                            // Tiles whose pictures take turns,
+  behind: u32 = 0                             // and those that show another of their run, as only some may change at once.
+  is_read: bool = false
+  at: u32 = 0
+  count: u32 = 0
+  agreed: u32 = 0
+  tiles: u32 = 0
+  glowing: u32 = 0                            // Tiles in the light of a lamp that moves, which are not compared.
+  is_over: bool = false
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+// Reads words, one after another.
+struct Reader { from: [u8] at: u32 }
+positional fn next(r: &Reader) -> u32 {
+  let word = r.from[r.at..][0..4] else { return 0 }
+  r.at += 4
+  return load(u32, word)
+}
+positional fn number(r: &Reader) -> Singles.Single { return Singles.Single(bits = next(&r)) }
+
+positional fn halves(low: u16, high: u16) -> u32 { return u32(low) | (u32(high) << 16) }
+positional fn bits_of(x: i16) -> u16 { return wrap(x) }
+
+// How much of a picture differs: tiles, how fine they are, heights and light.
+struct Wrong { tiles: u32 = 0 steps: u32 = 0 heights: u32 = 0 light: u32 = 0 pictures: u32 = 0 glowing: u32 = 0 }
+
+positional fn compare(r: &Reader, v: &Sights.View, m: Grounds.Map, s: Waters.Sea, n: &Lights.Night, w: &Wrong) -> u32 {
+  let camera = stack(Frames.Frame)
+  for i in 0..12 { camera.m[i] = number(&r) }
+  let how = stack(Sights.Detail)
+  let degrees = number(&r)
+  how.wide = number(&r)
+  how.reach = number(&r)
+  for i in 0..5 { how.bands[i] = number(&r) }
+  how.apart = number(&r)
+  Sights.look(&v, m, camera, degrees, how)
+  if not (v.middle.x.bits == next(&r)) { w.tiles = 1 }
+  if not (v.middle.y.bits == next(&r)) { w.tiles = sat(w.tiles + 1) }
+  if not (v.middle.z.bits == next(&r)) { w.tiles = sat(w.tiles + 1) }
+  let count = next(&r)
+  let near = next(&r)
+  if v.used != count { w.tiles = sat(w.tiles + 1000) }
+  Lights.forget_tiles(&n)
+  var at = v.first
+  let heights = stack([i8; 25])
+  let colours = stack([[u8; 3]; 25])
+  for i in 0..min(count, Sights.most) {
+    if at == v.near and near != i and near != 0xFFFF { w.tiles = sat(w.tiles + 1) }
+    let place = next(&r)
+    let corner = next(&r)
+    let kinds = next(&r)
+    let parts = stack([next(&r), next(&r), next(&r)])
+    let high = next(&r)
+    let bright = next(&r)
+    let t = &v.tiles[at] else { break }
+    let column: i32 = wrap(v.column + t.column)
+    let row: i32 = wrap(v.row + t.row)
+    let own_column: i16 = wrap(column)
+    let own_row: i16 = wrap(row)
+    if place != halves(bits_of(own_column), bits_of(own_row)) or corner != halves(bits_of(t.x), bits_of(t.z)) {
+      w.tiles = sat(w.tiles + 1)
+    }
+    var own: u32 = 0
+    for k in 0..5u32 { own = own | (u32(t.steps[k]) << (k * 4)) }
+    if own != kinds & 0xFFFFF or parts[0] != halves(t.parts[0], t.parts[1]) or parts[1] != halves(t.parts[2], t.parts[3])
+        or parts[2] != u32(t.parts[4]) { w.steps = sat(w.steps + 1) }
+    let on_x = u32(clamp(column, 0, max(i32(m.wide), 1) - 1))
+    let on_z = u32(clamp(row, 0, max(i32(m.deep), 1) - 1))
+    let fine = min(t.steps[0], 2)
+    if let which = Lights.tile_at(&n, on_x, on_z, m.wide) {
+      Lights.paint(&n, m, s, min(which, Lights.tiles_most - 1), Waters.which(column, row), fine, &colours, &heights)
+      let a = stack(Draws.Draw)
+      let b = stack(Draws.Draw)
+      let by = 1u32 << fine
+      for k in 0..25u32 {
+        if (k % 5) & (by - 1) != 0 or (k / 5) & (by - 1) != 0 { continue }
+        Draws.note_byte(&a, wrap(heights[k]))
+        for c in 0..3 { Draws.note_byte(&b, colours[k][c]) }
+      }
+      if a.digest != high { w.heights = sat(w.heights + 1) }
+      if kinds & 0x1000000 != 0 {
+        w.glowing = sat(w.glowing + 1)
+      } else if b.digest != bright { w.light = sat(w.light + 1) }
+    }
+    at = t.behind
+  }
+  return count
+}
+
+// Which pictures the tiles had. Where several take turns, any of them will do, and [own.behind] counts those that aren't
+// the one whose turn it is.
+positional fn compare_pictures(own: &State, r: &Reader, count: u32, w: &Wrong) {
+  var at = own.sight.first
+  for _ in 0..min(count, Sights.most) {
+    let word = next(&r)
+    let t = &own.sight.tiles[at] else { break }
+    at = t.behind
+    let on_x = u32(clamp(i32(wrap(own.sight.column + t.column)), 0, max(i32(own.ground.wide), 1) - 1))
+    let on_z = u32(clamp(i32(wrap(own.sight.row + t.row)), 0, max(i32(own.ground.deep), 1) - 1))
+    let cell = own.ground.cells[on_z * own.ground.wide + on_x]
+    let place = own.ground.tiles[cell & 0x1FFF].picture
+    let seen = (word >> 16) & 0x3FFF
+    var agrees = false
+    let first = own.album.pictures[Levels.place_of(own.album, place)] else 0xFFFF
+    if seen == u32(first) & 0x3FFF { agrees = true }
+    for i in 0..own.album.run_count {
+      let run = &own.album.runs[i]
+      if run.place != place { continue }
+      own.turning = sat(own.turning + 1)
+      agrees = false
+      for k in 0..min(run.count, 256) {
+        if seen == u32(own.album.pictures[run.first + k] else 0xFFFF) & 0x3FFF { agrees = true }
+      }
+      let now = own.album.pictures[Levels.place_of(own.album, place)] else 0xFFFF
+      if seen != u32(now) & 0x3FFF { own.behind = sat(own.behind + 1) }
+    }
+    if word & 0xFFFF != u32(place) or not agrees { w.pictures = sat(w.pictures + 1) }
+  }
+}
+
+// The name of a model as the recording has it.
+positional fn name_digest(l: Rosters.Library, model: u32 in 0..Rosters.models_most) -> u32 {
+  let d = stack(Draws.Draw)
+  Draws.note_bytes(&d, l.names[model][..])
+  return d.digest
+}
+
+// What the original drew of the models: each one that stands where the level has it is looked for by the port too.
+positional fn compare_models(own: &State, r: &Reader, to: &Texts.Writer) {
+  for i in 0..Rosters.actors_most { own.is_met[i] = false }
+  let count = next(&r)
+  for _ in 0..min(count, 512) {
+    let name = next(&r)
+    let how = next(&r)
+    let _ = next(&r)
+    let frame = stack(Frames.Frame)
+    for i in 0..12 { frame.m[i] = number(&r) }
+    for _ in 0..3 { let _ = next(&r) }
+    let radius = number(&r)
+    var found = Rosters.actors_most
+    for i in 0..own.roster.count {
+      if found != Rosters.actors_most or own.is_met[i] { continue }
+      var is_same = name_digest(own.library, min(own.roster.actors[i].model, Rosters.models_most - 1)) == name
+      for k in 0..12 { if own.roster.actors[i].frame.m[k].bits != frame.m[k].bits { is_same = false } }
+      if is_same { found = i }
+    }
+    own.models = sat(own.models + 1)
+    if found == Rosters.actors_most {
+      own.others = sat(own.others + 1)
+      to.write("other ")
+      to.write(Texts.hexadecimal(value = name, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+      to.write("\n")
+      continue
+    }
+    // It is looked for in each other picture, so this may come from the camera of the one before.
+    let c = &own.crafts[found]
+    let a = &own.roster.actors[found]
+    c.turn = if how & 0x800000 != 0 then .even else .odd
+    let is_now = (own.tick_at & 1 != 0) != (c.turn == .even)
+    let turns = stack(Crafts.Turns(even = 0, odd = 0))
+    let model = min(a.model, Rosters.models_most - 1)
+    let level = c.level
+    var is_right = false
+    // One that has just come is looked for at once.
+    for k in 0..2u32 {
+      if is_right { continue }
+      c.level = level
+      let from = &own.eyes[(if is_now then 0u32 else 1) ^ k]
+      let is_seen = Crafts.is_drawn(&c, own.library.models[model], from, a.on.at, a.radius, if c.turn == .even then 0 else 1, &turns)
+      is_right = is_seen and c.level == how & 255 and a.radius.bits == radius.bits
+    }
+    if not is_right {
+      own.wrong = sat(own.wrong + 1)
+      to.write("wrong ")
+      to.write(Texts.hexadecimal(value = name, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+      to.write("\n")
+    }
+    own.is_met[found] = true
+    own.models_agreed = sat(own.models_agreed + 1)
+  }
+  // What the port sees in both pictures and the original doesn't draw.
+  let near: Singles.Single = n40
+  for i in 0..own.roster.count {
+    if own.is_met[i] or own.roster.actors[i].waits or own.tick_at < 60 { continue }
+    let at = own.roster.actors[i].on.at
+    let dx = at.x.minus(own.player.x)
+    let dz = at.z.minus(own.player.z)
+    if not dx.times(dx).plus(dz.times(dz)).less(near.times(near)) { continue }
+    let a = Lenses.sees_ball(own.eyes[0], at, own.roster.actors[i].radius)
+    let b = Lenses.sees_ball(own.eyes[1], at, own.roster.actors[i].radius)
+    if not a.is or not b.is { continue }
+    own.gone = sat(own.gone + 1)
+    to.write("gone ")
+    let name = name_digest(own.library, min(own.roster.actors[i].model, Rosters.models_most - 1))
+    to.write(Texts.hexadecimal(value = name, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+    to.write("\n")
+  }
+}
+
+tick {
+  if not is_read {
+    is_read = true
+    let light = stack(Levels.Light)
+    let level = u32(Texts.parse_u64(text = words) else 0) else 0
+    let _ = Levels.load(rom, min(level, Levels.levels_most - 1), &works.desk, &works.room, &things, &ground, &night, &light, &sea)
+    let of = min(level, Levels.levels_most - 1)
+    Levels.read_album(rom, of, &works.desk, &works.room, Levels.pages_of(rom, of, &works.desk, &works.room), &album)
+    failed = Rosters.stock(rom, min(level, Levels.levels_most - 1), things[..], light, &works, &library)
+    Rosters.read_distances(rom, &library)
+    Rosters.read_actors(things[..], level, library, &roster)
+    for i in 0..roster.count { Crafts.begin(&crafts[i], library.models[min(roster.actors[i].model, Rosters.models_most - 1)]) }
+  }
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  while at < length(views) bound 64 {
+    let r = stack(Reader(from = views, at = at))
+    let long = min(next(&r), 65536)
+    let kind = next(&r)
+    at = sat(at + long * 4)
+    if kind == 1 {
+      let passed = number(&r)
+      Waters.pass(&sea, passed)
+      Lights.paint_sea(&night, ground, sea)
+      Levels.turn_pages(&album, passed)
+      continue
+    }
+    if kind == 3 {
+      eyes[1] = eyes[0]
+      tick_at = next(&r)
+      let eye = stack(Lenses.Lens)
+      for i in 0..12 { eye.eye.m[i] = number(&r) }
+      eye.degrees = number(&r)
+      eye.near = number(&r)
+      eye.far = number(&r)
+      eye.wide = number(&r)
+      eyes[0] = eye
+      player.x = number(&r)
+      player.y = number(&r)
+      player.z = number(&r)
+      continue
+    }
+    let w = stack(Wrong)
+    let count_here = compare(&r, &sight, ground, sea, &night, &w)
+    tiles = sat(tiles + count_here)
+    compare_pictures(&state, &r, count_here, &w)
+    glowing = sat(glowing + w.glowing)
+    compare_models(&state, &r, &to)
+    if w.tiles == 0 and w.steps == 0 and w.heights == 0 and w.light == 0 and w.pictures == 0 {
+      agreed = sat(agreed + 1)
+    } else {
+      to.write_number(count)
+      for i in 0..5 {
+        to.write(match i { 0 { " tiles " } 1 { " steps " } 2 { " heights " } 3 { " light " } else { " pictures " } })
+        to.write_number(match i { 0 { w.tiles } 1 { w.steps } 2 { w.heights } 3 { w.light } else { w.pictures } })
+      }
+      to.write("\n")
+    }
+    count = sat(count + 1)
+    break
+  }
+  if at >= length(views) and not is_over {
+    is_over = true
+    to.write_number(agreed)
+    to.write(" of ")
+    to.write_number(count)
+    to.write(" pictures agree, with ")
+    to.write_number(tiles)
+    to.write(" tiles, of which ")
+    to.write_number(glowing)
+    to.write(" are lit by a lamp that moves, ")
+    to.write_number(turning)
+    to.write(" have pictures that take turns, ")
+    to.write_number(behind)
+    to.write(" not yet the next; of ")
+    to.write_number(models)
+    to.write(" models ")
+    to.write_number(models_agreed)
+    to.write(" stand where the level has them, ")
+    to.write_number(wrong)
+    to.write(" of them seen otherwise, ")
+    to.write_number(gone)
+    to.write(" are gone, and ")
+    to.write_number(failed)
+    to.write(" files are missing\n")
+  }
+  used = u32(min(used + to.used, 262144))
+}
+
+world vistas {
+  rate 60
+  data rom
+  data words
+  data views
+  Vistas(rom = rom, words = words, views = views)
+  export lines = Vistas.lines
+  budget { cpu 64 MiB, gpu 1 MiB }
+}

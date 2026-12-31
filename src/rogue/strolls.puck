@@ -1,0 +1,181 @@
+/// How whoever has no path stays about its place: it goes ahead inside of a ball or a box, turns back at the edge, and
+/// now and then takes another way.
+module Strolls
+import Frames
+import Grounds
+import Poses
+import Singles
+import Sprays
+
+// Numbers that the original writes out.
+const n0_01: Singles.Single = Singles.of("0.01")
+const n30: Singles.Single = Singles.of("30")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const quarter: Singles.Single = Singles.of("0.25")
+const sixty_four: Singles.Single = Singles.of("64")
+const diagonal: Singles.Single = Singles.of("0.70710677")
+
+/// Where someone stays: a ball around [at], as wide as `size.x`, or a box from [at] on.
+export struct Area without == { is_box: bool at: Frames.Point size: Frames.Point }
+
+/// When someone takes another way without need: each wait and each turn has a least and what it varies by.
+export struct Whims without == {
+  wait: Singles.Single
+  wait_varies: Singles.Single
+  turn: Singles.Single
+  turn_varies: Singles.Single
+  rate: Singles.Single
+}
+
+export struct Stroll without == {
+  area: Area
+  whims: Whims
+  goal: Frames.Point
+  turn_rate: Singles.Single
+  rate: Singles.Single                      // The one that it turns with now.
+  speed: Singles.Single
+  left: Singles.Single                      // Until the next whim.
+  turns: bool = false
+  is_back: bool = false                     // It has turned back, and is not to do so again until it is inside.
+}
+
+export positional fn begin(s: &Stroll, on: Poses.Pose, area: Area, speed: Singles.Single, turn_rate: Singles.Single) {
+  s.area = area
+  s.whims = Whims(wait = zero, wait_varies = zero, turn = zero, turn_varies = zero, rate = zero)
+  s.goal = on.ahead
+  s.turn_rate = turn_rate
+  s.rate = turn_rate
+  s.speed = speed
+  s.left = zero
+  s.turns = false
+  s.is_back = false
+}
+export positional fn set_whims(s: &Stroll, w: Whims) {
+  s.whims = w
+  s.left = zero
+}
+
+positional fn turned(axis: Frames.Point, degrees: Singles.Single, v: Frames.Point, is_unit: bool) -> Frames.Point {
+  let q = stack(Frames.Quat)
+  if is_unit { Frames.quat_around_unit(axis, degrees, &q) } else { Frames.quat_around(axis, degrees, &q) }
+  return Frames.quat_turned(q, v)
+}
+positional fn between(a: Frames.Point, b: Frames.Point) -> Singles.Single {
+  return Frames.arc_cosine(Frames.dot(a, b)).times(Frames.radian)
+}
+
+positional fn turn_back(s: &Stroll, goal: Frames.Point) {
+  s.goal = goal
+  s.turns = true
+  s.is_back = false
+  s.rate = s.turn_rate
+}
+// Away from the edge, whose way out is [out], as a ball springs back from a wall.
+positional fn spring_back(s: &Stroll, on: Poses.Pose, out: Frames.Point) {
+  let way = turned(out, Frames.half_turn, on.ahead, true)
+  turn_back(&s, Frames.Point(x = way.x.negated(), y = way.y.negated(), z = way.z.negated()))
+}
+// Straight back, away from [out], beside which it goes by [angle].
+positional fn aim_back(s: &Stroll, on: Poses.Pose, out: Frames.Point, angle: Singles.Single) {
+  turn_back(&s, turned(Frames.cross(out, on.ahead), Frames.half_turn.minus(angle), on.ahead, false))
+}
+const still_outwards: Singles.Single = Singles.of("112.5")
+
+positional fn stay_in_ball(s: &Stroll, on: Poses.Pose, next: Frames.Point) -> bool {
+  let from = next.difference(s.area.at)
+  let far = from.length_of()
+  let out = Frames.shared(from, if far.same(zero) then one else far)
+  if not far.at_least(s.area.size.x) { return true }
+  if s.turns {
+    if far.at_least(s.area.size.x.plus(quarter)) {
+      s.turns = false
+      s.is_back = false
+    }
+  } else if not s.is_back {
+    spring_back(&s, on, out)
+  } else {
+    let angle = between(out, on.ahead)
+    if angle.less(still_outwards) { aim_back(&s, on, out, angle) }
+  }
+  return false
+}
+
+// Which way is back along one side: 1, -1 or 0 inside.
+positional fn side(at: Singles.Single, size: Singles.Single) -> i32 in -1..=1 {
+  return if at.less(zero) then 1 else if at.above(size) then -1 else 0
+}
+positional fn stay_in_box(s: &Stroll, on: Poses.Pose, next: Frames.Point) -> bool {
+  let from = next.difference(s.area.at)
+  let size = s.area.size
+  let x = side(from.x, size.x)
+  let z = side(from.z, size.z)
+  if x == 0 and z == 0 { return true }
+  let out = Frames.unit(on.at.difference(s.area.at.sum(size.scaled(half))))
+  let angle = between(out, on.ahead)
+  if s.turns {
+    let edge = quarter.negated()
+    let is_far = from.x.less(edge) or from.x.above(size.x.plus(quarter)) or from.z.less(edge)
+        or from.z.above(size.z.plus(quarter))
+    if is_far { aim_back(&s, on, out, angle) }
+  } else if not s.is_back {
+    let by = if x != 0 and z != 0 then diagonal else one
+    spring_back(&s, on, Frames.Point(x = Singles.whole(x).times(by), y = zero, z = Singles.whole(z).times(by)))
+  } else if angle.less(still_outwards) {
+    aim_back(&s, on, out, angle)
+  }
+  return false
+}
+
+positional fn chance(d: &Sprays.Dice, least: Singles.Single, varies: Singles.Single) -> Singles.Single {
+  let by = Singles.whole((Sprays.next(&d) & 127) - 64).over(sixty_four.over(varies))
+  return least.plus(by.size_of())
+}
+
+/// Goes on for [time] seconds, and gives where [on] is then and in [way] how it moves.
+export positional fn go(
+  s: &Stroll,
+  on: &Poses.Pose,
+  way: &Frames.Point,
+  m: Grounds.Map,
+  is_on_ground: bool,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+) {
+  let next = on.at.sum(way)
+  let is_inside = if s.area.is_box then stay_in_box(&s, on, next) else stay_in_ball(&s, on, next)
+  if is_inside {
+    if not s.whims.wait.same(zero) {
+      s.left = s.left.minus(time)
+      if not s.turns and s.left.at_most(zero) {
+        s.left = chance(&d, s.whims.wait, s.whims.wait_varies)
+        let angle = chance(&d, s.whims.turn, s.whims.turn_varies)
+        s.goal = turned(on.up, if Sprays.next(&d) & 1 != 0 then angle else angle.negated(), on.ahead, true)
+        s.turns = true
+        s.rate = s.whims.rate
+      }
+    }
+    s.is_back = false
+  }
+  if is_on_ground { s.goal = Frames.unit(Frames.Point(x = s.goal.x, y = zero, z = s.goal.z)) }
+  if s.turns {
+    let angle = between(s.goal, on.ahead)
+    if angle.above(n0_01) {
+      let most = s.rate.times(n30).times(time)
+      let q = stack(Frames.Quat)
+      Frames.quat_around(Frames.cross(on.ahead, s.goal), if angle.above(most) then most else angle, &q)
+      on.ahead = Frames.quat_turned(q, on.ahead)
+      on.up = Frames.quat_turned(q, on.up)
+      Poses.straighten(&on)
+    } else {
+      on.ahead = s.goal
+      s.turns = false
+      s.is_back = true
+    }
+  }
+  way = on.ahead.scaled(s.speed)
+  on.at = on.at.sum(way.scaled(time))
+  if is_on_ground { on.at.y = Grounds.height_at(m, on.at.x, on.at.z, &stack(Grounds.Hit)) }
+}

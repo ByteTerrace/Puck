@@ -1,0 +1,173 @@
+/// Shadows on the ground: nine points that follow it, and how dark they are. The original has this in `craft_shadow.c`.
+module Shadows
+import Frames
+import Grounds
+import Lenses
+import Poses
+import Singles
+import Sprays
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+
+export struct Shadow without == {
+  aside: Singles.Single                       // How far beside what throws it and in front of that it begins.
+  ahead: Singles.Single
+  wide: Singles.Single                        // Half of it.
+  long: Singles.Single
+  lean: Singles.Single                        // How far the sun moves it for each unit of height.
+  high: Singles.Single                        // From this height on there is none.
+  most: Singles.Single                        // How dark it is at most.
+  wait: i16                                   // Until the ground is asked again whether it hides the shadow.
+  shown: i16                                  // Below 0 while it goes, up to 255.
+  at: Frames.Point
+  spots: [Frames.Point; 9]                    // From [at]. Three rows of three.
+  clear: u8                                   // How dark it is drawn.
+}
+/// So many shadows ask the ground in one tick.
+export struct Asked { tick: u32 count: u32 }
+
+export positional fn begin(s: &Shadow, wide: Singles.Single, long: Singles.Single) {
+  s.aside = zero
+  s.ahead = zero
+  s.wide = wide
+  s.long = long
+  s.lean = half
+  s.high = n2
+  s.most = one
+  s.wait = 0
+  s.shown = 255
+}
+
+positional fn height(m: Grounds.Map, x: Singles.Single, z: Singles.Single) -> Singles.Single {
+  let hit = stack(Grounds.Hit)
+  return Grounds.height_at(m, x, z, &hit)
+}
+
+/// Lays the nine points on the ground around [Shadow.at].
+export positional fn lay(s: &Shadow, m: Grounds.Map, on: Poses.Pose) {
+  let raw = Frames.cross(on.up, on.ahead)
+  let turned = if on.up.y.at_least(zero) then raw
+      else Frames.Point(x = raw.x.negated(), y = raw.y.negated(), z = raw.z.negated())
+  let side = Frames.scaled(turned, s.wide)
+  let x = on.ahead.x.times(s.long)
+  let z = on.ahead.z.times(s.long)
+  let back_x = on.ahead.x.negated().times(s.long)
+  let back_z = on.ahead.z.negated().times(s.long)
+  s.spots[0].x = x.minus(side.x)
+  s.spots[0].z = z.minus(side.z)
+  s.spots[2].x = x.plus(side.x)
+  s.spots[2].z = z.plus(side.z)
+  s.spots[6].x = back_x.minus(side.x)
+  s.spots[6].z = back_z.minus(side.z)
+  s.spots[8].x = back_x.plus(side.x)
+  s.spots[8].z = back_z.plus(side.z)
+  // The others lie between two of these.
+  put_between(&s, 1, 0, 2)
+  put_between(&s, 3, 0, 6)
+  put_between(&s, 4, 0, 8)
+  put_between(&s, 5, 8, 2)
+  put_between(&s, 7, 8, 6)
+  for i in 0..9 {
+    s.spots[i].y = height(m, s.at.x.plus(s.spots[i].x), s.at.z.plus(s.spots[i].z)).minus(s.at.y)
+  }
+}
+positional fn put_between(s: &Shadow, i: u32 in 0..9, a: u32 in 0..9, b: u32 in 0..9) {
+  s.spots[i].x = s.spots[a].x.plus(s.spots[b].x.minus(s.spots[a].x).times(half))
+  s.spots[i].z = s.spots[a].z.plus(s.spots[b].z.minus(s.spots[a].z).times(half))
+}
+
+/// Works out the shadow of what stands at [on] for the camera at [eye], or of one that stays where it lies, if [moves]
+/// is false. Gives whether it is drawn.
+export positional fn throw(
+  s: &Shadow,
+  m: Grounds.Map,
+  on: Poses.Pose,
+  moves: bool,
+  sun: Frames.Point,
+  l: Lenses.Lens,
+  eye: Frames.Point,
+  tick: u32,
+  a: &Asked,
+  d: &Sprays.Dice,
+) -> bool {
+  var at = s.at
+  if moves {
+    let side = Frames.cross(on.up, on.ahead)
+    at.x = on.at.x.plus(on.ahead.x.times(s.ahead)).plus(side.x.times(s.aside))
+    at.z = on.at.z.plus(on.ahead.z.times(s.ahead)).plus(side.z.times(s.aside))
+    let by = height(m, at.x, at.z).minus(on.at.y).times(s.lean)
+    at.x = at.x.plus(sun.x.times(by))
+    at.z = at.z.plus(sun.z.times(by))
+    at.y = height(m, at.x, at.z)
+  }
+  if not Lenses.sees_ball(l, at, one).is { return false }
+  return darken(&s, m, on, moves, at, eye, tick, &a, &d)
+}
+
+/// Lays a shadow down that stays from then on, whether the camera sees it or not.
+export positional fn lay_down(
+  s: &Shadow,
+  m: Grounds.Map,
+  on: Poses.Pose,
+  eye: Frames.Point,
+  tick: u32,
+  a: &Asked,
+  d: &Sprays.Dice,
+) {
+  let at = Frames.Point(x = on.at.x, y = height(m, on.at.x, on.at.z), z = on.at.z)
+  let _ = darken(&s, m, on, true, at, eye, tick, &a, &d)
+}
+
+positional fn darken(
+  s: &Shadow,
+  m: Grounds.Map,
+  on: Poses.Pose,
+  moves: bool,
+  at: Frames.Point,
+  eye: Frames.Point,
+  tick: u32,
+  a: &Asked,
+  d: &Sprays.Dice,
+) -> bool {
+  wrap(s.wait -= 1)
+  if s.wait <= 0 {
+    if a.tick != tick {
+      a.tick = tick
+      a.count = 0
+    }
+    if a.count < 3 {
+      a.count += 1
+      let hit = stack(Grounds.Hit)
+      let was = i32(s.shown)
+      if Grounds.is_between(m, at, eye.difference(at), &hit) {
+        s.shown = wrap(-abs(was))
+      } else if was <= 0 {
+        s.shown = i16(clamp(-was, 1, 255))
+      }
+      s.wait = i16((Sprays.next(&d) & 7) + 4)
+    } else {
+      s.wait = i16(Sprays.next(&d) & 7)
+    }
+  }
+  if s.shown == 0 { return false }
+  // It comes and goes within a few ticks.
+  s.shown = if s.shown < 0 then i16(min(i32(s.shown) + 32, 0)) else i16(min(i32(s.shown) + 32, 255))
+  var much = s.most
+  if moves {
+    var t = one.minus(at.y.minus(on.at.y).over(s.high))
+    if t.less(zero) { return false }
+    if t.above(one) { t = one }
+    much = t.times(s.most)
+  }
+  s.clear = u8(much.times(Singles.whole(abs(i32(s.shown)))).cut() & 255)
+  if moves {
+    s.at = at
+    lay(&s, m, on)
+  }
+  return true
+}

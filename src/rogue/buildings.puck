@@ -1,0 +1,357 @@
+/// What stands in a level: buildings that can be shot to pieces, which leave a wreck, and all that cannot be harmed. The
+/// original has this in `destroyable.c`, `nondestructibles.c` and `level_objects.c`.
+module Buildings
+import Actors
+import Blasts
+import Bolts
+import Cartridges
+import Doubles
+import Frames
+import Grids
+import Levels
+import Poses
+import Rosters
+import Singles
+import Stages
+import Zones
+
+// Numbers that the original writes out.
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_05: Singles.Single = Singles.of("0.05")
+const less0_7: Singles.Single = Singles.of("-0.7")
+const less1_5: Singles.Single = Singles.of("-1.5")
+const n12_8: Singles.Single = Singles.of("12.8")
+const long_12: Doubles.Double = Doubles.of("12")
+const n128: Singles.Single = Singles.of("128")
+const n320: Singles.Single = Singles.of("320")
+const n2: Singles.Single = Singles.of("2")
+const n3_5: Singles.Single = Singles.of("3.5")
+const long_1: Doubles.Double = Doubles.of("1")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n64: Singles.Single = Singles.of("64")
+const long_1_5: Doubles.Double = Doubles.of("1.5")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const quarter: Singles.Single = Singles.of("0.25")
+const half: Singles.Single = Singles.of("0.5")
+
+// Where a record says what.
+const place_at: u32 = 0x10
+const angles_at: u32 = 0x1C
+const scale_at: u32 = 0x28
+// Of a building,
+const health_at: u32 = 0x6C                   // one for each level of difficulty,
+const gains_at: u32 = 0x70                    // two counters, and between them a mark,
+const mark_at: u32 = 0x78
+const side_at: u32 = 0x88
+const is_wanted_at: u32 = 0x8C
+const wreck_at: u32 = 0x90
+const wreck_scale_at: u32 = 0x94
+const is_proof_at: u32 = 0xA0
+const is_no_target_at: u32 = 0xA4
+// and of what cannot be harmed.
+const is_unseen_at: u32 = 0x70
+
+const target_of_torpedoes: u32 = 0x4F
+const pillar: u32 = 0x33
+
+export struct Building without == {
+  reach: Singles.Single                       // How large the ball around it is.
+  far_for: u32 in 0..=21 = 0                  // How long it has been far away, in ticks.
+  is_gone: bool = false                       // Nothing is left of it, not even a wreck.
+  is_simple: bool = false                     // Whether it has a pose and stands in lists of its own.
+  is_for_torpedoes: bool = false
+  has_spoken: bool = false
+  solid: u16 = nothing                        // Its nodes in the lists.
+  target: u16 = nothing
+  side: u16 = nothing
+  wanted: u16 = nothing
+}
+export struct Town { all: [Building; most] }
+
+positional fn record_word(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 { return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at)) }
+positional fn record_point(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point { return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at)) }
+/// How much a building still takes.
+export positional fn health_of(s: Stages.Stage, slot: u32 in 0..most) -> i32 { return wrap(record_word(s, slot, health_at + s.difficulty * 4)) }
+
+// Which way something is stretched most. Its ball grows with that.
+positional fn longest_way(p: Frames.Point) -> Frames.Axis {
+  if p.y.above(p.x) { return if p.z.less(p.y) then .y else .z }
+  return if p.x.less(p.z) then .z else .x
+}
+positional fn largest(p: Frames.Point) -> Singles.Single { return match longest_way(p) { x { p.x } y { p.y } z { p.z } } }
+positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 { return Actors.add(&s.pool, u16(list), slot) }
+
+positional fn stand_at(s: &Stages.Stage, slot: u32 in 0..most) {
+  let a = &s.pool.actors[slot]
+  a.has_pose = true
+  a.on.at = record_point(s, slot, place_at)
+  a.on.set_angles(record_point(s, slot, angles_at))
+  a.way = Frames.Point(x = zero, y = zero, z = zero)
+}
+
+// ---- Those that can be shot
+
+const wrecks: [[u8]; 4] = ["bld_a_dst", "bld_b_dst", "bld_c_dst", "fueltnk_dst"]
+
+// Puts the wreck in its place. False if there is none.
+positional fn wreck(s: &Stages.Stage, slot: u32 in 0..most) -> bool {
+  let kind = record_word(s, slot, wreck_at)
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  let radius = s.library.models[model].radius
+  s.pool.actors[slot].has_body = false
+  if kind == 5 { return false }
+  let name = if kind >= 1 and kind <= 4 then wrecks[kind - 1] else Levels.text_of(s.things[..], s.records[slot], Levels.model_place)
+  let scale = record_point(s, slot, scale_at)
+  let own = record_point(s, slot, wreck_scale_at)
+  let _ = Stages.dress(&s, slot, name)
+  s.pool.actors[slot].has_body = false
+  let m = stack(Frames.Frame)
+  Rosters.turn_frame(&m, Frames.Point(
+    x = if own.x.same(zero) then scale.x.times(radius) else own.x.times(quarter),
+    y = if own.y.same(zero) then scale.y.times(radius) else own.y.times(quarter),
+    z = if own.z.same(zero) then scale.z.times(radius) else own.z.times(quarter),
+  ), record_point(s, slot, angles_at), s.pool.actors[slot].on.at)
+  Stages.put(&s, slot, m)
+  Stages.join(&s, slot, .others)
+  return true
+}
+
+/// The marks that a building begins with: they say whose it is.
+export positional fn marks_of(things: [u8], record: u32) -> Actors.Marks {
+  let side = Cartridges.word_at(things, wrap(record + side_at)) & 3
+  return Actors.Marks(u16(((3 - side) << 6) | 1))
+}
+
+/// Begins one that can be shot.
+export positional fn begin(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
+  let b = &t.all[slot]
+  b = Building(reach = zero)
+  stand_at(&s, slot)
+  let name = stack([u8; 64])
+  let long = copy_name(s, slot, &name)
+  let _ = Stages.dress(&s, slot, name[0..long])
+  Stages.light_lamps(&s, slot)
+  let scale = record_point(s, slot, scale_at)
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  b.reach = s.library.models[model].reach.times(largest(scale))
+  s.bodies[slot].scaled_by = longest_way(scale)
+  if health_of(s, slot) <= 0 {
+    let _ = wreck(&s, slot)
+    return
+  }
+  Stages.stand(&s, slot, scale)
+  let side = record_word(s, slot, side_at)
+  b.side = enter(&s, slot, if side == 1 then .enemy_buildings else .friendly_buildings)
+  if record_word(s, slot, is_no_target_at) == 0 {
+    b.target = enter(&s, slot, if side == 1 then .first_wanted else if side == 0 then .second_wanted else .third_wanted)
+  } else {
+    s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
+  }
+  if record_word(s, slot, is_wanted_at) != 0 { b.wanted = enter(&s, slot, if side == 1 then .marked_enemies else .marked_friends) }
+  b.solid = enter(&s, slot, .solid)
+}
+positional fn copy_name(s: Stages.Stage, slot: u32 in 0..most, to: &[u8; 64]) -> u32 in 0..=64 {
+  let from = Levels.text_of(s.things[..], s.records[slot], Levels.model_place)
+  let long = min(length(from), 64)
+  for i in 0..long { to[i] = from[i] }
+  return u32(long)
+}
+
+// ---- Those that can't
+
+/// Begins one that cannot be harmed. False if it has no model.
+export positional fn begin_scenery(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) -> bool {
+  let b = &t.all[slot]
+  let kind = Cartridges.half_at(s.things[..], s.records[slot])
+  let name = stack([u8; 64])
+  let long = copy_name(s, slot, &name)
+  let scale = record_point(s, slot, scale_at)
+  let is_simple = kind == 0 or kind == 0x52
+  b = Building(reach = zero, is_simple = is_simple)
+  if not Stages.dress(&s, slot, name[0..long]) { return false }
+  Stages.light_lamps(&s, slot)
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  b.reach = s.library.models[model].reach.times(largest(scale))
+  s.bodies[slot].scaled_by = longest_way(scale)
+  if is_simple {
+    let at = record_point(s, slot, place_at)
+    let angles = record_point(s, slot, angles_at)
+    let m = stack(Frames.Frame)
+    Frames.set_turn(&m, .x, angles.x)
+    Frames.turn_by(&m, .y, angles.y)
+    Frames.turn_by(&m, .z, angles.z)
+    Frames.scale_by(&m, scale.x, scale.y, scale.z)
+    m.m[9] = m.m[9].plus(at.x)
+    m.m[10] = m.m[10].plus(at.y)
+    m.m[11] = m.m[11].plus(at.z)
+    s.pool.actors[slot].has_pose = true
+    s.pool.actors[slot].on.at = at
+    Stages.put(&s, slot, m)
+    b.side = enter(&s, slot, .others)
+    return true
+  }
+  stand_at(&s, slot)
+  Stages.stand(&s, slot, scale)
+  b.solid = enter(&s, slot, .solid)
+  b.is_for_torpedoes = kind == target_of_torpedoes
+  let is_seen = record_word(s, slot, is_unseen_at) == 0
+  if b.is_for_torpedoes {
+    if is_seen { b.target = enter(&s, slot, .first_wanted) }
+    b.side = enter(&s, slot, .enemy_buildings)
+  } else {
+    s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
+    if is_seen { b.target = enter(&s, slot, .third_wanted) }
+    b.side = enter(&s, slot, .others)
+  }
+  return true
+}
+
+// ---- What happens to them
+
+/// Has them wait again where they were, unless nothing is left.
+export positional fn bury(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
+  if not t.all[slot].is_gone and s.pool.actors[slot].model != nothing { Grids.put(&s.grid, s.records[slot], record_point(s, slot, place_at)) }
+}
+
+/// Lets a tick pass: one that the player has left behind goes.
+export positional fn update(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
+  let b = &t.all[slot]
+  if Stages.is_near(s, s.pool.actors[slot].on.at) {
+    b.far_for = 0
+    return
+  }
+  b.far_for = min(b.far_for + 1, 21)
+  if b.far_for > 20 { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+
+/// Has it drawn, if it is in sight.
+export positional fn draw(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
+  let _ = Stages.is_drawn(&s, slot, t.all[slot].reach)
+}
+
+const far_heard: Singles.Single = Singles.of("24")
+positional fn hear(s: &Stages.Stage, slot: u32 in 0..most, effect: u16) {
+  Stages.sound_at(&s, s.pool.actors[slot].on.at, s.pool.actors[slot].way, far_heard, n0_8, effect, 0x7F, 0x50)
+}
+
+const fifth: Singles.Single = Singles.of("0.2")
+const three: Singles.Single = Singles.of("3")
+const six: Singles.Single = Singles.of("6")
+
+// Where a shot meets something, as one sees it.
+positional fn seen_at(s: Stages.Stage, by: Stages.Blow) -> Frames.Point {
+  return if not s.is_played then by.at else by.at.difference(by.normal.scaled(fifth))
+}
+
+// What is seen of a shot that a building takes. One time in twenty a piece of the wall flies off.
+positional fn chip(s: &Stages.Stage, by: Stages.Blow) {
+  let at = seen_at(s, by)
+  match by.kind {
+    bomb, dropped { return }
+    ion {
+      Blasts.arcs(&s, at, nothing, n0_4, false)
+      return
+    }
+    missile, chaser, torpedo, cluster { Blasts.explode(&s, at, n0_6) }
+    else {
+      Blasts.explode(&s, at, fifth)
+      Blasts.sparks(&s, at, n0_05, fifth)
+    }
+  }
+  if Stages.throw(&s) % 100 >= 5 { return }
+  let way = Stages.throw_length(&s, Stages.throw_way_up(&s, 20, 5), less0_7, less1_5)
+  let rate = Stages.farther(&s, n12_8, long_12, one)
+  let size = Stages.farther(&s, n128, Doubles.longer(n0_6), one)
+  let life = Stages.farther(&s, n320, Doubles.longer(fifth), one)
+  Blasts.debris(&s, at, way, rate, size, life)
+}
+
+// It falls to pieces.
+positional fn burst(s: &Stages.Stage, slot: u32 in 0..most, reach: Singles.Single, by: Stages.Blow) {
+  let middle = Stages.middle_of(s, slot)
+  Blasts.explode(&s, middle, s.bodies[slot].wide.root())
+  var room = if by.has_place then by.room else one
+  if room.above(three) { Blasts.ring_around(&s, .fire, slot, s.pool.actors[slot].on, n0_8, one, n0_4) }
+  if room.above(six) { room = six }
+  let large = if room.above(three) then three else if room.less(one) then one else room
+  let part = room.times(half)
+  let count = Singles.whole(Stages.throw(&s) % 3 + 4).times(if room.less(one) then one else room).cut()
+  let at = s.pool.actors[slot].on.at
+  let far = reach.times(half)
+  for _ in 0..count bound 40 {
+    let out = Stages.throw_way(&s, 0, 60, 0, 0)
+    let from = out.scaled(far).sum(at)
+    let way = Stages.throw_length(&s, out, n2, n3_5)
+    let rate = Stages.farther(&s, n12_8, long_12, one)
+    let size = Stages.farther(&s, n128, long_1, large)
+    let life = Stages.farther(&s, n320, Doubles.longer(fifth), part)
+    Blasts.debris(&s, from, way, rate, size, life)
+  }
+  var wide = part.times(n2_5)
+  if wide.less(one) { wide = one }
+  if wide.above(three) { wide = three }
+  // The picture has all its lines, for which the original wants smaller clouds.
+  wide = wide.over(n1_5)
+  let ground = Frames.Point(x = middle.x, y = Stages.height(s, middle.x, middle.z), z = middle.z)
+  let life = Stages.farther(&s, n64, long_1_5, one)
+  let high = large.times(n0_8)
+  let _ = Blasts.cloud(&s, ground, nothing, wide, high, high, life)
+  hear(&s, slot, 0x21)
+}
+
+// What the mission learns from it. [first] is where the record says so.
+positional fn tell_mission(s: &Stages.Stage, slot: u32 in 0..most, mark: u32, state: u32, first: u32, second: u32) {
+  Zones.set(&s.mission, record_word(s, slot, mark), wrap(u8(record_word(s, slot, state))))
+  Zones.count(&s.mission, record_word(s, slot, first), wrap(record_word(s, slot, wrap(first + 4))))
+  Zones.count(&s.mission, record_word(s, slot, second), wrap(record_word(s, slot, wrap(second + 4))))
+}
+
+/// It is hit. It answers whether that stops the shot at once, which nothing but the simplest things do.
+export positional fn hit(s: &Stages.Stage, t: &Town, slot: u32 in 0..most, by: Stages.Blow) -> bool {
+  let b = &t.all[slot]
+  if s.pool.actors[slot].kind == .scenery {
+    if b.is_simple { return by.from != nothing }
+    hit_scenery(&s, &b, slot, by)
+  } else if health_of(s, slot) > 0 {
+    if record_word(s, slot, is_proof_at) == 0 or by.shooter != s.player {
+      let left = health_of(s, slot)
+      Cartridges.put_word(&s.things[..], wrap(s.records[slot] + health_at + s.difficulty * 4), wrap(u32(wrap(left - i32(by.harm)))))
+    }
+    if by.has_place { chip(&s, by) }
+    hear(&s, slot, 11)
+    if health_of(s, slot) <= 0 {
+      burst(&s, slot, b.reach, by)
+      for node in stack([b.solid, b.side, b.wanted, b.target]) { Stages.leave(&s, slot, node) }
+      tell_mission(&s, slot, mark_at, mark_at + 4, gains_at, mark_at + 8)
+      let a = &s.pool.actors[slot]
+      if (u16(a.marks) & 0xFF) >> 6 == 2 { wrap(s.kills += 1) }
+      a.marks = a.marks | .dead
+      if not wreck(&s, slot) {
+        b.is_gone = true
+        Stages.destroy(&s, a.id)
+      }
+    }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+  return false
+}
+positional fn hit_scenery(s: &Stages.Stage, b: &Building, slot: u32 in 0..most, by: Stages.Blow) {
+  if by.kind == .nothing { return }
+  if by.kind == .torpedo and b.is_for_torpedoes {
+    tell_mission(&s, slot, 0x7C, 0x80, 0x74, 0x84)
+    return
+  }
+  Bolts.show_hit(&s, by)
+  hear(&s, slot, 0xB)
+  if Cartridges.half_at(s.things[..], s.records[slot]) == pillar and by.shooter == s.player and not b.has_spoken {
+    b.has_spoken = true
+    Stages.say(&s, 0x15B, 0x73, 8)
+  }
+}

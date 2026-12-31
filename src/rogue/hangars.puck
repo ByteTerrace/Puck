@@ -1,0 +1,467 @@
+/// Made-up things to look at: a small craft of six parts with three levels of detail, and the textures for it, for smoke,
+/// shadows and rings. None of it is the game's. Lengths are in 32 parts of the unit of the world here.
+module Hangars
+import Crafts
+import Frames
+import Looks
+import Scenes
+import Singles
+import Textures
+
+// Numbers that the original writes out.
+const n256: Singles.Single = Singles.of("256")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n0_85: Singles.Single = Singles.of("0.85")
+const n0_18: Singles.Single = Singles.of("0.18")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_55: Singles.Single = Singles.of("0.55")
+const n0_03125: Singles.Single = Singles.of("0.03125")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n9: Singles.Single = Singles.of("9")
+const n16: Singles.Single = Singles.of("16")
+const n1_8: Singles.Single = Singles.of("1.8")
+
+/// The materials, in this order.
+export enum Stuff: u8 { hull = 0 trim = 1 glass = 2 chrome = 3 flame = 4 smoke = 5 shadow = 6 ring = 7 plain = 8 band = 9 }
+/// The points of a flame, of which the first half flickers.
+export const flame_points: u32 = 12
+/// The meshes that change with each tick.
+export const canopy_mesh: u32 = 1
+export const chrome_mesh: u32 = 4
+export const flame_mesh: u32 = 5
+export const first_trail: u32 = 16
+export const first_shadow: u32 = 24
+export const ring_mesh: u32 = 32
+
+const zero = Singles.zero
+const one = Singles.one
+
+/// What is used of the lists of a scene.
+export struct Built { faces: u32 points: u32 normals: u32 }
+
+// ---- Textures
+
+struct Paper { bytes: [u8; 16384] }
+
+positional fn dot4(p: &Paper, at: u32, r: i32, g: i32, b: i32, a: i32) {
+  let place = &p.bytes[at * 4..at * 4 + 4] else { return }
+  place[0] = u8(clamp(r, 0, 255))
+  place[1] = u8(clamp(g, 0, 255))
+  place[2] = u8(clamp(b, 0, 255))
+  place[3] = u8(clamp(a, 0, 255))
+}
+
+// Somewhat random, but the same each time.
+positional fn grain(x: i32, y: i32) -> i32 in 0..32 {
+  let n: u32 = wrap(u32(x & 63) * 0x9E3779B1 + u32(y & 63) * 0x85EBCA77)
+  let m: u32 = wrap((n ^ (n >> 15)) * 0x2C1B3C6D)
+  return i32((m >> 20) & 31)
+}
+
+// How far a point is from the middle of a picture with this side, in 256 parts of the way to its border.
+positional fn out_of(x: i32 in 0..64, y: i32 in 0..64, side: i32 in 1..=64) -> i32 in 0..=1000 {
+  let dx = Singles.whole(2 * x + 1 - side)
+  let dy = Singles.whole(2 * y + 1 - side)
+  return clamp(dx.times(dx).plus(dy.times(dy)).root().times(n256).over(Singles.whole(side)).cut(), 0, 1000)
+}
+
+positional fn paint(p: &Paper, of: Stuff, side: i32 in 1..=64) {
+  for y in 0..side {
+    for x in 0..side {
+      let at = u32(y * side + x)
+      let g = grain(x, y)
+      let far = out_of(x, y, side)
+      match of {
+        hull {
+          // Plates with a seam around each, some of them darker, and a stripe.
+          let is_seam = x % 16 == 0 or y % 16 == 0 or (y % 32 >= 16 and x % 8 == 0)
+          let shade = 176 + g / 2 - (if (x / 16 + y / 16 * 3) % 5 == 0 then 34 else 0) - (if is_seam then 74 else 0)
+          let is_stripe = y >= 36 and y < 44
+          dot4(&p, at, if is_stripe then shade else shade - 4, if is_stripe then shade / 3 else shade, if is_stripe then shade / 4 else shade + 8, 255)
+        }
+        trim {
+          let shade = 88 + g - (if x % 8 == 0 or y % 8 == 0 then 40 else 0)
+          dot4(&p, at, shade, shade + 4, shade + 14, 255)
+        }
+        glass {
+          // The sky as a dark pane shows it, with a few clouds.
+          let is_cloud = (x * 3 + y * 5 + g) % 64 < 14
+          dot4(&p, at, if is_cloud then 150 else 34, if is_cloud then 176 else 62, if is_cloud then 200 else 104, if is_cloud then 214 else 168)
+        }
+        chrome {
+          // Sky above, a bright line at its end, and the ground.
+          let y2 = y * 256 / side
+          if y2 < 120 { dot4(&p, at, 90 + y2, 120 + y2, 176 + y2 / 2, 255) }
+          else if y2 < 140 { dot4(&p, at, 250, 250, 244, 255) }
+          else { dot4(&p, at, 108 - (y2 - 140) / 2 + g / 2, 92 - (y2 - 140) / 2, 70 - (y2 - 140) / 3, 255) }
+        }
+        flame {
+          let soft = max(256 - far, 0)
+          dot4(&p, at, 255, 255, 255, soft * soft / 256)
+        }
+        smoke {
+          let soft = clamp((250 - far) * 2 - g * 5, 0, 255)
+          dot4(&p, at, 255 - g * 3, 255 - g * 3, 255 - g * 3, soft * 3 / 4)
+        }
+        shadow {
+          // The craft from above: its body, two wings that point ahead, and two pods.
+          let aside = abs(x * 2 + 1 - side)
+          let is_body = aside < 5 and y > 1
+          let is_wing = y > 12 - aside / 5 and y < 22 - aside / 4
+          let is_pod = aside > 5 and aside < 11 and y > 14 and y < 27
+          dot4(&p, at, 0, 0, 0, if is_body or is_wing or is_pod then 200 else 0)
+        }
+        ring {
+          let off = abs(far - 200)
+          dot4(&p, at, 255, 255, 255, max(255 - off * 7, 0) + max(80 - far / 2, 0) / 2)
+        }
+        band {
+          // Clear at both borders and at its end.
+          let from = side / 2 - abs(x - side / 2)
+          dot4(&p, at, 255, 255, 255, min(from * 512 / side, 255) * (side - y) / side)
+        }
+        plain { dot4(&p, at, 255, 255, 255, 255) }
+      }
+    }
+  }
+}
+
+/// Makes the textures and the materials.
+export positional fn furnish(s: &Scenes.Scene, t: &Textures.Store) {
+  let p = stack(Paper)
+  Textures.clear(&t)
+  for i in 0..10u32 {
+    let of = Stuff(u8(i))
+    let side: u32 in 1..=64 = match of { hull { 64 } plain { 4 } else { 32 } }
+    paint(&p, of, i32(side))
+    let is_wide = of == .hull or of == .trim or of == .chrome or of == .glass
+    let d = stack(Textures.Data)
+    d.form = .colour32
+    d.marks = if is_wide then Textures.Marks(0x8300) else Textures.Marks(0x8000)
+    d.wide = side
+    d.deep = side
+    d.count = 1
+    let m = &s.materials[i]
+    m.texture = Textures.add(&t, d, p.bytes[..])
+    m.soft = n0_9.bits
+    m.lit = n0_85.bits
+    m.shine = (match of { hull { n0_18 } trim { n0_3 } chrome { n0_55 } else { zero } }).bits
+    m.sharp = 20
+  }
+}
+
+// ---- Shapes
+
+positional fn at(x: i32, y: i32, z: i32) -> Frames.Point {
+  let part: Singles.Single = n0_03125
+  return Frames.Point(x = Singles.whole(x).times(part), y = Singles.whole(y).times(part), z = Singles.whole(z).times(part))
+}
+
+positional fn add_point(s: &Scenes.Scene, b: &Built, m: Scenes.Mesh, p: Frames.Point) -> u16 {
+  if let to = &s.points[b.points] { to = p }
+  let own = max(b.points, m.points) - m.points
+  b.points = min(b.points + 1, Scenes.points_most)
+  return u16(min(own, 0xFFFF))
+}
+positional fn add_normal(s: &Scenes.Scene, b: &Built, m: Scenes.Mesh, p: Frames.Point) -> u16 {
+  if let to = &s.normals[b.normals] { to = p }
+  let own = max(b.normals, m.normals) - m.normals
+  b.normals = min(b.normals + 1, Scenes.points_most)
+  return u16(min(own, 0xFFFF))
+}
+
+/// How a run of faces looks.
+export struct Skin { stuff: Stuff side: Scenes.Side = .none ink: u32 last_ink: u32 across: i32 in 0..=4096 down: i32 in 0..=4096 }
+
+// Begins a mesh behind all that there is.
+positional fn begin(s: &Scenes.Scene, b: Built, mesh: u32 in 0..Scenes.meshes_most, rules: Looks.Rules) {
+  let m = &s.meshes[mesh]
+  m.rules = rules
+  m.far = zero
+  m.faces = min(b.faces, Scenes.faces_most - 1)
+  m.face_count = 0
+  m.points = min(b.points, Scenes.points_most - 1)
+  m.normals = min(b.normals, Scenes.points_most - 1)
+  m.lamps = 0
+  m.lamp_count = 0
+}
+
+// Adds a face with four corners that looks away from [inside]. Its normals go in, as the light does. A smooth one has
+// those of a round thing around that line.
+positional fn add_face(
+  s: &Scenes.Scene,
+  b: &Built,
+  mesh: u32 in 0..Scenes.meshes_most,
+  p: [Frames.Point; 4],
+  inside: Frames.Point,
+  skin: Skin,
+  is_smooth: bool,
+  sheet: Sheet,
+) {
+  let out = Frames.cross(p[1].difference(p[0]), p[2].difference(p[0]))
+  let away = Frames.dot(out, p[0].difference(inside)).at_least(zero)
+  let flat = Frames.unit(if away then Frames.Point(x = out.x.negated(), y = out.y.negated(), z = out.z.negated()) else out)
+  if b.faces >= Scenes.faces_most { return }
+  let own = b.faces
+  s.faces[own].side = skin.side | .square | .textured | .corner_inks | .corner_normals
+  s.faces[own].material = u16(u8(skin.stuff))
+  let one_normal = if is_smooth then 0 else add_normal(&s, &b, s.meshes[mesh], flat)
+  for i in 0..4u32 {
+    // The other way round if it would look in.
+    let k = if away then i else (4 - i) & 3
+    var normal = one_normal
+    if is_smooth {
+      var way = inside.difference(p[k])
+      way.z = zero
+      normal = add_normal(&s, &b, s.meshes[mesh], Frames.unit(way))
+    }
+    let point = add_point(&s, &b, s.meshes[mesh], p[k])
+    let to = &s.faces[own].corners[i]
+    to.point = point
+    to.normal = normal
+    to.ink = if k < 2 then skin.ink else skin.last_ink
+    to.across = i16(clamp(if k == 1 or k == 2 then sheet.right else sheet.left, -32768, 32767))
+    to.down = i16(clamp(if k < 2 then sheet.top else sheet.low, -32768, 32767))
+  }
+  b.faces = own + 1
+  s.meshes[mesh].face_count = min(s.meshes[mesh].face_count + 1, Scenes.faces_most)
+}
+
+// Where the corners of a face lie on its texture, the first and the last two of them on a line across.
+positional struct Sheet { left: i32 right: i32 top: i32 low: i32 }
+positional fn upright(skin: Skin) -> Sheet { return Sheet(0, skin.across, 0, skin.down) }
+
+/// A cut through a long thing: how wide it is to either side, and how high and low.
+export positional struct Cut { z: i32 in -100..=100 wide: i32 in 0..=100 top: i32 in -100..=100 low: i32 in -100..=100 }
+
+positional fn cut_at(n: u32) -> Cut {
+  let k = min(n, 26)
+  return Cut(cuts[k].z, cuts[k].wide, cuts[k].top, cuts[k].low)
+}
+
+positional fn on_cut(c: Cut, k: u32, sides: u32) -> Frames.Point {
+  let middle = (c.top + c.low) / 2
+  if sides == 4 {
+    return match k & 3 { 0 { at(-c.wide, middle, c.z) } 1 { at(0, c.top, c.z) } 2 { at(c.wide, middle, c.z) } else { at(0, c.low, c.z) } }
+  }
+  let in_x = c.wide * 5 / 9
+  return match k % 6 {
+    0 { at(-c.wide, middle, c.z) }
+    1 { at(-in_x, c.top, c.z) }
+    2 { at(in_x, c.top, c.z) }
+    3 { at(c.wide, middle, c.z) }
+    4 { at(in_x, c.low, c.z) }
+    else { at(-in_x, c.low, c.z) }
+  }
+}
+
+// A long thing through some cuts, from front to back.
+positional fn add_long(
+  s: &Scenes.Scene,
+  b: &Built,
+  mesh: u32 in 0..Scenes.meshes_most,
+  first_cut: u32 in 0..64,
+  count: u32 in 1..=8,
+  sides: u32 in 4..=6,
+  skin: Skin,
+  is_smooth: bool,
+  closes: bool,
+) {
+  for i in 1..count {
+    let first = cut_at(first_cut + i - 1)
+    let last = cut_at(first_cut + i)
+    let middle = at(0, (first.top + first.low + last.top + last.low) / 4, (first.z + last.z) / 2)
+    let from = 2048 - first.z * 32
+    let to = 2048 - last.z * 32
+    for k in 0..sides {
+      let left = i32(k) * skin.across
+      let sheet = Sheet(left, left + skin.across, from, to)
+      add_face(&s, &b, mesh, [on_cut(first, k, sides), on_cut(first, k + 1, sides), on_cut(last, k + 1, sides), on_cut(last, k, sides)], middle, skin, is_smooth, sheet)
+    }
+  }
+  if not closes { return }
+  for end in 0..2u32 {
+    let c = cut_at(if end == 0 then first_cut else first_cut + count - 1)
+    let inside = at(0, (c.top + c.low) / 2, c.z + (if end == 0 then -8 else 8))
+    let sheet = upright(skin)
+    if sides == 4 {
+      add_face(&s, &b, mesh, [on_cut(c, 0, 4), on_cut(c, 1, 4), on_cut(c, 2, 4), on_cut(c, 3, 4)], inside, skin, false, sheet)
+    } else {
+      add_face(&s, &b, mesh, [on_cut(c, 0, 6), on_cut(c, 1, 6), on_cut(c, 2, 6), on_cut(c, 3, 6)], inside, skin, false, sheet)
+      add_face(&s, &b, mesh, [on_cut(c, 3, 6), on_cut(c, 4, 6), on_cut(c, 5, 6), on_cut(c, 0, 6)], inside, skin, false, sheet)
+    }
+  }
+}
+
+// A thin plate between two lines from front to back, one at its root and one at its tip.
+positional fn add_plate(
+  s: &Scenes.Scene,
+  b: &Built,
+  mesh: u32 in 0..Scenes.meshes_most,
+  root: [i32x3; 2],
+  tip: [i32x3; 2],
+  thick: i32x3,
+  skin: Skin,
+) {
+  let h = thick
+  let q = stack([
+    at(root[0].x, root[0].y, root[0].z), at(tip[0].x, tip[0].y, tip[0].z),
+    at(tip[1].x, tip[1].y, tip[1].z), at(root[1].x, root[1].y, root[1].z)
+  ])
+  let up = at(h.x, h.y, h.z)
+  let sheet = upright(skin)
+  let middle = Frames.scaled(q[0].sum(q[1]).sum(q[2]).sum(q[3]), n0_25)
+  let over = stack([q[0].sum(up), q[1].sum(up), q[2].sum(up), q[3].sum(up)])
+  let under = stack([q[0].difference(up), q[1].difference(up), q[2].difference(up), q[3].difference(up)])
+  add_face(&s, &b, mesh, over, middle, skin, false, sheet)
+  add_face(&s, &b, mesh, under, middle, skin, false, sheet)
+  for i in 0..4u32 {
+    let k = (i + 1) & 3
+    add_face(&s, &b, mesh, [over[i], over[k], under[k], under[i]], middle, skin, false, sheet)
+  }
+}
+
+const white: u32 = 0xFFFFFFFF
+
+// The cuts of all that is long.
+const cuts: [Cut; 27] = [
+  (46, 2, 0, 3), (34, 5, -4, 5), (12, 9, -7, 6), (-14, 10, -8, 7), (-30, 8, -6, 6), (-38, 5, -4, 4),  // body
+  (24, 1, -5, -4), (12, 5, -12, -5), (-2, 5, -13, -5), (-14, 2, -8, -6),  // pane
+  (12, 3, -3, 3), (6, 6, -6, 6), (-16, 6, -6, 6), (-22, 5, -5, 5),  // pod
+  (16, 4, -4, 4), (12, 7, -7, 7), (8, 7, -7, 7), (7, 5, -5, 5),  // nose
+  (46, 2, 0, 3), (12, 9, -10, 6), (-14, 10, -10, 7), (-38, 5, -4, 4),  // plain body
+  (12, 5, -5, 5), (-20, 6, -6, 6),  // plain pod
+  (46, 2, 0, 3), (-4, 11, -10, 6), (-38, 5, -4, 4),  // far body
+]
+const e: u16 = Scenes.nothing
+const places: [i32x3; 6] = [(0, 0, 0), (8, 0, -4), (-8, 0, -4), (10, 1, -24), (-10, 1, -24), (0, -6, -22)]
+const lists: [[u16; 20]; 3] = [
+    [0, 1, e, 2, e, 6, e, 3, 4, 5, e, 3, 4, 5, e, 7, e, 0, 0, 0],
+    [8, e, 9, e, 10, e, 11, 5, e, 11, 5, e, 7, e, 0, 0, 0, 0, 0, 0],
+    [12, e, 9, e, 10, e, e, e, e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  ]
+const spots: [i32x3; 5] = [(44, 4, 3), (-44, 4, 3), (0, 0, -22), (0, 0, -22), (0, 0, -8)]
+const owners: [u8; 5] = [1, 2, 3, 4, 4]
+
+/// Builds the craft.
+export positional fn build(s: &Scenes.Scene, b: &Built, m: &Crafts.Model) {
+  let flat: Looks.Rules = .none
+  let hull = Skin(stuff = .hull, side = .lit, ink = white, last_ink = white, across = 1400, down = 2048)
+  let trim = Skin(stuff = .trim, side = .lit, ink = white, last_ink = white, across = 2048, down = 2048)
+  // The body, in three levels.
+  begin(&s, b, 0, flat)
+  add_long(&s, &b, 0, 0, 6, 6, hull, true, true)
+  // Its canopy.
+  begin(&s, b, canopy_mesh, flat)
+  let glass = Skin(stuff = .glass, side = .lit | .see_through, ink = white, last_ink = white, across = 1024, down = 1024)
+  add_long(&s, &b, canopy_mesh, 6, 4, 4, glass, true, false)
+  // Two wings that point ahead, a pod and a fin.
+  begin(&s, b, 2, flat)
+  add_plate(&s, &b, 2, [(0, 0, 8), (0, 0, -22)], [(44, 4, 22), (44, 4, 8)], (0, 1, 0), hull)
+  add_plate(&s, &b, 2, [(43, 4, 40), (43, 4, -2)], [(46, 5, 40), (46, 5, -2)], (0, 2, 0), trim)
+  begin(&s, b, 6, flat)
+  add_plate(&s, &b, 6, [(0, 0, 8), (0, 0, -22)], [(-44, 4, 22), (-44, 4, 8)], (0, 1, 0), hull)
+  add_plate(&s, &b, 6, [(-43, 4, 40), (-43, 4, -2)], [(-46, 5, 40), (-46, 5, -2)], (0, 2, 0), trim)
+  begin(&s, b, 3, flat)
+  add_long(&s, &b, 3, 10, 4, 6, trim, true, true)
+  begin(&s, b, chrome_mesh, flat)
+  add_long(&s, &b, chrome_mesh, 14, 4, 6, Skin(stuff = .chrome, side = .lit, ink = white, last_ink = white, across = 0, down = 0), true, false)
+  // The flame: its points at the pod come first, so those flicker.
+  begin(&s, b, flame_mesh, Looks.Rules.unlit | Looks.Rules.first_kind)
+  let hot = Skin(stuff = .plain, side = .see_through | .two_sided, ink = 0x40FF9040, last_ink = 0xE0FFE0A0, across = 0, down = 0)
+  let tail = Cut(-58, 1, -1, 1)
+  let mouth = Cut(-22, 4, -4, 4)
+  for k in 0..12u32 { let _ = add_point(&s, &b, s.meshes[flame_mesh], on_cut(if k < 6 then tail else mouth, k % 6, 6)) }
+  for k in 0..6u32 {
+    add_face(&s, &b, flame_mesh, [on_cut(tail, k, 6), on_cut(tail, k + 1, 6), on_cut(mouth, k + 1, 6), on_cut(mouth, k, 6)], at(0, 0, -30), hot, true, upright(hot))
+    let f = &s.faces[s.meshes[flame_mesh].faces + k] else { break }
+    for c in 0..4u32 {
+      let own = s.points[s.meshes[flame_mesh].points + f.corners[c].point] else at(0, 0, 0)
+      for n in 0..12u32 {
+        let there = s.points[s.meshes[flame_mesh].points + n] else at(0, 0, 0)
+        if there.x.same(own.x) and there.y.same(own.y) and there.z.same(own.z) { f.corners[c].point = u16(n) }
+      }
+    }
+  }
+  begin(&s, b, 7, flat)
+  add_plate(&s, &b, 7, [(0, 0, 4), (0, 0, -16)], [(0, -20, -10), (0, -20, -20)], (1, 0, 0), hull)
+  // The same from farther away.
+  begin(&s, b, 8, flat)
+  add_long(&s, &b, 8, 18, 4, 4, hull, true, true)
+  begin(&s, b, 9, flat)
+  add_plate(&s, &b, 9, [(0, 0, 8), (0, 0, -22)], [(44, 4, 24), (44, 4, 2)], (0, 1, 0), hull)
+  begin(&s, b, 10, flat)
+  add_plate(&s, &b, 10, [(0, 0, 8), (0, 0, -22)], [(-44, 4, 24), (-44, 4, 2)], (0, 1, 0), hull)
+  begin(&s, b, 11, flat)
+  add_long(&s, &b, 11, 22, 2, 4, trim, true, true)
+  begin(&s, b, 12, flat)
+  add_long(&s, &b, 12, 24, 3, 4, hull, true, true)
+
+  m.part_count = 6
+  m.level_count = 3
+  m.room = 12
+  m.far = [n9, n16, zero, zero]
+  m.radius = n1_8
+  for i in 0..6 {
+    let p = &m.parts[i]
+    Frames.set_scale(&p.frame, one, one, one)
+    let own = at(places[i].x, places[i].y, places[i].z)
+    p.frame.m[9] = own.x
+    p.frame.m[10] = own.y
+    p.frame.m[11] = own.z
+    p.under = if i == 0 then Crafts.nothing else 0
+    p.child = if i == 0 then 1 else Crafts.nothing
+    p.next = if i == 0 or i == 5 then Crafts.nothing else u8(i + 1)
+  }
+  for i in 0..3 {
+    for k in 0..20 { m.levels[i].meshes[k] = lists[i][k] }
+    m.levels[i].count = 0
+    var ends = 0
+    for k in 0..20 {
+      if ends == 6 { break }
+      if lists[i][k] == Scenes.nothing { ends += 1 } else { m.levels[i].count = wrap(m.levels[i].count + 1) }
+    }
+  }
+  // The two tips of the wings and the two pods, which look back, and one of them again.
+  for i in 0..5 {
+    m.mounts[i].part = owners[i]
+    m.mounts[i].at = at(spots[i].x, spots[i].y, spots[i].z)
+    m.mounts[i].ahead = at(0, 0, -32)
+    m.mounts[i].up = at(0, 32, 0)
+  }
+}
+
+/// Makes the faces of a band, of a shadow and of a ring.
+export positional fn build_marks(s: &Scenes.Scene, b: &Built) {
+  let see = Scenes.Side.see_through | Scenes.Side.two_sided
+  for n in 0..6u32 {
+    begin(&s, b, first_trail + n, Looks.Rules.unlit | Looks.Rules.first_kind)
+    let skin = Skin(stuff = .band, side = see, ink = 0xA0FFD0A0, last_ink = 0xA0FFD0A0, across = 4096, down = 4096)
+    for _ in 0..7 { add_face(&s, &b, first_trail + n, [at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)], at(0, 0, 0), skin, false, upright(skin)) }
+    // Its points are the sixteen first ones, and how far across they lie goes from one border to the other.
+    for i in 0..7 {
+      let f = &s.faces[s.meshes[first_trail + n].faces + i] else { break }
+      for k in 0..4u32 { f.corners[k].across = if k == 0 or k == 3 then 0 else 4096 }
+    }
+  }
+  for n in 0..4u32 {
+    begin(&s, b, first_shadow + n, Looks.Rules.unlit | Looks.Rules.second_kind)
+    let skin = Skin(stuff = .shadow, side = see, ink = 0xFF000000, last_ink = 0xFF000000, across = 2048, down = 2048)
+    for _ in 0..4 { add_face(&s, &b, first_shadow + n, [at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)], at(0, 0, 0), skin, false, upright(skin)) }
+    for i in 0..4u32 {
+      let f = &s.faces[s.meshes[first_shadow + n].faces + i] else { break }
+      let column = i & 1
+      let row = i >> 1
+      for k in 0..4u32 {
+        let x = column + (if k == 1 or k == 2 then 1 else 0)
+        let y = row + (if k >= 2 then 1 else 0)
+        f.corners[k].point = u16(y * 3 + x)
+        f.corners[k].across = i16(x * 2047)
+        f.corners[k].down = i16(y * 2047)
+      }
+    }
+  }
+  begin(&s, b, ring_mesh, Looks.Rules.unlit | Looks.Rules.first_kind)
+  let skin = Skin(stuff = .ring, side = see, ink = 0xFF60B0FF, last_ink = 0xFF60B0FF, across = 4096, down = 4096)
+  add_face(&s, &b, ring_mesh, [at(-32, 0, 32), at(32, 0, 32), at(32, 0, -32), at(-32, 0, -32)], at(0, 9, 0), skin, false, upright(skin))
+}
