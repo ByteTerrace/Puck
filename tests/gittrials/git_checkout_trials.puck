@@ -73,15 +73,22 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
 positional fn kinds(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
   let disk = stack(SystemErrors.Failure)
-  if not FileSystem.make_link(t.path("a-try"), "nowhere", &disk) {
+  let can = FileSystem.make_link(t.path("a-try"), "nowhere", &disk)
+  t.drop("a-try")
+  // Somebody who wants none gets none, whatever the disk can do.
+  t.put("no-links", "[core]\n\tsymlinks = false\n")
+  let unwilling = Git.User(own = t.path("no-links"))
+  t.goes("a repository without", t.r.create(t.path("unwilling"), shape, unwilling, &from, &why), &why)
+  t.holds("says so", not t.r.config.is_on("core.symlinks", true))
+  t.r.close()
+  t.goes("a repository with links", t.r.create(t.path("kinds"), shape, Git.User(), &from, &why), &why)
+  let says = t.r.config.is_on("core.symlinks", Startup.rules() != .windows)
+  t.holds("a new one says whether links can be made", says == can)
+  if not can {
     t.skips("kinds of links: this user cannot make one")
+    t.r.close()
     return
   }
-  t.drop("a-try")
-  t.goes("a repository with links", t.r.create(t.path("kinds"), shape, Git.User(), &from, &why), &why)
-  let config = t.text_of("kinds/.git/config")
-  t.put("kinds/.git/config", t.room.joined(stack([config, "[core]\n\tsymlinks = true\n"])))
-  t.goes("which may be made", t.r.read_settings(&why), &why)
   t.refs.open(&from)
   let full = stack([
     File(path = "a-later", text = "z-dir", is_link = true),

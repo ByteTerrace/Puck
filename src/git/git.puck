@@ -398,20 +398,21 @@ positional fn branch(r: &Repository, why: &GitTroubles.Trouble) -> [u8]? {
 
 /// Reads the settings again: those of the machine, the user, the repository and the worktree.
 export positional fn read_settings(r: &Repository, why: &GitTroubles.Trouble) -> bool {
+  return r.read_user_settings(&why) and r.read_own_settings(&why)
+}
+
+// Reads those of the machine and of the user, which come first.
+positional fn read_user_settings(r: &Repository, why: &GitTroubles.Trouble) -> bool {
   r.config.settings.clear()
   let c = &r.config
   let user = r.user
   if user.machine != "" and not c.add_file(user.machine, &why) { return false }
-  if user.own != "" {
-    if not c.add_file(user.own, &why) { return false }
-    return r.read_own_settings(&why)
-  }
+  if user.own != "" { return c.add_file(user.own, &why) }
   let folder = if user.settings != "" then user.settings
       else if user.home != "" then r.room.joined(stack([user.home, "/.config"]))
       else ""
   if folder != "" and not c.add_file(r.room.joined(stack([folder, "/git/config"])), &why) { return false }
-  if user.home != "" and not c.add_file(r.room.joined(stack([user.home, "/.gitconfig"])), &why) { return false }
-  return r.read_own_settings(&why)
+  return user.home == "" or c.add_file(r.room.joined(stack([user.home, "/.gitconfig"])), &why)
 }
 
 // Reads those of the repository and of the worktree, which come last.
@@ -419,8 +420,26 @@ positional fn read_own_settings(r: &Repository, why: &GitTroubles.Trouble) -> bo
   let c = &r.config
   if not c.add_file(r.shared("config"), &why) { return false }
   if c.is_on("extensions.worktreeconfig", false) and not c.add_file(r.own("config.worktree"), &why) { return false }
-  for one in r.user.given { if not c.give(one.name, one.value, &why) { return false } }
+  if not r.read_given_settings(&why) { return false }
   return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", r.git)
+}
+
+positional fn read_given_settings(r: &Repository, why: &GitTroubles.Trouble) -> bool {
+  let c = &r.config
+  for one in r.user.given { if not c.give(one.name, one.value, &why) { return false } }
+  return true
+}
+
+// Whether the new repository in the folder [git] can have links. As Git does, it makes one there to see. Settings of the
+// machine or of the user that say no go before that.
+positional fn may_link(r: &Repository, git: [u8], why: &GitTroubles.Trouble) -> bool? {
+  if not r.read_user_settings(&why) or not r.read_given_settings(&why) { return none }
+  if not r.config.is_on("core.symlinks", true) { return false }
+  let disk = stack(SystemErrors.Failure)
+  let trial = r.room.joined(stack([git, "/puck-link"]))
+  if not FileSystem.make_link(trial, "nowhere", &disk) { return false }
+  if not FileSystem.remove(trial, &disk) { r.note(stays, disk) }
+  return true
 }
 
 /// Returns the path of the hook [name], such as `pre-push`, if Git would run one here, or nothing. This library runs
@@ -609,7 +628,9 @@ positional fn fill_new(
   GitConfigs.put(&r.room, &text, "filemode", if is_windows then "false" else "true")
   GitConfigs.put(&r.room, &text, "bare", if is_bare then "true" else "false")
   if not is_bare { GitConfigs.put(&r.room, &text, "logallrefupdates", "true") }
-  if is_windows { GitConfigs.put(&r.room, &text, "symlinks", "false") }
+  // Without a word of it, links are made everywhere but on Windows.
+  let has_links = r.may_link(git, &why) else { return false }
+  if has_links == is_windows { GitConfigs.put(&r.room, &text, "symlinks", if has_links then "true" else "false") }
   // Only the disk itself knows whether it tells `A` from `a`: any system can have one of the other kind.
   let shouted = FileSystem.kind_of(r.room.joined(stack([git, "/OBJECTS"])), &disk) else .absent
   if shouted == .folder { GitConfigs.put(&r.room, &text, "ignorecase", "true") }
