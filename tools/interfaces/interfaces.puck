@@ -17,7 +17,9 @@ import Console
 import Environment
 import FileSystem
 import Lists
+import Parts
 import Paths
+import Placements
 import Pngs
 import Program
 import Supplies
@@ -50,11 +52,10 @@ struct Work {
   module_name: [u8]
   name: [u8]
   source_dir: [u8]
-  // The capacities of the tree, as written in the module and as numbers.
   parts: [u8]
   bytes: [u8]
-  most_parts: u64
-  most_bytes: u64
+  words: [u8]
+  lanes: [u8]
   is_live: bool
   has_theme: bool
   has_says: bool
@@ -110,14 +111,8 @@ positional fn made(w: &Work) -> bool {
   w.module_name = behind(w.text, "\nmodule ")
   w.name = snake(&w.p.room, w.module_name)
   w.source_dir = Paths.folder_of(w.source)
-  let of = behind_all(w.text, "fn view(")
-  let sizes = behind_all(of, "Ui(")
-  w.parts = Texts.trimmed(Texts.nth_part(sizes, ',', 2))
-  w.bytes = Texts.trimmed(Texts.nth_part(Texts.nth_part(sizes, ')', 0), ',', 3))
-  w.most_parts = value_of_constant(&w, w.parts)
-  w.most_bytes = value_of_constant(&w, w.bytes)
-  if w.name == "" or w.most_parts == 0 or w.most_bytes == 0 {
-    Console.write_error("the module has no `export fn view(ui: &Parts.Ui(Class, Event, <parts>, <bytes>), ...)`, where the two are numbers or constants of the module that are numbers\n")
+  if w.name == "" or not read_sizes(&w) {
+    Console.write_error("the module has no `export fn view(ui: &Parts.Ui(Class, Event, <parts>, <bytes>), ...)`, where the two are numbers or constants of the module in the range of Parts.Ui\n")
     return false
   }
   if w.tag == "" and not has(w.text, "export const page") {
@@ -313,11 +308,46 @@ positional fn without_comments(room: &Supplies.Supply, text: [u8]) -> [u8] {
   return to.used()
 }
 // Returns the value of a number or of a constant of the module, or 0 if [text] is neither.
-positional fn value_of_constant(w: &Work, text: [u8]) -> u64 {
+positional fn value_of_constant(w: &Work, text: [u8]) -> u64? {
   if let n = Texts.parse_u64(text = text) { return n }
   let rest = behind_all(w.text, w.p.room.joined(["\nexport const ", text, ":"]))
   let value = Texts.trimmed(Texts.nth_part(Texts.nth_part(rest, '\n', 0), '=', 1))
-  return Texts.parse_u64(text = value) else 0
+  return Texts.parse_u64(text = value)
+}
+
+// A world keeps its layout between ticks. Reserve one word per four bytes and two grid axes per part,
+// with room for a short label or a full track list. Screens.lay refuses a view that needs more.
+const bytes_per_word = 4
+const spare_words = 64
+const word_limit = 8192
+const axes = 2
+const lane_limit = 1024
+
+positional fn read_sizes(w: &Work) -> bool {
+  let sizes = behind_all(behind_all(w.text, "fn view("), "Ui(")
+  let nodes = Texts.trimmed(Texts.nth_part(sizes, ',', 2))
+  let bytes = Texts.trimmed(Texts.nth_part(Texts.nth_part(sizes, ')', 0), ',', 3))
+  let n = value_of_constant(&w, nodes) else { return false }
+  let b = value_of_constant(&w, bytes) else { return false }
+  if n == 0 or n > Parts.most_nodes or b == 0 or b > Parts.most_bytes { return false }
+  w.parts = w.p.room.decimal(n)
+  w.bytes = w.p.room.decimal(b)
+  w.words = w.p.room.decimal(min(b / bytes_per_word + spare_words, word_limit))
+  w.lanes = w.p.room.decimal(min(max(n * axes, u64(Placements.most_tracks)), lane_limit))
+  return not w.p.room.short
+}
+
+example {
+  let w = stack(Work)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  w.p.room.open(&arena.source)
+  w.text = "\nexport const nodes: u32 = 600\nexport fn view(ui: &Parts.Ui(Class, bool, nodes, 4096))"
+  read_sizes(&w) and w.parts == "600" and w.bytes == "4096" and w.words == "1088" and w.lanes == "1024"
+  w.text = "fn view(ui: &Parts.Ui(Class, bool, 16385, 4096))"
+  not read_sizes(&w)
+  w.text = "fn view(ui: &Parts.Ui(Class, bool, 1, unknown))"
+  not read_sizes(&w)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
@@ -425,12 +455,10 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "view_call" {
     return w.p.room.joined([w.module_name, ".view(ui = &ui", if w.is_live then ", model = live.model)" else ")"])
   }
-  if word == "parts" { return w.p.room.decimal(w.most_parts) }
-  if word == "bytes" { return w.p.room.decimal(w.most_bytes) }
-  // Assumes at least four bytes per word on average, including the space after it. Words beyond this capacity are left
-  // out.
-  if word == "words" { return w.p.room.decimal(min(w.most_bytes / 4 + 64, 8192)) }
-  if word == "lanes" { return w.p.room.decimal(min(max(w.most_parts * 2, 64), 1024)) }
+  if word == "parts" { return w.parts }
+  if word == "bytes" { return w.bytes }
+  if word == "words" { return w.words }
+  if word == "lanes" { return w.lanes }
   if word == "is_live" { return if w.is_live then "true" else "false" }
   if word == "is_part" { return if w.tag != "" then "true" else "false" }
   if word == "source" { return w.source }
