@@ -174,18 +174,22 @@ example {
 // After any sequence of pieces, the lines contain the end of all added text in order and within the capacity.
 property(seed: u64) {
   let log = stack(Log(u8, 5, 24))
-  let all = stack([u8; 400])
+  let pieces: u32 = 8
+  let longest: u32 = 39
+  let all = stack([u8; pieces * longest])
   var used: u32 = 0
   let from = stack(SplitMix64.Stream)
   from.seed = seed
-  for _ in 0..8 {
-    let piece = stack([u8; 40])
-    let many = from.next_below(40)
-    for i in 0..many { piece[i] = if from.next_below(6) == 0 then '\n' else 'a' + u8(from.next_below(26)) }
-    log.add(u8(from.next_below(3)), piece[0..many])
-    for c in piece[0..many] {
-      if c == '\n' or used >= 400 { continue }
-      all[used] = c
+  for nth in 0..pieces {
+    // Take windows across long lines, short lines and empty lines. Vary the two ends independently.
+    let sample = "abcdefghijklmnopqrstuvwxyz0123456789\nA\n\nB\nC\n\n\nD\nEFGH\nI\nJKL\nM\nN\nOP\nQRST\nUVWXYZ\n"
+    let start = from.next_below(u32(length(sample)) - longest + 1)
+    let many = if nth == 0 then 1 + from.next_below(longest) else from.next_below(longest + 1)
+    let piece = sample[start..start + many]
+    log.add(u8(from.next_below(3)), piece)
+    for c in piece {
+      if c == '\n' { continue }
+      all[used] = c else { return false }
       used += 1
     }
   }
@@ -198,5 +202,6 @@ property(seed: u64) {
     if all[at - u32(length(text))..at] != text { return false }
     at -= u32(length(text))
   }
-  log.used <= 24 and log.key_at(0) != log.key_at(1)
+  log.count != 0 and log.used <= 24 and log.key_at(0) != log.key_at(1)
+  used - at == log.used - log.lines[log.first].from
 }
