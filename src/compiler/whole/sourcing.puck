@@ -572,11 +572,11 @@ export positional fn has_two(p: &Program, name: [u8]) -> bool {
   let t = &table(&p)[0] else { return false }
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
-    if t.run(one.name) != name { continue }
+    if t.run(one.name) != name or one.file == 0 { continue }
     let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
     for n in 0..k {
       let other = p.units.get(n) else { break }
-      if t.run(other.name) != name { continue }
+      if t.run(other.name) != name or other.file == 0 { continue }
       let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
       if before.tree.tokens.source != file.tree.tokens.source { return true }
     }

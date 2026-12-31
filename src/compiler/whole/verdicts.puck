@@ -72,7 +72,7 @@ import Views
 const file: [u8] = "/verdicts"
 
 // What a result says, and how: another way to make one gets another number.
-const facts_form: u32 = 4
+const facts_form: u32 = 5
 const lies_form: u32 = 1
 const before_form: u32 = 1
 const stamp_form: u32 = 3
@@ -507,6 +507,31 @@ positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
   }
   spread(&m, &v, taken)
   return taken
+}
+
+/// Marks in [Book.reached] all that a program of the asked sources can look into, whose tests are read too where
+/// [has_tests] says so, with the modules of [names] beside: what it leads to, and each source that has a mistake, since
+/// that is told of one that nobody asked for too. Of all others a program has the names alone.
+export positional fn reach_all(m: &Shell.Shell, v: &Book, names: [[u8]], has_tests: bool) {
+  var has_plan = false
+  mark(v.relied.used(), v.reached)
+  for name in names {
+    let run = v.names.find(name) else { continue }
+    for home in homes_of(&v, run) { v.reached[home.source] = true else { continue } }
+  }
+  for at in 0..count_of(&v) {
+    let is_asked = (v.sources[at] else Assembling.Source()).is_asked
+    if not is_asked and not (v.facts[at] else SourceFacts.Facts()).has_mistakes { continue }
+    v.reached[at] = true else { break }
+    if not is_asked { continue }
+    if is_plan(&v, at) { has_plan = true }
+    if not has_tests { continue }
+    mark((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else [], v.reached)
+    // Who reads the tests judges the links of the comments too, so what they lead to has to be there.
+    mark((v.by_links[at] else Spans.Span()).view(v.ways.used()) else [], v.reached)
+  }
+  if has_plan { mark(v.plans.used(), v.reached) }
+  spread(&m, &v, v.reached)
 }
 
 // ---- The book
@@ -961,8 +986,8 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
   }
 }
 
-// Reads the sources that the check can look into and that nobody has read yet, on the cores of the command.
-positional fn read_trees(m: &Shell.Shell, v: &Book) {
+/// Reads the sources that are reached and that nobody has read yet, on the cores of the command.
+export positional fn read_trees(m: &Shell.Shell, v: &Book) {
   let unread = stack(Lists.List(Unread))
   for at in 0..count_of(&v) {
     let is_unread = (v.reached[at] else false) and (v.trees[at] else 0) == 0
