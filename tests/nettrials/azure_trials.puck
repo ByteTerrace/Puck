@@ -260,9 +260,9 @@ positional fn hosts(r: &TrialRuns.Run) {
   let own = &TrialRuns.side(&r)[0]
   if r.folder != "" {
     // Each file makes the folder that it lies in.
-    let _ = Surroundings.keep_file(own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\probe\0"]), "")
+    let _ = Surroundings.keep_file(own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\probe\0"]), "", .visible)
     let probe = own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\Tokens\\probe\0"])
-    if Surroundings.keep_file(probe, "") {
+    if Surroundings.keep_file(probe, "", .visible) {
       let arc = stack(["IMDS_ENDPOINT", "/", "IDENTITY_ENDPOINT", "/arc/token"])
       by_host(&r, arc, .client, "", "a server of Azure Arc, with the file of its challenge")
       by_host(&r, arc, .client, EntraStand.machine, "the same with a user-assigned identity")

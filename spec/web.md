@@ -166,7 +166,10 @@ number is one that never comes. `~` marks what may let other threads run.
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
 | `send_datagrams(batch) -> i32`, `receive_datagrams(batch) -> i32` | sends the datagrams of a [`Datagrams.Batch`](../src/std/datagrams.puck) and returns 1 if they were handed on, and puts those that came into one and returns how many (§10) |
-| `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
+| `sound_open(is_mic, name, count, bell) -> i32`, `sound_close(is_mic)` | opens the microphone or the loudspeaker with this name, or the usual one. `bell` rings when one wants or has something. |
+| `sound_level() -> i32`, `sound_play(from, count)` | how many frames wait to be played, and frames of two `f32` to play behind them, 48,000 in a second. While the browser plays nothing it is always full. |
+| `sound_hear(to) -> i32`, `sound_name(is_mic, nth, to, room) -> i64` | the next 480 samples of the microphone, or 0, and the name of the nth device |
+| `sound_give(from, count, rate, tick) -> i32`, `sound_collect(who, to, most, told) -> i32` | hands samples of a world to the page around this one, or returns 0 if that does not mix them; and takes those of the frame in this page |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over from the beginning, where what lies behind stays. 2 and 3 make a file that is not there. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
 | `disk_kind`, `disk_open`, `disk_size`, `disk_read`, `disk_write`, `disk_close`, `disk_move`, `disk_remove`, `disk_make`, `disk_unmake`, `disk_list`, `disk_next` | the same files for [`src/system`](../src/system/web/disk.puck). Each gives an `i64`, which below 0 is a number of Linux for why it is refused. A path comes as an address and a count of bytes, and has to be UTF-8. |
@@ -229,8 +232,9 @@ of two gamepads of one kind nobody knows which is which after a reload.
 
 ## 8. Sound
 
-The page plays the samples of a world by WebAudio at their own rate, one buffer behind the other, 80 ms ahead: a page has
-no thread that comes on time. A browser plays nothing before the player has clicked or typed.
+`Sound` in [`system.js`](../src/host/web/system.js) has the loudspeaker and the microphone of a page, for a node and for the
+[voice program](voice.md#8-in-a-page) alike, by one audio worklet at 48,000 samples in a second. A world keeps 80 ms ahead,
+since all of a page takes turns in one thread. A browser plays nothing before the player has clicked or typed.
 
 ## 9. What a player gives
 

@@ -1,0 +1,571 @@
+/// The ratchet tree of a group (RFC 9420 §4, §7): who is in it, with the public keys of the members and of the subtrees
+/// that they form. Leaf `i` is the node `2 × i`, and the parents stand between them.
+module MlsTrees
+import Hpke
+import MlsKeys
+import MlsWires
+import Sha256
+
+/// The most members of a group here.
+export const leaves_most: u32 = 64
+export const nodes_most: u32 = 2 * leaves_most - 1
+/// The most bytes that a member can say of itself.
+export const leaf_most: u32 = 1024
+/// The most nodes above a leaf.
+export const path_most: u32 = 6
+
+/// A member as the bytes that it signed, or none.
+export struct Leaf { count: u32 in 0..=leaf_most = 0 bytes: [u8; leaf_most] }
+
+/// A parent. [unmerged] has a bit for each leaf that does not have its private key yet.
+export struct Parent {
+  is_there: bool = false
+  has_hash: bool = false
+  key: [u8; 65]
+  hash: [u8; 32]
+  unmerged: u64 = 0
+}
+
+export struct Tree {
+  width: u32 in 0..=leaves_most = 1             /// How many leaves there is room for, a power of two.
+  leaves: [Leaf; leaves_most]
+  parents: [Parent; leaves_most]                /// Parent `p` is the node `2 × p + 1`.
+}
+
+/// Where a leaf node comes from.
+export enum Source { package update commit }
+
+/// What a leaf node says.
+export struct Facts {
+  key: [u8; 65]
+  signer: [u8; 65]
+  name_at: u32 = 0                     /// Where the name of the member begins in the bytes.
+  name_count: u32 = 0
+  source: Source = .package
+  begins: u64 = 0
+  ends: u64 = 0
+  has_hash: bool = false
+  hash: [u8; 32]
+  signed: u32 = 0                      /// How many bytes in front the signature is for.
+  signature_at: u32 = 0
+  signature_count: u32 = 0
+}
+
+positional fn has16(list: [u8], value: u16) -> bool {
+  let r = stack(MlsWires.Reader(rest = list))
+  while length(r.rest) >= 2 bound 8192 else { return false } { if r.take16() == value { return true } }
+  return false
+}
+
+/// Goes over extensions, which have to be known to everybody or listed in [known]. Returns `false` otherwise.
+export positional fn are_known(list: [u8], known: [u8]) -> bool {
+  let r = stack(MlsWires.Reader(rest = list))
+  while length(r.rest) > 0 and not r.is_bad bound 1024 else { return false } {
+    let kind = r.take16()
+    let _ = r.take_row()
+    if kind > 5 and not has16(known, kind) { return false }
+  }
+  return not r.is_bad
+}
+
+/// Reads a leaf node (§7.2) and returns its bytes. The reader is bad after one that is broken, is for another suite or
+/// says who it is by other means than a name.
+export positional fn read_leaf(r: &MlsWires.Reader, to: &Facts) -> [u8] {
+  let before = r.rest
+  let all = length(before)
+  to = Facts()
+  r.take_exactly(&to.key)
+  r.take_exactly(&to.signer)
+  if r.take16() != 1 { r.is_bad = true }
+  let name = r.take_row()
+  if length(name) > 256 { r.is_bad = true }
+  to.name_count = u32(min(length(name), 256))
+  to.name_at = u32(min(all - length(r.rest) - length(name) else 0, leaf_most))
+  let versions = r.take_row()
+  let suites = r.take_row()
+  let extensions = r.take_row()
+  let _ = r.take_row()
+  let credentials = r.take_row()
+  if not has16(versions, 1) or not has16(suites, MlsKeys.suite) or not has16(credentials, 1) { r.is_bad = true }
+  match r.take8() {
+    1 {
+      to.source = .package
+      to.begins = r.take64()
+      to.ends = r.take64()
+    }
+    2 { to.source = .update }
+    3 {
+      to.source = .commit
+      let hash = r.take_row()
+      if length(hash) == 32 {
+        to.has_hash = true
+        for i in 0..32 { to.hash[i] = hash[i] }
+      } else if length(hash) != 0 {
+        r.is_bad = true
+      }
+    }
+    else { r.is_bad = true }
+  }
+  if not are_known(r.take_row(), extensions) { r.is_bad = true }
+  to.signed = u32(min(all - length(r.rest) else 0, leaf_most))
+  let signature = r.take_row()
+  to.signature_count = u32(min(length(signature), 72))
+  to.signature_at = u32(min(all - length(r.rest) - length(signature) else 0, leaf_most))
+  let own = r.passed(before)
+  if length(own) > leaf_most or length(signature) > 72 { r.is_bad = true }
+  return if r.is_bad then "" else own
+}
+
+/// Reads the facts of [leaf]. Returns `false` if there is nobody.
+export positional fn facts_of(leaf: Leaf, to: &Facts) -> bool {
+  if leaf.count == 0 { return false }
+  let r = stack(MlsWires.Reader(rest = leaf.bytes[0..leaf.count]))
+  let _ = read_leaf(&r, &to)
+  return not r.is_bad
+}
+
+/// The name in the leaf node [bytes].
+export positional fn name_in(bytes: [u8], facts: Facts) -> [u8] {
+  return (bytes[facts.name_at..] else "")[0..facts.name_count] else ""
+}
+
+/// Whether the signature of the leaf node [bytes] is right (§7.2). One that a member made for its group counts for that
+/// group and place alone.
+export positional fn is_leaf_signed(bytes: [u8], facts: Facts, group: [u8], place: u32) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; leaf_most + 128])))
+  w.put(bytes[0..facts.signed] else "")
+  if facts.source != .package {
+    w.put_row(group)
+    w.put32(place)
+  }
+  let signature = (bytes[facts.signature_at..] else "")[0..facts.signature_count] else ""
+  return not w.is_full and MlsKeys.is_signed(facts.signer, "LeafNodeTBS", w.written(), signature)
+}
+
+/// Puts the leaf node [bytes] at [place].
+export positional fn put_leaf(t: &Tree, place: u32, bytes: [u8]) {
+  let own = &t.leaves[place] else { return }
+  if length(bytes) > leaf_most { return }
+  for i in 0..length(bytes) { own.bytes[i] = bytes[i] }
+  own.count = u32(length(bytes))
+}
+
+// ---- Where the nodes are (appendix C)
+
+/// How far [node] is above the leaves.
+export positional fn level(node: u32) -> u32 in 0..=32 { return tzcnt(~node) }
+export positional fn left(node: u32) -> u32 {
+  let k = level(node)
+  return if k == 0 then node else node ^ (1u32 << ((k - 1) & 31))
+}
+export positional fn right(node: u32) -> u32 {
+  let k = level(node)
+  return if k == 0 then node else node ^ (3u32 << ((k - 1) & 31))
+}
+export positional fn parent(node: u32) -> u32 {
+  let k = level(node) & 15
+  let b = (node >> (k + 1)) & 1
+  return (node | (1u32 << k)) ^ (b << (k + 1))
+}
+/// The node at the top.
+export positional fn root(t: Tree) -> u32 in 0..=63 { return max(t.width, 1) - 1 }
+
+// How many nodes the tree has.
+positional fn nodes_of(t: Tree) -> u32 in 1..=nodes_most { return 2 * root(t) + 1 }
+
+/// Whether the leaf [place] is below [node], or is it.
+export positional fn is_below(place: u32, node: u32) -> bool {
+  let k = level(node) & 15
+  return (2 * u64(place)) >> (k + 1) == u64(node) >> (k + 1)
+}
+
+// The bits of the leaves below [node].
+positional fn below(node: u32) -> u64 {
+  let k = level(node)
+  let first = (node >> (k & 31)) >> 1
+  if k >= 6 { return greatest(u64) }
+  return ((1u64 << (1u32 << k)) - 1) << ((first << k) & 63)
+}
+
+example {
+  root(stack(Tree(width = 8))) == 7
+  left(7) == 3 and right(7) == 11 and parent(3) == 7 and parent(11) == 7 and parent(4) == 5 and parent(6) == 5
+  level(7) == 3 and level(4) == 0
+  is_below(2, 5) and is_below(3, 5) and not is_below(4, 5) and is_below(4, 11)
+  below(5) == 12 and below(4) == 4 and below(11) == 0xF0 and below(63) == greatest(u64)
+}
+
+/// Whether nobody and nothing is at [node].
+export positional fn is_blank(t: Tree, node: u32) -> bool {
+  if node & 1 == 0 {
+    return t.leaves[node / 2].count == 0 else true
+  }
+  return not t.parents[node / 2].is_there else true
+}
+
+/// Some nodes in their order.
+export struct Nodes { count: u32 in 0..=128 = 0 all: [u8; 128] }
+
+positional fn push(n: &Nodes, node: u32) {
+  if n.count >= 128 { return }
+  n.all[n.count] = u8(node & 127)
+  n.count = n.count + 1
+}
+
+/// Writes the nodes whose keys together reach everybody below [node] to [to] (§4.1.1).
+export positional fn resolve(t: Tree, node: u32, to: &Nodes) {
+  to.count = 0
+  let open = stack(Nodes)
+  push(&open, node)
+  while open.count > 0 bound 512 else { return } {
+    open.count = open.count - 1
+    let one = u32(open.all[open.count])
+    if not is_blank(t, one) {
+      push(&to, one)
+      if one & 1 == 1 {
+        let late = t.parents[one / 2].unmerged else 0
+        for i in 0..leaves_most { if (late >> i) & 1 == 1 { push(&to, 2 * i) } }
+      }
+    } else if one & 1 == 1 {
+      // What is on the left comes first, so it goes in last.
+      push(&open, right(one))
+      push(&open, left(one))
+    }
+  }
+}
+
+/// A leaf's way to the top without the nodes under whose other half is nobody (§4.1.2). [others] has these halves.
+export struct Path {
+  count: u32 in 0..=path_most = 0
+  nodes: [u8; path_most]
+  others: [u8; path_most]
+}
+
+export positional fn path_of(t: Tree, place: u32, to: &Path) {
+  to.count = 0
+  var node = 2 * place else { return }
+  let top = root(t)
+  let halves = stack(Nodes)
+  while node != top bound 8 else { return } {
+    let above = parent(node)
+    let other = if left(above) == node then right(above) else left(above)
+    resolve(t, other, &halves)
+    if halves.count > 0 and to.count < path_most {
+      to.nodes[to.count] = u8(above & 127)
+      to.others[to.count] = u8(other & 127)
+      to.count = to.count + 1
+    }
+    node = above
+  }
+}
+
+/// Takes the keys away from all nodes above the leaf [place].
+export positional fn blank_path(t: &Tree, place: u32) {
+  var node = 2 * place else { return }
+  let top = root(t)
+  while node != top bound 8 else { return } {
+    node = parent(node)
+    let own = &t.parents[node / 2] else { return }
+    own = Parent()
+  }
+}
+
+/// Puts the member [bytes] into the first free place, and returns it (§12.1.1). There is none if the group is full.
+export positional fn add(t: &Tree, bytes: [u8]) -> u32? {
+  var place: u32 in 0..=leaves_most = t.width
+  for i in 0..t.width {
+    if t.leaves[i].count == 0 {
+      place = i
+      break
+    }
+  }
+  if place >= leaves_most { return none }
+  if place == t.width { t.width = if t.width < 32 then t.width * 2 else 64 }
+  put_leaf(&t, place, bytes)
+  // Who is above it does not have a key that the new one knows.
+  var node: u32 = 2 * place
+  let top = root(t)
+  while node != top bound 8 else { return none } {
+    node = parent(node)
+    let own = &t.parents[node / 2] else { return none }
+    if own.is_there { own.unmerged = own.unmerged | (1u64 << (place & 63)) }
+  }
+  return place
+}
+
+/// Takes the member at [place] out (§12.1.3).
+export positional fn remove(t: &Tree, place: u32) {
+  let own = &t.leaves[place] else { return }
+  own.count = 0
+  blank_path(&t, place)
+  while t.width > 1 bound 8 else { return } {
+    let half = t.width / 2
+    if any(for i in half..t.width { t.leaves[i].count != 0 }) { return }
+    // The right half and the top go.
+    for i in max(half, 1) - 1..root(t) { t.parents[i] = Parent() }
+    t.width = max(half, 1)
+  }
+}
+
+// ---- Hashes
+
+/// The hash of each node over all that is below it (§7.8).
+export struct Hashes { all: [[u8; 32]; 128] }
+
+positional fn put_hash(w: &MlsWires.Writer, own: Parent) {
+  if own.has_hash { w.put_row(own.hash) } else { w.put_row("") }
+}
+
+positional fn put_parent(w: &MlsWires.Writer, own: Parent, without: u64) {
+  w.put_row(own.key)
+  put_hash(&w, own)
+  let from = w.at
+  for i in 0..leaves_most { if ((own.unmerged & ~without) >> i) & 1 == 1 { w.put32(i) } }
+  w.end_row(from)
+}
+
+/// Works all hashes out, as if the leaves [without] were not there.
+export positional fn hash_all(t: Tree, without: u64, to: &Hashes) {
+  let w = stack(MlsWires.Writer(to = stack([u8; leaf_most + 512])))
+  for i in 0..t.width {
+    w.at = 0
+    w.put8(1)
+    w.put32(i)
+    if t.leaves[i].count == 0 or (without >> i) & 1 == 1 {
+      w.put8(0)
+    } else {
+      w.put8(1)
+      w.put(t.leaves[i].bytes[0..t.leaves[i].count])
+    }
+    Sha256.hash(data = w.written(), out = &to.all[2 * i])
+  }
+  for k in 1..=path_most {
+    for i in 0..t.width >> k {
+      let node = ((2 * i + 1) << k) - 1
+      let p = node / 2
+      if p >= leaves_most { return }
+      w.at = 0
+      w.put8(2)
+      if t.parents[p].is_there {
+        w.put8(1)
+        put_parent(&w, t.parents[p], without)
+      } else {
+        w.put8(0)
+      }
+      w.put_row(to.all[left(node)]) else { return }
+      w.put_row(to.all[right(node)]) else { return }
+      Sha256.hash(data = w.written(), out = &to.all[node])
+    }
+  }
+}
+
+/// Writes the hash of the tree to [to].
+export positional fn hash_of(t: Tree, to: &[u8; 32]) {
+  let all = stack(Hashes)
+  hash_all(t, 0, &all)
+  to = all.all[root(t)]
+}
+
+// The hash of the parent [own] for a node of its one half, where [other] is the hash of its other half (§7.9).
+positional fn parent_hash(own: Parent, other: [u8; 32], to: &[u8; 32]) {
+  let w = stack(MlsWires.Writer(to = stack([u8; 256])))
+  w.put_row(own.key)
+  put_hash(&w, own)
+  w.put_row(other)
+  Sha256.hash(data = w.written(), out = to)
+}
+
+/// Gives the nodes of [path], which have their new keys, their hashes from the top down, and writes the one that the
+/// leaf has to say to [to]. Returns whether it has to say one.
+export positional fn hash_path(t: &Tree, path: Path, to: &[u8; 32]) -> bool {
+  let all = stack(Hashes)
+  hash_all(t, 0, &all)
+  var has_hash = false
+  for k in 0..path.count {
+    let i = path.count - 1 - k
+    let own = &t.parents[path.nodes[i] / 2] else { return false }
+    own.has_hash = has_hash
+    own.hash = to
+    parent_hash(own, all.all[path.others[i]], &to) else { return false }
+    has_hash = true
+  }
+  return has_hash
+}
+
+// Whether each parent was set by one member below it (§7.9.2).
+positional fn are_parents_right(t: Tree) -> bool {
+  let set = stack([u8; leaves_most])
+  let all = stack(Hashes)
+  let halves = stack(Nodes)
+  let facts = stack(Facts)
+  let wanted = stack([u8; 32])
+  let hash = stack([u8; 32])
+  for node in 0..nodes_of(t) {
+    if is_blank(t, node) { continue }
+    if node & 1 == 0 {
+      let is_well = facts_of(t.leaves[node / 2], &facts) else { return false }
+      if not is_well { return false }
+      if facts.source != .commit or not facts.has_hash { continue }
+      hash = facts.hash
+    } else {
+      if node / 2 >= leaves_most or not t.parents[node / 2].has_hash { continue }
+      hash = t.parents[node / 2].hash
+    }
+    // The next parent above it that is there, with its halves.
+    var half = node
+    var above = node
+    let top = root(t)
+    while above != top bound 8 else { return false } {
+      half = above
+      above = parent(above)
+      if not is_blank(t, above) { break }
+    }
+    if above == node or is_blank(t, above) { continue }
+    let p = above / 2
+    if p >= leaves_most { return false }
+    let other = if left(above) == half then right(above) else left(above)
+    hash_all(t, t.parents[p].unmerged, &all)
+    parent_hash(t.parents[p], all.all[other], &wanted) else { return false }
+    if wanted != hash { continue }
+    resolve(t, half, &halves)
+    var rest: u64 = 0
+    var is_there = false
+    for i in 0..halves.count {
+      let one = u32(halves.all[i])
+      if one == node {
+        is_there = true
+      } else if one & 1 == 0 {
+        rest = rest | (1u64 << ((one / 2) & 63))
+      } else {
+        rest = greatest(u64)
+      }
+    }
+    if is_there and rest == t.parents[p].unmerged & below(half) {
+      set[(above / 2) & 63] = min(set[(above / 2) & 63], 250) + 1
+    }
+  }
+  return all(for i in 0..root(t) { not t.parents[i].is_there or set[i] == 1 })
+}
+
+/// Whether the tree is one that a group can have (§12.4.3.1): every member signed what it says, no key is there twice,
+/// and every parent was set by one member.
+export positional fn is_right(t: Tree, group: [u8]) -> bool {
+  let facts = stack(Facts)
+  for i in 0..t.width {
+    if t.leaves[i].count == 0 { continue }
+    if not facts_of(t.leaves[i], &facts)
+        or not is_leaf_signed(t.leaves[i].bytes[0..t.leaves[i].count], facts, group, i) {
+      return false
+    }
+    if count_key(t, facts.key) != 1 or count_signer(t, facts.signer) != 1 { return false }
+  }
+  for i in 0..root(t) {
+    if not t.parents[i].is_there { continue }
+    if count_key(t, t.parents[i].key) != 1 { return false }
+    for k in 0..t.width {
+      if (t.parents[i].unmerged >> k) & 1 == 0 { continue }
+      if t.leaves[k].count == 0 or (below(2 * i + 1) >> k) & 1 == 0 { return false }
+      // All parents between the two know of it as well.
+      var node: u32 = 2 * k
+      while node != 2 * i + 1 bound 8 else { return false } {
+        node = parent(node)
+        let p = node / 2
+        if p >= leaves_most { return false }
+        if t.parents[p].is_there and (t.parents[p].unmerged >> k) & 1 == 0 { return false }
+      }
+    }
+  }
+  return are_parents_right(t)
+}
+
+/// How many nodes have the public key [key].
+export positional fn count_key(t: Tree, key: [u8; 65]) -> u32 {
+  var found: u32 = 0
+  let facts = stack(Facts)
+  for i in 0..t.width {
+    if facts_of(t.leaves[i], &facts) and facts.key == key { found = sat(found + 1) }
+    if t.parents[i].is_there and t.parents[i].key == key { found = sat(found + 1) }
+  }
+  return found
+}
+
+/// How many members sign with the key behind [key].
+export positional fn count_signer(t: Tree, key: [u8; 65]) -> u32 {
+  var found: u32 = 0
+  let facts = stack(Facts)
+  for i in 0..t.width { if facts_of(t.leaves[i], &facts) and facts.signer == key { found = sat(found + 1) } }
+  return found
+}
+
+// ---- As bytes
+
+/// Writes the tree as the extension `ratchet_tree` has it (§12.4.3.3).
+export positional fn put_tree(w: &MlsWires.Writer, t: Tree) {
+  let from = w.at
+  var last: u32 = 0
+  for node in 0..nodes_of(t) { if not is_blank(t, node) { last = node } }
+  for node in 0..=min(last, nodes_most - 1) {
+    if is_blank(t, node) {
+      w.put8(0)
+      continue
+    }
+    w.put8(1)
+    if node & 1 == 0 {
+      w.put8(1)
+      w.put(t.leaves[node / 2].bytes[0..t.leaves[node / 2].count])
+    } else {
+      w.put8(2)
+      put_parent(&w, t.parents[node / 2], 0)
+    }
+  }
+  w.end_row(from)
+}
+
+/// Reads what [put_tree] writes. Returns `false` for a broken one, or one with more than [leaves_most] members.
+export positional fn read_tree(bytes: [u8], t: &Tree) -> bool {
+  t = Tree()
+  let all = stack(MlsWires.Reader(rest = bytes))
+  let r = stack(MlsWires.Reader(rest = all.take_row()))
+  if all.is_bad or length(all.rest) != 0 { return false }
+  let facts = stack(Facts)
+  var count: u32 = 0
+  var last_is_there = false
+  for node in 0..nodes_most {
+    if length(r.rest) == 0 or r.is_bad { break }
+    count = node + 1
+    let is_there = r.take8()
+    last_is_there = is_there == 1
+    if is_there > 1 { return false }
+    if is_there == 0 { continue }
+    let kind = r.take8()
+    if kind != (if node & 1 == 0 then 1 else 2) { return false }
+    if kind == 1 {
+      put_leaf(&t, node / 2, read_leaf(&r, &facts))
+      continue
+    }
+    let own = &t.parents[node / 2]
+    own.is_there = true
+    r.take_exactly(&own.key)
+    let hash = r.take_row()
+    if length(hash) == 32 {
+      own.has_hash = true
+      for i in 0..32 { own.hash[i] = hash[i] }
+    } else if length(hash) != 0 {
+      return false
+    }
+    let list = stack(MlsWires.Reader(rest = r.take_row()))
+    var least: u32 = 0
+    while length(list.rest) > 0 and not list.is_bad bound leaves_most + 1 else { return false } {
+      let one = list.take32()
+      if one >= leaves_most or one < least { return false }
+      own.unmerged = own.unmerged | (1u64 << one)
+      least = one + 1
+    }
+    if list.is_bad { return false }
+  }
+  if r.is_bad or length(r.rest) != 0 or not last_is_there { return false }
+  while nodes_of(t) < count and t.width < leaves_most bound 8 else { return false } {
+    t.width = if t.width < 32 then t.width * 2 else 64
+  }
+  return true
+}

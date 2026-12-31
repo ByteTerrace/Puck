@@ -1,0 +1,999 @@
+/// Codes speech for the codec of RFC 6716 (§5.2). See `NOTICE.md`.
+module SilkEncoder
+
+// I    Input signal
+// I    The type of conditional coding used so far for this frame
+positional fn encode_do_vad(ps_enc: &SilkStates.EncoderChannel, activity: i32) {
+  let activity_threshold: i32 = 13        // 13 is 0.05 in Q8
+  // Voice Activity Detection
+  let input_buf_1 = ps_enc.s_cmn.input_buf[1..]
+  let _ = SilkVad.vad_get_sa_q8(&ps_enc.s_cmn, input_buf_1)
+  // If Opus VAD is inactive and Silk VAD is active: lower Silk VAD to just under the threshold
+  if activity == OpusSizes.vad_no_activity and ps_enc.s_cmn.speech_activity_q8 >= activity_threshold {
+    ps_enc.s_cmn.speech_activity_q8 = wrap(activity_threshold - 1)
+  }
+  // Convert speech activity into VAD and DTX flags
+  if ps_enc.s_cmn.speech_activity_q8 < activity_threshold {
+    ps_enc.s_cmn.indices.signal_type = OpusSizes.type_no_voice_activity
+    wrap(ps_enc.s_cmn.no_speech_counter += 1)
+    if ps_enc.s_cmn.no_speech_counter <= OpusSizes.nb_speech_frames_before_dtx {
+      ps_enc.s_cmn.in_dtx = 0
+    } else {
+      if ps_enc.s_cmn.no_speech_counter > 30 {
+        ps_enc.s_cmn.no_speech_counter = OpusSizes.nb_speech_frames_before_dtx
+        ps_enc.s_cmn.in_dtx = 0
+      }
+    }
+    ps_enc.s_cmn.vad_flags[ps_enc.s_cmn.n_frames_encoded] = 0 else { return }
+  } else {
+    ps_enc.s_cmn.no_speech_counter = 0
+    ps_enc.s_cmn.in_dtx = 0
+    ps_enc.s_cmn.indices.signal_type = OpusSizes.type_unvoiced
+    ps_enc.s_cmn.vad_flags[ps_enc.s_cmn.n_frames_encoded] = 1 else { return }
+  }
+}
+
+// Encode frame
+positional fn encode_frame(
+  ps_enc: &SilkStates.EncoderChannel,
+  pn_bytes_out: &[i32],
+  ps_range_enc: &OpusCoder.Coder,
+  cond_coding: i32,
+  max_bits: i32,
+  use_cbr: i32,
+) -> i32 {
+  let s_enc_ctrl = stack(SilkStates.EncoderControl)
+  let ret: i32 = 0
+  let s_range_enc_copy = stack(OpusCoder.Coder)
+  let s_range_enc_copy2 = stack(OpusCoder.Coder)
+  let s_nsq_copy = stack(SilkStates.NsqState)
+  let s_nsq_copy2 = stack(SilkStates.NsqState)
+  let gain_lock = stack([i32; OpusSizes.max_nb_subfr])
+  let best_gain_mult = stack([i16; OpusSizes.max_nb_subfr])
+  let best_sum = stack([i32; OpusSizes.max_nb_subfr])
+  // For CBR, 5 bits below budget is close enough. For VBR, allow up to 25% below the cap if we initially busted the budget.
+  let bits_margin: i32 = if use_cbr != 0 then 5 else max_bits / 4
+  var n_bits_lower: i32
+  var n_bits_upper: i32
+  var gain_mult_lower: i32
+  var gain_mult_upper: i32
+  var last_gain_index_copy2: i8
+  // This is totally unnecessary but many compilers (including gcc) are too dumb to realise it
+  gain_mult_upper = 0
+  gain_mult_lower = gain_mult_upper
+  n_bits_upper = gain_mult_lower
+  n_bits_lower = n_bits_upper
+  last_gain_index_copy2 = wrap(n_bits_lower)
+  ps_enc.s_cmn.indices.seed = wrap(ps_enc.s_cmn.frame_counter & 3)
+  wrap(ps_enc.s_cmn.frame_counter += 1)
+  // Set up Input Pointers, and insert frame in input buffer
+  // start of frame to encode
+  let x_frame_at: i32 = ps_enc.s_cmn.ltp_mem_length
+  // Ensure smooth bandwidth transitions
+  let input_buf_1 = &ps_enc.s_cmn.input_buf[1..]
+  SilkVad.lp_variable_cutoff(&ps_enc.s_cmn.s_lp, &input_buf_1, ps_enc.s_cmn.frame_length)
+  // Copy new frame to front of input buffer
+  let to_2 = &ps_enc.x_buf[x_frame_at + OpusSizes.la_shape_ms * ps_enc.s_cmn.fs_k_hz..] else { return 0 }
+  let from_3 = ps_enc.s_cmn.input_buf[1..]
+  OpusMaths.copy(&to_2, from_3, ps_enc.s_cmn.frame_length)
+  if ps_enc.s_cmn.prefill_flag == 0 {
+    let res_pitch = stack([i16; 720])
+    // start of pitch LPC residual frame
+    let res_pitch_frame_at: i32 = ps_enc.s_cmn.ltp_mem_length
+    // Find pitch lags, initial LPC analysis
+    let x_buf_4 = ps_enc.x_buf[x_frame_at - ps_enc.s_cmn.ltp_mem_length..] else { return 0 }
+    SilkPitches.find_pitch_lags(&ps_enc, &s_enc_ctrl, &res_pitch, x_buf_4)
+    // Noise shape analysis
+    let res_pitch_5 = res_pitch[res_pitch_frame_at..] else { return 0 }
+    SilkShaping.noise_shape_analysis(&ps_enc, &s_enc_ctrl, res_pitch_5, ps_enc.x_buf, x_frame_at)
+    // Find linear prediction coefficients (LPC + LTP)
+    SilkPredicting.find_pred_coefs(
+      &ps_enc,
+      &s_enc_ctrl,
+      res_pitch,
+      res_pitch_frame_at,
+      ps_enc.x_buf,
+      x_frame_at,
+      cond_coding,
+    )
+    // Process gains
+    SilkShaping.process_gains(&ps_enc, &s_enc_ctrl, cond_coding)
+    // Low Bitrate Redundant Encoding
+    let x_buf_6 = ps_enc.x_buf[x_frame_at..] else { return 0 }
+    lbrr_encode(&ps_enc, &s_enc_ctrl, x_buf_6, cond_coding)
+    // Loop over quantizer and entropy coding to control bitrate
+    let pred_coef_flat = stack([i16; 32])
+    OpusMaths.copy(&pred_coef_flat, s_enc_ctrl.pred_coef_q12[0], OpusSizes.max_lpc_order)
+    let to_7 = &pred_coef_flat[OpusSizes.max_lpc_order..]
+    OpusMaths.copy(&to_7, s_enc_ctrl.pred_coef_q12[1], OpusSizes.max_lpc_order)
+    let max_iter: i32 = 6
+    var gain_mult_q8: i16 = 256        // 256 is 1 in Q8
+    var found_lower: i32 = 0
+    var found_upper: i32 = 0
+    var gains_id: i32 = SilkCoding.gains_id(ps_enc.s_cmn.indices.gains_indices, ps_enc.s_cmn.nb_subfr)
+    var gains_id_lower: i32 = -1
+    var gains_id_upper: i32 = -1
+    // Copy part of the input state
+    s_range_enc_copy = ps_range_enc
+    s_nsq_copy = ps_enc.s_cmn.s_nsq
+    let seed_copy: i32 = ps_enc.s_cmn.indices.seed
+    let ec_prev_lag_index_copy: i16 = ps_enc.s_cmn.ec_prev_lag_index
+    let ec_prev_signal_type_copy: i32 = ps_enc.s_cmn.ec_prev_signal_type
+    let ec_buf_copy = stack([u8; 1275])
+    var iter: i32
+    iter = 0
+    while true bound 65536 else { return 0 } {
+      var n_bits: i32
+      if gains_id == gains_id_lower {
+        n_bits = n_bits_lower
+      } else {
+        if gains_id == gains_id_upper {
+          n_bits = n_bits_upper
+        } else {
+          // Restore part of the input state
+          if iter > 0 {
+            ps_range_enc = s_range_enc_copy
+            ps_enc.s_cmn.s_nsq = s_nsq_copy
+            ps_enc.s_cmn.indices.seed = wrap(seed_copy)
+            ps_enc.s_cmn.ec_prev_lag_index = ec_prev_lag_index_copy
+            ps_enc.s_cmn.ec_prev_signal_type = ec_prev_signal_type_copy
+          }
+          // Noise shaping quantization
+          if ps_enc.s_cmn.n_states_delayed_decision > 1 or ps_enc.s_cmn.warping_q16 > 0 {
+            let x_buf_8 = ps_enc.x_buf[x_frame_at..] else { return 0 }
+            SilkNsq.nsq_del_dec(
+              &ps_enc.s_cmn,
+              &ps_enc.s_cmn.s_nsq,
+              &ps_enc.s_cmn.indices,
+              x_buf_8,
+              &ps_enc.s_cmn.pulses,
+              pred_coef_flat,
+              s_enc_ctrl.ltpcoef_q14,
+              s_enc_ctrl.ar_q13,
+              s_enc_ctrl.harm_shape_gain_q14,
+              s_enc_ctrl.tilt_q14,
+              s_enc_ctrl.lf_shp_q14,
+              s_enc_ctrl.gains_q16,
+              s_enc_ctrl.pitch_l,
+              s_enc_ctrl.lambda_q10,
+              s_enc_ctrl.ltp_scale_q14,
+            )
+          } else {
+            let x_buf_9 = ps_enc.x_buf[x_frame_at..] else { return 0 }
+            SilkNsq.nsq(
+              &ps_enc.s_cmn,
+              &ps_enc.s_cmn.s_nsq,
+              &ps_enc.s_cmn.indices,
+              x_buf_9,
+              &ps_enc.s_cmn.pulses,
+              pred_coef_flat,
+              s_enc_ctrl.ltpcoef_q14,
+              s_enc_ctrl.ar_q13,
+              s_enc_ctrl.harm_shape_gain_q14,
+              s_enc_ctrl.tilt_q14,
+              s_enc_ctrl.lf_shp_q14,
+              s_enc_ctrl.gains_q16,
+              s_enc_ctrl.pitch_l,
+              s_enc_ctrl.lambda_q10,
+              s_enc_ctrl.ltp_scale_q14,
+            )
+          }
+          if iter == max_iter and found_lower == 0 {
+            s_range_enc_copy2 = ps_range_enc
+          }
+          // Encode Parameters
+          SilkCoding.encode_indices(&ps_enc.s_cmn, &ps_range_enc, ps_enc.s_cmn.n_frames_encoded, 0, cond_coding)
+          // Encode Excitation Signal
+          SilkCoding.encode_pulses(
+            &ps_range_enc,
+            ps_enc.s_cmn.indices.signal_type,
+            ps_enc.s_cmn.indices.quant_offset_type,
+            &ps_enc.s_cmn.pulses,
+            ps_enc.s_cmn.frame_length,
+          )
+          n_bits = OpusCoder.ec_tell(&ps_range_enc)
+          // If we still bust after the last iteration, do some damage control.
+          if iter == max_iter and found_lower == 0 and n_bits > max_bits {
+            ps_range_enc = s_range_enc_copy2
+            // Keep gains the same as the last frame.
+            ps_enc.s_shape.last_gain_index = s_enc_ctrl.last_gain_index_prev
+            for i in 0..ps_enc.s_cmn.nb_subfr {
+              ps_enc.s_cmn.indices.gains_indices[i] = 4 else { return 0 }
+            }
+            if cond_coding != OpusSizes.code_conditionally {
+              ps_enc.s_cmn.indices.gains_indices[0] = s_enc_ctrl.last_gain_index_prev
+            }
+            ps_enc.s_cmn.ec_prev_lag_index = ec_prev_lag_index_copy
+            ps_enc.s_cmn.ec_prev_signal_type = ec_prev_signal_type_copy
+            // Clear all pulses.
+            for i in 0..ps_enc.s_cmn.frame_length {
+              ps_enc.s_cmn.pulses[i] = 0 else { return 0 }
+            }
+            SilkCoding.encode_indices(&ps_enc.s_cmn, &ps_range_enc, ps_enc.s_cmn.n_frames_encoded, 0, cond_coding)
+            SilkCoding.encode_pulses(
+              &ps_range_enc,
+              ps_enc.s_cmn.indices.signal_type,
+              ps_enc.s_cmn.indices.quant_offset_type,
+              &ps_enc.s_cmn.pulses,
+              ps_enc.s_cmn.frame_length,
+            )
+            n_bits = OpusCoder.ec_tell(&ps_range_enc)
+          }
+          if use_cbr == 0 and iter == 0 and n_bits <= max_bits {
+            break
+          }
+        }
+      }
+      if iter == max_iter {
+        if found_lower != 0 and (gains_id == gains_id_lower or n_bits > max_bits) {
+          // Restore output state from earlier iteration that did meet the bitrate budget
+          ps_range_enc = s_range_enc_copy2
+          OpusMaths.copy(&ps_range_enc.buf, ec_buf_copy, s_range_enc_copy2.offs) else { return 0 }
+          ps_enc.s_cmn.s_nsq = s_nsq_copy2
+          ps_enc.s_shape.last_gain_index = last_gain_index_copy2
+        }
+        break
+      }
+      if n_bits > max_bits {
+        if found_lower == 0 and iter >= 2 {
+          // Adjust the quantizer's rate/distortion tradeoff and discard previous "upper" results
+          s_enc_ctrl.lambda_q10 = wrap(s_enc_ctrl.lambda_q10 + (s_enc_ctrl.lambda_q10 >> 1))
+          found_upper = 0
+          gains_id_upper = -1
+        } else {
+          found_upper = 1
+          n_bits_upper = n_bits
+          gain_mult_upper = gain_mult_q8
+          gains_id_upper = gains_id
+        }
+      } else {
+        if n_bits < max_bits - bits_margin {
+          found_lower = 1
+          n_bits_lower = n_bits
+          gain_mult_lower = gain_mult_q8
+          if gains_id != gains_id_lower {
+            gains_id_lower = gains_id
+            // Copy part of the output state
+            s_range_enc_copy2 = ps_range_enc
+            OpusMaths.copy(&ec_buf_copy, ps_range_enc.buf, ps_range_enc.offs) else { return 0 }
+            s_nsq_copy2 = ps_enc.s_cmn.s_nsq
+            last_gain_index_copy2 = ps_enc.s_shape.last_gain_index
+          }
+        } else {
+          break
+        }
+      }
+      // Close enough
+      if found_lower == 0 and n_bits > max_bits {
+        for i in 0..ps_enc.s_cmn.nb_subfr {
+          var sum_: i32 = 0
+          for j in wrap(i * ps_enc.s_cmn.subfr_length)..wrap((i + 1) * ps_enc.s_cmn.subfr_length) {
+            sum_ = wrap(sum_ + abs(i32(ps_enc.s_cmn.pulses[j]))) else 0
+          }
+          if iter == 0 or (((sum_ < best_sum[i]) else false) and ((gain_lock[i] == 0) else false)) {
+            best_sum[i] = sum_ else { return 0 }
+            best_gain_mult[i] = gain_mult_q8 else { return 0 }
+          } else {
+            gain_lock[i] = 1 else { return 0 }
+          }
+        }
+      }
+      if found_lower & found_upper == 0 {
+        // Adjust gain according to high-rate rate/distortion curve
+        if n_bits > max_bits {
+          gain_mult_q8 = wrap(min(1024, wrap(i32(gain_mult_q8) * 3) / 2))
+        } else {
+          gain_mult_q8 = wrap(max(64, wrap(i32(gain_mult_q8) * 4) / 5))
+        }
+      } else {
+        // Adjust gain by interpolating
+        gain_mult_q8 = wrap(gain_mult_lower
+            + wrap((gain_mult_upper - gain_mult_lower) * (max_bits - n_bits_lower)) / wrap(n_bits_upper - n_bits_lower))
+            else 0
+        // New gain multplier must be between 25% and 75% of old range (note that gainMult_upper < gainMult_lower)
+        if gain_mult_q8 > gain_mult_lower + (wrap(gain_mult_upper - gain_mult_lower) >> 2) {
+          gain_mult_q8 = wrap(gain_mult_lower + (wrap(gain_mult_upper - gain_mult_lower) >> 2))
+        } else {
+          if gain_mult_q8 < gain_mult_upper - (wrap(gain_mult_upper - gain_mult_lower) >> 2) {
+            gain_mult_q8 = wrap(gain_mult_upper - (wrap(gain_mult_upper - gain_mult_lower) >> 2))
+          }
+        }
+      }
+      for i in 0..ps_enc.s_cmn.nb_subfr {
+        var tmp: i16
+        let is_10 = (gain_lock[i] != 0) else false
+        if is_10 {
+          tmp = best_gain_mult[i] else 0
+        } else {
+          tmp = gain_mult_q8
+        }
+        s_enc_ctrl.gains_q16[i] = OpusMaths.lshift_sat32(OpusMaths.smulwb(s_enc_ctrl.gains_unq_q16[i], tmp), 8) else {
+          return 0
+        }
+      }
+      // Quantize gains
+      ps_enc.s_shape.last_gain_index = s_enc_ctrl.last_gain_index_prev
+      let own_11 = stack([ps_enc.s_shape.last_gain_index])
+      SilkCoding.gains_quant(
+        &ps_enc.s_cmn.indices.gains_indices,
+        &s_enc_ctrl.gains_q16,
+        &own_11,
+        (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0),
+        ps_enc.s_cmn.nb_subfr,
+      )
+      ps_enc.s_shape.last_gain_index = own_11[0]
+      // Unique identifier of gains vector
+      gains_id = SilkCoding.gains_id(ps_enc.s_cmn.indices.gains_indices, ps_enc.s_cmn.nb_subfr)
+      wrap(iter += 1)
+    }
+  }
+  // Update input buffer
+  OpusMaths.move_within(
+    &ps_enc.x_buf,
+    0,
+    ps_enc.s_cmn.frame_length,
+    wrap(ps_enc.s_cmn.ltp_mem_length + OpusSizes.la_shape_ms * ps_enc.s_cmn.fs_k_hz),
+  )
+  // Exit without entropy coding
+  if ps_enc.s_cmn.prefill_flag != 0 {
+    // No payload
+    pn_bytes_out[0] = 0 else { return 0 }
+    return ret
+  }
+  // Parameters needed for next frame
+  ps_enc.s_cmn.prev_lag = s_enc_ctrl.pitch_l[ps_enc.s_cmn.nb_subfr - 1] else 0
+  ps_enc.s_cmn.prev_signal_type = ps_enc.s_cmn.indices.signal_type
+  // Finalize payload
+  ps_enc.s_cmn.first_frame_after_reset = 0
+  // Payload size
+  pn_bytes_out[0] = wrap(OpusCoder.ec_tell(&ps_range_enc) + 7) >> 3 else { return 0 }
+  return ret
+}
+
+// Low-Bitrate Redundancy (LBRR) encoding. Reuse all parameters but encode excitation at lower bitrate
+positional fn lbrr_encode(
+  ps_enc: &SilkStates.EncoderChannel,
+  ps_enc_ctrl: &SilkStates.EncoderControl,
+  x16: [i16],
+  cond_coding: i32,
+) {
+  let temp_gains_q16 = stack([i32; OpusSizes.max_nb_subfr])
+  let ps_indices_lbrr = &ps_enc.s_cmn.indices_lbrr[ps_enc.s_cmn.n_frames_encoded] else { return }
+  let s_nsq_lbrr = stack(SilkStates.NsqState)
+  // Control use of inband LBRR
+  // 77 is 0.3 in Q8
+  if ps_enc.s_cmn.lbrr_enabled != 0 and ps_enc.s_cmn.speech_activity_q8 > 77 {
+    let pred_coef_flat = stack([i16; 32])
+    OpusMaths.copy(&pred_coef_flat, ps_enc_ctrl.pred_coef_q12[0], OpusSizes.max_lpc_order)
+    let to_1 = &pred_coef_flat[OpusSizes.max_lpc_order..]
+    OpusMaths.copy(&to_1, ps_enc_ctrl.pred_coef_q12[1], OpusSizes.max_lpc_order)
+    ps_enc.s_cmn.lbrr_flags[ps_enc.s_cmn.n_frames_encoded] = 1 else { return }
+    // Copy noise shaping quantizer state and quantization indices from regular encoding
+    s_nsq_lbrr = ps_enc.s_cmn.s_nsq
+    ps_indices_lbrr = ps_enc.s_cmn.indices
+    // Save original gains
+    OpusMaths.copy(&temp_gains_q16, ps_enc_ctrl.gains_q16, ps_enc.s_cmn.nb_subfr)
+    if ps_enc.s_cmn.n_frames_encoded == 0
+        or ((ps_enc.s_cmn.lbrr_flags[ps_enc.s_cmn.n_frames_encoded - 1] == 0) else false) {
+      // First frame in packet or previous frame not LBRR coded
+      ps_enc.s_cmn.lbrrprev_last_gain_index = ps_enc.s_shape.last_gain_index
+      // Increase Gains to get target LBRR rate
+      ps_indices_lbrr.gains_indices[0] = wrap(ps_indices_lbrr.gains_indices[0] + ps_enc.s_cmn.lbrr_gain_increases)
+      ps_indices_lbrr.gains_indices[0] = min(ps_indices_lbrr.gains_indices[0], 63)
+    }
+    // Decode to get gains in sync with decoder
+    // Overwrite unquantized gains with quantized gains
+    let own_2 = stack([ps_enc.s_cmn.lbrrprev_last_gain_index])
+    SilkCoding.gains_dequant(
+      &ps_enc_ctrl.gains_q16,
+      ps_indices_lbrr.gains_indices,
+      &own_2,
+      (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0),
+      ps_enc.s_cmn.nb_subfr,
+    )
+    ps_enc.s_cmn.lbrrprev_last_gain_index = own_2[0]
+    // Noise shaping quantization
+    if ps_enc.s_cmn.n_states_delayed_decision > 1 or ps_enc.s_cmn.warping_q16 > 0 {
+      let n_frames_encoded_3 = &ps_enc.s_cmn.pulses_lbrr[ps_enc.s_cmn.n_frames_encoded][..] else { return }
+      SilkNsq.nsq_del_dec(
+        &ps_enc.s_cmn,
+        &s_nsq_lbrr,
+        &ps_indices_lbrr,
+        x16,
+        &n_frames_encoded_3,
+        pred_coef_flat,
+        ps_enc_ctrl.ltpcoef_q14,
+        ps_enc_ctrl.ar_q13,
+        ps_enc_ctrl.harm_shape_gain_q14,
+        ps_enc_ctrl.tilt_q14,
+        ps_enc_ctrl.lf_shp_q14,
+        ps_enc_ctrl.gains_q16,
+        ps_enc_ctrl.pitch_l,
+        ps_enc_ctrl.lambda_q10,
+        ps_enc_ctrl.ltp_scale_q14,
+      )
+    } else {
+      let n_frames_encoded_4 = &ps_enc.s_cmn.pulses_lbrr[ps_enc.s_cmn.n_frames_encoded][..] else { return }
+      SilkNsq.nsq(
+        &ps_enc.s_cmn,
+        &s_nsq_lbrr,
+        &ps_indices_lbrr,
+        x16,
+        &n_frames_encoded_4,
+        pred_coef_flat,
+        ps_enc_ctrl.ltpcoef_q14,
+        ps_enc_ctrl.ar_q13,
+        ps_enc_ctrl.harm_shape_gain_q14,
+        ps_enc_ctrl.tilt_q14,
+        ps_enc_ctrl.lf_shp_q14,
+        ps_enc_ctrl.gains_q16,
+        ps_enc_ctrl.pitch_l,
+        ps_enc_ctrl.lambda_q10,
+        ps_enc_ctrl.ltp_scale_q14,
+      )
+    }
+    // Restore original gains
+    OpusMaths.copy(&ps_enc_ctrl.gains_q16, temp_gains_q16, ps_enc.s_cmn.nb_subfr)
+  }
+}
+
+/// Init or Reset encoder
+export positional fn init_encoder(enc_state: &SilkStates.Encoder, enc_status: &SilkStates.EncodeWish) -> i32 {
+  var ret: i32 = 0
+  let ps_enc = &enc_state
+  // Reset encoder
+  ps_enc = SilkStates.Encoder()
+  for n in 0..OpusSizes.encoder_num_channels {
+    ret = wrap(ret + SilkControl.init_encoder(&ps_enc.state_fxx[n]))
+    if ret != 0 {
+    }
+  }
+  ps_enc.n_channels_api = 1
+  ps_enc.n_channels_internal = 1
+  // Read control structure
+  ret = wrap(ret + query_encoder(&enc_state, &enc_status))
+  if ret != 0 {
+  }
+  return ret
+}
+
+// Read control structure from encoder
+positional fn query_encoder(enc_state: &SilkStates.Encoder, enc_status: &SilkStates.EncodeWish) -> i32 {
+  let ret: i32 = 0
+  let ps_enc = &enc_state
+  let state_fxx = &ps_enc.state_fxx
+  enc_status.n_channels_api = ps_enc.n_channels_api
+  enc_status.n_channels_internal = ps_enc.n_channels_internal
+  enc_status.api_sample_rate = state_fxx[0].s_cmn.api_fs_hz
+  enc_status.max_internal_sample_rate = state_fxx[0].s_cmn.max_internal_fs_hz
+  enc_status.min_internal_sample_rate = state_fxx[0].s_cmn.min_internal_fs_hz
+  enc_status.desired_internal_sample_rate = state_fxx[0].s_cmn.desired_internal_fs_hz
+  enc_status.payload_size_ms = state_fxx[0].s_cmn.packet_size_ms
+  enc_status.bit_rate = state_fxx[0].s_cmn.target_rate_bps
+  enc_status.packet_loss_percentage = state_fxx[0].s_cmn.packet_loss_perc
+  enc_status.complexity = state_fxx[0].s_cmn.complexity
+  enc_status.use_in_band_fec = state_fxx[0].s_cmn.use_in_band_fec
+  enc_status.use_dtx = state_fxx[0].s_cmn.use_dtx
+  enc_status.use_cbr = state_fxx[0].s_cmn.use_cbr
+  enc_status.internal_sample_rate = OpusMaths.smulbb(state_fxx[0].s_cmn.fs_k_hz, 1000)
+  enc_status.allow_bandwidth_switch = state_fxx[0].s_cmn.allow_bandwidth_switch
+  enc_status.in_wbmode_without_variable_lp = if state_fxx[0].s_cmn.fs_k_hz == 16 and state_fxx[0].s_cmn.s_lp.mode == 0
+      then 1
+      else 0
+  return ret
+}
+
+/// Encode frame with Silk Note: if prefillFlag is set, the input must contain 10 ms of audio, irrespective of what
+/// encControl->`payloadSize_ms` is set to
+export positional fn encode(
+  enc_state: &SilkStates.Encoder,
+  enc_control: &SilkStates.EncodeWish,
+  samples_in: [i16],
+  given_n_samples_in: i32,
+  ps_range_enc: &OpusCoder.Coder,
+  n_bytes_out: &[i32],
+  prefill_flag: i32,
+  activity: i32,
+) -> i32 {
+  var n_samples_in = given_n_samples_in
+  var samples_in_at: i32 = 0
+  var tmp_payload_size_ms: i32 = 0
+  var tmp_complexity: i32 = 0
+  var ret: i32 = 0
+  var n_samples_from_input: i32 = 0
+  let mstarget_rates_bps = stack([i32; 2])
+  let ps_enc = &enc_state
+  if enc_control.reduced_dependency != 0 {
+    ps_enc.state_fxx[0].s_cmn.first_frame_after_reset = 1
+    ps_enc.state_fxx[1].s_cmn.first_frame_after_reset = 1
+  }
+  ps_enc.state_fxx[1].s_cmn.n_frames_encoded = 0
+  ps_enc.state_fxx[0].s_cmn.n_frames_encoded = ps_enc.state_fxx[1].s_cmn.n_frames_encoded
+  // Check values in encoder control structure
+  ret = SilkControl.check_control_input(&enc_control)
+  if ret != 0 {
+    return ret
+  }
+  enc_control.switch_ready = 0
+  if enc_control.n_channels_internal > ps_enc.n_channels_internal {
+    // Mono -> Stereo transition: init state of second channel and stereo state
+    ret = wrap(ret + SilkControl.init_encoder(&ps_enc.state_fxx[1]))
+    ps_enc.s_stereo.pred_prev_q13 = 0
+    ps_enc.s_stereo.s_side = 0
+    ps_enc.s_stereo.mid_side_amp_q0[0] = 0
+    ps_enc.s_stereo.mid_side_amp_q0[1] = 1
+    ps_enc.s_stereo.mid_side_amp_q0[2] = 0
+    ps_enc.s_stereo.mid_side_amp_q0[3] = 1
+    ps_enc.s_stereo.width_prev_q14 = 0
+    ps_enc.s_stereo.smth_width_q14 = 16384        // 16384 is 1 in Q14
+    if ps_enc.n_channels_api == 2 {
+      ps_enc.state_fxx[1].s_cmn.resampler_state = ps_enc.state_fxx[0].s_cmn.resampler_state
+      ps_enc.state_fxx[1].s_cmn.in_hp_state = ps_enc.state_fxx[0].s_cmn.in_hp_state
+    }
+  }
+  let transition: i32 = if enc_control.payload_size_ms != ps_enc.state_fxx[0].s_cmn.packet_size_ms
+      or ps_enc.n_channels_internal != enc_control.n_channels_internal then 1
+      else 0
+  ps_enc.n_channels_api = enc_control.n_channels_api
+  ps_enc.n_channels_internal = enc_control.n_channels_internal
+  let n_blocks_of10ms: i32 = wrap(100 * n_samples_in) / enc_control.api_sample_rate else 0
+  let tot_blocks: i32 = if n_blocks_of10ms > 1 then n_blocks_of10ms >> 1 else 1
+  var curr_block: i32 = 0
+  if prefill_flag != 0 {
+    let save_lp = stack(SilkStates.LpState)
+    // Only accept input length of 10 ms
+    if n_blocks_of10ms != 1 {
+      return -101
+    }
+    if prefill_flag == 2 {
+      save_lp = ps_enc.state_fxx[0].s_cmn.s_lp
+      // Save the sampling rate so the bandwidth switching code can keep handling transitions.
+      save_lp.saved_fs_k_hz = ps_enc.state_fxx[0].s_cmn.fs_k_hz
+    }
+    // Reset Encoder
+    for n in 0..enc_control.n_channels_internal {
+      ret = SilkControl.init_encoder(&ps_enc.state_fxx[n]) else 0
+      // Restore the variable LP state.
+      if prefill_flag == 2 {
+        ps_enc.state_fxx[n].s_cmn.s_lp = save_lp else { return 0 }
+      }
+    }
+    tmp_payload_size_ms = enc_control.payload_size_ms
+    enc_control.payload_size_ms = 10
+    tmp_complexity = enc_control.complexity
+    enc_control.complexity = 0
+    for n in 0..enc_control.n_channels_internal {
+      ps_enc.state_fxx[n].s_cmn.controlled_since_last_payload = 0 else { return 0 }
+      ps_enc.state_fxx[n].s_cmn.prefill_flag = 1 else { return 0 }
+    }
+  } else {
+    // Only accept input lengths that are a multiple of 10 ms
+    if n_blocks_of10ms * enc_control.api_sample_rate != 100 * n_samples_in or n_samples_in < 0 {
+      return -101
+    }
+    // Make sure no more than one packet can be produced
+    if 1000 * n_samples_in > enc_control.payload_size_ms * enc_control.api_sample_rate {
+      return -101
+    }
+  }
+  for n in 0..enc_control.n_channels_internal {
+    // Force the side channel to the same rate as the mid
+    let force_fs_k_hz: i32 = if n == 1 then ps_enc.state_fxx[0].s_cmn.fs_k_hz else 0
+    ret = SilkControl.control_encoder(
+      &ps_enc.state_fxx[n],
+      &enc_control,
+      ps_enc.allow_bandwidth_switch,
+      n,
+      force_fs_k_hz,
+    )
+        else 0
+    if ret != 0 {
+      return ret
+    }
+    let is_1 = (ps_enc.state_fxx[n].s_cmn.first_frame_after_reset != 0 or transition != 0) else false
+    if is_1 {
+      for i in 0..ps_enc.state_fxx[0].s_cmn.n_frames_per_packet {
+        ps_enc.state_fxx[n].s_cmn.lbrr_flags[i] = 0 else { return 0 }
+      }
+    }
+    ps_enc.state_fxx[n].s_cmn.in_dtx = ps_enc.state_fxx[n].s_cmn.use_dtx else { return 0 }
+  }
+  // Input buffering/resampling and encoding
+  let n_samples_to_buffer_max: i32 = wrap(10 * n_blocks_of10ms * ps_enc.state_fxx[0].s_cmn.fs_k_hz)
+  let n_samples_from_input_max: i32 = wrap(n_samples_to_buffer_max * ps_enc.state_fxx[0].s_cmn.api_fs_hz)
+      / wrap(ps_enc.state_fxx[0].s_cmn.fs_k_hz * 1000)
+      else 0
+  let buf = stack([i16; 960])
+  while true bound 65536 else { return 0 } {
+    var curr_n_bits_used_lbrr: i32 = 0
+    var n_samples_to_buffer: i32 = wrap(ps_enc.state_fxx[0].s_cmn.frame_length - ps_enc.state_fxx[0].s_cmn.input_buf_ix)
+    n_samples_to_buffer = min(n_samples_to_buffer, n_samples_to_buffer_max)
+    n_samples_from_input = wrap(n_samples_to_buffer * ps_enc.state_fxx[0].s_cmn.api_fs_hz)
+        / wrap(ps_enc.state_fxx[0].s_cmn.fs_k_hz * 1000)
+        else 0
+    // Resample and write to buffer
+    if enc_control.n_channels_api == 2 and enc_control.n_channels_internal == 2 {
+      let id: i32 = ps_enc.state_fxx[0].s_cmn.n_frames_encoded
+      for n in 0..n_samples_from_input {
+        buf[n] = samples_in[samples_in_at + 2 * n] else { return 0 }
+      }
+      // Making sure to start both resamplers from the same state when switching from mono to stereo
+      if ps_enc.n_prev_channels_internal == 1 and id == 0 {
+        ps_enc.state_fxx[1].s_cmn.resampler_state = ps_enc.state_fxx[0].s_cmn.resampler_state
+      }
+      let input_buf_2 = &ps_enc.state_fxx[0].s_cmn.input_buf[ps_enc.state_fxx[0].s_cmn.input_buf_ix + 2..] else {
+        return 0
+      }
+      ret = wrap(ret
+          + SilkResampler.resampler(
+            &ps_enc.state_fxx[0].s_cmn.resampler_state,
+            &input_buf_2,
+            buf,
+            n_samples_from_input,
+          ))
+      ps_enc.state_fxx[0].s_cmn.input_buf_ix = wrap(ps_enc.state_fxx[0].s_cmn.input_buf_ix + n_samples_to_buffer)
+      n_samples_to_buffer = wrap(ps_enc.state_fxx[1].s_cmn.frame_length - ps_enc.state_fxx[1].s_cmn.input_buf_ix)
+      n_samples_to_buffer = min(n_samples_to_buffer, wrap(10 * n_blocks_of10ms * ps_enc.state_fxx[1].s_cmn.fs_k_hz))
+      for n in 0..n_samples_from_input {
+        buf[n] = samples_in[samples_in_at + (2 * n + 1)] else { return 0 }
+      }
+      let input_buf_3 = &ps_enc.state_fxx[1].s_cmn.input_buf[ps_enc.state_fxx[1].s_cmn.input_buf_ix + 2..] else {
+        return 0
+      }
+      ret = wrap(ret
+          + SilkResampler.resampler(
+            &ps_enc.state_fxx[1].s_cmn.resampler_state,
+            &input_buf_3,
+            buf,
+            n_samples_from_input,
+          ))
+      ps_enc.state_fxx[1].s_cmn.input_buf_ix = wrap(ps_enc.state_fxx[1].s_cmn.input_buf_ix + n_samples_to_buffer)
+    } else {
+      if enc_control.n_channels_api == 2 and enc_control.n_channels_internal == 1 {
+        // Combine left and right channels before resampling
+        for n in 0..n_samples_from_input {
+          let sum_: i32 = wrap(i32(samples_in[samples_in_at + 2 * n]) + samples_in[samples_in_at + (2 * n + 1)]) else 0
+          buf[n] = wrap(OpusMaths.rshift_round(sum_, 1)) else { return 0 }
+        }
+        let input_buf_4 = &ps_enc.state_fxx[0].s_cmn.input_buf[ps_enc.state_fxx[0].s_cmn.input_buf_ix + 2..] else {
+          return 0
+        }
+        ret = wrap(ret
+            + SilkResampler.resampler(
+              &ps_enc.state_fxx[0].s_cmn.resampler_state,
+              &input_buf_4,
+              buf,
+              n_samples_from_input,
+            ))
+        // On the first mono frame, average the results for the two resampler states
+        if ps_enc.n_prev_channels_internal == 2 and ps_enc.state_fxx[0].s_cmn.n_frames_encoded == 0 {
+          let input_buf_5 = &ps_enc.state_fxx[1].s_cmn.input_buf[ps_enc.state_fxx[1].s_cmn.input_buf_ix + 2..] else {
+            return 0
+          }
+          ret = wrap(ret
+              + SilkResampler.resampler(
+                &ps_enc.state_fxx[1].s_cmn.resampler_state,
+                &input_buf_5,
+                buf,
+                n_samples_from_input,
+              ))
+          for n in 0..ps_enc.state_fxx[0].s_cmn.frame_length {
+            ps_enc.state_fxx[0].s_cmn.input_buf[ps_enc.state_fxx[0].s_cmn.input_buf_ix
+                + n
+                + 2] = wrap(wrap(i32(ps_enc.state_fxx[0].s_cmn.input_buf[ps_enc.state_fxx[0].s_cmn.input_buf_ix
+                + n
+                + 2])
+                + ps_enc.state_fxx[1].s_cmn.input_buf[ps_enc.state_fxx[1].s_cmn.input_buf_ix + n + 2])
+                >> 1) else { return 0 }
+          }
+        }
+        ps_enc.state_fxx[0].s_cmn.input_buf_ix = wrap(ps_enc.state_fxx[0].s_cmn.input_buf_ix + n_samples_to_buffer)
+      } else {
+        let from_6 = samples_in[samples_in_at..] else { return 0 }
+        OpusMaths.copy(&buf, from_6, n_samples_from_input)
+        let input_buf_7 = &ps_enc.state_fxx[0].s_cmn.input_buf[ps_enc.state_fxx[0].s_cmn.input_buf_ix + 2..] else {
+          return 0
+        }
+        ret = wrap(ret
+            + SilkResampler.resampler(
+              &ps_enc.state_fxx[0].s_cmn.resampler_state,
+              &input_buf_7,
+              buf,
+              n_samples_from_input,
+            ))
+        ps_enc.state_fxx[0].s_cmn.input_buf_ix = wrap(ps_enc.state_fxx[0].s_cmn.input_buf_ix + n_samples_to_buffer)
+      }
+    }
+    samples_in_at = wrap(samples_in_at + n_samples_from_input * enc_control.n_channels_api)
+    n_samples_in = wrap(n_samples_in - n_samples_from_input)
+    // Default
+    ps_enc.allow_bandwidth_switch = 0
+    // Silk encoder
+    if ps_enc.state_fxx[0].s_cmn.input_buf_ix >= ps_enc.state_fxx[0].s_cmn.frame_length {
+      var cond_coding: i32
+      // Enough data in input buffer, so encode
+      // Deal with LBRR data
+      if ps_enc.state_fxx[0].s_cmn.n_frames_encoded == 0 and prefill_flag == 0 {
+        // Create space at start of payload for VAD and FEC flags
+        let icdf = stack([u8; 2])
+        icdf[0] = wrap(256
+            - (i32(256)
+                >> (wrap((ps_enc.state_fxx[0].s_cmn.n_frames_per_packet + 1) * enc_control.n_channels_internal) & 31)))
+        OpusCoder.ec_enc_icdf(&ps_range_enc, 0, icdf, 8)
+        curr_n_bits_used_lbrr = OpusCoder.ec_tell(&ps_range_enc)
+        // Encode any LBRR data from previous packet
+        // Encode LBRR flags
+        for n in 0..enc_control.n_channels_internal {
+          var lbrr_symbol: i32 = 0
+          let end_8: i32 = ps_enc.state_fxx[n].s_cmn.n_frames_per_packet else 0
+          for i in 0..end_8 {
+            lbrr_symbol = lbrr_symbol | wrap(ps_enc.state_fxx[n].s_cmn.lbrr_flags[i] << i) else 0
+          }
+          ps_enc.state_fxx[n].s_cmn.lbrr_flag = if lbrr_symbol > 0 then 1 else 0 else { return 0 }
+          if lbrr_symbol != 0 and ps_enc.state_fxx[n].s_cmn.n_frames_per_packet > 1 {
+            OpusCoder.ec_enc_icdf(
+              &ps_range_enc,
+              wrap(lbrr_symbol - 1),
+              SilkTables.lbrr_flags_icdf_ptr[ps_enc.state_fxx[n].s_cmn.n_frames_per_packet - 2],
+              8,
+            ) else { return 0 }
+          }
+        }
+        // Code LBRR indices and excitation signals
+        for i in 0..ps_enc.state_fxx[0].s_cmn.n_frames_per_packet {
+          for n in 0..enc_control.n_channels_internal {
+            let is_9 = (ps_enc.state_fxx[n].s_cmn.lbrr_flags[i] != 0) else false
+            if is_9 {
+              if enc_control.n_channels_internal == 2 and n == 0 {
+                SilkCoding.stereo_encode_pred(&ps_range_enc, &ps_enc.s_stereo.pred_ix[i]) else { return 0 }
+                // For LBRR data there's no need to code the mid-only flag if the side-channel LBRR flag is set
+                if ps_enc.state_fxx[1].s_cmn.lbrr_flags[i] == 0 {
+                  SilkCoding.stereo_encode_mid_only(&ps_range_enc, ps_enc.s_stereo.mid_only_flags[i])
+                }
+              }
+              // Use conditional coding if previous frame available
+              if i > 0 and ((ps_enc.state_fxx[n].s_cmn.lbrr_flags[i - 1] != 0) else false) {
+                cond_coding = OpusSizes.code_conditionally
+              } else {
+                cond_coding = OpusSizes.code_independently
+              }
+              SilkCoding.encode_indices(&ps_enc.state_fxx[n].s_cmn, &ps_range_enc, i, 1, cond_coding) else { return 0 }
+              SilkCoding.encode_pulses(
+                &ps_range_enc,
+                ps_enc.state_fxx[n].s_cmn.indices_lbrr[i].signal_type,
+                ps_enc.state_fxx[n].s_cmn.indices_lbrr[i].quant_offset_type,
+                &ps_enc.state_fxx[n].s_cmn.pulses_lbrr[i],
+                ps_enc.state_fxx[n].s_cmn.frame_length,
+              ) else { return 0 }
+            }
+          }
+        }
+        // Reset LBRR flags
+        for n in 0..enc_control.n_channels_internal {
+          let to_10 = &ps_enc.state_fxx[n].s_cmn.lbrr_flags[..] else { return 0 }
+          OpusMaths.clear(&to_10, OpusSizes.max_frames_per_packet)
+        }
+        curr_n_bits_used_lbrr = wrap(OpusCoder.ec_tell(&ps_range_enc) - curr_n_bits_used_lbrr)
+      }
+      SilkVad.hp_variable_cutoff(&ps_enc.state_fxx)
+      // Total target bits for packet
+      var n_bits: i32 = wrap(enc_control.bit_rate * enc_control.payload_size_ms) / 1000
+      // Subtract bits used for LBRR
+      if prefill_flag == 0 {
+        // psEnc->nBitsUsedLBRR is an exponential moving average of the LBRR usage,
+        // except that for the first LBRR frame it does no averaging and for the first
+        // frame after after LBRR, it goes back to zero immediately.
+        if curr_n_bits_used_lbrr < 10 {
+          ps_enc.n_bits_used_lbrr = 0
+        } else {
+          if ps_enc.n_bits_used_lbrr < 10 {
+            ps_enc.n_bits_used_lbrr = curr_n_bits_used_lbrr
+          } else {
+            ps_enc.n_bits_used_lbrr = wrap(ps_enc.n_bits_used_lbrr + curr_n_bits_used_lbrr) / 2
+          }
+        }
+        n_bits = wrap(n_bits - ps_enc.n_bits_used_lbrr)
+      }
+      // Divide by number of uncoded frames left in packet
+      n_bits = n_bits / ps_enc.state_fxx[0].s_cmn.n_frames_per_packet else 0
+      var target_rate_bps: i32
+      // Convert to bits/second
+      if enc_control.payload_size_ms == 10 {
+        target_rate_bps = OpusMaths.smulbb(n_bits, 100)
+      } else {
+        target_rate_bps = OpusMaths.smulbb(n_bits, 50)
+      }
+      // Subtract fraction of bits in excess of target in previous frames and packets
+      target_rate_bps = wrap(target_rate_bps - wrap(ps_enc.n_bits_exceeded * 1000) / 500)
+      if prefill_flag == 0 and ps_enc.state_fxx[0].s_cmn.n_frames_encoded > 0 {
+        // Compare actual vs target bits so far in this packet
+        let bits_balance: i32 = wrap(OpusCoder.ec_tell(&ps_range_enc)
+            - ps_enc.n_bits_used_lbrr
+            - n_bits * ps_enc.state_fxx[0].s_cmn.n_frames_encoded)
+        target_rate_bps = wrap(target_rate_bps - wrap(bits_balance * 1000) / 500)
+      }
+      // Never exceed input bitrate
+      target_rate_bps = OpusMaths.limit(target_rate_bps, enc_control.bit_rate, 5000)
+      // Convert Left/Right to Mid/Side
+      if enc_control.n_channels_internal == 2 {
+        let mid_only_flags_11 = &ps_enc.s_stereo.mid_only_flags[ps_enc.state_fxx[0].s_cmn.n_frames_encoded..] else {
+          return 0
+        }
+        SilkControl.stereo_lr_to_ms(
+          &ps_enc.s_stereo,
+          &ps_enc.state_fxx[0].s_cmn.input_buf,
+          2,
+          &ps_enc.state_fxx[1].s_cmn.input_buf,
+          2,
+          &ps_enc.s_stereo.pred_ix[ps_enc.state_fxx[0].s_cmn.n_frames_encoded],
+          &mid_only_flags_11,
+          &mstarget_rates_bps,
+          target_rate_bps,
+          ps_enc.state_fxx[0].s_cmn.speech_activity_q8,
+          enc_control.to_mono,
+          ps_enc.state_fxx[0].s_cmn.fs_k_hz,
+          ps_enc.state_fxx[0].s_cmn.frame_length,
+        ) else { return 0 }
+        let is_12 = (ps_enc.s_stereo.mid_only_flags[ps_enc.state_fxx[0].s_cmn.n_frames_encoded] == 0) else false
+        if is_12 {
+          // Reset side channel encoder memory for first frame with side coding
+          if ps_enc.prev_decode_only_middle == 1 {
+            ps_enc.state_fxx[1].s_shape = SilkStates.ShapeState()
+            ps_enc.state_fxx[1].s_cmn.s_nsq = SilkStates.NsqState()
+            let to_13 = &ps_enc.state_fxx[1].s_cmn.prev_nlsfq_q15[..]
+            OpusMaths.clear(&to_13, OpusSizes.max_lpc_order)
+            ps_enc.state_fxx[1].s_cmn.s_lp.in_lp_state = 0
+            ps_enc.state_fxx[1].s_cmn.prev_lag = 100
+            ps_enc.state_fxx[1].s_cmn.s_nsq.lag_prev = 100
+            ps_enc.state_fxx[1].s_shape.last_gain_index = 10
+            ps_enc.state_fxx[1].s_cmn.prev_signal_type = OpusSizes.type_no_voice_activity
+            ps_enc.state_fxx[1].s_cmn.s_nsq.prev_gain_q16 = 65536
+            ps_enc.state_fxx[1].s_cmn.first_frame_after_reset = 1
+          }
+          encode_do_vad(&ps_enc.state_fxx[1], activity)
+        } else {
+          ps_enc.state_fxx[1].s_cmn.vad_flags[ps_enc.state_fxx[0].s_cmn.n_frames_encoded] = 0 else { return 0 }
+        }
+        if prefill_flag == 0 {
+          let n_frames_encoded_14 = &ps_enc.s_stereo.pred_ix[ps_enc.state_fxx[0].s_cmn.n_frames_encoded][..] else {
+            return 0
+          }
+          SilkCoding.stereo_encode_pred(&ps_range_enc, &n_frames_encoded_14)
+          let is_15 = (ps_enc.state_fxx[1].s_cmn.vad_flags[ps_enc.state_fxx[0].s_cmn.n_frames_encoded] == 0) else false
+          if is_15 {
+            let mid_only_flag_16: i8 = ps_enc.s_stereo.mid_only_flags[ps_enc.state_fxx[0].s_cmn.n_frames_encoded] else 0
+            SilkCoding.stereo_encode_mid_only(&ps_range_enc, mid_only_flag_16)
+          }
+        }
+      } else {
+        // Buffering
+        OpusMaths.copy(&ps_enc.state_fxx[0].s_cmn.input_buf, ps_enc.s_stereo.s_mid, 2)
+        let from_17 = ps_enc.state_fxx[0].s_cmn.input_buf[ps_enc.state_fxx[0].s_cmn.frame_length..] else { return 0 }
+        OpusMaths.copy(&ps_enc.s_stereo.s_mid, from_17, 2)
+      }
+      encode_do_vad(&ps_enc.state_fxx[0], activity)
+      // Encode
+      for n in 0..enc_control.n_channels_internal {
+        var max_bits: i32
+        // Handling rate constraints
+        max_bits = enc_control.max_bits
+        if tot_blocks == 2 and curr_block == 0 {
+          max_bits = wrap(max_bits * 3) / 5
+        } else {
+          if tot_blocks == 3 {
+            if curr_block == 0 {
+              max_bits = wrap(max_bits * 2) / 5
+            } else {
+              if curr_block == 1 {
+                max_bits = wrap(max_bits * 3) / 4
+              }
+            }
+          }
+        }
+        var use_cbr: i32
+        use_cbr = if enc_control.use_cbr != 0 and curr_block == tot_blocks - 1 then 1 else 0
+        var channel_rate_bps: i32
+        if enc_control.n_channels_internal == 1 {
+          channel_rate_bps = target_rate_bps
+        } else {
+          channel_rate_bps = mstarget_rates_bps[n] else 0
+          if n == 0 and mstarget_rates_bps[1] > 0 {
+            use_cbr = 0
+            // Give mid up to 1/2 of the max bits for that frame
+            max_bits = wrap(max_bits - enc_control.max_bits / wrap(tot_blocks * 2))
+          }
+        }
+        if channel_rate_bps > 0 {
+          let _ = SilkControl.control_snr(&ps_enc.state_fxx[n].s_cmn, channel_rate_bps) else 0
+          // Use independent coding if no previous frame available
+          if ps_enc.state_fxx[0].s_cmn.n_frames_encoded - n <= 0 {
+            cond_coding = OpusSizes.code_independently
+          } else {
+            if n > 0 and ps_enc.prev_decode_only_middle != 0 {
+              // If we skipped a side frame in this packet, we don't
+              // need LTP scaling; the LTP state is well-defined.
+              cond_coding = OpusSizes.code_independently_no_ltp_scaling
+            } else {
+              cond_coding = OpusSizes.code_conditionally
+            }
+          }
+          ret = encode_frame(&ps_enc.state_fxx[n], &n_bytes_out, &ps_range_enc, cond_coding, max_bits, use_cbr) else 0
+          if ret != 0 {
+          }
+        }
+        ps_enc.state_fxx[n].s_cmn.controlled_since_last_payload = 0 else { return 0 }
+        ps_enc.state_fxx[n].s_cmn.input_buf_ix = 0 else { return 0 }
+        wrap(ps_enc.state_fxx[n].s_cmn.n_frames_encoded += 1) else { return 0 }
+      }
+      ps_enc.prev_decode_only_middle = ps_enc.s_stereo.mid_only_flags[ps_enc.state_fxx[0].s_cmn.n_frames_encoded - 1]
+          else 0
+      // Insert VAD and FEC flags at beginning of bitstream
+      let is_18 = (n_bytes_out[0] > 0
+          and ps_enc.state_fxx[0].s_cmn.n_frames_encoded == ps_enc.state_fxx[0].s_cmn.n_frames_per_packet)
+          else false
+      if is_18 {
+        var flags_: i32 = 0
+        for n in 0..enc_control.n_channels_internal {
+          let end_19: i32 = ps_enc.state_fxx[n].s_cmn.n_frames_per_packet else 0
+          for i in 0..end_19 {
+            flags_ = wrap(flags_ << 1)
+            flags_ = flags_ | i32(ps_enc.state_fxx[n].s_cmn.vad_flags[i]) else 0
+          }
+          flags_ = wrap(flags_ << 1)
+          flags_ = flags_ | i32(ps_enc.state_fxx[n].s_cmn.lbrr_flag) else 0
+        }
+        if prefill_flag == 0 {
+          OpusCoder.ec_enc_patch_initial_bits(
+            &ps_range_enc,
+            wrap(flags_),
+            wrap((ps_enc.state_fxx[0].s_cmn.n_frames_per_packet + 1) * enc_control.n_channels_internal),
+          )
+        }
+        // Return zero bytes if all channels DTXed
+        if ps_enc.state_fxx[0].s_cmn.in_dtx != 0
+            and (enc_control.n_channels_internal == 1 or ps_enc.state_fxx[1].s_cmn.in_dtx != 0) {
+          n_bytes_out[0] = 0 else { return 0 }
+        }
+        ps_enc.n_bits_exceeded = wrap(ps_enc.n_bits_exceeded + n_bytes_out[0] * 8) else 0
+        ps_enc.n_bits_exceeded = wrap(ps_enc.n_bits_exceeded
+            - wrap(enc_control.bit_rate * enc_control.payload_size_ms) / 1000)
+        ps_enc.n_bits_exceeded = OpusMaths.limit(ps_enc.n_bits_exceeded, 0, 10000)
+        // Update flag indicating if bandwidth switching is allowed
+        let speech_act_thr_for_switch_q8: i32 = OpusMaths.smlawb(13, 3188, ps_enc.time_since_switch_allowed_ms)        // 13 is 0.05 in Q8, 3188 is 0.00019 in Q24
+        if ps_enc.state_fxx[0].s_cmn.speech_activity_q8 < speech_act_thr_for_switch_q8 {
+          ps_enc.allow_bandwidth_switch = 1
+          ps_enc.time_since_switch_allowed_ms = 0
+        } else {
+          ps_enc.allow_bandwidth_switch = 0
+          ps_enc.time_since_switch_allowed_ms = wrap(ps_enc.time_since_switch_allowed_ms + enc_control.payload_size_ms)
+        }
+      }
+      if n_samples_in == 0 {
+        break
+      }
+    } else {
+      break
+    }
+    wrap(curr_block += 1)
+  }
+  ps_enc.n_prev_channels_internal = enc_control.n_channels_internal
+  enc_control.allow_bandwidth_switch = ps_enc.allow_bandwidth_switch
+  enc_control.in_wbmode_without_variable_lp = if ps_enc.state_fxx[0].s_cmn.fs_k_hz == 16
+      and ps_enc.state_fxx[0].s_cmn.s_lp.mode == 0 then 1
+      else 0
+  enc_control.internal_sample_rate = OpusMaths.smulbb(ps_enc.state_fxx[0].s_cmn.fs_k_hz, 1000)
+  enc_control.stereo_width_q14 = if enc_control.to_mono != 0 then 0 else ps_enc.s_stereo.smth_width_q14
+  if prefill_flag != 0 {
+    enc_control.payload_size_ms = tmp_payload_size_ms
+    enc_control.complexity = tmp_complexity
+    for n in 0..enc_control.n_channels_internal {
+      ps_enc.state_fxx[n].s_cmn.controlled_since_last_payload = 0 else { return 0 }
+      ps_enc.state_fxx[n].s_cmn.prefill_flag = 0 else { return 0 }
+    }
+  }
+  enc_control.signal_type = ps_enc.state_fxx[0].s_cmn.indices.signal_type
+  enc_control.offset = SilkTables.quantization_offsets_q10[ps_enc.state_fxx[0].s_cmn.indices.signal_type
+      >> 1][ps_enc.state_fxx[0].s_cmn.indices.quant_offset_type]
+      else 0
+  return ret
+}

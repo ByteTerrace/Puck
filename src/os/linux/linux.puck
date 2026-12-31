@@ -7,8 +7,9 @@ import Controls
 import Devices
 import GamepadSources
 import LinuxGamepads
+import LinuxSounds
 import Refusals
-import Stages
+import SoundWays
 import Texts
 import Utf8
 import Views
@@ -127,15 +128,6 @@ foreign sysv {
   ) -> u32
   fn xcb_ungrab_pointer(c: ptr, time: u32)
   fn xcb_warp_pointer(c: ptr, from: u32, to: u32, x: i16, y: i16, w: u16, h: u16, to_x: i16, to_y: i16)
-  fn snd_pcm_open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32
-  fn snd_pcm_set_params(pcm: ptr, format: i32, access: i32, channels: u32, rate: u32, resample: i32, long: u32) -> i32
-  fn snd_pcm_get_params(pcm: ptr, buffer: ptr, period: ptr) -> i32
-  fn snd_pcm_avail_update(pcm: ptr) -> i64
-  fn snd_pcm_writei(pcm: ptr, samples: ptr, count: u64) -> i64
-  fn snd_pcm_state(pcm: ptr) -> i32
-  fn snd_pcm_start(pcm: ptr) -> i32
-  fn snd_pcm_recover(pcm: ptr, why: i32, silent: i32) -> i32
-  fn snd_pcm_close(pcm: ptr) -> i32
   fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
@@ -206,10 +198,6 @@ const o_rdwr: i32 = 0x2
 const o_cloexec: i32 = 0x80000
 const drm_vblank_relative: u32 = 0x1
 const drm_vblank_high_crtc_shift = 1
-const snd_pcm_stream_playback = 0
-const snd_pcm_nonblock = 0x1
-const snd_pcm_format_s16_le = 2
-const snd_pcm_access_rw_interleaved = 3
 
 const side_most = 16384                        // pixels that a side of a window is asked for with at most
 const middle_end = 0x4000                      // behind any half of a side
@@ -229,15 +217,6 @@ const output_bytes: u64 = size(u32)
 const poll_every: u64 = 4000000                // ns
 const millisecond_ns = 1000000
 const second_ns = 1000000000
-const samples_most = 960                       // handed to the sound device at a time
-const pcm_channels = 2
-const rate_lost = 1                            // a rate that no stage has, so that the device is opened anew
-const least_error = -100000                    // below every number of an error of ALSA
-const retry_every: u64 = 1000000000            // ns
-const never_rung = 1000                        // added to the bell, so that a wait lasts its whole time
-const look_every: u64 = 5000000                // ns
-const ahead_hundredths = 3                     // of a second, which is 30 ms: no more is ever ahead
-const pcm_latency: u32 = 60000                 // microseconds
 
 // X11 protocol event types and structs (xproto.h, randr.h).
 enum Notice: u8 {
@@ -267,7 +246,11 @@ struct MonitorsReply {
 }
 
 // Predefined X11 atoms (Xatom.h) and window creation masks.
-enum Atom: u32 { atom = 4 cardinal = 6 string = 31 wm_name = 39 }
+enum Atom: u32 { atom = 4 cardinal = 6 string = 31 wm_name = 39 wm_class = 67 }
+const mask_back_pixel: u32 = 0x2
+const mask_events: u32 = 0x800
+const hears_structure: u32 = 0x20000
+const hears_exposure: u32 = 0x8000
 // Keys, buttons, the pointer and the focus.
 const hears_player: u32 = xcb_event_mask_key_press
     | xcb_event_mask_key_release
@@ -522,9 +505,23 @@ fn set_title(host: Host, w: &Block, title: [u8]) {
   )
 }
 
-// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
+// Sets window title, WM_CLASS, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
 fn describe_window(host: Host, w: &Block, title: [u8]) {
   set_title(host = host, w = &w, title = title)
+  // By this a desktop knows which windows belong together, and another program that shows worlds which ones are worlds.
+  // Two names, each with its end (ICCCM 4.1.2.5).
+  let class = "puck\0Puck\0"
+  xcb_change_property(
+    at = xcb(host, "xcb_change_property"),
+    c = w.conn,
+    mode = 0,
+    window = w.window,
+    property = u32(Atom.wm_class),
+    type = u32(Atom.string),
+    format = 8,
+    length = wrap(length(class)),
+    data = address(class),
+  )
   w.delete_atom = atom(host, &w, "WM_DELETE_WINDOW")
   set_number(host, &w, "WM_PROTOCOLS", .atom, w.delete_atom)
   set_number(host, &w, "_NET_WM_PID", .cardinal, wrap(u32(libc_getpid(at = libc(host, "getpid")))))
@@ -1360,118 +1357,12 @@ fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
   return Texts.parse_u64(text = digits)
 }
 
-// ---- Sound, by ALSA (pcm.h), which PipeWire and PulseAudio take the place of where they run
+// ---- Sound
 
-struct Speaker { pcm: ptr rate: u32 buffer: u64 way: Stages.Way samples: [i16x2; samples_most] }
-
-positional fn alsa(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libasound.so.2", symbol = symbol) }
-
-export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
-  let own = &Speaker(address(audio))
-  let s = &Stages.Stage(stage)
-  let rung = atomic_add(u32, address(s.bell), 0)
-  if s.rate == 0 {
-    let _ = host.wait(word = address(s.bell), expected = rung, timeout = retry_every)
-    return true
+export fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  for i in 0..LinuxSounds.needs {
+    w.entries[i] = host.sym(library = LinuxSounds.library_of(i), symbol = LinuxSounds.name_of(i))
   }
-  if own.rate != s.rate {
-    close_audio(host = host, audio = &audio)
-    if alsa(host, "snd_pcm_open") == null { return false }
-    if not open_speaker(host, &own, s.rate) {
-      let _ = host.wait(word = address(s.bell), expected = wrap(rung + never_rung), timeout = retry_every)
-      return true
-    }
-  }
-  let room = snd_pcm_avail_update(at = alsa(host, "snd_pcm_avail_update"), pcm = own.pcm)
-  if room < 0 {
-    let why = i32(clamp(room, least_error, 0))
-    if snd_pcm_recover(at = alsa(host, "snd_pcm_recover"), pcm = own.pcm, why = why, silent = 1) < 0 {
-      own.rate = rate_lost
-    }
-    return true
-  }
-  let hungry = hunger(own.rate, own.buffer, u64(room))
-  let count = min(hungry, samples_most)
-  var done: i64 = 0
-  if count != 0 {
-    let waits = sat(own.buffer - u64(room))
-    let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
-    if some != 0 {
-      done = snd_pcm_writei(
-        at = alsa(host, "snd_pcm_writei"),
-        pcm = own.pcm,
-        samples = address(own.samples),
-        count = some,
-      )
-    }
-  }
-  // `snd_pcm_set_params` has a stream begin by itself once its buffer is almost full, which it never is here. So it is
-  // begun once it has all that it is to have ahead, at first and after each [snd_pcm_recover].
-  if done >= 0 and u64(done) == hungry and snd_pcm_state(at = alsa(host, "snd_pcm_state"), pcm = own.pcm) == prepared {
-    let _ = snd_pcm_start(at = alsa(host, "snd_pcm_start"), pcm = own.pcm)
-  }
-  let _ = host.wait(word = address(s.bell), expected = atomic_add(u32, address(s.bell), 0), timeout = look_every)
-  return true
-}
-
-// SND_PCM_STATE_PREPARED: open, but not begun.
-const prepared: i32 = 2
-
-// How many samples a device with room for [room] in a buffer of [buffer] is to get: never more than 30 ms ahead.
-// [ahead_hundredths] says those.
-positional fn hunger(rate: u32, buffer: u64, room: u64) -> u64 {
-  let waits = sat(buffer - room)
-  return min(sat(u64(rate) * ahead_hundredths / 100 - waits), room)
-}
-example {
-  // One of 60 ms gets half of that, then nothing until some of it was played. One of 20 ms is filled.
-  hunger(44100, 2646, 2646) == 1323 and hunger(44100, 2646, 1323) == 0 and hunger(44100, 2646, 1984) == 661
-  hunger(48000, 960, 960) == 960 and hunger(48000, 960, 0) == 0
-}
-
-positional fn open_speaker(host: Host, own: &Speaker, rate: u32) -> bool {
-  let place = stack([u64; 1])
-  if snd_pcm_open(
-    at = alsa(host, "snd_pcm_open"),
-    out = address(place),
-    name = "default",
-    stream = snd_pcm_stream_playback,
-    mode = snd_pcm_nonblock,
-  ) < 0 {
-    return false
-  }
-  own.pcm = ptr(place[0])
-  own.rate = rate
-  let sizes = stack([u64; 2])
-  if snd_pcm_set_params(
-    at = alsa(host, "snd_pcm_set_params"),
-    pcm = own.pcm,
-    format = snd_pcm_format_s16_le,
-    access = snd_pcm_access_rw_interleaved,
-    channels = pcm_channels,
-    rate = rate,
-    resample = 1,
-    long = pcm_latency,
-  ) < 0
-      or snd_pcm_get_params(
-        at = alsa(host, "snd_pcm_get_params"),
-        pcm = own.pcm,
-        buffer = address(sizes),
-        period = address(sizes) + size(u64),
-      ) < 0 {
-    let _ = snd_pcm_close(at = alsa(host, "snd_pcm_close"), pcm = own.pcm)
-    own.pcm = null
-    own.rate = 0
-    return false
-  }
-  own.buffer = sizes[0]
-  own.way = Stages.Way()
-  return true
-}
-
-export fn close_audio(host: Host, audio: &[u8; 4096]) {
-  let own = &Speaker(address(audio))
-  if own.pcm != null { let _ = snd_pcm_close(at = alsa(host, "snd_pcm_close"), pcm = own.pcm) }
-  own.pcm = null
-  own.rate = 0
+  return LinuxSounds.begin(&w)
 }
