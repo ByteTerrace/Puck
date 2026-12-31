@@ -1,0 +1,245 @@
+/// What one reads in [Gloves]: the name and what to do, a number and the points for each player, the paper with what
+/// was printed, and what waits. It is an interface like that of a page ([Parts]), laid out for a picture of 1280 by 720
+/// that is stretched over the window as the belts are.
+module GlovesSigns
+import Drawings
+import GlovesLetters
+import Parts
+import Screens
+import Styles
+import Texts
+import Utf8
+
+input gloves: Gloves
+
+const wide: u32 = 1280
+const high: u32 = 720
+const marks: u32 = 256
+const most_parts: u32 = 32
+// A line can break before and behind each ideograph, so each of the 4 x 32 letters of the queue can be a word.
+const most_words: u32 = 160
+const most_tracks: u32 = 64
+const texels: u32 = length(GlovesLetters.ink)
+
+export enum Class: u8 {
+  page = 0
+  head = 1
+  title = 2
+  way = 3
+  wrong = 4
+  belt = 5
+  number = 6
+  points = 7
+  foot = 8
+  paper = 9
+  last = 10
+  tray = 11
+  queue = 12
+  red = 13
+  green = 14
+  gold = 15
+  violet = 16
+}
+
+const belt: Styles.Length = .px(104.4)
+const night: u32 = 0x1C212B
+
+// The colours are those of the picture behind them.
+const theme: Styles.Theme = Styles.Theme(
+  page = (night, night),
+  surface = (night, night),
+  text = (0xFCEBC2, 0xFCEBC2),
+  quiet = (0x8FE1DB, 0x8FE1DB),
+  accent = (0xFFB24E, 0xFFB24E),
+  danger = (0xFF5940, 0xFF5940),
+  times = .night,
+)
+
+const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .layers, height = .window(100)),
+  head = Styles.Style(flow = .column, spread = .center, align = .center, height = .px(150)),
+  title = Styles.Style(size = .px(52), weight = .bold, line = 1.2, tracking = 0.1, color = .accent),
+  way = Styles.Style(size = .px(24)),
+  wrong = Styles.Style(size = .px(24), weight = .bold, color = .danger),
+  belt = Styles.Style(
+    flow = .row,
+    spread = .between,
+    align = .center,
+    height = belt,
+    padding = Styles.Edges(top = .px(0), right = .px(110), bottom = .px(0), left = .px(136)),
+  ),
+  number = Styles.Style(size = .px(44), weight = .bold, color = .rgb(night)),
+  points = Styles.Style(size = .px(34), weight = .bold),
+  foot = Styles.Style(flow = .column, own_down = .end),
+  paper = Styles.Style(
+    height = .px(71),
+    padding = Styles.sides(.px(12), .px(160)),
+    size = .px(38),
+    line = 1.2,
+    lean = .center,
+    blanks = .whole,
+    color = .rgb(night),
+  ),
+  last = Styles.Style(
+    height = .px(55),
+    padding = Styles.all(.px(14)),
+    size = .px(20),
+    lean = .center,
+    blanks = .whole,
+    color = .quiet,
+  ),
+  tray = Styles.Style(own = .center, own_down = .end, height = .px(130), padding = Styles.all(.px(4))),
+  queue = Styles.Style(size = .px(20), line = 1.35, blanks = .whole, color = .accent),
+  red = Styles.Style(color = .rgb(0xFF8361)),
+  green = Styles.Style(color = .rgb(0x52EAD8)),
+  gold = Styles.Style(color = .rgb(0xFFC440)),
+  violet = Styles.Style(color = .rgb(0xBDA0FF))
+]
+
+// The colour of each player.
+const tints: [Class; 4] = [.red, .green, .gold, .violet]
+
+// What the signs say. Only a change of it makes them anew.
+export struct Told {
+  views: u32 = 0
+  points: u32x4 = u32x4(0)
+  is_wrong: bool = false
+  is_writing: bool = false
+  printed: u64 = 0
+  queued: u32 = 0
+  first: u32 = 0
+}
+
+export state {
+  told: Told = Told()
+  is_open: bool = false
+  drawing: Drawings.Drawing(marks)
+  ink: [u32; texels] = GlovesLetters.ink
+}
+
+// A letter for each, and a blank for what no font shows.
+positional fn put(w: &Texts.Writer, scalar: u32) {
+  let one = Utf8.encode(scalar = if scalar < 32 or scalar >= Utf8.scalar_end then 32 else clamp(scalar))
+  for i in 0..one.length { w.write([u8((one.bytes >> (i * 8)) & 0xFF)]) }
+}
+
+fn view(ui: &Parts.Ui(Class, bool, most_parts, 1024), told: Told, own: Gloves.State) {
+  let views = told.views
+  let line = stack(Texts.Writer(to = stack([u8; 512])))
+  ui.group(.page, () {
+    if views & 1 == 0 {
+      ui.group(none, () {
+        ui.group(.head, () {
+          if views & 2 == 0 {
+            ui.text(.title, "NIGHT PRESS")
+            if told.is_wrong { ui.text(.wrong, "INPUT FAULT") } else { ui.text(.way, "STRIKE THE BUTTON ON THE LINE") }
+          }
+        })
+        for k in 0..4u32 {
+          let digits = stack([u8; Texts.longest_number])
+          let points = Texts.decimal(told.points[k] % 100000, &digits)
+          ui.group(.belt, () {
+            ui.text(.number, "1234"[k..k + 1])
+            ui.group(tints[k], () { ui.text(.points, points) })
+          })
+        }
+      })
+      if views & 8 == 0 {
+        ui.group(.foot, () {
+          for i in 0..own.poster.count {
+            put(&line, own.poster.entries[(own.poster.next + 32 - own.poster.count + i) % 32])
+          }
+          ui.paragraph(.paper, if own.poster.count == 0 then "PRESS A BUTTON TO JOIN" else line.shortened())
+          ui.paragraph(
+            .last,
+            if told.is_writing then "BACKSPACE ERASES QUEUED TYPE" else "TAB TO TYPE    F1 DEVICE SURVEY",
+          )
+        })
+      }
+    }
+    if views & 8 != 0 {
+      ui.group(.tray, () {
+        for row in 0..4u32 {
+          line.used = 0
+          for i in 0..32u32 {
+            let nth = row * 32 + i
+            put(&line, if nth < told.queued then own.stock[(told.first + nth) % 128] else '-')
+          }
+          ui.paragraph(.queue, line.shortened())
+        }
+      })
+    }
+  })
+}
+
+positional fn laid(ui: &Parts.Ui(Class, bool, most_parts, 1024), screen: &Screens.Screen) -> bool {
+  return Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = wide, high = high),
+    style = (class) { styles[class] },
+    turned = stack(Drawings.Touched).turned,
+    faces = Screens.single(GlovesLetters.metrics, GlovesLetters.font),
+  )
+}
+
+// The whole queue full of ideographs has room.
+example {
+  let own = stack(Gloves.State)
+  for i in 0..length(own.stock) { own.stock[i] = 0x6D77 }
+  let ui = stack(Parts.Ui(Class, bool, most_parts, 1024))
+  view(ui = &ui, told = Told(views = 8, queued = 128), own = own)
+  let room = stack(Screens.Room(most_parts, most_words, most_tracks))
+  let screen = stack(Screens.over(&room))
+  laid(&ui, &screen)
+  screen.words >= 128
+}
+
+tick {
+  let now = Told(
+    views = u32(gloves.views),
+    points = (gloves.hands[0].points, gloves.hands[1].points, gloves.hands[2].points, gloves.hands[3].points),
+    is_wrong = gloves.fault.rule != .none,
+    is_writing = gloves.writing.on,
+    printed = gloves.printed,
+    queued = if u32(gloves.views) & 8 != 0 then gloves.queued else 0,
+    first = if u32(gloves.views) & 8 != 0 then gloves.first else 0,
+  )
+  if is_open and now == told { return }
+  told = now
+  is_open = true
+  let ui = stack(Parts.Ui(Class, bool, most_parts, 1024))
+  view(ui = &ui, told = told, own = gloves)
+  let room = stack(Screens.Room(most_parts, most_words, most_tracks))
+  let screen = stack(Screens.over(&room))
+  let faces = Screens.single(GlovesLetters.metrics, GlovesLetters.font)
+  if not laid(&ui, &screen) { fault("the signs did not fit in the room for their layout") }
+  // Nobody presses anything here, and no colour changes by and by.
+  let _ = Drawings.draw(
+    ui = &ui,
+    screen = &screen,
+    touched = &stack(Drawings.Touched),
+    moods = &stack(Drawings.Moods),
+    how = Drawings.How(theme = theme, still = true),
+    faces = faces,
+    pictures = [],
+    to = &drawing,
+  )
+  if drawing.short { fault("the signs did not fit in their drawing") }
+}
+
+pass signs: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, nth: u32) {
+    let at = Drawings.corner(mark = latest(drawing.marks[n % marks]), nth = i)
+    let on = at / (float32(wide) / 2, float32(high) / 2) - 1
+    ((on.x, on.y, if n < i32(latest(drawing.count)) then 0 else 2, 1), at, u32(n % marks))
+  }
+  fragment(at: float32x2, nth: u32) -> color0 {
+    let mark = latest(drawing.marks[nth % marks])
+    let covers = Drawings.cover(at = at, pixel = float32(wide) / screen_size.x, mark = mark, read = (n) {
+      ((latest(ink[(n >> 2) % texels]) >> ((n & 3) * 8)) & 255) * 0x1010101
+    })
+    Drawings.ink(mark = mark, covers = covers)
+  }
+  draw 6, instances = marks
+}

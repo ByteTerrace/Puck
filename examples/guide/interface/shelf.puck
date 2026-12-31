@@ -1,0 +1,264 @@
+/// A shelf of worlds: one can look for a name, keep the ones that one likes, and play.
+///
+/// This file says all of it, for a page, for a page that is a program, and for a program without a browser.
+module Shelf
+import HtmlTexts
+import Parts
+import Styles
+import Texts
+
+/// What a page of the shelf says of itself.
+export const page = HtmlTexts.Document(
+  title = "Pick a world",
+  language = "en",
+  description = "Small worlds made with Puck, to play in a browser or on your own machine.",
+)
+
+export const theme = Styles.Theme(text_font = "\"JetBrains Mono\", ui-monospace, monospace")
+
+/// The parts that have a look of their own. The names are those of the classes in the style sheet.
+export enum Class: u8 {
+  page = 0
+  bar = 1
+  brand = 2
+  menu = 3
+  menu_link = 4
+  content = 5
+  title = 6
+  intro = 7
+  tools = 8
+  finder = 9
+  finder_name = 10
+  search = 11
+  toggle = 12
+  count = 13
+  shelf = 14
+  card = 15
+  card_title = 16
+  card_text = 17
+  card_foot = 18
+  play = 19
+  like = 20
+  foot = 21
+}
+
+const pill: Styles.Length = .px(999)
+const thumb: Styles.Length = .rem(2.75)
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column, least_height = .window(100)),
+  bar = Styles.Style(
+    flow = .row,
+    wraps = true,
+    spread = .between,
+    align = .center,
+    gap = .rem(1),
+    padding = Styles.sides(.rem(0.75), .rem(1.5)),
+    background = .surface,
+  ),
+  brand = Styles.Style(size = .rem(1.25), weight = .bold, tracking = -0.02),
+  menu = Styles.Style(flow = .row, gap = .rem(0.25)),
+  menu_link = Styles.Style(
+    padding = Styles.sides(.rem(0.5), .rem(0.875)),
+    color = .quiet,
+    round = .px(999),
+    underlined = false,
+    hover = Styles.Look(color = .text, background = .soft),
+    chosen = Styles.Look(color = .text, background = .soft),
+    motion = .quick,
+  ),
+  content = Styles.Style(
+    flow = .column,
+    gap = .rem(1.5),
+    grows = 1,
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    padding = Styles.sides(.rem(2), .rem(1.5)),
+    wide = Styles.Change(from = .rem(48), gap = .rem(2), padding = Styles.sides(.rem(4), .rem(2))),
+  ),
+  title = Styles.Style(
+    size = .rem(2),
+    weight = .bold,
+    line = 1.125,
+    tracking = -0.03,
+    wide = Styles.Change(from = .rem(48), size = .rem(3)),
+  ),
+  intro = Styles.Style(most_width = .rem(38), size = .rem(1.125), color = .quiet),
+  tools = Styles.Style(flow = .row, wraps = true, align = .end, gap = .rem(1)),
+  finder = Styles.Style(flow = .column, gap = .rem(0.375), grows = 1, width = .rem(16), most_width = .rem(24)),
+  finder_name = Styles.Style(size = .rem(0.875), weight = .semibold),
+  search = Styles.Style(
+    width = .percent(100),
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(0.875)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(10),
+  ),
+  toggle = Styles.Style(
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(1.125)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(10),
+    hover = Styles.Look(border = .accent),
+    chosen = Styles.Look(color = .on_accent, background = .accent, border = .accent),
+    motion = .quick,
+  ),
+  count = Styles.Style(padding = Styles.sides(.rem(0.625), .px(0)), size = .rem(0.875), color = .quiet),
+  shelf = Styles.Style(flow = .grid, gap = .rem(1.25), columns = .fill(.rem(17))),
+  card = Styles.Style(
+    flow = .column,
+    gap = .rem(0.75),
+    height = .percent(100),
+    padding = Styles.all(.rem(1.25)),
+    background = .surface,
+    border = .line,
+    border_width = 1,
+    round = .px(16),
+    shadow = .low,
+  ),
+  card_title = Styles.Style(size = .rem(1.25), weight = .bold, line = 1.25),
+  card_text = Styles.Style(grows = 1, color = .quiet),
+  card_foot = Styles.Style(flow = .row, spread = .between, align = .center, gap = .rem(0.75)),
+  play = Styles.Style(
+    padding = Styles.sides(.rem(0.5), .rem(1.125)),
+    weight = .semibold,
+    color = .on_accent,
+    background = .accent,
+    round = .px(10),
+    underlined = false,
+    hover = Styles.Look(background = .accent_strong, lift = 1),
+    pressed = Styles.Look(lift = 0),
+    motion = .quick,
+  ),
+  like = Styles.Style(
+    padding = Styles.sides(.rem(0.5), .rem(0.875)),
+    color = .quiet,
+    round = .px(10),
+    hover = Styles.Look(color = .text, background = .soft),
+    chosen = Styles.Look(color = .accent, background = .soft),
+    motion = .quick,
+  ),
+  foot = Styles.Style(padding = Styles.sides(.rem(1.5), .rem(1.5)), size = .rem(0.875), lean = .center, color = .quiet)
+]
+
+struct World { name: [u8] place: [u8] text: [u8] }
+const worlds: [World] = [
+  World(
+    name = "Ambertide",
+    place = "../?play=ambertide",
+    text = "A lagoon at dusk, with thousands of birds that turn as one.",
+  ),
+  World(name = "Court", place = "../?play=court", text = "Break glass, wind time back, and play beside yourself."),
+  World(
+    name = "Millipede",
+    place = "../?play=millipede",
+    text = "Drive a convoy of forty wheels over dunes that never end.",
+  ),
+  World(
+    name = "Moonbreaker",
+    place = "../?play=moonbreaker",
+    text = "Take a moon apart, one careful shot after the other.",
+  ),
+  World(name = "Pinball", place = "../?play=pinball", text = "A table that keeps every spin, to the last bit."),
+  World(name = "Slice", place = "../?play=slice", text = "Cut panes of glass and lose nothing but dust."),
+  World(name = "Wilds", place = "../?play=wilds", text = "Walk through grass that bends, under weather of its own."),
+  World(name = "Wolf", place = "../?play=wolf", text = "Run with the pack, and leave tracks that stay.")
+]
+
+/// All that can change on the shelf.
+export struct Model {
+  look_for: Parts.Written(32)
+  liked: [bool; length(worlds)] = false
+  only_liked: bool = false
+}
+
+/// All that can happen on it.
+export enum Event { looked_for only_liked like(u8 in 0..length(worlds)) }
+
+/// Does what happened. [value] is what stands in the field now, for an event of one.
+export fn update(model: &Model, event: Event, value: [u8]) {
+  match event {
+    looked_for { model.look_for.set(value) }
+    only_liked { model.only_liked = not model.only_liked }
+    like(n) { model.liked[n] = not model.liked[n] }
+  }
+}
+
+fn shows(model: Model, n: u32 in 0..length(worlds)) -> bool {
+  if model.only_liked and not model.liked[n] { return false }
+  let part = model.look_for.shown()
+  let name = worlds[n].name
+  if length(part) == 0 { return true }
+  if length(part) > length(name) { return false }
+  for at in 0..=length(name) - length(part) bound 64 {
+    if Texts.is_same_word(a = name[at..][0..length(part)], b = part) { return true }
+  }
+  return false
+}
+
+/// What the shelf is now.
+export fn view(ui: &Parts.Ui(Class, Event, 128, 4096), model: Model) {
+  ui.page(.page, () {
+    ui.header(.bar, () {
+      ui.text(.brand, "Puck")
+      ui.nav(.menu, "Main", () {
+        ui.link(.menu_link, "Worlds", "./", true)
+        ui.link(.menu_link, "Make one", "../spec/author.html", false)
+      })
+    })
+    ui.main(.content, () {
+      ui.heading(.title, 1, "Pick a world")
+      ui.paragraph(.intro, "Each of them runs here as it does on your own machine, and goes on where you left it.")
+      ui.group(.tools, () {
+        ui.label(.finder, () {
+          ui.text(.finder_name, "Find by name")
+          ui.field(.search, .looked_for, Parts.Field(value = model.look_for.shown(), entry = .search, hint = "Pinball"))
+        })
+        ui.press_button(.toggle, "Only liked", .only_liked, Parts.Press(is_chosen = model.only_liked))
+        let many = count(for n in 0..length(worlds) where shows(model = model, n = n))
+        let line = stack(Texts.Writer(to = stack([u8; 32])))
+        line.write_number(many)
+        line.write(if many == 1 then " world" else " worlds")
+        ui.status(.count, line.shortened())
+      })
+      ui.list(.shelf, () {
+        for n in 0..length(worlds) {
+          if not shows(model = model, n = n) { continue }
+          ui.item(none, n + 1, () {
+            ui.article(.card, () {
+              ui.heading(.card_title, 2, worlds[n].name)
+              ui.paragraph(.card_text, worlds[n].text)
+              ui.group(.card_foot, () {
+                ui.link(.play, "Play", worlds[n].place, false)
+                ui.press_button(.like, "Like", .like(n), Parts.Press(is_chosen = model.liked[n]))
+              })
+            })
+          })
+        }
+      })
+    })
+    ui.footer(.foot, () { ui.paragraph(none, "Written once in Puck, for the web and for your desk.") })
+  })
+}
+
+// Nothing is chosen, then one is liked, and then only that one shows.
+example {
+  let ui = stack(Parts.Ui(Class, Event, 128, 4096))
+  let model = stack(Model)
+  view(ui = &ui, model = model)
+  let before = ui.count
+  not ui.short
+  update(model = &model, event = .like(3), value = "")
+  update(model = &model, event = .only_liked, value = "")
+  ui.clear()
+  view(ui = &ui, model = model)
+  ui.count < before
+  update(model = &model, event = .only_liked, value = "")
+  update(model = &model, event = .looked_for, value = "MOON")
+  shows(model = model, n = 3) and not shows(model = model, n = 0)
+}

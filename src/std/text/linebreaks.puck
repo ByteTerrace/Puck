@@ -1,0 +1,265 @@
+/// Where a line of a text may end: behind blanks, behind a hyphen, between the signs of Chinese and Japanese, and never
+/// in front of a comma.
+///
+/// These are the rules of UAX #14 for the letters of Europe and of East Asia. The classes come from the blocks of
+/// Unicode and not from its table of each scalar, so Thai, Lao, Khmer and Burmese, whose words no blank parts, are not
+/// broken at all: a browser has a dictionary for them.
+module LineBreaks
+import Texts
+import Utf8
+
+/// What a scalar is to its neighbours. The names are those of UAX #14.
+export enum Class: u8 {
+  alphabetic = 0
+  blank = 1               /// SP
+  feed = 2                /// BK, LF
+  zero = 3                /// ZW: a break without a blank.
+  glue = 4                /// GL, WJ
+  hyphen = 5              /// HY
+  after = 6               /// BA: one may break behind it.
+  dash = 7                /// B2
+  opens = 8               /// OP
+  closes = 9              /// CP
+  asks = 10               /// EX
+  infix = 11              /// IS
+  slash = 12              /// SY
+  quote = 13              /// QU
+  number = 14             /// NU
+  before_number = 15      /// PR
+  behind_number = 16      /// PO
+  sign = 17               /// ID: each stands for itself.
+  small = 18              /// NS, CJ: no line begins with it.
+  leader = 19             /// IN
+  ends = 21               /// CL: as [closes], but a word can follow on the next line.
+  mark = 20               /// CM, ZWJ: it belongs to the letter in front.
+}
+
+/// The class of a scalar.
+export fn class_of(scalar: u32) -> Class {
+  if scalar < 0x80 {
+    return match scalar {
+      '\n' { .feed }
+      ' ' { .blank }
+      '\t', '|' { .after }
+      '-' { .hyphen }
+      '(', '[', '{' { .opens }
+      ')', ']' { .closes }
+      '}' { .ends }
+      '!', '?' { .asks }
+      ',', '.', ':', ';' { .infix }
+      '/' { .slash }
+      '"', '\'' { .quote }
+      '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' { .number }
+      '$', '+', '\\' { .before_number }
+      '%' { .behind_number }
+      else { .alphabetic }
+    }
+  }
+  match scalar {
+    0xA0, 0x202F, 0x2007, 0x2011, 0x2060, 0xFEFF { return .glue }
+    0xAB, 0xBB, 0x2018, 0x2019, 0x201C, 0x201D, 0x2039, 0x203A { return .quote }
+    0xA1, 0xBF, 0x201A, 0x201E, 0x3008, 0x300A, 0x300C, 0x300E, 0x3010, 0x3014, 0xFF08, 0xFF3B, 0xFF5B { return .opens }
+    0x3001, 0x3002, 0x3009, 0x300B, 0x300D, 0x300F, 0x3011, 0x3015, 0xFF09, 0xFF0C, 0xFF0E, 0xFF3D, 0xFF5D {
+      return .ends
+    }
+    0xFF01, 0xFF1F { return .asks }
+    0xA3, 0xA4, 0xA5, 0xB1, 0x20AC, 0x2116, 0x2212 { return .before_number }
+    0xA2, 0xB0, 0x2030, 0x2032, 0x2033, 0xFF05 { return .behind_number }
+    0xAD, 0x2010, 0x2012, 0x2013, 0xB4 { return .after }
+    0x2014 { return .dash }
+    0x2024, 0x2025, 0x2026 { return .leader }
+    0x200B { return .zero }
+    0x200D { return .mark }
+    0x2028, 0x2029, 0x85 { return .feed }
+    0x3005, 0x301C, 0x303B, 0x309D, 0x309E, 0x30A0, 0x30FB, 0x30FC, 0x30FD, 0x30FE, 0x203C, 0x2047, 0xFF1A, 0xFF1B {
+      return .small
+    }
+    0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x308E { return .small }
+    0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6 { return .small }
+    else { }
+  }
+  if (scalar >= 0x300 and scalar < 0x370) or (scalar >= 0xFE00 and scalar < 0xFE10) { return .mark }
+  if scalar >= 0x2000 and scalar < 0x200B { return .after }
+  if (scalar >= 0x2E80 and scalar < 0xA4D0) or (scalar >= 0xAC00 and scalar < 0xD7A4) { return .sign }
+  if (scalar >= 0xF900 and scalar < 0xFB00) or (scalar >= 0xFF00 and scalar < 0xFF60) { return .sign }
+  if scalar >= 0x1F000 and scalar < 0x20000 { return .sign }
+  if scalar >= 0x20000 and scalar < 0x40000 { return .sign }
+  return .alphabetic
+}
+
+fn are(all: [u32], class: Class) -> bool { return all(for one in all { class_of(scalar = one) == class }) }
+
+// The first and the last character of each block, and their neighbors outside.
+example {
+  are(all = [0x300, 0x36F, 0xFE00, 0xFE0F], class = .mark)
+  are(all = [0x2FF, 0x370, 0xFDFF, 0xFE10, 0x2E7F, 0xA4D0, 0xABFF, 0xD7A4, 0x40000], class = .alphabetic)
+  are(all = [0xF8FF, 0xFB00, 0xFF60, 0x1EFFF], class = .alphabetic)
+  are(all = [0x2000, 0x200A], class = .after)
+  are(all = [0x2E80, 0xA4CF, 0xAC00, 0xD7A3, 0xF900, 0xFAFF, 0xFF00, 0xFF5F], class = .sign)
+  are(all = [0x1F000, 0x1FFFF, 0x20000, 0x3FFFF], class = .sign)
+  are(all = [0x200B], class = .zero)
+}
+
+/// Whether a line may end between two scalars that stand beside each other, neither of which is a blank, a feed or a
+/// mark.
+export positional fn may_break(before: Class, behind: Class) -> bool {
+  if before == .zero { return true }
+  if behind == .zero or before == .glue { return false }
+  // A glue holds to all but what one may break behind anyway.
+  if behind == .glue { return before == .after or before == .hyphen }
+  match behind {
+    closes, ends, asks, infix, slash, quote, after, hyphen, small, leader { return false }
+    else { }
+  }
+  match before {
+    opens, quote { return false }
+    dash { return behind != .dash }
+    else { }
+  }
+  let is_word = before == .alphabetic or before == .number
+  let is_word_behind = behind == .alphabetic or behind == .number
+  if is_word and is_word_behind { return false }
+  match before {
+    before_number { return not (is_word_behind or behind == .sign) }
+    behind_number, infix, closes { return not is_word_behind }
+    hyphen { return behind != .number }
+    else { }
+  }
+  if is_word and (behind == .before_number or behind == .behind_number or behind == .opens) { return false }
+  if before == .sign and behind == .behind_number { return false }
+  return true
+}
+
+example {
+  may_break(.zero, .alphabetic) and not may_break(.alphabetic, .zero) and not may_break(.glue, .sign)
+  may_break(.hyphen, .glue) and may_break(.after, .glue) and not may_break(.alphabetic, .glue)
+  may_break(.dash, .sign) and not may_break(.dash, .dash) and may_break(.sign, .dash)
+  not may_break(.opens, .sign) and not may_break(.quote, .sign) and not may_break(.sign, .quote)
+  not may_break(.number, .alphabetic) and may_break(.alphabetic, .sign) and may_break(.sign, .number)
+  not may_break(.before_number, .number) and not may_break(.before_number, .sign) and may_break(.before_number, .opens)
+  not may_break(.behind_number, .number) and may_break(.behind_number, .sign) and not may_break(.infix, .number)
+  may_break(.closes, .sign) and not may_break(.closes, .alphabetic) and may_break(.ends, .alphabetic)
+  not may_break(.hyphen, .number) and may_break(.hyphen, .alphabetic)
+  not may_break(.alphabetic, .opens)
+      and not may_break(.number, .behind_number)
+      and not may_break(.number, .before_number)
+  not may_break(.sign, .behind_number) and may_break(.sign, .before_number) and may_break(.sign, .opens)
+  not may_break(.sign, .closes) and not may_break(.sign, .ends) and not may_break(.sign, .asks)
+  not may_break(.sign, .infix) and not may_break(.sign, .slash) and not may_break(.sign, .after)
+  not may_break(.sign, .hyphen) and not may_break(.sign, .small) and not may_break(.sign, .leader)
+}
+
+positional fn is_opening_quote(scalar: u32) -> bool {
+  return match scalar { 0xAB, 0x2018, 0x201C, 0x2039 { true } else { false } }
+}
+positional fn is_closing_quote(scalar: u32) -> bool {
+  return match scalar { 0xBB, 0x2019, 0x201D, 0x203A { true } else { false } }
+}
+// Whether a quotation mark before this character closes a quotation instead of opening one.
+positional fn ends_a_quotation(class: Class) -> bool {
+  return match class { blank, feed, zero, glue, closes, ends, quote, asks, infix, slash { true } else { false } }
+}
+
+/// A piece of a text that no line can break, and the blanks behind it.
+export struct Piece {
+  word: u32 = 0             /// The number behind its last byte.
+  past: u32 = 0             /// The number behind the blanks. A feed is one of them.
+  ends_line: bool = false   /// Whether a new line follows, whatever the width.
+}
+
+/// The piece of [text] that begins at the byte [from]. At the end of the text it has nothing.
+export positional fn piece(text: [u8], from: u32) -> Piece {
+  let end: u32 = u32(min(length(text), greatest(u32) - 8))
+  var at = min(from, end)
+  var past = at                       // Behind the last scalar that is no blank.
+  var before: Class? = none
+  // Whether what stands so far ends with a number and the signs that can belong to it, as in `1.5)`.
+  var is_counting = false
+  // Whether a bracket has closed that number. Only a unit can follow it then, as the `%` in `(5)%`.
+  var is_closed = false
+  // Whether a quotation mark opened a quotation, so that it stays with the first word after the blanks: `« oui »`.
+  var is_quoting = false
+  var is_first = true
+  while at < end bound greatest(u32) {
+    let read = Utf8.decode(bytes = text, at = at)
+    let class = class_of(scalar = read.scalar)
+    let next = min(at + max(read.length, 1), end)
+    if class == .feed { return Piece(word = past, past = next, ends_line = true) }
+    if class == .blank {
+      at = next
+      continue
+    }
+    if class == .mark and past == at {
+      at = next
+      past = next
+      continue
+    }
+    // Blanks at the front are a piece of their own, without a word.
+    if before == none and past < at { return Piece(word = past, past = at) }
+    if let b = before {
+      // What follows a sign that belongs to a number only if one is there.
+      let ahead = if next < end then class_of(scalar = Utf8.decode(bytes = text, at = next).scalar) else .alphabetic
+      if past < at {
+        // After blanks a line can end, except before a character that never begins one and after an opening bracket.
+        let holds = match class {
+          closes, ends, asks, slash { true }
+          infix { ahead != .number }
+          small { b == .closes or b == .ends }
+          dash { b == .dash }
+          quote { is_closing_quote(read.scalar) and (next >= end or ends_a_quotation(ahead)) }
+          else { false }
+        }
+        if not (holds or b == .opens or is_quoting) { return Piece(word = past, past = at) }
+      } else {
+        let holds = (is_counting and (class == .before_number or class == .behind_number))
+            or (is_counting and b == .slash and class == .number)
+            or ((b == .before_number or b == .behind_number) and class == .opens and ahead == .number)
+            // A hyphen that begins a word, as in `-x`.
+            or (b == .hyphen and is_first and class == .alphabetic)
+        if not holds and may_break(b, class) { return Piece(word = past, past = at) }
+      }
+      is_first = false
+    }
+    let was_counting = is_counting and not is_closed and past == at
+    is_closed = was_counting and (class == .closes or class == .ends)
+    is_counting = class == .number or is_closed or (was_counting and (class == .slash or class == .infix))
+    let prior = before else .blank
+    let is_apart = past < at or match prior { blank, opens, quote, glue, zero { true } else { false } }
+    is_quoting = is_opening_quote(read.scalar) and is_apart
+    before = class
+    at = next
+    past = next
+  }
+  return Piece(word = past, past = at)
+}
+
+// The pieces of a text with a bar behind each, and a break that has to be as `/`.
+fn is_parted(text: [u8], as: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  var at: u32 = 0
+  while at < length(text) bound 64 {
+    let one = piece(text, at)
+    w.write(text[at..one.word] else "?")
+    w.write(if one.ends_line then "/" else "|")
+    at = max(one.past, at + 1)
+  }
+  return w.shortened() == as
+}
+
+example {
+  is_parted(text = "Pick a world", as = "Pick|a|world|")
+  is_parted(text = "well-known, or not?  Yes!", as = "well-|known,|or|not?|Yes!|")
+  is_parted(text = "from $1,200.50 (more) to 30%", as = "from|$1,200.50|(more)|to|30%|")
+  is_parted(text = "one\ntwo\n\nthree", as = "one/two//three|")
+  is_parted(text = "日本語、です。", as = "日|本|語、|で|す。|")
+  is_parted(text = "10\u{a0}km–far", as = "10\u{a0}km–|far|")
+  is_parted(text = " and so", as = "|and|so|")
+  // A quotation mark stays with its word, also where blanks stand between them, as in French.
+  is_parted(text = "a « b c » d", as = "a|« b|c »|d|")
+  is_parted(text = "say “ yes ”, no", as = "say|“ yes ”,|no|")
+  is_parted(text = "a” b “c", as = "a”|b|“c|")
+  // A unit follows a number, or the one bracket behind it.
+  is_parted(text = "(5)% (5))% 5,)$", as = "(5)%|(5))|%|5,)$|")
+  is_parted(text = "一) ー二", as = "一) ー|二|")
+  is_parted(text = "", as = "")
+}

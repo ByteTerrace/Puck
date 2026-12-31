@@ -96,16 +96,74 @@ export positional fn answer(c: &Writing.Writer, begins: bool) {
   write(&c, c.draft.number(c.s.plain(.bool), if begins then 1 else 0), answer_at)
 }
 
+/// Allocates a stack slot for the first failing line inside block arguments of a call in a test, or returns [nowhere]
+/// outside a test or inside an enclosing block argument.
+export positional fn begin_blocks(c: &Writing.Writer) -> u32 {
+  if not c.is_test or c.test.failed != nowhere or c.draft.is_dead { return nowhere }
+  let d = &c.draft
+  let u32_type = c.s.plain(.u32)
+  let slot = d.work(Core.Step(op = .stack, type = d.place_type(u32_type, true)), [])
+  let _ = d.put(Core.Step(op = .store, flags = .fresh, type = u32_type), stack([slot, d.number(u32_type, 0)]))
+  c.test.failed = slot
+  return slot
+}
+
+/// Ends the outermost call with block arguments in a test and leaves the test with the first failing line recorded in
+/// [slot], if any.
+export positional fn end_blocks(c: &Writing.Writer, slot: u32, node: u32) {
+  if slot == nowhere { return }
+  c.test.failed = nowhere
+  if c.draft.is_dead { return }
+  let d = &c.draft
+  let u32_type = c.s.plain(.u32)
+  let failed = d.work(Core.Step(op = .load, type = u32_type), stack([slot]))
+  let is_right = d.pure(Core.Step(op = .equal, type = c.s.plain(.bool)), stack([failed, d.number(u32_type, 0)]))
+  let at = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([is_right]))
+  let _ = d.enter(at)
+  d.leave(at, [])
+  d.end()
+  let _ = d.enter(at)
+  d.give_back(stack([failed]))
+  d.end()
+  let _ = d.close(at, [])
+}
+
+/// Records [failed] as the failing line of the test: returns it directly from the test function, or keeps the first
+/// failure in [Writing.Test.failed] while inside a block argument so that [end_blocks] returns it after the call.
+/// Returns `true` if the failure was recorded in a block argument and the caller must leave its branch.
+export positional fn fail(c: &Writing.Writer, node: u32, failed: u32, asked: u32) -> bool {
+  let d = &c.draft
+  if c.test.failed == nowhere or not any(for one in c.around.used() { one.is_block }) {
+    d.give_back(stack([failed]))
+    return false
+  }
+  let u32_type = c.s.plain(.u32)
+  let had = d.work(Core.Step(op = .load, type = u32_type), stack([c.test.failed]))
+  let is_first = d.pure(Core.Step(op = .equal, type = c.s.plain(.bool)), stack([had, d.number(u32_type, 0)]))
+  let own = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([is_first]))
+  let _ = d.enter(own)
+  if asked != nowhere { sides(&c, asked) }
+  let _ = d.put(Core.Step(op = .store, type = u32_type), stack([c.test.failed, failed]))
+  d.leave(own, [])
+  d.end()
+  let _ = d.enter(own)
+  d.leave(own, [])
+  d.end()
+  let _ = d.close(own, [])
+  return true
+}
+
 /// Ends the test with the number of the line [node] unless [asked] holds.
 export positional fn holds(c: &Writing.Writer, node: u32, asked: u32) {
   let d = &c.draft
-  sides(&c, asked)
+  let in_block = c.test.failed != nowhere and any(for one in c.around.used() { one.is_block })
+  if not in_block { sides(&c, asked) }
   let at = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
   let _ = d.enter(at)
   d.leave(at, [])
   d.end()
   let _ = d.enter(at)
-  d.give_back(stack([d.number(c.s.plain(.u32), line(&c, node))]))
+  if fail(&c, node, d.number(c.s.plain(.u32), line(&c, node)), asked) { d.leave(at, []) }
   d.end()
   let _ = d.close(at, [])
 }

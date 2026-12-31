@@ -1,0 +1,128 @@
+/// A page that only says something: no model, no event, and so no program and no script on it.
+module About
+import HtmlTexts
+import Parts
+import Styles
+
+export const page = HtmlTexts.Document(
+  title = "About Puck",
+  language = "en",
+  description = "What Puck is, in a page that it wrote itself.",
+)
+export const theme = Styles.Theme(text_font = "\"JetBrains Mono\", ui-monospace, monospace")
+
+export enum Class: u8 {
+  page = 0 content = 1 title = 2 lead = 3 part = 4 name = 5 list = 6 note = 7 form = 8 line = 9 choice = 10 field = 11
+  send = 12 answer = 13
+}
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column),
+  content = Styles.Style(
+    flow = .column,
+    gap = .rem(2),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(46),
+    padding = Styles.sides(.rem(3), .rem(1.5)),
+  ),
+  title = Styles.Style(size = .rem(2.5), weight = .bold, line = 1.1),
+  lead = Styles.Style(size = .rem(1.125), color = .quiet),
+  part = Styles.Style(flow = .column, gap = .rem(0.75)),
+  name = Styles.Style(size = .rem(1.375), weight = .bold),
+  list = Styles.Style(flow = .column, gap = .rem(0.5), padding = Styles.Edges(left = .rem(1.5))),
+  note = Styles.Style(padding = Styles.all(.rem(1)), background = .soft, round = .px(12)),
+  form = Styles.Style(flow = .column, align = .start, gap = .rem(1)),
+  line = Styles.Style(flow = .column, gap = .rem(0.25), width = .percent(100)),
+  choice = Styles.Style(flow = .row, align = .center, gap = .rem(0.5)),
+  field = Styles.Style(
+    padding = Styles.sides(.rem(0.5), .rem(0.75)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(8),
+  ),
+  send = Styles.Style(
+    padding = Styles.sides(.rem(0.625), .rem(1.25)),
+    weight = .bold,
+    color = .on_accent,
+    background = .accent,
+    round = .px(8),
+    hover = Styles.Look(background = .accent_strong),
+    motion = .quick,
+  ),
+  answer = Styles.Style(padding = Styles.sides(.rem(0.5), .rem(1.25)), color = .quiet)
+]
+
+export fn view(ui: &Parts.Ui(Class, bool, 128, 4096)) {
+  ui.page(.page, () {
+    ui.main(.content, () {
+      ui.header(.part, () {
+        ui.heading(.title, 1, "About Puck")
+        ui.passage(.lead, () {
+          ui.words("Puck is a language for ")
+          ui.strong("worlds that stay the same")
+          ui.words(" on every machine. This page has ")
+          ui.emphasis("no script")
+          ui.words(": see ")
+          ui.link(none, "how a world is made", "../spec/author.html", false)
+          ui.words(", or say ")
+          ui.code("puckc run")
+          ui.words(".")
+        })
+      })
+      ui.section(.part, () {
+        ui.heading(.name, 2, "What it promises")
+        ui.list(.list, () {
+          ui.item(none, 0, () { ui.paragraph(none, "Two machines that hear the same get the same, to the last bit.") })
+          ui.item(
+            none,
+            0,
+            () { ui.paragraph(none, "What may go wrong is told while you write, and not while somebody plays.") },
+          )
+          ui.item(none, 0, () { ui.paragraph(none, "An edit goes into the world that runs.") })
+        })
+        ui.aside(.note, () {
+          ui.paragraph(
+            none,
+            "A very long word such as Donaudampfschifffahrtsgesellschaftskapitän breaks only where it has to.",
+          )
+        })
+      })
+      ui.section(.part, () {
+        ui.heading(.name, 2, "Questions")
+        ui.details(none, true, () {
+          ui.summary(none, "Does it need an engine?")
+          ui.paragraph(.answer, "No. It draws, it plays and it speaks to the network by itself.")
+        })
+        ui.details(none, false, () {
+          ui.summary(none, "Does it run in a browser?")
+          ui.paragraph(.answer, "Yes, as WebAssembly, and here as plain HTML.")
+        })
+        ui.progress(none, "How much of this page you have read", 3, 4)
+      })
+      ui.rule(none)
+      ui.section(.part, () {
+        ui.heading(.name, 2, "Write to us")
+        ui.form(.form, "/letters", none, () {
+          ui.label(.line, () {
+            ui.words("Your address")
+            ui.field(
+              .field,
+              none,
+              Parts.Field(entry = .email, name = "from", hint = "you@example.org", is_required = true),
+            )
+          })
+          ui.label(.line, () {
+            ui.words("What you want to say")
+            ui.area(.field, none, Parts.Field(name = "text"))
+          })
+          ui.label(.choice, () { ui.check(none, none, "answer", true) ui.words("I would like an answer") })
+          ui.label(.choice, () { ui.choice(none, none, "by", "mail", true) ui.words("By mail") })
+          ui.label(.choice, () { ui.choice(none, none, "by", "bird", false) ui.words("By bird") })
+          ui.send(.send, "Send it")
+        })
+      })
+    })
+  })
+}

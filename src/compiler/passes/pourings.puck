@@ -48,6 +48,7 @@ export struct Pour {
   next: &[u32]                 /// and behind each node the next one.
   second: &[u32]               /// Of each step with a carry the node that is the carry, and one more.
   number: &[u32]               /// The value that each node is.
+  wrapped: &[bool]             /// Whether a hoisted node lost `.proved` or depends on one that did.
   count: u32
   is_lost: bool
 }
@@ -70,6 +71,7 @@ export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
   q.next = room.zeros(nodes)
   q.second = room.zeros(nodes)
   q.number = room.zeros(nodes)
+  q.wrapped = room.zeros(nodes)
   q.order = room.zeros(p.items.count)
   q.ends = room.zeros(p.regions.count)
   let places = 2 + u64(p.items.count) + p.regions.count
@@ -416,10 +418,18 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     row.member = wrap(u32(one.number))
     row.number = 0
   }
+  let is_hoisted = not is_within(&p, q.place[n] else 0, one.home)
+  let has_wrapped = is_hoisted and any(for kid in p.listed(one.kids) { q.wrapped[kid] else false })
   let is_sum = one.op.within(.add, .multiply) or one.op == .shift_left
-  if is_sum and one.mode == .proved and one.type.kind.is_integer() {
-    // Further out than where that was shown nobody claims that it fits.
-    if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
+  if is_hoisted and is_sum and one.mode == .proved and one.type.kind.is_integer() {
+    // Further out than where that was shown nobody claims that it fits, and a range computed from a demoted operand no
+    // longer holds either.
+    if has_wrapped or not fits(&p, one) {
+      row.mode = .wrap
+      if n < length(q.wrapped) { q.wrapped[n] = true }
+    }
+  } else if has_wrapped {
+    if n < length(q.wrapped) { q.wrapped[n] = true }
   }
   let instead: i128? = where_none_gets(&p, one)
   if let number = instead {

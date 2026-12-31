@@ -1,7 +1,8 @@
 /// Night Press. Each player strikes the moving button as it meets the gold line. One try each second, up to 100 points
 /// for the exact time. The six targets are the four face buttons and both shoulders. Tab sets type, Backspace takes
-/// back the last waiting character. Ten characters a second go to paper. The last 32 stay on the poster. The little
-/// font folds case and draws a box for missing glyphs. The queue and poster keep the original scalars.
+/// back the last waiting character. Ten characters a second go to paper. The last 32 stay on the poster, which with the
+/// other signs is an [interface](signs.puck). It draws a box for missing glyphs. The queue and poster keep the original
+/// scalars.
 ///
 /// F1 shows the survey. gloves.look takes any combination of survey, strip, trails and queue, or none to return. The
 /// strips show presence, held buttons and presses. Gloves.fault keeps the first failure. Players are numbered from
@@ -36,7 +37,6 @@ import Texts
 import TextInput
 import Utf8
 import Ledger
-import DotLetters
 import Histories
 
 input players: [PlayerDevices.State?; 4]
@@ -220,7 +220,7 @@ tick {
       if at < length(bytes) and typed_count < 64 {
         typed[typed_count] = bytes[at]
         typed_count += 1
-        sat(at += 1)
+        at += 1
       }
     }
   }
@@ -708,15 +708,6 @@ pass sorts: graphics(screen, blend = over) {
   draw 6, instances = 4
 }
 
-const titles: [[u8; 32]] = [
-  "          NIGHT PRESS           ",
-  " STRIKE THE BUTTON ON THE LINE  ",
-  "TAB TO TYPE    F1 DEVICE SURVEY ",
-  "  BACKSPACE ERASES QUEUED TYPE  ",
-  "     PRESS A BUTTON TO JOIN     ",
-  "          INPUT FAULT           ",
-]
-const powers: [u32] = [10000, 1000, 100, 10, 1]
 pass tray: graphics(screen) {
   vertex(i: vertex_index) -> position {
     if u32(latest(views)) & 8 == 0 { return hidden }
@@ -724,83 +715,6 @@ pass tray: graphics(screen) {
   }
   fragment -> color0 { (black, 1) }
   draw 6
-}
-
-pass lettering: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, mask: u32) {
-    let p = corners[i]
-    let views_now = u32(latest(views))
-    var ink = paper
-    var code: u32 = 32
-    var scale: float32 = 0.004
-    var x: float32 = 0
-    var y: float32 = 0
-    if n >= 152 {
-      if views_now & 8 == 0 { return (hidden, p, black, 0u32) }
-      let col = u32(n - 152)
-      scale = 0.0036
-      x = (float32(col % 32) - 15.5) * 6 * scale
-      y = 0.6875 + float32(col / 32) * 0.075
-      ink = brass
-      code = if col < latest(queued) then latest(stock[(latest(first) + col) % 128]) else 45
-    } else if views_now & 1 != 0 {
-      return (hidden, p, black, 0u32)
-    } else if n < 128 {
-      let row = n / 32
-      if (row < 2 and views_now & 2 != 0) or (row >= 2 and views_now & 8 != 0) {
-        return (hidden, p, black, 0u32)
-      }
-      let col = n % 32
-      if row == 0 {
-        scale = 0.009
-        y = -0.855
-        ink = brass
-      } else if row == 1 {
-        y = -0.68
-      } else if row == 2 {
-        y = 0.94
-        ink = (0.28, 0.75, 0.71)
-      } else {
-        y = 0.75
-        ink = black
-        scale = 0.0075
-      }
-      x = (float32(col) - 15.5) * scale * 6
-      let label = if row == 2 and latest(writing.on) then 3 else if row == 3 then 4 else row
-      code = shown(titles[min(label, 5)][col])
-      if row == 3 and latest(poster.count) > 0 {
-        let count = latest(poster.count)
-        code = if u32(col) < count then latest(poster.entries[(latest(poster.next) + 32 - count + u32(col)) % 32])
-            else 32
-      }
-      if row == 1 and u32(latest(fault.rule)) != 0 {
-        code = shown(titles[5][col])
-        ink = (1, 0.1, 0.05)
-      }
-    } else {
-      let k = (n - 128) / 6
-      let digit = (n - 128) % 6
-      y = -0.435 + float32(k) * 0.29
-      if digit == 0 {
-        x = -0.77
-        scale = 0.008
-        ink = black
-        code = 49 + u32(k)
-      } else {
-        ink = tint(k = u32(k))
-        x = 0.718 + (float32(digit) - 3) * 0.046
-        scale = 0.006
-        code = 48 + (latest(hands[k].points) / powers[digit - 1]) % 10
-      }
-    }
-    let xy = (x, y) + p * (2.5, 5.333) * scale
-    return ((xy, 0, 1), p, ink, DotLetters.dots(code = code))
-  }
-  fragment(p: float32x2, ink: float32x3, mask: u32) -> color0 {
-    if not DotLetters.is_lit(dots = mask, at = (p + (1, 1)) * 0.5) { discard }
-    return (ink, 1)
-  }
-  draw 6, instances = 280
 }
 
 pass buttons: graphics(screen) {
@@ -916,6 +830,7 @@ world gloves {
   seat players
   seat words
   Gloves(players = players, words = words)
+  GlovesSigns(gloves = Gloves)
   export look = Gloves.look
   export fault = Gloves.fault
   export storm = Gloves.storm
@@ -924,5 +839,5 @@ world gloves {
   export writing = Gloves.writing
   export over = Gloves.over
   export parting = Gloves.parting
-  budget { cpu 512 KiB, gpu 1 MiB }
+  budget { cpu 1 MiB, gpu 1 MiB }
 }

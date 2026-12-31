@@ -1,0 +1,483 @@
+/// A review finds faults of an interface at build time: what a screen reader user cannot use, colors that are hard to
+/// read, and constructs that a browser would lay out differently from a drawn target.
+///
+/// Each finding contains the index of a part. The tool `interfaces` writes no page that has a finding.
+module Reviews
+import HtmlTexts
+import Parts
+import Styles
+import Texts
+
+/// A fault of an interface.
+export enum Fault {
+  too_large              /// The tree does not have the capacity for all parts or texts.
+  several                /// There is more than one root part.
+  misplaced              /// A part is inside one that cannot contain it ([Parts.holds]), or a form inside a form.
+  unsafe_link            /// The address of a link or image is not safe ([HtmlTexts.is_safe]).
+  no_name                /// A link, button, heading, progress bar, dialog or log has no accessible name.
+  no_label               /// A control has no label with words.
+  no_first_heading       /// The page has several headings of level 1, or other headings but none of level 1.
+  passed_over_heading    /// A heading is more than one level below the previous one.
+  no_main                /// The page does not have exactly one main part.
+  not_an_item            /// A list has a child that is not an item.
+  no_list                /// An item is not in a list.
+  no_summary             /// The first child of details is not a summary, or a summary is somewhere else.
+  no_pick                /// An option is not in a pick, or something else is in one.
+  under_the_arrow        /// A pick has too little padding on the right for its arrow.
+  words_apart            /// Words are outside a passage or label.
+  words_together         /// Two [Parts.words] are adjacent or one is empty, so a browser merges their text.
+  line_break             /// A text contains a line break, but its style collapses white space.
+  /// An inline part, such as a link, button, text or field, is in a stack, where a browser puts it into a line of text.
+  inline_in_a_stack
+  gap_in_a_stack         /// A stack or layers have a gap, which has no effect.
+  wraps_in_a_column      /// Only a row can wrap.
+  down_in_no_layers      /// [Styles.Style.own_down] has an effect only in layers.
+  details_in_a_row       /// Details have a flow other than a stack, which browsers lay out in different ways.
+  not_one_field          /// A label contains no control and no slot, or more than one control.
+  /// A choice has no name, so a browser does not know which choices belong together.
+  no_group
+  no_form                /// A button without an event is not in a form that it could send.
+  no_place               /// A place has no name, or the same name as another place.
+  no_size                /// An image has no size, so the page shifts when it arrives.
+  no_picture             /// An image has no address.
+  not_a_share            /// A progress bar has a total of 0, or more done than its total.
+  not_in_range           /// A range has no extent, or its value is outside its limits or between two steps.
+  not_a_number           /// The value of a number field is not a number.
+  two_chosen             /// Two options of a pick are chosen, or two choices with the same name.
+  two_first              /// Two parts outside dialogs request the initial focus.
+  same_key               /// Two items of a list or lines of a log have the same key.
+  nobody_hears           /// A part or key has an event, but the page has no program.
+  /// The text is hard to read. Contains its contrast in hundredths, the required contrast, and whether this is by
+  /// night.
+  low_contrast(Contrast)
+}
+/// The measured and the required contrast of a text in hundredths, and whether they apply to the night colors.
+export struct Contrast { is: u32 = 0 least: u32 = 0 by_night: bool = false }
+
+/// Returns the explanation of a fault for the author of the interface.
+export positional fn said(of: Fault) -> [u8] {
+  return match of {
+    several { "an interface has one part around all others" }
+    misplaced {
+      "a page cannot have this here: a line of text and a label hold text and controls, and a form holds no form"
+    }
+    not_one_field { "a label is for one thing that somebody enters" }
+    no_group { "what belongs together here needs one name" }
+    no_form { "this sends a form, but stands in none: put it into the form, or give it an event" }
+    no_place { "each place has a name of its own" }
+    no_size { "a picture has a width and a height" }
+    no_picture { "a picture has an address" }
+    not_a_share { "a progress goes up to something, and no further than that" }
+    not_in_range { "the value has to be one of the steps between where the range begins and where it ends" }
+    not_a_number { "a browser shows nothing here, since this is no number" }
+    two_chosen { "only one of these can be chosen" }
+    two_first { "only one part of a page can have the focus first" }
+    too_large { "there is no room for all of it: give `Parts.Ui` more parts or bytes" }
+    unsafe_link { "this address is none that a page may lead to" }
+    no_name { "nothing says what this is: give it a text or a label" }
+    no_label { "what one enters here has no name: put it into a label with words, or give it one" }
+    no_first_heading { "a page has one heading of level 1" }
+    passed_over_heading { "this heading is more than one level below the one in front" }
+    no_main { "a page has one main part" }
+    not_an_item { "only items stand in a list" }
+    no_list { "an item stands in a list or in steps" }
+    no_summary { "details begin with a summary, and it stands nowhere else" }
+    no_pick { "only options stand in a pick, and nowhere else" }
+    under_the_arrow { "the arrow of a pick takes the last 1.5 rem: give it as much padding on the right" }
+    words_apart { "plain words stand in a passage or in a label" }
+    words_together { "a browser would read these words and those in front as one" }
+    line_break { "a page shows a blank for a line break: use two paragraphs, or a style that keeps blanks" }
+    inline_in_a_stack { "put this into a row or a column: in a stack a browser puts it into a line of text" }
+    gap_in_a_stack { "a gap does nothing in a stack or in layers: use a column" }
+    wraps_in_a_column { "only a row wraps" }
+    down_in_no_layers { "`own_down` does nothing here: it is for a part in layers" }
+    details_in_a_row { "details are a stack: put what they hold into a column of its own" }
+    same_key { "two parts of this list have the same key" }
+    nobody_hears { "something happens here, but the page has no program that hears it" }
+    low_contrast(_) { "this text is hard to read on what is behind it" }
+  }
+}
+
+struct Worn {
+  color: Styles.Paint = .text behind: Styles.Paint = .page size: fixed64 = Styles.text_size weight: u16 = 400
+  blanks: Styles.Blanks = .joined
+  past: u32 = 0 at: u32 = 0
+}
+
+/// Checks [ui] and reports each fault to [tell] with the index of the part. [is_live] states whether a program handles
+/// the events. [is_part] states whether the interface is a component inside another page, which needs no main part and
+/// no heading of level 1.
+export fn check(
+  ui: &Parts.Ui(C, E, N, B),
+  style: fn(class: C) -> Styles.Style,
+  theme: Styles.Theme,
+  is_live: bool,
+  is_part: bool,
+  tell: fn(fault: Fault, part: u32),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if ui.short { tell(fault = .too_large, part = 0) }
+  if ui.count > 0 and ui.parts[0].end != ui.count { tell(fault = .several, part = min(ui.parts[0].end, N - 1)) }
+  var first: u32? = none
+  var level: u32 = 0
+  var firsts: u32 = 0
+  var mains: u32 = 0
+  let around = stack([Worn; Parts.deepest + 1])
+  var depth: u32 in 0..=Parts.deepest = 0
+  around[0].past = greatest(u32)
+  for i in 0..min(ui.count, N) {
+    while depth > 0 and i >= around[depth].past bound Parts.deepest { depth -= 1 }
+    let part = ui.parts[i]
+    let up = around[depth]
+    let parent = ui.parts[up.at % N]
+    let s = if part.has_class then style(class = ui.classes[i]) else Styles.Style()
+    let parent_style = if ui.parts[up.at % N].has_class then style(class = ui.classes[up.at % N]) else Styles.Style()
+    let text = ui.text_of(part.text)
+    let label = ui.text_of(part.label)
+    match part.kind {
+      link {
+        if not HtmlTexts.is_safe(ui.text_of(part.link)) { tell(fault = .unsafe_link, part = i) }
+        if text == "" and label == "" { tell(fault = .no_name, part = i) }
+      }
+      button {
+        if text == "" and label == "" { tell(fault = .no_name, part = i) }
+        if not part.has_event and is_live and around_of(&ui, i, .form) == nowhere { tell(fault = .no_form, part = i) }
+      }
+      place {
+        let name = ui.text_of(part.name)
+        if name == "" or any(for k in 0..i { ui.parts[k].kind == .place and ui.text_of(ui.parts[k].name) == name }) {
+          tell(fault = .no_place, part = i)
+        }
+      }
+      field, area, check, choice, pick, range, file {
+        if label == "" and not is_labelled(&ui, i) { tell(fault = .no_label, part = i) }
+        if part.kind == .choice {
+          let name = ui.text_of(part.name)
+          if name == "" { tell(fault = .no_group, part = i) }
+          let form = around_of(&ui, i, .form)
+          let is_twice = part.is_chosen and name != "" and any(for k in 0..i {
+                ui.parts[k].kind == .choice
+                    and ui.parts[k].is_chosen
+                    and ui.text_of(ui.parts[k].name) == name
+                    and around_of(&ui, k, .form) == form
+              })
+          if is_twice { tell(fault = .two_chosen, part = i) }
+        }
+        if part.kind == .pick {
+          var chosen: u32 = 0
+          for k in i + 1..min(part.end, N) { if ui.parts[k].is_chosen { wrap(chosen += 1) } }
+          if chosen > 1 { tell(fault = .two_chosen, part = i) }
+        }
+        if part.kind == .range {
+          let value = Texts.parse_i128(text = text) else -(1 << 40)
+          if part.least >= part.most or value < part.least or value > part.most {
+            tell(fault = .not_in_range, part = i)
+          } else if (i64(clamp(value, -(1 << 32), 1 << 32)) - part.least) % i64(max(part.step, 1)) != 0 {
+            tell(fault = .not_in_range, part = i)
+          }
+        }
+        if part.kind == .field and part.entry == .number and text != "" and Texts.parse_fixed64(text = text) == none {
+          tell(fault = .not_a_number, part = i)
+        }
+      }
+      label {
+        var many: u32 = 0
+        for k in i + 1..min(part.end, N) { if is_entered(ui.parts[k].kind) { wrap(many += 1) } }
+        let has_slot = any(for k in i + 1..min(part.end, N) { ui.parts[k].kind == .slot })
+        if many > 1 or (many == 0 and not has_slot) { tell(fault = .not_one_field, part = i) }
+      }
+      progress, dialog, log {
+        if label == "" { tell(fault = .no_name, part = i) }
+        if part.kind == .progress and (part.size.y == 0 or part.size.x > part.size.y) {
+          tell(fault = .not_a_share, part = i)
+        }
+      }
+      image {
+        if part.size.x == 0 or part.size.y == 0 { tell(fault = .no_size, part = i) }
+        if part.link.bytes == 0 { tell(fault = .no_picture, part = i) }
+        if not HtmlTexts.is_safe(ui.text_of(part.link)) { tell(fault = .unsafe_link, part = i) }
+      }
+      heading {
+        if text == "" { tell(fault = .no_name, part = i) }
+        if part.level == 1 { firsts = min(firsts + 1, 2) }
+        if part.level > level + 1 and (level > 0 or not is_part) { tell(fault = .passed_over_heading, part = i) }
+        level = part.level
+      }
+      main { mains = min(mains + 1, 2) }
+      item {
+        if parent.kind != .list and parent.kind != .steps { tell(fault = .no_list, part = i) }
+      }
+      option { if parent.kind != .pick { tell(fault = .no_pick, part = i) } }
+      summary { if parent.kind != .details or i != up.at + 1 { tell(fault = .no_summary, part = i) } }
+      details {
+        if s.flow != .stack { tell(fault = .details_in_a_row, part = i) }
+        if i + 1 >= part.end or ui.parts[(i + 1) % N].kind != .summary { tell(fault = .no_summary, part = i) }
+      }
+      words {
+        if parent.kind != .passage and parent.kind != .label { tell(fault = .words_apart, part = i) }
+        let joins = i > up.at + 1 and i > 0 and ui.parts[(i - 1) % N].kind == .words
+        if text == "" or joins { tell(fault = .words_together, part = i) }
+      }
+      else { }
+    }
+    // Items and options have their own faults for this.
+    if i > 0 and part.kind != .item and part.kind != .option and parent.kind != .pick {
+      let is_twice = part.kind == .form and around_of(&ui, i, .form) != nowhere
+      if is_twice or not Parts.holds(parent.kind, part.kind) { tell(fault = .misplaced, part = i) }
+    }
+    if part.is_first and around_of(&ui, i, .dialog) == nowhere {
+      if first != none { tell(fault = .two_first, part = i) }
+      first = i
+    }
+    if part.key != 0 {
+      var k = part.end
+      while k < min(parent.end, N) bound Parts.most_nodes {
+        if ui.parts[k].key == part.key { tell(fault = .same_key, part = k) }
+        k = max(ui.parts[k].end, k + 1)
+      }
+    }
+    if parent.kind == .pick and i > 0 and part.kind != .option { tell(fault = .no_pick, part = i) }
+    if part.kind == .pick and part.has_class and steps_of(s.padding.right) < arrow {
+      tell(fault = .under_the_arrow, part = i)
+    }
+    if s.own_down != none and parent_style.flow != .layers { tell(fault = .down_in_no_layers, part = i) }
+    if (parent.kind == .list or parent.kind == .steps) and i > 0 and part.kind != .item {
+      tell(fault = .not_an_item, part = i)
+    }
+    let blanks = s.blanks else up.blanks
+    if part.kind != .area and blanks == .joined {
+      if any(for c in text { c == '\n' }) { tell(fault = .line_break, part = i) }
+    }
+    if part.has_event and not is_live { tell(fault = .nobody_hears, part = i) }
+    let holds_text = parent.kind == .passage or (parent.kind == .label and parent_style.flow == .stack)
+    let is_block = parent_style.flow != .stack
+    if i > 0 and not holds_text and not is_block and is_inline(part.kind) { tell(fault = .inline_in_a_stack, part = i) }
+    if (s.flow == .stack or s.flow == .layers) and s.gap != .px(0) { tell(fault = .gap_in_a_stack, part = i) }
+    if s.wraps and s.flow != .row { tell(fault = .wraps_in_a_column, part = i) }
+    // ---- The style of its text
+    var worn = up
+    worn.blanks = blanks
+    worn.color = s.color else up.color
+    if s.background != .clear { worn.behind = s.background }
+    if let size = s.size {
+      worn.size = match size { px(n) { n } rem(n) { min(n * Styles.text_size, 100000) } else { up.size } }
+    }
+    if let weight = s.weight { worn.weight = u16(weight) }
+    if text != "" or part.hint.bytes != 0 {
+      let least: u32 = if worn.size >= 24 or (worn.size >= 18.66 and worn.weight >= 700) then 300 else 450
+      var is_plain = true
+      for look in stack([none, s.hover, s.pressed, s.chosen]) {
+        if look == none and not is_plain { continue }
+        is_plain = false
+        let color = if let l = look then (l.color else worn.color) else worn.color
+        let behind = if let l = look then (l.background else worn.behind) else worn.behind
+        for by_night in stack([false, true]) {
+          if Styles.is_night(theme, by_night) != by_night { continue }
+          let is = contrast(theme, color, behind, by_night)
+          if is < least { tell(fault = .low_contrast(Contrast(is = is, least = least, by_night = by_night)), part = i) }
+        }
+      }
+    }
+    if part.end > i + 1 and depth < Parts.deepest {
+      depth += 1
+      worn.past = part.end
+      worn.at = i
+      around[depth] = worn
+    }
+  }
+  if ui.key_count > 0 and not is_live { tell(fault = .nobody_hears, part = ui.keys[0].part) }
+  if is_part { return }
+  if firsts > 1 or (firsts == 0 and level > 0) { tell(fault = .no_first_heading, part = 0) }
+  if mains != 1 { tell(fault = .no_main, part = 0) }
+}
+
+// The space that a pick reserves for its arrow, in pixels, the same as in [StyleSheets] and [Drawings].
+const arrow: fixed64 = 24
+positional fn steps_of(by: Styles.Length) -> fixed64 {
+  return match by { px(n) { n } rem(n) { min(n, 1000) * Styles.text_size } else { arrow } }
+}
+
+positional fn is_inline(kind: Parts.Kind) -> bool {
+  return match kind {
+    label, text, strong, emphasis, code, link, button, field, area, check, choice, progress, pick, range, file { true }
+    else { false }
+  }
+}
+
+positional fn is_entered(kind: Parts.Kind) -> bool {
+  return match kind { field, area, check, choice, pick, range, file { true } else { false } }
+}
+
+// Returns the index of the innermost ancestor of a kind, or [nowhere].
+const nowhere: u32 = greatest(u32)
+positional fn around_of(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32,
+  kind: Parts.Kind,
+) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  var found = nowhere
+  for k in 0..min(i, N) { if ui.parts[k].kind == kind and ui.parts[k].end > i { found = k } }
+  return found
+}
+
+// Returns whether an ancestor of a part is a label with words.
+positional fn is_labelled(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  for k in 0..i {
+    if ui.parts[k].kind != .label or ui.parts[k].end <= i { continue }
+    for w in k + 1..u32(min(ui.parts[k].end, N)) {
+      let kind = ui.parts[w].kind
+      if (kind == .words or kind == .text or kind == .strong or kind == .emphasis) and ui.parts[w].text.bytes != 0 {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/// Returns the contrast ratio of two paints as defined by WCAG 2, in hundredths from 100 to 2100.
+export positional fn contrast(theme: Styles.Theme, a: Styles.Paint, b: Styles.Paint, by_night: bool) -> u32 {
+  let one = brightness(theme, a, by_night)
+  let two = brightness(theme, b, by_night)
+  let ratio = (max(one, two) + 0.05) / (min(one, two) + 0.05)
+  return clamp(floor(ratio * 100))
+}
+positional fn brightness(theme: Styles.Theme, paint: Styles.Paint, by_night: bool) -> fixed64 in 0..=1 {
+  let shade = Styles.shade_of(theme = theme, paint = paint) else { return 0 }
+  let n = if by_night then shade.dark else shade.light
+  let red = light(n >> 16)
+  let green = light((n >> 8) & 255)
+  let blue = light(n & 255)
+  return clamp(red * 0.2126 + green * 0.7152 + blue * 0.0722)
+}
+// Converts an sRGB value from 0 to 255 to linear light. The polynomial is within 0.001 of the exact curve.
+positional fn light(n: u32) -> fixed64 {
+  let c = fixed64(min(n, 255)) / 255
+  if c <= 0.04045 { return c / 12.92 }
+  return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
+}
+
+example {
+  steps_of(.px(7)) == 7 and steps_of(.rem(2)) == 2 * Styles.text_size
+  steps_of(.percent(9)) == 24
+  is_inline(.link) and not is_inline(.group) and is_entered(.pick) and not is_entered(.button)
+  light(0) == 0 and light(255) >= 0.999 and light(255) <= 1.001 and light(10) > 0.003 and light(10) < 0.0031
+  light(300) == light(255)
+}
+
+example {
+  let theme = Styles.Theme()
+  // Black on white is 21 to 1, and a paint on itself 1 to 1.
+  contrast(theme, .rgb(0), .rgb(0xFFFFFF), false) == contrast(theme, .rgb(0xFFFFFF), .rgb(0), true)
+  contrast(theme, .rgb(0x123456), .rgb(0x123456), false) == 100
+  contrast(theme, .rgb(0), .rgb(0xFFFFFF), false) <= 2101 and contrast(theme, .rgb(0), .rgb(0xFF0000), false) == 525
+  contrast(theme, .rgb(0), .rgb(0xFFFFFF), false) >= 2090
+  let gray = contrast(theme, .rgb(0x767676), .rgb(0xFFFFFF), false)
+  gray >= 445 and gray <= 462
+  contrast(theme, .text, .page, false) > 700 and contrast(theme, .text, .page, true) > 700
+}
+
+enum Class: u8 { page = 0 faint = 1 }
+
+// Returns the faults of an interface as a set of bits.
+positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 {
+  var found: u32 = 0
+  check(
+    ui = &ui,
+    style = (class) { if class == .faint then Styles.Style(color = .rgb(0xDDDDDD)) else Styles.Style(flow = .column) },
+    theme = Styles.Theme(),
+    is_live = is_live,
+    is_part = false,
+    tell = (fault, _) {
+      found = found | match fault {
+            no_name { 1 }
+            no_label { 2 }
+            no_first_heading { 4 }
+            passed_over_heading { 8 }
+            no_main { 16 }
+            unsafe_link { 32 }
+            nobody_hears { 64 }
+            low_contrast { 128 }
+            no_list { 256 }
+            no_pick { 512 }
+            else { 1 << 31 }
+          }
+    },
+  )
+  return found
+}
+
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  ui.main(.page, () {
+    ui.heading(none, 1, "Books")
+    ui.field(none, true, Parts.Field(label = "Find"))
+  })
+  faults(&ui, true) == 0 and faults(&ui, false) == 64
+  ui.clear()
+  ui.group(.page, () {
+    ui.heading(none, 3, "Books")
+    ui.option("one", "", false)
+    ui.field(none, true, Parts.Field())
+    ui.button(none, "", true)
+    ui.link(none, "Here", "javascript:run()", false)
+    ui.paragraph(.faint, "Read this")
+    ui.item(none, 1, () { })
+  })
+  faults(&ui, true) == 1 | 2 | 4 | 8 | 16 | 32 | 128 | 256 | 512
+}
+
+// Returns how many times a view has the expected fault, or 100 if it has any other.
+fn wrong(view: fn(ui: &Parts.Ui(Class, bool, 16, 256)), is: fn(fault: Fault) -> bool) -> u32 {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  ui.main(none, () { ui.group(.page, () { view(ui = &ui) }) })
+  var found: u32 = 0
+  check(
+    ui = &ui,
+    style = (_) { Styles.Style(flow = .column) },
+    theme = Styles.Theme(),
+    is_live = true,
+    is_part = true,
+    tell = (fault, _) { found = if is(fault = fault) and found < 100 then found + 1 else 100 },
+  )
+  return found
+}
+
+example {
+  let field = Parts.Field(label = "A")
+  wrong(view = (ui) { ui.label(none, () { ui.words("A") }) }, is = (f) { f == .not_one_field }) == 1
+  wrong(
+    view = (ui) {
+      ui.label(none, () {
+        ui.words("A")
+        ui.field(none, true, field)
+        ui.field(none, true, field)
+      })
+    },
+    is = (f) { f == .not_one_field },
+  ) == 1
+  wrong(view = (ui) { ui.passage(none, () { ui.group(none, () { }) }) }, is = (f) { f == .misplaced }) == 1
+  wrong(view = (ui) { ui.send(none, "Go") }, is = (f) { f == .no_form }) == 1
+  wrong(view = (ui) { for one in stack(["a", "a", ""]) { ui.place(none, one) } }, is = (f) { f == .no_place }) == 2
+  wrong(view = (ui) { ui.image(none, "a.png", "A", 0, 9) }, is = (f) { f == .no_size }) == 1
+  wrong(view = (ui) { ui.heading(none, 1, "") }, is = (f) { f == .no_name }) == 1
+  wrong(
+    view = (ui) { ui.range(none, true, Parts.Range(value = 7, step = 5, label = "A")) },
+    is = (f) { f == .not_in_range },
+  ) == 1
+  wrong(
+    view = (ui) { ui.field(none, true, Parts.Field(value = "x", entry = .number, label = "A")) },
+    is = (f) { f == .not_a_number },
+  ) == 1
+  wrong(
+    view = (ui) {
+      for _ in 0..2 { ui.field(none, true, Parts.Field(label = "A", is_first = true)) }
+    },
+    is = (f) { f == .two_first },
+  ) == 1
+  wrong(
+    view = (ui) { ui.pick(none, true, "", "A", () { for one in stack(["a", "b"]) { ui.option(one, "", true) } }) },
+    is = (f) { f == .two_chosen },
+  ) == 1
+}

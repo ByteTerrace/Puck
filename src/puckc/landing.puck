@@ -470,6 +470,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     programs { other_programs(&m, &of, &t) }
     states { LandingTrials.every_state(&m, &of, &t) }
     pages { LandingTrials.page_played(&m, &of, &t) }
+    visits { LandingTrials.page_visited(&m, &of, &t) }
     lanes { LandingWorlds.loops_counted(&m, &of, &t) }
   }
 }

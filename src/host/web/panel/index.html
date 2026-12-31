@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Puck</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body class="page">
+  <main class="shown">
+    <div class="whole" id="world"></div>
+  </main>
+  <aside class="side">
+    <div class="bar">
+      <select class="picker" aria-label="World"></select>
+      <select class="picker" aria-label="File"></select>
+      <button class="control" type="button" title="Takes the edits that the messages suggest">Fix</button>
+      <button class="control" type="button" title="Begins the world again, without its save">Begin again</button>
+      <span class="frames"></span>
+    </div>
+    <textarea class="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Source"></textarea>
+    <div class="foot">
+      <div class="log" role="log" tabindex="0" aria-label="What the programs say"></div>
+      <input class="command" type="text" placeholder="puckc: check worlds/pinball, ask Lists, explain T011, format worlds, run worlds/slice --ticks 600" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="A command of puckc">
+    </div>
+  </aside>
+</body>
+</html>

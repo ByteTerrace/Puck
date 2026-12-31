@@ -1,0 +1,18 @@
+/// The tree alone exceeds the stack of the page writer. The layout of the paragraphs needs another large block.
+module Many
+import HtmlTexts
+import Parts
+import Styles
+
+export const page = HtmlTexts.Document(title = "Many", language = "en")
+export enum Class: u8 { page = 0 }
+export const styles: [Styles.Style; Class] = [page = Styles.Style(flow = .column)]
+
+export fn view(ui: &Parts.Ui(Class, bool, 16384, 1048576)) {
+  ui.page(.page, () {
+    ui.main(.page, () {
+      ui.heading(none, 1, "Many")
+      for _ in 0..600 { ui.paragraph(none, "a") }
+    })
+  })
+}

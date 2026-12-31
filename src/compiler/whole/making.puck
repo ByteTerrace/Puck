@@ -1313,6 +1313,15 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
     let found: [u8] = if name == start then "entry" else name
     if is_shown { h.room.push(&exports, WebTarget.Export(name = found, symbol = f.name)) }
   }
+  // Many a function has gone into the only one that called it, and nothing calls it any more.
+  let roots = stack(Lists.List(u32))
+  for one in exports.used() { h.room.push(&roots, one.symbol) }
+  h.is_again = h.again.arena.open(by = &by, first = first_bytes)
+  if not h.is_again { return refuse(&h, no_memory) }
+  h.again.arena.count_as(u32(Purposes.Purpose.making))
+  h.again.room.open(&h.again.arena.source)
+  h.again.rows.open(&h.kept.source)
+  if not Merged.keep_shared(&h.again, &m, roots.used(), false) { return refuse(&h, no_memory) }
   let made = stack(WebTarget.Made)
   let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
       and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)

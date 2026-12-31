@@ -1,0 +1,512 @@
+/// The metrics of a font as a table of numbers: which glyph a scalar has, how far a glyph advances, where its ink and
+/// its cell lie, and how much two glyphs are kerned.
+///
+/// A table is `[u32]` without views, so it can lie in a constant or in the state of a world, and a tick and a shader
+/// can read it. It says its own format, and nothing is asked of its words as they are: a check goes over all of them
+/// once and gives a [Font], the numbers of the whole font. A [Font] is numbers alone. A table that is part of a program
+/// is checked while it is compiled:
+///
+///     export const font: Fonts.Font = Fonts.sealed(words = metrics)
+///
+/// Words that are loaded are checked once, where they are loaded, by [checked]. Every question takes the words and
+/// their [Font]. Other words than the checked ones, or words that are changed behind the check, give other answers or
+/// `none`, and no load reads outside them.
+///
+/// Lengths are in units of the font, of which [Font.units] make an em, and y goes up: the ascent is above the baseline,
+/// where y is 0, and a descent below it is negative. The cells of the ink are measured in texels, of which
+/// [Font.texels] make an em.
+///
+/// The words are, in this order: the [head_words] of the head, [range_words] for each range of scalars, [glyph_words]
+/// for each glyph, and the kerning.
+module Fonts
+import SplitMix64
+
+// The head has one word for each: [mark], units, texels, band, ascent, descent, line step, cap height, x height, the
+// position and the thickness of the underline, how many ranges, glyphs, left classes and right classes, and 0. A signed
+// number is an `i32` in two's complement.
+//
+// A range has its first scalar, its last one and the glyph of its first. A row of a glyph is, with the lower half of a
+// word first: the advance in 16 bits, the wide and the high of the cell in 8 each; the ink left and right; the cell left
+// and bottom; the first word of its ink; its class as the left and as the right glyph of a pair.
+//
+// The kerning has an `i16` for each pair of a left and a right class, two to a word with the even one in the lower half,
+// the right class counting fastest.
+
+/// The first word of a table.
+export const mark: u32 = 0x746E6F66
+/// How many words the head of a table has.
+export const head_words: u32 = 16
+/// How many words a range of scalars takes.
+export const range_words: u32 = 3
+/// How many words the row of a glyph takes.
+export const glyph_words: u32 = 5
+
+/// The greatest number of 16 bits, which bounds the sizes and the counts of a font.
+export const most: u32 = 65535
+/// The least and the greatest of the signed metrics of a font.
+export const least_metric: i32 = -32768
+export const greatest_metric: i32 = 32767
+
+// The first number behind those of the scalars.
+const scalar_end: u32 = 0x110000
+
+// Past every word that a table of the greatest counts has.
+const past_rows: u64 = 1 << 38
+const past_words: u64 = 1 << 40
+
+// How many bits the lower half of a word has.
+const half: u32 = 16
+
+/// What a check found in the head of a table. [checked] and [sealed] make it, so put none together by hand.
+export struct Font {
+  units: u32 in 1..=most                 /// Units of the font to an em.
+  texels: u32 in 1..=most                /// Texels of the ink to an em.
+  band: u32 in 0..=most                  /// How many texels of distance lie around the ink of a cell.
+  ascent: i32 in least_metric..=greatest_metric
+  descent: i32 in least_metric..=greatest_metric
+  line: u32 in 0..=most                  /// From one baseline down to the next.
+  cap_height: i32 in least_metric..=greatest_metric
+  x_height: i32 in least_metric..=greatest_metric
+  underline_at: i32 in least_metric..=greatest_metric
+  underline_size: u32 in 0..=most
+  ranges: u32 in 0..=scalar_end         /// How many ranges of scalars there are.
+  glyphs: u32 in 1..=most                /// How many glyphs there are. Glyph 0 stands for what the font lacks.
+  left_classes: u32 in 1..=most
+  right_classes: u32 in 1..=most
+}
+
+/// What a check says of the words of a table: the [Font], or where they are not well formed.
+export enum Checked {
+  font(Font)
+  /// The head: a table of fewer than [head_words] words, another first word, a number of the head outside its range, or
+  /// a last word that is not 0.
+  head
+  /// The table is not as long as the counts of its head say.
+  size
+  /// This range, counted from 0: it begins behind its end, ends past the scalars, does not begin behind the range
+  /// before it, or names a glyph that there is not.
+  range(u32)
+  /// The row of this glyph: its ink ends left of where it begins, or it has a class that there is not.
+  glyph(u32)
+}
+
+/// The row of a glyph.
+export struct Glyph {
+  advance: u16           /// How far the pen goes, in units.
+  ink_left: i16          /// Where the ink begins and ends, in units from the pen. Equal for a glyph without ink.
+  ink_right: i16
+  cell_left: i16         /// The left and the bottom edge of the cell of ink, in texels from the pen.
+  cell_bottom: i16
+  wide: u8               /// How many texels the cell is wide and high.
+  high: u8
+  ink: u32               /// The first word of the cell in the table of the ink.
+  left_class: u16        /// The class for the kerning with the glyph behind.
+  right_class: u16       /// The class for the kerning with the glyph in front.
+}
+
+/// Returns the [Font] of the table that [words] are, or where they are not one. It takes one pass over the ranges and
+/// the rows, so make it once, where the words are loaded. It takes no memory. For words that are part of the program
+/// see [sealed].
+///
+/// It cannot tell a table from another one that is well formed, and it does not see the table of the ink.
+export fn checked(words: [u32]) -> Checked {
+  if length(words) < head_words or words[0] != mark or words[15] != 0 { return .head }
+  let units = words[1]
+  let texels = words[2]
+  let band = words[3]
+  let ascent: i32 = wrap(words[4])
+  let descent: i32 = wrap(words[5])
+  let line = words[6]
+  let cap_height: i32 = wrap(words[7])
+  let x_height: i32 = wrap(words[8])
+  let underline_at: i32 = wrap(words[9])
+  let underline_size = words[10]
+  let ranges = words[11]
+  let glyphs = words[12]
+  let left_classes = words[13]
+  let right_classes = words[14]
+  if units == 0 or units > most or texels == 0 or texels > most or band > most or line > most { return .head }
+  if ascent < least_metric or ascent > greatest_metric or descent < least_metric or descent > greatest_metric {
+    return .head
+  }
+  if cap_height < least_metric or cap_height > greatest_metric { return .head }
+  if x_height < least_metric or x_height > greatest_metric { return .head }
+  if underline_at < least_metric or underline_at > greatest_metric or underline_size > most { return .head }
+  if ranges > scalar_end or glyphs == 0 or glyphs > most { return .head }
+  if left_classes == 0 or left_classes > most or right_classes == 0 or right_classes > most { return .head }
+  let font = Font(
+    units = units,
+    texels = texels,
+    band = band,
+    ascent = ascent,
+    descent = descent,
+    line = line,
+    cap_height = cap_height,
+    x_height = x_height,
+    underline_at = underline_at,
+    underline_size = underline_size,
+    ranges = ranges,
+    glyphs = glyphs,
+    left_classes = left_classes,
+    right_classes = right_classes,
+  )
+  let pairs = u64(left_classes) * right_classes
+  if length(words) != kerning_at(font) + (pairs + 1) / 2 { return .size }
+  var end: u32 = 0               // The first scalar that the next range may begin at.
+  for r in 0..ranges bound greatest(u32) {
+    let base = range_at(r)
+    let first = word(words, base)
+    let last = word(words, base + 1)
+    let glyph = word(words, base + 2)
+    if first < end or last < first or last >= scalar_end { return .range(r) }
+    if u64(glyph) + (last - first) >= glyphs { return .range(r) }
+    end = last + 1
+  }
+  for g in 0..glyphs bound most {
+    let row = row_of(words, font, g)
+    if row.ink_left > row.ink_right or row.left_class >= left_classes or row.right_class >= right_classes {
+      return .glyph(g)
+    }
+  }
+  return .font(font)
+}
+
+/// Returns the [Font] of the table that [words] are, which have to be one: it is for the value of a constant, whose
+/// words are part of the program. A table that is not well formed does not compile, and the message says which part is
+/// wrong. While a program runs the same is a fault, so ask [checked] of words that are loaded.
+export fn sealed(words: [u32]) -> Font {
+  match checked(words = words) {
+    font(f) { return f }
+    head { fault("the head of the font table is not that of one") }
+    size { fault("the font table is not as long as its counts say") }
+    range(_) { fault("a range of the font table is out of order or names a glyph that is not there") }
+    glyph(_) { fault("a row of the font table has its ink backwards or a class that is not there") }
+  }
+}
+
+/// Returns the glyph that the font has for a scalar, or `none` if it has none. It halves the ranges, so it asks about
+/// one more range each time their number doubles.
+export fn glyph_of(words: [u32], font: Font, scalar: u32) -> u32? {
+  var low: u32 = 0
+  var high = font.ranges
+  while low < high bound bits(u32) {
+    let middle = low + (high - low) / 2
+    if word(words, range_at(middle)) <= scalar { low = middle + 1 } else { high = middle }
+  }
+  if low == 0 { return none }
+  let base = range_at(low - 1)
+  if scalar > word(words, base + 1) { return none }
+  let glyph: u32 = word(words, base + 2) + (scalar - word(words, base)) else { return none }
+  if glyph >= font.glyphs { return none }
+  return glyph
+}
+
+/// Returns the row of the glyph [at], or `none` if the font has not so many. It takes five loads.
+export fn glyph(words: [u32], font: Font, at: u32) -> Glyph? {
+  if at >= font.glyphs { return none }
+  return row_of(words, font, at)
+}
+
+/// Returns by how many units the glyph [right] moves toward or away from the glyph [left] in front of it: less than 0
+/// brings them together. It is 0 for a pair that is not kerned, and `none` if the font has not so many glyphs. It takes
+/// three loads.
+export fn kerning(words: [u32], font: Font, left: u32, right: u32) -> i32? {
+  if left >= font.glyphs or right >= font.glyphs { return none }
+  let first = word(words, rows_at(font) + u64(left) * glyph_words + 4) & u32(most)
+  let second = word(words, rows_at(font) + u64(right) * glyph_words + 4) >> half
+  if first >= font.left_classes or second >= font.right_classes { return none }
+  let entry = u64(first) * font.right_classes + second
+  let both = word(words, kerning_at(font) + entry / 2)
+  let one: i16 = wrap(if entry % 2 == 0 then both else both >> half)
+  return one
+}
+
+// The word [index] of a table, or 0 behind its end.
+positional fn word(words: [u32], index: u64) -> u32 { return words[index] else 0 }
+
+positional fn range_at(range: u32) -> u64 in 0..past_rows { return head_words + u64(range) * range_words }
+
+positional fn rows_at(font: Font) -> u64 in 0..past_rows { return range_at(font.ranges) }
+
+positional fn kerning_at(font: Font) -> u64 in 0..past_words { return rows_at(font) + u64(font.glyphs) * glyph_words }
+
+// The row of the glyph [at], which the font has.
+positional fn row_of(words: [u32], font: Font, at: u32) -> Glyph {
+  let base = rows_at(font) + u64(at) * glyph_words
+  let size = word(words, base)
+  let ink = word(words, base + 1)
+  let cell = word(words, base + 2)
+  let classes = word(words, base + 4)
+  return Glyph(
+    advance = wrap(size),
+    ink_left = wrap(ink),
+    ink_right = wrap(ink >> half),
+    cell_left = wrap(cell),
+    cell_bottom = wrap(cell >> half),
+    wide = wrap(size >> half),
+    high = wrap(size >> (half + bits(u8))),
+    ink = word(words, base + 3),
+    left_class = wrap(classes),
+    right_class = wrap(classes >> half),
+  )
+}
+
+// A table with two ranges, of 'A' to 'B' and of 'a', three glyphs and two classes on each side.
+const tried: [u32] = [
+  // The head.
+  mark, 1000, 32, 4, 800, 0xFFFFFF38, 1200, 700, 500, 0xFFFFFF9C, 50, 2, 3, 2, 2, 0,
+  // The ranges.
+  'A', 'B', 1, 'a', 'a', 2,
+  // Glyph 0: it advances 600 and has no ink and no cell.
+  600, 0, 0, 0, 0,
+  // Glyph 1: 500, a cell of 9 by 11 at (-2, -3), ink from -10 to 480, word 7, classes 1 and 0.
+  0x0B0901F4, 0x01E0FFF6, 0xFFFDFFFE, 7, 1,
+  // Glyph 2: 700, ink from 0 to 20, word 9, classes 0 and 1.
+  700, 0x00140000, 0, 9, 0x00010000,
+  // The kerning of the classes (0, 0), (0, 1), (1, 0) and (1, 1): -1, -2, -3 and -30.
+  0xFFFEFFFF, 0xFFE2FFFD
+]
+
+example {
+  let words = stack([u32; length(tried)])
+  for i in 0..length(tried) { words[i] = tried[i] }
+  sealed(words = words) == Font(
+        units = 1000,
+        texels = 32,
+        band = 4,
+        ascent = 800,
+        descent = -200,
+        line = 1200,
+        cap_height = 700,
+        x_height = 500,
+        underline_at = -100,
+        underline_size = 50,
+        ranges = 2,
+        glyphs = 3,
+        left_classes = 2,
+        right_classes = 2,
+      )
+  let font = sealed(words = words)
+  (glyph_of(words = words, font = font, scalar = 'A') else 9) == 1
+  (glyph_of(words = words, font = font, scalar = 'B') else 9) == 2
+  (glyph_of(words = words, font = font, scalar = 'a') else 9) == 2
+  glyph_of(words = words, font = font, scalar = '@') == none
+  glyph_of(words = words, font = font, scalar = 'C') == none
+  glyph_of(words = words, font = font, scalar = 'b') == none
+  glyph(words = words, font = font, at = 1) == Glyph(
+        advance = 500,
+        ink_left = -10,
+        ink_right = 480,
+        cell_left = -2,
+        cell_bottom = -3,
+        wide = 9,
+        high = 11,
+        ink = 7,
+        left_class = 1,
+        right_class = 0,
+      )
+  glyph(words = words, font = font, at = 0) == Glyph(
+        advance = 600,
+        ink_left = 0,
+        ink_right = 0,
+        cell_left = 0,
+        cell_bottom = 0,
+        wide = 0,
+        high = 0,
+        ink = 0,
+        left_class = 0,
+        right_class = 0,
+      )
+  glyph(words = words, font = font, at = 2) == Glyph(
+        advance = 700,
+        ink_left = 0,
+        ink_right = 20,
+        cell_left = 0,
+        cell_bottom = 0,
+        wide = 0,
+        high = 0,
+        ink = 9,
+        left_class = 0,
+        right_class = 1,
+      )
+  glyph(words = words, font = font, at = 3) == none
+  // Each of the four entries: the glyph in front gives the left class and the one behind the right class.
+  (kerning(words = words, font = font, left = 0, right = 0) else 9) == -1
+  (kerning(words = words, font = font, left = 0, right = 2) else 9) == -2
+  (kerning(words = words, font = font, left = 1, right = 1) else 9) == -3
+  (kerning(words = words, font = font, left = 1, right = 2) else 9) == -30
+  kerning(words = words, font = font, left = 3, right = 0) == none
+  kerning(words = words, font = font, left = 0, right = 3) == none
+}
+
+// Words that were changed behind the check: a range that names a glyph past the last, and a class past the last.
+example {
+  let words = stack([u32; length(tried)])
+  for i in 0..length(tried) { words[i] = tried[i] }
+  let font = sealed(words = words)
+  words[21] = 3
+  glyph_of(words = words, font = font, scalar = 'a') == none
+  words[31] = 2
+  kerning(words = words, font = font, left = 1, right = 0) == none
+  words[36] = 0x00020000
+  kerning(words = words, font = font, left = 0, right = 2) == none
+}
+
+// What a check says of [tried] with one word changed.
+fn changed(at: u32, to: u32) -> Checked {
+  let words = stack([u32; length(tried)])
+  for i in 0..length(tried) { words[i] = if i == at then to else tried[i] }
+  return checked(words = words)
+}
+
+// Each kind of damage at its edge: the last number that is taken, and the first that is not.
+example {
+  changed(at = 0, to = 0) == .head
+  changed(at = 15, to = 1) == .head
+  changed(at = 1, to = 0) == .head
+  changed(at = 1, to = 1) != .head
+  changed(at = 1, to = most + 1) == .head
+  changed(at = 2, to = 0) == .head
+  changed(at = 2, to = most + 1) == .head
+  changed(at = 3, to = most + 1) == .head
+  changed(at = 6, to = most + 1) == .head
+  changed(at = 10, to = most + 1) == .head
+  let signed = stack([4u32, 5, 7, 8, 9])
+  for at in signed {
+    changed(at = at, to = wrap(u32(greatest_metric + 1))) == .head
+    changed(at = at, to = wrap(u32(least_metric - 1))) == .head
+  }
+  changed(at = 12, to = 0) == .head
+  changed(at = 13, to = 0) == .head
+  changed(at = 14, to = 0) == .head
+  changed(at = 11, to = 3) == .size
+  changed(at = 12, to = 4) == .size
+  changed(at = 13, to = 4) == .size
+  changed(at = 17, to = 'A' - 1) == .range(0)
+  changed(at = 17, to = scalar_end) == .range(0)
+  changed(at = 18, to = 2) == .range(0)
+  changed(at = 19, to = 'B') == .range(1)
+  changed(at = 21, to = 3) == .range(1)
+  changed(at = 28, to = 481 | (480 << 16)) == .glyph(1)
+  changed(at = 31, to = 2) == .glyph(1)
+  changed(at = 36, to = 2 << 16) == .glyph(2)
+  changed(at = 23, to = 1) == .glyph(0)
+}
+
+// The last number that is taken at each edge of the head: the check goes on past it.
+example {
+  for at in 1u32..=3 { changed(at = at, to = most) != .head }
+  changed(at = 2, to = 1) != .head
+  changed(at = 3, to = 0) != .head
+  changed(at = 6, to = most) != .head
+  changed(at = 6, to = 0) != .head
+  changed(at = 10, to = most) != .head
+  let signed = stack([4u32, 5, 7, 8, 9])
+  for at in signed {
+    changed(at = at, to = wrap(u32(greatest_metric))) != .head
+    changed(at = at, to = wrap(u32(least_metric))) != .head
+  }
+  changed(at = 11, to = scalar_end) == .size
+  changed(at = 11, to = scalar_end + 1) == .head
+  changed(at = 12, to = 1) == .size
+  changed(at = 12, to = most) == .size
+  changed(at = 12, to = most + 1) == .head
+  for at in 13u32..=14 {
+    changed(at = at, to = most) == .size
+    changed(at = at, to = most + 1) == .head
+  }
+}
+
+// What a check says of [tried] with the second range, of one scalar, from [first] to [last].
+fn second_range(first: u32, last: u32) -> Checked {
+  let words = stack([u32; length(tried)])
+  for i in 0..length(tried) { words[i] = tried[i] }
+  words[19] = first
+  words[20] = last
+  return checked(words = words)
+}
+
+// A range may begin right behind the one before it and may end with the last scalar, and no further.
+example {
+  second_range(first = 'C', last = 'C') != .range(1)
+  second_range(first = 'B', last = 'B') == .range(1)
+  second_range(first = scalar_end - 1, last = scalar_end - 1) != .range(1)
+  second_range(first = scalar_end, last = scalar_end) == .range(1)
+}
+
+example {
+  let words = stack([u32; length(tried) + 1])
+  for i in 0..length(tried) { words[i] = tried[i] }
+  checked(words = words) == .size
+  checked(words = words[0..length(tried) - 1]) == .size
+  checked(words = words[0..head_words - 1]) == .head
+  checked(words = words[0..head_words]) == .size
+  checked(words = words[0..0]) == .head
+}
+
+// The glyph of a scalar by one range after the other.
+fn glyph_by_walking(words: [u32], font: Font, scalar: u32) -> u32? {
+  for r in 0..font.ranges bound greatest(u32) {
+    let base = range_at(r)
+    if scalar >= word(words, base) and scalar <= word(words, base + 1) {
+      let glyph: u32 = word(words, base + 2) + (scalar - word(words, base)) else { return none }
+      return glyph
+    }
+  }
+  return none
+}
+
+// Tables with drawn numbers in all their words, of which those that the check takes answer every question: a glyph for
+// a scalar is one that a row can be had of, every pair of glyphs has a kerning, and the halving finds what one range
+// after the other finds.
+property(
+  seed: u64,
+  ranges: u32 in 0..=5,
+  glyphs: u32 in 1..=4,
+  left: u32 in 1..=3,
+  right: u32 in 1..=3,
+  scalar: u32 in 0..64,
+) {
+  let words = stack([u32; 16 + 5 * 3 + 4 * 5 + 5])
+  let size = 16 + ranges * 3 + glyphs * 5 + (left * right + 1) / 2
+  for i in 0..length(words) { words[i] = wrap(u32(SplitMix64.at(seed = seed, index = i))) }
+  words[0] = mark
+  for i in 1..11 { words[i] = 1 + words[i] % 1000 }
+  words[11] = ranges
+  words[12] = glyphs
+  words[13] = left
+  words[14] = right
+  words[15] = 0
+  var from: u32 = 0
+  for r in 0..ranges {
+    let base = 16 + r * 3
+    let draw = SplitMix64.at(seed = seed, index = 100 + r)
+    from = from + u32(draw % 8) else { break }
+    let many = u32((draw >> 8) % u64(glyphs))
+    words[base] = from
+    words[base + 1] = wrap(from + many)
+    words[base + 2] = u32((draw >> 32) % u64(glyphs - many))
+    from = wrap(from + many + 1)
+  }
+  for g in 0..glyphs {
+    let base = 16 + ranges * 3 + g * 5
+    words[base + 1] = (words[base + 1] & 127) | 0x00800000
+    words[base + 4] = (words[base + 4] % left) | (((words[base + 4] >> 16) % right) << 16)
+  }
+  let table = words[0..size]
+  let found = checked(words = table)
+  match found {
+    font(f) {
+      let walked: u32? = glyph_by_walking(words = table, font = f, scalar = scalar)
+      if glyph_of(words = table, font = f, scalar = scalar) != walked { return false }
+      if let g = walked { if glyph(words = table, font = f, at = g) == none { return false } }
+      for a in 0..glyphs {
+        for b in 0..glyphs {
+          if kerning(words = table, font = f, left = a, right = b) == none { return false }
+        }
+      }
+      return true
+    }
+    else { return false }
+  }
+}

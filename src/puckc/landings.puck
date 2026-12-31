@@ -48,13 +48,14 @@ export enum Group: u8 {
   pages = 24
   lanes = 25
   web_check = 26
+  visits = 27
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
   .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check, .web_link,
   .web_compose, .systemtrials, .trials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs,
-  .scribble, .states, .pages, .lanes, .web_check
+  .scribble, .states, .pages, .lanes, .web_check, .visits
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
@@ -341,6 +342,16 @@ export const rows: [Row; Group] = [
     "lanes.txt",
     "how many of the loops of each run in lanes",
     "a program whose loops are not counted, or a loop that left the lanes"
+  ),
+  visits = (
+    "visits",
+    none,
+    4,
+    false,
+    "page with tests/pagevisits/caller and reader, visited in headless Chrome by tests/pagevisits/visits.mjs",
+    "",
+    "nothing: every check of the visit has to hold",
+    "any check of the visit fails, none holds, or no node or Chrome"
   )
 ]
 
