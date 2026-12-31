@@ -41,7 +41,8 @@ export positional fn limit(c: &Writing.Writer, node: u32, other: u32) -> Limit {
   if made.is_broken { return Limit(count = 1, is_there = true) }
   let r = &c.s.m.exacts
   let end = r.end(made.number)
-  if not made.is_there or not r.is_whole(made.number) or end.near() < 1 or end.near() > greatest(u32) {
+  let is_count = made.is_there and not Typing.has_parts(&c.s, made.type) and r.is_whole(made.number)
+  if not is_count or end.near() < 1 or end.near() > greatest(u32) {
     Rooms.no_bound(&c, node)
     return Limit(count = 1, is_there = true)
   }

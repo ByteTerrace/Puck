@@ -1,0 +1,94 @@
+// A count is a whole number of a type that has nothing between its whole numbers. A constant of `fixed64` or `unit64` is
+// none, also where its value has no part, and so is nothing that is made of one.
+module Named
+const n: fixed64 = 5
+fn made() -> u64 {
+  // says T001 placeholder "must be integers"
+  let a = stack([u64; n])
+  return length(a)
+}
+
+module Converted
+fn made() -> u64 {
+  // says T001 placeholder
+  let a = stack([u64; fixed64(5)])
+  return length(a)
+}
+
+module Quotient
+fn made() -> u64 {
+  // says T001 placeholder
+  let a = stack([u64; fixed64(5) / 2])
+  return length(a)
+}
+
+module Product
+const n: fixed64 = 5
+fn made() -> u64 {
+  // says T001 placeholder
+  let a = stack([u64; 2 * n])
+  return length(a)
+}
+
+module Least
+const n: fixed64 = 5
+fn made() -> u64 {
+  // says T001 placeholder
+  let a = stack([u64; min(n, 9)])
+  return length(a)
+}
+
+module Member
+// says T001 placeholder
+struct Row { all: [u64; fixed64(5) / 2] }
+
+module Held
+struct One { a: u32 = 0 }
+const n: fixed64 = 5
+// says T001 placeholder
+state { all: [One; ..=n] }
+
+module Buffer
+const n: fixed64 = 5
+// says T001 placeholder
+fn many(x: &[u8; n]) -> u64 { return length(x) }
+
+module Table
+// says T001 placeholder
+const t: [u8; fixed64(3)] = [1, 2, 3]
+
+module Turns
+fn halved(x: u64) -> u64 {
+  var k = x
+  // says R009 placeholder
+  while k > 0 bound fixed64(5) / 2 { k = k / 2 }
+  return k
+}
+
+module Whole
+const n: fixed64 = 5
+fn halved(x: u64) -> u64 {
+  var k = x
+  // says R009 placeholder
+  while k > 0 bound n { k = k / 2 }
+  return k
+}
+
+module Calls
+const n: fixed64 = 5
+// says R008 placeholder
+fn kept(x: u64) -> u64 bound n { return x }
+
+module Argument
+struct Grid { a: [u8; N] } where N in 1..=9
+const n: fixed64 = 5
+fn made() -> u64 {
+  // says T040 placeholder
+  let g = stack(Grid(n))
+  return length(g.a)
+}
+
+module Ends
+fn small(x: u32 in 0..=9) -> u32 { return x }
+// says T003
+fn within(x: u32 in 0..=fixed64(5) / 2) -> u32 { return small(x = x) }

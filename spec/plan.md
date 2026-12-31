@@ -290,7 +290,8 @@ A code table has what was made of one plan for one processor. Its digest is not 
                              u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, 0xFFFFFFFE/0
                                                                    platform, or 0xFFFFFFFD/0 split (CodeSlot.Split)
         u32 n code[n]      by block of the plan its code index, or 0xFFFFFFFF
-        u32 n frames       {u32 target, D program}, sorted by target: 1 SPIR-V, 2 WGSL
+        u32 n frames       {u32 target, D program}, sorted by target: 1 SPIR-V, 2 WGSL, 3 machine code
+                                                                   ([frame.md §4](frame.md#4-the-frame-program))
 ```
 
 The two levels of a processor stand in one table: the [ABI](abi.md#1-the-puck-abi) says what they are for x86-64, and

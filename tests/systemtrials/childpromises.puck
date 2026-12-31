@@ -212,15 +212,19 @@ positional fn try_run(r: &Promises.Run) {
     &r.why,
   )
   Promises.hold(&r, "one that is given nothing to read finds the end", quiet == Children.End(code = 4))
-  let from = Time.now()
+  let from = Time.timer()
   let stays = Children.Order(path = own(&r), output = .pipe)
   let is_none = Children.run(stays, ["--stays"], Children.Within(milliseconds = 300), &room, &said, &r.why) == none
-  let took = sat(Time.now() - from)
-  Promises.hold(&r, "one that takes too long is ended", is_none and Promises.was(&r, .late) and took < 5 * Time.second)
-  let before = Time.now()
+  let took = Time.timer().since(from)
+  Promises.hold(
+    &r,
+    "one that takes too long is ended",
+    is_none and Promises.was(&r, .late) and took.whole_seconds() < 5,
+  )
+  let before = Time.timer()
   let has_end = Children.run(stays, ["--chatters"], Children.Within(milliseconds = 300), &room, &said, &r.why) != none
-  let spent = sat(Time.now() - before)
-  Promises.hold(&r, "also while it talks", not has_end and Promises.was(&r, .late) and spent < 5 * Time.second)
+  let spent = Time.timer().since(before)
+  Promises.hold(&r, "also while it talks", not has_end and Promises.was(&r, .late) and spent.whole_seconds() < 5)
   let much = Children.Order(path = own(&r), output = .pipe)
   let is_less = Children.run(much, ["--much"], Children.Within(bytes = 1000), &room, &said, &r.why) == none
   Promises.hold(&r, "one that says too much is too", is_less and Promises.was(&r, .too_large))
@@ -391,12 +395,12 @@ positional fn try_trees(r: &Promises.Run) {
   Children.close(&beside)
 
   let said = stack(Lists.List(u8))
-  let from = Time.now()
+  let from = Time.timer()
   let code = run(&r, own(&r), ["--leaves", Promises.at(&r, "left")], "", &said)
   let left = heard_of(&r, "left")
-  let took = sat(Time.now() - from)
+  let took = Time.timer().since(from)
   Promises.hold(&r, "what a program leaves goes on", code == 0 and runs(left.process) and left.is_apart)
-  Promises.hold(&r, "and nobody waits for it", took < 20 * Time.second)
+  Promises.hold(&r, "and nobody waits for it", took.whole_seconds() < 20)
   Promises.hold(
     &r,
     "until somebody ends it by its number",
@@ -416,11 +420,11 @@ positional fn try_locks(r: &Promises.Run) {
   let one = stack(FileSystem.File)
   let other = stack(FileSystem.File)
   let is_mine = FileSystem.lock(&one, path, 0, &r.why)
-  let from = Time.now()
+  let from = Time.timer()
   let is_twice = FileSystem.lock(&other, path, 100, &r.why)
-  let took = sat(Time.now() - from)
+  let took = Time.timer().since(from)
   Promises.hold(&r, "a lock is for one", is_mine and not is_twice and Promises.was(&r, .held))
-  Promises.hold(&r, "and the next one waits as long as he wants", took >= 90000000)
+  Promises.hold(&r, "and the next one waits as long as he wants", took.whole_milliseconds() >= 90)
   let _ = FileSystem.close(&one, &r.why)
   let to = stack([u8; 16])
   let c = stack(Children.Child)
@@ -482,9 +486,9 @@ positional fn try_threads(r: &Promises.Run) {
     if is_started(&r, &c, ["--repeats"]) {
       Children.close_input(&c)
       let is_right = Children.ended(&c, 2000) == Children.End(code = 4)
-      let from = Time.now()
+      let from = Time.timer()
       let _ = Children.read(&c, stack([u8; 8]), &r.why)
-      if not is_right or sat(Time.now() - from) > 80000000 { late += 1 }
+      if not is_right or Time.timer().since(from).whole_milliseconds() >= 80 { late += 1 }
       Children.close(&c)
     } else {
       late += 1

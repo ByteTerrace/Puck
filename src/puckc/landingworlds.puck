@@ -7,13 +7,17 @@
 /// to 74 billion instructions lay within 0.03 percent of each other, but one of `shoal` was 0.28 percent above the
 /// others and some of `moon` 0.13.
 raw module LandingWorlds
+import Arenas
 import LandingRuns
 import Landings
 import Lists
+import LoopCounting
 import Paths
 import Sha256
 import Shell
+import Supplies
 import Texts
+import Views
 
 // The folders under `worlds`, in the order of their names. Returns `false` once the group was told that there is none.
 positional fn worlds_of(
@@ -62,8 +66,6 @@ positional fn run_of(
       "7",
       "--cores",
       cores,
-      "--cache-at",
-      of.cache,
       "--out",
       of.in_folder(&m, out)
     ],
@@ -240,7 +242,336 @@ positional fn line_for(text: [u8], name: [u8]) -> [u8] {
   return ""
 }
 
-/// `lanes`: how many of the loops of `src/std` and of each world run in lanes, held against the landing before.
+// A line of `puckc loops --places`: what names the loop in the source, whether it ran in lanes or why it stays, and the
+// made function that has it.
+struct Listed { name: [u8] = "" fate: [u8] = "" made: [u8] = "" }
+
+// A loop of the source with all its copies: what names it, how many copies there are and how many run in lanes, and of
+// the first that stays why it does and which made function has it.
+struct Source { name: [u8] = "" goes: u64 = 0 all: u64 = 0 why: [u8] = "" made: [u8] = "" }
+
+// The loops of the source that the list [list] tells of, in the order of their names.
+positional fn put_sources(room: &Supplies.Supply, list: [u8], to: &Lists.List(Source)) {
+  let all = stack(Lists.List(Listed))
+  let r = stack(Texts.Cursor(rest = list))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if not Texts.starts_with(text = line, front = LoopCounting.loop_line) { continue }
+    let words = stack(Texts.Cursor(rest = line[length(LoopCounting.loop_line)..] else ""))
+    let fate = words.read_part('\t')
+    let made = words.read_part('\t')
+    room.push(&all, Listed(name = words.rest, fate = fate, made = made))
+  }
+  // The sort keeps copies in the order of the list, so the one that is named is the same from run to run.
+  room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  var one = Source()
+  for own in all.used() {
+    if own.name != one.name {
+      if one.all != 0 { room.push(&to, one) }
+      one = Source(name = own.name)
+    }
+    wrap(one.all += 1)
+    if own.fate == LoopCounting.in_lanes {
+      wrap(one.goes += 1)
+    } else if one.why == "" {
+      one.why = own.fate
+      one.made = own.made
+    }
+  }
+  if one.all != 0 { room.push(&to, one) }
+}
+
+// How many loops the list has, copies and all.
+positional fn loops_of(all: [Source]) -> u64 {
+  var count: u64 = 0
+  for one in all { wrap(count += one.all) }
+  return count
+}
+
+// The part of the name of a loop that is the function in whose text it is,
+positional fn function_of(name: [u8]) -> [u8] {
+  let part = stack(Texts.Cursor(rest = name))
+  return part.read_part('\t')
+}
+
+// and the part that is its line.
+positional fn text_of(name: [u8]) -> [u8] {
+  let part = stack(Texts.Cursor(rest = name))
+  let _ = part.read_part('\t')
+  let _ = part.read_part('\t')
+  return part.rest
+}
+
+// The name [name] as a group tells it.
+positional fn called(room: &Supplies.Supply, name: [u8]) -> [u8] {
+  let part = stack(Texts.Cursor(rest = name))
+  let function = part.read_part('\t')
+  let nth = part.read_part('\t')
+  let which: [u8] = if nth == "1" then "" else room.joined([" (line ", nth, " with that text)"])
+  return room.joined([function, " `", part.rest, "`", which])
+}
+
+// What two lists of the loops of one program differ in, in loops with their copies. [matched] counts loops of the source
+// that both have, and [in_lanes] those among [gone] that ran in lanes.
+struct Moved {
+  matched: u64 = 0 gone: u64 = 0 in_lanes: u64 = 0 anew: u64 = 0 stay: u64 = 0 left: u64 = 0
+}
+
+// So many loops that may be the same as a gone one are named for a program. The count of those that are gone says all.
+const most_named: u32 = 8
+
+// Holds the loops [now] of the program [program] against [was], both in the order of their names. A loop of the source
+// that both have and of which fewer copies run in lanes and more stay is told in [bad]. One that ran in lanes and is
+// gone beside a new one that stays, with its text or in its function, can be that loop under another name: it is told in
+// [notes], and is not wrong, since a loop that was taken away beside a new one looks the same.
+positional fn compare(
+  room: &Supplies.Supply,
+  program: [u8],
+  was: [Source],
+  now: [Source],
+  bad: &Lists.List(u8),
+  notes: &Lists.List(u8),
+) -> Moved {
+  var moved = Moved()
+  let lost = stack(Lists.List(Source))
+  let fresh = stack(Lists.List(Source))
+  var a: u64 = 0
+  var b: u64 = 0
+  while a < length(was) or b < length(now) bound greatest(u32) {
+    let had = was[a] else Source()
+    let new_one = now[b] else Source()
+    let takes_old = a < length(was) and (b >= length(now) or not Views.is_less(a = new_one.name, b = had.name))
+    let takes_new = b < length(now) and (a >= length(was) or not Views.is_less(a = had.name, b = new_one.name))
+    let x = if takes_old then had else Source()
+    let y = if takes_new then new_one else Source()
+    var is_lost = false
+    if takes_old and takes_new {
+      wrap(moved.matched += 1)
+      is_lost = has_lost(Loops(goes = x.goes, all = x.all), Loops(goes = y.goes, all = y.all))
+      if is_lost {
+        wrap(moved.left += sat(x.goes - y.goes))
+        room.push_all(
+          &bad,
+          room.joined([program, ": left the lanes: ", called(&room, y.name), ", in ", y.made, ": ", y.why, "\n"]),
+        )
+      }
+    }
+    let gone = sat(x.all - y.all)
+    let more = sat(y.all - x.all)
+    wrap(moved.gone += gone)
+    wrap(moved.anew += more)
+    wrap(moved.stay += min(more, sat(y.all - y.goes)))
+    if not is_lost { wrap(moved.in_lanes += min(gone, sat(x.goes - y.goes))) }
+    if not takes_new and x.goes != 0 { room.push(&lost, x) }
+    if not takes_old and y.goes < y.all { room.push(&fresh, y) }
+    if takes_old { wrap(a += 1) }
+    if takes_new { wrap(b += 1) }
+  }
+  put_maybe(&room, program, lost.used(), fresh.used(), &notes)
+  return moved
+}
+
+// Tells in [notes], of each loop of [lost], a loop of [fresh] with the same text, or else one of the same function.
+// [fresh] is in the order of its names.
+positional fn put_maybe(
+  room: &Supplies.Supply,
+  program: [u8],
+  lost: [Source],
+  fresh: [Source],
+  notes: &Lists.List(u8),
+) {
+  if length(lost) == 0 or length(fresh) == 0 { return }
+  let by_text = stack(Lists.List(Source))
+  for one in fresh { room.push(&by_text, one) }
+  room.sort(items = &by_text.used(), less = (a, b) { Views.is_less(a = text_of(a.name), b = text_of(b.name)) })
+  let texts = by_text.used()
+  var named: u32 = 0
+  for one in lost {
+    let text = text_of(one.name)
+    let at = Views.partition_point(items = texts, before = (it) { Views.is_less(a = text_of(it.name), b = text) })
+    var found = texts[at] else Source()
+    if text_of(found.name) != text {
+      let front = room.joined([function_of(one.name), "\t"])
+      let first = Views.partition_point(items = fresh, before = (it) { Views.is_less(a = it.name, b = front) })
+      found = fresh[first] else Source()
+      if not Texts.starts_with(text = found.name, front = front) { continue }
+    }
+    if named == most_named {
+      room.push_all(&notes, room.joined([program, ": more loops may be the same as gone ones, which are not named\n"]))
+      return
+    }
+    wrap(named += 1)
+    room.push_all(
+      &notes,
+      room.joined([
+        program,
+        ": may be the same loop: ",
+        called(&room, one.name),
+        " ran in lanes and is gone, ",
+        called(&room, found.name),
+        " is new and stays: ",
+        found.why,
+        "\n"
+      ]),
+    )
+  }
+}
+
+// What [compare] counted, in words.
+positional fn moved_words(room: &Supplies.Supply, moved: Moved) -> [u8] {
+  return room.joined([
+    room.decimal(moved.gone),
+    " loops gone (",
+    room.decimal(moved.in_lanes),
+    " of them in lanes), ",
+    room.decimal(moved.anew),
+    " new (",
+    room.decimal(moved.stay),
+    " of them stay), ",
+    room.decimal(moved.left),
+    " left the lanes"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // `A.f` leaves the lanes. `A.g` is gone, and `A.h` is `A.i` now and stays. One of the two copies of `A.d` is gone.
+  let was = stack(Lists.List(Source))
+  put_sources(
+    &room,
+    "  1 stay: x\nloop\tlanes\tm\tA.f\t1\tfor a\nloop\tlanes\tm\tA.g\t1\tfor b\nloop\tlanes\tm\tA.h\t1\tfor c\nloop\tlanes\tm\tA.d\t1\tfor d\nloop\tlanes\tn\tA.d\t1\tfor d\n",
+    &was,
+  )
+  let now = stack(Lists.List(Source))
+  put_sources(
+    &room,
+    "loop\trows\tm\tA.f\t1\tfor a\nloop\tends\tm\tA.i\t1\tfor c\nloop\tlanes\tm\tA.d\t1\tfor d\n",
+    &now,
+  )
+  let bad = stack(Lists.List(u8))
+  let notes = stack(Lists.List(u8))
+  let moved = compare(&room, "s", was.used(), now.used(), &bad, &notes)
+  bad.used() == "s: left the lanes: A.f `for a`, in m: rows\n"
+  notes.used() == "s: may be the same loop: A.h `for c` ran in lanes and is gone, A.i `for c` is new and stays: ends\n"
+  moved_words(&room, moved) == "3 loops gone (3 of them in lanes), 1 new (1 of them stay), 1 left the lanes"
+  moved.matched == 2 and loops_of(was.used()) == 5
+}
+
+// Holds the loops [now] of [program], of which the landing before counted [count] and kept the list [earlier], against
+// that list, and adds to [sum] what moved.
+positional fn held_each(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  program: [u8],
+  count: u64,
+  earlier: [u8],
+  now: [Source],
+  sum: &Moved,
+) {
+  let was = stack(Lists.List(Source))
+  put_sources(&m.room, earlier, &was)
+  if loops_of(was.used()) != count {
+    t.tells_bad(
+      &m,
+      [
+        program,
+        ": the list of t",
+        of.before,
+        " has ",
+        m.room.decimal(loops_of(was.used())),
+        " loops and its count ",
+        m.room.decimal(count),
+        ": not compared"
+      ],
+    )
+    return
+  }
+  let moved = compare(&m.room, program, was.used(), now, &t.found.bad, &t.found.notes)
+  if moved.matched == 0 and count != 0 and length(now) != 0 {
+    t.tells_bad(&m, [program, ": no loop is in this list and in that of t", of.before, ": compared nothing"])
+  }
+  if moved.gone != 0 or moved.anew != 0 or moved.left != 0 {
+    t.tells(&m, [program, ": ", moved_words(&m.room, moved)])
+  }
+  wrap(sum.matched += moved.matched)
+  wrap(sum.gone += moved.gone)
+  wrap(sum.in_lanes += moved.in_lanes)
+  wrap(sum.anew += moved.anew)
+  wrap(sum.stay += moved.stay)
+  wrap(sum.left += moved.left)
+}
+
+// Has the seed of the landing list the loops of [program], the [k]th of them, puts those of the source into [to] and
+// keeps the list for the next landing. Returns the first line of what it said, or nothing once the group was told why
+// the loops are not counted.
+positional fn listed_program(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  program: [u8],
+  k: u32,
+  to: &Lists.List(Source),
+) -> [u8] {
+  let log = m.room.joined(["lanes-", m.room.decimal(k), ".txt"])
+  let code = of.run_seed(&m, &t, LandingRuns.words(&m, ["loops", "--places", program]), log) else { return "" }
+  let said = stack(Texts.Cursor(rest = of.text_in(&m, log)))
+  let first = said.read_part('\n')
+  let now = loops_said(first) else {
+    t.tells_bad(&m, [program, ": no count (", log, ")"])
+    return ""
+  }
+  if code != 0 {
+    t.tells_bad(&m, [program, ": exit ", m.room.decimal(code), " (", log, ")"])
+    return ""
+  }
+  put_sources(&m.room, said.rest, &to)
+  if loops_of(to.used()) != now.all {
+    let listed = m.room.decimal(loops_of(to.used()))
+    t.tells_bad(&m, [program, ": lists ", listed, " loops and counts ", m.room.decimal(now.all), " (", log, ")"])
+    return ""
+  }
+  let list = list_of(&m, program)
+  Shell.make_folders(of.in_folder(&m, list))
+  t.keeps_file(&m, &of, list, said.rest)
+  return first
+}
+
+// The file of a landing that keeps the list of the loops of [program].
+positional fn list_of(m: &Shell.Shell, program: [u8]) -> [u8] {
+  return m.room.joined(["loops/", program, ".txt"])
+}
+
+// Holds the loops of [program], whose count now is [first] and was [line_then], against the landing before. Returns
+// whether that one kept no list of them, so that only the counts held them.
+positional fn held_program(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  program: [u8],
+  first: [u8],
+  line_then: [u8],
+  sources: [Source],
+  sum: &Moved,
+) -> bool {
+  let was = loops_said(line_then) else { return false }
+  let now = loops_said(first) else { return false }
+  if was.goes != now.goes or was.all != now.all {
+    t.tells(&m, [program, ": ", first, ", and in t", of.before, " ", line_then])
+  }
+  if let earlier = m.read(of.in_baseline(&m, list_of(&m, program))) {
+    held_each(&m, &of, &t, program, was.all, earlier, sources, &sum)
+    return false
+  }
+  if has_lost(was, now) { t.tells_bad(&m, [program, ": ", first, ", and in t", of.before, " ", line_then]) }
+  return true
+}
+
+/// `lanes`: how many of the loops of `src/std` and of each world run in lanes, held against the landing before: loop by
+/// loop where that one kept a list of them, and else by the two counts.
 export positional fn loops_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let worlds = stack(Lists.List(Shell.Path))
   if not worlds_of(&m, &of, &t, &worlds) { return }
@@ -251,34 +582,41 @@ export positional fn loops_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
   let lines = stack(Lists.List(u8))
   let fresh = stack(Lists.List(u8))
   var counted: u64 = 0
+  var unlisted: u32 = 0
+  let sum = stack(Moved)
   for k in 0..programs.count {
     let program = programs.get(k) else { break }
-    let log = m.room.joined(["lanes-", m.room.decimal(k), ".txt"])
-    let code = of.run_seed(&m, &t, LandingRuns.words(&m, ["loops", program]), log) else { continue }
-    let said = stack(Texts.Cursor(rest = of.text_in(&m, log)))
-    let first = said.read_part('\n')
-    let now = loops_said(first) else {
-      t.tells_bad(&m, [program, ": no count (", log, ")"])
-      continue
-    }
-    if code != 0 {
-      t.tells_bad(&m, [program, ": exit ", m.room.decimal(code), " (", log, ")"])
-      continue
-    }
-    wrap(counted += now.all)
+    let sources = stack(Lists.List(Source))
+    let first = listed_program(&m, &of, &t, program, k, &sources)
+    if first == "" { continue }
+    wrap(counted += loops_of(sources.used()))
     m.room.push_all(&lines, m.room.joined([program, " ", first, "\n"]))
-    let was = loops_said(line_for(before, program)) else {
+    let line_then = line_for(before, program)
+    if loops_said(line_then) == none {
       // With no list at all that is said once, of all of them.
       if before != "" { m.room.push_all(&fresh, m.room.joined([program, "\n"])) }
       continue
     }
-    if has_lost(was, now) {
-      t.tells_bad(&m, [program, ": ", first, ", and in t", of.before, " ", line_for(before, program)])
-    } else if was.goes != now.goes or was.all != now.all {
-      t.tells(&m, [program, ": ", first, ", and in t", of.before, " ", line_for(before, program)])
-    }
+    if held_program(&m, &of, &t, program, first, line_then, sources.used(), &sum) { wrap(unlisted += 1) }
   }
   t.keeps_file(&m, &of, "lanes.txt", lines.used())
+  if unlisted != 0 {
+    t.tells_unheld(
+      &m,
+      [
+        "compared no loop one by one for ",
+        m.room.decimal(unlisted),
+        " of ",
+        m.room.decimal(programs.count),
+        " programs, since t",
+        of.before,
+        " kept no list of their loops: only their counts hold them"
+      ],
+    )
+  }
+  if sum.matched != 0 {
+    t.tells(&m, ["held loop by loop against t", of.before, ": ", moved_words(&m.room, sum)])
+  }
   if before == "" { t.no_baseline(&m, &of, "the loops in lanes", "lanes.txt") }
   Landings.put_all_named(&m.room, fresh.used(), m.room.joined([" with no count in t", of.before]), &t.found.unheld)
   t.compared(&m, counted)
@@ -426,7 +764,7 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   for one in worlds.used() {
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way"])
+    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--one-way"])
     let log = of.in_folder(&m, m.room.joined(["checks/", name, ".txt"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }
@@ -494,7 +832,7 @@ export positional fn web_images(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Lan
     let file = m.room.joined(["web/", name, ".wasm"])
     let to = of.in_folder(&m, file)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(&m, ["link", world, "--platform", "web", "--cache-at", of.cache, "--out-file", to])
+    let all = LandingRuns.words(&m, ["link", world, "--platform", "web", "--out-file", to])
     let log = m.room.joined(["link-", name, ".txt"])
     let code = of.run_seed(&m, &t, all, log) else { continue }
     let bytes = m.read(to) else ""
@@ -588,10 +926,7 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
     let out = of.in_folder(&m, m.room.joined(["compose/", name]))
-    let all = LandingRuns.words(
-      &m,
-      ["compose", "--cores", "1", world, "--platform", "web", "--cache-at", of.cache, "--out", out],
-    )
+    let all = LandingRuns.words(&m, ["compose", "--cores", "1", world, "--platform", "web", "--out", out])
     let log = of.in_folder(&m, m.room.joined(["compose/", name, ".log"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }

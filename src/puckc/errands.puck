@@ -1,0 +1,520 @@
+/// Long work that an editor asks for and that goes on beside the checks of what is typed: to try the blocks of a text,
+/// and to work out what a new name changes. One thread does it, with a [Shell.Shell] of its own, one [Errand] after the
+/// other. No source is written.
+///
+/// What a new name changes is worked out on a copy of the program in the folder of the server, since `rename` reads
+/// files and the editor can hold newer texts than the disk. A name that reaches all of the checkout is worked out on
+/// the checkout itself, and only while no open text there differs from its file.
+///
+/// The module is raw because threads, letters and errands are reached by their addresses.
+raw module Errands
+import Arenas
+import Commands
+import Examining
+import Grammar
+import Letters
+import Lists
+import Looks
+import Making
+import NameBook
+import OpenTexts
+import Os
+import Refactors
+import Remarks
+import Renaming
+import Shell
+import Sourcing
+import Supplies
+import Symbols
+import TextChanges
+import Texts
+import Views
+
+const nowhere: u32 = greatest(u32)
+
+// The digits that the letter of a finished errand has for its address.
+const address_digits: u32 = 20
+
+/// What is to be done.
+export enum Sort: u8 { tries = 0 rename = 1 }
+
+/// A file of the program.
+export struct Text { path: [u8] = "" text: [u8] = "" }
+
+/// A block of the text that is tried: the line where it begins, from 0, and its bytes.
+export struct Block { line: u32 = 0 start: u32 = 0 end: u32 = 0 }
+
+/// What came of a block that was tried.
+export struct Outcome { line: u32 = 0 passed: bool = false }
+
+/// A new text of a file.
+export struct Changed { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
+
+/// One piece of work. It lies at the start of its own arena, and whoever has its letter is alone with it.
+export struct Errand {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  sort: Sort
+  id: [u8]                          /// The id of the request that waits for it, as it was written, or nothing.
+  uri: [u8]
+  path: [u8]
+  version: [u8]                     /// Of the text that is tried, as the editor wrote it.
+  was: [u8]                         /// The text of the document when somebody asked.
+  asked: [u8]                       /// What gets the name [now], behind the path as `:line:column`.
+  now: [u8]
+  words: Lists.List(Shell.Path)     /// The program,
+  files: Lists.List(Text)           /// and its files with what they hold now.
+  is_wide: bool                     /// Whether all of the checkout is asked.
+  is_dirty: bool                    // Whether then an open text differs from its file.
+  here: [u8]
+  out: [u8]
+  number: u32                       // Which errand it is, for the folder of its copy.
+  letter: u64                       // Says that it is done. It is drafted ahead, so that no answer is lost.
+  blocks: Lists.List(Block)
+  results: Lists.List(Outcome)
+  said: [u8]                        /// What to tell the author.
+  is_right: bool
+  facts: Remarks.Facts              // What is wrong,
+  changed: Lists.List(Changed)      // and what gets another text.
+}
+
+/// The thread, and the letters to it.
+export struct Office { box: Letters.Box desk: u64 is_open: bool count: u32 }
+
+positional fn errand_at(at: u64) -> &[Errand] where length(result) == 1 {
+  return view_from_pointer(&[Errand], ptr(at), 1)
+}
+
+// Answers the request [id] that there is no answer, and why.
+positional fn refuse(d: &OpenTexts.Desk, id: [u8], why: [u8]) {
+  if id == "" {
+    Shell.warn("puckc: ")
+    Shell.warn(why)
+    Shell.warn("\n")
+    return
+  }
+  d.reply.begin()
+  d.reply.write_id(id)
+  d.reply.write(",\"error\":{\"code\":-32803,\"message\":")
+  d.reply.write_text(why)
+  d.reply.write("}")
+  d.reply.send()
+}
+
+/// Has [o] do what the document [of] of [d] needs: to try its blocks in [only], all of them where that ends at 0, or to
+/// give the name [now] to what stands at [asked], in all programs of the checkout if [wide]. [id] is the request that
+/// waits, if one does. Where it cannot be done, that request is told so here. Returns `true`.
+export positional fn send(
+  o: &Office,
+  d: &OpenTexts.Desk,
+  of: u32,
+  sort: Sort,
+  id: [u8],
+  only: Grammar.Span,
+  asked: [u8],
+  now: [u8],
+  wide: bool,
+) -> bool {
+  let own = &d.document(of)[0] else {
+    refuse(&d, id, "This text is not open.")
+    return true
+  }
+  let m = &d.shell()[0]
+  if not o.is_open {
+    Letters.open(&o.box, &m.system)
+    o.desk = u64(address(d))
+    o.is_open = Os.thread(start = address(work), given = address(o), stack = Shell.stack_bytes)
+    if not o.is_open {
+      refuse(&d, id, "The system gives no thread for this.")
+      return true
+    }
+  }
+  let made = u64(Arenas.root(by = &m.system, first = 1 << 22, bytes = size(Errand)))
+  if made == 0 {
+    refuse(&d, id, "puckc has no memory for this.")
+    return true
+  }
+  let e = &errand_at(made)[0]
+  e.room.open(&e.arena.source)
+  let r = &e.room
+  e.sort = sort
+  e.id = r.copy(id)
+  e.uri = r.copy(own.uri)
+  e.path = r.copy(own.path)
+  e.version = r.copy(own.version)
+  e.was = r.copy(OpenTexts.text_at(own.file))
+  e.asked = r.copy(asked)
+  e.now = r.copy(now)
+  e.here = r.copy(m.here)
+  e.out = r.copy(d.out)
+  e.is_wide = wide
+  sat(o.count += 1)
+  e.number = o.count
+  e.letter = Letters.draft(&d.box, .tried, address_digits)
+  let program = d.programs.get(own.program) else OpenTexts.Program()
+  if not wide { for one in program.words { r.push(&e.words, Shell.Path(text = r.copy(one.text))) } }
+  var is_read = true
+  if wide {
+    for k in 0..d.documents.count {
+      let one = &d.document(k)[0] else { break }
+      if one.is_open and (m.read(one.path) else "") != OpenTexts.text_at(one.file) { e.is_dirty = true }
+    }
+  } else {
+    let listed = stack(Lists.List(OpenTexts.Listed))
+    is_read = d.files_of(program.words, &listed)
+    for one in listed.used() {
+      // A rename reads the library itself.
+      if sort == .rename and not one.is_asked { continue }
+      let text = d.text_now(one.path) else { continue }
+      r.push(&e.files, Text(path = r.copy(one.path), text = r.copy(text)))
+    }
+  }
+  if sort == .tries { put_blocks(&e, own.file, only) }
+  if r.short or e.letter == 0 or not is_read or not Letters.post(&o.box, .tried, r.decimal(made)) {
+    if e.letter != 0 { Letters.drop(e.letter) }
+    e.arena.close()
+    refuse(&d, id, if is_read then "puckc has no memory for this." else "A file of the program cannot be read.")
+  }
+  return true
+}
+
+// Puts the blocks of the text [file] that can be tried into [e]: all, or the one that begins where [only] does.
+positional fn put_blocks(e: &Errand, file: u64, only: Grammar.Span) {
+  let tree = &OpenTexts.file_at(file)[0].tree
+  let starts = e.room.line_starts(e.was)
+  var top: u32 = 1
+  while top < tree.node(0).next bound nowhere {
+    var item = if tree.kind(top) == .Module then Symbols.next_item(&tree, top, nowhere) else nowhere
+    while item != nowhere bound nowhere {
+      let kind = tree.kind(item)
+      let span = tree.span(item)
+      let is_one = (kind == .Example or kind == .Identity) and tree.own_name(item, 0) != "workload"
+      if is_one and (only.end == 0 or span.start == only.start) {
+        let line = sat(u32(Views.partition_point(items = starts, before = (it) { it <= span.start })) - 1)
+        e.room.push(&e.blocks, Block(line = line, start = span.start, end = span.end))
+      }
+      item = Symbols.next_item(&tree, top, item)
+    }
+    top = tree.node(top).next
+  }
+}
+
+// ---- The thread
+
+fn work(given: ptr) -> u32 {
+  let o = &view_from_pointer(&[Office], given, 1)[0]
+  let d = &view_from_pointer(&[OpenTexts.Desk], ptr(o.desk), 1)[0]
+  let m = stack(Shell.Shell)
+  let is_open = m.open(start = d.shell()[0].start)
+  // The checks of what is typed come first.
+  if is_open { m.most = 2 }
+  while true unbounded {
+    let letter = Letters.take(&o.box)
+    if letter == 0 {
+      Letters.wait(&o.box, greatest(u64))
+      continue
+    }
+    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
+    Letters.drop(letter)
+    if at == 0 { continue }
+    let e = &errand_at(at)[0]
+    if not is_open {
+      e.said = "The system gives no memory for this."
+    } else {
+      let mark = m.arena.mark()
+      if e.sort == .tries { try_blocks(&m, &e) } else { rename(&m, &e) }
+      m.arena.reset(mark)
+    }
+    finish(&d, e.letter, at)
+  }
+  return 0
+}
+
+// Writes the address [at] into the letter [letter] and hands that to the thread that answers.
+positional fn finish(d: &OpenTexts.Desk, letter: u64, at: u64) {
+  let to = Letters.read(letter)[0].body
+  let digits = Texts.decimal(at, stack([u8; Texts.longest_number]))
+  // [Texts.parse_u64] takes no zeros in front, so blanks fill the letter.
+  for k in 0..length(to) { to[k] = ' ' }
+  let from = sat(length(to) - length(digits))
+  Views.copy(to = &to[from..], from = digits) else {
+    Shell.warn("puckc: the letter of a finished errand is too short\n")
+  }
+  Letters.put(&d.box, letter)
+}
+
+positional fn is_trial_code(code: [u8]) -> bool { return code == "X004" or code == "X011" }
+
+// Tries the blocks of the text of [e] that it has, and notes what came of each that was tried to its end.
+positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    e.said = "The system gives no memory to try this."
+    return
+  }
+  for one in e.files.used() { Examining.add(&m, &h, one.path, one.text, one.path == e.path) }
+  let told = stack(Examining.Told)
+  let _ = Examining.check(&h, Commands.deep_crew(&m), &told, &m.system)
+  put_told(&h, &e)
+  // Only then is a block that nothing is told of one that held.
+  let is_tried = told.untried.blocks == 0 and told.unended.blocks == 0
+  let is_complete = is_sound_at(&h, e.path) and told.is_whole and is_tried
+  judge(&e, is_complete, is_tried)
+  Making.close(&h)
+}
+
+// Puts what the check behind [h] told of the text of [e] behind its remarks.
+positional fn put_told(h: &Making.Making, e: &Errand) {
+  e.facts.room.open(&e.arena.source)
+  for one in h.program.told.used() {
+    if one.path != e.path { continue }
+    Remarks.put_remark(
+      &e.facts,
+      .trial,
+      Looks.Message(
+        path = "",
+        said = one.said,
+        words = one.words,
+        edits = one.all,
+        is_remark = Sourcing.is_remark(one.said),
+      ),
+    )
+  }
+}
+
+// Whether every module in the file [path] and all that it names is right.
+positional fn is_sound_at(h: &Making.Making, path: [u8]) -> bool {
+  for k in 0..h.program.units.count {
+    let unit = h.program.units.get(k) else { break }
+    if unit.path == path and not Sourcing.is_sound(&h.program, k) { return false }
+  }
+  return true
+}
+
+// Notes by the remarks of [e] what came of each of its blocks, and what to tell the author. [is_complete] says that a
+// block of which nothing is told held, and [is_tried] that none was left out or given up.
+positional fn judge(e: &Errand, is_complete: bool, is_tried: bool) {
+  let is_failed = put_outcomes(&e, is_complete)
+  e.is_right = is_complete and not is_failed
+  let is_wrong = any(for one in e.facts.remarks.used() { not one.is_remark and not is_trial_code(one.code) })
+  if is_failed {
+    e.said = "A block failed."
+  } else if is_wrong {
+    e.said = "The check finds mistakes in this text."
+  } else if not is_tried {
+    e.said = "Not all blocks of this text were tried to their end."
+  } else if not is_complete {
+    e.said = "Something is wrong elsewhere in the program, so this text was not tried."
+  }
+}
+
+// Returns whether a block of [e] failed. One that did not is noted only if [is_complete].
+positional fn put_outcomes(e: &Errand, is_complete: bool) -> bool {
+  var is_failed = false
+  for block in e.blocks.used() {
+    let has_failed = any(for one in e.facts.remarks.used() {
+      is_trial_code(one.code) and one.start >= block.start and one.start <= block.end
+    })
+    if has_failed { is_failed = true }
+    if has_failed or is_complete { e.room.push(&e.results, Outcome(line = block.line, passed = not has_failed)) }
+  }
+  return is_failed
+}
+
+// The path under [root] that has the copy of the file [path].
+positional fn copy_of(m: &Shell.Shell, root: [u8], path: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, root)
+  if (path[0] else 0) != '/' { m.room.push(&to, '/') }
+  for c in path { if c != ':' { m.room.push(&to, c) } }
+  return to.used()
+}
+
+positional fn rename(m: &Shell.Shell, e: &Errand) {
+  if (e.now[0] else 0) == '@' or (e.now[0] else 0) == '-' {
+    e.said = "This is no name."
+    return
+  }
+  if e.is_dirty {
+    e.said = "This name reaches all of the checkout. Save the open files and rename it again."
+    return
+  }
+  let here = m.here
+  let root = m.room.joined([e.out, "/rename/", m.room.decimal(e.number)])
+  let scope = stack(NameBook.Scope)
+  var path = e.path
+  m.here = e.here
+  if not e.is_wide {
+    // A server that was ended in a rename can have left a copy of this number.
+    if Shell.is_folder(root) { let _ = m.remove_all(root) }
+    for one in e.files.used() {
+      if not m.write(copy_of(&m, root, one.path), one.text, false) {
+        e.said = "puckc cannot write the copy that the new name is tried on."
+        let _ = m.remove_all(root)
+        m.here = here
+        return
+      }
+    }
+    for one in e.words.used() { m.room.push(&scope.paths, Shell.Path(text = copy_of(&m, root, one.text))) }
+    m.here = copy_of(&m, root, e.here)
+    path = copy_of(&m, root, e.path)
+  }
+  let asked = m.room.joined([m.shown(path), e.asked])
+  let w = stack(Refactors.Work)
+  var code: u32 = 1
+  if w.open(&m, &scope) {
+    code = Renaming.preview(&w, &m, asked, e.now)
+    if code == 0 { take_changes(&m, &e, &w, root) }
+    w.close(&m)
+  }
+  e.is_right = code == 0
+  if not e.is_right {
+    // Only a copy may be written, which the command does where it finds nothing in the way.
+    e.said = if e.is_wide then "This name cannot be changed here. The server's log says why."
+        else why_not(&m, &e, root, asked, scope.paths.used())
+  }
+  if not e.is_wide { let _ = m.remove_all(root) }
+  m.here = here
+}
+
+// Puts into [e] what [w] would write.
+positional fn take_changes(m: &Shell.Shell, e: &Errand, w: &Refactors.Work, root: [u8]) {
+  for k in 0..w.names.now.table.sources.count {
+    let from = w.names.now.table.sources.get(k) else Symbols.Source()
+    let next = w.next[k] else Symbols.Source()
+    if next.text == "" or next.text == from.text { continue }
+    var path = m.whole(from.path)
+    if not e.is_wide {
+      for one in e.files.used() { if copy_of(&m, root, one.path) == path { path = one.path } }
+    }
+    let r = &e.room
+    r.push(&e.changed, Changed(path = r.copy(path), was = r.copy(from.text), now = r.copy(next.text)))
+  }
+}
+
+// What `puckc rename` says against [asked] and the new name of [e], on the copy under [root].
+positional fn why_not(m: &Shell.Shell, e: &Errand, root: [u8], asked: [u8], paths: [Shell.Path]) -> [u8] {
+  let unsaid: [u8] = "This name cannot be changed here."
+  let words = stack(Lists.List(u8))
+  // [asked] begins with a path as one reads it from the folder of the copy, so the command runs there.
+  for word in stack(["rename", "--in", m.here, asked, e.now]) { m.room.push_all(&words, m.room.joined([word, "\0"])) }
+  for one in paths { m.room.push_all(&words, m.room.joined([one.text, "\0"])) }
+  let log = m.room.joined([root, "/why.txt"])
+  Shell.make_folders(root)
+  let to = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  if to == 0 { return unsaid }
+  let program = m.room.joined([m.own_path(), "\0"])
+  let _ = Os.run_program_told(path = address(program), arguments = words.used(), to = to, started = null)
+  Os.close(file = to)
+  let said = Texts.trimmed(m.read(log) else "")
+  return if said == "" then unsaid else e.room.copy(first_mistake(said))
+}
+
+// The words of the first mistake in [said], which has all as a terminal shows it, or all of it.
+positional fn first_mistake(said: [u8]) -> [u8] {
+  let front = ": error "
+  let at = Texts.find(text = said, part = front) else { return said }
+  // Behind the code stands a colon.
+  let rest = said[at + length(front)..]
+  let words = rest[Texts.end_of_part(rest, ' ') + 1..] else ""
+  return words[0..Texts.end_of_part(words, '\n')]
+}
+
+// ---- What comes back
+
+/// Does what the letter [body] of the thread says is done: tells whoever waits, and shows what failed.
+export positional fn take(d: &OpenTexts.Desk, body: [u8]) {
+  let at = Texts.parse_u64(text = Texts.trimmed(body)) else 0
+  if at == 0 { return }
+  let e = &errand_at(at)[0]
+  if e.sort == .tries { give_tried(&d, &e) } else { give_renamed(&d, &e) }
+  e.arena.close()
+}
+
+// The answer names the version that was tried. Of a text that has changed since nothing is published.
+positional fn give_tried(d: &OpenTexts.Desk, e: &Errand) {
+  let of = d.find(e.uri)
+  if let own = &d.document(of)[0] { if OpenTexts.text_at(own.file) == e.was { d.take_trial(of, &e.facts) } }
+  d.reply.begin()
+  if e.id != "" {
+    d.reply.write_id(e.id)
+    d.reply.write(",\"result\":")
+  } else {
+    d.reply.write("\"method\":\"puck/tried\",\"params\":")
+  }
+  d.reply.write("{\"uri\":")
+  d.reply.write_text(e.uri)
+  d.reply.write(",\"version\":")
+  d.reply.write(if e.version == "" then "null" else e.version)
+  d.reply.write(if e.is_right then ",\"passed\":true,\"said\":" else ",\"passed\":false,\"said\":")
+  d.reply.write_text(e.said)
+  d.reply.write(",\"failures\":[")
+  Remarks.write_remarks(&d.reply, &d.shell()[0].room, e.was, e.facts.remarks.used())
+  d.reply.write("],\"blocks\":[")
+  for k in 0..e.results.count {
+    let one = e.results.get(k) else { break }
+    d.reply.write(if k == 0 then "{\"line\":" else ",{\"line\":")
+    d.reply.write_number(one.line)
+    d.reply.write(if one.passed then ",\"passed\":true}" else ",\"passed\":false}")
+  }
+  d.reply.write("]}")
+  d.reply.send()
+}
+
+positional fn give_renamed(d: &OpenTexts.Desk, e: &Errand) {
+  if not e.is_right {
+    refuse(&d, e.id, e.said)
+    return
+  }
+  // The author may have gone on meanwhile.
+  for one in e.changed.used() {
+    if (d.text_now(one.path) else "") != one.was {
+      refuse(&d, e.id, "A text changed meanwhile. Rename it again.")
+      return
+    }
+  }
+  d.reply.begin()
+  d.reply.write_id(e.id)
+  d.reply.write(",\"result\":{\"changes\":{")
+  for k in 0..e.changed.count {
+    let one = e.changed.get(k) else { break }
+    if k > 0 { d.reply.write(",") }
+    d.reply.write_text(d.uri_known(one.path))
+    d.reply.write(":[")
+    write_changes(&d, one)
+    d.reply.write("]")
+  }
+  d.reply.write("}}")
+  d.reply.send()
+}
+
+// Writes what makes [one.now] of [one.was]: an edit for each line if they have as many lines, or else one for all that
+// differs.
+positional fn write_changes(d: &OpenTexts.Desk, one: Changed) {
+  let r = &d.shell()[0].room
+  let was = r.line_starts(one.was)
+  let now = r.line_starts(one.now)
+  let edits = stack(Lists.List(Remarks.Edit))
+  if length(was) == length(now) {
+    for k in 0..length(was) {
+      let start = was[k]
+      let end = was[k + 1] else u32(length(one.was))
+      let old_line = one.was[start..end] else ""
+      let new_line = one.now[now[k]..(now[k + 1] else u32(length(one.now)))] else ""
+      if old_line == new_line { continue }
+      let by = TextChanges.change_of(old_line, new_line)
+      r.push(
+        &edits,
+        Remarks.Edit(
+          start = sat(start + by.start),
+          end = sat(start + by.end),
+          text = new_line[by.start..by.now_end] else "",
+        ),
+      )
+    }
+  } else {
+    let by = TextChanges.change_of(one.was, one.now)
+    r.push(&edits, Remarks.Edit(start = by.start, end = by.end, text = one.now[by.start..by.now_end] else ""))
+  }
+  Remarks.write_edits(&d.reply, one.was, edits.used())
+}

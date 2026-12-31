@@ -1,0 +1,4 @@
+module Meter
+fn is_full(level: i64) -> bool { return wrap(u64(level)) == greatest(u64) }
+
+example { is_full(level = -1) }

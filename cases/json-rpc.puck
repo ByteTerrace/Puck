@@ -1,0 +1,33 @@
+/// What a writer of JSON-RPC puts into a message is checked, so that every line it gives is one message.
+module JsonRpcUsed
+import Arenas
+import Json
+import JsonRpc
+import Supplies
+
+positional fn anchor() { }
+
+// No piece that is not what it stands for goes out, and none with a line end in it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  JsonRpc.result(&more, "1", "{\n}", .standard) == none and JsonRpc.result(&more, "1", "[\r1]", .standard) == none
+  JsonRpc.result(&more, "1", "{]", .standard) == none and JsonRpc.result(&more, "1", "1,\"x\":2", .standard) == none
+  JsonRpc.result(&more, "1", "{\"a\":1,\"a\":2}", .standard) == none
+      and JsonRpc.result(&more, "{}", "1", .standard) == none
+  JsonRpc.result(&more, "1 2", "1", .standard) == none and JsonRpc.result(&more, "true", "1", .standard) == none
+  JsonRpc.request(&more, "[1]", "m", "", .standard) == none and JsonRpc.request(&more, "1", "m", "2", .standard) == none
+  JsonRpc.notification(&more, "m", "{\"a\":", .standard) == none
+  JsonRpc.error(&more, "1", 1, "m", "]", .standard) == none
+      and JsonRpc.error(&more, "tru", 1, "m", "", .standard) == none
+  not more.short
+  JsonRpc.result(
+    &more,
+    "\"a\"",
+    " {\"b\":[]} ",
+    .standard,
+  ) == "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\": {\"b\":[]} }"
+  JsonRpc.request(&more, "null", "m", "[1]", .bare) == "{\"id\":null,\"method\":\"m\",\"params\":[1]}"
+}

@@ -16,6 +16,8 @@
 /// - `commit`, the commit that the landing began at,
 /// - `puckc.exe` or `puckc`, the seed that it made, which that commit does not have yet,
 /// - the files that [Landings.Row] names,
+/// - `costs.txt`, what each group took ([Landings.put_costs]), which decides nothing,
+/// - `table.txt`, the table as it was said,
 /// - `landed`, the names of those, written when all groups have run, whatever their verdicts.
 ///
 /// All of that is asked of the folder of the landing before ahead of any removal: without it there is `NO BASELINE` and
@@ -120,6 +122,20 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
         return false
       }
       chosen = chosen | Landings.bit_of(one)
+    }
+    for one in Landings.groups {
+      let missing = Landings.missing_for(chosen, one) else { continue }
+      chosen = chosen ^ Landings.bit_of(one)
+      // The processes of the landing are given the same words, and the first one has said it.
+      if CommandLines.given(&typed, CommandLine.opt_land_part) { continue }
+      Shell.say(m.room.joined([
+        Landings.rows[one].name, ": not run, since it is held against `", Landings.rows[missing].name,
+        "`, which was not chosen\n"
+      ]))
+    }
+    if chosen == 0 {
+      let _ = Checkouts.refuse(first = "none of the groups that were chosen can run", second = "", third = "")
+      return false
     }
   }
   of.home = home
@@ -234,6 +250,37 @@ positional fn lacking(m: &Shell.Shell, of: &LandingRuns.Setup) -> [u8] {
   return ""
 }
 
+// The cache that a `puckc` of the checkout takes where nobody names one.
+positional fn unnamed_cache(m: &Shell.Shell, of: &LandingRuns.Setup) -> [u8] {
+  return m.room.joined([of.home, "/out/cache"])
+}
+
+// Takes away what commands before this landing left in the caches that it could take an answer from: the one that its
+// groups share, which a landing of the same number filled, and the unnamed one of the checkout. No group works with
+// that, but a program that one of them runs may start a `puckc` with words of its own.
+positional fn forgets(m: &Shell.Shell, of: &LandingRuns.Setup) -> bool {
+  for folder in stack([of.cache, unnamed_cache(&m, &of)]) {
+    if not Shell.is_folder(folder) { continue }
+    if not m.remove_all(folder) { return false }
+    Shell.say(m.room.joined(["emptied the cache ", m.shown(folder), "\n"]))
+  }
+  return true
+}
+
+// Whether the unnamed cache of the checkout, which was not there as the landing began, still is not. Else this says so:
+// a group that took it can have been answered by what another one left there.
+positional fn has_forgotten(m: &Shell.Shell, of: &LandingRuns.Setup) -> bool {
+  let folder = unnamed_cache(&m, &of)
+  if not Shell.is_folder(folder) { return true }
+  Shell.say(m.room.joined([
+    "CACHE: something filled ",
+    m.shown(folder),
+    " while the landing ran: a `puckc` that a group started without ",
+    "`--cache-at` ([Shell.held]), or somebody who worked in this checkout\n"
+  ]))
+  return false
+}
+
 // Holds the checkout and the landing before to what a landing needs, takes the folder of this one away and makes it
 // anew, makes the seed, and has that seed do the rest.
 positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup) -> u32 {
@@ -247,6 +294,7 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
     return Checkouts.refuse(first = "Git does not say what HEAD is", second = "", third = "")
   }
   if Shell.is_folder(of.folder) and not m.remove_all(of.folder) { return CommandLine.failed }
+  if not forgets(&m, &of) { return CommandLine.failed }
   let at = of.in_folder(&m, ".status/head")
   if not m.write(at, head, false) { return Checkouts.cannot(&m, "write", at) }
   let started = of.in_folder(&m, ".status/started")
@@ -292,8 +340,21 @@ positional fn rest(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRun
     Shell.say(pool.text_of(&m, k))
   }
   if not pool.finish(&m) { return CommandLine.failed }
+  let lines = stack(Lists.List(Landings.Line))
+  for one in Landings.groups {
+    if not Landings.is_chosen(of.chosen, one) { continue }
+    // The seed ran before the pool, so nobody measured what it took beside its seconds.
+    let job: u64? = first_position(for other in handed.used() where other == one)
+    let cost = if let at = job then (pool.jobs.get(clamp(at)) else Apart.Job()).cost else Os.Cost()
+    m.room.push(&lines, line_of(&m, &of, one, cost))
+  }
+  let costs = stack(Lists.List(u8))
+  Landings.put_costs(&m.room, lines.used(), &costs)
+  let at = of.in_folder(&m, Landings.costs_file)
+  if not m.write(at, costs.used(), false) { return Checkouts.cannot(&m, "write", at) }
   if not of.is_partial and not keep(&m, &of) { return CommandLine.failed }
-  return tabled(&m, &of)
+  let code = tabled(&m, &of, lines.used())
+  return if has_forgotten(&m, &of) then code else max(code, CommandLine.failed)
 }
 
 // Keeps what the next landing needs beside the files of the groups, whatever their verdicts.
@@ -306,35 +367,42 @@ positional fn keep(m: &Shell.Shell, of: &LandingRuns.Setup) -> bool {
   if not m.write(seed, bytes, true) { return Checkouts.cannot(&m, "write", seed) == 0 }
   let names = stack(Lists.List(u8))
   Landings.put_kept(&m.room, of.chosen, &names)
+  m.room.push_all(&names, m.room.joined([Landings.costs_file, "\n"]))
   let landed = of.in_folder(&m, "landed")
   if not m.write(landed, names.used(), false) { return Checkouts.cannot(&m, "write", landed) == 0 }
   return true
 }
 
-// Says the table of the landing and returns its exit code.
-positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup) -> u32 {
-  let lines = stack(Lists.List(Landings.Line))
-  for one in Landings.groups {
-    if not Landings.is_chosen(of.chosen, one) { continue }
-    let name = Landings.rows[one].name
-    let row = of.text_in(&m, m.room.joined([".status/", name, ".row"]))
-    let first = Texts.nth_part(row, '\n', 0)
-    m.room.push(
-      &lines,
-      Landings.Line(
-        name = name,
-        ran = row != "",
-        verdict = Landings.verdict_of(Texts.nth_part(first, ' ', 0)),
-        seconds = Texts.parse_u64(text = Texts.nth_part(first, ' ', 1)) else 0,
-      ),
-    )
-  }
+// The line of the table for the group [one], whose process took [cost].
+positional fn line_of(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Group, cost: Os.Cost) -> Landings.Line {
+  let name = Landings.rows[one].name
+  let row = of.text_in(&m, m.room.joined([".status/", name, ".row"]))
+  let first = Texts.nth_part(row, '\n', 0)
+  return Landings.Line(
+    name = name,
+    ran = row != "",
+    verdict = Landings.verdict_of(Texts.nth_part(first, ' ', 0)),
+    cold = Landings.rows[one].cold,
+    now = Landings.Taken(
+      seconds = Texts.parse_u64(text = Texts.nth_part(first, ' ', 1)),
+      cpu_ns = cost.cpu_ns,
+      peak_bytes = cost.peak_bytes,
+    ),
+    before = Landings.taken_in(m.read(of.in_baseline(&m, Landings.costs_file)) else "", name),
+  )
+}
+
+// Says the table of [lines], keeps it, and returns the exit code of the landing.
+positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup, lines: [Landings.Line]) -> u32 {
   let started = Texts.parse_u64(text = of.text_in(&m, ".status/started")) else 0
   let text = stack(Lists.List(u8))
-  let code = Landings.table(&m.room, lines.used(), sat(Os.now_ns() - started) / 1000000000, &text)
-  Shell.say(m.room.joined(["\n---- t", of.name, " against t", of.before, "\n", text.used()]))
+  let code = Landings.table(&m.room, lines, sat(Os.now_ns() - started) / 1000000000, &text)
+  let table = m.room.joined(["---- t", of.name, " against t", of.before, "\n", text.used()])
+  Shell.say(m.room.joined(["\n", table]))
+  let at = of.in_folder(&m, "table.txt")
+  let is_kept = m.write(at, table, false) or Checkouts.cannot(&m, "write", at) == 0
   Shell.say(m.room.joined(["land-done ", of.name, "\n"]))
-  return code
+  return if is_kept then code else max(code, CommandLine.failed)
 }
 
 // Runs the group [one], says its verdict and writes its row. Returns whether it is not `BAD`.
@@ -345,7 +413,9 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   // It stands if the group does not come to write another: a process that dies in it leaves this.
   if not m.write(at, "BAD 0\nended without a verdict\n", false) { return Checkouts.cannot(&m, "write", at) == 0 }
   let t = stack(LandingRuns.Tally)
-  perform(&m, &of, &t, one)
+  // [LandingRuns.handed] and an [Apart.Pool] hand it to all that the group starts.
+  m.shared = of.cache
+  if Landings.rows[one].cold { run_cold(&m, &of, &t, one) } else { perform(&m, &of, &t, one) }
   let found = Landings.judge(&m.room, &t.found, t.is_done, t.done)
   let seconds = m.room.decimal(sat(Os.now_ns() - began) / 1000000000)
   let verdict = Landings.word_of(found.verdict)
@@ -354,6 +424,22 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   let gap: [u8] = if found.words == "" then "" else " "
   Shell.say(m.room.joined([name, ": ", verdict, gap, found.words, " [", seconds, " s]\n"]))
   return found.verdict != .bad
+}
+
+// Runs the group [one] from an empty cache that no other group has, and takes that away behind it.
+positional fn run_cold(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
+  of.cache = of.in_folder(&m, m.room.joined([".status/cache-", Landings.rows[one].name]))
+  m.shared = of.cache
+  if Shell.is_folder(of.cache) and not m.remove_all(of.cache) {
+    t.tells_bad(&m, ["cannot empty its cache, ", of.cache])
+    return
+  }
+  perform(&m, &of, &t, one)
+  // One that worked with another cache left none here, and what that had is not known.
+  if t.is_done and not Shell.is_folder(of.cache) { t.tells_bad(&m, ["did not run from an empty cache"]) }
+  if Shell.is_folder(of.cache) and not m.remove_all(of.cache) {
+    t.tells(&m, ["its cache stays in ", of.cache])
+  }
 }
 
 // ---- The groups
@@ -444,7 +530,15 @@ positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tal
   }
   let lines = stack(Texts.Cursor(rest = tracked))
   var files: u64 = 0
-  while lines.rest != "" bound greatest(u32) { if lines.read_part('\n') != "" { wrap(files += 1) } }
+  while lines.rest != "" bound greatest(u32) {
+    let file = lines.read_part('\n')
+    if file == "" { continue }
+    wrap(files += 1)
+    // Its own cache would take the place of the empty one of this group.
+    if Landings.names_cache(m.read(m.room.joined([of.home, "/", file])) else "") {
+      t.tells_bad(&m, [file, " has a line `// puckc ..` with `--cache-at`"])
+    }
+  }
   if total != files {
     t.tells_bad(&m, [m.room.decimal(total), " programs, ", m.room.decimal(files), " files"])
   }
@@ -575,7 +669,8 @@ positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRun
 // when it comes back to it. `own` also lists the functions that the memory check did not judge whole, by name.
 positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
   let all = stack(Lists.List(u8))
-  for word in stack(["check", "--cores", own_cores(&m), "--program", Systems.program_word(.puckc)]) {
+  let program = Systems.program_word(.puckc)
+  for word in stack(["check", "--cores", own_cores(&m), "--program", program]) {
     LandingRuns.put_word(&m, &all, word)
   }
   var praise: [u8] = ""

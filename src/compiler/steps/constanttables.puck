@@ -320,8 +320,7 @@ positional fn notes(t: &Tables, o: &Output.Output, one: Tabled) {
 
 // Puts the number [number] of [kind] behind the bytes of the tables.
 positional fn put_number(o: &Output.Output, kind: Kinds.Kind, number: Edges.End) {
-  let bits = number.bits()
-  for k in 0..max(kind.bytes(), 1) { o.room.push(&o.m.data, wrap(u8(bits >> (8 * k)))) }
+  o.room.push_low_bytes(&o.m.data, number.bits(), max(kind.bytes(), 1))
 }
 
 // Puts what the address [number] in a constant leads to behind [to], and returns where that begins.
@@ -340,8 +339,7 @@ positional fn placed(o: &Output.Output, home: u32, number: Edges.End, to: &Lists
   let from = to.count
   let kind = types.row(types.atoms(own.type)[0] else 0).is.kind
   for one in (own.numbers.view(m.numbers.used()) else []) {
-    let bits = one.bits()
-    for k in 0..max(kind.bytes(), 1) { o.now.push(&to, wrap(u8(bits >> (8 * k)))) }
+    o.now.push_low_bytes(&to, one.bits(), max(kind.bytes(), 1))
   }
   return from
 }

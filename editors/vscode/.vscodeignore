@@ -1,0 +1,9 @@
+.vscode/**
+node_modules/**
+test/**
+extension.js
+blocks.js
+server.mjs
+package-lock.json
+*.vsix
+.gitignore

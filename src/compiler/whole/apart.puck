@@ -20,7 +20,8 @@ const event_front: [u8] = "{\"event\":\""
 struct End { event: [u8] = "" told: [u8] = "" }
 
 /// Runs [program] with [words], which says what it has to say to the file [said]. Returns its exit code, or 1 if it did
-/// not start.
+/// not start. For a `puckc` take [run_puckc]: started here it would work with the cache of the checkout and not with
+/// that of this command.
 export positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], said: [u8]) -> u32 {
   let arguments = stack(Lists.List(u8))
   for word in words { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
@@ -135,6 +136,7 @@ export struct Job {
   state: State = .waiting
   is_ran: bool = false     /// Whether the system started it and it ended.
   code: u32 = 0            /// Its exit code, where it [is_ran].
+  cost: Os.Cost = Os.Cost()  /// What it took of the system with all that it started, once it is over.
   is_read: bool = false    // Whether somebody asked how it ended ([until_over]).
   file: u64 = 0            // The open [log].
   done: u32 = 0            // Set by the thread that waits for it.
@@ -279,7 +281,13 @@ example {
 // Waits for one job's process, and rings.
 fn follow(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Job], given, 1)[0]
-  if let code = Os.run_program_into(path = address(one.program), arguments = one.arguments, to = one.file) {
+  if let code = Os.run_program_costed(
+    path = address(one.program),
+    arguments = one.arguments,
+    to = one.file,
+    started = null,
+    cost = &one.cost,
+  ) {
     one.code = code
     one.is_ran = true
   }

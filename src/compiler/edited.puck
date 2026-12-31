@@ -1251,7 +1251,10 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     // Two functions can have the same rows, which have moved then.
     let past = i64(span.at) + span.count
     let from = max(seen, span.at)
-    let _ = Views.copy_within(items = list.memory, to = sat(from - gone), from = from, count = sat(past - from))
+    // Rows that lie outside the list, which only a broken table has, stay where they are.
+    if from >= gone and past >= from {
+      Views.copy_within(items = list.memory, to = u64(from - gone), from = u64(from), count = u64(past - from)) else { }
+    }
     seen = max(seen, past)
     span.at = wrap(span.at - u32(gone))
     set_part(&f, part, span)

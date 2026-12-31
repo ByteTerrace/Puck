@@ -33,8 +33,8 @@ fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
 - `if c then a else b` as a value runs both sides for a secret `c` and has no jump.
   `c and d` and `c or d` ask both. Each side can run where the other is meant:
   it reads no memory, writes nothing, calls nothing and cannot fail.
-- `a == b` of two arrays or views of secrets looks at all bytes and gives a secret.
-  Lengths and the counts of loops are public.
+- `a == b` of two arrays or views of secrets gives a secret. Of one length it looks at all bytes;
+  of two lengths it looks at none, since lengths and the counts of loops are public.
 - `erase(&v)` writes zeros over what a view shows, and no pass leaves them out.
   A buffer of the frame whose type holds a secret is erased before every return.
 - `fn f(bytes: [B]) where B in u8, secret u8` is written once and made twice,
@@ -177,7 +177,7 @@ code does.
   hands it to a function of another image whose interface calls that place public.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
-- The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands
+- The bytes of a `Secrets.Secret` are public bytes where `Secrets.disclosed` hands
   them out. What is held to this page begins where a function takes them as
   `[secret u8]`: `Hmac`, `Aes.begin`, the hashes
   for secret bytes and `Base64.encode_secret`.

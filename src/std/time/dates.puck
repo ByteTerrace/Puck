@@ -1,0 +1,249 @@
+/// Days of the calendar, from January 1 of the year 1 to December 31 of the year 9999. A [Date] has no time and no
+/// place on earth: a birthday, a holiday, the day of a release. For a moment take [Instants.Instant].
+///
+///     let party = Dates.date(year = 2027, month = 2, day = 28) else { return }
+///     party.plus_days(1)          // March 1, 2027
+///     party.weekday()             // Weekday.sunday
+///
+/// The calendar is the one in use today, also for years in front of its beginning in 1582, as ISO 8601 has it.
+module Dates
+
+/// The number of days in years 1 through 9999, including leap days.
+export const last_number = 3652059
+
+/// A day of the calendar. The number counts the days from January 1 of the year 1, which is 1. So every `Date` is a day
+/// that exists, one that is missing is `none`, and nothing begins as some day that nobody chose.
+export id Date: u32 in 1..=last_number
+
+/// A day as people write it. Not each of these exists: [date] says which.
+export struct Parts {
+  year: u32 in 1..=9999
+  month: u32 in 1..=12
+  day: u32 in 1..=31
+}
+
+/// A day of the week, with the number of ISO 8601.
+export enum Weekday: u8 { monday = 1 tuesday = 2 wednesday = 3 thursday = 4 friday = 5 saturday = 6 sunday = 7 }
+
+/// January 1 of year 1, a Monday.
+export const first: Date = nth(1)
+/// December 31 of year 9999, a Friday.
+export const last: Date = nth(last_number)
+
+/// Returns day [number], counting from 1 for [first] through [last_number] for [last]. For an unchecked number use
+/// `Date.named(number = n)`, which gives `none` outside this range.
+export positional fn nth(number: u32 in 1..=last_number) -> Date {
+  return Date.named(number = number) else fault("a number of no day")
+}
+
+example {
+  nth(1) == first and nth(last_number) == last
+  Date.named(number = 0) == none and Date.named(number = last_number + 1) == none
+}
+
+/// Whether [year] has a February 29.
+export positional fn is_leap_year(year: u32 in 1..=9999) -> bool {
+  // Of the years that 100 divides, 16 divides the same ones as 400.
+  return year % 4 == 0 and (year % 100 != 0 or year % 16 == 0)
+}
+
+/// Returns how many days [month] of [year] has.
+export positional fn days_in(year: u32 in 1..=9999, month: u32 in 1..=12) -> u32 in 28..=31 {
+  if month == 2 { return if is_leap_year(year) then 29 else 28 }
+  // 31 and 30 take turns, and once more from August on.
+  return 30 | (month ^ (month >> 3))
+}
+
+example {
+  days_in(2000, 2) == 29 and days_in(2100, 2) == 28 and days_in(2027, 2) == 28 and days_in(4, 2) == 29
+  let all = stack([31u32, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])
+  for month in 1..=12 { days_in(2027, month) == all[month - 1] }
+}
+
+// [parts] and [date] count from the 1st of March of the year 0, so that the leap day ends its year, and multiply where
+// others divide (Neri and Schneider, Euclidean affine functions and their application to calendar algorithms, 2022).
+// The blocks behind [parts] try each day there is, so no line here rests on that paper.
+const days_to_first = 305
+const days_of_four_centuries = 146097
+const days_of_four_years = 1461
+// 2^32 / 1461, rounded up: the quotient by 1461 and what is left stand in the two halves of one product.
+const four_years_factor = 2939745
+// From one of these months to the next there are about 65536 / 2141 days, and month 3 begins at day 0: the month stands
+// in the upper half of `month_factor * day + march`, and the lower half by the factor is the day in it.
+const month_factor = 2141
+const march = 197913
+// The days from March 1 to December 31.
+const days_to_january = 306
+
+/// Returns the year, the month and the day of [date].
+export positional fn parts(date: Date) -> Parts {
+  let four_times: u32 = 4 * (date.number + days_to_first) + 3
+  let century: u32 = four_times / days_of_four_centuries
+  let in_century: u32 = (four_times % days_of_four_centuries) | 3
+  let both = u64(in_century) * four_years_factor
+  let year: u32 = 100 * century + u32(both >> 32)
+  let in_year: u32 = u32(both & greatest(u32)) / four_years_factor / 4
+  // Each way works out the month for itself, by which the checker knows that it is 1 to 12.
+  if in_year >= days_to_january {
+    let both_parts: u32 = month_factor * in_year + march
+    return Parts(
+      year = min(year + 1, 9999),
+      month = (both_parts >> 16) - 12,
+      day = (both_parts & 0xFFFF) / month_factor + 1,
+    )
+  }
+  let both_parts: u32 = month_factor * in_year + march
+  return Parts(year = max(year, 1), month = both_parts >> 16, day = (both_parts & 0xFFFF) / month_factor + 1)
+}
+
+workload(number: u32 in 1..=last_number) { parts(nth(number)) }
+
+/// Returns the day named by [year], [month] and [day], or `none` when that month is shorter. The year runs from 1 to
+/// 9999. January is month 1 and the first day of every month is day 1.
+export fn date(year: u32 in 1..=9999, month: u32 in 1..=12, day: u32 in 1..=31) -> Date? {
+  if day > days_in(year, month) { return none }
+  let is_early = month <= 2
+  let shifted_year: u32 = if is_early then year - 1 else year
+  let shifted_month: u32 = if is_early then month + 12 else month
+  let century = shifted_year / 100
+  let to_year: u32 = days_of_four_years * shifted_year / 4 - century + century / 4
+  let in_year: u32 = (979 * shifted_month - 2919) / 32 + day - 1
+  let number: u32 = to_year + in_year - days_to_first else { return none }
+  return Date.named(number = number)
+}
+
+property(year: u32 in 1..=9999, month: u32 in 1..=12, day: u32 in 1..=31) {
+  let one = date(year = year, month = month, day = day) else { return day > days_in(year, month) }
+  parts(one) == Parts(year = year, month = month, day = day)
+}
+
+example {
+  parts(first) == Parts(year = 1, month = 1, day = 1) and parts(last) == Parts(year = 9999, month = 12, day = 31)
+  date(year = 1970, month = 1, day = 1) == nth(719163)
+  date(year = 2026, month = 2, day = 30) == none and date(year = 1900, month = 2, day = 29) == none
+  size(stack([Date?; 4])) == 16
+}
+
+workload(year: u32 in 1..=9999, month: u32 in 1..=12, day: u32 in 1..=28) {
+  date(year = year, month = month, day = day)
+}
+
+// Check both directions across every pair of consecutive days, including both ends of the calendar.
+positional fn is_right(number: u32 in 1..last_number) -> bool {
+  let today = nth(number)
+  let tomorrow = nth(number + 1)
+  if today.plus_days(1) != tomorrow or tomorrow.plus_days(-1) != today { return false }
+  let a = parts(today)
+  let b = parts(tomorrow)
+  if date(year = a.year, month = a.month, day = a.day) != today { return false }
+  if a.day < days_in(a.year, a.month) { return b == Parts(year = a.year, month = a.month, day = a.day + 1) }
+  if a.month < 12 { return b == Parts(year = a.year, month = a.month + 1, day = 1) }
+  return b.year == a.year + 1 and b.month == 1 and b.day == 1
+}
+
+// Keep each range small enough for check to try every pair of neighbours in both directions.
+const most_tried = 305000
+property(number: u32 in 1..most_tried) { is_right(number) }
+property(number: u32 in most_tried..2 * most_tried) { is_right(number) }
+property(number: u32 in 2 * most_tried..3 * most_tried) { is_right(number) }
+property(number: u32 in 3 * most_tried..4 * most_tried) { is_right(number) }
+property(number: u32 in 4 * most_tried..5 * most_tried) { is_right(number) }
+property(number: u32 in 5 * most_tried..6 * most_tried) { is_right(number) }
+property(number: u32 in 6 * most_tried..7 * most_tried) { is_right(number) }
+property(number: u32 in 7 * most_tried..8 * most_tried) { is_right(number) }
+property(number: u32 in 8 * most_tried..9 * most_tried) { is_right(number) }
+property(number: u32 in 9 * most_tried..10 * most_tried) { is_right(number) }
+property(number: u32 in 10 * most_tried..11 * most_tried) { is_right(number) }
+property(number: u32 in 11 * most_tried..last_number) { is_right(number) }
+
+/// Returns the day of the week for [date], from Monday (1) through Sunday (7).
+export positional fn weekday(date: Date) -> Weekday { return Weekday((date.number + 6) % 7 + 1) }
+
+example {
+  weekday(first) == .monday and weekday(last) == .friday
+  weekday(date(year = 1970, month = 1, day = 1) else first) == .thursday
+  weekday(date(year = 2026, month = 12, day = 30) else first) == .wednesday
+}
+
+/// Whether [date] comes before [other].
+export positional fn is_before(date: Date, other: Date) -> bool { return date.number < other.number }
+
+/// Adds [days] calendar days to [date], going back for a negative count. Returns `none` outside years 1 to 9999. For 24
+/// hours of elapsed time use [Durations.hours] with an [Instants.Instant]. A change of clocks can make a local day
+/// longer or shorter.
+export positional fn plus_days(date: Date, days: i32) -> Date? {
+  let number: u32 = i64(date.number) + days else { return none }
+  return Date.named(number = number)
+}
+
+/// Adds [months] calendar months to [date], going back for a negative count. Returns `none` outside years 1 to 9999. A
+/// shorter month gives its last day, so a month after January 31 is February 28 or 29. Going back a month from there
+/// gives January 28 or 29.
+export positional fn plus_months(date: Date, months: i32) -> Date? {
+  let p = parts(date)
+  let all: u32 in 0..9999 * 12 = i64(p.year - 1) * 12 + (p.month - 1) + months else { return none }
+  let year = all / 12 + 1
+  let month = all % 12 + 1
+  return date(year = year, month = month, day = min(p.day, days_in(year, month)))
+}
+
+/// Counts calendar days from [earlier] to [date]. Equal dates give zero and a date before [earlier] gives a negative
+/// count.
+export positional fn days_since(date: Date, earlier: Date) -> i32 { return i32(date.number) - i32(earlier.number) }
+
+property(from: u32 in 1..=last_number, to: u32 in 1..=last_number) {
+  let a = nth(from)
+  let b = nth(to)
+  plus_days(a, days_since(b, a)) == b
+  is_before(a, b) == (days_since(b, a) > 0)
+}
+
+example {
+  let end = date(year = 2027, month = 1, day = 31) else { return false }
+  plus_months(end, 1) == date(year = 2027, month = 2, day = 28)
+      and plus_months(end, 13) == date(year = 2028, month = 2, day = 29)
+  plus_months(end, -2) == date(year = 2026, month = 11, day = 30)
+  plus_days(end, 1) == date(year = 2027, month = 2, day = 1)
+  plus_days(first, -1) == none and plus_days(last, 1) == none and plus_days(last, least(i32)) == none
+  plus_months(first, -1) == none and plus_months(last, 1) == none and plus_months(last, greatest(i32)) == none
+}
+
+example {
+  last.days_since(first) == 3652058 and first.days_since(last) == -3652058 and first.days_since(first) == 0
+  date(year = 9999, month = 12, day = 31) == last
+  plus_days(first, greatest(i32)) == none and plus_months(first, least(i32)) == none
+  let leap = date(year = 2000, month = 2, day = 29) else { return false }
+  leap.plus_months(-12) == date(year = 1999, month = 2, day = 28)
+  leap.plus_days(1) == date(year = 2000, month = 3, day = 1)
+}
+
+property(year: u32 in 1..=9999) {
+  is_leap_year(year) == (year % 400 == 0 or (year % 4 == 0 and year % 100 != 0))
+}
+
+property(number: u32 in 1..last_number) {
+  let today = u32(weekday(nth(number)))
+  let tomorrow = u32(weekday(nth(number + 1)))
+  tomorrow == (if today == 7 then 1 else today + 1)
+}
+
+property(year: u32 in 1..=9999, month: u32 in 1..=12) {
+  let expected: u32 = if month == 2 then (if is_leap_year(year) then 29 else 28)
+      else if month == 4 or month == 6 or month == 9 or month == 11 then 30
+      else 31
+  days_in(year, month) == expected
+}
+
+property(number: u32 in 1..=last_number, months: i32 in -120000..=120000) {
+  let d = nth(number)
+  let p = parts(d)
+  let total = i64(p.year - 1) * 12 + (p.month - 1) + months
+  if total < 0 or total >= 9999 * 12 {
+    plus_months(d, months) == none
+  } else {
+    let want_year: u32 in 1..=9999 = u32(total / 12 + 1) else { return false }
+    let want_month: u32 in 1..=12 = u32(total % 12 + 1) else { return false }
+    let got = plus_months(d, months) else { return false }
+    parts(got) == Parts(year = want_year, month = want_month, day = min(p.day, days_in(want_year, want_month)))
+  }
+}

@@ -85,14 +85,17 @@ positional fn join(s: &Space, k: u32) {
   if not one.is_free { return }
   if next.used != 0 { one.used = sat(one.bytes + next.used) }
   one.bytes = sat(one.bytes + next.bytes)
-  let _ = Views.copy_within(items = &s.rows, to = i64(k) + 1, from = i64(k) + 2, count = i64(s.count) - i64(k) - 2)
+  // A count past the rows, which no function here leaves, joins nothing more.
+  Views.copy_within(items = &s.rows, to = u64(k) + 1, from = u64(k) + 2, count = sat(u64(s.count) - k - 2)) else {
+    return
+  }
   s.count = sat(s.count - 1)
 }
 
 // Puts [new] at the place [k], before the piece that is there.
 positional fn put(s: &Space, k: u32, new: Piece) -> bool {
   if s.count >= length(s.rows) or k > s.count { return false }
-  let _ = Views.copy_within(items = &s.rows, to = i64(k) + 1, from = k, count = i64(s.count) - i64(k))
+  Views.copy_within(items = &s.rows, to = u64(k) + 1, from = k, count = sat(u64(s.count) - k)) else { return false }
   s.rows[k] = new else { return false }
   s.count = sat(s.count + 1)
   return true

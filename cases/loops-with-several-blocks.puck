@@ -259,7 +259,7 @@ property(n: u32 in 250..=420, by: i64 in -300..=300) {
   let row = stack([u32; wide])
   for i in 0..wide { row[i] = wrap(i * 77 + n) }
   let from: i64 = 300
-  Views.copy_within(items = row, to = from + by, from = from, count = n)
+  Views.copy_within(items = row, to = u64(from + by), from = u64(from), count = n)
   for k in 0..wide {
     let is_moved = k >= from + by and k < from + by + n
     let was = if is_moved then k - by else k
@@ -299,8 +299,8 @@ fn begins(n: u32 in 0..=far - 128, at: u32 in 0..64, what: u32 in 0..6, x: T) ->
     1 { take(to = own, from = a[0..n]) }
     2 { take_down(to = own, from = a[0..n]) }
     3 { raise(to = own, x = x) }
-    4 { let _ = Views.copy_within(items = to, to = at, from = i64(at) + 3, count = n) }
-    else { let _ = Views.copy_within(items = to, to = at, from = 0, count = n) }
+    4 { Views.copy_within(items = to, to = at, from = u64(at) + 3, count = n) }
+    else { Views.copy_within(items = to, to = at, from = 0, count = n) }
   }
   for k in 0..far {
     let i = beside(k = k, n = far)

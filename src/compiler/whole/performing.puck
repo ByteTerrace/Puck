@@ -130,6 +130,58 @@ export positional fn node_sources(
   return true
 }
 
+// Has the node among [sources] draw with the card on the processors. Returns `false` once it said why that card cannot
+// be had.
+positional fn takes_software_card(
+  m: &Shell.Shell,
+  home: [u8],
+  system: Systems.System,
+  o: &Stores.Options,
+  sources: &Lists.List(Assembling.Source),
+) -> bool {
+  if not o.software { return true }
+  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(system)]))
+  for k in 0..sources.count {
+    let one = &sources.used()[k] else { break }
+    if one.path != declared { continue }
+    one.text = Stores.with_software_card(&m, one.text, system) else { break }
+    return true
+  }
+  let _ = Checkouts.refuse(
+    first = "`--card software` cannot be had: no window and `VulkanCard()` to take the place of in `",
+    second = declared,
+    third = "`",
+  )
+  return false
+}
+
+// The card on the processors draws with stages that are machine code, which a world of a run is made with only for it.
+positional fn aims_card(o: &Stores.Options, order: &Worldmaking.Order) {
+  if o.software { order.stages = true }
+}
+
+// What the options say of the card reaches the node and the worlds of a run.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let path = m.whole(m.room.joined(["/c/", Systems.declared_of(.windows)]))
+  let text: [u8] = "node Windows {\n  Win()\n  VulkanCard()\n}\n"
+  let sources = stack(Lists.List(Assembling.Source))
+  m.room.push(&sources, Assembling.Source(path = path, text = text))
+  let order = stack(Worldmaking.Order())
+  let plain = stack(Stores.Options())
+  takes_software_card(&m, "/c", .windows, &plain, &sources)
+  aims_card(&plain, &order)
+  not order.stages and (sources.used()[0] else Assembling.Source()).text == text
+  let asked = stack(Stores.Options(software = true))
+  takes_software_card(&m, "/c", .windows, &asked, &sources)
+  aims_card(&asked, &order)
+  order.stages
+  Texts.find(text = (sources.used()[0] else Assembling.Source()).text, part = "SoftwareCard()") != none
+}
+
 /// The folder of a page that has the host and the node, which no page makes itself ([WebPages]).
 export const shipped: [u8] = "/web"
 
@@ -138,6 +190,9 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, home, system, &paths)
+  // The host of a page takes its memory by a module of `src/system`, which no line of its files names. The other hosts
+  // get none, as `add_services` would put the stops of a linked program into them.
+  if system == .web { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
   let key = Standing.key(&m, &s, "host", [Systems.word_of(system)], sources.used())
@@ -163,7 +218,6 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
     windows = system == .windows,
-    polishes = true,
     crew = Commands.deep_crew(&m),
   ))
   var program: [u8] = ""
@@ -241,11 +295,13 @@ positional fn plan_key(
   asked: &Assembling.Asked,
   before: [u8],
   table: [u8],
+  is_staged: bool,
 ) -> [u8] {
   let words = stack([
     one.name, if one.is_node then "node" else "world",
     if asked.is_web then "web" else if asked.is_windows then "windows" else "linux",
-    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "", before, table
+    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "", before, table,
+    if is_staged then "stages" else ""
   ])
   return Standing.key(&m, &s, "plan", words, sources)
 }
@@ -301,12 +357,14 @@ positional fn planned(
   one: Assembling.Named,
   asked: &Assembling.Asked,
   folder: [u8],
+  o: &Stores.Options,
   to: &Assembling.Planned,
 ) -> bool {
   let order = stack(Worldmaking.Order())
   Assembling.start(&m, one.name, &asked, folder, &order)
+  aims_card(&o, &order)
   let before: [u8] = if length(order.before) == 0 then "" else Assembling.digest_of(&m, order.before)
-  let key = plan_key(&m, &s, sources, one, &asked, before, m.room.hex(order.before_table))
+  let key = plan_key(&m, &s, sources, one, &asked, before, m.room.hex(order.before_table), order.stages)
   if takes_again(&m, &s, key, one, &asked, folder, &to) {
     tell_cached(&m, m.room.joined(["the plan of ", one.name]), true)
     return true
@@ -333,7 +391,7 @@ positional fn planned(
   Standing.keep(&m, &s, key, pen.text.used(), given)
   let plan = m.room.hex(to.digest)
   if plan != before {
-    let same = plan_key(&m, &s, sources, one, &asked, plan, to.table)
+    let same = plan_key(&m, &s, sources, one, &asked, plan, to.table, order.stages)
     Standing.keep(&m, &s, same, pen.text.used(), given)
   }
   return true
@@ -347,6 +405,7 @@ positional fn worlds(
   sources: [Assembling.Source],
   names: [Assembling.Named],
   system: Systems.System,
+  o: &Stores.Options,
   p: &Stores.Play,
   to: &Made,
 ) -> bool {
@@ -362,7 +421,7 @@ positional fn worlds(
   for one in names {
     if one.is_node { continue }
     let made = stack(Assembling.Planned)
-    if not planned(&m, &s, sources, one, &asked, p.objects, &made) { return false }
+    if not planned(&m, &s, sources, one, &asked, p.objects, &o, &made) { return false }
     m.room.push(&to.worlds, Stores.Made(name = one.name, digest = made.digest, rules = made.rules, plan = made.plan))
     asked_data(&m, made.plan, &to.data)
   }
@@ -389,9 +448,32 @@ export positional fn node(
   system: Systems.System,
   p: &Stores.Play,
 ) -> [u8] {
+  let o = stack(Stores.Options(headless = headless))
+  return node_drawn(&m, &s, home, &o, system, &p)
+}
+
+// The same for a run, whose options [o] say whether it has a window and which card draws.
+positional fn node_drawn(
+  m: &Shell.Shell,
+  s: &Standing.Store,
+  home: [u8],
+  o: &Stores.Options,
+  system: Systems.System,
+  p: &Stores.Play,
+) -> [u8] {
+  // A node that came along is made already, with its own card.
+  if o.software and m.read(m.room.joined([home, shipped, "/node"])) != none {
+    let _ = Checkouts.refuse(
+      first = "`--card software` cannot be had: the node of this folder is already made",
+      second = "",
+      third = "",
+    )
+    return ""
+  }
   if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
   let sources = stack(Lists.List(Assembling.Source))
-  if not node_sources(&m, home, headless, system, &sources) { return "" }
+  if not node_sources(&m, home, o.headless, system, &sources) { return "" }
+  if not takes_software_card(&m, home, system, &o, &sources) { return "" }
   let asked = stack(Assembling.Asked(
     out = p.root,
     is_web = system == .web,
@@ -401,7 +483,8 @@ export positional fn node(
   ))
   let made = stack(Assembling.Planned)
   let one = stack(Assembling.Named(name = Systems.node_of(system), is_node = true))
-  if not planned(&m, &s, sources.used(), one, &asked, p.objects, &made) { return "" }
+  // A node draws nothing of its own, so its plan is made without stages.
+  if not planned(&m, &s, sources.used(), one, &asked, p.objects, &stack(Stores.Options()), &made) { return "" }
   return made.digest
 }
 
@@ -456,7 +539,7 @@ positional fn prepared(
   let saved = stack(Lists.List(Stores.Saved))
   if Stores.take_inputs(&m, &o) != 0 or Stores.take_store(&m, &o, names.used(), &p, &saved) != 0 { return false }
   let made = stack(Made)
-  if not worlds(&m, &s, sources.used(), declares.used(), system, &p, &made) { return false }
+  if not worlds(&m, &s, sources.used(), declares.used(), system, &o, &p, &made) { return false }
   let home = Checkouts.home(&m)
   let plan = node(&m, &s, home, false, system, &p)
   let program = if plan == "" then "" else host(&m, home, system, &s)
@@ -512,7 +595,7 @@ positional fn play_in(
   Stores.read_options(&m, &typed, &o, &paths)
   let by = watcher[0]
       else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
-  if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
+  if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless and not o.software {
     // A replay without a window comes as fast as it computes too, and ends by itself.
     if o.replay == "" { o.ticks = Stores.no_end }
     o.headless = true
@@ -552,9 +635,9 @@ positional fn play_in(
   if not takes_over(&m, p.root, saved.used()) { return 1 }
   m.lap("the store")
   let made = stack(Made)
-  if not worlds(&m, &s, sources.used(), declares.used(), Systems.own, &p, &made) { return 1 }
+  if not worlds(&m, &s, sources.used(), declares.used(), Systems.own, &o, &p, &made) { return 1 }
   m.lap("the plans of the worlds")
-  let plan = node(&m, &s, home, o.headless, Systems.own, &p)
+  let plan = node_drawn(&m, &s, home, &o, Systems.own, &p)
   if plan == "" { return 1 }
   m.lap("the plan of the node")
   let program = host(&m, home, Systems.own, &s)
@@ -629,7 +712,7 @@ positional fn play_in(
       let changed = stack(Lists.List(Assembling.Source))
       let anew = stack(Lists.List(Assembling.Named))
       if read_worlds(&m, &s, paths.used(), &changed, &anew)
-          and worlds(&m, &s, changed.used(), anew.used(), Systems.own, &p, &edited)
+          and worlds(&m, &s, changed.used(), anew.used(), Systems.own, &o, &p, &edited)
           and Stores.publish(&m, p.root, edited.worlds.used()) {
         say_plans(&m, edited.worlds.used())
         // Those of earlier edits stay, since the log can still say that a world took one ([Stores.Edited]).

@@ -121,8 +121,9 @@ positional fn spread(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u3
 // [avoid], which is the question whose side is asked about: what comes back to it has made a turn of the loop.
 //
 // A condition that skips what does not come back, as a check does its fault, sends it where it goes on. Behind one that
-// leads forward to code of its own, as the question for a way that is asked ahead does, both sides are tried, [forks]
-// times at most. A condition that leads back is the end of a loop, and only what stands behind it is tried.
+// leads to code of its own, as the question for a way that is asked ahead does, or back, as the end of a loop does,
+// both sides are tried, [forks] times at most. The end of a loop with a jump behind it, to what follows the loop, comes
+// back only by the side that goes back.
 positional fn leads(
   w: &Work,
   notes: [Assembler.Note],
@@ -154,7 +155,7 @@ positional fn leads(
         at = to - 1
         continue
       }
-      if forks > 0 and to > at {
+      if forks > 0 and to != 0 {
         return leads(&w, notes, at + 1, way, avoid, steps, forks - 1)
             or leads(&w, notes, to - 1, way, avoid, steps, forks - 1)
       }
@@ -354,8 +355,9 @@ positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
 
 // A loop with a jump through a table of two ways. The first one jumps to the end of the loop, and the second one too,
 // or it [runs] into that. With [checked] the head asks first whether to leave, as that of a loop with a bound does. With
-// [asked] it asks for a way ahead of the table, which jumps to the end of the loop on its own.
-positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool, asked: bool) {
+// [asked] it asks for a way ahead of the table, which jumps to the end of the loop on its own. With [guarded] a check
+// stands at the end of the loop, in front of its question, that leaves it.
+positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool, asked: bool, guarded: bool) {
   let head = n.new_label()
   let end = n.new_label()
   let ways = stack([n.new_label(), n.new_label()])
@@ -386,9 +388,15 @@ positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool, asked: bool) 
   }
   if not runs { n.put(ret, 4, 0, 0, 0) }
   n.bind(end, 0)
+  let out = n.new_label()
+  if guarded { n.jump_if_so(.above, out) }
   n.add(on("cmp", 1, 2))
   n.jump_if_so(.below, head)
-  n.put(ret, 4, 0, 0, 0)
+  if guarded { n.jump(out) } else { n.put(ret, 4, 0, 0, 0) }
+  if guarded {
+    n.bind(out, 0)
+    n.put(ret, 4, 0, 0, 0)
+  }
   n.gather()
 }
 const ret: u16 = (Instructions.find(name = "ret") else Instructions.Named(row = Instructions.no_row, member = 0)).row
@@ -405,7 +413,7 @@ example {
   for runs in stack([true, false]) {
     let n = stack(Notes.Notes)
     n.supply.open(&arena.source)
-    two_ways(&n, runs, false, false)
+    two_ways(&n, runs, false, false, false)
     // One that neither runs into the end nor jumps there would leave nobody at the place that the copies stand for, so
     // where both jump the first one still does.
     let made = run(&n, 0)
@@ -439,7 +447,7 @@ example {
   arena.over(stack([u8; 65536]))
   let n = stack(Notes.Notes)
   n.supply.open(&arena.source)
-  two_ways(&n, true, true, false)
+  two_ways(&n, true, true, false, false)
   run(&n, 0) and jumps_through(n.body.used()) == 2
 }
 
@@ -449,6 +457,17 @@ example {
   arena.over(stack([u8; 65536]))
   let n = stack(Notes.Notes)
   n.supply.open(&arena.source)
-  two_ways(&n, true, false, true)
+  two_ways(&n, true, false, true, false)
   run(&n, 0) and jumps_through(n.body.used()) == 3
+}
+
+// A check between the end of the loop and its question, as for a store that all ways share, leaves the loop on one side
+// and on the other comes back by the jump at the end. The ways have the jump too.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  two_ways(&n, false, false, false, true)
+  run(&n, 0) and jumps_through(n.body.used()) == 2
 }

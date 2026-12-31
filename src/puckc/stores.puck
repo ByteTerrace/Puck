@@ -104,8 +104,29 @@ const world_files: [[u8]] = ["/install-a", "/install-b", "/round", state_name, p
 /// The declaration [text] of the node of [system] with `Headless()` in place of its window, for a run without one. Says
 /// so if it has no line that is the window alone, and then the run has its window.
 export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems.System) -> [u8] {
-  let line = m.room.joined(["\n  ", Systems.windows_of(system), "\n"])
-  let to: [u8] = "\n  Headless()\n"
+  if let changed = replaced_line(&m, text, Systems.windows_of(system), "Headless()") { return changed }
+  Shell.warn(m.room.joined([
+    "puckc: the node has no line `",
+    Systems.windows_of(system),
+    "` to take its window from\n"
+  ]))
+  return text
+}
+
+/// The declaration [text] of the node of [system] with the card that draws on the processors: `Offscreen()` in place of
+/// its window and `SoftwareCard()` in place of `VulkanCard()`. Returns `none` where either line is not there, as in the
+/// node of a page: a node with another card must not pass for this one.
+export positional fn with_software_card(m: &Shell.Shell, text: [u8], system: Systems.System) -> [u8]? {
+  let windows = Systems.windows_of(system)
+  if windows == "" { return none }
+  let shut = replaced_line(&m, text, windows, "Offscreen()") else { return none }
+  return replaced_line(&m, shut, "VulkanCard()", "SoftwareCard()")
+}
+
+// [text] with `  [with]` in place of each line that is `  [name]` alone, or `none` if there is no such line.
+positional fn replaced_line(m: &Shell.Shell, text: [u8], name: [u8], with: [u8]) -> [u8]? {
+  let line = m.room.joined(["\n  ", name, "\n"])
+  let to = m.room.joined(["\n  ", with, "\n"])
   let all = stack(Lists.List(u8))
   var at: u64 = 0
   var is_found = false
@@ -119,14 +140,38 @@ export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems
       at += 1
     }
   }
-  if not is_found {
-    Shell.warn(m.room.joined([
-      "puckc: the node has no line `",
-      Systems.windows_of(system),
-      "` to take its window from\n"
-    ]))
-  }
+  if not is_found { return none }
   return all.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let node: [u8] = "node Windows {\n  Win()\n  WinGamepads()\n  VulkanCard()\n}\n"
+  let drawn = with_software_card(&m, node, .windows) else ""
+  drawn == "node Windows {\n  Offscreen()\n  WinGamepads()\n  SoftwareCard()\n}\n"
+  // A node without one of the two lines is not this one, and neither is that of a page.
+  with_software_card(&m, "node Windows {\n  Win()\n}\n", .windows) == none
+  with_software_card(&m, "node Windows {\n  VulkanCard()\n}\n", .windows) == none
+  with_software_card(&m, node, .web) == none
+}
+
+// What the words say reaches the run: the card, and frames to draw, so not a run without a window.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  (CommandLine.with_command(CommandLine.verb_run, (command, shared) {
+    let typed = stack(CommandLines.Parsed)
+    let _ = CommandLine.read(command, shared, ["a", "--card", "software"], &typed)
+    let o = stack(Options)
+    let paths = stack(Lists.List(Shell.Path))
+    read_options(&m, &typed, &o, &paths)
+    if o.software and not o.headless then 1 else 0
+  }) else 0) == 1
 }
 
 // Takes away the worlds of the store and their saves. The objects stay. Returns `false` once it said why it did not. It
@@ -406,6 +451,8 @@ export struct Options {
   out: [u8] = ""
   fresh: bool = false
   headless: bool = false
+  // Whether the card that draws on the processors makes the picture, and no window shows it.
+  software: bool = false
   seed: [u8] = ""
   ticks: u64 = 0
   frames: u64 = 0
@@ -999,6 +1046,7 @@ export positional fn read_options(
   to.devices = CommandLines.value(&typed, CommandLine.opt_devices) else ""
   to.headless = CommandLines.given(&typed, CommandLine.opt_headless)
       or CommandLines.given(&typed, CommandLine.opt_ticks)
+  to.software = CommandLines.given(&typed, CommandLine.opt_card)
   to.ticks = CommandLines.number(&typed, CommandLine.opt_ticks) else 0
   to.frames = CommandLines.number(&typed, CommandLine.opt_frames) else 0
   to.owner = CommandLines.number(&typed, CommandLine.opt_owner) else 0
@@ -1010,9 +1058,8 @@ export positional fn read_options(
     m.room.push(&to.hosts, Shell.Path(text = m.room.copy(name)))
   }
   // What `--data` and `--text` give is one table in the order of the words.
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  let one = stack(CommandLines.items(&typed))
+  while one.next() bound CommandLines.most_words {
     let is_export = one.name == CommandLine.opt_export.name
     let is_data = one.name == CommandLine.opt_data.name
     if not is_data and not is_export and one.name != CommandLine.opt_text.name { continue }

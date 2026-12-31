@@ -22,6 +22,7 @@
 /// The module is raw because threads and services take addresses.
 raw module Storage
 import HttpRequests
+import Instants
 import Jobs
 import Lists
 import Secrets
@@ -48,7 +49,7 @@ export struct Thing {
   name: [u8] = ""
   size: u64 = 0
   etag: [u8] = ""            /// With its quotes, as the service gives it.
-  modified: u64 = 0          /// The second since 1970 of the last write.
+  modified: Instants.Instant? = none     /// When it was written last, if the service says it.
   kind: [u8] = ""            /// What it holds, such as `text/plain`.
   version: [u8] = ""         /// The version that the service keeps of it, if it keeps some.
   metadata: [Pair] = []

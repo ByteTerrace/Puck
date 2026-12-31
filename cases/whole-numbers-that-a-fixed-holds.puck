@@ -1,0 +1,34 @@
+/// Whole numbers at both ends of what each fixed-point type holds, and known ones past them where an `else` answers or
+/// a conversion holds them to the ends.
+module WholeNumbersThatFit
+struct Turn { by: unit64 }
+fn low(n: i32 in -2..=1) -> unit64 { return n }
+fn one(n: u32 in 0..=1) -> unit64 { return n }
+fn member(n: u32 in 0..=1) -> Turn { return Turn(by = n) }
+fn lanes(v: i32x2 in -2..=1) -> unit64x2 { return v }
+fn added(u: unit64, n: u32 in 0..=1) -> unit64 { return u + n }
+fn times(u: unit64, n: u32) -> unit64 { return u * n }
+fn over(u: unit64, n: u32 in 1..=8) -> unit64 { return u / n }
+fn byte(n: u8) -> fixed64 { return n }
+fn long(n: i64 in -140737488355327..=140737488355327) -> fixed64 { return n }
+fn short(n: i64 in -32767..=32767) -> fixed32 { return n }
+fn known() -> unit64 { let k: u32 = 1 return k }
+fn answered() -> unit64 { let k: u32 = 5 return k else 0.5 }
+fn answered_long() -> fixed64 { let k: u64 = 1125899906842624 return k else 3 }
+fn held() -> i64 { let k: u64 = 1125899906842624 return raw(fixed64(k)) }
+example { raw(low(n = -2)) == least(i64) and raw(low(n = 1)) == 4611686018427387904 }
+example { one(n = 0) == 0.0 and one(n = 1) == 1.0 and member(n = 1).by == 1.0 }
+example { lanes(v = (-2, 1)).x == -2.0 and lanes(v = (-2, 1)).y == 1.0 }
+example { added(u = -1.0, n = 1) == 0.0 and times(u = 0.25, n = 6) == 1.5 and over(u = 1.0, n = 4) == 0.25 }
+example { byte(n = 255) == 255.0 and long(n = 140737488355327) == 140737488355327.0 and short(n = -32767) == -32767.0 }
+example { known() == 1.0 and answered() == 0.5 and answered_long() == 3.0 and held() == greatest(i64) }
+
+// A way of a choice whose condition keeps the number within the type, and an `else` that answers for one that is not.
+fn kept(n: u32 in 0..=9, u: unit64) -> unit64 { return if n < 2 then n else u }
+fn armed(n: u32 in 0..=1, u: unit64, c: u32) -> unit64 { return match c { 0 { n } 1 { 1 } else { u } } }
+fn present(n: u32?, u: unit64) -> unit64 { return n else u }
+fn most(v: [unit64], n: u32) -> unit64 { return max(for x in v { n }) else 0 }
+example { kept(n = 1, u = 0.0) == 1.0 and kept(n = 5, u = 0.5) == 0.5 }
+example { armed(n = 1, u = 0.0, c = 0) == 1.0 and armed(n = 0, u = 0.5, c = 2) == 0.5 }
+example { present(n = 1, u = 0.0) == 1.0 and present(n = 6, u = 0.5) == 0.5 and present(n = none, u = 0.5) == 0.5 }
+example { most(v = [0.5], n = 1) == 1.0 and most(v = [0.5], n = 6) == 0.0 }

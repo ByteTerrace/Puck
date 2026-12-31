@@ -45,9 +45,11 @@ A digest of secret bytes is a secret too: `hash_secret` of [Sha256](hashing/sha2
 Which of two neighbours to take:
 
 - The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
-  [Views](memory/views.puck) does what goes beyond that: `copy`, `clear`, `is_zero` and `is_less` for bytes, and
-  `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A copy that is not
-  known to fit needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
+  [Views](memory/views.puck) does what goes beyond that: `copy`, `clear`, `is_zero` and `is_less` for bytes,
+  `read_number` and `write_number` for a number of a width that is known only as the program runs, and
+  `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A `copy`,
+  `copy_items` or `copy_within` that is not known to fit needs an `else`. [Bytes](memory/bytes.puck)
+  takes pointers in `raw` code, with counts that nothing checks.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
 - [Patterns](text/patterns.puck) for what one literal or a cursor cannot find: regular expressions in the style of RE#,
@@ -87,7 +89,7 @@ Which of two neighbours to take:
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - [JsonRpc](text/jsonrpc.puck) reads and writes the messages of JSON-RPC 2.0, also for a server that leaves out the
-  version.
+  version. A message in which a name stands twice is refused.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
   up, for `positions`, `look_up` and `pack`. [ByteWords](memory/bytewords.puck) takes eight bytes as one number, for views
   that are shorter than a block, and marks those of them that somebody looks for. [AsciiWords](text/asciiwords.puck)
@@ -98,7 +100,7 @@ Which of two neighbours to take:
 - An [arena](memory/arenas.puck) for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
-  [Spaces](memory/spaces.puck) are for a system whose memory only grows. Generic code takes any of them as a
+  Generic code takes any of them as a
   [source](memory/memory.puck), and one that frees the old block on a resize says so there.
 - Two threads hand something on by a [shared word](memory/sharedwords.puck), written behind what it stands for and read in
   front of that. Plain loads and stores of two threads have no order.
@@ -254,7 +256,17 @@ Which of two neighbours to take:
 - [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
-- For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
-  [Xml](text/xml.puck). A key goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give
-  `secret` bytes. [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
-  [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.
+- [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
+  `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
+  [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole
+  seconds since 1970 and `unix_seconds` rounds down to the containing second, even before 1970.
+  [Durations](time/durations.puck) has lengths of elapsed time and readings of a timer. Use
+  `at.plus(Durations.hours(24))` for 24 hours later. A program gets moments from [Time.now](../system/time.puck)
+  and measures elapsed time with `Time.timer().since(start)`. Pass the moment to code that needs it.
+  [TimeTexts](text/timetexts.puck) reads and writes calendar dates and RFC 3339 timestamps with an offset, writing UTC.
+  For HTTP it writes IMF-fixdate and reads all three forms in years 1900 through 9999. Give `read_http` the current
+  moment to resolve a two-digit year. A named time zone needs rules outside these modules.
+- For the texts of these services, [Base64](text/base64.puck), [Urls](text/urls.puck) and [Xml](text/xml.puck). A key
+  goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give `secret` bytes.
+  [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and [Sha1](hashing/sha1.puck) only for the names
+  that a protocol makes with it: it is no longer safe for anything else.

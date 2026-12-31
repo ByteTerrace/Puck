@@ -1,0 +1,134 @@
+/// What `stack` makes is read where its value is due, behind the steps that fill its room. `stack(T)` begins as the
+/// defaults of `T` say and `stack(T(..))` holds what the call says, and either goes as a value wherever a value of `T`
+/// goes: assigned through a reference, to a member, to an element or to a variable, returned, passed, compared, or
+/// given by either way of a choice.
+module Rooms
+struct Row { a: u32 = 11 b: u32 = 12 }
+struct One { a: u32 = 5 }
+struct Three { a: u32 = 1 b: u64 = 2 c: bool = true }
+struct Deep { one: Row two: Row }
+struct Maybe { a: u32? b: u32 = 8 }
+struct Shows { bare: [u8] = "" b: u32 = 6 }
+struct Box { row: Row n: u32 }
+
+fn refilled_row(row: &Row) { row = stack(Row) }
+fn refilled_one(row: &One) { row = stack(One) }
+fn refilled_three(row: &Three) { row = stack(Three) }
+fn refilled_deep(row: &Deep) { row = stack(Deep) }
+fn refilled_maybe(row: &Maybe) { row = stack(Maybe) }
+fn refilled_shows(row: &Shows) { row = stack(Shows) }
+fn refilled_box(box: &Box) { box.row = stack(Row) }
+fn refilled_element(rows: &[Row; 2], at: u32 in 0..2) { rows[at] = stack(Row) }
+fn written(row: &Row, a: u32) { row = stack(Row(a = a, b = 2)) }
+
+export fn through_references(seed: u32 in 0..100) -> u64 {
+  let row = stack(Row(a = seed, b = seed))
+  let one = stack(One(a = seed))
+  let three = stack(Three(a = seed, b = 0, c = false))
+  refilled_row(row = &row)
+  refilled_one(row = &one)
+  refilled_three(row = &three)
+  let c: u32 = if three.c then 1 else 0
+  return u64(row.a) * 10000 + u64(row.b) * 1000 + u64(one.a) * 100 + u64(three.a) * 10 + u64(c)
+}
+example { through_references(seed = 42) == 122511 }
+
+export fn of_every_member(seed: u32 in 0..100) -> u64 {
+  let deep = stack(Deep(one = Row(a = seed, b = seed), two = Row(a = seed, b = seed)))
+  let maybe = stack(Maybe(a = seed, b = seed))
+  let shows = stack(Shows(b = seed))
+  refilled_deep(row = &deep)
+  refilled_maybe(row = &maybe)
+  refilled_shows(row = &shows)
+  return (u64(deep.one.a) + u64(deep.two.b)) * 10000 + u64(maybe.a else 3) * 1000 + u64(maybe.b) * 100 + u64(shows.b)
+}
+example { of_every_member(seed = 42) == 233806 }
+
+export fn to_places(seed: u32 in 0..100) -> u64 {
+  let box = stack(Box(row = Row(a = seed, b = seed), n = seed))
+  let rows = stack([Row; 2])
+  rows[0].a = seed
+  rows[1].b = seed
+  refilled_box(box = &box)
+  refilled_element(rows = &rows, at = 1)
+  return (u64(box.row.a) + u64(box.n)) * 10000 + u64(rows[0].a) * 100 + u64(rows[1].b)
+}
+example { to_places(seed = 42) == 534212 }
+
+export fn to_variables(seed: u32 in 0..100) -> u64 {
+  var row = Row(a = seed, b = seed)
+  var box = Box(row = Row(a = seed, b = seed), n = seed)
+  var said = Row(a = seed, b = seed)
+  row = stack(Row)
+  box.row = stack(Row)
+  said = stack(Row(a = seed + 1, b = 2))
+  let typed: Row = stack(Row)
+  return u64(row.a) * 1000000 + u64(box.row.b) * 10000 + u64(said.a) * 100 + u64(typed.b)
+}
+example { to_variables(seed = 42) == 11124312 }
+
+fn emptied() -> Row { return stack(Row) }
+fn said_one(a: u32) -> Row { return stack(Row(a = a, b = 2)) }
+export fn returned(seed: u32 in 0..100) -> u64 {
+  let row = emptied()
+  let other = said_one(a = seed)
+  return u64(row.a) * 10000 + u64(row.b) * 100 + u64(other.a)
+}
+example { returned(seed = 42) == 111242 }
+
+fn mixed(one: Row, two: Row) -> u64 { return u64(one.a) * 100 + u64(two.b) }
+export fn passed(seed: u32 in 0..100) -> u64 {
+  let first = mixed(one = stack(Row), two = stack(Row))
+  let second = mixed(one = stack(Row(a = seed, b = 2)), two = stack(Row(a = 3, b = 40)))
+  return wrap(first * 1000000 + second)
+}
+example { passed(seed = 42) == 1112004240 }
+
+export fn constructed(seed: u32 in 0..100) -> u64 {
+  let both = Deep(one = stack(Row), two = stack(Row(a = seed, b = 9)))
+  return u64(both.one.b) * 100 + u64(both.two.a)
+}
+example { constructed(seed = 42) == 1242 }
+
+export fn compared(a: u32) -> bool { return Row(a = a, b = 12) == stack(Row) }
+example {
+  compared(a = 11)
+  not compared(a = 10)
+}
+
+export fn chosen(seed: u32 in 0..100, pick: bool) -> u64 {
+  var row = Row(a = seed, b = seed)
+  row = if pick then stack(Row) else stack(Row(a = 1, b = 2))
+  return u64(row.a) * 100 + u64(row.b)
+}
+example {
+  chosen(seed = 42, pick = true) == 1112
+  chosen(seed = 42, pick = false) == 102
+}
+
+export fn said_through(seed: u32 in 0..100) -> u64 {
+  let row = stack(Row)
+  written(row = &row, a = seed)
+  return u64(row.a) * 100 + u64(row.b)
+}
+example { said_through(seed = 42) == 4202 }
+
+/// Each turn fills the room again: what the turn before wrote there is gone.
+export fn each_turn(turns: u32 in 0..=4) -> u32 {
+  var sum: u32 = 0
+  var row = Row()
+  for _ in 0..turns {
+    row = stack(Row)
+    sum = wrap(sum + row.a)
+    row.a = 90
+  }
+  return sum
+}
+example { each_turn(turns = 3) == 33 }
+
+/// A state that a test makes is read behind the `begin` that ran on it.
+module Begun
+export state { a: u32 = 3 }
+begin { a = 5 }
+tick { }
+example { stack(State) == stack(State) }

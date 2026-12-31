@@ -30,13 +30,7 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return "out of memory\n" }
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-  let order = Making.Order(
-    target = .arm64,
-    windows = false,
-    polishes = true,
-    examples = true,
-    crew = Commands.deep_crew(&m),
-  )
+  let order = Making.Order(target = .arm64, windows = false, examples = true, crew = Commands.deep_crew(&m))
   if not Making.make(&h, order) {
     let why = m.room.copy(h.program.messages.used())
     Making.close(&h)
@@ -84,7 +78,5 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
 // shell takes it. Nothing if no folder has it.
 positional fn found(m: &Shell.Shell, word: [u8]) -> [u8] {
   if any(for c in word { c == '/' or c == '\\' }) { return word }
-  let tail = Os.suffix
-  let stem = length(word) - length(tail) else { return m.find_program(word) }
-  return m.find_program(if Texts.ends_with(text = word, end = tail) then word[0..stem] else word)
+  return m.find_program(Texts.without_end(text = word, end = Os.suffix) else word)
 }

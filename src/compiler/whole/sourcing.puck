@@ -14,6 +14,11 @@
 /// Modules that do not name each other are read at the same time, on as many threads as a crew lends, the longest first
 /// among those whose turn it is. A module sees only those that it names and theirs, and what they published, so any
 /// number of threads says and makes the same.
+///
+/// Somebody can end the reading ([Crews.Watch]). Then [read] returns `false`, and nothing that the program says counts:
+/// the messages are what was found by then, and a module that looks right was perhaps not proved.
+///
+/// One file with another text can be read against a program that was read, whose other modules it borrows ([lend]).
 raw module Sourcing
 import Traces
 import Arenas
@@ -55,8 +60,8 @@ import Vetting
 const nowhere: u32 = Core.nowhere
 
 // The words of what only the whole of a program can find.
-/// What is told of the second of a name.
 const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the program one of the two. `--platform` of `link` and `--program` of `check` say which folder of a system is meant.\nname: {a}"
+/// What is told of the second of a name.
 export const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
 const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\nhelp: Leave out `{a}.`; local declarations are already in scope."
@@ -110,6 +115,8 @@ export struct Unit {
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
   has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
+  /// Whether its reading belongs to another program ([lend]), which nobody here reads, checks or gives back.
+  is_lent: bool = false
   tests_from: u32 = nowhere  // The first of its mistakes that was told since its tests are read, by its number.
   // Whether one of these is of a line with `=>` or of a function that is no test, which others use.
   breaks: bool = false
@@ -166,6 +173,17 @@ export struct Program {
   /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
   /// mistakes.
   notes: Lists.List(u8)
+  /// Whether the files stay with whoever read them, so that [close] leaves them open. Said before that.
+  lends_files: bool
+  /// Whether something led to a module of which only the name is known, and whether modules that nobody asked for name
+  /// each other in a circle, which is not told.
+  lacks_file: bool
+  goes_round: bool
+  // Of one that borrows ([lend]) how many of [jobs] and of [order] are of modules that are lent, which come first, and
+  // what the other program found of them. Its table of types is that of the other one.
+  lent: u32
+  was_sound: [bool] = []
+  is_borrowed: bool
   jobs: Lists.List(Job)    // The modules to read, in the order of [order].
   done: u32                // How many of [jobs] are read.
   readers: &[Reader] = []  // What each thread reads with. What its modules name lies there, so they stay open.
@@ -259,6 +277,111 @@ export positional fn open(p: &Program, by: &Pages.System) -> bool {
   if not p.page.open(&by) { return false }
   p.types = Types.open(by = &by)
   return u64(p.types) != 0
+}
+
+/// What came of [lend].
+export enum Lending: u8 {
+  done = 0
+  /// The file has other modules than the one before, or names other files beside it, so it takes more than its program
+  /// has.
+  others = 1
+  no_memory = 2
+}
+
+/// Fills [to], which is new, with the program [from] as [read] left it, but with the file that was read into the
+/// [Files.File] at the address [at] in the place of that at [path]. [read] then reads and checks the modules of this
+/// file, and says what is wrong with them. All that [from] read of others is borrowed: [to] never changes it, and has
+/// to be closed before it. The files stay with whoever read them. Whatever it returns, [close] has to follow.
+///
+/// A module that leads to the file is not borrowed, since it was read with the old text. It is read again where the
+/// tests of the new one need it, and nobody says then what is wrong with it.
+///
+/// What comes out can differ from a reading of all in three things, and each of them has to be asked. A circle of
+/// modules that others close is not told ([Program.goes_round]). A module that is only known by its name is not there
+/// ([Program.lacks_file]). And where a module that it names is wrong, less may be told than there is: [is_sound] is
+/// `false` then. In a fourth nobody notices: what a module that leads to the file learned of where views lie
+/// ([Summaries.Lies]) is taken as it was with the old text.
+export positional fn lend(to: &Program, from: &Program, path: [u8], at: u64, by: &Pages.System) -> Lending {
+  if not to.kept.open(by = &by, first = first_bytes) { return .no_memory }
+  to.kept.count_as(u32(Purposes.Purpose.checked))
+  to.room.open(&to.kept.source)
+  if not to.page.open(&by) { return .no_memory }
+  to.types = from.types
+  to.is_borrowed = true
+  to.lends_files = true
+  to.effort = from.effort
+  to.keeps_names = from.keeps_names
+  to.was_sound = from.sound
+  to.room.push_all(&to.beside, from.beside.used())
+  add_read(&to, path, at, true)
+  let new = to.room.copy(to.units.used())
+  let names = stack(Lists.List([u8]))
+  beside_names(&to, path, &names)
+  for name in names.used() {
+    if not any(for one in to.beside.used() { one.path == path and one.file.name == name }) { return .others }
+  }
+  to.units.clear()
+  // By unit whether it is one of the file. They stand in the order of the text in both.
+  let is_new: &[bool] = to.room.zeros(from.units.count)
+  var next: u64 = 0
+  for k in 0..from.units.count {
+    let had = from.units.get(k) else { break }
+    if had.path != path { continue }
+    let one = new[next] else { return .others }
+    if one.name != had.name or one.is_interface != had.is_interface { return .others }
+    is_new[k] = true else { return .no_memory }
+    next += 1
+  }
+  if next == 0 or next != length(new) { return .others }
+  put_units(&to, &from, new, is_new)
+  for k in from.order.used() {
+    let one = &to.units.used()[k] else { continue }
+    if not one.is_lent { continue }
+    to.room.push(&to.order, k)
+    to.room.push(&to.jobs, Job(unit = k, sees = sees_of(&from, k), is_taken = true))
+    one.job = to.jobs.count
+  }
+  to.lent = to.jobs.count
+  to.done = to.lent
+  return if to.room.short then .no_memory else .done
+}
+
+// By unit whether the unit [k] of [p] saw it, or nothing for one that was not read.
+positional fn sees_of(p: &Program, k: u32) -> [bool] {
+  return (p.jobs.get(i64((p.units.get(k) else Unit()).job) - 1) else Job()).sees
+}
+
+// Gives [to] the units of [from] by the same numbers: those of [new] where [is_new] says so, those that lead to none of
+// these as they were read, and the others as ones that nobody read yet.
+positional fn put_units(to: &Program, from: &Program, new: [Unit], is_new: [bool]) {
+  var next: u64 = 0
+  for k in 0..from.units.count {
+    var one = from.units.get(k) else { break }
+    let is_one = is_new[k] else false
+    let sees = sees_of(&from, k)
+    let leads = any(for n in 0..min(length(sees), length(is_new)) { sees[n] and is_new[n] })
+    if is_one {
+      one = new[next] else { break }
+      next += 1
+    } else if one.read == 0 or leads {
+      // What it learned of views it keeps until it is read again.
+      one = Unit(
+        file = one.file,
+        node = one.node,
+        name = one.name,
+        path = one.path,
+        is_given = one.is_given,
+        is_interface = one.is_interface,
+        told = one.told,
+      )
+    } else {
+      one.is_lent = true
+      one.is_asked = false
+      one.is_along = false
+      one.job = 0
+    }
+    to.room.push(&to.units, one)
+  }
 }
 
 /// The table of types of [p], one or none.
@@ -470,11 +593,20 @@ export positional fn reads(p: &Program, name: [u8]) {
 
 /// Reads all modules that were added and are asked, each behind those that it names, with their tests if [tests], and
 /// then holds each to the checks. Bodies are read on the cores of [crew]. Returns `false` if the system gives no
-/// memory, which leaves a message.
+/// memory, if modules name each other in too long a chain or ask for code without an end, or if somebody ended the work
+/// of [crew]. All but the last leave a message. Once for each program.
 export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
   let is_read = read_all(&p, tests, crew, &by)
+  // This stands behind all of it. Each part above says by itself that it was ended. This is for one that some day does
+  // not: a function that nobody proved tells nothing, so its module would look right.
+  if not Crews.goes_on(crew) { return false }
   settle(&p)
   return is_read
+}
+
+/// Whether [p] says what [one] does of the same line, as two readings of one source do.
+export positional fn has_told(p: &Program, one: Told) -> bool {
+  return any(for had in p.told.used() { had.path == one.path and had.line == one.line and had.shown == one.shown })
 }
 
 positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
@@ -486,7 +618,9 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let given = stack(Maps.Map(u32, u32))  // The first given unit of each name.
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
-    p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
+    let shown = stack(Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
+    if one.is_lent { if let had = &read_of(&p, k)[0] { shows(&shown, &had) } }
+    p.room.push(&p.shown, shown)
     entered(&p, &names.modules, one.name, k)
     twice(&p, k)
     elsewhere(&p, &given, k)
@@ -913,6 +1047,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   // Of one that is known by its name alone nobody has a tree.
   if unit.file == 0 {
     unit.state = 3
+    p.lacks_file = true
     return true
   }
   if deep >= most_chain {
@@ -954,15 +1089,23 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     if at == k and unit.is_asked and is_link {
       // What names itself is not read further, since its calls would only be told of again.
       cycle(&p, k, id, at)
+      unit.closes = true
       unit.state = 3
       return true
     }
     if at != nowhere and at != k {
-      if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {
-        cycle(&p, k, id, at)
-        unit.closes = true
+      if (p.units.get(at) else Unit()).state == 1 {
+        if unit.is_asked {
+          cycle(&p, k, id, at)
+          unit.closes = true
+        } else {
+          p.goes_round = true
+        }
       }
       if not plan(&p, &names, at, sat(deep + 1)) { return false }
+      // One that names itself is never read, so what names it is read as what a mistake hides something from.
+      let other = p.units.get(at) else Unit()
+      if other.closes and other.state == 3 and other.read == 0 { unit.closes = true }
       need(&p, &needs, at)
     }
     id += 1
@@ -1027,6 +1170,8 @@ positional fn run(p: &Program, names: &Names, crew: Crews.Crew, by: &Pages.Syste
     let unit = p.units.get(k) else { continue }
     for row in unit.told { p.lies.note(&p.room, row) }
   }
+  // Only where modules are lent one that was not read knows something of them.
+  for unit in p.units.used() { if unit.read == 0 { for row in unit.told { p.lies.note(&p.room, row) } } }
   return not wave.failed and wave.left == 0 and not p.room.short
 }
 
@@ -1056,6 +1201,10 @@ fn read_jobs(given: ptr) -> u32 {
   let crew = wave.crew
   Crews.hold(wave.crew, &wave.gate)
   while wave.left > 0 and not wave.failed unbounded {
+    if not Crews.goes_on(wave.crew) {
+      wave.failed = true
+      break
+    }
     var best: u32 = nowhere
     var longest: u32 = 0
     for k in p.done..p.jobs.count {
@@ -1282,11 +1431,13 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   return true
 }
 
-// Has all modules be unread again, with what was written behind them. No module may hold numbers of a reading that is
-// gone, so all are.
+// Has all modules be unread again that are not lent, with what was written behind them. No module may hold numbers of a
+// reading that is gone, so all are, and one that is lent sees none of these.
 positional fn forget(p: &Program) {
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
+    if unit.is_lent { continue }
+    if unit.read != 0 { unit.told = [] }
     drop_read(unit.read)
     unit.read = 0
     unit.state = 0
@@ -1294,12 +1445,11 @@ positional fn forget(p: &Program) {
     unit.stamp = ""
     unit.whole = ""
     unit.secret = []
-    unit.told = []
     if let own = &p.shown.used()[k] { own.module = [] }
   }
-  p.order.truncate(0)
-  p.jobs.truncate(0)
-  p.done = 0
+  p.order.truncate(p.lent)
+  p.jobs.truncate(p.lent)
+  p.done = p.lent
   let none = stack(Summaries.Shapes)
   p.lies = none
   p.again = false
@@ -1356,7 +1506,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   // Of a module that is only named, or where no tests are asked, the lines with `=>` are what a program needs.
   let lines_only = not (names.reads_tests and one.is_asked)
   let from = to.writer.s.book.mistakes.count
-  if not Reading.tests(&to, p.shown.used(), lines_only, reader.digits, &by) { return false }
+  if not Reading.tests(&to, p.shown.used(), lines_only, reader.digits, crew, &by) { return false }
   if let unit = &p.units.used()[k] { sorts_tests(&unit, &to.writer, &tree, from) }
   // What only tests ask to be written is there for the next reading. The modules that import this one show it, so it
   // stays open until [forget] closes all of them together.
@@ -1470,7 +1620,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
 // them have a secret in their code, and tells all that was found of it.
 positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages.System) -> bool {
   let unit = &p.units.used()[k] else { return true }
-  if unit.read == 0 { return true }
+  if unit.read == 0 or unit.is_lent { return true }
   let tree = &tree_of(unit)[0]
   let to = &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0]
   let c = &to.writer
@@ -1701,6 +1851,10 @@ positional fn judge(p: &Program) {
   for n in 0..p.order.count {
     let k = p.order.get(n) else { break }
     let unit = p.units.get(k) else { continue }
+    if unit.is_lent {
+      if let to = &p.sound[k] { to = p.was_sound[k] else false }
+      continue
+    }
     p.sound[k] = unit.read != 0
         and not any(for one in p.faulty.used() { one.path == unit.path })
         and not is_hindered(&p, k) else { continue }
@@ -1876,14 +2030,14 @@ positional fn drop_read(at: u64) {
   view_from_pointer(&[Arenas.Arena], ptr(wrap(at - read_at)), 1)[0].close()
 }
 
-// Closes the files of the units, which have none behind this.
+// Closes the files of the units, but for those that are lent. The units have none behind this.
 positional fn drop_files(p: &Program) {
   // Modules of one file share it, and they stand one behind the other.
   var last: u64 = 0
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
     let at = unit.file
-    if at != last and at != 0 {
+    if at != last and at != 0 and not p.lends_files {
       let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
       file.arena.close()
     }
@@ -1892,7 +2046,8 @@ positional fn drop_files(p: &Program) {
   }
 }
 
-/// Gives back all memory.
+/// Gives back all memory but what is lent to [p], with the files and with the types. A name that was read off [table]
+/// goes with it.
 export positional fn close(p: &Program) {
   p.page.arena.close()
   for n in 0..length(p.readers) {
@@ -1903,8 +2058,16 @@ export positional fn close(p: &Program) {
   }
   for k in 0..p.units.count {
     let one = p.units.get(k) else { continue }
-    drop_read(one.read)
+    if not one.is_lent { drop_read(one.read) }
   }
   drop_files(&p)
   p.kept.close()
+  // All else names its types by number, so they go last.
+  if not p.is_borrowed { drop_types(u64(p.types)) }
+}
+
+// Gives back the table of types at [at]. Nothing for 0. It gets a number, as [drop_read] does, so that the memory check
+// follows no name of the table through each caller of [close].
+positional fn drop_types(at: u64) {
+  if at != 0 { view_from_pointer(&[Types.Table], ptr(at), 1)[0].close() }
 }

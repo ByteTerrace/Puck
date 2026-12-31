@@ -116,7 +116,6 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let order = stack(Making.Order(
     target = which,
     windows = not arm64 and Systems.own == .windows,
-    polishes = true,
     examples = true,
     runs_here = ran,
     crew = Commands.deep_crew(&m),
@@ -124,6 +123,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     callers = not ran,
     also = plain,
     tells = true,
+    lines = true,
   ))
   // With a world among the files the code is that of its image, whose long loops several cores share.
   let worlds = stack(Lists.List(Assembling.Named))

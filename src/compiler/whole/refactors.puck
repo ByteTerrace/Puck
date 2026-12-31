@@ -144,14 +144,7 @@ export positional fn is_meant(w: &Work, n: &Symbols.Name, asked: [u8]) -> bool {
 }
 
 /// The last word of the name [asked].
-export positional fn last_word(asked: [u8]) -> [u8] {
-  var at = length(asked)
-  while at > 0 bound greatest(u32) {
-    if asked[at - 1] == '.' { break }
-    at -= 1
-  }
-  return asked[at..]
-}
+export positional fn last_word(asked: [u8]) -> [u8] { return Texts.last_part(asked, '.') }
 
 /// Puts the one declaration of a module that [asked] names, among the sources that [marks] has, into [to]. Returns
 /// `false` once it said why there is none.

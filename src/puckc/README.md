@@ -116,6 +116,11 @@ and an input to add to your tests, and exits with status 1. By default it shows 
 declaration. `--all` shows the remaining locations and mutations for which it found no distinguishing input.
 The summary counts individual mutations, including multiple changes at the same location.
 
+A mutation is **not judged** when no test fails but something that could have told of it did not run: the
+interpreter gave up a test that reaches the change (any test, for a constant), it gave up the comparison with the
+original, or no comparison could be written, as for a parameter that no `property` can draw. It counts neither as
+detected nor as missed. `mutate` shows where and why, and exits with status 1.
+
 ## Memory that is given back
 
 `--memory` tells what the memory of a command holds after each phase.
@@ -246,10 +251,12 @@ there, and it says where one had more. It counts one thread, so it takes no worl
 `puckc loops <path>...` says how many loops of the code of these files run in
 [lanes](../compiler/native/lanewise.puck), and why the others take one turn after the other, with the step that has no
 lanes. It counts the loops of the made code, so one that was put into two callers counts twice, and leaves out the
-tests. `--isa upper` judges them for Zen 4.
+tests. `--isa upper` judges them for Zen 4. `--places` also
+[lists each loop](../compiler/whole/loopcounting.puck): where it is, and whether it runs in lanes or why not.
 
     puckc loops src/std
     puckc loops worlds/nightshift
+    puckc loops --places src/std/text/timetexts.puck
 
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
@@ -485,6 +492,15 @@ builds, restarts and momentarily empty files.
 `--export <name=file>` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
 zeros behind it.
 
+`--card software` has the node draw with [SoftwareCard](../gpu/software/card.puck), the card that draws on the
+processors, in the place of `VulkanCard()`. No window opens: the node gets [Offscreen](../os/offscreen.puck) in the
+place of that of the system, and the picture stays in memory, 1280 by 720. With `--frames n` it draws n frames with no
+wait between them and tells what each pass took, in the table that it prints for any card. When the run ends, the last
+frame is stored as a file of the kind PPM, and a line of the log that begins with `picture:` names it. A frame program
+that the launcher cannot map is refused (`FRM10`) and not drawn. The option is refused beside `--headless`, `--ticks`,
+`--devices` and `--platform web`, and where the node of the run is made already or has no `VulkanCard()`: no other card
+takes its place.
+
 `--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
 [datagrams](../../spec/input.md#9-datagrams-between-machines) over UDP. Without it a world can ask for that and gets
 nothing. `puckc page --serve --network` does the same for pages. `--find mate.local` looks this machine up before the
@@ -518,6 +534,33 @@ line of JSON. `--paused` holds the worlds before their first tick until `resume`
 from 1 on. `--devices none` keeps a window away from pads ([which gamepads](../../spec/input.md#7-devices-and-players)),
 and `quit` ends as Ctrl+C does. The end of the input ends nothing.
 With `--record` a recording has what the lines asked for, and a replay needs none of them.
+
+## Editing
+
+`puckc language` answers an editor by the
+[Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on standard input and output, so any
+editor that speaks it can use it. It writes no source.
+
+[OpenTexts](opentexts.puck) checks each program as a whole, with its worlds, on a thread of its own: when a text of it
+is first opened, and then once nobody has typed for 0.3 seconds. There is no check of one text alone. A newer text ends
+the check that runs, and only a check that came to its end and was not ended is shown. Until then the messages of the
+last one stay, moved with the text ([TextChanges](textchanges.puck)), without those whose bytes changed. Requests do not
+wait: they are answered from the last whole check and the newest text, and by none where neither says. The proofs of
+the checks are kept in the folder `cache` under `out/editor`, or under the directory of `--out`, for the next server.
+
+The messages are those of `puckc check` for the same texts, except that what only a trial of the blocks finds is not
+among them, and that a mistake of a world can show beside a failed block. `puck/try` tries the block at a `line`, or
+all, in the interpreter, and with the option `triesOnSave` a save does: what failed is then shown, and `puck/tried` says
+what each block gave. A block counts as passed only where its module is right and all of it was tried. `puck/blocks`
+lists the blocks of a text. Rules and what only the making of code finds are not shown.
+
+A rename answers with the edits. A variable or what a module keeps to itself is renamed in its own file at once, and a
+port, an instance or an export of a world in all files that use it. For all else a [thread of its own](errands.puck)
+asks what `puckc rename` would change, on a copy of the program under `out/editor`, or the directory of `--out`. A name
+that reaches the whole checkout is asked of the checkout itself, and refused while an open file differs from the disk.
+
+One thread reads the messages and another answers them ([Language](language.puck)). [Replies](replies.puck) writes the
+answers: one that there is no memory for goes as an error with the request's id.
 
 ## Coding agents
 
@@ -604,6 +647,18 @@ the earlier of the table first. What they say comes in the order of the table. `
 side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
 nobody's baseline.
 
+`cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the
+library, each run from an empty cache of their own, and the table says `cold` behind them. A check that finds verdicts
+in its cache reads fewer files, and in that smaller program other functions go into each other, so it tries other
+machine code than a check of the whole. The other groups share `out/cache-140`, which is emptied when the landing begins,
+so nothing in a landing comes from an earlier one. `states` has a cache of its own, which it empties itself.
+
+A landing also empties `out/cache`, the cache of every command in the checkout that names none, and says so. In a
+checkout where you work, your next build and check begin from nothing. No group takes that folder. One that is there when
+the landing ends was filled by a `puckc` that something started without handing on the cache, or by you meanwhile, and
+the command ends with 1. So a line `// puckc ..` of a case names no `--cache-at`, which makes `cases` `BAD`, and code
+that starts `puckc` hands on what [`Shell.held`](shell.puck) gives.
+
 Beside `ok` and `BAD` a group has two words of its own. `known`: nothing is wrong that was not before, and something
 fails or stays unjudged. Its line says how much of each kind and names it: every failure, and of the blocks and functions
 that are not judged the first ten, with the file that has all. Where a `check` only counts what it did not judge, the
@@ -626,7 +681,10 @@ named; one that left the list is noted, so the list can only shrink. A landing b
 group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
-lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
+lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in
+lanes and more stay. Loops that are gone or new are counted and are not `BAD`. A program whose loops the landing before
+did not list is held by its two counts, so that fewer in lanes and more that stay are `BAD`, and leaves the group
+`unheld`.
 
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
@@ -637,7 +695,11 @@ without an administrator, so there the group says `no counter here`, holds nothi
 
 Each group says `name:`, its word, what there is to say and how long it took. A group that compared nothing is `BAD`,
 or `unheld` where its rule lets it have nothing to compare, and one that ended without a verdict or did not run is `BAD`.
-The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
+The table at the end has a line for each, and the command ends with 1 if one is `BAD`. The line also says what the group
+took, beside what it took in the landing before: its seconds, the processor time of all its processes together, and the
+most memory that a single one of them had. `-` is what nobody measured, and none of it decides a verdict. The seed has
+`-` for the last two, since the first process of a landing makes it and only the groups behind it are measured: it would
+have to be a process of its own too. `costs.txt` keeps the numbers, in nanoseconds and bytes.
 
 The folder of a landing is what the next one is held against:
 
@@ -646,6 +708,8 @@ The folder of a landing is what the next one is held against:
 | `commit` | The commit that the landing began at |
 | `puckc.exe` or `puckc` | The seed that it made, which that commit does not have |
 | What the table names under what a group keeps | What that group found |
+| `costs.txt` | What each group took |
+| `table.txt` | The table at the end, as it was said |
 | `landed` | The names of these, written once all groups have run, whatever their verdicts |
 
 All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names
@@ -694,6 +758,10 @@ and refuses a program with another module of that name.
 
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.
+
+All code that a command writes to be played or stored went through the optimization passes, which is the form that
+`check` runs: that of `compose` and `build` as of `link` and `run`. So a line with `=>` of a module counts in all of
+them.
 
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --platform web` runs each test as WebAssembly too, `states` plays
@@ -851,7 +919,7 @@ is cached by the whole puckc.
 
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
 few, and tells one that nothing shows to hold. Then it weighs what the two sides cost. Both are cached in the file
-`lines` for every command that decides lines: `check`, its cases too, `link`, `compose`, `run` and `ask --code`. Each has
+`lines` for every command that decides lines: `check`, its cases too, `link`, `compose`, `build`, `run` and `ask --code`. Each has
 a [key](../compiler/cache/cached_lines.puck) of its own:
 
 - That a line holds goes by the code of the prover, by how hard it was told to look, by the code of both sides and of

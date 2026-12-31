@@ -1,0 +1,10 @@
+// A `wrap` beside a comparison cuts nothing, since the other side is no destination. Where that side names a type that
+// lacks some value of the operand, the conversion that cuts to it is offered too.
+module IdleBesideComparisons
+
+fn greatest_of(x: i64) -> bool { return wrap(x) == greatest(u64) }  // says T057 suggestion "`i64` stays as it is" "`wrap(u64(x))`"
+fn greatest_first(x: i64) -> bool { return greatest(u64) == wrap(x) }  // says T057 suggestion "`wrap(u64(x))`"
+fn beside_name(x: i64, y: u64) -> bool { return y == wrap(x) }  // says T057 suggestion "`wrap(u64(x))`"
+fn narrow(x: u16, y: u8) -> bool { return y == wrap(x) }  // says T057 suggestion "`wrap(u8(x))`"
+fn own_type(x: i64) -> bool { return wrap(x) == -1 }  // says T057 suggestion
+fn ranked(x: u32, y: u64) -> bool { return wrap(x) < y }  // says T057 suggestion

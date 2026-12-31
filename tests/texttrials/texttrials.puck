@@ -1,0 +1,307 @@
+/// Trials of what an editor's server shows (`src/puckc/opentexts.puck`), with real checks on their thread: each way in
+/// which a check does not count, and a trial of blocks whose text has changed. No example can try this, since a check
+/// takes memory from the system and threads.
+///
+/// From the root of the checkout, for Windows, and for Linux with `src/host/linux` for `src/host/win` and `--platform
+/// linux`:
+///
+///     puckc link --root tests/texttrials/texttrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/texttrials.exe
+///     out/texttrials.exe
+///
+/// It ends with 0 if all held, and else says what did not. What the server would send goes to standard output, and what
+/// the trials say goes where errors go. It holds, of one text and behind a check that was shown:
+///
+/// - A check that a newer text ends while it runs gives way ([Looks.Came.gave_way]), and nothing is shown or kept of
+///   it.
+/// - Of a check that a newer text ends only once it came out whole (cut) nothing is shown or kept.
+/// - Of a check that died nothing is shown or kept, and it is not begun again before the text changes. No text makes a
+///   check die, so the trial has a whole one say that it failed.
+/// - A check that may count is shown, so the others are not vacuous.
+/// - A text that is closed before its first check comes out is checked all the same.
+/// - A trial of the blocks of a text is shown on that text, and not on a newer one.
+/// - What a check said of a file goes with the file, and what it said of another program's file goes once it says it no
+///   longer.
+///
+/// To see that it notices: have `is_shown` in `opentexts.puck` return `came == .whole`, without `and not was_ended`.
+/// The cut check is then shown, and it fails. Or have `show_whole` not call `take_back`: what was said of a text that
+/// is gone, and of the other program's file, then stays, and both fail.
+raw module TextTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Errands, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Letters, Looks, Memory, OpenTexts, Os, Pages, Polishing, PresentBuffers, Remarks, Replies, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+import Errands
+import Grammar
+import Letters
+import Lists
+import Looks
+import OpenTexts
+import Os
+import Shell
+
+// The functions of a long text, whose check takes long enough to be ended while it runs.
+const long_count: u32 = 400
+// How long (ms) something is waited for before the trial gives up.
+const patience: u32 = 120000
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 1 }
+  Shell.turn_aside()
+  var is_right = checks(&m)
+  if not tries(&m) { is_right = false }
+  if not closed_early(&m) { is_right = false }
+  if not gone(&m) { is_right = false }
+  if not shared(&m) { is_right = false }
+  Shell.say(if is_right then "All held.\n" else "Not all held.\n")
+  return if is_right then 0 else 1
+}
+
+// A text that is closed before its first check comes out is checked all the same.
+positional fn closed_early(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  let at = opened(&m, &d, "module Text\nexport fn f() -> u32 { return missing }\n")
+  if at == OpenTexts.nowhere { return hold(false, "no memory") }
+  var program = OpenTexts.nowhere
+  if let own = &d.document(at)[0] { program = own.program }
+  d.close_document(at)
+  drain(&d)
+  let is_right = hold(settle(&d), "a program whose only text was closed is not checked")
+  let held = (d.programs.get(program) else OpenTexts.Program()).held
+  d.keep()
+  return hold(held != 0, "nothing is kept of it") and is_right
+}
+
+// Goes on until no check runs and none is due.
+positional fn rest(d: &OpenTexts.Desk) {
+  for _ in 0..patience {
+    let wait = d.go_on()
+    drain(&d)
+    if d.running == 0 and wait == greatest(u64) { return }
+    Os.sleep_ms(milliseconds = 1)
+  }
+}
+
+// How many remarks of a check the document [at] has.
+positional fn said(d: &OpenTexts.Desk, at: u32) -> u32 {
+  let own = &d.document(at)[0] else { return 0 }
+  return own.whole.remarks.count
+}
+
+// What was said of a file that neither an editor nor the disk has any more is taken back.
+positional fn gone(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  let at = opened(&m, &d, "module Text\nexport fn f() -> u32 { return missing }\n")
+  if at == OpenTexts.nowhere { return hold(false, "no memory") }
+  rest(&d)
+  var is_right = hold(said(&d, at) > 0, "the check shows no mistake")
+  d.close_document(at)
+  rest(&d)
+  is_right = hold(said(&d, at) == 0, "what was said of a text that is gone stays") and is_right
+  d.keep()
+  return is_right
+}
+
+// A program says something of a file that is checked by itself, and then no longer does.
+positional fn shared(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  if not d.open(&m) { return hold(false, "no memory") }
+  d.home = ""
+  d.out = ""
+  let one = m.whole("out/texttrials/shared/x.puck")
+  let other = m.whole("out/texttrials/shared/a.puck")
+  let alone = stack([Shell.Path(text = one)])
+  let both = stack([Shell.Path(text = m.whole("out/texttrials/shared"))])
+  if not d.add_program(alone) or not d.add_program(both) { return hold(false, "no room for a program") }
+  // The second of two texts that declare one module is where that is said, so the other one's is opened first. The two
+  // differ, since one text in two places is one module, and each declares something, since nothing is said of two that
+  // declare nothing.
+  let second = d.open_document("file:///a.puck", other, "1", "module X\nexport fn f() -> u32 { return 1 }\n")
+  rest(&d)
+  let at = d.open_document("file:///x.puck", one, "1", "module X\nexport fn f() -> u32 { return 2 }\n")
+  rest(&d)
+  var is_right = hold(said(&d, at) > 0, "the other program says nothing of the first one's file")
+  let renamed = d.change(second, "2", "module A\nexport fn f() -> u32 { return 1 }\n")
+  is_right = hold(renamed, "no memory for a text") and is_right
+  rest(&d)
+  is_right = hold(said(&d, at) == 0, "what the other program no longer says stays") and is_right
+  d.keep()
+  return is_right
+}
+
+// Says [what] if it does not hold. Returns whether it does.
+positional fn hold(holds: bool, what: [u8]) -> bool {
+  if not holds {
+    Shell.say("  WRONG: ")
+    Shell.say(what)
+    Shell.say("\n")
+  }
+  return holds
+}
+
+// A module of [long_count] functions, which differs from one of another [seed] in all of them.
+positional fn long(m: &Shell.Shell, seed: u32 in 0..=9) -> [u8] {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, "module Text\n")
+  for k in 0..long_count {
+    m.room.push_all(
+      &to,
+      m.room.joined([
+        "export fn step",
+        m.room.decimal(k),
+        "(a: u32 in 0..=1000, b: u32 in 1..=1000) -> u32 in 0..=2000 {\n  let x = a * b + ",
+        m.room.decimal(seed * long_count + k),
+        "\n  let y = if x % 7 == 3 then x / b else a\n  var sum: u32 = 0\n  for i in 0..8 { if (x >> i) & 1 == 1 { sat(sum += y / (b + i)) } }\n  return min(sum, 1000) + min(y, 1000)\n}\n"
+      ]),
+    )
+  }
+  return to.used()
+}
+
+// Takes the letters that nobody has to read.
+positional fn drain(d: &OpenTexts.Desk) {
+  while true unbounded {
+    let at = Letters.take(&d.box)
+    if at == 0 { break }
+    Letters.drop(at)
+  }
+}
+
+// Goes on until a check runs. Returns whether one does.
+positional fn begins(d: &OpenTexts.Desk) -> bool {
+  for _ in 0..patience {
+    if d.running != 0 { return true }
+    let _ = d.go_on()
+    if d.running == 0 { Os.sleep_ms(milliseconds = 1) }
+  }
+  return false
+}
+
+// Waits for the check that runs to be done, and returns how it came out. It is not taken yet.
+positional fn done(d: &OpenTexts.Desk) -> Looks.Came {
+  if d.running == 0 { return .nothing }
+  let own = &view_from_pointer(&[OpenTexts.Held], ptr(d.running), 1)[0]
+  for _ in 0..patience {
+    if atomic_add(u32, address(own.done), 0) != 0 { return own.came }
+    Os.sleep_ms(milliseconds = 1)
+  }
+  return .nothing
+}
+
+// Has the check that is done say that it failed, as one does that died.
+positional fn kill(d: &OpenTexts.Desk) {
+  if d.running == 0 { return }
+  let own = &view_from_pointer(&[OpenTexts.Held], ptr(d.running), 1)[0]
+  own.came = .failed
+}
+
+// What is shown of the document and what is kept of its program.
+struct Seen { held: u64 = 0 file: u64 = 0 remarks: u32 = 0 }
+
+positional fn seen(d: &OpenTexts.Desk, at: u32) -> Seen {
+  let own = &d.document(at)[0] else { return Seen() }
+  let p = d.programs.get(own.program) else OpenTexts.Program()
+  return Seen(held = p.held, file = own.whole.file, remarks = own.whole.remarks.count)
+}
+
+// Takes the check that is done, and says whether all is as [was].
+positional fn is_as(d: &OpenTexts.Desk, at: u32, was: Seen) -> bool {
+  let _ = d.go_on()
+  drain(&d)
+  let now = seen(&d, at)
+  return d.running == 0 and now.held == was.held and now.file == was.file and now.remarks == was.remarks
+}
+
+// Checks the text that is there, up to where the check is taken.
+positional fn settle(d: &OpenTexts.Desk) -> bool {
+  if not begins(&d) { return false }
+  let came = done(&d)
+  let _ = d.go_on()
+  drain(&d)
+  return came == .whole
+}
+
+// Opens [d] with no checkout, so that a text is a program with what is open beside it, and no cache.
+positional fn opened(m: &Shell.Shell, d: &OpenTexts.Desk, text: [u8]) -> u32 {
+  if not d.open(&m) { return OpenTexts.nowhere }
+  d.home = ""
+  d.out = ""
+  let path = m.whole("out/texttrials/nowhere/text.puck")
+  return d.open_document("file:///text.puck", path, "1", text)
+}
+
+positional fn checks(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  let at = opened(&m, &d, "module Text\nexport fn f() -> u32 { return missing }\n")
+  if at == OpenTexts.nowhere { return hold(false, "no memory") }
+  if not hold(settle(&d), "the first check is not whole") { return false }
+  let first = seen(&d, at)
+  var is_right = hold(first.held != 0 and first.remarks > 0, "the first check shows no mistake")
+
+  // Gave way: the newer text comes right behind the beginning of a long check.
+  is_right = hold(d.change(at, "2", long(&m, 1)) and begins(&d), "the long check does not begin") and is_right
+  is_right = hold(d.change(at, "3", long(&m, 2)), "no memory for a text") and is_right
+  is_right = hold(done(&d) == .gave_way, "the check did not give way") and is_right
+  is_right = hold(is_as(&d, at, first), "something is shown or kept of a check that gave way") and is_right
+
+  // Cut: the newer text comes once the check is whole, and nobody has taken it.
+  is_right = hold(d.change(at, "4", "module Text\n") and begins(&d), "a check does not begin") and is_right
+  is_right = hold(done(&d) == .whole, "a check is not whole") and is_right
+  is_right = hold(d.change(at, "5", "module Text\n\n"), "no memory for a text") and is_right
+  is_right = hold(is_as(&d, at, first), "something is shown or kept of a check that was cut") and is_right
+
+  // Died.
+  is_right = hold(begins(&d) and done(&d) == .whole, "a check is not whole") and is_right
+  kill(&d)
+  is_right = hold(is_as(&d, at, first), "something is shown or kept of a check that died") and is_right
+  Os.sleep_ms(milliseconds = 500)
+  let _ = d.go_on()
+  is_right = hold(d.running == 0, "a check that died is begun again for the same text") and is_right
+
+  // One that may count is shown.
+  is_right = hold(d.change(at, "6", "module Text\n\n\n") and settle(&d), "the last check is not whole") and is_right
+  let last = seen(&d, at)
+  is_right = hold(last.held != first.held and last.remarks == 0, "a whole check is not shown") and is_right
+  d.keep()
+  return is_right
+}
+
+// Has the blocks of the document [at] be tried, and waits for the letter that says it is done. Returns its address.
+positional fn tried(o: &Errands.Office, d: &OpenTexts.Desk, at: u32) -> u64 {
+  let _ = Errands.send(&o, &d, at, .tries, "1", Grammar.Span(0, 0), "", "", false)
+  for _ in 0..patience {
+    let letter = Letters.take(&d.box)
+    if letter == 0 {
+      Os.sleep_ms(milliseconds = 1)
+      continue
+    }
+    if Letters.read(letter)[0].sort == .tried { return letter }
+    Letters.drop(letter)
+  }
+  return 0
+}
+
+// How many remarks of a trial the document [at] has behind the letter [letter].
+positional fn taken(d: &OpenTexts.Desk, at: u32, letter: u64) -> u32 {
+  if letter == 0 { return 0 }
+  Errands.take(&d, Letters.read(letter)[0].body)
+  Letters.drop(letter)
+  let own = &d.document(at)[0] else { return 0 }
+  return own.trial.remarks.count
+}
+
+positional fn tries(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  let at = opened(&m, &d, "module Text\nexport fn two() -> u32 { return 2 }\nexample { two() == 3 }\n")
+  if at == OpenTexts.nowhere or not settle(&d) { return hold(false, "the text is not checked") }
+  let o = stack(Errands.Office)
+  var is_right = hold(taken(&d, at, tried(&o, &d, at)) > 0, "a block that fails is not shown")
+  let late = tried(&o, &d, at)
+  is_right = hold(late != 0, "a trial does not end") and is_right
+  is_right = hold(
+    d.change(at, "2", "module Text\nexport fn two() -> u32 { return 2 }\nexample { two() == 4 }\n"),
+    "no memory for a text",
+  )
+      and is_right
+  is_right = hold(taken(&d, at, late) == 0, "a trial of an older text is shown on the newer one") and is_right
+  d.keep()
+  return is_right
+}

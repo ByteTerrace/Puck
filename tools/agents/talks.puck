@@ -85,16 +85,17 @@ export positional fn quoted(text: [u8], spare: &Supplies.Supply) -> [u8] {
 /// Writes the next request of JSON-RPC, for [method] with the object [params].
 export positional fn request(t: &Talk, method: [u8], params: [u8], dialect: JsonRpc.Dialect, spare: &Supplies.Supply) {
   sat(t.serial += 1)
-  t.write([JsonRpc.request(&spare, spare.decimal(t.serial), method, params, dialect), "\n"])
+  // A line that could not be made is not sent, and [spare] says that it ran short.
+  if let line = JsonRpc.request(&spare, spare.decimal(t.serial), method, params, dialect) { t.write([line, "\n"]) }
 }
 
 /// Answers the request [id] of the CLI with [result], or says that nobody here does what it asks if that is empty. An
 /// agent that nobody watches asks in vain.
 export positional fn answer(t: &Talk, id: [u8], result: [u8], dialect: JsonRpc.Dialect, spare: &Supplies.Supply) {
-  let line = if result == ""
+  let line: [u8]? = if result == ""
       then JsonRpc.error(&spare, id, JsonRpc.method_not_found, "nobody is here to answer this", "", dialect)
       else JsonRpc.result(&spare, id, result, dialect)
-  t.write([line, "\n"])
+  if let whole = line { t.write([whole, "\n"]) }
 }
 
 /// A talk with some memory, for the examples of the modules that talk.

@@ -79,6 +79,8 @@ struct Area {
   last: Shown
   tally: Tally
   still: Still
+  pool: ptr            // The `gpu` pool of the node, for a card that draws into it,
+  pool_bytes: u64      // and its bytes.
 }
 
 // The last frame that was shown: when it began, the time that it was to show, and that of the world in it, or 0.
@@ -90,6 +92,13 @@ export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room()
 positional fn card(a: &Area) -> ptr { return address(a) + size(Area) }
 
 positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+
+/// Says where the `gpu` pool of the node lies, before [open]: a card that draws into memory of the node gets it
+/// (`Cards.memory`).
+export fn lend(a: &Area, memory: ptr, bytes: u64) {
+  a.pool = memory
+  a.pool_bytes = bytes
+}
 
 // ---- The platform thread
 
@@ -138,6 +147,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr) -> Ref
   }
   // If the size changes while the card opens, the first pump says so to the card.
   a.size_seen = Os.client_size(window = a.os)
+  if Cards.memory() { Cards.lend(card = card(&a), memory = a.pool, bytes = a.pool_bytes) }
   let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
   if why != 0 {
     let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
@@ -367,7 +377,12 @@ fn prepare(host: Host, a: &Area) {
   let into = Scenes.take_spare(s = &scene)
   if a.programs[into] != null { host.release(object = a.programs[into]) }
   let count = stack([u64; 1])
-  let bytes = host.object(digest = address(scene.digest), length = address(count))
+  // A store that was installed from its channel has the objects that the manifest lists. A frame program that is missing
+  // here is fetched as the code of a plan is (`spec/channel.md` §4).
+  var bytes = host.object(digest = address(scene.digest), length = address(count))
+  if bytes == null and host.fetch(digest = address(scene.digest)) == 0 {
+    bytes = host.object(digest = address(scene.digest), length = address(count))
+  }
   let is_made = Cards.make(
     host = host,
     card = card(&a),
@@ -376,6 +391,7 @@ fn prepare(host: Host, a: &Area) {
     count = count[0],
     fields = scene.present,
     schema = scene.schema,
+    digest = scene.digest,
   )
   a.programs[into] = if is_made then bytes else null
   if is_made {

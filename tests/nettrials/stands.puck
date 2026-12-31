@@ -11,6 +11,7 @@
 raw module Stands
 import Base64
 import Http
+import Instants
 import Jobs
 import JsonRooms
 import JsonTrees
@@ -63,7 +64,7 @@ export struct Thing {
   size: u64
   etag: [u8]
   kind: [u8]
-  modified: u64
+  modified: Instants.Instant?
   metadata: [Http.Header]
   is_there: bool
 }
@@ -148,8 +149,8 @@ export positional fn asked(t: &Talk, name: [u8]) -> [u8] { return pair(&t, t.que
 /// The same of a form in its body.
 export positional fn field(t: &Talk, name: [u8]) -> [u8] { return pair(&t, t.body, name) }
 
-/// Returns the seconds since 1970, as the stand-ins count them.
-export positional fn now(t: &Talk) -> u64 { return job_of(&t)[0].now() }
+/// The UTC moment by the clock of the stand-ins, to the second. For seconds since 1970 use [unix_now].
+export positional fn now(t: &Talk) -> Instants.Instant { return job_of(&t)[0].now() }
 
 // ---- What an answer has
 
@@ -265,11 +266,14 @@ positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
   j.room.push_all(&to, Base64.encode(bytes = bytes, to = &space, form = .url) else "")
 }
 
+/// The seconds since 1970, as tokens say when they hold.
+export positional fn unix_now(t: &Talk) -> u64 { return u64(max(now(&t).unix_seconds(), 0)) }
+
 /// Makes a token of the form of a JWT, which this stand signs with a key of its own.
 export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
   let j = &job_of(&t)[0]
   let s = &stand_of(&t)[0]
-  let at = now(&t)
+  let at = unix_now(&t)
   let claims: [u8] = JsonRooms.text_of(
     value = Claims(
       aud = ticket.audience,
@@ -312,7 +316,7 @@ export positional fn is_ticket(t: &Talk, token: [u8], d: &JsonTrees.Tree) -> boo
   let space: &[u8] = j.room.zeros(length(body))
   let text = Base64.decode(text = body, to = &space, form = .url) else ""
   if not d.read_from(text, &j.room) { return false }
-  let at = now(&t)
+  let at = unix_now(&t)
   return (d.amount_of("nbf") else greatest(u64)) <= sat(at + 300) and (d.amount_of("exp") else 0) > at
 }
 

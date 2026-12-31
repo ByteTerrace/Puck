@@ -73,21 +73,9 @@ positional fn kind_of(r: &Run, name: [u8]) -> Services.Kind {
 /// Takes all away that lies in the folder [folder], and makes it anew. It goes into no link.
 export positional fn begin(r: &Run, folder: [u8]) -> bool {
   r.folder = folder
-  if FileSystem.kind_of(folder, &r.why) == .folder and not clear(&r, folder) { return false }
+  let is_there = FileSystem.kind_of(folder, &r.why) == .folder
+  if is_there and not FileSystem.remove_all(folder, &r.program.room, &r.why) { return false }
   return FileSystem.create_folders(folder, .visible, &r.why)
-}
-
-positional fn clear(r: &Run, folder: [u8]) -> bool {
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(folder, &r.program.room, &all, &r.why) { return false }
-  // What lies in a folder comes behind it.
-  while true bound greatest(u32) {
-    let one = all.pop() else { break }
-    let is_gone = if one.kind == .folder then FileSystem.remove_folder(one.path, &r.why)
-        else FileSystem.remove(one.path, &r.why)
-    if not is_gone { return false }
-  }
-  return true
 }
 
 /// Runs all of them.
@@ -427,9 +415,9 @@ positional fn try_threads(r: &Run) {
   hold(&r, "what two append stays together", is_whole)
   // A wait without an end is not over, and one with an end is. Each can come back early.
   let never = Threads.wait(at = address(s.bell), expected = 1, time = greatest(u64))
-  let from = Time.now()
+  let from = Time.timer()
   while Threads.wait(at = address(s.bell), expected = 0, time = 30000000) bound 1000 { }
-  hold(&r, "a wait ends in time", never and sat(Time.now() - from) >= 20000000)
+  hold(&r, "a wait ends in time", never and Time.timer().since(from).whole_milliseconds() >= 20)
   s.going = 1
   let _ = Threads.start(work = address(ring), given = address(s), stack = 1 << 17)
   var returns: u32 = 0
@@ -455,12 +443,12 @@ positional fn try_system(r: &Run) {
   let other = stack([u8; 300])
   let is_filled = Environment.random(one, &r.why) and Environment.random(other, &r.why)
   hold(&r, "chance", is_filled and one != other and any(for k in 290..300 { one[k] != 0 }))
-  let from = Time.now()
+  let from = Time.timer()
   Time.pause(20)
-  let took = sat(Time.now() - from)
-  hold(&r, "a pause", took >= 15000000 and took < 5000000000)
-  // From 2025 on, and before 2100.
-  hold(&r, "the time of day", Time.seconds() > 1735689600 and Time.seconds() < 4102444800)
+  let took = Time.timer().since(from)
+  hold(&r, "a pause", took.whole_milliseconds() >= 15 and took.whole_seconds() < 5)
+  let year = Time.now().utc_date().parts().year
+  hold(&r, "the time of day", year >= 2025 and year < 2100)
   let e = &r.program.environment
   let is_absent = e.variable("PUCK_NONE_SUCH", &r.program.room, &r.why) == none
   hold(&r, "a variable that is not there", is_absent and was(&r, .absent))

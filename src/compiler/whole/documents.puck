@@ -6,14 +6,8 @@ import Lists
 import Supplies
 import Texts
 
-positional fn without_end(text: [u8]) -> [u8] {
-  var end = length(text)
-  while end > 0 bound greatest(u32) {
-    let c = text[end - 1]
-    if c != ' ' and c != '\r' and c != '\t' { break }
-    end -= 1
-  }
-  return text[0..end]
+positional fn without_gaps(text: [u8]) -> [u8] {
+  return Texts.trimmed_end_where(text, (c) { c == ' ' or c == '\r' or c == '\t' })
 }
 
 // Puts the lines of `///` before the token [token] behind [to]: those beside the token before it, or the last ones above
@@ -44,7 +38,7 @@ positional fn put_lines(
     if is_said and is_beside == beside {
       if not is_open and not beside { to.truncate(from) }
       is_open = true
-      let whole = length(without_end(text[comment..last] else ""))
+      let whole = length(without_gaps(text[comment..last] else ""))
       room.push(&to, Grammar.Span(sat(comment + 3), sat(comment + u32(min(whole, greatest(u32))))))
     }
     if is_beside or comment >= last { is_open = false }
@@ -95,14 +89,7 @@ export positional fn said(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32
 }
 
 // [text] without the empty lines at its end.
-positional fn without_break(text: [u8]) -> [u8] {
-  var end = length(text)
-  while end > 0 bound greatest(u32) {
-    if text[end - 1] != '\n' { break }
-    end -= 1
-  }
-  return text[0..end]
-}
+positional fn without_break(text: [u8]) -> [u8] { return Texts.trimmed_end_where(text, (c) { c == '\n' }) }
 
 /// The first sentence of [words].
 export positional fn first(words: [u8]) -> [u8] {
@@ -111,4 +98,35 @@ export positional fn first(words: [u8]) -> [u8] {
     if words[k] == '.' and (words[k + 1] else 'x') == ' ' { return words[0..k + 1] }
   }
   return words
+}
+
+/// How the item [node] of [tree] is declared: its text without `export` and without its block. Of a constant that is a
+/// list of more than [values] values, or that takes more than 16 lines, what stands in front of its `=`.
+export positional fn head(tree: &Grammar.Tree, node: u32, values: u32) -> [u8] {
+  var whole = tree.span(node)
+  if tree.is_exported(node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var last = Grammar.nowhere
+  while at < end bound Grammar.nowhere {
+    if tree.kind(at) == .Block { whole.end = tree.span(at).start }
+    last = at
+    at = tree.node(at).next
+  }
+  var head = tree.tokens.source[whole.start..whole.end] else ""
+  if tree.kind(node) == .Constant and last != Grammar.nowhere {
+    var count: u32 = 0
+    if tree.kind(last) == .List {
+      at = wrap(last + 1)
+      while at < tree.node(last).next bound Grammar.nowhere {
+        count += 1
+        at = tree.node(at).next
+      }
+    }
+    let breaks = count(for c in head where c == '\n')
+    if count > values or breaks > 16 {
+      if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
+    }
+  }
+  return Texts.trimmed_end_where(head, (c) { c == ' ' or c == '\n' or c == '\r' })
 }

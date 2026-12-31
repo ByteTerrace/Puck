@@ -159,7 +159,7 @@ A program stays within these limits (`R013`), and the message names the one that
   goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`, also where [a lane is taken](../cases/lanes-of-formulas.puck) of a vector of them or the `sum` of its lanes. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
-- Each factor of a product has its own type, also a vector that is written there: its lanes say the type, [as a name of the same vector does](../cases/written-factors.puck). So a `unit64` vector stands beside a `fixed64` one in either order, and lanes without a type take that of the other factor. The other side of a sum and what a vector is divided by [have the type of the first](../cases/refused/T001-written-factors.puck).
+- Each factor of a product has its own type, also a vector that is written there: its lanes say the type, [as a name of the same vector does](../cases/written-factors.puck). So a `unit64` vector stands beside a `fixed64` one in either order, and lanes without a type take that of the other factor. So is [what a sign, an operator, a choice or `abs`, `min`, `max`, `clamp`, `sqrt`, `wrap` or `sat` makes of one](../cases/written-factors-made-of.puck). The other side of a sum and what a vector is divided by [have the type of the first](../cases/refused/T001-written-factors.puck).
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 `secret` before the type of a whole number of up to 128 bits or of a truth value says that
@@ -584,9 +584,13 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
   `float32`. A numeric property covers each remaining type.
 
 `bits(T)` gives a bare integer usable in ranges. `least(T)` and `greatest(T)`
-give the bounds. Integer bounds act as literals and supply width for `~`,
-`wrap` and `sat`. `unsigned(T)` and `signed(T)` preserve width. `wide(T)`
-doubles it. `unit(T)` maps fixed point to `unit64` and preserves `float32`.
+give the bounds of an integer, a fixed-point type or `float32`. No other type has any, and
+asking [`bool`, a vector or another type](../cases/refused/T006-bounds.puck) is refused (`T006`), also `float16` and
+`snorm16`, which only store numbers. Integer bounds act as literals and supply width for `~`,
+`wrap` and `sat`. The bounds of `float32` are [its greatest finite number and the opposite](../cases/float-ends.puck),
+as `float32` values. `wrap` and `sat` [refuse them](../cases/refused/T019-float-ends.puck) as they refuse every float.
+`unsigned(T)` and `signed(T)` preserve width. `wide(T)` doubles it. `unit(T)` maps fixed point to `unit64` and
+preserves `float32`.
 
 **Lanes.** `N in 1..=4` covers scalars (`N = 1`) and vectors (`N = 2..4`): `TxN`, `fixed64xN`, `unit(T)xN`.
 
@@ -728,7 +732,7 @@ bytes says first which of them it is. Of eight functions or more the place then 
 `where T in any` accepts any value type without knowing its members, order, or size (`T049`):
 
 ```puck
-export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any {
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
   var low: u64 = 0
   var high = length(items)
   while low < high bound bits(u64) {
@@ -1097,6 +1101,12 @@ widest operand. Inner arithmetic stays exact until another wrap or
 conversion. In `wrap(wrap(a + b) / 2)` the sum truncates before division.
 A conversion in it truncates as well, so `wrap(u8(x) + 1)` gives 45 for an `x` of 300. In front of an `else` it still
 [has to fit](../cases/a-wrap-around-an-else.puck): `wrap(u8(x) else 3)` gives 3.
+A `wrap` around one value (a name, a member or an element) cuts nothing where the destination holds every value of
+its type or where there is no destination, as beside a comparison, and is [refused](../cases/refused/T057-kept.puck)
+(`T057`); for a `T?` the destination is `T`. Leave it out, or say the type to cut to in it: `wrap(u64(x)) == most`
+[cuts a signed `x`](../cases/refused/T057-compared.puck). A `wrap` around anything else
+[is left as it is](../cases/a-wrap-that-may-cut.puck), also around a name that stands for a sum which nothing has
+fitted, and in a function for listed types.
 Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic.md#fixed-formulas)
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).
@@ -1270,7 +1280,8 @@ const largest: u32 = {
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
   Unequal fixed lengths give `R011`. The compiler may call
-  `Views.equals` from std for this, so that module has to be among its inputs even without an import.
+  `Views.equals` from std for this, and `Views.equal_secret` for views of secrets, so that module has to be
+  among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another
@@ -1369,6 +1380,10 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
   may omit defaulted members. State can omit initialized fields. `stack(T)` initializes defaults, whereas
   [`alloc`](#memory-from-a-source) supplies zero bytes and writes start values only into elements that do not
   [start as zeros](#failure).
+- A default is a value of the member's type, and [`0` is no value of a struct](../cases/refused/near-zero-for-a-struct.puck)
+  (`T001`). A member of a struct type, or an array of structs, that is to
+  [begin as its type says](../cases/a-struct-begins-as-its-type-says.puck) has no default. A state field of a struct
+  with a member that has none needs a value (`A003`), which a constructor says, as in `Seat(score = 0)`.
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
@@ -1756,14 +1771,16 @@ Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lif
 for how calls retain them.
 
 `resize([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
-that this gave, and neither a part of it nor other memory, such as a `stack` array. It keeps
+that this gave, and neither a part of it nor other memory, such as a `stack` array. The checker does
+not refuse these yet: the rule is the caller's to keep. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
 
 Only node code, and [what makes a constant](#what-makes-a-constant), can use `alloc` and `resize` (`E002`). An arena can use local
 storage with `Arenas.over(of = &arena, memory = stack([u8; 1024]))`. Only raw modules
-construct a [Memory.Source](../src/std/memory/memory.puck).
+fill in a [Memory.Source](../src/std/memory/memory.puck). Any module can copy one, and can make one of
+zeros, which has no functions: `alloc` and `resize` of that are a fault and not `none`.
 
 ### Failure
 

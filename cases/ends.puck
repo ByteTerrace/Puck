@@ -45,3 +45,21 @@ example {
 export fn complement_in_u32() -> u32 { return ~greatest(u8) }
 
 example { complement_in_u32() == 0 }
+
+/// Returns the greatest `fixed64`.
+export fn most_fixed() -> fixed64 { return greatest(fixed64) }
+
+/// Returns the greatest `fixed32`.
+export fn most_stored() -> fixed32 { return greatest(fixed32) }
+
+/// Returns the least `unit64`.
+export fn least_unit() -> unit64 { return least(unit64) }
+
+// The wider integers and the fixed-point types have both ends too.
+example {
+  least(u128) == 0 and greatest(u128) > greatest(u64)
+  least(i128) < least(i64) and greatest(i128) > greatest(i64)
+  least(u256) == 0 and greatest(u256) > greatest(u128)
+  least(i256) < least(i128) and greatest(i256) > greatest(i128)
+  most_fixed() > 1000000 and most_stored() > 30000 and least_unit() < -1
+}

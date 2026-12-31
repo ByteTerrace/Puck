@@ -816,7 +816,7 @@ positional fn boxes(r: &TrialRuns.Run) {
     let page = stack(Storage.Page(things = Lists.List(memory = [])))
     let nobody = stack(Credentials.Credential)
     Credentials.anonymous(&nobody)
-    let is_in = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)), &nobody)
+    let is_in = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.disclosed(link), '?', 1)), &nobody)
         and open(&r, &j, &own, "tokens", &guest)
         and Storage.list(&j, &own, &page)
     TrialRuns.works(&r, &j, "a signature that was handed over", is_in and page.things.count > 0)
@@ -860,7 +860,7 @@ positional fn other_names(r: &TrialRuns.Run) {
   let guess = Storage.link(&j, &box, "public.txt", &hour)
   TrialRuns.fails(&r, &j, "a link, if nobody names the account", Secrets.is_there(guess), .wrong, "Options.account")
   let _ = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &who, &said)
-  let link = Secrets.reveal(Storage.link(&j, &box, "public.txt", &hour))
+  let link = Secrets.disclosed(Storage.link(&j, &box, "public.txt", &hour))
   let response = stack(HttpRequests.Response)
   let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = link)))
   TrialRuns.works(
@@ -875,7 +875,7 @@ positional fn other_names(r: &TrialRuns.Run) {
   let page = stack(Storage.Page(things = Lists.List(memory = [])))
   let guest = stack(Credentials.Credential)
   Credentials.anonymous(&nobody)
-  let is_listed = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)), &nobody)
+  let is_listed = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.disclosed(all), '?', 1)), &nobody)
       and AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &guest, &said)
       and Storage.list(&j, &box, &page)
   TrialRuns.works(&r, &j, "by a signature", is_listed and page.things.count == 1)
@@ -954,7 +954,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     correlation = "66666666-6666-4666-8666-666666666666",
     authorized_object_id = "77777777-7777-4777-8777-777777777777",
   ))
-  let link = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &terms))
+  let link = Secrets.disclosed(AzureBlobs.delegated_link(&j, &box, &terms))
   let response = stack(HttpRequests.Response)
   let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = link)))
   let is_read = link != ""
@@ -972,7 +972,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   let bound_user = stack(terms)
   bound_user.delegated_user_object_id = "88888888-8888-4888-8888-888888888888"
-  let restricted = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &bound_user))
+  let restricted = Secrets.disclosed(AzureBlobs.delegated_link(&j, &box, &bound_user))
   request.message.url = restricted
   TrialRuns.hold(
     &r,
@@ -984,7 +984,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   let mixed = stack(terms)
   mixed.permissions = "wr"
-  request.message.url = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &mixed))
+  request.message.url = Secrets.disclosed(AzureBlobs.delegated_link(&j, &box, &mixed))
   TrialRuns.works(
     &r,
     &j,
@@ -1008,7 +1008,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let far = stack(terms)
   far.addresses = "198.51.100.10"
   let request_far = stack(HttpRequests.Request(
-    message = Http.Request(method = "GET", url = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &far))),
+    message = Http.Request(method = "GET", url = Secrets.disclosed(AzureBlobs.delegated_link(&j, &box, &far))),
   ))
   let _ = HttpRequests.send(&j, &request_far, &response)
   TrialRuns.hold(&r, "which is good from there alone", response.status == 403, "")
@@ -1089,7 +1089,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
         else "other headers"
     TrialRuns.works(&r, &j, j.room.joined(["one with ", what]), reads(&j, link, &nobody, "plain", "plain"))
     if terms.cache_control == "" { continue }
-    let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.reveal(link))))
+    let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.disclosed(link))))
     let response = stack(HttpRequests.Response)
     let is_read = HttpRequests.send(&j, &request, &response)
     TrialRuns.works(
@@ -1108,7 +1108,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     BlobLinks.Terms(name = "a", version = "a", snapshot = "b", permissions = "r"),
     BlobLinks.Terms(name = "a", permissions = "r", addresses = "192.0.2.9-192.0.2.1"),
     BlobLinks.Terms(name = "a", permissions = "r", correlation = "x"),
-    BlobLinks.Terms(name = "a", permissions = "r", start = sat(j.now() + 60), expiry = sat(j.now() + 60)),
+    BlobLinks.Terms(name = "a", permissions = "r", start = j.in_seconds(60), expiry = j.in_seconds(60)),
     BlobLinks.Terms(
       name = "a",
       permissions = "r",
@@ -1122,7 +1122,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let later = AzureBlobs.delegated_link(
     &j,
     &box,
-    &stack(BlobLinks.Terms(name = "plain", permissions = "r", start = sat(j.now() + 600))),
+    &stack(BlobLinks.Terms(name = "plain", permissions = "r", start = j.in_seconds(600))),
   )
   TrialRuns.fails(&r, &j, "one that begins later", reads(&j, later, &nobody, "plain", "plain"), .refused, "time frame")
   // The clock of the machine is ahead, and the key of the service would end too late.
@@ -1133,7 +1133,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   make_app(&r, &fresh, &app)
   let is_open = Entra.client_credentials(&fresh, &who, &app, &stack(Entra.Options))
       and open(&r, &fresh, &mine, "tokens", &who)
-  let week = stack(Storage.Link(may = .read, seconds = BlobLinks.week))
+  let week = stack(Storage.Link(may = .read, seconds = u32(BlobLinks.week.whole_seconds()) else 0))
   let base = &fresh.base_of()[0]
   let right = base.ahead
   base.ahead = sat(right + 7)
@@ -1168,7 +1168,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     ]))
   let claims = stack(JsonTrees.Tree)
   let _ = Jwts.claims(&j, ticket, &claims)
-  Credentials.token(&j.base_of()[0], &user, ticket, 0)
+  Credentials.token(&j.base_of()[0], &user, ticket, none)
   let personal = AzureBlobs.delegated_link(
     &j,
     &box,
@@ -1218,7 +1218,7 @@ positional fn vaults(r: &TrialRuns.Run) {
   TrialRuns.works(&r, &j, "set, with the tenant and the scope of its challenge", is_set)
   TrialRuns.hold(&r, "and asks for that once for all of them", TrialRuns.count(&r, "vault asked") == 1, "")
   let got = KeyVaults.get(&j, place, &who, "second", "")
-  TrialRuns.works(&r, &j, "get", Secrets.reveal(got) == "a \"word\"\n")
+  TrialRuns.works(&r, &j, "get", Secrets.disclosed(got) == "a \"word\"\n")
   let page = stack(KeyVaults.Page)
   let is_listed = KeyVaults.list(&j, place, &who, &page)
       and page.secrets.count == 2
@@ -1419,7 +1419,7 @@ positional fn forbidden(r: &TrialRuns.Run) {
   let options = stack(Entra.Options)
   let app = stack(EntraApps.App)
   let source = stack(Credentials.Credential)
-  Credentials.token(&j.base_of()[0], &source, "x", 0)
+  Credentials.token(&j.base_of()[0], &source, "x", none)
   let _ = EntraApps.with_federated_credential(&j, &app, EntraStand.tenant, EntraStand.app, &source, "")
   TrialRuns.fails(
     &r,

@@ -15,7 +15,7 @@ export struct Setup {
   folder: [u8] = ""    /// The folder of the landing, which keeps what it made,
   baseline: [u8] = ""  /// and that of the one before.
   program: [u8] = ""   /// The seed of the checkout, which the groups run.
-  cache: [u8] = ""     /// The build cache of the worlds and the passes.
+  cache: [u8] = ""     /// The cache that the groups share which have none of their own ([Landings.Row.cold]).
   seeds_by: [u8] = ""  /// The compiler that makes the first seed.
   keeps: [u8] = ""     /// Why `states` writes what it expects anew, or nothing for not.
   /// Why worlds take more instructions than before: a line `<world>=<why>` for each that is answered.
@@ -136,11 +136,11 @@ export positional fn put_word(m: &Shell.Shell, to: &Lists.List(u8), one: [u8]) {
   m.room.push(&to, '\0')
 }
 
-/// The words that a `puckc` of a landing is given behind its own: how this one works and tells of itself, and where
-/// alone it writes.
+/// The words that a `puckc` of a landing is given behind its own: how this one works and tells of itself, where alone
+/// it writes, the cache of its group and what is asked of that. That a group works with no other cache rests on this
+/// being the only place that names one, so no group says `--cache-at` itself.
 export positional fn handed(m: &Shell.Shell) -> [u8] {
-  let within = if m.within == "" then "" else words(&m, ["--within", m.within])
-  return m.room.joined([within, m.held_settings()])
+  return m.held_places()
 }
 
 /// Runs the program at [program] with [arguments], which writes what it says to the file [log], and waits for it.

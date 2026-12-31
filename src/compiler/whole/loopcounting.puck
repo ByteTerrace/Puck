@@ -7,15 +7,26 @@
 /// The first line is `<in lanes> of <all> loops run in lanes`, which `puckc land` holds from one landing to the next.
 /// Behind it stands a line for each reason, and with a step that has no lanes the name of the step.
 ///
+/// With `--places` a line follows for each loop, with a tab between its parts: `loop`; `lanes` or why it stays; the
+/// function of the made code that has it; the function in whose text it is written, as `Module.name`; which of the
+/// lines of that function with this text it is, counted from 1; and the line. `puckc land` knows a loop of the source
+/// again by the last three, which stay the same where lines above move. They do not tell apart the loops of one line,
+/// such as two that are written in it, the two that a pass makes of one, or the copies of one loop. Where the made code
+/// does not say where a loop comes from, the made function stands for the one in the source, and `(no line)` for the
+/// line.
+///
 /// Costs what `ask --code` costs in front of the choosing of instructions, and one more walk over each loop.
 raw module LoopCounting
+import Arenas
 import Assembling
 import Checkouts
 import CodeNames
 import CommandLine
 import CommandLines
 import Commands
+import Edited
 import Examining
+import Grammar
 import Lanewise
 import Leaves
 import LineBooks
@@ -23,17 +34,28 @@ import Lists
 import Making
 import Pir
 import Shell
+import Sourcing
 import Steps
+import Supplies
 import Systems
 import Targets
 import Texts
 import Wider
+
+/// How each line of `--places` that says a loop begins,
+export const loop_line: [u8] = "loop\t"
+/// and what it says next of a loop that runs in lanes, where it says why of one that stays.
+export const in_lanes: [u8] = "lanes"
 
 // The reasons of a loop that stays, in the order in which they are told.
 const reasons: [Lanewise.Stays] = [
   .inner, .ending, .counter, .carried, .order, .step, .widths, .product, .long, .rows, .overlap, .short, .masks,
   .secret, .node
 ]
+
+// A mark that says no place, and what stands in a list for one that was taken from it.
+const no_mark: u32 = 0
+const taken: u32 = greatest(u32)
 
 // What is said behind the count of the loops that stay for [why].
 positional fn words_of(why: Lanewise.Stays) -> [u8] {
@@ -57,11 +79,20 @@ positional fn words_of(why: Lanewise.Stays) -> [u8] {
   }
 }
 
+// What becomes of the loops of the made code, a place in each list for a loop: what was found of it, the mark that says
+// where it comes from, and the made function that has it.
+struct Loops {
+  judged: Lists.List(Lanewise.Judged)
+  marks: Lists.List(u32)
+  made: Lists.List([u8])
+}
+
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn loops(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
   let upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  let places = CommandLines.given(&typed, CommandLine.opt_places)
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let h = stack(Making.Making)
@@ -72,18 +103,18 @@ export positional fn loops(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let order = stack(Making.Order(
     target = which,
     windows = Systems.own == .windows,
-    polishes = true,
     examples = true,
     crew = Commands.deep_crew(&m),
     workloads = true,
     callers = true,
     tells = true,
+    lines = true,
   ))
   let worlds = stack(Lists.List(Assembling.Named))
   if not Assembling.worlds_of(&m, sources.used(), &worlds) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
-  let code = counted(&m, &h, order, any(for one in worlds.used() { not one.is_node }), which)
+  let code = counted(&m, &h, order, any(for one in worlds.used() { not one.is_node }), which, places)
   Making.close(&h)
   return code
 }
@@ -95,6 +126,7 @@ positional fn counted(
   order: Making.Order,
   shares: bool,
   which: Targets.Which,
+  places: bool,
 ) -> u32 {
   if not Making.steps(&h, order) or (shares and not Making.share(&h, order.crew)) {
     Shell.say(h.program.messages.used())
@@ -112,7 +144,7 @@ positional fn counted(
   }
   let bench = stack(Wider.Bench)
   if not Wider.open(&bench, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
-  let found = stack(Lists.List(Lanewise.Judged))
+  let found = stack(Loops)
   let names = CodeNames.index(&m.room, &h.steps)
   var is_whole = true
   for f in h.steps.functions.used() {
@@ -124,15 +156,69 @@ positional fn counted(
       break
     }
     let hides = Leaves.has_secrets(&h.steps, names, f, &body)
-    if not Wider.judge(&bench, Targets.row(which).features, f, hides, &h.steps, &body, &m.room, &found) {
+    let before = found.judged.count
+    if not Wider.judge(&bench, Targets.row(which).features, f, hides, &h.steps, &body, &m.room, &found.judged) {
       is_whole = false
       break
     }
+    if places {
+      let added = sat(found.judged.count - before)
+      put_marks(&m, &bench, &body, added, &found.marks)
+      for _ in 0..added { m.room.push(&found.made, name) }
+    }
   }
   Wider.close(&bench)
-  if not is_whole { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
-  told(&m, found.used())
+  if not is_whole or m.room.short { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  told(&m, found.judged.used())
+  if places { told_places(&m, &h.program, &found) }
   return CommandLine.success
+}
+
+// Puts the marks of the [added] loops that [Wider.judge] has just told of [body] behind [to], in the order in which it
+// told them: those that are no loop any more, since all their turns ran in lanes, and then those that are in the code of
+// [bench], in its order. With none told the bench has the code of an earlier function, and is not read.
+positional fn put_marks(m: &Shell.Shell, bench: &Wider.Bench, body: &Pir.Body, added: u64, to: &Lists.List(u32)) {
+  if added == 0 { return }
+  let kept = stack(Lists.List(u32))
+  for at in bench.code.order(0) {
+    let step = bench.code.step(at)
+    if step.op == .loop { m.room.push(&kept, step.mark) }
+  }
+  let all = stack(Lists.List(u32))
+  for step in body.steps { if step.op == .loop { m.room.push(&all, step.mark) } }
+  put_gone(&m.room, all.used(), kept.used(), clamp(sat(added - kept.count)), &to)
+  for one in kept.used() { m.room.push(&to, one) }
+}
+
+// Puts [count] marks behind [to]: those of [all] that no one of [kept] answers, and for those that lack [no_mark]. A
+// pass can make two loops of one, so [kept] can have a mark more often than [all] has it.
+positional fn put_gone(room: &Supplies.Supply, all: [u32], kept: [u32], count: u32, to: &Lists.List(u32)) {
+  if count == 0 { return }
+  let left = stack(Lists.List(u32))
+  for one in all { room.push(&left, one) }
+  let rest = &left.used()
+  for one in kept {
+    if let k = first_position(for had in rest where had == one) { rest[k] = taken }
+  }
+  var put: u32 = 0
+  for one in rest {
+    if one == taken or put == count { continue }
+    room.push(&to, one)
+    wrap(put += 1)
+  }
+  for _ in put..count { room.push(&to, no_mark) }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // Of the marks 7, 8 and 7 the code still has 8 twice and 7 once, so the one loop that is gone is one of 7.
+  let gone = stack(Lists.List(u32))
+  put_gone(&room, [7, 8, 7], [8, 8, 7], 1, &gone)
+  put_gone(&room, [9], [9], 1, &gone)
+  gone.count == 2 and (gone.get(0) else 1) == 7 and (gone.get(1) else 1) == 0
 }
 
 positional fn told(m: &Shell.Shell, found: [Lanewise.Judged]) {
@@ -152,4 +238,88 @@ positional fn told(m: &Shell.Shell, found: [Lanewise.Judged]) {
       if of != 0 { Shell.say(m.room.joined(["    ", m.room.decimal(of), " at `", row.text, "`\n"])) }
     }
   }
+}
+
+// What a line of `--places` says of a loop of which [found] was judged.
+positional fn fate_of(m: &Shell.Shell, found: Lanewise.Judged) -> [u8] {
+  if found.stays == .none { return in_lanes }
+  if found.stays == .step {
+    for row in Steps.all {
+      if row.op == found.op { return m.room.joined([words_of(.step), " at `", row.text, "`"]) }
+    }
+  }
+  return words_of(found.stays)
+}
+
+// Says the lines of `--places`.
+positional fn told_places(m: &Shell.Shell, p: &Sourcing.Program, found: &Loops) {
+  let text = stack(Lists.List(u8))
+  for k in 0..found.judged.count {
+    let one = found.judged.get(k) else { break }
+    let made = found.made.get(k) else { break }
+    m.room.push_all(&text, m.room.joined([loop_line, fate_of(&m, one), "\t", made, "\t"]))
+    put_place(&m, &p, made, found.marks.get(k) else no_mark, &text)
+    m.room.push(&text, '\n')
+  }
+  Shell.say(text.used())
+}
+
+// Puts behind [to] what names the loop with the mark [mark] in the source, which the made function [made] has: the
+// function in whose text it is written, which of the lines of that one with this text it is, and the line.
+positional fn put_place(m: &Shell.Shell, p: &Sourcing.Program, made: [u8], mark: u32, to: &Lists.List(u8)) {
+  let place = Edited.place_of(mark)
+  if place.y != 0 {
+    if let unit = p.units.get(place.x) {
+      let tree = &Sourcing.tree_of(unit)[0]
+      let source = tree.tokens.source
+      let around = item_around(&tree, place.y)
+      let here = Texts.line_start(source, tree.start(place.y))
+      let first = Texts.line_start(source, tree.start(around.y))
+      let rest = source[here..]
+      let line = Texts.trimmed(rest[0..Texts.end_of_part(rest, '\n')])
+      var nth: u32 = 1
+      let above = stack(Texts.Cursor(rest = source[first..here] else ""))
+      while above.rest != "" bound greatest(u32) {
+        if Texts.trimmed(above.read_part('\n')) == line { nth = sat(nth + 1) }
+      }
+      // A block of tests has no name, and is called by the word that begins it.
+      let title = tree.titled(around.y)
+      let item: [u8] = if title != "" then title else tree.own_name(around.y, 0)
+      m.room.push_all(&to, m.room.joined([tree.declared(around.x), ".", item, "\t", m.room.decimal(nth), "\t", line]))
+      return
+    }
+  }
+  m.room.push_all(&to, m.room.joined([steady_name(made), "\t1\t(no line)"]))
+}
+
+// The made name [made] without the numbers that other code gives other ones: those of the copies of a function behind a
+// `'`, and behind a `.` those of what runs the blocks of tests, whose names begin with `'`.
+positional fn steady_name(made: [u8]) -> [u8] {
+  let name = stack(Texts.Cursor(rest = made))
+  let front = name.read_part('\'')
+  if front != "" { return front }
+  let whole = stack(Texts.Cursor(rest = made))
+  return whole.read_part('.')
+}
+
+example {
+  steady_name("Maps.place_of'c8") == "Maps.place_of" and steady_name("'asks.12") == "'asks"
+  steady_name("Loops.run") == "Loops.run"
+}
+
+// The module in which the node [node] of [tree] lies, and the item of that module that has it.
+positional fn item_around(tree: &Grammar.Tree, node: u32) -> u32x2 {
+  var at: u32 = 0
+  var module: u32 = 0
+  while at < node bound greatest(u32) {
+    var part = at + 1
+    // Parts follow each other, and each says where the next one begins.
+    while tree.node(part).next <= node and tree.node(part).next > part bound greatest(u32) {
+      part = tree.node(part).next
+    }
+    if tree.kind(part) != .Module { return (module, part) }
+    module = part
+    at = part
+  }
+  return (module, at)
 }

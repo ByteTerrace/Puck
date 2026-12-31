@@ -218,7 +218,8 @@ positional fn try_children(r: &Promises.Run) {
   Promises.hold(&r, "their times add up, and the peak is that of the greater one alone", is_right)
 }
 
-struct Child { path: ptr arguments: [u8] process: u32 code: u32 done: u32 cost: Os.Cost }
+// The [code] is `none` if the program did not start.
+struct Child { path: ptr arguments: [u8] process: u32 code: u32? done: u32 cost: Os.Cost }
 
 fn follow(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Child], given, 1)[0]
@@ -229,7 +230,6 @@ fn follow(given: ptr) -> u32 {
     started = address(c.process),
     cost = &c.cost,
   )
-      else greatest(u32)
   atomic_exchange(u32, address(c.done), 1)
   return 0
 }
@@ -251,7 +251,7 @@ positional fn try_ended(r: &Promises.Run) {
   }
   Os.end_process(process = atomic_add(u32, address(c.process), 0))
   while atomic_add(u32, address(c.done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = 1) }
-  Promises.hold(&r, "a program that was ended did not end by itself", c.code != 3 and c.code != greatest(u32))
+  Promises.hold(&r, "a program that was ended did not end by itself", c.code != none and c.code != 3)
   let is_right = is_within(cost = &c.cost, from = from, least_ms = ended_ms, held = much_mib)
   Promises.hold(&r, "it is costed all the same", is_right)
 }

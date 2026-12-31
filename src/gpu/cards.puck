@@ -1,5 +1,6 @@
 /// What a node needs of a graphics card to draw a [frame program](../../spec/frame.md) in its window, implemented by
-/// Vulkan under src/gpu/vulkan and by the WebGPU of a page under src/gpu/web.
+/// Vulkan under src/gpu/vulkan, by the WebGPU of a page under src/gpu/web, and on the processors under
+/// src/gpu/software.
 ///
 /// Each call takes the same [room] bytes at `card`, all zeros before [open]. A card keeps two programs, 0 and 1, so
 /// that one is made while the other is drawn. Three threads call it: the one that has the window [open], [resized],
@@ -13,6 +14,12 @@ interface Cards platform {
   fn target() -> u32
   /// How many bytes it keeps there, all told.
   fn room() -> u32 in 0..=1 << 30
+  /// Whether it draws into memory of the node, and not into that of a device: then the `gpu` pool of the node pays for
+  /// the picture, and [lend] hands it over.
+  fn memory() -> bool
+  /// Gives the card the [bytes] at [memory], the `gpu` pool of the node, of which nothing is committed. It comes before
+  /// [open], and only for a card that asks for it with [memory].
+  fn lend(card: ptr, memory: ptr, bytes: u64)
   /// Has the card draw to the window [os] of [Os]. With [free], no frame waits for the display if the system lets it.
   /// Returns 0, or as a `Refusals.Why` what the machine lacks, and then nothing is left open.
   fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32
@@ -33,10 +40,19 @@ interface Cards platform {
   /// Does what the frame thread leaves to this one, such as another swapchain. If there is nothing, it waits for that
   /// or for a word at [asks] other than [seen], but not for long.
   fn work(host: Host, card: ptr, asks: ptr, seen: u32)
-  /// Makes the program [which] of the [count] bytes at [program], for a world that shows [fields] bytes as [schema]
-  /// says. No frame that has the one before is on its way any more. The bytes stay until the next one is made in its
-  /// place. If it returns `false` it has said why, and needs them no longer.
-  fn make(host: Host, card: ptr, which: u32, program: ptr, count: u64, fields: u32, schema: [u8; 32]) -> bool
+  /// Makes the program [which] of the [count] bytes at [program], which the store has as [digest], for a world that
+  /// shows [fields] bytes as [schema] says. No frame that has the one before is on its way any more. The bytes stay
+  /// until the next one is made in its place. If it returns `false` it has said why, and needs them no longer.
+  fn make(
+    host: Host,
+    card: ptr,
+    which: u32,
+    program: ptr,
+    count: u64,
+    fields: u32,
+    schema: [u8; 32],
+    digest: [u8; 32],
+  ) -> bool
 
   /// Waits until the next frame is to begin, and returns for when it is, on the clock of the host.
   fn next(host: Host, card: ptr) -> u64

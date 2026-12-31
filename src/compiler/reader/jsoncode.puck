@@ -1267,6 +1267,13 @@ positional fn write_each(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
   if is_named {
     let value = first(for part in c.s.parts(of) where c.s.text(part.name) == "value" { part.type }) else 0
     put(&w, &c, ["let ", all, " = ", if is.form == .record then used(&c, place) else place, "\n"])
+    // A reader refuses a name that an object has twice. The canonical form finds that while it puts them in order.
+    if w.does != .write_canonical {
+      put(&w, &c, ["if not Json.are_all_apart(length(", all, "), (a, b) {\n"])
+      put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else { "])
+      put(&w, &c, ["Json.is_plain_before(", all, "[a].name, ", all, "[b].name) }\n"])
+      put(&w, &c, ["}) {\nw.fault = .repeated\nreturn at\n}\n"])
+    }
     let nth = each_of(&w, &c, all, c.s.kept.joined(["Json.is_name_before(", all, "[a].name, ", all, "[b].name)"]))
     put(&w, &c, ["let ", one, " = ", all, "[", nth, "]\n"])
     put(&w, &c, ["at = w.put_name(at, ", n, " == 0, ", one, ".name)\n", n, " = 1\n"])

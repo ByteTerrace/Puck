@@ -1,9 +1,10 @@
 /// A stand-in for Blob Storage and for a key vault. It lets a request in by a token or by a signature in the address,
 /// which is worked out here a second time from what came over the wire.
 raw module BlobStand
-import Dates
 import EntraStand
 import Http
+import Durations
+import Instants
 import JsonRooms
 import JsonTrees
 import Judges
@@ -11,6 +12,7 @@ import Lists
 import Stands
 import Texts
 import ThingStand
+import TimeTexts
 import Urls
 import Views
 import Xml
@@ -228,16 +230,14 @@ positional fn list(t: &Stands.Talk, box: [u8]) {
       continue
     }
     let thing = one.thing[0]
-    let date = stack([u8; Dates.longest])
     Stands.put(&t, ["<Blob>"])
     Xml.put_element(&j.room, &to, "Name", one.name)
     Stands.put(&t, ["<Properties>"])
-    Xml.put_element(
-      &j.room,
-      &to,
-      "Last-Modified",
-      Dates.http(seconds = min(thing.modified, Dates.seconds_end - 1), to = &date),
-    )
+    if let at = thing.modified {
+      if let date = TimeTexts.http(at = at, to = &stack([u8; TimeTexts.longest])) {
+        Xml.put_element(&j.room, &to, "Last-Modified", date)
+      }
+    }
     Xml.put_element(&j.room, &to, "Etag", thing.etag[1..sat(length(thing.etag) - 1)] else "")
     Xml.put_element(&j.room, &to, "Content-Length", j.room.decimal(thing.size))
     Xml.put_element(&j.room, &to, "Content-Type", thing.kind)
@@ -419,8 +419,8 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
     }
   }
   let now = Stands.now(&t)
-  let until = Dates.read_rfc3339(text = Stands.asked(&t, "se")) else 0
-  if until <= now or until > (Dates.read_rfc3339(text = Stands.asked(&t, "ske")) else 0) {
+  let until = asked_time(&t, "se") else now
+  if not now.is_before(until) or (asked_time(&t, "ske") else now).is_before(until) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature not valid in the specified time frame.")
   }
   let from = Stands.asked(&t, "sip")
@@ -440,8 +440,8 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
       "This request is not authorized to perform this operation using this permission.",
     )
   }
-  let from_when = Dates.read_rfc3339(text = Stands.asked(&t, "st")) else 0
-  if from_when > now or (Dates.read_rfc3339(text = Stands.asked(&t, "skt")) else greatest(u64)) > now {
+  let from_when = asked_time(&t, "st") else now
+  if now.is_before(from_when) or now.is_before(asked_time(&t, "skt") else Instants.last) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature not valid in the specified time frame.")
   }
   for one in stack([
@@ -454,6 +454,11 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   }
   Stands.tally(&t, "by delegation")
   return true
+}
+
+// The time that the parameter [name] of the address says.
+positional fn asked_time(t: &Stands.Talk, name: [u8]) -> Instants.Instant? {
+  return TimeTexts.read_rfc3339(text = Stands.asked(&t, name))
 }
 
 // The key of a delegation, worked out anew each time, so that nobody has to keep it.
@@ -472,14 +477,12 @@ positional fn delegation_key(t: &Stands.Talk) {
     let _ = Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Only a token of Entra ID gets this key.")
     return
   }
-  let from = Dates.read_rfc3339(text = d.text_of(0, "Start")) else 0
-  let until = Dates.read_rfc3339(text = d.text_of(0, "Expiry")) else 0
+  let from: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Start"))
+  let until: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry"))
   let now = Stands.now(&t)
-  Stands.put_header(
-    &t,
-    "Date",
-    j.room.copy(Dates.http(seconds = min(now, Dates.seconds_end - 1), to = &stack([u8; Dates.longest]))),
-  )
+  if let date = TimeTexts.http(at = now, to = &stack([u8; TimeTexts.longest])) {
+    Stands.put_header(&t, "Date", j.room.copy(date))
+  }
   if Stands.text_of(&Stands.stand_of(&t)[0], "no delegator") != "" {
     let _ = Stands.refuse_xml(
       &t,
@@ -490,7 +493,8 @@ positional fn delegation_key(t: &Stands.Talk) {
     return
   }
   // The real service counts seven days from its own clock, and not from the start.
-  if from == 0 or until <= now or until > now + 7 * 86400 {
+  let end = until else now
+  if from == none or not now.is_before(end) or (now.plus(Durations.hours(7 * 24)) else Instants.last).is_before(end) {
     let _ = Stands.refuse_xml(&t, 400, "InvalidXmlNodeValue", "a key ends within seven days")
     return
   }

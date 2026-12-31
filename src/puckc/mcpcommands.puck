@@ -27,9 +27,6 @@ const word_bytes: u64 = 65536
 const most_said: u64 = 40000
 const most_diagnostics: u32 = 200
 
-// What [Command.code] is if the system did not start `puckc`.
-const not_started: u32 = greatest(u32)
-
 /// A command, which is done on another thread.
 export struct Command {
   is_there: bool = false
@@ -39,7 +36,7 @@ export struct Command {
   log: u64 = 0                   // The file where all goes that it says.
   box: ptr = null                // The [Letters.Box] that hears of its end.
   done: u32 = 0                  // 1 once it has ended,
-  code: u32 = 0                  // with this.
+  code: u32? = none              // with this, or with `none` if the system did not start it.
   tool: Mcp.Tool = .puckc
   stays: bool = false            // Whether nobody ends it halfway, since it can be writing sources.
   program: [u8] = ""
@@ -61,6 +58,7 @@ export positional fn unfit(words: [[u8]]) -> [u8] {
   let first = words[0] else { return "`words` has no command" }
   if first == CommandLine.verb_run { return "worlds are run by the tool `start`, and `stop` ends them" }
   if first == CommandLine.verb_mcp { return "this is `puckc mcp` already" }
+  if first == CommandLine.verb_language { return "`language` serves an editor, which speaks on its standard input" }
   // A NUL ends a word, so one inside would make two of it.
   if any(for one in words { any(for c in one { c == '\0' }) }) { return "a word has a NUL in it" }
   return ""
@@ -70,6 +68,7 @@ example {
   unfit(["check", "--links"]) == ""
       and unfit([]) != ""
       and unfit(["run", "worlds"]) != ""
+      and unfit(["language"]) != ""
       and unfit(["ask", "a\0b"]) != ""
 }
 
@@ -172,18 +171,18 @@ positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
 
 fn live(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Command], given, 1)[0]
-  let code = Os.run_program_told(
+  let code: u32? = Os.run_program_told(
     path = address(c.program),
     arguments = c.words,
     to = c.log,
     started = address(c.process),
   )
-      else not_started
   // Once it is over somebody else can have its place.
   let box = c.box
   c.code = code
   atomic_exchange(u32, address(c.done), 1)
-  Letters.post(&view_from_pointer(&[Letters.Box], box, 1)[0], .bell, "")
+  // A bell without memory is lost, which costs a tenth of a second at most: [Command.done] is set, and the server looks.
+  let _ = Letters.post(&view_from_pointer(&[Letters.Box], box, 1)[0], .bell, "")
   return 0
 }
 
@@ -258,6 +257,25 @@ struct Came {
 /// The answer of a tool that asked for a command.
 export struct Told { value: [u8] is_error: bool }
 
+struct Lack { status: Consoles.Status why: [u8] }
+
+// Why a command that is over has nothing to tell, or `none` if it has. On Linux one that was cut off ends by a signal,
+// and has the same [code] as any other that did.
+positional fn lacking(is_cut: bool, code: u32?) -> Lack? {
+  if is_cut { return Lack(status = .unknown, why = "it was cut off, and what it had done by then stays") }
+  if code == none { return Lack(status = .refused, why = "the system did not start `puckc`") }
+  return none
+}
+
+example {
+  let by_signal: u32? = greatest(u32)
+  (lacking(true, by_signal) else Lack(status = .pending, why = "")).status == .unknown
+  (lacking(true, 1) else Lack(status = .pending, why = "")).status == .unknown
+  (lacking(false, none) else Lack(status = .pending, why = "")).status == .refused
+  // One that the system ended, as for its memory, was started.
+  lacking(false, by_signal) == none and lacking(false, 0) == none
+}
+
 /// What [c] came to by now, as JSON.
 export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
   let came = stack(Came(operation = m.room.hex(c.id), status = .completed))
@@ -267,14 +285,9 @@ export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
     came.next = "call `wait` with this operation; do not ask for it again"
     return Told(value = json(&m, came), is_error = false)
   }
-  if c.code == not_started {
-    came.status = .refused
-    came.why = "the system did not start `puckc`"
-    return Told(value = json(&m, came), is_error = true)
-  }
-  if c.is_cut {
-    came.status = .unknown
-    came.why = "it was cut off, and what it had done by then stays"
+  if let lack = lacking(c.is_cut, c.code) {
+    came.status = lack.status
+    came.why = lack.why
     return Told(value = json(&m, came), is_error = true)
   }
   came.code = c.code

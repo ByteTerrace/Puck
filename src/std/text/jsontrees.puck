@@ -18,6 +18,7 @@
 /// gives the others.
 module JsonTrees
 import Arenas
+import Decimals
 import Json
 import JsonRooms
 import Lists
@@ -103,14 +104,8 @@ positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Lists.List(
     }
     // What is open ends, and perhaps what is around it too.
     while true bound Json.deepest + 1 {
-      let own = open.pop() else { return 0 }
-      if let node = &t.nodes.used()[own.node] {
-        node.length = own.count
-        node.end = t.nodes.count
-      }
-      if own.is_doubtful and not settle(&t, &r, own.node, &names, &more) { return 0 }
-      at = r.out_of(at)
-      if more.short { return 0 }
+      at = close(&t, &r, at, &open, &names, &more)
+      if at == 0 { return 0 }
       if r.deep <= first or open.count == 0 { return at }
       at = go_on(&t, &r, at, &open, &more)
       if at == 0 { return 0 }
@@ -118,6 +113,25 @@ positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Lists.List(
     }
   }
   return r.stop(.ended, length(r.text))
+}
+
+// Ends the innermost one that is open, whose bracket stands at [at], and returns the place behind it, or 0.
+positional fn close(
+  t: &Tree,
+  r: &Json.Reader,
+  at: u64,
+  open: &Lists.List(Open),
+  names: &Lists.List(u64),
+  more: &Supplies.Supply,
+) -> u64 {
+  let own = open.pop() else { return 0 }
+  if let node = &t.nodes.used()[own.node] {
+    node.length = own.count
+    node.end = t.nodes.count
+  }
+  if own.is_doubtful and not settle(&t, &r, own.node, &names, &more) { return 0 }
+  let behind = r.out_of(at)
+  return if more.short then 0 else behind
 }
 
 positional fn count(open: &Lists.List(Open)) {
@@ -428,12 +442,56 @@ positional fn place_of(t: &Tree, at: u32) -> u64 {
   return sat(own.at - 1)
 }
 
-/// Returns the whole number that [at] is, also if it is written as a text of digits, or `none`. A part behind a point
-/// is dropped. Services write their seconds in all these ways.
+/// Returns the whole part of the number that [at] is, also if it is written as a text, or `none`. Services write their
+/// seconds in all these ways. A number has any form that JSON has, so `1.5e3` is 1500 and `3599.9` is 3599. A text has
+/// digits and perhaps a point with more digits behind it, and nothing else. It is `none` too for what is below zero,
+/// has zeros in front, or has a whole part that no `u64` holds, and for an exponent behind more than 19 digits that
+/// leave a fraction, from 10^19 on.
 export positional fn amount(t: &Tree, at: u32) -> u64? {
   let kind = kind(&t, at)
   if kind != .number and kind != .text { return none }
-  return Texts.parse_u64(text = Texts.nth_part(text_at(&t, at), '.', 0))
+  let own = text_at(&t, at)
+  let number = Decimals.read(own, 0)
+  if number.end == 0 or number.end != length(own) or number.is_negative { return none }
+  // Without an exponent the whole part stands there as it is.
+  if not any(for c in own where c | 0x20 == 'e') { return Texts.parse_u64(text = Texts.nth_part(own, '.', 0)) }
+  if kind == .text { return none }
+  if number.power <= 0 {
+    // The digits that a `Decimal` does not keep lie behind those that are divided away, or behind the point.
+    var digits = number.digits
+    for _ in 0..min(0 - number.power, 20) { digits /= 10 }
+    return digits
+  }
+  let whole: u64 = Decimals.whole_of(own, number) else { return none }
+  return whole
+}
+
+// Digits beyond those that a `Decimal` keeps, and a power of ten that is left over.
+example {
+  let own = stack(Tried)
+  begin(&own, stack([u8; 4096]))
+  let t = &own.tree
+  t.read_from("{\"a\":1234567890123456789.5e0,\"b\":12e1,\"c\":5e0}", &own.more)
+  t.amount_of("a") == 1234567890123456789 and t.amount_of("b") == 120 and t.amount_of("c") == 5
+}
+
+// A time of a token however a service writes it, and nothing that is no number.
+example {
+  let own = stack(Tried)
+  begin(&own, stack([u8; 65536]))
+  let t = &own.tree
+  t.read_from(
+    "{\"a\":1.5e3,\"b\":1.7e9,\"c\":0.36e4,\"d\":1e3,\"e\":\"3599.25\",\"f\":18446744073709551615.9,\"g\":12345e-2}",
+    &own.more,
+  )
+  t.amount_of("a") == 1500 and t.amount_of("b") == 1700000000 and t.amount_of("c") == 3600 and t.amount_of("d") == 1000
+  t.amount_of("e") == 3599 and t.amount_of("f") == 18446744073709551615 and t.amount_of("g") == 123
+  t.read_from(
+    "{\"a\":\"3599.abc\",\"b\":\"1.5e3\",\"c\":-1,\"d\":1e20,\"e\":\"3599.\",\"f\":\" 1\",\"g\":\"\",\"h\":1e-400}",
+    &own.more,
+  )
+  t.amount_of("a") == none and t.amount_of("b") == none and t.amount_of("c") == none and t.amount_of("d") == none
+  t.amount_of("e") == none and t.amount_of("f") == none and t.amount_of("g") == none and t.amount_of("h") == 0
 }
 
 workload(n: u32 in 0..=20, seed: u64) {
@@ -498,7 +556,7 @@ positional fn member_of(t: &Tree, at: u32, part: [u8]) -> u32 {
   if kind(&t, at) != .object { return nowhere }
   var one = first_of(&t, at)
   while one != nowhere bound Views.most {
-    if Json.is_part(name_of(&t, one), part) { return one }
+    if Json.is_plain_part(name_of(&t, one), part) { return one }
     one = next(&t, at, one)
   }
   return nowhere

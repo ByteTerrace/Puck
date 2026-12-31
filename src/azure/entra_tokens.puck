@@ -7,12 +7,15 @@
 module EntraTokens
 import Admissions
 import Credentials
+import Decimals
 import EntraApps
 import EntraTenants
 import Http
 import HttpMessages
 import HttpRequests
+import Instants
 import Jobs
+import Json
 import JsonTrees
 import Jwts
 import Lists
@@ -130,7 +133,7 @@ export positional fn ask_at_most(
     let wanted = stack(Credentials.Want(scope = s.app.scope, is_chained = want.is_chained))
     if not Credentials.get(&j, &s.app.source, &wanted, &proof) { return false }
     put(&j, &form, "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
-    put(&j, &form, "client_assertion", Secrets.reveal(proof.value))
+    put(&j, &form, "client_assertion", Secrets.disclosed(proof.value))
   }
   let response = stack(HttpRequests.Response)
   if not post(&j, j.room.joined([s.authority, "/", tenant, token_path]), &form, tries, &response) { return false }
@@ -173,6 +176,61 @@ export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
   return if code == "temporarily_unavailable" then .busy else other
 }
 
+// Reads a nonnegative count of seconds from a JSON number or string, checking all fractional digits.
+positional fn whole_seconds(d: &JsonTrees.Tree, name: [u8]) -> u64? {
+  let field = d.member(0, name)
+  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  let number = Decimals.read(text, 0)
+  if number.end == 0 or number.end != length(text) or number.is_negative { return none }
+  if let whole = Json.whole(Json.look(text)) {
+    let seconds: u64 = whole else { return none }
+    return seconds
+  }
+  if any(for c in text { c == 'e' or c == 'E' }) { return none }
+  return Texts.parse_u64(text = Texts.nth_part(text, '.', 0))
+}
+
+// Both intervals start at the same reading, even across a change of second.
+positional fn set_times(now: Instants.Instant, d: &JsonTrees.Tree, to: &Admissions.Grant) -> bool {
+  let life = whole_seconds(&d, "expires_in") else { return false }
+  if life == 0 { return false }
+  let end = now.plus_seconds(life) else { return false }
+  to.expires = end
+  to.refresh_at = none
+  if let early = whole_seconds(&d, "refresh_in") {
+    if early > 0 and early < life { to.refresh_at = now.plus_seconds(early) }
+  }
+  return true
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let grant = stack(Admissions.Grant)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_in\":2,\"refresh_in\":1}", &j.room)
+  set_times(now, &d, &grant)
+  grant.expires == Instants.from_unix(102) and grant.refresh_at == Instants.from_unix(101)
+  not set_times(Instants.last, &d, &grant)
+  d.read_from("{\"expires_in\":1,\"refresh_in\":1}", &j.room)
+  set_times(now, &d, &grant) and grant.refresh_at == none
+  d.read_from("{\"expires_in\":0}", &j.room) and not set_times(now, &d, &grant)
+  d.read_from("{\"expires_in\":3.6e3,\"refresh_in\":1.8e3}", &j.room)
+  set_times(now, &d, &grant)
+  grant.expires == Instants.from_unix(3700) and grant.refresh_at == Instants.from_unix(1900)
+  d.read_from("{\"expires_in\":3600e0,\"refresh_in\":\"1800.5\"}", &j.room)
+  set_times(now, &d, &grant)
+  grant.expires == Instants.from_unix(3700) and grant.refresh_at == Instants.from_unix(1900)
+  d.read_from("{\"expires_in\":\"3600.bad\"}", &j.room) and not set_times(now, &d, &grant)
+  d.read_from("{\"expires_in\":\"3600.\"}", &j.room) and not set_times(now, &d, &grant)
+  d.read_from("{\"expires_in\":3600,\"refresh_in\":\"100.bad\"}", &j.room)
+  set_times(now, &d, &grant) and grant.refresh_at == none
+  d.read_from("{\"expires_in\":1.5e-1}", &j.room) and not set_times(now, &d, &grant)
+  not j.room.short
+}
+
 positional fn read_token(
   j: &Jobs.Job,
   s: &Setup,
@@ -191,13 +249,10 @@ positional fn read_token(
   if nonce != "" and not has_nonce(&j, proof, nonce) {
     return j.fail(.failed, [s.name, ": the answer is not that of this sign-in, since its nonce is another one"])
   }
-  let life = d.amount_of("expires_in") else 0
-  if life == 0 { return j.fail(.failed, [s.name, ": the token endpoint did not say how long the token holds"]) }
-  let now = j.now()
+  if not set_times(j.now(), &d, &to) {
+    return j.fail(.failed, [s.name, ": the token endpoint gave no usable lifetime"])
+  }
   to.value = Secrets.lying(d.text_of("access_token"))
-  to.expires = sat(now + life)
-  let early = d.amount_of("refresh_in") else 0
-  if early > 0 and early < life { to.refresh_at = sat(now + early) }
   let refresh = d.text_of("refresh_token")
   if refresh != "" and is_for_user(s.way) {
     let next = stack(Admissions.Grant)
@@ -233,7 +288,7 @@ export positional fn go_on(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to:
   if not Credentials.recall(&j, refresh_name(&s), &refresh) { return none }
   let form = stack(Lists.List(u8))
   put(&j, &form, "grant_type", "refresh_token")
-  put(&j, &form, "refresh_token", Secrets.reveal(refresh.value))
+  put(&j, &form, "refresh_token", Secrets.disclosed(refresh.value))
   if ask(&j, &s, &want, &form, user_scope(&j, want.scope), "", &to) { return true }
   if j.why != .signed_out { return false }
   // Neither a service that wants more of the user nor another tenant ends the sign-in for the others.

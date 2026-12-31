@@ -621,7 +621,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloading.Cases, told: &Texts.
       for n in 0..u32(type.lanes) {
         var value = cases.given.get(wrap(u64(k) * cases.count + lane)) else 0
         lane = sat(lane + 1)
-        let place = sat(at + n * each)
+        let place: u32 = sat(at + n * each)
         if type.kind == .ptr and value < Interpreter.functions_at {
           let there = b.moved(wrap(u64(value)), length(open)) else {
             told.write("a case hands over an address that lies in no buffer of the block and in no table")
@@ -636,7 +636,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloading.Cases, told: &Texts.
     if let into = &record[b.stack_at..] { if length(open) <= length(into) { Views.copy(to = &into, from = open) } }
     // Of an address that leads to a buffer which is no longer open nobody reads anything.
     for word in ((cases.held.get(k) else Spans.Span()).view(cases.places.used()) else []) {
-      let place = sat(b.stack_at + word)
+      let place: u32 = sat(b.stack_at + word)
       let value: u64 = Views.read_number(record, place, 8, 0u64)
       let there = b.moved(value, length(open)) else { continue }
       if there.own { room.push(&b.fixes, place) }

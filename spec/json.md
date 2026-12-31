@@ -129,11 +129,14 @@ A text is taken if it is one value of the grammar of RFC 8259 with nothing but b
 | Remarks, a comma behind the last element | Refused, unless `Allows.comments` and `Allows.trailing_commas` say otherwise |
 
 A message has the line, the column (in units of UTF-16, as editors count), the JSON Pointer (RFC 6901) of the value and what
-is wrong: `3:14: /items/2/price: ` and so on. `Reader.fault` has the same as a value of `Json.Fault`, and
+is wrong: `3:14: /items/2/price: ` and so on. The pointer has the names themselves, without the escapes of the text. The
+message is one line: a control character in a name or a value stands in it as JSON writes one, such as `\n`, and a byte
+that is no UTF-8 as U+FFFD. `Reader.fault` has the same as a value of `Json.Fault`, and
 `Reader.fault_at` the byte. Where something is wrong, what was read before that stays in the struct.
 
-`Json.look` does not check what it passes by: it goes by the quotes and the brackets. Whoever has to know that all of the
-text is JSON asks `check` first.
+`Json.look` does not check what it passes by: it goes by the quotes, the brackets and the remarks. Whoever has to know
+that all of the text is JSON asks `check` first. What is asked of a `Json.Value` takes half of a surrogate pair for U+FFFD,
+since a value does not know whether its reader allowed one.
 
 ## Names that are there twice
 
@@ -147,7 +150,8 @@ With `Allows.repeated_names` the last one counts, as if those before it were not
 to be JSON. In a list of entries and a map they also have to be of the type, and without a supply the list has to have
 room for all of them. A tree has the last member of each name and no other.
 
-`Json.look` compares no names, and of two that are the same it takes the first one. After `check` there are none.
+`Json.look` compares no names, and of two that are the same it takes the first one. After a `check` that does not allow
+them there are none. `JsonRpc.read` does not allow them in a message.
 
 The names come from a stranger too. They are sorted by a number made of each and then by themselves, so n names of one
 object take n log2 n comparisons at most, whoever chose them. For that each name takes two words of memory while its object is
@@ -240,13 +244,22 @@ target and in a constant, and costs what the same code by hand does.
   `JsonTrees.write` does so with a writer that is `is_canonical`.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
+A `Json.Value` is written with its bytes, after a check: a reader that allows nothing has to take them. A remark, a comma
+behind the last element, half of a surrogate pair or a name twice makes `write` return `false` with the fault of such a
+reader, also where the reader that the value came from allowed it. The check is a pass over the value.
+
+Two entries with one name in a list of entries are a fault (`repeated`), since a reader refuses that text. To find them
+`write` sorts the names of each such list in the frame, which takes n log n comparisons up to `Json.most_sorted` names.
+Of more, it holds each against each.
+
 The same value gives the same bytes on every machine and target.
 
 A writer has a room of a fixed size. `written` gives `none` if the text did not fit, and `Writer.used` says how many bytes it
 takes. `JsonRooms.text_of` takes as much memory as it needs.
 
 A text that arrives in pieces goes through a `JsonRooms.Pieces`, which gives each value once its end came, or through a
-`Json.Splitter`, which keeps no byte.
+`Json.Splitter`, which keeps no byte. `Pieces` keeps no more than its `most` bytes. Once a piece was left out, for that or
+for want of memory, `add` returns `false`, and only the values that ended before it are given.
 
 ## Limits
 
@@ -257,8 +270,8 @@ A text comes from a stranger, so each of these has a number:
 | How deep values stand in each other | `Reader.most_deep`, at most 1,024 | 64 |
 | How long the text is | `Reader.most_long`, at most 2^32 - 1 bytes | that |
 | How much memory a value takes | the supply of `JsonRooms` | what its owner gives |
-| Texts with escapes, without a supply | `Reader.room` | none |
-| Names to compare in what is open at once, without a supply | `Reader.names` | 2,048 with their objects |
+| Texts with escapes, without a supply | `Reader.buffer` | none |
+| Names to compare in what is open at once, without a supply | `Reader.names`, and `Writer.names` for a `Json.Value` | 2,048 with their objects |
 
 Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
 what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there

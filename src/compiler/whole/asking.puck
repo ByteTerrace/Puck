@@ -193,7 +193,7 @@ positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     a.say("  ")
     a.say_where(page, tree.start(f.node))
     a.say("\n    ")
-    a.say_lines(a.signature(page, f.node, 0), "    ")
+    a.say_lines(Documents.head(&tree, f.node, 0), "    ")
     a.say("\n")
     let summary = Documents.first(a.said(page, f.node))
     if summary != "" {
@@ -259,12 +259,7 @@ positional fn say_count(a: &Answer, first: [u8], number: u64, second: [u8]) {
 
 // Puts [text] behind the answer, with [front] before each line but the first.
 positional fn say_lines(a: &Answer, text: [u8], front: [u8]) {
-  var end = length(text)
-  while end > 0 bound greatest(u32) {
-    let c = text[end - 1]
-    if c != '\n' and c != ' ' and c != '\r' { break }
-    end -= 1
-  }
+  let end = length(Texts.trimmed_end_where(text, (c) { c == '\n' or c == ' ' or c == '\r' }))
   var from: u64 = 0
   for k in 0..end {
     if text[k] != '\n' { continue }
@@ -303,44 +298,6 @@ positional fn slice(a: &Answer, of: u32, start: u32, end: u32) -> [u8] {
 // What the comment of the node [node] of the page [of] says.
 positional fn said(a: &Answer, of: u32, node: u32) -> [u8] {
   return Documents.said(&a.book.now.table.room, &a.book.now.table.tree(page(&a, of).source)[0].tree, node)
-}
-
-// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says
-// how many values a constant may have to be shown with them.
-positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
-  let tree = &a.book.now.table.tree(page(&a, of).source)[0].tree
-  var whole = tree.span(node)
-  if tree.is_exported(node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }
-  let end = tree.node(node).next
-  var at = wrap(node + 1)
-  var last = nowhere
-  while at < end bound nowhere {
-    if tree.kind(at) == .Block { whole.end = tree.span(at).start }
-    last = at
-    at = tree.node(at).next
-  }
-  var head = a.slice(of, whole.start, whole.end)
-  if tree.kind(node) == .Constant and last != nowhere {
-    var count: u32 = 0
-    if tree.kind(last) == .List {
-      at = wrap(last + 1)
-      while at < tree.node(last).next bound nowhere {
-        count += 1
-        at = tree.node(at).next
-      }
-    }
-    let breaks = count(for c in head where c == '\n')
-    if count > values or breaks > 16 {
-      if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
-    }
-  }
-  var n = length(head)
-  while n > 0 bound greatest(u32) {
-    let c = head[n - 1]
-    if c != ' ' and c != '\n' and c != '\r' { break }
-    n -= 1
-  }
-  return head[0..n]
 }
 
 positional fn page(a: &Answer, at: u32) -> Symbols.Page {
@@ -563,19 +520,10 @@ positional fn read_near(a: &Answer, m: &Shell.Shell, asked: [u8]) -> [Symbols.Na
   return names_with(&a, &m, [])
 }
 
-positional fn last_of(asked: [u8]) -> [u8] {
-  var at = length(asked)
-  while at > 0 bound greatest(u32) {
-    if asked[at - 1] == '.' { break }
-    at -= 1
-  }
-  return asked[at..]
-}
-
 positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   let t = &a.book.now.table
   let all = stack(Lists.List(Symbols.Name))
-  let last = last_of(asked)
+  let last = Passages.last_in(asked)
   t.room.push_all(&all, names_with(&a, &m, stack([last, if last == "State" then "state" else ""])))
   put_blocks(&a, asked, &all)
   // What the library exports comes before the declarations of the node, the host and worlds.
@@ -774,7 +722,7 @@ positional fn say_module(a: &Answer, m: &Shell.Shell, at: u32) {
     if is_seen(&tree, page.node, item) {
       count += 1
       a.say("  ")
-      a.say_lines(a.signature(at, item, 16), "  ")
+      a.say_lines(Documents.head(&tree, item, 16), "  ")
       a.say("\n")
       let first = Documents.first(a.said(at, item))
       if first != "" {

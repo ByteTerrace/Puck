@@ -179,7 +179,7 @@ positional fn length_at(c: &Writing.Writer, node: u32) -> Length? {
     }
   }
   let made = Typing.constant(&c.s, node, .u64) else Typing.Constant()
-  if made.is_there and c.s.m.exacts.is_whole(made.number) {
+  if made.is_there and not Typing.has_parts(&c.s, made.type) and c.s.m.exacts.is_whole(made.number) {
     let n = c.s.m.exacts.end(made.number).near()
     if n >= 0 and n <= greatest(u32) { return Length(count = clamp(n, 0, greatest(u32))) }
   }
@@ -419,8 +419,9 @@ positional fn a_number(
   }
   let to = stack([u8; Texts.longest_number])
   if is.kind == .float32 {
-    let bits = Decimals.bits_of(r.text, own, Decimals.single) else { return r.outside(at, name, wants) }
-    w.put(&c, [JsonCode.plain_decimal(&c, Decimals.shortest_of(bits, Decimals.single), own.is_negative)])
+    let bits = Decimals.bits_of(r.text, own, .single) else { return r.outside(at, name, wants) }
+    let short = Decimals.shortest_of(bits, .single) else { return r.outside(at, name, wants) }
+    w.put(&c, [JsonCode.plain_decimal(&c, short, own.is_negative)])
     return own.end
   }
   if is.kind == .fixed64 {

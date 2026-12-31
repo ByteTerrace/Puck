@@ -87,7 +87,7 @@ positional fn read_float(text: [u8], half: bool) -> u128? {
   if digits != "inf" {
     let of = whole_text(digits, is_below_zero(text))
     if of.end == 0 { return none }
-    if let near = Decimals.bits_of(digits, of, Decimals.single) { bits = wrap(u32(near)) }
+    if let near = Decimals.bits_of(digits, of, .single) { bits = wrap(u32(near)) }
   }
   if is_below_zero(text) { bits = bits | minus }
   return if half then u128(half_of(bits)) else u128(bits)
@@ -162,17 +162,14 @@ positional fn write_sign(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) -> u128
   return wrap(mask(kind) - own + 1)
 }
 
-// Writes the `float32` with the bits [bits] as [Decimals.written] does.
+// Writes the `float32` with the bits [bits] as [Decimals.bits_text] does, and what has no text there as `inf` or `nan`.
 positional fn write_float(w: &Texts.Writer, bits: u32) {
-  let size = bits & (minus - 1)
-  let is_negative = bits & minus != 0
-  if size >= infinity {
-    if is_negative { w.write("-") }
-    w.write(if size == infinity then "inf" else "nan")
+  if let text = Decimals.bits_text(bits, .single, stack([u8; Texts.longest_number])) {
+    w.write(text)
     return
   }
-  let short = Decimals.shortest_of(size, Decimals.single)
-  w.write(Decimals.written(short, is_negative, stack([u8; Texts.longest_number])))
+  if bits & minus != 0 { w.write("-") }
+  w.write(if bits & (minus - 1) == infinity then "inf" else "nan")
 }
 
 /// The length of the longest text of [text], the least `i128`.

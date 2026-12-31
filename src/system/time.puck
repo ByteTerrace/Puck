@@ -1,25 +1,28 @@
 /// The time, for whoever waits for something or writes down when it was. A world has neither: its ticks are its time.
 ///
-///     let until = Time.now() + 5 * Time.second
-///     while not is_there() and Time.now() < until unbounded { Time.pause(20) }
+///     let until = Time.timer().plus(Durations.seconds(5))
+///     while not is_there() and Time.timer().is_before(until) unbounded { Time.pause(20) }
+///
+/// [now] says what day and time it is, and [timer] how long something took. They are of two types, so nothing takes the
+/// one for the other.
 raw module Time
+import Durations
+import Instants
 import Startup
 
-/// A second of [now].
-export const second: u64 = 1000000000
+/// Returns the machine clock in UTC for records and for people. Its unsigned nanoseconds run from the start of 1970
+/// into 2554. Native clocks stop at those limits. A page supplies whole seconds. On Linux a failed clock read faults.
+/// The clock can jump or go back, so measure elapsed time with [timer].
+export fn now() -> Instants.Instant { return Instants.from_unix_nanoseconds(Startup.unix_nanoseconds()) }
 
-/// The nanoseconds since some point in the past, for limits and for how long something took. It never goes back,
-/// whoever sets the clock, and counts the time that the machine sleeps too ("including the time when the machine was in
-/// a sleep state",
-/// [QueryPerformanceCounter](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps);
-/// "also includes any time that the system is suspended",
-/// [CLOCK_BOOTTIME](https://man7.org/linux/man-pages/man2/clock_gettime.2.html)). It means nothing in another run of
-/// the machine. A page has only what its browser says, and that can stand still while the page is hidden.
-export fn now() -> u64 { return Startup.now() }
-
-/// The seconds since 1970 by the clock of the machine, for records and for people. It can go back or jump, when
-/// somebody or the network sets it, so measure nothing with it.
-export fn seconds() -> u64 { return Startup.seconds() }
+/// Returns a reading for elapsed time and deadlines within one run of the machine. On Windows and Linux it includes
+/// time asleep and stops at the largest u64 count of nanoseconds. A failed Linux clock read faults. A browser timer can
+/// stand still while the page is hidden.
+///
+/// See
+/// [QueryPerformanceCounter](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
+/// and [CLOCK_BOOTTIME](https://man7.org/linux/man-pages/man2/clock_gettime.2.html).
+export fn timer() -> Durations.Reading { return Durations.Reading(nanoseconds = Startup.now()) }
 
 /// Does nothing for so many [milliseconds], or some more: Windows wakes a thread every 16 or so.
 export positional fn pause(milliseconds: u32) { Startup.pause(milliseconds = milliseconds) }

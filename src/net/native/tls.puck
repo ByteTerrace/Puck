@@ -154,7 +154,7 @@ positional fn more(t: &Tls, until: u64) -> bool {
 positional fn leave(t: &Tls, count: u64) {
   let some = min(count, t.filled)
   let all = &view_from_pointer(&[u8], t.came, t.filled)
-  let _ = Views.copy_within(items = &all, to = 0, from = i64(t.filled) - i64(some), count = i64(some))
+  Views.copy_within(items = &all, to = 0, from = sat(t.filled - some), count = some) else { return }
   t.filled = some
 }
 

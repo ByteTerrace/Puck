@@ -5,7 +5,8 @@
 ///
 ///     struct Ring { written: SharedWords.Word taken: SharedWords.Word events: [Event; most] }
 ///
-///     // The thread that writes:
+///     // The thread that writes, which first asks whether a place is free. `most` is a power of two.
+///     if wrap(ring.written.value - ring.taken.read()) >= most { return false }
 ///     ring.events[ring.written.value % most] = event
 ///     ring.written.publish(wrap(ring.written.value + 1))
 ///
@@ -14,13 +15,21 @@
 ///     let event = ring.events[ring.taken.value % most]
 ///     ring.taken.publish(wrap(ring.taken.value + 1))
 ///
-/// These are for modules that are not `raw`: such a one has `load_acquire` and `store_release` by itself. On x86-64
-/// they are a plain `mov`.
+/// A [read] finds what was written before the [publish] that it sees, and no more than that. A thread that publishes
+/// one word and then reads another, to sleep unless the other thread has published meanwhile, is not served by these:
+/// the read can come before the other thread's publish is seen, on x86-64 too, and that takes an atomic step on both
+/// sides ([the language](../../../spec/lang.md#memory-and-processors)).
+///
+/// Neither waits, loops or takes memory: each is one load or one store, on x86-64 a plain `mov`. Two words side by side
+/// share a cache line, which the two threads then take from each other. These are for modules that are not `raw`: such
+/// a one has `load_acquire` and `store_release` by itself. Threads are of nodes, so nothing of this runs in a tick.
 raw module SharedWords
 
-/// A word that one thread writes and others read. Zeros are a word of 0.
+/// A word that one thread writes and others read. Zeros are a word of 0. It stays where it is: a copy is another word
+/// that nobody publishes to.
 export struct Word {
-  /// The number. Only the thread that writes it reads it like this.
+  /// The number. Only the thread that writes the word reads it like this, and nobody writes it but by [publish]: a
+  /// plain store has no order for the thread that reads. Nothing but this sentence holds a caller to that.
   value: u64 = 0
 }
 
@@ -34,6 +43,37 @@ export positional fn publish(word: &Word, value: u64) { store_release(u64, addre
 
 example {
   let word = stack(Word)
+  word.read() == 0
   word.publish(7)
   word.read() == 7 and word.value == 7
+  word.publish(greatest(u64))
+  word.read() == greatest(u64)
+}
+
+// The ring of the head, in one thread: a put into a full ring is refused, and what is taken comes in the order put.
+const places: u64 = 4
+struct Ring { written: Word taken: Word events: [u64; places] }
+positional fn put(ring: &Ring, event: u64) -> bool {
+  if wrap(ring.written.value - ring.taken.read()) >= places { return false }
+  ring.events[ring.written.value % places] = event
+  ring.written.publish(wrap(ring.written.value + 1))
+  return true
+}
+positional fn take(ring: &Ring) -> u64? {
+  if ring.taken.value == ring.written.read() { return none }
+  let event = ring.events[ring.taken.value % places]
+  ring.taken.publish(wrap(ring.taken.value + 1))
+  return event
+}
+
+property(first: u64) {
+  let ring = stack(Ring)
+  // From any count on, so also across the place where the counters wrap.
+  ring.written.publish(first)
+  ring.taken.publish(first)
+  ring.take() == none
+  for event in 0..places { ring.put(event) }
+  not ring.put(places)
+  for event in 0..places { ring.take() == event }
+  ring.take() == none and ring.put(places) and ring.take() == places
 }

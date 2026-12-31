@@ -321,7 +321,7 @@ positional fn start(m: &Program.Program, w: &Wish, home: Repositories.Home, stor
     return refuse(&m, &w, ["cannot make a folder for the run in `", store, "`: ", m.reason(&w.why)])
   }
   let p = Stores.place_of(&m, store, id)
-  let now = Time.seconds()
+  let now = Stores.now()
   let run = Records.Run(
     id = id,
     cli = cli,
@@ -352,7 +352,7 @@ positional fn made_run(m: &Program.Program, w: &Wish, store: [u8], cli: [u8]) ->
   if w.name != "" {
     return if FileSystem.create_folder(m.room.joined([store, "/", w.name]), &w.why) then w.name else ""
   }
-  let at = Texts.decimal(Time.seconds(), stack([u8; Texts.longest_number]))
+  let at = Texts.decimal(Stores.now(), stack([u8; Texts.longest_number]))
   for nth in 0..100 {
     let end = if nth == 0 then "" else m.room.joined(["-", m.room.decimal(nth + 1)])
     let id = m.room.joined([cli, "-", at, end])
@@ -435,7 +435,7 @@ positional fn send(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   m.room.push(&left, number)
   let turn = sat(s.turn + 1)
   let claim = Records.Turn(
-    created = Time.seconds(),
+    created = Stores.now(),
     session = s.session,
     minutes = if limit.minutes == none then seen.claim.minutes else limit.minutes,
     messages = left.used(),
@@ -456,12 +456,12 @@ positional fn wait(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
   if w.seconds != "" {
     most = Texts.parse_u64(text = w.seconds) else { return refuse(&m, &w, ["`--seconds` takes a whole number"]) }
   }
-  let began = Time.now()
+  let began = Time.timer()
   while true unbounded {
     let mark = m.arena.mark()
     let seen = stack(Stores.Seen)
     if not Stores.see(&m, store, w.id, &seen) { return refuse(&m, &w, ["the run `", w.id, "` is gone"]) }
-    let is_late = sat(Time.now() - began) / 1000000000 >= most
+    let is_late = Time.timer().since(began).whole_seconds() >= most
     if seen.status.state != .running or is_late {
       tell(&m, &w, seen.status)
       return Records.code_of(seen.status.state)
@@ -502,7 +502,7 @@ positional fn stop(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
     let it = Records.End(
       reason = .stopped,
       detail = "somebody asked for its end, and its supervisor did not answer",
-      ended = Time.seconds(),
+      ended = Stores.now(),
     )
     let is_ended = FileSystem.is_file(end) or Stores.write_end(&m, p, turn, it, &w.why)
     Stores.unlock(&lock)
@@ -588,9 +588,20 @@ positional fn number(m: &Program.Program, n: u64?) -> [u8] {
   return m.room.decimal(own)
 }
 
+// Only a turn with an end record can be in a final state. Zero is a possible time on the machine clock.
+positional fn ended_at(s: Records.Status) -> u64? {
+  return if s.state == .running or s.state == .lost then none else s.ended
+}
+
+example {
+  ended_at(Records.Status(state = .succeeded, ended = 0)) == 0
+  ended_at(Records.Status(state = .failed, ended = 30)) == 30
+  ended_at(Records.Status(state = .running)) == none and ended_at(Records.Status(state = .lost)) == none
+}
+
 // How long the turn took, or goes on.
 positional fn spent(m: &Program.Program, s: Records.Status) -> [u8] {
-  let seconds = sat((if s.ended == 0 then Time.seconds() else s.ended) - s.began)
+  let seconds = sat((ended_at(s) else Stores.now()) - s.began)
   if seconds < 120 { return m.room.joined([m.room.decimal(seconds), " s"]) }
   return m.room.joined([m.room.decimal(seconds / 60), " min"])
 }

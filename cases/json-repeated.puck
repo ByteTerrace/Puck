@@ -248,7 +248,7 @@ positional fn tree_of(text: [u8], allows: Json.Allows, is_canonical: bool, to: &
 example {
   let to = stack([u8; 200])
   let text = "[{\"p\":{\"x\":1},\"n\":3,\"\\u0070\":{\"y\":2,\"y\":4},\"n\":[]}]"
-  tree_of(text, .none, false, &to) == "1:37: /0/\\u0070: `y` is there twice"
+  tree_of(text, .none, false, &to) == "1:37: /0/p: `y` is there twice"
   tree_of("{\"p\":1,\"n\":3,\"\\u0070\":2}", .none, false, &to) == "1:14: `p` is there twice"
   let loose = Json.Allows.repeated_names
   tree_of(text, loose, false, &to) == "[{\"p\":{\"y\":4},\"n\":[]}]"

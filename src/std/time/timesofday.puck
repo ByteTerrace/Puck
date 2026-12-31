@@ -1,0 +1,77 @@
+/// The time that a clock on the wall shows, to the nanosecond, on no day in particular: when a shop opens, or when an
+/// alarm goes off. For a moment take [Instants.Instant].
+module TimesOfDay
+
+/// The seconds of a day of 24 hours.
+export const seconds_of_day = 86400
+/// The nanoseconds of a second.
+export const nanoseconds_of_second = 1000000000
+
+/// A time on a 24-hour clock from midnight through 23:59:59.999999999. Its default is midnight. There is no separate
+/// reading for a leap second.
+export struct TimeOfDay {
+  /// The whole seconds since midnight.
+  second: u32 in 0..seconds_of_day = 0
+  /// The nanoseconds since that second began.
+  nanosecond: u32 in 0..nanoseconds_of_second = 0
+}
+
+/// Builds a clock reading from an hour (0 to 23), minute and second (0 to 59), and nanoseconds within the second (0 to
+/// 999999999). Midnight begins at hour zero.
+export fn time_of_day(
+  hour: u32 in 0..24,
+  minute: u32 in 0..60,
+  second: u32 in 0..60,
+  nanosecond: u32 in 0..nanoseconds_of_second,
+) -> TimeOfDay {
+  return TimeOfDay(second = hour * 3600 + minute * 60 + second, nanosecond = nanosecond)
+}
+
+/// Returns the hour, from 0 to 23.
+export positional fn hour(time: TimeOfDay) -> u32 in 0..24 { return time.second / 3600 }
+
+/// Returns the minute of the hour, from 0 to 59.
+export positional fn minute(time: TimeOfDay) -> u32 in 0..60 { return time.second / 60 % 60 }
+
+/// Returns the second of the minute, from 0 to 59.
+export positional fn second_of_minute(time: TimeOfDay) -> u32 in 0..60 { return time.second % 60 }
+
+/// Whether [time] comes before [other] on the clock.
+export positional fn is_before(time: TimeOfDay, other: TimeOfDay) -> bool {
+  return nanoseconds(time) < nanoseconds(other)
+}
+
+/// Returns the nanoseconds from midnight to [time].
+export positional fn nanoseconds(time: TimeOfDay) -> u64 in 0..seconds_of_day * nanoseconds_of_second {
+  return u64(time.second) * nanoseconds_of_second + time.nanosecond
+}
+
+property(hour: u32 in 0..24, minute: u32 in 0..60, second: u32 in 0..60, nanosecond: u32 in 0..nanoseconds_of_second) {
+  let one = time_of_day(hour = hour, minute = minute, second = second, nanosecond = nanosecond)
+  one.hour() == hour and one.minute() == minute and one.second_of_minute() == second and one.nanosecond == nanosecond
+}
+
+property(one: TimeOfDay, other: TimeOfDay) {
+  time_of_day(
+    hour = one.hour(),
+    minute = one.minute(),
+    second = one.second_of_minute(),
+    nanosecond = one.nanosecond,
+  ) == one
+  one.is_before(other) == (one.second < other.second
+          or (one.second == other.second and one.nanosecond < other.nanosecond))
+}
+
+example { size(stack([TimeOfDay()])) == 8 }
+
+property(second: u32 in 0..seconds_of_day) {
+  let time = TimeOfDay(second = second)
+  time.hour() * 3600 + time.minute() * 60 + time.second_of_minute() == second
+  time.nanoseconds() == u64(second) * 1000000000
+}
+
+example {
+  let last = time_of_day(hour = 23, minute = 59, second = 59, nanosecond = 999999999)
+  TimeOfDay().nanoseconds() == 0 and last.nanoseconds() == 86399999999999
+  TimeOfDay(second = 86399, nanosecond = 999999998).is_before(last) and not last.is_before(last)
+}

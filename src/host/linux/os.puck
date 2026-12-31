@@ -140,6 +140,9 @@ const pollfd_events_at = 4
 const si_addr_at = 16                            // siginfo_t.si_addr
 const pthread_attr_bytes = 64
 const rusage_bytes = 144
+const ru_utime_at = 0                            // Two timevals, each its seconds and its microseconds.
+const ru_stime_at = 16
+const ru_maxrss_at = 32                          // In KiB.
 const ru_minflt_at = 64
 const ru_majflt_at = 72
 const ru_nvcsw_at = 128
@@ -236,7 +239,7 @@ foreign sysv "libc.so.6" {
   fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
   fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
-  fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+  fn sys_wait4(pid: i32, status: ptr, options: i32, usage: ptr) -> i32 as "wait4" version "GLIBC_2.2.5"
   fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
   fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
   fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
@@ -643,7 +646,9 @@ export fn working_directory(to: &[u8; path_room]) -> [u8]? {
 export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let value = sys_getenv(name = name)
   if value == null or load(u8, value) == 0 { return none }
-  let text = Bytes.borrow_c_string(p = value)
+  // The length is asked with one byte more than fits, so a value that is too long is told and none comes cut.
+  let n = Bytes.c_string_length(text = value, limit = min(length(to), Views.most - 1) + 1)
+  let text = view_from_pointer([u8], value, n)
   Views.copy(to = to, from = text) else { return none }
   return to[0..length(text)]
 }
@@ -741,6 +746,24 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 /// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
 /// this function returns.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+  return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
+}
+
+/// What a program took of the system ([run_program_costed]). `none` is what the system does not tell.
+export struct Cost {
+  cpu_ns: u64? = none      /// The processor time of the program and of all that it started and waited for, together.
+  peak_bytes: u64? = none  /// The most memory that a single one of these processes had at a time.
+}
+
+/// Does what [run_program_told] does, and puts what the program took into [cost], also where a signal ended it. Of a
+/// program that did not start both are `none`.
+///
+/// The peak is of resident memory: the pages that were there at a time, and not all that was committed, which is what
+/// Windows gives. So the two are not to be held against each other. It is never less than what this process holds as it
+/// starts the program: until the program is loaded it is a copy of this one, and Linux counts that. So start what is to
+/// be measured from a small process.
+export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, cost: &Cost) -> u32? {
+  cost = Cost()
   // The path, up to [most_arguments] arguments and the null that ends them.
   let argv = stack((most_arguments + 2) * 8)
   store(ptr, argv, path)
@@ -758,6 +781,8 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
   if sys_pipe2(fds = ends, flags = o_cloexec) != 0 { return none }
   let reader = load(i32, ends)
   let writer = load(i32, ends + 4)
+  // A `vfork`, as `posix_spawn` makes one, would lend the memory of this process instead of copying it, and then Linux
+  // counts the most that this one ever had into the peak of the program.
   let pid = sys_fork()
   if pid == 0 {
     if to != 0 {
@@ -775,12 +800,22 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
   if pid < 0 { return none }
   if started != null and not failed { atomic_exchange(u32, started, u32(pid)) }
   let status = stack(8)
-  var waited = sys_waitpid(pid = pid, status = status, options = 0)
-  while waited < 0 and errno() == eintr unbounded { waited = sys_waitpid(pid = pid, status = status, options = 0) }
+  let usage = stack(rusage_bytes)
+  var waited = sys_wait4(pid = pid, status = status, options = 0, usage = usage)
+  while waited < 0 and errno() == eintr unbounded {
+    waited = sys_wait4(pid = pid, status = status, options = 0, usage = usage)
+  }
   if failed { return none }
+  if waited == pid {
+    let time = sat(nanoseconds_at(at = usage + ru_utime_at) + nanoseconds_at(at = usage + ru_stime_at))
+    cost = Cost(cpu_ns = time, peak_bytes = sat(load(u64, usage + ru_maxrss_at) * 1024))
+  }
   let s = load(u32, status)
   return if waited != pid or s & 0x7F != 0 then exit_code_unknown else (s >> 8) & 255
 }
+
+// The timeval at [at] in nanoseconds.
+fn nanoseconds_at(at: ptr) -> u64 { return sat(sat(load(u64, at) * 1000000000) + sat(load(u64, at + 8) * 1000)) }
 
 /// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
 export struct Bond {

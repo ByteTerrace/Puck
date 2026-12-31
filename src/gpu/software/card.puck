@@ -1,0 +1,1120 @@
+/// A card that draws on the processors: the stages of a frame program are machine code (`spec/frame.md` §4, target 3),
+/// and what a card does between them is done here. It needs no device, so it draws on every system.
+///
+/// A frame is the kernels in the order of their passes, then the vertices of every pass, both on the frame thread, and
+/// then the picture in bands of [band_lines] lines, which `host.each` hands to the processors. A band clears its lines
+/// and runs all passes in their order for them, so what is drawn later covers what was drawn before in each. A band
+/// that is done goes to the frame buffer that [Os] names. Where it names none, the picture stays here, and [close]
+/// stores the last one as a file.
+///
+/// The picture is four `u16` of linear colour for a pixel, and a `float32` of depth. These, and what a program needs
+/// beside its code, lie in the `gpu` pool of the node ([lend]).
+///
+/// The launcher maps the stages of a program by its digest, as it maps a code table (`host.map`). Where it does not,
+/// [make] says so and refuses the program.
+raw module SoftwareCard implements Cards
+import Bytes
+import Float32
+import FramePrograms
+import Os
+import PresentBuffers
+import Refusals
+import Sorts
+import Texts
+
+// The stages, by the addresses that the launcher gives for them.
+foreign puck {
+  fn shade_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
+  fn shade_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
+  fn work_out(frame: ptr, first: u32, count: u32, out: ptr)
+}
+
+// The most pixels of a picture, those of 1280 by 720. On a larger screen each covers a square of pixels.
+const most_pixels: u32 = 921600
+// The lines of a band: few enough that a thread which is due waits for one band at most where threads take turns.
+const band_lines: u32 = 8
+// The most pixels of a line that one call of a fragment shades.
+const run: u32 = 64
+// The bytes of an input of a fragment and of an output of a vertex, and those of the result of a fragment.
+const slot_bytes: u64 = 16
+const result: u64 = 32
+const most_passes: u32 = FramePrograms.most_passes
+const most_outputs: u32 = FramePrograms.most_outputs
+// The bytes of a corner of a triangle: its position, and the outputs.
+const corner: u64 = slot_bytes * (1 + most_outputs)
+// A corner of the picture lies at a whole number of these parts of a pixel.
+const parts: i32 = 256
+// The times of a frame as a whole, and then of each pass.
+const entries: u32 = most_passes + 1
+const most_samples: u32 = 300
+// The steps in which the time of a frame counts a tick.
+const tick_steps = 65536
+// The time between two frames that wait for no display, in nanoseconds.
+const frame_time: u64 = 16666667
+
+// What a stage is given: what every pipeline is pushed, then the `shown` words and those of the kernels.
+struct Record { pushed: FramePrograms.Pushed shown: ptr work: ptr }
+
+// A program that can be drawn. Its part of the pool has what the world shows, the words of its kernels and the
+// triangles of a frame.
+struct Program {
+  program: ptr
+  handle: u64                  // What the launcher mapped of its stages, or 0.
+  passes: u32
+  fields: u32
+  schema: [u8; 32]
+  depth: bool
+  needs_words: bool            // Whether a kernel gives anything.
+  stages: [[ptr; 2]; most_passes]      // The vertex or the kernel of each pass, and its fragment.
+  shown: ptr
+  words: ptr
+  triangles: ptr
+}
+
+// A pass of the frame that is drawn, with its triangles.
+struct Drawn {
+  record: Record
+  fragment: ptr
+  first: ptr
+  count: u32
+  bytes: u32           // Those of one triangle,
+  outputs: u32         // which has so many outputs beside the position,
+  flat: u32            // and those of these bits as whole numbers.
+  blend: u32
+  tests: bool
+  number: u32          // Which pass of the program it is.
+}
+
+// Where the picture goes: the frame buffer, the pixels of a line, and for red, green and blue how far the 8 bits go to
+// the left in a pixel and how many of them are left out.
+struct Screen { base: ptr line: u32 width: u32 height: u32 left: [u32; 3] less: [u32; 3] }
+
+struct Block {
+  memory: ptr          // The `gpu` pool,
+  bytes: u64
+  rest: ptr            // and what the two programs share of it, half each.
+  rest_bytes: u64
+  free: bool
+  quit: u32
+  width: u32           // Of the picture that is drawn,
+  height: u32
+  square: u32          // and how many pixels of the screen one of its pixels covers each way.
+  screen: Screen
+  colour: ptr
+  deep: ptr
+  rows: ptr            // For each band the inputs and the results of one call of a fragment.
+  picture: ptr         // Where [close] writes the file of the last picture, if there is no screen.
+  still: ptr           // Room for the picture of a still and what its kernels gave.
+  told: u32            // The bytes of the latter.
+  is_still: bool       // Whether the picture that is drawn is a still, which is not for the screen.
+  programs: [Program; 2]
+  drawn: [Drawn; most_passes]
+  count: u32
+  has_depth: bool
+  clear: [u16; 4]
+  spent: [u64; entries]        // The time of the frame that is drawn, for each entry.
+  counts: [u32; entries]
+  samples: [[u32; most_samples]; entries]
+  began: u64
+  due: u64             // When the next frame is to begin.
+  bands_took: u64      // What all bands of the last frame took together.
+  frames: u64
+  table: [u8; 4096]    // From 12 bits of linear colour to the 8 bits of sRGB.
+}
+
+// A `float32` in memory, which is read and written by its bits.
+positional fn real(at: ptr) -> float32 { return float32_from_raw(load(u32, at)) }
+positional fn put_real(at: ptr, x: float32) { store(u32, at, raw(x)) }
+
+positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+
+export fn target() -> u32 { return u32(FramePrograms.Target.processor) }
+
+export fn room() -> u32 in 0..=1 << 30 { return size(Block) }
+
+export fn memory() -> bool { return true }
+
+export fn lend(card: ptr, memory: ptr, bytes: u64) {
+  let b = &Block(card)
+  b.memory = memory
+  b.bytes = bytes
+}
+
+// How many bands a picture of [height] lines has.
+positional fn bands_of(height: u32) -> u32 { return (min(height, 16384) + band_lines - 1) / band_lines }
+
+positional fn pages(bytes: u64) -> u64 { return wrap(bytes + 4095) & 0xFFFFFFFFFFFFF000 }
+
+// The 8 bits of sRGB for linear colour, from 0 to 1.
+positional fn encoded(linear: float32) -> u8 {
+  let curved = if linear <= 0.0031308 then 12.92 * linear else 1.055 * Float32.pow(linear, 0.41666666) - 0.055
+  return wrap(u8(min(Float32.nearest_u32(curved * 255.0), 255)))
+}
+
+// Where the lowest bit of a mask is, and how many bits it has from there on.
+struct Place { low: u32 count: u32 }
+positional fn place_of(mask: u32) -> Place {
+  var low: u32 = 0
+  while low < 32 and (mask >> (low & 31)) & 1 == 0 bound 33 { low += 1 }
+  var count: u32 = 0
+  while low + count < 32 and (mask >> ((low + count) & 31)) & 1 != 0 bound 33 { count += 1 }
+  return Place(low = low, count = count)
+}
+
+export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+  let b = &Block(card)
+  b.free = free
+  let size = Os.client_size(window = os)
+  var width = size.x
+  var height = size.y
+  let said = stack([u64; 8])
+  let s = &b.screen
+  if Os.frame_buffer(host = host, window = os, to = said) and said[0] != 0 {
+    s.base = ptr(said[0])
+    s.line = u32(said[1] & 0xFFFFFF)
+    s.width = u32(said[2] & 0xFFFFFF)
+    s.height = u32(said[3] & 0xFFFFFF)
+    // Red, green and blue from the lowest byte on, the other way about, or as the masks say.
+    for i in 0..3 {
+      s.left[i] = if said[4] == 1 then 16 - 8 * i else 8 * i
+      s.less[i] = 0
+      if said[4] != 2 { continue }
+      let place = place_of(u32(said[5 + i] & 0xFFFFFFFF))
+      s.left[i] = if place.count > 8 then wrap(place.low + place.count - 8) & 31 else place.low
+      s.less[i] = sat(8 - place.count)
+    }
+    width = s.width
+    height = s.height
+  }
+  if width == 0 or height == 0 or width > 16384 or height > 16384 {
+    say(host, "FRM11: the system names no size for the picture, so nothing is drawn")
+    return u32(Refusals.Why.gpu_refused)
+  }
+  var square: u32 = 1
+  while (width / square) * (height / square) > most_pixels bound 64 { square += 1 }
+  b.square = square
+  b.width = width / square
+  b.height = height / square
+  let pixels = min(u64(b.width) * u64(b.height), u64(most_pixels))
+  let bands = u64(bands_of(b.height))
+  let row = pages(u64(run) * (corner + result))
+  let colour = pages(pixels * 8)
+  let deep = pages(pixels * 4)
+  let picture = if s.base == null then pages(pixels * 3 + 64) else 0
+  let still = pages(pixels * 4 + u64(FramePrograms.told_bytes))
+  let fixed = sat(sat(sat(colour + deep) + sat(sat(bands * row) + picture)) + still)
+  if b.memory == null or b.bytes < sat(fixed + (1 << 20)) or host.commit(pages = b.memory, bytes = fixed) != 0 {
+    say(
+      host,
+      "BUD04 the node's gpu pool is missing or too small for a picture that the processors draw; raise it in the node's budget",
+    )
+    return u32(Refusals.Why.gpu_refused)
+  }
+  b.colour = b.memory
+  b.deep = b.colour + colour
+  b.rows = b.deep + deep
+  b.picture = b.rows + wrap(bands * row)
+  b.still = b.picture + picture
+  b.rest = b.memory + fixed
+  b.rest_bytes = (sat(b.bytes - fixed) / 2) & 0xFFFFFFFFFFFFF000
+  for i in 0..4096 { b.table[i] = encoded((float32(i) + 0.5) / 4096.0) }
+  return 0
+}
+
+export fn draws(card: ptr) -> bool { return true }
+
+export fn lost(card: ptr) -> bool { return false }
+
+// The picture keeps the size that it had when the card was opened.
+export fn resized(card: ptr) { }
+
+export fn stop(card: ptr) { let _ = atomic_exchange(u32, address(Block(card).quit), 1) }
+
+// A frame of many large triangles on a slow machine.
+export fn longest() -> u64 { return 20000000000 }
+
+export fn close(host: Host, card: ptr) -> bool {
+  let b = &Block(card)
+  for i in 0..2 {
+    let p = &b.programs[i]
+    if p.handle != 0 { host.unmap(handle = p.handle) }
+    p.handle = 0
+    p.program = null
+  }
+  if b.screen.base == null and b.frames != 0 and b.picture != null { b.keep(host) }
+  return true
+}
+
+export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
+  let _ = host.wait(word = asks, expected = seen, timeout = 1000000000)
+}
+
+// ---- Programs
+
+// The bytes of a triangle with [outputs] outputs: what [Edge] reads, and three numbers for the depth, for one over
+// `w`, and for each lane of an output.
+positional fn triangle_bytes(outputs: u32) -> u32 { return 48 + 12 * (2 + 4 * min(outputs, most_outputs)) }
+
+export fn make(
+  host: Host,
+  card: ptr,
+  which: u32,
+  program: ptr,
+  count: u64,
+  fields: u32,
+  schema: [u8; 32],
+  digest: [u8; 32],
+) -> bool {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  p.program = null
+  if p.handle != 0 { host.unmap(handle = p.handle) }
+  p.handle = 0
+  p.fields = fields
+  p.schema = schema
+  let why = if program == null then "it is not in the store" else p.take(host, &b, which & 1, program, count, digest)
+  if why == "" {
+    p.program = program
+    return true
+  }
+  if p.handle != 0 { host.unmap(handle = p.handle) }
+  p.handle = 0
+  let line = stack(Texts.Writer(to = stack([u8; 256])))
+  line.write("FRM10: this frame program is not drawn: ")
+  line.write(why)
+  line.write("; the one before it is drawn on")
+  say(host, line.shortened())
+  return false
+}
+
+// Has the launcher map the stages of the program at [program], and lays out its part of the pool. Returns why it
+// cannot be drawn, or nothing.
+positional fn take(p: &Program, host: Host, b: &Block, which: u32, program: ptr, count: u64, digest: [u8; 32]) -> [u8] {
+  let needs = stack(FramePrograms.Needs)
+  let fault = FramePrograms.check(
+    program = program,
+    length = count,
+    target = .processor,
+    fields = p.fields,
+    to = &needs,
+  )
+  if fault != .none { return "it is none whose stages are machine code" }
+  p.passes = min(FramePrograms.Program(program).passes, most_passes)
+  p.depth = needs.depth
+  p.needs_words = needs.words != 0
+  let name = stack([u8; 32])
+  name = digest
+  let refused = host.map(table = address(name), handle = address(p.handle))
+  if refused != 0 {
+    // The code says which rule of `spec/image.md` §6 an image breaks.
+    let line = stack(Texts.Writer(to = stack([u8; 64])))
+    line.write(if refused < 10 then "PKM0" else "PKM")
+    line.write_number(refused)
+    line.write(" for the stages of a frame program")
+    say(host, line.shortened())
+    p.handle = 0
+    return "the launcher does not map the images of its stages"
+  }
+  var triangles: u64 = 0
+  for i in 0..min(p.passes, most_passes) {
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = program, i = i))
+    let row = FramePrograms.stage_of(program = program, i = i)
+    let is_kernel = pass.mode == FramePrograms.is_kernel
+    let first = host.export(handle = p.handle, block = row, ordinal = 0)
+    let second = if is_kernel then null else host.export(handle = p.handle, block = sat(row + 1), ordinal = 0)
+    if first == null or (second == null and not is_kernel) { return "an image of a stage exports no function" }
+    p.stages[i][0] = first
+    p.stages[i][1] = second
+    if is_kernel { continue }
+    // A triangle that is cut by three planes gives four.
+    let outputs = FramePrograms.Outputs(FramePrograms.outputs_at(program = program, i = i)).count
+    let most = sat(u64(pass.vertices / 3) * u64(pass.instances) * 4)
+    triangles = sat(triangles + sat(most * u64(triangle_bytes(outputs))))
+  }
+  let shown = pages(PresentBuffers.half_bytes(count = p.fields) + u64(p.fields) + 64)
+  let words = pages(u64(needs.words) * 4 + 64)
+  let all = sat(sat(shown + words) + pages(triangles))
+  let own = b.rest + wrap(u64(which) * b.rest_bytes)
+  if all > b.rest_bytes or host.commit(pages = own, bytes = all) != 0 {
+    return "the gpu pool of the node has no room for its triangles and the words of its kernels"
+  }
+  p.shown = own
+  p.words = own + shown
+  p.triangles = p.words + words
+  return ""
+}
+
+// Stores the last picture as a file of the kind PPM, which has the size as text and then red, green and blue of each
+// pixel in 8 bits, and logs its name.
+positional fn keep(b: &Block, host: Host) {
+  let head = stack(Texts.Writer(to = stack([u8; 64])))
+  head.write("P6\n")
+  head.write_number(b.width)
+  head.write(" ")
+  head.write_number(b.height)
+  head.write("\n255\n")
+  let text = head.written() else ""
+  Bytes.copy(to = b.picture, from = address(text), count = length(text))
+  var to = b.picture + length(text)
+  let pixels = u64(b.width) * u64(b.height)
+  for i in 0..min(pixels, u64(most_pixels)) {
+    let from = b.colour + i * 8
+    for lane in 0..3 { store(u8, to + lane, b.table[load(u16, from + 2 * lane) >> 4]) }
+    to = to + 3
+  }
+  let name = stack([u8; 32])
+  if host.store(bytes = b.picture, length = wrap(length(text) + pixels * 3), digest = address(name)) != 0 { return }
+  let line = stack(Texts.Writer(to = stack([u8; 160])))
+  line.write("picture: ")
+  line.write_hex(name)
+  line.write(" in saves has the last frame, ")
+  line.write_number(b.width)
+  line.write(" by ")
+  line.write_number(b.height)
+  say(host, line.shortened())
+}
+
+// ---- A frame
+
+export fn next(host: Host, card: ptr) -> u64 {
+  let b = &Block(card)
+  var now = host.now_ns()
+  if b.free { return now }
+  // A frame that took longer than the time between two begins the count anew.
+  if b.due == 0 or now > sat(b.due + 4 * frame_time) { b.due = now }
+  for turn in 0..64 {
+    if now >= b.due or b.quit != 0 { break }
+    let _ = host.wait(word = address(b.quit), expected = 0, timeout = sat(b.due - now))
+    now = host.now_ns()
+  }
+  let start = b.due
+  b.due = sat(b.due + frame_time)
+  return start
+}
+
+export fn begin(host: Host, card: ptr) -> bool {
+  let b = &Block(card)
+  b.began = host.now_ns()
+  b.count = 0
+  for e in 0..entries { b.spent[e] = 0 }
+  return true
+}
+
+// A colour or an alpha from 0 to 1 as 16 bits. What is no number gives 0.
+positional fn lane_of(x: float32) -> u32 in 0..=65535 {
+  if not (x > 0.0) { return 0 }
+  if x >= 1.0 { return 65535 }
+  // From 1 up to but not 2, the bits behind the first are the part behind the point.
+  let bits = raw(x * 0.99998474 + 1.0) & 0x7FFFFF
+  return min((bits + 64) >> 7, 65535)
+}
+
+export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  if p.program == null { return 0 }
+  let copy = stack(PresentBuffers.Copied)
+  PresentBuffers.copy_for_time(
+    region = region,
+    schema = p.schema,
+    count = p.fields,
+    at = at,
+    into = p.shown,
+    found = &copy,
+  )
+  let from = wrap(copy.tick << 16)
+  let alpha = u32(min(sat(at - from), tick_steps))
+  b.is_still = false
+  b.render(host, &p, &copy, alpha)
+  return if copy.read == .whole then wrap(from + alpha) else 0
+}
+
+// Draws the program [p] with the words that [copy] says are there, [alpha] of the way from the tick before to the
+// last one, of [tick_steps].
+positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.Copied, alpha: u32) {
+  let is_whole = copy.read == .whole
+  let half = PresentBuffers.half_bytes(count = p.fields)
+  // A kernel whose words are missing leaves those of an earlier frame, which nobody is to draw.
+  let is_ready = not p.needs_words or p.fields == 0 or is_whole
+  let head = &FramePrograms.Program(p.program)
+  for i in 0..4 { b.clear[i] = wrap(u16(lane_of(head.clear[i]))) }
+  b.has_depth = p.depth
+  var triangles = p.triangles
+  // The kernels first, since every pass can read what they give.
+  for kernels in stack([true, false]) {
+    var work: u32 = 0
+    for i in 0..min(p.passes, most_passes) {
+      let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = p.program, i = i))
+      let is_kernel = pass.mode == FramePrograms.is_kernel
+      let shows = pass.shown != FramePrograms.nothing
+      let own = work
+      if is_kernel { wrap(work += pass.vertices * pass.instances) }
+      if is_kernel != kernels or not is_ready or (shows and not is_whole) { continue }
+      let now: u32 = if shows then wrap(u32((half + pass.shown) / 4)) else 0
+      let record = Record(
+        pushed = FramePrograms.Pushed(
+          now = now,
+          before = if not shows then 0 else if copy.previous then pass.shown / 4 else now,
+          between = float32(alpha) / 65536.0,
+          width = float32(b.width),
+          height = float32(b.height),
+          work = own,
+        ),
+        shown = p.shown,
+        work = p.words,
+      )
+      // Where the threads of a program take turns, one that is due goes first now: the pass computes for long.
+      let _ = host.wait(word = address(b.quit), expected = 0, timeout = 0)
+      let began = host.now_ns()
+      if is_kernel {
+        let frame = stack(Record)
+        frame = record
+        work_out(
+          at = p.stages[i][0],
+          frame = address(frame),
+          first = 0,
+          count = pass.vertices,
+          out = p.words + u64(own) * 4,
+        )
+      } else {
+        let d = &b.drawn[b.count] else { break }
+        let outputs = &FramePrograms.Outputs(FramePrograms.outputs_at(program = p.program, i = i))
+        d.record = record
+        d.fragment = p.stages[i][1]
+        d.first = triangles
+        d.count = 0
+        d.outputs = min(outputs.count, most_outputs)
+        d.flat = outputs.flat
+        d.bytes = triangle_bytes(d.outputs)
+        d.blend = u32(pass.blend)
+        d.tests = pass.mode == FramePrograms.tests_depth
+        d.number = i
+        let vertex = p.stages[i][0]
+        b.set_up(&d, pass.vertices, pass.instances, (nth, instance, out) {
+          shade_vertex(at = vertex, frame = address(d.record), vertex = nth, instance = instance, out = out)
+        })
+        triangles = triangles + u64(d.count) * u64(d.bytes)
+        b.count = sat(b.count + 1)
+      }
+      b.spent[i % most_passes + 1] = sat(host.now_ns() - began)
+    }
+  }
+  let bands = bands_of(b.height)
+  let began = host.now_ns()
+  host.each(
+    count = bands,
+    rest = sat(b.bands_took - b.bands_took / max(bands, 1)),
+    target = address(band),
+    host = host,
+    own = address(b),
+  )
+  // What they took on one processor, about: the first frame knows nothing of it.
+  var took: u64 = 0
+  for i in 0..most_passes { took = sat(took + b.spent[i + 1]) }
+  b.bands_took = took
+  if b.bands_took == 0 { b.bands_took = sat(host.now_ns() - began) }
+}
+
+export fn show(host: Host, card: ptr) -> bool {
+  let b = &Block(card)
+  b.spent[0] = sat(host.now_ns() - b.began)
+  for e in 0..entries {
+    let n = b.counts[e]
+    if b.spent[e] == 0 or n >= most_samples { continue }
+    b.samples[e][n] = u32(min(b.spent[e], greatest(u32)))
+    b.counts[e] = n + 1
+  }
+  wrap(b.frames += 1)
+  return true
+}
+
+// ---- A still
+
+// The room is there from [open] on.
+export fn begin_still(host: Host, card: ptr) -> bool { return Block(card).still != null }
+
+export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  if b.still == null or p.program == null or slot == null { return 2 }
+  let copy = stack(PresentBuffers.Copied)
+  PresentBuffers.copy_pinned(slot = slot, schema = p.schema, count = p.fields, into = p.shown, found = &copy)
+  b.count = 0
+  b.is_still = true
+  // What the slot has after its tick.
+  b.render(host, &p, &copy, tick_steps)
+  b.is_still = false
+  b.snap(b.still)
+  b.told = b.tell_results(&p, b.still + u64(b.width) * u64(b.height) * 4, p.fields == 0 or copy.read == .whole)
+  return 1
+}
+
+export fn read_still(card: ptr, out: &[u64; 5]) {
+  let b = &Block(card)
+  out[0] = u64(b.still)
+  out[1] = b.width
+  out[2] = b.height
+  out[3] = 0             // Red comes first.
+  out[4] = b.told
+}
+
+export fn end_still(host: Host, card: ptr) { }
+
+// The same line that a card by Vulkan writes of its passes ([PassTimes]), so whoever reads one reads both.
+export fn tell(host: Host, card: ptr, which: u32) {
+  let b = &Block(card)
+  if b.counts[0] == 0 { return }
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  w.write("passes: ")
+  w.write_number(b.counts[0])
+  w.write(" frames of ")
+  w.write_hex(b.programs[which & 1].schema[0..4])
+  w.write(", us middle/mean/longest:")
+  for i in 0..most_passes { if b.counts[i + 1] != 0 { b.write_entry(&w, i + 1) } }
+  b.write_entry(&w, 0)
+  say(host, w.shortened())
+}
+
+positional fn write_entry(b: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
+  let n = min(b.counts[e], most_samples)
+  b.counts[e] = 0
+  let all = &b.samples[e][0..n]
+  Sorts.sort(items = &all, scratch = stack([u32; most_samples]))
+  w.write(" ")
+  if e == 0 { w.write("all") } else { w.write_number(e - 1) }
+  w.write(" ")
+  let middle: u32 = all[n / 2] else 0
+  let mean: u32 = u32(min(sum(for ns in all { u64(ns) }) / max(n, 1), greatest(u32)))
+  let longest: u32 = all[sat(n - 1)] else 0
+  w.write_steps(middle / 10, 2)
+  w.write("/")
+  w.write_steps(mean / 10, 2)
+  w.write("/")
+  w.write_steps(longest / 10, 2)
+}
+
+// Writes the picture to [to] in 4 bytes a pixel: red, green and blue of sRGB, and alpha as it is.
+positional fn snap(b: &Block, to: ptr) {
+  let pixels = min(u64(b.width) * u64(b.height), u64(most_pixels))
+  for i in 0..pixels {
+    let from = b.colour + i * 8
+    let out = to + i * 4
+    for lane in 0..3 { store(u8, out + lane, b.table[load(u16, from + 2 * lane) >> 4]) }
+    store(u8, out + 3, wrap(u8(load(u16, from + 6) >> 8)))
+  }
+}
+
+// Puts a `FramePrograms.Told` for each kernel of [p] to [to], and behind each the words that it gave, if it is small
+// enough ([FramePrograms.is_told]) and [has_run]. Returns how many bytes that are.
+positional fn tell_results(b: &Block, p: &Program, to: ptr, has_run: bool) -> u32 {
+  var used: u32 = 0
+  var from: u32 = 0
+  for i in 0..min(p.passes, most_passes) {
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = p.program, i = i))
+    if pass.mode != FramePrograms.is_kernel { continue }
+    let words = wrap(pass.vertices * pass.instances)
+    let follow = if has_run and FramePrograms.is_told(pass = &pass) then words else 0
+    let head = &FramePrograms.Told(to + used)
+    head = FramePrograms.Told(pass = i, elements = pass.vertices, words = pass.instances, follow = follow)
+    wrap(used += size(FramePrograms.Told))
+    if follow != 0 {
+      Bytes.copy(to = to + used, from = p.words + u64(from) * 4, count = u64(follow) * 4)
+      wrap(used += follow * 4)
+    }
+    wrap(from += words)
+  }
+  return used
+}
+
+// ---- The vertices
+
+// How far the corner at [at] lies inside of a plane: before the eye, not behind the far end, not before the near one.
+positional fn inside(at: ptr, plane: u32) -> float32 {
+  let z = real(at + 8)
+  let w = real(at + 12)
+  return if plane == 0 then w - 0.00001 else if plane == 1 then z else w - z
+}
+
+// Cuts the [count] corners at [from], of [floats] numbers each, by a plane, and returns how many there are at [to].
+positional fn cut(from: ptr, count: u32, to: ptr, plane: u32, floats: u32) -> u32 {
+  var made: u32 = 0
+  for i in 0..min(count, 8) {
+    let a = from + u64(i) * corner
+    let b = from + u64(if i + 1 == count then 0 else i + 1) * corner
+    let da = inside(a, plane)
+    let db = inside(b, plane)
+    if da >= 0.0 and made < 8 {
+      Bytes.copy(to = to + u64(made) * corner, from = a, count = corner)
+      made += 1
+    }
+    if (da >= 0.0) != (db >= 0.0) and made < 8 {
+      let t = da / (da - db)
+      let into = to + u64(made) * corner
+      for f in 0..u64(min(floats, 36)) {
+        let x = real(a + 4 * f)
+        put_real(into + 4 * f, x + (real(b + 4 * f) - x) * t)
+      }
+      made += 1
+    }
+  }
+  return made
+}
+
+// Works out the triangles of the pass [d] behind those that the frame has. [placed_at] is its vertex stage: it writes
+// the position and the outputs of one vertex of one instance to [out].
+positional fn set_up(
+  b: &Block,
+  d: &Drawn,
+  vertices: u32,
+  instances: u32,
+  placed_at: fn(vertex: u32, instance: u32, out: ptr),
+) {
+  let corners = stack([u8; 3 * corner])
+  let first = stack([u8; 8 * corner])
+  let second = stack([u8; 8 * corner])
+  let floats = 4 + 4 * min(d.outputs, most_outputs)
+  for instance in 0..instances {
+    for nth in 0..vertices / 3 {
+      Bytes.fill(to = address(corners), value = 0, count = 3 * corner)
+      for k in 0..3 {
+        placed_at(vertex = 3 * nth + k, instance = instance, out = address(corners) + u64(k) * corner)
+      }
+      var count = cut(address(corners), 3, address(first), 0, floats)
+      count = cut(address(first), count, address(second), 1, floats)
+      count = cut(address(second), count, address(first), 2, floats)
+      for k in 2..count {
+        let at = address(first)
+        b.add(&d, at, at + u64(k - 1) * corner, at + u64(k) * corner, address(corners))
+      }
+    }
+  }
+}
+
+// A corner on the picture, in [parts] of a pixel.
+positional fn placed(x: float32, w: float32, size: u32) -> i32 {
+  let at = (x / w * 0.5 + 0.5) * float32(size)
+  return Float32.nearest_i32(min(max(at, -2000000.0), 2000000.0) * float32(parts))
+}
+
+// Adds the triangle of three corners to those of [d]. Whole numbers come from the corner [flat], the first of the
+// triangle before it was cut.
+positional fn add(b: &Block, d: &Drawn, first: ptr, second: ptr, third: ptr, flat: ptr) {
+  let t = d.first + u64(d.count) * u64(d.bytes)
+  var v1 = second
+  var v2 = third
+  let x0 = placed(real(first), real(first + 12), b.width)
+  let y0 = placed(real(first + 4), real(first + 12), b.height)
+  var x1 = placed(real(v1), real(v1 + 12), b.width)
+  var y1 = placed(real(v1 + 4), real(v1 + 12), b.height)
+  var x2 = placed(real(v2), real(v2 + 12), b.width)
+  var y2 = placed(real(v2 + 4), real(v2 + 12), b.height)
+  var area: i64 = wrap(i64(x1 - x0) * i64(y2 - y0) - i64(x2 - x0) * i64(y1 - y0))
+  if area == 0 { return }
+  if area < 0 {
+    // The other way around, so that the inside is where each edge counts up.
+    v1 = third
+    v2 = second
+    let x = x1
+    let y = y1
+    x1 = x2
+    y1 = y2
+    x2 = x
+    y2 = y
+    area = wrap(-area)
+  }
+  // The pixels whose middle can lie in it.
+  let left = max(min(min(x0, x1), x2), 0)
+  let top = max(min(min(y0, y1), y2), 0)
+  let right = max(max(x0, x1), x2)
+  let bottom = max(max(y0, y1), y2)
+  if right < parts / 2 or bottom < parts / 2 { return }
+  let from_x = (left + parts / 2 - 1) / parts
+  let from_y = (top + parts / 2 - 1) / parts
+  let to_x = min((right - parts / 2) / parts + 1, i32(b.width & 0xFFFF))
+  let to_y = min((bottom - parts / 2) / parts + 1, i32(b.height & 0xFFFF))
+  if from_x >= to_x or from_y >= to_y { return }
+  store(i32, t, from_x)
+  store(i32, t + 4, from_y)
+  store(i32, t + 8, to_x)
+  store(i32, t + 12, to_y)
+  store(i32, t + 16, x0)
+  store(i32, t + 20, y0)
+  store(i32, t + 24, x1)
+  store(i32, t + 28, y1)
+  store(i32, t + 32, x2)
+  store(i32, t + 36, y2)
+  put_real(t + 40, 1.0 / float32(area))
+  let q0 = 1.0 / real(first + 12)
+  let q1 = 1.0 / real(v1 + 12)
+  let q2 = 1.0 / real(v2 + 12)
+  // The depth, and one over `w`.
+  let z0 = real(first + 8) * q0
+  put_real(t + 48, z0)
+  put_real(t + 52, real(v1 + 8) * q1 - z0)
+  put_real(t + 56, real(v2 + 8) * q2 - z0)
+  put_real(t + 60, q0)
+  put_real(t + 64, q1 - q0)
+  put_real(t + 68, q2 - q0)
+  for lane in 0..u64(4 * min(d.outputs, most_outputs)) {
+    let to = t + 72 + 12 * lane
+    let from = slot_bytes + 4 * lane
+    if (d.flat >> u32(lane / 4)) & 1 != 0 {
+      store(u32, to, load(u32, flat + from))
+      store(u64, to + 4, 0)
+      continue
+    }
+    // Over `w`, which is what goes evenly over the picture.
+    let base = real(first + from) * q0
+    put_real(to, base)
+    put_real(to + 4, real(v1 + from) * q1 - base)
+    put_real(to + 8, real(v2 + from) * q2 - base)
+  }
+  d.count = sat(d.count + 1)
+}
+
+// ---- The bands
+
+// An edge of a triangle, from one corner to the next: `a * x + b * y + c` is above zero where a point lies inside, in
+// [parts] of a pixel. [least] is 0 for an edge at the top or at the left, whose points are of the triangle, and else 1.
+struct Edge { a: i64 b: i64 c: i64 least: i64 }
+
+positional fn edge(from_x: i32, from_y: i32, to_x: i32, to_y: i32) -> Edge {
+  let a = wrap(i64(from_y) - i64(to_y))
+  let b = wrap(i64(to_x) - i64(from_x))
+  let c = wrap(-(a * i64(from_x)) - b * i64(from_y))
+  return Edge(a = a, b = b, c = c, least = if a > 0 or (a == 0 and b > 0) then 0 else 1)
+}
+
+// The greatest whole number that is at most [n] over [d], which is above zero.
+positional fn floor_of(n: i64, d: i64) -> i64 {
+  let by = max(d, 1)
+  return if n >= 0 then n / by else wrap(-(wrap(by - 1 - n) / by))
+}
+
+// Clears the lines of the band [i], draws all passes there, and puts it on the screen.
+positional fn band(host: Host, b: &Block, i: u32) {
+  let first = i * band_lines
+  let end = min(first + band_lines, b.height)
+  if first >= end { return }
+  b.clear_lines(first, end)
+  let rows = b.rows + wrap(u64(i) * pages(u64(run) * (corner + result)))
+  for k in 0..min(b.count, most_passes) {
+    let d = &b.drawn[k]
+    let began = host.now_ns()
+    b.paint(&d, first, end, rows, (given, out, count) {
+      shade_pixels(at = d.fragment, frame = address(d.record), given = given, out = out, count = count)
+    })
+    let _ = atomic_add(u64, address(b.spent[d.number % most_passes + 1]), sat(host.now_ns() - began))
+  }
+  if b.screen.base != null and not b.is_still { b.put(first, end) }
+}
+
+// Gives the lines from [first] up to [end] the colour that the picture begins with, and the depth that is furthest.
+positional fn clear_lines(b: &Block, first: u32, end: u32) {
+  let width = u64(b.width)
+  let pixels = min(u64(sat(end - first)) * width, u64(most_pixels))
+  let colour = b.colour + wrap(u64(first) * width * 8)
+  let clear = u64(b.clear[0]) | (u64(b.clear[1]) << 16) | (u64(b.clear[2]) << 32) | (u64(b.clear[3]) << 48)
+  for k in 0..pixels { store(u64, colour + k * 8, clear) }
+  if b.has_depth { Bytes.fill(to = b.deep + wrap(u64(first) * width * 4), value = 0, count = pixels * 4) }
+}
+
+// Draws the triangles of [d] that lie in the lines from [first] up to [end], with [rows] for what a fragment is given
+// and gives. [pixels] is its fragment stage: it shades [count] pixels of a line, whose inputs are at [given], to [out].
+positional fn paint(
+  b: &Block,
+  d: &Drawn,
+  first: u32,
+  end: u32,
+  rows: ptr,
+  pixels: fn(given: ptr, out: ptr, count: u32),
+) {
+  for n in 0..u64(d.count) { b.fill(&d, d.first + n * u64(d.bytes), first, end, rows, pixels) }
+}
+
+// Shades the pixels of the triangle at [t] that lie in the lines from [first] up to [end].
+positional fn fill(
+  b: &Block,
+  d: &Drawn,
+  t: ptr,
+  first: u32,
+  end: u32,
+  rows: ptr,
+  pixels: fn(given: ptr, out: ptr, count: u32),
+) {
+  let top = max(load(i32, t + 4), i32(first & 0xFFFF))
+  let bottom = min(load(i32, t + 12), i32(end & 0xFFFF))
+  if top >= bottom { return }
+  let x0 = load(i32, t + 16)
+  let y0 = load(i32, t + 20)
+  let x1 = load(i32, t + 24)
+  let y1 = load(i32, t + 28)
+  let x2 = load(i32, t + 32)
+  let y2 = load(i32, t + 36)
+  // Each edge counts the weight of the corner that it does not touch.
+  let edges = stack([edge(x1, y1, x2, y2), edge(x2, y2, x0, y0), edge(x0, y0, x1, y1)])
+  let over = real(t + 40)
+  let half = i64(parts / 2)
+  for y in top..bottom {
+    var from = i64(load(i32, t))
+    var to = i64(load(i32, t + 8))
+    let at_y = wrap(i64(y) * i64(parts) + half)
+    for e in edges {
+      // What the edge has at the middle of the pixel `x` of this line is `step * x + here`.
+      let step = wrap(e.a * i64(parts))
+      let here = wrap(e.a * half + e.b * at_y + e.c)
+      if step > 0 {
+        from = max(from, wrap(-floor_of(wrap(here - e.least), step)))
+      } else if step < 0 {
+        to = min(to, wrap(floor_of(wrap(here - e.least), wrap(-step)) + 1))
+      } else if here < e.least {
+        to = from
+      }
+    }
+    if from >= to { continue }
+    let second = edges[1]
+    let third = edges[2]
+    let step1 = float32(wrap(second.a * i64(parts))) * over
+    let step2 = float32(wrap(third.a * i64(parts))) * over
+    var x = from
+    while x < to bound 16384 {
+      let count = min(wrap(to - x), i64(run))
+      // The weights of the second and the third corner at the first pixel, from whole numbers, so that nothing adds up
+      // along a line.
+      let here1 = wrap(second.a * (wrap(x * i64(parts)) + half) + second.b * at_y + second.c)
+      let here2 = wrap(third.a * (wrap(x * i64(parts)) + half) + third.b * at_y + third.c)
+      b.shade(
+        &d,
+        t,
+        wrap(u32(x)),
+        wrap(u32(y)),
+        wrap(u32(count)),
+        [float32(here1) * over, step1, float32(here2) * over, step2],
+        rows,
+        pixels,
+      )
+      x = wrap(x + count)
+    }
+  }
+}
+
+// The colour [s] over or beside what is there, [d], for an alpha [a] of the new one.
+positional fn blended(s: u32, d: u32, a: u32, how: u32) -> u16 {
+  if how == u32(FramePrograms.Blend.none) { return wrap(u16(s)) }
+  let rest = if how == u32(FramePrograms.Blend.over) then (d & 0xFFFF) * (65535 - (a & 0xFFFF)) / 65535 else d
+  return wrap(u16(min(sat(s + rest), 65535)))
+}
+
+// Shades [count] pixels of the line [y] from [x] on. [weights] are those of the second and the third corner at the
+// first of them, each with what it grows by from one pixel to the next.
+positional fn shade(
+  b: &Block,
+  d: &Drawn,
+  t: ptr,
+  x: u32,
+  y: u32,
+  count: u32,
+  weights: [float32; 4],
+  rows: ptr,
+  pixels: fn(given: ptr, out: ptr, count: u32),
+) {
+  let stride = slot_bytes * u64(1 + min(d.outputs, most_outputs))
+  let out = rows + u64(run) * corner
+  let lanes = u64(4 * min(d.outputs, most_outputs))
+  let z0 = real(t + 48)
+  let z1 = real(t + 52)
+  let z2 = real(t + 56)
+  let q0 = real(t + 60)
+  let q1 = real(t + 64)
+  let q2 = real(t + 68)
+  var first = weights[0]
+  var second = weights[2]
+  let line = float32(y) + 0.5
+  for k in 0..u64(min(count, run)) {
+    let given = rows + k * stride
+    let q = q0 + first * q1 + second * q2
+    put_real(given, float32(wrap(x + u32(k))) + 0.5)
+    put_real(given + 4, line)
+    put_real(given + 8, z0 + first * z1 + second * z2)
+    put_real(given + 12, q)
+    let w = if lanes == 0 then 1.0 else 1.0 / q
+    for lane in 0..lanes {
+      let from = t + 72 + 12 * lane
+      let to = given + slot_bytes + 4 * lane
+      if (d.flat >> u32(lane / 4)) & 1 != 0 {
+        store(u32, to, load(u32, from))
+      } else {
+        let value = real(from) + first * real(from + 4) + second * real(from + 8)
+        put_real(to, value * w)
+      }
+    }
+    first = first + weights[1]
+    second = second + weights[3]
+  }
+  pixels(given = rows, out = out, count = min(count, run))
+  let place = u64(y) * u64(b.width) + u64(x)
+  for k in 0..u64(min(count, run)) {
+    let made = out + k * result
+    if load(u32, made + 20) == 0 { continue }
+    if b.has_depth and d.tests {
+      // Held between zero and the depth of the triangle there (`spec/frame.md` §4).
+      let there = min(max(real(rows + k * stride + 8), 0.0), 1.0)
+      let depth = min(max(real(made + 16), 0.0), there)
+      let had = b.deep + wrap((place + k) * 4)
+      if not (depth >= real(had)) { continue }
+      if d.blend == 0 { put_real(had, depth) }
+    }
+    let to = b.colour + wrap((place + k) * 8)
+    let alpha = lane_of(real(made + 12))
+    if d.blend == 0 {
+      // Nothing of what is there stays, so the four go in as one.
+      let three = u64(lane_of(real(made))) | (u64(lane_of(real(made + 4))) << 16) | (u64(lane_of(real(made + 8))) << 32)
+      store(u64, to, three | (u64(alpha) << 48))
+      continue
+    }
+    for lane in 0..4 {
+      let new = lane_of(real(made + 4 * lane))
+      store(u16, to + 2 * lane, blended(new, u32(load(u16, to + 2 * lane)), alpha, d.blend))
+    }
+  }
+}
+
+// Writes the lines from [first] up to [end] to the screen, each pixel as a square.
+positional fn put(b: &Block, first: u32, end: u32) {
+  let s = &b.screen
+  let square = max(b.square, 1)
+  for y in first..end {
+    let from = b.colour + wrap(u64(y) * u64(b.width) * 8)
+    for again in 0..square {
+      let line = y * square + again
+      if line >= s.height { break }
+      var to = s.base + wrap(u64(line) * u64(s.line) * 4)
+      for x in 0..u64(min(b.width, s.width / square)) {
+        let at = from + x * 8
+        let red = (u32(b.table[load(u16, at) >> 4]) >> (s.less[0] & 7)) << (s.left[0] & 31)
+        let green = (u32(b.table[load(u16, at + 2) >> 4]) >> (s.less[1] & 7)) << (s.left[1] & 31)
+        let blue = (u32(b.table[load(u16, at + 4) >> 4]) >> (s.less[2] & 7)) << (s.left[2] & 31)
+        for k in 0..square {
+          store(u32, to, red | green | blue)
+          to = to + 4
+        }
+      }
+    }
+  }
+}
+
+example {
+  lane_of(0.0) == 0 and lane_of(1.0) == 65535 and lane_of(2.5) == 65535 and lane_of(-1.0) == 0
+  lane_of(0.5) == 32768
+  encoded(0.0) == 0 and encoded(1.0) == 255 and encoded(0.5) == 188
+  blended(1000, 50000, 65535, 1) == 1000
+      and blended(1000, 50000, 0, 1) == 51000
+      and blended(40000, 50000, 0, 2) == 65535
+  floor_of(7, 2) == 3 and floor_of(-7, 2) == -4 and floor_of(-8, 2) == -4
+  place_of(0x00FF0000) == Place(low = 16, count = 8) and place_of(0x0000F800) == Place(low = 11, count = 5)
+  triangle_bytes(0) == 72 and triangle_bytes(8) == 456
+  // An edge from the left to the right has what is below it inside, and its own points too.
+  let top = edge(0, 0, 256, 0)
+  top.least == 0 and top.a * 128 + top.b * 128 + top.c > 0
+  edge(256, 0, 0, 0).least == 1
+}
+
+// The stages of the picture below. A test has no machine code, so they are functions here. What they draw goes by
+// [which]: 0 is the two halves of the
+// picture in a quarter of red each, 1 the half at the top and the left in green and near, and 2 the whole picture in
+// red and far. The one output of the vertex is how far a corner lies to the right, from 0 to 1.
+positional fn halves_vertex(which: u32, vertex: u32, out: ptr) {
+  let right = vertex == 1 or vertex == 3 or vertex == 4
+  let below = vertex == 2 or vertex == 4 or vertex == 5
+  put_real(out, if right then 1.0 else -1.0)
+  put_real(out + 4, if below then 1.0 else -1.0)
+  put_real(out + 8, if which == 1 then 0.75 else 0.25)
+  put_real(out + 12, 1.0)
+  put_real(out + slot_bytes, if right then 1.0 else 0.0)
+}
+positional fn halves_pixels(which: u32, given: ptr, out: ptr, count: u32) {
+  for k in 0..u64(min(count, run)) {
+    let in_row = given + k * 2 * slot_bytes
+    let made = out + k * result
+    put_real(made, if which == 1 then 0.0 else if which == 2 then 1.0 else 0.25)
+    put_real(made + 4, if which == 1 then 1.0 else 0.0)
+    // The output of the vertex in blue, for the first pass alone.
+    put_real(made + 8, if which == 0 then real(in_row + slot_bytes) else 0.0)
+    put_real(made + 12, 1.0)
+    put_real(made + 16, real(in_row + 8))
+    store(u32, made + 20, 1)
+  }
+}
+
+// Whether the pixel of the 8 by 8 picture at [at] has these lanes, the blue within 2.
+positional fn has_lanes(at: ptr, red: u32, green: u32, blue: u32) -> bool {
+  let near = load(u16, at + 4) <= u16(min(blue + 2, 65535)) and u32(load(u16, at + 4)) + 2 >= blue
+  return u32(load(u16, at)) == red and u32(load(u16, at + 2)) == green and near
+}
+
+// A picture of 8 by 8 pixels of black, and what it must show. Two triangles that share the diagonal cover each pixel
+// once: with `add`, each pixel has a quarter of red once, and blue that goes from left to right. Then the half above
+// the diagonal in green, near, and over all of it red, far: the green stays where it is, and the rest turns red.
+example {
+  let b = stack(Block)
+  let colour = stack([u64; 64])
+  let deep = stack([u32; 64])
+  let rows = stack([u64; 2048])
+  let triangles = stack([u64; 1024])
+  b.width = 8
+  b.height = 8
+  b.square = 1
+  b.colour = address(colour)
+  b.deep = address(deep)
+  b.has_depth = true
+  b.clear[3] = 65535
+  for i in 0..4096 { b.table[i] = encoded((float32(i) + 0.5) / 4096.0) }
+  let d = &b.drawn[0]
+  d.first = address(triangles)
+  d.outputs = 1
+  d.bytes = triangle_bytes(1)
+
+  // Additive, with no test of depth.
+  d.blend = u32(FramePrograms.Blend.add)
+  d.tests = false
+  b.set_up(&d, 6, 1, (vertex, instance, out) { halves_vertex(0, vertex, out) })
+  d.count == 2
+  b.clear_lines(0, 8)
+  b.paint(&d, 0, 8, address(rows), (given, out, count) { halves_pixels(0, given, out, count) })
+  for y in 0..8u32 {
+    for x in 0..8u32 {
+      // Blue is the middle of the pixel from the left, in eighths.
+      has_lanes(b.colour + u64(y * 8 + x) * 8, 16384, 0, lane_of((float32(x) + 0.5) * 0.125))
+    }
+  }
+
+  // Green over the half above the diagonal, near: the diagonal is of the lower triangle.
+  d.blend = 0
+  d.tests = true
+  d.count = 0
+  b.set_up(&d, 3, 1, (vertex, instance, out) { halves_vertex(1, vertex, out) })
+  d.count == 1
+  b.clear_lines(0, 8)
+  b.paint(&d, 0, 8, address(rows), (given, out, count) { halves_pixels(1, given, out, count) })
+  // And red over all of it, far.
+  d.count = 0
+  b.set_up(&d, 6, 1, (vertex, instance, out) { halves_vertex(2, vertex, out) })
+  b.paint(&d, 0, 8, address(rows), (given, out, count) { halves_pixels(2, given, out, count) })
+  for y in 0..8u32 {
+    for x in 0..8u32 {
+      let is_green = x + y < 7
+      has_lanes(b.colour + u64(y * 8 + x) * 8, if is_green then 0 else 65535, if is_green then 65535 else 0, 0)
+    }
+  }
+
+  // As a still: red, green, blue and alpha in 8 bits.
+  let still = stack([u32; 64])
+  b.snap(address(still))
+  still[0] == 0xFF00FF00 and still[63] == 0xFF0000FF
+  // And on a screen whose pixels have blue first, each pixel of the picture as a square of 2 by 2.
+  let screen = stack([u32; 256])
+  b.square = 2
+  b.screen = Screen(base = address(screen), line = 16, width = 16, height = 16, left = [16, 8, 0], less = [0, 0, 0])
+  b.put(0, 8)
+  screen[0] == 0x0000FF00 and screen[17] == 0x0000FF00 and screen[255] == 0x00FF0000
+}

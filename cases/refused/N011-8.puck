@@ -2,7 +2,7 @@
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
 state {
-  seats: [Seat; 3] = 0
+  seats: [Seat; 3]
 }
 // says N011 placeholder
 tick { let rows = seats[..] rows[0].score = 1 }

@@ -156,6 +156,9 @@ export fn client_size(window: [u8; 65536]) -> u32x2 { return Block(address(windo
 
 export fn close(host: Host, window: &[u8; 65536]) { }
 
+// A window is drawn by a card of the system.
+export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
 // What the sound thread keeps: the functions of the page, the way through the samples, and those on their way.

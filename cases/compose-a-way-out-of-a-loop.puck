@@ -1,0 +1,37 @@
+// `compose` makes the code that `run` plays. The `break` here once left the loop with what a register happened to hold,
+// in the code that `compose` wrote, while every test of this function passed.
+// The image that `compose` writes is that of the passes: with the code as written the world's stack is 72 bytes.
+// puckc compose --platform windows --out out/own prints "stack 8 bytes"
+// puckc run --headless --fresh --ticks 1 --out out/own prints "Made.out = 3"
+module Made
+
+fn are2(a: u32, b: u32, c: u32, d: u32) -> bool { return a == b and c < d }
+
+fn all(x: u32, y: u32, z: u32) -> u32 {
+  let v = 0
+  let w = y
+  var h: u32 = 0
+  if v < x {
+    if are2(a = v, b = x, c = w, d = y) { return 5 }
+    h = 9
+  } else {
+    var p = y
+    for _ in 0..1 {
+      p = wrap(p + 1)
+      if p != 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+example { all(x = 0, y = 3, z = 0) == 3 }
+
+state {
+  x: u32 = 0
+  y: u32 = 3
+  out: u32 = 77
+}
+
+tick { out = all(x = x, y = y, z = 0) }
+
+world made { rate 60 Made() budget { cpu 64 KiB, gpu 0 } }

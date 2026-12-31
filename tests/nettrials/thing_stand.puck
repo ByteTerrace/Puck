@@ -2,11 +2,12 @@
 /// and their lists.
 raw module ThingStand
 import Crcs
-import Dates
 import Http
+import Instants
 import Lists
 import Stands
 import Texts
+import TimeTexts
 import Views
 
 /// Returns the thing [name] in [box], as a view of one, or an empty one.
@@ -33,7 +34,7 @@ export positional fn open_box(s: &Stands.Stand, door: Stands.Door, box: [u8]) {
       size = 0,
       etag = "",
       kind = "",
-      modified = 0,
+      modified = none,
       metadata = [],
       is_there = true,
     ),
@@ -91,10 +92,9 @@ export positional fn put(t: &Stands.Talk, box: [u8], name: [u8], pieces: [[u8]],
   put_date(&t, now)
 }
 
-positional fn put_date(t: &Stands.Talk, seconds: u64) {
+positional fn put_date(t: &Stands.Talk, at: Instants.Instant) {
   let j = &Stands.job_of(&t)[0]
-  let to = stack([u8; Dates.longest])
-  let text = Dates.http(seconds = min(seconds, Dates.seconds_end - 1), to = &to)
+  let text = TimeTexts.http(at = at, to = &stack([u8; TimeTexts.longest])) else { return }
   Stands.put_header(&t, "Last-Modified", j.room.copy(text))
 }
 
@@ -116,7 +116,7 @@ export positional fn give(t: &Stands.Talk, thing: &Stands.Thing, range: [u8]) {
   t.out.clear()
   Stands.put_header(&t, "ETag", thing.etag)
   Stands.put_header(&t, "Content-Type", thing.kind)
-  put_date(&t, thing.modified)
+  if let at = thing.modified { put_date(&t, at) }
   for one in thing.metadata { Stands.put_header(&t, one.name, one.value) }
   if t.method == "HEAD" {
     t.status = 200

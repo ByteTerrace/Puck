@@ -62,7 +62,7 @@ export positional fn said(c: &Writing.Writer, node: u32, type: u32, member: bool
 positional fn number(c: &Writing.Writer, node: u32) -> u32 {
   if Typing.names_open(&c.s, node) { return Typing.amount(&c.s, node) }
   let made = Typing.constant(&c.s, node, .none) else { return 0 }
-  if not made.is_there or not c.s.m.exacts.is_whole(made.number) { return 0 }
+  if not made.is_there or Typing.has_parts(&c.s, made.type) or not c.s.m.exacts.is_whole(made.number) { return 0 }
   let count = c.s.m.exacts.end(made.number).near()
   return if count < 1 or count > greatest(u32) then 0 else Amounts.number(&c.s.desk, clamp(count, 1, greatest(u32)))
 }

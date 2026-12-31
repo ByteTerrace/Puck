@@ -8,11 +8,13 @@ import Arenas
 import Blueprints
 import CodeTables
 import CommandLine
+import Linked
 import Lists
 import Os
 import Paths
 import Pens
 import PlanDigests
+import Processors
 import ReplayFiles
 import RunRecords
 import Saves
@@ -352,9 +354,13 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
         let _ = wrong.add(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
         continue
       }
-      // Whether it is admitted is decided by what it is counted with, which no code may pass.
+      // Whether it is admitted is decided by what it is counted with. No code may pass that by more than what the host
+      // takes under split loops, which the count has no part in.
       let table = stack(CodeTables.Table)
-      if table_in(&m, folder, first, system, &table) and table.stack <= table.counted { continue }
+      if table_in(&m, folder, first, system, &table)
+          and table.stack <= table.counted + Processors.split_levels_most * Linked.split_stack {
+        continue
+      }
       differ += 1
       let _ = wrong.add(
         &m,
@@ -376,7 +382,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
     &m,
     [
       m.room.decimal(files.count),
-      " worlds have one plan for Windows, for Linux and for a page, and no code is deeper than what is counted\n"
+      " worlds have one plan for Windows, for Linux and for a page, and no code is deeper than what is counted and what split loops may add\n"
     ],
   )
   return true
@@ -434,10 +440,20 @@ positional fn has_page_table(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -
   Shell.make_folders(source_at)
   if not m.write(source_at, afloat, false) { return wrong.add(&m, ["cannot write ", source_at, "\n"]) }
   let folder = m.room.joined([out, "/afloat/made"])
+  if Shell.is_folder(folder) and not m.remove_all(folder) {
+    return wrong.add(&m, ["cannot empty ", folder, "\n"])
+  }
   let page = systems[2]
   let said = m.room.joined([out, "/afloat/said.txt"])
   let words: [[u8]] = ["compose", source_at, "--platform", page.word, "--out", folder]
-  let ended = Apart.run_program(&m, m.own_path(), words, said)
+  let ended = Apart.run_puckc(&m, words, said)
+  // A `compose` that is told of no cache makes one beside what it writes.
+  if m.shared != "" and Shell.is_folder(m.room.joined([folder, "/cache"])) {
+    return wrong.add(
+      &m,
+      ["the plan of afloat for a page was made with a cache of its own, not with that of this command\n"],
+    )
+  }
   let table = stack(CodeTables.Table)
   let plan = m.read(m.room.joined([folder, "/w/afloat"])) else ""
   if ended != 0 or not table_in(&m, folder, plan, page, &table) {

@@ -27,6 +27,7 @@ const most_hands: u32 = Crews.most_hands
 // What the cores share: the writer of the module, which none of them writes, and where what they find goes.
 struct Shared {
   main: ptr
+  crew: Crews.Crew
   by: ptr
   trace: Traces.Trace
   found: ptr
@@ -70,6 +71,8 @@ fn prove_some(given: ptr) -> u32 {
   prover.trace = s.trace
   let clean = c.s.book.mark()
   while true bound most {
+    // A function that is left undone here is told of as that ([Found.is_done]).
+    if not Crews.goes_on(s.crew) { break }
     let nth = atomic_add(u32, address(s.next), 1)
     if nth >= s.count { break }
     let is_known = view_from_pointer([bool], s.known, min(s.count, most))[nth] else false
@@ -106,7 +109,7 @@ fn prove_some(given: ptr) -> u32 {
 }
 
 /// Does [Establishing.bodies] for the module of [c] on the cores of [crew], which take their memory from [by]. Returns
-/// `false` if there is no memory, so that a function is left unproved.
+/// `false` if a function is left unproved, since there is no memory or somebody ended the work ([Crews.goes_on]).
 export positional fn bodies(
   c: &Writing.Writer,
   crew: Crews.Crew,
@@ -139,6 +142,7 @@ export positional fn bodies(
   if length(words) == 0 { return false }
   let s = &view_from_pointer(&[Shared], address(words), 1)[0]
   s.main = address(c)
+  s.crew = crew
   s.by = address(by)
   s.trace = crew.trace
   s.found = address(found)

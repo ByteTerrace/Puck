@@ -1,0 +1,54 @@
+// The interpreter gives the property up behind its first inputs, which fail for the change in `more`: it is detected.
+// It gives the first example up before that asks anything of `late`, so nothing says whether it notices a change there.
+// The example still passes when min becomes max in `cap`, and it runs to its end, so that one is missed.
+// A change of a number alone is a change of the code too, so each of the three in `more` and in `late` is judged.
+// puckc mutate --only more prints "3 detected, 0 missed"
+// puckc mutate --only late fails "not judged: `-` for `+` in `late`"
+// puckc mutate --only late fails "the interpreter gave up the `example` at {..} after 10000000 steps"
+// puckc mutate --only late fails "0 detected, 0 missed, 3 not judged"
+// puckc mutate --only cap fails "`cap` for `x = 0`"
+// puckc mutate --only dull --all fails "the interpreter gave up the comparison with `dull`"
+// puckc mutate --only put fails "no comparison with the original could be run"
+module MutateGivenUp
+
+positional fn more(n: u32) -> u32 { return wrap(n + 3) }
+
+property(n: u32) {
+  var left: u32 = 0
+  for k in 0..40000 { left = wrap(left + n) }
+  more(n) == wrap(n + 3) and left == wrap(n * 40000)
+}
+
+positional fn late(n: u32) -> u32 { return wrap(n + 3) }
+
+example {
+  var left: u32 = 0
+  for k in 0..4000000 { left = wrap(left + k) }
+  late(1) == 4 and left != 1
+}
+
+fn cap(x: u32) -> u32 { return min(x, 100000) }
+
+example { cap(x = 130000) > 0 }
+
+// Neither `<` nor `<=` gives anything else here, and the property that compares the two runs both for each input, which
+// takes the interpreter more steps than it has.
+fn dull(x: u32) -> u32 {
+  var all: u32 = 0
+  for k in 0..4000 { all = wrap(all + (if x < 5 then x else 5)) }
+  return all
+}
+
+example { dull(x = 3) == 12000 and dull(x = 9) == 20000 }
+
+// No `property` can draw a struct with a view, so nothing compares `put` with what a change makes of it.
+struct Box { to: &[u8] n: u32 = 0 }
+
+fn put(b: &Box, x: u32) { if x > 3 { b.n = x } }
+
+example {
+  let room = stack([u8; 4])
+  let b = stack(Box(to = room))
+  put(b = &b, x = 9)
+  b.n == 9
+}
