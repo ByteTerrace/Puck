@@ -1,0 +1,25 @@
+/// Curves through a few keys, for a motion that somebody drew. It rests at each key, so that a key is a pose that one
+/// can name. The keys go up along x.
+module Curves
+
+/// The height of the curve at [at]. Before the first key and behind the last it stays as there.
+export fn keyed(keys: [float32x2], at: float32) -> float32 {
+  var before: float32x2 = (0, 0)
+  for i in 0..length(keys) {
+    let key = keys[i]
+    if at <= key.x or i == length(keys) - 1 {
+      if i == 0 or at >= key.x { return key.y }
+      let u = clamp((at - before.x) / max(key.x - before.x, 0.0001), 0, 1)
+      return before.y + (key.y - before.y) * u * u * (3 - 2 * u)
+    }
+    before = key
+  }
+  return before.y
+}
+
+const some: [float32x2] = [(0, 0), (0.25, 1), (1, -1)]
+
+example {
+  keyed(keys = some, at = -1) == 0 and keyed(keys = some, at = 0.25) == 1 and keyed(keys = some, at = 2) == -1
+  keyed(keys = some, at = 0.625) == 0
+}

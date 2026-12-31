@@ -1,0 +1,330 @@
+/// Moves a body through the world: along walls, up and down slopes, over kerbs and up stairs, and with the floor that
+/// it stands on. Who moves on feet needs this between [Walkers], which says where it wants to go, and the world, which
+/// says by [Touches] what is there.
+///
+/// The world is felt as it stands at the end of the tick. A floor that moves says so in [Touches.Touch.goes], and takes
+/// who stands on it along. In one tick a lift may go up no further than a kerb is high, or it goes through who stands
+/// on it.
+module Footings
+import Touches
+import Transforms
+import Vectors
+
+export const farthest = Touches.farthest
+
+export struct Style {
+  step: fixed64 in 0..=4 = 0.3              /// It walks over a kerb so high, and down one,
+  /// if there is a floor under its toes, so far from its middle: some 5 to 10 cm more than half of its width.
+  toes: fixed64 in 0..=4 = 0.35
+}
+
+/// Where a body is after a tick.
+export struct Moved {
+  at: fixed64x3 in -farthest..=farthest
+  stands: bool = false
+  goes: fixed64x3 in -16..=16 = (0, 0, 0)     /// How far the floor went that it stands on.
+  went: fixed64x2 in -16..=16 = (0, 0)        /// The way that walls left it, of the one that it was asked for.
+  bumps: bool = false                         /// Its head met something.
+  crushed: bool = false                       /// The floor lifts it, and there is no room above it.
+}
+
+struct Floor {
+  is: bool = false far: fixed64 in 0..=16 = 0 out: fixed64x3 in -1..=1 = (0, 0, 1)
+  goes: fixed64x3 in -16..=16 = (0, 0, 0)
+}
+
+// Beside a wall it goes so little away from it that nobody sees it. Numbers are rounded, and without this whoever leans on
+// a wall for minutes would come into it.
+const skin: fixed64 = 0.0001
+
+// How far down it tries whether it is held.
+const sinks: fixed64 = 0.02
+
+// The floor under a body, no further down than [low]. On the edge of a kerb the floor beside it counts, if [edges].
+fn below(
+  at: fixed64x3 in -farthest..=farthest,
+  low: fixed64 in 0..=8,
+  edges: bool,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Floor {
+  let first = feel(at = at, by = (0, 0, -low), thin = false)
+  if not first.is_met() { return Floor() }
+  let far = low * first.part
+  if first.is_floor() { return Floor(is = true, far = far, out = first.out, goes = first.goes) }
+  if edges {
+    let middle = feel(at = at, by = (0, 0, -low), thin = true)
+    if middle.is_floor() { return Floor(is = true, far = far, out = middle.out, goes = first.goes) }
+  }
+  // Between two steep sides, as in a gap or a gully, it has a floor if both together hold it: it slides down there by
+  // less than half of what it falls, just as on the steepest floor.
+  let from = clamp(at - (0, 0, far), -farthest, farthest)
+  var there = from
+  var t = first
+  var left: fixed64x3 in -1..=1 = (0, 0, -sinks)
+  for _ in 0..4 {
+    left = clamp(left - t.out * min(Vectors.dot(a = left, b = t.out), 0), -1, 1)
+    t = feel(at = there, by = left, thin = false)
+    there = clamp(there + left * t.part, -farthest, farthest)
+    if not t.is_met() { break }
+    left = left * (1 - t.part)
+  }
+  return if from.z - there.z < sinks / 2 then Floor(is = true, far = far, goes = first.goes) else Floor()
+}
+
+// The way over a floor that looks [out], which goes up and down with it.
+fn along(way: fixed64x2 in -16..=16, out: fixed64x3 in -1..=1) -> fixed64x3 in -16..=16 {
+  return clamp((way, -(out.x * way.x + out.y * way.y) / max(out.z, 0.7)), -16, 16)
+}
+
+// What is left of a way over the floor [ground] beside something that looks [out]. A wall counts as it stands, and a
+// ceiling or a slope only as far as the floor leads into it.
+fn beside(way: fixed64x2 in -16..=16, ground: fixed64x3 in -1..=1, out: fixed64x3 in -1..=1) -> fixed64x2 in -16..=16 {
+  let n: fixed64x2 = (out.x, out.y) - (ground.x, ground.y) * (out.z / max(ground.z, 0.7))
+  let far = Vectors.magnitude(v = n)
+  if far < 0.01 { return (0, 0) }
+  let into = min((way.x * n.x + way.y * n.y) / far, 0)
+  let on = way - n * (into / far)
+  if all(abs(on) < 2 * skin) { return (0, 0) }
+  return clamp(on + n * (skin / far), -16, 16)
+}
+
+// Whether a way along one wall goes back into the last one. Then it is in a sharp corner, and stays there, for a
+// sweep that begins at a wall may end a hair deeper in it, and those add up.
+fn is_back(way: fixed64x3 in -17..=17, wall: fixed64x3 in -1..=1) -> bool {
+  return Vectors.dot(a = way, b = wall) < -0.01 * Vectors.magnitude(v = way)
+}
+
+// Where it comes to over a kerb, and what walls beside it leave of its way.
+struct Over { at: fixed64x3 in -farthest..=farthest left: fixed64x2 in -16..=16 }
+
+fn over(
+  style: Style,
+  at: fixed64x3 in -farthest..=farthest,
+  way: fixed64x2 in -16..=16,
+  out: fixed64x3 in -1..=1,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Over? {
+  let flat = Vectors.magnitude(v = (out.x, out.y))
+  if flat < 0.01 or style.step == 0 { return none }
+  let up = style.step * feel(at = at, by = (0, 0, style.step), thin = false).part
+  if up < 0.001 { return none }
+  let top = clamp(at + (0, 0, up), -farthest, farthest)
+  // Its toes feel straight on over the kerb for a floor, however it comes to it. A kerb that is too high is around them.
+  let toes: fixed64x3 in -16..=16 = clamp((-out.x / flat, -out.y / flat, 0) * style.toes, -16, 16)
+  let there = clamp(top + toes, -farthest, farthest)
+  let floor = feel(at = there, by = (0, 0, -clamp(up + style.step + 0.05, 0, 8)), thin = true)
+  if not floor.is_floor() or floor.part == 0 { return none }
+  // And at that height it goes on, along the walls that are there.
+  var next = Over(at = top, left = way)
+  var left = way
+  for _ in 0..4 {
+    let t = feel(at = next.at, by = (left, 0), thin = false)
+    next.at = clamp(next.at + (left, 0) * t.part, -farthest, farthest)
+    if not t.is_met() { break }
+    left = clamp(left * (1 - t.part), -16, 16)
+    let on = beside(way = left, ground = (0, 0, 1), out = t.out)
+    next.left = clamp(next.left + on - left, -16, 16)
+    left = on
+    if left == (0, 0) { break }
+  }
+  next.at.z = clamp(next.at.z - up * feel(at = next.at, by = (0, 0, -up), thin = false).part, -farthest, farthest)
+  return next
+}
+
+/// One tick of a body whose feet are at [at], and which [stands] or not. It wants to go [way] over the ground, and
+/// [rises] up, which counts only in the air or as it leaves the ground.
+export fn step(
+  style: Style,
+  at: fixed64x3 in -farthest..=farthest,
+  stands: bool,
+  way: fixed64x2 in -16..=16,
+  rises: fixed64 in -16..=16,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Moved {
+  if not stands or rises > 0 { return flies(at = at, way = way, rises = rises, feel = feel) }
+  let low = clamp(style.step + 0.05, 0, 8)
+  var moved = Moved(at = at, went = way)
+  let from = below(at = at, low = low, edges = true, feel = feel)
+  if from.goes != (0, 0, 0) {
+    let t = feel(at = at, by = from.goes, thin = false)
+    moved.at = clamp(at + from.goes * t.part, -farthest, farthest)
+    moved.crushed = from.goes.z > 0 and t.is_met() and t.out.z < 0
+  }
+  var ground = from.out
+  var left = way
+  var steps = false
+  let began = moved.at
+  var wall: fixed64x3 in -1..=1 = (0, 0, 0)
+  for _ in 0..6 {
+    if left == (0, 0) { break }
+    let on = along(way = left, out = ground)
+    // It feels a centimeter ahead at least, for a sweep lets a shorter way end a hair deep in a wall that stands askew.
+    let ahead = max(0.01 / max(Vectors.magnitude(v = on), 0.0001), 1)
+    var t = feel(at = moved.at, by = clamp(on * ahead, -16, 16), thin = false)
+    t.part = clamp(t.part * ahead, 0, 1)
+    moved.at = clamp(moved.at + on * t.part, -farthest, farthest)
+    if not t.is_met() { break }
+    left = clamp(left * (1 - t.part), -16, 16)
+    if t.is_floor() {
+      ground = t.out
+      continue
+    }
+    if let kerb = over(style = style, at = moved.at, way = left, out = t.out, feel = feel) {
+      moved.at = kerb.at
+      steps = true
+      moved.went = clamp(moved.went + kerb.left - left, -16, 16)
+      break
+    }
+    var next = beside(way = left, ground = ground, out = t.out)
+    if is_back(way = (next.x - t.out.x * skin, next.y - t.out.y * skin, 0), wall = wall) {
+      next = (0, 0)
+      if all(abs(moved.at - began) < 10 * skin) { moved.at = began }
+    }
+    wall = t.out
+    moved.went = clamp(moved.went + next - left, -16, 16)
+    left = next
+  }
+  let floor = below(at = moved.at, low = low, edges = true, feel = feel)
+  // Halfway over a kerb the feet have only its edge, and need no more while they go on.
+  moved.stands = floor.is or steps
+  moved.goes = floor.goes
+  if floor.is { moved.at.z = clamp(moved.at.z - floor.far, -farthest, farthest) }
+  return moved
+}
+
+// A tick in the air.
+fn flies(
+  at: fixed64x3 in -farthest..=farthest,
+  way: fixed64x2 in -16..=16,
+  rises: fixed64 in -16..=16,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Moved {
+  var moved = Moved(at = at, went = way)
+  var left: fixed64x3 in -16..=16 = (way, rises)
+  for _ in 0..6 {
+    if left == (0, 0, 0) { break }
+    let t = feel(at = moved.at, by = left, thin = false)
+    moved.at = clamp(moved.at + left * t.part, -farthest, farthest)
+    if not t.is_met() { break }
+    left = clamp(left * (1 - t.part), -16, 16)
+    if t.is_floor() {
+      // What is left of its way goes on over the floor.
+      let on: fixed64x2 = (left.x, left.y)
+      left = clamp((on, max(along(way = on, out = t.out).z, 0)), -16, 16)
+      continue
+    }
+    if t.out.z < -0.5 and rises > 0 { moved.bumps = true }
+    let into = min(Vectors.dot(a = left, b = t.out), 0)
+    moved.went = clamp(moved.went - (t.out.x, t.out.y) * into, -16, 16)
+    left = clamp(left - t.out * into, -16, 16)
+    if all(abs(left) < 2 * skin) { break }
+    left = clamp(left + t.out * skin, -16, 16)
+  }
+  // A floor holds who falls, and who rises more slowly than it.
+  let floor = below(at = moved.at, low = 0.02, edges = false, feel = feel)
+  if not floor.is or rises > max(floor.goes.z, 0) { return moved }
+  moved.stands = true
+  moved.goes = floor.goes
+  // One that came up is over the feet by now.
+  let up: fixed64 in 0..=16 = max(floor.goes.z, 0)
+  let from = clamp(moved.at + (0, 0, up), -farthest, farthest)
+  let down = feel(at = from, by = (0, 0, clamp(-up - 0.02, -16, 0)), thin = false)
+  moved.at.z = clamp(from.z - (up + 0.02) * down.part, -farthest, farthest)
+  return moved
+}
+
+/// Where a body is that something shoves ([Touches.shoved]), and whether it is crushed since it has no room to give
+/// way. The game has to act on that at once: it stops what shoves or turns it back, as a lift does with its doors, or
+/// it takes the body away. Else the thing goes on into the body, and one that is in it with its middle cannot get out.
+export struct Shove { at: fixed64x3 in -farthest..=farthest crushed: bool }
+
+/// Gives way to a shove, along whatever stands there. A world does this before the body moves.
+export fn shove(
+  at: fixed64x3 in -farthest..=farthest,
+  by: fixed64x3 in -16..=16,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Shove {
+  let far = Vectors.magnitude(v = by)
+  if far < 0.0001 { return Shove(at = at, crushed = false) }
+  let on: fixed64x3 in -1..=1 = clamp(by / far, -1, 1)
+  var there = at
+  var left = by
+  // What it slides aside does not get it out of the way, so it slides until it has given way as far as it is shoved.
+  for _ in 0..6 {
+    let t = feel(at = there, by = left, thin = false)
+    there = clamp(there + left * t.part, -farthest, farthest)
+    let more = far - Vectors.dot(a = there - at, b = on)
+    if more < 0.0005 { return Shove(at = there, crushed = false) }
+    if not t.is_met() { break }
+    let aside = on - t.out * min(Vectors.dot(a = on, b = t.out), 0)
+    let helps = Vectors.dot(a = aside, b = on)
+    if helps < 0.02 { break }
+    left = clamp(aside * (more / helps), -16, 16)
+  }
+  return Shove(at = there, crushed = true)
+}
+
+/// Gives way to all that moves in a world of [count] things, each of which [thing] says. A world calls it before the
+/// body moves. What comes up under the feet is left to [step], which lifts the body with it.
+export fn make_way(
+  at: fixed64x3 in -farthest..=farthest,
+  post: Touches.Post,
+  count: u32 in 0..=4096,
+  thing: fn(i: u32 in 0..4096) -> Touches.Thing,
+) -> Shove {
+  var now = Shove(at = at, crushed = false)
+  for i in 0..count {
+    let by = clamp(thing(i = i).shoved_by(post = post, at = now.at), -16, 16)
+    if by == (0, 0, 0) or by.z > 0.7 * Vectors.magnitude(v = by) { continue }
+    let next = shove(at = now.at, by = by, feel = (from, way, thin) {
+      Touches.felt(count = count, post = post, at = from, by = way, thin = thin, thing = thing)
+    })
+    now = Shove(at = next.at, crushed = now.crushed or next.crushed)
+  }
+  return now
+}
+
+example {
+  // A crate slides into somebody at 2 m/s for half a second and pushes them on, and one that rises under their feet does
+  // not count.
+  var at: fixed64x3 = (0, 0, 0)
+  for t in 1..=30u32 {
+    let went = fixed64(t) / 30
+    let s = make_way(at = at, post = Touches.Post(), count = 2, thing = (i) {
+      if i == 0
+          then Touches.Thing(
+            solid = .box((0.5, 0.5, 0.5)),
+            place = Transforms.Transform(position = (went - 1, 0, 0.5)),
+            goes = (0.03333, 0, 0),
+          )
+          else Touches.Thing(
+            solid = .box((9, 9, 1)),
+            place = Transforms.Transform(position = (0, 0, -1)),
+            goes = (0, 0, 0.01),
+          )
+    })
+    not s.crushed
+    at = s.at
+  }
+  abs(at.x - 0.8) < 0.01 and at.z == 0
+}
