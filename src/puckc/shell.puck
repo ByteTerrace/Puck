@@ -34,6 +34,7 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
+  most_held: u64      // The most that all purposes had at one moment, as far as [Pages.take_highest] has told it.
   tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
   reports_cache: bool  /// Whether to say what was made and what was cached,
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
@@ -75,6 +76,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   // command. That takes none of these names for a value, which may not begin with `--`, and behind a `--` all words are
   // operands, so what is taken here is what the declaration takes.
   m.tells_memory = false
+  m.most_held = 0
   m.guards = false
   m.lessens = false
   var hashes: u64 = 0
@@ -921,21 +923,17 @@ export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
 
 /// Says to where the command says what went wrong how much the arenas have committed for each purpose ([Purposes]) and
 /// the most that each had, if `--memory` asks for that. [of] says whose memory it is. The highest values of the
-/// purposes need not be of the same moment, so their sum is no less than the most that all had at once.
+/// purposes need not be of the same moment, so what stands for all together is the most that there was at one.
 export positional fn tell_memory(m: &Shell, of: [u8]) {
   if not m.tells_memory { return }
-  warn(m.room.joined(["memory of ", of, ", committed now and at most:\n"]))
-  var now: u64 = 0
-  var highest: u64 = 0
+  m.most_held = max(m.most_held, Pages.take_highest(by = &m.system))
+  warn(m.room.joined(["memory of ", of, ", committed now and at most, each purpose at a moment of its own:\n"]))
   for k in 0..Purposes.numbers {
     let purpose = Purposes.Purpose(k) else { continue }
-    let held = m.system.committed.now[k]
     let most = m.system.committed.highest[k]
-    now = sat(now + held)
-    highest = sat(highest + most)
-    if most != 0 { m.say_held(Purposes.title(purpose), held, most) }
+    if most != 0 { m.say_held(Purposes.title(purpose), m.system.committed.now[k], most) }
   }
-  m.say_held("all together", now, highest)
+  m.say_held("all together, at most at one moment", m.system.committed.all, m.most_held)
 }
 
 // One line of [tell_memory], in MiB with one place behind the point.

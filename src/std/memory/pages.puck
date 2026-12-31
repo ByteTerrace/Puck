@@ -85,8 +85,15 @@ export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
 export struct Reserved { all: Count noted: [Count; kinds] }
 
 /// By the numbers of [note] the bytes that arenas have committed now, and the most that each had at once. The highest
-/// values of two numbers need not be of the same moment.
-export struct Committed { now: [u64; kinds] highest: [u64; kinds] }
+/// values of two numbers need not be of the same moment, so their sum can be more than was ever committed.
+export struct Committed {
+  now: [u64; kinds]
+  highest: [u64; kinds]
+  /// What all numbers have together now,
+  all: u64
+  /// and the most that they had together at one moment since the last [take_highest].
+  all_highest: u64
+}
 
 /// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved
 /// through it. A copy would count for itself, so a process passes one system on by its address.
@@ -202,14 +209,26 @@ export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
 export fn count_committed(by: &System, kind: u32 in 0..kinds, bytes: u64) {
   if not by.counts { return }
   let now = wrap(atomic_add(u64, address(by.committed.now[kind]), bytes) + bytes)
-  // One atomic add while the highest stands. What is read without one can only be too low, and [raise] looks again.
+  // Only an atomic add while a highest stands. What is read without one can only be too low, and [raise] looks again.
   if now > by.committed.highest[kind] { raise(at = address(by.committed.highest[kind]), to = now) }
+  let all = wrap(atomic_add(u64, address(by.committed.all), bytes) + bytes)
+  if all > by.committed.all_highest { raise(at = address(by.committed.all_highest), to = all) }
 }
 
 /// Takes back [bytes] of what [count_committed] counted under the number [kind].
 export fn count_given_back(by: &System, kind: u32 in 0..kinds, bytes: u64) {
   if not by.counts { return }
   let _ = atomic_add(u64, address(by.committed.now[kind]), wrap(0 - bytes))
+  let _ = atomic_add(u64, address(by.committed.all), wrap(0 - bytes))
+}
+
+/// Returns the most bytes that all numbers had committed together at one moment since the last call, or since the
+/// start. The next call begins with what is committed now. While other threads commit, one of their requests may count
+/// for the time before the call or for that behind it.
+export fn take_highest(by: &System) -> u64 {
+  let highest = atomic_exchange(u64, address(by.committed.all_highest), 0)
+  raise(at = address(by.committed.all_highest), to = atomic_add(u64, address(by.committed.all), 0))
+  return highest
 }
 
 example {
@@ -219,6 +238,24 @@ example {
   s.count_given_back(kind = 2, bytes = 65536)
   s.count_committed(kind = 2, bytes = 4096)
   s.committed.now[2] == 69632 and s.committed.highest[2] == 131072
+}
+
+// Two numbers whose peaks are of different moments: 128 KiB and 64 KiB, but never more than 128 KiB together.
+example {
+  let s = stack(System)
+  s.counts = true
+  s.count_committed(kind = 2, bytes = 131072)
+  s.count_given_back(kind = 2, bytes = 131072)
+  s.count_committed(kind = 3, bytes = 65536)
+  s.committed.highest[2] + s.committed.highest[3] == 196608 and s.committed.all == 65536
+  s.take_highest() == 131072
+  // From here on it is what was there then, and what comes on top.
+  s.committed.all_highest == 65536
+  s.count_committed(kind = 2, bytes = 4096)
+  s.count_given_back(kind = 3, bytes = 65536)
+  s.take_highest() == 69632 and s.take_highest() == 4096
+  s.count_given_back(kind = 2, bytes = 4096)
+  s.take_highest() == 4096 and s.take_highest() == 0
 }
 
 // Cores share a system, so they count with atomics. A difference is added modulo 2^64.
