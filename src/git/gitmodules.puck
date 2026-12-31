@@ -50,6 +50,9 @@ export positional fn fault_of(text: [u8], from: &Memory.Source) -> [u8] {
       return "a file .gitmodules has an address that is not safe"
     }
     if key == "path" and is_option { return "a file .gitmodules has a path that a program would take for an option" }
+    if key == "branch" and is_option {
+      return "a file .gitmodules has a branch that a program would take for an option"
+    }
     if key == "update" and Texts.starts_with(text = one.value, front = "!") {
       return "a file .gitmodules has a command to run"
     }
@@ -86,12 +89,15 @@ positional fn is_safe_url(url: [u8]) -> bool {
   }
   if steps != 0 { return (r.rest[0] else 0) != ':' and (r.rest[0] else 0) != '/' }
   for way in stack(["http", "https", "ftp", "ftps"]) {
-    let own = stack(Texts.Cursor(rest = url))
-    if not own.consume_prefix(way) { continue }
+    let front = url[0..length(way)] else { continue }
+    if not Texts.is_same_word(a = front, b = way) { continue }
+    let own = stack(Texts.Cursor(rest = url[length(way)..]))
     if own.consume_prefix("::") {
-      let front = own.rest[0..Texts.end_of_part(own.rest, ':')]
-      if not any(for it in stack(["http", "https", "ftp", "ftps"]) { it == front }) { return false }
-      own.rest = own.rest[length(front)..]
+      let inner = own.rest[0..Texts.end_of_part(own.rest, ':')]
+      if not any(for it in stack(["http", "https", "ftp", "ftps"]) { Texts.is_same_word(a = it, b = inner) }) {
+        return false
+      }
+      own.rest = own.rest[length(inner)..]
     }
     if own.consume_prefix("://") { return has_host(own.rest) }
   }
@@ -164,10 +170,13 @@ example {
     "[submodule \"a\"]\n\turl = \"https://example.org/\\n\"\n",
     "[submodule \"a\"]\n\turl = https://example.org/%0Ahost\n",
     "[submodule \"a\"]\n\turl = https:///a\n",
+    "[submodule \"a\"]\n\turl = HTTP:///a\n",
     "[submodule \"a\"]\n\turl = http::https://:80/a\n",
+    "[submodule \"a\"]\n\turl = http::HTTPS://:80/a\n",
     "[submodule \"a\"]\n\turl = .././..//a\n",
     "[submodule \"a\"]\n\turl = ../:a\n",
     "[submodule \"a\"]\n\tpath = -a\n",
+    "[submodule \"a\"]\n\tbranch = -a\n",
     "[submodule \"a\"]\n\tupdate = !a\n",
     "[submodule \"a\"]\n\turl = -a\n[[[\n",
   ])
