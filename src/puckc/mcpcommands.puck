@@ -43,7 +43,7 @@ export struct Command {
   log_path: [u8] = ""
   edits_path: [u8] = ""          // The file with the edits that it makes, or nothing.
   process: u32 = 0
-  is_cut: bool = false           // Whether [end] ended it.
+  cut: u32 = 0                   // 1 once [end] was asked to end it. [live] reads it on its own thread.
   began: u64 = 0
 }
 
@@ -171,12 +171,11 @@ positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
 
 fn live(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Command], given, 1)[0]
-  let code: u32? = Os.run_program_told(
-    path = address(c.program),
-    arguments = c.words,
-    to = c.log,
-    started = address(c.process),
-  )
+  var code: u32? = none
+  // One that was cut off before this never starts. After this [end] waits for its number.
+  if atomic_add(u32, address(c.cut), 0) == 0 {
+    code = Os.run_program_told(path = address(c.program), arguments = c.words, to = c.log, started = address(c.process))
+  }
   // Once it is over somebody else can have its place.
   let box = c.box
   c.code = code
@@ -287,7 +286,7 @@ export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
     came.next = "call `wait` with this operation; do not ask for it again"
     return Told(value = json(&m, came), is_error = false)
   }
-  if let lack = lacking(c.is_cut, c.code) {
+  if let lack = lacking(c.cut != 0, c.code) {
     came.status = lack.status
     came.why = lack.why
     return Told(value = json(&m, came), is_error = true)

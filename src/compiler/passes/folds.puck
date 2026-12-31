@@ -228,7 +228,9 @@ export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzer
   var into = value
   let own = p.each(value)
   let is_settled = Pools.within(own, said) or (said.is_known and p.settles(p.bare(value), said))
-  if top == nowhere and is_settled {
+  // What a claim at a top says may stand under other claims: a place in one list after the other is held against each
+  // length in turn, and again for each field. Made anew each time, the claims would grow with the fields.
+  if is_settled and (top == nowhere or is_below(&p, value, p.stand(top), less)) {
     // What always lies there says so by itself, and whoever rests on it writes that ([written]).
     let now = Pools.meets(own, said)
     if not nonzero or had.traits & .nonzero != .none or now.low > 0 or now.high < 0 { return value }
@@ -1263,10 +1265,23 @@ positional fn long_written(p: &Pools.Pool, n: u32) -> u32 {
   return if low > high then n else claimed(&p, n, low, high, false)
 }
 
+// Whether one of the claims around [n] says that it and [less] more, or more than that, are at most [top].
+positional fn is_below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> bool {
+  let whole = p.bare(top)
+  var at = n
+  // Each step goes to an older node ([Pools.bare]).
+  while p.node(at).op == .prove bound greatest(u32) {
+    let one = p.node(at)
+    if one.kids.count == 2 and one.number >= less and p.bare(p.kid(at, 1)) == whole { return true }
+    at = p.kid(at, 0)
+  }
+  return false
+}
+
 /// [n] with the claim that it and [less] more are at most [top].
 export positional fn below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> u32 {
+  if is_below(&p, n, top, less) { return n }
   let one = p.node(n)
-  if one.op == .prove and one.kids.count == 2 and one.number >= less and p.bare(p.kid(n, 1)) == p.bare(top) { return n }
   let own = one.range
   let other = p.node(top).range
   if own.is_known and other.is_known and sat(own.high + less) <= other.low { return n }

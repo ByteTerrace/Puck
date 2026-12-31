@@ -3,16 +3,17 @@
 ///
 ///     bootstrap/seed/puckc link tools/release --platform linux --out-file out/puckc-release
 ///     out/puckc-release write vnext 154 out/tree out/puckc-release.txt
+///     out/puckc-release check out/puckc-release.txt download out/tree/download
 ///     out/puckc-release check out/puckc-release.txt linux-x64 out/unpacked
 ///
-/// `write` takes a folder that has the folders `all`, `linux-x64` and `win-x64`, each with the files for whom it is
-/// called. `check` passes a folder only if it has each file for that platform with the bytes that the list says, and
-/// nothing else, which is what an update has to know before it takes a download for whole.
+/// `write` takes the folders of `spec/release.md` §1. Check in a private folder where nothing changes between listing
+/// and reading. Links and other files outside the list are refused. Empty directories do not count.
 raw module PuckcRelease takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, PuckcRelease, Services, Startup, Streams, Threads
 import CompilerReleases
 import Console
 import Environment
 import FileSystem
+import Interners
 import Lists
 import Program
 import Sha256
@@ -24,8 +25,8 @@ puckc-release write <channel> <landing> <folder> <list>
 puckc-release check <list> <platform> <folder>
 puckc-release name <list>
 
-write    Writes the list of the files below <folder>/all, <folder>/linux-x64 and <folder>/win-x64.
-check    Holds the files below <folder> against the list: each one that <platform> gets, and nothing else.
+write    Writes the list of the files below <folder>/all, <folder>/download, <folder>/linux-x64 and <folder>/win-x64.
+check    Holds the files below <folder> against the list: use download for the two archives and puck.vsix.
 name     Says the landing of the list.
 
 Exit codes: 0 done, 1 something is wrong and the message says what, 2 the words are.
@@ -65,10 +66,11 @@ positional fn refused(p: &Program.Program, why: &SystemErrors.Failure) -> u32 {
 positional fn measured(
   p: &Program.Program,
   path: [u8],
+  most: u64,
   one: &CompilerReleases.File,
   why: &SystemErrors.Failure,
 ) -> bool {
-  let bytes = FileSystem.read_whole(path, &p.room, &why) else { return false }
+  let bytes = FileSystem.read(path, most, &p.room, &why) else { return false }
   Sha256.hash(data = bytes, out = &one.hash)
   one.size = length(bytes)
   return true
@@ -85,7 +87,7 @@ positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32
   let one = stack(CompilerReleases.File)
   CompilerReleases.put_head(&p.room, word(words, 1), landing, &made)
   var count: u32 = 0
-  for platform in stack([CompilerReleases.Platform.all, .linux_x64, .win_x64]) {
+  for platform in stack([CompilerReleases.Platform.all, .download, .linux_x64, .win_x64]) {
     let folder = p.room.joined([word(words, 3), "/", CompilerReleases.platforms[u32(platform)]])
     let found = stack(Lists.List(FileSystem.Entry))
     if not FileSystem.list_all(folder, &p.room, &found, &why) { return refused(&p, &why) }
@@ -94,7 +96,7 @@ positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32
       if entry_.kind != .file { return wrong(&p, [entry_.path, " is no plain file"]) }
       one.platform = platform
       one.path = entry_.path[length(folder) + 1..] else ""
-      if not measured(&p, entry_.path, &one, &why) { return refused(&p, &why) }
+      if not measured(&p, entry_.path, CompilerReleases.bytes_most, &one, &why) { return refused(&p, &why) }
       CompilerReleases.put_file(&p.room, &one, &made)
       wrap(count += 1)
     }
@@ -116,7 +118,11 @@ positional fn opened(p: &Program.Program, path: [u8], to: &CompilerReleases.Head
     return false
   }
   let verdict = CompilerReleases.read(text, &to)
-  if verdict == .none { return true }
+  if verdict == .none {
+    if not to.has_signature { return true }
+    let _ = wrong(&p, ["cannot verify a signed list"])
+    return false
+  }
   let _ = wrong(&p, [path, " has ", CompilerReleases.words_of(verdict)])
   return false
 }
@@ -137,6 +143,15 @@ positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32
   if not opened(&p, word(words, 1), &head) { return 1 }
   let folder = word(words, 3)
   let why = stack(SystemErrors.Failure)
+  // A lookup alone can follow a link or find a different spelling on Windows.
+  let found = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(folder, &p.room, &found, &why) { return refused(&p, &why) }
+  let names = stack(Interners.Interner)
+  for entry_ in found.used() {
+    if entry_.kind == .folder { continue }
+    if entry_.kind != .file { return wrong(&p, [entry_.path, " is no plain file"]) }
+    if names.intern(entry_.path, &p.arena.source) == none { return wrong(&p, ["out of memory"]) }
+  }
   let one = stack(CompilerReleases.File)
   let there = stack(CompilerReleases.File)
   let rest = stack(Texts.Cursor(rest = head.files))
@@ -145,7 +160,9 @@ positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32
   while CompilerReleases.next_file(&rest, &one) bound CompilerReleases.text_most {
     if not CompilerReleases.goes_to(one.platform, platform) { continue }
     wrap(count += 1)
-    if not measured(&p, p.room.joined([folder, "/", one.path]), &there, &why) {
+    let path = p.room.joined([folder, "/", one.path])
+    if not names.contains(path) { return wrong(&p, [path, " is missing"]) }
+    if not measured(&p, path, one.size, &there, &why) {
       let _ = refused(&p, &why)
       wrap(bad += 1)
     } else if there.size != one.size or there.hash != one.hash {
@@ -153,10 +170,7 @@ positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32
       wrap(bad += 1)
     }
   }
-  let found = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(folder, &p.room, &found, &why) { return refused(&p, &why) }
-  let files = u32(clamp(count(for entry_ in found.used() where entry_.kind != .folder)))
-  // Each file of the list is there, so one more in the folder is one that the list does not have.
+  let files = names.count()
   if bad == 0 and files != count {
     return wrong(&p, [p.room.decimal(files), " files in ", folder, ", where the list has ", p.room.decimal(count)])
   }

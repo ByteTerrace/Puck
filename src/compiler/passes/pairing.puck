@@ -202,7 +202,8 @@ positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
     if op == .store { return false }
     if op == .shift_left {
       var by = c.read_at(at, 1)
-      while c.step(c.maker(by)).op == .prove or c.step(c.maker(by)).op == .convert bound 8 {
+      // As many claims can lie around the number as lengths that it was held against. Each step reads an older value.
+      while c.step(c.maker(by)).op == .prove or c.step(c.maker(by)).op == .convert bound nowhere {
         by = c.read_at(c.maker(by), 0)
       }
       if by == index { sets = true }
@@ -472,6 +473,18 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let whole = tried(8, room.joined([bits, gathers])) else { return false }
+  whole.loops == 0 and whole.loads == 8 and whole.is_alike
+}
+
+example {
+  // The number of the turn can lie under any number of claims, one for each length that it was held against.
+  let claims = "    %c0 = prove %i, 0, 7\n    %c1 = prove %c0, 0, 7\n    %c2 = prove %c1, 0, 7\n    %c3 = prove %c2, 0, 7\n    %c4 = prove %c3, 0, 7\n    %c5 = prove %c4, 0, 7\n    %c6 = prove %c5, 0, 7\n    %c7 = prove %c6, 0, 7\n    %k = prove %c7, 0, 7\n"
+  let bits = "    %one = const u32 1\n    %is = ne %v, %zero\n    %bit = shl.wrap %one, %k\n    %c = select %is, %bit, %zero\n    %t = or %s, %c\n"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let whole = tried(8, room.joined([claims, bits])) else { return false }
   whole.loops == 0 and whole.loads == 8 and whole.is_alike
 }
 

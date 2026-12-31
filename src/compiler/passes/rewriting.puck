@@ -1740,8 +1740,8 @@ fn @main(%x: u32, %n: u32) -> (u32, u32, u32) effect pure {
 }
 """
 
-// How many loops the walk leaves of the first function of [source].
-positional fn loops_left(source: [u8]) -> u32? {
+// How many steps [op] the walk leaves of the first function of [source].
+positional fn steps_left(source: [u8], op: Pir.Op) -> u32? {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 20]))
   let modules = stack([Pir.Module; 1])
@@ -1762,12 +1762,62 @@ positional fn loops_left(source: [u8]) -> u32? {
   if w.fails or w.p.room.short { return none }
   let to = stack(Pourings.Rows)
   if not Pourings.pour(&w.p, &body, &to) { return none }
-  var loops: u32 = 0
-  for step in to.steps.used() { if step.op == .loop { loops = sat(loops + 1) } }
-  return loops
+  var left: u32 = 0
+  for step in to.steps.used() { if step.op == op { left = sat(left + 1) } }
+  return left
 }
 
-example { loops_left(thrice) == 2 }
+example { steps_left(thrice, .loop) == 2 }
+
+// One place held against two lengths in turn, and then once more against each, and at last for one place further. Only
+// the first claim of each length and the further one say something new.
+const held_in_turn: [u8] = """
+module m
+
+fn @main(%p: ptr, %i: u64, %n: u64, %k: u64, %x: u32) -> () effect sim {
+  %a = prove %i, 0, 15 at most %n less 1
+  %b = prove %a, 0, 15 at most %k less 1
+  %c = prove %b, 0, 15 at most %n less 1
+  %d = prove %c, 0, 15 at most %k less 1
+  %e = prove %d, 0, 15 at most %n less 2
+  %o = index %p, %e, 4
+  store %x, %o + 0
+  return
+}
+"""
+
+example { steps_left(held_in_turn, .prove) == 3 }
+
+// Whether a pool finds the number under two hundred claims, and the one that two hundred others stand for, one after
+// the other. A program can give it as many of either.
+positional fn follows() -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let modules = stack([Pir.Module; 1])
+  let p = stack(Pools.Pool)
+  p.room.open(&from.source)
+  p.begin(modules, 0)
+  let type = Pir.single(kind = .u32)
+  let first = p.given(type, 0, nowhere)
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .prove
+  like.type = type
+  var claimed = first
+  for k in 0..200 {
+    like.number = k
+    claimed = p.ask(&like, [claimed], [])
+  }
+  var last = first
+  for _ in 0..200 {
+    let next = p.given(type, 0, nowhere)
+    if let one = &p.nodes.used()[next] { one.alias = last }
+    last = next
+  }
+  return not p.room.short and p.bare(claimed) == first and p.stand(last) == first
+}
+
+example { follows() }
 
 // So many places a loop carries. Each holds a register over the whole loop, and a turn begins with one or two loads of
 // what it counts with.

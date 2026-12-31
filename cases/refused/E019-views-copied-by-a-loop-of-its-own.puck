@@ -1,0 +1,23 @@
+/// The function copies in a loop of its own.
+module E35CopiedInALoop
+import Arenas
+struct Row { n: u32 in 0..=3 }
+fn put(to: &[T], from: [T]) where T in any {
+  for i in 0..min(length(to), length(from)) { to[i] = from[i] }
+}
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 64]))
+  let words = alloc([u32; 4], &kept.source) else { return false }
+  let all = stack([&[u32]; 2])
+  let to = stack([&[u32]; 2])
+  all[1] = words
+  put(to = to, from = all)
+  kept.reset(0)
+  let rows = alloc([Row; 4], &kept.source) else { return false }
+  // says E019 no edit "released by `kept.reset(0)`"
+  to[1][0] = 100 else { return false }
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }
