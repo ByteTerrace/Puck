@@ -721,18 +721,13 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
   own.effect = .node
   if is_variadic { own.marks = own.marks | .variadic }
   if c.s.word(node, 0) == "positional" { own.marks = own.marks | .positional }
-  if is_written and (by == .c or is_variadic) {
+  if is_written and is_variadic {
     c.s.tell(
       .E008,
       node,
-      "Cannot use the `{a}` convention for this declaration\nhelp: Choose a convention that supports the function signature and whether it has a body.",
-      word,
+      "A `foreign` callback needs a fixed parameter list\nhelp: Name each argument instead of `...`.",
       "",
-    )
-    Naming.at_token(
-      &c.s,
-      sat(c.s.tree.node(all).first + 1),
-      if by == .c then "\nplaceholder: win64" else "\nplaceholder: c",
+      "",
     )
     return
   }
