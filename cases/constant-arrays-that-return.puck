@@ -1,0 +1,85 @@
+// A `return` in the block of a constant array gives the array as the end of the block does, on whichever way it is met.
+module ReturnedArrays
+struct Pair { low: u8 = 0 high: u8 = 0 }
+fn is_even(n: u32) -> bool { return n % 2 == 0 }
+fn fill(out: &[u32], by: u32) { for i in 0..length(out) { out[i] = wrap(u32(i) * by) } }
+
+// The way with the `return` is taken.
+const taken: [u8; 2] = {
+  let to = stack([u8; 2])
+  to[0] = 3
+  to[1] = 4
+  if to[0] == 3 { return to }
+  to[1] = 9
+  to
+}
+
+// The other one is, and what stands behind the `return` counts.
+const passed: [u8; 2] = {
+  let to = stack([u8; 2])
+  to[0] = 5
+  to[1] = 4
+  if to[0] == 3 { return to }
+  to[1] = 9
+  to
+}
+
+// Each way gives an array of its own, out of loops and a `match`.
+const found: [u32; 3] = {
+  let first = stack([u32; 3])
+  let second = stack([u32; 3])
+  fill(out = first, by = 2)
+  fill(out = second, by = 5)
+  for i in 0..3 {
+    for j in 0..3 {
+      match i {
+        0 { if first[j] == 7 { return first } }
+        else { if second[j] == 10 { return second } }
+      }
+    }
+  }
+  first
+}
+
+// No way leads to the end of the block.
+const only: [u32; 2] = {
+  let to = stack([u32; 2])
+  fill(out = to, by = 6)
+  if is_even(n = to[1]) { return to } else { return stack([u32; 2]) }
+}
+
+// A `match` as a value in the block, out of which the `return` ends the constant.
+const inner: [Pair; 2] = {
+  let to = stack([Pair; 2])
+  to[0] = Pair(low = 1, high = 2)
+  let by = stack([u32; 2])
+  fill(out = by, by = 2)
+  let more: u8 = match by[1] {
+    2 { return to }
+    else { 7 }
+  }
+  to[1] = Pair(low = more, high = more)
+  to
+}
+
+const grid: [[u8; 2]; 2] = {
+  let to = stack([[u8; 2]; 2])
+  to[1][0] = 8
+  if to[1][0] == 8 { return to }
+  to[0][0] = 1
+  to
+}
+
+// A constant without an array ends where its `return` stands.
+const alone: u32 = {
+  if taken[0] == 3 { return 11 }
+  12
+}
+
+example { taken[0] == 3 and taken[1] == 4 }
+example { passed[0] == 5 and passed[1] == 9 }
+example { found[0] == 0 and found[1] == 5 and found[2] == 10 }
+example { only[0] == 0 and only[1] == 6 }
+example { inner[0].low == 1 and inner[0].high == 2 and inner[1].low == 0 and inner[1].high == 0 }
+example { grid[0][0] == 0 and grid[1][0] == 8 }
+example { alone == 11 }

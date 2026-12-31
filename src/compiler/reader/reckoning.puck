@@ -45,6 +45,7 @@ export positional fn begin(c: &Writing.Writer) {
   c.draws = false
   c.is_test = false
   c.script = nowhere
+  c.returns_to = nowhere
   c.played = nowhere
   c.ticks = nowhere
   c.row_of_choice = nowhere
@@ -835,7 +836,7 @@ positional fn computed(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List
   let view = c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count, by = is.by))
   c.gives = view
   c.is_expression = false
-  let made = Bodies.block_value(&c, node, view)
+  let made = array_of(&c, node, view)
   if made == nowhere { return false }
   let parts = stack(Lists.List(Types.Part))
   let atoms = stack(Lists.List(u32))
@@ -853,6 +854,22 @@ positional fn computed(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List
     parts = types.enter_parts(parts.used()),
   ))
   return numbers(&c, c.draft.make_fresh(record, atoms.used()), from, node, &to)
+}
+
+// The view of the type [view] that the block [node] gives, at its end or by a `return`, or [nowhere]. All ways meet in
+// one construct, so that what stands behind it has the view of whichever way ran.
+positional fn array_of(c: &Writing.Writer, node: u32, view: u32) -> u32 {
+  let d = &c.draft
+  let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(at)
+  c.returns_to = at
+  let last = Bodies.block_value(&c, node, view)
+  c.returns_to = nowhere
+  d.leave(at, stack([last]))
+  d.end()
+  let gives = d.close(at, stack([view]))
+  if last == nowhere { return nowhere }
+  return d.operands.get(gives.at) else nowhere
 }
 
 // Loads what lies at [place], of the type [type], or each element of the array there. Its type goes behind [parts] and
