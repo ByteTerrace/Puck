@@ -1190,7 +1190,10 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
   let hints = &w.hints.used()
   let effects = w.plan.effects
   let shapes = w.plan.shapes
-  WebFolds.fold(&w.room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), effects, shapes, hints, &all)
+  let frame = stack(WebFolds.Frame(depth = if w.hides then 0 else f.depth, bytes = w.frame))
+  WebFolds.fold(&w.room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), effects, shapes, hints, &frame, &all)
+  w.locals = frame.locals
+  w.frame = frame.bytes
   WebBytes.text(&w.room, &to, all.used())
 }
 

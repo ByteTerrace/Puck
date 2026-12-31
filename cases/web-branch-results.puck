@@ -1,0 +1,87 @@
+// puckc check --passes
+// puckc check --platform web --passes
+// The outer calls need the words that they read before the inner calls. The inner calls overwrite the input.
+// A high depth makes keeping all the words in browser locals expensive even though these trials take few levels.
+module BranchResults
+
+fn descend(words: &[u32; 8], left: u32) -> u32 depth 65536 {
+  if left == 0 { return 0 }
+  let a = words[0]
+  let b = words[1]
+  let c = words[2]
+  let d = words[3]
+  let e = words[4]
+  let f = words[5]
+  let g = words[6]
+  let h = words[7]
+  for i in 0..8 { words[i] = wrap(words[i] + 1) }
+  let below = descend(words = &words, left = left - 1)
+  return wrap(below + a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h)
+}
+
+property(seed: u32, n: u32 in 0..9) {
+  let words = stack([u32; 8])
+  for i: u32 in 0..8 { words[i] = wrap(seed + i) }
+  // Sum of the weights is 36. Sum of i * (i + 1) for i from 0 through 7 is 168.
+  descend(words = &words, left = n) == wrap(n * (36 * seed + 168) + 18 * n * (n - 1))
+  all(for i in 0..8 { words[i] == wrap(seed + u32(i) + n) })
+}
+
+// The default arm swaps the words. No other arm may run, even one that would fault.
+fn chosen(op: u32, key: secret u32, log: &[u32; 1]) -> secret u32 {
+  var a = key
+  var b = ~key
+  match op {
+    0 { a = b }
+    1 { b = a }
+    2 { a = 0 }
+    3 { b = 0 }
+    4 { a = 1 }
+    5 { b = 1 }
+    6 { a = 2 }
+    7 { b = 2 }
+    8 { a = 3 }
+    9 { b = 3 }
+    10 { a = 4 }
+    11 { b = 4 }
+    12 { fault("unselected arm") }
+    else {
+      let saved = a
+      a = b
+      b = saved
+      log[0] = wrap(log[0] + 1)
+    }
+  }
+  log[0] = wrap(log[0] * 2)
+  return wrap(a * 5 + b)
+}
+
+property(key: secret u32, op: u32 in 0..12) {
+  let log = stack([3u32])
+  let k = reveal(key)
+  let expected = stack([~k, k, 0u32, 1, 2, 3, 4])
+  let v = expected[if op < 2 then op else 1 + op / 2] else { return false }
+  reveal(chosen(op = op, key = key, log = &log)) == (if op & 1 == 0 then wrap(v * 5 + ~k) else wrap(k * 5 + v))
+  log[0] == 6
+  reveal(chosen(op = greatest(u32), key = key, log = &log)) == wrap(~k * 5 + k)
+  log[0] == 14
+}
+
+// The call at the limit takes its fallback. The earlier calls still finish their additions.
+fn counted(n: u32) -> u32 depth 4 bound 32 {
+  if n == 0 { return 0 }
+  let got = actions[n & 1](n = n - 1)
+  return wrap(got + 1)
+}
+
+fn again(n: u32) -> u32 { return counted(n = n) else 100 }
+
+fn through(n: u32) -> u32 { return again(n = n) }
+
+const actions: [fn(n: u32) -> u32; 2] = [through, again]
+
+example {
+  counted(n = 3) == 3
+  counted(n = 4) == 104
+  counted(n = 7) == 104
+}
