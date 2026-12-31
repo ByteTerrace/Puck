@@ -778,6 +778,16 @@ fn @main(%a: u64, %b: u64, %c: u64) -> (u64) effect pure {
 }
 """
 
+// A standalone order claim must run in the fast loop at x == y - c and refuse x > y - c or y < c.
+const order_claim: [u8] = """
+module m
+
+fn @main(%x: u64, %y: u64) -> (u64) effect pure {
+  %k = prove %x, 0, 100 at most %y less 3
+  return %k
+}
+"""
+
 example {
   let to = stack(Ended)
   for left in stack([0u64, 1, 2, 3, 5, 8, 12, 16]) { both(calls_and_empty, [41], left, &to) }
@@ -786,6 +796,10 @@ example {
   to.gives[0] == 20 and to.gives[1] == 10 and to.gives[2] == 10
   both(clamp_in_place, [50, 10, 30], 100, &to) and to.stop == .done and to.gives[0] == 30
   both(clamp_in_place, [5, 10, 30], 100, &to) and to.stop == .done and to.gives[0] == 10
+  both(order_claim, [7, 10], 100, &to) and to.stop == .done and to.gives[0] == 7 and to.plain == 1
+  refuses(order_claim, [8, 10], 0)
+  refuses(order_claim, [0, 2], 0)
+  refuses(order_claim, [101, 200], 0)
 }
 
 // Random small functions with loops, rotations, branches, calls and memory match the reference at every budget.
