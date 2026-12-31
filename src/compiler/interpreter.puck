@@ -671,6 +671,77 @@ positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) ->
   }
 }
 
+// A span within the stack. A group may check several accesses together only if no address
+// can belong to another part of the address space.
+positional fn stack_part(r: &Run, at: u64, count: u64) -> &[u8]? {
+  if r.top > tables_at - buffers_at { return none }
+  let start = wrap(at - buffers_at)
+  let all = &r.buffers.memory[0..r.top] else { return none }
+  return part(all, start, count)
+}
+
+// Returns the number of complete bytes. On overflow the failing byte still has both of its stores to do.
+// Reads and writes are in PIR order, including where the rows overlap.
+positional discrete fn counted_marks(r: &Run, frame: &[u64], code: [Runcode.Code]) -> u32 {
+  let row = code[0..Runcode.mark_entries] else { return 0 }
+  let from = frame[row[0].a] else { return 0 }
+  let to = frame[row[3].a] else { return 0 }
+  let other = frame[row[8].a] else { return 0 }
+  let many = u32(row[0].many)
+  let bytes = r.stack_part(wrap(from + row[0].number), many) else { return 0 }
+  let totals = r.stack_part(wrap(to + row[3].number), 4u64 * many) else { return 0 }
+  let flags = r.stack_part(wrap(other + row[8].number), 4u64 * many) else { return 0 }
+  let yes = row[1].number
+  let no = row[6].number
+  for i in 0..many {
+    let x = bytes[i] else { return i }
+    let a = &totals[4u64 * i..][0..4] else { return i }
+    let b = &flags[4u64 * i..][0..4] else { return i }
+    let had = load(u32, a)
+    let more: u32 = if x == yes then 1 else 0
+    let sum: u32 = had + more else { return i }
+    store(u32, a, sum)
+    let seen = load(u32, b)
+    store(u32, b, seen | (if x != no then 1 else 0))
+  }
+  return many
+}
+
+// Each pair is a slot and the word to write there. Check both source words, the destination and the
+// arithmetic before the store. A failed turn starts over at its multiply. The original next runs for
+// the last turn, even if it ends only for want of steps.
+positional discrete fn scatters(r: &Run, frame: &[u64], code: [Runcode.Code]) -> bool {
+  let a = code[0..Runcode.scatter_entries] else { return false }
+  let j = &frame[a[0].a] else { return false }
+  let turns = &frame[a[8].to] else { return false }
+  let limit = frame[a[8].b] else { return false }
+  let begin = frame[a[1].a] else { return false }
+  let table = frame[a[2].a] else { return false }
+  let data = frame[a[5].a] else { return false }
+  let most = a[8].number & Runcode.bound_bits
+  let cost = a[0].rest
+  let source = r.module.data.used()
+  if length(source) > cells_at - tables_at { return false }
+  while true unbounded {
+    let twice: u64 = j * 2 else { return false }
+    let index: u64 = begin + twice else { return false }
+    let at = wrap(table + wrap(index * 8))
+    let pair = source[wrap(at - tables_at)..][0..16] else { return false }
+    let which = load(u64, pair)
+    let word = load(u64, pair[8..])
+    let there = wrap(data + wrap(which * 8))
+    let dest = r.stack_part(there, 8) else { return false }
+    store(u64, dest, word) else { return false }
+    wrap(j += 1)
+    let turn = wrap(turns + 1)
+    if j >= limit or turn == most { return true }
+    let left: u64 = r.left - cost else { return true }
+    turns = turn
+    r.left = left
+  }
+  return false
+}
+
 // Runs entries of the current call from [entry] on, whose straight run is paid for, and those of all that it calls and
 // goes back to, up to one that it leaves to [run]. Nothing of that one is done then, and the steps that nobody ran are
 // given back. Returns `false` if it cannot say where the run stands, which ends it.
@@ -1306,6 +1377,25 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         }
         call { break }
         leave { break }
+        erase {
+          let at = frame[one.a & mask]
+          let all = r.bytes(at, frame[one.b & mask]) else { break }
+          r.asked = at
+          Views.clear(of = all)
+          wrap(here += 1)
+        }
+        count_marks {
+          let done = r.counted_marks(frame, code[here..] else [])
+          here = wrap(here + done * Runcode.mark_entries)
+          if done != one.many { break }
+        }
+        scatter {
+          r.left = left
+          let ok = r.scatters(frame, code[here..] else [])
+          left = r.left
+          if not ok { break }
+          here = wrap(here + Runcode.scatter_entries - 1)
+        }
         load_row {
           if not r.reads_row(frame, &one, wrap(frame[one.a & mask] + one.number)) { break }
           wrap(here += 1)

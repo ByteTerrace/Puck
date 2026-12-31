@@ -6,6 +6,7 @@ import Arenas
 import Interpreter
 import Pir
 import PirText
+import Runcode
 import RunTrials
 import SplitMix64
 import Supplies
@@ -21,6 +22,9 @@ struct Ended {
   left: u64 = 0
   count: u64 = 0
   gives: [u128; 12]
+  look: u32 = 0
+  how: Runcode.How = .stays
+  many: u16 = 0
   entries: u64 = 0
   bytes: u64 = 0
   plain: u64 = 0
@@ -53,6 +57,10 @@ positional fn ran(
   to.left = r.left
   to.plain = r.plain
   let size_of_main = &r.sizes[0] else { return }
+  if let entry = &size_of_main.made.code[to.look] {
+    to.how = entry.how
+    to.many = entry.many
+  }
   to.entries = length(size_of_main.made.steps)
   to.bytes = to.entries * size(Runcode.Code)
   let gives = r.handed()
@@ -840,4 +848,110 @@ example {
     both(source, [base, a, b, c], 200, &to) and to.stop == .done
     both(source, [base, a, b, c], seed * 5 + 1, &to)
   }
+}
+
+// The second update can overflow after the first has committed. The last load observes both counters.
+const marked: [u8] = """
+module m
+fn @main(%p: u8, %q: u8, %initial: u32) -> (u64, u64) effect sim {
+  %bytes = stack 2
+  %a = stack 8
+  %b = stack 8
+  store %p, %bytes + 0
+  store %q, %bytes + 1
+  store %initial, %a + 4
+  %yes = const u8 7
+  %no = const u8 9
+  %one = const u32 1
+  %zero = const u32 0
+  %x0 = load u8, %bytes + 0
+  %eq0 = eq %x0, %yes
+  %more0 = select %eq0, %one, %zero
+  %had0 = load u32, %a + 0
+  %sum0 = add %had0, %more0
+  store %sum0, %a + 0
+  %ne0 = ne %x0, %no
+  %mark0 = select %ne0, %one, %zero
+  %seen0 = load u32, %b + 0
+  %new0 = or %seen0, %mark0
+  store %new0, %b + 0
+  %x1 = load u8, %bytes + 1
+  %eq1 = eq %x1, %yes
+  %more1 = select %eq1, %one, %zero
+  %had1 = load u32, %a + 4
+  %sum1 = add %had1, %more1
+  store %sum1, %a + 4
+  %ne1 = ne %x1, %no
+  %mark1 = select %ne1, %one, %zero
+  %seen1 = load u32, %b + 4
+  %new1 = or %seen1, %mark1
+  store %new1, %b + 4
+  %counts = load u64, %a + 0
+  %flags = load u64, %b + 0
+  return %counts, %flags
+}
+"""
+
+example {
+  let to = stack(Ended(look = 6))
+  both(marked, [7, 9, 3], 100, &to) and to.stop == .done and to.plain == 1
+  to.how == .count_marks and to.many == 2
+  to.gives[0] == 0x300000001 and to.gives[1] == 1
+  both(marked, [9, 7, 3], 100, &to) and to.stop == .done and to.plain == 1
+  to.gives[0] == 0x400000000 and to.gives[1] == 1 << 32
+  refuses(marked, [7, 7, greatest(u32)], 25)
+  both(marked, [7, 9, 3], 23, &to) and to.stop == .tired
+}
+
+// Each turn reads a slot and its value. The third pair writes the first slot again.
+const scattered: [u8] = """
+module m
+table @pairs u64 [1, 35, 0, 23, 1, 77, 4096, 13]
+fn @main(%count: u64, %begin: u64) -> (u64, u64, u64) effect sim {
+  %p = address @pairs
+  %out = stack 16
+  %zero = const u64 0
+  %one = const u64 1
+  %two = const u64 2
+  %end = loop bound 4 carry(%i: u64 = %zero) -> (u64) {
+    %twice = mul %i, %two
+    %index = add %begin, %twice
+    %pair = index %p, %index, 8
+    %slot = load u64, %pair + 0
+    %word = load u64, %pair + 8
+    %dest = index %out, %slot, 8
+    store %word, %dest + 0
+    %next = add %i, %one
+    %more = lt %next, %count
+    next %next while %more
+  }
+  %a = load u64, %out + 0
+  %b = load u64, %out + 8
+  return %a, %b, %end
+}
+"""
+
+example {
+  let to = stack(Ended(look = 2))
+  both(scattered, [3, 0], 100, &to) and to.stop == .done and to.plain == 1
+  to.how == .scatter and to.gives[0] == 23 and to.gives[1] == 77 and to.gives[2] == 3
+  both(scattered, [4, 0], 100, &to) and to.stop == .astray and to.step == 12
+  both(scattered, [2, 7], 100, &to) and to.stop == .astray and to.step == 10
+  for left in stack([5u64, 6, 15, 16, 17, 25, 26, 35, 36, 38, 39]) { both(scattered, [3, 0], left, &to) }
+}
+
+// A short erase clears nothing.
+const erased: [u8] = """
+module m
+fn @main(%p: ptr, %n: u64) -> (u64) effect node {
+  erase %p, %n
+  %x = load u64, %p + 0
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  gives(erased, [base, memory_bytes], 0)
+  both(erased, [base, memory_bytes + 1], 100, &to) and to.stop == .astray and to.step == 0
 }

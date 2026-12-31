@@ -150,6 +150,9 @@ export enum How: u8 {
   /// of 1.
   buffer = 99
   other = 100           /// Less frequent and 128-bit operations, selected by [Other] in [Code.each].
+  erase = 101           /// Clears the bytes at `x`, as many as `y`.
+  count_marks = 102     /// A row of [Code.many] bytes, with [mark_entries] entries each.
+  scatter = 103         /// Turns of [scatter_entries] entries reading index and word pairs.
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -353,6 +356,7 @@ export positional fn make(m: &Maker, b: &Pir.Body, about: &About, to: &Function,
   let pool_total = m.frame_pool.count
   let max_slot: u32 = copy_at + pool_total else { return false }
   if not m.leads(copy_at, words, max_slot) { return false }
+  m.groups(&b, copy_at)
   let need: u32 = m.codes.count + 1 else { return false }
   let code_cap = Bits.ceil_power_of_two(x = need)
   if code_cap == 0 { return false }
@@ -769,6 +773,12 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
     }
   }
   if op == .keep_stores or lies_there(&b, step) != none { return }
+  if op == .erase {
+    let a = m.in_frame(m.places[(reads[0] else nowhere)] else nowhere, &from)
+    let b_at = m.in_frame(m.places[(reads[1] else nowhere)] else nowhere, &from)
+    m.put(k, Code(how = .erase, a = a, b = b_at), &from)
+    return
+  }
   let is_put = if op == .branch or op.within(.yield, .leave) or op == .loop or op == .switch or op == .call
       then m.puts_way(&b, &about, step, k, &from)
       else if op.within(.vector, .index) then m.puts_reach(&b, &about, step, k, &from)
@@ -1796,6 +1806,9 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   let how = code.how
   if how == .stays or how == .copy or how == .jump or how == .call or how == .leave { return true }
   if how == .move_const or how == .loop or how == .next_always { return code.to < words }
+  if how == .erase { return code.a < words and code.b < words }
+  // Only [groups] may issue these, after the slots of all their entries have been checked.
+  if how == .count_marks or how == .scatter { return false }
   if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
   if how == .load_row {
     let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
@@ -1851,4 +1864,158 @@ positional fn checks_other(code: &Code, words: u32) -> bool {
     }
     else { return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.to < words - 1 }
   }
+}
+
+// A group uses only slots checked by [leads]. Its first entry changes, but the rest stay where they
+// were. The reference can enter there after a short budget or after the group declined a later lane.
+positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
+  let code = m.codes.used()
+  var behind: u64 = 0
+  for at in 0..length(code) {
+    if at < behind { continue }
+    let how = code[at].how
+    if how == .load_1 {
+      m.groups_marks(&b, at, copy_at)
+      behind = at + u64(code[at].many) * mark_entries
+    } else if how == .multiply_fits {
+      m.groups_scatter(&b, at, copy_at)
+    }
+  }
+}
+
+// A frame constant after the slot numbers are settled.
+positional fn literal(m: &Maker, slot: u32, copy_at: u32) -> u64? {
+  if slot < copy_at { return none }
+  return m.frame_pool.used()[slot - copy_at] else none
+}
+
+// A temporary whose slot need never be written. A cast or an extract can keep the slot alive behind
+// the last direct reader, and a result made in a carried slot can overwrite an input of the group.
+positional fn private_at(m: &Maker, b: &Pir.Body, at: u64, end: u32) -> bool {
+  let place = m.steps.used()[at] else { return false }
+  let step = b.steps[place.own] else { return false }
+  if step.results.count != 1 { return false }
+  let seat = m.seat_of(step.results.at)
+  return seat.origin == step.results.at and seat.last <= end and seat.wanted == 0
+}
+
+/// Entries per byte of a row of marks. A byte adds one to a counter on equality and sets a bit in a second row on
+/// inequality. The two comparisons need not be with the same number.
+export const mark_entries: u32 = 11
+
+positional fn groups_marks(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
+  let codes = m.codes.used()
+  let row = codes[at..][0..mark_entries] else { return }
+  let head = &row[0]
+  let x = head.a
+  let y = row[3].a
+  let z = row[8].a
+  var many: u16 = 0
+  while many < greatest(u16) bound greatest(u16) {
+    let i = at + u64(many) * mark_entries
+    let a = codes[i..][0..mark_entries] else { break }
+    if a[0].how != .load_1
+        or a[0].a != x
+        or a[0].number != wrap(head.number + many)
+        or a[1].how != .equal_imm
+        or a[1].a != a[0].to
+        or a[1].number != row[1].number
+        or a[2].how != .select
+        or a[2].a != a[1].to
+        or m.literal(a[2].b, copy_at) != 1
+        or m.literal(a[2].c, copy_at) != 0
+        or a[3].how != .load_4
+        or a[3].a != y
+        or a[3].number != wrap(row[3].number + 4u64 * many)
+        or a[4].how != .add_low
+        or a[4].a != a[3].to
+        or a[4].b != a[2].to
+        or a[4].c != 0
+        or a[4].number != greatest(u32)
+        or a[5].how != .store_4
+        or a[5].a != a[4].to
+        or a[5].b != y
+        or a[5].number != a[3].number
+        or a[6].how != .unequal_imm
+        or a[6].a != a[0].to
+        or a[6].number != row[6].number
+        or a[7].how != .select
+        or a[7].a != a[6].to
+        or a[7].b != a[2].b
+        or a[7].c != a[2].c
+        or a[8].how != .load_4
+        or a[8].a != z
+        or a[8].number != wrap(row[8].number + 4u64 * many)
+        or a[9].how != .bits_or
+        or a[9].a != a[8].to
+        or a[9].b != a[7].to
+        or a[10].how != .store_4
+        or a[10].a != a[9].to
+        or a[10].b != z
+        or a[10].number != a[8].number {
+      break
+    }
+    let end = m.steps.used()[i + mark_entries - 1] else { break }
+    var keeps = false
+    for n in 0..mark_entries {
+      if a[n].how == .store_4 { continue }
+      let to = a[n].to
+      if to == x or to == y or to == z or not m.private_at(&b, i + n, end.own) { keeps = true break }
+    }
+    if keeps { break }
+    many += 1
+  }
+  if many == 0 { return }
+  head.how = .count_marks
+  head.many = many
+}
+
+/// A turn reading a pair of words and writing the second at the index given by the first. The last entry is the
+/// original test for another turn.
+export const scatter_entries: u32 = 9
+
+positional fn groups_scatter(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
+  let a = m.codes.used()[at..][0..scatter_entries] else { return }
+  let head = &a[0]
+  let next = &a[8]
+  let j = head.a
+  if next.how != .next_less
+      or next.c != at
+      or next.many != 0
+      or next.a != j
+      or a[7].how != .add_fits
+      or a[7].a != j
+      or a[7].to != j
+      or m.literal(a[7].b, copy_at) != 1
+      or m.literal(head.b, copy_at) != 2
+      or a[1].how != .add_fits
+      or a[1].b != head.to
+      or a[2].how != .index
+      or a[2].b != a[1].to
+      or a[2].number != 8
+      or a[3].how != .load_8
+      or a[3].a != a[2].to
+      or a[3].number != 0
+      or a[4].how != .load_8
+      or a[4].a != a[2].to
+      or a[4].number != 8
+      or a[5].how != .index
+      or a[5].b != a[3].to
+      or a[5].number != 8
+      or a[6].how != .store_8
+      or a[6].a != a[4].to
+      or a[6].b != a[5].to
+      or a[6].number != 0 {
+    return
+  }
+  let end = m.steps.used()[at + 6] else { return }
+  for slot in stack([a[1].a, a[2].a, a[5].a, next.b]) {
+    if slot == j or slot == next.to { return }
+    for n in 0..6 { if a[n].to == slot { return } }
+  }
+  for n in 0..6 {
+    if a[n].to == j or a[n].to == next.to or not m.private_at(&b, at + n, end.own) { return }
+  }
+  if j == next.to or head.rest == 0 { return }
+  head.how = .scatter
 }
