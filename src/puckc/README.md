@@ -398,23 +398,28 @@ alone, and `reached_bytes` those with all that it calls. The `isa` field identif
 
 ### The machines that measure
 
-| | Steam Deck OLED | Steam Machine | Surface Laptop 5 |
-|---|---|---|---|
-| Says of itself | Galileo, family 23, model 145 | Fremont, family 25, model 124 | i7-1255U, family 6, model 154 |
-| Measures | Zen 2, ISA 1 | Zen 4, both ISAs | nothing |
-| Fast cores | 4 of Zen 2, up to 3.5 GHz | 2 of Zen 4, up to 4.8 GHz | 2 performance cores, up to 4.7 GHz |
-| Their threads | 0 to 7, in pairs 0-1, 2-3, 4-5, 6-7 | 0 and 6, 4 and 10 | 0 and 1, 2 and 3 |
-| Slow cores | none | 4 of Zen 4c, 3.54 GHz as measured | 8 efficient cores, up to 3.5 GHz |
-| Their threads | | 1 and 7, 2 and 8, 3 and 9, 5 and 11 | 4 to 11 |
-| Clock without boost | 2.8 GHz | 3.2 GHz | |
-| Power | 4 to 15 W for the whole chip | 30 W for the processor | 15 W, up to 55 W |
-| Last cache | 4 MB | 16 MB | 12 MB |
+| | Steam Deck OLED | Steam Machine | Desktop PC | Surface Laptop 5 |
+|---|---|---|---|---|
+| Says of itself | Galileo, family 23, model 145 | Fremont, family 25, model 124 | Ryzen 7 7800X3D, family 25, model 97 | i7-1255U, family 6, model 154 |
+| Stands for | most players | most players | the high end of players, and the authors | nobody |
+| Measures | Zen 2, ISA 1 | Zen 4, both ISAs | Zen 4, both ISAs, and what an author waits on | nothing |
+| Fast cores | 4 of Zen 2, up to 3.5 GHz | 2 of Zen 4, up to 4.8 GHz | 8 of Zen 4 | 2 performance cores, up to 4.7 GHz |
+| Their threads | 0 to 7, in pairs 0-1, 2-3, 4-5, 6-7 | 0 and 6, 4 and 10 | 16 | 0 and 1, 2 and 3 |
+| Slow cores | none | 4 of Zen 4c, 3.54 GHz as measured | none | 8 efficient cores, up to 3.5 GHz |
+| Their threads | | 1 and 7, 2 and 8, 3 and 9, 5 and 11 | | 4 to 11 |
+| Clock without boost | 2.8 GHz | 3.2 GHz | 4.2 GHz | |
+| Power | 4 to 15 W for the whole chip | 30 W for the processor | | 15 W, up to 55 W |
+| Last cache | 4 MB | 16 MB | 96 MB | 12 MB |
 
 Linux gives one highest clock for all threads of the Steam Machine. There only `acpi_cppc/highest_perf` tells the kinds
 apart: 196 for Zen 4 and 144 for Zen 4c. Clocks, power and kinds are those of [Valve](https://www.steamdeck.com/en/tech/deck),
 of [a review of the Steam Machine](https://www.club386.com/steam-machine-review/) and of
 [Intel](https://www.intel.com/content/www/us/en/products/sku/226259/intel-core-i71255u-processor-12m-cache-up-to-4-70-ghz/specifications.html).
 Threads and caches are what each system says.
+
+All of the first three are targets, and a timing from any of them counts. The desktop PC has a GeForce RTX 4070 and 32 GB, and is the one an author sits at: how
+long a build, a check or the editor takes is measured there, with all its threads and with one. A timing of one core
+names the thread. None is taken while something else works the machine.
 
 ## Where the time goes
 

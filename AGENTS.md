@@ -61,9 +61,10 @@ Whatever is started has an end: a count, a time limit, or a look at it before th
 For replay and authority transfer, the same build, seed and tick inputs give identical simulation
 state across machines. Keep clocks, ambient randomness and floats out of simulation.
 Presentation can use floats and vary by device.
-Players have Zen 2. Development targets hardware closer to Zen 4. Support
-[both](spec/abi.md#1-the-puck-abi), use what each has where the code gets better,
-and set performance thresholds by those two alone.
+Players have a Steam Deck (Zen 2), a Steam Machine (Zen 4) or, at the high end, a desktop PC (Zen 4 with a card of its own).
+Authors work on such a desktop PC. All three are targets: support [both processors](spec/abi.md#1-the-puck-abi), use what each
+has where the code gets better, and set performance thresholds by these three alone: for what a player runs by all
+three, and for what an author waits on (a build, a check, the editor) by the desktop PC.
 There is no compatibility requirement. Replace a poor abstraction, migrate its callers and data
 together, and remove the old path. Leave no alias and no word about how it was.
 Hashes, keys and save formats may change between builds. Within a build, digests agree across machines.
@@ -84,8 +85,9 @@ Use only its [Tests](.claude/skills/puck-vnext/SKILL.md#tests) section to choose
 Tools are commands of `puckc`. Where it is slow or wrong, that is a find: report it, use what works until it is mended,
 and leave no script beside it unsaid.
 Tests stand beside the code. Each unrelated fault gets its own commit with a case.
-Timings come from the Steam Deck (Zen 2) and the Steam Machine (Zen 4), on one
-[named core](src/puckc/README.md#the-machines-that-measure), not from a busy machine or a development PC.
+Timings come from the [three machines that measure](src/puckc/README.md#the-machines-that-measure): the Steam Deck, the
+Steam Machine and the desktop PC. A timing of one core names the core, one of a whole build names how many it had,
+and none comes from a busy machine.
 Wrong results come first, then what passes in silence, then right programs that are refused, then wrong words.
 Land what is finished, together, after one full run that you have read.
 A wrong result does not ride along, and neither does a check that a change makes give up.
