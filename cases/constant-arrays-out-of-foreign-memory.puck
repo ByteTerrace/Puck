@@ -20,7 +20,7 @@ const ended: [u8; 4] = { gone()[0..4] else stack([u8; 4]) }
 // says A004 "it reaches memory that is not there"
 const nowhere: [u8; 4] = { view_from_pointer(&[u8], ptr(4096), 4) }
 
-// says A004 "it reaches memory that is not there"
+// says A004 "the view that it gives reaches past the end of its buffer or table"
 const too_long: [u8; 400] = {
   let to = stack([u8; 4])
   view_from_pointer(&[u8], address(to), 400)
