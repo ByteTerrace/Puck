@@ -1552,3 +1552,48 @@ example {
   gives(nearest_root, [greatest(u128)], greatest(i64))
   gives(nearest_root, [1 << 100], 1 << 50)
 }
+
+const constant_pair: [u8] = """
+module m
+fn @main(%x: u64, %yes: bool) -> (u64, u64) effect pure {
+  %a = const u64 33
+  %b = const u64 55
+  %s, %t = if %yes -> (u64, u64) {
+    yield %a, %x
+  } else {
+    yield %x, %b
+  }
+  return %s, %t
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(constant_pair, [3, 1], 100, &to) and to.plain == 1 and to.gives[0] == 33 and to.gives[1] == 3
+  both(constant_pair, [3, 0], 100, &to) and to.plain == 1 and to.gives[0] == 3 and to.gives[1] == 55
+  for left in 0..6 { both(constant_pair, [3, 1], left, &to) }
+}
+
+// Reading s after making v forces one word to cross the back edge.
+const crossing: [u8] = """
+module m
+fn @main(%x: u64, %stop: u64, %go: bool) -> (u64) effect sim {
+  %p = stack 8
+  %one = const u64 1
+  %r = loop bound 3 carry(%s: u64 = %x) -> (u64) {
+    %v = add.wrap %s, %one
+    store %s, %p + 0
+"""
+
+example {
+  let to = stack(Ended(look = 4))
+  for tail in stack(["    next %v while %go", "    %more = lt %s, %stop\n    next %v while %more", "    next %v"]) {
+    let source = stack(Texts.Writer(to = stack([u8; 512])))
+    source.write(crossing)
+    source.write("\n")
+    source.write(tail)
+    source.write("\n  }\n  return %r\n}\n")
+    both(source.shortened(), [1, 3, 1], 100, &to) and to.stop == .done and to.plain == 1
+    to.gives[0] == 4 and to.many == 1
+  }
+}

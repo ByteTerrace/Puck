@@ -7,14 +7,14 @@
 /// the lower one first, and a vector as many as its lanes do. A number that can lie below zero is there with its sign
 /// in all bits above its own, and any other with zeros ([word_of]). So a number that only gets a wider type stays as it
 /// lies, and a step that gives what its operand is, as `prove` does, has the slot of that and no result to write.
-/// Constants folded into immediates or read only by copies stay in [Function.pool] without being copied on each call;
-/// only the [Function.copied] words at the start of [Function.pool] are copied into the end of the frame.
+/// Constants used only as immediates, arguments or return values stay in [Function.pool]. Each call copies the first
+/// [Function.copied] pool words into its frame. That includes every constant a loop carries or a vector takes.
 ///
 /// **Entries.** Steps that need no code have no entry: the one behind them counts them ([Function.steps]). Several
-/// steps can be one entry, as an index with the load behind it. Such an entry asks all before it writes anything, so
-/// that the loop can stop in front of it as if none of its steps had run. A step for which there is no entry of its own
-/// has one with [How.stays], in front of which the loop stops. Every slot index and jump target is checked once in
-/// [make], so the loop indexes its frame without per-step bounds checks.
+/// steps can be one entry, as an index with the load behind it. Check before writing, or commit a whole prefix and
+/// leave the first failing step for the reference. A step for which there is no entry of its own has one with
+/// [How.stays], in front of which the loop stops. Every slot index and jump target is checked once in [make], so the
+/// loop indexes its frame without per-step bounds checks.
 ///
 /// **What it costs.** The steps up to the next one that leads elsewhere run all or, where one stops the run, not to the
 /// end. So the loop pays for them at once where they begin ([Code.rest]).
@@ -296,7 +296,7 @@ export struct Maker {
   pairs: Lists.List(Pair)
   steps: Lists.List(Place)
   frame_pool: Lists.List(u64)  // Constants that an entry reads from the frame.
-  ro_pool: Lists.List(u64)     // Constants folded into immediates or read only by copies and the reference.
+  ro_pool: Lists.List(u64)     // Constants for immediates, calls, returns and the reference.
   seats: &[Seat]               // By value.
   written: Lists.List(u32)     // By slot the last of the [turns] in which a pair writes it.
   turns: u32
@@ -705,7 +705,9 @@ positional fn wide_constant(m: &Maker, number: u128, from: &Memory.Source) -> u3
 // Puts a pair behind the others, but for one that copies a word onto itself.
 positional fn pair(m: &Maker, from_slot: u32, to: u32, from: &Memory.Source) {
   if from_slot == to { return }
-  if not Growable.push(to = &m.pairs, item = Pair(from = from_slot, to = to), from = &from) { m.is_short = true }
+  // All transfers within a function use just the frame, including constant lanes.
+  let slot = m.in_frame(from_slot, &from)
+  if not Growable.push(to = &m.pairs, item = Pair(from = slot, to = to), from = &from) { m.is_short = true }
 }
 
 // Puts the pairs that give the values [to] what the values [values] are, as if all were copied at once: a word that a
@@ -1639,15 +1641,19 @@ positional fn puts_way(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k
   if op == .yield {
     let owner = b.steps[(m.side_of(k) else nowhere)] else { return false }
     let after = Pir.after(of = &b, at = m.side_of(k) else nowhere)
+    if length(reads) == 1 {
+      if let val = m.ro_value(raw_x) {
+        let to = m.places[owner.results.at] else { return false }
+        m.put(k, Code(how = .move_const, to = to, number = val, c = after), &from)
+        m.ends_run(k)
+        return true
+      }
+    }
     if not m.hands(&b, reads, owner.results.at, &from) { return false }
     let count: u16 = m.pairs.count - first else { return false }
     if count == 1 {
       let one = m.pairs.pop() else Pair()
-      if let val = m.ro_value(one.from) {
-        m.put(k, Code(how = .move_const, to = one.to, number = val, c = after), &from)
-      } else {
-        m.put(k, Code(how = .move, to = one.to, a = one.from, c = after), &from)
-      }
+      m.put(k, Code(how = .move, to = one.to, a = one.from, c = after), &from)
     } else {
       m.put(k, Code(how = .jump, many = count, to = after, number = first), &from)
     }
@@ -1850,7 +1856,7 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
       if first > pair_count or u64(code.many) > pair_count - first { return false }
       for w in 0..code.many {
         let one = pairs[wrap(first + w)] else { return false }
-        if one.from >= max_slot or one.to >= words { return false }
+        if one.from >= words or one.to >= words { return false }
       }
     } else if how == .call or how == .leave {
       let first = code.number & greatest(u32)
