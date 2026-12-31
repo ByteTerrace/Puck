@@ -413,7 +413,8 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
   return run_program_told(path = path, arguments = arguments, to = to, started = null)
 }
 
-/// The same, and writes the number of the program to [started] once it runs.
+/// The same, and writes the number of the program to [started] once it runs, unless that is null: another thread can
+/// then call [ask_end], or [end_started] at any time until this function returns. Before the call [started] holds 0.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
 }
@@ -429,6 +430,7 @@ export struct Cost {
 /// not as a process of a system, and gets back its exit code alone, with no count of its time or memory.
 export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, cost: &Cost) -> u32? {
   cost = Cost()
+  if started != null and atomic_add(u32, started, 0) == unwanted { return none }
   let code = run_program_at(path = path, arguments = address(arguments), count = length(arguments), started = started)
   return code else none
 }
@@ -444,6 +446,18 @@ export fn ask_end(process: u32) -> bool { return end_of(process = process, hard 
 
 /// Ends it at once.
 export fn end_process(process: u32) { let _ = end_of(process = process, hard = 1) }
+
+// What [end_started] leaves in place of the number of a program. No program has it, and `system.js` knows it.
+const unwanted: u32 = greatest(u32)
+
+/// Ends the program that [run_program_told] or [run_program_costed] runs with this [started], at once. If it has not
+/// started, it does not, or it is ended as it starts. So it can be called as soon as another thread is to make that
+/// call, and again until that returns, but not after.
+export fn end_started(started: ptr) {
+  let process = atomic_exchange(u32, started, unwanted)
+  // The page ends what runs, whatever the number, so it is not asked where nothing was started.
+  if process != 0 and process != unwanted { end_process(process = process) }
+}
 
 /// The program lies where the page puts it.
 export fn own_path(to: &[u8; path_room]) -> [u8]? {

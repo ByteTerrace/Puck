@@ -75,6 +75,7 @@ export struct Order {
   target: Targets.Which = .x64
   windows: bool = true           /// Which system starts a program.
   window: bool = false           /// Whether that has windows of its own and no console.
+  returns: bool = false          /// Whether it returns to who started it, as an application of UEFI does.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports.
   shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
@@ -544,7 +545,9 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, order.returns, h.is_polished, order.crew, &by) {
+    return refuse(&h, no_memory)
+  }
   h.pressed = true
   h.press.who = h.who
   Traces.phase(order.crew.trace, "structs and jumps")
@@ -583,7 +586,9 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
-  if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, order.returns, h.is_polished, order.crew, &by) {
+    return refuse(&h, no_memory)
+  }
   h.pressed = true
   h.press.is_guarded = is_guarded(order)
   Traces.phase(order.crew.trace, "structs and jumps")
@@ -837,14 +842,14 @@ positional fn begins(order: Order) -> [u8] { return if order.examples then runne
 
 // Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
 positional fn deepens(order: Order) -> bool {
-  return not order.windows and Targets.row(order.target).way != .module
+  return not order.windows and not order.returns and Targets.row(order.target).way != .module
 }
 
 // Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64 and
 // the web have none.
 positional fn may_hear(order: Order) -> bool {
   let row = Targets.row(order.target)
-  if order.examples or order.workloads or order.is_library or order.runs_here { return false }
+  if order.examples or order.workloads or order.is_library or order.runs_here or order.returns { return false }
   return row.way != .module and row.chip == .x64
 }
 

@@ -1,0 +1,158 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The game as a world: what the player does goes in, and a frame and a tic of sound come out, 35 times a second. The
+/// data file of the game is given at the start as `wad`, one that changes it as `pwad`, its settings as `config`, and
+/// `words` are those of the command line, such as `-warp 1 3 -skill 4`. Letters go to other machines that play the same
+/// game.
+module Doom
+import Datagrams
+import Farewells
+import Games
+import Mixers
+import Pictures
+import PlayerDevices
+import Programs
+import Wads
+input player: PlayerDevices.State
+input received: Datagrams.Batch
+input wad: [u8]
+input pwad: [u8]
+input config: [u8]
+input words: [u8]
+
+export state {
+  points: [u8; Pictures.frame_bytes]
+  colors: [u32; 256]
+  game: Games.Game
+  program: Programs.Program
+  shelf: Programs.Shelf
+  mouse: bool = false  // Whether the player steers with the mouse, so that no pointer is to be seen.
+  over: bool = false
+  datagrams: Datagrams.Batch
+  demo: [u8; Programs.demo_bytes]  // The last one that was recorded.
+  states: [u8; Programs.trace_bytes]  // What [Traces] says of a demo.
+  mixer: Mixers.Mixer
+  sound: [i16x2; Mixers.tick]
+  parting: [u8; Farewells.most]  // What is left on the terminal at the end.
+}
+
+tick {
+  Programs.turn(
+    &program,
+    &shelf,
+    &game,
+    wad,
+    pwad,
+    config,
+    words,
+    player,
+    received,
+    &datagrams,
+    &points,
+    &colors,
+    &states,
+  )
+  if program.works and not program.wish.is_timed {
+    let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
+    Mixers.turn(
+      &mixer,
+      &game,
+      &files,
+      not program.wish.no_music,
+      not program.wish.no_noises,
+      program.wish.new_chip,
+      &sound,
+    )
+  }
+  Programs.give_demo(&program, &game, &demo)
+  mouse = Programs.steers(&program, &game)
+  over = Programs.is_over(&program, &game)
+  if over {
+    let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
+    Programs.say_farewell(&program, &files, words, &parting)
+  }
+}
+
+// The color of the point of the frame in this column and row, as light, so that two can be mixed.
+fn light_at(color: u32) -> float32x3 {
+  let r = color & 255
+  let g = (color >> 8) & 255
+  let b = (color >> 16) & 255
+  let c: float32x3 = 0.00392156862 * (float32(r), float32(g), float32(b))
+  return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
+}
+
+// The whole number at or below [x].
+fn down(x: float32) -> float32 {
+  let whole: i32 = sat(floor(x))
+  return float32(clamp(whole, -65536, 65536))
+}
+
+// The part of a point of the window from [at] on, as wide as [width] points of the frame, that lies in the point of the
+// frame which has its end. The rest lies in the one before.
+fn part_of(at: float32, width: float32) -> float32 {
+  let last = down(x = at + width)
+  return if last <= at then 1 else min((at + width - last) / width, 1)
+}
+
+// The number of a point of the frame of [most] in a row or a column.
+fn place_of(at: float32, most: i32 in 1..=320) -> i32 in 0..320 {
+  let whole: i32 = sat(floor(at))
+  return clamp(whole, 0, most - 1)
+}
+
+// The screens of the time showed the 200 rows of the frame as high as 240, so a row is a fifth higher than a column is
+// wide. The frame is as large as a whole number of points for each column allows, unless that leaves much of the window
+// unused. Where a point of the window has parts of several of the frame, it has something of each of them.
+pass picture: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let p = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
+    ((p, 0, 1), (p * 0.5 + 0.5) * screen_size)
+  }
+  fragment(at: float32x2) -> color0 {
+    let fits = min(screen_size.x / 320, screen_size.y / 240)
+    let whole = down(x = fits)
+    let scale = max(if whole < fits * 0.85 then fits else whole, 0.01)
+    let from_x = down(x = (screen_size.x - 320 * scale) * 0.5)
+    let from_y = down(x = (screen_size.y - 240 * scale) * 0.5)
+    // The upper left corner of this point in the frame, and how much of the frame it covers.
+    let wide = 1 / scale
+    let tall = 0.833333333 / scale
+    let x = (at.x - 0.5 - from_x) * wide
+    let y = (at.y - 0.5 - from_y) * tall
+    if x + wide * 0.5 < 0 or x + wide * 0.5 >= 320 or y + tall * 0.5 < 0 or y + tall * 0.5 >= 200 { discard }
+    let left = place_of(at = x, most = 320)
+    let right = place_of(at = x + wide * 0.999, most = 320)
+    let top = place_of(at = y, most = 200)
+    let bottom = place_of(at = y + tall * 0.999, most = 200)
+    let across = part_of(at = x, width = wide)
+    let along = part_of(at = y, width = tall)
+    let a = light_at(color = latest(colors[latest(points[clamp(top, 0, 199) * 320 + left])]))
+    let b = light_at(color = latest(colors[latest(points[clamp(top, 0, 199) * 320 + right])]))
+    let c = light_at(color = latest(colors[latest(points[clamp(bottom, 0, 199) * 320 + left])]))
+    let d = light_at(color = latest(colors[latest(points[clamp(bottom, 0, 199) * 320 + right])]))
+    let upper: float32x3 = a * (1 - across) + b * across
+    let lower: float32x3 = c * (1 - across) + d * across
+    (upper * (1 - along) + lower * along, 1)
+  }
+  draw 3
+}
+
+world doom {
+  rate 35
+  seat player
+  seat received
+  data wad
+  data pwad
+  data config
+  data words
+  Doom(player = player, received = received, wad = wad, pwad = pwad, config = config, words = words)
+  export sound = Doom.sound
+  export datagrams = Doom.datagrams
+  export demo = Doom.demo
+  export states = Doom.states
+  export mouse = Doom.mouse
+  export over = Doom.over
+  export parting = Doom.parting
+  budget { cpu 64 MiB, gpu 4 MiB }
+}

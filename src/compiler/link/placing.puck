@@ -495,7 +495,8 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
     let one = p.order[k] else { break }
     let from = wrap(u32(k))
     let own = if one.row == 0 then Pir.Function() else (m.functions.get(one.row - 1) else Pir.Function())
-    var unknown: u64 = if one.points then Linked.foreign_stack else 0
+    let outer = if l.goal.returns then Linked.firmware_call_stack else Linked.foreign_stack
+    var unknown: u64 = if one.points then outer else 0
     for x in one.fixups {
       if x.sort == .function {
         let to = if x.called then Linked.entry(&p.at, x.symbol) else 0
@@ -516,7 +517,7 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
       if outside {
         l.room.push(&calls, Depths.Call(from = from, symbol = x.symbol))
       } else {
-        unknown = Linked.foreign_stack
+        unknown = outer
       }
     }
     frames[k] = Depths.Frame(bytes = one.frame, unknown = unknown, depth = own.depth, is_counted = own.counted)

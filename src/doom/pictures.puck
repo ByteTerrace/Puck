@@ -1,0 +1,71 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Draws the pictures of the data files as they are: patches, which stand in columns of posts with nothing between, and
+/// flats and whole screens. A frame has 320 by 200 points of one byte, a number in the palette.
+module Pictures
+import Wads
+
+export const wide: i32 = 320
+export const tall: i32 = 200
+/// The bytes of a frame. Behind its points it has room, so that every number of 16 bits is a place in it.
+export const frame_bytes: u32 = 65536
+
+/// How wide the patch [patch] is.
+export positional fn width_of(patch: [u8]) -> i32 in -32768..=32767 { return Wads.i16_at(patch, 0) }
+export positional fn height_of(patch: [u8]) -> i32 in -32768..=32767 { return Wads.i16_at(patch, 2) }
+export positional fn left_of(patch: [u8]) -> i32 in -32768..=32767 { return Wads.i16_at(patch, 4) }
+export positional fn top_of(patch: [u8]) -> i32 in -32768..=32767 { return Wads.i16_at(patch, 6) }
+
+/// The posts of the column [nth] of [patch]: for each its place from above, its length, a byte, its points and a byte,
+/// and 255 behind the last.
+export positional fn column(patch: [u8], nth: i32) -> [u8] {
+  let n = u32(nth) else { return "" }
+  return patch[u64(Wads.u32_at(patch, 8 + u64(n) * 4))..] else ""
+}
+
+/// Draws [patch] with its own middle at `(x, y)`.
+export positional fn draw(to: &[u8; frame_bytes], x: i32, y: i32, patch: [u8]) { paint(&to, x, y, patch, false) }
+/// The same, seen in a mirror.
+export positional fn draw_flipped(to: &[u8; frame_bytes], x: i32, y: i32, patch: [u8]) { paint(&to, x, y, patch, true) }
+
+positional fn paint(to: &[u8; frame_bytes], x: i32, y: i32, patch: [u8], flipped: bool) {
+  let width = clamp(width_of(patch), 0, 4096)
+  let left: i32 = wrap(x - left_of(patch))
+  let top: i32 = wrap(y - top_of(patch))
+  for i in 0..width {
+    let at: i32 = wrap(left + i)
+    if at < 0 or at >= wide { continue }
+    var posts = column(patch, if flipped then width - 1 - i else i)
+    for turn in 0..256 {
+      let from = posts[0] else { break }
+      if from == 255 { break }
+      let count = posts[1] else { break }
+      for k in 0..count {
+        let row: i32 = wrap(top + from + k)
+        if row < 0 or row >= tall { continue }
+        to[row * wide + at] = posts[u32(k) + 3] else { break }
+      }
+      posts = posts[u32(count) + 4..] else { break }
+    }
+  }
+}
+
+/// Draws the lump called [name] with its middle at `(x, y)`.
+export positional fn draw_named(to: &[u8; frame_bytes], of: &Wads.Files, x: i32, y: i32, name: [u8]) {
+  draw(&to, x, y, Wads.lump_named(&of, name))
+}
+
+/// Fills the rows [from] to [until] with the flat [flat], which repeats every 64 points.
+export positional fn tile(to: &[u8; frame_bytes], flat: [u8], from: u32, until: u32 in 0..=200) {
+  let points = flat[0..4096] else { return }
+  for y in from..until { for x in 0..320 { to[y * 320 + x] = points[(y & 63) * 64 + (x & 63)] } }
+}
+
+example {
+  // One column wide, with a post of two points one below the top.
+  let patch: [u8] = "\u{1}\0\u{4}\0\0\0\0\0\u{C}\0\0\0\u{1}\u{2}\0ab\0\u{7F}"
+  let to = stack([u8; frame_bytes])
+  width_of(patch) == 1 and height_of(patch) == 4
+  draw(&to, 5, 3, patch)
+  to[3 * 320 + 5] == 0 and to[4 * 320 + 5] == 'a' and to[5 * 320 + 5] == 'b' and to[6 * 320 + 5] == 0
+}

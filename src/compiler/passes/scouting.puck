@@ -64,6 +64,10 @@ export struct Callee {
   calls: u32 = 0               /// How many calls of it there are.
   has_loops: bool = false
   has_calls: bool = false
+  /// Whether it holds a `split`, which only `sim` and `present` may (PIR08), so it goes into no function of `node`. Of
+  /// all that the last check binds to an effect it is the one that a caller with a wider effect may not do. What else a
+  /// caller may not do binds cards, and nothing goes into a function of one.
+  splits: bool = false
   /// How many regions of its code stand in each other, the whole function among them.
   nests: u32 = 0
   /// Whether it goes into each caller although rare ways make it long: its common way is short and calls nothing, and

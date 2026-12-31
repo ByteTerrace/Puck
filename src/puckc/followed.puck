@@ -326,7 +326,7 @@ fn live(given: ptr) -> u32 {
 positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
   // `run` waits for its host, which saves and ends by itself where `run` is gone. It gets the time for that.
   let was_done = atomic_add(u32, address(c.done), 0) != 0
-  if not was_done { Os.end_process(process = atomic_add(u32, address(c.process), 0)) }
+  if not was_done { Os.end_started(started = address(c.process)) }
   if root != "" and not (was_done and c.code == 0) {
     let process = host(&m, root)
     for _ in 0..500 {

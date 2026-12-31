@@ -1999,6 +1999,25 @@ example {
   }
 }
 
+// Keys as they are and a `number` that does nothing else, the form that loops in lanes can take. The keys rise, or stay
+// level, in runs of [run] that [shift] moves, so a run ends at any place of a step of the lanes and of a block.
+property(n: u32 in 0..=200, run: u32 in 1..=200, shift: u32 in 0..200, level: u32 in 0..=3) {
+  let keys = stack([u64; 200])
+  for i in 0..200 { keys[i] = u64(((u32(i) + shift) % run) >> level) }
+  var falls: u64 = 0
+  for i in 1..n { wrap(falls += (if keys[i] < keys[i - 1] then 1 else 0)) }
+  let told = near(keys = keys[0..n], number = (it) { it }) else { return falls > u64(n) / nearly }
+  told == falls and falls <= u64(n) / nearly
+}
+
+example {
+  // The lengths around 4, 8, 16, 32 and 64 keys, with runs that end at each place of them.
+  for n in stack([u32(0), 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129, 200]) {
+    for shift in 0..64 { property(n = min(n, 200), run = 64, shift = shift, level = 0) }
+    for shift in 0..9 { property(n = min(n, 200), run = 9, shift = shift, level = 1) }
+  }
+}
+
 // Limit insertion to [places_each] shifts per key on average to keep the attempt linear. Each iteration skips ordered
 // keys, starts a move, shifts a predecessor or closes the gap. Finish the pending move before falling back. Equal
 // keys never cross, so a later stable sort preserves their original order.

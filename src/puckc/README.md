@@ -31,7 +31,7 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds` and `worlds-fall`. [Systems](systems.puck) says what each is made of. Every Puck
+`net-page`, `tools`, `trials`, `worlds`, `worlds-fall` and `doom`. [Systems](systems.puck) says what each is made of. Every Puck
 file under `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a
 new module name that another file of the program has in another program. The check of a program runs the tests of its
 files on the machine of the check, also of those for another system: they cannot call a system.
@@ -755,6 +755,9 @@ file that one of them wrote.
 system behind `--platform`. A path on the command line that has a module of that name goes before them. It adds `Stops`
 too, by which [every linked program for x86-64 says why it stops](../../spec/executables.md#4-a-program-that-stops-itself),
 and refuses a program with another module of that name.
+
+`puckc link --platform uefi [--arch x86-64|arm64]` makes an application for the firmware of a machine with no
+system ([spec/uefi.md](../../spec/uefi.md)).
 
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.
