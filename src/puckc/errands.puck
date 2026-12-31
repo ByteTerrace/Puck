@@ -259,8 +259,13 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   // The blocks run as machine code too, as for `puckc check`. The interpreter alone gives up on a long block.
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   let _ = Trapping.open_trials(&host)
-  let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
-  Sourcing.settle(&h.program)
+  // Where the syntax of a test is wrong, `puckc check` tries nothing and tells the syntax alone.
+  if Sourcing.torn_tests(&h.program) != "" {
+    Sourcing.end_at_syntax(&h.program)
+  } else {
+    let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+    Sourcing.settle(&h.program)
+  }
   put_told(&h, &e)
   // A complaint that is no mistake in a source says that something was not checked.
   let is_complained = h.program.wrong != 0 and not any(for one in h.program.told.used() { not one_is_remark(one) })
