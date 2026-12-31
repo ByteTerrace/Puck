@@ -9,10 +9,12 @@ raw module Endpoint
 import StorePaths
 import Consoles
 import ConsoleWires
+import Durations
 import Os
 import Readers
 import Terminal
 import Texts
+import Timers
 import Views
 
 struct State {
@@ -29,16 +31,15 @@ cell noticed           // The [Consoles.Notice], with the secret.
 export fn desk() -> ptr { return ptr(atomic_add(u64, address(State(address(state)).desk), 0)) }
 
 // For how long a channel may be silent before it has proved itself, and how long a wait for a word lasts at most, so
-// that the end of the node is noticed (ns).
-const patience: u64 = 5000000000
-const each_look: u32 = 100
+// that the end of the node is noticed.
+const patience: Durations.Duration = Durations.seconds(5)
+const each_look: u32 = 100             // Milliseconds, as [Os.poll] takes them.
 const localhost: u32 = 0x0100007F      // 127.0.0.1, the highest byte first.
 const af_inet = 2
 const sockaddr_bytes = 16
 const thread_stack = 262144
-const ns_per_ms = 1000000
-const last_words = 2000000000          // Nanoseconds that [finish] gives the connections.
-const send_patience = 60000000000      // Nanoseconds that [sent] waits for a channel to take a message.
+const last_words: Durations.Duration = Durations.seconds(2)      // That [finish] gives the connections.
+const send_patience: Durations.Duration = Durations.minutes(1)   // That [sent] waits for a channel to take a message.
 const longest_wait_ms = 60000          // The longest that [tells] waits for the end of an operation.
 const quiet_looks = 3                  // Looks without a byte after which a connection of an ended node is done.
 const bell_at = 8                      // Where the quit cell has the bell of the node (`spec/abi.md` §5).
@@ -87,8 +88,9 @@ positional fn open(s: &State) -> bool {
   if s.door == 0 { return false }
   notice.process = Os.own_process()
   notice.port = bswap(load(u16, at + 2))
-  notice.opened = Os.unix_seconds()
-  Consoles.Desk(place).opened = Os.now_ns()
+  // The notice and the desk keep bare numbers, as `spec/console.md` has them.
+  notice.opened = u64(max(Os.now().unix_seconds(), 0))
+  Consoles.Desk(place).opened = Os.timer().nanoseconds
   // The node looks for it when its bell rings, and a channel once the file is there.
   let _ = atomic_exchange(u64, address(s.desk), u64(place))
   Terminal.turn_aside()
@@ -111,8 +113,10 @@ export fn finish() {
   if desk() == null { return }
   let _ = Os.remove(path = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; Os.path_room])))
   atomic_exchange(u32, address(s.shut), 1)
-  let until = sat(Os.now_ns() + last_words)
-  while atomic_add(u32, address(s.links), 0) != 0 and Os.now_ns() < until unbounded { Os.sleep_ms(milliseconds = 5) }
+  let until = Os.timer().plus(last_words)
+  while atomic_add(u32, address(s.links), 0) != 0 and Os.timer().is_before(until) unbounded {
+    Os.sleep_ms(milliseconds = 5)
+  }
 }
 
 // Rings the bell of the node, as the end of it does.
@@ -166,17 +170,17 @@ fn converse(given: ptr) -> u32 {
 
 // Reads the next message, which is its kind and what follows. Returns nothing at the end of the connection, after [until],
 // or once the node has ended and nothing more came for a moment.
-positional fn hear(l: &Link, until: u64) -> [u8] {
+positional fn hear(l: &Link, until: Timers.Reading?) -> [u8] {
   return ConsoleWires.receive(&l.heard, (from, end) { heard_some(&l, from, end, until) })
 }
 
-positional fn heard_some(l: &Link, from: u64, end: u64, until: u64) -> i64 {
+positional fn heard_some(l: &Link, from: u64, end: u64, until: Timers.Reading?) -> i64 {
   let to = &l.heard[from..end] else { return -1 }
   var quiet: u32 = 0
   while true unbounded {
     let is_there = Os.poll(s = l.socket, sends = false, milliseconds = each_look) else { return -1 }
     if is_there { return Os.receive(s = l.socket, to = &to) }
-    if Os.now_ns() >= until { return -1 }
+    if let last = until { if not Os.timer().is_before(last) { return -1 } }
     if atomic_add(u32, address(State(address(state)).shut), 0) == 0 { continue }
     quiet = min(quiet + 1, 10)
     if quiet >= quiet_looks { return -1 }
@@ -191,7 +195,7 @@ positional fn say(l: &Link, kind: Consoles.Kind, bytes: [u8]) -> bool {
 }
 
 positional fn sent(l: &Link, bytes: [u8]) -> bool {
-  let until = sat(Os.now_ns() + send_patience)
+  let until = Os.timer().plus(send_patience)
   var rest = bytes
   while length(rest) > 0 unbounded {
     let count = Os.send(s = l.socket, bytes = rest)
@@ -199,7 +203,7 @@ positional fn sent(l: &Link, bytes: [u8]) -> bool {
       rest = rest[count..] else { return false }
       continue
     }
-    if count == 0 or not Os.unfinished() or Os.now_ns() >= until { return false }
+    if count == 0 or not Os.unfinished() or not Os.timer().is_before(until) { return false }
     let _ = Os.poll(s = l.socket, sends = true, milliseconds = each_look)
   }
   return true
@@ -212,7 +216,7 @@ positional fn refuse(l: &Link, why: [u8]) -> bool {
 
 // Has both ends prove that they know the secret. Until then a channel gets nothing but that proof.
 positional fn proves(l: &Link) -> bool {
-  let until = sat(Os.now_ns() + patience)
+  let until = Os.timer().plus(patience)
   let secret = &Consoles.Notice(address(noticed)).secret
   let first = hear(&l, until)
   let channel = stack([u8; Consoles.secret_bytes])
@@ -245,7 +249,7 @@ positional fn let_go(s: &State) { let _ = atomic_exchange(u32, address(s.lock), 
 
 // Answers one message. Returns whether another one can follow.
 positional fn answers(l: &Link) -> bool {
-  let all = hear(&l, greatest(u64))
+  let all = hear(&l, none)
   if all == "" { return false }
   let r = stack(Readers.Reader)
   r.open(all)
@@ -294,7 +298,7 @@ positional fn runs(l: &Link, r: &Readers.Reader) -> bool {
       one.who = Consoles.owner       // Whoever knows the secret could read it, which only the owner can.
       Views.copy(to = &d.rooms[i].steps, from = steps)
       one.asked = u32(length(steps))
-      one.began = Os.now_ns()
+      one.began = Os.timer().nanoseconds
       sat(d.count += 1)
       one.number = d.count
       atomic_exchange(u32, address(one.stage), u32(Consoles.Stage.waiting))
@@ -323,7 +327,7 @@ positional fn tells(l: &Link, r: &Readers.Reader) -> bool {
   let s = &State(address(state))
   let d = &Consoles.Desk(s.desk)
   let id = r.take(Consoles.id_bytes)
-  let until = sat(Os.now_ns() + u64(min(r.word(), longest_wait_ms)) * ns_per_ms)
+  let until = Os.timer().plus(Durations.milliseconds(min(r.word(), longest_wait_ms)))
   if r.cut { return refuse(&l, "that is no operation") }
   while true unbounded {
     hold(&s)
@@ -343,15 +347,15 @@ positional fn tells(l: &Link, r: &Readers.Reader) -> bool {
       Consoles.put_answer(&w, Consoles.Answer())
     }
     let_go(&s)
-    let now = Os.now_ns()
+    let now = Os.timer()
     let place = at else { return say(&l, .outcome, w.shortened()) }
-    if word == u32(Consoles.Stage.ended) or now >= until or atomic_add(u32, address(s.shut), 0) != 0 {
+    if word == u32(Consoles.Stage.ended) or not now.is_before(until) or atomic_add(u32, address(s.shut), 0) != 0 {
       return say(&l, .outcome, w.shortened())
     }
     let _ = Os.wait_u32(
       at = address(d.operations[place].stage),
       expected = word,
-      timeout = min(sat(until - now), u64(each_look) * ns_per_ms),
+      timeout = Durations.shorter(until.since(now), Durations.milliseconds(each_look)).nanoseconds,
     )
   }
   return false
@@ -361,7 +365,7 @@ positional fn lists(l: &Link) -> bool {
   let s = &State(address(state))
   let d = &Consoles.Desk(s.desk)
   let w = stack(Texts.Writer(to = &l.said))
-  let now = Os.now_ns()
+  let now = Os.timer()
   hold(&s)
   for i in 0..Consoles.operations_most {
     let one = &d.operations[i]
@@ -374,7 +378,7 @@ positional fn lists(l: &Link) -> bool {
         session = one.session,
         stage = stage,
         number = one.number,
-        age = sat(now - one.began),
+        age = now.since(Timers.Reading(nanoseconds = one.began)).nanoseconds,
         steps = one.done,
       ),
     )

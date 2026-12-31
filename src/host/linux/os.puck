@@ -6,10 +6,12 @@ import Bytes
 import Cpu
 import Faults
 import Gates
+import Instants
 import Integers
 import Pages
 import StopWords
 import Texts
+import Timers
 
 // The numbers of Linux and of glibc, by the names that their headers give them.
 
@@ -1066,6 +1068,9 @@ export fn now_ns() -> u64 {
   return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * ns_per_second + u64(load(i64, time + 8) & 0x3FFFFFFF))
 }
 
+/// Returns what `CLOCK_MONOTONIC` shows (for pacing and timeouts, never simulation).
+export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+
 /// Fills [to] with OS cryptographic random bytes via getrandom. Returns `false` on failure or a short read.
 export fn random(to: &[u8]) -> bool {
   return sys_getrandom(bytes = address(to), count = length(to), flags = 0) == length(to)
@@ -1182,6 +1187,14 @@ export fn unix_seconds() -> u64 {
   let time = stack(16)
   sys_clock_gettime(clock = clock_realtime, time = time)
   return load(i64, time) & 0x7FFFFFFFFFFFFFFF
+}
+
+/// Returns the moment that it is by `CLOCK_REALTIME` (for certificates and records, never simulation).
+export fn now() -> Instants.Instant {
+  let time = stack(16)
+  sys_clock_gettime(clock = clock_realtime, time = time)
+  let seconds = sat(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * ns_per_second)
+  return Instants.from_unix_nanoseconds(sat(seconds + u64(load(i64, time + 8) & 0x3FFFFFFF)))
 }
 
 // Threads of the processor that the kernel tells of here.

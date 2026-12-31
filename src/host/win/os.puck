@@ -6,9 +6,11 @@ import Bytes
 import Cpu
 import Faults
 import Gates
+import Instants
 import Pages
 import StopWords
 import Texts
+import Timers
 import Utf16
 import Uuids
 
@@ -1247,6 +1249,9 @@ export fn now_ns() -> u64 {
   return wrap((c / f) * ns_per_second + ((c % f) * ns_per_second) / f)
 }
 
+/// Returns what the monotonic timer shows (for pacing and timeouts, never simulation).
+export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+
 foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
 
 /// Fills [to] with OS cryptographic random bytes via BCryptGenRandom. Returns `false` on failure.
@@ -1795,6 +1800,14 @@ export fn unix_seconds() -> u64 {
   let time = stack(8)
   GetSystemTimeAsFileTime(time = time)
   return sat(load(u64, time) - unix_epoch_filetime) / filetime_per_second
+}
+
+/// Returns the moment that it is by the wall clock (for certificates and records, never simulation).
+export fn now() -> Instants.Instant {
+  let time = stack(8)
+  GetSystemTimeAsFileTime(time = time)
+  let since = sat(load(u64, time) - unix_epoch_filetime)
+  return Instants.from_unix_nanoseconds(sat(since * (ns_per_second / filetime_per_second)))
 }
 
 // SYSTEM_LOGICAL_PROCESSOR_INFORMATION: a core, a cache, a memory node or a socket, and the hardware threads that share
