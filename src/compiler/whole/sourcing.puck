@@ -117,6 +117,7 @@ export struct Unit {
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
   has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
+  wants: bool = false      // Whether its tests asked in this reading for something to be written behind it.
   /// Whether its reading belongs to another program ([lend]), which nobody here reads, checks or gives back.
   is_lent: bool = false
   tests_from: u32 = nowhere  // The first of its mistakes that was told since its tests are read, by its number.
@@ -172,7 +173,7 @@ export struct Program {
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List(Faulty)  /// The sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
-  wanting: Lists.List(u32)  // The units whose tests asked for something to be written.
+  again: bool              // Whether the tests of a module asked for something to be written ([Unit.wants]).
   unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
   /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
   /// mistakes.
@@ -644,12 +645,12 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
         if (takes[k] else true) and not read_tests(&p, &names, k, crew, &by) { return false }
       }
     }
-    if p.wanting.count == 0 or round + 1 == most_again { break }
+    if not p.again or round + 1 == most_again { break }
     // What was told so far is of the plan, which stands. What is wrong in a module is told behind the last reading.
     takes = due(&p) else { return false }
     forget(&p, takes)
   }
-  if p.wanting.count != 0 {
+  if p.again {
     let so_often = p.room.decimal(most_again)
     complain(
       &p,
@@ -1521,7 +1522,7 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   return true
 }
 
-// By unit whether it has to be read again for what is written behind those of [Program.wanting]: these, and all that
+// By unit whether it has to be read again for what is written behind those that want it ([Unit.wants]): these, and all that
 // lead to one, by what they name or by what only their tests do. They hold places in a reading that goes, and their
 // tests stand in one with them. No other one saw anything of these. `none` says that there was no memory.
 positional fn due(p: &Program) -> [bool]? {
@@ -1533,7 +1534,7 @@ positional fn due(p: &Program) -> [bool]? {
   let leads = stack(Graphs.Graph)
   let marks: &[bool] = p.room.zeros(p.units.count)
   if p.room.short or not leads.build(edges = ways.used(), count = p.units.count, from = &p.room.from) { return none }
-  for k in p.wanting.used() { marks[k] = true else { continue } }
+  for k in 0..p.units.count { marks[k] = (p.units.get(k) else Unit()).wants else { break } }
   if not leads.mark_reachable(marks = marks, from = &p.room.from) { return none }
   return marks
 }
@@ -1545,6 +1546,7 @@ positional fn forget(p: &Program, takes: [bool]) {
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
     let is_due = takes[k] else true
+    unit.wants = false
     if unit.is_lent or not is_due { continue }
     if unit.read != 0 { unit.told = [] }
     drop_read(unit.read)
@@ -1561,7 +1563,7 @@ positional fn forget(p: &Program, takes: [bool]) {
   p.done = p.lent
   let none = stack(Summaries.Shapes)
   p.lies = none
-  p.wanting.truncate(0)
+  p.again = false
 }
 
 // Has [own] show the module of [to].
@@ -1621,7 +1623,8 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {
     if not written(&p, k, &to) { return false }
-    p.room.push(&p.wanting, k)
+    if let unit = &p.units.used()[k] { unit.wants = true }
+    p.again = true
   } else if p.skims {
     let lines = stack(Lists.List(u8))
     let first = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
