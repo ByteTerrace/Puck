@@ -154,7 +154,7 @@ then the data that is given (spec/release.md §4), 96 bytes each:
 
 Thunks accept only §4 scalars (`ABI03`). For [`foreign c`](lang.md#foreign-calls),
 images embed System V and Win64 outbound thunks and call through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and x86-64 UEFI and System V
-on Linux once per slot. Executables resolve `c` at link time, also for a function with a body under `foreign c`. An image has no such function: the linker refuses it there (`E008`).
+on Linux once per slot. Executables resolve `c` at link time, also for a function with a body under `foreign c`. An image has no such function: `check` refuses a world or a node that takes a module with one, and the linker refuses it in any image (`E008`).
 
 - **Outbound Win64:** argument `i` (`0..3`, counting all arguments) passes in `rcx rdx r8 r9` (integer/pointer) or
   `xmm0`–`xmm3` (`float32`), and further arguments pass at `[rsp + 32 + 8(i - 4)]` above 32 bytes of shadow space with

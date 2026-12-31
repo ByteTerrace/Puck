@@ -36,6 +36,7 @@ export struct Known {
   bytes: [u8]          /// its interface, or nothing if it has mistakes of its own
   untold: [[u8]]       /// what it exports that has mistakes
   implements: [u8]     /// the interface that it implements, if it does
+  calls_c: bool        /// whether it has a function with a body under `foreign c`, which only a program can call
   face: Interfaces.Interface   /// read from the bytes, once an instance names the module
   /// The names of its inputs as the source has them. [face] has them in the order of their names.
   written: [[u8]]
@@ -1027,6 +1028,7 @@ positional fn instance(w: &Work, id: u32) {
     w.offer(near, at, w.tree.span(id), help)
     return
   }
+  if one.calls_c { w.refuse_callback(module, id) }
   let at = own_span(&w.tree, id, .Name, 0)
   if not has_own and w.holder(key) != "" {
     let say = "Name `{}` already declares {a} in this {b}\nhelp: Give this instance an explicit name, such as `name: Module()`."
@@ -1563,10 +1565,24 @@ positional fn entry(w: &Work) {
   w.tell(.W010, w.tree.span(id), say, [of.name, run, example])
 }
 
+// A module that a world or a node takes is made an image of it, which runs on each system, so nobody knows who would
+// call a function of it by the convention of C. The linker says the same of an image that no world asked for.
+positional fn refuse_callback(w: &Work, module: u32, id: u32) {
+  let name = w.known[module].name else { return }
+  w.tell(
+    .E008,
+    w.tree.span(id),
+    "Module `{}` has a function with a body under `foreign c`, and a world or a node makes an image of it\nhelp: Leave the function to the program that loads the image.\nplaceholder: ",
+    [name],
+  )
+}
+
 // Checks an instance of a node. Its state lies in the arena of the node, but only a world gives inputs and ticks.
 positional fn within(w: &Work, id: u32) {
   let known = w.known
-  if let of = &known[w.module_of(&w.tree, id)] {
+  let module = w.module_of(&w.tree, id)
+  if let of = &known[module] {
+    if of.calls_c { w.refuse_callback(module, id) }
     let ticks = any(for f in of.face.functions where f.name == "tick")
     if ticks or length(of.face.inputs) != 0 {
       let brought = if length(of.face.inputs) == 0 then "a `tick` block" else "inputs"

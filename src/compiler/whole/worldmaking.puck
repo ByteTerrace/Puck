@@ -335,6 +335,22 @@ positional fn is_called(home: Worlds.Home, name: [u8]) -> bool {
   return one.tree.own_name(one.at, 1) == name
 }
 
+// Whether the module has a function with a body under `foreign c`.
+positional fn calls_c(s: &Subjects.Subject) -> bool {
+  var block = s.first(s.node)
+  while block != nowhere bound nowhere {
+    if s.kind(block) == .Foreign and s.word(block, 1) == "c" {
+      var one = s.first(block)
+      while one != nowhere bound nowhere {
+        if s.kind(one) == .ForeignFunction and s.child(one, .Block) != nowhere { return true }
+        one = s.after(block, one)
+      }
+    }
+    block = s.after(s.node, block)
+  }
+  return false
+}
+
 // What a world knows of each module, by the number of its unit.
 positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
   let known: &[Worlds.Known] = w.room.zeros(w.program.units.count)
@@ -351,6 +367,7 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
     }
     let s = &read.writer.s
     if s.m.implements != 0 { one.implements = s.text(s.m.implements) }
+    one.calls_c = calls_c(&s)
     let written = stack(Lists.List([u8]))
     for input in s.m.inputs.used() { w.room.push(&written, s.text(input.name)) }
     one.written = written.used()
