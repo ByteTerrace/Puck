@@ -59,7 +59,7 @@ struct Thread {
   start: ptr
   given: ptr
   wait_at: u64
-  until: u64
+  until: Timers.Reading?
   state: u32
   woken: u32
   protected: u32        // The protected calls that this thread has open.
@@ -92,7 +92,7 @@ struct Machine {
   console_out: ptr               // `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL`, or null.
   console_in: ptr                // `EFI_SIMPLE_TEXT_INPUT_PROTOCOL`, or null.
   console_file: u64              // `console.txt` on the volume, or 0.
-  asked_at: u64                  // When the console was last asked for a key, in ns.
+  asked_at: Timers.Reading                  // When the console was last asked for a key, in ns.
   line_used: u32                 // The line that the console has typed so far.
   line: [u8; 64]
   serial: ptr                    // `EFI_SERIAL_IO_PROTOCOL`, or null.
@@ -106,7 +106,7 @@ struct Machine {
   seconds_first: u64             // and the seconds since 1970 then.
   status: u64                    // What the last call of the firmware returned that failed.
   watchdog: u64                  // The seconds of the watchdog in a trial, or 0,
-  watchdog_set: u64              // and when it was set last, in ns.
+  watchdog_set: Timers.Reading?              // and when it was set last, in ns.
   powers_off: u32                // Whether the machine is switched off when the launcher ends.
   listener: ptr                  // The [Listener] of `--console`, or null.
   restarts: u32                  // Whether the console asked for the machine to restart when the launcher ends.
@@ -124,8 +124,8 @@ struct Machine {
   connected_all: u32             // Whether the drivers of all devices were asked for already.
   unfinished: u32                // Whether the last call on a socket would have had to wait.
   sockets: [u64; 16]             // The sockets that are open.
-  tended_at: u64                 // When the sockets were last polled, and the appended files last flushed, in ns.
-  flushed_at: u64
+  tended_at: Timers.Reading                 // When the sockets were last polled, and the appended files last flushed, in ns.
+  flushed_at: Timers.Reading
   unflushed: u32                 // Whether an appended file or `console.txt` holds what is not flushed.
   locks: [Lock; 32]
   appended: [u64; 8]             // The files that are open to be appended to, which are flushed once a second.
@@ -501,9 +501,9 @@ export fn end(code: u32) -> u32 {
   // Each helper returns from its procedure before the firmware has the machine again. One that computes for longer
   // than a second is left where it is, and said.
   atomic_exchange(u32, address(s.leaving), 1)
-  let until = sat(now_ns() + 1000000000)
+  let until = timer().plus(Durations.seconds(1))
   for k in 0..min(s.helping, 15) {
-    while atomic_add(u32, address(s.helpers[k].left), 0) == 0 and now_ns() < until unbounded { pause() }
+    while atomic_add(u32, address(s.helpers[k].left), 0) == 0 and timer().is_before(until) unbounded { pause() }
     if atomic_add(u32, address(s.helpers[k].left), 0) == 0 {
       let _ = out(text = "puck: a processor that helped did not come back to the firmware\n")
     }
@@ -627,14 +627,14 @@ fn look_after_helpers() {
 // What a wait is on a helper, which has one thread and no interrupt: it looks again and again until the word at [at]
 // is not [expected] any more or the counter passes [until]. Returns whether the word changed. When the launcher
 // ends, the helper goes back to the firmware from here.
-positional fn wait_as_helper(place: u32, at: ptr, expected: u32, until: u64) -> bool {
+positional fn wait_as_helper(place: u32, at: ptr, expected: u32, until: Timers.Reading?) -> bool {
   let s = &Machine(m())
   while true unbounded {
     if at != null and atomic_add(u32, at, 0) != expected { return true }
     if atomic_add(u32, address(s.leaving), 0) != 0 {
       leave_as(at = s.code + helper_leaves_at, helper = address(s.helpers[clamp(place, 1, 15) - 1]))
     }
-    if until != greatest(u64) and now_ns() >= until { return false }
+    if expired(timer(), until) { return false }
     pause()
   }
   return false
@@ -797,7 +797,7 @@ fn measure_counter() {
   let after = counter(at = s.code + read_counter_at)
   s.counter_rate = max(wrap(wrap(after - before) * 10), 1000)
   s.counter_first = after
-  s.seconds_first = Firmware.read_unix_ns(s.runtime) / Durations.seconds(1).nanoseconds
+  s.seconds_first = Durations.Duration(nanoseconds = Firmware.read_unix_ns(s.runtime)).whole_seconds()
 }
 
 // The lines of the console lie in a file of the volume too, where a trial without a wire for its console is read
@@ -1145,9 +1145,9 @@ fn fetched(path: [u8], to: &[u8]) -> u64 {
   Bytes.copy(to = place + 4, from = address(s.boot_address), count = 4)
   let socket = open_socket()
   if socket == 0 { return 0 }
-  let until = sat(now_ns() + 20000000000)
+  let until = timer().plus(Durations.seconds(20))
   let _ = connect(s = socket, to = place)
-  while now_ns() < until and not (poll(s = socket, sends = true, milliseconds = 100) else true) unbounded { }
+  while timer().is_before(until) and not (poll(s = socket, sends = true, milliseconds = 100) else true) unbounded { }
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   w.write("GET ")
   w.write(path)
@@ -1158,7 +1158,7 @@ fn fetched(path: [u8], to: &[u8]) -> u64 {
   var body: u64 = 0
   let room = stack([u8; 8192])
   if connected(s = socket) and send(s = socket, bytes = w.shortened()) > 0 {
-    while now_ns() < until and got < 8192 unbounded {
+    while timer().is_before(until) and got < 8192 unbounded {
       if not (poll(s = socket, sends = false, milliseconds = 100) else true) { continue }
       let more = receive(s = socket, to = &room[got..])
       if more < 0 and unfinished() { continue }
@@ -1194,9 +1194,11 @@ fn fetched(path: [u8], to: &[u8]) -> u64 {
 fn feed_watchdog() {
   let s = &Machine(m())
   if s.watchdog == 0 { return }
-  let now = now_ns()
-  if s.watchdog_set != 0 and wrap(now - s.watchdog_set) < 1000000000 { return }
-  s.watchdog_set = max(now, 1)
+  let now = timer()
+  if let earlier = s.watchdog_set {
+    if now.since(earlier).is_shorter(Durations.milliseconds(1000)) { return }
+  }
+  s.watchdog_set = now
   // The firmware keeps the codes below 0x10000 for itself.
   let _ = Firmware.do_4(s.boot, Firmware.set_watchdog_timer_at, ptr(s.watchdog), ptr(0x10000), null, null)
 }
@@ -1263,7 +1265,7 @@ export fn out(text: [u8]) -> bool {
 // when the power goes.
 fn flush_logs() {
   let s = &Machine(m())
-  s.flushed_at = now_ns()
+  s.flushed_at = timer()
   if s.unflushed == 0 or here() != 0 { return }
   s.unflushed = 0
   for file in s.appended { if file != 0 { let _ = Firmware.do_1(ptr(file), Firmware.file_flush_at, ptr(file)) } }
@@ -1277,7 +1279,7 @@ fn flush_logs() {
 fn flush_soon() {
   let s = &Machine(m())
   if s.unflushed == 0 { return }
-  if s.watchdog != 0 or wrap(now_ns() - s.flushed_at) >= 1000000000 { flush_logs() }
+  if s.watchdog != 0 or not timer().since(s.flushed_at).is_shorter(Durations.seconds(1)) { flush_logs() }
 }
 
 // Raises the end as Ctrl+C does elsewhere: the worlds are saved, and the launcher returns.
@@ -1303,8 +1305,8 @@ positional fn obey(line: [u8]) {
 fn hear_console() {
   let s = &Machine(m())
   if s.console_in == null or s.window != 0 { return }
-  let now = now_ns()
-  if wrap(now - s.asked_at) < 10000000 { return }
+  let now = timer()
+  if now.since(s.asked_at).is_shorter(Durations.milliseconds(10)) { return }
   s.asked_at = now
   let key = stack(8)
   for turn in 0..64 {
@@ -1347,8 +1349,8 @@ struct Listener {
   address: [u8; 4]
   port: u16
   step: u32                      // 1 no child yet, 2 not configured yet, 3 sends.
-  tried_at: u64                  // When the last step was tried, in ns.
-  asked_at: u64                  // When the firmware was last asked for a line from the listener, in ns.
+  tried_at: Timers.Reading?                  // When the last step was tried, in ns.
+  asked_at: Timers.Reading                  // When the firmware was last asked for a line from the listener, in ns.
   takes: u32                     // Whether lines are taken from it: not where the firmware boots securely.
   udp: ptr                       // The `EFI_UDP4_PROTOCOL` of the child.
   lines: u32                     // The count of the lines that were sent.
@@ -1457,9 +1459,11 @@ fn network() -> ptr {
 positional fn reach_listener(l: &Listener) -> bool {
   let s = &Machine(m())
   if l.step == 3 { return true }
-  let now = now_ns()
-  if l.tried_at != 0 and wrap(now - l.tried_at) < 100000000 { return false }
-  l.tried_at = max(now, 1)
+  let now = timer()
+  if let earlier = l.tried_at {
+    if now.since(earlier).is_shorter(Durations.milliseconds(100)) { return false }
+  }
+  l.tried_at = now
   if l.step == 1 {
     let handle = network()
     if handle == null { return false }
@@ -1505,8 +1509,8 @@ positional fn send_line(l: &Listener, line: [u8]) {
   l.out_token[2] = u64(address(l.transmit))
   atomic_exchange(u32, address(l.sent), 0)
   if Firmware.do_2(l.udp, Firmware.udp4_transmit_at, l.udp, address(l.out_token)) != 0 { return }
-  let until = sat(now_ns() + 100000000)
-  while atomic_add(u32, address(l.sent), 0) == 0 and now_ns() < until unbounded {
+  let until = timer().plus(Durations.milliseconds(100))
+  while atomic_add(u32, address(l.sent), 0) == 0 and timer().is_before(until) unbounded {
     let _ = Firmware.do_1(l.udp, Firmware.udp4_poll_at, l.udp)
   }
 }
@@ -1540,8 +1544,8 @@ fn tend_listener() {
   if l.takes == 0 { return }
   // A line that is typed waits a hundredth of a second at most, as a key of the console does: each look costs the
   // firmware a walk through the card's driver, and the turn comes far more often than lines do.
-  let now = now_ns()
-  if wrap(now - l.asked_at) < 10000000 { return }
+  let now = timer()
+  if now.since(l.asked_at).is_shorter(Durations.milliseconds(10)) { return }
   l.asked_at = now
   if l.awaited == 0 {
     atomic_exchange(u32, address(l.arrived), 0)
@@ -1574,14 +1578,14 @@ fn end_listener() {
   let s = &Machine(m())
   if s.listener == null { return }
   let l = &Listener(s.listener)
-  let until = sat(now_ns() + 10000000000)
-  while not reach_listener(&l) and now_ns() < until unbounded { pause() }
+  let until = timer().plus(Durations.seconds(10))
+  while not reach_listener(&l) and timer().is_before(until) unbounded { pause() }
   if l.step != 3 { return }
   send_kept(&l, true)
   // The event of a token says that the card has the datagram, and not that it left the card. A machine that is
   // switched off in the next instant takes the last lines with it, so the card gets a tenth of a second.
-  let sent_until = sat(now_ns() + 100000000)
-  while now_ns() < sent_until unbounded { let _ = Firmware.do_1(l.udp, Firmware.udp4_poll_at, l.udp) }
+  let sent_until = timer().plus(Durations.milliseconds(100))
+  while timer().is_before(sent_until) unbounded { let _ = Firmware.do_1(l.udp, Firmware.udp4_poll_at, l.udp) }
 }
 
 /// No terminal is known to take colours here. Returns `false`, and nothing was written.
@@ -2137,12 +2141,31 @@ export fn random(to: &[u8]) -> bool {
 
 // ---- Threads
 
+// Only the host ABI uses all ones for an unbounded wait.
+positional fn deadline(now: Timers.Reading, timeout: u64) -> Timers.Reading? {
+  if timeout == greatest(u64) { return none }
+  return now.plus(Durations.Duration(nanoseconds = timeout))
+}
+
+positional fn expired(now: Timers.Reading, until: Timers.Reading?) -> bool {
+  let end = until else { return false }
+  return not now.is_before(end)
+}
+
+example {
+  let now = Timers.Reading(nanoseconds = 5)
+  let last = Timers.Reading(nanoseconds = greatest(u64))
+  not expired(last, deadline(now, greatest(u64)))
+  expired(last, deadline(now, greatest(u64) - 1))
+  expired(now, deadline(now, 0)) and not expired(now, deadline(now, 1))
+}
+
 // Whether the thread [k] can go on now.
-positional fn can_run(s: &Machine, k: u32 in 0..64, now: u64) -> bool {
+positional fn can_run(s: &Machine, k: u32 in 0..64, now: Timers.Reading) -> bool {
   let t = &s.threads[k]
   if t.state == 1 { return true }
   if t.state != 2 { return false }
-  return atomic_add(u32, address(t.woken), 0) != 0 or (t.until != greatest(u64) and now >= t.until)
+  return atomic_add(u32, address(t.woken), 0) != 0 or expired(now, t.until)
 }
 
 // Runs the other threads until this one can go on: the next in the round whose wait is over, again and again. When
@@ -2151,7 +2174,7 @@ fn turn() {
   let s = &Machine(m())
   let own = min(s.current, most_threads_here - 1)
   while true unbounded {
-    let now = now_ns()
+    let now = timer()
     // Under our table of interrupts nothing calls the firmware (`spec/uefi.md` §3.4). Another thread goes on under
     // the table that it needs.
     let is_protected = s.threads[own].protected != 0
@@ -2178,7 +2201,7 @@ fn turn() {
       take_interrupts(&s, next)
       switch_to(at = s.code, save = address(s.threads[own].stack_pointer), next = s.threads[next].stack_pointer)
       // Somebody gave the turn back.
-      if can_run(&s, own, now_ns()) { return }
+      if can_run(&s, own, timer()) { return }
       continue
     }
     if not is_protected { look_after_helpers() }
@@ -2199,7 +2222,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   let place = here()
   if place != 0 {
     if atomic_add(u32, at, 0) != expected { return .differed }
-    let until = if timeout == greatest(u64) then timeout else sat(now_ns() + timeout)
+    let until: Timers.Reading? = deadline(timer(), timeout)
     return if wait_as_helper(place, at, expected, until) then .woken else .late
   }
   let own = &s.threads[min(s.current, most_threads_here - 1)]
@@ -2209,7 +2232,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
     atomic_exchange(u64, address(own.wait_at), 0)
     return .differed
   }
-  own.until = if timeout == greatest(u64) then timeout else sat(now_ns() + timeout)
+  own.until = deadline(timer(), timeout)
   own.state = 2
   turn()
   own.state = 1
@@ -2217,7 +2240,8 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if atomic_add(u32, address(own.woken), 0) != 0 { return .woken }
   // A wait of no time only gives the turn.
   if timeout == 0 { return .late }
-  let late = sat(now_ns() - own.until)
+  let due = own.until else { return .late }
+  let late = timer().since(due).nanoseconds
   wrap(s.late_count += 1)
   sat(s.late_total += late)
   s.late_most = max(s.late_most, late)
@@ -2240,12 +2264,12 @@ export fn sleep_ms(milliseconds: u32) {
   let s = &Machine(m())
   let place = here()
   if place != 0 {
-    let _ = wait_as_helper(place, null, 0, sat(now_ns() + u64(milliseconds) * 1000000))
+    let _ = wait_as_helper(place, null, 0, timer().plus(Durations.milliseconds(milliseconds)))
     return
   }
   let own = &s.threads[min(s.current, most_threads_here - 1)]
   atomic_exchange(u32, address(own.woken), 0)
-  own.until = sat(now_ns() + u64(milliseconds) * 1000000)
+  own.until = timer().plus(Durations.milliseconds(milliseconds))
   own.state = 2
   turn()
   own.state = 1
@@ -2258,7 +2282,7 @@ export fn give_turn() {
   if here() != 0 { return }
   let s = &Machine(m())
   let own = min(s.current, most_threads_here - 1)
-  let now = now_ns()
+  let now = timer()
   if any(for k in 0..most_threads_here where k != own { can_run(&s, k, now) }) { turn() }
 }
 
@@ -2539,7 +2563,7 @@ struct Socket {
   child: ptr                     // its handle,
   service: ptr                   // and the service that made it.
   step: u32
-  tried_at: u64                  // When `Configure` was last tried, in ns.
+  tried_at: Timers.Reading?                  // When `Configure` was last tried, in ns.
   joined: u32                    // Set by the firmware when the connection stands or failed,
   sent: u32                      // when what was sent is out,
   arrived: u32                   // when something has come,
@@ -2610,9 +2634,11 @@ export fn open_socket() -> u64 {
 // address (`EFI_NO_MAPPING`, UEFI §28.1.3), and then `Connect` (UEFI §28.1.5).
 positional fn advance(c: &Socket) {
   if c.step == 1 {
-    let now = now_ns()
-    if c.tried_at != 0 and wrap(now - c.tried_at) < 100000000 { return }
-    c.tried_at = max(now, 1)
+    let now = timer()
+    if let earlier = c.tried_at {
+      if now.since(earlier).is_shorter(Durations.milliseconds(100)) { return }
+    }
+    c.tried_at = now
     let status = Firmware.do_2(c.tcp, Firmware.tcp4_configure_at, c.tcp, address(c.configuration))
     if status == Firmware.no_mapping { return }
     c.step = 4
@@ -2708,7 +2734,7 @@ positional fn has_come(c: &Socket) -> bool {
 /// Waits up to [milliseconds] until [s] can send, or else until it has something to receive. Returns whether it can, or
 /// `none` on failure. The other threads run meanwhile.
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
-  let until = sat(now_ns() + u64(milliseconds) * 1000000)
+  let until = timer().plus(Durations.milliseconds(milliseconds))
   while true unbounded {
     let at = socket_of(s)
     if at == null { return none }
@@ -2718,7 +2744,7 @@ export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
     // A connection that failed is ready as one that stands is: the next call says which.
     if sends and c.step >= 3 and is_out(&c) { return true }
     if not sends and has_come(&c) { return true }
-    if now_ns() >= until { return false }
+    if not timer().is_before(until) { return false }
     sleep_ms(milliseconds = 1)
   }
   return none
@@ -2729,14 +2755,14 @@ export positional fn poll_all(
   sockets: [u64],
   milliseconds: u32 in 0..=1000,
 ) -> u32? where length(sockets) <= most_polled {
-  let until = sat(now_ns() + u64(milliseconds) * 1000000)
+  let until = timer().plus(Durations.milliseconds(milliseconds))
   while true unbounded {
     var ready: u32 = 0
     for i in 0..u32(length(sockets)) {
       let one = poll(s = sockets[i], sends = false, milliseconds = 0) else { return none }
       if one { ready = ready | (1u32 << i) }
     }
-    if ready != 0 or now_ns() >= until { return ready }
+    if ready != 0 or not timer().is_before(until) { return ready }
     sleep_ms(milliseconds = 1)
   }
   return none
@@ -2809,10 +2835,10 @@ export fn close_socket(s: u64) {
       c.close_token[2] = 0
       atomic_exchange(u32, address(c.closed), 0)
       if Firmware.do_2(c.tcp, Firmware.tcp4_close_at, c.tcp, address(c.close_token)) == 0 {
-        let until = sat(now_ns() + 50000000)
+        let until = timer().plus(Durations.milliseconds(50))
         // The other threads go on meanwhile, and their turn has the firmware look for the answer ([tend_sockets]):
         // a world that plays does not stand still for a connection that is closed beside it.
-        while atomic_add(u32, address(c.closed), 0) == 0 and now_ns() < until unbounded { sleep_ms(milliseconds = 1) }
+        while atomic_add(u32, address(c.closed), 0) == 0 and timer().is_before(until) unbounded { sleep_ms(milliseconds = 1) }
       }
     }
     // `Configure` with no data takes every token back and resets the instance (UEFI §28.1.3).
@@ -2832,8 +2858,8 @@ export fn close_socket(s: u64) {
 fn tend_sockets() {
   let own = &Machine(m())
   if all(for one in own.sockets { one == 0 }) { return }
-  let now = now_ns()
-  if wrap(now - own.tended_at) < 1000000 { return }
+  let now = timer()
+  if now.since(own.tended_at).is_shorter(Durations.milliseconds(1)) { return }
   own.tended_at = now
   for one in own.sockets {
     if one == 0 { continue }
