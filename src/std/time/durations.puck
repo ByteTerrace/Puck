@@ -1,11 +1,11 @@
-/// How long something takes, and the timer that it is measured with.
+/// How long something takes.
 ///
 ///     let from = Time.timer()
 ///     build()
 ///     let took = Time.timer().since(from)      // A Duration
+///     let left = budget.minus(took) else { return too_late() }
 ///
-/// A [Reading] of the timer says nothing of the date, and nothing leads from one to an [Instants.Instant]. The clock on
-/// the wall can be set back while somebody measures, and the timer cannot.
+/// A length is measured with the timer ([Timers]), or lies between two moments ([Instants.since]).
 module Durations
 import TimesOfDay
 
@@ -90,44 +90,6 @@ example {
   Duration(nanoseconds = 999).whole_microseconds() == 0 and Duration(nanoseconds = 1000).whole_microseconds() == 1
 }
 
-/// What the timer showed. Two readings of one run of the machine can be compared. Alone, one says nothing.
-export struct Reading {
-  /// The nanoseconds since some point that nobody knows.
-  nanoseconds: u64
-}
-
-/// Returns the elapsed time since [earlier]. Equal or reversed readings give zero, as for a timer yet to start. Compare
-/// readings only within one run of the machine.
-export positional fn since(reading: Reading, earlier: Reading) -> Duration {
-  return Duration(nanoseconds = sat(reading.nanoseconds - earlier.nanoseconds))
-}
-
-/// Returns the timer deadline [after] from [reading]. A deadline beyond the range stays at the greatest reading so that
-/// it cannot wrap to a time already past.
-export positional fn plus(reading: Reading, after: Duration) -> Reading {
-  return Reading(nanoseconds = sat(reading.nanoseconds + after.nanoseconds))
-}
-
-/// Whether the timer showed [reading] before [other].
-export positional fn is_before(reading: Reading, other: Reading) -> bool {
-  return reading.nanoseconds < other.nanoseconds
-}
-
-example {
-  let from = Reading(nanoseconds = 5)
-  from.plus(milliseconds(1)).since(from) == milliseconds(1) and from.since(from.plus(seconds(1))) == Duration()
-  from.is_before(from.plus(seconds(1))) and not from.is_before(from)
-  from.plus(longest) == Reading(nanoseconds = greatest(u64))
-}
-
-property(reading: Reading, other: Reading, after: Duration) {
-  let a = i128(reading.nanoseconds)
-  let b = i128(other.nanoseconds)
-  reading.is_before(other) == (a < b)
-  reading.since(other).nanoseconds == max(a - b, 0)
-  reading.plus(after).nanoseconds == min(a + after.nanoseconds, greatest(u64))
-}
-
 example {
   hours(5124095).whole_seconds() == 5124095u64 * 3600
   minutes(307445734).whole_seconds() == 307445734u64 * 60
@@ -135,8 +97,6 @@ example {
   milliseconds(most_milliseconds).nanoseconds == 18446744073709000000
   let short = Duration(nanoseconds = 999999)
   short.whole_milliseconds() == 0 and short.whole_seconds() == 0
-  let start = Reading(nanoseconds = 0)
-  start.plus(longest).since(start) == longest and start.since(start) == Duration()
 }
 
 property(count: u32 in 0..=most_minutes) { minutes(count).whole_seconds() == u64(count) * 60 }
@@ -158,18 +118,17 @@ export positional fn shorter(a: Duration, b: Duration) -> Duration { return if i
 /// Returns the longer of [a] and [b].
 export positional fn longer(a: Duration, b: Duration) -> Duration { return if is_shorter(a, b) then b else a }
 
-/// Returns the length that is [more] longer than [of]: their sum. Returns `none` where that is longer than [longest],
-/// so that no length is cut without a word: `a.longer_by(b) else Durations.longest` is the sum that stays at the
-/// longest, for whoever wants that one. The deadline of a [Reading] ([plus]) stays at its end by itself, since a
-/// deadline that cannot be reached is still one.
-export positional fn longer_by(of: Duration, more: Duration) -> Duration? {
+/// Adds [more] to [of]. Returns `none` where the sum is longer than [longest], so that no length is cut without a word:
+/// `a.plus(b) else Durations.longest` is the sum that stays at the longest, for whoever wants that one. The deadline of
+/// a timer ([Timers.plus]) stays at its end by itself, since a deadline that cannot be reached is still one.
+export positional fn plus(of: Duration, more: Duration) -> Duration? {
   let sum: u64 = of.nanoseconds + more.nanoseconds else { return none }
   return Duration(nanoseconds = sum)
 }
 
-/// Returns the length that is [less] shorter than [of]: what is left of it. Returns `none` where [less] is the longer
-/// one, as no length is below zero: `a.shorter_by(b) else Durations.Duration()` is what is left, or nothing.
-export positional fn shorter_by(of: Duration, less: Duration) -> Duration? {
+/// Takes [less] away from [of]. Returns `none` where [less] is the longer one, as no length is below zero: `a.minus(b)
+/// else Durations.Duration()` is what is left of it, or nothing.
+export positional fn minus(of: Duration, less: Duration) -> Duration? {
   let rest: u64 = of.nanoseconds - less.nanoseconds else { return none }
   return Duration(nanoseconds = rest)
 }
@@ -185,8 +144,8 @@ property(a: Duration, b: Duration) {
   let y = i128(b.nanoseconds)
   a.is_shorter(b) == (x < y)
   shorter(a, b).nanoseconds == min(x, y) and longer(a, b).nanoseconds == max(x, y)
-  if let sum = a.longer_by(b) { sum.nanoseconds == x + y } else { x + y > greatest(u64) }
-  if let rest = a.shorter_by(b) { rest.nanoseconds == x - y } else { x < y }
+  if let sum = a.plus(b) { sum.nanoseconds == x + y } else { x + y > greatest(u64) }
+  if let rest = a.minus(b) { rest.nanoseconds == x - y } else { x < y }
 }
 
 property(of: Duration, count: u64) {
@@ -198,10 +157,9 @@ property(of: Duration, count: u64) {
 example {
   let one = Duration(nanoseconds = 1)
   let nothing = Duration()
-  seconds(2).longer_by(milliseconds(500)) == milliseconds(2500)
-  milliseconds(2500).shorter_by(seconds(2)) == milliseconds(500)
-  longest.longer_by(nothing) == longest and longest.longer_by(one) == none
-  longest.shorter_by(longest) == nothing and nothing.shorter_by(one) == none and one.shorter_by(one) == nothing
+  seconds(2).plus(milliseconds(500)) == milliseconds(2500) and milliseconds(2500).minus(seconds(2)) == milliseconds(500)
+  longest.plus(nothing) == longest and longest.plus(one) == none
+  longest.minus(longest) == nothing and nothing.minus(one) == none and one.minus(one) == nothing
   seconds(3).times(20) == minutes(1) and longest.times(1) == longest and longest.times(2) == none
   one.times(greatest(u64)) == longest and longest.times(0) == nothing
   one.is_shorter(longest)
