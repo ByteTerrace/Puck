@@ -1,0 +1,27 @@
+/// The number of an input is all that machine code gives back of a block that fails there. The input is drawn again,
+/// out of the numbers in the code as it was written. So that code has to be there behind the passes, which write over a
+/// copy.
+module FoundByMachineCode
+
+// The passes use the line, leave out its function, and take what is known into the calls below. So the code that they
+// make is shorter than what was written, and lies elsewhere.
+fn doubled(a: u64) -> u64 { return wrap(a * 2) }
+identity(a: u64) { doubled(a = a) => a << 1 }
+
+fn mixed(a: u64, by: u64) -> u64 { return hash(doubled(a = a) ^ by, 77003 ^ by) }
+property(a: u64) {
+  mixed(a = a, by = 90001) != mixed(a = a, by = 90007) or mixed(a = a, by = 90011) == mixed(a = a, by = 90011)
+}
+
+// Turns more often than the interpreter does, for one number alone.
+fn turned(x: u64) -> u64 {
+  var all = mixed(a = x, by = 555001)
+  let turns: u32 = if x == 1234567891 then 20000000 else 1
+  for k in 0..turns { all = hash(all, k) }
+  return all
+}
+
+property(x: u64) {
+  // says X004 "Failing input: `x = 1234567891`. It fails in native code"
+  x == 31337 or x == 271828 or x != 1234567891 or turned(x = x) == 0
+}

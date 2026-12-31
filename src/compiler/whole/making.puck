@@ -601,8 +601,10 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   h.press.is_guarded = is_guarded(order)
   Traces.phase(order.crew.trace, "structs and jumps")
   // The code that runs here is that of a file: what [made] does to the steps in front of the linker happens here too.
-  // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
-  if not own_steps(&h) { return false }
+  // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is. Behind
+  // the passes of the only way the steps are a copy already ([polish]).
+  let is_copy = h.is_polished and not h.is_shared
+  if not is_copy and not own_steps(&h) { return false }
   if not shaped(&h, begins(order), &by, &told) { return false }
   let m = &h.linked
   Traces.phase(order.crew.trace, "link")
@@ -641,9 +643,14 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   let roots = stack(Lists.List(u32))
   for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.way_room.push(&roots, one) } }
-  // Whoever tells of a failed block asks the versions for its code, so they keep theirs. Where ways share their steps,
-  // [begin_way] made a copy for the passes to write over.
-  let how = Polishing.Order(roots = roots.used(), writes_over = h.is_shared, crew = crew)
+  if not lines_hold(&h, crew) { return false }
+  // Whoever tells of a failed block asks the versions for its code, so they keep theirs, and the passes write over a
+  // copy. Where ways share their steps, [begin_way] made it.
+  if not h.is_shared {
+    Edited.own_rows(&h.versions.o.room, &h.steps)
+    if h.versions.o.room.short { return refuse(&h, no_memory) }
+  }
+  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew)
   if not passed(&h, how) { return false }
   return verified(&h, &told)
 }
