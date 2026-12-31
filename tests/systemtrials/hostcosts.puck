@@ -288,7 +288,7 @@ positional fn try_early(r: &Promises.Run) {
     if atomic_add(u32, address(c.process), 0) == 0 { sat(unborn += 1) }
     Os.end_started(started = address(c.process))
     if has_ended(&c, 5000) { sat(ended += 1) }
-    // Its thread writes into [c], so nothing goes on before that is over.
+    // Its thread writes into this `Child`, so nothing goes on before that is over.
     while not has_ended(&c, 1) unbounded { Os.end_started(started = address(c.process)) }
   }
   Console.write("     had no process yet: ")
