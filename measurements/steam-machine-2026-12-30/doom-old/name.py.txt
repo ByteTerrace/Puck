@@ -1,0 +1,29 @@
+import re,glob,os,collections,bisect
+D={}; O=[]; ent={0}
+for l in open('out/code.dis'):
+    m=re.match(r'\s*([0-9a-f]+):\t([0-9a-f ]+)\t(\S+)\s*(.*)',l)
+    if m:
+        a=int(m[1],16); D[a]=m[3]; O.append(a)
+        if m[3]=='call' and re.match('0x[0-9a-f]+$',m[4].strip()): ent.add(int(m[4],16))
+ent=sorted(e for e in ent if e<0x39000)
+L={}
+for f in glob.glob('out/ask/*'):
+    r=[]
+    for l in open(f):
+        m=re.match(r'\s+([0-9a-f]{4,})\s+(\S+)',l)
+        if m: r.append((int(m[1],16),m[2]))
+    if len(r)>6: L[os.path.basename(f)]=r
+tot=collections.Counter(); per={}
+for g in '12':
+  for d in '1234':
+    b=int(re.search('0x([0-9a-f]+)',open(f'out/map-{g}{d}').read())[1],16); c=collections.Counter()
+    for l in open(f'out/ips-{g}{d}'):
+        i=int(l,16)-b
+        if 0<=i<0x39000: c[ent[bisect.bisect(ent,i)-1]]+=1
+    n=sum(c.values()); per[g+d]=n
+    for k,v in c.items(): tot[k]+=v/n/8
+print(per)
+for h,v in tot.most_common(16):
+    s=sorted(((sum(1 for o,n in r if D.get(h+o,'')[:4]==n[:4])/len(r),len(r),n0) for n0,r in L.items()),reverse=True)[:2]
+    e=ent[bisect.bisect(ent,h)] if h!=ent[-1] else 0x39000
+    print('%5.1f%% %#x size %d'%(100*v,h,e-h),[(round(a,2),b,c) for a,b,c in s])
