@@ -1012,21 +1012,19 @@ positional fn put_sites(h: &History, c: &Code) {
   }
 }
 
-// The first lane of the value [value] of the call that runs now.
-positional fn lane(r: &Interpreter.Run, value: u32) -> u64 {
-  let at = r.places[value] else { return 0 }
-  return wrap(u64(r.lanes.get(wrap(r.now.low + at)) else 0))
-}
-
 // The address that the operand [nth] of the step `at` says, with what the step adds.
 positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
   let value = (step.operands.view(r.body.operands) else [])[nth] else { return 0 }
-  return wrap(lane(&r, value) + wrap(u64(step.number)))
+  return wrap(r.value_at(value) + wrap(u64(step.number)))
 }
 
-positional fn bytes_of_step(r: &Interpreter.Run, at: u32) -> u32 {
-  let row = &r.rows[at] else { return 0 }
-  return (u32(row.lanes) * row.each)
+// How many bytes the step [step] writes, or one that only reads.
+positional fn bytes_of_step(r: &Interpreter.Run, step: Pir.Step) -> u32 {
+  let nth = if step.op == .store or step.op == .store_lanes then 0 else 1
+  let handed = step.operands.get(r.body.operands, nth) else nowhere
+  if step.op == .erase { return sat(u32(r.value_at(handed))) }
+  let type = (r.body.values[if stores(step.op) then handed else step.results.at] else Pir.Value()).type
+  return u32(type.lanes) * type.kind.bytes()
 }
 
 positional fn stores(op: Pir.Op) -> bool {
@@ -1059,7 +1057,7 @@ positional fn follow(h: &History, c: &Code, of: Seated, from: &Memory.Source) ->
             step,
             if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0,
           ),
-          bytes = bytes_of_step(&r, at),
+          bytes = bytes_of_step(&r, step),
           function = r.now.function,
           step = at,
         ),
@@ -1125,7 +1123,7 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
   let operands = (step.operands.view(r.body.operands) else [])
   if step.op == .load or step.op == .load_lanes or step.op == .load_acquire {
     let at = address_of(&r, step, 0)
-    let bytes = bytes_of_step(&r, is.step)
+    let bytes = bytes_of_step(&r, step)
     let own = at - base else { return }
     if own < h.arena_bytes {
       put_used(&h, u32(own))
@@ -1156,7 +1154,7 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
   }
   if step.op == .branch {
     // Only the side that ran says anything.
-    let holds = lane(&r, operands[0] else 0) & 1 != 0
+    let holds = r.value_at(operands[0] else 0) & 1 != 0
     let region = r.body.regions[if holds then step.region else step.other] else { return }
     let last = r.body.steps[sat(region.end - 1)] else { return }
     for one in (last.operands.view(r.body.operands) else []) { h.room.push(&open, one) }

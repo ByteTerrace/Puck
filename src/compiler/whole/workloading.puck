@@ -221,6 +221,83 @@ example {
   not addresses(&r, here, there, &found)
 }
 
+// Puts the case at which [run] stands into [to]: what the call is handed, and the open buffers. With [places] the run
+// [far], which ended as [and_there], has everything lying [further] on, and says which words are addresses. One where
+// that is not clear is only counted. [types] are those of what is handed over.
+positional fn keep(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  run: &Interpreter.Run,
+  far: &Interpreter.Run,
+  places: bool,
+  and_there: Interpreter.Stop,
+  types: [Pir.Type],
+  to: &Cases,
+) {
+  let nothing: &[u8] = r.zeros(0)
+  let given = run.handed()
+  let from = run.bytes(Interpreter.buffers_at, run.stacked()) else nothing
+  let first = to.places.count
+  if places {
+    let after = sat(far.stacked() - further)
+    let same = far.bytes(Interpreter.buffers_at + further, after) else nothing
+    let is_clear = and_there == .asks_call and same_but_moved(given, far.handed(), types)
+    if not is_clear or not addresses(&r, from, same, &to.places) {
+      to.places.truncate(first)
+      sat(to.unclear += 1)
+      return
+    }
+  }
+  to.count = wrap(u32(length(given)))
+  r.push_all(&to.given, given)
+  let open: &[u8] = r.zeros(length(from))
+  for k in 0..length(open) { open[k] = from[k] else { break } }
+  find_functions(&r, &m, to.stacks.count, given, open, &to)
+  r.push(&to.stacks, open)
+  r.push(&to.held, Spans.between(at = first, end = to.places.count))
+}
+
+// Whether two calls are handed the same, but for addresses that lie [further] on in the second one.
+positional fn same_but_moved(given: [u128], moved: [u128], types: [Pir.Type]) -> bool {
+  if length(given) != length(moved) { return false }
+  for k in 0..length(given) {
+    if given[k] == moved[k] { continue }
+    let type = types[k] else { return false }
+    if type.kind != .ptr or not is_moved(given[k], moved[k]) { return false }
+  }
+  return true
+}
+
+// Has [run], whose module is there, be ready for cases, and stop in front of calls of what [watched] says.
+positional fn begins(r: &Supplies.Supply, run: &Interpreter.Run, watched: [bool]) -> bool {
+  run.base = base
+  run.weight = 1
+  run.watched = watched
+  return run.open(from = &r.from)
+}
+
+// The type of each lane that the function [copy] takes.
+positional fn types_of(r: &Supplies.Supply, m: &Pir.Module, copy: u32) -> [Pir.Type] {
+  let types = stack(Lists.List(Pir.Type))
+  let asked = m.functions.get(copy) else Pir.Function()
+  for one in ((asked.values.view(m.values.used()) else [])[0..asked.params.count] else []) {
+    for _ in 0..one.type.lanes { r.push(&types, one.type) }
+  }
+  return types.used()
+}
+
+// What the inputs are drawn from: the stream 1 of PCG32, begun at the first eight bytes of the hash of the name.
+positional fn draws_of(name: [u8], seed: u64) -> Pcg32.Stream {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = name, out = digest)
+  let d = stack(Pcg32.stream(seed = load(u64, digest), id = 1))
+  if seed != 0 {
+    d.state = wrap(d.state + wrap(seed * 0x9E3779B97F4A7C15))
+    let _ = d.next()
+  }
+  return d
+}
+
 /// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy] that ends it, and
 /// for no more than twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With
 /// [places] each runs a second time with all buffers and tables lying further on, which says where the first one has
@@ -239,37 +316,20 @@ export positional fn gather(
 ) -> bool {
   let watched: &[bool] = r.zeros(m.functions.count)
   watched[copy] = true else { return false }
+  let frame: &[u8] = r.zeros(max(u64(i.bytes), 1 << 16))
   let run = stack(Interpreter.Run)
   run.module = m
-  run.base = base
-  run.weight = 1
-  run.watched = watched
-  let frame: &[u8] = r.zeros(max(u64(i.bytes), 1 << 16))
-  if not run.open(from = &r.from) { return false }
+  if not begins(&r, &run, watched) { return false }
   // Its cells are its own, so that both runs find there what the cases before left.
   let far = stack(Interpreter.Run)
   let other: &[u8] = r.zeros(if places then length(frame) else 0)
   if places {
     put_behind(&r, &m, r.zeros(further), &far.module)
-    far.base = base
-    far.weight = 1
-    far.watched = watched
-    if not far.open(from = &r.from) { return false }
+    if not begins(&r, &far, watched) { return false }
   }
   to.data = r.copy(m.data.used())
-  let types = stack(Lists.List(Pir.Type))
-  let asked = m.functions.get(copy) else Pir.Function()
-  for one in ((asked.values.view(m.values.used()) else [])[0..asked.params.count] else []) {
-    for _ in 0..one.type.lanes { r.push(&types, one.type) }
-  }
-  // The stream 1 of PCG32, begun at the first eight bytes of the hash of the name.
-  let digest = stack([u8; 32])
-  Sha256.hash(data = name, out = digest)
-  let d = stack(Pcg32.stream(seed = load(u64, digest), id = 1))
-  if seed != 0 {
-    d.state = wrap(d.state + wrap(seed * 0x9E3779B97F4A7C15))
-    let _ = d.next()
-  }
+  let types = types_of(&r, &m, copy)
+  let d = stack(draws_of(name, seed))
   let now = stack(Domains.Input)
   let limit = sat(2 * most)
   let last = last_call(&m, f, copy)
@@ -280,34 +340,7 @@ export positional fn gather(
     let and_there = if places then reach(&i, &now, &far, f, last, &other, further, &r.from) else stop
     if stop == .full or and_there == .full { return false }
     if stop == .asks_call {
-      let given = run.handed()
-      let from = run.bytes(Interpreter.buffers_at, run.stacked()) else &frame[0..0]
-      let first = to.places.count
-      var is_clear = true
-      if places {
-        let moved = far.handed()
-        is_clear = and_there == .asks_call and length(moved) == length(given)
-        for k in 0..min(length(given), length(moved)) {
-          if given[k] == moved[k] { continue }
-          let type = types.get(wrap(u32(k))) else Pir.Type()
-          if type.kind != .ptr or not is_moved(given[k], moved[k]) { is_clear = false }
-        }
-        let after = sat(far.stacked() - further)
-        let same = far.bytes(Interpreter.buffers_at + further, after) else &other[0..0]
-        if is_clear { is_clear = addresses(&r, from, same, &to.places) }
-      }
-      if is_clear {
-        to.count = wrap(u32(length(given)))
-        r.push_all(&to.given, given)
-        let open: &[u8] = r.zeros(length(from))
-        for k in 0..length(open) { open[k] = from[k] else { break } }
-        find_functions(&r, &m, to.stacks.count, given, open, &to)
-        r.push(&to.stacks, open)
-        r.push(&to.held, Spans.between(at = first, end = to.places.count))
-      } else {
-        to.places.truncate(first)
-        sat(to.unclear += 1)
-      }
+      keep(&r, &m, &run, &far, places, and_there, types, &to)
     } else {
       sat(to.redrawn += 1)
     }
