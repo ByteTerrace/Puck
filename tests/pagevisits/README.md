@@ -31,6 +31,21 @@ the page writer, native painter and canvas with that tree, run
 node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --picture many
 ```
 
+[`builds.mjs`](builds.mjs) has the compiler of a page build that page, itself in it, and holds every file that it made
+against the file of the page, byte for byte, but for the folder `work`, in which `puckc` builds. The page is one that
+`puckc page` made of the checkout, without further folders of worlds. It ends with 1 and names what differs, what was not
+made and what only the page made, and it has failed if `puckc.wasm` was not compared. With one word the compiler runs
+under node, and with `puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
+minutes and about 4 GiB.
+
+```
+puckc page --out out/page
+node tests/pagevisits/builds.mjs out/page
+node tests/pagevisits/builds.mjs <path of puckc> out/page [<path of Chrome>]
+```
+
+[`visits.mjs`](visits.mjs) and `builds.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
+
 [`inputs.mjs`](inputs.mjs) takes the listeners out of the [page](../../src/host/web/page.js) and plays events to them
 that a browser sends: a gamepad that leaves while its motors run, and a composition whose last input is told twice. It
 needs neither a page that is made nor a browser, says nothing if all holds, and throws what does not.
