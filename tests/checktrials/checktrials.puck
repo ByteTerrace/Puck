@@ -1324,6 +1324,12 @@ positional fn try_unreached(r: &Run) {
     bytes != "" and bytes == text_of(&r, "unreached/in_place.wasm"),
     "",
   )
+  hold(
+    &r,
+    "  and names its entry but no unused arithmetic helper",
+    Texts.find(text = bytes, part = "entry") != none and Texts.find(text = bytes, part = "float_s128") == none,
+    "",
+  )
 }
 
 positional fn try_link(r: &Run) {
