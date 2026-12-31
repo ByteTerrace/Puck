@@ -16,6 +16,9 @@ export class Files {
     this.all = new Map();
     this.folders = new Set(['/']);
     this.open = [null];
+    // Counts what changes, and for each folder that was asked about the names that it had then.
+    this.stamps = 0;
+    this.listed = new Map();
     this.changed = new Set();
     this.listeners = [];
     // The paths that nobody has stored since they changed, and who stores: a function that gets such paths with their
@@ -43,7 +46,7 @@ export class Files {
   put(path, bytes) {
     path = this.whole(path);
     this.folders_to(path);
-    this.all.set(path, { bytes, count: bytes.length });
+    this.all.set(path, { bytes, count: bytes.length, stamp: ++this.stamps });
   }
 
   get(path) {
@@ -63,6 +66,8 @@ export class Files {
   // Notes that [path] has changed, for all of [listeners]: each gets a list of paths with their bytes, or null for one
   // that is gone.
   note(path) {
+    const file = this.all.get(path);
+    if (file) file.stamp = ++this.stamps;
     this.unstored.add(path);
     if (!this.listeners.length) return;
     if (!this.changed.size) {
@@ -123,6 +128,18 @@ export class Files {
   close(file) {
     this.open[file] = null;
     while (this.open.length > 1 && !this.open.at(-1)) this.open.pop();
+  }
+
+  // A number that is another one once the bytes at [path], or for a folder the names right in it, are others, and 0 where
+  // there is nothing.
+  stamp(path) {
+    const file = this.all.get(path);
+    if (file) return file.stamp;
+    if (!this.folders.has(path)) return 0;
+    const names = [...this.names(path, true), '', ...this.names(path, false)].join('\0');
+    let last = this.listed.get(path);
+    if (last?.names !== names) this.listed.set(path, last = { names, stamp: ++this.stamps });
+    return last.stamp;
   }
 
   // Takes a folder away that has nothing in it, and returns 0, or the number of Linux for why not.
@@ -819,6 +836,7 @@ export class Program {
       },
       folder_is: path => (f.folders.has(this.path(path)) ? 1 : 0),
       folder_remove: path => f.remove_folder(this.path(path)),
+      stamp_of: path => BigInt(f.stamp(this.path(path))),
       // A list is made for its first name, and goes behind the last. Whoever lists a folder in between has his own.
       entry_name: (path, folders, nth, to, room) => {
         if (nth === 0) this.lists.push(f.names(this.string(path), folders));

@@ -48,4 +48,12 @@ puckc page --out out/page
 node tests/pagevisits/faults.mjs out/page
 ```
 
+[`edits.mjs`](edits.mjs) edits a source, which stays as long as it was, while `puckc format` of a page is between
+reading and writing it, under node. The edit has to stay. It says nothing if all holds.
+
+```
+puckc page --out out/page
+node tests/pagevisits/edits.mjs out/page
+```
+
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
