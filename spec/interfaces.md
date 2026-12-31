@@ -196,8 +196,9 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 | A live page always shows its tree | 1,500 random trees one after the other with keys, moves and every kind of part, against the same tree written whole. Outside the repository. | all are the same |
 | The tests notice a mistake | `puckc mutate` on the trees, patches, live pages, effects | every mutation that can be compared is found |
 
-The web player panel (`tests/pagevisits/visits.mjs`, 23 checks) and the live and canvas targets of `shelf` now run in
-headless Chrome with a fresh profile; the 565 layout comparisons still rest on Chrome measurements taken for Taffy.
+The `visits` group runs the web player panel in headless Chrome with a fresh profile. The [visit](../tests/pagevisits/visits.mjs)
+checks edits, a compiler command and the bytes kept after a failed save. The 565 layout comparisons use Chrome
+measurements taken for Taffy.
 
 ## 8. Cost
 
