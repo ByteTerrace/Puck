@@ -174,7 +174,7 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
     let bytes = l.last()
     if worlds {
       if length(name) == 0 or length(name) > family_most { l.refuse(.form) }
-    } else if name != "win" and name != "linux" {
+    } else if name != "win" and name != "linux" and name != "uefi" {
       l.refuse(.platform)
     }
     if not Texts.read_hex(text = digits, to = hash) { l.refuse(.hash) }
@@ -288,7 +288,9 @@ example {
   let text = stack(Texts.Writer(to = stack([u8; 512])))
   text.write("puck-release 1\nchannel test\nsequence 1\nparent ")
   text.write(zeros)
-  text.write("\nworld slice ")
+  text.write("\nnode uefi ")
+  text.write(zeros)
+  text.write(" 4\nworld slice ")
   text.write(zeros)
   text.write(" 7\n")
   let m = stack(Manifest)
