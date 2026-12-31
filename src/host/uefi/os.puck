@@ -10,6 +10,7 @@ raw module Os
 import ArmFirmware
 import Bytes
 import Cpu
+import Datagrams
 import Durations
 import Faults
 import Firmware
@@ -455,7 +456,10 @@ export fn begin(start: ptr) -> bool {
     open_volume()
     open_console_file()
   }
-  read_arguments()
+  if not read_arguments() {
+    let _ = out(text = "puck: could not read complete launch arguments\n")
+    return false
+  }
   // Without a volume the files are in memory, and no disk of the machine is written (`spec/uefi.md` §3.8).
   if s.root == null {
     s.in_memory = if MemoryFiles.begin(take = address(pool_take), give = address(pool_give), most = 16384) then 1 else 0
@@ -1026,15 +1030,10 @@ fn open_volume() {
 }
 
 // Puts [word] behind the arguments.
-positional fn add_argument(word: [u8]) {
+positional fn add_argument(to: &Texts.Writer, word: [u8]) {
+  to.write(word)
+  to.write("\0")
   let s = &Machine(m())
-  var used: u64 = 0
-  for k in 0..s.argument_count {
-    used = wrap(used + Bytes.c_string_length(text = address(s.arguments) + used, limit = 4096) + 1)
-  }
-  if used + length(word) + 1 > 4096 { return }
-  Bytes.copy(to = address(s.arguments) + used, from = address(word), count = length(word))
-  store(u8, address(s.arguments) + used + length(word), 0)
   s.argument_count = wrap(s.argument_count + 1)
 }
 
@@ -1050,12 +1049,12 @@ positional fn number_of(text: [u8]) -> u64 { return Texts.parse_u64(text = text)
 // a boot is read without an argument (`spec/uefi.md` §3.9, §3.10). With neither the launcher runs the store `/puck`.
 //
 // The words that are for this module alone are taken out: `--watchdog <seconds>`; `--power-off`, with which the
-// machine is switched off when the launcher ends, as an emulator wants it; `--console a.b.c.d:port`; `--server
+// machine is switched off when the launcher ends, as an emulator wants it; `--console-at a.b.c.d:port`; `--server
 // a.b.c.d:port`, the channel's server, which goes behind `run <store>` where no server stands there, as the machine
 // that the image came from does without it; and `--volume`, which lets an image that came over the network keep its
 // store on a volume of the machine. That one is taken from `LoadOptions` alone: what a server answers never has a
 // disk of the machine written.
-fn read_arguments() {
+fn read_arguments() -> bool {
   let s = &Machine(m())
   let text = stack([u8; 2048])
   var count: u64 = 0
@@ -1064,57 +1063,70 @@ fn read_arguments() {
   if loaded != null {
     let size = load(u32, loaded + Firmware.load_options_size_at)
     let options = load(ptr, loaded + Firmware.load_options_at)
-    if options != null and size >= 2 { count = Firmware.narrow(to = text, from = options, most = size / 2) }
+    if size != 0 {
+      if size % 2 != 0 { return false }
+      count = Firmware.narrow(to = text, from = options, most = size / 2) else { return false }
+    }
     // The name of the image alone is no word of the launch: iPXE gives it to an image that it started with none.
     let given: [u8] = text[0..min(count, 2048)]
-    if at_word(given, 1) == none and is_image_name(at_word(given, 0) else "") { count = 0 }
+    let initial = stack(Texts.Cursor(rest = given))
+    let first = next_word(&initial) else ""
+    if next_word(&initial) == none and is_image_name(first) { count = 0 }
     is_own = count != 0
   }
   if count == 0 and s.root != null {
     let file = open_read(path = "/EFI/BOOT/arguments.txt")
     if file != 0 {
-      count = read(file = file, to = &text) else 0
+      let bytes = file_size(file = file) else {
+        close(file = file)
+        return false
+      }
+      count = read(file = file, to = &text) else {
+        close(file = file)
+        return false
+      }
       close(file = file)
+      if bytes != count { return false }
+    } else if not absent() {
+      return false
     }
   }
   let server = stack([u8; 24])
   var server_used: u64 = 0
   if s.boot_port != 0 { server_used = length(boot_place(server)) }
   if count == 0 and s.root == null and s.boot_port != 0 {
-    listen_to(server[0..min(server_used, 24)])
+    if not listen_to(server[0..min(server_used, 24)]) { return false }
     let path = stack(Texts.Writer(to = stack([u8; 300])))
     path.write(Bytes.borrow_c_string(p = address(s.boot_folder)) else "")
     path.write("arguments.txt")
-    count = fetched(path = path.shortened(), to = &text)
+    let file = path.written() else { return false }
+    count = fetched(path = file, to = &text)
+    if count == 0 { return false }
   }
-  add_argument("puck")
+  let to = stack(Texts.Writer(to = &s.arguments))
+  add_argument(&to, "puck")
   var words: u32 = 0
   var met: u32 = 0
   var runs = false
   var wants_volume = false
-  var takes_watchdog = false
-  var takes_console = false
-  var takes_server = false
-  let all: [u8] = text[0..min(count, 2048)]
-  while at_word(all, met) != none bound 4096 {
-    let word: [u8] = at_word(all, met) else ""
+  let all: [u8] = text[0..count] else { return false }
+  if any(for c in all { c == 0 }) { return false }
+  let rest = stack(Texts.Cursor(rest = all))
+  while true bound argument_bytes else { return false } {
+    let word = next_word(&rest) else { break }
     met += 1
-    if takes_watchdog {
-      s.watchdog = min(number_of(word), 3600)
-      takes_watchdog = false
-    } else if word == "--watchdog" {
-      takes_watchdog = true
-    } else if takes_console {
-      listen_to(word)
-      takes_console = false
-    } else if word == "--console" {
-      takes_console = true
-    } else if takes_server {
-      server_used = min(length(word), 24)
-      Bytes.copy(to = address(server), from = address(word), count = server_used)
-      takes_server = false
+    if word == "--watchdog" {
+      let seconds = next_word(&rest) else { return false }
+      s.watchdog = Texts.parse_u64(text = seconds) else { return false }
+      if s.watchdog > 3600 { return false }
+    } else if word == "--console-at" {
+      let value = next_word(&rest) else { return false }
+      if not listen_to(value) { return false }
     } else if word == "--server" {
-      takes_server = true
+      let value = next_word(&rest) else { return false }
+      if length(value) > length(server) or not names_place(value) { return false }
+      server_used = length(value)
+      Bytes.copy(to = address(server), from = address(value), count = server_used)
     } else if word == "--power-off" {
       s.powers_off = 1
     } else if word == "--volume" {
@@ -1129,45 +1141,53 @@ fn read_arguments() {
       if words == 0 { runs = word == "run" }
       // The server stands behind the store, where the launcher looks for it.
       if words == 2 and runs and server_used != 0 and not names_place(word) {
-        add_argument(server[0..min(server_used, 24)])
+        add_argument(&to, server[0..min(server_used, 24)])
       }
-      add_argument(word)
+      add_argument(&to, word)
       words += 1
     }
   }
   if words == 0 {
-    add_argument("run")
-    add_argument("/puck")
+    add_argument(&to, "run")
+    add_argument(&to, "/puck")
     runs = true
     words = 2
   }
-  if words == 2 and runs and server_used != 0 { add_argument(server[0..min(server_used, 24)]) }
+  if words == 2 and runs and server_used != 0 { add_argument(&to, server[0..min(server_used, 24)]) }
+  if to.written() == none { return false }
   if wants_volume and s.root == null {
     find_volume()
     open_console_file()
     if s.root == null { let _ = out(text = "puck: `--volume`: no volume of this machine takes a new file\n") }
   }
   feed_watchdog()
+  return true
 }
 
-// The word of [text] with the number [nth] from 0, where blanks and the ends of lines part the words, or `none`.
-positional fn at_word(text: [u8], nth: u32) -> [u8]? {
-  var at: u64 = 0
-  var seen: u32 = 0
-  while at < length(text) bound 4096 {
-    while at < length(text) and text[at] <= ' ' bound 4096 { at += 1 }
-    let from = at
-    while at < length(text) and text[at] > ' ' bound 4096 { at += 1 }
-    if at == from { return none }
-    if seen == nth { return text[from..at] }
-    seen += 1
-  }
-  return none
+// The firmware separates arguments with blanks or line endings.
+positional fn next_word(r: &Texts.Cursor) -> [u8]? {
+  let text = Texts.trimmed(r.rest)
+  if text == "" { return none }
+  let end = first_position(for c in text where Texts.is_blank(c = c)) else length(text)
+  r.rest = text
+  return r.read_bytes(count = end)
 }
 
-// Whether [word] has the form of `a.b.c.d:port`, by its first sign and its colon.
+example {
+  let r = stack(Texts.Cursor(rest = "  run\t/puck\r\n --ticks  3\n"))
+  (next_word(&r) else "") == "run" and (next_word(&r) else "") == "/puck"
+  (next_word(&r) else "") == "--ticks" and (next_word(&r) else "") == "3"
+  next_word(&r) == none
+}
+
+// Both the address of the server and the port of its listener must be specified.
 positional fn names_place(word: [u8]) -> bool {
-  return (word[0] else 0) >= '0' and (word[0]) <= '9' and any(for c in word { c == ':' })
+  return Datagrams.address_of(word) != 0 and Datagrams.port_of(word, 0) != 0
+}
+
+example {
+  names_place("10.0.2.2:8080") and not names_place("10.0.2.2:") and not names_place("1.2.3.256:5")
+  not names_place("10.0.2.2:65536") and not names_place("10.0.2.2:0")
 }
 
 // Fetches the file at [path] of the machine that the image came from into [to], by one request of HTTP/1.1 (RFC 9112)
@@ -1404,30 +1424,21 @@ struct Listener {
   kept: [u8; 65536]              // of which the oldest lines stay when it is full.
 }
 
-// Notes the listener that the argument `--console a.b.c.d:port` names. Another form names none.
-positional fn listen_to(word: [u8]) {
+// Notes the listener that the argument `--console-at a.b.c.d:port` names. Another form names none.
+positional fn listen_to(word: [u8]) -> bool {
   let s = &Machine(m())
+  if not names_place(word) or s.listener != null { return false }
   let memory = reserve(bytes = 69632)
-  if memory == null { return }
+  if memory == null { return false }
   let l = &Listener(memory)
-  var at: u64 = 0
-  for part in 0..5 {
-    let from = at
-    while at < length(word) and word[at] >= '0' and word[at] <= '9' bound 16 { at += 1 }
-    let number = number_of(word[from..at] else "")
-    let behind = word[at] else 0
-    let wanted: u8 = if part < 3 then '.' else if part == 3 then ':' else 0
-    if at == from or behind != wanted or (part < 4 and number > 255) or number > 65535 or (number == 0 and part == 4) {
-      let _ = out(text = "puck: `--console` takes `a.b.c.d:port`\n")
-      return
-    }
-    if part < 4 { l.address[part] = wrap(u8(number)) } else { l.port = wrap(u16(number)) }
-    at = wrap(at + 1)
-  }
+  let ip = Datagrams.address_of(word)
+  for part in 0..4 { l.address[part] = wrap(u8(ip >> (8 * (3 - part)))) }
+  l.port = Datagrams.port_of(word, 0)
   l.step = 1
   // Where the firmware boots securely, nothing that the network says is a command (`spec/uefi.md` §3.11).
   l.takes = if s.secure != 0 then 0 else 1
   s.listener = memory
+  return true
 }
 
 // Keeps [text] of the console for the listener, until the turn of the threads sends it.
@@ -1976,7 +1987,21 @@ fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
       break
     }
     if load(u64, size) == 0 { break }
-    let _ = Firmware.narrow(to = &name, from = told + Firmware.info_name_at, most = 255)
+    let bytes = load(u64, size)
+    if bytes < Firmware.info_name_at + 2 or bytes > 1024 or bytes % 2 != 0 or load(u16, told + bytes - 2) != 0 {
+      Machine(m()).status = Firmware.unsupported
+      whole = false
+      break
+    }
+    let _ = Firmware.narrow(
+      to = &name,
+      from = told + Firmware.info_name_at,
+      most = (bytes - Firmware.info_name_at) / 2,
+    ) else {
+      Machine(m()).status = Firmware.unsupported
+      whole = false
+      break
+    }
     does(name = address(name), is_directory = load(u64, told + Firmware.info_attribute_at) & Firmware.directory != 0)
   }
   close(file = folder)

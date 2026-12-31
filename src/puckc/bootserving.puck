@@ -187,7 +187,7 @@ positional fn script(m: &Shell.Shell, machine: [u8], words: [u8], launch: [u8]) 
   return m.room.joined([
     "#!ipxe\n", "iseq ${buildarch} x86_64 && set file BOOTx64.EFI ||\n",
     "iseq ${buildarch} arm64 && set file BOOTAA64.EFI ||\n", "isset ${file} || goto unknown\n",
-    "chain EFI/BOOT/${file} --server ", machine, " --console ", machine, " --watchdog 60", words, " ", launch,
+    "chain EFI/BOOT/${file} --server ", machine, " --console-at ", machine, " --watchdog 60", words, " ", launch,
     " || goto failed\n", ":unknown\n", "echo No Puck launcher for ${buildarch}\n", "exit 1\n", ":failed\n",
     "echo The Puck launcher did not start: ${errno}\n", "exit 1\n"
   ])

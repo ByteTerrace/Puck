@@ -10,6 +10,7 @@ import Integers
 import Pages
 import TimesOfDay
 import Utf8
+import Utf16
 
 // The functions of the firmware by their arguments. Each returns an `EFI_STATUS`: 0, or a number with its highest bit
 // set for an error (UEFI Appendix D).
@@ -389,20 +390,16 @@ export positional fn print(out: ptr, text: [u8]) -> bool {
 }
 
 /// Writes the UCS-2 text at [from], which a zero or [most] units end, to [to] as UTF-8 with a NUL behind it. Returns
-/// the bytes without the NUL.
-export fn narrow(to: &[u8], from: ptr, most: u64) -> u64 {
-  var used: u64 = 0
-  for k in 0..min(most, 1 << 20) {
-    let sign = load(u16, from + 2 * k)
-    if sign == 0 or used + 4 >= length(to) { break }
-    let one = Utf8.encode(scalar = sign)
-    for j in 0..one.length {
-      to[used] = one.byte(j) else { break }
-      used = wrap(used + 1)
-    }
-  }
-  to[used] = 0 else { return used }
-  return used
+/// the bytes without the NUL, or `none` for a partial name or a surrogate.
+export fn narrow(to: &[u8], from: ptr, most: u64) -> u64? {
+  if from == null or most > 1 << 20 { return none }
+  let all = view_from_pointer([u16], from, most)
+  let end = first_position(for unit in all where unit == 0) else length(all)
+  let units = all[0..end] else { return none }
+  if any(for unit in units { Utf8.is_surrogate(unit) }) { return none }
+  let text = Utf16.to_utf8(units = units, to = &to) else { return none }
+  to[length(text)] = 0 else { return none }
+  return length(text)
 }
 
 example {
@@ -412,6 +409,9 @@ example {
   (widen(to = address(wide), room = 16, text = "a/b") else 0) == 3 and wide[1] == '\\'
   let back = stack([u8; 16])
   narrow(to = back, from = address(wide), most = 16) == 3 and back[0..3] == "a\\b"
+  narrow(to = &back[0..3], from = address(wide), most = 16) == none
+  wide[0] = 0xD800
+  narrow(to = back, from = address(wide), most = 16) == none
   // Non-BMP scalars map to `?` for the UCS-2 console.
   converted(address(wide), 16, "é😀", false).units == 2 and wide[0] == 0xE9 and wide[1] == '?'
 }
