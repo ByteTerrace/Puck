@@ -6,11 +6,16 @@
 /// bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in
 /// memory, on a stack of its own that every module shares (`WebBytes.global_stack`).
 module WebCode
+import Arenas
 import Integers
 import Kinds
 import Lists
 import Pir
 import CodeNames
+import PirText
+import Readers
+import Texts
+import Verifier
 import WebBytes
 import WebDesk
 import WebFolds
@@ -324,18 +329,18 @@ positional fn close_loop(w: &WebDesk.Work, next: Pir.Step) {
 }
 
 positional fn open_branch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
-  for j in 0..step.results.count { w.own(wrap(step.results.at + j)) }
+  let forwards = w.name_results(step, k)
   w.get(w.lane_of(w.operand(step, 0), 0).low)
   if step.answers == .mostly { w.room.push(&w.hints, w.code.count) }
   w.begin(.branch)
-  w.room.push(&w.opens, WebDesk.Open(step = k))
+  w.room.push(&w.opens, WebDesk.Open(step = k, forwards = forwards))
 }
 
 // Each region of a switch stands behind the end of a block of its own, within one for all, and `br_table` leaves as
 // many of these as lead to the region. A function table would need a function for each region, and the browser would
 // ask at each call whether that has the type that is called.
 positional fn open_switch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
-  for j in 0..step.results.count { w.own(wrap(step.results.at + j)) }
+  let forwards = w.name_results(step, k)
   let count = step.extra.count
   let index = w.operand(step, 0)
   let place = w.lane_of(index, 0).low
@@ -360,21 +365,20 @@ positional fn open_switch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
   for one in (step.extra.view(w.body.numbers) else []) { w.number(clamp(one)) }
   w.number(sat(arms - 1))
   w.op(.end)
-  w.room.push(&w.opens, WebDesk.Open(step = k, unyielded = arms))
+  w.room.push(&w.opens, WebDesk.Open(step = k, forwards = forwards, unyielded = arms))
 }
 
-positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step) {
+positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step, k: u32) {
   let place: u32 = sat(w.opens.count - 1)
   var open = w.opens.get(place) else { return }
   let step = w.body.steps[open.step] else { return }
-  for j in 0..yielded.operands.count {
-    let to: u32 = wrap(step.results.at + j)
-    let from = w.operand(yielded, j)
-    for i in 0..WebDesk.count_of(w.value_type(from)) {
-      w.get(w.slot_of(from, i))
-      w.set(w.slot_of(to, i))
-    }
+  let count = yielded.operands.count
+  let forwarded = count != 0 and (w.at[w.operand(yielded, 0)] else nowhere) == (w.at[step.results.at] else 0)
+  if not forwarded {
+    for v in w.body.reads(yielded) { get_all(&w, v) }
+    set_results(&w, step)
   }
+  w.release(k)
   if step.op == .switch and open.unyielded > 1 {
     // The way out leaves the blocks of all regions that are still to come.
     open.unyielded = (open.unyielded - 1)
@@ -391,6 +395,7 @@ positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step) {
   }
   w.op(.end)
   w.opens.truncate(place)
+  if not open.forwards { w.place_results(step, k) }
 }
 
 // ---- steps
@@ -857,7 +862,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     loop { open_loop(&w, step, k) }
     branch { open_branch(&w, step, k) }
     switch { open_switch(&w, step, k) }
-    yield { close_region(&w, step) }
+    yield { close_region(&w, step, k) }
     next { close_loop(&w, step) }
     leave { leave(&w, step) }
     // Nobody waits there for another thread, no engine leaves out a store, and the others give nothing.
@@ -1175,9 +1180,10 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
     }
   }
   for k in 0..length(w.body.steps) {
-    take(&w, w.body.steps[k] else Pir.Step(), wrap(u32(k)))
+    let step = w.body.steps[k] else Pir.Step()
+    take(&w, step, wrap(u32(k)))
     if w.refusal != "" { return }
-    w.release(wrap(u32(k)))
+    if step.op != .yield { w.release(wrap(u32(k))) }
   }
   w.op(.end)
   let all = stack(Lists.List(u8))
@@ -1186,4 +1192,69 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
   let shapes = w.plan.shapes
   WebFolds.fold(&w.room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), effects, shapes, hints, &all)
   WebBytes.text(&w.room, &to, all.used())
+}
+
+// The switch hands both results straight to the outer branch. The other branch reverses them, so its yield must
+// read both before either write. The parameters are still live at the return. Only two more locals are needed.
+const nested_choices: [u8] = """
+module m
+fn @choose(%p: bool, %q: bool, %i: u32, %a: u64, %b: u64) -> (u64, u64, u64, u64) effect pure {
+  %x, %y = if %p -> (u64, u64) {
+    %s, %t = switch %i, [1, 0] -> (u64, u64) {
+      yield %a, %b
+    } or {
+      yield %b, %a
+    } or {
+      yield %a, %a
+    }
+    yield %s, %t
+  } else {
+    %l, %r = if %q -> (u64, u64) {
+      yield %a, %b
+    } else {
+      yield %b, %b
+    }
+    yield %r, %l
+  }
+  return %x, %y, %a, %b
+}
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = nested_choices, to = &m, told = &told, from = &from.source)
+  Verifier.verify(of = &m, told = &told, from = &from.source)
+  let f = m.functions.get(0) else { return false }
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = f, to = &body)
+  let w = stack(WebDesk.Work)
+  w.room.open(&from.source)
+  let code = stack(Lists.List(u8))
+  write(&w, f, &body, &code)
+  w.refusal == "" and not w.room.short
+  let file = stack(Readers.Reader(rest = code.used()))
+  let b = stack(Readers.Reader(rest = WebBytes.text_of(&file)))
+  WebBytes.is_whole(&file)
+  b.leb(32) == 1
+  b.leb(32) == 2
+  b.byte() == u8(WebBytes.Type.i64)
+  let one = stack(WebRules.Next)
+  var writes: u32 = 0
+  var reads: u32 = 0
+  while b.rest != "" bound 128 {
+    WebRules.next(&b, &one)
+    if not one.known { return false }
+    if one.op == .local_get { reads = reads + 1 }
+    if one.op == .local_set {
+      if writes & 1 == 0 and reads < 2 { return false }
+      writes = writes + 1
+      reads = 0
+    }
+  }
+  WebBytes.is_whole(&b)
+  // Five arms and one permutation write a pair each.
+  writes == 12
 }
