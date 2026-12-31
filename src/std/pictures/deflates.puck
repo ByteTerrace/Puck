@@ -172,7 +172,7 @@ example { adler("Wikipedia") == 0x11E60398 }
 
 // ---- Reads it again
 
-struct Read { bytes: [u8] at: u64 = 0 }
+struct Read { bytes: [u8] window: u32 at: u64 = 0 }
 positional fn bit(f: &Read) -> u32 {
   let one = f.bytes[f.at / 8] else 0
   let own = (one >> (f.at % 8)) & 1
@@ -206,9 +206,12 @@ positional fn bits_of(f: &Read, count: u32 in 0..=16) -> u32? {
   return all
 }
 
-positional fn build_tree(lengths: [u8], to: &Tree) -> bool {
+enum Alphabet { codes literals distances }
+
+positional fn build_tree(lengths: [u8], to: &Tree, alphabet: Alphabet) -> bool {
   for k in 0..=most_bits { to.counts[k] = 0 }
-  let n = min(length(lengths), u64(most_tree))
+  let n = length(lengths)
+  if n > most_tree or (alphabet == .literals and (lengths[ends] else 0) == 0) { return false }
   for i in 0..n {
     let bits = lengths[i]
     if bits > most_bits { return false }
@@ -219,6 +222,14 @@ positional fn build_tree(lengths: [u8], to: &Tree) -> bool {
   for bits in 1..=most_bits {
     left = min(left, 65536) * 2 - i64(to.counts[bits])
     if left < 0 { return false }
+  }
+  // A single one-bit code leaves one branch unused. A block of literals alone
+  // can also describe no distance codes at all.
+  if left != 0 {
+    if alphabet == .codes { return false }
+    let used = count(for bits in lengths where bits != 0)
+    if used == 0 { return alphabet == .distances }
+    if used != 1 or to.counts[1] != 1 { return false }
   }
   let offs = stack([u16; most_bits + 1])
   var sum: u32 = 0
@@ -275,7 +286,7 @@ positional fn decode_block(f: &Read, lit: &Tree, dist: &Tree, to: &[u8], start: 
     if p >= place_groups { return none }
     let dextra = bits_of(&f, place_more[p] % 16) else { return none }
     let back = u64(place_starts[p]) + dextra
-    if back == 0 or back > count or count + some > most { return none }
+    if back > f.window or back > count or count + some > most { return none }
     for _ in 0..some bound 258 {
       let from = to[count - back] else { return none }
       to[count] = from else { return none }
@@ -294,7 +305,7 @@ export positional fn inflate_into(bytes: [u8], to: &[u8]) -> u64? where result <
   if (cmf & 15) != 8 or (cmf >> 4) > 7 or ((cmf << 8) | flg) % 31 != 0 or (flg & 32) != 0 { return none }
   let payload = bytes[2..length(bytes) - 4] else { return none }
   let most = length(to)
-  let f = stack(Read(bytes = payload))
+  let f = stack(Read(bytes = payload, window = 256u32 << (cmf >> 4)))
   var count: u64 = 0
   var is_last = false
   while not is_last bound 1 << 20 else { return none } {
@@ -360,7 +371,7 @@ export positional fn inflate_into(bytes: [u8], to: &[u8]) -> u64? where result <
         if p >= place_groups { return none }
         let dextra = bits_of(&f, place_more[p] % 16) else { return none }
         let back = u64(place_starts[p]) + dextra
-        if back == 0 or back > count or count + some > most { return none }
+        if back > f.window or back > count or count + some > most { return none }
         for _ in 0..some bound 258 {
           let from = to[count - back] else { return none }
           to[count] = from else { return none }
@@ -385,7 +396,7 @@ export positional fn inflate_into(bytes: [u8], to: &[u8]) -> u64? where result <
         let v = bits_of(&f, 3) else { return none }
         code_lens[code_order[i % order_count] % order_count] = u8(v & 7)
       }
-      if not build_tree(code_lens, &code_tree) { return none }
+      if not build_tree(code_lens, &code_tree, .codes) { return none }
       var at: u32 = 0
       let total = hlit + hdist
       while at < total bound most_tree {
@@ -416,15 +427,15 @@ export positional fn inflate_into(bytes: [u8], to: &[u8]) -> u64? where result <
       }
       let lit_lens = lens[0..hlit] else { return none }
       let dist_lens = lens[hlit..total] else { return none }
-      if not build_tree(lit_lens, &lit) { return none }
-      if not build_tree(dist_lens, &dist) { return none }
+      if not build_tree(lit_lens, &lit, .literals) { return none }
+      if not build_tree(dist_lens, &dist, .distances) { return none }
       let next = decode_block(&f, &lit, &dist, &to, count) else { return none }
       count = next
     } else {
       return none
     }
   }
-  if count > length(to) { return none }
+  if count > length(to) or (f.at + 7) / 8 != length(payload) { return none }
   let want = load(u32, bytes[length(bytes) - 4..])
   if want != bswap(adler(to[0..count])) { return none }
   return count
@@ -450,6 +461,29 @@ example {
   let stored = stack([0x78u8, 0x01, 0x01, 0x02, 0x00, 0xFD, 0xFF, 'H', 'i', 0x00, 0xFB, 0x00, 0xB2])
   (inflate(&r, stored, 16) else "") == "Hi"
   inflate(&r, stored, 1) == none
+}
+
+example {
+  let tree = stack(Tree)
+  not build_tree([1], &tree, .codes)
+  not build_tree([2, 2], &tree, .distances)
+  not build_tree([1, 1], &tree, .literals)
+  build_tree([0], &tree, .distances)
+  build_tree([1], &tree, .distances)
+  let to = stack([u8; 2])
+  inflate_into([0x78, 1, 1, 2, 0, 253, 255, 'H', 'i', 0, 0, 251, 0, 178], &to) == none
+}
+
+// A dynamic block from zlib uses a different tree from the fixed one our encoder writes.
+example {
+  let packed = stack([
+    120u8, 156, 237, 200, 183, 1, 0, 32, 12, 4, 177, 89, 223, 38, 152, 204, 254, 21, 53, 59, 156, 74, 73, 146, 153, 123,
+    202, 165, 70, 235, 99, 174, 125, 174, 72, 146, 36, 73, 146, 36, 255, 124, 54, 74, 75, 238
+  ])
+  let phrase = "aaaabbccdefghijklmnop"
+  let to = stack([u8; 2100])
+  inflate_into(packed, &to) == length(to)
+  all(for i in 0..length(to) { to[i] == phrase[i % length(phrase)] })
 }
 
 // What comes back is what went in, for bytes that repeat in many ways.
