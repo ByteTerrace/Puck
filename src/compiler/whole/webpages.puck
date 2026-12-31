@@ -96,7 +96,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   let all = stack(Lists.List(u8))
   let library = stack(Lists.List(Shell.Path))
   if not Checkouts.list_library(&m, home, &library) { return 1 }
-  if not add_files(&m, library.used(), home, "", &all) { return 1 }
+  if not add_sources(&m, library.used(), home, "", &all) { return 1 }
   if not add_folder(&m, m.room.joined([home, "/explain"]), "/explain", "", &all) { return 1 }
   let objects = m.room.joined([work, "/node"])
   Shell.make_folders(m.room.joined([objects, "/"]))
@@ -167,8 +167,14 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
 positional fn add_worlds(m: &Shell.Shell, folder: [u8], name: [u8], to: &Lists.List(u8)) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not m.list_all(folder, ".puck", &files) { return false }
+  return add_sources(&m, files.used(), folder, name, &to) and add_folder(&m, folder, name, ".replay", &to)
+}
+
+// Puts the sources [files] of [folder] behind [to] as [add_files] does, and then the files that constants of these name:
+// a compiler in the page builds nothing of a module whose files are not there.
+positional fn add_sources(m: &Shell.Shell, files: [Shell.Path], folder: [u8], name: [u8], to: &Lists.List(u8)) -> bool {
   let beside = stack(Lists.List(Shell.Path))
-  for one in files.used() {
+  for one in files {
     let r = stack(Texts.Cursor(rest = m.read(one.text) else ""))
     while true bound greatest(u32) {
       let named = Workspace.next_beside(&r) else { break }
@@ -179,9 +185,7 @@ positional fn add_worlds(m: &Shell.Shell, folder: [u8], name: [u8], to: &Lists.L
       }
     }
   }
-  return add_folder(&m, folder, name, ".puck", &to)
-      and add_files(&m, beside.used(), folder, name, &to)
-      and add_folder(&m, folder, name, ".replay", &to)
+  return add_files(&m, files, folder, name, &to) and add_files(&m, beside.used(), folder, name, &to)
 }
 
 // Puts the files of [folder] whose names end in [end] behind [to], as those of the folder [name]. Returns `false`, and
