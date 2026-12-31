@@ -72,7 +72,10 @@ entry(start: ptr) -> u32 {
       }
     }
   }
-  if work.outline.short { Console.write_error("an outline is too long, or stands too deep\n") }
+  if work.outline.short {
+    Console.write_error("a letter is too wide for its texels, or its outline is too long, stands too deep or is placed by points\n")
+    return p.end(1)
+  }
   let all = stack(Lists.List(u32))
   let cap: u32 = wrap(face.cap_height)
   p.room.push_all(
@@ -113,7 +116,8 @@ entry(start: ptr) -> u32 {
     list(&to, i, word)
   }
   to.write("\n]\n\n/// The word of [FontInks.distance] for the texel [n].\nexport positional fn texel(n: u32) -> u32 {\n  return (((ink[n >> 2] else 0) >> ((n & 3) * 8)) & 255) * 0x1010101\n}\n")
-  if not FileSystem.write(given[1].text else "", to.written() else "", .stored, FileSystem.How(), &why) {
+  let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }
+  if not FileSystem.write(given[1].text else "", code, .stored, FileSystem.How(), &why) {
     return failed(&p, &why)
   }
   return p.end(0)
@@ -178,6 +182,7 @@ positional fn bake(
   let most = -floor(-scaled(high, scale))
   let corner: i32x2 = (clamp(least.x - band), clamp(least.y - band))
   let past: i32x2 = (clamp(most.x + band), clamp(most.y + band))
+  if max(i64(past.x) - corner.x, i64(past.y) - corner.y) > greatest(u8) { o.short = true }
   let wide: u32 in 0..=255 = clamp(past.x - corner.x)
   let tall: u32 in 0..=255 = clamp(past.y - corner.y)
   p.room.push_all(

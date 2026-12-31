@@ -44,7 +44,7 @@ export struct Line { from: i32x2 = i32x2(0) to: i32x2 = i32x2(0) }
 export struct Outline {
   count: u32 in 0..=most_lines = 0
   lines: [Line; most_lines]
-  /// Whether something had no room.
+  /// Whether something had no room, or a part lies where only hinting says.
   short: bool = false
 }
 
@@ -286,7 +286,33 @@ export positional fn outline(
   }
 }
 
-// The parts of a glyph that is put together of others. Only their places are taken, and no scale.
+// What the flags of a part say: whether its place has 16 bits, whether it is a place at all and not two points that
+// meet, how many numbers scale it, whether another part follows, and whether the scale is of the place too.
+const has_wide_place = 1
+const has_place = 2
+const has_scale = 8
+const goes_on = 32
+const has_two_scales = 64
+const has_four_scales = 128
+const scales_place = 0x800
+
+// Moves the lines of [to] from [first] on by [by], each point first times [across] and [up]: where a step to the right
+// and one upward lead, in parts of 2^14.
+positional fn move(to: &Outline, first: u32, across: i32x2, up: i32x2, by: i32x2) {
+  for n in first..to.count {
+    let line = to.lines[n]
+    to.lines[n] = Line(from = moved(line.from, across, up, by), to = moved(line.to, across, up, by))
+  }
+}
+const scale_bits = 14
+positional fn moved(at: i32x2, across: i32x2, up: i32x2, by: i32x2) -> i32x2 {
+  let half = 1 << (scale_bits - 1)
+  let x = (i64(at.x) * across.x + i64(at.y) * up.x + half) >> scale_bits
+  let y = (i64(at.x) * across.y + i64(at.y) * up.y + half) >> scale_bits
+  return (clamp(x + by.x), clamp(y + by.y))
+}
+
+// The parts of a glyph that is put together of others.
 positional fn parts(
   f: Face,
   at: u64 in 0..=far,
@@ -297,27 +323,42 @@ positional fn parts(
   while true bound 64 {
     let flags = f.half(here)
     let glyph = f.half(here + 2)
-    var move = i32x2(0)
+    var place = i32x2(0)
     here = clamp(here + 4)
-    if flags & 1 != 0 {
-      move = (f.signed(here), f.signed(here + 2))
+    if flags & has_wide_place != 0 {
+      place = (f.signed(here), f.signed(here + 2))
       here = clamp(here + 4)
     } else {
       let x: i8 = wrap(f.byte(here))
       let y: i8 = wrap(f.byte(here + 1))
-      move = (x, y)
+      place = (x, y)
       here = clamp(here + 2)
     }
-    if flags & 2 == 0 { move = i32x2(0) }
-    if flags & 8 != 0 {
+    var across: i32x2 = (1 << scale_bits, 0)
+    var up: i32x2 = (0, 1 << scale_bits)
+    if flags & has_scale != 0 {
+      across.x = f.signed(here)
+      up.y = across.x
       here = clamp(here + 2)
-    } else if flags & 64 != 0 {
+    } else if flags & has_two_scales != 0 {
+      across.x = f.signed(here)
+      up.y = f.signed(here + 2)
       here = clamp(here + 4)
-    } else if flags & 128 != 0 {
+    } else if flags & has_four_scales != 0 {
+      across = (f.signed(here), f.signed(here + 2))
+      up = (f.signed(here + 4), f.signed(here + 6))
       here = clamp(here + 8)
     }
-    f.outline(glyph, clamp(by + move, -100000, 100000), &to) else { to.short = true }
-    if flags & 32 == 0 { return }
+    let is_scaled = flags & (has_scale | has_two_scales | has_four_scales) != 0
+    if flags & has_place == 0 or (is_scaled and flags & scales_place != 0) { to.short = true }
+    let first = to.count
+    if is_scaled {
+      f.outline(glyph, i32x2(0), &to) else { to.short = true }
+      move(&to, first, across, up, by + place)
+    } else {
+      f.outline(glyph, clamp(by + place, -100000, 100000), &to) else { to.short = true }
+    }
+    if flags & goes_on == 0 { return }
   }
 }
 
@@ -351,6 +392,27 @@ example {
   let two = stack(Outline)
   f.outline(2, i32x2(0), &two) else { return false }
   two.count == 10 and two.lines[0].from == (10, -5)
+}
+
+// A part at half its size, one that is turned by a quarter, and one whose place only two points say.
+example {
+  let bytes = stack([u8; length(small) + 28])
+  Views.copy(to = bytes, from = small)
+  let written = stack([
+    0u8, 10, 0, 1, 10, 251, 0x20, 0, 0, 130, 0, 1, 10, 251, 0, 0, 0x40, 0, 0xC0, 0, 0, 0, 0, 0, 0, 1, 0, 0
+  ])
+  Views.copy(to = &bytes[length(small)..], from = written)
+  var f = open(small) else { return false }
+  f.bytes = bytes
+  let half = stack(Outline)
+  f.parts(length(small), i32x2(0), &half)
+  half.count == 10 and half.lines[0] == Line(from = (10, -5), to = (60, -5)) and not half.short
+  let turned = stack(Outline)
+  f.parts(length(small) + 8, i32x2(0), &turned)
+  turned.count == 10 and turned.lines[0] == Line(from = (10, -5), to = (10, 95)) and not turned.short
+  let met = stack(Outline)
+  f.parts(length(small) + 22, i32x2(0), &met)
+  met.short
 }
 
 example {
