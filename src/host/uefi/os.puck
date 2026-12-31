@@ -9,7 +9,7 @@
 raw module Os
 import Bytes
 import Cpu
-import Dates
+import Durations
 import Faults
 import Firmware
 import Gates
@@ -19,7 +19,6 @@ import MemoryFiles
 import Pages
 import Texts
 import Timers
-import TimesOfDay
 
 /// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
 export const platform: u32 = 4
@@ -798,19 +797,7 @@ fn measure_counter() {
   let after = counter(at = s.code + read_counter_at)
   s.counter_rate = max(wrap(wrap(after - before) * 10), 1000)
   s.counter_first = after
-  // EFI_TIME: the year as `u16`, then month, day, hour, minute and second as bytes (UEFI §8.3).
-  let time = stack(16)
-  if Firmware.do_2(s.runtime, Firmware.get_time_at, time, null) != 0 { return }
-  let year = clamp(u32(load(u16, time)), 1, 9999)
-  let month = clamp(u32(load(u8, time + 2)), 1, 12)
-  let day = clamp(u32(load(u8, time + 3)), 1, 31)
-  let hour = min(u32(load(u8, time + 4)), 23)
-  let minute = min(u32(load(u8, time + 5)), 59)
-  let second = min(u32(load(u8, time + 6)), 59)
-  let d = Dates.date(year = year, month = month, day = day) else { return }
-  let t = TimesOfDay.time_of_day(hour = hour, minute = minute, second = second, nanosecond = 0)
-  let unix = Instants.at_utc(d, t).unix_seconds()
-  s.seconds_first = if unix > 0 then u64(unix) else 0
+  s.seconds_first = Firmware.read_unix_ns(s.runtime) / Durations.seconds(1).nanoseconds
 }
 
 // The lines of the console lie in a file of the volume too, where a trial without a wire for its console is read

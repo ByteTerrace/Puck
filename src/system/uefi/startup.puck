@@ -4,14 +4,10 @@
 /// from `EFI_RNG_PROTOCOL`. There are no environment variables and no executable path.
 raw module Startup
 import Bytes
-import Dates
-import Durations
 import Firmware
-import Instants
 import Pages
 import Paths
 import Services
-import TimesOfDay
 import Utf8
 
 const holds: Services.Startup = Services.Startup(
@@ -95,7 +91,7 @@ positional fn ensure(start: ptr) -> ptr {
     }
   }
   store(ptr, address(state_cell), out[0])
-  s.first_unix_ns = read_unix_ns(&s)
+  s.first_unix_ns = Firmware.read_unix_ns(s.runtime)
   return out[0]
 }
 
@@ -222,55 +218,11 @@ export fn pause(milliseconds: u32) {
   s.stalled_ns = sat(s.stalled_ns + u64(milliseconds) * millisecond_ns)
 }
 
-// Converts an `EFI_TIME` (UEFI §8.3) to nanoseconds since 1970 UTC, or 0 if invalid or outside 1970..2554.
-positional fn efi_time_to_unix_ns(
-  year: u16,
-  month: u8,
-  day: u8,
-  hour: u8,
-  minute: u8,
-  second: u8,
-  nanosecond: u32,
-  timezone: i16,
-) -> u64 {
-  if year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31 { return 0 }
-  if hour >= 24 or minute >= 60 or second >= 60 or nanosecond >= TimesOfDay.nanoseconds_of_second { return 0 }
-  let d = Dates.date(year = u32(year), month = u32(month), day = u32(day)) else { return 0 }
-  let t = TimesOfDay.time_of_day(hour = u32(hour), minute = u32(minute), second = u32(second), nanosecond = nanosecond)
-  var instant = Instants.at_utc(d, t)
-  // Per UEFI §8.3, LocalTime = UTC - TimeZone (minutes), so UTC = LocalTime + TimeZone.
-  if timezone >= -1440 and timezone <= 1440 {
-    if timezone > 0 {
-      instant = instant.plus(Durations.minutes(u64(timezone))) else { return 0 }
-    } else if timezone < 0 {
-      instant = instant.minus(Durations.minutes(u64(-i64(timezone)))) else { return 0 }
-    }
-  }
-  let ns = instant.unix_nanoseconds()
-  if ns < 0 { return 0 }
-  return u64(ns) else greatest(u64)
-}
-
-positional fn read_unix_ns(s: &State) -> u64 {
-  if s.runtime == null { return 0 }
-  let buf = stack([u8; 16])
-  if Firmware.do_2(s.runtime, Firmware.get_time_at, address(buf), null) != 0 { return 0 }
-  let year = load(u16, address(buf))
-  let month = buf[2]
-  let day = buf[3]
-  let hour = buf[4]
-  let minute = buf[5]
-  let second = buf[6]
-  let nanosecond = load(u32, address(buf) + 8)
-  let timezone = load(i16, address(buf) + 12)
-  return efi_time_to_unix_ns(year, month, day, hour, minute, second, nanosecond, timezone)
-}
-
 export fn now() -> u64 {
   let p = state_ptr()
   if p == null { return 0 }
   let s = &State(p)
-  let wall = read_unix_ns(&s)
+  let wall = Firmware.read_unix_ns(s.runtime)
   let elapsed = if wall >= s.first_unix_ns then sat(wall - s.first_unix_ns) else 0
   let measured = max(elapsed, s.stalled_ns)
   if measured > s.last_monotonic_ns { s.last_monotonic_ns = measured }
@@ -281,7 +233,7 @@ export fn unix_nanoseconds() -> u64 {
   let p = state_ptr()
   if p == null { return 0 }
   let s = &State(p)
-  return read_unix_ns(&s)
+  return Firmware.read_unix_ns(s.runtime)
 }
 
 // ---- Memory
@@ -345,16 +297,6 @@ export fn open_memory(start: ptr, to: &Pages.System) {
 }
 
 // ---- Examples
-
-example {
-  efi_time_to_unix_ns(1970, 1, 1, 0, 0, 0, 0, Firmware.unspecified_timezone) == 0
-  efi_time_to_unix_ns(1970, 1, 1, 0, 0, 1, 500, 0) == 1000000500
-  // LocalTime = UTC - TimeZone -> 00:00 at UTC-01:00 (TimeZone = +60) is 01:00 UTC.
-  efi_time_to_unix_ns(1970, 1, 1, 0, 0, 0, 0, 60) == 3600000000000
-  // Invalid date returns 0.
-  efi_time_to_unix_ns(2026, 2, 30, 0, 0, 0, 0, 0) == 0
-  efi_time_to_unix_ns(1969, 12, 31, 23, 59, 59, 0, 0) == 0
-}
 
 example {
   let cmd = stack([u16; 24])
