@@ -761,7 +761,7 @@ export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
   return to[0..count] else none
 }
 
-export fn begin(start: ptr) { }
+export fn begin(start: ptr) -> bool { return true }
 export fn end(code: u32) -> u32 { return code }
 export fn give_turn() { }
 export fn installs_alone() -> bool { return false }

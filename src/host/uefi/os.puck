@@ -384,7 +384,7 @@ foreign puck {
 
 /// Has this module know how the program was started: [start] is the address of the handle of the image and of the
 /// system table (UEFI §4.1.1). The launcher calls it before anything else.
-export fn begin(start: ptr) {
+export fn begin(start: ptr) -> bool {
   let table = load(ptr, start + 8)
   let boot = load(ptr, table + Firmware.boot_services_at)
   let found = stack(8)
@@ -397,7 +397,8 @@ export fn begin(start: ptr) {
     ptr(pages),
     found,
   ) != 0 {
-    return
+    let _ = Firmware.print(load(ptr, table + Firmware.console_out_at), "puck: no memory for the host\n")
+    return false
   }
   let own = load(ptr, found)
   Bytes.fill(to = own, value = 0, count = pages * page)
@@ -427,23 +428,26 @@ export fn begin(start: ptr) {
     s.random = located(Firmware.random_numbers)
   }
   s.code = reserve(bytes = page)
-  if s.code != null {
-    Bytes.copy(to = s.code, from = address(switch_stack), count = length(switch_stack))
-    Bytes.copy(to = s.code + begin_thread_at, from = address(begin_thread), count = length(begin_thread))
-    Bytes.copy(to = s.code + read_counter_at, from = address(read_counter), count = length(read_counter))
-    Bytes.copy(to = s.code + token_done_at, from = address(token_done), count = length(token_done))
-    Bytes.copy(to = s.code + usb_report_at, from = address(usb_report), count = length(usb_report))
-    Bytes.copy(to = s.code + driver_binding_at, from = address(driver_binding), count = length(driver_binding))
-    Bytes.copy(
-      to = s.code + forget_translations_at,
-      from = address(forget_translations),
-      count = length(forget_translations),
-    )
-    write_entries()
-    let _ = protect(at = s.code, bytes = page, executable = true)
-    // From here to [end] the table of interrupts is ours: a fault of any thread comes to [heard].
-    if load(u16, address(s.own_table)) != 0 { table(at = s.code + load_table_at, of = address(s.own_table)) }
+  if s.code == null {
+    let _ = Firmware.print(s.console_out, "puck: no memory for the host procedures\n")
+    return false
   }
+  Bytes.copy(to = s.code, from = address(switch_stack), count = length(switch_stack))
+  Bytes.copy(to = s.code + begin_thread_at, from = address(begin_thread), count = length(begin_thread))
+  Bytes.copy(to = s.code + read_counter_at, from = address(read_counter), count = length(read_counter))
+  Bytes.copy(to = s.code + token_done_at, from = address(token_done), count = length(token_done))
+  Bytes.copy(to = s.code + usb_report_at, from = address(usb_report), count = length(usb_report))
+  Bytes.copy(to = s.code + driver_binding_at, from = address(driver_binding), count = length(driver_binding))
+  Bytes.copy(
+    to = s.code + forget_translations_at,
+    from = address(forget_translations),
+    count = length(forget_translations),
+  )
+  if not write_entries() {
+    let _ = Firmware.print(s.console_out, "puck: the firmware refused the host procedures\n")
+    return false
+  }
+  table(at = s.code + load_table_at, of = address(s.own_table))
   // The launch is thread 0, on the stack that it came with.
   s.threads[0].state = 1
   measure_counter()
@@ -459,10 +463,15 @@ export fn begin(start: ptr) {
   // Without a volume the files are in memory, and no disk of the machine is written (`spec/uefi.md` §3.8).
   if s.root == null {
     s.in_memory = if MemoryFiles.begin(take = address(pool_take), give = address(pool_give), most = 16384) then 1 else 0
+    if s.in_memory == 0 {
+      let _ = out(text = "puck: no memory for the store\n")
+      return false
+    }
     let _ = out(text = "puck: the store is in memory: no volume is written, and nothing is kept when the power goes\n")
   }
   // The store names its drafts by chance, and nothing stands in for it (`spec/uefi.md` §3.11).
   if s.random == null { let _ = out(text = "puck: the firmware has no EFI_RNG_PROTOCOL, so nothing is saved\n") }
+  return true
 }
 
 /// Has the system know that the program ends with [code], and returns what its entry returns. With the argument
@@ -517,8 +526,15 @@ export fn end(code: u32) -> u32 {
   return code
 }
 
+positional fn fits_table(last: u16) -> bool {
+  let bytes = u64(last) + 1
+  return bytes <= page and all(for vector in vectors { (u64(vector) + 1) * 16 <= bytes })
+}
+
+example { not fits_table(238) and fits_table(239) and fits_table(4095) and not fits_table(4096) }
+
 // Writes the machine code of the faults, and makes our table of interrupts beside the firmware's.
-fn write_entries() {
+fn write_entries() -> bool {
   let s = &Machine(m())
   let code = s.code
   Bytes.copy(to = code + store_table_at, from = address(store_table), count = length(store_table))
@@ -544,14 +560,15 @@ fn write_entries() {
     store(u8, entry + at + 2, 0xE9)                             // jmp heard_entry
     store(i32, entry + at + 3, wrap(i32(heard_entry_at) - i32(entries_at + 16 * k + at + 7)))
   }
+  if not protect(at = code, bytes = page, executable = true) { return false }
   // A table has up to 256 entries of 16 bytes (Intel SDM 3A §6.14.1). The six of ours keep the code segment and the
   // kind of the firmware's entry, and take no stack of their own.
   let own = reserve(bytes = page)
-  if own == null { return }
+  if own == null { return false }
   table(at = code + store_table_at, of = address(s.firmware_table))
   let last = load(u16, address(s.firmware_table))
   let from = load(ptr, address(s.firmware_table) + 2)
-  if last < 15 * 16 - 1 { return }
+  if not fits_table(last) or from == null { return false }
   Bytes.copy(to = own, from = from, count = min(u64(last) + 1, page))
   for k in 0..6 {
     let gate = own + 16 * u64(vectors[k])
@@ -565,6 +582,7 @@ fn write_entries() {
   store(u16, address(s.own_table), last)
   store(ptr, address(s.own_table) + 2, own)
   Faults.around(outer = address(guarded))
+  return true
 }
 
 // Which processor runs this: 0 for the first, and otherwise the place of its helper and 1. It tells by the stack that

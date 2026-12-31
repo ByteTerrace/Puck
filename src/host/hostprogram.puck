@@ -93,7 +93,7 @@ const trying: u32 = 0x10000
 const consoled: u32 = 0x20000
 
 entry(start: ptr) -> u32 {
-  Os.begin(start = start)
+  if not Os.begin(start = start) { return Os.end(code = u32(Exit.refused)) }
   return Os.end(code = launched(start = start))
 }
 

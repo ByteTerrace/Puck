@@ -2391,7 +2391,7 @@ export fn gate_address(index: u32) -> ptr {
   return all[index] else null
 }
 
-export fn begin(start: ptr) { }
+export fn begin(start: ptr) -> bool { return true }
 export fn end(code: u32) -> u32 { return code }
 export fn give_turn() { }
 export fn installs_alone() -> bool { return false }
