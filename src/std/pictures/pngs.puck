@@ -96,6 +96,141 @@ export positional fn png(
   return all.used()
 }
 
+/// A decoded picture: [pixels] holds [wide] × [high] pixels row by row from the top, each as `0xAABBGGRR`.
+export struct Picture {
+  wide: u32 = 0
+  high: u32 = 0
+  pixels: [u32] = []
+}
+
+positional fn be32(bytes: [u8], at: u64) -> u32 {
+  return bswap(load(u32, bytes[at..at + 4] else stack([u8; 4])))
+}
+
+positional fn paeth(a: u8, b: u8, c: u8) -> u8 {
+  let ia = i32(a)
+  let ib = i32(b)
+  let ic = i32(c)
+  let p = ia + ib - ic
+  let pa = abs(p - ia)
+  let pb = abs(p - ib)
+  let pc = abs(p - ic)
+  return if pa <= pb and pa <= pc then a else if pb <= pc then b else c
+}
+
+/// Decodes a non-interlaced 8-bit PNG (grayscale, RGB, palette, gray+alpha or RGBA) into room of [r]. Returns `none`
+/// for malformed streams, bad chunk CRCs, unsupported bit depths or interlacing, or pictures larger than [most_pixels].
+export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) -> Picture? {
+  if length(bytes) < 8 or (bytes[0..8] else "") != signature { return none }
+  var at: u64 = 8
+  var wide: u32 = 0
+  var high: u32 = 0
+  var color_type: u8 = 0
+  var has_head = false
+  var has_end = false
+  var palette: [u8] = ""
+  var alpha_table: [u8] = ""
+  let idat = stack(Lists.List(u8))
+  while sat(at + 12) <= length(bytes) bound 65536 {
+    let size = u64(be32(bytes, at))
+    let body_start = at + 4
+    let data_start = at + 8
+    let crc_at = sat(data_start + size)
+    if sat(crc_at + 4) > length(bytes) { return none }
+    let kind = bytes[body_start..data_start] else { return none }
+    let data = bytes[data_start..crc_at] else { return none }
+    let want_crc = be32(bytes, crc_at)
+    let got_crc = wrap(u32(Crcs.of(data = bytes[body_start..crc_at] else "", kind = .crc32)))
+    if want_crc != got_crc { return none }
+    at = crc_at + 4
+    if kind == "IHDR" {
+      if size != 13 or has_head { return none }
+      wide = be32(data, 0)
+      high = be32(data, 4)
+      let depth = data[8] else 0
+      color_type = data[9] else 255
+      let comp = data[10] else 255
+      let filt = data[11] else 255
+      let inter = data[12] else 255
+      if wide == 0 or high == 0 or wide > widest or high > widest { return none }
+      if depth != 8 or comp != 0 or filt != 0 or inter != 0 { return none }
+      if color_type != 0 and color_type != 2 and color_type != 3 and color_type != 4 and color_type != 6 {
+        return none
+      }
+      if u64(wide) * high > most_pixels { return none }
+      has_head = true
+    } else if kind == "PLTE" {
+      palette = data
+    } else if kind == "tRNS" {
+      alpha_table = data
+    } else if kind == "IDAT" {
+      if not has_head { return none }
+      r.push_all(&idat, data)
+    } else if kind == "IEND" {
+      has_end = true
+      break
+    }
+  }
+  if not has_head or not has_end or r.short { return none }
+  let bpp: u64 = if color_type == 6 then 4 else if color_type == 2 then 3 else if color_type == 4 then 2 else 1
+  let stride = u64(wide) * bpp
+  let expected = (stride + 1) * high
+  let raw = Deflates.inflate(&r, idat.used(), expected) else { return none }
+  if length(raw) != expected { return none }
+  let both: &[u8] = r.zeros(2 * stride)
+  if length(both) != 2 * stride { return none }
+  let out = stack(Lists.List(u32))
+  for y in 0..high {
+    let row = &both[if y % 2 == 0 then 0 else stride..][0..stride] else { return none }
+    let above = both[if y % 2 == 0 then stride else 0..][0..stride] else { return none }
+    let line_at = u64(y) * (stride + 1)
+    let filter = raw[line_at] else 255
+    if filter > 4 { return none }
+    for x in 0..stride {
+      let src = raw[line_at + 1 + x] else 0
+      let left: u8 = if x < bpp then 0 else (row[x - bpp] else 0)
+      let up: u8 = if y == 0 then 0 else (above[x] else 0)
+      let up_left: u8 = if y == 0 or x < bpp then 0 else (above[x - bpp] else 0)
+      let val: u8 = if filter == 0 then src
+          else if filter == 1 then wrap(src + left)
+          else if filter == 2 then wrap(src + up)
+          else if filter == 3 then wrap(src + u8((u32(left) + up) / 2))
+          else wrap(src + paeth(left, up, up_left))
+      row[x] = val else { return none }
+    }
+    for x in 0..u64(wide) {
+      var px: u32 = 0
+      if color_type == 6 {
+        let i = x * 4
+        px = u32(row[i] else 0)
+            | (u32(row[i + 1] else 0) << 8)
+            | (u32(row[i + 2] else 0) << 16)
+            | (u32(row[i + 3] else 0) << 24)
+      } else if color_type == 2 {
+        let i = x * 3
+        px = u32(row[i] else 0) | (u32(row[i + 1] else 0) << 8) | (u32(row[i + 2] else 0) << 16) | 0xFF000000
+      } else if color_type == 4 {
+        let g = u32(row[x * 2] else 0)
+        let a = u32(row[x * 2 + 1] else 0)
+        px = g | (g << 8) | (g << 16) | (a << 24)
+      } else if color_type == 3 {
+        let idx = u64(row[x] else 0)
+        let r0 = u32(palette[idx * 3] else 0)
+        let g0 = u32(palette[idx * 3 + 1] else 0)
+        let b0 = u32(palette[idx * 3 + 2] else 0)
+        let a0 = u32(if idx < length(alpha_table) then alpha_table[idx] else 255)
+        px = r0 | (g0 << 8) | (b0 << 16) | (a0 << 24)
+      } else {
+        let g = u32(row[x] else 0)
+        px = g | (g << 8) | (g << 16) | 0xFF000000
+      }
+      r.push(&out, px)
+    }
+  }
+  if r.short { return none }
+  return Picture(wide = wide, high = high, pixels = out.used())
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 262144]))
@@ -108,4 +243,19 @@ example {
   // The checksum of an empty last chunk is the same in every file.
   (one[length(one) - 4..] else "") == stack([0xAEu8, 0x42, 0x60, 0x82])
   png(&r, stack([1u8, 2, 3]), 1, 1, .red_first) == ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let grid = stack([
+    10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255, 130, 140, 150, 255, 160, 170, 180, 255
+  ])
+  let file = png(&r, grid, 3, 2, .red_first)
+  let back = read(&r, file, 1024) else { return false }
+  back.wide == 3 and back.high == 2 and length(back.pixels) == 6
+  back.pixels[0] == 0xFF1E140A and back.pixels[5] == 0xFFB4AAA0
+  read(&r, "not a png", 1024) == none
 }
