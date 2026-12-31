@@ -231,6 +231,7 @@ example {
   let to = stack(Ended)
   both(ends_itself, [4], 1000, &to) and to.stop == .done and to.gives[0] == 4
   both(ends_itself, [5], 1000, &to) and to.stop == .endless
+  for left in 0..17 { both(ends_itself, [4], left, &to) }
 }
 
 // Numbers with a sign in less than a word: a sum that passes an end, and a comparison across zero.
