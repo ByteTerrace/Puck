@@ -1,0 +1,185 @@
+/// All files of a tree with their whole paths, in the order that the index has them in, and trees made of an index.
+///
+///     let walk = stack(GitTrees.Walk)
+///     walk.open(tree, .sha1, &source)
+///     while walk.next(&store, &why) unbounded { walk.path(), walk.entry.mode, walk.entry.id }
+module GitTrees
+import GitIds
+import GitIndexes
+import GitObjects
+import GitStores
+import GitTroubles
+import Lists
+import Memory
+import Supplies
+import Texts
+
+/// How deep folders may lie in each other.
+export const most_levels: u32 = 1024
+
+// A folder on the way down: its tree, what is left of that, and how long the path up to it is.
+export struct Level { text: Lists.List(u8) rest: [u8] front: u32 }
+
+/// A walk through a tree.
+export struct Walk {
+  naming: GitIds.Naming = .sha1
+  /// The entry that [next] came to. Its name is only the last part of [path].
+  entry: GitObjects.Entry
+  room: Supplies.Supply
+  name: Lists.List(u8)
+  levels: Lists.List(Level)
+  depth: u32 = 0
+  first: GitIds.Id = GitIds.Id()
+  is_begun: bool = false
+}
+
+/// Begins at the tree [id].
+export positional fn open(w: &Walk, id: GitIds.Id, naming: GitIds.Naming, from: &Memory.Source) {
+  w.room.open(&from)
+  w.naming = naming
+  w.name = Lists.List(memory = [])
+  w.levels = Lists.List(memory = [])
+  w.depth = 0
+  w.first = id
+  w.is_begun = false
+}
+
+/// Returns the path of the entry that [next] came to. It stays until the next one.
+export positional fn path(w: &Walk) -> [u8] { return w.name.used() }
+
+positional fn enter(w: &Walk, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  if w.depth >= most_levels { return GitTroubles.refuse(&why, .too_large, "the folders are too deep", "") }
+  if w.depth >= w.levels.count { w.room.push(&w.levels, Level(text = Lists.List(memory = []), rest = "", front = 0)) }
+  let all = w.levels.used()[w.depth..] else []
+  if length(all) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let level = &all[0]
+  if not store.read_as(id, .tree, &level.text, &w.room, &why) { return false }
+  level.rest = level.text.used()
+  level.front = w.name.count
+  sat(w.depth += 1)
+  return true
+}
+
+/// Goes on to the next file, link or module. Returns `false` at the end, and if something is wrong, which [why] says.
+export positional fn next(w: &Walk, store: &GitStores.Store, why: &GitTroubles.Trouble) -> bool {
+  if not w.is_begun {
+    w.is_begun = true
+    // Without a commit there is no tree yet.
+    if GitIds.is_nothing(w.first) or not w.enter(&store, w.first, &why) { return false }
+  }
+  while w.depth > 0 bound greatest(u32) {
+    let all = w.levels.used()[sat(w.depth - 1)..] else []
+    if length(all) == 0 { return false }
+    let level = &all[0]
+    w.name.truncate(level.front)
+    let entries = stack(GitObjects.Entries(rest = level.rest, naming = w.naming))
+    let has_more = entries.next(&w.entry)
+    level.rest = entries.rest
+    if not has_more {
+      if entries.is_damaged { return GitTroubles.refuse(&why, .damaged, "a tree cannot be read", "") }
+      w.depth = sat(w.depth - 1)
+      continue
+    }
+    w.room.push_all(&w.name, w.entry.name)
+    if w.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if w.entry.mode != .tree { return true }
+    w.room.push(&w.name, '/')
+    if not w.enter(&store, w.entry.id, &why) { return false }
+  }
+  return false
+}
+
+// ---- Making trees
+
+/// Writes the trees that the settled files of [x] make, and returns the name of the one for all of them.
+export positional fn write(
+  x: &GitIndexes.Index,
+  store: &GitStores.Store,
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  for one in x.entries.used() {
+    if one.stage != 0 {
+      let _ = GitTroubles.refuse(&why, .refused, "a file still has to be settled between two versions", one.path)
+      return none
+    }
+  }
+  let b = stack(Builder)
+  b.naming = x.naming
+  if not b.begin(&room, "", &why) { return none }
+  for one in x.entries.used() {
+    if one.is_intended { continue }
+    // A blob can disappear after staging. A pack that came since may have it instead. A module lives elsewhere.
+    if one.mode != .module and not store.has(one.id) {
+      if not store.refresh(&why) { return none }
+      if not store.has(one.id) {
+        let _ = GitTroubles.refuse_id(&why, .absent, "cannot find the staged object", one.id)
+        return none
+      }
+    }
+    // Up to the folder that this one lies in, and down again.
+    while b.depth > 1 and not Texts.starts_with(text = one.path, front = b.folder()) bound most_levels {
+      if not b.end(&store, &room, &why) { return none }
+    }
+    var from = length(b.folder())
+    for i in from..length(one.path) {
+      if one.path[i] != '/' { continue }
+      if not b.begin(&room, one.path[0..i + 1], &why) { return none }
+      from = i + 1
+    }
+    b.put(&room, GitObjects.Entry(mode = one.mode, name = one.path[from..] else "", id = one.id))
+  }
+  while b.depth > 1 bound most_levels { if not b.end(&store, &room, &why) { return none } }
+  let top = b.levels.used()[0..1] else []
+  if room.short {
+    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    return none
+  }
+  for one in top { return store.write(.tree, one.text.memory[0..one.text.count], &why) }
+  return none
+}
+
+// A folder whose tree is still being made, with its path and a `/` at the end.
+struct Open { text: Lists.List(u8) path: [u8] = "" }
+
+struct Builder {
+  naming: GitIds.Naming = .sha1
+  levels: Lists.List(Open)
+  depth: u32 = 0
+}
+
+positional fn begin(b: &Builder, room: &Supplies.Supply, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  if b.depth >= most_levels { return GitTroubles.refuse(&why, .too_large, "the folders are too deep", path) }
+  if b.depth >= b.levels.count { room.push(&b.levels, Open(text = Lists.List(memory = []))) }
+  let own = b.levels.used()[b.depth..] else []
+  if length(own) == 0 { return GitTroubles.refuse(&why, .no_memory, "", path) }
+  own[0].text.clear()
+  own[0].path = path
+  sat(b.depth += 1)
+  return true
+}
+
+positional fn folder(b: &Builder) -> [u8] {
+  let own = b.levels.used()[sat(b.depth - 1)] else { return "" }
+  return own.path
+}
+
+positional fn put(b: &Builder, room: &Supplies.Supply, entry: GitObjects.Entry) {
+  let own = b.levels.used()[sat(b.depth - 1)..] else []
+  let one = stack(entry)
+  if length(own) != 0 { GitObjects.put(&room, &own[0].text, &one, b.naming) }
+}
+
+// Writes the tree of the deepest folder, and puts it into the one above.
+positional fn end(b: &Builder, store: &GitStores.Store, room: &Supplies.Supply, why: &GitTroubles.Trouble) -> bool {
+  let own = b.levels.used()[sat(b.depth - 1)..] else []
+  if length(own) == 0 { return true }
+  b.depth = sat(b.depth - 1)
+  if own[0].text.count == 0 { return true }
+  let id = store.write(.tree, own[0].text.used(), &why) else { return false }
+  let path = own[0].path
+  let above = b.folder()
+  let name = path[length(above)..sat(length(path) - 1)] else ""
+  b.put(&room, GitObjects.Entry(mode = .tree, name = name, id = id))
+  return true
+}

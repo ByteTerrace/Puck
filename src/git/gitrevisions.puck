@@ -1,0 +1,170 @@
+/// The ways to name an object (`gitrevisions`): `HEAD`, `main`, `v1.0^{commit}`, `HEAD~3^2`, `main:src/a.puck` or the
+/// first digits of a name.
+module GitRevisions
+import Git
+import GitIds
+import GitObjects
+import GitRefs
+import GitTroubles
+import Lists
+import Supplies
+import Texts
+
+// Where a short name can stand, in the order in which Git tries them.
+const places: [[u8]; 6] = ["", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/", "refs/remotes/"]
+
+/// Returns the reference that [short] stands for, with all of its name, or `none`.
+export positional fn expand(
+  refs: &GitRefs.Refs,
+  r: &Git.Repository,
+  short: [u8],
+  why: &GitTroubles.Trouble,
+) -> GitRefs.Ref? {
+  let word = if short == "@" then "HEAD" else short
+  for i in 0..length(places) {
+    let behind = if i == length(places) - 1 then "/HEAD" else ""
+    let own = stack(GitTroubles.Trouble)
+    let ref = refs.read(&r, r.room.joined(stack([places[i], word, behind])), &own) else {
+      if own.kind == .absent or own.kind == .refused { continue }
+      why = own
+      return none
+    }
+    return ref
+  }
+  let _ = GitTroubles.refuse(&why, .absent, "nothing has this name", short)
+  return none
+}
+
+/// Returns the object that [text] names.
+export positional fn resolve(
+  refs: &GitRefs.Refs,
+  r: &Git.Repository,
+  text: [u8],
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let colon = Texts.end_of_part(text, ':')
+  let front = text[0..colon]
+  var end: u64 = 0
+  while end < length(front) and front[end] != '~' and not is_step(front, end) bound greatest(u32) { end += 1 }
+  let name = front[0..end]
+  var id = base_of(&refs, &r, if name == "" then "HEAD" else name, &why) else { return none }
+  let steps = stack(Texts.Cursor(rest = front[end..]))
+  while steps.rest != "" bound greatest(u32) {
+    id = step(&r, &steps, id, text, &why) else { return none }
+  }
+  if colon == length(text) { return id }
+  id = peel(&r, id, .tree, &why) else { return none }
+  let path = stack(Texts.Cursor(rest = text[colon + 1..]))
+  while path.rest != "" bound greatest(u32) {
+    let part = path.read_part('/')
+    let tree = stack(Lists.List(u8))
+    if not r.store.read_as(id, .tree, &tree, &r.room, &why) { return none }
+    let one = GitObjects.entry_of(tree.used(), part, r.naming) else {
+      let _ = GitTroubles.refuse(&why, .absent, "there is no such path", text)
+      return none
+    }
+    id = one.id
+  }
+  return id
+}
+
+// Whether a `^` at [at] goes to a parent or a kind, and is no letter of the name.
+positional fn is_step(text: [u8], at: u64) -> bool { return (text[at] else 0) == '^' }
+
+positional fn base_of(refs: &GitRefs.Refs, r: &Git.Repository, name: [u8], why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let whole = GitIds.parse(name, r.naming) else GitIds.Id()
+  if not GitIds.is_nothing(whole) { return whole }
+  let own = stack(GitTroubles.Trouble)
+  let ref = expand(&refs, &r, name, &own) else GitRefs.Ref()
+  if ref.name != "" {
+    let last = refs.resolve(&r, ref.name, &why) else { return none }
+    if GitIds.is_nothing(last.id) {
+      let _ = GitTroubles.refuse(&why, .absent, "this branch has no commit yet", last.name)
+      return none
+    }
+    return last.id
+  }
+  if own.kind != .absent {
+    why = own
+    return none
+  }
+  let found = r.store.find_short(name, &why) else { return none }
+  if found.is_one and not found.is_many { return found.id }
+  let what = if found.is_many then "several objects have a name that begins so" else "nothing has this name"
+  let _ = GitTroubles.refuse(&why, .absent, what, name)
+  return none
+}
+
+/// Returns the object of [kind] that [id] leads to: itself, what a tag is for, or the tree of a commit.
+export positional fn peel(
+  r: &Git.Repository,
+  id: GitIds.Id,
+  kind: GitIds.Kind,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  var at = id
+  let text = stack(Lists.List(u8))
+  for _ in 0..16 {
+    let own = r.store.read(at, &text, &r.room, &why) else { return none }
+    if own == kind { return at }
+    if own == .tag {
+      let t = stack(GitObjects.Tag)
+      if not t.parse_tag(text.used(), r.naming) { break }
+      if kind == .none and t.kind != .tag { return t.target }
+      at = t.target
+      continue
+    }
+    if kind == .none { return at }
+    let c = stack(GitObjects.Commit)
+    if own != .commit or kind != .tree or not c.parse(text.used(), r.naming) { break }
+    at = c.tree
+  }
+  let _ = GitTroubles.refuse_id(&why, .refused, "this leads to nothing of the kind that was asked for:", id)
+  return none
+}
+
+// Takes one step of [s] from [id]: `^`, `^2`, `~3` or `^{tree}`.
+positional fn step(
+  r: &Git.Repository,
+  s: &Texts.Cursor,
+  id: GitIds.Id,
+  text: [u8],
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let is_back = s.consume_prefix("~")
+  if not is_back and not s.consume_prefix("^") { return unread(&why, text) }
+  if not is_back and s.consume_prefix("{") {
+    let word = s.read_until('}') else { return unread(&why, text) }
+    let kind = GitIds.kind_of(word)
+    if kind == .none and word != "" { return unread(&why, text) }
+    return peel(&r, id, kind, &why)
+  }
+  var digits: u64 = 0
+  while digits < length(s.rest) and Texts.is_digit(c = s.rest[digits]) bound 12 else { return unread(&why, text) } {
+    digits += 1
+  }
+  let word = s.rest[0..digits] else ""
+  s.rest = s.rest[digits..] else ""
+  let count = (if word == "" then 1 else Texts.parse_digits(text = word)) else 0
+  if count > 1 << 24 { return unread(&why, text) }
+  var at = peel(&r, id, .commit, &why) else { return none }
+  let c = stack(GitObjects.Commit)
+  let own = stack(Lists.List(u8))
+  let steps = if is_back then u32(count) else min(u32(count), 1)
+  for _ in 0..steps {
+    if not r.store.read_as(at, .commit, &own, &r.room, &why) { return none }
+    if not c.parse(own.used(), r.naming) { return unread(&why, text) }
+    let nth: u32 = if is_back then 0 else u32(count) - 1
+    if nth >= r.store.parents_of(at, &c) {
+      let _ = GitTroubles.refuse(&why, .absent, "a commit has no such parent", text)
+      return none
+    }
+    at = c.parent(nth)
+  }
+  return at
+}
+
+positional fn unread(why: &GitTroubles.Trouble, text: [u8]) -> GitIds.Id? {
+  let _ = GitTroubles.refuse(&why, .refused, "this names no object", text)
+  return none
+}

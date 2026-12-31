@@ -1,0 +1,494 @@
+/// The index of a worktree (`gitformat-index`): the files of the next commit, and what each looked like on the disk
+/// when it was last the same.
+///
+///     let x = stack(GitIndexes.Index)
+///     x.open(&source)
+///     if not x.read(path, .sha1, &why) { ... }
+///     x.put(&entry)
+///     if not x.write(&lock, &why) { ... }
+///
+/// It reads versions 2 to 4, and writes 2, or 3 where an entry needs that. Of the parts behind the entries it reads
+/// none. One that a reader must know, such as that of an index in two files, is refused.
+module GitIndexes
+import Arenas
+import FileSystem
+import GitFiles
+import GitIds
+import GitNames
+import GitObjects
+import GitTroubles
+import Lists
+import Memory
+import Services
+import Startup
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+/// What a file looked like, in as many bits as the index keeps.
+export struct Stat {
+  changed: u32 = 0
+  changed_ns: u32 = 0
+  written: u32 = 0
+  written_ns: u32 = 0
+  disk: u32 = 0
+  number: u32 = 0
+  user: u32 = 0
+  group: u32 = 0
+  size: u32 = 0
+}
+
+/// Returns what the index keeps of [seen].
+export positional fn stat_of(seen: &Services.Seen) -> Stat {
+  return Stat(
+    changed = wrap(u32(seen.changed / second)),
+    changed_ns = u32(clamp(seen.changed % second, 0, second - 1)),
+    written = wrap(u32(seen.written / second)),
+    written_ns = u32(clamp(seen.written % second, 0, second - 1)),
+    disk = seen.disk,
+    number = wrap(u32(seen.number)),
+    user = seen.user,
+    group = seen.group,
+    size = wrap(u32(seen.size)),
+  )
+}
+
+const second: i64 = 1000000000
+
+/// Whether a file that looks like [now] looked like [before] when the index was written. A number that is 0 there says
+/// nothing: Git for Windows keeps none for the disk, the file, the user and the group.
+export positional fn is_as_before(before: Stat, now: Stat) -> bool {
+  var own = now
+  if before.disk == 0 { own.disk = 0 }
+  if before.number == 0 { own.number = 0 }
+  if before.user == 0 { own.user = 0 }
+  if before.group == 0 { own.group = 0 }
+  return own == before
+}
+
+example {
+  let now = Stat(written = 1, disk = 2, number = 3, user = 4, size = 5)
+  is_as_before(now, now)
+      and is_as_before(Stat(written = 1, size = 5), now)
+      and not is_as_before(Stat(written = 2, size = 5), now)
+      and not is_as_before(Stat(written = 1, disk = 2, number = 4, size = 5), now)
+}
+
+/// A file of the index.
+export struct Entry {
+  path: [u8] = ""
+  id: GitIds.Id = GitIds.Id()
+  mode: GitObjects.Mode = .file
+  stat: Stat = Stat()
+  /// 0, or for a file that a merge could not settle: 1 for what both sides began with, 2 for this one, 3 for the other.
+  stage: u32 in 0..=3 = 0
+  /// Whether somebody said that this file is not to be looked at.
+  is_assumed: bool = false
+  is_skipped: bool = false
+  /// Whether only the name was added so far (`git add -N`).
+  is_intended: bool = false
+  /// Whether somebody held the text on the disk against [id] since the index was read. It is not written.
+  is_seen: bool = false
+}
+
+/// The files, in the order of their paths and stages.
+export struct Index {
+  naming: GitIds.Naming = .sha1
+  entries: Lists.List(Entry)
+  room: Supplies.Supply
+  /// When the file was written: an entry with a time from then on can have changed since without a trace.
+  stamp: Stat = Stat()
+  /// The checksum at its end, which is nothing where a setting has Git leave it out.
+  sum: GitIds.Id = GitIds.Id()
+  text: Lists.List(u8)
+}
+
+/// Begins with no files, and memory from [from].
+export positional fn open(x: &Index, from: &Memory.Source) {
+  x.room.open(&from)
+  x.entries = Lists.List(memory = [])
+  x.text = Lists.List(memory = [])
+  x.stamp = Stat()
+  x.sum = GitIds.Id()
+}
+
+const head_bytes: u64 = 12
+const fixed_bytes: u64 = 40       // of an entry in front of the name of its object
+const is_assumed_bit: u32 = 0x8000
+const has_more_bit: u32 = 0x4000
+const is_skipped_bit: u32 = 0x4000      // of the second flags
+const is_intended_bit: u32 = 0x2000
+const long_name: u32 = 0xFFF
+
+positional fn big(bytes: [u8], at: u64) -> u32 {
+  let own = bytes[at..at + 4] else { return 0 }
+  return bswap(load(u32, own))
+}
+
+positional fn damaged(why: &GitTroubles.Trouble, path: [u8]) -> bool {
+  return GitTroubles.refuse(&why, .damaged, "the index is damaged", path)
+}
+
+/// Reads the index at [path]. One that is not there is empty.
+export positional fn read(x: &Index, path: [u8], naming: GitIds.Naming, why: &GitTroubles.Trouble) -> bool {
+  let own = stack(GitTroubles.Trouble)
+  let seen = stack(Services.Seen)
+  x.naming = naming
+  x.sum = GitIds.Id()
+  x.entries.clear()
+  // The time first: what is written behind that counts as new.
+  if not FileSystem.look_at(path, true, &seen, stack(SystemErrors.Failure)) { seen = Services.Seen() }
+  x.stamp = stat_of(&seen)
+  if not GitFiles.read(path, &x.text, 0, &x.room, &own) {
+    if own.kind == .absent { return true }
+    why = own
+    return false
+  }
+  return x.parse(x.text.used(), path, &why)
+}
+
+/// Returns whether the file at [path] is still the one that [read] read. Ask it with the lock of that file, or somebody
+/// can change it right behind.
+export positional fn is_current(x: &Index, path: [u8]) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let seen = stack(Services.Seen)
+  if not FileSystem.look_at(path, true, &seen, &disk) { return disk.kind == .absent and x.stamp == Stat() }
+  if stat_of(&seen) != x.stamp { return false }
+  // Two writes in one step of the clock can look alike, but for this.
+  let file = stack(FileSystem.File)
+  let bytes: u64 = GitIds.bytes_of(x.naming)
+  let end = stack([u8; GitIds.most_bytes])
+  if not FileSystem.open(&file, path, .reads, &disk) { return false }
+  let count = FileSystem.read_at(&file, sat(seen.size - bytes), end[0..bytes], &disk) else 0
+  let _ = FileSystem.close(&file, &disk)
+  let sum = GitIds.read(end[0..bytes], x.naming) else { return false }
+  return count == bytes and sum.number == x.sum.number
+}
+
+/// Reads the index that [text] is, which came from [path].
+export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble) -> bool {
+  let bytes = GitIds.bytes_of(x.naming)
+  let end = length(text) - bytes else { return damaged(&why, path) }
+  let version = big(text, 4)
+  let count = big(text, 8)
+  if not Texts.starts_with(text = text, front = "DIRC") { return damaged(&why, path) }
+  if version < 2 or version > 4 { return GitTroubles.refuse(&why, .not_supported, "the index has a newer form", path) }
+  let sum = GitIds.read(text[end..], x.naming) else { return damaged(&why, path) }
+  // Git leaves it out where a setting asks for that (`index.skipHash`).
+  if not GitIds.is_nothing(sum) and GitIds.of_whole(x.naming, text[0..end]) != sum {
+    return damaged(&why, path)
+  }
+  x.sum = sum
+  if u64(count) * (fixed_bytes + bytes) > length(text) { return damaged(&why, path) }
+  x.room.reserve(&x.entries, count)
+  if x.room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
+  var at = head_bytes
+  var last: [u8] = ""
+  for _ in 0..count {
+    let one = text[at..end] else { return damaged(&why, path) }
+    var taken = fixed_bytes + bytes + 2
+    if length(one) < taken { return damaged(&why, path) }
+    let flags = (u32(one[taken - 2]) << 8) | (one[taken - 1])
+    var more: u32 = 0
+    if flags & has_more_bit != 0 {
+      if version < 3 { return damaged(&why, path) }
+      more = (u32(one[taken] else 0) << 8) | (one[taken + 1] else 0)
+      taken = taken + 2
+    }
+    var name: [u8] = ""
+    if version == 4 {
+      // The name goes on where the last one, without so many letters, ends.
+      let r = stack(Shorter(rest = one[taken..] else ""))
+      let cut = r.number()
+      let front = last[0..sat(length(last) - cut)]
+      let count_of = Texts.end_of_part(r.rest, 0)
+      if r.is_cut or cut > length(last) or count_of == length(r.rest) { return damaged(&why, path) }
+      name = x.room.joined(stack([front, r.rest[0..count_of]]))
+      taken = sat(length(one) - length(r.rest) + count_of + 1)
+    } else {
+      let rest = one[taken..] else ""
+      let count_of = Texts.end_of_part(rest, 0)
+      if count_of == length(rest) { return damaged(&why, path) }
+      name = rest[0..count_of]
+      // Zeros up to a multiple of eight, and one at least.
+      taken = (taken + count_of + 8) / 8 * 8
+    }
+    let id = GitIds.read(one[fixed_bytes..fixed_bytes + bytes], x.naming) else { return damaged(&why, path) }
+    let own = stack(Entry(path = name, id = id))
+    own.mode = GitObjects.Mode(big(one, 24)) else { return damaged(&why, path) }
+    own.stat = Stat(
+      changed = big(one, 0),
+      changed_ns = big(one, 4),
+      written = big(one, 8),
+      written_ns = big(one, 12),
+      disk = big(one, 16),
+      number = big(one, 20),
+      user = big(one, 28),
+      group = big(one, 32),
+      size = big(one, 36),
+    )
+    own.stage = (flags >> 12) & 3
+    own.is_assumed = flags & is_assumed_bit != 0
+    own.is_skipped = more & is_skipped_bit != 0
+    own.is_intended = more & is_intended_bit != 0
+    if x.entries.count != 0 {
+      let before = x.entries.last() else Entry()
+      if before.path == name and before.stage == 0 { return damaged(&why, path) }
+      if order(before.path, before.stage, name, own.stage) >= 0 { return damaged(&why, path) }
+    }
+    // Whatever is done with a file is done at its path, so none may lead out of the worktree or into `.git`. No Git
+    // makes such an entry, but others make files too.
+    if own.mode == .none or own.mode == .tree { return damaged(&why, path) }
+    if x.room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
+    if name == "" {
+      return GitTroubles.refuse(&why, .not_supported, "a part of this index lies in another file", path)
+    }
+    let has_back = Startup.rules() == .windows and any(for c in name { c == '\\' })
+    if has_back or not GitNames.is_path(name, .linux) {
+      return GitTroubles.refuse(&why, .damaged, "the index has a file with a name that is not safe", name)
+    }
+    x.room.push(&x.entries, own)
+    last = name
+    at = at + taken
+  }
+  while at + 8 <= end bound greatest(u32) {
+    // A small letter in front says that no reader may pass over it.
+    let first = text[at]
+    if first < 'A' or first > 'Z' {
+      return GitTroubles.refuse(&why, .not_supported, "the index has a part that this library does not read", path)
+    }
+    at = at + 8 + big(text, at + 4)
+  }
+  if at != end { return damaged(&why, path) }
+  return not x.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let x = stack(Index)
+  x.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let head = "DIRC\0\0\0\u{2}\0\0\0\0"
+  let sum = stack([u8; 20])
+  let whole = x.room.joined(stack([head, "TEST\0\0\0\u{1}x", sum[..]]))
+  let cut = x.room.joined(stack([head, "TEST\0\0\0\u{1}", sum[..]]))
+  let tail = x.room.joined(stack([head, "T", sum[..]]))
+  x.parse(whole, "index", &why)
+  not x.parse(cut, "index", &why) and why.kind == .damaged
+  not x.parse(tail, "index", &why) and why.kind == .damaged
+}
+
+// Reads the numbers of version 4, which go like the places of a pack.
+struct Shorter { rest: [u8] = "" is_cut: bool = false }
+
+positional fn number(r: &Shorter) -> u64 {
+  var value: u64 = 0
+  for i in 0..6 {
+    let own = r.rest[0] else {
+      r.is_cut = true
+      return 0
+    }
+    r.rest = r.rest[1..]
+    value = if i == 0 then own & 127 else (sat(value + 1) << 7) | (own & 127)
+    if own < 128 { return value }
+  }
+  r.is_cut = true
+  return 0
+}
+
+/// Returns how two entries stand to each other, below zero if the first one comes first.
+export positional fn order(a: [u8], a_stage: u32, b: [u8], b_stage: u32) -> i32 {
+  if a == b { return i32(min(a_stage, 3)) - i32(min(b_stage, 3)) }
+  return if Views.is_less(a = a, b = b) then -1 else 1
+}
+
+/// Returns the place where the first entry of [path] stands or would stand.
+export positional fn place_of(x: &Index, path: [u8]) -> u64 {
+  return Views.partition_point(items = x.entries.used(), before = (it) { Views.is_less(a = it.path, b = path) })
+}
+
+/// Returns the entry of [path] that is settled, or `none`.
+export positional fn find(x: &Index, path: [u8]) -> Entry? {
+  let one = x.entries.used()[x.place_of(path)] else { return none }
+  if one.path != path or one.stage != 0 { return none }
+  return one
+}
+
+/// Takes all entries of [path] out, and those below it if it is a folder here.
+export positional fn remove(x: &Index, path: [u8]) {
+  let _ = x.entries.remove_where((it) { it.path == path or is_below(it.path, path) })
+}
+
+positional fn is_below(path: [u8], folder: [u8]) -> bool {
+  return length(path) > length(folder)
+      and path[length(folder)] == '/'
+      and Texts.starts_with(text = path, front = folder)
+}
+
+/// Puts [entry] in, in the place of what has its path or cannot be there beside it. The path has to stay as long as
+/// [x].
+export positional fn put(x: &Index, entry: &Entry) {
+  let place = x.place_of(entry.path)
+  let there = x.entries.used()[place] else Entry()
+  let next = x.entries.used()[place + 1] else Entry()
+  if there.path == entry.path and there.stage == 0 and next.path != entry.path {
+    let own = x.entries.used()[place..] else { return }
+    if length(own) != 0 { own[0] = entry }
+    return
+  }
+  x.remove(entry.path)
+  // A folder that was a file goes too.
+  let path = entry.path
+  for i in 0..length(path) {
+    if path[i] != '/' { continue }
+    let above = path[0..i]
+    let _ = x.entries.remove_where((it) { it.path == above })
+  }
+  let at = x.place_of(entry.path)
+  x.room.reserve(&x.entries, u64(x.entries.count) + 1)
+  if x.room.short { return }
+  let _ = x.entries.insert(index = clamp(at), item = entry)
+}
+
+/// Sorts what was pushed in any order.
+export positional fn sort(x: &Index) {
+  x.room.sort(items = x.entries.used(), less = (a, b) { order(a.path, a.stage, b.path, b.stage) < 0 })
+}
+
+/// Whether the file of [entry] can have changed behind the last look without a trace: it was written in the same step
+/// of the clock as the index, or later.
+export positional fn is_racy(x: &Index, entry: &Entry) -> bool {
+  let a = entry.stat
+  let b = x.stamp
+  if b.written == 0 { return false }
+  return a.written > b.written or (a.written == b.written and a.written_ns >= b.written_ns)
+}
+
+// The clock of a file goes on in steps, on Linux of up to 10 ms, and on others of a little more.
+const step: i64 = 20000000
+
+/// Whether the file of [entry] can have changed without a trace in an index that is written now, where [now] is what
+/// the disk takes for the time: nobody looked at its text since the index was read, or it was written just now.
+export positional fn is_in_doubt(x: &Index, entry: &Entry, now: i64) -> bool {
+  if not entry.is_seen { return x.is_racy(&entry) }
+  return i64(entry.stat.written) * second + entry.stat.written_ns >= sat(now - step)
+}
+
+/// Writes the index to the file that [lock] holds, and gives the lock back.
+export positional fn write(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Trouble) -> bool {
+  let to = stack(Lists.List(u8))
+  if x.make(&to, lock.path, &why) and lock.replace(to.used(), .visible, &why) { return true }
+  lock.drop()
+  return false
+}
+
+/// Does [write] and keeps the lock: other programs find the new index, and none of them changes it yet.
+export positional fn write_held(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Trouble) -> bool {
+  let to = stack(Lists.List(u8))
+  return x.make(&to, lock.path, &why) and lock.put(to.used(), .visible, &why)
+}
+
+// Puts the bytes of the index at [path] behind [to].
+positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles.Trouble) -> bool {
+  let bytes = GitIds.bytes_of(x.naming)
+  let needs_more = any(for it in x.entries.used() { it.is_skipped or it.is_intended })
+  x.room.reserve(&to, u64(x.entries.count) * 160 + 64)
+  x.room.push_all(&to, "DIRC")
+  put_big(&x.room, &to, if needs_more then 3 else 2)
+  put_big(&x.room, &to, x.entries.count)
+  let id = stack([u8; GitIds.most_bytes])
+  for i in 0..x.entries.count {
+    let one = &x.entries.used()[i..] else { break }
+    if length(one) == 0 { break }
+    let own = &one[0]
+    let from = to.count
+    let has_more = own.is_skipped or own.is_intended
+    var stat = own.stat
+    // Git for Windows takes a file for changed that has any of these, and would read all of them again.
+    if Startup.rules() == .windows {
+      stat.disk = 0
+      stat.number = 0
+      stat.user = 0
+      stat.group = 0
+    }
+    for word in stack([
+      stat.changed,
+      stat.changed_ns,
+      stat.written,
+      stat.written_ns,
+      stat.disk,
+      stat.number,
+      u32(own.mode),
+      stat.user,
+      stat.group,
+      stat.size
+    ]) { put_big(&x.room, &to, word) }
+    GitIds.write(own.id, x.naming, id)
+    x.room.push_all(&to, id[0..bytes])
+    let flags = (if own.is_assumed then is_assumed_bit else 0)
+        | (if has_more then has_more_bit else 0)
+        | (own.stage << 12)
+        | u32(min(length(own.path), long_name))
+    put_half(&x.room, &to, flags)
+    if has_more {
+      put_half(
+        &x.room,
+        &to,
+        (if own.is_skipped then is_skipped_bit else 0) | (if own.is_intended then is_intended_bit else 0),
+      )
+    }
+    x.room.push_all(&to, own.path)
+    let count = to.count - from
+    for _ in 0..8 - count % 8 { x.room.push(&to, 0) }
+  }
+  GitIds.write(GitIds.of_whole(x.naming, to.used()), x.naming, id)
+  x.room.push_all(&to, id[0..bytes])
+  return not x.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let x = stack(Index)
+  x.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text = stack(Lists.List(u8))
+  x.room.push(&x.entries, Entry(path = "a", mode = .none))
+  x.make(&text, "index", &why)
+  x.entries.clear()
+  not x.parse(text.used(), "index", &why) and why.kind == .damaged
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let x = stack(Index)
+  x.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text = stack(Lists.List(u8))
+  x.room.push(&x.entries, Entry(path = "a", mode = .file))
+  x.room.push(&x.entries, Entry(path = "a", mode = .file, stage = 1))
+  x.make(&text, "index", &why)
+  x.entries.clear()
+  not x.parse(text.used(), "index", &why) and why.kind == .damaged
+}
+
+positional fn put_big(room: &Supplies.Supply, to: &Lists.List(u8), value: u32) {
+  let bytes = stack([u8; 4])
+  store(u32, bytes, bswap(value))
+  room.push_all(&to, bytes)
+}
+
+positional fn put_half(room: &Supplies.Supply, to: &Lists.List(u8), value: u32) {
+  room.push(&to, u8((value >> 8) & 255))
+  room.push(&to, u8(value & 255))
+}
+
+example {
+  order("a", 0, "b", 0) < 0
+      and order("a", 1, "a", 0) > 0
+      and order("a.b", 0, "a/b", 0) < 0
+      and order("a", 2, "a", 2) == 0
+}

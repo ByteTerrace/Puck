@@ -68,8 +68,10 @@ export positional fn host_of(url: [u8]) -> [u8] {
   return if Urls.read(text = url, to = &at) then at.host else "the address"
 }
 
-/// Sends [request] once.
-export positional fn send_once(j: &Jobs.Job, request: &Request, response: &Response) -> bool {
+/// Sends [request] once and reads only the head of the response, for a body that is too long to hold, or that is worked
+/// on while it comes: [Http.read_body] of [Jobs.Job.connection] gives it, piece by piece, and [Http.finish_response]
+/// ends it.
+export positional fn begin(j: &Jobs.Job, request: &Request, response: &Response) -> bool {
   response = Response()
   let message = &request.message
   let host = host_of(message.url)
@@ -90,6 +92,13 @@ export positional fn send_once(j: &Jobs.Job, request: &Request, response: &Respo
   }
   response.status = j.connection.status
   response.headers = j.connection.headers.used()
+  return true
+}
+
+/// Sends [request] once.
+export positional fn send_once(j: &Jobs.Job, request: &Request, response: &Response) -> bool {
+  let host = host_of(request.message.url)
+  if not begin(&j, &request, &response) { return false }
   var count: u64 = 0
   if length(request.into) > 0 and response.status < past_success {
     while count < length(request.into) bound greatest(u32) {

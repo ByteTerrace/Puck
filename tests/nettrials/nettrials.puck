@@ -1,16 +1,21 @@
-/// The trials of `src/std/net` and `src/azure` on this machine, against stand-ins that check what they get:
+/// The trials of `src/std/net`, `src/azure` and `src/github` on this machine, against stand-ins that check what they
+/// get:
 ///
 ///     nettrials <folder>              runs everything, with files in the folder
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AzureBlobs, AzureTrials, BlobLinks, BlobStand, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, EntraStand, Environment, Faults, Gates, Heaps, Http, HttpRequests, JobTrials, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Program, Seals, Secrets, Services, Sockets, Stands, Startup, Storage, StorageTrials, Streams, Surroundings, ThingStand, Threads, Tls, TrialRuns, WireTrials
+raw module NetTrials takes Arenas, AzureBlobs, AzureTrials, BlobLinks, BlobStand, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, EntraStand, Environment, Faults, Gates, GitHub, GitHubStand, GitHubTrials, Heaps, Http, HttpRequests, JobTrials, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Program, Seals, Secrets, Services, Sockets, Stands, Startup, Storage, StorageTrials, Streams, Surroundings, ThingStand, Threads, Tls, TrialRuns, WireTrials
 import AzureTrials
 import BlobStand
 import Console
 import EntraStand
 import Environment
 import FileSystem
+import GitHubStand
+import GitHubTrials
+import GitServerTrials
+import GitStand
 import JobTrials
 import Jobs
 import Lists
@@ -37,6 +42,10 @@ fn serve(given: ptr) {
     vault { BlobStand.vault(&t) }
     host { let _ = EntraStand.host(&t) }
     page { PageStand.page(&t) }
+    github {
+      GitHubStand.github(&t)
+      GitStand.repository(&t)
+    }
   }
 }
 
@@ -142,12 +151,14 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
     spoken = Lists.List(memory = []),
     names = Lists.List(memory = []),
   ))
-  for text in stack(["made-up-refresh-", EntraStand.word]) {
+  for text in stack(["made-up-refresh-", EntraStand.word, GitHubStand.token_front, GitHubStand.refresh_front]) {
     base.room.push(&r.spoken, text)
   }
   JobTrials.all(&r)
   WireTrials.all(&r)
   StorageTrials.resumed(&r)
+  GitHubTrials.all(&r)
+  GitServerTrials.all(&r, &p.system)
   AzureTrials.all(&r)
   return finish(&r, &side)
 }
