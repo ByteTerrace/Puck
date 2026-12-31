@@ -445,7 +445,9 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
     return false
   }
   let chance = stack([u8; 4])
-  let is_ready = Parcels.begin(&e.parcels) and Surroundings.random(&chance) and VoiceTalks.begin(&e.talk, load(u32, chance))
+  let is_ready = Parcels.begin(&e.parcels)
+      and Surroundings.random(&chance)
+      and VoiceTalks.begin(&e.talk, load(u32, chance))
   e.shares.pixels = Parcels.watched_pixels(e.parcels)
   e.is_open = is_ready
   if not is_ready {

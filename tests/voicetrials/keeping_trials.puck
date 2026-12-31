@@ -460,7 +460,9 @@ positional fn host_runs(own: &Room, part: [u8]) -> bool {
   let folder = plain(path_of(own, part, "", &place))
   let out = stack([u8; 2000])
   let got = stack([u64; 1])
-  let code = Blocks.run(own.host[0..own.host_count], [folder, "--near", "--port", "18991", "--once"], &out, got) else { return false }
+  let code = Blocks.run(own.host[0..own.host_count], [folder, "--near", "--port", "18991", "--once"], &out, got) else {
+    return false
+  }
   return code == 0
 }
 
