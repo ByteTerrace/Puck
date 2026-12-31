@@ -1,0 +1,17 @@
+// The loop of this world runs on several cores, where the host takes 4096 bytes of stack under its steps. A world is
+// held to its finished code, so the split is charged on the chain that it lies on, beside the frame of the tick.
+// puckc compose --platform windows --out out/own prints "x64 4152"
+module Made
+
+state { cells: [u32; 65536] ticks: u32 = 0 }
+
+tick {
+  for i in 0..65536 {
+    var x = cells[i] ^ ticks
+    for _ in 0..16 { x = wrap(wrap(x * 1103515245) + 12345) ^ (x >> 7) }
+    cells[i] = x
+  }
+  ticks = wrap(ticks + 1)
+}
+
+world made { rate 60 Made() budget { cpu 1 MiB, gpu 0 } }
