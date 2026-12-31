@@ -11,7 +11,7 @@ The eight demos of Freedoom 0.13.0 in the Doom of `origin/vnext-doom` (ee037e525
 
 ## How it was run
 
-As the [Deck](../deck-2026-12-30/doom-old.md) did, with its `doomruns` and `doomtable`, seven rounds in turns, each run in an empty folder:
+As the Deck did (`measurements/deck-2026-12-30/doom-old.md` on `origin/vnext-deck`), with its `doomruns` and `doomtable`, seven rounds in turns, each run in an empty folder:
 
     taskset -c 4 doomruns 7 <folder> <folder of the wads> bootstrap/seed/puckc > rows.tsv && doomtable rows.tsv
 
