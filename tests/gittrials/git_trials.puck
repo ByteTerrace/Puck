@@ -606,6 +606,22 @@ positional fn doubles(t: &GitRuns.Run, from: &Memory.Source) {
   let is_fed = v.begin(&t.r.store, &system, 1, [], GitReceives.Limits(), &from, &why) and v.feed(pack.used(), &why)
   let is_done = is_fed and v.finish(&t.r.store, stack([id]), &why) != none
   t.is_refused("a pack with an object twice", is_done, .damaged, &why)
+
+  // A pack whose header is refused must not be taken for open on a second look.
+  let idx_bytes = 8 + 256 * 4 + 2 * GitIds.bytes_of(t.r.naming)
+  let idx = stack([u8; 8 + 256 * 4 + 2 * GitIds.most_bytes])
+  store(u32, idx, bswap(u32(0xFF744F63)))
+  store(u32, idx[4..], bswap(u32(2)))
+  t.put("badpack/pack-bad.idx", idx[0..idx_bytes])
+  t.put("badpack/pack-bad.pack", "BADP\0\0\0\u{2}\0\0\0\0")
+  let packs = stack(GitPacks.Packs)
+  packs.open(t.r.naming, &from)
+  t.goes("a folder with a damaged pack", packs.add_folder(t.path("badpack"), &why), &why)
+  let first_found = packs.find(id, &why) != none
+  t.is_refused("the first look refuses the damaged pack", first_found or why.kind == .none, .not_supported, &why)
+  let second_found = packs.find(id, &why) != none
+  t.is_refused("the second look refuses it too", second_found or why.kind == .none, .not_supported, &why)
+  packs.close()
 }
 
 // Two references that cannot be beside each other, from a server or from another program.

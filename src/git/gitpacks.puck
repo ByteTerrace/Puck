@@ -156,17 +156,27 @@ positional fn read_file(file: &FileSystem.File, at: u64, to: &[u8], why: &GitTro
 
 // Opens the pack [nth] and reads the head of its index.
 positional fn open_pack(p: &Packs, nth: u32, why: &GitTroubles.Trouble) -> bool {
-  let disk = stack(SystemErrors.Failure)
   let own = p.packs.used()[nth..nth + 1] else { return false }
   let one = &own[0]
   if one.is_open { return true }
+  if open_pack_files(&p, &one, &why) {
+    one.is_open = true
+    return true
+  }
+  let shut = stack(SystemErrors.Failure)
+  let _ = FileSystem.close(&one.index, &shut)
+  let _ = FileSystem.close(&one.file, &shut)
+  return false
+}
+
+positional fn open_pack_files(p: &Packs, one: &Pack, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
   one.fanout = p.room.zeros(buckets)
   one.buckets = p.room.zeros(buckets)
   let index = p.room.joined(stack([one.path, ".idx"]))
   let pack = p.room.joined(stack([one.path, ".pack"]))
   if p.room.short { return short(&why) }
   if not FileSystem.open(&one.index, index, .reads, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
-  one.is_open = true
   if not FileSystem.open(&one.file, pack, .reads, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   one.size = FileSystem.size_of(&one.file, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
   let index_size = FileSystem.size_of(&one.index, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
@@ -587,6 +597,10 @@ export positional fn read(
       break
     }
     p.room.push(&p.steps, Step(at = at, count = head.count))
+    if p.room.short {
+      let _ = short(&why)
+      return none
+    }
     at = p.base_of(nth, at, head, &why) else { return none }
   }
   kind = base.kind
