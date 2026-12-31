@@ -576,11 +576,11 @@ export positional fn has_two(p: &Program, name: [u8]) -> bool {
   let t = &table(&p)[0] else { return false }
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
-    if t.run(one.name) != name { continue }
+    if t.run(one.name) != name or one.file == 0 { continue }
     let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
     for n in 0..k {
       let other = p.units.get(n) else { break }
-      if t.run(other.name) != name { continue }
+      if t.run(other.name) != name or other.file == 0 { continue }
       let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
       if before.tree.tokens.source != file.tree.tokens.source { return true }
     }
@@ -711,8 +711,9 @@ positional fn lies_said(p: &Program) -> [u8] {
 // say which one it is: `Rows(u8)` and `Rows(u32)` have both in common, and what is known of one does not hold for the
 // other.
 positional fn lie_said(p: &Program, t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
+  if p.digests.digests.count == 0 { p.digests.room.open(&p.room.from) }
   let said = stack(Lists.List(u8))
-  room.push_all(&said, Recalling.type_digest(&t, &p.room, &p.digests, one.type))
+  room.push_all(&said, Recalling.type_digest(&t, &p.digests, one.type))
   push_lie(&room, &said, one)
   return said.used()
 }
@@ -847,7 +848,7 @@ positional fn take_taught(p: &Program) {
   for type in 1..u32(min(t.rows.count, greatest(u32))) {
     let is = t.row(type).is
     if is.form != .record or homes.get(is.home) == none { continue }
-    let digest = p.room.copy(Recalling.type_digest(&t, &p.room, &p.digests, type))
+    let digest = p.room.copy(Recalling.type_digest(&t, &p.digests, type))
     let from = Views.partition_point(items = all, before = (it) { Views.is_less(a = it.said, b = digest) })
     for one in (all[from..] else []) {
       if not Texts.starts_with(text = one.said, front = digest) { break }
@@ -1676,6 +1677,8 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   let todo = stack(Lists.List(u32))
   let keys = stack(Lists.List([u8]))
   let made = stack(Recalling.Keys)
+  let has_keys = length(of) != 0 and made.begin(&by)
+  if not has_keys { of = "" }
   for n in 0..count {
     // Where a call can hand over one place twice the memory check walks the body of the callee for it, and no key has a
     // body of another function. So such a function is checked each time.
@@ -1698,6 +1701,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     p.room.push(&todo, n)
     p.room.push(&keys, key)
   }
+  if has_keys { made.end() }
   let asked = stack(Vetting.Asked(
     effort = p.effort,
     types = p.types,

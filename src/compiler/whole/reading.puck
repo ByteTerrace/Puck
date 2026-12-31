@@ -32,6 +32,7 @@ import Entering
 import Feeding
 import Formerly
 import Grammar
+import KeptSummaries
 import Lists
 import Machines
 import Made
@@ -201,6 +202,25 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let tree = &c.s.tree
     let begun = Traces.begin(given.crew.trace)
+    // Of a module of which something is told, or behind which something is written, nothing is kept.
+    let is_plain = not is_told and length(given.derived) == 0 and length(given.before) == 0
+    let store = &given.cache[0..if is_plain then 1 else 0] else []
+    var key: [u8] = ""
+    var had: [Auditing.Found] = []
+    if let cache = &store[0] {
+      if cache.is_open {
+        let rests = KeptSummaries.Rests(
+          compiler = cache.compiler,
+          imported = given.imported,
+          imported_whole = if to.machine.has_run then given.imported_whole else "",
+          lies = given.lies,
+          beside = given.beside,
+          effort = given.effort,
+        )
+        key = KeptSummaries.key(&c, node, rests)
+        had = KeptSummaries.find(&c, &cache, key, &to.lies, given.turn)
+      }
+    }
     if not Auditing.summaries(
       given.types,
       &c.s.m,
@@ -212,10 +232,17 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       &to.work,
       given.effort,
       given.crew,
+      had,
+      &by,
     ) {
       return false
     }
-    Traces.end(given.crew.trace, begun, Traces.Piece(stage = .summary, name = c.s.text(c.s.m.name)))
+    let is_kept = length(had) != 0
+    Traces.end(given.crew.trace, begun, Traces.Piece(stage = .summary, name = c.s.text(c.s.m.name), is_kept = is_kept))
+    let is_right = not any(for one in c.s.book.mistakes.used() { not Said.remarks(one) })
+    if not is_kept and is_right {
+      if let cache = &store[0] { KeptSummaries.keep(&c, &cache, key, learned(&to), given.turn) }
+    }
     if not checked_constants(&c.s) { return false }
   }
   if let cache = &given.cache[0] {
@@ -230,7 +257,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
     if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp, given.turn) { return false }
-  } else if not Establishing.bodies(&to.proving, &c, given.cache, to.stamp, given.turn, given.crew) {
+  } else if not Establishing.bodies(&to.proving, &c, given.cache, to.stamp, given.turn, given.crew, &by) {
     return false
   }
   Shading.all(&c)
