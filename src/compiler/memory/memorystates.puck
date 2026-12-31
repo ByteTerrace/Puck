@@ -27,8 +27,12 @@ import Supplies
 /// Whether a memory is still there.
 export enum Is: u8 { live = 0 over = 1 }
 
-/// The place [place] can show the version [version], which is [is] then.
-export struct Fact { place: u32 version: u32 is: Is }
+/// The place [place] can show the version [version], which is [is] then. With a [choice] it says so only of the ways on
+/// which that choice came out as [value] says ([join_as]); without one, of all ways.
+export struct Fact { place: u32 version: u32 is: Is choice: u32? = none value: bool = false }
+
+/// A choice between two ways and how it came out: what an operation is done under ([assume]).
+export struct Chosen { choice: u32 value: bool }
 
 /// What a holder can be.
 export enum Stands: u8 {
@@ -120,6 +124,8 @@ export struct State {
   befores: Lists.List(Before)
   earliers: Lists.List(Earlier)
   faults: Lists.List(Fault)
+  /// The choice under which the operations are done now, if they are done on the ways of one outcome alone.
+  under: Chosen? = none
 }
 
 /// Opens [w] with memory from [from]. [Supplies.Supply.short] of its room says whether that was enough.
@@ -144,6 +150,7 @@ export positional fn begin(s: &State, from: &Memory.Source) {
   s.befores = stack(Lists.List(Before))
   s.earliers = stack(Lists.List(Earlier))
   s.faults = stack(Lists.List(Fault))
+  s.under = none
 }
 
 positional fn fails(s: &State, why: Why, at: u32) { s.room.push(&s.faults, Fault(why = why, at = at)) }
@@ -159,18 +166,28 @@ positional fn add(s: &State, list: &Lists.List(u32), one: u32) { if not is_in(&l
 
 positional fn drop(list: &Lists.List(u32), one: u32) { let _ = list.remove_where(predicate = (it) { it == one }) }
 
-positional fn knows(s: &State, place: u32, version: u32, is: Is) -> bool {
-  return any(for f in s.facts.used() where f.place == place and f.version == version and f.is == is)
-}
-
 // Whether a place of [s] shows [version] live.
 positional fn lives(s: &State, version: u32) -> bool {
   return any(for f in s.facts.used() where f.version == version and f.is == .live)
 }
 
-positional fn learn(s: &State, place: u32, version: u32, is: Is) {
-  if not knows(&s, place, version, is) { s.room.push(&s.facts, Fact(place = place, version = version, is = is)) }
+positional fn learn(s: &State, f: Fact) {
+  if not any(for x in s.facts.used() where x == f) { s.room.push(&s.facts, f) }
 }
+
+// Whether [f] says nothing of the ways that the operations are done on now: it is of the other outcome of the choice
+// that they are done under.
+positional fn is_aside(s: &State, f: Fact) -> bool {
+  let now = s.under else { return false }
+  return f.choice == now.choice and f.value != now.value
+}
+
+/// Has the operations from here on be done on the ways alone on which the choice [choice] came out as [value]: what
+/// they end is over on those ways, and a fact of the other outcome stays as it is. [forget] ends that.
+export positional fn assume(s: &State, choice: u32, value: bool) { s.under = Chosen(choice = choice, value = value) }
+
+/// Has the operations be done on all ways again.
+export positional fn forget(s: &State) { s.under = none }
 
 /// Returns the place that is the slot [slot] inside the memory [version], the same one each time. What it shows is read
 /// and written through a place that shows the memory ([load], [store]).
@@ -271,13 +288,15 @@ export positional fn put_too(s: &State, to: u32, from: u32) {
   let count = s.facts.count
   for k in 0..count {
     let f = s.facts.get(k) else { break }
-    if f.place == from { learn(&s, to, f.version, f.is) }
+    if f.place == from {
+      learn(&s, Fact(place = to, version = f.version, is = f.is, choice = f.choice, value = f.value))
+    }
   }
 }
 
-/// Whether [place] may show memory that is gone.
+/// Whether [place] may show memory that is gone, on the ways that the operations are done on.
 export positional fn may_be_over(s: &State, place: u32) -> bool {
-  return any(for f in s.facts.used() where f.place == place and f.is == .over)
+  return any(for f in s.facts.used() where f.place == place and f.is == .over and not is_aside(&s, f))
 }
 
 /// Reads or writes what [place] shows. Returns `false`, with a fault [Why.over], if that may be gone.
@@ -436,7 +455,10 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
   for k in 0..s.facts.count {
     let f = s.facts.get(k) else { break }
     if f.version != known.now { continue }
-    let _ = s.facts.set(index = k, item = Fact(place = f.place, version = known.earlier, is = f.is))
+    let _ = s.facts.set(
+      index = k,
+      item = Fact(place = f.place, version = known.earlier, is = f.is, choice = f.choice, value = f.value),
+    )
   }
   dedupe(&s)
   hand_on(&w, &s, known.now, known.earlier)
@@ -486,14 +508,28 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
   let count = s.facts.count
   for k in 0..count {
     let f = s.facts.get(k) else { break }
-    if f.version != version or f.is != .live { continue }
-    if surely and not is_many {
-      let _ = s.facts.set(index = k, item = Fact(place = f.place, version = version, is = .over))
-    } else {
-      learn(&s, f.place, version, .over)
+    if f.version != version or f.is != .live or is_aside(&s, f) { continue }
+    let gone = Fact(place = f.place, version = version, is = .over, choice = f.choice, value = f.value)
+    if not surely or is_many {
+      learn(&s, gone)
+      continue
     }
-  }
-  // A place that was written both ways above can say the same thing twice.
+    let now = s.under else {
+      let _ = s.facts.set(index = k, item = gone)
+      continue
+    }
+    if f.choice == now.choice {
+      let _ = s.facts.set(index = k, item = gone)
+    } else if f.choice == none {
+      // It is gone on the ways of this outcome, and as it was on those of the other.
+      let stays = Fact(place = f.place, version = version, is = .live, choice = now.choice, value = not now.value)
+      let _ = s.facts.set(index = k, item = stays)
+      learn(&s, Fact(place = f.place, version = version, is = .over, choice = now.choice, value = now.value))
+    } else {
+      // A fact of another choice says nothing of this one: it may be gone.
+      learn(&s, gone)
+    }
+  }  // A place that was written both ways above can say the same thing twice.
   dedupe(&s)
   if surely { drop(&s.whole, version) }
   for o in 0..w.openings.count {
@@ -679,9 +715,9 @@ export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: 
   if ends {
     for k in 0..s.facts.count {
       let f = s.facts.get(k) else { break }
-      if f.place == place {
-        let _ = s.facts.set(index = k, item = Fact(place = place, version = f.version, is = .over))
-      }
+      if f.place != place or is_aside(&s, f) { continue }
+      let gone = Fact(place = place, version = f.version, is = .over, choice = f.choice, value = f.value)
+      let _ = s.facts.set(index = k, item = gone)
     }
     dedupe(&s)
   }
@@ -745,12 +781,43 @@ export positional fn join(s: &State, other: &State) -> bool {
   }
   // Last, as what lives on this side alone was asked above.
   for f in other.facts.used() {
-    if not knows(&s, f.place, f.version, f.is) {
+    if not any(for x in s.facts.used() where x == f) {
       s.room.push(&s.facts, f)
       changed = true
     }
   }
   return changed
+}
+
+/// Joins as [join] does, and keeps which side a fact came from: what [s] said holds where the choice [choice] came out
+/// as `false`, and what [other] said where it came out as `true`. What both said holds on all ways. An operation that
+/// is done under one outcome ([assume]) then leaves what is of the other.
+///
+/// A fact has one choice at most. One that came with another keeps that, and is then taken as one of all ways of this
+/// choice: that says more can be there, never less.
+export positional fn join_as(s: &State, other: &State, choice: u32) {
+  let own = s.facts.count
+  for k in 0..own {
+    let f = s.facts.get(k) else { break }
+    if f.choice != none or any(for x in other.facts.used() where x == f) { continue }
+    let _ = s.facts.set(
+      index = k,
+      item = Fact(place = f.place, version = f.version, is = f.is, choice = choice, value = false),
+    )
+  }
+  for f in other.facts.used() {
+    if any(for x in s.facts.used() where x == f) { continue }
+    if f.choice != none {
+      s.room.push(&s.facts, f)
+      continue
+    }
+    s.room.push(&s.facts, Fact(place = f.place, version = f.version, is = f.is, choice = choice, value = true))
+  }
+  let all = stack(State)
+  begin(&all, &s.room.from)
+  fork(&other, &all)
+  all.facts.clear()
+  let _ = join(&s, &all)
 }
 
 /// Has [to] be the state [s], for a way that goes on from it by itself.
@@ -1215,4 +1282,73 @@ example {
   took(&w, &s, other_arena, b)
   store(&w, &s, a, 0, b)
   load(&w, &s, c, a, 0) and use(&s, c)
+}
+
+// A view is taken from each of two arenas. One way keeps the first and chooses the second arena, the other keeps the
+// second and chooses the first. Behind the join the chosen arena is reset: what was kept is of the other one on each
+// way, and the read of it is good. With the choices the other way around it is gone on each way.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 32768]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  let _ = opened(&w, &s, other_arena, none, none)
+  took(&w, &s, arena, a)
+  took(&w, &s, other_arena, b)
+  let second = stack(State)
+  begin(&second, &room.source)
+  fork(&s, &second)
+  copy(&s, c, a)
+  copy(&second, c, b)
+  let choice: u32 = 1
+  join_as(&s, &second, choice)
+  let wrong = stack(State)
+  begin(&wrong, &room.source)
+  fork(&s, &wrong)
+  // The way that kept the view of the first arena resets the second, and the other the first.
+  assume(&s, choice, false)
+  reset(&w, &s, other_arena, none)
+  assume(&s, choice, true)
+  reset(&w, &s, arena, none)
+  forget(&s)
+  use(&s, c)
+  // Each arena was reset on one way, so the views that were not kept may be gone.
+  not use(&s, a) and not use(&s, b)
+  assume(&wrong, choice, false)
+  reset(&w, &wrong, arena, none)
+  assume(&wrong, choice, true)
+  reset(&w, &wrong, other_arena, none)
+  forget(&wrong)
+  not use(&wrong, c)
+}
+
+// Without the tie the same program is refused: the join alone says that either view may be kept, and the reset of
+// either arena may end it.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 32768]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  let _ = opened(&w, &s, other_arena, none, none)
+  took(&w, &s, arena, a)
+  took(&w, &s, other_arena, b)
+  let second = stack(State)
+  begin(&second, &room.source)
+  fork(&s, &second)
+  copy(&s, c, a)
+  copy(&second, c, b)
+  let _ = join(&s, &second)
+  let resets = stack(State)
+  begin(&resets, &room.source)
+  fork(&s, &resets)
+  reset(&w, &s, other_arena, none)
+  reset(&w, &resets, arena, none)
+  let _ = join(&s, &resets)
+  not use(&s, c)
 }
