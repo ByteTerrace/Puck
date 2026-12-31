@@ -9,7 +9,7 @@
 /// Somebody can end a reading ([Crews.Watch]). It asks in front of each item, and of each function that is read, summed
 /// up or proved. What a constant runs, the reading of all tests of a module and the walks over a whole module between
 /// these go to their end first.
-module Reading
+raw module Reading
 import Traces
 import Answering
 import Arenas
@@ -429,25 +429,42 @@ positional fn has_room(s: &Subjects.Subject) -> bool {
       and not s.book.supply.short
 }
 
+/// Gives back what [to] worked in and packs its bodies, for who reads its tests only when other modules are read. What
+/// runs its constants and what proves stays, since the tests ask both.
+export positional fn pause(to: &Read, by: &Pages.System) {
+  // It is taken before the old goes, so it lies elsewhere. What still led to the old one would show what others write,
+  // if the system gave the same place again. Without memory for it all stays.
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = first_bytes) { return }
+  if not packs(&to, &by) {
+    work.close()
+    return
+  }
+  work.count_as(u32(Purposes.Purpose.reading))
+  if not work.move(&to.work) { fault("the memory of the work was not closed") }
+  to.writer.s.work.open(&to.work.source)
+  to.writer.work.open(&to.work.source)
+}
+
 /// Gives back what only the reading of [to] and of its tests need. Who reads no tests does so behind [all], and what
 /// the module says stays.
 export positional fn settle(to: &Read, by: &Pages.System) {
   to.machine.close()
   to.proving.close()
-  to.work.close()
   // What was committed ahead of what the module holds goes back: there are hundreds of modules. A `reset` to the mark
   // itself gives nothing back, so it goes past the mark by a block first.
   let mark = to.kept.in_use()
   let _: &[u8] = to.writer.s.kept.zeros(1)
   to.kept.reset_keeping(to = mark, spare = 0)
-  packs(&to, &by)
+  let _ = packs(&to, &by)
 }
 
-// The rows of the bodies grew in turns in one arena, which leaves as much behind as they have. They are copied into an
-// arena of their own, each in one block, and the old one goes. Without memory for that they stay where they are.
-positional fn packs(to: &Read, by: &Pages.System) {
+// Gives back the memory that [to] worked in, and that of the bodies. Their rows grew in turns in one arena, which
+// leaves as much behind as they have. They are copied into an arena of their own, each in one block. Without memory for
+// that, or if something in [to] still leads to what would go, all stays, and it returns `false`.
+positional fn packs(to: &Read, by: &Pages.System) -> bool {
   let fresh = stack(Arenas.Arena)
-  if not fresh.open(by = &by, first = first_bytes) { return }
+  if not fresh.open(by = &by, first = first_bytes) { return false }
   fresh.count_as(u32(Purposes.Purpose.bodies))
   let room = stack(Supplies.Supply)
   room.open(&fresh.source)
@@ -462,15 +479,40 @@ positional fn packs(to: &Read, by: &Pages.System) {
   let _ = room.put_all(&made.handed, had.handed.used())
   if room.short {
     fresh.close()
-    return
+    return false
   }
+  let before = to.writer.s.m.core
   to.writer.s.m.core = made
-  to.code.close()
+  Spreading.renew(&to.writer)
+  // The last proof still shows the code that it walked.
+  let nothing = stack(Core.Body)
+  to.proving.proof.body = nothing
+  to.proving.proof.r.body = nothing
+  // Both stand beside [to], so that no arena is what leads into itself.
+  let code = stack(Arenas.Arena)
+  let work = stack(Arenas.Arena)
+  if not to.code.move(&code) or not to.work.move(&work) { fault("a new arena is open") }
+  let word = Spreading.leads_into(&code, address(to), size(Read))
+      else Spreading.leads_into(&work, address(to), size(Read))
+      else nowhere
+  if word != nowhere {
+    to.writer.s.m.core = before
+    if not code.move(&to.code) or not work.move(&to.work) { fault("the memory of a reading was not moved") }
+    fresh.close()
+    let kept = &to.writer.s.kept
+    let nth = kept.decimal(word)
+    let why = stack(["word ", nth, " of a reading still leads into memory that it is done with"])
+    to.writer.s.stop(to.writer.s.node, kept.joined(why))
+    return false
+  }
+  code.close()
+  work.close()
   if not fresh.move(&to.code) { fault("the code was not closed") }
   to.writer.s.code.open(&to.code.source)
   let mark = to.code.in_use()
   let _: &[u8] = to.writer.s.code.zeros(1)
   to.code.reset_keeping(to = mark, spare = 0)
+  return true
 }
 
 positional fn no_code() -> Core.Rows {
