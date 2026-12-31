@@ -312,7 +312,13 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   let backup = first(for it in lost.steps.used() where it.act == .aside and it.path == "edit") else GitCheckouts.Step()
   t.holds("the old file goes", backup.other != "" and FileSystem.remove(backup.other, &disk))
   let _ = GitTroubles.refuse(&why, .held, reason, "")
+  // After an empty folder went, somebody put a file where it was.
+  t.put("disk/obstacle", "mine")
+  lost.room.push(&lost.steps, GitCheckouts.Step(act = .no_folder, path = "obstacle", place = t.path("disk/obstacle")))
   lost.undo(&w, &t.r, &why)
+  t.holds("a file is no folder", any(for it in lost.stuck.used() { it == "obstacle" }))
+  t.holds("the file stays", t.text_of("disk/obstacle") == "mine")
+  t.drop("disk/obstacle")
   w.let_go()
   t.holds("a missing old file is named", any(for it in lost.stuck.used() { it == "edit" }))
   t.put("disk/edit", "of main\n")

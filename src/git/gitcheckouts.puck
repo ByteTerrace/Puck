@@ -913,7 +913,10 @@ positional fn take_back(c: &Checkout, one: &Step) -> bool {
       // With something in it, somebody else has put that there.
       return FileSystem.remove_folder(one.place, &disk) or disk.kind == .not_empty or disk.kind == .absent
     }
-    no_folder { return FileSystem.create_folder(one.place, &disk) or disk.kind == .there_already }
+    no_folder {
+      return FileSystem.create_folder(one.place, &disk)
+          or (disk.kind == .there_already and FileSystem.kind_of(one.place, &disk) == Services.Kind.folder)
+    }
     aside {
       if not FileSystem.look_at(one.other, false, &seen, &disk) { return false }
       let there = stack(Services.Seen)
