@@ -363,6 +363,11 @@ positional fn item_of(
   if s.is_centered and screen.worn[up].style.flow == .column { it.own = .center }
   if around.kind == .details and not screen.worn[up].is_open and part.kind != .summary { it.flow = .gone }
   if part.kind == .option { it.flow = .gone }
+  // A field with nothing in it is as high as one with a word.
+  if part.kind == .field and s.height == .auto and s.least_height == .auto {
+    let edges = i64(it.padding.top) + it.padding.bottom + 2 * i64(border)
+    it.least_height = .steps(clamp(edges + it.line_height))
+  }
   if part.kind == .image {
     if s.width == .auto { it.width = .steps(steps(part.size.x)) }
     if s.most_width == .auto { it.most_width = .percent(100) }
@@ -452,7 +457,9 @@ export positional fn shown(
 ) -> Parts.Span where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   match part.kind {
-    field, area { return if part.text.bytes == 0 then part.hint else part.text }
+    field, area {
+      return if part.text.bytes == 0 then part.hint else if part.entry == .password then part.cover else part.text
+    }
     pick {
       let at = chosen(&ui, i) else { return Parts.Span() }
       return ui.parts[at % N].text
@@ -617,11 +624,11 @@ export positional fn spot_of(
   font: Fonts.Font,
 ) -> Spot where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
   let it = screen.page.items[i]
-  let text = ui.parts[i].text
+  let front = shown(&ui, i).from
   var spot = Spot()
   for w in it.words..u32(min(it.past_words, W)) {
     let said = screen.said[w]
-    let from = sat(said.from - text.from)
+    let from = sat(said.from - front)
     if from > at { break }
     let word = screen.page.words[w]
     let inner = min(at - from, said.bytes)
@@ -653,11 +660,12 @@ export positional fn byte_at(
 ) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
   let it = screen.page.items[i]
   let text = ui.parts[i].text
+  let front = shown(&ui, i).from
   var best: u32 = 0
   for w in it.words..u32(min(it.past_words, W)) {
     let said = screen.said[w]
     if said.line > line { break }
-    let from = sat(said.from - text.from)
+    let from = sat(said.from - front)
     // Behind the last line that there is, the end of it.
     best = min(from + min(said.bytes, longest_text), text.bytes)
     if said.line < line { continue }

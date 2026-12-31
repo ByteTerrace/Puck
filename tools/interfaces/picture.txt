@@ -17,6 +17,8 @@ import Styles
 import SystemErrors
 import Texts
 
+struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Drawings.Drawing(4096) }
+
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
@@ -28,10 +30,12 @@ entry(start: ptr) -> u32 {
   let high: u32 in 1..=4096 = clamp(number(given, 2, 800))
   let name = given[0].text else ""
   let is_dark = number(given, 3, 0) != 0
-  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  // These leave room on the stack for the places.
+  let rest: &[u64] = p.room.zeros(size(Rest) / 8 + 1)
+  let ui = &Rest(address(rest)).ui
+  let drawing = &Rest(address(rest)).drawing
   let screen = stack(Screens.Screen({parts}, {words}))
 %live:  let model = stack({Name}.Model)
-  let drawing = stack(Drawings.Drawing(4096))
   let moods = stack(Drawings.Moods)
   let touched = stack(Drawings.Touched)
 %effects:  let do = stack(Effects.Wants({Name}.Event))

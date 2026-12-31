@@ -2,7 +2,7 @@
 //
 // The page itself lies in the canvas, where nobody sees it: whoever hears a page hears that one and acts on it, and the
 // Tab key goes through its parts. So its program is a live page (`interface.js`) that draws too.
-import { open } from './interface.js';
+import { open, parts } from './interface.js';
 
 const keys = {
   Tab: 1, Enter: 2, ' ': 4, Escape: 8, ArrowLeft: 16, ArrowRight: 32, ArrowUp: 64, ArrowDown: 128, Home: 256, End: 512,
@@ -10,14 +10,15 @@ const keys = {
 };
 for (let n = 0; n < 12; n += 1) keys[`F${n + 1}`] = 2 ** (20 + n);
 const shift = 16384, all = 32768, copy = 65536, cut = 131072;
-// Where the numbers of `Told` end, all of it, and the most pixels, as the program has them.
-const text = 48, told = 4096, most = 4194304;
+// Where the numbers of `Told` end, all of it, and the most pixels, as the program has them. Only up to [sharp] of them are
+// drawn finer than the window is.
+const text = 48, told = 4096, most = 8294400, sharp = 4194304;
 const draw = 11, key = 7;
 
 // Starts [module] on [canvas]. What comes back is that of `open`, with `paint()` and with `places(wide, high)`: where
 // its parts are in a window of some size, the left edge, the top, the width and the height of each, in the order of the
 // view. [follow] is what a link does.
-export async function show(module, canvas, follow = link => { location.href = link; }, blank = {}) {
+export async function show(module, canvas, follow = link => { if (link) location.href = link; }, blank = {}) {
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const context = canvas.getContext('2d', { alpha: false });
   const given = { x: 0, y: 0, pointer: 0, wheel: 0, keys: 0, typed: '', focused: 0 };
@@ -28,7 +29,7 @@ export async function show(module, canvas, follow = link => { location.href = li
     const all = bytes(from, 4n * count), way = new DataView(all.buffer, all.byteOffset, all.byteLength);
     let one = page.root;
     for (let k = 0; k < Number(count); k += 1) {
-      one = (/^(P|LABEL)$/.test(one.tagName) ? one.childNodes : one.children)[way.getUint32(4 * k, true)];
+      one = parts(one)[way.getUint32(4 * k, true)];
     }
     return one;
   };
@@ -63,19 +64,31 @@ export async function show(module, canvas, follow = link => { location.href = li
     const numbers = [wide, high, scale, performance.now(), given.x * 64, given.y * 64, given.pointer, given.wheel, given.keys,
       is_dark(), given.focused, written];
     numbers.forEach((value, k) => data().setInt32(page.state + 4 * k, value ?? 0, true));
-    const focused = given.focused === 1 ? page.way_to(document.activeElement) : null;
+    const focused = given.focused === 1 ? page.way_to(canvas.getRootNode().activeElement) : null;
     return page.ask(draw, focused ?? []);
   }
-  function paint() {
-    waits = false;
-    if (!page) return;
+  // How large the window is that the program draws. One with more pixels than it has room for is drawn smaller, and the
+  // browser makes it as large as it is.
+  function size() {
     const wide = Math.max(1, canvas.clientWidth), high = Math.max(1, canvas.clientHeight);
-    let scale = Math.min(4, Math.ceil(devicePixelRatio));
-    while (scale > 1 && wide * high * scale * scale > most) scale -= 1;
+    const by = Math.min(1, Math.sqrt(most / (wide * high)), 16384 / Math.max(wide, high));
+    return [Math.max(1, Math.floor(wide * by)), Math.max(1, Math.floor(high * by))];
+  }
+  // Tells the program what was done since the last time.
+  function take(scale) {
     const now = { ...given };
     // The pointer stays where it is. All else is told once.
     Object.assign(given, { pointer: given.pointer & 1, wheel: 0, keys: 0, typed: '', focused: 0 });
-    const says = tell(wide, high, scale, now);
+    return tell(...size(), scale, now);
+  }
+  // Draws, and returns whether what was done since the last time was of any use.
+  function paint() {
+    waits = false;
+    if (!page) return false;
+    const [wide, high] = size();
+    let scale = Math.min(4, Math.ceil(devicePixelRatio));
+    while (scale > 1 && wide * high * scale * scale > sharp) scale -= 1;
+    const says = take(scale);
     canvas.width = wide * scale;
     canvas.height = high * scale;
     // Behind the places, for as many parts as there is room for.
@@ -83,21 +96,40 @@ export async function show(module, canvas, follow = link => { location.href = li
     const pixels = new Uint8ClampedArray(page.memory.buffer, from, 4 * canvas.width * canvas.height);
     context.putImageData(new ImageData(pixels, canvas.width), 0, 0);
     if (says & 1) ask();
+    return (says & 4) !== 0;
   }
   function ask() { if (!waits) { waits = true; requestAnimationFrame(paint); } }
   const at = event => {
     const box = canvas.getBoundingClientRect();
     // Somebody may have made the canvas larger or smaller as a whole.
-    given.x = (event.clientX - box.left) * canvas.clientWidth / box.width;
-    given.y = (event.clientY - box.top) * canvas.clientHeight / box.height;
+    const [wide, high] = size();
+    given.x = (event.clientX - box.left) * wide / box.width;
+    given.y = (event.clientY - box.top) * high / box.height;
   };
   canvas.addEventListener('pointermove', event => { at(event); given.pointer |= 1; ask(); });
   canvas.addEventListener('pointerleave', () => { given.pointer = 0; ask(); });
-  canvas.addEventListener('pointerdown', event => { at(event); given.pointer = 3; canvas.setPointerCapture(event.pointerId); paint(); });
-  canvas.addEventListener('pointerup', event => { at(event); given.pointer = 5; paint(); });
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button) return;
+    at(event); given.pointer = 3;
+    canvas.setPointerCapture(event.pointerId);
+    paint();
+  });
+  canvas.addEventListener('pointerup', event => {
+    if (event.button) return;
+    at(event);
+    given.pointer = 5;
+    paint();
+  });
   // The program says what has the focus, and a press beside everything takes it from all.
   canvas.addEventListener('mousedown', event => event.preventDefault());
-  canvas.addEventListener('wheel', event => { event.preventDefault(); given.wheel -= Math.round(event.deltaY); ask(); }, { passive: false });
+  canvas.addEventListener('wheel', event => {
+    at(event);
+    given.pointer |= 1;
+    given.wheel -= Math.round(event.deltaY);
+    // The page around it scrolls where nothing here does.
+    if (take(0) & 4) event.preventDefault();
+    ask();
+  }, { passive: false });
   canvas.addEventListener('focusin', () => { if (!moves) { given.focused = 1; ask(); } });
   canvas.addEventListener('focusout', event => { if (!moves && !canvas.contains(event.relatedTarget)) { given.focused = 2; ask(); } });
   let leaves = false;
@@ -115,8 +147,8 @@ export async function show(module, canvas, follow = link => { location.href = li
     else if (keys[name]) given.keys |= keys[name] | (event.shiftKey ? shift : 0);
     else if ([...name].length === 1) given.typed += name;
     else return;
-    event.preventDefault();
-    paint();
+    // The browser keeps a key of its own that nobody here waits for.
+    if (paint() || !/^F\d/.test(name)) event.preventDefault();
   });
   for (const [name, key] of [['copy', copy], ['cut', cut]]) {
     canvas.addEventListener(name, event => {
@@ -138,6 +170,7 @@ export async function show(module, canvas, follow = link => { location.href = li
   paint();
   return {
     ...page,
+    get root() { return page.root; },
     paint,
     places(wide = canvas.clientWidth, high = canvas.clientHeight) {
       tell(wide, high, 0, {});

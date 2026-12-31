@@ -4,6 +4,7 @@
 raw module {Name}Canvas takes {Name}Canvas, {Name}Steps
 import Drawings
 import Gestures
+import HtmlTexts
 import Parts
 import Patches
 import Screens
@@ -26,7 +27,7 @@ foreign sysv "ui" {
 }
 
 const parts: u32 = {parts}
-const most_pixels: u32 = 4194304
+const most_pixels: u32 = 8294400
 
 // What the page writes, in 4096 bytes.
 struct Told {
@@ -55,6 +56,8 @@ struct Shown {
   touched: Drawings.Touched
   moods: Drawings.Moods
   way: [u32; Parts.deepest]
+  ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
+  drawing: Drawings.Drawing(4096)
   /// For how many parts there is room, how many there are, and the place of each.
   room: u32
   count: u32
@@ -85,7 +88,7 @@ fn show(
 /// What is no picture is done as on a page. With no address it says how much memory it has to be given.
 ///
 /// The answer for a picture has a bit for each: 1 if colours still change, so that the page asks again, 2 if a field
-/// waits for words.
+/// waits for words, 4 if what was done was of any use.
 entry(start: ptr) -> u32 {
   if start == null { return u32(size(Shown)) }
   let s = &Shown(start)
@@ -94,10 +97,10 @@ entry(start: ptr) -> u32 {
     placed(live = address(s.live), places = address(s.room))
   }
   if s.live.page.told.act != .draw { return {Name}Steps.step(&s.live) }
-  // What only lasts for one picture.
-  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  // What only lasts for one picture, and is too much for a stack.
+  let ui = &s.ui
+  let drawing = &s.drawing
   let screen = stack(Screens.Screen({parts}, {words}))
-  let drawing = stack(Drawings.Drawing(4096))
   let told = &s.told
   let window = Screens.Window(wide = clamp(told.wide), high = clamp(told.high))
   show(s = &s, ui = &ui, screen = &screen, window = window)
@@ -133,13 +136,15 @@ entry(start: ptr) -> u32 {
   }
   if let link = done.follows {
     let text = ui.text_of(ui.parts[link % parts].link)
-    follow(link = address(text), count = length(text))
+    // An address that runs a program is none.
+    follow(link = address(text), count = if HtmlTexts.is_safe(text) then length(text) else 0)
   }
   if let part = done.picks {
     let many = screen.way_of(part % parts, &s.way)
     pick(way = address(s.way), count = many)
   }
 %live:  if let event = done.event { {Name}Steps.happen(&s.live, event, Gestures.text_of(&s.value)) }
+  let was_used = done.is_changed or done.event != none
   if done.is_changed { show(s = &s, ui = &ui, screen = &screen, window = window) }
   if s.touched.focused != had and s.touched.focused != 0 {
     if let part = Gestures.find(&ui, &screen, s.touched.focused) {
@@ -166,7 +171,8 @@ entry(start: ptr) -> u32 {
     let is = screen.page.items[i].size
     s.places[i] = Place(x = at.x, y = at.y, wide = is.x, high = is.y)
   }
-  if told.scale == 0 { return 0 }
+  let used: u32 = if was_used then 4 else 0
+  if told.scale == 0 { return used }
   let scale: u32 in 1..=8 = clamp(told.scale)
   let wide: u32 in 1..=16384 = clamp(u64(told.wide) * scale)
   let many = u64(wide) * clamp(u64(told.high) * scale, 0, 16384)
@@ -175,7 +181,7 @@ entry(start: ptr) -> u32 {
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
   Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = scale, read = (n) { {Letters}.texel(n) })
-  var says: u32 = if is_moving then 1 else 0
+  var says: u32 = used | (if is_moving then 1 else 0)
   if let f = Gestures.find(&ui, &screen, s.touched.focused) {
     if ui.parts[f].kind == .field or ui.parts[f].kind == .area { says = says | 2 }
   }

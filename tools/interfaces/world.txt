@@ -95,12 +95,14 @@ tick {
 %effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value), do = &do)
 %!effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value))
 %live:  }
+%effects:  // What there is no room for is left out.
+%effects:  later.take_all(&do, now)
 %effects:  while true bound Effects.most_open {
 %effects:    let event = later.next(now) else { break }
 %effects:    {Name}.update(model = &model, event = event, value = "", do = &do)
+%effects:    later.take_all(&do, now)
 %effects:    done.is_changed = true
 %effects:  }
-%effects:  if not later.take_all(&do, now) { fault("the interface asked for too much at once") }
 %live:  if done.is_changed { show(ui = &ui, screen = &screen, model = model, touched = touched) }
 %!live:  if done.is_changed { show(ui = &ui, screen = &screen, touched = touched) }
   is_moving = Drawings.draw(

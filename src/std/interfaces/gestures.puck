@@ -697,21 +697,28 @@ export positional fn slide(
   return true
 }
 
-// Scrolls the page so that the part [i] can be seen.
+// Scrolls what is around the part [i], from the inside on, and then the page, so that it can be seen.
 positional fn show(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
   touched: &Drawings.Touched,
   i: u32 in 0..N,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
-  let top = i64(screen.at[i].y) - Drawings.scroll_around(&ui, &screen, &touched, i)
-  let below = top + screen.page.items[i].size.y
-  let high = i64(screen.window.high) * Placements.step
-  let edge = 16 * Placements.step
-  if top < edge {
-    let _ = slide(&ui, &screen, &touched, 0, clamp(top - edge))
-  } else if below > high - edge {
-    let _ = slide(&ui, &screen, &touched, 0, clamp(min(below - high + edge, top - edge)))
+  var at: u32 in 0..N = i
+  while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
+    at = screen.worn[at].parent % N
+    if at != 0 and screen.worn[at].style.overflow != .scrolled { continue }
+    // Where it stands in the window of what scrolls, and how high that is.
+    let own = if at == 0 then 0 else i64(screen.at[at].y) - Drawings.scroll_around(&ui, &screen, &touched, at)
+    let top = i64(screen.at[i].y) - Drawings.scroll_around(&ui, &screen, &touched, i) - own
+    let below = top + screen.page.items[i].size.y
+    let high = if at == 0 then i64(screen.window.high) * Placements.step else i64(screen.page.items[at].size.y)
+    let edge = if at == 0 then 16 * Placements.step else 4 * Placements.step
+    if top < edge {
+      let _ = slide(&ui, &screen, &touched, at, clamp(top - edge))
+    } else if below > high - edge {
+      let _ = slide(&ui, &screen, &touched, at, clamp(min(below - high + edge, top - edge)))
+    }
   }
 }
 
@@ -750,8 +757,11 @@ positional fn act(
     link { if part.has_event { done.event = ui.event_of(i) } else { done.follows = i } }
     summary {
       let id = screen.worn[screen.worn[i].parent % N].id
-      for k in 0..16 { if touched.turned[k] == id { touched.turned[k] = 0 return } }
-      for k in 0..16 { if touched.turned[k] == 0 { touched.turned[k] = id return } }
+      for k in 0..length(touched.turned) { if touched.turned[k] == id { touched.turned[k] = 0 return } }
+      // One that is not there any more needs no place, and if all are taken the first one goes back.
+      var free: u32 in 0..64 = 0
+      for k in 0..64 { if find(&ui, &screen, touched.turned[k]) == none { free = k break } }
+      touched.turned[free] = id
     }
     check, choice {
       if by_enter or (part.kind == .choice and part.is_chosen) { return }

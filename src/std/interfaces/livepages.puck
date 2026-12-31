@@ -84,6 +84,11 @@ export fn step(
     begin {
       page.trees[is].clear()
       view(ui = &page.trees[is])
+      let wrong = Patches.wrong_with(&page.trees[is])
+      if wrong != .nothing {
+        page.trees[is].clear()
+        Patches.complain(&to, wrong)
+      }
       Patches.write_whole(to = &to, ui = &page.trees[is], name = name)
       return Answer(.steps, all_of(&to))
     }
@@ -126,6 +131,12 @@ export fn changes(
   let to = stack(Texts.Writer(to = page.steps))
   page.trees[next].clear()
   view(ui = &page.trees[next])
+  let wrong = Patches.wrong_with(&page.trees[next])
+  if wrong != .nothing {
+    // What the page shows stays, and the next tree that is right goes on from there.
+    Patches.complain(&to, wrong)
+    return all_of(&to)
+  }
   Patches.write(to = &to, before = &page.trees[is], after = &page.trees[next], has_moved = &page.has_moved, name = name)
   page.shows = next
   return all_of(&to)
@@ -252,5 +263,35 @@ example {
   let shop = stack(Shop)
   page.told.act = .begin
   let steps = act(page = &page, shop = &shop) else ""
-  (steps[0] else 0) == 5 and Texts.find(text = steps, part = "<button type=\"button\">Add</button>") != none
+  (steps[0] else 0) == 8 and Texts.find(text = steps, part = "<button type=\"button\">Add</button>") != none
+}
+
+fn say(page: &Page(Class, Event, 16, 256), said: [u8]) -> [u8] {
+  let answer = step(
+    page = &page,
+    update = (_, _) { },
+    view = (ui) { ui.page(.page, () { ui.text(none, said) }) },
+    name = (w, _) { w.write("page") },
+  )
+  return answer.steps
+}
+
+// A tree without room leaves the page as it was, and says so. The next one that fits goes on from there.
+example {
+  let page = stack(Page(Class, Event, 16, 256))
+  page.told.act = .hear
+  say(page = &page, said = "a") == ""
+  say(page = &page, said = stack([u8; 300])) == "\u{9}\u{1}"
+  say(page = &page, said = "a") == ""
+  Texts.find(text = say(page = &page, said = "b"), part = "b") != none
+}
+
+// A browser takes the mark from the others where somebody chooses one of several. If the model does not take it, the
+// first one gets it back.
+example {
+  let ui = stack(Parts.Ui(Class, Event, 16, 256))
+  for on in stack([true, false, false]) { ui.choice(none, .name, "by", "", on) }
+  ui.choice(none, .name, "of", "", true)
+  Parts.set_by_hand(&ui, 1, "on", true)
+  not ui.parts[0].is_chosen and ui.parts[1].is_chosen and ui.parts[3].is_chosen
 }

@@ -6,10 +6,13 @@ module Reviews
 import HtmlTexts
 import Parts
 import Styles
+import Texts
 
 /// What is wrong.
 export enum Fault {
   too_large              /// There is no room for all parts or texts.
+  several                /// Several parts stand on the outside.
+  misplaced              /// A part stands in one that cannot hold it ([Parts.holds]), or a form in a form.
   unsafe_link            /// The address of a link runs a program, or has blanks in front.
   no_name                /// Nothing says what this link, button, field or picture is.
   no_label               /// What one can enter has no words.
@@ -30,6 +33,18 @@ export enum Fault {
   wraps_in_a_column      /// Only a row goes on below.
   down_in_no_layers      /// [Styles.Style.own_down] is only for a part in layers.
   details_in_a_row       /// Details have another flow than a stack, which browsers lay out each in its own way.
+  not_one_field          /// A label holds nothing that one can enter, or two such parts.
+  /// One of several to choose from has no name, so a browser does not know which belong together.
+  no_group
+  no_form                /// A button sends a form, but stands in none.
+  no_place               /// A place has no name, or that of another one.
+  no_size                /// A picture has no size, so the page moves once it has come.
+  no_picture             /// A picture has no address.
+  not_a_share            /// A progress goes up to nothing, or is further than it goes.
+  not_in_range           /// A range ends where it begins, or its value is outside or between two steps.
+  not_a_number           /// A field for a number has something else in it.
+  two_chosen             /// Two options of a pick are chosen, or two of one name.
+  two_first              /// Two parts want the focus once they are there.
   same_key               /// Two items of a list or lines of a log have the same key.
   nobody_hears           /// Something happens with this part, but the page has no program.
   /// The text is hard to read: this contrast in hundredths, and what it has to be. The last says whether by night.
@@ -40,6 +55,21 @@ export struct Contrast { is: u32 = 0 least: u32 = 0 by_night: bool = false }
 /// What a fault means for whoever has to mend it.
 export positional fn said(of: Fault) -> [u8] {
   return match of {
+    several { "an interface has one part around all others" }
+    misplaced {
+      "a page cannot have this here: a line of text and a label hold text and controls, and a form holds no form"
+    }
+    not_one_field { "a label is for one thing that somebody enters" }
+    no_group { "what belongs together here needs one name" }
+    no_form { "this sends a form, but stands in none: put it into the form, or give it an event" }
+    no_place { "each place has a name of its own" }
+    no_size { "a picture has a width and a height" }
+    no_picture { "a picture has an address" }
+    not_a_share { "a progress goes up to something, and no further than that" }
+    not_in_range { "the value has to be one of the steps between where the range begins and where it ends" }
+    not_a_number { "a browser shows nothing here, since this is no number" }
+    two_chosen { "only one of these can be chosen" }
+    two_first { "only one part of a page can have the focus first" }
     too_large { "there is no room for all of it: give `Parts.Ui` more parts or bytes" }
     unsafe_link { "this address is none that a page may lead to" }
     no_name { "nothing says what this is: give it a text or a label" }
@@ -83,6 +113,8 @@ export fn check(
   tell: fn(fault: Fault, part: u32),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   if ui.short { tell(fault = .too_large, part = 0) }
+  if ui.count > 0 and ui.parts[0].end != ui.count { tell(fault = .several, part = min(ui.parts[0].end, N - 1)) }
+  var first: u32? = none
   var level: u32 = 0
   var firsts: u32 = 0
   var mains: u32 = 0
@@ -103,13 +135,66 @@ export fn check(
         if not HtmlTexts.is_safe(ui.text_of(part.link)) { tell(fault = .unsafe_link, part = i) }
         if text == "" and label == "" { tell(fault = .no_name, part = i) }
       }
-      button { if text == "" and label == "" { tell(fault = .no_name, part = i) } }
+      button {
+        if text == "" and label == "" { tell(fault = .no_name, part = i) }
+        if not part.has_event and is_live and around_of(&ui, i, .form) == nowhere { tell(fault = .no_form, part = i) }
+      }
+      place {
+        let name = ui.text_of(part.name)
+        if name == "" or any(for k in 0..i { ui.parts[k].kind == .place and ui.text_of(ui.parts[k].name) == name }) {
+          tell(fault = .no_place, part = i)
+        }
+      }
       field, area, check, choice, pick, range, file {
         if label == "" and not is_labelled(&ui, i) { tell(fault = .no_label, part = i) }
+        if part.kind == .choice {
+          let name = ui.text_of(part.name)
+          if name == "" { tell(fault = .no_group, part = i) }
+          let form = around_of(&ui, i, .form)
+          let is_twice = part.is_chosen and name != "" and any(for k in 0..i {
+                ui.parts[k].kind == .choice
+                    and ui.parts[k].is_chosen
+                    and ui.text_of(ui.parts[k].name) == name
+                    and around_of(&ui, k, .form) == form
+              })
+          if is_twice { tell(fault = .two_chosen, part = i) }
+        }
+        if part.kind == .pick {
+          var chosen: u32 = 0
+          for k in i + 1..min(part.end, N) { if ui.parts[k].is_chosen { wrap(chosen += 1) } }
+          if chosen > 1 { tell(fault = .two_chosen, part = i) }
+        }
+        if part.kind == .range {
+          let value = Texts.parse_i128(text = text) else -(1 << 40)
+          if part.least >= part.most or value < part.least or value > part.most {
+            tell(fault = .not_in_range, part = i)
+          } else if (i64(clamp(value, -(1 << 32), 1 << 32)) - part.least) % i64(max(part.step, 1)) != 0 {
+            tell(fault = .not_in_range, part = i)
+          }
+        }
+        if part.kind == .field and part.entry == .number and text != "" and Texts.parse_fixed64(text = text) == none {
+          tell(fault = .not_a_number, part = i)
+        }
       }
-      progress, dialog, log { if label == "" { tell(fault = .no_name, part = i) } }
-      image { if not HtmlTexts.is_safe(ui.text_of(part.link)) { tell(fault = .unsafe_link, part = i) } }
+      label {
+        var many: u32 = 0
+        for k in i + 1..min(part.end, N) { if is_entered(ui.parts[k].kind) { wrap(many += 1) } }
+        let has_slot = any(for k in i + 1..min(part.end, N) { ui.parts[k].kind == .slot })
+        if many > 1 or (many == 0 and not has_slot) { tell(fault = .not_one_field, part = i) }
+      }
+      progress, dialog, log {
+        if label == "" { tell(fault = .no_name, part = i) }
+        if part.kind == .progress and (part.size.y == 0 or part.size.x > part.size.y) {
+          tell(fault = .not_a_share, part = i)
+        }
+      }
+      image {
+        if part.size.x == 0 or part.size.y == 0 { tell(fault = .no_size, part = i) }
+        if part.link.bytes == 0 { tell(fault = .no_picture, part = i) }
+        if not HtmlTexts.is_safe(ui.text_of(part.link)) { tell(fault = .unsafe_link, part = i) }
+      }
       heading {
+        if text == "" { tell(fault = .no_name, part = i) }
         if part.level == 1 { firsts = min(firsts + 1, 2) }
         if part.level > level + 1 and (level > 0 or not is_part) { tell(fault = .passed_over_heading, part = i) }
         level = part.level
@@ -130,6 +215,15 @@ export fn check(
         if text == "" or joins { tell(fault = .words_together, part = i) }
       }
       else { }
+    }
+    // Items and options have a fault of their own for that.
+    if i > 0 and part.kind != .item and part.kind != .option and parent.kind != .pick {
+      let is_twice = part.kind == .form and around_of(&ui, i, .form) != nowhere
+      if is_twice or not Parts.holds(parent.kind, part.kind) { tell(fault = .misplaced, part = i) }
+    }
+    if part.is_first and around_of(&ui, i, .dialog) == nowhere {
+      if first != none { tell(fault = .two_first, part = i) }
+      first = i
     }
     if part.key != 0 {
       var k = part.end
@@ -204,6 +298,22 @@ positional fn is_inline(kind: Parts.Kind) -> bool {
     label, text, strong, emphasis, code, link, button, field, area, check, choice, progress, pick, range, file { true }
     else { false }
   }
+}
+
+positional fn is_entered(kind: Parts.Kind) -> bool {
+  return match kind { field, area, check, choice, pick, range, file { true } else { false } }
+}
+
+// The number of the innermost part of some kind that a part stands in, or [nowhere].
+const nowhere: u32 = greatest(u32)
+positional fn around_of(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32,
+  kind: Parts.Kind,
+) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  var found = nowhere
+  for k in 0..min(i, N) { if ui.parts[k].kind == kind and ui.parts[k].end > i { found = k } }
+  return found
 }
 
 // Whether a label with words stands around a part.
@@ -301,4 +411,58 @@ example {
     ui.item(none, 1, () { })
   })
   faults(&ui, true) == 1 | 2 | 4 | 8 | 16 | 32 | 128 | 256 | 512
+}
+
+// What each view has wrong, as the numbers of its faults one after the other.
+fn wrong(view: fn(ui: &Parts.Ui(Class, bool, 16, 256)), is: fn(fault: Fault) -> bool) -> u32 {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  ui.main(none, () { ui.group(.page, () { view(ui = &ui) }) })
+  var found: u32 = 0
+  check(
+    ui = &ui,
+    style = (_) { Styles.Style(flow = .column) },
+    theme = Styles.Theme(),
+    is_live = true,
+    is_part = true,
+    tell = (fault, _) { found = if is(fault = fault) and found < 100 then found + 1 else 100 },
+  )
+  return found
+}
+
+example {
+  let field = Parts.Field(label = "A")
+  wrong(view = (ui) { ui.label(none, () { ui.words("A") }) }, is = (f) { f == .not_one_field }) == 1
+  wrong(
+    view = (ui) {
+      ui.label(none, () {
+        ui.words("A")
+        ui.field(none, true, field)
+        ui.field(none, true, field)
+      })
+    },
+    is = (f) { f == .not_one_field },
+  ) == 1
+  wrong(view = (ui) { ui.passage(none, () { ui.group(none, () { }) }) }, is = (f) { f == .misplaced }) == 1
+  wrong(view = (ui) { ui.send(none, "Go") }, is = (f) { f == .no_form }) == 1
+  wrong(view = (ui) { for one in stack(["a", "a", ""]) { ui.place(none, one) } }, is = (f) { f == .no_place }) == 2
+  wrong(view = (ui) { ui.image(none, "a.png", "A", 0, 9) }, is = (f) { f == .no_size }) == 1
+  wrong(view = (ui) { ui.heading(none, 1, "") }, is = (f) { f == .no_name }) == 1
+  wrong(
+    view = (ui) { ui.range(none, true, Parts.Range(value = 7, step = 5, label = "A")) },
+    is = (f) { f == .not_in_range },
+  ) == 1
+  wrong(
+    view = (ui) { ui.field(none, true, Parts.Field(value = "x", entry = .number, label = "A")) },
+    is = (f) { f == .not_a_number },
+  ) == 1
+  wrong(
+    view = (ui) {
+      for _ in 0..2 { ui.field(none, true, Parts.Field(label = "A", is_first = true)) }
+    },
+    is = (f) { f == .two_first },
+  ) == 1
+  wrong(
+    view = (ui) { ui.pick(none, true, "", "A", () { for one in stack(["a", "b"]) { ui.option(one, "", true) } }) },
+    is = (f) { f == .two_chosen },
+  ) == 1
 }

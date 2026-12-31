@@ -4,6 +4,7 @@ raw module {Name}Steps takes {Name}Steps
 %effects:import HtmlTexts
 %says:import Json
 import LivePages
+%effects:import Patches
 import {Name}
 import StyleSheets
 import Texts
@@ -96,14 +97,15 @@ export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
 }
 
 %effects:positional fn ask(live: &Live, do: &Effects.Wants({Name}.Event)) {
-%effects:  if do.short { fault("one update asked for too much at once") }
+%effects:  var is_short = do.short
 %effects:  for n in 0..do.count {
-%effects:    let number = live.page.open.take(&do, n) else { fault("too many answers are on their way") }
+%effects:    let number = live.page.open.take(&do, n) else { is_short = true break }
 %effects:    let from = do.address_of(n)
 %effects:    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
 %effects:    // The page answers an address that runs a program as one that does not come.
 %effects:    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
 %effects:  }
+%effects:  if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
 %effects:}
 
 positional fn name(w: &Texts.Writer, class: {Name}.Class) {

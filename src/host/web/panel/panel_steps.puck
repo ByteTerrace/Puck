@@ -4,6 +4,7 @@ import Effects
 import HtmlTexts
 import Json
 import LivePages
+import Patches
 import Panel
 import StyleSheets
 import Texts
@@ -43,7 +44,11 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "source" {
       is_known = true
-      Panel.hear_source(model = &live.model, file = LivePages.piece(handed, 1) else "", text = LivePages.piece(handed, 2) else "")
+      Panel.hear_source(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        text = LivePages.piece(handed, 2) else "",
+      )
     }
     if name == "data" {
       is_known = true
@@ -55,7 +60,11 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "line" {
       is_known = true
-      Panel.hear_line(model = &live.model, kind = clamp(Texts.parse_i128(text = LivePages.piece(handed, 1) else "") else 0), text = LivePages.piece(handed, 2) else "")
+      Panel.hear_line(
+        model = &live.model,
+        kind = clamp(Texts.parse_i128(text = LivePages.piece(handed, 1) else "") else 0),
+        text = LivePages.piece(handed, 2) else "",
+      )
     }
     if name == "alone" {
       is_known = true
@@ -63,11 +72,20 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "ask" {
       is_known = true
-      Panel.hear_ask(model = &live.model, text = LivePages.piece(handed, 1) else "", yes = LivePages.piece(handed, 2) else "", no = LivePages.piece(handed, 3) else "")
+      Panel.hear_ask(
+        model = &live.model,
+        text = LivePages.piece(handed, 1) else "",
+        yes = LivePages.piece(handed, 2) else "",
+        no = LivePages.piece(handed, 3) else "",
+      )
     }
     if name == "field" {
       is_known = true
-      Panel.hear_field(model = &live.model, name = LivePages.piece(handed, 1) else "", words = LivePages.piece(handed, 2) else "")
+      Panel.hear_field(
+        model = &live.model,
+        name = LivePages.piece(handed, 1) else "",
+        words = LivePages.piece(handed, 2) else "",
+      )
     }
     if not is_known { return 0 }
   }
@@ -95,7 +113,6 @@ export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
   ask(&live, &do)
 }
 
-
 positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Effects.Wants(Panel.Event)) {
   Panel.update(model = &live.model, event = event, value = value, do = &do)
   Panel.says(event = event, model = live.model, say = (one) {
@@ -108,14 +125,19 @@ positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Effects.Wa
 }
 
 positional fn ask(live: &Live, do: &Effects.Wants(Panel.Event)) {
-  if do.short { fault("one update asked for too much at once") }
+  var is_short = do.short
   for n in 0..do.count {
-    let number = live.page.open.take(&do, n) else { fault("too many answers are on their way") }
+    let number = live.page.open.take(&do, n) else { is_short = true break }
     let from = do.address_of(n)
-    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
+    if from == "" {
+      after(milliseconds = do.all[n].milliseconds, number = number)
+    }
     // The page answers an address that runs a program as one that does not come.
-    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
+    else {
+      load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
+    }
   }
+  if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
 }
 
 positional fn name(w: &Texts.Writer, class: Panel.Class) {

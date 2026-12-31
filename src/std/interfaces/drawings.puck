@@ -57,7 +57,7 @@ export struct Touched {
   anchor: u32 = 0               /// Where the chosen text begins or ends on the other side of [caret].
   scrolled: [Scrolled; 16]
   /// The details that somebody opened or closed, against what the view says of them.
-  turned: [u64; 16]
+  turned: [u64; 64]
   leaves: bool = false          /// Whether Tab leaves an area in which it writes blanks: Escape says so.
   opened: u64 = 0               /// The [Parts.pick] whose options show now.
   picked: u32 = 0               /// Which of them the keys or the pointer are at, from 0 on.

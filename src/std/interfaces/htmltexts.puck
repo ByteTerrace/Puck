@@ -55,22 +55,25 @@ export fn write_document(
     to.write("\"></script>\n")
   }
   to.write("</head>\n")
-  write_parts(to = &to, ui = &ui, from = 0, name = name)
+  write_parts(to = &to, ui = &ui, from = 0, is_spread = true, name = name)
   to.write("</html>\n")
 }
 
-/// Writes the part [from] with all in it.
+/// Writes the part [from] with all in it. If it [is_spread], each part has a line of its own, for whoever reads the
+/// file. Else nothing stands between them, and an empty comment ends [Parts.words], so that a script finds as many
+/// pieces of text as there are.
 export fn write_parts(
   to: &Texts.Writer,
   ui: &Parts.Ui(C, E, N, B),
   from: u32,
+  is_spread: bool,
   name: fn(w: &Texts.Writer, class: C),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   if from >= ui.count or from >= N { return }
   // The parts that are open, and those whose content stands on one line since a blank in it would show.
   let open = stack([u32; Parts.deepest])
   var depth: u32 in 0..=Parts.deepest = 0
-  var line: u32? = none
+  var line: u32? = if is_spread then none else 0
   let past = ui.parts[from].end
   var at = from
   while at < past and at < N bound Parts.most_nodes {
@@ -88,6 +91,7 @@ export fn write_parts(
       }
     } else {
       close_tag(&to, part)
+      if part.kind == .words and not is_spread { to.write("<!---->") }
       if line == none { to.write("\n") }
     }
     at += 1
@@ -250,7 +254,15 @@ export fn write_tag(
       attribute(&to, "href", if is_safe(link) then link else "#")
       if part.is_chosen { to.write(" aria-current=\"page\"") }
     }
-    form { if link != "" and is_safe(link) { attribute(&to, "action", link) to.write(" method=\"post\"") } }
+    form {
+      // Without an address a browser would put what stands in the fields into the one of this page.
+      if link == "" or not is_safe(link) {
+        to.write(" method=\"dialog\"")
+      } else {
+        attribute(&to, "action", link)
+        to.write(" method=\"post\"")
+      }
+    }
     button {
       if part.has_event or not is_in_form(&ui, at) { to.write(" type=\"button\"") }
       if part.can_be_chosen { attribute(&to, "aria-pressed", if part.is_chosen then "true" else "false") }

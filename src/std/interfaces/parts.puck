@@ -89,6 +89,7 @@ export struct Part {
   /// What it is called for somebody who does not see it, where its text does not say so.
   label: Span
   tip: Span                        /// More about it, for who rests the pointer on it.
+  cover: Span                      /// What a program draws in place of a password: a star for each byte of it.
   level: u8 in 0..=6 = 0           /// Of a heading.
   entry: Entry = .text
   has_class: bool = false
@@ -113,6 +114,9 @@ export struct Ui {
   first_child: u32 = 0             /// Of the part that is open now, whose children are put next.
   /// Whether a part or a text was left out, for want of room or since it stood too deep.
   short: bool = false
+  /// Whether a part stands in one that cannot hold it on a page ([holds]).
+  misplaced: bool = false
+  is_in_form: bool = false
   parts: [Part; N]
   /// Its class, and what happens if somebody presses the part, writes in it or sends it, for those that have one
   /// ([class_of], [event_of]). A tree of zeros is an empty one.
@@ -182,6 +186,8 @@ export fn clear(ui: &Ui(C, E, N, B)) where C in zeroed, E in zeroed, N in 1..=mo
   ui.depth = 0
   ui.first_child = 0
   ui.short = false
+  ui.misplaced = false
+  ui.is_in_form = false
   ui.key_count = 0
 }
 
@@ -234,12 +240,33 @@ export positional fn set_by_hand(
   let part = &ui.parts[at]
   match part.kind {
     field, area, range { part.text = ui.keep(text) }
-    check, choice { part.is_chosen = is_on }
+    check { part.is_chosen = is_on }
+    choice {
+      // A browser takes the mark from the others of that name in the same form.
+      if is_on {
+        let form = form_around(&ui, at)
+        for k in 0..ui.count {
+          if ui.parts[k].kind != .choice or ui.text_of(ui.parts[k].name) != ui.text_of(part.name) { continue }
+          if form_around(&ui, k) == form { ui.parts[k].is_chosen = false }
+        }
+      }
+      part.is_chosen = is_on
+    }
     pick {
       for k in at + 1..u32(min(part.end, u32(N))) { ui.parts[k].is_chosen = ui.text_of(value_of(ui.parts[k])) == text }
     }
     else { }
   }
+}
+
+// The form that a part stands in, or the most that there is.
+positional fn form_around(
+  ui: &Ui(C, E, N, B),
+  at: u32,
+) -> u32 where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  var found = greatest(u32)
+  for i in 0..min(at, N) { if ui.parts[i].kind == .form and ui.parts[i].end > at { found = i } }
+  return found
 }
 
 /// What an [option] stands for: its text, if it has no value of its own.
@@ -256,6 +283,38 @@ positional fn keep(
   return Span(from = from, bytes = u32(length(text)))
 }
 
+/// Whether [inner] can stand right in [outer]. HTML ends a line of text where a box begins, and passes over a page in a
+/// page, so what stands wrongly would be somewhere else on a page than in the tree. A form in a form is wrong too,
+/// however deep.
+export positional fn holds(outer: Kind, inner: Kind) -> bool {
+  match inner {
+    page { return false }
+    item { return outer == .list or outer == .steps }
+    option { return outer == .pick }
+    else { }
+  }
+  return match outer {
+    pick { false }
+    passage { is_in_a_line(inner) }
+    label { is_in_a_line(inner) and inner != .label }
+    else { true }
+  }
+}
+positional fn is_in_a_line(kind: Kind) -> bool {
+  return match kind {
+    text, words, strong, emphasis, code, link, button, field, area, check, choice, image, progress, pick, range, file,
+        slot, label {
+      true
+    }
+    else { false }
+  }
+}
+
+example {
+  holds(.group, .paragraph) and holds(.passage, .link) and holds(.label, .field) and holds(.list, .item)
+  not holds(.passage, .group) and not holds(.label, .label) and not holds(.group, .item) and not holds(.main, .page)
+}
+
 /// Puts a part behind all others. It is for a kind of part that has no function here.
 export positional fn put(
   ui: &Ui(C, E, N, B),
@@ -265,6 +324,7 @@ export positional fn put(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   let at = ui.count
   if at >= N { ui.short = true return }
+  if ui.depth > 0 and not holds(ui.parts[sat(ui.first_child - 1) % N].kind, part.kind) { ui.misplaced = true }
   ui.parts[at] = part
   ui.parts[at].end = at + 1
   if let c = class { ui.parts[at].has_class = true ui.classes[at] = c }
@@ -386,7 +446,11 @@ export positional fn form(
   event: E?,
   inside: fn(),
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  if ui.is_in_form { ui.misplaced = true }
+  let was = ui.is_in_form
+  ui.is_in_form = true
   ui.wrap_in(class, event, Part(kind = .form, link = ui.keep(to)), inside)
+  ui.is_in_form = was
 }
 /// Things in no order of their own. Its children are items.
 export positional fn list(
@@ -602,6 +666,17 @@ export positional fn area(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.put_field(.area, class, event, how)
 }
+positional fn stars(
+  ui: &Ui(C, E, N, B),
+  many: u64,
+) -> Span where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let from = ui.used
+  if many > B - from { ui.short = true return Span() }
+  let to = ui.bytes[from..][0..many] else { return Span() }
+  for i in 0..length(to) { to[i] = '*' }
+  ui.used = from + u32(many)
+  return Span(from = from, bytes = u32(many))
+}
 positional fn put_field(
   ui: &Ui(C, E, N, B),
   kind: Kind,
@@ -618,6 +693,7 @@ positional fn put_field(
       name = ui.keep(how.name),
       hint = ui.keep(how.hint),
       label = ui.keep(how.label),
+      cover = if how.entry == .password then ui.stars(length(how.value)) else Span(),
       entry = how.entry,
       is_disabled = how.is_disabled,
       is_required = how.is_required,

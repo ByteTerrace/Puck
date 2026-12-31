@@ -41,8 +41,10 @@ struct Work {
   letters: [u8]
   module_name: [u8]
   name: [u8]
-  parts: [u8]
+  parts: [u8]                      // As the module writes them, and as numbers.
   bytes: [u8]
+  most_parts: u64
+  most_bytes: u64
   is_live: bool
   has_theme: bool
   has_says: bool
@@ -83,15 +85,17 @@ entry(start: ptr) -> u32 {
 
 positional fn made(w: &Work) -> bool {
   w.text = FileSystem.read(w.source, 1 << 24, &w.p.room, &w.why) else { return false }
+  w.text = without_comments(&w.p.room, w.text)
   w.module_name = behind(w.text, "\nmodule ")
-  if w.module_name == "" { w.module_name = behind(w.text, "module ") }
   w.name = snake(&w.p.room, w.module_name)
   let of = behind_all(w.text, "fn view(")
   let sizes = behind_all(of, "Ui(")
   w.parts = Texts.trimmed(Texts.nth_part(sizes, ',', 2))
   w.bytes = Texts.trimmed(Texts.nth_part(Texts.nth_part(sizes, ')', 0), ',', 3))
-  if w.name == "" or w.parts == "" or w.bytes == "" {
-    Console.write_error("the module has no `export fn view(ui: &Parts.Ui(Class, Event, <parts>, <bytes>), ...)`\n")
+  w.most_parts = value_of_constant(&w, w.parts)
+  w.most_bytes = value_of_constant(&w, w.bytes)
+  if w.name == "" or w.most_parts == 0 or w.most_bytes == 0 {
+    Console.write_error("the module has no `export fn view(ui: &Parts.Ui(Class, Event, <parts>, <bytes>), ...)`, where the two are numbers or constants of the module that are numbers\n")
     return false
   }
   if w.tag == "" and not has(w.text, "export const page") {
@@ -132,9 +136,9 @@ positional fn made(w: &Work) -> bool {
     if not types(&w) { return false }
   }
   // What it takes to draw one lies on the stack, which has no room for a page of long texts.
-  let is_large = (Texts.parse_u64(text = w.parts) else 0) > 1024 or (Texts.parse_u64(text = w.bytes) else 0) > 65536
+  let is_large = room_of(&w) > 1048576
   if w.letters != "" and is_large {
-    Console.write_error("this interface is too large to be drawn, so there is only its page: that goes up to 1,024 parts with 65,536 bytes\n")
+    Console.write_error("this interface is too large to be drawn by a program of its own, so there is only its page: that goes up to about 400 parts with 8,192 bytes, or 320 with 32,768\n")
   } else if w.letters != "" {
     let world = w.p.room.joined([w.made, "/", w.name, "_world.puck"])
     if not written(&w, world, world_text, font_name) { return false }
@@ -163,6 +167,39 @@ positional fn file_name(path: [u8]) -> [u8] {
 }
 
 // ---- What the module says
+
+// The text without what stands in comments, so that none of it is taken for the module.
+positional fn without_comments(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  room.push(&to, '\n')
+  var rest = text
+  while rest != "" bound 1 << 24 {
+    let line = rest[0..Texts.end_of_part(rest, '\n')]
+    var end: u64 = 0
+    var is_in_text = false
+    while end < length(line) bound 1 << 24 {
+      if line[end] == '\\' and is_in_text { end += 2 continue }
+      if line[end] == '"' { is_in_text = not is_in_text }
+      if not is_in_text and Texts.starts_with(text = line[end..], front = "//") { break }
+      end += 1
+    }
+    room.push_all(&to, line[0..min(end, length(line))])
+    room.push(&to, '\n')
+    rest = rest[sat(length(line) + 1)..] else ""
+  }
+  return to.used()
+}
+// A number, or one that a constant of the module has, and 0 if it is neither.
+positional fn value_of_constant(w: &Work, text: [u8]) -> u64 {
+  if let n = Texts.parse_u64(text = text) { return n }
+  let rest = behind_all(w.text, w.p.room.joined(["\nexport const ", text, ":"]))
+  let value = Texts.trimmed(Texts.nth_part(Texts.nth_part(rest, '\n', 0), '=', 1))
+  return Texts.parse_u64(text = value) else 0
+}
+// What the places of all parts and the search for them take of the stack.
+positional fn room_of(w: &Work) -> u64 {
+  return clamp(w.most_parts, 0, 1 << 20) * 2264 + min(w.most_bytes / 4 + 64, 8192) * 32 + 50000
+}
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
 positional fn behind_all(text: [u8], part: [u8]) -> [u8] {
@@ -252,10 +289,10 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "view_call" {
     return w.p.room.joined([w.module_name, ".view(ui = &ui", if w.is_live then ", model = live.model)" else ")"])
   }
-  if word == "parts" { return w.parts }
-  if word == "bytes" { return w.bytes }
+  if word == "parts" { return w.p.room.decimal(w.most_parts) }
+  if word == "bytes" { return w.p.room.decimal(w.most_bytes) }
   // A word of a text has four letters and a blank or more, so there are never as many as this.
-  if word == "words" { return w.p.room.decimal(min((Texts.parse_u64(text = w.bytes) else 0) / 4 + 64, 8192)) }
+  if word == "words" { return w.p.room.decimal(min(w.most_bytes / 4 + 64, 8192)) }
   if word == "is_live" { return if w.is_live then "true" else "false" }
   if word == "is_part" { return if w.tag != "" then "true" else "false" }
   if word == "source" { return w.source }
@@ -267,7 +304,7 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "heard" { return heard(&w) }
   if word == "heard_lines" { return if w.has_heard then heard_lines(&w) else "" }
   // A letter of a text can take six in JSON.
-  if word == "said_bytes" { return w.p.room.decimal(min(Texts.parse_u64(text = w.bytes) else 0, 1 << 30) * 6 + 1024) }
+  if word == "said_bytes" { return w.p.room.decimal(min(w.most_bytes, 1 << 30) * 6 + 1024) }
   if word == "begin_call" {
     return w.p.room.joined([w.module_name, ".begin(model = &live.model", if w.has_effects then ", do = &do)" else ")"])
   }
@@ -357,6 +394,15 @@ positional fn members_of(all: [u8], each: fn(name: [u8], type: [u8])) {
   }
 }
 
+positional fn is_fixed(type: [u8]) -> bool { return Texts.starts_with(text = type, front = "fixed64") }
+// What a member has if nobody gives it, as a script writes it: 0 for a number that is not written out.
+positional fn none_of(type: [u8]) -> [u8] {
+  let kind = script_type(type)
+  let own = Texts.trimmed(Texts.nth_part(behind_all(type, " = "), ',', 0))
+  if kind == "string" { return if (own[0] else 0) == '"' then own else "\"\"" }
+  if kind == "boolean" { return if own == "true" then "true" else "false" }
+  return if own != "" and all(for c in own { (c >= '0' and c <= '9') or c == '-' or c == '.' }) then own else "0"
+}
 positional fn script_type(type: [u8]) -> [u8] {
   if Texts.starts_with(text = type, front = "bool") { return "boolean" }
   if Texts.starts_with(text = type, front = "[u8]") { return "string" }
@@ -367,7 +413,10 @@ positional fn script_type(type: [u8]) -> [u8] {
 positional fn attribute_lines(w: &Work) -> [u8] {
   let to = stack(Lists.List(u8))
   let room = &w.p.room
-  room.push_all(&to, "      // Each by its type. A number that is none, or lies outside, is the nearest that is one.")
+  room.push_all(
+    &to,
+    "      // Each by its type. One that is no number is left out, and one outside of its range is the nearest in it.",
+  )
   members(&w, "Attributes", (member, type) {
     let kind = script_type(type)
     room.push_all(&to, room.joined(["\n      if name == \"", member, "\" { "]))
@@ -376,7 +425,11 @@ positional fn attribute_lines(w: &Work) -> [u8] {
     } else if kind == "boolean" {
       room.push_all(&to, room.joined(["given.", member, " = value == \"true\" }"]))
     } else {
-      room.push_all(&to, room.joined(["if let n = Texts.parse_i128(text = value) { given.", member, " = clamp(n) } }"]))
+      let how = if is_fixed(type) then "fixed64" else "i128"
+      room.push_all(
+        &to,
+        room.joined(["if let n = Texts.parse_", how, "(text = value) { given.", member, " = clamp(n) } }"]),
+      )
     }
   })
   return to.used()
@@ -425,7 +478,9 @@ positional fn read_of(room: &Supplies.Supply, type: [u8], nth: u64) -> [u8] {
   let kind = script_type(type)
   if kind == "string" { return piece }
   if kind == "boolean" { return room.joined(["(", piece, ") == \"true\""]) }
-  return room.joined(["clamp(Texts.parse_i128(text = ", piece, ") else 0)"])
+  return room.joined([
+    "clamp(Texts.parse_", if is_fixed(type) then "fixed64" else "i128", "(text = ", piece, ") else 0)"
+  ])
 }
 
 // What takes each thing that the page says apart.
@@ -456,7 +511,7 @@ positional fn attributes(w: &Work) -> [u8] {
   let room = &w.p.room
   room.push(&to, '{')
   members(&w, "Attributes", (member, type) {
-    room.push_all(&to, room.joined([if to.count > 1 then "," else "", " ", member, ": '", script_type(type), "'"]))
+    room.push_all(&to, room.joined([if to.count > 1 then "," else "", " ", member, ": ", none_of(type)]))
   })
   room.push_all(&to, " }")
   return to.used()

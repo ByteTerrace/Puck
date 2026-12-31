@@ -20,8 +20,8 @@ import Views
 /// How many things one `update` can ask for, and how many bytes their addresses can have in all.
 export const most: u32 = 8
 export const most_bytes: u32 = 4096
-/// How many answers can be on their way at one time.
-export const most_open: u32 = 64
+/// How many answers can be on their way at one time. What is asked for beyond that is left out.
+export const most_open: u32 = 256
 
 /// Something that is asked for: a text from an address, or an event after a while if [bytes] is 0.
 export struct Want {
