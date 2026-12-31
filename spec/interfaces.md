@@ -64,9 +64,11 @@ itself as elements that nobody sees, and both have one model: a screen reader re
 them, and a press on one changes the picture. Browser search, translation and selection by the browser do not work
 there.
 
-**How large.** A page goes up to 16,384 parts and 1 MiB of text. Drawn targets hold their places in memory given by the
-caller (`ScreenRooms.open` from a `Memory.Source`, refusing with how many parts fit when memory is short, or `Screens.Room`
-in linear memory or world state) rather than on the 1 MiB stack, so they reach the same 16,384 parts. The canvas draws
+**How large.** A tree holds up to 16,384 parts and 1 MiB of text. The page writer and native painter allocate the tree
+from the program's memory. The canvas holds it in linear memory. For layout, `ScreenRooms.open` takes a `Memory.Source`
+and reports how many parts fit on refusal. A world keeps `Screens.Room` in its state and builds the tree on its stack.
+Its budget and stack limit still apply. The counts of words, lanes and drawing marks also bound what can be drawn.
+The canvas draws
 up to 8.3 million pixels, which is a 3840 × 2160 window, and enlarges a smaller picture beyond that.
 
 **Mixing static and live.** A page is complete before its program arrives: it can be read, and its links and forms work.

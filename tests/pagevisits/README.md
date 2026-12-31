@@ -23,6 +23,14 @@ and the base name of the picture. This visit requires a nonempty, nonuniform pic
 node tests/pagevisits/visits.mjs <path of puckc> out/shelf <path of Chrome> --picture shelf
 ```
 
+The [large tree](many.puck) reserves 16,384 parts and 1 MiB of text and draws 600 paragraphs. To exercise
+the page writer, native painter and canvas with that tree, run
+
+```
+<path of interfaces> tests/pagevisits/many.puck --puckc <path of puckc> --out out/many --letters worlds/court/JetBrainsMono-Regular.ttf
+node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --picture many
+```
+
 [`inputs.mjs`](inputs.mjs) takes the listeners out of the [page](../../src/host/web/page.js) and plays events to them
 that a browser sends: a gamepad that leaves while its motors run, and a composition whose last input is told twice. It
 needs neither a page that is made nor a browser, says nothing if all holds, and throws what does not.

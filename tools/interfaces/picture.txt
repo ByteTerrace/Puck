@@ -53,9 +53,12 @@ entry(start: ptr) -> u32 {
   let name = given[0].text else ""
   let is_dark = number(given, 3, 0) != 0
   // Allocate the tree, drawing and screen from the program's memory source instead of the stack.
-  let rest: &[u64] = p.room.zeros(size(Rest) / 8 + 1)
-  let ui = &Rest(address(rest)).ui
-  let drawing = &Rest(address(rest)).drawing
+  let rest = &alloc([Rest; 1], &p.room.from)[0] else {
+    Console.write_error("not enough memory for the picture tree and drawing\n")
+    return p.end(1)
+  }
+  let ui = &rest.ui
+  let drawing = &rest.drawing
   let screen = stack(Screens.Screen)
   if let refused = ScreenRooms.open(screen = &screen, parts = {parts}, words = {words}, lanes = {lanes}, from = &p.room.from) {
     let msg = stack(Texts.Writer(to = stack([u8; 160])))
@@ -101,8 +104,10 @@ entry(start: ptr) -> u32 {
     to = &drawing,
   )
   if drawing.short { Console.write_error("the drawing ran out of marks\n") return p.end(1) }
-  let bytes: &[u8] = p.room.zeros(u64(wide) * high * 4)
-  let pixels = view_from_pointer(&[u32], address(bytes), length(bytes) / 4)
+  let pixels = alloc([u32; u64(wide) * high], &p.room.from) else {
+    Console.write_error("not enough memory for the picture pixels\n")
+    return p.end(1)
+  }
   let page = if Styles.is_night(theme, is_dark) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
@@ -138,6 +143,7 @@ entry(start: ptr) -> u32 {
   to.write_number(count)
   to.write(" marks\n")
   Console.write(to.shortened())
+  let bytes = view_from_pointer([u8], address(pixels), length(pixels) * size(u32))
   let file = Pngs.png(&p.room, bytes, wide, high, .red_first)
   if file == "" { Console.write_error("cannot encode the picture\n") return p.end(1) }
   if FileSystem.write(name, file, .stored, FileSystem.How(), &why) { return p.end(0) }

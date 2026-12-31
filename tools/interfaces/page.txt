@@ -33,7 +33,10 @@ entry(start: ptr) -> u32 {
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count != 1 { return p.end(2) }
   let folder = words.used()[0].text else ""
-  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  let ui = &alloc([Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}); 1], &p.room.from)[0] else {
+    Console.write_error("not enough memory for the page tree\n")
+    return p.end(1)
+  }
 %live:  let model = stack({Name}.Model)
 %effects:  let do = stack(Requests.Wants({Name}.Event))
 %begins:%effects:  {Name}.begin(model = &model, do = &do)
