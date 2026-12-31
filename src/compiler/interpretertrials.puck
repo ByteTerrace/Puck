@@ -308,19 +308,29 @@ example {
 
 // ---- One step
 
-// What a step takes and gives: two numbers of a type and one like them, the answer to a question of two, one of one,
+// Positions in [kinds] for the scalar examples below.
+const word: u32 = 4
+const signed_word: u32 = 5
+const long: u32 = 6
+const signed_long: u32 = 7
+const double_word: u32 = 8
+const fixed: u32 = 10
+
+// A step, and two of [kinds] with which it stands: that of what it takes, and of what a cast gives.
+//
+// What it takes and gives: two numbers of a type and one like them, the answer to a question of two, one of one,
 // one of three, or a number of another type.
 enum Shape: u8 { two = 0 asks = 1 one = 2 three = 3 cast = 4 }
-positional struct Tried { text: [u8] shape: Shape }
+positional struct Tried { text: [u8] shape: Shape from: u32 = word to: u32 = long }
 
 const steps: [Tried] = [
   ("add", .two), ("add.wrap", .two), ("add.sat", .two), ("sub", .two), ("sub.wrap", .two), ("sub.sat", .two),
   ("mul", .two), ("mul.wrap", .two), ("mul.sat", .two), ("div", .two), ("rem", .two), ("min", .two), ("max", .two),
   ("and", .two), ("or", .two), ("xor", .two), ("shl", .two), ("shl.wrap", .two), ("shr", .two), ("rotl", .two),
   ("rotr", .two), ("eq", .asks), ("ne", .asks), ("lt", .asks), ("le", .asks), ("gt", .asks), ("ge", .asks),
-  ("not", .one), ("neg", .one), ("abs", .one), ("popcount", .one), ("lzcnt", .one), ("tzcnt", .one), ("bswap", .one),
-  ("isqrt", .one), ("clamp", .three), ("convert", .cast), ("wrap", .cast), ("narrow", .cast), ("raw", .cast),
-  ("mul.wide", .cast)
+  ("not", .one), ("neg", .one, signed_word), ("abs", .one, signed_word), ("popcount", .one), ("lzcnt", .one), ("tzcnt", .one),
+  ("bswap", .one), ("isqrt", .one, long), ("clamp", .three), ("convert", .cast), ("wrap", .cast, long, word),
+  ("narrow", .cast, long, word), ("raw", .cast, signed_long, fixed), ("mul.wide", .cast, long, double_word)
 ]
 const kinds: [[u8]] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "fixed64", "unit64"]
 const widths: [u32] = [8, 8, 16, 16, 32, 32, 64, 64, 128, 128, 64, 64]
@@ -387,23 +397,17 @@ positional fn is_there(source: [u8]) -> bool {
   return is_read(source, &m, &from)
 }
 
-// Each step stands for some type, so the property compares something for all of them.
+// Run every step with a type it accepts, even where the property above draws only types it cannot use.
 example {
-  for one in steps { stands_somewhere(one) }
-}
-
-positional fn stands_somewhere(one: Tried) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1 << 16]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  for from: u32 in 0..12 {
-    for to: u32 in 0..12 {
-      if one.shape != .cast and to != 0 { break }
-      if is_there(one_step(&room, one, from, to, 1)) { return true }
-    }
+  for one in steps {
+    let source = one_step(&room, one, one.from, one.to, 1)
+    let to = stack(Ended)
+    both(source, [3, 1, 5], 100, &to) and to.stop == .done
   }
-  return false
 }
 
 // A branch and the end of a turn ask the question in front of them themselves, and turn it round for a `not`.
