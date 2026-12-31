@@ -1675,7 +1675,7 @@ positional fn emitted(
     } else if w.universal {
       for wide in stack([false, true]) {
         let made = stack(WebTarget.Made)
-        if not WebTarget.frames_of(&w.room, &system(&w)[0], &page, wide, &made)
+        if not WebTarget.frames_of(&w.room, &system(&w)[0], &page, wide, &w.cache, &made)
             or not web_frames(&w, &sheet, &page, roots.used(), &made, wide) {
           return refuse(
             &w,
@@ -1713,28 +1713,9 @@ positional fn emitted(
   }
   if w.universal {
     for target in stack([Targets.Which.x64_wide, .arm64]) {
-      if row.registers and Targets.row(target).processor == row.processor { continue }
-      let other = stack(m)
-      let goal_of = goal(Order(target = target))
-      let by = &system(&w)[0]
-      let l = stack(Placing.Linker)
-      if not Placing.open(&l, goal_of, &by) { return refuse(&w, sheet.name, no_memory) }
-      if order.crew.cores > 1 { Placing.lend(&l, order.crew) }
-      Edited.own_names(&l.room, &other)
-      l.frames_only = true
-      Placing.prepare(&l, &other)
-      let program = stack(Linked.Program)
-      let high = stack(Linked.Program)
-      let ok = Placing.link(&l, &other, roots.used(), false, &program, &w.cache, &told, &by)
-          and (not Placing.differs(&l) or Placing.link(&l, &other, roots.used(), true, &high, &w.cache, &told, &by))
-          and native_frames(&w, &sheet, &other, roots.used(), &l)
-      Placing.close(&l)
-      if not ok {
-        return refuse(
-          &w,
-          sheet.name,
-          w.room.joined(["cannot measure ", Targets.row(target).name, " frames: ", Texts.shortened(w = &told)]),
-        )
+      if Targets.row(target).processor != row.processor
+          and not other_native(&w, &m, roots.used(), order, target, &sheet, &told) {
+        return false
       }
     }
   }
@@ -1742,6 +1723,41 @@ positional fn emitted(
   var local = order
   if w.universal and row.processor == .x86_64 { local.target = .x64_wide }
   return linked(&w, &origins, &v, &m, roots.used(), local, &sheet, &told)
+}
+
+// Native forms share the polished rows. Give the linker its own names, since it adds those of its helpers.
+positional fn other_native(
+  w: &Maker,
+  m: &Pir.Module,
+  roots: [u32],
+  order: Order,
+  target: Targets.Which,
+  sheet: &Composing.Sheet,
+  told: &Texts.Writer,
+) -> bool {
+  let other = stack(m)
+  let goal_of = goal(Order(target = target))
+  let by = &system(&w)[0]
+  let l = stack(Placing.Linker)
+  if not Placing.open(&l, goal_of, &by) { return refuse(&w, sheet.name, no_memory) }
+  if order.crew.cores > 1 { Placing.lend(&l, order.crew) }
+  Edited.own_names(&l.room, &other)
+  l.frames_only = true
+  Placing.prepare(&l, &other)
+  let program = stack(Linked.Program)
+  let high = stack(Linked.Program)
+  let ok = Placing.link(&l, &other, roots, false, &program, &w.cache, &told, &by)
+      and (not Placing.differs(&l) or Placing.link(&l, &other, roots, true, &high, &w.cache, &told, &by))
+      and native_frames(&w, &sheet, &other, roots, &l)
+  Placing.close(&l)
+  if not ok {
+    return refuse(
+      &w,
+      sheet.name,
+      w.room.joined(["cannot measure ", Targets.row(target).name, " frames: ", Texts.shortened(w = &told)]),
+    )
+  }
+  return true
 }
 
 // Writes [m] as WebAssembly and has it be what a reader makes of that, under the names that the [roots] had.

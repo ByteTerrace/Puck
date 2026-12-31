@@ -12,17 +12,21 @@
 /// and the [Order].
 module WebTarget
 import Arenas
+import BuildCaches
+import CachedCode
 import Depths
 import Edited
 import Evaluator
 import Indexes
 import Integers
+import Kept
 import Leaves
 import Linked
 import Lists
 import Merged
 import ModuleHeads
 import Pages
+import Pens
 import Pir
 import PirText
 import Positions
@@ -355,6 +359,18 @@ export positional fn make(
   keep: &Supplies.Supply,
   part: &Part,
 ) {
+  lower(&p, &m, row, &scratch, &keep, &part, true)
+}
+
+positional fn lower(
+  p: &Plan,
+  m: &Pir.Module,
+  row: u32,
+  scratch: &Supplies.Supply,
+  keep: &Supplies.Supply,
+  part: &Part,
+  writes: bool,
+) {
   let f = m.functions.get(row) else {
     part.refusal = "missing function row"
     return
@@ -378,9 +394,11 @@ export positional fn make(
   let code = stack(Lists.List(u8))
   WebCode.write(&w, f, &body, &code)
   part.refusal = w.refusal
-  part.code = keep.copy(code.used())
-  part.hints = keep.copy(w.hints.used())
-  part.asked = keep.copy(w.asked)
+  if writes {
+    part.code = keep.copy(code.used())
+    part.hints = keep.copy(w.hints.used())
+    part.asked = keep.copy(w.asked)
+  }
   part.frame = w.frame
   part.short = w.room.short or keep.short
   part.locals = w.locals.count
@@ -595,8 +613,14 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
   w.frames = room.zeros(m.functions.count)
   w.kept = room.zeros(m.functions.count)
   for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    let part = parts[k] else { break }
+    let f = m.functions.get(k) else {
+      told.write("missing web function")
+      return false
+    }
+    let part = parts[k] else {
+      told.write("missing web function row")
+      return false
+    }
     if part.refusal != "" {
       told.write("WEB01 Function `@")
       told.write(Pir.text(of = &m, symbol = f.name))
@@ -716,12 +740,55 @@ positional fn record(w: &Whole, m: &Pir.Module, made: &Made) -> bool {
   return not w.room.short
 }
 
+// Only the declarations and the linear reservation depend on lowering. Read the edges from the steps on every build.
+positional fn frame_of(
+  p: &Plan,
+  m: &Pir.Module,
+  k: u32,
+  f: Pir.Function,
+  scratch: &Supplies.Supply,
+  cache: &BuildCaches.Cache,
+  keys: &CachedCode.Keys,
+  wide: bool,
+  part: &Part,
+) -> bool {
+  var key: [u8] = ""
+  if cache.is_open {
+    let code = Kept.key_of(&keys, &m, p.desk.names, f, Linked.Goal(wider = wide), .web, &scratch)
+    key = Depths.key(&scratch, code, f.depth, f.counted)
+  }
+  let pen = stack(Pens.Pen)
+  if key != "" and not cache.verifies {
+    let there = cache.find(key)
+    if there != "" {
+      let bytes = Depths.opened(&scratch, key, there) else { return false }
+      pen.read(bytes, &scratch.from)
+      part.frame = pen.long(0)
+      part.locals = pen.long(0)
+      part.doubles = pen.long(0)
+      return pen.is_whole() and pen.bytes.rest == "" and part.doubles <= part.locals
+    }
+  }
+  lower(&p, &m, k, &scratch, &scratch, &part, false)
+  if part.refusal != "" or part.short { return false }
+  if key != "" {
+    pen.write(&scratch.from)
+    let _ = pen.long(part.frame)
+    let _ = pen.long(part.locals)
+    let _ = pen.long(part.doubles)
+    if not pen.is_whole() { return false }
+    cache.put(key, Depths.sealed(&scratch, key, pen.text.used()))
+  }
+  return not scratch.short
+}
+
 /// Collects the frames and calls for an unrequested form. Each function's instructions die with its scratch space.
 export positional fn frames_of(
   room: &Supplies.Supply,
   by: &Pages.System,
   m: &Pir.Module,
   wide: bool,
+  cache: &BuildCaches.Cache,
   made: &Made,
 ) -> bool {
   let p = stack(Plan)
@@ -732,6 +799,8 @@ export positional fn frames_of(
   w.room.open(&room.from)
   w.frames = room.zeros(m.functions.count)
   w.kept = room.zeros(m.functions.count)
+  let keys = stack(CachedCode.Keys)
+  if cache.is_open { keys.begin(&m, &room) }
   var done: u32 = 0
   for k in 0..m.functions.count {
     arena.reset(0)
@@ -739,8 +808,7 @@ export positional fn frames_of(
     scratch.open(&arena.source)
     let f = m.functions.get(k) else { break }
     let part = stack(Part)
-    make(&p, &m, k, &scratch, &scratch, &part)
-    if part.refusal != "" or part.short { break }
+    if not frame_of(&p, &m, k, f, &scratch, &cache, &keys, wide, &part) { break }
     let effect = p.desk.effects[u64(p.desk.first_function) + k] else { break }
     if not w.note_stacks(&p, &m, k, f, part, u64(effect.takes) + effect.gives) { break }
     done += 1
@@ -882,7 +950,7 @@ fn @main(%a: i64x4) -> (i64) effect pure {
 """
 
 // Whether the first function of [source] has code, with [locals] declarations when given.
-positional fn has_code(source: [u8], locals: u64?) -> bool {
+positional fn has_code(source: [u8], locals: u64?, unknown: u64) -> bool {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
   let room = stack(Supplies.Supply)
@@ -899,11 +967,37 @@ positional fn has_code(source: [u8], locals: u64?) -> bool {
   scratch.open(&work.source)
   let part = stack(Part)
   make(&p, &m, 0, &scratch, &room, &part)
-  return part.refusal == "" and not part.short and part.locals == (locals else part.locals)
+  let w = stack(Whole)
+  w.room.open(&from.source)
+  w.frames = room.zeros(1)
+  w.kept = room.zeros(1)
+  let f = m.functions.get(0) else { return false }
+  let effect = p.desk.effects[p.desk.first_function] else { return false }
+  let numbers = u64(effect.takes) + effect.gives
+  if not w.note_stacks(&p, &m, 0, f, part, numbers) { return false }
+  let memory = w.frames[0] else { return false }
+  let browser = w.kept[0] else { return false }
+  return part.refusal == ""
+      and not part.short
+      and part.locals == (locals else part.locals)
+      and memory.unknown == unknown
+      and browser.unknown == unknown
+      and browser.bytes == sat(160 + sat(8 * sat(numbers + sat(part.locals + part.doubles))))
 }
 
 example {
-  has_code(lanes_one_by_one, none)
+  has_code(lanes_one_by_one, none, 0)
+  has_code(
+    """
+    module m
+    fn @main(%of: ptr, %n: u32) -> (u32) effect node {
+      %a = callptr puck %of(%n) -> (u32)
+      return %a
+    }
+    """,
+    none,
+    Linked.foreign_stack,
+  )
   // One read folds the value into the instructions. A second one needs the local.
   has_code(
     """
@@ -914,6 +1008,7 @@ example {
       return %w
     }
     """,
+    0,
     0,
   )
   has_code(
@@ -926,6 +1021,7 @@ example {
     }
     """,
     1,
+    0,
   )
 }
 

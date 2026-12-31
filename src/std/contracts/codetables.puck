@@ -98,6 +98,8 @@ example {
   it.frames = one(&p, Made(target = 1, name = name))
   pass(&p, &it)
   let text = p.text.used()
+  (text[7] else 0) == 2
+  (text[88] else 0) == 1
   let back = stack(Pens.Pen)
   let read = stack(Table)
   back.read(text, &arena.source)
@@ -110,5 +112,8 @@ example {
   // What is cut off is no table.
   if length(text) == 0 { return false }
   back.read(text[0..length(text) - 1], &arena.source)
+  not pass(&back, &read)
+  if let version = &text[7] { version = 0 }
+  back.read(text, &arena.source)
   not pass(&back, &read)
 }

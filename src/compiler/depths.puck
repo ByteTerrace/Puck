@@ -10,8 +10,47 @@ import Arenas
 import Graphs
 import Lists
 import Memory
+import Sha256
 import Spans
 import Supplies
+
+/// The compiler digest is checked on opening a cache pack. Bind a row to its particular code and depth too.
+export positional fn key(room: &Supplies.Supply, code: [u8], depth: u32, counted: bool) -> [u8] {
+  if code == "" { return "" }
+  let hash = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = room.joined(["stack rows", code, if counted then "c" else "p", room.decimal(depth)]), out = &hash)
+  return if room.short then "" else room.copy(hash)
+}
+
+/// Keeps a row together with the digest of its key and bytes.
+export positional fn sealed(room: &Supplies.Supply, name: [u8], bytes: [u8]) -> [u8] {
+  let hash = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = room.joined([name, bytes]), out = &hash)
+  return if room.short then "" else room.joined([hash, bytes])
+}
+
+/// Reads a row only under the key it was made for and with every byte intact.
+export positional fn opened(room: &Supplies.Supply, name: [u8], row: [u8]) -> [u8]? {
+  let bytes = row[Sha256.digest_bytes..] else { return none }
+  if bytes == "" or sealed(&room, name, bytes) != row { return none }
+  return bytes
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let name = key(&room, "f", 3, true)
+  let row = room.copy(sealed(&room, name, "frame"))
+  (opened(&room, name, row) else "") == "frame"
+  opened(&room, key(&room, "g", 3, true), row) == none
+  opened(&room, key(&room, "f", 4, true), row) == none
+  opened(&room, key(&room, "f", 3, false), row) == none
+  opened(&room, name, row[0..Sha256.digest_bytes] else "") == none
+  if let byte = &row[Sha256.digest_bytes] { byte = 0 }
+  opened(&room, name, row) == none
+}
 
 /// What stands in [Call.to] for a function that is not among these.
 export const nowhere: u32 = 0xFFFFFFFF

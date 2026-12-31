@@ -1036,7 +1036,7 @@ example {
   let plan = stack(Plans.Plan)
   plan.deepest = 512 << 10
   fits_stack(&plan)
-  plan.deepest += 1
+  plan.deepest = (512 << 10) + 1
   not fits_stack(&plan)
 }
 

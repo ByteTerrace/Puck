@@ -212,11 +212,7 @@ positional fn ask(l: &Linker, m: &Pir.Module, name: u32, wide: bool, cache: &Bui
   let passing = stack(Supplies.Supply)
   passing.open(&l.scratch.source)
   asked.key = l.room.copy(Kept.key_of(&l.keys, &m, l.names, f, l.goal, which, &passing))
-  if l.frames_only and asked.key != "" {
-    let key = stack([u8; 32])
-    Sha256.hash(data = passing.joined(["stack rows", asked.key]), out = &key)
-    asked.key = l.room.copy(key)
-  }
+  if l.frames_only { asked.key = l.room.copy(Depths.key(&passing, asked.key, f.depth, f.counted)) }
   if asked.key != "" { asked.there = cache.find(asked.key) }
   if asked.there != "" and not cache.verifies {
     let text = Pir.text(of = &m, symbol = name)
@@ -265,7 +261,14 @@ positional fn piece(
   let passing = stack(Supplies.Supply)
   passing.open(&l.scratch.source)
   if asked.there != "" and not cache.verifies {
-    if not Kept.read(&passing, asked.there, &made) {
+    var bytes = asked.there
+    if l.frames_only {
+      bytes = Depths.opened(&passing, asked.key, bytes) else {
+        told.write("damaged stack row in the code cache")
+        return none
+      }
+    }
+    if not Kept.read(&passing, bytes, &made) {
       told.write("the code that was cached cannot be read")
       return none
     }
@@ -292,7 +295,9 @@ positional fn piece(
   // verified compares what is put in ([BuildCaches.Cache.verifies]).
   if asked.key != "" and not is_placed(made.told) {
     let text = Kept.written(&passing, &made)
-    if text != "" { cache.put(asked.key, text) }
+    if text != "" {
+      cache.put(asked.key, if l.frames_only then Depths.sealed(&passing, asked.key, text) else text)
+    }
   }
   return l.keep(&m, asked.name, row, &made)
 }
@@ -550,6 +555,28 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, wide: bool) -> bool 
   if not p.depths.begin(&l.room.from, frames, calls.used()) { return false }
   p.depths.measure(frames)
   return not p.depths.room.short
+}
+
+// A call by address cannot be discharged as a leaf. A direct call needs its target row.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let l = stack(Linker)
+  l.room.open(&arena.source)
+  let p = stack(Plan)
+  let order = stack([Linked.Piece; 1])
+  order[0].frame = 8
+  p.order = order
+  let m = stack(Pir.Module)
+  l.measure(&m, &p, false) and (p.depths.stacks[0] else 0) == 8
+  order[0].points = true
+  l.measure(&m, &p, false) and (p.depths.stacks[0] else 0) == 8 + Linked.foreign_stack
+  order[0].points = false
+  let links = stack([Linked.Fixup; 1])
+  links[0].sort = .function
+  links[0].called = true
+  order[0].fixups = links
+  not l.measure(&m, &p, false)
 }
 
 // ---- Versions that came out the same
