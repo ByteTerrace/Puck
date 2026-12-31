@@ -57,6 +57,18 @@ export struct Done {
   bytes: u64 = 0
 }
 
+/// What a pack may be.
+export struct Limits {
+  /// It is refused as soon as more bytes have come.
+  most_bytes: u64 = usual_bytes
+  /// Whether objects are right that `git fsck --strict` has something against, if it harms nobody
+  /// ([GitObjects.fault_of]). Histories from before 2010 can have some.
+  takes_sloppy: bool = false
+}
+
+// The largest repositories that hosts take today have a few tens of these.
+const usual_bytes: u64 = 1 << 36
+
 /// A pack on its way.
 export struct Receiver {
   naming: GitIds.Naming = .sha1
@@ -83,6 +95,7 @@ export struct Receiver {
   unpacker: Inflates.Unpacker
   needed: Sets.Set(GitIds.Id)  // What the objects lead to.
   shallow: [GitIds.Id] = []
+  limits: Limits = Limits()
 }
 
 // How much is kept of what was worked on before the window is moved.
@@ -99,6 +112,7 @@ export positional fn begin(
   system: &Pages.System,
   threads: u32,
   shallow: [GitIds.Id],
+  limits: Limits,
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
@@ -106,6 +120,7 @@ export positional fn begin(
   v.naming = store.naming
   v.system = address(system)
   v.shallow = shallow
+  v.limits = limits
   v.threads = clamp(threads, 1, GitCrews.most)
   v.room.open(&from)
   v.count = 0
@@ -155,6 +170,9 @@ export positional fn feed(v: &Receiver, bytes: [u8], why: &GitTroubles.Trouble) 
   }
   if u64(v.window.count) + length(bytes) > Views.most - Inflates.slack_before {
     return GitTroubles.refuse(&why, .too_large, "an object is too large", "")
+  }
+  if sat(v.bytes + length(bytes)) > v.limits.most_bytes {
+    return GitTroubles.refuse(&why, .too_large, "the pack has more bytes than it may", "")
   }
   v.room.push_all(&v.window, bytes)
   v.room.reserve(&v.window, v.window.count + Inflates.slack_before)
@@ -218,7 +236,7 @@ positional fn take(v: &Receiver, rest: [u8], head: GitPacks.Head, why: &GitTroub
       let _ = forged(&why)
       return none
     }
-    if not gather(&v.room, &v.needed, head.kind, text, v.naming, own.id, v.shallow, &why) { return none }
+    if not v.gather(&v.room, &v.needed, head.kind, text, own.id, &why) { return none }
   } else if head.back != 0 {
     if head.back >= v.parsed {
       let _ = damaged(&why)
@@ -238,30 +256,51 @@ positional fn forged(why: &GitTroubles.Trouble) -> bool {
   return GitTroubles.refuse(&why, .forged, "somebody made an object so that another one gets the same name", "")
 }
 
-// Notes in [to] what the object [id] leads to, and refuses one that cannot be read.
+// Says that the object [id] has this [fault] by the rules of `git fsck`: from here it would go into other repositories.
+positional fn blame(
+  v: &Receiver,
+  room: &Supplies.Supply,
+  kind: GitIds.Kind,
+  text: [u8],
+  id: GitIds.Id,
+  fault: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let is_harmless = not v.limits.takes_sloppy and GitObjects.fault_of(kind, text, v.naming, false) == ""
+  let hint = if is_harmless then " (with transfer.fsckObjects = false it is taken)" else ""
+  return GitTroubles.refuse_id(&why, .damaged, room.joined(stack([fault, hint, ":"])), id)
+}
+
+// Notes in [to] what the object [id] leads to, and refuses one that cannot be read or that is not right.
 positional fn gather(
+  v: &Receiver,
   room: &Supplies.Supply,
   to: &Sets.Set(GitIds.Id),
   kind: GitIds.Kind,
   text: [u8],
-  naming: GitIds.Naming,
   id: GitIds.Id,
-  shallow: [GitIds.Id],
   why: &GitTroubles.Trouble,
 ) -> bool {
+  let naming = v.naming
+  let is_strict = not v.limits.takes_sloppy
+  if kind == .commit or kind == .tag {
+    let fault = GitObjects.fault_of(kind, text, naming, is_strict)
+    if fault != "" { return v.blame(&room, kind, text, id, fault, &why) }
+  }
   match kind {
     commit {
       let c = stack(GitObjects.Commit)
       if not c.parse(text, naming) { return GitTroubles.refuse_id(&why, .damaged, "a commit cannot be read:", id) }
       need(&room, &to, c.tree)
-      if any(for it in shallow { it == id }) { return true }
+      if any(for it in v.shallow { it == id }) { return true }
       for i in 0..c.parents { need(&room, &to, c.parent(i)) }
     }
     tree {
       let entries = stack(GitObjects.Entries(rest = text, naming = naming))
       let one = stack(GitObjects.Entry)
-      while entries.next(&one) unbounded { if one.mode != .module { need(&room, &to, one.id) } }
-      if entries.is_damaged { return GitTroubles.refuse_id(&why, .damaged, "a tree cannot be read:", id) }
+      let j = stack(GitObjects.Judge(text = text, is_strict = is_strict))
+      while j.next_right(&entries, &one) unbounded { if one.mode != .module { need(&room, &to, one.id) } }
+      if j.fault != "" { return v.blame(&room, kind, text, id, j.fault, &why) }
     }
     tag {
       let t = stack(GitObjects.Tag)
@@ -409,7 +448,7 @@ positional fn go_down(v: &Receiver, h: &Hand, root: u32) -> bool {
     if not GitDeltas.apply(top.text.used(), h.delta.used(), h.spare.used()) { return damaged(&h.why) }
     let kind = (v.entries.used()[top.entry] else Entry()).kind
     let id = GitIds.of(v.naming, kind, h.spare.used()) else { return forged(&h.why) }
-    if not gather(&h.room, &h.needed, kind, h.spare.used(), v.naming, id, v.shallow, &h.why) { return false }
+    if not v.gather(&h.room, &h.needed, kind, h.spare.used(), id, &h.why) { return false }
     own.id = id
     own.kind = kind
     // The last change can have the place of what it was made from, so that a long row takes little memory.
@@ -448,6 +487,9 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
     let h = &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0]
     if is_right and h.why.kind != .none {
       why = h.why
+      // Its words go with the memory of the thread.
+      why.what = v.room.copy(h.why.what)
+      why.at = v.room.copy(h.why.at)
       is_right = false
     }
     for id in h.needed.keys.used() { need(&v.room, &v.needed, id) }

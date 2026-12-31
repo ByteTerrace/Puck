@@ -15,6 +15,7 @@ import GitLines
 import GitReceives
 import GitRefs
 import GitServers
+import GitSides
 import GitTroubles
 import Jobs
 import Lists
@@ -77,6 +78,10 @@ export struct Fetch {
   follows_tags: bool = true
   all_tags: bool = false
   threads: u32 = 4
+  /// How many bytes a pack may have, or 0 for what [GitReceives.Limits] says.
+  most_bytes: u64 = 0
+  /// How many references the other side may have, or 0 for what [GitServers.Server] says.
+  most_refs: u32 = 0
   note: GitRefs.Note = GitRefs.Note()
   /// What the other side has.
   refs: Lists.List(GitRefs.Ref)
@@ -117,6 +122,7 @@ export positional fn go(
   if s.naming != r.naming {
     return GitTroubles.refuse(&why, .not_supported, "the two repositories name their objects in different ways", s.url)
   }
+  if f.most_refs != 0 { s.most_lines = f.most_refs }
   let fronts = stack(Lists.List([u8]))
   r.room.push(&fronts, "HEAD")
   if f.follows_tags or f.all_tags { r.room.push(&fronts, "refs/tags/") }
@@ -161,6 +167,24 @@ positional fn follow_tags(f: &Fetch, r: &Git.Repository, refs: &GitRefs.Refs, mo
   }
 }
 
+// Whether none of the branches that move is checked out: its files would stay behind, and look changed.
+positional fn are_free(r: &Git.Repository, refs: &GitRefs.Refs, moves: [Move], why: &GitTroubles.Trouble) -> bool {
+  for one in moves {
+    if not Texts.starts_with(text = one.name, front = "refs/heads/") { continue }
+    let now = refs.read(&r, one.name, stack(GitTroubles.Trouble)) else GitRefs.Ref()
+    if now.id.number == one.id.number { continue }
+    let trouble = stack(GitTroubles.Trouble)
+    let user = GitSides.user_of(&r, &refs, one.name, &trouble) else GitSides.Side()
+    if trouble.kind != .none {
+      why = trouble
+      return false
+    }
+    if user.git == "" { continue }
+    return GitTroubles.refuse(&why, .refused, "this branch is checked out, so nothing is fetched into it", one.name)
+  }
+  return true
+}
+
 positional fn move_all(
   f: &Fetch,
   r: &Git.Repository,
@@ -172,6 +196,7 @@ positional fn move_all(
   let h = stack(GitHistory.History)
   h.open(&from)
   let all = stack(Lists.List(GitRefs.Ref))
+  if not are_free(&r, &refs, moves, &why) { return false }
   // Into an empty repository they go all at once.
   if not refs.list(&r, "refs/", &all, &why) { return false }
   if all.count == 0 and length(moves) != 0 {
@@ -320,6 +345,10 @@ positional fn hear(
         break
       }
       if next != .line { return s.broken(&j, &why) }
+      if not s.is_within(&why) {
+        j.connection.close()
+        return false
+      }
       let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
       if is_known {
         if line.rest == "ready" { talk.is_ready = true }
@@ -360,7 +389,13 @@ positional fn take_pack(
   why: &GitTroubles.Trouble,
 ) -> bool {
   let v = stack(GitReceives.Receiver)
-  if not v.begin(&r.store, &system, f.threads, shallow, &from, &why) { return false }
+  let limits = stack(GitReceives.Limits)
+  if f.most_bytes != 0 { limits.most_bytes = f.most_bytes }
+  // Git asks the first of these for a fetch, and the second one for whatever comes. Here they are on unless somebody
+  // turns them off.
+  let c = &r.config
+  limits.takes_sloppy = not c.is_on("fetch.fsckobjects", c.is_on("transfer.fsckobjects", true))
+  if not v.begin(&r.store, &system, f.threads, shallow, limits, &from, &why) { return false }
   while true bound greatest(u32) {
     let kind = s.lines.next(&j.connection)
     if kind == .flush { break }

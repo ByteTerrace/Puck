@@ -27,6 +27,7 @@ repositories of every form.
 | For | Take |
 |---|---|
 | a repository, a new one, its settings | [Git](git.puck), [GitConfigs](gitconfigs.puck) |
+| who the user is, and where the user's settings lie on this system | [GitUsers](gitusers.puck) |
 | branches and tags, one or many at once, and their logs | [GitRefs](gitrefs.puck) |
 | `main~3`, `v1^{commit}`, `main:a.txt`, `52d26c9` | [GitRevisions](gitrevisions.puck) |
 | one object, and what stands in it | [GitStores](gitstores.puck), [GitObjects](gitobjects.puck) |
@@ -34,8 +35,10 @@ repositories of every form.
 | the files of a commit | [GitTrees](gittrees.puck) |
 | the files on the disk, and what changed | [GitWorktrees](gitworktrees.puck) |
 | the worktrees beside the first one, one more, one less | [GitSides](gitsides.puck) |
-| another commit on the disk | [GitCheckouts](gitcheckouts.puck) |
-| a commit | [GitCommits](gitcommits.puck) |
+| to go to another branch or commit | [GitSwitches](gitswitches.puck) |
+| only its files, on the disk | [GitCheckouts](gitcheckouts.puck) |
+| to add files, and a commit | [GitCommits](gitcommits.puck) |
+| whether a merge, a rebase or another act of Git is not ended | [GitStates](gitstates.puck) |
 | a copy from a server, what is new there, what goes there | [GitClones](gitclones.puck), [GitFetches](gitfetches.puck), [GitPushes](gitpushes.puck) |
 
 Below them lie the forms of Git: [names](gitids.puck), [packs](gitpacks.puck), [changes](gitdeltas.puck), the
@@ -52,20 +55,34 @@ the [lines](gitlines.puck) of the protocol.
 - Names are SHA-1 or SHA-256, as the repository has them. A SHA-1 is watched for the known ways to make two texts with
   one name ([Sha1Collisions](../std/hashing/sha1collisions.puck)), as Git does.
 - What comes from a server is a stranger's. Each object gets its name from its own bytes, is judged as
-  `git fsck --strict` does, and all that it leads to has to be there before a branch moves.
-- A path that leads out of the checkout or into `.git`, also as Windows and macOS spell that, is refused with the whole
-  commit ([GitNames](gitnames.puck)). Files are made new, so none goes through a link.
-- A new repository keeps its references in `reftable` unless its [Shape](git.puck) says `files`. In the tables any number
-  of them changes in one step, and a repository with very many is as quick as a small one. Git reads them from version
-  2.45 on, and an older one says that it cannot. Both forms are read and written, whoever made them.
+  `git fsck --strict` does, and all that it leads to has to be there before a branch moves. Who has to read an old history with
+  harmless faults sets `transfer.fsckObjects` to `false`; what could do harm is refused also then. How much a server
+  may send has [limits](gitreceives.puck), which a caller can change.
+- A path that leads out of the checkout or into `.git`, also as Windows and macOS spell that, is refused with the
+  whole commit ([GitNames](gitnames.puck)). Files are made new, so none goes through a link.
+- A new repository keeps its references in `reftable` unless its [Shape](git.puck) says `files`. In the tables any
+  number of them changes in one step, and a repository with very many is as quick as a small one. Git reads them from
+  version 2.45 on, and an older one says that it cannot. Both forms are read and written, whoever made them.
 - A history that was cloned with a depth ends where it was cut, for everybody who asks the store for parents
   ([GitStores.parents_of](gitstores.puck)).
-- Files that others read too go in by a lock and a rename: at each moment the old one or the new one is there.
-- Work of the user is not lost. A checkout looks at everything first and changes nothing if something is in the way. Git
-  overwrites files that are ignored; this does not.
+- Files that others read too go in by a lock and a rename: at each moment the old one or the new one is there. Who
+  changes the index holds its lock from the moment of reading, so other programs lose nothing by it.
+- Work of the user is not lost. A checkout goes by the rule of Git, which compares the last commit, the index, the
+  disk and the new commit. It looks at everything first and changes nothing if something is in the way: what was added
+  and not committed, what was changed on the disk, also in files that Git was told not to look at, and files that are
+  ignored, which Git overwrites. What cannot be ended is undone.
+- Nothing goes because a word was empty. A branch goes only if the caller says so ([GitRefs.Change](gitrefs.puck)),
+  and on a server only if it still stands where the caller saw it ([GitPushes.Move](gitpushes.puck)). The same holds
+  for a push that is forced. There is no way to force one without looking.
+- A commit during a merge has both parents. During a rebase or a row of picks it is refused, since Git has to end
+  these.
+- Hooks are not run. Where one would have had a say in a commit or a push, that is refused until the caller says that
+  it may go without.
 - A sign-in goes only to the host that it is for.
 
-Only what Git and GitHub recommend today is spoken: version 2 of the protocol, indexes of packs of version 2, OAuth. For a
-push Git itself has no version 2, so that part is the older protocol. It is refused by name, and not done halfway:
-partial clones, a split or sparse index, signing, and the filters of `gitattributes` such as LFS, whose files
-stay as they are in the repository ([Worktree.untreated](gitworktrees.puck)).
+Only what Git and GitHub recommend today is spoken: version 2 of the protocol, indexes of packs of version 2, OAuth.
+For a push Git itself has no version 2, so that part is the older protocol. These are refused by name, and not
+done halfway: partial clones, a split or sparse index, files that lie elsewhere (`core.worktree`), signing, and to add a
+file that goes through a filter of `gitattributes` such as LFS or has another encoding. A checkout leaves such files
+as they are in the repository ([Worktree.untreated](gitworktrees.puck)). In a sparse checkout, what is left out stays
+out.

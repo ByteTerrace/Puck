@@ -1,0 +1,119 @@
+/// Goes to another branch or commit: its files come to the disk, and `HEAD` stands there.
+///
+///     let s = stack(GitSwitches.Switch)
+///     s.branch = "mend"
+///     if not s.run(&w, &r, &refs, who, &source, &why) { for path in s.out.in_the_way.used() { ... } }
+///
+/// All that can refuse it is asked before the first file changes. If somebody else moves `HEAD` meanwhile, the files
+/// are brought back.
+module GitSwitches
+import Git
+import GitCheckouts
+import GitIds
+import GitObjects
+import GitRefs
+import GitSides
+import GitStates
+import GitTroubles
+import GitWorktrees
+import Lists
+import Memory
+import Texts
+
+/// Where to go, and what came of it.
+export struct Switch {
+  /// Such as `main`, or nothing to stand at [commit] alone.
+  branch: [u8] = ""
+  commit: GitIds.Id = GitIds.Id()
+  out: GitCheckouts.Checkout
+  /// Where `HEAD` stood.
+  before: GitRefs.Ref = GitRefs.Ref()
+  /// The commit that `HEAD` stood at, if no branch and no tag leads to it: only the log of `HEAD` still names it.
+  left: GitIds.Id = GitIds.Id()
+}
+
+/// Goes there. [who] does it, for the log.
+export positional fn run(
+  s: &Switch,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  who: [u8],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let state = GitStates.state_of(&r, &refs)
+  if state != .none {
+    return GitTroubles.refuse(&why, .refused, GitStates.words_of(state), "end it or give it up with Git first")
+  }
+  let to = stack(GitRefs.Ref(name = "HEAD", id = s.commit))
+  if s.branch != "" {
+    let full = r.room.joined(stack(["refs/heads/", s.branch]))
+    let own = refs.read(&r, full, &why) else { return false }
+    let trouble = stack(GitTroubles.Trouble)
+    let other = GitSides.user_of(&r, &refs, full, &trouble) else GitSides.Side()
+    if trouble.kind != .none {
+      why = trouble
+      return false
+    }
+    if other.git != "" and other.git != r.git {
+      return GitTroubles.refuse(&why, .refused, "this branch is checked out already, in", other.top)
+    }
+    to = GitRefs.Ref(name = "HEAD", target = full)
+    s.commit = own.id
+  }
+  if not w.hold(&r, &why) { return false }
+  let is_right = s.go(&w, &r, &refs, to, who, &from, &why)
+  w.let_go()
+  return is_right
+}
+
+positional fn go(
+  s: &Switch,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  to: GitRefs.Ref,
+  who: [u8],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  s.before = refs.read(&r, "HEAD", &why) else { return false }
+  let last = refs.resolve(&r, "HEAD", &why) else { return false }
+  var before = GitIds.Id()
+  if not GitIds.is_nothing(last.id) { before = tree_of(&r, last.id, &why) else { return false } }
+  let tree = tree_of(&r, s.commit, &why) else { return false }
+  var was_kept = s.before.target != ""
+  if not was_kept { was_kept = GitSides.is_kept(&r, &refs, last.id, &from, stack(GitTroubles.Trouble)) else false }
+  if not s.out.run(&w, &r, before, tree, &from, &why) { return false }
+  let what = r.room.joined(stack([
+    "checkout: moving from ",
+    short(&r, s.before),
+    " to ",
+    if s.branch != "" then s.branch else short(&r, to)
+  ]))
+  if refs.stand(&r, s.before, to, GitRefs.Note(who = who, what = what), &why) {
+    if not was_kept and last.id.number != s.commit.number { s.left = last.id }
+    return true
+  }
+  let back = stack(GitCheckouts.Checkout)
+  let _ = back.run(&w, &r, tree, before, &from, stack(GitTroubles.Trouble))
+  return false
+}
+
+// What Git calls the place that `HEAD` stands at: it finds the way back by these words.
+positional fn short(r: &Git.Repository, at: GitRefs.Ref) -> [u8] {
+  let own = stack(Texts.Cursor(rest = at.target))
+  if own.consume_prefix("refs/heads/") { return own.rest }
+  if at.target != "" { return at.target }
+  return r.room.copy(GitIds.digits(at.id, r.naming, stack([u8; GitIds.most_digits])))
+}
+
+positional fn tree_of(r: &Git.Repository, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let text = stack(Lists.List(u8))
+  let commit = stack(GitObjects.Commit)
+  if not r.store.read_as(id, .commit, &text, &r.room, &why) { return none }
+  if commit.parse(text.used(), r.naming) { return commit.tree }
+  let _ = GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
+  return none
+}

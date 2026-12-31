@@ -33,6 +33,9 @@ export struct Config {
   branch: [u8] = ""
   /// Whether some settings depend on [branch].
   asks_for_branch: bool = false
+  /// Whether a condition asked for the address of a server (`hasconfig:remote.*.url:`), and those that [urls_of] found.
+  asks_for_urls: bool = false
+  urls: Lists.List([u8])
 }
 
 const most_depth: u32 = 10
@@ -43,7 +46,20 @@ export positional fn open(c: &Config, from: &Memory.Source) {
   c.home = ""
   c.git = ""
   c.branch = ""
+  c.urls = Lists.List(memory = [])
   c.room.open(&from)
+}
+
+/// Notes the addresses of all servers that the settings name. They have to be read once more then, for the conditions
+/// that ask for these. Returns whether there is any.
+export positional fn urls_of(c: &Config) -> bool {
+  c.urls.clear()
+  for one in c.settings.used() {
+    let is_url = Texts.starts_with(text = one.name, front = "remote.")
+        and Texts.ends_with(text = one.name, end = ".url")
+    if is_url { c.room.push(&c.urls, one.value) }
+  }
+  return c.urls.count != 0
 }
 
 /// Reads the file at [path], and those that it includes. One that is not there is right.
@@ -210,7 +226,7 @@ positional fn follow(c: &Config, own: Setting, path: [u8], why: &GitTroubles.Tro
   if own.name != "include.path" {
     let r = stack(Texts.Cursor(rest = own.name))
     if not r.consume_prefix("includeif.") or not Texts.ends_with(text = r.rest, end = ".path") { return true }
-    if not c.holds(r.rest[0..sat(length(r.rest) - 5)]) { return true }
+    if not c.holds(r.rest[0..sat(length(r.rest) - 5)], GitFiles.folder_of(path)) { return true }
   }
   let there = c.path_from(own.value, GitFiles.folder_of(path))
   let text = stack(Lists.List(u8))
@@ -226,9 +242,13 @@ positional fn follow(c: &Config, own: Setting, path: [u8], why: &GitTroubles.Tro
   return false
 }
 
-// Whether the condition of an `includeIf` holds.
-positional fn holds(c: &Config, condition: [u8]) -> bool {
+// Whether the condition of an `includeIf` holds in a file of [folder].
+positional fn holds(c: &Config, condition: [u8], folder: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = condition))
+  if r.consume_prefix("hasconfig:remote.*.url:") {
+    c.asks_for_urls = true
+    return any(for url in c.urls.used() { GitPatterns.matches(r.rest, url, GitPatterns.How()) })
+  }
   if r.consume_prefix("onbranch:") {
     c.asks_for_branch = true
     let pattern = if Texts.ends_with(text = r.rest, end = "/") then c.room.joined(stack([r.rest, "**"])) else r.rest
@@ -238,6 +258,9 @@ positional fn holds(c: &Config, condition: [u8]) -> bool {
   if not folds and not r.consume_prefix("gitdir:") { return false }
   var pattern = r.rest
   if Texts.starts_with(text = pattern, front = "~/") { pattern = c.room.joined(stack([c.home, behind_tilde(pattern)])) }
+  if Texts.starts_with(text = pattern, front = "./") {
+    pattern = c.room.joined(stack([folder, behind_tilde(pattern)]))
+  }
   if not Texts.starts_with(text = pattern, front = "/") and (pattern[1] else 0) != ':' {
     pattern = c.room.joined(stack(["**/", pattern]))
   }
@@ -283,6 +306,38 @@ export positional fn number(c: &Config, name: [u8]) -> u64? {
   let digits = (if shift == 0 then own else own[0..sat(length(own) - 1)])
   let value = Texts.parse_u64(text = digits) else { return none }
   return sat(value * (u64(1) << shift))
+}
+
+/// Puts the head of the section [name] behind [to], of the part [part] if that is not empty. The part can be any name
+/// of a branch or a remote: these may have a quote in them.
+export positional fn put_section(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], part: [u8]) {
+  room.push(&to, '[')
+  room.push_all(&to, name)
+  if part != "" {
+    room.push_all(&to, " \"")
+    for c in part {
+      // No end of a line can stand here, also not in some other way.
+      if c == '\n' or c == '\0' { continue }
+      if c == '"' or c == '\\' { room.push(&to, '\\') }
+      room.push(&to, c)
+    }
+    room.push(&to, '"')
+  }
+  room.push_all(&to, "]\n")
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  put_section(&c.room, &text, "branch", "a\"]b\\c")
+  put(&c.room, &text, "remote", "origin")
+  put_section(&c.room, &text, "core", "")
+  put(&c.room, &text, "bare", "false")
+  text.used() == "[branch \"a\\\"]b\\\\c\"]\n\tremote = origin\n[core]\n\tbare = false\n"
+  c.add(text.used(), "", stack(GitTroubles.Trouble)) and c.get("branch.a\"]b\\c.remote") == "origin"
 }
 
 /// Puts [value] behind [to] as a setting [name] has it in a file, with the quotes that it needs.
@@ -343,6 +398,9 @@ example {
   c.git = "/home/a/work/x/.git"
   c.home = "/home/a"
   c.branch = "dev/one"
-  c.holds("gitdir:~/work/") and c.holds("gitdir:work/") and not c.holds("gitdir:~/play/") and c.holds("onbranch:dev/")
-  c.holds("gitdir/i:~/WORK/") and not c.holds("onbranch:main") and not c.holds("other:x")
+  c.holds("gitdir:~/work/", "/etc")
+      and c.holds("gitdir:work/", "/etc")
+      and not c.holds("gitdir:~/play/", "/etc")
+      and c.holds("onbranch:dev/", "/etc")
+  c.holds("gitdir/i:~/WORK/", "/etc") and not c.holds("onbranch:main", "/etc") and not c.holds("other:x", "/etc")
 }

@@ -12,9 +12,11 @@ import FileSystem
 import Git
 import GitCheckouts
 import GitFiles
+import GitHistory
 import GitIds
 import GitObjects
 import GitRefs
+import GitStates
 import GitTroubles
 import GitWorktrees
 import Lists
@@ -173,7 +175,7 @@ export positional fn add(
   let _ = remove_all(&r.room, a.top, not was_there, &disk)
   let _ = remove_all(&r.room, git, true, &disk)
   if has_branch {
-    let _ = refs.change(&r, GitRefs.Change(name = full, before = id), note, stack(GitTroubles.Trouble))
+    let _ = refs.change(&r, GitRefs.Change(name = full, before = id, goes = true), note, stack(GitTroubles.Trouble))
   }
   return false
 }
@@ -317,8 +319,12 @@ positional fn check_out(
   let refs = stack(GitRefs.Refs)
   refs.open(&from)
   // Of a branch `HEAD` is right already, and only its log is to begin.
-  is_right = is_right and (a.branch != "" or refs.detach(&own, id, note, &why))
-  is_right = is_right and w.open(&own, &from, &why) and out.run(&w, &own, commit.tree, &from, &why)
+  if a.branch == "" {
+    // It stands nowhere yet.
+    let now = refs.read(&own, "HEAD", stack(GitTroubles.Trouble)) else GitRefs.Ref()
+    is_right = is_right and refs.stand(&own, now, GitRefs.Ref(name = "HEAD", id = id), note, &why)
+  }
+  is_right = is_right and w.open(&own, &from, &why) and out.run(&w, &own, GitIds.Id(), commit.tree, &from, &why)
   if is_right and a.branch != "" { refs.begin_log(&own, id, note) }
   refs.close()
   if is_right {
@@ -331,24 +337,33 @@ positional fn check_out(
 
 // ---- One less
 
+/// What may go with a worktree.
+export enum Force {
+  nothing        /// Nothing that is not somewhere else too, but for files that are ignored, as with Git.
+  changes        /// Also changes that no commit has, and commits that no branch has.
+  locked         /// Also a worktree that somebody has locked, which Git wants to hear twice.
+}
+
 /// Takes the worktree away whose folder is [top], with all files in it, and what the repository has of it. Its branch
-/// stays. If something in it has changed and is in no commit, or if it is locked, that is refused unless it
-/// [is_forced]. As with Git, files that are ignored go without a question.
+/// stays. What would be lost beyond what [force] allows is a reason to refuse it: a change that no commit has, also in
+/// a file that somebody told Git not to look at, a merge or a rebase that is not ended, and a commit that no branch and
+/// no tag leads to.
 export positional fn remove(
   r: &Git.Repository,
   refs: &GitRefs.Refs,
   top: [u8],
-  is_forced: bool,
+  force: Force,
   user: Git.User,
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
   let all = stack(Lists.List(Side))
+  if top == "" { return GitTroubles.refuse(&why, .refused, "it is not said which worktree goes", "") }
   if not list(&r, &refs, &all, &why) { return false }
   let one = first(for it in all.used() where it.top == top) else Side()
   if one.git == "" { return GitTroubles.refuse(&why, .absent, "this is no worktree of the repository", top) }
   if one.name == "" { return GitTroubles.refuse(&why, .refused, "the first worktree has the repository in it", top) }
-  if one.is_locked and not is_forced {
+  if one.is_locked and force != .locked {
     let words = r.room.joined(stack(["this worktree is locked", if one.reason == "" then "" else ": ", one.reason]))
     return GitTroubles.refuse(&why, .refused, words, top)
   }
@@ -357,10 +372,40 @@ export positional fn remove(
     if not is_ours(&r, one) {
       return GitTroubles.refuse(&why, .refused, "the `.git` in this folder leads to another repository", top)
     }
-    if not is_forced and not is_clean(one, user, &from, &why) { return false }
-    if not remove_all(&r.room, top, true, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+    if force == .nothing and not is_clean(one, user, &from, &why) { return false }
   }
+  if force == .nothing and one.branch == "" and not GitIds.is_nothing(one.head) {
+    let has_name = is_kept(&r, &refs, one.head, &from, &why) else { return false }
+    if not has_name {
+      return GitTroubles.refuse_id(&why, .refused, "no branch and no tag has the commit that it stands at,", one.head)
+    }
+  }
+  if not one.is_gone and not remove_all(&r.room, top, true, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   return remove_all(&r.room, one.git, true, &disk) or GitTroubles.refuse_disk(&why, &disk)
+}
+
+/// Returns whether a branch, a tag or another reference leads to the commit [id].
+export positional fn is_kept(
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  id: GitIds.Id,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool? {
+  let all = stack(Lists.List(GitRefs.Ref))
+  let h = stack(GitHistory.History)
+  let own = stack(GitTroubles.Trouble)
+  if not refs.list(&r, "refs/", &all, &why) { return none }
+  if any(for it in all.used() { it.id.number == id.number }) { return true }
+  h.open(&from)
+  // A tag of something else than a commit has no history.
+  for one in all.used() { if not GitIds.is_nothing(one.id) { let _ = h.add(&r.store, one.id, true, &own) } }
+  own = GitTroubles.Trouble()
+  if not h.add(&r.store, id, false, &why) { return none }
+  let is_open = h.next(&r.store, &own)
+  if own.kind == .none { return not is_open }
+  why = own
+  return none
 }
 
 // Whether the folder of [one] knows itself as that worktree. If not, somebody put something else there.
@@ -394,7 +439,15 @@ positional fn is_clean(one: Side, user: Git.User, from: &Memory.Source, why: &Gi
   if is_right and any(for it in w.index.entries.used() { it.mode == .module }) {
     is_right = GitTroubles.refuse(&why, .refused, "other repositories lie in this worktree", one.top)
   }
+  w.looks_at_all = true
   is_right = is_right and w.status(&own, commit.tree, &items, &why)
+  let own_refs = stack(GitRefs.Refs)
+  own_refs.open(&from)
+  let state = GitStates.state_of(&own, &own_refs)
+  own_refs.close()
+  if is_right and state != .none and state != .searching {
+    is_right = GitTroubles.refuse(&why, .refused, GitStates.words_of(state), one.top)
+  }
   own.close()
   if is_right and items.count != 0 {
     let path = (items.used()[0] else GitWorktrees.Item()).path
@@ -434,14 +487,24 @@ export positional fn unlock(r: &Git.Repository, one: Side, why: &GitTroubles.Tro
   return is_gone or disk.kind == .absent or GitTroubles.refuse_disk(&why, &disk)
 }
 
-/// Forgets the worktrees whose folders are gone and that are not locked, and returns how many those were.
-export positional fn tidy(r: &Git.Repository, refs: &GitRefs.Refs, why: &GitTroubles.Trouble) -> u32? {
+/// Forgets the worktrees whose folders are gone and that are not locked, and returns how many those were. One that
+/// stands at a commit which no branch and no tag has stays too, since nothing else names that. [remove] takes it.
+export positional fn tidy(
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> u32? {
   let all = stack(Lists.List(Side))
   if not list(&r, &refs, &all, &why) { return none }
   var count: u32 = 0
   let disk = stack(SystemErrors.Failure)
   for one in all.used() {
     if not one.is_gone or one.is_locked { continue }
+    if one.branch == "" and not GitIds.is_nothing(one.head) and r.store.has(one.head) {
+      let has_name = is_kept(&r, &refs, one.head, &from, &why) else { return none }
+      if not has_name { continue }
+    }
     if not remove_all(&r.room, one.git, true, &disk) {
       let _ = GitTroubles.refuse_disk(&why, &disk)
       return none

@@ -14,6 +14,7 @@
 module GitObjects
 import Arenas
 import GitIds
+import GitNames
 import Lists
 import Supplies
 import Texts
@@ -272,20 +273,23 @@ export positional fn parse_tag(t: &Tag, text: [u8], naming: GitIds.Naming) -> bo
 
 // ---- The strict judge
 
-/// Returns what `git fsck` would have against the object, in a few words, or nothing if it is right.
-export positional fn fault_of(kind: GitIds.Kind, text: [u8], naming: GitIds.Naming) -> [u8] {
+/// Returns what `git fsck --strict` would have against the object, in a few words, or nothing if it is right. If the
+/// judge is not [is_strict], what old programs wrote wrong and what harms nobody is right too: an odd line that says
+/// who made a commit, and a mode with a zero in front.
+export positional fn fault_of(kind: GitIds.Kind, text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
   return match kind {
-    commit { commit_fault(text, naming) }
-    tree { tree_fault(text, naming) }
+    commit { commit_fault(text, naming, is_strict) }
+    tree { tree_fault(text, naming, is_strict) }
     tag { if parse_tag(stack(Tag), text, naming) then "" else "it is no tag" }
     blob { "" }
     none { "it has no kind" }
   }
 }
 
-positional fn commit_fault(text: [u8], naming: GitIds.Naming) -> [u8] {
+positional fn commit_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
   let c = stack(Commit)
   if not c.parse(text, naming) { return "it is no commit" }
+  if not is_strict { return "" }
   if any(for byte in text { byte == 0 }) { return "a commit has a zero in it" }
   for line in stack([c.author, c.committer]) {
     let who = person_fault(line)
@@ -310,24 +314,63 @@ positional fn person_fault(line: [u8]) -> [u8] {
   return if is_zone then "" else "a time zone is wrong"
 }
 
-positional fn tree_fault(text: [u8], naming: GitIds.Naming) -> [u8] {
+positional fn tree_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
   let entries = stack(Entries(rest = text, naming = naming))
   let one = stack(Entry)
-  var last = Entry()
-  while true bound Views.most {
-    if Texts.starts_with(text = entries.rest, front = "0") { return "a mode has a zero in front" }
-    if not entries.next(&one) { break }
-    if any(for byte in one.name { byte == '/' }) { return "a name has a `/` in it" }
-    if one.name == "." or one.name == ".." or Texts.is_same_word(a = one.name, b = ".git") {
-      return "a name that no file may have"
-    }
-    if GitIds.is_nothing(one.id) { return "an entry names nothing" }
-    if last.name != "" and order(last.name, last.mode == .tree, one.name, one.mode == .tree) >= 0 {
-      return "the entries are not in order"
-    }
-    last = one
+  let j = stack(Judge(text = text, is_strict = is_strict))
+  while j.next_right(&entries, &one) bound Views.most { }
+  return j.fault
+}
+
+/// Goes through a tree and judges it on the way, for who wants both at once: [fault_of] goes through it once more.
+export struct Judge {
+  /// All of the tree.
+  text: [u8] = ""
+  is_strict: bool = true
+  /// What is wrong, once [next] has returned `false`, or nothing.
+  fault: [u8] = ""
+  last: [u8] = ""             // The name of the entry before this one.
+  last_is_tree: bool = false
+}
+
+/// Does [next] of [Entries], and returns `false` also where something is wrong.
+export positional fn next_right(j: &Judge, e: &Entries, to: &Entry) -> bool {
+  let has_zero = (e.rest[0] else 0) == '0'
+  if not e.next(&to) {
+    if e.is_damaged { j.fault = "it is no tree" }
+    return false
   }
-  return if entries.is_damaged then "it is no tree" else ""
+  let name = to.name
+  let first = name[0] else 0
+  if has_zero and j.is_strict { return j.blame("a mode has a zero in front") }
+  if Texts.end_of_part(name, '/') != length(name) { return j.blame("a name has a `/` in it") }
+  // Only these begin what some system takes for `.git`, and most names begin with none of them.
+  if first == '.' or first == 'g' or first == 'G' or first >= 128 {
+    if name == "." or name == ".." or GitNames.is_git(name) { return j.blame("a name that no file may have") }
+    if to.mode == .link and GitNames.is_no_link(name) { return j.blame("a link that may not be one") }
+  }
+  if GitIds.is_nothing(to.id) { return j.blame("an entry names nothing") }
+  let is_tree = to.mode == .tree
+  // Most neighbours differ in their first letter.
+  let before = j.last[0] else 0
+  if before >= first {
+    if before > first or order(j.last, j.last_is_tree, name, is_tree) >= 0 {
+      return j.blame("the entries are not in order")
+    }
+    // A folder stands as if it had a `/` at its end, so between it and a file of its name there can be others.
+    if is_tree and Texts.starts_with(text = j.last, front = name) {
+      let is_twice = (entry_of(j.text, name, e.naming) else Entry()).mode != .tree
+      if is_twice { return j.blame("two entries have one name") }
+    }
+  }
+  j.last = name
+  j.last_is_tree = is_tree
+  return true
+}
+
+positional fn blame(j: &Judge, fault: [u8]) -> bool {
+  j.fault = fault
+  return false
 }
 
 // ---- Trials
@@ -360,7 +403,7 @@ example {
   c.subject() == "First line" and c.time_of() == 1700000001
   let ada = person_of(c.author)
   ada.name == "Ada L" and ada.mail == "ada@example.org" and ada.time == 1700000000 and ada.zone == -150
-  fault_of(.commit, text, .sha1) == ""
+  fault_of(.commit, text, .sha1, true) == ""
   not c.parse(text, .sha256) and not c.parse(text[0..80] else "", .sha1) and not c.parse("", .sha1)
 }
 
@@ -388,12 +431,33 @@ example {
   put(&room, &text, &one, .sha1)
   let folder = stack(Entry(mode = .tree, name = "a", id = id))
   put(&room, &text, &folder, .sha1)
-  fault_of(.tree, text.used(), .sha1) == ""
+  fault_of(.tree, text.used(), .sha1, true) == ""
   (entry_of(text.used(), "a", .sha1) else Entry()).mode == .tree and entry_of(text.used(), "b", .sha1) == none
   put(&room, &text, &one, .sha1)
-  fault_of(.tree, text.used(), .sha1) == "the entries are not in order"
+  fault_of(.tree, text.used(), .sha1, true) == "the entries are not in order"
   let cut: [u8] = text.used()[0..20] else ""
-  fault_of(.tree, cut, .sha1) == "it is no tree"
+  fault_of(.tree, cut, .sha1, true) == "it is no tree"
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let id = GitIds.parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha1) else GitIds.Id()
+  let text = stack(Lists.List(u8))
+  put(&room, &text, &stack(Entry(mode = .file, name = "a", id = id)), .sha1)
+  put(&room, &text, &stack(Entry(mode = .file, name = "a-b", id = id)), .sha1)
+  let front = text.count
+  put(&room, &text, &stack(Entry(mode = .tree, name = "a", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "two entries have one name"
+  text.truncate(front)
+  put(&room, &text, &stack(Entry(mode = .tree, name = "git~1", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "a name that no file may have"
+  let rest: [u8] = text.used()[0..front] else ""
+  let old_one = room.joined(stack(["0", rest]))
+  fault_of(.tree, old_one, .sha1, true) == "a mode has a zero in front" and fault_of(.tree, old_one, .sha1, false) == ""
   not room.short
 }
 

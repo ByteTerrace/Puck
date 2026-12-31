@@ -77,6 +77,8 @@ export struct Index {
   room: Supplies.Supply
   /// When the file was written: an entry with a time from then on can have changed since without a trace.
   stamp: Stat = Stat()
+  /// The checksum at its end, which is nothing where a setting has Git leave it out.
+  sum: GitIds.Id = GitIds.Id()
   text: Lists.List(u8)
 }
 
@@ -86,6 +88,7 @@ export positional fn open(x: &Index, from: &Memory.Source) {
   x.entries = Lists.List(memory = [])
   x.text = Lists.List(memory = [])
   x.stamp = Stat()
+  x.sum = GitIds.Id()
 }
 
 const head_bytes: u64 = 12
@@ -110,6 +113,7 @@ export positional fn read(x: &Index, path: [u8], naming: GitIds.Naming, why: &Gi
   let own = stack(GitTroubles.Trouble)
   let seen = stack(Services.Seen)
   x.naming = naming
+  x.sum = GitIds.Id()
   x.entries.clear()
   // The time first: what is written behind that counts as new.
   if not FileSystem.look_at(path, true, &seen, stack(SystemErrors.Failure)) { seen = Services.Seen() }
@@ -120,6 +124,24 @@ export positional fn read(x: &Index, path: [u8], naming: GitIds.Naming, why: &Gi
     return false
   }
   return x.parse(x.text.used(), path, &why)
+}
+
+/// Returns whether the file at [path] is still the one that [read] read. Ask it with the lock of that file, or somebody
+/// can change it right behind.
+export positional fn is_current(x: &Index, path: [u8]) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let seen = stack(Services.Seen)
+  if not FileSystem.look_at(path, true, &seen, &disk) { return disk.kind == .absent and x.stamp == Stat() }
+  if stat_of(&seen) != x.stamp { return false }
+  // Two writes in one step of the clock can look alike, but for this.
+  let file = stack(FileSystem.File)
+  let bytes: u64 = GitIds.bytes_of(x.naming)
+  let end = stack([u8; GitIds.most_bytes])
+  if not FileSystem.open(&file, path, .reads, &disk) { return false }
+  let count = FileSystem.read_at(&file, sat(seen.size - bytes), end[0..bytes], &disk) else 0
+  let _ = FileSystem.close(&file, &disk)
+  let sum = GitIds.read(end[0..bytes], x.naming) else { return false }
+  return count == bytes and sum.number == x.sum.number
 }
 
 /// Reads the index that [text] is, which came from [path].
@@ -135,6 +157,7 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
   if not GitIds.is_nothing(sum) and GitIds.of_whole(x.naming, text[0..end]) != sum {
     return damaged(&why, path)
   }
+  x.sum = sum
   if u64(count) * (fixed_bytes + bytes) > length(text) { return damaged(&why, path) }
   x.room.reserve(&x.entries, count)
   if x.room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }

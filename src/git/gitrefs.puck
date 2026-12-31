@@ -396,8 +396,16 @@ export struct Change {
   /// What it has to stand at still, or nothing if it must not be there yet. Without [is_checked] it does not matter.
   before: GitIds.Id = GitIds.Id()
   is_checked: bool = true
-  /// What it stands at then, or nothing to take it away.
+  /// What it stands at then.
   after: GitIds.Id = GitIds.Id()
+  /// Whether it is taken away. A change that has neither this nor [after] is refused: an object that a caller did not
+  /// find takes no reference with it.
+  goes: bool = false
+}
+
+positional fn is_said(change: Change, why: &GitTroubles.Trouble) -> bool {
+  if change.goes == GitIds.is_nothing(change.after) { return true }
+  return GitTroubles.refuse(&why, .refused, "it is not said whether this reference moves or goes", change.name)
 }
 
 /// What goes into the log of a reference: who did it, as [GitObjects.person_of] reads it, and what it was.
@@ -413,11 +421,12 @@ export positional fn change(
   why: &GitTroubles.Trouble,
 ) -> bool {
   let name = change.name
+  if not is_said(change, &why) { return false }
   if is_in_tables(&r, name) { return s.change_rows(&r, stack([change]), note, &why) }
-  if name != "HEAD" and not is_name(name) {
+  if not is_readable(name) {
     return GitTroubles.refuse(&why, .refused, "no reference can have this name", name)
   }
-  if GitIds.is_nothing(change.after) { return s.remove(&r, change, &why) }
+  if change.goes { return s.remove(&r, change, &why) }
   let lock = stack(GitFiles.Lock)
   let path = path_of(&r, name)
   if not s.has_place(&r, name, &why) or not GitFiles.take_in(&lock, path, patience, &s.room, &why) { return false }
@@ -562,10 +571,17 @@ export positional fn write_all(s: &Refs, r: &Git.Repository, refs: &[Ref], why: 
   if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
   if not GitFiles.take_in(&lock, r.shared("packed-refs"), packed_patience, &s.room, &why) { return false }
   s.refresh()
+  if not s.read_packed(&r, &why) or s.packed.count != 0 {
+    let is_new = s.packed.count != 0
+    lock.drop()
+    return is_new and GitTroubles.refuse(&why, .changed, "another program has made references meanwhile", "")
+  }
+  s.refresh()
   return lock.replace(text.used(), .stored, &why)
 }
 
-/// Has the symbolic reference [name], such as `HEAD`, lead to [target], which need not be there yet.
+/// Has the symbolic reference [name], such as `refs/remotes/origin/HEAD`, lead to [target], which need not be there
+/// yet. `HEAD` itself moves with [stand].
 export positional fn point(
   s: &Refs,
   r: &Git.Repository,
@@ -574,35 +590,56 @@ export positional fn point(
   note: Note,
   why: &GitTroubles.Trouble,
 ) -> bool {
-  if not is_name(target) or not is_readable(name) {
+  if not is_name(target) or not is_name(name) {
     return GitTroubles.refuse(&why, .refused, "no reference can have this name", target)
   }
-  if is_in_tables(&r, name) { return s.set_row(&r, Ref(name = name, target = target), note, &why) }
+  if is_in_tables(&r, name) {
+    return s.set_row(&r, Ref(name = name, target = target), Ref(), false, note, &why)
+  }
   let lock = stack(GitFiles.Lock)
-  let before = (s.resolve(&r, name, stack(GitTroubles.Trouble)) else Ref()).id
-  let after = (s.resolve(&r, target, stack(GitTroubles.Trouble)) else Ref()).id
-  if not GitFiles.take(&lock, path_of(&r, name), &s.room, &why) { return false }
-  if not lock.replace(s.room.joined(stack(["ref: ", target, "\n"])), .stored, &why) { return false }
-  if name == "HEAD" and not GitIds.is_nothing(after) { s.log(&r, name, before, after, note) }
-  return true
+  if not GitFiles.take_in(&lock, path_of(&r, name), patience, &s.room, &why) { return false }
+  return lock.replace(s.room.joined(stack(["ref: ", target, "\n"])), .stored, &why)
 }
 
-/// Has `HEAD` stand at the commit [id] itself, without a branch.
-export positional fn detach(
+/// Has `HEAD` stand at the branch that is the [Ref.target] of [to], which need not be there yet, or without one at its
+/// object alone. If it is no longer what [read] said of it in [from], the kind is [GitTroubles.Kind.changed].
+export positional fn stand(
   s: &Refs,
   r: &Git.Repository,
-  id: GitIds.Id,
+  from: Ref,
+  to: Ref,
   note: Note,
   why: &GitTroubles.Trouble,
 ) -> bool {
-  if r.form == .tables { return s.set_row(&r, Ref(name = "HEAD", id = id), note, &why) }
+  if to.target != "" and not is_name(to.target) {
+    return GitTroubles.refuse(&why, .refused, "no reference can have this name", to.target)
+  }
+  if to.target == "" and GitIds.is_nothing(to.id) {
+    return GitTroubles.refuse(&why, .refused, "it is not said where HEAD is to stand", "")
+  }
+  let own = Ref(name = "HEAD", id = if to.target == "" then to.id else GitIds.Id(), target = to.target)
+  if r.form == .tables { return s.set_row(&r, own, from, true, note, &why) }
   let lock = stack(GitFiles.Lock)
-  let before = (s.resolve(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()).id
   if not GitFiles.take_in(&lock, r.own("HEAD"), patience, &s.room, &why) { return false }
-  let digits = GitIds.digits(id, r.naming, stack([u8; GitIds.most_digits]))
-  if not lock.replace(s.room.joined(stack([digits, "\n"])), .stored, &why) { return false }
-  s.log(&r, "HEAD", before, id, note)
+  s.refresh()
+  if not s.is_still(&r, from, &why) {
+    lock.drop()
+    return false
+  }
+  let before = (s.resolve(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()).id
+  let digits = GitIds.digits(own.id, r.naming, stack([u8; GitIds.most_digits]))
+  let after = if own.target == "" then own.id else (s.resolve(&r, own.target, stack(GitTroubles.Trouble)) else Ref()).id
+  let line = if own.target == "" then stack([digits, "", "\n"]) else stack(["ref: ", own.target, "\n"])
+  if not lock.replace(s.room.joined(line), .stored, &why) { return false }
+  if not GitIds.is_nothing(after) { s.log(&r, "HEAD", before, after, note) }
   return true
+}
+
+// Whether `HEAD`, which is locked, is what [from] says.
+positional fn is_still(s: &Refs, r: &Git.Repository, from: Ref, why: &GitTroubles.Trouble) -> bool {
+  let now = s.read(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
+  if now.target == from.target and now.id.number == from.id.number { return true }
+  return GitTroubles.refuse(&why, .changed, "somebody has checked out something else meanwhile", "")
 }
 
 // ---- Changing tables
@@ -690,10 +727,10 @@ positional fn change_rows(
   let own_rows = stack(Lists.List(GitStacks.Row))
   var is_right = true
   for one in changes {
-    if one.name != "HEAD" and not is_name(one.name) {
+    if not is_readable(one.name) {
       is_right = GitTroubles.refuse(&why, .refused, "no reference can have this name", one.name)
     }
-    is_right = is_right and s.begin_side(s.side_of(&r, one.name), is_begun, how, &why)
+    is_right = is_right and is_said(one, &why) and s.begin_side(s.side_of(&r, one.name), is_begun, how, &why)
   }
   // The log of `HEAD` goes with the branch that it leads to.
   let head = s.read(&r, "HEAD", stack(GitTroubles.Trouble)) else Ref()
@@ -715,7 +752,7 @@ positional fn change_rows(
       break
     }
     if now.target == "" and now.id.number == one.after.number { continue }
-    let goes = GitIds.is_nothing(one.after)
+    let goes = one.goes
     let next = Ref(
       name = one.name,
       id = one.after,
@@ -768,7 +805,7 @@ positional fn is_room_for(s: &Refs, r: &Git.Repository, changes: [Change], why: 
     last = one
   }
   for one in changes {
-    if GitIds.is_nothing(one.after) or one.name == "HEAD" { continue }
+    if one.goes or not is_name(one.name) { continue }
     if s.read(&r, one.name, stack(GitTroubles.Trouble)) == none and not s.is_free(&r, one.name, names.used(), &why) {
       return false
     }
@@ -796,12 +833,24 @@ positional fn is_free(s: &Refs, r: &Git.Repository, name: [u8], others: [[u8]], 
   return not is_there or not Texts.starts_with(text = row.key, front = under) or in_the_way(&why, s.room.copy(row.key))
 }
 
-// Has the reference stand where [one] says, whatever it was.
-positional fn set_row(s: &Refs, r: &Git.Repository, one: Ref, note: Note, why: &GitTroubles.Trouble) -> bool {
+// Has the reference stand where [one] says, if `HEAD` is still what [from] says or that [is_checked] is not asked.
+positional fn set_row(
+  s: &Refs,
+  r: &Git.Repository,
+  one: Ref,
+  from: Ref,
+  is_checked: bool,
+  note: Note,
+  why: &GitTroubles.Trouble,
+) -> bool {
   let how = how_of(&r)
   let side = s.side_of(&r, one.name)
   let rows = stack(Lists.List(GitStacks.Row))
   if not s.sides[side].begin(how, &why) { return false }
+  if is_checked and not s.is_still(&r, from, &why) {
+    s.sides[side].drop()
+    return false
+  }
   let before = (s.resolve(&r, one.name, stack(GitTroubles.Trouble)) else Ref()).id
   let after = if one.target == "" then one.id else (s.resolve(&r, one.target, stack(GitTroubles.Trouble)) else Ref()).id
   s.push_ref(&rows, one, r.naming)

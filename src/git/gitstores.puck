@@ -34,6 +34,9 @@ export struct Store {
   path: &[u8]                 // Room for the path of one object.
   packer: Deflates.Packer     // For [write], which has it get its room at its first object.
   packed: Lists.List(u8)
+  again: Lists.List(u8)       // What [write] found there already.
+  /// The files of objects that [write] made and that may not lie on the disk yet ([flush]).
+  fresh: Lists.List([u8])
   /// The commits at which the history was cut (`git clone --depth`): their parents are not here. [Git.Repository] keeps
   /// it, and whoever goes from a commit to its parents asks [parents_of].
   shallow: Lists.List(GitIds.Id)
@@ -53,6 +56,8 @@ export positional fn open(
   s.folders = Lists.List(memory = [])
   s.file = Lists.List(memory = [])
   s.packed = Lists.List(memory = [])
+  s.again = Lists.List(memory = [])
+  s.fresh = Lists.List(memory = [])
   s.shallow = Lists.List(memory = [])
   s.packer = stack(Deflates.Packer)
   s.room.open(&from)
@@ -252,14 +257,17 @@ positional fn read_loose(
 // An object that lies alone is packed again some day, so it is not worth a long search.
 const write_tries: u32 = 4
 
-/// Writes an object, if it is not there yet, and returns its name. As with Git, a loss of power right behind it can
-/// take it away again, so whoever has something lead to it flushes that later.
+/// Writes an object, if it is not there yet, and returns its name. A loss of power right behind it can take it away
+/// again, so whoever has something lead to it calls [flush] first. The file of an object that is there and is damaged,
+/// as such a loss leaves one, is made anew.
 export positional fn write(s: &Store, kind: GitIds.Kind, bytes: [u8], why: &GitTroubles.Trouble) -> GitIds.Id? {
   let id = GitIds.of(s.naming, kind, bytes) else {
     let _ = GitTroubles.refuse(&why, .forged, "somebody made these bytes so that others get the same name", "")
     return none
   }
-  if s.has(id) { return id }
+  if s.packs.find(id, stack(GitTroubles.Trouble)) != none { return id }
+  let is_there = s.has(id)
+  if is_there and s.read(id, &s.again, &s.room, stack(GitTroubles.Trouble)) != none { return id }
   let disk = stack(SystemErrors.Failure)
   s.file.clear()
   s.room.push_all(&s.file, GitIds.head_of(kind, length(bytes), stack([u8; GitIds.most_head])))
@@ -275,13 +283,35 @@ export positional fn write(s: &Store, kind: GitIds.Kind, bytes: [u8], why: &GitT
     let _ = GitTroubles.refuse_id(&why, .no_memory, "", id)
     return none
   }
+  let how = FileSystem.How(over = if is_there then .anything else .nothing)
   if FileSystem.create_folders(GitFiles.folder_of(path), .visible, &disk)
-      and (FileSystem.write(path, s.packed.used(), .visible, FileSystem.How(over = .nothing), &disk)
-          or disk.kind == .there_already) {
+      and (FileSystem.write(path, s.packed.used(), .visible, how, &disk) or disk.kind == .there_already) {
+    s.room.push(&s.fresh, s.room.copy(path))
     return id
   }
   let _ = GitTroubles.refuse_disk(&why, &disk)
   return none
+}
+
+/// Has all objects that [write] made lie on the disk.
+export positional fn flush(s: &Store, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  for path in s.fresh.used() {
+    let file = stack(FileSystem.File)
+    // Another program can have packed it since, and taken its file away.
+    if not FileSystem.open(&file, path, .goes_on, &disk) {
+      if disk.kind == .absent { continue }
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+    file.is_new = true
+    let is_stored = FileSystem.store_file(&file, &disk)
+    if not FileSystem.close(&file, if is_stored then &disk else stack(SystemErrors.Failure)) or not is_stored {
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+  }
+  s.fresh.clear()
+  return true
 }
 
 /// What the first digits of a name can stand for.

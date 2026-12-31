@@ -6,9 +6,10 @@
 ///     for one in p.moves.used() { one.is_done, one.said }
 ///
 /// A branch only goes forward. To put it somewhere else, as after commits were made anew, a move is [Move.is_forced],
-/// and best says with [Move.expected] where it stood when the caller looked last, so that nothing is lost that somebody
-/// else sent since. That is looked at here, and once more by the server, for which each move names what it is to
-/// replace.
+/// and to take one away it [Move.goes]. Both lose commits of the server, so both have to say with [Move.expected] where
+/// it stood when the caller looked last, and are refused if it stands elsewhere: then somebody has sent something since
+/// that nobody here has seen. That is looked at here, and once more by the server, for which each move names what it is
+/// to replace. To force something without that look, as `git push --force` does, there is no way.
 module GitPushes
 import Credentials
 import Git
@@ -31,11 +32,14 @@ import Texts
 export struct Move {
   /// Such as `refs/heads/main`.
   name: [u8] = ""
-  /// Where it has to stand then, or nothing to take it away.
+  /// Where it has to stand then.
   after: GitIds.Id = GitIds.Id()
+  /// Whether it is taken away. A move that has neither this nor [after] is refused.
+  goes: bool = false
   /// Whether it may go somewhere that does not follow from where it stands.
   is_forced: bool = false
-  /// Where it has to stand still, if [is_checked]: nothing for one that must not be there yet.
+  /// Where the caller saw it last, and nothing for one that was not there. A move that loses something, and any one
+  /// that [is_checked], is made only if it stands there still.
   expected: GitIds.Id = GitIds.Id()
   is_checked: bool = false
   /// Where the server had it.
@@ -52,6 +56,8 @@ export struct Push {
   moves: Lists.List(Move)
   /// Whether either all of them are made or none.
   is_atomic: bool = false
+  /// Whether it is made although the repository has a hook `pre-push`, which would be asked first and is not run.
+  passes_hooks: bool = false
   /// How the references of the server are called here, as `remote.origin.fetch` says it. They follow what is sent.
   specs: [GitFetches.Spec] = []
   note: GitRefs.Note = GitRefs.Note()
@@ -92,6 +98,10 @@ export positional fn run(
   }
   let h = stack(GitHistory.History)
   h.open(&from)
+  let hook = r.hook_of("pre-push")
+  if hook != "" and not p.passes_hooks {
+    return GitTroubles.refuse(&why, .not_supported, "there is a hook for a push, which this library does not run", hook)
+  }
   let open_ones = judge(&p, &r, &h, &can, &why) else { return false }
   let has_refused = any(for it in p.moves.used() { it.said != "" })
   if has_refused and p.is_atomic {
@@ -108,8 +118,10 @@ export positional fn run(
 
 positional fn is_open(one: Move) -> bool { return not one.is_done and one.said == "" }
 
-// Holds each move against where the server is, and returns how many are left to be made.
-positional fn judge(
+/// Holds each move against where the server is by [Push.refs], says in [Move.said] why one may not be made, and returns
+/// how many are left to be made. [run] does it with what the server says, and a program that wants to show first what
+/// would happen calls it itself.
+export positional fn judge(
   p: &Push,
   r: &Git.Repository,
   h: &GitHistory.History,
@@ -122,32 +134,46 @@ positional fn judge(
     let one = &all[i]
     let there = first(for it in p.refs.used() where it.name == one.name) else GitRefs.Ref()
     one.before = there.id
-    one.is_done = there.id.number == one.after.number
+    one.is_done = false
     one.said = ""
+    if one.goes != GitIds.is_nothing(one.after) {
+      one.said = "it is not said whether this reference moves or goes"
+      continue
+    }
+    one.is_done = there.id.number == one.after.number
     if one.is_done { continue }
     if not GitRefs.is_name(one.name) or not Texts.starts_with(text = one.name, front = "refs/") {
       one.said = "no reference can have this name"
     } else if one.is_checked and one.before.number != one.expected.number {
       one.said = "somebody else moved it meanwhile: fetch first"
-    } else if GitIds.is_nothing(one.after) {
-      if not can.deletes { one.said = "the server does not take references away" }
+    } else if one.goes {
+      one.said = if can.deletes then unseen(one) else "the server does not take references away"
     } else if not r.store.has(one.after) {
       let _ = GitTroubles.refuse_id(&why, .absent, "there is no such object to send:", one.after)
       return none
-    } else if not one.is_forced and not GitIds.is_nothing(one.before) {
+    } else if not GitIds.is_nothing(one.before) {
+      var loses: [u8] = ""
       if Texts.starts_with(text = one.name, front = "refs/tags/") {
-        one.said = "this tag is there already"
+        loses = "this tag is there already"
       } else if not r.store.has(one.before) {
-        one.said = "the server has commits that are not here: fetch first"
+        loses = "the server has commits that are not here: fetch first"
       } else {
         let trouble = stack(GitTroubles.Trouble)
         let is_ahead = h.is_before(&r.store, one.before, one.after, &trouble) else false
-        if not is_ahead { one.said = "it would lose commits that the server has" }
+        if not is_ahead { loses = "it would lose commits that the server has" }
       }
+      if loses != "" { one.said = if one.is_forced then unseen(one) else loses }
     }
     if one.said == "" { count = count + 1 }
   }
   return count
+}
+
+// Why [one] may not lose what the server has, or nothing if the caller has seen that.
+positional fn unseen(one: Move) -> [u8] {
+  if one.before.number == one.expected.number { return "" }
+  if GitIds.is_nothing(one.expected) { return "nobody here has seen what the server has there: fetch first" }
+  return "somebody else moved it meanwhile: fetch first"
 }
 
 positional fn send(
@@ -166,7 +192,7 @@ positional fn send(
   let trouble = stack(GitTroubles.Trouble)
   var has_new = false
   for one in p.moves.used() {
-    if not is_open(one) or GitIds.is_nothing(one.after) { continue }
+    if not is_open(one) or one.goes { continue }
     has_new = true
     if not add_tip(&r, &h, &sender, one.after, &why) { return false }
   }
@@ -323,7 +349,7 @@ positional fn follow(p: &Push, r: &Git.Repository, refs: &GitRefs.Refs) {
       let name = GitFetches.mapped(&r.room, spec, one.name)
       if name == "" { continue }
       let trouble = stack(GitTroubles.Trouble)
-      let change = GitRefs.Change(name = name, is_checked = false, after = one.after)
+      let change = GitRefs.Change(name = name, is_checked = false, after = one.after, goes = one.goes)
       let _ = refs.change(&r, change, p.note, &trouble)
     }
   }

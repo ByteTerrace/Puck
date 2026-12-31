@@ -135,12 +135,17 @@ export positional fn is_for(r: &Rules, rule: &Rule, path: [u8], is_folder: bool)
 
 /// Returns whether [path] is ignored by a rule of its own, not because a folder above it is.
 export positional fn is_ignored(r: &Rules, path: [u8], is_folder: bool) -> bool {
+  return r.says_of(path, is_folder) else false
+}
+
+/// Returns whether the last rule that is for [path] takes it in, or `none` if none is for it.
+export positional fn says_of(r: &Rules, path: [u8], is_folder: bool) -> bool? {
   let all = r.rules.used()
   for i in 0..length(all) {
     let rule = &all[length(all) - 1 - i]
     if rule.words == "" and r.is_for(&rule, path, is_folder) { return not rule.is_not }
   }
-  return false
+  return none
 }
 
 // ---- How files are treated

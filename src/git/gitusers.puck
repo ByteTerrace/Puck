@@ -1,0 +1,114 @@
+/// Who uses Git on this machine: where his settings lie, and those of the machine.
+///
+///     let user = GitUsers.user_of(&p.environment, &p.room)
+///
+/// It is the way of `git` itself, so that both see the same: with the variables `GIT_CONFIG_GLOBAL`,
+/// `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM`, and with the names that `GIT_AUTHOR_NAME` and its kin give. On
+/// Windows the settings of the machine come with Git and lie in its folder, which is found by `PATH` or in the usual
+/// places. They matter there: the installer writes `core.autocrlf = true` into them, and without that each text that
+/// Git has checked out looks changed.
+module GitUsers
+import Arenas
+import Environment
+import FileSystem
+import Git
+import Paths
+import Startup
+import Supplies
+import SystemErrors
+import Texts
+
+/// The variables that it goes by.
+export struct Variables {
+  own: [u8] = ""               /// `GIT_CONFIG_GLOBAL`
+  machine: [u8] = ""           /// `GIT_CONFIG_SYSTEM`
+  no_machine: [u8] = ""        /// `GIT_CONFIG_NOSYSTEM`
+  home: [u8] = ""
+  settings: [u8] = ""          /// `XDG_CONFIG_HOME`
+  // Of Windows alone.
+  drive: [u8] = ""             /// `HOMEDRIVE`
+  place: [u8] = ""             /// `HOMEPATH`
+  profile: [u8] = ""           /// `USERPROFILE`
+  roaming: [u8] = ""           /// `APPDATA`
+  local: [u8] = ""             /// `LOCALAPPDATA`
+  programs: [u8] = ""          /// `ProgramFiles`
+  path: [u8] = ""
+}
+
+/// Returns where the settings lie for whoever runs this program.
+export positional fn user_of(e: &Environment.Environment, room: &Supplies.Supply) -> Git.User {
+  let v = Variables(
+    own = e.variable_or_empty("GIT_CONFIG_GLOBAL", &room),
+    machine = e.variable_or_empty("GIT_CONFIG_SYSTEM", &room),
+    no_machine = e.variable_or_empty("GIT_CONFIG_NOSYSTEM", &room),
+    home = e.variable_or_empty("HOME", &room),
+    settings = e.variable_or_empty("XDG_CONFIG_HOME", &room),
+    drive = e.variable_or_empty("HOMEDRIVE", &room),
+    place = e.variable_or_empty("HOMEPATH", &room),
+    profile = e.variable_or_empty("USERPROFILE", &room),
+    roaming = e.variable_or_empty("APPDATA", &room),
+    local = e.variable_or_empty("LOCALAPPDATA", &room),
+    programs = e.variable_or_empty("ProgramFiles", &room),
+    path = e.variable_or_empty("PATH", &room),
+  )
+  let user = stack(user_by(v, Startup.rules(), &room))
+  user.author = Git.Name(
+    name = e.variable_or_empty("GIT_AUTHOR_NAME", &room),
+    mail = e.variable_or_empty("GIT_AUTHOR_EMAIL", &room),
+  )
+  user.committer = Git.Name(
+    name = e.variable_or_empty("GIT_COMMITTER_NAME", &room),
+    mail = e.variable_or_empty("GIT_COMMITTER_EMAIL", &room),
+  )
+  return user
+}
+
+// Whether [text] says yes, as a setting does.
+positional fn is_yes(text: [u8]) -> bool {
+  return text != "" and not any(for no in stack(["0", "false", "no", "off"]) { Texts.is_same_word(a = text, b = no) })
+}
+
+/// Does [user_of] by the variables [v] and the [rules] of a system.
+export positional fn user_by(v: Variables, rules: Paths.Rules, room: &Supplies.Supply) -> Git.User {
+  let user = stack(Git.User(home = v.home, settings = v.settings, own = v.own))
+  if rules != .windows {
+    if not is_yes(v.no_machine) { user.machine = if v.machine != "" then v.machine else "/etc/gitconfig" }
+    return user
+  }
+  if user.home == "" {
+    let place = room.joined(stack([v.drive, v.place]))
+    // A service of the system stands there, and it is nobody's home.
+    let is_system = Texts.is_same_word(a = Paths.name_by(place, .windows), b = "system32")
+    let is_home = v.drive != "" and v.place != "" and not is_system and FileSystem.is_folder(place)
+    user.home = if is_home then place else v.profile
+  }
+  // The file in `Git` below this one goes before that in `.config`, if it is there.
+  if v.settings == "" and v.roaming != "" and FileSystem.is_file(room.joined(stack([v.roaming, "/Git/config"]))) {
+    user.settings = v.roaming
+  }
+  if is_yes(v.no_machine) { return user }
+  user.machine = if v.machine != "" then v.machine else machine_file(v, &room)
+  return user
+}
+
+// The settings that came with Git for Windows, or nothing.
+positional fn machine_file(v: Variables, room: &Supplies.Supply) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = v.path))
+  while rest.rest != "" bound 1 << 16 {
+    let part = stack(Texts.Cursor(rest = Texts.trimmed(rest.read_part(';'))))
+    // Some installers put a folder with a space in it in quotes.
+    let folder = if part.consume_prefix("\"") then part.read_part('"') else part.rest
+    if folder == "" or not FileSystem.is_file(room.joined(stack([folder, "/git.exe"]))) { continue }
+    // It is in `cmd`, `bin` or `mingw64/bin` of its folder.
+    var above = Paths.folder_by(folder, .windows)
+    for _ in 0..2 {
+      let file = room.joined(stack([above, "/etc/gitconfig"]))
+      if above != "" and FileSystem.is_file(file) { return file }
+      above = Paths.folder_by(above, .windows)
+    }
+  }
+  let usual = room.joined(stack([v.programs, "/Git/etc/gitconfig"]))
+  if v.programs != "" and FileSystem.is_file(usual) { return usual }
+  let own = room.joined(stack([v.local, "/Programs/Git/etc/gitconfig"]))
+  return if v.local != "" and FileSystem.is_file(own) then own else ""
+}

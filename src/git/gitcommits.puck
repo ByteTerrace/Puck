@@ -1,7 +1,7 @@
 /// Makes commits: files go into the index, the index into a tree, and that into a commit that a branch stands at.
 ///
 ///     if not GitCommits.add(&w, &r, "src/a.puck", &why) { ... }
-///     let who = GitCommits.identity_of(&r, now, minutes, &why) else { ... }
+///     let who = GitCommits.identity_of(&r, .author, now, minutes, &why) else { ... }
 ///     let id = GitCommits.commit(&w, &r, &refs, "Mend the door\n", who, who, &why) else { ... }
 module GitCommits
 import FileSystem
@@ -10,8 +10,10 @@ import Arenas
 import GitFiles
 import GitIds
 import GitIndexes
+import GitNames
 import GitObjects
 import GitRefs
+import GitStates
 import GitTrees
 import GitTroubles
 import GitWorktrees
@@ -21,18 +23,124 @@ import Supplies
 import SystemErrors
 import Texts
 
-/// Has the index have [path] as it is on the disk now: a file, a link, or one that is gone. The index is not written:
-/// [store] does that.
+/// Has the index have [path] as it is on the disk now: a file or a link, one that is gone, or all in a folder that is
+/// not ignored. [path] is as the repository calls it ([GitWorktrees.name_of]). It is refused if no commit may have such
+/// a name ([GitNames]), if nothing is there and the index does not know it either, if the rules leave it out and if it
+/// belongs to another repository.
+///
+/// The index is taken for that ([GitWorktrees.hold]), and [store] writes it. If it returns `false`, the index is given
+/// back as it was, without what others calls had added.
 export positional fn add(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8], why: &GitTroubles.Trouble) -> bool {
-  let seen = stack(Services.Seen)
+  if not w.hold(&r, &why) { return false }
+  if (w.index.find(path) else GitIndexes.Entry()).mode == .module and w.kind_of(path) == .folder {
+    add_module(&w, &r, path)
+    return true
+  }
+  if is_ours(&w, path, &why) and add_named(&w, &r, path, &why) { return true }
+  w.let_go()
+  return false
+}
+
+// Whether [path] can be that of a file of this repository.
+positional fn is_ours(w: &GitWorktrees.Worktree, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  if not GitNames.is_path(path, w.rules) {
+    return GitTroubles.refuse(&why, .refused, "no file of a commit can have this name", path)
+  }
+  for i in 0..length(path) { if path[i] == '/' and is_other(&w, path[0..i]) { return belongs(&why, path[0..i]) } }
+  return not is_other(&w, path) or belongs(&why, path)
+}
+
+positional fn belongs(why: &GitTroubles.Trouble, path: [u8]) -> bool {
+  return GitTroubles.refuse(&why, .refused, "this belongs to another repository, which lies in this one", path)
+}
+
+// Whether the folder [path] is that of another repository, on the disk or in the index.
+positional fn is_other(w: &GitWorktrees.Worktree, path: [u8]) -> bool {
+  let git = w.room.joined(stack([path, "/.git"]))
+  return w.kind_of(git) != .absent or (w.index.find(path) else GitIndexes.Entry()).mode == .module
+}
+
+// Has the index have the commit that the other repository in the folder [path] stands at.
+positional fn add_module(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8]) {
+  let there = stack(w.index.find(path) else GitIndexes.Entry())
+  let now = w.head_of(&r, path)
+  if there.mode != .module or GitIds.is_nothing(now) { return }
+  there.id = now
+  w.index.put(&there)
+}
+
+// Settles a merge about [path], where a folder lies now. It is the commit of another repository, or the file is gone.
+positional fn settle_folder(
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  path: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let now = w.head_of(&r, path)
+  let is_other = w.kind_of(w.room.joined(stack([path, "/.git"]))) != .absent
+  if is_other and GitIds.is_nothing(now) {
+    return GitTroubles.refuse(&why, .refused, "the other repository in this folder has no commit", path)
+  }
+  w.index.remove(path)
+  if is_other { w.index.put(&stack(GitIndexes.Entry(path = w.index.room.copy(path), id = now, mode = .module))) }
+  return true
+}
+
+positional fn add_named(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8], why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  let before = w.index.find(path) else GitIndexes.Entry()
-  if not w.has_real_folder(path) or not FileSystem.look_at(w.path_of(path), false, &seen, &disk) {
+  let first = w.index.entries.used()[w.index.place_of(path)] else GitIndexes.Entry()
+  let is_known = first.path == path
+  let kind = FileSystem.kind_of(w.path_of(path), &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
+  if kind != .absent and not w.has_real_folder(path) {
+    return GitTroubles.refuse(&why, .refused, "a link lies on the way to this file", path)
+  }
+  if kind == .absent {
+    let under = w.room.joined(stack([path, "/"]))
+    if not is_known and not w.has_known(under) {
+      return GitTroubles.refuse(&why, .absent, "there is no such file, and the index knows none", path)
+    }
+    // One that is left out is not there, and that does not mean that it goes.
+    for one in w.index.entries.used() {
+      let is_meant = one.path == path or Texts.starts_with(text = one.path, front = under)
+      if is_meant and (one.is_skipped or one.is_assumed) { return is_left_alone(&why, one.path) }
+    }
     w.index.remove(path)
     return true
   }
+  if kind == .folder and is_known and first.stage != 0 and not settle_folder(&w, &r, path, &why) { return false }
+  if kind == .folder { return add_changes(&w, &r, w.room.joined(stack([path, "/"])), &why) }
+  if is_known and (first.is_skipped or first.is_assumed) { return is_left_alone(&why, path) }
+  if not is_known and w.is_left_out(path) {
+    return GitTroubles.refuse(&why, .refused, "the rules in .gitignore leave this file out", path)
+  }
+  return add_file(&w, &r, path, &why)
+}
+
+positional fn is_left_alone(why: &GitTroubles.Trouble, path: [u8]) -> bool {
+  let what = "somebody told Git not to look at this file (--skip-worktree or --assume-unchanged)"
+  return GitTroubles.refuse(&why, .refused, what, path)
+}
+
+// Has the index have the file [path] as it is now.
+positional fn add_file(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  let seen = stack(Services.Seen)
+  let disk = stack(SystemErrors.Failure)
+  let before = w.index.find(path) else GitIndexes.Entry()
+  if not GitNames.is_path(path, w.rules) {
+    return GitTroubles.refuse(&why, .refused, "no file of a commit can have this name", path)
+  }
+  if not FileSystem.look_at(w.path_of(path), false, &seen, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if seen.kind != .file and seen.kind != .link {
     return GitTroubles.refuse(&why, .refused, "this is no file", path)
+  }
+  let slash = Texts.last_position(path, '/') else greatest(u64)
+  if seen.kind == .link and GitNames.is_no_link(if slash == greatest(u64) then path else path[slash + 1..]) {
+    return GitTroubles.refuse(&why, .refused, "this file may not be a link", path)
+  }
+  let filter = if seen.kind == .link then "" else w.filter_of(&r, path)
+  if filter != "" {
+    let what = r.room.joined(stack(["this file goes through `", filter, "` first, which this library does not run"]))
+    return GitTroubles.refuse(&why, .not_supported, what, path)
   }
   let bytes = w.bytes_of(&r, path, seen.kind == .link, &why) else { return false }
   let id = r.store.write(.blob, bytes, &why) else { return false }
@@ -48,8 +156,22 @@ export positional fn add(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u
   return not w.index.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
 }
 
-/// Has the index have all that is on the disk, but for what is ignored. The index is not written.
+/// Has the index have all that is on the disk, but for what is ignored. As with [add], the index is taken for that and
+/// [store] writes it.
 export positional fn add_all(w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
+  if not w.hold(&r, &why) { return false }
+  if add_changes(&w, &r, "", &why) { return true }
+  w.let_go()
+  return false
+}
+
+// Has the index have all that has changed in [folder], which ends with a `/` or is empty.
+positional fn add_changes(
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  folder: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
   let items = stack(Lists.List(GitWorktrees.Item))
   let was = w.shows_all
   w.shows_all = true
@@ -57,41 +179,69 @@ export positional fn add_all(w: &GitWorktrees.Worktree, r: &Git.Repository, why:
   w.shows_all = was
   if not is_right { return false }
   for one in items.used() {
+    // A file in the place of the folder is another one than those that lay in it.
+    if not Texts.starts_with(text = one.path, front = folder) { continue }
     if Texts.ends_with(text = one.path, end = "/") {
       return GitTroubles.refuse(&why, .not_supported, "another repository lies in this folder", one.path)
     }
     // A folder can have come in the place of a file.
-    if one.disk == .deleted {
+    let is_gone = one.disk == .deleted or w.kind_of(one.path) == .absent
+    if is_gone {
       w.index.remove(one.path)
-    } else if not add(&w, &r, one.path, &why) {
+    } else if one.disk == .unsettled and w.kind_of(one.path) == .folder {
+      if not settle_folder(&w, &r, one.path, &why) { return false }
+    } else if one.disk == .modified and (w.index.find(one.path) else GitIndexes.Entry()).mode == .module {
+      add_module(&w, &r, one.path)
+    } else if not add_file(&w, &r, one.path, &why) {
       return false
     }
   }
   return true
 }
 
-/// Writes the index to the disk.
+/// Writes the index that was taken ([GitWorktrees.hold]) to the disk, behind the objects that it leads to, and lets
+/// others go on. Of an index that nobody took it writes what a look at the files has found out, unless another program
+/// has written it since: then the kind is [GitTroubles.Kind.changed], and nothing is lost.
 export positional fn store(w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
-  let lock = stack(GitFiles.Lock)
-  if not GitFiles.take(&lock, r.own("index"), &w.room, &why) { return false }
-  // A file that changed right behind the last look, in the same step of the clock, would look the same from now on.
-  let now = stack(Services.Seen)
-  let _ = FileSystem.look_at(lock.lock, false, &now, stack(SystemErrors.Failure))
-  let all = w.index.entries.used()
-  for i in 0..length(all) {
-    let own = &all[i]
-    if not w.index.is_in_doubt(&own, now.written) or own.stage != 0 { continue }
-    own.is_seen = false
-    if w.compare(&r, &own, stack(GitTroubles.Trouble)) == .modified { own.stat.size = 0 }
+  if not w.lock.is_held {
+    if not GitFiles.take(&w.lock, r.own("index"), &w.room, &why) { return false }
+    if not w.index.is_current(r.own("index")) {
+      w.let_go()
+      return GitTroubles.refuse(&why, .changed, "another program has written the index meanwhile", r.own("index"))
+    }
   }
-  return w.index.write(&lock, &why)
+  if not r.store.flush(&why) {
+    w.let_go()
+    return false
+  }
+  return w.write_index(&r, &why)
 }
 
-/// Returns who commits, by the settings `user.name` and `user.email`, at so many [seconds] since 1970 on a clock that
-/// is [minutes] ahead of UTC.
-export positional fn identity_of(r: &Git.Repository, seconds: i64, minutes: i32, why: &GitTroubles.Trouble) -> [u8]? {
-  let name = clean(&r.room, r.config.get("user.name"))
-  let mail = clean(&r.room, r.config.get("user.email"))
+/// Whether somebody wrote a commit, or made it of what another one wrote.
+export enum Part { author committer }
+
+/// Returns who has this [part] in a commit, at so many [seconds] since 1970 on a clock that is [minutes] ahead of UTC.
+/// What [Git.User] says goes first, then the settings of the part, as `author.name`, and then `user.name` and
+/// `user.email`.
+export positional fn identity_of(
+  r: &Git.Repository,
+  part: Part,
+  seconds: i64,
+  minutes: i32,
+  why: &GitTroubles.Trouble,
+) -> [u8]? {
+  let own = if part == .author then r.user.author else r.user.committer
+  let c = &r.config
+  let own_name = c.get(if part == .author then "author.name" else "committer.name")
+  let own_mail = c.get(if part == .author then "author.email" else "committer.email")
+  let name = clean(
+    &r.room,
+    if own.name != "" then own.name else if own_name != "" then own_name else c.get("user.name"),
+  )
+  let mail = clean(
+    &r.room,
+    if own.mail != "" then own.mail else if own_mail != "" then own_mail else c.get("user.email"),
+  )
   if name == "" or mail == "" {
     let _ = GitTroubles.refuse(&why, .refused, "nobody has said who commits: set user.name and user.email", "")
     return none
@@ -151,6 +301,11 @@ example {
 /// Makes a commit of what the index has, behind the one that `HEAD` stands at and [others], and has the branch stand at
 /// it. Returns its name. [message] is taken as [message_of] does it. If nothing has changed, the kind is
 /// [GitTroubles.Kind.absent], unless there are [others] or it [may_be_empty].
+///
+/// An index that was taken with [GitWorktrees.hold] is written too, and else it is read again. In a merge that Git has
+/// begun, the commits that this brings in are parents too, and the merge is ended. In the middle of a rebase, a
+/// cherry-pick or a revert it is refused: what Git wants to do next goes by its own commit there. It is refused too if
+/// the repository has a hook that judges commits, unless [GitWorktrees.Worktree.passes_hooks].
 export positional fn commit(
   w: &GitWorktrees.Worktree,
   r: &Git.Repository,
@@ -162,7 +317,41 @@ export positional fn commit(
   may_be_empty: bool,
   why: &GitTroubles.Trouble,
 ) -> GitIds.Id? {
-  let words = message_of(&r.room, message)
+  if not w.hold(&r, &why) { return none }
+  let c = Made(message = message, author = author, committer = committer, others = others, may_be_empty = may_be_empty)
+  let id = commit_held(&w, &r, &refs, c, &why) else GitIds.Id()
+  w.let_go()
+  if GitIds.is_nothing(id) { return none }
+  return id
+}
+
+struct Made {
+  message: [u8] = ""
+  author: [u8] = ""
+  committer: [u8] = ""
+  others: [GitIds.Id] = []
+  may_be_empty: bool = false
+}
+
+positional fn commit_held(
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  made: Made,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  for name in stack(["pre-commit", "commit-msg"]) {
+    let hook = r.hook_of(name)
+    if hook == "" or w.passes_hooks { continue }
+    let _ = GitTroubles.refuse(
+      &why,
+      .not_supported,
+      "there is a hook for commits, which this library does not run",
+      hook,
+    )
+    return none
+  }
+  let words = message_of(&r.room, made.message)
   if words == "" {
     let _ = GitTroubles.refuse(&why, .refused, "the commit has no message", "")
     return none
@@ -171,8 +360,23 @@ export positional fn commit(
     let _ = GitTroubles.refuse(&why, .not_supported, "the settings want commits signed, which this library cannot", "")
     return none
   }
+  let state = GitStates.state_of(&r, &refs)
+  if state != .none and state != .merging and state != .searching {
+    let _ = GitTroubles.refuse(&why, .not_supported, GitStates.words_of(state), "end it with Git")
+    return none
+  }
+  let others = stack(Lists.List(GitIds.Id))
+  r.room.push_all(&others, made.others)
+  if state == .merging {
+    if GitStates.has_aside(&r, &refs) {
+      let _ = GitTroubles.refuse(&why, .not_supported, "the merge has put changes aside", "end it with Git")
+      return none
+    }
+    if not GitStates.heads_of(&r, &others, &why) { return none }
+  }
   let tree = GitTrees.write(&w.index, &r.store, &r.room, &why) else { return none }
   let head = refs.resolve(&r, "HEAD", &why) else { return none }
+  let _ = others.remove_where((it) { it.number == head.id.number })
   let text = stack(Lists.List(u8))
   let digits = stack([u8; GitIds.most_digits])
   r.room.push_all(&text, "tree ")
@@ -182,35 +386,47 @@ export positional fn commit(
     let before = stack(Lists.List(u8))
     if not r.store.read_as(head.id, .commit, &before, &r.room, &why) { return none }
     let is_same = c.parse(before.used(), r.naming) and c.tree == tree
-    if is_same and length(others) == 0 and not may_be_empty {
+    if is_same and others.count == 0 and not made.may_be_empty {
       let _ = GitTroubles.refuse(&why, .absent, "nothing has changed since the last commit", "")
       return none
     }
     put_parent(&r, &text, head.id)
   }
-  for one in others { put_parent(&r, &text, one) }
-  for part in stack(["\nauthor ", author, "\ncommitter ", committer, "\n\n", words]) { r.room.push_all(&text, part) }
+  for one in others.used() {
+    if not r.store.has(one) {
+      let _ = GitTroubles.refuse_id(&why, .absent, "there is no such commit to merge:", one)
+      return none
+    }
+    put_parent(&r, &text, one)
+  }
+  for part in stack(["\nauthor ", made.author, "\ncommitter ", made.committer, "\n\n", words]) {
+    r.room.push_all(&text, part)
+  }
   if r.room.short {
     let _ = GitTroubles.refuse(&why, .no_memory, "", "")
     return none
   }
-  let fault = GitObjects.fault_of(.commit, text.used(), r.naming)
+  let fault = GitObjects.fault_of(.commit, text.used(), r.naming, true)
   if fault != "" {
     let _ = GitTroubles.refuse(&why, .refused, fault, "")
     return none
   }
   let id = r.store.write(.commit, text.used(), &why) else { return none }
+  // First all that the branch is to lead to, then the index, and the branch last.
+  if not r.store.flush(&why) or not store(&w, &r, &why) { return none }
   let first = words[0..Texts.end_of_part(words, '\n')]
   let what = if GitIds.is_nothing(head.id) then "commit (initial): "
-      else if length(others) != 0 then "commit (merge): "
+      else if others.count != 0 then "commit (merge): "
       else "commit: "
-  let note = GitRefs.Note(who = committer, what = r.room.joined(stack([what, first])))
-  let change = GitRefs.Change(name = head.name, before = head.id, after = id)
+  let note = GitRefs.Note(who = made.committer, what = r.room.joined(stack([what, first])))
   if head.name == "HEAD" {
-    if not refs.detach(&r, id, note, &why) { return none }
-  } else if not refs.change(&r, change, note, &why) {
-    return none
+    let to = GitRefs.Ref(name = "HEAD", id = id)
+    if not refs.stand(&r, head, to, note, &why) { return none }
+  } else {
+    let change = GitRefs.Change(name = head.name, before = head.id, after = id)
+    if not refs.change(&r, change, note, &why) { return none }
   }
+  GitStates.end_merge(&r, &refs)
   return id
 }
 

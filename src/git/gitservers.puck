@@ -35,6 +35,10 @@ export struct Server {
   has_shallow: bool = false
   has_filter: bool = false
   has_unborn: bool = false
+  /// How many references or commits one answer may name.
+  most_lines: u32 = 1 << 22
+  heard_lines: u32 = 0
+  heard_bytes: u64 = 0
 }
 
 /// Who asks, for the lines of a question.
@@ -103,6 +107,22 @@ export struct Abilities {
   takes_thin: bool = true      /// It reads changes whose base is not in the pack.
 }
 
+/// Counts a line whose words the caller keeps. If it is one too many it returns `false`: a server that never ends would
+/// take all of the memory.
+export positional fn is_within(s: &Server, why: &GitTroubles.Trouble) -> bool {
+  s.heard_lines = sat(s.heard_lines + 1)
+  s.heard_bytes = sat(s.heard_bytes + length(GitLines.text(&s.lines)))
+  if s.heard_lines <= s.most_lines and s.heard_bytes <= u64(s.most_lines) * 256 { return true }
+  return GitTroubles.refuse(&why, .too_large, "the server names more references or commits than it may", s.url)
+}
+
+example {
+  let s = stack(Server)
+  s.most_lines = 2
+  let why = stack(GitTroubles.Trouble)
+  s.is_within(&why) and s.is_within(&why) and not s.is_within(&why) and why.kind == .too_large
+}
+
 /// Asks the server for all of its references, to change some. Those that it calls `.have`, objects that it has from
 /// elsewhere, are among them.
 export positional fn open_for_push(
@@ -130,6 +150,10 @@ export positional fn open_for_push(
     let kind = s.lines.next(&j.connection)
     if kind == .flush { break }
     if kind != .line { return s.broken(&j, &why) }
+    if not s.is_within(&why) {
+      j.connection.close()
+      return false
+    }
     let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
     if is_first and line.rest == "version 1" { continue }
     let own = line.read_part('\0')
@@ -207,6 +231,8 @@ export positional fn ask(
   why: &GitTroubles.Trouble,
 ) -> bool {
   j.begin()
+  s.heard_lines = 0
+  s.heard_bytes = 0
   let headers = stack([
     Http.Header(name = "Content-Type", value = accepts),
     Http.Header(name = "Git-Protocol", value = "version=2")
@@ -300,6 +326,10 @@ export positional fn list(
     let kind = s.lines.next(&j.connection)
     if kind == .flush { break }
     if kind != .line { return s.broken(&j, &why) }
+    if not s.is_within(&why) {
+      j.connection.close()
+      return false
+    }
     let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
     let first = line.read_part(' ')
     let own = stack(GitRefs.Ref)

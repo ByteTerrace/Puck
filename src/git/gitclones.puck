@@ -65,6 +65,7 @@ export positional fn run(
   let disk = stack(SystemErrors.Failure)
   let room = stack(Supplies.Supply)
   room.open(&from)
+  if c.top == "" { return GitTroubles.refuse(&why, .refused, "it is not said where the copy goes", "") }
   let there = stack(Lists.List(FileSystem.Entry))
   let was_there = FileSystem.is_folder(c.top)
   if was_there and (not FileSystem.list(c.top, &room, &there, &disk) or there.count != 0) {
@@ -148,8 +149,9 @@ positional fn fill(
   }
   if has_branch {
     if not refs.change(&r, GitRefs.Change(name = full, after = id), f.note, &why) { return false }
-  } else if not refs.detach(&r, id, f.note, &why) {
-    return false
+  } else {
+    let now = refs.read(&r, "HEAD", &why) else { return false }
+    if not refs.stand(&r, now, GitRefs.Ref(name = "HEAD", id = id), f.note, &why) { return false }
   }
   return check_out(&c, &r, id, &from, &why)
 }
@@ -167,7 +169,7 @@ positional fn check_out(
   let text = stack(Lists.List(u8))
   if not r.store.read_as(id, .commit, &text, &r.room, &why) { return false }
   if not commit.parse(text.used(), r.naming) { return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id) }
-  if not w.open(&r, &from, &why) or not out.run(&w, &r, commit.tree, &from, &why) { return false }
+  if not w.open(&r, &from, &why) or not out.run(&w, &r, GitIds.Id(), commit.tree, &from, &why) { return false }
   c.written = out.written
   c.untreated = w.untreated.used()
   return true
@@ -189,12 +191,11 @@ positional fn write_settings(
     lock.drop()
     return false
   }
-  r.room.push_all(&text, "[remote \"origin\"]\n")
+  GitConfigs.put_section(&r.room, &text, "remote", "origin")
   GitConfigs.put(&r.room, &text, "url", url)
   GitConfigs.put(&r.room, &text, "fetch", spec)
   if not c.is_bare {
-    // No branch has a `\` or a quote in its name.
-    for part in stack(["[branch \"", branch, "\"]\n"]) { r.room.push_all(&text, part) }
+    GitConfigs.put_section(&r.room, &text, "branch", branch)
     GitConfigs.put(&r.room, &text, "remote", "origin")
     GitConfigs.put(&r.room, &text, "merge", r.room.joined(stack([front, branch])))
   }

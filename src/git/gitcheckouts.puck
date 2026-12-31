@@ -1,11 +1,19 @@
 /// Brings the files of a commit to the disk.
 ///
 ///     let c = stack(GitCheckouts.Checkout)
-///     if not c.run(&w, &r, tree, &source, &why) { for path in c.in_the_way.used() { ... } }
+///     if not c.run(&w, &r, before, tree, &source, &why) { for path in c.in_the_way.used() { ... } }
 ///
-/// First it looks at everything: whether each path may be written ([GitNames]), and whether a file that has to change
-/// has a change of the user in it, or lies where the index knows none. If so, nothing happens, and the paths are in
-/// [Checkout.in_the_way]. Only then the first file changes.
+/// First it looks at everything, by the rule of `git checkout`: what was added since the last commit, and what the user
+/// changed on the disk, stays as it is where the two commits do not differ, and is in the way where they do. Then
+/// nothing happens, and the paths are in [Checkout.in_the_way]. Also each path is judged before the first file changes
+/// ([GitNames]), and each object has to be there.
+///
+/// A file goes in beside the old one and takes its place in one step. If the disk refuses something in the middle, what
+/// was done is undone, and the index is as it was. A program that is ended in the middle leaves files of both commits
+/// and the lock of the index, as Git does. No change of the user is among them, and the same checkout goes on from
+/// there once somebody has taken the lock away.
+///
+/// To go to another branch, take [GitSwitches], which has `HEAD` follow.
 module GitCheckouts
 import FileSystem
 import Git
@@ -14,7 +22,6 @@ import GitIds
 import GitIndexes
 import GitNames
 import GitObjects
-import GitRules
 import GitTexts
 import GitTrees
 import GitTroubles
@@ -33,19 +40,46 @@ export struct Checkout {
   in_the_way: Lists.List([u8])
   written: u32 = 0
   removed: u32 = 0
-  /// Where files of the user may go with the rest, as for `git checkout --force`.
+  /// Where changes of the user go, on the disk and in the index, as for `git checkout --force`. Files that no commit
+  /// has go only where a file of the commit takes their place.
   is_forced: bool = false
+  /// Whether it broke off and could not undo all that it had done: some files are those of the new commit.
+  is_mixed: bool = false
   room: Supplies.Supply
   text: Lists.List(u8)
 }
 
-struct File { path: [u8] = "" mode: GitObjects.Mode = .none id: GitIds.Id = GitIds.Id() is_same: bool = false }
+// What becomes of a file of the commit.
+enum Fate {
+  stays          // The index and the disk keep what they have.
+  comes          // It is written.
+  is_there       // The disk has it already, and only the index does not.
+  is_skipped     // Somebody wants it not on the disk.
+}
 
-/// Has the disk and the index have the files of [tree].
+struct File { path: [u8] = "" mode: GitObjects.Mode = .none id: GitIds.Id = GitIds.Id() fate: Fate = .stays }
+
+// What becomes of an entry of the index.
+struct Old { goes: bool = false was_there: bool = false }
+
+// All that is known before the first file changes.
+struct Plan {
+  before: Lists.List(File)      // Of the last commit.
+  files: Lists.List(File)       // Of the one to come.
+  olds: &[Old]                  // One for each entry of the index.
+  done: Lists.List(Step)
+}
+
+// Something that was done, to undo it: [was] is the entry whose file was there before, or nothing.
+struct Step { path: [u8] = "" was: GitIndexes.Entry = GitIndexes.Entry() stat: GitIndexes.Stat = GitIndexes.Stat() }
+
+/// Has the disk and the index have the files of [tree], where they have those of [before]: the tree of the last commit,
+/// or nothing without one. The index is taken for it ([GitWorktrees.hold]), and given back whatever comes.
 export positional fn run(
   c: &Checkout,
   w: &GitWorktrees.Worktree,
   r: &Git.Repository,
+  before: GitIds.Id,
   tree: GitIds.Id,
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
@@ -55,29 +89,80 @@ export positional fn run(
   c.text = Lists.List(memory = [])
   c.written = 0
   c.removed = 0
-  let lock = stack(GitFiles.Lock)
-  if not GitFiles.take(&lock, r.own("index"), &c.room, &why) { return false }
-  let files = stack(Lists.List(File))
-  let is_right = c.plan(&w, &r, tree, &files, &why) and c.apply(&w, &r, &files, &why)
+  c.is_mixed = false
+  if not w.hold(&r, &why) { return false }
+  let p = stack(Plan)
+  w.looks_at_all = true
+  let is_planned = c.plan(&p, &w, &r, before, tree, &why)
+  w.looks_at_all = false
+  var is_right = is_planned and c.apply(&p, &w, &r, &why)
   w.give([])
-  if not is_right and c.written + c.removed == 0 {
-    lock.drop()
-    return false
-  }
-  // Also behind a failure in the middle the index says what is there.
-  let trouble = stack(GitTroubles.Trouble)
-  let is_stored = w.index.write(&lock, &trouble)
-  if is_right and not is_stored { why = trouble }
-  return is_right and is_stored
+  if is_right { is_right = w.write_index(&r, &why) }
+  if is_planned and not is_right { c.undo(&p, &w, &r) }
+  w.give([])
+  w.let_go()
+  return is_right
 }
 
-// Reads the tree and holds it against the index and the disk. Nothing is changed here.
+// ---- The plan
+
+// Reads the trees and holds them against the index and the disk. Nothing is changed here.
 positional fn plan(
+  c: &Checkout,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  before: GitIds.Id,
+  tree: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not c.read_tree(&w, &r, tree, true, &p.files, &why) or not c.read_tree(&w, &r, before, false, &p.before, &why) {
+    return false
+  }
+  if not c.is_apart(p.files.used(), w.folds, &why) { return false }
+  let entries = w.index.entries.used()
+  p.olds = c.room.zeros(u64(length(entries)) * size(Old))
+  if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if not c.is_forced {
+    for entry in entries { if entry.stage != 0 { c.note(entry.path) } }
+    if c.in_the_way.count != 0 { return c.refuse(&why, "a merge has left files that nobody has settled") }
+  }
+  for i in 0..p.files.count { c.judge(&p, &w, &r, i) }
+  for i in 0..length(entries) { c.judge_old(&p, &w, &r, i) }
+  // Where a file comes, nothing else may lie, also not in the place of a folder above it.
+  let files = p.files.used()
+  for i in 0..length(files) {
+    if files[i].fate == .comes and not c.is_free(&p, &w, &r, &files[i]) { c.note(files[i].path) }
+  }
+  if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if c.in_the_way.count != 0 { return c.refuse(&why, "changes that no commit has would be lost") }
+  for one in p.files.used() {
+    if one.fate == .comes and one.mode != .module and not r.store.has(one.id) {
+      why = GitTroubles.Trouble(kind = .absent, what = "the repository lacks a file of the commit", id = one.id)
+      why.at = one.path
+      return false
+    }
+  }
+  return true
+}
+
+positional fn note(c: &Checkout, path: [u8]) {
+  if any(for it in c.in_the_way.used() { it == path }) { return }
+  c.room.push(&c.in_the_way, c.room.copy(path))
+}
+
+positional fn refuse(c: &Checkout, why: &GitTroubles.Trouble, what: [u8]) -> bool {
+  return GitTroubles.refuse(&why, .refused, what, c.in_the_way.used()[0] else "")
+}
+
+// Puts the files of [tree] behind [to], in the order of their paths. Of one that [comes] each name is judged.
+positional fn read_tree(
   c: &Checkout,
   w: &GitWorktrees.Worktree,
   r: &Git.Repository,
   tree: GitIds.Id,
-  files: &Lists.List(File),
+  comes: bool,
+  to: &Lists.List(File),
   why: &GitTroubles.Trouble,
 ) -> bool {
   let walk = stack(GitTrees.Walk)
@@ -88,39 +173,145 @@ positional fn plan(
     let slash = Texts.last_position(path, '/') else greatest(u64)
     let name = if slash == greatest(u64) then path else path[slash + 1..]
     let is_safe = GitNames.is_part(walk.entry.name, w.rules) and GitNames.is_path(path, w.rules)
-    if not is_safe or (walk.entry.mode == .link and GitNames.is_no_link(name)) {
+    if comes and (not is_safe or (walk.entry.mode == .link and GitNames.is_no_link(name))) {
       return GitTroubles.refuse(&why, .refused, "the commit has a file with a name that is not safe", path)
     }
-    c.room.push(&files, File(path = path, mode = walk.entry.mode, id = walk.entry.id))
+    c.room.push(&to, File(path = path, mode = walk.entry.mode, id = walk.entry.id))
   }
-  if trouble.kind != .none {
-    why = trouble
-    return false
-  }
-  let all = files.used()
-  if not c.is_apart(all, w.folds, &why) { return false }
-  for i in 0..length(all) {
-    let one = all[i]
-    let entry = stack(w.index.find(one.path) else GitIndexes.Entry())
-    if entry.id == one.id and entry.mode == one.mode {
-      // What the user did to it stays, unless he wants it gone.
-      if not c.is_forced or w.compare(&r, &entry, &trouble) == .none { all[i].is_same = true }
-      continue
+  if trouble.kind == .none { return not c.room.short or GitTroubles.refuse(&why, .no_memory, "", "") }
+  why = trouble
+  return false
+}
+
+positional fn find(files: [File], path: [u8]) -> File? {
+  let place = Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = path) })
+  let one = files[place] else { return none }
+  if one.path != path { return none }
+  return one
+}
+
+// The place of the entry of [path] in the index, or `none` if it has none or one that is not settled.
+positional fn place_of(w: &GitWorktrees.Worktree, path: [u8]) -> u64? {
+  let place = w.index.place_of(path)
+  let one = w.index.entries.used()[place] else { return none }
+  if one.path != path or one.stage != 0 { return none }
+  return place
+}
+
+// Says what becomes of the file [nth] of the commit to come.
+positional fn judge(c: &Checkout, p: &Plan, w: &GitWorktrees.Worktree, r: &Git.Repository, nth: u32) {
+  let one = &p.files.used()[nth..] else { return }
+  if length(one) == 0 { return }
+  let own = &one[0]
+  let trouble = stack(GitTroubles.Trouble)
+  let last = find(p.before.used(), own.path) else File()
+  let is_same = last.path != "" and last.id.number == own.id.number and last.mode == own.mode
+  let place = place_of(&w, own.path) else {
+    // Without an index at all there is nothing that somebody took out of it.
+    let is_first = w.index.stamp == GitIndexes.Stat() and w.index.entries.count == 0
+    if c.is_forced or last.path == "" or is_first {
+      let is_out = own.mode != .module and not w.is_wanted(own.path) and w.kind_of(own.path) == .absent
+      own.fate = if is_out then .is_skipped else .comes
+    } else if not is_same {
+      c.note(own.path)
     }
-    if one.mode == .module or c.is_forced { continue }
-    if not c.is_free(&w, &r, one, &entry) { c.room.push(&c.in_the_way, one.path) }
+    return
   }
-  // What the tree does not have goes, if nobody changed it.
-  for entry in w.index.entries.used() {
-    let place = Views.partition_point(items = all, before = (it) { Views.is_less(a = it.path, b = entry.path) })
-    if (all[place] else File()).path == entry.path or c.is_forced or entry.mode == .module { continue }
-    let own = stack(entry)
-    let change = w.compare(&r, &own, &trouble)
-    if change != .none and change != .deleted { c.room.push(&c.in_the_way, entry.path) }
+  let entries = &w.index.entries.used()[place..] else { return }
+  let olds = &p.olds[place..] else { return }
+  if length(entries) == 0 or length(olds) == 0 { return }
+  let entry = &entries[0]
+  if entry.id.number == own.id.number and entry.mode == own.mode {
+    // What the user did to it on the disk stays, unless it is to go.
+    if c.is_forced and w.compare(&r, &entry, &trouble) != .none {
+      own.fate = .comes
+      olds[0].goes = true
+    }
+    return
   }
-  if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  if c.in_the_way.count == 0 { return true }
-  return GitTroubles.refuse(&why, .refused, "changes that no commit has would be lost", c.in_the_way.used()[0] else "")
+  if not c.is_forced {
+    if is_same { return }
+    let is_last = entry.id.number == last.id.number and entry.mode == last.mode and last.path != ""
+    if not is_last {
+      c.note(own.path)
+      return
+    }
+  }
+  let change = c.change_of(&w, &r, &entry)
+  let is_there = change != .deleted and (not entry.is_skipped or w.kind_of(own.path) != .absent)
+  olds[0] = Old(goes = true, was_there = is_there)
+  own.fate = if entry.is_skipped and not is_there then .is_skipped else .comes
+  if c.is_forced or change == .none or change == .deleted { return }
+  // It is no loss if the user, or a checkout that was broken off, has put there what is to come.
+  if is_on_disk(&w, &r, &own) { own.fate = .is_there } else { c.note(own.path) }
+}
+
+// How the file of [entry] differs. In what commit another repository stands is its own affair: its files stay.
+positional fn change_of(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  entry: &GitIndexes.Entry,
+) -> GitWorktrees.Change {
+  let change = w.compare(&r, &entry, stack(GitTroubles.Trouble))
+  return if entry.mode == .module and change == .modified then .none else change
+}
+
+// Says what becomes of the entry [nth] of the index, if the commit to come has no such file.
+positional fn judge_old(c: &Checkout, p: &Plan, w: &GitWorktrees.Worktree, r: &Git.Repository, nth: u64) {
+  let entries = &w.index.entries.used()[nth..] else { return }
+  let olds = &p.olds[nth..] else { return }
+  if length(entries) == 0 or length(olds) == 0 { return }
+  let entry = &entries[0]
+  if entry.stage != 0 {
+    olds[0] = Old(goes = true, was_there = true)
+    return
+  }
+  if find(p.files.used(), entry.path) != none { return }
+  let last = find(p.before.used(), entry.path) else File()
+  if not c.is_forced {
+    if last.path == "" {
+      // It was added since the last commit, and neither commit has it: it stays, if it has a place then.
+      if c.is_beside(&p, entry.path) { c.note(entry.path) }
+      return
+    }
+    if last.id.number != entry.id.number or last.mode != entry.mode {
+      c.note(entry.path)
+      return
+    }
+  }
+  let change = c.change_of(&w, &r, &entry)
+  let is_there = change != .deleted and (not entry.is_skipped or w.kind_of(entry.path) != .absent)
+  olds[0] = Old(goes = true, was_there = is_there)
+  if not c.is_forced and change != .none and change != .deleted { c.note(entry.path) }
+}
+
+// Whether a file of the commit to come needs the place of [path], or of a folder above it, or has it for a folder.
+positional fn is_beside(c: &Checkout, p: &Plan, path: [u8]) -> bool {
+  // Of one that stays, the index has what the user made of it, and that has its place.
+  let files = p.files.used()
+  let under = c.room.joined(stack([path, "/"]))
+  let place = Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = under) })
+  let rest: [File] = files[place..]
+  for one in rest {
+    if not Texts.starts_with(text = one.path, front = under) { break }
+    if one.fate != .stays { return true }
+  }
+  for i in 0..length(path) {
+    if path[i] == '/' and (find(files, path[0..i]) else File()).fate != .stays { return true }
+  }
+  return false
+}
+
+// Whether the disk has what [one] is to be.
+positional fn is_on_disk(w: &GitWorktrees.Worktree, r: &Git.Repository, one: &File) -> bool {
+  let seen = stack(Services.Seen)
+  if not w.has_real_folder(one.path) { return false }
+  if not FileSystem.look_at(w.path_of(one.path), false, &seen, stack(SystemErrors.Failure)) { return false }
+  if seen.kind != .file and seen.kind != .link { return false }
+  if w.mode_of(&seen, one.mode) != one.mode { return false }
+  let bytes = w.bytes_of(&r, one.path, seen.kind == .link, stack(GitTroubles.Trouble)) else { return false }
+  return (GitIds.of(r.naming, .blob, bytes) else GitIds.Id()).number == one.id.number
 }
 
 // Whether [all] are in their order, each once, and none of them is also a folder of another one. Where a disk does not
@@ -164,40 +355,44 @@ positional fn is_same(a: u8, b: u8, folds: bool) -> bool {
   return a == b or (folds and Texts.lowercase(c = a) == Texts.lowercase(c = b))
 }
 
-// Whether [one] can be written: what lies there is what the index says, or already what is to come, or nothing.
-positional fn is_free(
-  c: &Checkout,
-  w: &GitWorktrees.Worktree,
-  r: &Git.Repository,
-  one: File,
-  entry: &GitIndexes.Entry,
-) -> bool {
-  let trouble = stack(GitTroubles.Trouble)
-  if entry.path != "" {
-    let change = w.compare(&r, &entry, &trouble)
-    if change == .none or change == .deleted { return true }
-  }
-  if not w.has_real_folder(one.path) {
-    // A file or a link of the user in the place of a folder is in the way, unless the index knows it and it goes.
-    return not c.is_blocked(&w, one.path)
-  }
-  let kind = FileSystem.kind_of(w.path_of(one.path), stack(SystemErrors.Failure)) else .absent
-  if kind == .absent { return true }
-  if kind == .folder { return c.is_all_known(&w, one.path) }
-  if kind != .file and kind != .link { return false }
-  let bytes = w.bytes_of(&r, one.path, kind == .link, &trouble) else { return false }
-  return (GitIds.of(r.naming, .blob, bytes) else GitIds.Id()) == one.id
+// Whether the index knows [path] as a file that goes.
+positional fn is_going(p: &Plan, w: &GitWorktrees.Worktree, path: [u8]) -> bool {
+  let place = w.index.place_of(path)
+  if (w.index.entries.used()[place] else GitIndexes.Entry()).path != path { return false }
+  return (p.olds[place] else Old()).goes
 }
 
-// Whether the folder [path] has nothing in it but files that the index knows, which go themselves.
-positional fn is_all_known(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8]) -> bool {
+// Whether [one] can be written: what lies there goes, or is already what is to come, or nothing lies there.
+positional fn is_free(c: &Checkout, p: &Plan, w: &GitWorktrees.Worktree, r: &Git.Repository, one: &File) -> bool {
+  let path = one.path
+  let has_folder = w.has_real_folder(path)
+  for i in 1..length(path) {
+    if path[i] != '/' or has_folder { continue }
+    let above = path[0..i]
+    let kind = w.kind_of(above)
+    if kind == .absent { return true }
+    // A file or a link in the place of a folder has to go.
+    if kind != .folder { return is_going(&p, &w, above) }
+  }
+  let kind = w.kind_of(path)
+  if kind == .absent { return true }
+  if kind == .folder { return one.mode == .module or c.is_all_going(&p, &w, path) }
+  if kind != .file and kind != .link { return false }
+  if c.is_forced or is_going(&p, &w, path) { return true }
+  if not is_on_disk(&w, &r, &one) { return false }
+  one.fate = .is_there
+  return true
+}
+
+// Whether the folder [path] has nothing in it but files that go.
+positional fn is_all_going(c: &Checkout, p: &Plan, w: &GitWorktrees.Worktree, path: [u8]) -> bool {
   let all = stack(Lists.List(FileSystem.Entry))
   let base = c.room.copy(w.path_of(path))
   if not FileSystem.list_all(base, &c.room, &all, stack(SystemErrors.Failure)) { return false }
   for one in all.used() {
     if one.kind == .folder { continue }
     let own = one.path[length(base)..] else ""
-    if w.index.find(c.room.joined(stack([path, own]))) == none { return false }
+    if not is_going(&p, &w, c.room.joined(stack([path, own]))) { return false }
   }
   return true
 }
@@ -214,101 +409,175 @@ positional fn remove_folders(c: &Checkout, place: [u8], disk: &SystemErrors.Fail
   return FileSystem.remove_folder(base, &disk)
 }
 
-// Whether something that is no folder, and that the index does not know, lies on the way to [path].
-positional fn is_blocked(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8]) -> bool {
-  for i in 1..length(path) {
-    if path[i] != '/' { continue }
-    let above = path[0..i]
-    let kind = FileSystem.kind_of(w.path_of(above), stack(SystemErrors.Failure)) else .absent
-    if kind == .absent { return false }
-    if kind != .folder { return w.index.find(above) == none }
-  }
-  return false
-}
-
 // ---- The changes
 
 positional fn apply(
   c: &Checkout,
+  p: &Plan,
   w: &GitWorktrees.Worktree,
   r: &Git.Repository,
-  files: &Lists.List(File),
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let all = files.used()
+  let files = p.files.used()
   // How the files are treated is up to the commit that comes, and not to the one that goes.
   let treats = stack(Lists.List(GitWorktrees.Given))
-  for one in all {
-    let front = Texts.last_position(one.path, '/') else greatest(u64)
-    let folder = if front == greatest(u64) then "" else one.path[0..=front]
-    if one.path[length(folder)..] != ".gitattributes" or one.mode == .link { continue }
-    c.room.push(&treats, GitWorktrees.Given(folder = folder, id = one.id))
-  }
-  c.room.sort(items = treats.used(), less = (a, b) { Views.is_less(a = a.folder, b = b.folder) })
-  w.give(treats.used())
+  for one in files { c.push_treats(&treats, one) }
+  c.give(&w, &treats)
   let was: &[GitIndexes.Entry] = c.room.copy(w.index.entries.used())
   if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
   for i in 0..length(was) {
-    let entry = &was[length(was) - 1 - i]
-    let place = Views.partition_point(items = all, before = (it) { Views.is_less(a = it.path, b = entry.path) })
-    if (all[place] else File()).path == entry.path { continue }
-    if not c.remove(&w, entry.path, entry.mode, &why) { return false }
+    let nth = length(was) - 1 - i
+    let state = p.olds[nth] else Old()
+    if not state.goes or find(files, was[nth].path) != none { continue }
+    if not c.remove(&p, &w, &was[nth], state, &why) { return false }
   }
-  // The new index is made beside the old one, in the order of the tree.
+  // The new index is made beside the old one, in the order of the paths.
   let next = stack(Lists.List(GitIndexes.Entry))
-  c.room.reserve(&next, length(all))
-  for one in all {
-    let entry = w.index.find(one.path) else GitIndexes.Entry()
-    if one.is_same {
-      c.room.push(&next, entry)
+  c.room.reserve(&next, u64(length(files)) + length(was))
+  var at: u64 = 0
+  for one in files {
+    while at < length(was) bound greatest(u32) {
+      if not Views.is_less(a = was[at].path, b = one.path) { break }
+      if not (p.olds[at] else Old()).goes { c.room.push(&next, was[at]) }
+      at += 1
+    }
+    var place = greatest(u64)
+    while at < length(was) bound 4 {
+      if was[at].path != one.path { break }
+      place = at
+      at += 1
+    }
+    let before = stack(was[place] else GitIndexes.Entry())
+    let state = p.olds[place] else Old()
+    if one.fate == .stays {
+      if before.path != "" { c.room.push(&next, before) }
       continue
     }
     let own = stack(GitIndexes.Entry(path = w.index.room.copy(one.path), id = one.id, mode = one.mode))
-    if not c.write(&w, &r, one, &own.stat, &why) {
-      // What was done so far counts, and the rest is as it was.
-      w.index.entries = next
-      for old_one in was { if w.index.find(old_one.path) == none { w.index.put(&stack(old_one)) } }
+    own.is_skipped = before.is_skipped or one.fate == .is_skipped
+    if one.fate == .comes and not c.write(&p, &w, &r, one, &before, state, &own.stat, &why) {
       return false
     }
+    if one.fate == .is_there { look(&w, one.path, &own.stat) }
+    own.is_seen = true
     c.room.push(&next, own)
+  }
+  while at < length(was) bound greatest(u32) {
+    if not (p.olds[at] else Old()).goes { c.room.push(&next, was[at]) }
+    at += 1
   }
   if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
   w.index.entries.clear()
   w.index.room.push_all(&w.index.entries, next.used())
-  return true
+  return not w.index.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
 }
 
-// Takes the file [path] away, and the folders above it that are empty then.
-positional fn remove(
+// Notes the file [one] in [to] if it says how others are treated.
+positional fn push_treats(c: &Checkout, to: &Lists.List(GitWorktrees.Given), one: File) {
+  let slash = Texts.last_position(one.path, '/') else greatest(u64)
+  let folder = if slash == greatest(u64) then "" else one.path[0..=slash]
+  if one.path[length(folder)..] != ".gitattributes" or one.mode == .link { return }
+  c.room.push(&to, GitWorktrees.Given(folder = folder, id = one.id))
+}
+
+positional fn give(c: &Checkout, w: &GitWorktrees.Worktree, treats: &Lists.List(GitWorktrees.Given)) {
+  c.room.sort(items = treats.used(), less = (a, b) { Views.is_less(a = a.folder, b = b.folder) })
+  w.give(treats.used())
+}
+
+positional fn look(w: &GitWorktrees.Worktree, path: [u8], to: &GitIndexes.Stat) {
+  let seen = stack(Services.Seen)
+  if FileSystem.look_at(w.path_of(path), false, &seen, stack(SystemErrors.Failure)) { to = GitIndexes.stat_of(&seen) }
+}
+
+// Whether the file of [entry] is still what the plan saw: somebody can have written to it since.
+positional fn is_still(
   c: &Checkout,
   w: &GitWorktrees.Worktree,
-  path: [u8],
-  mode: GitObjects.Mode,
+  entry: &GitIndexes.Entry,
+  state: Old,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if c.is_forced { return true }
+  let seen = stack(Services.Seen)
+  let is_there = w.has_real_folder(entry.path)
+      and FileSystem.look_at(w.path_of(entry.path), false, &seen, stack(SystemErrors.Failure))
+      and seen.kind != .folder
+  if is_there == state.was_there and (not is_there or GitIndexes.stat_of(&seen) == entry.stat) { return true }
+  return GitTroubles.refuse(&why, .changed, "somebody has changed this file meanwhile", entry.path)
+}
+
+// Takes the file of [entry] away, and the folders above it that are empty then.
+positional fn remove(
+  c: &Checkout,
+  p: &Plan,
+  w: &GitWorktrees.Worktree,
+  entry: &GitIndexes.Entry,
+  state: Old,
   why: &GitTroubles.Trouble,
 ) -> bool {
   let disk = stack(SystemErrors.Failure)
-  w.index.remove(path)
-  if mode == .module or not w.has_real_folder(path) { return true }
-  let is_gone = FileSystem.remove(w.path_of(path), &disk) or disk.kind == .absent or disk.kind == .is_folder
-  if not is_gone { return GitTroubles.refuse_disk(&why, &disk) }
-  sat(c.removed += 1)
+  let path = entry.path
+  if entry.mode == .module {
+    // What lies in the other repository is not for this one to take.
+    if w.has_real_folder(path) { let _ = FileSystem.remove_folder(w.path_of(path), &disk) }
+    return true
+  }
+  if not c.is_still(&w, &entry, state, &why) { return false }
+  if not w.has_real_folder(path) { return true }
+  let is_gone = FileSystem.remove(w.path_of(path), &disk)
+  if not is_gone and disk.kind != .absent and disk.kind != .is_folder { return GitTroubles.refuse_disk(&why, &disk) }
+  if is_gone {
+    sat(c.removed += 1)
+    if entry.stage == 0 { c.room.push(&p.done, Step(path = path, was = entry)) }
+  }
+  remove_empty(&w, path)
+  return true
+}
+
+// Takes the folders above [path] away that are empty. One with something in it is refused, and is right.
+positional fn remove_empty(w: &GitWorktrees.Worktree, path: [u8]) {
   var folder = path
   while true bound GitTrees.most_levels {
     let slash = Texts.last_position(folder, '/') else { break }
     folder = folder[0..slash]
-    // One with something in it is refused, and is right.
-    if not FileSystem.remove_folder(w.path_of(folder), &disk) { break }
+    if not FileSystem.remove_folder(w.path_of(folder), stack(SystemErrors.Failure)) { break }
     w.real.clear()
   }
-  return true
 }
 
 positional fn write(
   c: &Checkout,
+  p: &Plan,
   w: &GitWorktrees.Worktree,
   r: &Git.Repository,
   one: File,
+  before: &GitIndexes.Entry,
+  state: Old,
   stat: &GitIndexes.Stat,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let is_known = before.path != "" and before.stage == 0
+  if is_known and before.mode != .module and not c.is_still(&w, &before, state, &why) { return false }
+  let has_old = is_known and state.was_there and before.mode != .module
+  if not c.put(&w, &r, one, has_old or c.is_forced, &why) { return false }
+  sat(c.written += 1)
+  if one.mode == .module {
+    if has_old { c.room.push(&p.done, Step(path = one.path, was = before)) }
+    return true
+  }
+  look(&w, one.path, &stat)
+  c.room.push(&p.done, Step(path = one.path, was = if has_old then before else GitIndexes.Entry(), stat = stat))
+  return true
+}
+
+// Has the file [one] lie on the disk, in the place of another one only if that [is_over].
+positional fn put(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  one: File,
+  is_over: bool,
   why: &GitTroubles.Trouble,
 ) -> bool {
   let disk = stack(SystemErrors.Failure)
@@ -317,37 +586,65 @@ positional fn write(
   }
   if one.mode == .module {
     // The other repository is not here: only its folder is.
-    let is_there = FileSystem.create_folder(w.path_of(one.path), &disk) or disk.kind == .there_already
-    return is_there or GitTroubles.refuse_disk(&why, &disk)
+    let there = w.kind_of(one.path)
+    if there == .folder { return true }
+    if there != .absent and is_over and not FileSystem.remove(w.path_of(one.path), &disk) {
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+    return FileSystem.create_folder(w.path_of(one.path), &disk) or GitTroubles.refuse_disk(&why, &disk)
   }
   if not r.store.read_as(one.id, .blob, &c.text, &c.room, &why) { return false }
-  let place = w.path_of(one.path)
-  let kind = FileSystem.kind_of(place, &disk) else .absent
+  let place = c.room.copy(w.path_of(one.path))
+  let there = stack(Services.Seen)
+  let is_known = FileSystem.look_at(place, false, &there, &disk) or disk.kind == .absent
+  let kind = if is_known then there.kind else .other
+  let is_link = one.mode == .link and w.has_links
   if kind == .folder {
     if not c.remove_folders(place, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
-  } else if kind != .absent and not FileSystem.remove(place, &disk) {
-    return GitTroubles.refuse_disk(&why, &disk)
+  } else if kind != .absent and is_over and (kind != .file or is_link) {
+    // Only a file takes the place of a file in one step.
+    if not FileSystem.remove(place, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   }
-  if one.mode == .link and w.has_links {
-    if not FileSystem.make_link(place, c.text.used(), &disk) { return GitTroubles.refuse_disk(&why, &disk) }
-  } else {
-    let bytes: [u8] = if one.mode == .link then c.text.used()
-        else GitTexts.to_disk(c.text.used(), w.way_of(&r, one.path), &c.room)
-    // It is made new, so it never goes through a link that somebody put there meanwhile.
-    let file = stack(FileSystem.File)
-    if not FileSystem.open(&file, w.path_of(one.path), .creates, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
-    let is_whole = FileSystem.append(&file, bytes, &disk)
-    if not FileSystem.close(&file, if is_whole then &disk else stack(SystemErrors.Failure)) or not is_whole {
-      return GitTroubles.refuse_disk(&why, &disk)
-    }
-    if one.mode == .runnable and not FileSystem.let_run(w.path_of(one.path), true, &disk) {
-      return GitTroubles.refuse_disk(&why, &disk)
-    }
+  if is_link {
+    return FileSystem.make_link(place, c.text.used(), &disk) or GitTroubles.refuse_disk(&why, &disk)
   }
-  sat(c.written += 1)
-  let seen = stack(Services.Seen)
-  if FileSystem.look_at(w.path_of(one.path), false, &seen, &disk) { stat = GitIndexes.stat_of(&seen) }
-  return true
+  let bytes: [u8] = if one.mode == .link then c.text.used()
+      else GitTexts.to_disk(c.text.used(), w.way_of(&r, one.path), &c.room)
+  let how = FileSystem.How(
+    over = if is_over then .anything else .nothing,
+    rights = if one.mode == .runnable then .program else .ordinary,
+  )
+  if not FileSystem.write(place, bytes, .visible, how, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  // An ordinary file has the rights of the one that it took the place of.
+  if one.mode != .file or not there.runs or kind != .file { return true }
+  return FileSystem.let_run(place, false, &disk) or GitTroubles.refuse_disk(&why, &disk)
+}
+
+// Brings back what was there before a checkout that broke off. What somebody has changed since stays.
+positional fn undo(c: &Checkout, p: &Plan, w: &GitWorktrees.Worktree, r: &Git.Repository) {
+  let treats = stack(Lists.List(GitWorktrees.Given))
+  for one in p.before.used() { c.push_treats(&treats, one) }
+  c.give(&w, &treats)
+  w.real.clear()
+  for i in 0..p.done.count {
+    let step = p.done.used()[p.done.count - 1 - i] else { break }
+    let trouble = stack(GitTroubles.Trouble)
+    let stat = stack(GitIndexes.Stat)
+    // In the place of a file there can be the folder of another repository.
+    if w.kind_of(step.path) != .folder { look(&w, step.path, &stat) }
+    if stat != step.stat {
+      c.is_mixed = true
+      continue
+    }
+    if step.stat != GitIndexes.Stat() and step.was.path == "" {
+      if not FileSystem.remove(w.path_of(step.path), stack(SystemErrors.Failure)) { c.is_mixed = true }
+      remove_empty(&w, step.path)
+      continue
+    }
+    if step.was.path == "" { continue }
+    let last = File(path = step.path, mode = step.was.mode, id = step.was.id)
+    if not c.put(&w, &r, last, step.stat != GitIndexes.Stat(), &trouble) { c.is_mixed = true }
+  }
 }
 
 // Makes the folders on the way to [path], in the place of files and links that lie there and that go.
