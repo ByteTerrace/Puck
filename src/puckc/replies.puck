@@ -1,0 +1,213 @@
+/// The message that goes to an editor, by the Language Server Protocol, as it is written piece by piece, and places in
+/// a text as an editor counts them: lines and columns from 0, and columns in units of UTF-16. The module is raw because
+/// it knows a text by its address.
+raw module Replies
+import Arenas
+import Excerpts
+import JsonRooms
+import Lists
+import Os
+import Pages
+import Shell
+import Supplies
+import Texts
+import Utf8
+import Views
+
+/// The message that is written, and those that wait for it: one may begin while another is under way, and that one goes
+/// on once this one is sent. All of them lie in one text, one behind the other, so that no message is one of several by
+/// a number.
+export struct Reply {
+  page: Excerpts.Page
+  deep: u32            // How many of them are begun.
+  // Where in the text the second and the third of them begin. The first one begins the text. They are two numbers
+  // since an array of numbers in here has the checker refuse (E011) each call that is handed the `Desk` of
+  // `Language.language`, which lies on its stack.
+  second: u32
+  third: u32
+  // Where the id of the answer under way ends in the text, and which of the messages has it ([write_id]), or 0.
+  id_end: u32
+  id_deep: u32
+  lined: u64           // The address of the text whose lines [starts] has, for the message under way.
+  lined_length: u64
+  starts: [u32]
+}
+
+/// Opens [r]. Returns `false` if the system gives no memory.
+export positional fn open(r: &Reply, by: &Pages.System) -> bool { return r.page.open(&by) }
+
+// Where the message under way begins.
+positional fn start(r: &Reply) -> u32 { return if r.deep <= 1 then 0 else if r.deep == 2 then r.second else r.third }
+
+/// Begins a message. Another one may be under way, which goes on once this one is sent.
+export positional fn begin(r: &Reply) {
+  r.starts = []
+  r.lined = 0
+  if r.deep == 0 {
+    // Nothing is under way, so all that the last messages took goes back.
+    r.page.arena.reset(0)
+    r.page.room.open(&r.page.arena.source)
+    r.page.text = Lists.List(memory = [])
+  }
+  sat(r.deep += 1)
+  if r.deep == 2 { r.second = r.page.text.count }
+  if r.deep >= 3 { r.third = r.page.text.count }
+  if r.id_deep >= r.deep { r.id_deep = 0 }
+  r.page.write("{\"jsonrpc\":\"2.0\",")
+}
+
+/// Puts the member `"id"` with [id], as the request wrote it, behind the message that was just begun. An answer that
+/// then runs out of memory still goes, as an error with this id, so nobody waits for it for ever.
+export positional fn write_id(r: &Reply, id: [u8]) {
+  r.page.write("\"id\":")
+  r.page.write(id)
+  if r.page.room.short { return }
+  r.id_end = r.page.text.count
+  r.id_deep = r.deep
+}
+
+/// What goes out for the message under way: [head] and then [tail]. An empty [head] says that nothing can.
+export struct Sent { head: [u8] tail: [u8] }
+
+// What an answer says that there was no memory for.
+const unwritten: [u8] = ",\"error\":{\"code\":-32603,\"message\":\"puckc has no memory for this answer\"}}"
+
+/// Ends the message under way with a brace and returns what goes out for it. [done] takes it away.
+export positional fn ended(r: &Reply) -> Sent {
+  r.page.write("}")
+  let from = start(&r)
+  if not r.page.room.short { return Sent(head = r.page.text.used()[from..] else "", tail = "") }
+  if r.id_deep != r.deep { return Sent(head = "", tail = "") }
+  // All that stands up to the id was written while there was memory.
+  return Sent(head = r.page.text.used()[from..r.id_end] else "", tail = unwritten)
+}
+
+/// Takes the message under way away.
+export positional fn done(r: &Reply) {
+  r.page.text.truncate(start(&r))
+  if r.id_deep == r.deep { r.id_deep = 0 }
+  r.starts = []
+  r.lined = 0
+  sat(r.deep -= 1)
+}
+
+// Writes the message of [head] and [tail] to standard output, behind the head that says its length. Returns whether
+// all of it went.
+positional fn put_out(head: [u8], tail: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  w.write("Content-Length: ")
+  w.write_number(length(head) + length(tail))
+  w.write("\r\n\r\n")
+  return Os.out(text = w.shortened()) and Os.out(text = head) and Os.out(text = tail)
+}
+
+/// Ends the message with a brace and sends it. One that cannot be sent is told where `puckc` says what went wrong.
+export positional fn send(r: &Reply) {
+  let one = ended(&r)
+  if one.tail != "" or one.head == "" { Shell.warn("puckc: no memory for a message to the editor\n") }
+  if one.head != "" and not put_out(one.head, one.tail) { Shell.warn("puckc: the editor does not take a message\n") }
+  done(&r)
+}
+
+// An answer that ran out of memory goes as an error with its id, one without an id cannot go, and the next one is whole.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Reply)
+  r.page.room.open(&arena.source)
+  r.deep = 1
+  r.page.write("{\"jsonrpc\":\"2.0\",")
+  write_id(&r, "7")
+  write(&r, ",\"result\":[")
+  r.page.room.short = true
+  let lost = ended(&r)
+  lost.head == "{\"jsonrpc\":\"2.0\",\"id\":7" and lost.tail == unwritten
+  done(&r)
+  r.deep == 0 and r.page.text.count == 0 and r.id_deep == 0
+  r.deep = 1
+  write(&r, "{\"method\":\"x\"")
+  let none_left = ended(&r)
+  none_left.head == "" and none_left.tail == ""
+  done(&r)
+  r.page.room.open(&arena.source)
+  r.deep = 1
+  write(&r, "{\"a\":1")
+  let whole = ended(&r)
+  whole.head == "{\"a\":1}" and whole.tail == ""
+}
+
+/// Puts [text] behind the message.
+export positional fn write(r: &Reply, text: [u8]) { r.page.write(text) }
+
+/// Puts [text] behind it as a string.
+export positional fn write_text(r: &Reply, text: [u8]) {
+  JsonRooms.push_text(&r.page.text, JsonRooms.as_text(text, &r.page.room), &r.page.room)
+}
+
+/// Puts [number] behind it.
+export positional fn write_number(r: &Reply, number: u64) { r.page.write_number(number) }
+
+// Puts the place of the byte [at] of [text] behind it.
+positional fn write_place(r: &Reply, text: [u8], at: u32) {
+  let there = u64(address(text))
+  // One message has many places of one text.
+  if r.lined != there or r.lined_length != length(text) {
+    r.lined = there
+    r.lined_length = length(text)
+    r.starts = r.page.room.line_starts(text)
+  }
+  let line = line_in(r.starts, at)
+  let from = r.starts[line] else 0
+  write(&r, "{\"line\":")
+  write_number(&r, line)
+  write(&r, ",\"character\":")
+  write_number(&r, units(text[from..at] else ""))
+  write(&r, "}")
+}
+
+/// Puts the bytes [start] to [end] of [text] behind it as a range.
+export positional fn write_range(r: &Reply, text: [u8], start: u32, end: u32) {
+  write(&r, "{\"start\":")
+  write_place(&r, text, start)
+  write(&r, ",\"end\":")
+  write_place(&r, text, end)
+  write(&r, "}")
+}
+
+// ---- Places
+
+/// The line of the byte [at], from 0, of a text whose lines begin at [starts].
+export positional fn line_in(starts: [u32], at: u32) -> u32 {
+  return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })) - 1)
+}
+
+/// How many units of UTF-16 the last line of [text] has, which for a piece of one line is all of it.
+export positional fn units(text: [u8]) -> u32 { return sat(Texts.position(text, length(text)).column - 1) }
+
+example { units("aé😀") == 4 and units("") == 0 }
+
+/// The byte of [text] at the line [line] and the column [column], as an editor counts them.
+export positional fn byte_at(text: [u8], line: u32, column: u32) -> u32 {
+  var at: u64 = 0
+  var left = line
+  while left > 0 and at < length(text) bound greatest(u32) {
+    at = sat(at + Texts.end_of_part(text[at..], '\n') + 1)
+    left -= 1
+  }
+  var units = column
+  while units > 0 and at < length(text) bound greatest(u32) {
+    let c = text[at]
+    if c == '\n' { break }
+    let bytes: u32 = if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < Utf8.lead_of_four then 3 else 4
+    sat(units -= if bytes == 4 then 2 else 1)
+    at = sat(at + bytes)
+  }
+  return sat(u32(min(at, length(text))))
+}
+
+example {
+  let text = "é = 1\n😀 = 2\n"
+  byte_at(text, 0, 1) == 2 and byte_at(text, 1, 2) == 11
+  // Behind the end of a line and of the text one gets these ends.
+  byte_at(text, 0, 99) == 6 and byte_at(text, 9, 0) == 16
+}

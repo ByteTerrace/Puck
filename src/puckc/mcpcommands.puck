@@ -58,6 +58,7 @@ export positional fn unfit(words: [[u8]]) -> [u8] {
   let first = words[0] else { return "`words` has no command" }
   if first == CommandLine.verb_run { return "worlds are run by the tool `start`, and `stop` ends them" }
   if first == CommandLine.verb_mcp { return "this is `puckc mcp` already" }
+  if first == CommandLine.verb_language { return "`language` serves an editor, which speaks on its standard input" }
   // A NUL ends a word, so one inside would make two of it.
   if any(for one in words { any(for c in one { c == '\0' }) }) { return "a word has a NUL in it" }
   return ""
@@ -67,6 +68,7 @@ example {
   unfit(["check", "--links"]) == ""
       and unfit([]) != ""
       and unfit(["run", "worlds"]) != ""
+      and unfit(["language"]) != ""
       and unfit(["ask", "a\0b"]) != ""
 }
 
@@ -179,7 +181,8 @@ fn live(given: ptr) -> u32 {
   let box = c.box
   c.code = code
   atomic_exchange(u32, address(c.done), 1)
-  Letters.post(&view_from_pointer(&[Letters.Box], box, 1)[0], .bell, "")
+  // A bell without memory is lost, which costs a tenth of a second at most: [Command.done] is set, and the server looks.
+  let _ = Letters.post(&view_from_pointer(&[Letters.Box], box, 1)[0], .bell, "")
   return 0
 }
 

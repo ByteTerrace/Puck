@@ -43,6 +43,9 @@ export fn client_size(window: [u8; 65536]) -> u32x2 { return (0, 0) }
 /// Leaves the unused window buffer untouched.
 export fn close(host: Host, window: &[u8; 65536]) { }
 
+/// Returns `false` without writing to [to] because there is no frame buffer.
+export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+
 /// Returns `false` without writing to [timing] because there is no display clock.
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 

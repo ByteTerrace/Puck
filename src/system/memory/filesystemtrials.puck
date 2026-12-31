@@ -286,6 +286,25 @@ example {
 example {
   let b = stack(Bench)
   begin(&b, stack([u8; room_bytes]))
+  write(&b, "s/b/2", "", .visible) and write(&b, "s/a", "", .visible) and write(&b, "t/own", "", .visible)
+  FileSystem.create_folder(at(&b, "s/e"), &b.why) and Disk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
+  // Not all of the names can be read, so nothing goes.
+  Disk.shut(&b.world, at(&b, "s/b"), true)
+  not FileSystem.remove_all(at(&b, "s"), &b.room, &b.why) and was(&b, .no_permission, "s/b")
+  FileSystem.kind_of(at(&b, "s/a"), &b.why) == .file
+  Disk.shut(&b.world, at(&b, "s/b"), false)
+  // What a link leads to is somebody else's, also behind the folder itself.
+  Disk.link(&b.world, at(&b, "l"), at(&b, "t"))
+  not FileSystem.remove_all(at(&b, "l"), &b.room, &b.why) and was(&b, .is_link, "l")
+  FileSystem.remove_all(at(&b, "s"), &b.room, &b.why) and is_absent(&b, "s")
+  FileSystem.kind_of(at(&b, "t/own"), &b.why) == .file
+  not FileSystem.remove_all(at(&b, "s"), &b.room, &b.why) and was(&b, .absent, "s")
+  not FileSystem.remove_all(at(&b, "t/own"), &b.room, &b.why) and was(&b, .is_no_folder, "t/own")
+}
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
   let path = at(&b, "a//b/./c/")
   FileSystem.create_folders(path, .stored, &b.why) and FileSystem.create_folders(path, .stored, &b.why)
   Disk.cut_power(&b.world)

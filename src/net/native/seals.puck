@@ -35,7 +35,7 @@ positional fn protect_windows(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
   let fits = length(own) <= length(to)
   if fits { Views.copy(to = to, from = own) }
   let count = length(own)
-  Views.clear(of = own)
+  erase(&own)
   let _ = free_local(at = frees, at_place = load(ptr, out + 8))
   return if fits then i64(count) else -1
 }
@@ -117,7 +117,7 @@ positional fn ring_key(to: &[u8; 32]) -> bool {
       cancel = null,
       mistake = null,
     ) != 0
-    Views.clear(of = digits)
+    erase(&digits)
   }
   give(at = drops, a = table)
   return is_done
@@ -186,7 +186,7 @@ positional fn protect_linux(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
             value = address(start) + Aes.nonce_bytes,
           ) == 1)
   give(at = drops, a = context)
-  Views.clear(of = key)
+  erase(&key)
   if not is_begun { return -1 }
   if not opens { Views.copy(to = to, from = start) else { return -1 } }
   return i64(whole)

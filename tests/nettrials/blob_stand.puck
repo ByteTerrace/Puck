@@ -230,11 +230,14 @@ positional fn list(t: &Stands.Talk, box: [u8]) {
       continue
     }
     let thing = one.thing[0]
-    let date = stack([u8; TimeTexts.longest])
     Stands.put(&t, ["<Blob>"])
     Xml.put_element(&j.room, &to, "Name", one.name)
     Stands.put(&t, ["<Properties>"])
-    Xml.put_element(&j.room, &to, "Last-Modified", TimeTexts.http(at = thing.modified else Instants.first, to = &date))
+    if let at = thing.modified {
+      if let date = TimeTexts.http(at = at, to = &stack([u8; TimeTexts.longest])) {
+        Xml.put_element(&j.room, &to, "Last-Modified", date)
+      }
+    }
     Xml.put_element(&j.room, &to, "Etag", thing.etag[1..sat(length(thing.etag) - 1)] else "")
     Xml.put_element(&j.room, &to, "Content-Length", j.room.decimal(thing.size))
     Xml.put_element(&j.room, &to, "Content-Type", thing.kind)
@@ -475,9 +478,11 @@ positional fn delegation_key(t: &Stands.Talk) {
     return
   }
   let from: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Start"))
-  let until = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry")) else Instants.first
+  let until: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry"))
   let now = Stands.now(&t)
-  Stands.put_header(&t, "Date", j.room.copy(TimeTexts.http(at = now, to = &stack([u8; TimeTexts.longest]))))
+  if let date = TimeTexts.http(at = now, to = &stack([u8; TimeTexts.longest])) {
+    Stands.put_header(&t, "Date", j.room.copy(date))
+  }
   if Stands.text_of(&Stands.stand_of(&t)[0], "no delegator") != "" {
     let _ = Stands.refuse_xml(
       &t,
@@ -488,7 +493,8 @@ positional fn delegation_key(t: &Stands.Talk) {
     return
   }
   // The real service counts seven days from its own clock, and not from the start.
-  if from == none or not now.is_before(until) or (now.plus(Durations.hours(7 * 24)) else now).is_before(until) {
+  let end = until else now
+  if from == none or not now.is_before(end) or (now.plus(Durations.hours(7 * 24)) else Instants.last).is_before(end) {
     let _ = Stands.refuse_xml(&t, 400, "InvalidXmlNodeValue", "a key ends within seven days")
     return
   }

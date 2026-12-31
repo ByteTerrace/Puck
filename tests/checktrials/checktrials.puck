@@ -15,7 +15,14 @@
 /// - Whether an example that does not hold is told once where `check --passes` runs it in several ways.
 /// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
 ///   module that others import and of one that imports it.
+/// - Whether a source is checked again, and told of its mistake, by each way in which it can lead to another one that
+///   is edited. And whether one that only has the name of a module without leading to it stays known where that module
+///   is edited, and is checked again where a module of the name comes, goes or takes another name.
+/// - Whether two sources that declare one name, and do not name each other, are refused where one of them is known.
+/// - Whether a mistake in a test or a comment leaves those who name the module to be tried, and any other one leaves
+///   them out, and whether a check that knows them says the same of either as one that knows nothing.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
+/// - Whether two programs that teach a module they share something else are each known after the other was checked.
 /// - Whether a source with blocks that did not run both ways is known the next time, and the report still names each of
 ///   them in the same words, also beside a source that is checked again, at another path and on one core. And whether
 ///   one is checked again each time of which the report leaves something out: a block without an instruction of the
@@ -118,6 +125,11 @@ fn command(start: ptr) -> u32 {
   try_shared(&r)
   try_known(&r)
   try_learned(&r)
+  try_reached(&r)
+  try_bare(&r)
+  try_doubled(&r)
+  try_faults(&r)
+  try_programs(&r)
   try_one_way(&r)
   try_kept_halves(&r)
   try_not_kept(&r)
@@ -632,9 +644,335 @@ positional fn try_learned(r: &Run) {
   says(&r, "  and it passes once nobody does", words, true, "All checks passed")
 }
 
+// Two programs of one folder, of which the second has the module that teaches the other two something. Each verdict is
+// kept beside the other, so a change of program has nothing to check.
+positional fn try_programs(r: &Run) {
+  write(&r, "programs/shelf.puck", shelf)
+  write(&r, "programs/filler.puck", filler)
+  write(&r, "programs/reader.puck", reader)
+  let kept = path(&r, "programs/kept")
+  let flags = stack(["--cache-at", kept, "--cache-report"])
+  let shelf_at = path(&r, "programs/shelf.puck")
+  let reader_at = path(&r, "programs/reader.puck")
+  let filler_at = path(&r, "programs/filler.puck")
+  let one = stack(["check", shelf_at, reader_at, flags[0], flags[1], flags[2]])
+  let other = stack(["check", shelf_at, reader_at, filler_at, flags[0], flags[1], flags[2]])
+  says(&r, "one of two programs that share modules passes", one, true, "2 files to check")
+  says(&r, "  and the other, which teaches them something", other, true, "All checks passed")
+  says(&r, "  and the first again has nothing to check", one, true, no_file)
+  says(&r, "  nor has the second", other, true, no_file)
+}
+
 // ---- What did not run both ways
 
 // The interpreter gives the first of them up, and a landing holds the list of such blocks against the one before.
+// How a source leads to another one: [user] passes beside [other], and is wrong, as [word] says or nothing for an
+// example that does not hold, once [now] stands there for [was]. The other one stays right.
+struct Way { what: [u8] other: [u8] user: [u8] was: [u8] now: [u8] word: [u8] }
+
+const two_of: [u8] = "module Other\nexport fn two() -> u32 { return 2 }\n"
+
+const reached_ways: [Way] = [
+  Way(
+    what = "an import alone",
+    other = two_of,
+    user = "module User\nimport Other\nfn one() -> u32 { return 1 }\nexample { one() == 1 }\n",
+    was = "module Other",
+    now = "module Others",
+    word = "N004",
+  ),
+  Way(
+    what = "a call in a body",
+    other = two_of,
+    user = "module User\nfn own() -> u32 { return Other.two() }\nexample { own() == 2 }\n",
+    was = "return 2",
+    now = "return 3",
+    word = "X004",
+  ),
+  Way(
+    what = "a name in a test alone",
+    other = two_of,
+    user = "module User\nfn one() -> u32 { return 1 }\nexample { one() + 1 == Other.two() }\n",
+    was = "return 2",
+    now = "return 3",
+    word = "X004",
+  ),
+  Way(
+    what = "a type in the head of a function",
+    other = "module Other\nexport struct Pair { a: u32 = 1 b: u32 = 2 }\n",
+    user = "module User\nfn b_of(p: Other.Pair) -> u32 { return p.b }\n",
+    was = "b: u32",
+    now = "c: u32",
+    word = "N",
+  ),
+  Way(
+    what = "the default of a member",
+    other = "module Other\nexport struct Pair { a: u32 = 1 b: u32 = 2 }\n",
+    user = "module User\nstruct Two { p: Other.Pair }\nfn b_of() -> u32 { return Two(p = Other.Pair()).p.b }\nexample { b_of() == 2 }\n",
+    was = "b: u32 = 2",
+    now = "b: u32 = 4",
+    word = "X004",
+  ),
+  Way(
+    what = "the end of a range",
+    other = "module Other\nexport const most: u32 = 4\n",
+    user = "module User\nconst all: [u32; 4] = [1, 2, 3, 4]\nfn at(n: u32 in 0..Other.most) -> u32 { return all[n] }\n",
+    was = "= 4",
+    now = "= 5",
+    word = "R",
+  ),
+  Way(
+    what = "the body of a function for several types",
+    other = "module Other\nexport positional fn least(a: T, b: T) -> T where T in unsigned { return if a < b then a else b }\n",
+    user = "module User\nfn own() -> u8 { return Other.least(3u8, 5u8) }\nexample { own() == 3 }\n",
+    was = "a < b",
+    now = "a > b",
+    word = "X004",
+  ),
+  Way(
+    what = "the interface that it implements",
+    other = "interface Other {\n  positional fn opens(key: u32) -> bool pure\n}\n",
+    user = "module User implements Other\nexport positional fn opens(key: u32) -> bool { return key == 3 }\n",
+    was = "key: u32",
+    now = "key: u64",
+    word = "",
+  ),
+  Way(
+    what = "the state that an input has",
+    other = "module Other\nexport state { n: u32 = 0 }\n",
+    user = "module User\ninput other: Other\nexport state { seen: u32 = 0 }\ntick { seen = other.n }\n",
+    was = "n: u32",
+    now = "m: u32",
+    word = "N",
+  ),
+  Way(
+    what = "the state by its name",
+    other = "module Other\nexport state { n: u32 = 0 }\n",
+    user = "module User\nfn seen(of: &Other.State) -> u32 { return of.n }\n",
+    was = "n: u32",
+    now = "m: u32",
+    word = "N",
+  ),
+  Way(
+    what = "a link in a comment",
+    other = two_of,
+    user = "/// As [Other.two] does.\nmodule User\nfn one() -> u32 { return 1 }\nexample { one() == 1 }\n",
+    was = "fn two",
+    now = "fn three",
+    word = "D002",
+  ),
+  Way(
+    what = "an input that a world gives",
+    other = "module Other\ninput n: u32\nexport state { m: u32 = 0 }\ntick { m = n }\n",
+    user = "world User {\n  rate 60\n  budget { cpu 1 MiB, gpu 1 MiB }\n  other: Other(n = 3)\n}\n",
+    was = "input n: u32\nexport state { m: u32 = 0 }\ntick { m = n }",
+    now = "input k: u32\nexport state { m: u32 = 0 }\ntick { m = k }",
+    word = "",
+  ),
+  Way(
+    what = "that there is another world",
+    other = "world Other {\n  rate 60\n  budget { cpu 1 MiB, gpu 1 MiB }\n}\n",
+    user = "world User {\n  rate 60\n  budget { cpu 1 MiB, gpu 1 MiB }\n}\n",
+    was = "world Other",
+    now = "world User",
+    word = "N002",
+  ),
+  Way(
+    what = "a world",
+    other = "module Other\nexport state { n: u32 = 0 }\ntick { wrap(n += 1) }\n",
+    user = "world User {\n  rate 60\n  budget { cpu 1 MiB, gpu 1 MiB }\n  other: Other()\n}\n",
+    was = "module Other",
+    now = "module Others",
+    word = "N",
+  )
+]
+
+positional fn try_reached(r: &Run) {
+  let room = &r.program.room
+  for k in 0..length(reached_ways) {
+    let way = reached_ways[k]
+    let folder = room.joined(["reached/", room.decimal(k)])
+    let words = stack([
+      "check",
+      path(&r, folder),
+      "--cache-at",
+      path(&r, room.joined([folder, "/kept"])),
+      "--cache-report"
+    ])
+    let other = room.joined([folder, "/other.puck"])
+    write(&r, other, way.other)
+    write(&r, room.joined([folder, "/user.puck"]), way.user)
+    says(&r, room.joined([way.what, " leads to another source: both pass"]), words, true, "2 files to check")
+    says(&r, "  and are known the next time", words, true, " 0 files to check")
+    write(&r, other, edited(&r, way.other, way.was, way.now))
+    let one = said_of(&r, words)
+    let line = Verdicts.first_error(one.text)
+    let is_told = one.code != 0
+        and has(line, "user.puck")
+        and Texts.starts_with(text = Verdicts.word_of(line), front = way.word)
+    hold(&r, "  and an edit of the other has a mistake told in the one that leads there", is_told, one.text)
+    write(&r, other, way.other)
+    says(&r, "  and both pass once it is taken back", words, true, "All checks passed")
+  }
+}
+
+// A second source with the name that a known one declares, as a module and as an interface: neither names the other.
+positional fn try_doubled(r: &Run) {
+  let words = stack(["check", path(&r, "doubled"), "--cache-at", path(&r, "doubled/kept"), "--cache-report"])
+  write(&r, "doubled/a.puck", two_of)
+  says(&r, "a module passes that is alone with its name", words, true, "1 files to check")
+  says(&r, "  and is known the next time", words, true, " 0 files to check, 1 known")
+  let seconds = stack([edited(&r, two_of, "return 2", "return 3"), "interface Other {\n  fn two() -> u32 pure\n}\n"])
+  for second in seconds {
+    write(&r, "doubled/b.puck", second)
+    let one = said_of(&r, words)
+    let is_told = is_twice(one.code, one.text, "doubled/a.puck", "doubled/b.puck")
+    hold(&r, "  and is refused beside a new source that declares the name too", is_told, one.text)
+    let again = said_of(&r, words)
+    let is_again = is_twice(again.code, again.text, "doubled/a.puck", "doubled/b.puck")
+    hold(&r, "  and refused again", is_again, again.text)
+  }
+  let _ = FileSystem.remove(path(&r, "doubled/b.puck"), &r.why)
+  says(&r, "  and passes once that is gone", words, true, "All checks passed")
+}
+
+const with_all: [u8] = """
+/// It gives what [two] does.
+module Other
+export fn two() -> u32 { return 2 }
+fn turned(n: u32) -> u32 { return n % 8 }
+identity(n: u32) { turned(n = n) => n & 7 }
+example { two() == 2 }
+
+"""
+
+const with_two: [u8] = "module User\nimport Other\nfn own() -> u32 { return Other.two() }\nexample { own() == 2 }\n"
+
+// An edit of [with_all] that makes it wrong, and a source [beside] it. Then the source [out], which names one that is
+// wrong and is right itself, is left out, or none is.
+struct Fault { what: [u8] was: [u8] = "" now: [u8] = "" beside: [u8] = "" out: [u8] = "" }
+
+const faults: [Fault] = [
+  Fault(what = "a test", was = "two() == 2", now = "three() == 2"),
+  Fault(what = "a comment", was = "[two]", now = "[three]"),
+  Fault(what = "code", was = "return 2", now = "return three", out = "user.puck"),
+  Fault(
+    what = "what code does with memory",
+    was = "fn turned",
+    now = "fn kept() -> [u8] {\n  let own = stack([u8; 4])\n  return own\n}\nfn turned",
+    out = "user.puck",
+  ),
+  Fault(what = "a line with `=>`", was = "n & 7", now = "m & 7", out = "user.puck"),
+  Fault(what = "the syntax of a test", was = "== 2 }", now = "== }", out = "user.puck"),
+  // The mistake stands in `User`, which closes it.
+  Fault(
+    what = "a cycle",
+    was = "return 2",
+    now = "return User.own()",
+    beside = "module Third\nimport User\nfn one() -> u32 { return 1 }\nexample { one() == 1 }\n",
+    out = "third.puck",
+  ),
+  // It is told of the second one, which nobody comes to by its name.
+  Fault(what = "a name that is there twice", beside = two_of)
+]
+
+// What is wrong with a module, and whom that keeps from being tried: a check that knows those who name it says what one
+// says that knows nothing, and either tells what is wrong with these themselves.
+positional fn try_faults(r: &Run) {
+  let room = &r.program.room
+  let users = stack([
+    with_two,
+    edited(&r, with_two, "example {", "example {\n  own() == gone\n "),
+    // It needs no `import` to name the other.
+    edited(&r, with_two, "import Other\n", "")
+  ])
+  for k in 0..length(faults) {
+    let fault = faults[k]
+    let folder = room.joined(["faults/", room.decimal(k)])
+    let other = room.joined([folder, "/other.puck"])
+    let user = room.joined([folder, "/user.puck"])
+    let third = room.joined([folder, "/third.puck"])
+    let sources = stack([path(&r, other), path(&r, user), path(&r, third)])
+    let kept = path(&r, room.joined([folder, "/kept"]))
+    for n in 0..length(users) {
+      let cold = path(&r, room.joined([folder, "/cold", room.decimal(n)]))
+      write(&r, other, with_all)
+      write(&r, user, with_two)
+      write(&r, third, "module Third\n")
+      let first = stack(["check", sources[0], sources[1], sources[2], "--cache-at", kept])
+      says(&r, "a module and one that names it pass", first, true, "All checks passed")
+      write(&r, user, users[n])
+      if fault.beside != "" { write(&r, third, fault.beside) }
+      if fault.was != "" { write(&r, other, edited(&r, with_all, fault.was, fault.now)) }
+      let one = said_of(&r, first)
+      let two = said_of(&r, stack(["check", sources[0], sources[1], sources[2], "--cache-at", cold]))
+      let is_same = one.code != 0 and one.code == two.code and one.text == two.text
+      let both = room.joined([one.text, "---- without what is kept\n", two.text])
+      hold(
+        &r,
+        room.joined(["  and with a mistake in ", fault.what, " it says the same without what is kept"]),
+        is_same,
+        both,
+      )
+      if n != 1 {
+        let line = room.joined(["leaves out 1 module: ", path(&r, room.joined([folder, "/", fault.out])), "\n"])
+        let is_said = if fault.out == "" then not has(two.text, "leaves out") else has(two.text, line)
+        let what: [u8] = if fault.out == "" then "  and nobody is left out" else "  and who names it is left out"
+        hold(&r, what, is_said, two.text)
+      } else {
+        let is_told = has(one.text, "user.puck:5:") and has(two.text, "user.puck:5:")
+        hold(&r, "  and what is wrong with the one that names it is told", is_told, both)
+      }
+    }
+  }
+}
+
+// `Other` as the name of a type of its own, which leads nowhere, and in a test alone.
+const with_name: [[u8]] = [
+  "module User\nenum Other { a b }\nfn own() -> bool { return Other.a != .b }\nexample { own() }\n",
+  "module User\nfn one() -> u32 { return 1 }\nexample {\n  let Other = 3u32\n  Other == one() + 2\n}\n",
+]
+
+// A source with the name of a module, to which it does not lead.
+positional fn try_bare(r: &Run) {
+  let room = &r.program.room
+  for k in 0..length(with_name) {
+    let folder = room.joined(["bare/", room.decimal(k)])
+    let words = stack([
+      "check",
+      path(&r, folder),
+      "--cache-at",
+      path(&r, room.joined([folder, "/kept"])),
+      "--cache-report"
+    ])
+    let user = room.joined([folder, "/user.puck"])
+    let other = room.joined([folder, "/other.puck"])
+    let third = room.joined([folder, "/third.puck"])
+    write(&r, user, with_name[k])
+    write(&r, third, "module Third\nfn one() -> u32 { return 1 }\nexample { one() == 1 }\n")
+    says(&r, "a source with a name that no module has passes", words, true, "2 files to check, 0 known")
+    write(&r, other, two_of)
+    says(&r, "  and is checked again where a module of the name is new", words, true, "2 files to check, 1 known")
+    write(&r, other, edited(&r, two_of, "return 2", "return 3"))
+    says(&r, "  and is known where that one is edited", words, true, "1 files to check, 2 known")
+    write(&r, other, edited(&r, two_of, "module Other", "module Another"))
+    // Without the module it is the first text again, of which the verdict is kept.
+    says(&r, "  and is as before where that one has another name", words, true, "1 files to check, 2 known")
+    write(&r, other, edited(&r, two_of, "return 2", "return 4"))
+    let _ = said_of(&r, words)
+    let _ = FileSystem.remove(path(&r, other), &r.why)
+    says(&r, "  and where it is gone", words, true, "0 files to check, 2 known")
+  }
+  // The declaration is in the text of the source itself.
+  let words = stack(["check", path(&r, "bare/0"), "--cache-at", path(&r, "bare/0/kept"), "--cache-report"])
+  write(&r, "bare/0/other.puck", two_of)
+  says(&r, "the declaration of a source goes before the module of its name", words, true, "All checks passed")
+  write(&r, "bare/0/user.puck", edited(&r, with_name[0], "enum Other { a b }\n", ""))
+  says(&r, "  and without it the module is meant", words, false, "user.puck")
+  write(&r, "bare/0/user.puck", with_name[0])
+  says(&r, "  and with it no longer", words, true, "All checks passed")
+}
+
 const long: [u8] = """
 module Long
 fn turned(n: u32) -> u32 {

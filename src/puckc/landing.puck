@@ -17,6 +17,7 @@
 /// - `puckc.exe` or `puckc`, the seed that it made, which that commit does not have yet,
 /// - the files that [Landings.Row] names,
 /// - `costs.txt`, what each group took ([Landings.put_costs]), which decides nothing,
+/// - `table.txt`, the table as it was said,
 /// - `landed`, the names of those, written when all groups have run, whatever their verdicts.
 ///
 /// All of that is asked of the folder of the landing before ahead of any removal: without it there is `NO BASELINE` and
@@ -121,6 +122,20 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
         return false
       }
       chosen = chosen | Landings.bit_of(one)
+    }
+    for one in Landings.groups {
+      let missing = Landings.missing_for(chosen, one) else { continue }
+      chosen = chosen ^ Landings.bit_of(one)
+      // The processes of the landing are given the same words, and the first one has said it.
+      if CommandLines.given(&typed, CommandLine.opt_land_part) { continue }
+      Shell.say(m.room.joined([
+        Landings.rows[one].name, ": not run, since it is held against `", Landings.rows[missing].name,
+        "`, which was not chosen\n"
+      ]))
+    }
+    if chosen == 0 {
+      let _ = Checkouts.refuse(first = "none of the groups that were chosen can run", second = "", third = "")
+      return false
     }
   }
   of.home = home
@@ -377,14 +392,17 @@ positional fn line_of(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Gro
   )
 }
 
-// Says the table of [lines] and returns the exit code of the landing.
+// Says the table of [lines], keeps it, and returns the exit code of the landing.
 positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup, lines: [Landings.Line]) -> u32 {
   let started = Texts.parse_u64(text = of.text_in(&m, ".status/started")) else 0
   let text = stack(Lists.List(u8))
   let code = Landings.table(&m.room, lines, sat(Os.now_ns() - started) / 1000000000, &text)
-  Shell.say(m.room.joined(["\n---- t", of.name, " against t", of.before, "\n", text.used()]))
+  let table = m.room.joined(["---- t", of.name, " against t", of.before, "\n", text.used()])
+  Shell.say(m.room.joined(["\n", table]))
+  let at = of.in_folder(&m, "table.txt")
+  let is_kept = m.write(at, table, false) or Checkouts.cannot(&m, "write", at) == 0
   Shell.say(m.room.joined(["land-done ", of.name, "\n"]))
-  return code
+  return if is_kept then code else max(code, CommandLine.failed)
 }
 
 // Runs the group [one], says its verdict and writes its row. Returns whether it is not `BAD`.

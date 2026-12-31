@@ -1,0 +1,192 @@
+/// What a sign, an operator, a choice or a built-in makes of a vector that is written there is a factor of the type
+/// that its lanes say, as the same made of a name is. Each form stands beside a `fixed64` vector in a place of one.
+module MadeOfWritten
+enum Way { one two }
+
+positional fn size(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * abs((u, w)) }
+positional fn size_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2) -> fixed64x2 {
+  return (a, b) * abs(q)
+}
+positional fn turned(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * -(u, w) }
+positional fn turned_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2) -> fixed64x2 { return (a, b) * -q }
+positional fn first(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return -(u, w) * (a, b) }
+positional fn first_size(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return abs((u, w)) * (a, b) }
+positional fn twice(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * abs(-(u, w)) }
+positional fn least_of(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * min((u, w), (w, u)) }
+positional fn least_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2, r: unit64x2) -> fixed64x2 {
+  return (a, b) * min(q, r)
+}
+positional fn most_of(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * max((u, w), (w, u)) }
+positional fn most_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2, r: unit64x2) -> fixed64x2 {
+  return (a, b) * max(q, r)
+}
+positional fn one_number(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * min(u, (w, u)) }
+positional fn number_last(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * min((w, u), u) }
+positional fn bare_first(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * min((0.5, 0.25), (u, w)) }
+positional fn bare_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2) -> fixed64x2 {
+  return (a, b) * min((0.5, 0.25), q)
+}
+positional fn held(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * clamp((u, w), (0.125, 0.125), (0.25, 0.25)) }
+positional fn held_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2) -> fixed64x2 {
+  return (a, b) * clamp(q, (0.125, 0.125), (0.25, 0.25))
+}
+positional fn rooted(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * sqrt((u, w)) }
+positional fn rooted_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2 in 0..=0.5) -> fixed64x2 {
+  return (a, b) * sqrt(q)
+}
+positional fn chosen(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+  c: bool,
+) -> fixed64x2 {
+  return (a, b) * (if c then abs((u, w)) else -(w, u))
+}
+positional fn one_way(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+  c: bool,
+  q: unit64x2,
+) -> fixed64x2 {
+  return (a, b) * (if c then q else (w, u))
+}
+positional fn chosen_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, c: bool, q: unit64x2, r: unit64x2) -> fixed64x2 {
+  return (a, b) * (if c then q else r)
+}
+positional fn matched(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+  way: Way,
+) -> fixed64x2 {
+  return (a, b) * match way { one { (u, w) } two { -(w, u) } }
+}
+positional fn matched_named(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  way: Way,
+  q: unit64x2,
+  r: unit64x2,
+) -> fixed64x2 {
+  return (a, b) * match way { one { q } two { -r } }
+}
+positional fn summed(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * (abs((u, w)) + -(w, u)) }
+positional fn summed_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2, r: unit64x2) -> fixed64x2 {
+  return (a, b) * (abs(q) + -r)
+}
+positional fn doubled(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * (-(u, w) * 2) }
+positional fn doubled_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2) -> fixed64x2 {
+  return (a, b) * (-q * 2)
+}
+positional fn cut(a: fixed64 in -9..=9, b: fixed64 in -9..=9, u: unit64 in 0..=0.5, w: unit64 in 0..=0.5) -> fixed64x2 {
+  return (a, b) * abs(wrap((u, w) + (w, u)))
+}
+positional fn cut_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2, r: unit64x2) -> fixed64x2 {
+  return (a, b) * abs(wrap(q + r))
+}
+positional fn stopped(
+  a: fixed64 in -9..=9,
+  b: fixed64 in -9..=9,
+  u: unit64 in 0..=0.5,
+  w: unit64 in 0..=0.5,
+) -> fixed64x2 { return (a, b) * abs(sat((u, w) + (w, u))) }
+positional fn stopped_named(a: fixed64 in -9..=9, b: fixed64 in -9..=9, q: unit64x2, r: unit64x2) -> fixed64x2 {
+  return (a, b) * abs(sat(q + r))
+}
+
+example {
+  size(4, 8, 0.5, 0.25) == (2, 2) and turned(4, 8, 0.5, 0.25) == (-2, -2)
+  cut(4, 8, 0.5, 0.25) == (3, 6)
+}
+property(a: fixed64 in -9..=9, b: fixed64 in -9..=9, u: unit64 in 0..=0.5, w: unit64 in 0..=0.5, c: bool) {
+  let q: unit64x2 = (u, w)
+  let r: unit64x2 = (w, u)
+  let way = if c then Way.one else Way.two
+  all(size(a, b, u, w) == size_named(a, b, q))
+  all(turned(a, b, u, w) == turned_named(a, b, q)) and all(first(a, b, u, w) == turned_named(a, b, q))
+  all(first_size(a, b, u, w) == size_named(a, b, q)) and all(twice(a, b, u, w) == size_named(a, b, -q))
+  all(least_of(a, b, u, w) == least_named(a, b, q, r)) and all(most_of(a, b, u, w) == most_named(a, b, q, r))
+  all(one_number(a, b, u, w) == least_named(a, b, (u, u), r))
+  all(number_last(a, b, u, w) == least_named(a, b, r, (u, u)))
+  all(bare_first(a, b, u, w) == bare_named(a, b, q))
+  all(held(a, b, u, w) == held_named(a, b, q)) and all(rooted(a, b, u, w) == rooted_named(a, b, q))
+  all(chosen(a, b, u, w, c) == chosen_named(a, b, c, abs(q), -r))
+  all(one_way(a, b, u, w, c, q) == chosen_named(a, b, c, q, r))
+  all(matched(a, b, u, w, way) == matched_named(a, b, way, q, r))
+  all(summed(a, b, u, w) == summed_named(a, b, q, r)) and all(doubled(a, b, u, w) == doubled_named(a, b, q))
+  all(cut(a, b, u, w) == cut_named(a, b, q, r)) and all(stopped(a, b, u, w) == stopped_named(a, b, q, r))
+}

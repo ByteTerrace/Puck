@@ -13,7 +13,7 @@ foreign sysv "libc.so.6" {
   fn c_readlink(path: ptr, to: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn c_getrandom(to: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
   fn c_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
-  fn c_clock_gettime(clock: i32, time: ptr) as "clock_gettime" version "GLIBC_2.17"
+  fn c_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
   fn c_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
   fn c_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
 }
@@ -141,15 +141,31 @@ export fn pause(milliseconds: u32) {
   }
 }
 
-export fn now() -> u64 {
-  let time = stack([0u64, 0])
-  // Since the clock of Windows counts the time that the machine sleeps too.
-  c_clock_gettime(clock = clock_boottime, time = address(time))
-  return wrap(time[0] * second_ns + time[1])
+// A failed call can leave the zeroed buffer alone. Only a successful call can mean the Unix epoch.
+positional fn clock_reading(status: i32, seconds: i64, part: i64) -> u64? {
+  if status != 0 or part < 0 or part >= second_ns { return none }
+  if seconds < 0 { return 0 }
+  return sat(sat(u64(seconds) * second_ns) + u64(part))
 }
 
+example {
+  clock_reading(-1, 0, 0) == none
+  clock_reading(0, -1, 999999999) == 0
+  clock_reading(0, 0, 0) == 0 and clock_reading(0, 1, 1) == 1000000001
+  clock_reading(0, 1, -1) == none and clock_reading(0, 1, second_ns) == none
+  clock_reading(0, greatest(i64), 1) == greatest(u64)
+}
+
+/// Nanoseconds since boot, including sleep. Saturates at the largest u64 and faults if the clock fails.
+export fn now() -> u64 {
+  let time = stack([0i64, 0])
+  let status = c_clock_gettime(clock = clock_boottime, time = address(time))
+  return clock_reading(status, time[0], time[1]) else fault("clock_gettime failed for CLOCK_BOOTTIME")
+}
+
+/// Nanoseconds since 1970 UTC, clamped to the u64 range. Faults if the clock fails.
 export fn unix_nanoseconds() -> u64 {
   let time = stack([0i64, 0])
-  c_clock_gettime(clock = clock_realtime, time = address(time))
-  return sat(sat(u64(max(time[0], 0)) * second_ns) + u64(clamp(time[1], 0, second_ns - 1)))
+  let status = c_clock_gettime(clock = clock_realtime, time = address(time))
+  return clock_reading(status, time[0], time[1]) else fault("clock_gettime failed for CLOCK_REALTIME")
 }

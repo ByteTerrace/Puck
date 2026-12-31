@@ -13,7 +13,7 @@ fn e(x: fixed64) -> fixed64 { return rotl(x, 3) }
 fn f(x: float32) -> float32 { return rotl(x, 3) }
 // A `wrap` whose place says no type keeps the one that it has.
 // says T001 "not `i32`"
-fn g(x: i32) -> u32 { return rotl(wrap(x), 7) >> 9 }
+fn g(x: i32) -> u32 { return rotl(wrap(x + 1), 7) >> 9 }
 // says T001 "not `u32` and `u8`" "`rotl` takes two `u32` or two `u64`, not `u32` and `u8`"
 fn h(x: u32, n: u8) -> u32 { return rotl(x, n) }
 // says T001 "not `u64` and `i32`" "`rotr` takes two `u32` or two `u64`, not `u64` and `i32`"

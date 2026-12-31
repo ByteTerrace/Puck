@@ -188,6 +188,8 @@ export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, 
         [" src/host/", Systems.name_of(system), "/* src/system/", Systems.name_of(system), "/stops.puck"],
       )
   Systems.paths(&m, home, m.room.joined([beside, more]), &to)
+  // And the module of `src/system` that the host of a page imports.
+  if system == .web { Checkouts.add_services(&m, system, &to) }
   return true
 }
 
@@ -204,7 +206,6 @@ positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.Syste
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
     windows = system == .windows,
-    polishes = true,
     crew = Commands.deep_crew(&m),
   ))
   h.counts_rows = m.tells_memory

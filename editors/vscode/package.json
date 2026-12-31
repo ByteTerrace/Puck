@@ -1,0 +1,113 @@
+{
+  "name": "vscode-puck",
+  "displayName": "Puck",
+  "description": "Live errors, fixes, completion, hover, rename, formatting and tests for Puck, by the compiler itself.",
+  "version": "2.0.0",
+  "publisher": "ByteTerrace",
+  "license": "Apache-2.0",
+  "icon": "icon.png",
+  "repository": { "type": "git", "url": "https://github.com/ByteTerrace/Puck.git", "directory": "editors/vscode" },
+  "keywords": ["puck", "world", "engine", "simulation", "game"],
+  "categories": ["Programming Languages", "Snippets", "Formatters", "Testing"],
+  "engines": { "vscode": "^1.91.0" },
+  "extensionKind": ["workspace"],
+  "activationEvents": ["workspaceContains:**/*.puck"],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only colouring works before you trust the folder, since the compiler of a checkout is a program in it."
+    },
+    "virtualWorkspaces": { "supported": "limited", "description": "Only colouring works without files on a disk." }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "puck", "aliases": ["Puck", "puck"], "extensions": [".puck"], "configuration": "./language-configuration.json", "icon": { "light": "./icon.png", "dark": "./icon.png" } }
+    ],
+    "grammars": [{ "language": "puck", "scopeName": "source.puck", "path": "./syntaxes/puck.tmLanguage.json" }],
+    "snippets": [{ "language": "puck", "path": "./snippets/puck.json" }],
+    "semanticTokenScopes": [
+      {
+        "language": "puck",
+        "scopes": {
+          "namespace": ["entity.name.namespace.puck"],
+          "type": ["entity.name.type.puck"],
+          "function": ["entity.name.function.call.puck"],
+          "function.declaration": ["entity.name.function.puck"],
+          "variable": ["variable.other.readwrite.puck"],
+          "variable.readonly": ["variable.other.constant.puck"],
+          "parameter": ["variable.parameter.puck"],
+          "property": ["variable.object.property.puck"],
+          "enumMember": ["constant.other.enum.puck"]
+        }
+      }
+    ],
+    "commands": [
+      { "command": "puck.restartLanguageServer", "title": "Restart Language Server", "category": "Puck" },
+      { "command": "puck.tryAtCursor", "title": "Try the Block at the Cursor", "category": "Puck", "enablement": "editorLangId == puck" }
+    ],
+    "keybindings": [
+      { "command": "puck.tryAtCursor", "key": "ctrl+alt+enter", "mac": "cmd+alt+enter", "when": "editorTextFocus && editorLangId == puck" }
+    ],
+    "menus": {
+      "editor/context": [{ "command": "puck.tryAtCursor", "when": "editorLangId == puck", "group": "navigation@9" }],
+      "commandPalette": [{ "command": "puck.tryAtCursor", "when": "editorLangId == puck" }]
+    },
+    "configurationDefaults": {
+      "[puck]": {
+        "editor.detectIndentation": false,
+        "editor.insertSpaces": true,
+        "editor.tabSize": 2,
+        "editor.formatOnSave": true,
+        "editor.semanticHighlighting.enabled": true,
+        "editor.wordBasedSuggestions": "off",
+        "files.eol": "\n"
+      }
+    },
+    "configuration": {
+      "title": "Puck",
+      "properties": {
+        "puck.server.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "The `puckc` that answers. Left empty, it is the one in `bootstrap/seed` of the checkout that is open if that one can, and otherwise the one that comes with the extension."
+        },
+        "puck.programs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "What is checked together, as `puckc check` takes it: each entry has paths with blanks between, such as `worlds/slice`. A file that none of them has is checked with its folder."
+        },
+        "puck.tryOnSave": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Try the `example` and `property` blocks of a file whenever you save it."
+        },
+        "puck.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "scope": "window",
+          "description": "Write the messages between VS Code and puckc to the output."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild extension.js --bundle --platform=node --target=node20 --minify --external:vscode --outfile=dist/extension.js",
+    "server": "node server.mjs",
+    "package": "vsce package --no-dependencies --out puck.vsix",
+    "test": "node --test test/*.test.js",
+    "vscode:prepublish": "npm run build"
+  },
+  "dependencies": { "vscode-languageclient": "12.0.0" },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
+  }
+}

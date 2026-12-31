@@ -178,7 +178,7 @@ positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], response:
 positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let response = stack(HttpRequests.Response)
   let reads = stack(Storage.Link(may = .read, seconds = 600))
-  let link = Secrets.reveal(Storage.link(&j, &box, "a b/ü + 100% & 'more'.txt", &reads))
+  let link = Secrets.disclosed(Storage.link(&j, &box, "a b/ü + 100% & 'more'.txt", &reads))
   let is_read = link != "" and fetch(&j, "GET", link, "", &response)
   TrialRuns.works(&r, &j, "a link lets anybody read", is_read and response.status == 200 and response.body == names[2])
   let _ = fetch(&j, "DELETE", link, "", &response)
@@ -192,13 +192,13 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   TrialRuns.hold(&r, "nor for another name", link != "" and response.status == 403, "")
   let writes = stack(Storage.Link(may = .write, seconds = 600))
-  let up = Secrets.reveal(Storage.link(&j, &box, "by-link", &writes))
+  let up = Secrets.disclosed(Storage.link(&j, &box, "by-link", &writes))
   let is_written = up != "" and fetch(&j, "PUT", up, "written by link", &response) and response.status < 300
   let to: &[u8] = j.room.zeros(64)
   let count = Storage.get(&j, &box, "by-link", 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else 0
   TrialRuns.works(&r, &j, "a link lets anybody write", is_written and is_text(to, count, "written by link"))
   let short = stack(Storage.Link(may = .read, seconds = 60))
-  let soon = Secrets.reveal(Storage.link(&j, &box, "plain", &short))
+  let soon = Secrets.disclosed(Storage.link(&j, &box, "plain", &short))
   TrialRuns.step(&r, &j, 120)
   let _ = fetch(&j, "GET", soon, "", &response)
   TrialRuns.hold(&r, "a link ends when it said", soon != "" and response.status == 403, "")

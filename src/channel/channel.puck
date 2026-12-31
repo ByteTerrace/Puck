@@ -1,6 +1,9 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
 raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Children, CodeSigning, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Processes, Program, Publishing, ReachableSaves, Release, Services, Serving, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
+import Arenas
+import Blueprints
 import ChannelDownloads
+import CodeTables
 import Console
 import ContentStore
 import Environment
@@ -13,6 +16,7 @@ import Migrations
 import P384
 import Papers
 import Paths
+import Pens
 import Plans
 import Processors
 import Program
@@ -25,6 +29,7 @@ import Serving
 import Sha256
 import CodeSigning
 import StorePaths
+import Supplies
 import SystemErrors
 import Texts
 import Views
@@ -397,11 +402,11 @@ positional fn product(m: &Program.Program, folder: [u8], name: [u8]) -> [u8]? {
 }
 
 // Puts the digest [name] for [who] behind [to] unless it is there, or it is empty or zero.
-positional fn need(m: &Program.Program, to: &Lists.List(Needed), who: [u8], name: [u8]) {
+positional fn need(room: &Supplies.Supply, to: &Lists.List(Needed), who: [u8], name: [u8]) {
   if length(name) != 32 or all(for b in name { b == 0 }) { return }
-  let digits = m.room.hex(name)
+  let digits = room.hex(name)
   if any(for one in to.used() { one.who == who and one.name == digits }) { return }
-  m.room.push(&to, Needed(who = who, name = digits))
+  room.push(&to, Needed(who = who, name = digits))
 }
 
 // Whom a layout is for. Nothing else is for all processors.
@@ -424,8 +429,26 @@ positional fn is_canonical(m: &Program.Program, name: [u8], bytes: [u8]) -> bool
   return fault == .none
 }
 
+// Where a frame program says how many passes it has, where the first begins, and the bytes of one (`spec/frame.md` §4).
+const frame_passes: u64 = 12
 const frame_head: u64 = 32
 const frame_pass: u64 = 84
+
+// The kinds of card that draw the worlds of a node. A processor has two: a card by Vulkan, and the card that draws on
+// the processors, whose stages are machine code. A page has its own.
+const web_targets: [FramePrograms.Target] = [.web]
+const native_targets: [FramePrograms.Target] = [.vulkan, .processor]
+
+positional fn targets_of(who: [u8]) -> [FramePrograms.Target] {
+  return if who == "web" then web_targets else native_targets
+}
+
+// Without the second one a machine with no card would have no program.
+example {
+  length(targets_of("x86-64")) == 2 and (targets_of("x86-64")[1] else .web) == .processor
+  (targets_of("arm64")[1] else .web) == .processor
+  length(targets_of("web")) == 1 and (targets_of("web")[0] else .vulkan) == .web
+}
 
 // Something that a release has to have: whom it is for, and its digest as text.
 struct Needed { who: [u8] name: [u8] }
@@ -471,21 +494,8 @@ positional fn collect_for(
 ) -> bool {
   let p = stack(Plans.Plan)
   let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
-  let target = if who == "web" then FramePrograms.Target.web else .vulkan
-  let why = p.open(
-    name = name,
-    bytes = bytes,
-    table = table,
-    memory = address(memory),
-    processor = Processors.named(who),
-    target = u32(target),
-  )
-  if why != .none {
-    let w = stack(Texts.Writer(to = stack([u8; why_room])))
-    Refusals.explain(w = &w, why = why)
-    let _ = refuse(w.shortened(), "", "")
-    return false
-  }
+  let targets = targets_of(who)
+  if not opens(&p, name, bytes, table, address(memory), who, targets[0] else .vulkan) { return false }
   let programs = stack(Readers.Reader)
   programs.open(p.programs)
   for _ in 0..p.program_count {
@@ -495,36 +505,172 @@ positional fn collect_for(
     }
   }
   for one in p.codes {
-    need(&m, &to, who, one.image)
-    need(&m, &to, who, one.upper)
+    need(&m.room, &to, who, one.image)
+    need(&m.room, &to, who, one.upper)
   }
-  for one in p.blocks { need(&m, &to, for_all, one.layout.name) }
-  for one in p.seats { need(&m, &to, for_all, one.layout.name) }
-  for one in p.ports { need(&m, &to, for_all, one.layout.name) }
-  for one in p.exports { need(&m, &to, for_all, one.layout) }
+  for one in p.blocks { need(&m.room, &to, for_all, one.layout.name) }
+  for one in p.seats { need(&m.room, &to, for_all, one.layout.name) }
+  for one in p.ports { need(&m.room, &to, for_all, one.layout.name) }
+  for one in p.exports { need(&m.room, &to, for_all, one.layout) }
   for one in p.asks {
-    need(&m, &to, for_all, one.question.name)
-    need(&m, &to, for_all, one.answer.name)
+    need(&m.room, &to, for_all, one.question.name)
+    need(&m.room, &to, for_all, one.answer.name)
   }
   for one in p.answers {
-    need(&m, &to, for_all, one.question.name)
-    need(&m, &to, for_all, one.answer.name)
+    need(&m.room, &to, for_all, one.question.name)
+    need(&m.room, &to, for_all, one.answer.name)
   }
-  if length(p.frame) != 32 { return true }
-  need(&m, &to, who, p.frame)
-  let frame = product(&m, folder, m.room.hex(p.frame)) else { return false }
-  if (frame[0..8] else "") != "PUCKFRM\u{4}" {
-    let _ = refuse("FRM05 the plan of `", p.family, "` has a frame program of another version")
-    return false
-  }
-  var next = frame_head
-  while next < length(frame) bound 16 {
-    let pass = frame[next..next + frame_pass] else { break }
-    need(&m, &to, who, pass[0..32])
-    need(&m, &to, who, pass[32..64])
-    next += frame_pass
+  for target in targets {
+    if not opens(&p, name, bytes, table, address(memory), who, target) { return false }
+    if not collect_frame(&m, folder, p.family, who, p.frame, &to) { return false }
   }
   return true
+}
+
+// Opens the plan [bytes] with its code table [table] for [who] as [p], with the frame program for [target]. Returns
+// false once it said why the plan cannot be released.
+positional fn opens(
+  p: &Plans.Plan,
+  name: [u8],
+  bytes: [u8],
+  table: [u8],
+  memory: ptr,
+  who: [u8],
+  target: FramePrograms.Target,
+) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; why_room])))
+  if opened(&p, name, bytes, table, memory, who, target, &w) { return true }
+  let _ = refuse(w.shortened(), "", "")
+  return false
+}
+
+// The same, writing why not to [w].
+positional fn opened(
+  p: &Plans.Plan,
+  name: [u8],
+  bytes: [u8],
+  table: [u8],
+  memory: ptr,
+  who: [u8],
+  target: FramePrograms.Target,
+  w: &Texts.Writer,
+) -> bool {
+  let why = p.open(
+    name = name,
+    bytes = bytes,
+    table = table,
+    memory = memory,
+    processor = Processors.named(who),
+    target = u32(target),
+  )
+  if why == .none { return true }
+  Refusals.explain(w = &w, why = why)
+  if target == .processor { w.write(" (the frame program for the processors)") }
+  return false
+}
+
+// A plan that draws, with a code table that names the program of shaders alone: it opens for a card by Vulkan, and the
+// release is refused for the processors, by name, also behind that.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let name = "thirty-two bytes, as a digest is"
+  let plan = stack(Blueprints.Plan)
+  plan.kind = .world
+  plan.family = "yard"
+  plan.rate = 60
+  // A world has no entry, and the state of the world as its first block, which no step runs.
+  plan.arena = 64
+  plan.entry = greatest(u32)
+  plan.run = greatest(u32)
+  plan.source = name
+  plan.picture = name
+  let blocks = stack([Blueprints.Block(key = "_world", layout = name, offset = 0, bytes = 0, tick = greatest(u32))])
+  plan.blocks = blocks
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  if not Blueprints.pass(&p, &plan) { return false }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = p.text.used(), out = digest)
+  let frames = stack([CodeTables.Made(target = 1, name = name)])
+  let table = stack(CodeTables.Table)
+  table.processor = .x86_64
+  table.plan = digest
+  let code_of = stack([CodeTables.none])
+  table.blocks = code_of
+  table.frames = frames
+  let q = stack(Pens.Pen)
+  q.write(&arena.source)
+  if not CodeTables.pass(&q, &table) { return false }
+  let open = stack(Plans.Plan)
+  let memory = stack([u64; 1024])
+  let why = stack(Texts.Writer(to = stack([u8; why_room])))
+  opened(&open, digest, p.text.used(), q.text.used(), address(memory), "x86-64", .vulkan, &why)
+  not opened(&open, digest, p.text.used(), q.text.used(), address(memory), "x86-64", .processor, &why)
+  Texts.find(text = why.shortened(), part = "(the frame program for the processors)") != none
+}
+
+// Puts the frame program [name] of the world [family] behind [to], if there is one, with what it names.
+positional fn collect_frame(
+  m: &Program.Program,
+  folder: [u8],
+  family: [u8],
+  who: [u8],
+  name: [u8],
+  to: &Lists.List(Needed),
+) -> bool {
+  if length(name) != 32 { return true }
+  need(&m.room, &to, who, name)
+  let frame = product(&m, folder, m.room.hex(name)) else { return false }
+  if (frame[0..8] else "") != "PUCKFRM\u{4}" {
+    let _ = refuse("FRM05 the plan of `", family, "` has a frame program of another version")
+    return false
+  }
+  need_frame(&m.room, frame, who, &to)
+  return true
+}
+
+// Puts what the frame program [frame] names behind [to]: the two digests of each pass, which are its shaders, and of a
+// program whose stages are machine code the images of each row of its code table too.
+positional fn need_frame(room: &Supplies.Supply, frame: [u8], who: [u8], to: &Lists.List(Needed)) {
+  // Behind the passes a program for the processors has more, so the number of passes says where they end.
+  let passes = min(load(u32, frame[frame_passes..]) else 0, FramePrograms.most_passes)
+  for k in 0..passes {
+    let at = frame_head + u64(k) * frame_pass
+    let pass = frame[at..at + frame_pass] else { break }
+    need(&room, &to, who, pass[0..32])
+    need(&room, &to, who, pass[32..64])
+  }
+  // Each of two rows for a pass has at most an image for each of two levels.
+  for nth in 0..4 * FramePrograms.most_passes {
+    let image = FramePrograms.image_at(program = address(frame), length = length(frame), nth = nth)
+    if image == null { break }
+    need(&room, &to, who, view_from_pointer([u8], image, 32))
+  }
+}
+
+// A program for the processors with one kernel: the image in the row of its code table goes into the release, beside
+// its shaders.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let bytes = stack([u8; 256])
+  let at = address(bytes)
+  store(u32, at + frame_passes, 1)
+  store(u32, at + 8, u32(FramePrograms.Target.processor))
+  bytes[frame_head] = 1
+  // Behind the pass: the processor, its outputs, one row, one image of one level, and no imports.
+  let rows = frame_head + frame_pass + 12
+  store(u32, at + rows, 1)
+  store(u32, at + rows + 4, 1)
+  store(u32, at + rows + 8, 1)
+  bytes[rows + 12] = 2
+  let to = stack(Lists.List(Needed))
+  need_frame(&room, bytes[0..rows + 48], "x86-64", &to)
+  let found = to.used()
+  length(found) == 2 and ((found[1] else Needed(who = "", name = "")).name[0..2] else "") == "02"
 }
 
 // Whether each processor that one of the worlds has code for can run all of them. Else a world would be there for some

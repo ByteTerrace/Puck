@@ -2,6 +2,7 @@
 /// often a loop was proved to turn is noted in it, of which the count of calls is made ([Cycles]).
 ///
 /// Each function and each code of a constant is walked once, one after the other: a walk per function of the module.
+/// Who asks later what the numbers of one are has it walked again ([knows]).
 ///
 /// The walk takes the code, the function, the heads, the types and whether the module is raw, and the results that are
 /// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
@@ -10,7 +11,9 @@ raw module Establishing
 import Traces
 import BuildCaches
 import Core
+import Crews
 import Proven
+import Memory
 import Modules
 import Os
 import Overruns
@@ -88,16 +91,19 @@ export positional fn constants(p: &Provers, c: &Writing.Writer) {
 }
 
 /// Proves what the bodies of the functions ask, all but the tests. What the store [cache] has of a function, under the
-/// stamp [of] of its module, is not proved again, and what is new goes there ([Recalling]).
+/// stamp [of] of its module, is not proved again, and what is new goes there ([Recalling]). Returns `false` if somebody
+/// ended the work of [crew] ([Crews.goes_on]). Then some are not proved, and nothing else says which.
 export positional fn bodies(
   p: &Provers,
   c: &Writing.Writer,
   cache: &[BuildCaches.Cache],
   of: [u8],
   turn: Recalling.Turn,
-) {
+  crew: Crews.Crew,
+) -> bool {
   let keys = stack(Recalling.Keys)
   for k in 0..c.s.m.functions.count {
+    if not Crews.goes_on(crew) { return false }
     let name = key_of(&c, &keys, cache, of, k)
     if recalls(&c, cache, name, k, turn) { continue }
     let told = c.s.book.mistakes.count
@@ -110,6 +116,7 @@ export positional fn bodies(
       Recalling.give_up(turn)
     }
   }
+  return true
 }
 
 /// Whether the function [at] is one whose body gets proved.
@@ -158,9 +165,13 @@ export positional fn recalls(
   return false
 }
 
-/// The same for the tests, which are read when all modules are.
-export positional fn tests(p: &Provers, c: &Writing.Writer) {
-  for k in 0..c.s.m.functions.count { function(&p, &c, k, true) }
+/// Proves what the tests ask, which are read when all modules are. Returns `false` as [bodies] does.
+export positional fn tests(p: &Provers, c: &Writing.Writer, crew: Crews.Crew) -> bool {
+  for k in 0..c.s.m.functions.count {
+    if not Crews.goes_on(crew) { return false }
+    function(&p, &c, k, true)
+  }
+  return true
 }
 
 // The others of the module of [c], each with its constants and their numbers and with nothing else, so that no walk can
@@ -197,16 +208,35 @@ positional fn bare(p: &Provers, c: &Writing.Writer) -> &[Modules.Shown] {
 }
 
 // Has the walk of the body [body] of the function [at] learn nothing from a choice by a secret. Only a function with a
-// choice is asked for its secrets.
-positional fn veils(c: &Writing.Writer, body: &Core.Body, at: u32) {
+// choice is asked for its secrets. What it writes comes from [from], and `false` says that this had not enough.
+positional fn veils(c: &Writing.Writer, body: &Core.Body, at: u32, from: &Memory.Source) -> bool {
   if at == nowhere or not any(for step in body.steps { step.op == .branch and step.flags & .choice != .none }) {
-    return
+    return true
   }
-  let types = &c.s.desk.types[0] else { return }
+  let types = &c.s.desk.types[0] else { return false }
   let secrets = stack(Secrecies.Secrecies)
-  if not secrets.work(&types, &c.s.m, at, &body, [], &c.work.from) or not secrets.veil(&body, &c.work.from) {
-    c.work.mark_short()
-  }
+  return secrets.work(&types, &c.s.m, at, &body, [], &from) and secrets.veil(&body, &from)
+}
+
+/// Walks the function [at] once more, for who asks between which numbers its values lie once its module is read. Tells
+/// nothing and changes nothing of the module. [body] gets its code and [facts] what holds there. Both lie in memory of
+/// [p] and [from] until the next walk. Returns `false` where there is no code or not enough memory. A function that
+/// lacks a part of its code ([Modules.Function.is_wrong]) has false numbers in its place, so nobody may ask about one.
+export positional fn knows(
+  p: &Provers,
+  c: &Writing.Writer,
+  at: u32,
+  from: &Memory.Source,
+  body: &Core.Body,
+  facts: &Proven.Facts,
+) -> bool {
+  let f = c.s.m.functions.get(at) else { return false }
+  if not p.is_open or f.is_wrong or f.code.steps.count == 0 { return false }
+  if not c.s.m.core.show(f.code, &body) { return false }
+  if length(p.shows) == 0 { p.shows = bare(&p, &c) }
+  if not veils(&c, &body, at, &from) { return false }
+  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
+  return facts.is_whole
 }
 
 // Walks the code [code] of the function [f], which has the number [at], tells what is not proved, and notes in each
@@ -225,7 +255,7 @@ positional fn walk(
   if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return }
   let facts = stack(Proven.Facts)
   if length(p.shows) == 0 { p.shows = bare(&p, &c) }
-  veils(&c, &body, at)
+  if not veils(&c, &body, at, &c.work.from) { c.work.mark_short() }
   p.proof.is_checked = c.checks_trials
   Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
   if Prover.took_difference(&p.proof) { differed(&c, f.name) }

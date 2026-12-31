@@ -1,0 +1,20 @@
+/// A whole number goes where a `unit64` is due if its range fits, which is that from -2 up to below 2.
+module Result
+// says R001 placeholder
+fn f(b: u32) -> unit64 { return b }
+module JustPast
+// says R001 placeholder
+fn f(b: u32 in 0..=2) -> unit64 { return b }
+module Argument
+fn g(x: unit64) -> unit64 { return x }
+// says R001 placeholder
+fn f(b: i8) -> unit64 { return g(x = b) }
+module Member
+struct Turn { by: unit64 }
+// says R001 placeholder
+fn f(b: u16) -> Turn { return Turn(by = b) }
+module Lanes
+// says R001 placeholder
+fn f(b: u32x2) -> unit64x2 { return b }
+module Fits
+fn f(b: i32 in -2..=1) -> unit64 { return b }

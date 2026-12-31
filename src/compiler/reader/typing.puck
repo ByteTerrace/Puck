@@ -1277,9 +1277,19 @@ export positional fn counted(s: &Subjects.Subject, node: u32, most: u32) -> u32 
   return 0
 }
 
+/// Whether the constant type [type] has numbers between its whole ones, as `fixed64` has: no count is of such a type,
+/// also where it has no part. One of 0 is of no type.
+export positional fn has_parts(s: &Subjects.Subject, type: u32) -> bool {
+  return type != 0 and not s.row(type).is.kind.is_integer()
+}
+
 positional fn of_constant(s: &Subjects.Subject, node: u32, most: u32) -> u32 {
   let made = constant(&s, node, .u32) else Constant(is_broken = false)
   if made.is_broken { return 0 }
+  if made.is_there and has_parts(&s, made.type) {
+    s.tell(.T001, node, "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0", "", "")
+    return 0
+  }
   let r = &s.m.exacts
   let end = r.end(made.number)
   if made.is_there and r.is_whole(made.number) and end.near() >= 1 and end.near() <= most {
@@ -1418,7 +1428,8 @@ positional fn amount_by(
     let made = constant(&s, inner, .u32) else { return 0 }
     let r = &s.m.exacts
     let end = r.end(made.number)
-    if not made.is_there or not r.is_whole(made.number) or end.near() < 0 or end.near() > greatest(u32) { return 0 }
+    let is_count = made.is_there and not has_parts(&s, made.type) and r.is_whole(made.number)
+    if not is_count or end.near() < 0 or end.near() > greatest(u32) { return 0 }
     return Amounts.number(&s.desk, clamp(end.near(), 0, greatest(u32)))
   }
   let own = open_number(&s, inner)
@@ -1609,8 +1620,9 @@ positional fn operated(s: &Subjects.Subject, node: u32, a: Constant, b: Constant
       return Constant(is_broken = true)
     }
     let made = r.divide(a.number, b.number)
-    // A quotient of whole numbers is one.
-    return Constant(number = if both_whole then r.toward_zero(made) else made, type = type, is_there = true)
+    // A quotient of whole numbers is one, but not where their type has parts of one: `fixed64(5) / 2` is 2.5.
+    let is_cut = both_whole and not has_parts(&s, type)
+    return Constant(number = if is_cut then r.toward_zero(made) else made, type = type, is_there = true)
   }
   if not both_whole { return none }
   var made = Bounds.number(op, r.end(a.number), r.end(b.number)) else { return none }
@@ -1713,8 +1725,12 @@ positional fn called(
   if name == "bits" or name == "least" or name == "greatest" {
     let type = type_in(&s, one)
     let is = s.row(type).is
+    if name != "bits" { if let told_of = without_bounds(&s, one, name, type) { return told_of } }
     if is.form != .plain { return none }
     if name == "bits" { return Constant(number = r.whole(is.kind.width()), is_there = true) }
+    // A `float32` has its ends as a value of the code. As a whole number one of them would be refused where a
+    // `float32` is due (`begins_end`).
+    if is.kind == .float32 { return none }
     let limits = s.limits(type)
     let end = r.of(if name == "least" then limits.low else limits.high)
     let number = if is.kind.is_fixed() then r.divide(end, r.of(Edges.power(is.kind.fraction()))) else end
@@ -1755,6 +1771,51 @@ positional fn called(
     if best.type == 0 { best.type = other.type }
   }
   return best
+}
+
+// Only a single integer, fixed-point number or `float32` has a least and a greatest value: a `bool`, an address and a
+// vector have none, nor has a type that is made of others, nor `float16` and `snorm16`. Tells that of [type], which
+// [node] writes for the function [name], and gives the broken constant; else gives `none`, also for what says no
+// type or one that is left open, which whoever asks tells.
+positional fn without_bounds(s: &Subjects.Subject, node: u32, name: [u8], type: u32) -> Constant? {
+  let is = s.row(type).is
+  match is.form {
+    none, special, open, exact, measure { return none }
+    else { }
+  }
+  if not s.is_known(type) { return none }
+  let has_ends = is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .float32)
+  if has_ends and is.lanes == 1 { return none }
+  let shown = told(&s, type)
+  if is.form == .plain and is.kind == .bool {
+    s.tell(.T006, node, "`{a}` is no number type, so it has no bounds\nhelp: Write `true` or `false`.", shown, "")
+  } else if is.form == .plain and (is.kind == .float16 or is.kind == .snorm16) {
+    s.tell(
+      .T006,
+      node,
+      "`{a}` only stores numbers, and has no bounds\nhelp: Ask the type you compute in, as `{b}(fixed64)`.",
+      shown,
+      name,
+    )
+  } else if has_ends {
+    let lane = s.kept.joined([name, "(", is.kind.name(), ")"])
+    s.tell(
+      .T006,
+      node,
+      "`{a}` is no number type, so it has no bounds\nhelp: Write the bound of a lane, `{b}`.",
+      shown,
+      lane,
+    )
+  } else {
+    s.tell(
+      .T006,
+      node,
+      "`{a}` is no number type, so it has no bounds\nhelp: Give a number type, as in `{b}(u32)`.",
+      shown,
+      name,
+    )
+  }
+  return Constant(is_broken = true)
 }
 
 /// The type that the argument [node] is, as `T` in `bits(T)`, or 0 if it is none.

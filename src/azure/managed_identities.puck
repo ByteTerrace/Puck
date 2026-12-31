@@ -10,18 +10,22 @@
 raw module ManagedIdentities
 import Admissions
 import Credentials
+import Dates
+import Decimals
 import Durations
 import Http
 import HttpMessages
 import HttpRequests
 import Instants
 import Jobs
+import Json
 import JsonTrees
 import Lists
 import Secrets
 import Surroundings
 import Texts
 import TimeTexts
+import TimesOfDay
 import Trusted
 import Urls
 
@@ -231,14 +235,177 @@ positional fn send_request(
   return HttpRequests.send(&j, &request, &response)
 }
 
-// When the token of the answer [d] ends. The endpoints say it as seconds since 1970, as text or as how long it holds, and
-// one that says nothing gives a token that is over now.
-positional fn end_of(j: &Jobs.Job, d: &JsonTrees.Tree) -> Instants.Instant {
-  if let seconds = d.amount_of("expires_on") {
-    if seconds > 0 and seconds <= Instants.last_unix { return Instants.from_unix(i64(seconds)) }
+// Reads a nonnegative whole or plain fractional count of seconds, validating all digits behind any point.
+positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32) -> u64? {
+  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  let number = Decimals.read(text, 0)
+  if number.end == 0 or number.end != length(text) or number.is_negative { return none }
+  if let whole = Json.whole(Json.look(text)) {
+    let seconds: u64 = whole else { return none }
+    return seconds
   }
-  if let at = TimeTexts.read_rfc3339(text = d.text_of("expires_on")) { return at }
-  return j.in_seconds(d.amount_of("expires_in") else 0)
+  if any(for c in text { c == 'e' or c == 'E' }) { return none }
+  return Texts.parse_u64(text = Texts.nth_part(text, '.', 0))
+}
+
+// Parses a 1-to-4-digit field whose length lies in [least] through [most].
+positional fn msi_digits(field: [u8], least: u64, most: u64) -> u32 in 0..=9999? {
+  if length(field) < least or length(field) > most { return none }
+  let wide = Texts.parse_digits(text = field) else { return none }
+  let value: u32 in 0..=9999 = wide else { return none }
+  return value
+}
+
+// Reads the US date-time strings returned by MSI api-version 2017-09-01:
+// `MM/dd/yyyy HH:mm:ss ±hh:mm` (Linux) and `M/d/yyyy h:mm:ss AM/PM ±hh:mm` (Windows).
+positional fn read_msi_date(text: [u8]) -> Instants.Instant? {
+  let r = stack(Texts.Cursor(rest = text))
+  let month_n = msi_digits(r.read_until('/') else "", 1, 2) else { return none }
+  let day_n = msi_digits(r.read_until('/') else "", 1, 2) else { return none }
+  let year_n = msi_digits(r.read_until(' ') else "", 4, 4) else { return none }
+  let year: u32 in 1..=9999 = year_n else { return none }
+  let month: u32 in 1..=12 = month_n else { return none }
+  let day: u32 in 1..=31 = day_n else { return none }
+  let date = Dates.date(year = year, month = month, day = day) else { return none }
+  let hour_n = msi_digits(r.read_until(':') else "", 1, 2) else { return none }
+  let minute_n = msi_digits(r.read_until(':') else "", 2, 2) else { return none }
+  let second_n = msi_digits(r.read_until(' ') else "", 2, 2) else { return none }
+  let minute: u32 in 0..60 = minute_n else { return none }
+  let second: u32 in 0..60 = second_n else { return none }
+  var hour24: u32 = hour_n
+  if r.consume_prefix("AM ") {
+    if hour_n < 1 or hour_n > 12 { return none }
+    hour24 = if hour_n == 12 then 0 else hour_n
+  } else if r.consume_prefix("PM ") {
+    if hour_n < 1 or hour_n > 12 { return none }
+    hour24 = if hour_n == 12 then 12 else hour_n + 12
+  }
+  let hour: u32 in 0..24 = hour24 else { return none }
+  let local = Instants.at_utc(
+    date,
+    TimesOfDay.time_of_day(hour = hour, minute = minute, second = second, nanosecond = 0),
+  )
+  let zone = r.rest
+  if zone == "Z" or zone == "z" { return local }
+  if length(zone) != 6 or zone[3] != ':' { return none }
+  let sign = zone[0]
+  if sign != '+' and sign != '-' { return none }
+  let oh = msi_digits(zone[1..3], 2, 2) else { return none }
+  let om = msi_digits(zone[4..6], 2, 2) else { return none }
+  if oh > 23 or om > 59 { return none }
+  let off = Durations.minutes(oh * 60 + om)
+  return if sign == '+' then local.minus(off) else local.plus(off)
+}
+
+example {
+  read_msi_date("06/20/2019 02:57:58 +00:00") == TimeTexts.read_rfc3339(text = "2019-06-20T02:57:58Z")
+  read_msi_date("10/5/2017 2:27:54 AM +00:00") == TimeTexts.read_rfc3339(text = "2017-10-05T02:27:54Z")
+  read_msi_date("1/16/2020 12:00:00 AM +00:00") == TimeTexts.read_rfc3339(text = "2020-01-16T00:00:00Z")
+  read_msi_date("1/16/2020 12:00:00 PM +00:00") == TimeTexts.read_rfc3339(text = "2020-01-16T12:00:00Z")
+  read_msi_date("12/31/2019 11:59:59 PM -05:00") == TimeTexts.read_rfc3339(text = "2020-01-01T04:59:59Z")
+  read_msi_date("01/01/2020 00:30:00 +01:00") == TimeTexts.read_rfc3339(text = "2019-12-31T23:30:00Z")
+  for bad in stack([
+    "",
+    "06/20/2019 02:57:58",
+    "06/20/2019 02:57:58 +00:00 ",
+    "10/5/2017 0:27:54 AM +00:00",
+    "10/5/2017 13:27:54 PM +00:00",
+    "02/29/2019 00:00:00 +00:00",
+    "01/01/0001 00:00:00 +00:01",
+    "12/31/9999 23:59:59 -00:01",
+  ]) { read_msi_date(bad) == none }
+}
+
+// A Unix second, RFC 3339 timestamp or MSI 2017-09-01 date takes precedence. Fall back to a relative
+// lifetime for an unrecognized date, but never for a number outside the calendar.
+positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Instant? {
+  let field = d.member(0, "expires_on")
+  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  // Json.whole reads a prefix. A year at the front of a date is not a Unix second.
+  let number = Decimals.read(text, 0)
+  if number.end != 0 and number.end == length(text) {
+    if let whole = Json.whole(Json.look(text)) {
+      let seconds: i64 in Instants.first_unix..=Instants.last_unix = whole else { return none }
+      return Instants.from_unix(seconds)
+    }
+    let seconds = read_nonnegative_seconds(&d, field) else { return none }
+    if seconds > Instants.last_unix { return none }
+    return Instants.from_unix(i64(seconds))
+  }
+  if let at = TimeTexts.read_rfc3339(text = text) { return at }
+  if let at = read_msi_date(text) { return at }
+  let life = read_nonnegative_seconds(&d, d.member(0, "expires_in")) else { return none }
+  return now.plus_seconds(life)
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_on\":0,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.from_unix(0)
+  d.read_from("{\"expires_in\":\"300\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(400) and end_of(&d, Instants.last) == none
+  d.read_from("{\"expires_on\":\"1970-01-01T00:00:01Z\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(1)
+  d.read_from("{}", &j.room) and end_of(&d, now) == none
+  d.read_from("{\"expires_on\":253402300800}", &j.room) and end_of(&d, now) == none
+  not j.room.short
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_on\":-1,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.from_unix(-1)
+  d.read_from("{\"expires_on\":\"-62135596800\",\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.first
+  d.read_from("{\"expires_on\":18446744073709551616,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == none
+  d.read_from("{\"expires_on\":1.5e2,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.from_unix(150)
+  d.read_from("{\"expires_on\":\"200.5\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(200)
+  d.read_from("{\"expires_in\":3.6e3}", &j.room)
+  end_of(&d, now) == Instants.from_unix(3700)
+  d.read_from("{\"expires_in\":3600e0}", &j.room)
+  end_of(&d, now) == Instants.from_unix(3700)
+  d.read_from("{\"expires_in\":\"300.5\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(400)
+  d.read_from("{\"expires_in\":\"300.bad\"}", &j.room) and end_of(&d, now) == none
+  d.read_from("{\"expires_in\":1.5e-1}", &j.room) and end_of(&d, now) == none
+  not j.room.short
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_on\":\"10/5/2017 2:27:54 AM +00:00\"}", &j.room)
+  end_of(&d, now) == TimeTexts.read_rfc3339(text = "2017-10-05T02:27:54Z")
+  d.read_from("{\"expires_on\":\"06/20/2019 02:57:58 +00:00\"}", &j.room)
+  end_of(&d, now) == TimeTexts.read_rfc3339(text = "2019-06-20T02:57:58Z")
+  not j.room.short
+}
+
+positional fn refresh_time(now: Instants.Instant, expires: Instants.Instant) -> Instants.Instant? {
+  let threshold = now.plus(half_life) else { return none }
+  if expires.is_before(threshold) { return none }
+  return now.midpoint(expires)
+}
+
+example {
+  let now = Instants.from_unix(0)
+  refresh_time(now, Instants.from_unix(7199)) == none
+  refresh_time(now, Instants.from_unix(7200)) == Instants.from_unix(3600)
+  refresh_time(now, Instants.from_unix(20000000000)) == Instants.from_unix(10000000000)
 }
 
 // Reads the token of [response]. The answers of all hosts have the same members, and their failures have not. [word] is
@@ -266,14 +433,11 @@ positional fn take(
   let token = if is_read then d.text_of("access_token") else ""
   if token == "" { return j.fail(.failed, [what, ": the answer has no token in it"]) }
   let now = j.now()
-  let expires = end_of(&j, &d)
+  let expires = end_of(&d, now) else { return j.fail(.failed, [what, ": the answer has no readable expiry"]) }
   if not now.is_before(expires) { return j.fail(.failed, [what, ": the token that it gave is over"]) }
   to.value = Secrets.lying(token)
   to.expires = expires
-  let life = expires.since(now) else Durations.longest
-  if life.nanoseconds >= half_life.nanoseconds {
-    to.refresh_at = now.plus(Durations.Duration(nanoseconds = life.nanoseconds / 2))
-  }
+  to.refresh_at = refresh_time(now, expires)
   return true
 }
 

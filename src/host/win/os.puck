@@ -870,7 +870,7 @@ fn each_entry(path: ptr, does: fn(name: ptr, sort: Entry)) -> bool {
     return false
   }
   Bytes.copy(to = address(name), from = path, count = n)
-  let _ = Bytes.append_c_string(to = address(name), at = n, text = "/*")
+  Bytes.copy(to = address(name) + n, from = "/*\0", count = 3)
   let pattern = stack([u16; path_room])
   if path_units(address(name), pattern) == 0 { return false }
   let found = stack(FoundFile)

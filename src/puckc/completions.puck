@@ -1,0 +1,1474 @@
+/// What can stand at the cursor, for an editor that offers it, and what the call around the cursor takes.
+///
+/// A text is broken where somebody writes, and the last whole check is often of an older one. So what is offered comes
+/// from the tree of the newest text, and from what the last whole check of the program knows ([Goals],
+/// [Hovers.worth_around]), moved to that text. Where the check says nothing of an expression, its type is read from the
+/// declarations that lead to it. Of a file that no whole check read nobody knows what fits, and the answer is `null`,
+/// which an empty list would not say: that reads as nothing fits.
+raw module Completions
+import Arenas
+import Builtins
+import Documents
+import Files
+import Goals
+import Grammar
+import HostTables
+import Hovers
+import JsonTrees
+import Kinds
+import Lists
+import OpenTexts
+import Outlines
+import Replies
+import Supplies
+import Symbols
+import Texts
+import Vocabulary
+
+const nowhere: u32 = greatest(u32)
+
+// The name that stands where the author writes, in the text whose tree names the variables there.
+const filler: [u8] = "zz_"
+
+// The numbers of the protocol for sorts of candidates.
+const is_method: u32 = 2
+const is_function: u32 = 3
+const is_field: u32 = 5
+const is_variable: u32 = 6
+const is_module: u32 = 9
+const is_property: u32 = 10
+const is_enum: u32 = 13
+const is_word: u32 = 14
+const is_variant: u32 = 20
+const is_constant: u32 = 21
+const is_struct: u32 = 22
+
+// Where the author writes.
+struct Place {
+  of: u32               // the document,
+  text: [u8]
+  file: u64             // its [Files.File],
+  from: u32             // the first byte of the name that is begun,
+  at: u32               // and the cursor behind it.
+  before: u32           // The token in front of that name, or [nowhere].
+  program: u32
+  count: u32            // How many candidates were written.
+  snippets: bool
+  is_called: bool       // Whether a bracket follows already.
+}
+
+positional fn find_place(d: &OpenTexts.Desk, of: u32, at: u32, to: &Place) -> bool {
+  let own = &d.document(of)[0] else { return false }
+  if own.file == 0 { return false }
+  to.of = of
+  to.file = own.file
+  to.text = OpenTexts.text_at(own.file)
+  to.at = sat(u32(min(at, length(to.text))))
+  to.program = own.program
+  to.from = to.at
+  while to.from > 0 bound nowhere {
+    if not Texts.is_name_byte(c = to.text[to.from - 1] else 0) { break }
+    sat(to.from -= 1)
+  }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let count = sat(u32(length(tree.tokens.kinds)))
+  var low: u32 = 0
+  var high = count
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if tree.tokens.token(middle).end <= to.from { low = middle + 1 } else { high = middle }
+  }
+  to.before = if low == 0 then nowhere else low - 1
+  // Nothing is offered in texts and comments. A comment is no token, so one that the cursor is in begins behind the
+  // token in front of it, on the same line.
+  let here = tree.tokens.token(low)
+  if low < count and here.start < to.at and (tree.tokens.kinds[low] else .End) != .Name { return false }
+  let past = if to.before == nowhere then 0 else tree.tokens.token(to.before).end
+  let between = to.text[past..to.from] else ""
+  let line = between[line_start(between, sat(u32(length(between))))..] else ""
+  if Texts.find(text = line, part = "//") != none { return false }
+  to.is_called = (to.text[to.at] else ' ') == '('
+  return true
+}
+
+// The bytes from [at] to the end of the line.
+positional fn rest_of(text: [u8], at: u32) -> [u8] {
+  let rest = text[at..] else ""
+  return Texts.trimmed(rest[0..Texts.end_of_part(rest, '\n')])
+}
+
+// The text with a name at the cursor and all closed behind it that the author has not closed yet, so that its tree has
+// the variables that are there.
+positional fn patched(r: &Supplies.Supply, p: &Place, start: u32) -> [u8] {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let made = stack(Lists.List(u8))
+  r.push_all(&made, p.text[0..p.from] else "")
+  r.push_all(&made, filler)
+  let behind = rest_of(p.text, p.at)
+  if behind == "" or Texts.starts_with(text = behind, front = "//") {
+    let open = stack(Lists.List(u8))
+    var head = false
+    var line: u32 = 0
+    for k in 0..(if p.before == nowhere then 0 else sat(p.before + 1)) {
+      let token = tree.tokens.token(k)
+      if token.start < start { continue }
+      let word = tree.tokens.text(k)
+      if word == "(" or word == "[" or word == "{" {
+        r.push(&open, if word == "(" then ')' else if word == "[" then ']' else '}')
+      }
+      if (word == ")" or word == "]" or word == "}") and open.count > 0 { open.truncate(sat(open.count - 1)) }
+      let is_front = Texts.trimmed(p.text[line_start(p.text, token.start)..token.start] else "") == ""
+      if is_front { line = k }
+    }
+    let word = tree.tokens.text(line)
+    var second = line
+    if word == "}" { second = sat(line + 1) }
+    let first = tree.tokens.text(if tree.tokens.text(second) == "else" then sat(second + 1) else second)
+    head = first == "if" or first == "for" or first == "while" or first == "match"
+    var k = open.count
+    while k > 0 bound nowhere {
+      let c = open.get(k - 1) else '}'
+      if c == '}' { break }
+      r.push(&made, c)
+      k -= 1
+    }
+    let has_block = any(for n in line..(if p.before == nowhere then 0 else sat(p.before + 1)) {
+      tree.tokens.text(n) == "{"
+    })
+    if head and not has_block { r.push_all(&made, if first == "while" then " bound 1 { }" else " { }") }
+  }
+  r.push_all(&made, p.text[p.at..] else "")
+  return made.used()
+}
+
+positional fn line_start(text: [u8], at: u32) -> u32 {
+  var k = at
+  while k > 0 bound nowhere {
+    if (text[k - 1] else '\n') == '\n' { break }
+    k -= 1
+  }
+  return k
+}
+
+// ---- What is written of a candidate
+
+struct Candidate {
+  label: [u8] = ""
+  sort: u32 = is_word
+  detail: [u8] = ""
+  says: [u8] = ""          // Its comment, if nobody has to look for that.
+  order: u8 = '5'
+  insert: [u8] = ""        // What is written, if that is not the label. It has places to fill in.
+  data: [u8] = ""          // The module, the name and the member that its comment stands with.
+  needs: [u8] = ""         // The module that has to be imported.
+}
+
+// Writes what stands in front of the candidate number [count], from 0.
+positional fn begin_item(r: &Replies.Reply, count: u32) {
+  r.write(if count == 0 then ",\"result\":{\"isIncomplete\":false,\"items\":[{" else ",{")
+}
+
+// Ends the answer of [count] candidates. With none it is that nobody knows.
+positional fn end_items(r: &Replies.Reply, count: u32) { r.write(if count == 0 then ",\"result\":null" else "]}") }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Replies.Reply)
+  r.page.room.open(&arena.source)
+  end_items(&r, 0)
+  r.page.text.used() == ",\"result\":null"
+  r.page.text.truncate(0)
+  begin_item(&r, 0)
+  r.write("}")
+  begin_item(&r, 1)
+  r.write("}")
+  end_items(&r, 2)
+  r.page.text.used() == ",\"result\":{\"isIncomplete\":false,\"items\":[{},{}]}"
+}
+
+positional fn write_said(d: &OpenTexts.Desk, says: [u8]) {
+  d.reply.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+  d.reply.write_text(says)
+  d.reply.write("}")
+}
+
+positional fn put(d: &OpenTexts.Desk, p: &Place, one: Candidate) {
+  if one.label == "" { return }
+  begin_item(&d.reply, p.count)
+  sat(p.count += 1)
+  d.reply.write("\"label\":")
+  d.reply.write_text(one.label)
+  d.reply.write(",\"kind\":")
+  d.reply.write_number(one.sort)
+  let word = stack(Vocabulary.Word("", .inner, "", ""))
+  let is_words = one.data == ""
+      and one.detail == ""
+      and (one.sort == is_word or one.sort == is_struct or one.insert != "")
+  if one.detail != "" {
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(one.detail)
+    if one.says != "" { write_said(&d, one.says) }
+  } else if is_words and Vocabulary.find_any(one.label, one.sort == is_function, &word) {
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(word.shows)
+    write_said(&d, word.says)
+  }
+  d.reply.write(",\"sortText\":")
+  let r = &d.shell()[0].room
+  let order = stack(Lists.List(u8))
+  r.push(&order, one.order)
+  r.push_all(&order, one.label)
+  d.reply.write_text(order.used())
+  if one.insert != "" and p.snippets and not p.is_called {
+    d.reply.write(",\"insertTextFormat\":2,\"insertText\":")
+    d.reply.write_text(one.insert)
+  }
+  if one.data != "" {
+    d.reply.write(",\"data\":")
+    d.reply.write_text(one.data)
+  }
+  if one.needs != "" { put_import(&d, &p, one.needs) }
+  d.reply.write("}")
+}
+
+// The edit that imports the module [name] where the author writes, in its place among the others.
+positional fn put_import(d: &OpenTexts.Desk, p: &Place, name: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let top = Goals.top_at(&tree, p.at)
+  if top == 0 or tree.kind(top) != .Module { return }
+  var at = nowhere
+  var item = Symbols.next_item(&tree, top, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) == .Import {
+      let of = tree.own_name(item, 1)
+      if of == name { return }
+      if is_before(name, of) and at == nowhere { at = tree.span(item).start }
+      if not is_before(name, of) { at = nowhere }
+    }
+    item = Symbols.next_item(&tree, top, item)
+  }
+  if at == nowhere {
+    // Behind the last one, or else behind the head of the module.
+    item = Symbols.next_item(&tree, top, nowhere)
+    var end = nowhere
+    var first = nowhere
+    while item != nowhere bound nowhere {
+      if first == nowhere { first = tree.span(item).start }
+      if tree.kind(item) == .Import { end = tree.span(item).end }
+      item = Symbols.next_item(&tree, top, item)
+    }
+    if end == nowhere { return }
+    at = sat(u32(sat(end + Texts.end_of_part(p.text[end..] else "", '\n') + 1)))
+  }
+  let edit = stack(Lists.List(u8))
+  let r = &d.shell()[0].room
+  r.push_all(&edit, "import ")
+  r.push_all(&edit, name)
+  r.push(&edit, '\n')
+  d.reply.write(",\"additionalTextEdits\":[{\"range\":")
+  d.reply.write_range(p.text, at, at)
+  d.reply.write(",\"newText\":")
+  d.reply.write_text(edit.used())
+  d.reply.write("}]")
+}
+
+positional fn is_before(a: [u8], b: [u8]) -> bool {
+  let n = Texts.shared_prefix_length(a = a, b = b)
+  return (a[n] else 0) < (b[n] else 0)
+}
+
+// [first], [second] and [third] with lines between, for whoever asks for the comment later.
+positional fn data_of(r: &Supplies.Supply, first: [u8], second: [u8], third: [u8]) -> [u8] {
+  return r.joined([first, "\n", second, "\n", third])
+}
+
+// ---- Items and members
+
+// The node of the parameters of the function [item], or [nowhere].
+positional fn parameters(tree: &Grammar.Tree, item: u32) -> u32 { return tree.child(item, .Parameters) }
+
+// What is written for a call of the function [item]: its names with a place for each value. [from] parameters come in
+// front of the dot.
+positional fn call(r: &Supplies.Supply, tree: &Grammar.Tree, item: u32, name: [u8], from: u32) -> [u8] {
+  let made = stack(Lists.List(u8))
+  r.push_all(&made, name)
+  r.push(&made, '(')
+  let is_positional = tree.is_positional(item)
+  let all = parameters(&tree, item)
+  var nth: u32 = 0
+  var put: u32 = 0
+  if all != nowhere {
+    for node in sat(all + 1)..max(sat(all + 1), tree.node(all).next) {
+      if tree.kind(node) != .Parameter { continue }
+      sat(nth += 1)
+      if nth <= from { continue }
+      sat(put += 1)
+      if put > 1 { r.push_all(&made, ", ") }
+      let label = tree.own_name(node, 0)
+      if not is_positional {
+        r.push_all(&made, label)
+        r.push_all(&made, " = ")
+      }
+      r.push_all(&made, "${")
+      r.push_number(&made, put)
+      r.push(&made, ':')
+      r.push_all(&made, label)
+      r.push(&made, '}')
+    }
+  }
+  r.push(&made, ')')
+  return made.used()
+}
+
+// What stands behind the name of the function [item] in its head.
+positional fn shape(d: &OpenTexts.Desk, tree: &Grammar.Tree, item: u32) -> [u8] {
+  let head = Documents.head(&tree, item, 8)
+  let name = tree.titled(item)
+  let at = Texts.find(text = head, part = name) else { return head }
+  return Outlines.one_line(&d, head[at + length(name)..])
+}
+
+// Puts what the module of [home] declares. Of another module that is what it exports.
+positional fn put_items(d: &OpenTexts.Desk, p: &Place, home: &Goals.Goal, is_own: bool, only_types: bool, order: u8) {
+  let tree = &OpenTexts.file_at(home.file)[0].tree
+  let r = &d.shell()[0].room
+  let is_face = tree.kind(home.top) == .Interface
+  var item = Symbols.next_item(&tree, home.top, nowhere)
+  while item != nowhere bound nowhere {
+    let kind = tree.kind(item)
+    let name = tree.titled(item)
+    var one = Candidate(label = name, order = order, data = data_of(&r, home.home, name, ""))
+    let is_type = kind == .Struct or kind == .Enum or kind == .State
+    if kind == .Function or kind == .InterfaceFunction or kind == .ForeignFunction {
+      one.sort = is_function
+      one.detail = shape(&d, &tree, item)
+      one.insert = call(&r, &tree, item, name, 0)
+    } else if is_type and kind != .State {
+      one.sort = if kind == .Struct then is_struct else is_enum
+    } else if kind == .Constant {
+      one.sort = is_constant
+      one.detail = shape(&d, &tree, item)
+    } else if kind == .Script {
+      one.sort = is_function
+      one.detail = shape(&d, &tree, item)
+    } else if kind == .State and not is_own {
+      one.label = "State"
+      one.sort = is_struct
+      one.data = data_of(&r, home.home, "state", "")
+    } else if kind == .Cell or kind == .Input or kind == .Random or kind == .Pass {
+      one.sort = is_variable
+      one.detail = shape(&d, &tree, item)
+    } else {
+      one.label = ""
+    }
+    if only_types and not is_type { one.label = "" }
+    if not is_own and not is_face and kind != .State and not tree.is_exported(item) { one.label = "" }
+    put(&d, &p, one)
+    item = Symbols.next_item(&tree, home.top, item)
+  }
+}
+
+// Has [to] be the struct or the enum that is called [type] in the module [home].
+positional fn find_type(d: &OpenTexts.Desk, p: &Place, home: [u8], type: [u8], to: &Goals.Goal) -> bool {
+  var name = type
+  while (name[0] else ' ') == '&' bound nowhere { name = name[1..] }
+  // What may be `none` has no members of its own, also where the type has arguments.
+  if Texts.ends_with(text = name, end = "?") { return false }
+  name = name[0..Texts.end_of_part(name, '(')]
+  let dot = Texts.end_of_part(name, '.')
+  let of = if dot < length(name) then name[0..dot] else home
+  let own = if dot < length(name) then name[dot + 1..] else name
+  if own == "" or not Texts.is_name_start(c = own[0] else ' ') { return false }
+  Goals.find_item(&d, p.program, of, own, "", &to)
+  if to.is_there { return true }
+  // The state of a module, by its name as a type or by that of the module alone, as an input has it.
+  let module = if own == "State" then of else own
+  Goals.find_item(&d, p.program, module, "state", "", &to)
+  to.name = "State"
+  return to.is_there
+}
+
+// Puts the members of the type [of], and the functions that take one in front of a dot.
+positional fn put_members(d: &OpenTexts.Desk, p: &Place, of: &Goals.Goal, home: [u8], with_functions: bool) {
+  let tree = &OpenTexts.file_at(of.file)[0].tree
+  let r = &d.shell()[0].room
+  let is_choice = tree.kind(of.node) == .Enum
+  let is_shown = not is_choice or not with_functions
+  for node in sat(of.node + 1)..max(sat(of.node + 1), tree.node(of.node).next) {
+    if not is_shown or not Symbols.is_member(&tree, node) { continue }
+    let name = tree.own_name(node, 0)
+    let span = tree.span(node)
+    let whole = tree.tokens.source[span.start..span.end] else ""
+    put(
+      &d,
+      &p,
+      Candidate(
+        label = name,
+        sort = if is_choice then is_variant else is_field,
+        detail = Outlines.one_line(&d, whole[length(name)..] else ""),
+        order = '1',
+        data = data_of(&r, of.home, of.name, name),
+      ),
+    )
+  }
+  if not with_functions { return }
+  let is_state = tree.kind(of.node) == .State
+  var item = Symbols.next_item(&tree, of.top, nowhere)
+  while item != nowhere bound nowhere {
+    if is_state and tree.kind(item) == .Script {
+      let name = tree.titled(item)
+      let data = data_of(&r, of.home, name, "")
+      put(&d, &p, Candidate(label = name, sort = is_method, detail = shape(&d, &tree, item), order = '2', data = data))
+    }
+    if tree.kind(item) == .Function and (of.home == home or tree.is_exported(item)) and takes(&tree, item, &of) {
+      let name = tree.titled(item)
+      put(
+        &d,
+        &p,
+        Candidate(
+          label = name,
+          sort = is_method,
+          detail = shape(&d, &tree, item),
+          order = '2',
+          insert = call(&r, &tree, item, name, 1),
+          data = data_of(&r, of.home, name, ""),
+        ),
+      )
+    }
+    item = Symbols.next_item(&tree, of.top, item)
+  }
+}
+
+// Whether the first parameter of the function [item] is an [of].
+positional fn takes(tree: &Grammar.Tree, item: u32, of: &Goals.Goal) -> bool {
+  let all = parameters(&tree, item)
+  if all == nowhere or tree.node(all).next <= sat(all + 1) { return false }
+  let span = tree.span(sat(all + 1))
+  let whole = tree.tokens.source[span.start..span.end] else ""
+  let at = Texts.end_of_part(whole, ':')
+  var type = Texts.trimmed(whole[at + 1..] else "")
+  if (type[0] else ' ') == '&' { type = type[1..] }
+  type = type[0..Texts.end_of_part(type, '(')]
+  type = Texts.trimmed(type[0..Texts.end_of_part(type, ' ')])
+  let dot = Texts.end_of_part(type, '.')
+  return type == of.name or (type[0..dot] == of.home and (type[dot + 1..] else "") == of.name)
+}
+
+// ---- What a type is
+
+// A type as a source writes it, and the module where that is.
+struct Declared { type: [u8] = "" home: [u8] = "" }
+
+// The type that [text] begins with, without `&`: all of an array, and else what stands up to what cannot be in a type.
+positional fn type_words(text: [u8]) -> [u8] {
+  var type = Texts.trimmed(text)
+  while (type[0] else ' ') == '&' bound nowhere { type = Texts.trimmed(type[1..]) }
+  var depth: u32 = 0
+  var end: u64 = 0
+  while end < length(type) bound greatest(u32) {
+    let c = type[end]
+    if c == '[' { sat(depth += 1) }
+    if depth == 0 and (c == ' ' or c == '=' or c == ',' or c == ')' or c == ']' or c == ';' or c == '{' or c == '\n') {
+      break
+    }
+    if c == ']' { sat(depth -= 1) }
+    end += 1
+  }
+  return type[0..end] else type
+}
+
+example {
+  type_words(" &Pair = Pair()") == "Pair"
+  type_words("[[u8]] from a") == "[[u8]]"
+  type_words("u32 in 0..=9)") == "u32"
+}
+
+// The type of an element of an array or a view of the type [type], or nothing if it is none.
+positional fn element(type: [u8]) -> [u8] {
+  if (type[0] else ' ') != '[' { return "" }
+  return type_words(type[1..] else "")
+}
+
+example { element("[Boat; ..16]") == "Boat" and element("[[u8]]") == "[u8]" and element("u32") == "" }
+
+// The type of what [goal] declares, as it is written there: a struct or an enum is its own, a function gives what
+// stands behind its arrow, and all else says it behind `:`.
+positional fn item_type(d: &OpenTexts.Desk, goal: &Goals.Goal) -> Declared {
+  if not goal.is_there or goal.is_local { return Declared() }
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
+  let kind = tree.kind(goal.node)
+  if kind == .Struct or kind == .Enum { return Declared(type = goal.name, home = goal.home) }
+  if kind == .Function or kind == .InterfaceFunction or kind == .ForeignFunction {
+    let head = shape(&d, &tree, goal.node)
+    let arrow = Texts.find(text = head, part = "->") else { return Declared() }
+    return Declared(type = type_words(head[arrow + 2..] else ""), home = goal.home)
+  }
+  let span = tree.span(goal.node)
+  let whole = tree.tokens.source[span.start..span.end] else ""
+  let colon = Texts.end_of_part(whole, ':')
+  if colon >= length(whole) { return Declared() }
+  return Declared(type = type_words(whole[colon + 1..] else ""), home = goal.home)
+}
+
+// What the name that begins an expression is of: the type, and the token of its last name.
+struct Head { made: Declared = Declared() last: u32 = 0 }
+
+// The type of the name at the token [first], which is no variable: an item, or one behind the name of its module, a
+// member or an input.
+positional fn head_type(d: &OpenTexts.Desk, p: &Place, first: u32) -> Head {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  var module = tree.own_name(Goals.top_at(&tree, p.from), 1)
+  var name = first
+  let goal = stack(Goals.Goal)
+  Goals.find_module(&d, p.program, tree.tokens.text(first), &goal)
+  if goal.is_there and tree.tokens.text(wrap(first + 1)) == "." {
+    module = tree.tokens.text(first)
+    name = sat(first + 2)
+  }
+  Goals.find_item(&d, p.program, module, tree.tokens.text(name), "", &goal)
+  if not goal.is_there { Goals.find(&d, p.of, tree.tokens.token(name).start, &goal) }
+  return Head(made = item_type(&d, &goal), last = name)
+}
+
+// What [from], the type of the token [at], becomes by the calls, elements and members behind it, up to the token [last].
+positional fn suffixed(d: &OpenTexts.Desk, p: &Place, from: Declared, at: u32, last: u32) -> Declared {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  var made = from
+  var k = sat(at + 1)
+  while k <= last and made.type != "" bound 64 {
+    let word = tree.tokens.text(k)
+    if word == "(" or word == "[" {
+      var depth: u32 = 0
+      while k <= last bound nowhere {
+        let one = tree.tokens.text(k)
+        if one == "(" or one == "[" or one == "{" { sat(depth += 1) }
+        if one == ")" or one == "]" or one == "}" { sat(depth -= 1) }
+        if depth == 0 { break }
+        sat(k += 1)
+      }
+      if word == "[" { made.type = element(made.type) }
+    } else if word == "." {
+      let goal = stack(Goals.Goal)
+      if not find_type(&d, &p, made.home, made.type, &goal) { return Declared() }
+      let name = tree.tokens.text(wrap(k + 1))
+      let member = stack(Goals.Goal)
+      Goals.find_item(&d, p.program, goal.home, if goal.name == "State" then "state" else goal.name, name, &member)
+      if not member.is_there { Goals.find_item(&d, p.program, goal.home, name, "", &member) }
+      made = item_type(&d, &member)
+      sat(k += 1)
+    } else {
+      break
+    }
+    sat(k += 1)
+  }
+  return made
+}
+
+// The type that the variable [one] is declared with, or that of what it is given. A variable whose value begins with
+// another variable has none here: the check says that one.
+positional fn local_type(d: &OpenTexts.Desk, p: &Place, one: Local) -> Declared {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let next = sat(one.token + 1)
+  let word = tree.tokens.text(next)
+  if word == ":" {
+    let home = tree.own_name(Goals.top_at(&tree, p.from), 1)
+    return Declared(type = type_words(p.text[tree.tokens.token(next).end..] else ""), home = home)
+  }
+  if word != "=" or p.before == nowhere { return Declared() }
+  let head = head_type(&d, &p, sat(next + 1))
+  return suffixed(&d, &p, head.made, head.last, p.before)
+}
+
+// The type of the expression of the tokens [first] to [last] as its declarations say it. [names] is the tree that has
+// the variables.
+positional fn written_type(d: &OpenTexts.Desk, p: &Place, names: &Grammar.Tree, first: u32, last: u32) -> Declared {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let word = tree.tokens.text(first)
+  let home = tree.own_name(Goals.top_at(&tree, p.from), 1)
+  let locals = stack(Lists.List(Local))
+  visible(&d, &p, &names, &locals)
+  for one in locals.used() {
+    if one.name == word { return suffixed(&d, &p, local_type(&d, &p, one), first, last) }
+  }
+  if word == "state" { return suffixed(&d, &p, Declared(type = "State", home = home), first, last) }
+  let head = head_type(&d, &p, first)
+  return suffixed(&d, &p, head.made, head.last, last)
+}
+
+// The type of the expression of the tokens [first] to [last]: what the check found it to be, or else what is written.
+positional fn type_at(d: &OpenTexts.Desk, p: &Place, names: &Grammar.Tree, first: u32, last: u32) -> Declared {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let start = tree.tokens.token(first).start
+  let end = tree.tokens.token(last).end
+  let r = &d.shell()[0].room
+  let found = Hovers.worth_around(&d, p.of, start, end, &r)
+  if found.is_there and found.type != "" and found.start == start and found.end == end {
+    return Declared(type = found.type, home = tree.own_name(Goals.top_at(&tree, p.from), 1))
+  }
+  return written_type(&d, &p, &names, first, last)
+}
+
+// ---- Behind a dot
+
+/// Answers with what can stand at the byte [at] of the document [of].
+export positional fn complete(d: &OpenTexts.Desk, of: u32, at: u32, snippets: bool) -> bool {
+  let p = stack(Place)
+  if not find_place(&d, of, at, &p) or not Goals.is_known(&d, of) { return Hovers.nothing(&d) }
+  p.snippets = snippets
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let before = if p.before == nowhere then "" else tree.tokens.text(p.before)
+  let top = Goals.top_at(&tree, p.from)
+  let r = &d.shell()[0].room
+  // At the first word of a module or a world somebody can write another one in front of it.
+  let is_front = top != 0 and tree.span(top).start == p.from
+  let item = if is_front then 0 else Goals.item_at(&tree, p.from)
+  let start = if item != 0 then tree.span(item).start else if top != 0 then tree.span(top).start else 0
+  let text = patched(&r, &p, start)
+  let file = u64(Files.read(source = text, asked = .tree, by = &d.shell()[0].system))
+  if file == 0 { return Hovers.nothing(&d) }
+  let names = &OpenTexts.file_at(file)[0].tree
+  let home = tree.own_name(top, 1)
+  let is_plan = tree.kind(top) == .World or tree.kind(top) == .Node
+  if before == "." and is_plan {
+    put_of_world(&d, &p, top)
+  } else if before == "." {
+    put_behind_dot(&d, &p, &names, home)
+  } else {
+    put_names(&d, &p, &names, home, before, item, if is_front then 0 else top)
+  }
+  end_items(&d.reply, p.count)
+  OpenTexts.file_at(file)[0].arena.close()
+  return true
+}
+
+// Puts what can stand behind a dot in the world [top]: what another world exports, or a module has.
+positional fn put_of_world(d: &OpenTexts.Desk, p: &Place, top: u32) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let r = &d.shell()[0].room
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, p.of, tree.tokens.token(sat(p.before - 1)).start, &goal)
+  if not goal.is_there { return }
+  let of = &OpenTexts.file_at(goal.file)[0].tree
+  let kind = of.kind(goal.node)
+  if kind == .World {
+    var node = wrap(goal.node + 1)
+    while node < of.node(goal.node).next bound nowhere {
+      let span = of.span(node)
+      let detail = Outlines.one_line(&d, of.tokens.source[span.start..span.end] else "")
+      if of.kind(node) == .Export {
+        put(&d, &p, Candidate(label = of.own_name(node, 1), sort = is_field, detail = detail, order = '1'))
+      }
+      node = of.node(node).next
+    }
+    return
+  }
+  // An instance with a name of its own says its module behind that.
+  if kind == .Instance {
+    let module = r.joined([of.tokens.text(wrap(of.node(goal.node).first + 2))])
+    Goals.find_module(&d, p.program, module, &goal)
+  }
+  if not goal.is_there { return }
+  put_items(&d, &p, &goal, false, false, '2')
+  Goals.find_item(&d, p.program, r.joined([goal.home]), "state", "", &goal)
+  if goal.is_there { put_members(&d, &p, &goal, "", false) }
+}
+
+// Puts what can stand behind a dot. [names] is the tree that has the variables.
+positional fn put_behind_dot(d: &OpenTexts.Desk, p: &Place, names: &Grammar.Tree, home: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let dot = tree.tokens.token(p.before)
+  let goal = stack(Goals.Goal)
+  let last = if p.before == 0 then nowhere else sat(p.before - 1)
+  let is_name = last != nowhere
+      and (tree.tokens.kinds[last] else .End) == .Name
+      and tree.tokens.token(last).end == dot.start
+  if is_name {
+    let word = tree.tokens.text(last)
+    let is_led = last > 0 and tree.tokens.text(sat(last - 1)) == "."
+    if not is_led {
+      Goals.find_module(&d, p.program, word, &goal)
+      if goal.is_there {
+        put_items(&d, &p, &goal, word == home, false, '1')
+        return
+      }
+      Goals.find_item(&d, p.program, home, word, "", &goal)
+    } else {
+      let of = if last >= 2 then tree.tokens.text(last - 2) else ""
+      Goals.find_item(&d, p.program, of, word, "", &goal)
+    }
+    if goal.is_there and OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) == .Enum {
+      put_members(&d, &p, &goal, home, false)
+      return
+    }
+  }
+  // Without a name, a call or an element right in front of it the dot begins `.name`.
+  let behind = if last == nowhere then "" else tree.tokens.text(last)
+  let is_after = is_name or behind == ")" or behind == "]"
+  if not is_after or tree.tokens.token(last).end != dot.start {
+    put_bare(&d, &p, home)
+    return
+  }
+  put_given(&d, &p, last)
+  if behind == "host" { put_host(&d, &p) }
+  let first = chain_start(&tree, last)
+  if tree.tokens.text(first) == "" { return }
+  let type = type_at(&d, &p, &names, first, last)
+  if type.type != "" { put_of(&d, &p, type.home, type.type, home) }
+}
+
+// Puts the variants of the enum of `.name`, which stands alone: the check says what the whole of it is.
+positional fn put_bare(d: &OpenTexts.Desk, p: &Place, home: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  var end = p.at
+  while Texts.is_name_byte(c = p.text[end] else 0) bound nowhere { sat(end += 1) }
+  let r = &d.shell()[0].room
+  let found = Hovers.worth_around(&d, p.of, tree.tokens.token(p.before).start, end, &r)
+  let goal = stack(Goals.Goal)
+  if found.is_there and find_type(&d, &p, home, case_type(found.type), &goal) {
+    put_members(&d, &p, &goal, home, false)
+  }
+}
+
+// The type whose variants `.name` can be where a value of [type] is wanted: an optional one takes those of what it
+// holds.
+positional fn case_type(type: [u8]) -> [u8] {
+  var end = length(type)
+  while end > 0 and (type[end - 1] else ' ') == '?' bound nowhere { end -= 1 }
+  return type[0..end] else type
+}
+
+example {
+  case_type("Probe.E?") == "Probe.E"
+  case_type("Found(u32)??") == "Found(u32)"
+  case_type("E") == "E"
+}
+
+// Puts what the type [type] has, which the module [from] calls that way, for the module [home].
+positional fn put_of(d: &OpenTexts.Desk, p: &Place, from: [u8], type: [u8], home: [u8]) {
+  let goal = stack(Goals.Goal)
+  if find_type(&d, &p, from, type, &goal) {
+    put_members(&d, &p, &goal, home, true)
+    return
+  }
+  put_lanes(&d, &p, type)
+  // What stands for a member of a population has the name of that as its type.
+  Goals.find_item(&d, p.program, from, "state", type, &goal)
+  if goal.is_there { put_words(&d, &p, .member, "id.", '1') }
+}
+
+// Puts what the language itself gives to what ends with the token [last], a population, a port or a script.
+positional fn put_given(d: &OpenTexts.Desk, p: &Place, last: u32) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  var name = last
+  var depth: u32 = 0
+  while (tree.tokens.text(name) == "]" or depth != 0) and name > 0 bound nowhere {
+    let word = tree.tokens.text(name)
+    if word == "]" { sat(depth += 1) }
+    if word == "[" { sat(depth -= 1) }
+    name -= 1
+  }
+  if (tree.tokens.kinds[name] else .End) != .Name { return }
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, p.of, tree.tokens.token(name).start, &goal)
+  if not goal.is_there or goal.is_local { return }
+  let of = &OpenTexts.file_at(goal.file)[0].tree
+  let kind = of.kind(goal.node)
+  let span = of.span(goal.node)
+  let whole = of.tokens.source[span.start..span.end] else ""
+  if kind == .Script { put_words(&d, &p, .member, "script.", '1') }
+  if kind == .Input { put_words(&d, &p, .member, "port.", '3') }
+  if is_population(&of, goal.node) {
+    put_words(&d, &p, .member, "flock.", '1')
+  }
+}
+
+// Puts the words of the language that mean something in the place [at] and are shown with [front] first.
+positional fn put_words(d: &OpenTexts.Desk, p: &Place, at: Vocabulary.Place, front: [u8], order: u8) {
+  for one in Vocabulary.words {
+    if one.place != at or one.text == "_" or not Texts.starts_with(text = one.shows, front = front) { continue }
+    let is_call = Texts.ends_with(text = one.shows, end = ")")
+    let sort = if at != .member then is_word else if is_call then is_method else is_property
+    put(&d, &p, Candidate(label = one.text, sort = sort, detail = one.shows, says = one.says, order = order))
+  }
+}
+
+// Puts the functions that the launcher gives a node.
+positional fn put_host(d: &OpenTexts.Desk, p: &Place) {
+  let r = &d.shell()[0].room
+  for one in HostTables.entries {
+    let shows = Vocabulary.find_host(&r, one.name)
+    let insert = stack(Lists.List(u8))
+    r.push_all(&insert, one.name)
+    r.push(&insert, '(')
+    for k in 0..sat(u32(length(one.takes))) {
+      let name = Texts.nth_part(one.names, ' ', k)
+      if k != 0 { r.push_all(&insert, ", ") }
+      r.push_all(&insert, name)
+      r.push_all(&insert, " = ${")
+      r.push_number(&insert, u64(k) + 1)
+      r.push(&insert, ':')
+      r.push_all(&insert, name)
+      r.push(&insert, '}')
+    }
+    r.push(&insert, ')')
+    put(&d, &p, Candidate(label = one.name, sort = is_method, detail = shows, order = '1', insert = insert.used()))
+  }
+}
+
+// Puts the lanes of a vector of the type [type], such as `fixed64x3`.
+positional fn put_lanes(d: &OpenTexts.Desk, p: &Place, type: [u8]) {
+  if length(type) < 3 { return }
+  let at = length(type) - 2
+  let count = Texts.parse_u64(text = type[at + 1..]) else { return }
+  if type[at] != 'x' or count < 2 or count > 4 { return }
+  let names = "xyzw"
+  for k in 0..4 {
+    if k < count {
+      put(&d, &p, Candidate(label = names[k..k + 1], sort = is_field, detail = type[0..at], order = '1'))
+    }
+  }
+}
+
+// The first token of what stands in front of a dot and ends with the token [last]: names, calls and elements.
+positional fn chain_start(tree: &Grammar.Tree, last: u32) -> u32 {
+  var k = last
+  while true bound nowhere {
+    let word = tree.tokens.text(k)
+    if word == ")" or word == "]" {
+      var depth: u32 = 0
+      while k > 0 bound nowhere {
+        let one = tree.tokens.text(k)
+        if one == ")" or one == "]" or one == "}" { sat(depth += 1) }
+        if one == "(" or one == "[" or one == "{" { sat(depth -= 1) }
+        if depth == 0 { break }
+        sat(k -= 1)
+      }
+      if k == 0 { return 0 }
+      let front = tree.tokens.text(k - 1)
+      let is_more = (tree.tokens.kinds[k - 1] else .End) == .Name or front == ")" or front == "]"
+      if not is_more { return k }
+      sat(k -= 1)
+      continue
+    }
+    if k < 2 or tree.tokens.text(k - 1) != "." { return k }
+    sat(k -= 2)
+  }
+  return k
+}
+
+// ---- Names
+
+// Puts what has a name where the author writes, and the words of the language. [names] is the tree that has the
+// variables.
+positional fn put_names(
+  d: &OpenTexts.Desk,
+  p: &Place,
+  names: &Grammar.Tree,
+  home: [u8],
+  before: [u8],
+  item: u32,
+  top: u32,
+) {
+  let r = &d.shell()[0].room
+  let goal = stack(Goals.Goal)
+  let from = &d.held(p.program)[0] else { return }
+  let is_import = before == "import"
+  let is_type = is_type_place(&p)
+  let own = &OpenTexts.file_at(p.file)[0].tree
+  if item != 0 { put_arms(&d, &p, &names, home) }
+  // The names that a call wants come first.
+  if before == "(" or before == "," { put_labels(&d, &p) }
+  if not is_import {
+    if item != 0 { put_locals(&d, &p, &names, is_type) }
+    if top != 0 and (own.kind(top) == .World or own.kind(top) == .Node) {
+      put_parts(&d, &p, top)
+      return
+    }
+    if top != 0 {
+      goal.is_there = true
+      goal.file = p.file
+      goal.top = top
+      goal.home = home
+      if own.kind(top) == .Module or own.kind(top) == .Interface {
+        // An input can be questions to a function of another world, by the name of that.
+        put_items(&d, &p, &goal, true, is_type and own.kind(item) != .Input, '3')
+        put_fields(&d, &p, item, top, is_type)
+      }
+    }
+  }
+  if item != 0 or is_import or own.kind(top) != .Module {
+    for part in from.parts {
+      if part.name == home { continue }
+      // Of one that has no file only the name is known: nothing of the program leads to it yet.
+      put(
+        &d,
+        &p,
+        Candidate(
+          label = part.name,
+          sort = is_module,
+          order = if part.path == "" then '6' else '4',
+          data = data_of(&r, part.name, "", ""),
+          needs = if is_import then "" else part.name,
+        ),
+      )
+    }
+  }
+  if is_import { return }
+  // At the start of an item another one can stand too, or the word behind `export`.
+  let starts = item != 0 and is_start(&own, item, p.from)
+  if item == 0 or starts {
+    for k in 0..length(Grammar.items) { put(&d, &p, Candidate(label = Grammar.items[k], order = '2')) }
+    put(&d, &p, Candidate(label = "module", order = '2'))
+    put(&d, &p, Candidate(label = "world", order = '2'))
+    put(&d, &p, Candidate(label = "interface", order = '2'))
+    put(&d, &p, Candidate(label = "node", order = '2'))
+    put(&d, &p, Candidate(label = "raw", order = '2'))
+    return
+  }
+  put_words(&d, &p, .inner, "", '6')
+  let order: u8 = if is_type then '1' else '5'
+  for one in Vocabulary.words {
+    if one.place == .type { put(&d, &p, Candidate(label = one.text, sort = is_struct, order = order)) }
+  }
+  for text in lanes { put(&d, &p, Candidate(label = text, sort = is_struct, order = order)) }
+  if is_type { return }
+  for k in 0..length(Grammar.reserved) { put(&d, &p, Candidate(label = Grammar.reserved[k], order = '5')) }
+  for k in 1..length(Builtins.rows) {
+    let name = Builtins.rows[k].text
+    if Kinds.named(text = name) == none {
+      put(&d, &p, Candidate(label = name, sort = is_function, order = '5', insert = r.joined([name, "($1)"])))
+    }
+  }
+}
+
+// Puts the values of an enum where an arm of a `match` begins.
+positional fn put_arms(d: &OpenTexts.Desk, p: &Place, names: &Grammar.Tree, home: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  if p.before == nowhere or Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "") != "" { return }
+  var k = sat(p.before + 1)
+  var depth: u32 = 0
+  while k > 0 bound nowhere {
+    k -= 1
+    let word = tree.tokens.text(k)
+    if word == "}" or word == ")" or word == "]" { sat(depth += 1) }
+    if word != "{" and word != "(" and word != "[" { continue }
+    if depth == 0 { break }
+    depth -= 1
+  }
+  if k < 2 or tree.tokens.text(k) != "{" { return }
+  let node = first(for n in 1..tree.node(0).next where tree.kind(n) == .Match
+      and tree.tokens.token(k).start > tree.span(n).start
+      and tree.span(wrap(n + 1)).end == tree.tokens.token(k - 1).end { n }) else { return }
+  let value = tree.node(wrap(node + 1))
+  let type = type_at(&d, &p, &names, value.first, sat(value.end - 1))
+  let goal = stack(Goals.Goal)
+  if find_type(&d, &p, type.home, type.type, &goal) {
+    if OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) == .Enum { put_members(&d, &p, &goal, home, false) }
+  }
+}
+
+// Whether what stands at the cursor is a type: behind `:` or `->`, also with `&` or `[` between.
+positional fn is_type_place(p: &Place) -> bool {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  var k = p.before
+  if k == nowhere { return false }
+  while k > 0 bound nowhere {
+    let word = tree.tokens.text(k)
+    if word != "&" and word != "[" { return word == ":" or word == "->" }
+    k -= 1
+  }
+  return false
+}
+
+// Whether the byte [at] lies in the words that the item [item] begins with, such as `export positional fn`.
+positional fn is_start(tree: &Grammar.Tree, item: u32, at: u32) -> bool {
+  let whole = tree.node(item)
+  for k in whole.first..max(whole.first, whole.end) {
+    if tree.tokens.token(k).start == at { return true }
+    let word = tree.tokens.text(k)
+    if word != "export" and word != "positional" { return false }
+  }
+  return false
+}
+
+// Puts the fields of the state where [item] can name them alone, as `tick` does.
+positional fn put_fields(d: &OpenTexts.Desk, p: &Place, item: u32, top: u32, only_types: bool) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let kind = tree.kind(item)
+  let r = &d.shell()[0].room
+  let sees = kind == .Begin or kind == .Tick or kind == .Script or kind == .Pass or kind == .Migrate
+  var state = Symbols.next_item(&tree, top, nowhere)
+  while state != nowhere and tree.kind(state) != .State bound nowhere { state = Symbols.next_item(&tree, top, state) }
+  if state == nowhere { return }
+  let home = tree.own_name(top, 1)
+  put(&d, &p, Candidate(label = "State", sort = is_struct, order = '3', data = data_of(&r, home, "state", "")))
+  // The name of a population begins the type of the numbers of its members, as `flock.Id` does.
+  if only_types {
+    for node in sat(state + 1)..max(sat(state + 1), tree.node(state).next) {
+      if not is_population(&tree, node) { continue }
+      let name = tree.own_name(node, 0)
+      let data = data_of(&r, home, "state", name)
+      put(&d, &p, Candidate(label = name, sort = is_struct, order = '2', data = data))
+    }
+    return
+  }
+  if not sees { return }
+  put(&d, &p, Candidate(label = "state", sort = is_variable, order = '3', data = data_of(&r, home, "state", "")))
+  for node in sat(state + 1)..max(sat(state + 1), tree.node(state).next) {
+    if not Symbols.is_member(&tree, node) { continue }
+    let name = tree.own_name(node, 0)
+    let span = tree.span(node)
+    let whole = tree.tokens.source[span.start..span.end] else ""
+    let detail = Outlines.one_line(&d, whole[length(name)..] else "")
+    let data = data_of(&r, home, "state", name)
+    put(&d, &p, Candidate(label = name, sort = is_field, detail = detail, order = '2', data = data))
+  }
+}
+
+// Whether the node [node] is a member that holds a population: its type ends in a capacity, as `[Sheep; ..=8]` does.
+positional fn is_population(tree: &Grammar.Tree, node: u32) -> bool {
+  if not Symbols.is_member(&tree, node) { return false }
+  let span = tree.span(node)
+  return Texts.find(text = tree.tokens.source[span.start..span.end] else "", part = "; ..") != none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module M\nstate { flock: [u32; ..=4] dogs: [u32; 4] }"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let state = Goals.item_of(&t.tree, 1, "state")
+  let held = stack(Lists.List(u32))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for n in sat(state + 1)..max(sat(state + 1), t.tree.node(state).next) {
+    if is_population(&t.tree, n) { room.push(&held, n) }
+  }
+  held.count == 1 and t.tree.own_name(held.get(0) else 0, 0) == "flock"
+}
+
+// Puts what can stand in the world or the node [top]: the words that begin a part, the names of its parts, and modules.
+positional fn put_parts(d: &OpenTexts.Desk, p: &Place, top: u32) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let r = &d.shell()[0].room
+  let line = Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "")
+  if line == "" { put_words(&d, &p, .world, "", '2') }
+  if Texts.starts_with(text = line, front = "port ") {
+    put_worlds(&d, &p)
+    put_words(&d, &p, .inner, "name: Type from", '3')
+    return
+  }
+  var node = wrap(top + 1)
+  while node < tree.node(top).next bound nowhere {
+    let kind = tree.kind(node)
+    let nth: u32 = if kind == .Instance then 0 else 1
+    let is_name = kind == .Seat
+        or kind == .Port
+        or kind == .Data
+        or kind == .Instance
+        or (kind == .Export and Texts.ends_with(text = line, end = "from"))
+    let name = tree.own_name(node, nth)
+    if is_name and name != "" { put(&d, &p, Candidate(label = name, sort = is_variable, order = '1')) }
+    node = tree.node(node).next
+  }
+  put_words(&d, &p, .inner, "", '6')
+  let from = &d.held(p.program)[0] else { return }
+  for part in from.parts {
+    if part.path == "" { continue }
+    put(&d, &p, Candidate(label = part.name, sort = is_module, order = '3', data = data_of(&r, part.name, "", "")))
+  }
+}
+
+// Puts the worlds that somebody can ask: those that the files of the program declare. [Looks.parts] has none of them.
+positional fn put_worlds(d: &OpenTexts.Desk, p: &Place) {
+  let from = &d.held(p.program)[0] else { return }
+  for entry in from.entries.used() {
+    let newest = d.newest(entry.path)
+    let file = if newest == 0 then entry.file else newest
+    if file == 0 { continue }
+    let tree = &OpenTexts.file_at(file)[0].tree
+    var top: u32 = 1
+    while top < tree.node(0).next bound nowhere {
+      if tree.kind(top) == .World {
+        put(&d, &p, Candidate(label = tree.own_name(top, 1), sort = is_module, order = '1'))
+      }
+      top = tree.node(top).next
+    }
+  }
+}
+
+// The types with several lanes. The others are words of the language ([Vocabulary.words]).
+const lanes: [[u8]] = [
+  "fixed64x2",
+  "fixed64x3",
+  "fixed64x4",
+  "unit64x2",
+  "unit64x3",
+  "unit64x4",
+  "float32x2",
+  "float32x3",
+  "float32x4",
+  "u32x2",
+  "u32x3",
+  "u32x4",
+  "i32x2",
+  "i32x3",
+  "i32x4",
+]
+
+// A variable or a parameter: its name, the token of that, and the byte where its declaration ends.
+struct Local { name: [u8] = "" token: u32 = 0 end: u32 = 0 is_parameter: bool = false }
+
+// Puts the variables and parameters of [tree] that are there at the cursor behind [to], each name once.
+positional fn visible(d: &OpenTexts.Desk, p: &Place, tree: &Grammar.Tree, to: &Lists.List(Local)) {
+  let item = Goals.item_at(&tree, p.from)
+  if item == 0 { return }
+  let r = &d.shell()[0].room
+  let end = tree.node(item).next
+  for node in item..max(item, end) {
+    let kind = tree.kind(node)
+    let is_one = kind == .Let
+        or kind == .Var
+        or kind == .For
+        or kind == .Parameter
+        or kind == .Handed
+        or kind == .If
+        or kind == .While
+        or kind == .Arm
+        or kind == .Bindings
+    if not is_one { continue }
+    let span = tree.span(node)
+    // One that a block declares is there behind it, up to the end of that block. The others hold what sees them.
+    let is_let = kind == .Let or kind == .Var or kind == .Bindings
+    let is_seen = if is_let then span.end <= p.from and ends_behind(&tree, item, node, p.from)
+        else kind == .Parameter or (span.start < p.from and span.end >= p.from)
+    if not is_seen { continue }
+    let first: u32 = if is_let then 1 else 0
+    for nth in 0..8 {
+      let at = bound_at(&tree, node, nth) else { break }
+      let name = tree.tokens.text(at)
+      if nth < first and kind != .Bindings { continue }
+      if is_reserved(name) or name == filler or name == "_" { continue }
+      if any(for one in to.used() { one.name == name }) { continue }
+      r.push(&to, Local(name = name, token = at, end = span.end, is_parameter = kind == .Parameter))
+      if kind == .Parameter { break }
+    }
+  }
+}
+
+// The token of the name number [nth], from 0, that the node [node] declares, or none. Where a `let` takes several
+// values apart, each of their names is a node of its own inside the bindings, so those count all the names they hold.
+positional fn bound_at(tree: &Grammar.Tree, node: u32, nth: u32) -> u32? {
+  if tree.kind(node) != .Bindings { return tree.own_token_of(id = node, kind = .Name, nth = nth) }
+  let whole = tree.node(node)
+  var left = nth
+  for k in whole.first..max(whole.first, whole.end) {
+    if (tree.tokens.kinds[k] else .End) != .Name { continue }
+    if left == 0 { return k }
+    sat(left -= 1)
+  }
+  return none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module M\nfn f() {\n  let (left, right) = (1, 2)\n}"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let split = first(for n in 1..t.tree.node(0).next where t.tree.kind(n) == .Bindings { n }) else { return false }
+  let left = bound_at(&t.tree, split, 0) else { return false }
+  let right = bound_at(&t.tree, split, 1) else { return false }
+  t.tree.tokens.text(left) == "left"
+  t.tree.tokens.text(right) == "right"
+  bound_at(&t.tree, split, 2) == none
+}
+
+// Puts the variables and parameters that are there at the cursor, or with [only_types] the types alone that the item
+// leaves open.
+positional fn put_locals(d: &OpenTexts.Desk, p: &Place, tree: &Grammar.Tree, only_types: bool) {
+  let item = Goals.item_at(&tree, p.from)
+  if item == 0 { return }
+  let whole = tree.node(item)
+  for k in whole.first..max(whole.first, whole.end) {
+    if Goals.is_open_type(&tree, k) {
+      put(&d, &p, Candidate(label = tree.tokens.text(k), sort = is_struct, order = '1'))
+    }
+  }
+  if only_types { return }
+  let all = stack(Lists.List(Local))
+  visible(&d, &p, &tree, &all)
+  for one in all.used() {
+    let detail = if one.is_parameter
+        then Outlines.one_line(&d, tree.tokens.source[tree.tokens.token(one.token).end..one.end] else "")
+        else ""
+    put(&d, &p, Candidate(label = one.name, sort = is_variable, detail = detail, order = '1'))
+  }
+}
+
+// Whether the innermost block around [node], in [item], ends behind the byte [at].
+positional fn ends_behind(tree: &Grammar.Tree, item: u32, node: u32, at: u32) -> bool {
+  var end = nowhere
+  for k in item..max(item, node) {
+    if tree.kind(k) == .Block and tree.node(k).next > node { end = tree.span(k).end }
+  }
+  return end >= at
+}
+
+positional fn is_reserved(word: [u8]) -> bool {
+  return any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == word })
+}
+
+// ---- Calls
+
+// The call around the cursor: the token of its name, or [nowhere], and which value the cursor is in, from 0.
+struct Call { name: u32 = nowhere nth: u32 = 0 open: u32 = 0 }
+
+positional fn call_around(p: &Place) -> Call {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  if p.before == nowhere { return Call() }
+  var depth: u32 = 0
+  var commas: u32 = 0
+  var k = sat(p.before + 1)
+  while k > 0 and p.before - k < 20000 bound nowhere {
+    k -= 1
+    let word = tree.tokens.text(k)
+    if word == ")" or word == "]" or word == "}" { sat(depth += 1) }
+    if word == "(" or word == "[" or word == "{" {
+      if depth == 0 {
+        if word != "(" or k == 0 or (tree.tokens.kinds[k - 1] else .End) != .Name { return Call() }
+        return Call(name = k - 1, nth = commas, open = k)
+      }
+      depth -= 1
+    }
+    if word == "," and depth == 0 { sat(commas += 1) }
+  }
+  return Call()
+}
+
+// Has [to] be what the name at the token [token] stands for.
+positional fn find_called(d: &OpenTexts.Desk, p: &Place, token: u32, to: &Goals.Goal) -> bool {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  Goals.find(&d, p.of, tree.tokens.token(token).start, &to)
+  if to.is_there and not to.is_local { return true }
+  // Nobody has looked at it yet.
+  let of = if token >= 2 and tree.tokens.text(token - 1) == "." then tree.tokens.text(token - 2)
+      else tree.own_name(Goals.top_at(&tree, p.at), 1)
+  Goals.find_item(&d, p.program, of, tree.tokens.text(token), "", &to)
+  return to.is_there
+}
+
+// How many parameters of the function that [goal] is stand in front of the dot at [token].
+positional fn led(d: &OpenTexts.Desk, p: &Place, token: u32, goal: &Goals.Goal) -> u32 {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  if token < 2 or tree.tokens.text(token - 1) != "." { return 0 }
+  if (tree.tokens.kinds[token - 2] else .End) != .Name { return 1 }
+  return if tree.tokens.text(token - 2) == goal.home then 0 else 1
+}
+
+// The node whose parts are the values that a call of what [node] declares takes by name, or [nowhere]: a struct and a
+// state block take their own fields, and a function takes its parameters.
+positional fn values_of(tree: &Grammar.Tree, node: u32) -> u32 {
+  let kind = tree.kind(node)
+  return if kind == .Struct or kind == .State then node else parameters(&tree, node)
+}
+
+// Whether the node [node] is a variant that holds a value, as `food(u32)` does.
+positional fn has_payload(tree: &Grammar.Tree, node: u32) -> bool {
+  if tree.kind(node) != .EnumValue { return false }
+  let span = tree.span(node)
+  let whole = tree.tokens.source[span.start..span.end] else ""
+  let behind = Texts.trimmed(whole[length(tree.own_name(node, 0))..] else "")
+  return (behind[0] else ' ') == '('
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module M\nstruct S { a: u32 }\nstate { b: u32 }\nfn f(c: u32) {}\nenum E { g(u32) h }"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let made = Goals.item_of(&t.tree, 1, "S")
+  let state = Goals.item_of(&t.tree, 1, "state")
+  let called = Goals.item_of(&t.tree, 1, "f")
+  let choice = Goals.item_of(&t.tree, 1, "E")
+  let first_variant = sat(choice + 1)
+  values_of(&t.tree, made) == made
+  values_of(&t.tree, state) == state
+  t.tree.kind(values_of(&t.tree, called)) == .Parameters
+  has_payload(&t.tree, first_variant)
+  t.tree.kind(first_variant) == .EnumValue
+  count(for n in first_variant..max(first_variant, t.tree.node(choice).next) where has_payload(&t.tree, n)) == 1
+}
+
+// Puts the names of what the call around the cursor takes and does not have yet.
+positional fn put_labels(d: &OpenTexts.Desk, p: &Place) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let call = call_around(&p)
+  if call.name == nowhere { return }
+  let goal = stack(Goals.Goal)
+  let word = tree.tokens.text(call.name)
+  let top = Goals.top_at(&tree, p.from)
+  if tree.kind(top) == .World or tree.kind(top) == .Node {
+    // An instance gets its inputs, and what its state begins with.
+    Goals.find_module(&d, p.program, word, &goal)
+    if goal.is_there { put_inputs(&d, &p, &goal, call, true) }
+    return
+  }
+  if word == "tick" or word == "begin" {
+    put_label(&d, &p, call, "own", ": &State")
+    goal.file = p.file
+    goal.top = top
+    put_inputs(&d, &p, &goal, call, false)
+    return
+  }
+  if not find_called(&d, &p, call.name, &goal) { return }
+  let of = &OpenTexts.file_at(goal.file)[0].tree
+  let kind = of.kind(goal.node)
+  if of.is_positional(goal.node) { return }
+  let all = values_of(&of, goal.node)
+  if all == nowhere { return }
+  var skip = if all == goal.node then 0 else led(&d, &p, call.name, &goal)
+  for node in sat(all + 1)..max(sat(all + 1), of.node(all).next) {
+    if of.kind(node) != .Parameter and not Symbols.is_member(&of, node) { continue }
+    if skip > 0 {
+      skip -= 1
+      continue
+    }
+    put_label(&d, &p, call, of.own_name(node, 0), type_of(&d, &of, node))
+  }
+}
+
+// Puts the name [name] of a value of the call [call], if that has none for it yet.
+positional fn put_label(d: &OpenTexts.Desk, p: &Place, call: Call, name: [u8], detail: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let is_given = any(for k in call.open..sat(p.before + 1) {
+    tree.tokens.text(k) == name and tree.tokens.text(sat(k + 1)) == "="
+  })
+  if is_given { return }
+  let label = d.shell()[0].room.joined([name, " = "])
+  put(&d, &p, Candidate(label = label, sort = is_property, detail = detail, order = '0'))
+}
+
+// Puts the names of the inputs of the module [of] for the call [call], and with [with_state] of what its state has.
+positional fn put_inputs(d: &OpenTexts.Desk, p: &Place, of: &Goals.Goal, call: Call, with_state: bool) {
+  let tree = &OpenTexts.file_at(of.file)[0].tree
+  var item = Symbols.next_item(&tree, of.top, nowhere)
+  while item != nowhere bound nowhere {
+    let kind = tree.kind(item)
+    if kind == .Input { put_label(&d, &p, call, tree.titled(item), type_of(&d, &tree, item)) }
+    if kind == .State and with_state {
+      for node in sat(item + 1)..max(sat(item + 1), tree.node(item).next) {
+        if Symbols.is_member(&tree, node) { put_label(&d, &p, call, tree.own_name(node, 0), type_of(&d, &tree, node)) }
+      }
+    }
+    item = Symbols.next_item(&tree, of.top, item)
+  }
+}
+
+positional fn type_of(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32) -> [u8] {
+  let span = tree.span(node)
+  let name = tree.own_name(node, 0)
+  return Outlines.one_line(&d, tree.tokens.source[span.start + length(name)..span.end] else "")
+}
+
+/// Answers with what the call around the byte [at] of the document [of] takes, or with `null` where nobody knows that.
+export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
+  let p = stack(Place)
+  if not find_place(&d, of, at, &p) { return Hovers.nothing(&d) }
+  let tree = &OpenTexts.file_at(p.file)[0].tree
+  let call = call_around(&p)
+  let goal = stack(Goals.Goal)
+  if call.name == nowhere or not find_called(&d, &p, call.name, &goal) { return Hovers.nothing(&d) }
+  let own = &OpenTexts.file_at(goal.file)[0].tree
+  // A variant takes the one value that it holds, which has a type and no name.
+  let is_payload = has_payload(&own, goal.node)
+  let all = if is_payload then goal.node else values_of(&own, goal.node)
+  if all == nowhere { return Hovers.nothing(&d) }
+  let r = &d.shell()[0].room
+  let label = stack(Lists.List(u8))
+  let places = stack(Lists.List(Grammar.Span))
+  r.push_all(&label, if is_payload then goal.member else if goal.name == "" then goal.home else goal.name)
+  r.push(&label, '(')
+  let skip = if all == goal.node then 0 else led(&d, &p, call.name, &goal)
+  // The name in front of `=` says which one the cursor is in, and else their number does.
+  var nth = call.nth
+  var last = p.before
+  while last != nowhere and last > call.open and tree.tokens.text(last) != "," bound nowhere { last = sat(last - 1) }
+  let named = tree.tokens.text(sat(last + 1))
+  let is_named = tree.tokens.text(sat(last + 2)) == "="
+  var k: u32 = 0
+  for node in sat(all + 1)..max(sat(all + 1), own.node(all).next) {
+    let is_value = if is_payload then node == sat(all + 1)
+        else own.kind(node) == .Parameter or Symbols.is_member(&own, node)
+    if not is_value { continue }
+    sat(k += 1)
+    if k <= skip { continue }
+    if places.count > 0 { r.push_all(&label, ", ") }
+    let span = own.span(node)
+    if is_named and own.own_name(node, 0) == named { nth = places.count }
+    let from = Replies.units(label.used())
+    r.push_all(&label, Outlines.one_line(&d, own.tokens.source[span.start..span.end] else ""))
+    r.push(&places, Grammar.Span(from, Replies.units(label.used())))
+  }
+  r.push(&label, ')')
+  if all != goal.node {
+    let head = shape(&d, &own, goal.node)
+    if let arrow = Texts.find(text = head, part = "->") {
+      r.push(&label, ' ')
+      r.push_all(&label, head[arrow..])
+    }
+  }
+  d.reply.write(",\"result\":{\"signatures\":[{\"label\":")
+  d.reply.write_text(label.used())
+  let said = Documents.said(&r, &own, goal.node)
+  if said != "" {
+    d.reply.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+    let whole = stack(Lists.List(u8))
+    Hovers.put_comment(&r, &whole, said)
+    d.reply.write_text(whole.used())
+    d.reply.write("}")
+  }
+  d.reply.write(",\"parameters\":[")
+  for n in 0..places.count {
+    let one = places.get(n) else { break }
+    d.reply.write(if n == 0 then "{\"label\":[" else ",{\"label\":[")
+    d.reply.write_number(one.start)
+    d.reply.write(",")
+    d.reply.write_number(one.end)
+    d.reply.write("]}")
+  }
+  d.reply.write("]}],\"activeSignature\":0,\"activeParameter\":")
+  d.reply.write_number(nth)
+  d.reply.write("}")
+  return true
+}
+
+/// Answers with the candidate [given] of [j] and what its comment says.
+export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) -> bool {
+  let r = &d.shell()[0].room
+  let whole = j.written(given)
+  d.reply.write(",\"result\":")
+  let rest = stack(Texts.Cursor(rest = j.text(j.member(given, "data"))))
+  let home = rest.read_part('\n')
+  let name = rest.read_part('\n')
+  let goal = stack(Goals.Goal)
+  for k in 0..d.programs.count {
+    if goal.is_there or home == "" { break }
+    Goals.find_item(&d, k, home, name, rest.rest, &goal)
+  }
+  let size = length(whole)
+  if not goal.is_there or size < 2 {
+    d.reply.write(whole)
+    return true
+  }
+  d.reply.write(whole[0..size - 1])
+  d.reply.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+  let text = stack(Lists.List(u8))
+  Hovers.put_goal(&r, &text, &goal)
+  d.reply.write_text(text.used())
+  d.reply.write("}}")
+  return true
+}

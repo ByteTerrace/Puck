@@ -516,13 +516,20 @@ positional fn held_open(d: &Draft, value: u32) -> u32 {
   return made
 }
 
+/// The whole numbers that a number of the fixed-point [kind] can be: those within its ends, -2 to 1 for a `unit64`.
+export positional fn whole_in(kind: Kinds.Kind) -> Bounds.Range {
+  let full = Bounds.full(kind)
+  let one = Edges.power(kind.fraction())
+  return Bounds.Range(low = full.low.quotient(one), high = full.high.quotient(one))
+}
+
 // Has the `scale` that holds [given] open give a [type] that counts steps as the number [unit] of the function says.
 positional fn set_held(d: &Draft, given: u32, type: u32, unit: Edges.End, index: u32) {
   let step = d.value(given).of
   if d.step(step).op != .scale { return }
   let from = d.reads(d.step(step))[0] else nowhere
   if from == nowhere { return }
-  let is_loose = d.value(given).is_loose or d.leaves(from, type)
+  let is_loose = d.value(given).is_loose or d.leaves(from, type) or d.leaves_whole(from, type)
   if let own = &d.steps.used()[step] {
     own.type = type
     own.number = d.unit_of(unit)
@@ -532,6 +539,15 @@ positional fn set_held(d: &Draft, given: u32, type: u32, unit: Edges.End, index:
     one.unit = index
     one.is_loose = is_loose
   }
+}
+
+// Whether [at], a whole number, may be none that a number of the fixed-point type [type] can be ([whole_in]). Its ends
+// count other steps than those of [type], so [leaves] says nothing of it: every `u32` lies within those of a `unit64`.
+positional fn leaves_whole(d: &Draft, at: u32, type: u32) -> bool {
+  let own = d.value(at).type
+  if not d.row(own).is.kind.is_integer() { return false }
+  let t = &d.types[0] else { return true }
+  return not t.limits(own).within(whole_in(d.row(type).is.kind))
 }
 
 // Brings what the ways, the last of which is [head], give as their number [k] to one unit, and returns that as a value

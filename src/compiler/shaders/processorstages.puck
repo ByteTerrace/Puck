@@ -1,0 +1,814 @@
+/// The stages of a pass as functions that a processor runs (`spec/frame.md` §4, target 3): a stage of a module of PIR,
+/// which a card would get as a shader, becomes a function of the effect `present` with the signature that a card on the
+/// processors calls, and the code that makes all other functions makes its image.
+///
+/// | Stage | Becomes |
+/// |---|---|
+/// | vertex | `fn(ptr,u32,u32,ptr)->()`: the frame, the vertex, the instance, and where the position and the outputs go |
+/// | fragment | `fn(ptr,ptr,ptr,u32)->()`: the frame, a row of inputs, a row of results, and how many, one at least |
+/// | compute | `fn(ptr,u32,u32,ptr)->()`: the frame, the first element, how many, one at least, and where their words go |
+///
+/// The frame is what every pipeline is pushed (`spec/frame.md` §3), then the address of the `shown` words and that of
+/// the words that kernels worked out. An output of a vertex takes [slot] bytes, in the order of the locations behind
+/// the position. An input of a fragment takes the coordinate and one slot for each output of its vertex, whether it
+/// reads that or not. A result of a fragment takes [result] bytes: the colour, the depth, whether the pixel is kept,
+/// and zeros.
+///
+/// What a shader has and a processor lacks is taken apart here, so a back end needs no step of its own for a stage:
+/// `push`, `shown` and `computed` become loads, `discard` a store of the mark that the pixel is not kept, `shade sqrt`
+/// the `sqrt` of all code, and each other `shade` step a call of `Float32` for each lane. A `discard` does not end the
+/// function: the steps behind it run and give a pixel that is not kept, as a helper invocation of a card does.
+///
+/// One walk over the steps of each function that the stage reaches.
+module ProcessorStages
+import Arenas
+import Edited
+import Interpreter
+import Kinds
+import Lists
+import Merged
+import Pir
+import PirText
+import Spans
+import Texts
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+
+/// The bytes of an input of a fragment and of an output of a vertex.
+export const slot: u32 = 16
+/// The bytes of the result of a fragment.
+export const result: u32 = 32
+/// Where the address of the `shown` words lies in the frame, and that of the words of the kernels.
+export const shown_at: u32 = 24
+export const work_at: u32 = 32
+// In the result of a fragment: the depth, and whether the pixel is kept.
+const depth_at: u32 = 16
+const kept_at: u32 = 20
+/// The most outputs that a vertex has beside its position.
+export const most_outputs: u32 = 8
+/// The module of the library whose functions stand for the `shade` steps, and those of them that a stage can call:
+/// whoever joins the code of a stage has these there.
+export const library: [u8] = "Float32"
+export const functions: [[u8]] = [
+  "sin",
+  "cos",
+  "atan2",
+  "pow",
+  "exp",
+  "fract",
+  "smoothstep",
+  "floor_i32",
+  "floor_u32",
+  "nearest_i32",
+  "nearest_u32",
+]
+
+/// The most bytes of stack that a stage may take with all that it calls. A stage runs on the thread that draws the
+/// frames and on those that draw its bands, each of which has a megabyte (`src/node/scheduler.puck`), below the few
+/// kilobytes of the card: half of that is the stage's, and whoever makes its image refuses one that takes more.
+export const stack_most: u64 = 512 << 10
+
+/// What a card has to know of a vertex beside its code: how many outputs it has beside the position, and a bit for each
+/// of them, from the lowest on, that is whole numbers.
+export struct Outputs { count: u32 = 0 flat: u32 = 0 }
+
+// What a function is lowered as.
+enum Role: u8 { helper = 0 vertex = 1 pixel = 2 element = 3 }
+
+struct Work {
+  role: Role = .helper
+  frame: u32 = nowhere     // The values of the parameters that it has now,
+  given: u32 = nowhere     // the address of what it reads,
+  out: u32 = nowhere       // and of what it writes.
+  first: u32 = nowhere     // The step before which what all of the function needs is worked out.
+  shown: u32 = nowhere     // The address of the `shown` words, once a step asked for it,
+  work: u32 = nowhere      // and that of the words of the kernels.
+  made: u32 = 0
+  why: [u8] = ""           // Why there is no code, if so.
+  outputs: Outputs = Outputs()
+}
+
+const pointer: Pir.Type = Pir.Type(kind = .ptr, lanes = 1, open = 0)
+const word: Pir.Type = Pir.Type(kind = .u32, lanes = 1, open = 0)
+const real: Pir.Type = Pir.Type(kind = .float32, lanes = 1, open = 0)
+
+positional fn fresh(c: &Edited.Code, w: &Work, type: Pir.Type) -> u32 {
+  wrap(w.made += 1)
+  return c.fresh(type, nowhere, "'staged", w.made)
+}
+
+// A step before [at] that gives a new value of [type].
+positional fn put(c: &Edited.Code, w: &Work, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
+  let value = fresh(&c, &w, type)
+  let _ = c.add(row, reads, [value], at)
+  return value
+}
+
+positional fn number(c: &Edited.Code, w: &Work, type: Pir.Type, bits: u128, at: u32) -> u32 {
+  return put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values(), type, at)
+}
+
+// Reads a value of [type] at [from] and [by] bytes, one lane after another, before [at]. With [to] that value gets
+// what is read.
+positional fn read(c: &Edited.Code, w: &Work, type: Pir.Type, from: u32, by: u32, to: u32, at: u32) -> u32 {
+  let into = if to == nowhere then fresh(&c, &w, type) else to
+  if type.lanes <= 1 {
+    let _ = c.add(Pir.Step(op = .load, number = by), [from], [into], at)
+    return into
+  }
+  let lanes = stack(Lists.List(u32))
+  let each = type.kind.bytes()
+  for k in 0..u32(type.lanes) {
+    c.room.push(&lanes, put(&c, &w, Pir.Step(op = .load, number = by + k * each), [from], Pir.lane(of = type), at))
+  }
+  let _ = c.add(Pir.Step(op = .vector), lanes.used(), [into], at)
+  return into
+}
+
+// Writes [value] at [to] and [by] bytes, one lane after another, before [at].
+positional fn write(c: &Edited.Code, w: &Work, value: u32, to: u32, by: u32, at: u32) {
+  let type = c.type(value)
+  if type.lanes <= 1 {
+    let _ = c.add(Pir.Step(op = .store, number = by), [value, to], c.no_values(), at)
+    return
+  }
+  let each = type.kind.bytes()
+  for k in 0..u32(type.lanes) {
+    let lane = put(&c, &w, Pir.Step(op = .extract, number = k), [value], Pir.lane(of = type), at)
+    let _ = c.add(Pir.Step(op = .store, number = by + k * each), [lane, to], c.no_values(), at)
+  }
+}
+
+// The address that the frame has at [by] bytes, read once for the whole function.
+positional fn words(c: &Edited.Code, w: &Work, by: u32) -> u32 {
+  if by == shown_at {
+    if w.shown == nowhere { w.shown = put(&c, &w, Pir.Step(op = .load, number = by), [w.frame], pointer, w.first) }
+    return w.shown
+  }
+  if w.work == nowhere { w.work = put(&c, &w, Pir.Step(op = .load, number = by), [w.frame], pointer, w.first) }
+  return w.work
+}
+
+// The name in `Float32` of the function that stands for the `shade` step [op] on lanes of [kind], or nothing for a step
+// that has none.
+positional fn stands_for(op: Pir.Op, kind: Kinds.Kind) -> [u8] {
+  return match op {
+    shade_sine { "Float32.sin" }
+    shade_cosine { "Float32.cos" }
+    shade_angle { "Float32.atan2" }
+    shade_power { "Float32.pow" }
+    shade_exponential { "Float32.exp" }
+    shade_fraction { "Float32.fract" }
+    shade_smoothstep { "Float32.smoothstep" }
+    shade_floor { if kind == .u32 then "Float32.floor_u32" else "Float32.floor_i32" }
+    shade_nearest { if kind == .u32 then "Float32.nearest_u32" else "Float32.nearest_i32" }
+    else { "" }
+  }
+}
+
+// Has the `shade` step [at] be calls of the function that stands for it, one for each lane.
+positional fn call_library(c: &Edited.Code, w: &Work, m: &Pir.Module, at: u32) {
+  let step = c.step(at)
+  let type = c.type(c.result(at))
+  let symbol = Pir.find(of = &m, name = stands_for(step.op, type.kind)) else 0
+  if symbol == 0 or Pir.function(of = &m, symbol = symbol) == none {
+    w.why = "takes a `shade` step whose function of the module Float32 is not among the sources."
+    return
+  }
+  let row = Pir.Step(op = .call, symbol = symbol)
+  let reads = stack(Lists.List(u32))
+  c.room.push_all(&reads, c.reads(at))
+  if type.lanes <= 1 {
+    c.become(at, row, reads.used())
+    return
+  }
+  let lanes = stack(Lists.List(u32))
+  for k in 0..u32(type.lanes) {
+    let parts = stack(Lists.List(u32))
+    for one in reads.used() {
+      let from = c.type(one)
+      let part = if from.lanes <= 1 then one
+          else put(&c, &w, Pir.Step(op = .extract, number = k), [one], Pir.lane(of = from), at)
+      c.room.push(&parts, part)
+    }
+    c.room.push(&lanes, put(&c, &w, row, parts.used(), Pir.lane(of = type), at))
+  }
+  c.become(at, Pir.Step(op = .vector), lanes.used())
+}
+
+// Takes apart the step [at], if it is one that only a shader has. [is_card] says of each symbol whether it is a
+// function that gets the frame.
+positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, is_card: [bool], at: u32) {
+  let step = c.step(at)
+  let op = step.op
+  if op == .push {
+    let member = first(for it in m.members.used() where it.name == step.member) else {
+      w.why = "reads a member of a push block that is not there."
+      return
+    }
+    c.become(at, Pir.Step(op = .load, number = member.offset), [w.frame])
+  } else if op == .shown {
+    let from = words(&c, &w, shown_at)
+    let place = put(&c, &w, Pir.Step(op = .index, number = 4), [from, c.read_at(at, 0)], pointer, at)
+    c.become(at, Pir.Step(op = .load), [place])
+  } else if op == .computed {
+    let from = words(&c, &w, work_at)
+    let place = put(&c, &w, Pir.Step(op = .index, number = 4), [from, c.read_at(at, 0)], pointer, at)
+    let type = c.type(c.result(at))
+    if type.lanes <= 1 {
+      c.become(at, Pir.Step(op = .load), [place])
+    } else {
+      let lanes = stack(Lists.List(u32))
+      let each = type.kind.bytes()
+      for k in 0..u32(type.lanes) {
+        c.room.push(&lanes, put(&c, &w, Pir.Step(op = .load, number = k * each), [place], Pir.lane(of = type), at))
+      }
+      c.become(at, Pir.Step(op = .vector), lanes.used())
+    }
+  } else if op == .discard {
+    if w.role != .pixel {
+      w.why = "has a `discard` outside of a fragment stage, which a processor cannot run."
+      return
+    }
+    let zero = number(&c, &w, word, 0, at)
+    c.become(at, Pir.Step(op = .store, number = kept_at), [zero, w.out])
+  } else if op == .shade_root {
+    let reads = stack(Lists.List(u32))
+    c.room.push_all(&reads, c.reads(at))
+    c.become(at, Pir.Step(op = .root), reads.used())
+  } else if op.within(.shade_sine, .shade_nearest) {
+    call_library(&c, &w, &m, at)
+  } else if op == .call and (is_card[step.symbol] else false) {
+    let reads = stack(Lists.List(u32))
+    c.room.push(&reads, w.frame)
+    c.room.push_all(&reads, c.reads(at))
+    c.set_reads(at, reads.used())
+  }
+}
+
+// What a parameter or a result of a stage is bound to, as its text.
+positional fn bound_to(m: &Pir.Module, to: Pir.Binding) -> [u8] { return Pir.text(of = &m, symbol = to.name) }
+
+// The slot of a location, behind the coordinate or the position, or [nowhere] for one that a card has no room for.
+positional fn slot_of(to: Pir.Binding) -> u32 {
+  return if to.numbered and to.number < most_outputs then slot * (to.number + 1) else nowhere
+}
+
+// Gives the first parameters of a vertex their values, and writes its results where the card reads them.
+positional fn begin_vertex(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, body: &Pir.Body, were: [u32]) {
+  let vertex = fresh(&c, &w, word)
+  let instance = fresh(&c, &w, word)
+  w.out = fresh(&c, &w, pointer)
+  c.set_params(0, [w.frame, vertex, instance, w.out])
+  for k in 0..length(were) {
+    let name = bound_to(&m, (body.params[k] else Pir.Param()).binding)
+    let from = if name == "vertex_index" then vertex else if name == "instance_index" then instance else nowhere
+    if from == nowhere or c.type(were[k]) != Pir.single(kind = .i32) {
+      w.why = "takes a parameter that a vertex stage on a processor has no value for."
+      return
+    }
+    let _ = c.add(Pir.Step(op = .wrap), [from], [were[k]], w.first)
+  }
+  let last = c.ends(0).last
+  let gives = stack(Lists.List(u32))
+  c.room.push_all(&gives, c.reads(last))
+  for k in 0..gives.count {
+    let value = gives.get(k) else { break }
+    let outcome = f.gives.get(m.outcomes.used(), k) else { break }
+    let name = bound_to(&m, outcome.binding)
+    let type = c.type(value)
+    var at = nowhere
+    if name == "position" and type == Pir.vector(kind = .float32, lanes = 4) { at = 0 }
+    if name == "location" and type.lanes <= 4 and type.kind.bytes() == 4 {
+      at = slot_of(outcome.binding)
+      if at != nowhere {
+        let nth = outcome.binding.number & 7
+        w.outputs.count = max(w.outputs.count, nth + 1)
+        if not type.kind.is_float() { w.outputs.flat = w.outputs.flat | (1 << nth) }
+      }
+    }
+    if at == nowhere {
+      w.why = "gives an output that a card on the processors has no room for: it takes the position and up to 8 outputs of 32 bits a lane."
+      return
+    }
+    write(&c, &w, value, w.out, at, last)
+  }
+  c.set_reads(last, c.no_values())
+}
+
+// The same for the function that shades one pixel: it reads its inputs at an address and writes its result at another.
+// [w.outputs] is that of the vertex of the pass.
+positional fn begin_pixel(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, body: &Pir.Body, were: [u32]) {
+  w.given = fresh(&c, &w, pointer)
+  w.out = fresh(&c, &w, pointer)
+  c.set_params(0, [w.frame, w.given, w.out])
+  // The pixel is kept until a `discard` says otherwise.
+  let one = number(&c, &w, word, 1, w.first)
+  let _ = c.add(Pir.Step(op = .store, number = kept_at), [one, w.out], c.no_values(), w.first)
+  let zero = number(&c, &w, Pir.Type(kind = .u64, lanes = 1), 0, w.first)
+  let _ = c.add(Pir.Step(op = .store, number = result - 8), [zero, w.out], c.no_values(), w.first)
+  for k in 0..length(were) {
+    let binding = (body.params[k] else Pir.Param()).binding
+    let name = bound_to(&m, binding)
+    let type = c.type(were[k])
+    var at = nowhere
+    if name == "frag_coord" and type == Pir.vector(kind = .float32, lanes = 4) { at = 0 }
+    if name == "location" and binding.number < w.outputs.count and type.lanes <= 4 and type.kind.bytes() == 4 {
+      at = slot_of(binding)
+    }
+    if at == nowhere {
+      w.why = "takes an input that a card on the processors does not give a fragment."
+      return
+    }
+    let _ = read(&c, &w, type, w.given, at, were[k], w.first)
+  }
+  let last = c.ends(0).last
+  let gives = stack(Lists.List(u32))
+  c.room.push_all(&gives, c.reads(last))
+  var is_deep = false
+  for k in 0..gives.count {
+    let value = gives.get(k) else { break }
+    let outcome = f.gives.get(m.outcomes.used(), k) else { break }
+    let name = bound_to(&m, outcome.binding)
+    let type = c.type(value)
+    let colours = name == "location" and outcome.binding.number == 0 and type == Pir.vector(kind = .float32, lanes = 4)
+    let deepens = name == "frag_depth" and type == real
+    if not colours and not deepens {
+      w.why = "gives a result that is neither the colour nor the depth of a fragment."
+      return
+    }
+    is_deep = is_deep or deepens
+    write(&c, &w, value, w.out, if colours then 0 else depth_at, last)
+  }
+  if not is_deep {
+    // The depth of the triangle there, which the coordinate has as its third number.
+    let depth = read(&c, &w, real, w.given, 8, nowhere, last)
+    write(&c, &w, depth, w.out, depth_at, last)
+  }
+  c.set_reads(last, c.no_values())
+}
+
+// The same for the function that works out one element of a kernel.
+positional fn begin_element(c: &Edited.Code, w: &Work, m: &Pir.Module, body: &Pir.Body, were: [u32]) {
+  let index = fresh(&c, &w, word)
+  w.out = fresh(&c, &w, pointer)
+  c.set_params(0, [w.frame, index, w.out])
+  let triple = Pir.vector(kind = .u32, lanes = 3)
+  for k in 0..length(were) {
+    let name = bound_to(&m, (body.params[k] else Pir.Param()).binding)
+    if c.type(were[k]) != triple or (name != "global_id" and name != "local_id" and name != "group_id") {
+      w.why = "takes a parameter that a kernel on a processor has no value for."
+      return
+    }
+    // A group has 64 elements in a row (`spec/pir.md` §5).
+    var first = index
+    if name != "global_id" {
+      let by = number(&c, &w, word, if name == "local_id" then 63 else 6, w.first)
+      let op: Pir.Op = if name == "local_id" then .bits_and else .shift_right
+      first = put(&c, &w, Pir.Step(op = op), [index, by], word, w.first)
+    }
+    let zero = number(&c, &w, word, 0, w.first)
+    let _ = c.add(Pir.Step(op = .vector), [first, zero, zero], [were[k]], w.first)
+  }
+  let last = c.ends(0).last
+  let value = c.read_at(last, 0)
+  if c.step(last).operands.count != 1 or c.type(value).lanes > 4 or c.type(value).kind.bytes() < 4 {
+    w.why = "is a kernel that gives no element of words."
+    return
+  }
+  write(&c, &w, value, w.out, 0, last)
+  c.set_reads(last, c.no_values())
+}
+
+// Shifts the number of a parameter that another parameter names by the one that stands in front now.
+positional fn moved(nth: u32) -> u32 { return if nth == nowhere then nowhere else sat(nth + 1) }
+
+// Puts the steps of [c], which were read of a function of [m], into [m] as the code of [made]. Returns `false` if there
+// is no memory.
+positional fn keeps(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, made: &Pir.Function) -> bool {
+  let rows = stack(Pir.Function)
+  rows = Pir.begin(of = &m)
+  if not Edited.write(&c, 0, &to) { return false }
+  Edited.put_into(&to, &m, &c, &c.rows)
+  Pir.finish(of = &m, function = &rows)
+  Pir.take_code(function = &made, rows = rows)
+  return true
+}
+
+// The function [f] with the steps of a processor, as [role] says. It is [f] itself once [Work.why] says why not.
+positional fn lowered(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  w: &Work,
+  f: Pir.Function,
+  is_card: [bool],
+  role: Role,
+) -> Pir.Function {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return f }
+  c.renew(&to)
+  c.read(&body)
+  w.role = role
+  w.made = 0
+  w.shown = nowhere
+  w.work = nowhere
+  w.given = nowhere
+  w.out = nowhere
+  w.first = c.ends(0).first
+  w.frame = fresh(&c, &w, pointer)
+  let were = stack(Lists.List(u32))
+  c.room.push_all(&were, c.params(0))
+  let steps = stack(Lists.List(u32))
+  c.room.push_all(&steps, c.order(0))
+  match role {
+    helper {
+      let all = stack(Lists.List(u32))
+      c.room.push(&all, w.frame)
+      c.room.push_all(&all, were.used())
+      c.set_params(0, all.used())
+    }
+    vertex { begin_vertex(&c, &w, &m, f, &body, were.used()) }
+    pixel { begin_pixel(&c, &w, &m, f, &body, were.used()) }
+    element { begin_element(&c, &w, &m, &body, were.used()) }
+  }
+  for at in steps.used() { if w.why == "" { take(&c, &w, &m, is_card, at) } }
+  if w.why != "" or c.is_short() { return f }
+  let made = stack(Pir.Function)
+  made = f
+  made.effect = .present
+  made.stage = .none
+  made.push = 0
+  made.local = u32x3(0)
+  made.params.at = m.params.count
+  let params = c.params(0)
+  for k in 0..length(params) {
+    // The helper keeps what was said of its own parameters, behind the frame.
+    let was: u32 = if role == .helper and k > 0 then wrap(u32(k) - 1) else nowhere
+    var param = body.params[was] else Pir.Param()
+    param.binding = Pir.Binding()
+    param.times = moved(param.times)
+    param.top.of = moved(param.top.of)
+    param.second_top.of = moved(param.second_top.of)
+    c.rows.push(&m.params, param)
+  }
+  made.params.count = wrap(m.params.count - made.params.at)
+  if role != .helper { made.gives = Spans.Span(at = m.outcomes.count) }
+  return if keeps(&c, &to, &m, &made) then made else f
+}
+
+// A function with the name of [f] that calls [one] for each of so many things in a row: `fn(ptr,ptr,ptr,u32)->()` for
+// the pixels of a fragment, whose inputs lie [stride] bytes apart, and `fn(ptr,u32,u32,ptr)->()` for the elements of a
+// kernel, whose words do.
+positional fn row_of(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  w: &Work,
+  f: Pir.Function,
+  one: u32,
+  stride: u32,
+) -> Pir.Function {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return f }
+  c.renew(&to)
+  c.read(&body)
+  // Only the frame of [f] is kept: its steps go, and the step that ends it gives nothing.
+  for at in c.own(0) { c.remove(at) }
+  w.made = 0
+  let last = c.ends(0).last
+  c.set_reads(last, c.no_values())
+  let frame = fresh(&c, &w, pointer)
+  let is_pixels = w.role == .pixel
+  // Of a fragment: the inputs, the results, how many. Of a kernel: the first element, how many, the words.
+  let second = fresh(&c, &w, if is_pixels then pointer else word)
+  let third = fresh(&c, &w, if is_pixels then pointer else word)
+  let fourth = fresh(&c, &w, if is_pixels then word else pointer)
+  c.set_params(0, [frame, second, third, fourth])
+  let count = if is_pixels then fourth else third
+  let loop = c.add(
+    Pir.Step(op = .loop, traits = .indexed, number = i64(greatest(u32))),
+    c.no_values(),
+    c.no_values(),
+    last,
+  )
+  let turn = c.region(loop)
+  if let row = &c.steps.used()[loop] { row.region = turn }
+  let nth = fresh(&c, &w, word)
+  c.set_params(turn, [nth])
+  if is_pixels {
+    let given = fresh(&c, &w, pointer)
+    let _ = c.append(Pir.Step(op = .index, number = stride), [second, nth], [given], turn)
+    let out = fresh(&c, &w, pointer)
+    let _ = c.append(Pir.Step(op = .index, number = result), [third, nth], [out], turn)
+    let _ = c.append(Pir.Step(op = .call, symbol = one), [frame, given, out], c.no_values(), turn)
+  } else {
+    let element = fresh(&c, &w, word)
+    let _ = c.append(Pir.Step(op = .add, mode = .wrap), [second, nth], [element], turn)
+    let out = fresh(&c, &w, pointer)
+    let _ = c.append(Pir.Step(op = .index, number = stride), [fourth, nth], [out], turn)
+    let _ = c.append(Pir.Step(op = .call, symbol = one), [frame, element, out], c.no_values(), turn)
+  }
+  let step = fresh(&c, &w, word)
+  let _ = c.append(Pir.Step(op = .constant, extra = c.lanes_of(1, word)), c.no_values(), [step], turn)
+  let next = fresh(&c, &w, word)
+  let _ = c.append(Pir.Step(op = .add, mode = .wrap), [nth, step], [next], turn)
+  let more = fresh(&c, &w, Pir.Type(kind = .bool, lanes = 1))
+  let _ = c.append(Pir.Step(op = .less), [next, count], [more], turn)
+  let _ = c.append(Pir.Step(op = .next, traits = .optional), [more], c.no_values(), turn)
+  let made = stack(Pir.Function)
+  made = f
+  made.effect = .present
+  made.stage = .none
+  made.push = 0
+  made.local = u32x3(0)
+  made.params.at = m.params.count
+  for _ in 0..4 { c.rows.push(&m.params, Pir.Param()) }
+  made.params.count = 4
+  made.gives = Spans.Span(at = m.outcomes.count)
+  return if keeps(&c, &to, &m, &made) then made else f
+}
+
+// Keeps of [m] what the stage [symbol] reaches, and the functions of the library that a `shade` step can come to stand
+// for.
+positional fn keep_reached(c: &Edited.Code, m: &Pir.Module, symbol: u32) {
+  let roots = stack(Lists.List(u32))
+  c.room.push(&roots, symbol)
+  for name in functions {
+    let whole = stack(Texts.Writer(to = stack([u8; 64])))
+    whole.write(library)
+    whole.write(".")
+    whole.write(name)
+    let one = Pir.find(of = &m, name = whole.written() else "") else 0
+    if one != 0 and Pir.function(of = &m, symbol = one) != none { c.room.push(&roots, one) }
+  }
+  Merged.keep(&c, &m, roots.used(), false)
+}
+
+// Says of each symbol of [m] whether it is a function that gets the frame: one that only a shader runs and that is no
+// stage.
+positional fn card_functions(c: &Edited.Code, m: &Pir.Module) -> &[bool] {
+  let is_card: &[bool] = c.rows.zeros(m.symbols.count)
+  for one in m.functions.used() {
+    if one.effect == .gpu and one.stage == .none { is_card[one.name] = true else { break } }
+  }
+  return is_card
+}
+
+// Puts into [own] the two functions that the fragment or the kernel [f] becomes: the steps for one pixel or one element
+// under a name of its own, and [f] as a loop over them. The second is left out once there is no code.
+positional fn put_looped(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  w: &Work,
+  f: Pir.Function,
+  entry: [u8],
+  is_card: [bool],
+  own: &Lists.List(Pir.Function),
+) {
+  let name = stack(Texts.Writer(to = stack([u8; 256])))
+  name.write(entry)
+  name.write("'one")
+  let single = Pir.symbol(of = &m, name = name.written() else "", from = &c.rows.from) else 0
+  let role: Role = if f.stage == .fragment then .pixel else .element
+  var each = lowered(&c, &to, &m, &w, f, is_card, role)
+  each.name = single
+  var stride = slot
+  if role == .pixel {
+    stride = sat((w.outputs.count + 1) * slot)
+  } else {
+    let gives = (f.gives.get(m.outcomes.used(), 0) else Pir.Outcome()).type
+    stride = max(gives.kind.bytes() * u32(gives.lanes), 4)
+  }
+  c.rows.push(&own, each)
+  if single != 0 and w.why == "" { c.rows.push(&own, row_of(&c, &to, &m, &w, f, single, stride)) }
+}
+
+/// Has the stage [entry] of [m] be a function that a processor runs, with every function of [m] that only a shader runs
+/// and that the stage reaches, and drops all that it does not reach. [outputs] is what a card has to know of a vertex:
+/// a vertex says it, and a fragment is given that of the vertex of its pass, since its inputs lie that far apart.
+///
+/// [m] has rows of its own ([Edited.own_rows]) and has the [functions] of the [library] that the stage calls. Returns
+/// `false` if there is no such stage, if it takes or gives what a card on the processors has no room for, or if there
+/// is no memory: then [told] says why, or nothing for want of memory, and nobody may go on with [m].
+export positional fn run(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  entry: [u8],
+  told: &Texts.Writer,
+  outputs: &Outputs,
+) -> bool {
+  let symbol = Pir.find(of = &m, name = entry) else 0
+  let stage = Pir.function(of = &m, symbol = symbol) else Pir.Function()
+  if symbol == 0 or stage.stage == .none {
+    told.write(entry)
+    told.write(" is no stage of a pass.")
+    return false
+  }
+  keep_reached(&c, &m, symbol)
+  let w = stack(Work)
+  if stage.stage == .fragment { w.outputs = outputs }
+  let is_card = card_functions(&c, &m)
+  let written = c.rows.copy(m.functions.used())
+  let own = stack(Lists.List(Pir.Function))
+  for f in written {
+    if f.effect != .gpu {
+      c.rows.push(&own, f)
+      continue
+    }
+    // Another stage of the module is not of this image.
+    if f.stage != .none and f.name != symbol { continue }
+    if f.stage == .none or f.stage == .vertex {
+      c.rows.push(&own, lowered(&c, &to, &m, &w, f, is_card, if f.stage == .vertex then .vertex else .helper))
+      if f.stage == .vertex { outputs = w.outputs }
+      continue
+    }
+    put_looped(&c, &to, &m, &w, f, entry, is_card, &own)
+  }
+  if w.why != "" {
+    told.write(entry)
+    told.write(" ")
+    told.write(w.why)
+    return false
+  }
+  if c.is_short() { return false }
+  m.functions = own
+  Merged.keep(&c, &m, stack([symbol]), false)
+  return not c.is_short()
+}
+
+// ---- The trial
+
+// Where the parts of the trial lie in its memory, in bytes from the first: the pushed words and the addresses behind
+// them, the `shown` words, the inputs and the results.
+const trial_base: u64 = 4096
+const trial_shown: u32 = 64
+const trial_inputs: u32 = 128
+const trial_results: u32 = 256
+const trial_pixels: u32 = 4
+
+// A fragment that reads a pushed number, a shown word and an input, calls what stands for a `shade` step, discards the
+// left half, and gives a colour; `Float32.fract` here doubles, so a call that goes elsewhere is told apart. Beside it a
+// vertex with an output of whole numbers, and a kernel that gives twice the number of its element.
+const trial_source: [u8] = """
+module m
+
+push P size 16 {
+  0 now: u32
+  4 before: u32
+  8 between: float32
+  12 width: float32
+}
+
+push W size 4 {
+  0 work: u32
+}
+
+fn @corner(%i: i32 @vertex_index) -> (float32x4 @position, u32 @location(1)) effect gpu stage vertex {
+  %f = convert float32, %i
+  %u = wrap u32, %i
+  %zero = const float32 0
+  %one = const float32 1
+  %p = vec float32x4, %f, %zero, %zero, %one
+  return %p, %u
+}
+
+fn @work(%g: u32x3 @global_id) -> (u32 @element(1)) effect gpu stage compute local(64, 1, 1) push W {
+  %x = extract %g, 0
+  %r = add.wrap %x, %x
+  return %r
+}
+
+fn @Float32.fract(%x: float32) -> (float32) effect floats {
+  %r = add %x, %x
+  return %r
+}
+
+fn @colour(%p: float32x4 @frag_coord, %t: float32 @location(0)) -> (float32x4 @location(0)) effect gpu stage fragment push P {
+  %x = extract %p, 0
+  %w = push P.width: float32
+  %q = div %x, %w
+  %zero = const u32 0
+  %bits = shown %zero
+  %tint = raw float32, %bits
+  %f = shade fract : float32 %t
+  %half = const float32 0.5
+  %left = lt %q, %half
+  if %left {
+    discard
+    yield
+  }
+  %v = vec float32x4, %q, %f, %tint, %t
+  return %v
+}
+"""
+
+// The same colour as the fragment gives, in the bytes of the results: what the picture has to be.
+positional fn expected(picture: &[u8; 128], width: float32, tint: float32) {
+  for k in 0..trial_pixels {
+    let x = float32(k) + 0.5
+    let t = float32(k) * 0.25
+    let q = x / width
+    let at = k * result
+    store_bits(picture, at, raw(q))
+    store_bits(picture, at + 4, raw(t + t))
+    store_bits(picture, at + 8, raw(tint))
+    store_bits(picture, at + 12, raw(t))
+    // The depth is that of the coordinate, and a pixel of the left half is not kept.
+    store_bits(picture, at + depth_at, raw(float32(0.75)))
+    store_bits(picture, at + kept_at, if q < 0.5 then 0 else 1)
+  }
+}
+
+positional fn store_bits(picture: &[u8; 128], at: u32, bits: u32) {
+  let part = &picture[at..at + 4] else { return }
+  store(u32, part, bits)
+}
+
+// Lowers the stage [entry] of [source] and runs it in the interpreter over [memory], which starts at [trial_base], with
+// the four numbers [given]. [outputs] is as [run] takes it. Returns why not, or nothing.
+positional fn tried(source: [u8], entry: [u8], outputs: &Outputs, memory: &[u8], given: [u64; 4]) -> [u8] {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return "unread" }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  c.rows.open(&from.source)
+  let to = stack(Edited.Written)
+  if not run(&c, &to, &m, entry, &told, &outputs) { return "unlowered" }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return "invalid" }
+  let symbol = Pir.find(of = &m, name = entry) else 0
+  let at = first_position(for f in m.functions.used() where f.name == symbol) else { return "no entry" }
+  let r = stack(Interpreter.Run)
+  r.module = &m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 20
+  if not Interpreter.open(r = &r, from = &from.source) { return "no memory" }
+  let own = r.arguments(4, &from.source) else { return "no memory" }
+  for k in 0..4 { own[k] = u128(given[k]) else { return "no memory" } }
+  if r.enter(u32(at), &from.source) != .none or r.go(&from.source) != .done { return "stopped" }
+  return ""
+}
+
+positional fn word_at(memory: &[u8], at: u32) -> u32 {
+  let part = &memory[at..at + 4] else { return 0 }
+  return load(u32, part)
+}
+
+// Draws one row of [trial_pixels] pixels with the lowered fragment of [source] and puts its results in [picture].
+positional fn drawn(source: [u8], width: float32, tint: float32, picture: &[u8; 128]) -> [u8] {
+  let memory = stack([u8; 512])
+  if let part = &memory[12..16] { store(u32, part, raw(width)) }
+  if let part = &memory[shown_at..shown_at + 8] { store(u64, part, trial_base + trial_shown) }
+  if let part = &memory[trial_shown..trial_shown + 4] { store(u32, part, raw(tint)) }
+  for k in 0..trial_pixels {
+    let base = trial_inputs + k * 2 * slot
+    if let part = &memory[base..base + 4] { store(u32, part, raw(float32(k) + 0.5)) }
+    if let part = &memory[base + 8..base + 12] { store(u32, part, raw(float32(0.75))) }
+    if let part = &memory[base + slot..base + slot + 4] { store(u32, part, raw(float32(k) * 0.25)) }
+  }
+  let outputs = stack(Outputs(count = 1))
+  let came = tried(
+    source,
+    "colour",
+    &outputs,
+    memory,
+    [trial_base, trial_base + trial_inputs, trial_base + trial_results, trial_pixels],
+  )
+  if came != "" { return came }
+  for k in 0..128 { picture[k] = memory[trial_results + u32(k)] else { return "outside" } }
+  return ""
+}
+
+// The lowered stage draws what the source says, to the bit. A colour that is off by the last bit of one number is told.
+example {
+  let made = stack([u8; 128])
+  let wanted = stack([u8; 128])
+  drawn(trial_source, 4.0, 0.125, made) == ""
+  expected(wanted, 4.0, 0.125)
+  all(for k in 0..128 { made[k] == wanted[k] })
+  expected(wanted, 4.0, 0.12500001)
+  not all(for k in 0..128 { made[k] == wanted[k] })
+}
+
+// A vertex writes its position and then its outputs by their locations, and says which of them are whole numbers. A
+// kernel works out the elements from the first that it is given.
+example {
+  let memory = stack([u8; 512])
+  let outputs = stack(Outputs())
+  tried(trial_source, "corner", &outputs, memory, [trial_base, 5, 0, trial_base + trial_results]) == ""
+  outputs == Outputs(count = 2, flat = 2)
+  word_at(memory, trial_results) == raw(float32(5.0))
+  word_at(memory, trial_results + 12) == raw(float32(1.0))
+  word_at(memory, trial_results + 2 * slot) == 5
+  tried(trial_source, "work", &outputs, memory, [trial_base, 3, 4, trial_base + trial_shown]) == ""
+  word_at(memory, trial_shown) == 6 and word_at(memory, trial_shown + 12) == 12
+  word_at(memory, trial_shown + 16) == 0
+}

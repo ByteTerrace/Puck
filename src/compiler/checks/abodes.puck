@@ -75,7 +75,8 @@ export struct Abode {
   lies: u32 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.
   spared: u32 = 0        /// Of what is there [still] the places that gave back all without ending it.
-  kin: u32 = 0           /// Of an `alloc` the others that it grew from or that grew from it: they can lie in one place.
+  kin: u32 = 0           /// Of a block the others that it grew from or that grew from it, over any number of steps,
+  elders: u32 = 0        /// and those among them that it grew from.
   shape: u32 = 0         /// Where it stands among the ways of all places ([Grounds]),
   next: u32 = 0          /// and the next one there of which something was said.
   is_met: bool = false   /// Whether something was.

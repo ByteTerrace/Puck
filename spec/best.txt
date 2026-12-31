@@ -63,7 +63,6 @@ Boxes.union                      8.3        8  11.7    11  99f0429ee65e.b2f1  99
 Boxes.union3                       -        -     -     -             -                  -           -      -  as the flat one
 Boxes.overlap                    8.2       16  11.9  12.8  4bb9a91685e7.0ec0  4bb9a91685e7.0ec0      -      -  LLVM 22 for znver2
 Boxes.overlap3                     -        -     -     -             -                  -           -      -  as the flat one
-Bytes.append_c_string              -        -     -     -             -                  -           -      -  glibc strlen and memcpy, 32 bytes, names of 4 to 40 bytes; behind: its length is asked byte by byte; paths
 Bytes.copy                         -        -     -     -             -                  -           -      -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
 Bytes.write_decimal                -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in messages
 Bytes.equals                       -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time, then one by one

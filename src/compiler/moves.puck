@@ -142,7 +142,8 @@ positional fn ready(w: &Work) -> u32? {
 
 positional fn drop(w: &Work, k: u32) {
   let moves = &w.moves[0..w.count] else { return }
-  let _ = Views.copy_within(items = moves, to = k, from = k + 1, count = length(moves) - k - 1)
+  // A move that is not there is not dropped.
+  Views.copy_within(items = moves, to = k, from = u64(k) + 1, count = sat(length(moves) - k - 1)) else { return }
   sat(w.count -= 1)
 }
 

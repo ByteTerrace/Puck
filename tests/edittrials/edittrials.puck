@@ -1,0 +1,383 @@
+/// Trials by chance of what `puckc check` keeps between commands: that a check which knows the sources that an edit
+/// cannot reach says what one that knows nothing says, word for word and with the same code.
+///
+///     edittrials <puckc> <folder> <seed> <count> <word>...
+///
+/// <folder> has a copy of the sources, which the trials change and put back; `<word>...` is what `check` gets, from
+/// that folder on, such as `--program puckc` or `src/std`. Each of <count> rounds draws one to three edits from <seed>:
+/// a name that is no longer exported or has another spelling, another number or operator, a line less, a module that is
+/// new, gone, renamed or `raw`. It ends with 0 if all rounds agreed. What is kept goes from round to round, so each
+/// check finds what the ones before it kept of other texts too.
+///
+/// Rounds in which nothing was known, or no edit was noticed, would compare nothing, so a run without both a round that
+/// knew sources and one that was refused fails.
+///
+///     puckc link tests/edittrials --platform linux --out-file out/edittrials
+///     cp -r src out/edits && out/edittrials bootstrap/seed/puckc out/edits 1 40 --program puckc
+raw module EditTrials takes Arenas, Bytes, Children, Console, Disk, EditTrials, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
+import Children
+import Console
+import Environment
+import FileSystem
+import Interners
+import Lists
+import Program
+import SplitMix64
+import Supplies
+import SystemErrors
+import Texts
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+
+// More would take months.
+const most_rounds: u32 = 100000
+
+const usage: [u8] = "edittrials <puckc> <folder> <seed> <count> <word>...\n"
+
+/// A source as it stood before the first round.
+struct Source { path: [u8] text: [u8] }
+
+struct Run {
+  program: Program.Program
+  puckc: [u8]
+  folder: [u8]
+  words: [[u8]]             // What `check` gets.
+  sources: Lists.List(Source)
+  changed: Lists.List([u8])  // The paths that differ from [sources].
+  draw: SplitMix64.Stream
+  agreed: u32
+  apart: u32
+  knew: u32                 // The rounds that knew a source,
+  refused: u32              // and those whose sources were wrong.
+  why: SystemErrors.Failure
+}
+
+/// What a check said without its lines on the cache, and how many sources it knew.
+struct Answer { code: u32 = 1 text: [u8] = "" known: u64 = 0 }
+
+fn command(start: ptr) -> u32 {
+  let r = stack(Run)
+  let m = &r.program
+  if not m.open(start, &r.why) { return m.end(2) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &given, &r.why) { return m.end(2) }
+  let words = stack(Lists.List([u8]))
+  for one in given.used() { m.room.push(&words, one.text) }
+  let all = words.used()
+  let none_said = greatest(u64)
+  let seed = Texts.parse_u64(text = all[2] else "") else none_said
+  let count = Texts.parse_u64(text = all[3] else "") else none_said
+  if length(all) < 5 or seed == none_said or count > most_rounds {
+    Console.write_error(usage)
+    return m.end(2)
+  }
+  r.puckc = m.environment.whole_path(all[0] else "", &m.room, &r.why) else ""
+  r.folder = all[1] else ""
+  r.draw.seed = seed
+  r.words = all[4..] else []
+  if not take_sources(&r) or r.sources.count == 0 {
+    Console.write_error(m.room.joined(["cannot read the sources of `", r.why.path, "`: ", m.reason(&r.why), "\n"]))
+    return m.end(2)
+  }
+  let first = checked(&r, "kept")
+  if first.code != 0 {
+    Console.write(first.text)
+    Console.write_error("edittrials: the sources are wrong before any edit\n")
+    return m.end(2)
+  }
+  for _ in 0..count { if not try_round(&r) { return m.end(2) } }
+  Console.write_number(r.agreed)
+  Console.write(" agreed, ")
+  Console.write_number(r.apart)
+  Console.write(" did not; ")
+  Console.write_number(r.knew)
+  Console.write(" knew sources, ")
+  Console.write_number(r.refused)
+  Console.write(" had wrong ones.\n")
+  if m.system.lacks != 0 {
+    Console.write_error("edittrials: the system had no memory for something, so nothing of this counts\n")
+    return m.end(2)
+  }
+  return m.end(if r.apart == 0 and r.knew > 0 and r.refused > 0 then 0 else 1)
+}
+
+// Reads all sources below the folder that `check` gets as its last word, or below `src` where that is none.
+positional fn take_sources(r: &Run) -> bool {
+  let room = &r.program.room
+  let all = stack(Lists.List(FileSystem.Entry))
+  let word = r.words[sat(length(r.words) - 1)] else ""
+  let last = room.joined([r.folder, "/", word])
+  let from = if FileSystem.is_folder(last) then last else room.joined([r.folder, "/src"])
+  if not FileSystem.list_all(from, &room, &all, &r.why) { return false }
+  for one in all.used() {
+    if one.kind == .folder or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    let text = FileSystem.read_whole(one.path, &room, &r.why) else { return false }
+    room.push(&r.sources, Source(path = one.path, text = text))
+  }
+  return true
+}
+
+// What `check` says of the folder with the cache [kept] in it.
+positional fn checked(r: &Run, kept: [u8]) -> Answer {
+  let room = &r.program.room
+  let words = stack(Lists.List([u8]))
+  room.push_all(&words, stack(["check", "--in", r.folder, "--cache-at", kept, "--cache-report"]))
+  room.push_all(&words, r.words)
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words.used(), Children.Within(), &room, &said, &r.why) else { return Answer() }
+  let text = stack(Lists.List(u8))
+  var known: u64 = 0
+  let lines = stack(Texts.Cursor(rest = said.used()))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = "cache: ") {
+      known = max(known, number_before(line, " known as right"))
+      continue
+    }
+    room.push_all(&text, line)
+    room.push(&text, '\n')
+  }
+  return Answer(code = end.code, text = text.used(), known = known)
+}
+
+// The number in front of [end] in [line], or 0.
+positional fn number_before(line: [u8], end: [u8]) -> u64 {
+  let at = Texts.find(text = line, part = end) else { return 0 }
+  let front = line[0..at]
+  var from = at
+  while from > 0 and Texts.is_digit(c = front[from - 1] else ' ') bound greatest(u32) { from = sat(from - 1) }
+  return Texts.parse_u64(text = front[from..] else "") else 0
+}
+
+// ---- A round
+
+positional fn below(r: &Run, n: u64) -> u64 { return u64(r.draw.next_below(max(u32(min(n, greatest(u32))), 1))) }
+
+positional fn write(r: &Run, path: [u8], text: [u8]) -> bool {
+  return FileSystem.write(path, text, .visible, FileSystem.How(), &r.why)
+}
+
+// Edits, checks with what is kept and without, and puts the sources back. Returns `false` where the system refused.
+positional fn try_round(r: &Run) -> bool {
+  let room = &r.program.room
+  r.changed.truncate(0)
+  let wanted = sat(below(&r, 3) + 1)
+  let told = stack(Lists.List(u8))
+  for _ in 0..200 {
+    if r.changed.count >= wanted { break }
+    if not edit(&r, &told) { return refused(&r) }
+  }
+  let one = checked(&r, "kept")
+  if not empty(&r) { return refused(&r) }
+  let other = checked(&r, "cold")
+  let is_same = one.code == other.code and one.text == other.text
+  if is_same { r.agreed = sat(r.agreed + 1) } else { r.apart = sat(r.apart + 1) }
+  if one.known > 0 { r.knew = sat(r.knew + 1) }
+  if other.code != 0 { r.refused = sat(r.refused + 1) }
+  Console.write(if is_same then "ok   " else "FAIL ")
+  Console.write(if other.code == 0 then "right, " else "wrong, ")
+  Console.write_number(one.known)
+  Console.write(" known:")
+  Console.write(told.used())
+  Console.write("\n")
+  if not is_same {
+    if one.code != other.code {
+      Console.write(room.joined([
+        "     the code is ",
+        room.decimal(one.code),
+        " with what is kept and ",
+        room.decimal(other.code),
+        " without\n"
+      ]))
+    }
+    let kept = say_more(&room, "     only with what is kept: ", one.text, other.text)
+    let cold = say_more(&room, "     only without: ", other.text, one.text)
+    if one.text != other.text and not kept and not cold { Console.write("     the same lines in another order\n") }
+  }
+  for path in r.changed.used() {
+    if let had = first(for source in r.sources.used() where source.path == path) {
+      if not write(&r, path, had.text) { return refused(&r) }
+    } else if not FileSystem.remove(path, &r.why) {
+      return refused(&r)
+    }
+  }
+  return true
+}
+
+// Writes, each behind [front], the lines that [text] has more often than [other], and returns whether there are any.
+positional fn say_more(room: &Supplies.Supply, front: [u8], text: [u8], other: [u8]) -> bool {
+  let lines = stack(Interners.Interner)
+  // Of each line of [other] how many of those are left.
+  let left = stack(Lists.List(u32))
+  let rest = stack(Texts.Cursor(rest = other))
+  while rest.rest != "" bound greatest(u32) {
+    let name = lines.intern(rest.read_part('\n'), &room.from) else {
+      room.mark_short()
+      return true
+    }
+    if left.count < lines.count() { room.push(&left, 0) }
+    if let many = &left.used()[sat(rank(name) - 1)] { many = sat(many + 1) }
+  }
+  var is_any = false
+  let own = stack(Texts.Cursor(rest = text))
+  while own.rest != "" bound greatest(u32) {
+    let line = own.read_part('\n')
+    if let name = lines.find(line) {
+      if let many = &left.used()[sat(rank(name) - 1)] {
+        if many != 0 {
+          many = sat(many - 1)
+          continue
+        }
+      }
+    }
+    is_any = true
+    Console.write(room.joined([front, line, "\n"]))
+  }
+  return is_any
+}
+
+positional fn refused(r: &Run) -> bool {
+  Console.write_error(r.program.room.joined(["cannot write `", r.why.path, "`: ", r.program.reason(&r.why), "\n"]))
+  return false
+}
+
+// Takes away what the last cold check kept.
+positional fn empty(r: &Run) -> bool {
+  let room = &r.program.room
+  let folder = room.joined([r.folder, "/cold"])
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(folder, &room, &all, &r.why) { return r.why.kind == .absent and r.why.path == folder }
+  for one in all.used() { if one.kind != .folder and not FileSystem.remove(one.path, &r.why) { return false } }
+  return true
+}
+
+// ---- An edit
+
+/// A text of code and what stands there instead.
+positional struct Swap { was: [u8] now: [u8] }
+
+const swaps: [Swap] = [
+  ("export ", ""),
+  ("export ", ""),
+  (" < ", " <= "),
+  (" + ", " - "),
+  (" and ", " or "),
+  ("min(", "max("),
+  ("u32", "u64"),
+  (" == ", " != "),
+  ("true", "false"),
+  ("\nmodule ", "\nraw module "),
+  ("\nraw module ", "\nmodule "),
+  (" = 0", " = 1"),
+  ("..", "..=")
+]
+
+// What the words of a declaration begin with, whose name another spelling takes.
+const heads: [[u8]] = [
+  "export fn ",
+  "export positional fn ",
+  "export struct ",
+  "export enum ",
+  "export const ",
+  "\nmodule ",
+  "\nraw module ",
+]
+
+// Draws one edit and makes it if its text is there. A source is edited once in a round.
+positional fn edit(r: &Run, told: &Lists.List(u8)) -> bool {
+  let room = &r.program.room
+  let one = r.sources.used()[below(&r, r.sources.count)] else { return true }
+  if any(for path in r.changed.used() { path == one.path }) { return true }
+  let kind = below(&r, 10)
+  if kind == 0 {
+    // A module whose name another one has in its code or its tests.
+    let from = below(&r, length(one.text))
+    let name = capital_in(one.text[from..] else "")
+    let path = room.joined([r.folder, "/src/std/drawn", name, ".puck"])
+    let is_taken = name == "" or any(for had in r.changed.used() { had == path })
+    if is_taken { return true }
+    return made(
+      &r,
+      &told,
+      path,
+      "a new module",
+      room.joined(["module ", name, "\nexport fn one() -> u32 { return 1 }\n"]),
+    )
+  }
+  if kind == 1 and below(&r, 4) == 0 {
+    room.push(&r.changed, one.path)
+    tell(&r, &told, one.path, "gone")
+    return FileSystem.remove(one.path, &r.why)
+  }
+  if kind <= 4 {
+    let swap = swaps[below(&r, length(swaps))] else { return true }
+    let at = place_of(&r, one.text, swap.was) else { return true }
+    let text = replaced(&r, one.text, at, length(swap.was), swap.now)
+    return made(&r, &told, one.path, room.joined(["`", swap.was, "` is `", swap.now, "`"]), text)
+  }
+  if kind <= 7 {
+    let head = heads[below(&r, length(heads))] else { return true }
+    let at = place_of(&r, one.text, head) else { return true }
+    let from = sat(at + length(head))
+    let name = name_at(one.text[from..] else "")
+    let text = replaced(&r, one.text, sat(from + length(name)), 0, "x")
+    return made(&r, &told, one.path, room.joined(["another name for ", name]), text)
+  }
+  if kind == 8 {
+    // A digit, which can also be one of a name.
+    let from = below(&r, length(one.text))
+    let rest = one.text[from..] else ""
+    let at = first_position(for c in rest where Texts.is_digit(c = c)) else { return true }
+    let digit: [u8] = if rest[at] == '7' then "3" else "7"
+    return made(&r, &told, one.path, "another digit", replaced(&r, one.text, sat(from + at), 1, digit))
+  }
+  let from = Texts.line_start(one.text, below(&r, length(one.text)))
+  let rest = one.text[from..] else ""
+  let end = first_position(for c in rest where c == '\n') else length(rest)
+  return made(&r, &told, one.path, "a line less", replaced(&r, one.text, from, end, ""))
+}
+
+// [text] with [now] for the [count] bytes from the place [at] on.
+positional fn replaced(r: &Run, text: [u8], at: u64, count: u64, now: [u8]) -> [u8] {
+  let front = text[0..at] else ""
+  let rest = text[sat(at + count)..] else ""
+  return r.program.room.joined([front, now, rest])
+}
+
+// The name that [text] begins with.
+positional fn name_at(text: [u8]) -> [u8] {
+  return text[0..(first_position(for c in text where not Texts.is_name_byte(c = c)) else length(text))] else ""
+}
+
+// The next name with a capital in [text] behind a blank, or nothing.
+positional fn capital_in(text: [u8]) -> [u8] {
+  for k in 1..length(text) {
+    let is_name = Texts.is_blank(c = text[k - 1]) and text[k] >= 'A' and text[k] <= 'Z'
+    if not is_name { continue }
+    return name_at(text[k..])
+  }
+  return ""
+}
+
+// The place of [part] in [text] behind one that is drawn, or the first one.
+positional fn place_of(r: &Run, text: [u8], part: [u8]) -> u64? {
+  let from = below(&r, length(text))
+  if let at = Texts.find(text = text[from..] else "", part = part) { return sat(from + at) }
+  return Texts.find(text = text, part = part)
+}
+
+positional fn made(r: &Run, told: &Lists.List(u8), path: [u8], what: [u8], text: [u8]) -> bool {
+  r.program.room.push(&r.changed, path)
+  tell(&r, &told, path, what)
+  return write(&r, path, text)
+}
+
+// Puts [what] was done to [path] behind [told], in one line.
+positional fn tell(r: &Run, told: &Lists.List(u8), path: [u8], what: [u8]) {
+  let room = &r.program.room
+  room.push_all(&told, if told.count == 0 then " " else "; ")
+  room.push_all(&told, path)
+  room.push_all(&told, ": ")
+  for c in what { room.push(&told, if c == '\n' then ' ' else c) }
+}

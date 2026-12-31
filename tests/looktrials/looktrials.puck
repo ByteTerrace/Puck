@@ -1,0 +1,537 @@
+/// Trials of the check that an editor's server keeps open (`src/compiler/whole/looks.puck`): somebody ends it at each
+/// place where it can end, one after the other, and it never says less than the whole check without saying that it was
+/// ended. No example can try this, since a check takes memory from the system and threads.
+///
+/// From the root of the checkout, for Windows, and for Linux with `src/host/linux` and `--platform linux`:
+///
+///     puckc link --root tests/looktrials/looktrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/looktrials.exe
+///     out/looktrials.exe
+///
+/// It ends with 0 if all held, and else says what did not. What it holds, of small programs of which each has one
+/// mistake that another part of the check finds:
+///
+/// - The whole check says that mistake and nothing else.
+/// - Ended at its first question whether it goes on, at its second and so on up to the last, a check
+///   [Looks.Came.gave_way] with nothing to show, or is whole and says just that. This on one core and on all, and
+///   without a cache and with one that all these checks share, so a proof that an ended check left there wrongly would
+///   show in the next.
+/// - Each gives back all addresses that it took, the table of types among them.
+/// - A look at one text against a program that is held says of it what the check of all says, on one core and on all,
+///   and ended at each of its questions it says nothing. Then the held program answers as it did. Where a text closes a
+///   circle of modules, or its file has other modules than before, the look says that it needs a whole check.
+/// - Of a program without a mistake it knows between which numbers a quotient lies, and says no range for the name of a
+///   variable.
+///
+/// With folders behind it, as `out/looktrials.exe src/std`, it holds the program of all sources in them instead, and
+/// then looks at 24 of them, each twice: with the text that it has, whose proofs are all kept, and with one more
+/// comment behind the head of its module, for which all of the module is proved again. It says how long both took, and
+/// fails where a look says something else of its file than the check of all did.
+///
+/// Of a look it also notices where [Sourcing.lend] lends a module that leads to the text: the tests of `Low` name
+/// `High`, which would then take a struct that is not there any more.
+///
+/// To see that it notices, each of these makes it fail. Take out the last look at the watch in [Sourcing.read], have
+/// the loop of [Establishing.bodies] `break` where it returns `false`, and have [Crews.goes_on] say no at one question
+/// alone, by `nth != most`: then a check is whole and lacks the sum that no proof holds, which is the worst that can
+/// happen here. Leave out [Types.close] in [Sourcing.close]: each check keeps addresses. To take out the last look
+/// alone makes nothing fail, since each loop says too that it was ended.
+raw module LookTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+import Arenas
+import BuildCaches
+import Commands
+import Crews
+import Files
+import Lists
+import Looks
+import Said
+import Shell
+import Texts
+
+// More questions than a check of these programs asks. Who comes to it has a check that never gets to its end.
+const most_looks: u32 = 10000
+
+struct Source { path: [u8] = "" text: [u8] = "" }
+
+// The programs. Each has something right in front of what is wrong.
+const unread: [u8] = "module Unread\nexport positional fn first(n: u32) -> u32 { return n / 2 }\nexport positional fn last(n: u32) -> u32 { return first(n) / missing }\nexample { first(4) == 2 }\n"
+const unproved: [u8] = "module Unproved\nexport positional fn first(n: u32) -> u32 { return n / 2 }\nexport positional fn last(n: u32) -> u32 { return first(n) + n }\nexample { first(4) == 2 }\n"
+const untested: [u8] = "module Untested\nexport positional fn first(n: u32) -> u32 { return n / 2 }\nexample { first(4) == 2 }\nproperty(n: u32) { first(n + 1) <= n }\n"
+const boxes: [u8] = "module Boxes\nconst box: [u8; 256] = [for i in 0..256 { u8(i ^ 99) }]\nexport positional fn first(n: u32) -> u32 { return n / 2 }\nexport fn swapped(key: secret u8) -> secret u8 { return box[key] }\nexample { first(4) == 2 }\n"
+const above: [u8] = "module Above\nimport Unproved\nexport fn half(n: u32) -> u32 { return n / 2 }\nexample { half(n = 4) == 2 }\n"
+const lift: [u8] = "module Lift\nstruct Lever { dir: fixed64x2 in -1..=1 held: u16 }\ninput lever: Lever\nworld Hall {\n  rate 60\n  seat gamepad\n  Lift(lever = other)\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n"
+const halves: [u8] = "module Halves\nconst most: u32 = 100\nexport positional fn half(n: u32 in 1..=100) -> u32 { return n / 2 }\nexport positional fn all() -> u32 { return half(most) }\nexample { all() == 50 }\n"
+
+const low: [u8] = "module Low\nexport struct Pair { a: u32 = 0 }\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nexample { High.first(of = Pair(a = 4)) == 2 }\n"
+const high: [u8] = "module High\nimport Low\nexport fn first(of: Low.Pair) -> u32 { return Low.half(of.a) }\nexample { first(of = Low.Pair(a = 2)) == 1 }\n"
+const low_wider: [u8] = "module Low\nexport struct Pair { a: u32 = 0 b: u32 = 0 }\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nexample { High.first(of = Pair(a = 4, b = 1)) == 2 }\n"
+const low_wrong: [u8] = "module Low\nexport struct Pair { a: u32 = 0 }\nexport positional fn half(n: u32) -> u32 { return n / 2 + n }\nexample { High.first(of = Pair(a = 4)) == 2 }\n"
+const low_round: [u8] = "module Low\nimport High\nexport struct Pair { a: u32 = 0 }\nexport positional fn half(n: u32) -> u32 { return n / 2 }\n"
+const low_split: [u8] = "module Low\nexport struct Pair { a: u32 = 0 }\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nmodule More\nexport const one: u32 = 1\n"
+const high_wrong: [u8] = "module High\nimport Low\nexport fn first(of: Low.Pair) -> u32 { return Low.half(of.b) }\n"
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 1 }
+  let words = m.arguments() else { return 2 }
+  if length(words) != 0 { return if times(&m, words) then 0 else 1 }
+  let upper = stack([Source(path = "unproved.puck", text = unproved), Source(path = "above.puck", text = above)])
+  var is_right = tries(&m, "a name that is not there", stack([Source(path = "unread.puck", text = unread)]), "N001")
+  if not tries(&m, "a sum that no proof holds", stack([Source(path = "unproved.puck", text = unproved)]), "R001") {
+    is_right = false
+  }
+  if not tries(&m, "the same below another module", upper, "R001") { is_right = false }
+  if not tries(&m, "a sum in a property", stack([Source(path = "untested.puck", text = untested)]), "R001") {
+    is_right = false
+  }
+  if not tries(&m, "a table read at a secret", stack([Source(path = "boxes.puck", text = boxes)]), "SEC02") {
+    is_right = false
+  }
+  if not tries(&m, "a world without a seat", stack([Source(path = "lift.puck", text = lift)]), "W003") {
+    is_right = false
+  }
+  if not tries(&m, "nothing", stack([Source(path = "halves.puck", text = halves)]), "") { is_right = false }
+  if not answers(&m) { is_right = false }
+  if not looks(&m, "a sum in a text", "low.puck", low_wrong, .whole, "R001") { is_right = false }
+  if not looks(&m, "a member that is not there", "high.puck", high_wrong, .whole, "N010") { is_right = false }
+  if not looks(&m, "a struct with one more member", "low.puck", low_wider, .whole, "") { is_right = false }
+  if not looks(&m, "a circle", "low.puck", low_round, .needs_whole, "") { is_right = false }
+  if not looks(&m, "one more module", "low.puck", low_split, .needs_whole, "") { is_right = false }
+  Shell.say(if is_right then "All held.\n" else "Not all held.\n")
+  return if is_right then 0 else 1
+}
+
+// Says [what] if it does not hold. Returns whether it does.
+positional fn hold(m: &Shell.Shell, holds: bool, what: [[u8]]) -> bool {
+  if not holds { Shell.say(m.room.joined(["  WRONG: ", m.room.joined(what), "\n"])) }
+  return holds
+}
+
+// What came of a check: each message as its file, its code and its place, and whether a file counts as right.
+struct Found {
+  came: Looks.Came = .nothing said: [u8] = "" has_right: bool = false has_names: bool = false ranges: u64 = 0
+  looks: u32 = 0      // How often it asked whether it goes on.
+}
+
+// Reads and checks [sources] with a watch that ends behind [most] questions, and gives back all that it took.
+positional fn checked(
+  m: &Shell.Shell,
+  sources: [Source],
+  crew: Crews.Crew,
+  cache: &[BuildCaches.Cache],
+  most: u32?,
+) -> Found {
+  let before = m.system.reserved.all.ranges
+  let files = stack(Lists.List(u64))
+  let shelf: &[u64] = m.room.zeros(size(Looks.Held) / 8 + 1)
+  if length(shelf) == 0 { return Found(came = .failed) }
+  let h = &view_from_pointer(&[Looks.Held], address(shelf), 1)[0]
+  var found = Found(came = .failed)
+  if Looks.open(&h, &m.system) {
+    for one in sources {
+      let file = u64(Files.read(source = one.text, asked = .tree, by = &m.system))
+      m.room.push(&files, file)
+      Looks.add(&h, one.path, file, true)
+    }
+    let watch = stack(Crews.Watch(most = most))
+    found.came = Looks.hold(&h, crew, cache, &watch)
+    found.looks = watch.looks
+    let said = stack(Lists.List(u8))
+    for one in Looks.messages(&h) {
+      let at = m.room.decimal(one.said.start)
+      m.room.push_all(&said, m.room.joined([one.path, " ", Said.name_of(one.said.code), " at ", at, "; "]))
+    }
+    m.room.push_all(&said, Looks.unplaced(&h))
+    found.said = said.used()
+    found.has_right = any(for one in sources { Looks.is_right(&h, one.path) })
+    found.has_names = any(for k in 0..length(sources) { length(Looks.names(&h, sat(u32(k)))) != 0 })
+  }
+  Looks.close(&h)
+  for file in files.used() {
+    if file != 0 { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) }
+  }
+  found.ranges = sat(m.system.reserved.all.ranges - before)
+  return found
+}
+
+// Ends the check of [sources] at each of its questions, whose one mistake is [code], or nothing.
+positional fn tries(m: &Shell.Shell, name: [u8], sources: [Source], code: [u8]) -> bool {
+  var is_right = true
+  for cores in stack([false, true]) {
+    let crew = if cores then Commands.deep_crew(&m) else Crews.Crew()
+    let whole = checked(&m, sources, crew, [], none)
+    if not holds_whole(&m, name, whole, code) { is_right = false }
+    for keeps in stack([false, true]) {
+      let cache = stack(BuildCaches.Cache)
+      if keeps {
+        if not cache.open(by = &m.system) { return hold(&m, false, [name, ": no memory for a cache"]) }
+        cache.compiler = "trial"
+        let _ = cache.begin(name)
+      }
+      let store = view_from_pointer(&[BuildCaches.Cache], address(cache), if keeps then 1 else 0)
+      if not ends_everywhere(&m, name, sources, cores, crew, store, whole) { is_right = false }
+      if keeps { cache.close() }
+    }
+  }
+  return is_right
+}
+
+// Holds that [whole], the check that nothing ended, came to its end, says the mistake [code] or finds all right where
+// that is nothing, and keeps no addresses.
+positional fn holds_whole(m: &Shell.Shell, name: [u8], whole: Found, code: [u8]) -> bool {
+  let is_told = if code == "" then whole.has_right
+      else not whole.has_right and occurs(whole.said, m.room.joined([" ", code, " at "]))
+  let is_said = hold(&m, whole.came == .whole and is_told, [name, ": the whole check says `", whole.said, "`"])
+  return hold(&m, whole.ranges == 0, [name, ": the whole check keeps addresses"]) and is_said
+}
+
+// Ends the check of [sources] at its first question, at its second and so on until one is whole all the same, holds each
+// against [whole], and says how many it ended. [cores] says whether [crew] is all of them, and [store] has the cache
+// that these checks share, or nothing.
+positional fn ends_everywhere(
+  m: &Shell.Shell,
+  name: [u8],
+  sources: [Source],
+  cores: bool,
+  crew: Crews.Crew,
+  store: &[BuildCaches.Cache],
+  whole: Found,
+) -> bool {
+  var is_right = true
+  var ended: u32 = 0
+  var is_done = false
+  var is_quiet = true
+  for most in 0..most_looks {
+    let one = checked(&m, sources, crew, store, most)
+    let at = m.room.decimal(most)
+    if one.came == .whole {
+      is_right = hold(
+        &m,
+        one.said == whole.said and one.has_right == whole.has_right,
+        [name, ": whole behind ", at, " questions, and says `", one.said, "` for `", whole.said, "`"],
+      )
+          and is_right
+      // One that was told to end and is whole all the same has not tried the questions behind that.
+      is_done = one.looks <= most
+      if is_done { break }
+      continue
+    }
+    ended += 1
+    let is_silent = one.came == .gave_way and one.said == "" and not one.has_right and not one.has_names
+    // Only the first is told of, and all that follow are tried: one of them can be whole and lack the mistake.
+    if not is_silent and is_quiet {
+      is_quiet = hold(&m, false, [name, ": ended behind ", at, " questions, and says `", one.said, "`"])
+      is_right = false
+    }
+    is_right = hold(&m, one.ranges == 0, [name, ": ended behind ", at, " questions, and keeps addresses"]) and is_right
+  }
+  // A check that is never ended has tried nothing.
+  is_right = hold(&m, is_done and ended > 3, [name, ": ended ", m.room.decimal(ended), " times"]) and is_right
+  Shell.say(m.room.joined([
+    name,
+    if cores then ", all cores" else ", one core",
+    if length(store) != 0 then ", a cache: " else ": ",
+    m.room.decimal(ended),
+    " ended\n"
+  ]))
+  return is_right
+}
+
+positional fn occurs(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+// Zeroed memory for a check, or none.
+positional fn shelf(m: &Shell.Shell) -> &[Looks.Held] {
+  let words: &[u64] = m.room.zeros(size(Looks.Held) / 8 + 1)
+  return view_from_pointer(&[Looks.Held], address(words), if length(words) == 0 then 0 else 1)
+}
+
+// What [h] says of the file [path].
+positional fn told(m: &Shell.Shell, h: &Looks.Held, path: [u8]) -> [u8] { return told_before(&m, &h, path, 0, 0) }
+
+// The same with each place as it was before [more] bytes were put in at the byte [at].
+positional fn told_before(m: &Shell.Shell, h: &Looks.Held, path: [u8], at: u32, more: u32) -> [u8] {
+  let said = stack(Lists.List(u8))
+  for one in Looks.messages(&h) {
+    if one.path != path { continue }
+    let place = if one.said.start >= at then sat(one.said.start - more) else one.said.start
+    m.room.push_all(&said, m.room.joined([Said.name_of(one.said.code), " at ", m.room.decimal(place), "; "]))
+  }
+  return said.used()
+}
+
+// Reads [text], or 0.
+positional fn file_of(m: &Shell.Shell, text: [u8]) -> u64 {
+  return u64(Files.read(source = text, asked = .tree, by = &m.system))
+}
+
+positional fn drop(file: u64) {
+  if file != 0 { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) }
+}
+
+// Looks at the text [now] of the file [path] against the program of `Low` and `High`, which has to come out as [how]
+// with the one mistake [code], or none.
+positional fn looks(m: &Shell.Shell, name: [u8], path: [u8], now: [u8], how: Looks.Came, code: [u8]) -> bool {
+  let before = m.system.reserved.all.ranges
+  let files = stack([file_of(&m, low), file_of(&m, high), file_of(&m, now)])
+  let held = &shelf(&m)[0] else { return hold(&m, false, ["no memory"]) }
+  let all = &shelf(&m)[0] else { return hold(&m, false, ["no memory"]) }
+  let is_low = path == "low.puck"
+  var is_right = holds_both(&m, name, &held, &all, is_low, files)
+  let whole = told(&m, &all, path)
+  let is_told = if code == "" then Looks.is_right(&all, path) else occurs(whole, code)
+  is_right = hold(&m, how != .whole or is_told, [name, ": the check of all says `", whole, "`"]) and is_right
+  for cores in stack([false, true]) {
+    if not looks_to_end(&m, name, &held, path, files[2], how, whole, code == "", cores) { is_right = false }
+  }
+  let still = Looks.is_right(&held, "low.puck")
+      and Looks.is_right(&held, "high.puck")
+      and length(Looks.names(&held, 0)) != 0
+  is_right = hold(&m, still, [name, ": the held program is another one behind the looks"]) and is_right
+  Looks.close(&held)
+  Looks.close(&all)
+  for file in files { drop(file) }
+  return hold(&m, m.system.reserved.all.ranges == before, [name, ": addresses are kept"]) and is_right
+}
+
+// Has [held] hold the program of `Low` and `High` as the first two of [files] say it, and [all] the same program with
+// the third in place of the one that [is_low] names. Returns whether both checks came to their ends.
+positional fn holds_both(
+  m: &Shell.Shell,
+  name: [u8],
+  held: &Looks.Held,
+  all: &Looks.Held,
+  is_low: bool,
+  files: [u64],
+) -> bool {
+  if not Looks.open(&held, &m.system) or not Looks.open(&all, &m.system) { return false }
+  let first = files[0] else { return false }
+  let second = files[1] else { return false }
+  let now = files[2] else { return false }
+  Looks.add(&held, "low.puck", first, true)
+  Looks.add(&held, "high.puck", second, true)
+  Looks.add(&all, "low.puck", if is_low then now else first, true)
+  Looks.add(&all, "high.puck", if is_low then second else now, true)
+  let watch = stack(Crews.Watch())
+  let watch_all = stack(Crews.Watch())
+  let is_held = hold(&m, Looks.hold(&held, Commands.deep_crew(&m), [], &watch) == .whole, [name, ": the program"])
+  return hold(&m, Looks.hold(&all, Commands.deep_crew(&m), [], &watch_all) == .whole, [name, ": all"]) and is_held
+}
+
+// Ends a look at [file] as the file [path] against [held] at its first question, at its second and so on, until one is
+// not ended. That one has to come out as [how] and, where it is whole, say [whole] and find the file right only where
+// [is_clean]. [cores] says whether it works on all cores.
+positional fn looks_to_end(
+  m: &Shell.Shell,
+  name: [u8],
+  held: &Looks.Held,
+  path: [u8],
+  file: u64,
+  how: Looks.Came,
+  whole: [u8],
+  is_clean: bool,
+  cores: bool,
+) -> bool {
+  var is_right = true
+  var ended: u32 = 0
+  for most in 0..most_looks {
+    let one = look_until(&m, &held, path, file, cores, most) else { break }
+    if one.came == .gave_way {
+      ended += 1
+      if not hold(&m, one.said == "" and not one.has_right, [name, ": an ended look says `", one.said, "`"]) {
+        is_right = false
+      }
+      continue
+    }
+    let is_same = one.came == how and (one.came != .whole or (one.said == whole and one.has_right == is_clean))
+    is_right = hold(&m, is_same, [name, ": the look says `", one.said, "` for `", whole, "`"]) and is_right
+    break
+  }
+  // A text that closes a circle is found out in front of the first module, and other modules before any question.
+  is_right = hold(&m, ended > 3 or how != .whole, [name, ": no look was ended"]) and is_right
+  Shell.say(m.room.joined([
+    "look, ",
+    name,
+    if cores then ", all cores: " else ", one core: ",
+    m.room.decimal(ended),
+    " ended\n"
+  ]))
+  return is_right
+}
+
+// What one look came to, what it says of its file and whether that file counts as right.
+struct Seen { came: Looks.Came = .failed said: [u8] = "" has_right: bool = false }
+
+// Looks at [file] as the file [path] against [held] with a watch that ends behind [most] questions, and closes the look.
+// Returns none where there is no memory for one.
+positional fn look_until(m: &Shell.Shell, held: &Looks.Held, path: [u8], file: u64, cores: bool, most: u32) -> Seen? {
+  let one = &shelf(&m)[0] else { return none }
+  let watch = stack(Crews.Watch(most = most))
+  let crew = if cores then Commands.deep_crew(&m) else Crews.Crew()
+  let came = Looks.look(&one, &held, path, file, crew, [], &watch)
+  let seen = Seen(came = came, said = told(&m, &one, path), has_right = Looks.is_right(&one, path))
+  Looks.close(&one)
+  return seen
+}
+
+// What an edited text has more.
+const comment: [u8] = "\n// One more."
+
+// The end of the line that says which module [text] is, or of the text where none does.
+positional fn behind_head(text: [u8]) -> u32 {
+  for word in stack([Shell.Path(text = "\nmodule "), Shell.Path(text = "\nraw module ")]) {
+    let found = Texts.find(text = text, part = word.text) else { continue }
+    let line = text[found + 1..] else ""
+    return sat(u32(found + 1 + Texts.end_of_part(line, '\n')))
+  }
+  return sat(u32(length(text)))
+}
+
+// How many texts of a program are looked at.
+const most_timed: u32 = 24
+
+// How many looks of a timed program were held against the check of all.
+struct Tally { compared: u32 = 0 }
+
+// Holds the program of all sources in [folders], and looks at some of them, one by one, with the text that they have.
+positional fn times(m: &Shell.Shell, folders: [Shell.Path]) -> bool {
+  let paths = stack(Lists.List(Shell.Path))
+  for one in folders {
+    if not m.list_all(m.whole(one.text), ".puck", &paths) { return hold(&m, false, ["no folder `", one.text, "`"]) }
+  }
+  let held = &shelf(&m)[0] else { return hold(&m, false, ["no memory"]) }
+  let words: &[u64] = m.room.zeros(size(BuildCaches.Cache) / 8 + 1)
+  let store = view_from_pointer(&[BuildCaches.Cache], address(words), if length(words) == 0 then 0 else 1)
+  let cache = &store[0] else { return hold(&m, false, ["no memory"]) }
+  if not cache.open(by = &m.system) or not Looks.open(&held, &m.system) { return hold(&m, false, ["no memory"]) }
+  cache.compiler = "trial"
+  let _ = cache.begin("times")
+  let files = stack(Lists.List(u64))
+  var is_right = holds_sources(&m, &held, store, paths.used(), &files)
+  let step = files.count / most_timed + 1
+  let tally = stack(Tally)
+  for k in 0..files.count {
+    if k % step != 0 or not is_right { continue }
+    let path = (paths.get(k) else Shell.Path()).text
+    is_right = times_one(&m, &held, store, path, files.get(k) else 0, &tally)
+  }
+  is_right = hold(&m, tally.compared != 0, ["no look was compared with the check of all"]) and is_right
+  Looks.close(&held)
+  for file in files.used() { drop(file) }
+  cache.close()
+  return is_right
+}
+
+// Reads the sources at [paths] into [files], has [held] hold their program with the cache of [store], and says how long
+// that took. Returns whether the check came to its end.
+positional fn holds_sources(
+  m: &Shell.Shell,
+  held: &Looks.Held,
+  store: &[BuildCaches.Cache],
+  paths: [Shell.Path],
+  files: &Lists.List(u64),
+) -> bool {
+  for one in paths {
+    let file = file_of(&m, m.read(one.text) else "")
+    m.room.push(&files, file)
+    Looks.add(&held, one.text, file, true)
+  }
+  let watch = stack(Crews.Watch())
+  let begun = Shell.now()
+  let came = Looks.hold(&held, Commands.deep_crew(&m), store, &watch)
+  Shell.say(m.room.joined(["the check of all ", m.room.decimal(files.count), " files: ", took(&m, begun), "\n"]))
+  return hold(&m, came == .whole, ["the program: ", Looks.unplaced(&held)])
+}
+
+// Looks at the file [path] of [held] with the text [file] that it has, and with one more [comment] behind the head of
+// its module, and says how long both took. Each look that does not need a check of all is counted in [tally] and has to
+// say of the file what that check did.
+positional fn times_one(
+  m: &Shell.Shell,
+  held: &Looks.Held,
+  store: &[BuildCaches.Cache],
+  path: [u8],
+  file: u64,
+  tally: &Tally,
+) -> bool {
+  let whole = told(&m, &held, path)
+  let text = m.read(path) else ""
+  let at = behind_head(text)
+  let front = text[0..at] else text
+  let rest = text[at..] else ""
+  let edited = file_of(&m, m.room.joined([front, comment, rest]))
+  Shell.say(path)
+  var is_right = times_look(&m, &held, store, path, file, ": ", 0, 0, whole, &tally)
+  let more = u32(length(comment))
+  is_right = times_look(&m, &held, store, path, edited, ", edited ", at, more, whole, &tally) and is_right
+  Shell.say("\n")
+  drop(edited)
+  return is_right
+}
+
+// Looks once at [file] as the file [path] against [held], and says [label] and how long that took. The file has [more]
+// bytes put in at the byte [at], or none. A look that needs no check of all is counted in [tally] and has to say of the
+// file what [whole] says.
+positional fn times_look(
+  m: &Shell.Shell,
+  held: &Looks.Held,
+  store: &[BuildCaches.Cache],
+  path: [u8],
+  file: u64,
+  label: [u8],
+  at: u32,
+  more: u32,
+  whole: [u8],
+  tally: &Tally,
+) -> bool {
+  let one = &shelf(&m)[0] else { return true }
+  let watch = stack(Crews.Watch())
+  let since = Shell.now()
+  let seen = Looks.look(&one, &held, path, file, Commands.deep_crew(&m), store, &watch)
+  Shell.say(m.room.joined([label, took(&m, since)]))
+  let said = told_before(&m, &one, path, at, more)
+  if seen == .needs_whole { Shell.say(" (needs a check of all)") } else { sat(tally.compared += 1) }
+  let is_right = hold(
+    &m,
+    seen == .needs_whole or (seen == .whole and said == whole),
+    [path, ": the look says `", said, "` for `", whole, "`", if seen == .failed then Looks.unplaced(&one) else ""],
+  )
+  Looks.close(&one)
+  return is_right
+}
+
+// The time since [begun] in milliseconds.
+positional fn took(m: &Shell.Shell, begun: u64) -> [u8] {
+  return m.room.joined([m.room.decimal(sat(Shell.now() - begun) / 1000000), " ms"])
+}
+
+// Asks what names and expressions of a program without a mistake are.
+positional fn answers(m: &Shell.Shell) -> bool {
+  let h = &shelf(&m)[0] else { return hold(&m, false, ["no memory"]) }
+  let file = file_of(&m, halves)
+  if not Looks.open(&h, &m.system) or file == 0 { return hold(&m, false, ["no memory"]) }
+  Looks.add(&h, "halves.puck", file, true)
+  let watch = stack(Crews.Watch())
+  let came = Looks.hold(&h, Commands.deep_crew(&m), [], &watch)
+  var is_right = hold(&m, came == .whole, ["a right program is not whole"])
+  let quotient = u32(Texts.find(text = halves, part = "n / 2") else 0)
+  let name = Looks.worth(&h, 0, quotient, quotient + 1, &m.room)
+  let whole = Looks.worth(&h, 0, quotient + 2, quotient + 3, &m.room)
+  is_right = hold(&m, name.is_there and name.range == "", ["`n` is `", name.type, "` in `", name.range, "`"])
+      and is_right
+  let is_half = whole.type == "u32" and whole.range == "0..=50"
+  is_right = hold(&m, is_half, ["`n / 2` is `", whole.type, "` in `", whole.range, "`"]) and is_right
+  // Where it is used, and where it is declared.
+  for part in stack([Shell.Path(text = "most)"), Shell.Path(text = "most: u32")]) {
+    let at = u32(Texts.find(text = halves, part = part.text) else 0)
+    let one = Looks.worth(&h, 0, at, at + 4, &m.room)
+    let is_known = one.type == "u32" and one.range == "100" and one.start == at
+    is_right = hold(&m, is_known, ["`", part.text, "` is `", one.type, "` in `", one.range, "`"]) and is_right
+  }
+  let lines = Looks.names(&h, 0)
+  let is_called = any(for one in lines { one.name == "half" and one.use == .calls })
+  is_right = hold(&m, is_called, ["nothing says that `half` is called"]) and is_right
+  Looks.close(&h)
+  drop(file)
+  return is_right
+}

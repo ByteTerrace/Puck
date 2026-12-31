@@ -1,0 +1,1005 @@
+/// What `puckc language` works on: the texts that an editor has open, the programs that they belong to, and what the
+/// last whole check of each program said. Nobody but this module keeps a text.
+///
+/// A program is checked as a whole ([Looks.hold]), with its worlds, once nobody has typed for a moment. That runs on a
+/// thread of its own, one check after the other. A newer text ends the check that runs, and only a check that came to
+/// its end and was not ended is shown or kept ([is_shown]). Until then what was said of the last one stays.
+///
+/// The thread that answers an editor calls [go_on] whenever it has no letter, and never checks anything itself. A check
+/// that is done rings the bell of [Desk.box].
+///
+/// The module is raw because files, checks, shells and letters are reached by their addresses.
+raw module OpenTexts
+import Arenas
+import BuildCaches
+import Commands
+import Crews
+import FileNames
+import Files
+import Letters
+import Lists
+import Looks
+import Os
+import Packs
+import Pages
+import Paths
+import Remarks
+import Replies
+import Shell
+import Supplies
+import Systems
+import TextChanges
+import Texts
+import Views
+
+/// The number of nothing.
+export const nowhere: u32 = greatest(u32)
+
+// How long (ns) nobody may have typed before a program is checked.
+const quiet: u64 = 300000000
+// How long (ns) a check runs before the editor hears of its progress.
+const slow: u64 = 500000000
+// How long (ms) the server waits, when it ends, for the check that it ended to let go.
+const last_waited: u32 = 10000
+// The most programs, which may not move while somebody goes over them.
+const most_programs: u32 = 256
+
+/// A text that was read. [uses] counts who still needs it: a document, what was said of it, and each check.
+export struct Stored {
+  path: [u8] = ""
+  file: u64 = 0          /// The address of its [Files.File].
+  uses: u32 = 0
+  is_old: bool = false   // Whether the disk or an editor has another text by now.
+  version: u128 = 0      // What [Shell.version] said of the file that was read, or 0 for a text of an editor.
+}
+
+/// A text that an editor has open, or a file that a check said something of.
+export struct Document {
+  uri: [u8]
+  path: [u8]                        /// From the root on.
+  version: [u8]                     /// As the editor wrote it.
+  version_room: [u8; 24]
+  file: u64                         /// The text of the editor: the address of a [Files.File], or 0.
+  is_open: bool
+  program: u32                      /// In [Desk.programs].
+  whole: Remarks.Facts              /// What the last whole check of its program said of it,
+  trial: Remarks.Facts              /// and what a trial of its blocks found in this text.
+  said_by: u32                      /// The program whose check [whole] is from, where it has remarks.
+}
+
+/// A file of a program that was checked.
+export struct Entry { path: [u8] = "" file: u64 = 0 }
+
+/// A check of a program: the one that runs, or the last whole one. It lies at the start of its own arena.
+export struct Held {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  looks: Looks.Held
+  parts: [Looks.Part]             /// The modules of the program, once the check came out whole.
+  entries: Lists.List(Entry)      /// The files that it was given, as they were.
+  program: u32
+  watch: Crews.Watch              // Whoever ends this check does it here,
+  is_cut: bool                    // and notes it here.
+  came: Looks.Came                // How it came out, once [done] says so.
+  done: u32
+  bell: u64                       // The letter that says so, drafted ahead, so that nothing is lost without memory.
+  begun: u64                      // When, by [Os.now_ns].
+}
+
+/// The files that are checked together.
+export struct Program {
+  words: [Shell.Path] = []          /// As one names them for `puckc check`.
+  held: u64 = 0                     /// The address of its last whole [Held], or 0.
+  is_stale: bool = true             /// Whether a file of it has another text since.
+  has_failed: bool = false          /// Whether its last check could not come to its end.
+  was_opened: bool = false          /// Whether an editor ever opened a text of it.
+  since: u64 = 0                    /// When a text of it was last typed, by [Os.now_ns], or 0.
+}
+
+/// A file of a program, and whether it was named to be checked.
+export struct Listed { path: [u8] = "" is_asked: bool = false }
+
+/// All of it. It is large and stays where it is.
+export struct Desk {
+  shell_at: u64                     /// The address of the [Shell.Shell].
+  arena: Arenas.Arena
+  room: Supplies.Supply             /// For what lasts as long as the server.
+  reply: Replies.Reply              /// The message to the editor that is written.
+  box: Letters.Box
+  home: [u8]                        /// The checkout that has the library, or nothing.
+  out: [u8]                         /// The folder for what checks keep.
+  documents: Lists.List(u64)        /// The address of each [Document].
+  stored: Lists.List(Stored)
+  programs: Lists.List(Program)
+  work: Letters.Box                 /// The checks for the thread that does them.
+  running: u64                      /// The [Held] that it checks, or 0.
+  has_checker: bool                 /// Whether that thread was started.
+  told_progress: bool               // Whether the editor knows of the check that runs.
+  can_refresh: bool                 /// Whether the editor takes the colours again if it is told to.
+  takes_snippets: bool              /// Whether what is offered may have places to fill in.
+  traces: bool                      /// Whether the editor wants to hear when a check begins and ends.
+  shows_progress: bool              /// Whether the editor wants to know.
+  disk: FileNames.Disk              /// How the editor writes a disk of Windows.
+  parked: Letters.Box               /// Questions that only the check of a whole program answers.
+  office: u64                       /// The address of whoever does long work beside this.
+  tries_saved: bool                 /// Whether the blocks of a text are tried once it is saved.
+  is_done: bool                     /// Whether the editor said that it needs no more.
+  answers: u32                      /// How many requests this side has sent.
+  // The proofs that the checks keep, in a pack in [out] for the next server. It is opened with the shell of the server,
+  // whose memory it keeps views of and which outlives it, and then only the thread that checks uses it.
+  cache: BuildCaches.Cache
+}
+
+/// The shell of [d].
+export positional fn shell(d: &Desk) -> &[Shell.Shell] where length(result) == 1 {
+  return view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1)
+}
+
+/// Opens [d]. Returns `false` if the system gives no memory.
+export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
+  d.shell_at = u64(address(m))
+  if not d.arena.open(by = &m.system, first = 1 << 24) or not d.reply.open(&m.system) { return false }
+  d.room.open(&d.arena.source)
+  Letters.open(&d.box, &m.system)
+  Letters.open(&d.parked, &m.system)
+  Letters.open(&d.work, &m.system)
+
+  // Those that hold lists of others may not move while somebody goes over them.
+  d.room.reserve(&d.programs, most_programs)
+  return not d.room.short
+}
+
+// ---- Texts
+
+/// The file at [at].
+export positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
+}
+
+/// The text of the file at [at], or nothing for none.
+export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else file_at(at)[0].tree.tokens.source }
+
+// Counts one more who needs the file at [at].
+positional fn use(d: &Desk, at: u64) {
+  for k in 0..d.stored.count { if let own = &d.stored.used()[k] { if own.file == at { sat(own.uses += 1) } } }
+}
+
+// Counts one less. With the last one a text that is not the newest of its path goes.
+positional fn leave(d: &Desk, at: u64) {
+  if at == 0 { return }
+  for k in 0..d.stored.count {
+    let own = &d.stored.used()[k] else { break }
+    if own.file != at { continue }
+    sat(own.uses -= 1)
+    if own.uses == 0 and own.is_old {
+      file_at(at)[0].arena.close()
+      let _ = d.stored.swap_remove(k)
+    }
+    return
+  }
+}
+
+/// The newest text of [path] that was read, or 0.
+export positional fn newest(d: &Desk, path: [u8]) -> u64 {
+  return first(for one in d.stored.used() where not one.is_old and one.path == path { one.file }) else 0
+}
+
+// Has the file at [file] be the newest text of [path].
+positional fn store_text(d: &Desk, path: [u8], file: u64, version: u128) {
+  forget_text(&d, path)
+  d.room.push(&d.stored, Stored(path = d.room.copy(path), file = file, version = version))
+}
+
+/// Has the next check read [path] from the disk again.
+export positional fn forget_text(d: &Desk, path: [u8]) {
+  var k: u32 = 0
+  while k < d.stored.count bound nowhere {
+    let own = &d.stored.used()[k] else { break }
+    if own.path == path and not own.is_old {
+      own.is_old = true
+      if own.uses == 0 {
+        file_at(own.file)[0].arena.close()
+        let _ = d.stored.swap_remove(k)
+        continue
+      }
+    }
+    k += 1
+  }
+}
+
+/// The text of [path] as it is now: that of an open document, or else that of the disk, in memory of the shell. None if
+/// there is no such file.
+export positional fn text_now(d: &Desk, path: [u8]) -> [u8]? {
+  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return text_at(own.file) } }
+  return shell(&d)[0].read(path)
+}
+
+// ---- Documents
+
+/// The number of the open document [uri], or [nowhere].
+export positional fn find(d: &Desk, uri: [u8]) -> u32 {
+  for k in 0..d.documents.count {
+    if let one = &document(&d, k)[0] { if one.is_open and one.uri == uri { return k } }
+  }
+  return nowhere
+}
+
+/// The number of the open document of the file [path], or [nowhere].
+export positional fn find_path(d: &Desk, path: [u8]) -> u32 {
+  for k in 0..d.documents.count {
+    if let one = &document(&d, k)[0] { if one.is_open and one.path == path { return k } }
+  }
+  return nowhere
+}
+
+/// The document [at].
+export positional fn document(d: &Desk, at: u32) -> &[Document] where length(result) <= 1 {
+  let there = d.documents.get(at) else 0
+  return view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1)
+}
+
+// The document [uri], open or not. If there was none it is made, for the file [path]. Without memory it is [nowhere].
+positional fn made_document(d: &Desk, uri: [u8], path: [u8]) -> u32 {
+  for k in 0..d.documents.count { if let one = &document(&d, k)[0] { if one.uri == uri { return k } } }
+  let there = d.arena.take(size(Document))
+  if there == null { return nowhere }
+  let at = d.room.put(&d.documents, u64(there))
+  if let one = &document(&d, at)[0] {
+    one.uri = d.room.copy(uri)
+    one.path = d.room.copy(path)
+    one.said_by = nowhere
+  }
+  return at
+}
+
+positional fn open_facts(d: &Desk, f: &Remarks.Facts) -> bool {
+  if f.arena.is_open() { return true }
+  if not f.arena.open(by = &shell(&d)[0].system, first = 1 << 22) { return false }
+  f.room.open(&f.arena.source)
+  return true
+}
+
+// Empties [f].
+positional fn clear_facts(d: &Desk, f: &Remarks.Facts) {
+  leave(&d, f.file)
+  f.file = 0
+  f.names = []
+  f.remarks = Lists.List(memory = [])
+  f.is_right = false
+  if f.arena.is_open() {
+    f.arena.reset(0)
+    f.room.open(&f.arena.source)
+  }
+}
+
+/// Opens the document [uri] of the file [path] with [text]. Returns its number, or [nowhere] without memory.
+export positional fn open_document(d: &Desk, uri: [u8], path: [u8], version: [u8], text: [u8]) -> u32 {
+  FileNames.learn(&d.disk, uri)
+  let at = made_document(&d, uri, path)
+  let own = &document(&d, at)[0] else { return nowhere }
+  own.is_open = true
+  own.program = program_of(&d, own.path)
+  let is_there = open_facts(&d, &own.whole) and open_facts(&d, &own.trial)
+  if not is_there or not change(&d, at, version, text) { return nowhere }
+  // Whoever opens a text has not typed, so it waits for nobody.
+  if let one = &d.programs.used()[own.program] {
+    one.since = 0
+    one.was_opened = true
+  }
+  return at
+}
+
+/// Has the document [at] hold [text], which ends a check that runs on the older one. Returns `false` if the system
+/// gives no memory.
+export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> bool {
+  let own = &document(&d, at)[0] else { return false }
+  let count = min(length(version), length(own.version_room))
+  Views.copy(to = &own.version_room[0..count], from = version[0..count])
+  own.version = own.version_room[0..count]
+  // The editor waits for what is said of this version even where the text is the same.
+  if own.file != 0 and text_at(own.file) == text {
+    stale(&d, own.path)
+    return true
+  }
+  let made = u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
+  if made == 0 { return false }
+  let was = own.file
+  // What a trial found was of the text that it tried.
+  clear_facts(&d, &own.trial)
+  store_text(&d, own.path, made, 0)
+  use(&d, made)
+  own.file = made
+  leave(&d, was)
+  stale(&d, own.path)
+  return true
+}
+
+/// Closes the document [at]: what the disk has counts from here on.
+export positional fn close_document(d: &Desk, at: u32) {
+  let own = &document(&d, at)[0] else { return }
+  own.is_open = false
+  clear_facts(&d, &own.trial)
+  let was = own.file
+  own.file = 0
+  forget_text(&d, own.path)
+  leave(&d, was)
+  stale(&d, own.path)
+  publish(&d, at)
+}
+
+// ---- Programs
+
+/// Has [words], paths from the root on, be a program. Returns `false` if there is no room for it.
+export positional fn add_program(d: &Desk, words: [Shell.Path]) -> bool { return program_with(&d, words) != nowhere }
+
+// The number of the program with [words], which is made if there was none.
+positional fn program_with(d: &Desk, words: [Shell.Path]) -> u32 {
+  for k in 0..d.programs.count {
+    let one = d.programs.get(k) else { break }
+    if length(one.words) != length(words) { continue }
+    if all(for n in 0..length(words) { one.words[n].text == words[n].text }) { return k }
+  }
+  let own = d.room.copy(words)
+  for k in 0..length(own) { own[k].text = d.room.copy(own[k].text) }
+  if d.room.short or d.programs.count >= most_programs { return nowhere }
+  return d.room.put(&d.programs, Program(words = own))
+}
+
+positional fn is_under(path: [u8], folder: [u8]) -> bool {
+  return path == folder or (Texts.starts_with(text = path, front = folder) and (path[length(folder)] else 0) == '/')
+}
+
+// The paths of the program of the checkout that [path] belongs to: of a world its folder, of the library that alone,
+// else the first program of the engine that has it, and for other sources of `src` their folder.
+positional fn words_of_checkout(d: &Desk, path: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  let m = &shell(&d)[0]
+  let root = d.home
+  if root == "" or not is_under(path, root) { return false }
+  let rest = path[length(root)..] else ""
+  if Texts.starts_with(text = rest, front = "/worlds/") {
+    m.room.push(&to, Shell.Path(text = m.room.joined([root, "/worlds/", Texts.nth_part(rest, '/', 2)])))
+    return true
+  }
+  let library = m.whole(m.room.joined([root, "/src/std"]))
+  if is_under(path, library) {
+    m.room.push(&to, Shell.Path(text = library))
+    return true
+  }
+  // All of them, so that no file of the checkout is checked without the program that it stands in. The first that has a
+  // file wins, so those that only share files with others come last.
+  let engine: [Systems.Program] = [
+    .node, .host_windows, .host_linux, .host_web, .launcher, .channel, .system_memory, .net, .tools, .puckc, .net_page,
+    .trials, .worlds, .worlds_fall
+  ]
+  for which in engine {
+    let paths = stack(Lists.List(Shell.Path))
+    Systems.program(&m, root, which, &paths)
+    if not any(for one in paths.used() { is_under(path, m.whole(one.text)) }) { continue }
+    for one in paths.used() { m.room.push(&to, Shell.Path(text = m.whole(one.text))) }
+    m.room.push(&to, Shell.Path(text = library))
+    return true
+  }
+  if not Texts.starts_with(text = rest, front = "/src/") { return false }
+  m.room.push(&to, Shell.Path(text = Paths.folder_of(path)))
+  return true
+}
+
+// The program that the file [path] is checked in: the first that names it, one of the checkout, or its folder. A file
+// of the checkout that is a program by itself, such as a case, stands alone.
+positional fn program_of(d: &Desk, path: [u8]) -> u32 {
+  for k in 0..d.programs.count {
+    let one = d.programs.get(k) else { break }
+    if any(for word in one.words { is_under(path, word.text) }) { return k }
+  }
+  let words = stack(Lists.List(Shell.Path))
+  if not words_of_checkout(&d, path, &words) {
+    let folder = Paths.folder_of(path)
+    let is_apart = d.home != "" and is_under(path, d.home)
+    shell(&d)[0].room.push(&words, Shell.Path(text = if is_apart or folder == "" then path else folder))
+  }
+  return program_with(&d, words.used())
+}
+
+/// Notes that the file [path] has another text, which ends the check that runs on a program of it.
+export positional fn stale(d: &Desk, path: [u8]) {
+  for k in 0..d.programs.count {
+    let one = &d.programs.used()[k] else { break }
+    let is_its = any(for word in one.words { is_under(path, word.text) }) or has_file(one, path)
+    if not is_its { continue }
+    one.is_stale = true
+    one.has_failed = false
+    one.since = Os.now_ns()
+    if let own = &held_of(d.running)[0] {
+      if own.program == k {
+        own.is_cut = true
+        Crews.end(&own.watch)
+      }
+    }
+  }
+}
+
+positional fn has_file(p: Program, path: [u8]) -> bool {
+  let own = held_of(p.held)
+  if length(own) == 0 { return false }
+  return any(for one in own[0].entries.used() { one.path == path })
+}
+
+// The check that lies at [at], or nothing for 0.
+positional fn held_of(at: u64) -> &[Held] where length(result) <= 1 {
+  return view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1)
+}
+
+/// The last whole check of the program [at], or nothing.
+export positional fn held(d: &Desk, at: u32) -> &[Held] where length(result) <= 1 {
+  return held_of((d.programs.get(at) else Program()).held)
+}
+
+positional fn is_wanted(d: &Desk, at: u32) -> bool {
+  for k in 0..d.documents.count {
+    let one = &document(&d, k)[0] else { break }
+    if one.is_open and one.program == at { return true }
+  }
+  return false
+}
+
+/// Whether the program at [at] of [Desk.programs] is still to be checked for the first time.
+export positional fn is_unknown(d: &Desk, at: u32) -> bool {
+  let p = d.programs.get(at) else { return false }
+  return p.held == 0 and not p.has_failed and is_wanted(&d, at)
+}
+
+/// Whether the last whole check of a program read a text that counts no more, while nobody has read the one that does.
+export positional fn is_behind(d: &Desk) -> bool {
+  for k in 0..d.programs.count {
+    let p = d.programs.get(k) else { break }
+    if not p.is_stale or p.has_failed { continue }
+    let own = &held_of(p.held)[0] else { continue }
+    if any(for one in own.entries.used() { one.file != 0 and newest(&d, one.path) == 0 }) { return true }
+  }
+  return false
+}
+
+/// Puts the files of the program with [words] behind [to], in memory of the shell: all sources that the words name,
+/// with those that an editor has open there and no disk has, and then the library. Returns `false` once it said which
+/// folder cannot be read.
+export positional fn files_of(d: &Desk, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
+  let m = &shell(&d)[0]
+  for word in words {
+    if Shell.is_folder(word.text) {
+      let all = stack(Lists.List(Shell.Path))
+      if not m.list_all(word.text, ".puck", &all) { return false }
+      for one in all.used() { put_listed(&m.room, &to, one.text, true) }
+    } else if Shell.is_file(word.text) {
+      put_listed(&m.room, &to, word.text, true)
+    }
+  }
+  for k in 0..d.documents.count {
+    let one = &document(&d, k)[0] else { break }
+    if one.is_open and any(for word in words { is_under(one.path, word.text) }) {
+      put_listed(&m.room, &to, one.path, true)
+    }
+  }
+  if d.home == "" { return true }
+  let library = stack(Lists.List(Shell.Path))
+  if not m.list_all(m.room.joined([d.home, "/src/std"]), ".puck", &library) { return false }
+  // What a card has no instruction for is made of this one.
+  m.room.push(&library, Shell.Path(text = m.room.joined([d.home, "/src/compiler/shader_math.puck"])))
+  for one in library.used() { put_listed(&m.room, &to, one.text, false) }
+  return true
+}
+
+positional fn put_listed(room: &Supplies.Supply, to: &Lists.List(Listed), path: [u8], is_asked: bool) {
+  if any(for had in to.used() { had.path == path }) { return }
+  room.push(&to, Listed(path = path, is_asked = is_asked))
+}
+
+// ---- The files of a check
+
+struct Unread { path: [u8] text: [u8] by: u64 version: u128 = 0 file: u64 = 0 }
+
+fn read_one(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Unread], given, 1)[0]
+  own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
+  return 0
+}
+
+// Has each of [files] that can be read be stored in its newest text. Returns `false` if the system gives no memory.
+positional fn read_files(d: &Desk, files: [Listed]) -> bool {
+  let m = &shell(&d)[0]
+  let all: &[Unread] = m.room.zeros(length(files))
+  let tasks = stack(Lists.List(u64))
+  let which = stack(Lists.List(u32))
+  for k in 0..u32(length(files)) {
+    let path = files[k].path
+    // An open document has its text stored already.
+    if find_path(&d, path) != nowhere { continue }
+    let version = Shell.version(path)
+    let had = newest(&d, path)
+    if had != 0 and any(for one in d.stored.used() { one.file == had and one.version == version }) { continue }
+    let one = &all[k] else { return false }
+    one.text = m.read(path) else {
+      forget_text(&d, path)
+      continue
+    }
+    one.path = path
+    one.by = u64(address(m.system))
+    one.version = version
+    m.room.push(&tasks, u64(address(one)))
+    m.room.push(&which, k)
+  }
+  if m.room.short { return false }
+  Commands.together(&m, address(read_one), tasks.used())
+  for k in which.used() {
+    let one = all[k] else { break }
+    if one.file == 0 { return false }
+    store_text(&d, one.path, one.file, one.version)
+  }
+  return true
+}
+
+// ---- The checks
+
+/// Whether a check that came out as [came] may be shown and kept. [was_ended] says that a newer text ended it, which
+/// may have come too late for it to give way.
+export fn is_shown(came: Looks.Came, was_ended: bool) -> bool { return came == .whole and not was_ended }
+
+// A check that gave way, one that died, and one that was cut behind its end: nothing of them is shown.
+example {
+  not is_shown(came = .gave_way, was_ended = true)
+  not is_shown(came = .failed, was_ended = false)
+  not is_shown(came = .whole, was_ended = true)
+  not is_shown(came = .nothing, was_ended = false)
+  is_shown(came = .whole, was_ended = false)
+}
+
+// Says to the editor that the program [p] cannot be checked, and why.
+positional fn tell_failed(d: &Desk, p: Program, why: [u8]) {
+  let m = &shell(&d)[0]
+  let words = stack(Lists.List(u8))
+  m.room.push_all(&words, "Puck cannot check this program:")
+  for one in p.words {
+    m.room.push(&words, ' ')
+    m.room.push_all(&words, m.shown(one.text))
+  }
+  if why != "" {
+    m.room.push(&words, '\n')
+    m.room.push_all(&words, why)
+  }
+  d.reply.begin()
+  d.reply.write("\"method\":\"window/showMessage\",\"params\":{\"type\":1,\"message\":")
+  d.reply.write_text(words.used())
+  d.reply.write("}")
+  d.reply.send()
+}
+
+// Gives back the check at [at].
+positional fn drop_held(d: &Desk, at: u64) {
+  if at == 0 { return }
+  let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
+  Looks.close(&own.looks)
+  for one in own.entries.used() { leave(&d, one.file) }
+  if own.bell != 0 { Letters.drop(own.bell) }
+  own.arena.close()
+}
+
+// Makes a check of the program [at] with the texts that are there now. Returns 0 once it said why it cannot.
+positional fn prepare(d: &Desk, at: u32) -> u64 {
+  let m = &shell(&d)[0]
+  let p = d.programs.get(at) else { return 0 }
+  let listed = stack(Lists.List(Listed))
+  if not files_of(&d, p.words, &listed) or not read_files(&d, listed.used()) {
+    tell_failed(&d, p, "A file cannot be read, or there is no memory.")
+    return 0
+  }
+  let made = u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held)))
+  if made == 0 {
+    tell_failed(&d, p, "There is no memory.")
+    return 0
+  }
+  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  own.room.open(&own.arena.source)
+  own.watch = Crews.Watch()
+  own.program = at
+  if not Looks.open(&own.looks, &m.system) {
+    drop_held(&d, made)
+    tell_failed(&d, p, "There is no memory.")
+    return 0
+  }
+  for one in listed.used() {
+    let file = newest(&d, one.path)
+    if file == 0 { continue }
+    let path = own.room.copy(one.path)
+    use(&d, file)
+    own.room.push(&own.entries, Entry(path = path, file = file))
+    Looks.add(&own.looks, path, file, one.is_asked)
+  }
+  for one in own.entries.used() {
+    let names = stack(Lists.List([u8]))
+    Looks.beside_names(&own.looks, one.path, &names)
+    let folder = Paths.folder_of(one.path)
+    for name in names.used() {
+      let there: [u8] = if folder == "" then name else m.room.joined([folder, "/", name])
+      if let found = m.read(there) {
+        Looks.put_beside(&own.looks, one.path, name, own.room.copy(found), true)
+      } else {
+        Looks.put_beside(&own.looks, one.path, name, "", false)
+      }
+    }
+  }
+  own.bell = Letters.draft(&d.box, .bell, 0)
+  if own.room.short or own.bell == 0 {
+    drop_held(&d, made)
+    tell_failed(&d, p, "There is no memory.")
+    return 0
+  }
+  return made
+}
+
+// Begins a check of the program [at] on the thread that does them.
+positional fn start(d: &Desk, at: u32) {
+  let m = &shell(&d)[0]
+  // In front of the mark, since the pack keeps its path.
+  if not d.has_checker and not d.cache.is_open {
+    Packs.open(&shell(&d)[0], &d.cache, m.cache_in(d.out), stack(["language"]))
+  }
+  let mark = m.arena.mark()
+  // What changes while the check runs makes it stale again.
+  if let one = &d.programs.used()[at] { one.is_stale = false }
+  if not d.has_checker {
+    d.has_checker = Os.thread(start = address(check_all), given = address(d), stack = Shell.stack_bytes)
+  }
+  var made: u64 = 0
+  if d.has_checker {
+    made = prepare(&d, at)
+  } else {
+    tell_failed(&d, d.programs.get(at) else Program(), "The system gives no thread.")
+  }
+  if made != 0 {
+    let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+    own.begun = Os.now_ns()
+    d.running = made
+    d.told_progress = false
+    if not Letters.post(&d.work, .message, m.room.decimal(made)) {
+      d.running = 0
+      drop_held(&d, made)
+      made = 0
+      tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
+    }
+  }
+  if made == 0 {
+    if let one = &d.programs.used()[at] { one.has_failed = true }
+  } else {
+    trace(&d, "begins")
+  }
+  m.arena.reset(mark)
+}
+
+// The thread that checks, one program after the other. It keeps the proofs for all of them.
+fn check_all(given: ptr) -> u32 {
+  let d = &view_from_pointer(&[Desk], given, 1)[0]
+  let m = stack(Shell.Shell)
+  let is_open = m.open(start = shell(&d)[0].start)
+  while true unbounded {
+    let letter = Letters.take(&d.work)
+    if letter == 0 {
+      Letters.wait(&d.work, greatest(u64))
+      continue
+    }
+    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
+    Letters.drop(letter)
+    if at == 0 { continue }
+    let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
+    if not is_open {
+      own.came = .failed
+    } else {
+      let mark = m.arena.mark()
+      let store = view_from_pointer(&[BuildCaches.Cache], address(d.cache), if d.cache.is_open then 1 else 0)
+      own.came = Looks.hold(&own.looks, Commands.deep_crew(&m), store, &own.watch)
+      // Behind each check, since the server can be ended at any time.
+      if d.cache.is_open {
+        let bytes = d.cache.write(&m.room)
+        if bytes != "" { m.write_cached(d.cache.path, bytes) }
+      }
+      m.arena.reset(mark)
+    }
+    let bell = own.bell
+    own.bell = 0
+    // Behind this the check is of the thread that answers.
+    let _ = atomic_exchange(u32, address(own.done), 1)
+    Letters.put(&d.box, bell)
+  }
+  return 0
+}
+
+// Takes the check that is done: it is shown if it may be, and else goes.
+positional fn collect(d: &Desk) {
+  let m = &shell(&d)[0]
+  let mark = m.arena.mark()
+  let made = d.running
+  d.running = 0
+  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let at = own.program
+  if d.told_progress { write_progress(&d, "end") }
+  d.told_progress = false
+  if is_shown(came = own.came, was_ended = own.is_cut) {
+    let was = (d.programs.get(at) else Program()).held
+    if let p = &d.programs.used()[at] {
+      p.held = made
+      p.has_failed = false
+    }
+    drop_held(&d, was)
+    own.parts = Looks.parts(&own.looks, &own.room)
+    trace(&d, "done")
+    let unplaced = Looks.unplaced(&own.looks)
+    if unplaced != "" { tell_log(&d, unplaced) }
+    show_whole(&d, at)
+    if d.can_refresh { refresh(&d) }
+  } else {
+    trace(&d, "given up")
+    let is_dead = own.came != .whole and own.came != .gave_way and not own.is_cut
+    if let p = &d.programs.used()[at] {
+      // A check that gave way or was cut is begun anew. One that died waits for another text.
+      if is_dead { p.has_failed = true } else { p.is_stale = true }
+    }
+    if is_dead { tell_failed(&d, d.programs.get(at) else Program(), Looks.unplaced(&own.looks)) }
+    drop_held(&d, made)
+  }
+  m.arena.reset(mark)
+}
+
+// Takes what the whole check of the program [at] said of its files, and tells the editor.
+positional fn show_whole(d: &Desk, at: u32) {
+  let checked = held(&d, at)
+  let from = &checked[0] else { return }
+  let all = Looks.messages(&from.looks)
+  for entry in from.entries.used() {
+    let is_said = any(for one in all { one.path == entry.path })
+    var k = find_path(&d, entry.path)
+    if k == nowhere {
+      for n in 0..d.documents.count {
+        if let one = &document(&d, n)[0] { if one.path == entry.path { k = n } }
+      }
+    }
+    if k == nowhere {
+      if not is_said { continue }
+      // The editor hears of what is wrong in files that it has not opened too.
+      k = made_document(&d, FileNames.uri_of(d.disk, entry.path, &shell(&d)[0].room), entry.path)
+      if let one = &document(&d, k)[0] { one.program = at }
+    }
+    let to = &document(&d, k)[0] else { continue }
+    // Another program can have the same file of the library. Its own says what is shown.
+    if to.program != at and not is_said { continue }
+    let had = to.whole.remarks.count > 0
+    if not open_facts(&d, &to.whole) { continue }
+    clear_facts(&d, &to.whole)
+    if not is_said and not had and not to.is_open { continue }
+    use(&d, entry.file)
+    to.whole.file = entry.file
+    to.said_by = at
+    Remarks.take_messages(&to.whole, .whole, all, entry.path)
+    to.whole.is_right = Looks.is_right(&from.looks, entry.path)
+    publish(&d, k)
+  }
+  take_back(&d, at)
+}
+
+/// Whether a check of the program [at] takes back what is shown of a document of the program [program], which a check
+/// of [said_by] said. [is_checked] says that this check had the file, and [is_said] that it says something of it. What
+/// a check said of a file goes with the file, and what it said of another program's file goes once it says it no
+/// longer.
+export fn is_withdrawn(program: u32, said_by: u32, at: u32, is_checked: bool, is_said: bool) -> bool {
+  if not is_checked { return program == at or said_by == at }
+  return program != at and said_by == at and not is_said
+}
+
+example {
+  // A file that is gone, and one that stays.
+  is_withdrawn(program = 0, said_by = 0, at = 0, is_checked = false, is_said = false)
+  not is_withdrawn(program = 0, said_by = 0, at = 0, is_checked = true, is_said = false)
+  // Another program's file: only what this one said of it.
+  is_withdrawn(program = 1, said_by = 0, at = 0, is_checked = true, is_said = false)
+  not is_withdrawn(program = 1, said_by = 0, at = 0, is_checked = true, is_said = true)
+  not is_withdrawn(program = 1, said_by = 1, at = 0, is_checked = true, is_said = false)
+  not is_withdrawn(program = 1, said_by = 1, at = 0, is_checked = false, is_said = false)
+}
+
+// Takes back what the check of the program [at] no longer holds up, which the files that it had do not show: nothing of
+// a file that is gone from the disk and the editor is among them. A program whose file this one spoke of says its own
+// again.
+positional fn take_back(d: &Desk, at: u32) {
+  let checked = held(&d, at)
+  let from = &checked[0] else { return }
+  let all = Looks.messages(&from.looks)
+  for k in 0..d.documents.count {
+    let to = &document(&d, k)[0] else { break }
+    if to.whole.remarks.count == 0 { continue }
+    let is_checked = any(for one in from.entries.used() { one.path == to.path })
+    let is_said = any(for one in all { one.path == to.path })
+    if not is_withdrawn(
+      program = to.program,
+      said_by = to.said_by,
+      at = at,
+      is_checked = is_checked,
+      is_said = is_said,
+    ) {
+      continue
+    }
+    clear_facts(&d, &to.whole)
+    publish(&d, k)
+    if to.program != at { if let own = &d.programs.used()[to.program] { own.is_stale = true } }
+  }
+}
+
+/// Does the work that nobody asked for: takes a check that is done, or begins the next one. It checks nothing itself.
+/// Returns for how long (ns) one can wait for the next letter, which is 0 if something was done.
+export positional fn go_on(d: &Desk) -> u64 {
+  if d.running != 0 {
+    let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
+    if atomic_add(u32, address(own.done), 0) != 0 {
+      collect(&d)
+      return 0
+    }
+    if not d.shows_progress or d.told_progress { return greatest(u64) }
+    let due = sat(own.begun + slow)
+    let now = Os.now_ns()
+    if now < due { return due - now }
+    d.told_progress = true
+    begin_progress(&d)
+    return greatest(u64)
+  }
+  let now = Os.now_ns()
+  var least = greatest(u64)
+  for k in 0..d.programs.count {
+    let p = d.programs.get(k) else { break }
+    // A program that was opened is checked, and what is said of it stays true, though its texts are closed again before
+    // the first check comes out: what is wrong in its files is said all the same.
+    if not p.is_stale or p.has_failed or not p.was_opened { continue }
+    let due = if p.since == 0 then 0 else sat(p.since + quiet)
+    if now >= due {
+      start(&d, k)
+      return 0
+    }
+    least = min(least, due - now)
+  }
+  return least
+}
+
+/// Takes a check of the document [at] that is done before somebody asks what is in it. It waits for none: what is asked
+/// meanwhile is answered from the last whole check, with its places moved into the newest text.
+export positional fn look_first(d: &Desk, at: u32) {
+  if at == nowhere or d.running == 0 { return }
+  let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
+  if atomic_add(u32, address(own.done), 0) != 0 { collect(&d) }
+}
+
+/// Ends the check that runs, which the server has no more use for, and waits for it to let go.
+export positional fn keep(d: &Desk) {
+  if d.running == 0 { return }
+  let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
+  own.is_cut = true
+  Crews.end(&own.watch)
+  for _ in 0..last_waited {
+    if atomic_add(u32, address(own.done), 0) != 0 {
+      collect(&d)
+      return
+    }
+    Os.sleep_ms(milliseconds = 1)
+  }
+  Shell.warn("puckc: a check did not give way at the end\n")
+}
+
+// ---- What is said
+
+/// Has [from] be what the trial of the blocks of the document [at] found. The caller says that the text is still the
+/// one that was tried.
+export positional fn take_trial(d: &Desk, at: u32, from: &Remarks.Facts) {
+  let own = &document(&d, at)[0] else { return }
+  if not open_facts(&d, &own.trial) { return }
+  clear_facts(&d, &own.trial)
+  let r = &own.trial.room
+  for one in from.remarks.used() {
+    // The check says all but what only a trial shows.
+    if one.code != "X004" and one.code != "X011" { continue }
+    var made = one
+    made.code = r.copy(one.code)
+    made.problem = r.copy(one.problem)
+    made.note = r.copy(one.note)
+    made.help = r.copy(one.help)
+    made.edits = []
+    r.push(&own.trial.remarks, made)
+  }
+  // What the last check said of this text is shown with it. Before that check a publication would say too little.
+  if text_at(own.whole.file) == text_at(own.file) { publish(&d, at) }
+}
+
+/// The name that the editor uses for the file [path], if it has it open.
+export positional fn uri_known(d: &Desk, path: [u8]) -> [u8] {
+  if let own = &document(&d, find_path(&d, path))[0] { return own.uri }
+  return FileNames.uri_of(d.disk, path, &shell(&d)[0].room)
+}
+
+/// The remarks on the document [at] that count now, in memory of [room], with their places in its newest text.
+export positional fn remarks_of(d: &Desk, at: u32, room: &Supplies.Supply) -> [Remarks.Remark] {
+  let own = &document(&d, at)[0] else { return [] }
+  let all = stack(Lists.List(Remarks.Remark))
+  if own.whole.file != 0 {
+    let text = text_at(if own.file != 0 then own.file else own.whole.file)
+    let by = TextChanges.change_of(text_at(own.whole.file), text)
+    for one in own.whole.remarks.used() {
+      // What was said of bytes that are gone is said of nothing.
+      if not TextChanges.is_touched(by, one.start, one.end) { Remarks.put_moved(&room, &all, one, by) }
+    }
+  }
+  room.push_all(&all, own.trial.remarks.used())
+  return all.used()
+}
+
+/// Tells the editor what is wrong with the document [at].
+export positional fn publish(d: &Desk, at: u32) {
+  let own = &document(&d, at)[0] else { return }
+  let m = &shell(&d)[0]
+  let mark = m.arena.mark()
+  let all = remarks_of(&d, at, &m.room)
+  let text = text_at(if own.file != 0 then own.file else own.whole.file)
+  d.reply.begin()
+  d.reply.write("\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
+  d.reply.write_text(own.uri)
+  if own.is_open and own.version != "" {
+    d.reply.write(",\"version\":")
+    d.reply.write(own.version)
+  }
+  d.reply.write(",\"diagnostics\":[")
+  Remarks.write_remarks(&d.reply, &m.room, text, all)
+  d.reply.write("]}")
+  d.reply.send()
+  m.arena.reset(mark)
+}
+
+// Puts [text] into the editor's log.
+positional fn tell_log(d: &Desk, text: [u8]) {
+  d.reply.begin()
+  d.reply.write("\"method\":\"window/logMessage\",\"params\":{\"type\":2,\"message\":")
+  d.reply.write_text(text)
+  d.reply.write("}")
+  d.reply.send()
+}
+
+// Asks the editor to take the colours again, since names are known now.
+positional fn refresh(d: &Desk) {
+  d.reply.begin()
+  sat(d.answers += 1)
+  d.reply.write("\"id\":\"tints")
+  d.reply.write_number(d.answers)
+  d.reply.write("\",\"method\":\"workspace/semanticTokens/refresh\"")
+  d.reply.send()
+}
+
+// Tells an editor that follows the server how a check goes: that it begins, is done or was given up.
+positional fn trace(d: &Desk, how: [u8]) {
+  if not d.traces { return }
+  d.reply.begin()
+  d.reply.write("\"method\":\"$/logTrace\",\"params\":{\"message\":\"check of all: ")
+  d.reply.write(how)
+  d.reply.write("\"}")
+  d.reply.send()
+}
+
+positional fn begin_progress(d: &Desk) {
+  d.reply.begin()
+  sat(d.answers += 1)
+  d.reply.write("\"id\":\"p")
+  d.reply.write_number(d.answers)
+  d.reply.write("\",\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"puck\"}")
+  d.reply.send()
+  write_progress(&d, "begin")
+}
+
+positional fn write_progress(d: &Desk, kind: [u8]) {
+  d.reply.begin()
+  d.reply.write("\"method\":\"$/progress\",\"params\":{\"token\":\"puck\",\"value\":{\"kind\":\"")
+  d.reply.write(kind)
+  d.reply.write("\"")
+  if kind == "begin" { d.reply.write(",\"title\":\"Puck: checking\"") }
+  d.reply.write("}}")
+  d.reply.send()
+}

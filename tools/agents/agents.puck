@@ -588,9 +588,20 @@ positional fn number(m: &Program.Program, n: u64?) -> [u8] {
   return m.room.decimal(own)
 }
 
+// Only a turn with an end record can be in a final state. Zero is a possible time on the machine clock.
+positional fn ended_at(s: Records.Status) -> u64? {
+  return if s.state == .running or s.state == .lost then none else s.ended
+}
+
+example {
+  ended_at(Records.Status(state = .succeeded, ended = 0)) == 0
+  ended_at(Records.Status(state = .failed, ended = 30)) == 30
+  ended_at(Records.Status(state = .running)) == none and ended_at(Records.Status(state = .lost)) == none
+}
+
 // How long the turn took, or goes on.
 positional fn spent(m: &Program.Program, s: Records.Status) -> [u8] {
-  let seconds = sat((if s.ended == 0 then Stores.now() else s.ended) - s.began)
+  let seconds = sat((ended_at(s) else Stores.now()) - s.began)
   if seconds < 120 { return m.room.joined([m.room.decimal(seconds), " s"]) }
   return m.room.joined([m.room.decimal(seconds / 60), " min"])
 }

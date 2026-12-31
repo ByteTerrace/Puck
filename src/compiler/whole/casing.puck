@@ -60,7 +60,7 @@ export positional fn plain(m: &Shell.Shell, text: [u8], marked: [u8]) -> [u8] {
     if said == mends or Texts.starts_with(text = said, front = command) { continue }
     var own = line
     if let at = Expectations.says_at(said) {
-      own = without_end(line[0..at] else "")
+      own = without_spaces(line[0..at] else "")
       if own == "" { continue }
     }
     m.room.push_all(&made, own)
@@ -70,16 +70,9 @@ export positional fn plain(m: &Shell.Shell, text: [u8], marked: [u8]) -> [u8] {
 }
 
 // [text] without the blanks at its end.
-positional fn without_end(text: [u8]) -> [u8] {
-  var last = length(text)
-  while last > 0 bound greatest(u32) {
-    if text[(last - 1)] != ' ' { break }
-    last = (last - 1)
-  }
-  return text[0..last]
-}
+positional fn without_spaces(text: [u8]) -> [u8] { return Texts.trimmed_end_where(text, (c) { c == ' ' }) }
 
-example { without_end("  a  ") == "  a" and without_end("  ") == "" and without_end("a") == "a" }
+example { without_spaces("  a  ") == "  a" and without_spaces("  ") == "" and without_spaces("a") == "a" }
 
 /// The programs whose worlds ran before the one at [path], the first one first: `NAME.before.puck` beside it, then
 /// `NAME.before-2.puck` and so on. `NAME.fixed.puck` has those of `NAME.puck`.
@@ -99,8 +92,8 @@ export positional fn before(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
 
 // The path of the program that the one at [path] corrects, or [path] if it corrects none.
 positional fn case_of(m: &Shell.Shell, path: [u8]) -> [u8] {
-  if not Texts.ends_with(text = path, end = corrected) { return path }
-  return m.room.joined([path[0..sat(length(path) - length(corrected))], ".puck"])
+  let stem = Texts.without_end(text = path, end = corrected) else { return path }
+  return m.room.joined([stem, ".puck"])
 }
 
 /// Whether the file at [path] is judged here: a page, or a program that says something of itself or stands beside one.
@@ -958,7 +951,7 @@ positional fn spoken(
     var own = line
     var stays = true
     if let place = Expectations.says_at(comments.read_part('\n')) {
-      own = without_end(line[0..place] else "")
+      own = without_spaces(line[0..place] else "")
       stays = Texts.trimmed(own) != ""
     }
     if stays or is_last {

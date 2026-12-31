@@ -47,7 +47,7 @@ export enum Code: u8 {
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
   SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
   T053 = 188 E021 = 189 A016 = 190 T054 = 191 T055 = 192 T056 = 193
-  LAY08 = 194 LAY09 = 195
+  LAY08 = 194 LAY09 = 195 T057 = 196
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -495,6 +495,7 @@ const code_names: [[u8]] = [
   "T056",
   "LAY08",
   "LAY09",
+  "T057",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -773,6 +774,10 @@ const rules: [[u8]; Code] = [
   T054 = "An id names a row: compare it, hash it, read its `number`, `rank` it or give it to its table, and nothing else.",
   T055 = "Only the module that declares an id type and those it names behind `with` make its ids from numbers.",
   T056 = "JSON cannot carry an id, since who reads it would make one of a number.",
+  T057 = """
+  same: A `wrap` around one value whose type its place holds, or whose place says none, cuts nothing: leave it out.
+  compared: A comparison is no place, so convert in the `wrap` to the type of the other side where a cut is meant.
+  """,
   X001 = """
   order: Put `property` and `example` in any order before `workload`.
   owner: Tests follow a function, `tick` or `begin`.

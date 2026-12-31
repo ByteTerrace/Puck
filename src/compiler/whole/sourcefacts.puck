@@ -2,13 +2,18 @@
 /// commands ([Verdicts]): the modules that it has, the names in it that can be those of others, and digests that stay
 /// the same where a change says nothing to who uses it.
 ///
-/// It is read off the tokens and the tree and asks nobody what a name means, so it can name too many modules and never
-/// too few. It costs one walk over the tokens of the source.
+/// It is read off the tokens and the tree. What a module leads to is decided here for the reader too: [Sourcing] hands
+/// to the reading of a module what [Leads.lead_at] names, and what those lead to, and of all others the names alone. So
+/// a name that leads nowhere can hang on whether there is a module of that name, and on nothing in it.
+///
+/// It costs one walk over the tokens of the source and one over its tree.
 raw module SourceFacts
 import Arenas
 import CacheDigests
 import Files
 import Grammar
+import Interners
+import Leads
 import Lists
 import Pens
 import Supplies
@@ -26,11 +31,15 @@ export struct Page {
 
 export struct Facts {
   pages: [Page] = []
-  /// The names in its code that can be modules. Those that only its tests have stand in [tests], and those in the links
-  /// of its comments in [links].
+  /// The names by which its code leads to other modules, its own among them, and those of its tests. In a world or a
+  /// node, for which [Leads.lead_at] does not speak, each name with a capital counts as one.
   names: [[u8]] = []
   tests: [[u8]] = []
-  links: [[u8]] = []
+  links: [[u8]] = []       /// The names of modules in the links of its comments.
+  /// The other names with a capital in its code, and in its tests: whether a module has one of these can count, and
+  /// nothing else of it.
+  bare: [[u8]] = []
+  bare_tests: [[u8]] = []
   beside: [[u8]] = []      /// The files beside it that its constants name.
   code: [u8] = ""          /// The digest of its code without comments, blanks and tests but for lines with `=>`,
   heads: [u8] = ""         /// and of that without the bodies of its functions.
@@ -41,9 +50,9 @@ positional fn is_capital(text: [u8]) -> bool {
   return first >= 'A' and first <= 'Z'
 }
 
-positional fn put_name(room: &Supplies.Supply, to: &Lists.List([u8]), name: [u8]) {
-  if name == "" or any(for had in to.used() { had == name }) { return }
-  room.push(&to, room.copy(name))
+positional fn put_name(room: &Supplies.Supply, to: &Interners.Interner, name: [u8]) {
+  if name == "" { return }
+  if to.intern_copy(name, &room.from) == none { room.mark_short() }
 }
 
 positional fn mark(sorts: &[u8], whole: Grammar.Node, sort: u8) {
@@ -54,13 +63,23 @@ positional fn has_arrow(tree: &Grammar.Tree, whole: Grammar.Node) -> bool {
   return any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == "=>" })
 }
 
+/// Whether the byte [at] of the source of [tree] lies in a block with a line with `=>`. The passes use such lines of an
+/// `identity` for all who lead to the module, so those are code, and no other block is.
+export positional fn is_line_at(tree: &Grammar.Tree, at: u32) -> bool {
+  return any(for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    let span = tree.span(id)
+    tree.kind(id) == .Example and span.start <= at and at < span.end and has_arrow(&tree, tree.node(id))
+  })
+}
+
 /// The facts of the [Files.File] at the address [at], in memory of [room].
 export positional fn of_file(at: u64, room: &Supplies.Supply) -> Facts {
   let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
-  return of_tree(&file.tree, &room)
+  return of_tree(&file.tree, length(file.mistakes) != 0, &room)
 }
 
-positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
+// Where the tree [is_cut], since the source could not be read whole, nobody makes code of it, so all of it counts.
+positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply) -> Facts {
   let count = u32(min(length(tree.tokens.kinds), greatest(u32) - 1))
   // What a token stands in: 0 for the code of a head, 1 for the body of a function, 2 for a test.
   let sorts: &[u8] = room.zeros(count)
@@ -82,17 +101,35 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
         ),
       )
     }
-    // The passes use the lines with `=>` of an `identity` for all who lead to the module, so those are code.
-    if kind == .Example { mark(sorts, whole, if has_arrow(&tree, whole) then 1 else 2) }
+    // See [is_line_at].
+    if kind == .Example { mark(sorts, whole, if is_cut or has_arrow(&tree, whole) then 1 else 2) }
     if kind == .Function {
       let body = tree.child(id, .Block)
       if body != Grammar.nowhere { mark(sorts, tree.node(body), 1) }
     }
   }
-  let names = stack(Lists.List([u8]))
-  let tests = stack(Lists.List([u8]))
-  let links = stack(Lists.List([u8]))
-  let beside = stack(Lists.List([u8]))
+  let names = stack(Interners.Interner)
+  let tests = stack(Interners.Interner)
+  let links = stack(Interners.Interner)
+  let beside = stack(Interners.Interner)
+  let bare = stack(Interners.Interner)
+  let bare_tests = stack(Interners.Interner)
+  // Of each token whether what it names is decided by the tree: 1 in a module, and 2 where it leads to another one.
+  let leads: &[u8] = room.zeros(count)
+  for page in pages.used() {
+    if page.is_plan { continue }
+    let whole = tree.node(page.node)
+    for k in whole.first..max(whole.first, whole.end) { leads[k] = 1 else { break } }
+    // Its own name leads to who else declares it: of two such sources each is wrong beside the other.
+    if let token = tree.name_token(page.node) { leads[token] = 2 else { continue } }
+    let own = stack(Interners.Interner)
+    for token in Leads.declared(&tree, page.node, &room) { put_name(&room, &own, tree.tokens.text(token)) }
+    for id in page.node..max(page.node, whole.next) {
+      let lead = Leads.lead_at(&tree, id) else { continue }
+      if lead.yields and own.find(tree.tokens.text(lead.token)) != none { continue }
+      leads[lead.token] = 2 else { continue }
+    }
+  }
   let code = stack(Lists.List(u8))
   let heads = stack(Lists.List(u8))
   for k in 0..count {
@@ -100,7 +137,13 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
     let sort = sorts[k] else 0
     let text = tree.tokens.text(k)
     if (tree.tokens.kinds[k] else .End) == .Name {
-      if is_capital(text) { if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) } }
+      let lead = leads[k] else 0
+      // One that leads can have any name, and in a world or a node nobody says which do.
+      if lead == 2 or (lead == 0 and is_capital(text)) {
+        if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) }
+      } else if is_capital(text) {
+        if sort == 2 { put_name(&room, &bare_tests, text) } else { put_name(&room, &bare, text) }
+      }
     }
     let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text((k - 2)) == "file"
     if is_file { put_name(&room, &beside, tree.tokens.value(k)) }
@@ -119,13 +162,15 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
     tests = tests.used(),
     links = links.used(),
     beside = beside.used(),
+    bare = bare.used(),
+    bare_tests = bare_tests.used(),
     code = CacheDigests.digest(&room, code.used()),
     heads = CacheDigests.digest(&room, heads.used()),
   )
 }
 
 // Puts the first names of the links in the comment [text] behind [to]: `Lists` of `[Lists.List]`.
-positional fn put_links(room: &Supplies.Supply, text: [u8], to: &Lists.List([u8])) {
+positional fn put_links(room: &Supplies.Supply, text: [u8], to: &Interners.Interner) {
   for k in 0..length(text) {
     if text[k] != '[' { continue }
     let rest = text[k + 1..]
@@ -151,6 +196,8 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
   facts.tests = p.strings(facts.tests)
   facts.links = p.strings(facts.links)
   facts.beside = p.strings(facts.beside)
+  facts.bare = p.strings(facts.bare)
+  facts.bare_tests = p.strings(facts.bare_tests)
   facts.code = p.digest(facts.code)
   facts.heads = p.digest(facts.heads)
 }
@@ -158,7 +205,7 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
 positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
   let parsed = stack(Grammar.Parsed)
   if not Grammar.read(source = source, to = &parsed, from = &room.from) { return Facts() }
-  return of_tree(&parsed.tree, &room)
+  return of_tree(&parsed.tree, parsed.book.mistakes.count != 0, &room)
 }
 
 const text_of_example: [u8] = """
@@ -182,6 +229,13 @@ example {
   length(one.links) == 1 and one.links[0] == "Linked"
   length(one.beside) == 1 and one.beside[0] == "page.txt"
   not any(for had in one.names { had == "Tried" or had == "Linked" })
+  // A name that the module declares itself, and one without a dot, lead nowhere. An import does without one, and
+  // so does the name of the module itself.
+  let own = facts_of("module A\nimport B\nenum C { one two }\nfn a(d: D) -> bool { return C.one == E.f(d) }", &room)
+  length(own.names) == 3 and own.names[0] == "A" and own.names[1] == "B" and own.names[2] == "E"
+  for name in stack(["C", "D"]) { any(for had in own.bare { had == name }) }
+  // In a world each name counts.
+  any(for had in facts_of("world W {\n  state { a: Near }\n}", &room).names { had == "Near" })
   // A body belongs to the code and not to the heads.
   let first = facts_of("module A\nfn a() -> u32 { return 1 }", &room)
   let body = facts_of("module A\nfn a() -> u32 { return 2 }", &room)

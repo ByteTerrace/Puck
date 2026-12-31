@@ -1124,8 +1124,10 @@ positional fn worked_out(c: &Edited.Code, w: &Work, at: u32) -> Seen {
   if op == .complement {
     if a.is == .truth and type.kind == .bool { return turned(a) }
     if a.is != .number or a.fixed or not type.kind.is_integer() { return Seen() }
+    // The complement is `all - a`. A lane can have more bits than the element, and one without a sign has none of them
+    // set: only the bits of the element turn. With a sign, where `all` is -1, those above turn with the others.
     let all: i128 = if type.kind.is_signed() then -1 else limits_of(type.kind).high
-    let bits = two(&c, &w, .bits_xor, low_bits(&c, &w, a), splat(&c, &w, ones(&w)))
+    let bits = two(&c, &w, .bits_xor, low_bits(&c, &w, a), splat(&c, &w, all))
     return made_of(&c, &w, bits, sat(all - high_of(a)), sat(all - low_of(a)), type, .proved)
   }
   if op == .negate {

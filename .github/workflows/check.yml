@@ -1,0 +1,287 @@
+name: Check puckc
+
+# What a landing runs (`puckc land`, src/puckc/README.md, "Landing"), on machines of GitHub. It reports and holds nothing
+# up: the landing on the designated machine decides what goes to `vnext`. Nothing here says how a group is judged. That
+# is `puckc land`, and a group that it gains is one more word below.
+#
+# `compiler` makes one compiler for each system of the sources at hand, and all others run that one, so what a change
+# does to the compiler is tried also before anybody rebuilt the seed. `package` makes the seed anew and packs a release of
+# it, all but the publishing (package.yml).
+#
+# Left out, and why:
+#   hold, kept          read out/held and out/reproductions, which Git does not have
+#   worlds-counted      needs the counters of a processor, which these machines do not give
+#   std-web             asks for ISA 2, which only some of these machines have. `library` does the rest of it
+#   times of any kind   come from the machines that measure
+
+# A branch below `ci/` runs all of it too, so a change to the pipeline is tried there and not on `vnext`.
+
+on:
+  push:
+    branches: [vnext, "ci/**"]
+  pull_request:
+    branches: [vnext]
+
+permissions: {}
+
+# A pull request that changes needs no answer for what it was. Each landing gets one.
+concurrency:
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: check-puckc-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compiler:
+    name: Make the compiler
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make puckc for both systems with the seed in Git
+        run: ./bootstrap/seed/puckc seed --make out/made
+      - name: Say whether it is the seed in Git
+        run: |
+          for name in puckc puckc.exe; do
+            if cmp --silent "out/made/$name" "bootstrap/seed/$name"; then said='is the seed in Git'; else said='is another one than the seed in Git'; fi
+            echo "- \`$name\` $said" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Hand it on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: compiler
+          path: |
+            out/made/puckc
+            out/made/puckc.exe
+          retention-days: 3
+    timeout-minutes: 15
+
+  groups:
+    name: ${{ matrix.system }}, ${{ matrix.groups }}
+    needs: compiler
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.system == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    steps:
+      # The whole history without its files: a landing asks whether the one before is an ancestor, and takes the seed of
+      # that one out of Git.
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Take the compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler
+          path: out/made
+      # The pages wait inside WebAssembly, which node does by itself from 26 on. These machines have an older one.
+      - if: contains(matrix.groups, 'pages')
+        name: Install node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      - name: Take what the run before found
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # A machine of Linux writes what one of Windows reads.
+          enableCrossOsArchive: true
+          key: found-${{ matrix.system }}-${{ github.sha }}
+          path: out/tbefore
+          restore-keys: found-${{ matrix.system }}-
+      # The first run of all has nothing before it. It says so of each group, and `BAD` of the cases.
+      - name: Begin without one
+        run: |
+          [ -f out/tbefore/commit ] && exit 0
+          mkdir -p out/tbefore
+          git rev-parse HEAD > out/tbefore/commit
+          echo 'no run before this one' > out/tbefore/cases-new.txt
+      # `profile`, which the trials run, looks at a run by the counters of the kernel, and asks for this in its refusal.
+      - if: matrix.system == 'linux'
+        name: Let puckc look at its own runs
+        run: sudo sysctl kernel.perf_event_paranoid=2
+      - env:
+          GROUPS_TO_RUN: ${{ matrix.groups }}
+        if: matrix.system == 'linux'
+        name: Run the groups
+        run: |
+          chmod +x out/made/puckc
+          only=()
+          for one in $GROUPS_TO_RUN; do only+=(--only "$one"); done
+          ./out/made/puckc land now --before before --seed-by out/made/puckc "${only[@]}" | tee out/said.txt
+      # Not from bash: that of Git for Windows gives all that it starts the right to read any folder, as a backup has it,
+      # and then no trial of `systemtrials` finds one closed.
+      - env:
+          GROUPS_TO_RUN: ${{ matrix.groups }}
+        if: matrix.system == 'windows'
+        name: Run the groups on Windows
+        run: |
+          $only = $env:GROUPS_TO_RUN.Split(' ') | ForEach-Object { '--only'; $_ }
+          & out/made/puckc.exe land now --before before --seed-by out/made/puckc.exe @only | Tee-Object -FilePath out/said.txt
+          exit $LASTEXITCODE
+        shell: pwsh
+      - if: always()
+        name: Say it on the page of the run
+        run: |
+          { echo '```'; cut -c1-1500 out/said.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        name: Say what the trials say
+        run: grep --with-filename --after-context=4 '^FAIL' out/tnow-only/*.out || true
+      # Of all that the groups leave, what a later run reads: their lists and what they said, the states of the worlds, and
+      # the images and manifests for the web. The rest is a hundred times as large, and has names that no artifact takes.
+      - if: always()
+        name: Gather what the groups found
+        run: |
+          cd out/tnow-only
+          find . -type f \( -path './w/*' -name state.txt -o -path './web/*.wasm' -o -path './compose/*.manifest' \
+            -o ! -path './*/*' \( -name '*.txt' -o -name '*.out' \) \) -print0 |
+            tar --create --gzip --file ../found.tar.gz --null --files-from -
+      - if: always()
+        name: Keep it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: warn
+          name: found-${{ matrix.system }}-${{ strategy.job-index }}
+          path: out/found.tar.gz
+          retention-days: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux, windows]
+        groups:
+          - format links covered passes old-cases explain
+          - cases
+          - own
+          - own-web
+          - scribble
+          - programs
+          - trials systemtrials lanes
+          - worlds-1 worlds-8 worlds-check web-link web-compose pages
+          - states
+    timeout-minutes: 45
+
+  library:
+    name: ${{ matrix.system }}, library as WebAssembly
+    needs: compiler
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.system == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler
+          path: out/made
+      - env:
+          SUFFIX: ${{ matrix.system == 'windows' && '.exe' || '' }}
+        name: Check it through the passes and as WebAssembly
+        run: |
+          chmod +x "out/made/puckc$SUFFIX"
+          "./out/made/puckc$SUFFIX" check src/std --passes --platform web > out/said.txt || { tail -n 200 out/said.txt; exit 1; }
+          tail -n 1 out/said.txt | cut -c1-1500 >> "$GITHUB_STEP_SUMMARY"
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux, windows]
+    timeout-minutes: 45
+
+  # There is no compiler for ARM64 yet. This one makes a program of the blocks of the library that is ARM64 code, and `cp`
+  # stands where an emulator would: it keeps that program instead of running it, for the job behind this one.
+  arm64-program:
+    name: linux, library as an ARM64 program
+    needs: compiler
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler
+          path: out/made
+      - name: Make the program
+        run: |
+          chmod +x out/made/puckc
+          mkdir -p out/arm64-kept
+          ./out/made/puckc check src/std --arm64 '/bin/cp --target-directory out/arm64-kept' > out/said.txt || { tail -n 200 out/said.txt; exit 1; }
+          mv out/arm64-kept/* library-arm64
+      - name: Hand it on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: library-arm64
+          path: library-arm64
+          retention-days: 3
+    timeout-minutes: 20
+
+  arm64:
+    name: arm64, library
+    needs: arm64-program
+    permissions: {}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Take the program
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: library-arm64
+      # It ends with 0 only if all blocks hold, and names those that do not.
+      - name: Run it on this processor
+        run: |
+          chmod +x library-arm64
+          ./library-arm64
+    timeout-minutes: 20
+
+  # What the next run is held against, as the folder of a landing has it. Only a push to `vnext` leaves one: a cache of a
+  # pull request stays with that.
+  found:
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.compiler.result == 'success' }}
+    name: Keep what ${{ matrix.system }} found
+    needs: [compiler, groups]
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Take what the groups found
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: found
+          pattern: found-${{ matrix.system }}-*
+      - name: Put it into one folder, and name the commit that it is of
+        run: |
+          mkdir -p out/tbefore
+          for one in found/*/found.tar.gz; do tar --extract --gzip --file "$one" --directory out/tbefore; done
+          echo "$GITHUB_SHA" > out/tbefore/commit
+      - name: Keep it
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          enableCrossOsArchive: true
+          key: found-${{ matrix.system }}-${{ github.sha }}
+          path: out/tbefore
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux, windows]
+    timeout-minutes: 10
+
+  package:
+    if: github.event_name == 'push'
+    name: Release, without publishing
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml

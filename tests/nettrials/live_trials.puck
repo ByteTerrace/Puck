@@ -243,7 +243,7 @@ positional fn forbidden(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
 }
 
 positional fn fetch(j: &Jobs.Job, url: Secrets.Secret, response: &HttpRequests.Response) -> bool {
-  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.reveal(url))))
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.disclosed(url))))
   return Secrets.is_there(url) and HttpRequests.send(&j, &request, &response)
 }
 
@@ -368,7 +368,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
   let grant = stack(Admissions.Grant)
   let claims = stack(JsonTrees.Tree)
   let is_in = Credentials.get(&j, &who, &stack(Credentials.Want(scope = AzureBlobs.scope)), &grant)
-      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+      and Jwts.claims(&j, Secrets.disclosed(grant.value), &claims)
   let mine = stack(BlobLinks.Terms(name = one, permissions = "r", delegated_user_object_id = claims.text_of("oid")))
   let personal = AzureBlobs.delegated_link(&j, &box, &mine)
   TrialRuns.works(&r, &j, "a link for one user, with their token", is_in and reads(&j, personal, &who, one, "1"))
@@ -441,7 +441,7 @@ positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
   let is_set = id != "" and KeyVaults.put(&j, place, &who, name, Secrets.lying("made up"), "text/plain")
   TrialRuns.works(&r, &j, "set a secret", is_set)
   if not is_set { return }
-  TrialRuns.works(&r, &j, "get it", Secrets.reveal(KeyVaults.get(&j, place, &who, name, "")) == "made up")
+  TrialRuns.works(&r, &j, "get it", Secrets.disclosed(KeyVaults.get(&j, place, &who, name, "")) == "made up")
   let page = stack(KeyVaults.Page)
   var found = false
   while KeyVaults.list(&j, place, &who, &page) bound greatest(u32) {
@@ -475,7 +475,7 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
   let is_in = configured and Credentials.get(&j, &who, &want, &grant)
   let claims = stack(JsonTrees.Tree)
   let is_own = is_in
-      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+      and Jwts.claims(&j, Secrets.disclosed(grant.value), &claims)
       and (is_system or claims.text_of("appid") == id)
   TrialRuns.works(&r, &j, "a token for storage, of that identity", is_own)
 }
@@ -496,7 +496,7 @@ positional fn application(r: &TrialRuns.Run, j: &Jobs.Job) {
   let is_app = EntraApps.with_managed_identity(&j, &app, tenant, client, identity, "")
       and Entra.client_credentials(&j, &who, &app, &options)
       and Credentials.get(&j, &who, &want, &grant)
-      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+      and Jwts.claims(&j, Secrets.disclosed(grant.value), &claims)
   TrialRuns.works(&r, &j, "a token of its own", is_app and claims.text_of("oid") != "")
   // Another name of the same cloud, as an authority of one's own is one.
   let other = stack(Entra.Options(authority = "https://login.microsoft.com"))
@@ -510,7 +510,7 @@ positional fn application(r: &TrialRuns.Run, j: &Jobs.Job) {
     let now = stack(JsonTrees.Tree)
     let is_same = is_in
         and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
-        and Jwts.claims(&j, Secrets.reveal(grant.value), &now)
+        and Jwts.claims(&j, Secrets.disclosed(grant.value), &now)
         and was.text_of("oid") != ""
         and was.text_of("oid") == now.text_of("oid")
         and was.text_of("aud") != now.text_of("aud")
@@ -546,7 +546,7 @@ positional fn by_file(r: &TrialRuns.Run, j: &Jobs.Job, want: &Credentials.Want) 
       or not Credentials.get(&j, &machine, &exchange, &grant) {
     return false
   }
-  let path = TrialRuns.write(&r, "pod.token", Secrets.reveal(grant.value))
+  let path = TrialRuns.write(&r, "pod.token", Secrets.disclosed(grant.value))
   TrialRuns.set(&j, "AZURE_TENANT_ID", j.variable("PUCK_LIVE_TENANT"))
   TrialRuns.set(&j, "AZURE_CLIENT_ID", j.variable("PUCK_LIVE_CLIENT"))
   TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", path)

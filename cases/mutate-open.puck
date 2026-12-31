@@ -1,5 +1,5 @@
 // Both calls instantiate the same generic function. Count its mutations only once.
-// puckc mutate --only pick prints "2 mutations in 1 function of OpenTest: 1 detected, 0 missed"
+// puckc mutate --only pick prints "2 mutations in 1 function of OpenTest: 2 detected, 0 missed"
 // puckc mutate --only OpenTest fails "no mutations for a function or constant named `OpenTest`"
 module OpenTest
 

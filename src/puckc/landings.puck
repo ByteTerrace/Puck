@@ -329,7 +329,7 @@ export const rows: [Row; Group] = [
     "loops of src/std and of each world",
     "lanes.txt",
     "how many of the loops of each run in lanes",
-    "a program whose loops are not counted, or one with fewer loops in lanes and more that stay"
+    "a program whose loops are not counted, or a loop that left the lanes"
   )
 ]
 
@@ -363,6 +363,20 @@ export positional fn is_chosen(chosen: u32, one: Group) -> bool { return chosen 
 
 /// The bit of [one] in such a set.
 export positional fn bit_of(one: Group) -> u32 { return 1u32 << u32(one) }
+
+/// The group that [one] of the [chosen] is held against ([Row.after]) and that is not among them, so that [one] would
+/// have nothing to compare. It is `none` where nothing is missing.
+export positional fn missing_for(chosen: u32, one: Group) -> Group? {
+  let before = rows[one].after else { return none }
+  return if is_chosen(chosen, one) and not is_chosen(chosen, before) then before else none
+}
+
+example {
+  missing_for(bit_of(.worlds_8), .worlds_8) == Group.worlds_1
+  missing_for(bit_of(.worlds_8) | bit_of(.worlds_1), .worlds_8) == none
+  missing_for(bit_of(.worlds_1), .worlds_8) == none and missing_for(bit_of(.cases), .cases) == none
+  all(for one in groups { missing_for(all_groups(), one) == none })
+}
 
 /// The set of all groups.
 export positional fn all_groups() -> u32 {

@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, Places, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
+raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Offscreen, Pacer, PassTimes, Places, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, SoftwareCard, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
 import AtomicBitSets
 import BitWords
 import Boots
@@ -232,22 +232,22 @@ struct Saver {
 state {
   // The OS gives a page of these tables memory once a world stands there. What an instant asks of every world is in the
   // sets and in [times].
-  worlds: [World; worlds_most] = 0
-  used: AtomicBitSets.Set(worlds_most) = 0         // The places that are not free.
-  lasting: AtomicBitSets.Set(worlds_most) = 0      // Those of worlds that run by themselves.
-  coming: AtomicBitSets.Set(worlds_most) = 0       // Worlds that are being prepared.
-  awake: AtomicBitSets.Set(worlds_most) = 0        // Worlds that tick when their time comes.
-  held: AtomicBitSets.Set(worlds_most) = 0         // Those among them that may have to wait for a plan ([waits]).
-  asking: AtomicBitSets.Set(worlds_most) = 0       // Worlds with an open question.
-  asked: AtomicBitSets.Set(worlds_most) = 0        // Worlds that take questions at this instant.
-  starting: AtomicBitSets.Set(worlds_most) = 0     // Worlds whose places for started worlds have to be looked at ([attend]).
-  going: AtomicBitSets.Set(worlds_most) = 0        // Worlds that are leaving or gone.
-  resting: AtomicBitSets.Set(worlds_most) = 0      // Worlds with a key that nobody asks.
-  failed: AtomicBitSets.Set(worlds_most) = 0       // Worlds whose stop has yet to be logged.
-  switching: AtomicBitSets.Set(worlds_most) = 0    // Worlds with a candidate that is made, ready or moved.
-  called: AtomicBitSets.Set(worlds_most) = 0       // Worlds for which the worker was called, and those that it is not done with.
-  busy: AtomicBitSets.Set(worlds_most) = 0
-  watched: AtomicBitSets.Set(worlds_most) = 0  // Outside World so a late [watch] cannot race the clearing of a place.
+  worlds: [World; worlds_most]
+  used: AtomicBitSets.Set(worlds_most)         // The places that are not free.
+  lasting: AtomicBitSets.Set(worlds_most)      // Those of worlds that run by themselves.
+  coming: AtomicBitSets.Set(worlds_most)       // Worlds that are being prepared.
+  awake: AtomicBitSets.Set(worlds_most)        // Worlds that tick when their time comes.
+  held: AtomicBitSets.Set(worlds_most)         // Those among them that may have to wait for a plan ([waits]).
+  asking: AtomicBitSets.Set(worlds_most)       // Worlds with an open question.
+  asked: AtomicBitSets.Set(worlds_most)        // Worlds that take questions at this instant.
+  starting: AtomicBitSets.Set(worlds_most)     // Worlds whose places for started worlds have to be looked at ([attend]).
+  going: AtomicBitSets.Set(worlds_most)        // Worlds that are leaving or gone.
+  resting: AtomicBitSets.Set(worlds_most)      // Worlds with a key that nobody asks.
+  failed: AtomicBitSets.Set(worlds_most)       // Worlds whose stop has yet to be logged.
+  switching: AtomicBitSets.Set(worlds_most)    // Worlds with a candidate that is made, ready or moved.
+  called: AtomicBitSets.Set(worlds_most)       // Worlds for which the worker was called, and those that it is not done with.
+  busy: AtomicBitSets.Set(worlds_most)
+  watched: AtomicBitSets.Set(worlds_most)  // Outside World so a late [watch] cannot race the clearing of a place.
   // The game has a time of its own, in nanoseconds of play since it began, which its saves keep. All that ticks at one time
   // is an instant. The host timestamp of an instant is [zero] + its time.
   zero: u64 = 0
@@ -260,19 +260,19 @@ state {
   chains: [u16; worlds_most] = 0
   after_in_chain: [u16; worlds_most] = 0
   families: [u64; worlds_most] = 0
-  maps: [Mapping; maps_most] = 0
+  maps: [Mapping; maps_most]
   maps_used: u32 in 0..=maps_most = 0  // How many of those have been in use.
-  objects: [Object; objects_most] = 0
+  objects: [Object; objects_most]
   objects_used: u32 in 0..=objects_most = 0
-  data: [Object; data_most] = 0     // What data is given ([open_all_data]), and then what the replays name ([find_data]).
+  data: [Object; data_most]     // What data is given ([open_all_data]), and then what the replays name ([find_data]).
   retiring: u32 = 0                 // Plans that wait for frames to release them.
-  spans: [Spans; 2] = 0             // What is in use of each [Pool].
+  spans: [Spans; 2]             // What is in use of each [Pool].
   retiring_most: u32 = 0            // With so many of them the next offers wait too.
   numbered: u64 = 0                 // The number of the last generation of any world. Frames tell scenes apart by it.
   connected: Devices.Connected    // The input of each player,
   meanings: [Seats.Meaning; Players.people]       // and what that means by the table of a world.
-  players: Players.Table = 0
-  moving: AtomicBitSets.Set(worlds_most) = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
+  players: Players.Table
+  moving: AtomicBitSets.Set(worlds_most)       // Worlds in which a player may have a place since the last instant ([find_players]).
   bell: u32 = 0    // Wake counter for the tick thread.
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
@@ -308,7 +308,7 @@ state {
   has_begun: bool = false      // No more starts this turn of [attend], even from the console.
   played: bool = false             // True once a world has ticked in this run.
   ticking: [u32 in 0..worlds_most; worlds_most] = 0  // The worlds that are due at an instant.
-  turns: [Turn; worlds_most] = 0  // Room to put worlds in order, for the thread that ticks.
+  turns: [Turn; worlds_most]  // Room to put worlds in order, for the thread that ticks.
   order: [u64; worlds_most] = 0  // The places of [ticking] from the longest tick to the shortest, and room for that.
   order_room: [u64; worlds_most] = 0
   instants: u64 = 0  // How many a counted run had, and the nanoseconds that all took, with everything around the ticks.
@@ -697,7 +697,10 @@ positional fn vacate(host: Host, node: &State, pool: Pool, room: &Piece) {
       before = wrap(one.at + one.bytes)
       continue
     }
-    let _ = Views.copy_within(items = &spans.all, to = i, from = i + 1, count = spans.count - i - 1)
+    // A count past the spans, which nothing here leaves, frees nothing.
+    Views.copy_within(items = &spans.all, to = i, from = u64(i) + 1, count = sat(u64(spans.count) - i - 1)) else {
+      return
+    }
     sat(spans.count -= 1)
     let after = if i < spans.count then spans.all[i].at else nowhere
     let first = Integers.align_up(x = before, to = page) else { return }
@@ -5848,6 +5851,8 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   let worlds = reserve(host, &own, "worlds")
   pools.scratch = reserve(host, &own, "scratch")
   pools.saves = reserve(host, &own, "saves")
+  // A card that draws on the processors draws into memory of the node, which this pool pays for.
+  let gpu = if Cards.memory() then reserve(host, &own, "gpu") else Piece(at = 0, bytes = 0)
   node.retiring_most = own.retiring
   let deepest = own.deepest
   let places = own.worlds
@@ -5858,6 +5863,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     return "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget"
   }
   if not paged(host, pools.scratch.at, first) { return "BUD04 the node's scratch pool could not be committed" }
+  Frames.lend(a = window_area(), memory = ptr(gpu.at), bytes = gpu.bytes)
   node.spans[u32(Pool.worlds)].from = worlds.at
   node.spans[u32(Pool.worlds)].end = wrap(worlds.at + worlds.bytes)
   node.spans[u32(Pool.scratch)].from = Integers.align_down(

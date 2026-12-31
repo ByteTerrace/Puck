@@ -1,0 +1,9 @@
+// A module that names itself is read no further. Who names it is left out in words, and nothing stops for it.
+module Yard
+export struct Crate { weight: u32 }
+export fn heavier(a: Crate) -> bool { return a.weight > 3 }
+// says N013
+fn is_heavy(c: Yard.Crate) -> bool { return Yard.heavier(a = c) }
+
+module Scale
+export fn halved(c: Yard.Crate) -> u32 { return c.weight / 2 }

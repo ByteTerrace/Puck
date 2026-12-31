@@ -164,9 +164,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type, number = 1), stack([at]))
   Keeping.begun(&c, at)
-  var made = Settling.place(&c, at, type, true)
-  made.is_made = true
-  if not c.is_test { return made }
+  if not c.is_test { return room_made(&c, at, type) }
   var begin: u32 = nowhere
   var inputs: u64 = 0
   if type == c.s.m.state {
@@ -189,11 +187,11 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
       }
     }
   }
-  if begin == nowhere { return made }
+  if begin == nowhere { return room_made(&c, at, type) }
   let owner = (c.s.m.functions.get(begin) else Modules.Function()).owner_read
   if owner != 0 {
     // Another module's state whose `begin` reads an owner begins as its fields say (`spec/lang.md`, tests).
-    if type != c.s.m.state { return made }
+    if type != c.s.m.state { return room_made(&c, at, type) }
     c.s.tell(
       .X005,
       node,
@@ -201,7 +199,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
       c.s.text(owner),
       "",
     )
-    return made
+    return room_made(&c, at, type)
   }
   let given = stack(Lists.List(u32))
   d.room.push(&given, at)
@@ -209,6 +207,14 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   for _ in 0..inputs { d.room.push(&given, d.number(c.s.plain(.ptr), 0)) }
   let _ = d.put(Core.Step(op = .play, node = node, number = begin), given.used())
   Keeping.begun(&c, at)
+  return room_made(&c, at, type)
+}
+
+// The room at [at] as what `stack` gives. It is made behind the last step that fills the room: a read of a place that
+// was made in front of a write stops the compiler (`Settling.load`).
+positional fn room_made(c: &Writing.Writer, at: u32, type: u32) -> Writing.Found {
+  var made = Settling.place(&c, at, type, true)
+  made.is_made = true
   return made
 }
 
@@ -478,7 +484,18 @@ positional fn begins_end(c: &Writing.Writer, state: &Invoked) {
     is_all(&state, Operators.known_by(made.number, if own.does == .bits then 0 else made.type))
     return
   }
+  if made.is_broken {
+    is_all(&state, c.broken())
+    return
+  }
   let one = argument(&c, &state, 0)
+  let type = Typing.type_in(&c.s, one)
+  if own.does == .end and Operators.kind_of(&c, type) == .float32 {
+    // The ends of the finite `float32` have the greatest exponent that is a number's, and all bits of the fraction.
+    let bits: u32 = if own.op == .greatest then 0x7F7FFFFF else 0xFF7FFFFF
+    is_all(&state, Operators.value(&c, c.draft.number_in(type, Edges.of(bits), 0), type))
+    return
+  }
   is_all(&state, Rooms.no_type_there(&c, node, one))
 }
 
@@ -555,6 +572,43 @@ positional fn no_width(c: &Writing.Writer, node: u32, one: u32, want: u32) -> Wr
   return c.broken()
 }
 
+// What a `wrap` or `sat` makes of [given], which was converted to [converted] in it.
+positional fn ends_converted(
+  c: &Writing.Writer,
+  converted: u32,
+  becomes: Core.Op,
+  given: Writing.Found,
+  one: u32,
+  node: u32,
+  want: u32,
+  is_number: bool,
+) -> Writing.Found {
+  // [after_cut] made sure that a whole number was converted.
+  var of = given
+  if of.is == .broken { return of }
+  let lanes = if of.is == .value then max(Operators.lanes_of(&c, of.type), 1) else 1
+  let type = Operators.spread(&c, converted, lanes)
+  // A number without a type is one of what it is converted to.
+  if of.is == .exact and of.by == 0 { of.by = type }
+  // The source says the type, so what a `wrap` lost before is meant.
+  var meant_of = of
+  meant_of.is_cut = false
+  var made = Constructing.cut(&c, meant_of, becomes, type, node, one)
+  // What a conversion can lose is cut, and so is what a `wrap` cut before it got here.
+  let from = Operators.kind_of(&c, of.type)
+  let to = Operators.kind_of(&c, type)
+  made.is_cut = of.is == .value
+      and (from == to or (from.is_integer() and not Bounds.full(from).within(Bounds.full(to))))
+  // `sat(u32(n))` says its width also where `n` has it already, so it is not one that somebody forgot.
+  if made.is == .value and (of.is != .value or made.value != of.value) { c.draft.says_type(made.value) }
+  let is_other = lanes == 1 and is_number
+  if becomes != .wrap or not is_other { return made }
+  // To its place it goes from the type that the source says, which is meant.
+  var meant = made
+  meant.is_cut = false
+  return Constructing.cut(&c, meant, .wrap, want, node, one)
+}
+
 positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let becomes: Core.Op = if Builtins.row(state.at).does == .wrap then .wrap else .saturate
   let given = state.found[0] else Writing.Found()
@@ -563,32 +617,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let want = state.want
   let is_number = (state.is_placed or makes_whole(&c, one)) and Operators.kind_of(&c, want).is_integer()
   if state.conversion == 0 and lacks_width(&c, one, becomes) { return no_width(&c, node, one, want) }
-  if state.conversion != 0 {
-    // [after_cut] made sure that a whole number was converted.
-    var of = given
-    if of.is == .broken { return of }
-    let lanes = if of.is == .value then max(Operators.lanes_of(&c, of.type), 1) else 1
-    let type = Operators.spread(&c, state.conversion, lanes)
-    // A number without a type is one of what it is converted to.
-    if of.is == .exact and of.by == 0 { of.by = type }
-    // The source says the type, so what a `wrap` lost before is meant.
-    var meant_of = of
-    meant_of.is_cut = false
-    var made = Constructing.cut(&c, meant_of, becomes, type, node, one)
-    // What a conversion can lose is cut, and so is what a `wrap` cut before it got here.
-    let from = Operators.kind_of(&c, of.type)
-    let to = Operators.kind_of(&c, type)
-    made.is_cut = of.is == .value
-        and (from == to or (from.is_integer() and not Bounds.full(from).within(Bounds.full(to))))
-    // `sat(u32(n))` says its width also where `n` has it already, so it is not one that somebody forgot.
-    if made.is == .value and (of.is != .value or made.value != of.value) { c.draft.says_type(made.value) }
-    let is_other = lanes == 1 and is_number
-    if becomes != .wrap or not is_other { return made }
-    // To its place it goes from the type that the source says, which is meant.
-    var meant = made
-    meant.is_cut = false
-    return Constructing.cut(&c, meant, .wrap, want, node, one)
-  }
+  if state.conversion != 0 { return ends_converted(&c, state.conversion, becomes, given, one, node, want, is_number) }
   let is_vector = given.is == .value and Operators.lanes_of(&c, given.type) > 1
   let settled = Settling.settled(&c, given, if is_number or is_vector then want else c.s.plain(.i32), one)
   // What lies in memory, as a field that `tick` names, is read before its bits are kept.
@@ -607,7 +636,88 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   if becomes == .saturate and is_whole and not Operators.runs_on_four(&c, found.type, node) { return c.broken() }
   let says_type = is_number and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
   let is_own = is_own_width(&c, node, found, want)
+  if becomes == .wrap { tells_idle(&c, node, one, found, want) }
   return Constructing.cut(&c, found, becomes, if says_type and not is_own then want else 0, node, one)
+}
+
+// Tells a `wrap` around one value that every reader gets as it is, and so cuts nothing. The types alone decide: an
+// operand that is worked out, as `a + b` or a name that stands for a sum which nothing has fitted, is cut by its range,
+// which code far away moves. A destination that lacks some value of the operand's type, or a type that a function
+// leaves open, is one that the `wrap` is for.
+positional fn tells_idle(c: &Writing.Writer, node: u32, one: u32, found: Writing.Found, want: u32) {
+  let shape = c.s.kind(Typing.ungrouped(&c.s, one))
+  if (shape != .Name and shape != .Select and shape != .Element) or c.shades or is_listed(&c) { return }
+  // A sign can stand behind the value, as in `wrap(x += e)`, which is a statement and is told as one (`S001`).
+  if c.s.tree.tokens.text(c.s.tree.node(one).end) != ")" { return }
+  var type: u32 = 0
+  if found.is == .value and not c.draft.is_loose(found.value) {
+    type = found.type
+  } else if found.is == .exact and found.type == 0 {
+    type = found.by
+  }
+  if type == 0 { return }
+  let own = Operators.kind_of(&c, type)
+  if not own.is_integer() or Operators.lanes_of(&c, type) > 1 { return }
+  if want != 0 {
+    if c.s.row(want).traits & .open != .none { return }
+    // What becomes a `T?` goes to a `T`.
+    let due = Operators.kind_of(&c, if c.s.row(want).is.form == .maybe then c.s.row(want).is.of else want)
+    if due.is_integer() and not Bounds.full(own).within(Bounds.full(due)) { return }
+  }
+  let text = c.s.tree.text_of(one)
+  // Beside a comparison the other side can name the type that the cut was meant for.
+  let cut = cut_to_other(&c, node, own, text)
+  c.s.tell(
+    .T057,
+    node,
+    if cut == ""
+        then "This `wrap` cuts nothing: every `{a}` stays as it is\nhelp: Leave out `wrap`, or convert in it to the type to cut to.\nsuggestion: {b}"
+        else c.s.kept.joined([
+          "This `wrap` cuts nothing: every `{a}` stays as it is\nhelp: Leave out `wrap`, or cut with the conversion, as `",
+          cut, "`.\nsuggestion: {b}"
+        ]),
+    Typing.told(&c.s, type),
+    text,
+  )
+  if cut == "" { return }
+  let span = c.s.tree.span(node)
+  c.s.book.more(span.start, span.end, c.s.kept.joined(["\nsuggestion: ", cut]))
+}
+
+// The `wrap` with the conversion in it that cuts [text] to the type of the other side of the comparison at [node], where
+// that side names a whole type that lacks some value of [own]. Otherwise "".
+positional fn cut_to_other(c: &Writing.Writer, node: u32, own: Kinds.Kind, text: [u8]) -> [u8] {
+  let other = compared_with(&c, node)
+  if other == 0 { return "" }
+  let due = Operators.kind_of(&c, other)
+  if not due.is_integer() or Operators.lanes_of(&c, other) > 1 or Bounds.full(own).within(Bounds.full(due)) {
+    return ""
+  }
+  let to = Typing.told(&c.s, Operators.bare(&c, other))
+  return c.s.kept.joined(["wrap(", to, "(", text, "))"])
+}
+
+// Whether the function that is read is one with a list of types, which is read for each of them: what is needless for
+// one of them can be a cut for another.
+positional fn is_listed(c: &Writing.Writer) -> bool {
+  let at = if c.is_test then c.test.of else c.function
+  let f = c.s.m.functions.get(at) else { return false }
+  return f.whole != nowhere or f.first != nowhere
+}
+
+// The type that the other side of the comparison at [node] says by its look, or 0.
+positional fn compared_with(c: &Writing.Writer, node: u32) -> u32 {
+  var at = node
+  var above = c.s.tree.parent(at)
+  while above != 0 and c.s.kind(above) == .Group bound nowhere {
+    at = above
+    above = c.s.tree.parent(above)
+  }
+  if c.s.kind(above) != .Binary { return 0 }
+  let sign = c.s.own(above)
+  if sign != "==" and sign != "!=" and sign != "<" and sign != "<=" and sign != ">" and sign != ">=" { return 0 }
+  let left = c.s.part(above, 0)
+  return Calling.hint(&c, if left == at then c.s.part(above, 1) else left)
 }
 
 // Whether the `wrap` [node], one way of a choice, works in the width of its operand [found] and not in that of the
@@ -948,11 +1058,9 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     return
   }
   let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
-  var made = Settling.place(&c, at, type, true)
-  made.is_made = true
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
   Keeping.begun(&c, at)
-  is_all(&state, made)
+  is_all(&state, room_made(&c, at, type))
 }
 
 // Whether the call [node] of `size` asks about a type, and not about a value that has a name here.
@@ -1073,16 +1181,14 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let type = state.due
     if c.s.row(type).traits & .entries != .none { return refused_function(&c, one) }
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
-    var made = Settling.place(&c, at, type, true)
-    made.is_made = true
     if c.s.row(type).traits & .in_place != .none {
-      Constructing.fill(&c, made, given, one)
-      return if given.is == .broken then given else made
+      Constructing.fill(&c, Settling.place(&c, at, type, true), given, one)
+      return if given.is == .broken then given else room_made(&c, at, type)
     }
     let own = Settling.stored(&c, given, type, one)
     if own == nowhere { return c.broken() }
     let _ = d.put(Core.Step(op = .store, type = type), stack([at, own]))
-    return made
+    return room_made(&c, at, type)
   }
   // A value: room of its type, with that in it.
   let own = Settling.value(&c, given, one)
@@ -1097,9 +1203,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   }
   let at = d.work(Core.Step(op = .stack, type = d.place_type(found.type, true), node = node), [])
   let _ = d.put(Core.Step(op = .store, type = found.type), stack([at, found.value]))
-  var made = Settling.place(&c, at, found.type, true)
-  made.is_made = true
-  return made
+  return room_made(&c, at, found.type)
 }
 
 // ---- Room of a source

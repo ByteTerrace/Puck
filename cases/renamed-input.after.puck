@@ -1,0 +1,11 @@
+// An input gets its new name where a test gives it one too, also beside a variable with the old one.
+module Vane
+input gust: u32?
+state { turns: u32 = 0 }
+tick { if let speed = gust { turns = speed } }
+example {
+  let own = stack(State)
+  let wind: u32? = 3
+  tick(own = &own, gust = wind)
+  own.turns == 3
+}
