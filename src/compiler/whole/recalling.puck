@@ -348,6 +348,8 @@ positional fn digest_with(before: [[u8]], fact: [u8], to: &[u8; 32]) {
   t.arena.over(stack([u8; 16384]))
   t.rows_room.over(stack([u8; 8192]))
   t.runs_room.over(stack([u8; 1024]))
+  t.atoms_room.over(stack([u8; 1024]))
+  t.firsts_room.over(stack([u8; 1024]))
   t.work.over(stack([u8; 256]))
   let _ = t.start()
   for one in before { let _ = t.enter_run(one) }

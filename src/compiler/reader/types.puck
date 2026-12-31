@@ -239,8 +239,12 @@ export struct Table {
   rows_index: Indexes.Index
   runs_index: Indexes.Index
   /// What [atoms] and [firsts] found, by the numbers of the types: a run, or 0 where nobody asked.
+  /// Each has an arena of its own too, so that a thread looks into them without the lock: every step that takes a value
+  /// apart asks.
   atoms_of: Lists.List(u32)
   firsts_of: Lists.List(u32)
+  atoms_room: Arenas.Arena
+  firsts_room: Arenas.Arena
   /// 1 while a thread enters something.
   busy: u32
   /// Whether the system gave no memory for something. What has a number then is 0.
@@ -267,6 +271,8 @@ export fn open(by: &Pages.System) -> ptr {
   let t = &view_from_pointer(&[Table], place, 1)[0]
   if not t.rows_room.open(by = &by, first = first_bytes)
       or not t.runs_room.open(by = &by, first = first_bytes)
+      or not t.atoms_room.open(by = &by, first = first_bytes)
+      or not t.firsts_room.open(by = &by, first = first_bytes)
       or not t.work.open(by = &by, first = first_bytes)
       or not t.start() {
     t.close()
@@ -275,6 +281,8 @@ export fn open(by: &Pages.System) -> ptr {
   t.arena.count_as(u32(Purposes.Purpose.types))
   t.rows_room.count_as(u32(Purposes.Purpose.types))
   t.runs_room.count_as(u32(Purposes.Purpose.types))
+  t.atoms_room.count_as(u32(Purposes.Purpose.types))
+  t.firsts_room.count_as(u32(Purposes.Purpose.types))
   t.work.count_as(u32(Purposes.Purpose.types))
   return place
 }
@@ -282,6 +290,8 @@ export fn open(by: &Pages.System) -> ptr {
 /// Gives back all memory of [t], which lies in it itself.
 export positional fn close(t: &Table) {
   t.work.close()
+  t.firsts_room.close()
+  t.atoms_room.close()
   t.runs_room.close()
   t.rows_room.close()
   t.arena.close()
@@ -1092,7 +1102,7 @@ export positional fn enter_word(t: &Table, number: u64) -> u32 {
 /// and an enum that holds something is first which variant it is and then what each of the variants holds, one behind
 /// the other. What lies in memory alone, as an array, is one.
 export positional fn atoms(t: &Table, type: u32) -> [u32] depth most_deep + 1 bound greatest(u32) {
-  let had = t.noted(&t.atoms_of, type)
+  let had = noted(&t.atoms_of, type)
   if had != 0 { return t.types(had) }
   let is = t.row(type).is
   let own = stack([type, 0])
@@ -1136,13 +1146,14 @@ positional fn note_atoms(t: &Table, type: u32, own: [u32], others: [u32]) -> [u3
   }
   // The rows of both lists stand for the types that were there when somebody last asked.
   while t.atoms_of.count <= type and fits bound greatest(u32) {
-    if not Growable.push(to = &t.atoms_of, item = 0, from = &t.arena.source) { fits = false }
-    if not Growable.push(to = &t.firsts_of, item = 0, from = &t.arena.source) { fits = false }
+    if not Growable.push(to = &t.atoms_of, item = 0, from = &t.atoms_room.source) { fits = false }
+    if not Growable.push(to = &t.firsts_of, item = 0, from = &t.firsts_room.source) { fits = false }
   }
   let beginnings = t.enter_offsets(firsts.used())
   let run = t.enter_offsets(all.used())
-  let _ = t.firsts_of.set(index = type, item = beginnings)
-  let _ = t.atoms_of.set(index = type, item = run)
+  // Whoever sees the number sees the run, and whoever has the atoms has where those of each part begin.
+  if let to = &t.firsts_of.memory[type..][0..1] { let _ = atomic_exchange(u32, address(to), beginnings) }
+  if let to = &t.atoms_of.memory[type..][0..1] { let _ = atomic_exchange(u32, address(to), run) }
   if not fits { t.full = true }
   t.let_go()
   return t.types(run)
@@ -1151,7 +1162,7 @@ positional fn note_atoms(t: &Table, type: u32, own: [u32], others: [u32]) -> [u3
 /// Where among the [atoms] of the struct or the enum [type] those of each part begin.
 export positional fn firsts(t: &Table, type: u32) -> [u32] {
   let _ = t.atoms(type)
-  return t.types(t.noted(&t.firsts_of, type))
+  return t.types(noted(&t.firsts_of, type))
 }
 
 /// Whether the atom [nth] of a value of [type] is inside a `T?` or something that one variant of an enum holds, so that
@@ -1252,14 +1263,9 @@ export positional fn with_pair(t: &Table, run: u32, first: u32, second: u32) -> 
   return t.enter_types(all[0..2 * (at + 1)])
 }
 
-// What [list] has for [type]. Unlike the rows it moves as it grows, and it is filled in place, so it is read under the
-// lock. The run that it gives never changes.
-positional fn noted(t: &Table, list: &Lists.List(u32), type: u32) -> u32 {
-  t.hold()
-  let had = list.get(type) else 0
-  t.let_go()
-  return had
-}
+// What [list] has for [type], or 0 where nobody asked yet. As the rows it grows where it lies and is read without the
+// lock, and what it has never changes.
+positional fn noted(list: &Lists.List(u32), type: u32) -> u32 { return list.memory[type] else 0 }
 
 /// Where among the atoms of a value of [type] the atom [nth] of [open] stands, which is the same type before others
 /// were put in for what that leaves open: each of these is one atom there, and as many here as its type has.
@@ -1298,6 +1304,8 @@ example {
   t.arena.over(stack([u8; 16384]))
   t.rows_room.over(stack([u8; 8192]))
   t.runs_room.over(stack([u8; 1024]))
+  t.atoms_room.over(stack([u8; 1024]))
+  t.firsts_room.over(stack([u8; 1024]))
   t.work.over(stack([u8; 256]))
   t.start()
   // What is entered twice has one number, and what is only written in another way is the same.
@@ -1333,6 +1341,8 @@ example {
   t.arena.over(stack([u8; 16384]))
   t.rows_room.over(stack([u8; 8192]))
   t.runs_room.over(stack([u8; 1024]))
+  t.atoms_room.over(stack([u8; 1024]))
+  t.firsts_room.over(stack([u8; 1024]))
   t.work.over(stack([u8; 256]))
   t.start()
   let counted = t.enter_whole(.u8, 1, 8)
