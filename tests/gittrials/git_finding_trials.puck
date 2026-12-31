@@ -497,7 +497,9 @@ positional fn names(t: &GitRuns.Run, one: GitIds.Id, from: &Memory.Source) {
   let note = GitRuns.note("made")
   let user = Git.User()
   // Git passes over the `HEAD` of one whose name no reference can have, and clears its commits away.
-  let odd = stack(["v1..v2", "v1.v2", "fix.lock", "fix", "x@{y", "x@-y", ".lock.", "worktree"])
+  // Windows takes no name that ends in a dot, so there the last one has none: nothing is left of it either way.
+  let bare: [u8] = if Startup.rules() == .windows then ".lock" else ".lock."
+  let odd = stack(["v1..v2", "v1.v2", "fix.lock", "fix", "x@{y", "x@-y", bare, "worktree"])
   for i in 0..length(odd) / 2 {
     let a = stack(GitSides.Added(top = t.path(odd[2 * i]), start = one))
     t.goes("a worktree with an odd name", GitSides.add(&a, &t.r, &t.refs, note, user, &from, &why), &why)
