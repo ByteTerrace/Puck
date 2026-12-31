@@ -704,6 +704,11 @@ lanes and more stay. Loops that are gone or new are counted and are not `BAD`. A
 did not list is held by its two counts, so that fewer in lanes and more that stay are `BAD`, and leaves the group
 `unheld`.
 
+`worlds-1` holds the digests of the worlds against those of the landing before, and where they differ the texts of the
+states. A world whose state differs by its text makes it `BAD` and is named, until `--changed <world>=<why>` says why it
+does: the group tells the reason and keeps it in `worlds-changed.txt`. A world with `(no text)`, where a landing has no
+text of its state or the two have not as many, stays `BAD`. A reason that answers no world is told.
+
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
 `--moved <world>=<why>` says why it does: the reason is kept beside its count. One that takes less is told. Where the

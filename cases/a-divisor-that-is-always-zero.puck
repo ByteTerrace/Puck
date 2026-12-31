@@ -1,5 +1,5 @@
 /// An `else` answers for a divisor that can be zero ("Failure" in spec/lang.md), also for one that is never anything
-/// else by its type or by what was asked before. Only a zero that is known as it is written is refused (`R002`). Behind
+/// else, however it came to be so: by its type, by what was asked before, or as it is written. `T052` says so. Behind
 /// the question nothing is left to divide by, and the compiler stopped.
 module ADivisorThatIsAlwaysZero
 
