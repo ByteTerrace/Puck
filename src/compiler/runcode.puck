@@ -290,7 +290,7 @@ export struct Maker {
   steps: Lists.List(Place)
   frame_pool: Lists.List(u64)  // Constants that an entry reads from the frame.
   ro_pool: Lists.List(u64)     // Constants folded into immediates or read only by copies and the reference.
-  seats: Lists.List(Seat)      // By value.
+  seats: &[Seat]      // By value.
   written: Lists.List(u32)     // By slot the last of the [turns] in which a pair writes it.
   turns: u32
   marks: &[Mark]               // What becomes the members of the same names in [Function].
@@ -391,9 +391,9 @@ positional fn begins(m: &Maker, b: &Pir.Body, from: &Memory.Source) -> bool {
   let values = length(b.values)
   m.marks = alloc([Mark; length(b.steps)], &from) else { return false }
   m.places = alloc([u32; values], &from) else { return false }
+  m.seats = alloc([Seat; values], &from) else { return false }
   return Growable.reserve(of = &m.codes, least = length(b.steps), from = &from)
       and Growable.reserve(of = &m.steps, least = length(b.steps), from = &from)
-      and Growable.extend_zeroed(of = &m.seats, count = values, from = &from)
 }
 
 // ---- Where values lie
@@ -402,7 +402,7 @@ positional fn type_of(b: &Pir.Body, value: u32) -> Pir.Type { return (b.values[v
 
 // Counts who reads each value, and finds those that lie where another one does.
 positional fn asks(m: &Maker, b: &Pir.Body) {
-  let seats = m.seats.used()
+  let seats = m.seats
   for k in 0..length(seats) { seats[k].origin = wrap(u32(k)) }
   let steps = b.steps
   for k in 0..length(steps) {
@@ -421,11 +421,6 @@ positional fn asks(m: &Maker, b: &Pir.Body) {
     // Until this result gets its slot, keep its offset from the first operand here.
     m.places[step.results.at] = further else { m.is_short = true return }
   }
-}
-
-// What is known of [value], or a seat that nothing has.
-positional fn seat_of(m: &Maker, value: u32) -> Seat {
-  return m.seats.get(value) else Seat(last = nowhere, origin = nowhere)
 }
 
 // The [Mark.side] of the step [k], if there is one.
@@ -516,15 +511,16 @@ positional fn wants(m: &Maker, b: &Pir.Body, k: u64) {
 // Has [value] be made in the slot of [target], if it is made in the region [region], and for a target that a turn of a
 // loop reads only if nobody does so behind the step that makes it.
 positional fn want(m: &Maker, b: &Pir.Body, value: u32, region: u32, target: u32, is_read: bool) {
-  let origin = m.seat_of(value).origin
+  let origin = m.seats[value].origin else { return }
+  let own = &m.seats[origin] else { return }
   let is = b.values[origin] else { return }
   let step = b.steps[is.step] else { return }
   if is.region != region or step.results.count != 1 or step.op == .constant or step.op == .address { return }
-  if words_of(is.type) != words_of(type_of(&b, target)) or m.seat_of(origin).wanted != 0 { return }
+  if words_of(is.type) != words_of(type_of(&b, target)) or own.wanted != 0 { return }
   // A lane that is refused is asked again with all operands as they were, so none may lie where the first ones went.
-  let last = m.seat_of(target).last
+  let last = m.seats[target].last else { return }
   if is_read and (last > is.step or (last == is.step and is.type.lanes > 1)) { return }
-  if let own = &m.seats.used()[origin] { own.wanted = wrap(target + 1) }
+  own.wanted = wrap(target + 1)
 }
 
 // Gives each value its slots, including constants, whose slots are tagged in [puts_constant].
@@ -573,7 +569,7 @@ positional fn places_all(m: &Maker, b: &Pir.Body, about: &About, to: &Function, 
       next = m.seats_behind(&b, step, k, next) else { return false }
       continue
     }
-    if step.results.count == 1 and m.seat_of(step.results.at).origin != step.results.at {
+    if step.results.count == 1 and (m.seats[step.results.at].origin else nowhere) != step.results.at {
       let further = m.places[step.results.at] else { return false }
       let place = (m.places[(Pir.reads(of = &b, step = step)[0] else nowhere)] else 0) + further else { return false }
       m.places[step.results.at] = place else { return false }
@@ -588,7 +584,7 @@ positional fn places_all(m: &Maker, b: &Pir.Body, about: &About, to: &Function, 
 
 // Gives [value] the slot where it is wanted, or [next]. Returns the next slot that is free.
 positional fn seat(m: &Maker, b: &Pir.Body, value: u32, next: u32) -> u32? {
-  let wanted = m.seat_of(value).wanted
+  let wanted = m.seats[value].wanted else { return none }
   m.places[value] = if wanted != 0 then (m.places[wanted - 1] else 0) else next else { return none }
   if wanted != 0 { return next }
   return next + words_of(type_of(&b, value)) else none
@@ -602,10 +598,10 @@ positional fn seats_behind(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, next
   for n in 0..owner.results.count {
     let result: u32 = wrap(owner.results.at + n)
     let value = step.operands.get(b.operands, n) else { return none }
-    let origin = b.values[m.seat_of(value).origin] else { return none }
+    let origin = b.values[(m.seats[value].origin else nowhere)] else { return none }
     let maker = (b.steps[origin.step] else Pir.Step()).op
     let is_own = origin.region == owner.region and maker != .constant and maker != .address
-    if is_own and m.seat_of(result).wanted == 0 {
+    if is_own and (m.seats[result].wanted else nowhere) == 0 {
       m.places[result] = m.places[value] else 0 else { return none }
     } else {
       free = m.seat(&b, result, free) else { return none }
@@ -642,7 +638,9 @@ positional fn join(m: &Maker, k: u64, code: Code) {
 
 // The last entry, if it is one of this straight run and makes [value], which nobody but one step reads.
 positional fn behind(m: &Maker, b: &Pir.Body, value: u32) -> Code? {
-  if m.seat_of(value).uses != 1 or m.seat_of(value).origin != value or m.codes.count <= m.run_at { return none }
+  if m.codes.count <= m.run_at { return none }
+  let seat = &m.seats[value] else { return none }
+  if seat.uses != 1 or seat.origin != value { return none }
   let step = (b.values[value] else Pir.Value(step = nowhere)).step
   let place = m.steps.last() else { return none }
   if step == nowhere or step < place.first { return none }
@@ -781,7 +779,10 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
       return
     }
   }
-  if op == .keep_stores or (step.results.count == 1 and m.seat_of(step.results.at).origin != step.results.at) { return }
+  if op == .keep_stores
+      or (step.results.count == 1 and (m.seats[step.results.at].origin else nowhere) != step.results.at) {
+    return
+  }
   if op == .erase {
     let a = m.in_frame(m.places[(reads[0] else nowhere)] else nowhere, &from)
     let b_at = m.in_frame(m.places[(reads[1] else nowhere)] else nowhere, &from)
@@ -1966,7 +1967,7 @@ positional fn private_at(m: &Maker, b: &Pir.Body, at: u64, end: u32) -> bool {
   let place = m.steps.used()[at] else { return false }
   let step = b.steps[place.own] else { return false }
   if step.results.count != 1 { return false }
-  let seat = m.seat_of(step.results.at)
+  let seat = &m.seats[step.results.at] else { return false }
   return seat.origin == step.results.at and seat.last <= end and seat.wanted == 0
 }
 
