@@ -84,18 +84,14 @@ export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
       third = "`",
     )
   }
-  if not is_safe_word(order.keys)
-      or not is_safe_word(order.mouse)
-      or not is_safe_word(order.unplug)
-      or not is_safe_word(order.plug) {
-    return Checkouts.refuse(
-      first = "what is typed, moved and plugged is letters, digits and `_ : , . -`",
-      second = "",
-      third = "",
-    )
+  if not scheduled(order.keys, .key)
+      or not scheduled(order.mouse, .mouse)
+      or not scheduled(order.plug, .usb)
+      or not scheduled(order.unplug, .usb) {
+    return Checkouts.refuse(first = "invalid event for --keys, --mouse, --plug or --unplug", second = "", third = "")
   }
   let devices = usb_devices(&m, order.usb) else {
-    return Checkouts.refuse(first = "unknown USB device in `", second = order.usb, third = "`")
+    return Checkouts.refuse(first = "unknown or repeated USB device in `", second = order.usb, third = "`")
   }
   let timeout_bin = m.find_program("timeout")
   if timeout_bin == "" {
@@ -106,7 +102,12 @@ export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
     return Checkouts.refuse(first = "cannot find `podman` to run the UEFI emulator", second = "", third = "")
   }
   let megabytes = folder_megabytes(&m, folder) else { return Checkouts.cannot(&m, "measure", folder) }
-  let script = build_boot_script(&m, &order, megabytes, devices)
+  let script = build_boot_script(
+    &m,
+    &order,
+    megabytes,
+    if devices == "" and order.plug != "" then controller else devices,
+  )
   // `Os.run_program` enforces `argument_room` (4096 bytes) per NUL-terminated argument.
   if length(script) >= 4000 {
     return Checkouts.refuse(first = "emulator arguments are too long", second = "", third = "")
@@ -257,17 +258,62 @@ export positional fn is_safe_word(text: [u8]) -> bool {
   })
 }
 
+enum Action { key mouse usb }
+
+// Reject incomplete events here. The monitor takes only whole commands, so a skipped event would leave a different run.
+positional fn scheduled(text: [u8], kind: Action) -> bool {
+  if not is_safe_word(text) or Texts.ends_with(text = text, end = ",") { return false }
+  let events = stack(Texts.Cursor(rest = text))
+  while events.rest != "" bound greatest(u32) {
+    let event = events.read_part(',')
+    if Texts.ends_with(text = event, end = ":") { return false }
+    let fields = stack(Texts.Cursor(rest = event))
+    let seconds = Texts.parse_fixed64(text = fields.read_part(':')) else { return false }
+    if seconds < 0 { return false }
+    match kind {
+      key {
+        if fields.read_part(':') == "" { return false }
+        if fields.rest != "" and Texts.parse_u64(text = fields.rest) == none { return false }
+      }
+      mouse {
+        for axis in 0..2 {
+          let value = Texts.parse_i128(text = fields.read_part(':')) else { return false }
+          if value < least(i32) or value > greatest(i32) { return false }
+        }
+        if Texts.parse_u64(text = fields.rest) == none { return false }
+      }
+      usb { if fields.rest != "keyboard" and fields.rest != "mouse" { return false } }
+    }
+  }
+  return true
+}
+
+example {
+  scheduled("5:shift-a:100,6.5:ret", .key) and scheduled("0:keyboard,1:mouse", .usb)
+  scheduled("2:-12:30:1", .mouse) and not scheduled("2:1:2", .mouse)
+  not scheduled("2:1:2:1:2", .mouse) and not scheduled("2:1:2:b", .mouse)
+  not scheduled("1:mouse,", .usb) and not scheduled("2:gamepad", .usb)
+  not scheduled("nan:a", .key) and not scheduled("2:a:bad", .key) and not scheduled("1::2", .key)
+}
+
+const controller = "-device qemu-xhci"
+
 // Builds the QEMU xHCI and USB device arguments for comma-separated [spec] (`keyboard`, `mouse`), or `none`.
 export positional fn usb_devices(m: &Shell.Shell, spec: [u8]) -> [u8]? {
   if spec == "" { return "" }
   let out = stack(Lists.List(u8))
-  m.room.push_all(&out, "-device qemu-xhci")
+  if Texts.ends_with(text = spec, end = ",") { return none }
+  m.room.push_all(&out, controller)
+  var keyboard = false
+  var mouse = false
   let parts = stack(Texts.Cursor(rest = spec))
-  while parts.rest != "" bound 16 {
+  while parts.rest != "" bound 3 {
     let one = parts.read_part(',')
-    if one == "keyboard" {
+    if one == "keyboard" and not keyboard {
+      keyboard = true
       m.room.push_all(&out, " -device usb-kbd,id=keyboard")
-    } else if one == "mouse" {
+    } else if one == "mouse" and not mouse {
+      mouse = true
       m.room.push_all(&out, " -device usb-mouse,id=mouse")
     } else {
       return none
@@ -462,6 +508,7 @@ example {
   (usb_devices(&m, "keyboard,mouse")
       else "") == "-device qemu-xhci -device usb-kbd,id=keyboard -device usb-mouse,id=mouse"
   usb_devices(&m, "gamepad") == none
+  usb_devices(&m, "mouse,mouse") == none and usb_devices(&m, "keyboard,") == none
   shell_quote(&m, "a'b") == "'a'\\''b'"
   let x64 = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", seconds = 30)), 64, "")
   let tcg = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64", cpu = "SandyBridge")), 64, "")
