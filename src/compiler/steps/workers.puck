@@ -721,6 +721,8 @@ positional fn puts(t: &Worker, one: Version, name: u32, region: u32, says: Limit
   if region == 0 and f.library == 0 { made.inbound = f.convention }
   // A block of one is no function that a header names.
   if region == 0 { made.discrete = f.marks & .discrete != .none }
+  // Folding an address into a number must not give a system function to a world.
+  if f.effect == .node { made.effect = .node }
   let types = stack(Lists.List(Pir.Type))
   Invoking.gives_types(&t.w, region, &types)
   let own = types.count

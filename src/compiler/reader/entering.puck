@@ -14,7 +14,6 @@ import Modules
 import Naming
 import Opening
 import Pir
-import Rooms
 import Texts
 import Typing
 import Writing
@@ -53,7 +52,7 @@ export positional fn all(c: &Writing.Writer, node: u32) -> bool {
   if not nesting(&c, node) { return false }
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
-    enter(&c, part)
+    enter(&c, if c.s.kind(part) == .Unsafe then c.s.first(part) else part)
     part = c.s.after(node, part)
   }
   return true
@@ -200,7 +199,7 @@ positional fn enter(c: &Writing.Writer, node: u32) {
     Entry { block(&c, node, .entry, "entry") }
     Script { script(&c, node) }
     Cell {
-      Rooms.needs_raw(&c.s, node, "A `cell`")
+      c.s.needs_unsafe(node, "A `cell`")
       let name = named(&c, node)
       if is_new(&c, name, node) { put(&c, name, .cell, c.s.kept.put(&c.s.m.cells, name), node) }
     }
@@ -288,7 +287,7 @@ positional fn foreign_block(c: &Writing.Writer, node: u32) {
   let convention = c.s.word(node, 1)
   let has_library = c.s.word(node, 2) != "{"
   if c.s.child(node, .ForeignFunction) == nowhere {
-    Rooms.needs_raw(&c.s, node, "A `foreign` declaration")
+    c.s.needs_unsafe(node, "A `foreign` declaration")
     let token = sat(c.s.tree.node(node).first + 1)
     if convention != "c" and convention != "win64" and convention != "sysv" and convention != "puck" {
       c.s.tell_at(
@@ -325,7 +324,8 @@ positional fn reaches_system(c: &Writing.Writer) -> bool {
   if c.s.child(c.s.node, .Entry) != nowhere or c.s.m.implements != 0 { return true }
   var one = c.s.first(c.s.node)
   while one != nowhere bound nowhere {
-    if c.s.kind(one) == .Foreign and c.s.word(one, 2) != "{" { return true }
+    let item = if c.s.kind(one) == .Unsafe then c.s.first(one) else one
+    if c.s.kind(item) == .Foreign and c.s.word(item, 2) != "{" { return true }
     one = c.s.after(c.s.node, one)
   }
   return false
@@ -421,6 +421,7 @@ export positional fn marks_of(c: &Writing.Writer, node: u32) -> Modules.Marks {
   if c.s.tree.is_exported(node) { marks = marks | .exported }
   if c.s.tree.is_positional(node) { marks = marks | .positional }
   if c.s.tree.is_discrete(node) { marks = marks | .discrete }
+  if c.s.tree.is_unsafe(node) { marks = marks | .unsafe_call }
   if c.s.tree.is_extra(node) { marks = marks | .extra }
   return marks
 }

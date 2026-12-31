@@ -195,6 +195,7 @@ positional fn put_names(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8],
 
 // Whether the function [f] takes and gives the same as [want], which the interface [m] declares.
 positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {
+  if f.marks & .unsafe_call != want.marks & .unsafe_call { return false }
   let one = f.params.view(s.m.params.used()) else []
   let two = want.params.view(m.params.used()) else []
   if length(one) != length(two) or f.gives != want.gives { return false }

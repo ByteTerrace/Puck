@@ -1408,6 +1408,10 @@ export positional fn version_by(c: &Writing.Writer, at: u32, type: u32, node: u3
   }
   // A version can leave numbers and types open too.
   let own = c.s.m.functions.get(of) else { return Core.Handed() }
+  if own.role == .foreign or (own.marks & .unsafe_call != .none and not c.s.takes_pointer(parts, is.of)) {
+    c.s.tell(.E012, node, "An unsafe function cannot stand for a safe callback", "", "")
+    return Core.Handed()
+  }
   if own.opens != 0 {
     let t = stack(Opens.Taking)
     t.begin(&c.s.desk, length(c.s.types_in(own.opens)))
@@ -2022,7 +2026,8 @@ positional fn of_built_in(
     }
     length, size, hash, rank, stamp, cycles { return c.s.plain(.u64) }
     ones, draw, draw_at, checksum { return c.s.plain(.u32) }
-    address { return c.s.plain(.ptr) }
+    address { return if own.is_raw then c.s.plain(.ptr) else 0 }
+    claim { return Typing.type_in(&c.s, one) }
     load, share, swap_if, end { return Typing.type_in(&c.s, one) }
     // What was shown has the type of the place that it is read of.
     snapshot { return nested_hint(&c, one) else 0 }

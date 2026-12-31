@@ -181,6 +181,13 @@ positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   clauses(&c, &f, gives, ends)
   Opening.end(&c.s)
   if f.role == .entry { entry(&c, f) }
+  if f.role == .plain or f.role == .asked {
+    let pointer = c.s.plain(.ptr)
+    if f.gives == pointer or any(for param in (f.params.view(c.s.m.params.used()) else []) { param.type == pointer }) {
+      if f.role == .plain { c.s.needs_unsafe(node, "A function with a pointer in its signature") }
+      f.marks = f.marks | .unsafe_call
+    }
+  }
   if f.state == .broken { return }
   if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
   if f.role == .plain and f.asker != 0 { Enquiring.check(&c.s, f) }
@@ -695,15 +702,7 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
   }
   let has_library = c.s.word(all, 2) != "{"
   let is_first = c.s.first(all) == node
-  if is_first and not c.s.m.is_raw {
-    c.s.tell(
-      .E012,
-      all,
-      "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
-      "A `foreign` declaration",
-      "",
-    )
-  }
+  if is_first { c.s.needs_unsafe(all, "A `foreign` declaration") }
   if is_first and by == .puck and has_library {
     c.s.tell_at(
       .N005,

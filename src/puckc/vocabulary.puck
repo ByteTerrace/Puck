@@ -102,6 +102,12 @@ export const words: [Word] = [
   ),
   ("discrete", .item, "discrete fn name() { ... }", "A function that is never copied into its callers."),
   (
+    "unsafe",
+    .item,
+    "unsafe fn name() { ... }",
+    "The caller must keep the function's memory contract. Use `unsafe { ... }` for a promise kept locally."
+  ),
+  (
     "export",
     .item,
     "export fn name()",
@@ -505,6 +511,18 @@ export const words: [Word] = [
   ("load", .function, "load(T, v[i..])", "The number of the type T that the bytes begin with, the lowest one first."),
   ("store", .function, "store(T, v[i..], x)", "Writes x to the bytes as a T, the lowest one first."),
   ("address", .function, "address(x)", "The address of a variable, a member, a view or a function."),
+  (
+    "function_entry",
+    .function,
+    "function_entry(f)",
+    "A function entry for a callback or a system call. It cannot be used as a number."
+  ),
+  (
+    "view_as",
+    .function,
+    "view_as([u8], words)",
+    "Shows unrestricted integer elements as bytes or restores whole aligned elements. Preserves write permissions."
+  ),
   (
     "view_from_pointer",
     .function,

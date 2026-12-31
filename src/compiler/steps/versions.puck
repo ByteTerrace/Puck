@@ -227,12 +227,10 @@ positional fn notes(v: &Versions) {
       if u64(one.twin) < length(seconds) { seconds[one.twin] = true }
       if u64(one.next) < length(seconds) { seconds[one.next] = true }
     }
-    if m.is_raw {
-      for step in m.core.steps.used() {
-        if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
-        let which = (step.number - 1)
-        if u64(which) < length(addressed) { addressed[which] = true }
-      }
+    for step in m.core.steps.used() {
+      if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
+      let which = (step.number - 1)
+      if u64(which) < length(addressed) { addressed[which] = true }
     }
     v.noted[home] = Spans.Span(at = at, count = count) else { return }
   }

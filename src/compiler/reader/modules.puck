@@ -127,6 +127,8 @@ export flags Marks: u32 {
   beyond = 65536
   /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
   discrete = 131072
+  /// Calling it requires an unsafe scope, even when the body happens to do nothing.
+  unsafe_call = 262144
 }
 
 /// A function.

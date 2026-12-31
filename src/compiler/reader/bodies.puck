@@ -107,6 +107,7 @@ export positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bo
     Call { call_line(&c, node) }
     Value { value_line(&c, node) }
     Block { block(&c, node) }
+    Unsafe { block(&c, c.s.first(node)) }
     Discard { Standalones.discards(&c, node) }
     Wait { if c.script == nowhere { Rooms.no_script(&c, node) } else { wait(&c, node) } }
     Until { if c.script == nowhere { Rooms.no_script(&c, node) } else { until(&c, node) } }
@@ -1360,18 +1361,20 @@ positional fn followers(c: &Writing.Writer, state: &Applications.Call, args: u32
   state.extra = all.used()
 }
 
-// Reads the argument for the parameter [nth] of the call.
-positional fn argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) {
+// Read and, where needed, load the argument before another can change the place that it names.
+positional fn read_argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) -> Writing.Found {
   let how = Applications.wants(&c, &state, nth)
-  var found = Writing.Found()
-  if how.is_read {
-    let due = Settling.wants_whole(&c, how.node, how.want)
-    // Which version a vector in brackets is for follows from its lanes, so it is made when that is chosen.
-    found = expression(&c, how.node, unmade(&c, how.node, due))
-    if found.is == .place and Applications.loads(&c, &state, nth, found) {
-      found = Settling.load(&c, found, how.node)
-    }
-  }
+  if not how.is_read { return Writing.Found() }
+  let due = Settling.wants_whole(&c, how.node, how.want)
+  // Which version a vector in brackets is for follows from its lanes, so it is made when that is chosen.
+  let found = expression(&c, how.node, unmade(&c, how.node, due))
+  if found.is == .place and Applications.loads(&c, &state, nth, found) { return Settling.load(&c, found, how.node) }
+  return found
+}
+
+// Settles the argument for the parameter [nth] as far as the types known so far allow.
+positional fn argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) {
+  let found = read_argument(&c, &state, nth)
   let type = Applications.takes(&c, &state, nth, found)
   // Lanes that nobody says a type to say it themselves, before the version is chosen by them.
   if type == 0 { if let one = &state.taken[nth] { one.found = rested(&c, one.found, 0) } }
@@ -1502,6 +1505,7 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
   }
   match c.s.kind(node) {
     Number { return Written.number(&c, node) }
+    Unsafe { return expression(&c, c.s.first(node), want) }
     Text { return Written.text(&c, node) }
     Name {
       if Calling.says_none(&c, node, want) { return Settling.waiting(&c, node) }

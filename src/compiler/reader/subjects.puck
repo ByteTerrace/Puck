@@ -153,6 +153,46 @@ export struct Beside { name: [u8] = "" text: [u8] = "" is_there: bool = false }
 
 export positional fn kind(s: &Subject, node: u32) -> Grammar.SyntaxKind { return s.tree.kind(node) }
 
+/// Whether the writer answers for the memory operations at [node].
+export positional fn permits(s: &Subject, node: u32) -> bool {
+  return s.m.is_raw or (s.tree.kinds[node].permits else false)
+}
+
+/// Whether a callback's signature itself tells the caller of a memory contract.
+export positional fn takes_pointer(s: &Subject, parts: [Types.Part], gives: u32) -> bool {
+  let pointer = s.plain(.ptr)
+  return gives == pointer or any(for one in parts { one.type == pointer })
+}
+
+/// Tells where [what] needs a memory contract. Keep a binding outside the braces so its uses still see it.
+export positional fn needs_unsafe(s: &Subject, node: u32, what: [u8]) {
+  if s.permits(node) { return }
+  s.tell(.E012, node, "{a} needs `unsafe`\nhelp: Check the memory contract before accepting this edit.", what, "")
+  if not s.book.told { return }
+  if s.kind(node) == .Function or s.kind(node) == .InterfaceFunction {
+    let name = s.tree.name_token(node) else { return }
+    let at = s.tree.tokens.token(sat(name - 1)).start
+    s.book.more(at, at, "\nfix: unsafe ")
+    return
+  }
+  var at = node
+  while at != nowhere bound nowhere {
+    let above = s.tree.parent(at)
+    let kind = s.kind(above)
+    if kind == .Block or kind == .Module or kind == .Let or kind == .Var or kind == .Return or kind == .Constant {
+      break
+    }
+    if kind == .If or kind == .While or kind == .For or kind == .Match or kind == .Arm { break }
+    if kind == .Member or kind == .Field or kind == .Parameter or kind == .EnumValue { break }
+    at = above
+  }
+  if at == nowhere { return }
+  let span = s.tree.span(at)
+  // The diagnostic can name a single pointer deep inside the operation that needs permission.
+  s.book.b = s.tree.text_of(at)
+  s.book.more(span.start, span.end, "\nfix: unsafe { {b} }")
+}
+
 /// The part of [node] at [nth], or [nowhere].
 export positional fn part(s: &Subject, node: u32, nth: u32) -> u32 {
   let whole = s.tree.node(node)
