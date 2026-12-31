@@ -103,6 +103,15 @@ export positional fn answer(open: &Open(E), number: u32, is_good: bool) -> E? wh
   return if is_good then open.comes[number] else open.fails[number]
 }
 
+const milliseconds_per_second = 1000
+/// The greatest number of ticks that [elapsed] can convert.
+export const most_ticks: i64 = greatest(i64) / milliseconds_per_second
+
+/// Whole milliseconds after [ticks] ticks. Rounding the length of each tick loses 40 ms per second at 60 Hz.
+export positional fn elapsed(ticks: i64 in 0..=most_ticks, per_second: u32 in 1..) -> i64 {
+  return ticks * milliseconds_per_second / i64(per_second)
+}
+
 /// The pending requests of an interface that is not on a page: in a world or on a canvas. The caller provides the time
 /// in milliseconds, so a world that counts its ticks repeats exactly.
 export struct Later {
@@ -144,6 +153,16 @@ export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
 export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
   for one in later.events { if one != none { return true } }
   return false
+}
+
+example {
+  let later = stack(Later(u8))
+  let do = stack(Wants(u8))
+  do.after(1000, 1)
+  later.take_all(&do, elapsed(1, 60))
+  later.next(elapsed(60, 60)) == none
+  later.next(elapsed(61, 60)) == 1
+  elapsed(60, 60) == 1000 and elapsed(30, 60) == 500
 }
 
 example {

@@ -1,7 +1,7 @@
 /// Shows [{Name}] as a world: the same view, styles and events as the page, drawn by the graphics card.
 module {Name}World
 import Drawings
-%effects:import Requests
+import Requests
 import Gestures
 import Parts
 import PlayerDevices
@@ -57,7 +57,7 @@ export state {
 %pictures:  images: [u32; picture_pixels] = {Pictures}.pixels
   is_open: bool = false
   is_moving: bool = false
-  now: i64 = 0
+  ticks: i64 in 0..=Requests.most_ticks = 0
   writing: TextInput.Writing = TextInput.Writing()
 }
 
@@ -82,10 +82,12 @@ fn show(
 }
 
 tick {
-  now = wrap(now + 16)
+  let before = Requests.elapsed(ticks, {rate})
+  ticks += 1 else { fault("the interface ran out of ticks") }
+  let now = Requests.elapsed(ticks, {rate})
   let given = Gestures.given_of(player, TextInput.typed(text = words), wide, high)
 %effects:  let waits = session.later.is_waiting()
-  let blinks = writing.on and now % 500 < 16
+  let blinks = writing.on and Drawings.caret_is_on(before) != Drawings.caret_is_on(now)
   // Skip ticks without input, transitions or a blinking caret, so the picture stays unchanged.
   if is_open
       and not is_moving
@@ -173,7 +175,7 @@ pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 
 }
 
 world {name} {
-  rate 60
+  rate {rate}
   seat player
   seat words
   {Name}World(player = player, words = words)

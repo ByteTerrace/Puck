@@ -409,6 +409,7 @@ const spare_words = 64
 const word_limit = 8192
 const axes = 2
 const lane_limit = 1024
+const ticks_per_second: u32 = 60
 
 positional fn read_sizes(w: &Work) -> bool {
   let sizes = behind_all(behind_all(w.text, "fn view("), "Ui(")
@@ -539,6 +540,7 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8]? {
   if word == "bytes" { return w.bytes }
   if word == "words" { return w.words }
   if word == "lanes" { return w.lanes }
+  if word == "rate" { return w.p.room.decimal(ticks_per_second) }
   if word == "is_live" { return if w.is_live then "true" else "false" }
   if word == "is_part" { return if w.tag != "" then "true" else "false" }
   if word == "source" { return w.source }

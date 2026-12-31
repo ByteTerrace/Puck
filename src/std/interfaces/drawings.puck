@@ -16,6 +16,17 @@ import Utf8
 
 /// The number of units in a screen pixel. The coordinates of marks are in these units.
 export const fine: i32 = 64
+
+const half_blink = 500
+
+/// Whether to show a blinking caret at [now] milliseconds. A world needs to redraw when this changes.
+export positional fn caret_is_on(now: i64) -> bool { return (now / half_blink) % 2 == 0 }
+
+example {
+  caret_is_on(499) and not caret_is_on(500)
+  not caret_is_on(999) and caret_is_on(1000)
+}
+
 // The distance between a focused part and its focus ring, and the thickness of the ring, in CSS pixels.
 const ring_gap: i32 = 2
 const ring: i32 = 3
@@ -868,7 +879,7 @@ positional fn write(
         ),
       )
     }
-    if from == until and (how.still or (how.now / 500) % 2 == 0) {
+    if from == until and (how.still or caret_is_on(how.now)) {
       let x_of = sat(sat(left + one.x) - shift)
       let y_of = sat(top + i32(clamp(i64(one.line) * worn.line, 0, Placements.farthest)))
       put(
