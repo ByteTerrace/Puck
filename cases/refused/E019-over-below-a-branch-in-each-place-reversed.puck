@@ -1,0 +1,64 @@
+/// A branch anywhere in the function between two calls leaves what it gave back for good over: ahead of the call,
+/// between it and the second end, or behind that with a `return`, and the end by a reset, a callee or a close.
+module OverBelowABranchInEachPlaceReversed
+import Arenas
+
+struct Desk { a: Arenas.Arena t: [u32] n: u32 }
+
+fn work5(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between5(d = &d, s = s, q = q)
+  return d.t[0] else 0  // says E019
+}
+fn between5(d: &Desk, s: bool, q: bool) {
+  leaves(d = &d, s = s)
+  d.a.close()
+  if q { d.n = 1 }
+}
+fn work4(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between4(d = &d, s = s, q = q)
+  return d.t[0] else 0  // says E019
+}
+fn between4(d: &Desk, s: bool, q: bool) {
+  leaves(d = &d, s = s)
+  resets(a = &d.a)
+  if q { d.n = 1 } else { d.n = 2 }
+}
+fn work3(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between3(d = &d, s = s, q = q)
+  return d.t[0] else 0  // says E019
+}
+fn between3(d: &Desk, s: bool, q: bool) {
+  leaves(d = &d, s = s)
+  d.a.reset(0)
+  if q { return }
+  d.n = 3
+}
+fn work2(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between2(d = &d, s = s, q = q)
+  return d.t[0] else 0  // says E019
+}
+fn between2(d: &Desk, s: bool, q: bool) {
+  leaves(d = &d, s = s)
+  if q { d.n = 1 }
+  d.a.reset(0)
+}
+fn work1(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between1(d = &d, s = s, q = q)
+  return d.t[0] else 0  // says E019
+}
+fn between1(d: &Desk, s: bool, q: bool) {
+  if q { d.n = 1 }
+  leaves(d = &d, s = s)
+  d.a.reset(0)
+}
+fn leaves(d: &Desk, s: bool) {
+  if s { return }
+  d.a.reset(0)
+  d.t = []
+}
+fn resets(a: &Arenas.Arena) { a.reset(0) }

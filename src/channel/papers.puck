@@ -2,6 +2,7 @@
 /// (`spec/release.md`, `spec/channel.md` §5), reports, leases and prepares (`spec/input.md`). [Release] reads the first
 /// three. The module is raw because [Keys] and [Release] are.
 raw module Papers
+import Instants
 import Keys
 import Lists
 import P384
@@ -68,18 +69,19 @@ export positional fn signed_text(m: &Program.Program, text: [u8], secret: [u8; K
   return to.used()
 }
 
-/// Checks that [c] lets its key sign for [channel] at the second [now] under [root], and that the key signed [signed].
+/// Checks that [c] lets its key sign for [channel] at [now] under [root], and that the key signed [signed].
 export fn check(
   c: &Release.Certificate,
   root: [u8; P384.key_bytes],
   channel: [u8],
-  now: u64,
+  now: Instants.Instant,
   signed: [u8],
   signature: [u8; P384.signature_bytes],
 ) -> Release.Refusal {
   return if c.root != root then .other_root
       else if not c.may_sign(channel) then .no_signer
-      else if now > c.not_after then .expired
+      // The certificate signs its end as a count of seconds since 1970.
+      else if i128(now.unix_seconds()) > c.not_after then .expired
       else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
           or not P384.verify(message = signed, signature = signature, key = c.key) then .unsigned
       else .none

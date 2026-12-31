@@ -1,4 +1,4 @@
-// Beside `cases/grown-through-a-block.puck`: here a view from before the list grew is used.
+// Beside `cases/missing/grown-through-a-block.puck`: here a view from before the list grew is used.
 module GrownThroughABlockRefused
 import Arenas
 import Buffers

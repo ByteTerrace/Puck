@@ -11,6 +11,7 @@ import FileErrors
 import Os
 import StorePaths
 import Texts
+import Timers
 
 /// Outcome of acquiring a per-world lock with [take_world].
 export enum Taken {
@@ -136,7 +137,7 @@ struct Unlocked { count: u32 in 0..=Boots.worlds_most worlds: [[u8; 32]; Boots.w
 /// Acquires an OS file lock for world [id], retrying contention until [until]. Keeps the handle open so the OS releases
 /// the lock on exit. Records [id] for [can_save] on [Taken.unasked], or returns [Taken.full] if the list cannot be
 /// reserved or is full.
-export fn take_world(id: [u8; 32], until: u64) -> Taken {
+export fn take_world(id: [u8; 32], until: Timers.Reading) -> Taken {
   let result = lock_world(id = id, until = until)
   if result != .unasked { return result }
   let s = &State(address(state))
@@ -167,7 +168,7 @@ export fn can_save(id: [u8; 32]) -> bool {
   return true
 }
 
-fn lock_world(id: [u8; 32], until: u64) -> Taken {
+fn lock_world(id: [u8; 32], until: Timers.Reading) -> Taken {
   if not StorePaths.make_folder("/worlds", "") { return .unasked }
   let path = StorePaths.path_of(after = "/worlds/", name = id, out = stack([u8; Os.path_room]))
   if FileAccess.lock_file(path = path, until = until) != 0 { return .taken }

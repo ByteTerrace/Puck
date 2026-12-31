@@ -11,8 +11,10 @@ raw module Os
 import Bytes
 import Cpu
 import Faults
+import Instants
 import Pages
 import Spaces
+import Timers
 
 foreign sysv "page" {
   fn say(kind: u32, text: ptr, count: u64)
@@ -32,8 +34,8 @@ foreign sysv "page" {
   fn entry_name(path: ptr, folders: u32, nth: u32, to: ptr, room: u64) -> i64
   fn argument_of(nth: u32, to: ptr, room: u64) -> i64
   fn variable_of(name: ptr, to: ptr, room: u64) -> i64
-  fn now() -> u64
-  fn seconds() -> u64
+  fn now_of_page() -> u64 as "now"
+  fn seconds_of_page() -> u64 as "seconds"
   fn chance(to: ptr, count: u64)
   fn heap() -> u64
   fn grow_to(end: u64) -> u32
@@ -537,10 +539,18 @@ export fn stop(call: ptr) { }
 // ---- Time and chance
 
 /// The nanoseconds of a clock that only goes forward.
-export fn now_ns() -> u64 { return now() }
+export fn now_ns() -> u64 { return now_of_page() }
+
+/// What a timer shows that only goes forward.
+export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
 
 /// The seconds since 1970.
-export fn unix_seconds() -> u64 { return seconds() }
+export fn unix_seconds() -> u64 { return seconds_of_page() }
+
+/// The moment that it is. The page tells whole seconds, and a time behind the year 9999 reads as the last one.
+export fn now() -> Instants.Instant {
+  return Instants.from_unix(i64(min(unix_seconds(), u64(Instants.last_unix))))
+}
 
 /// Fills [to] with chance.
 export fn random(to: &[u8]) -> bool {

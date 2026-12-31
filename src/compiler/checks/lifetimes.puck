@@ -933,7 +933,7 @@ positional fn may_be_over(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
 positional fn spared_now(l: &Lifetimes, k: u32, spared: u32) -> u32 {
   let one = abode(&l, k)
   var first = abode(&l, one.base)
-  if first.nth & Abodes.still == 0 or first.is_sum { return spare(&l, k, spared) }
+  if first.nth & Abodes.still == 0 or first.is_sum { return alive(&l, spare(&l, k, spared)) }
   first.nth = first.nth & ~Abodes.still
   let gone = memory(&l, first)
   if let row = &l.g.all.used()[gone] { row.ender = first.ender }
@@ -946,7 +946,14 @@ positional fn spared_now(l: &Lifetimes, k: u32, spared: u32) -> u32 {
   let number = SetPools.one(one.base)
   l.put_off.dead = SetPools.without(&l.sets, l.put_off.dead, number)
   l.put_off.asked = SetPools.without(&l.sets, l.put_off.asked, number)
-  return spare(&l, k, spared)
+  return alive(&l, spare(&l, k, spared))
+}
+
+// [k], which is there still from here on: an end that came to the same number where nothing held it ([end_spared]) was one
+// of memory that is there no more.
+positional fn alive(l: &Lifetimes, k: u32) -> u32 {
+  l.now.dead = SetPools.without(&l.sets, l.now.dead, SetPools.one(abode(&l, k).base))
+  return k
 }
 
 // Has all that leads in [s] to one of the memories [those] lead to the one in its place, which stands on the desk from
@@ -1778,6 +1785,33 @@ positional fn end_spared(l: &Lifetimes, types: &Types.Table, facts: &Summaries.S
       if let row = &l.g.all.used()[k] { row.ender = by }
     }
   }
+}
+
+// Has the places that hold, behind a call, found memory that was there still and is over hold the one that was not spared
+// from here on. A summary says of what a place holds that it stays where that is such a one, and not that it is over: so a
+// caller would spare what the function gave back again behind the call that kept it. Values that lead to the spared one
+// find it in [State.dead] still.
+positional fn plain_where_over(l: &Lifetimes) {
+  var ended = empty
+  for n in 0..size(&l, l.now.dead) {
+    let k = member(&l, l.now.dead, n)
+    let one = abode(&l, k)
+    if k != outer and one.base == k and one.kind == .found and not one.is_sum and one.nth & Abodes.still != 0 {
+      ended = SetPools.with(&l.sets, ended, k)
+    }
+  }
+  if ended == empty { return }
+  let to = l.desk.count
+  for n in 0..size(&l, ended) {
+    var first = abode(&l, member(&l, ended, n))
+    first.nth = first.nth & ~Abodes.still
+    let plain = memory(&l, first)
+    if let row = &l.g.all.used()[plain] { row.ender = abode(&l, member(&l, ended, n)).ender }
+    l.room.push(&l.desk, plain)
+  }
+  instead(&l, &l.now, ended, to)
+  l.desk.truncate(to)
+  l.now.dead = both(&l, l.now.dead, ended)
 }
 
 // Whether [k] is found memory that is there still, and is over if it is spared from none of the places [of], which give
@@ -4481,6 +4515,7 @@ positional fn puts(
     if which == 0 { l.shared[step.value] = SetPools.without(&l.sets, shared, no_share) else { return } }
   }
   l.desk.truncate(what)
+  plain_where_over(&l)
 }
 
 // Whether what [of] says of the callee [f] has to do with a bare address, which is a number and keeps no view. For a
