@@ -237,6 +237,86 @@ const states: u64 = 0xE7
 // `EFI_UNSUPPORTED` (UEFI 2.11 appendix D).
 const unsupported: u64 = 0x8000000000000003
 const r9: u8 = 9
+const r10: u8 = 10
+// Offsets in `EFI_SYSTEM_TABLE` (UEFI 2.11 §4.3.1) and `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL` (§12.4).
+const console_out_at: i32 = 64
+const output_string_at: i32 = 8
+
+// Packs up to eight ASCII bytes of [text] starting at [at] into a `u64`, low byte first, NUL-padded.
+positional fn pack_ascii(text: [u8], at: u64) -> u64 {
+  var word: u64 = 0
+  for k in 0..8u64 {
+    let c = text[at + k] else 0
+    word = word | (u64(c) << (8 * k))
+  }
+  return word
+}
+
+// Packs four ASCII bytes of [text] starting at [at] as four UTF-16LE code units in a `u64`.
+positional fn pack_utf16(text: [u8], at: u64) -> u64 {
+  var word: u64 = 0
+  for k in 0..4u64 {
+    let c = text[at + k] else 0
+    word = word | (u64(c) << (16 * k))
+  }
+  return word
+}
+
+// A CPUID bit and the name printed if the processor lacks it (matching `src/std/cpu.puck`).
+positional struct FeatureBit { bit: u32 name: [u8] }
+
+const leaf1_bits: [FeatureBit] = [
+  (1, "PCLMULQDQ"),
+  (25, "AES"),
+  (0, "SSE3"),
+  (9, "SSSE3"),
+  (12, "FMA"),
+  (13, "CMPXCHG16B"),
+  (19, "SSE4.1"),
+  (20, "SSE4.2"),
+  (22, "MOVBE"),
+  (23, "POPCNT"),
+  (26, "XSAVE"),
+  (28, "AVX"),
+  (29, "F16C")
+]
+
+const leaf7_bits: [FeatureBit] = [(3, "BMI1"), (5, "AVX2"), (8, "BMI2"), (19, "ADX")]
+
+const ext1_bits: [FeatureBit] = [(0, "LAHF/SAHF"), (5, "LZCNT")]
+
+// Emits a jump to [say_lacks] with [name] packed as NUL-padded ASCII in r10 and r11.
+positional fn jump_lacks(e: &Handmade.Walk, name: [u8], say_lacks: u32) {
+  let n = &e.notes
+  n.load(r10, pack_ascii(name, 0))
+  n.load(r11, pack_ascii(name, 8))
+  n.jump(say_lacks)
+}
+
+// Emits the fast-path mask check for [mask] in [reg]; returns the label to bind after the per-bit fallback checks.
+positional fn begin_feature_check(e: &Handmade.Walk, reg: u8, mask: u64) -> u32 {
+  let n = &e.notes
+  let ok = n.new_label()
+  n.move(Notes.register(r8), Notes.register(reg), 0, false)
+  n.load(r10, mask)
+  named(&e, "and", 4, 2, r8, r10)
+  named(&e, "cmp", 4, 2, r8, r10)
+  n.jump_if_so(.equal, ok)
+  return ok
+}
+
+// Emits a single feature bit check against [reg]; if clear, jumps to [say_lacks] with [one.name].
+positional fn check_feature_bit(e: &Handmade.Walk, reg: u8, one: FeatureBit, say_lacks: u32) {
+  let n = &e.notes
+  let next = n.new_label()
+  n.move(Notes.register(r8), Notes.register(reg), 0, false)
+  n.load(r10, 1u64 << (one.bit & 31))
+  named(&e, "and", 4, 2, r8, r10)
+  named(&e, "cmp", 4, 2, r8, r10)
+  n.jump_if_so(.equal, next)
+  jump_lacks(&e, one.name, say_lacks)
+  n.bind(next, 0)
+}
 
 /// Makes the function with which an application of UEFI starts on x86-64. The firmware calls it as Windows calls a
 /// function, with the handle of the image and the address of the system table (UEFI 2.11 §4.1.1). It gives [entry] the
@@ -246,70 +326,101 @@ const r9: u8 = 9
 /// The firmware promises the registers of SSE and no more (§2.3.4), and all code of this language behind this function
 /// counts on ISA 1 (`spec/abi.md` §1). So it checks CPUID for every feature of ISA 1 before turning the states of AVX
 /// on in CR4 and XCR0 as a system does, which it may at ring 0, and puts both back before it returns. On a processor
-/// that lacks any of them it returns `EFI_UNSUPPORTED` without touching CR4 or running any AVX instruction.
+/// that lacks any of them it writes one line naming the first missing feature to the firmware's console, without using
+/// AVX, and returns `EFI_UNSUPPORTED` without touching CR4.
 export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.Source) {
   let e = stack(Handmade.Walk)
-  // The two words, the ten vector registers, both states of the rounding, CR4, XCR0 and the result, and 16 bytes more:
-  // with the four registers that the frame saves, the stack is then aligned at the call.
-  let bytes: u32 = 16 + 16 * kept_vectors + control_room + 24 + 16
-  let kept_at: i32 = 192
+  // Layout from rsp (total 344 bytes; with 4 pushed registers, rsp is 16-byte aligned at every call):
+  //   0..32    shadow space for Microsoft x64 firmware calls
+  //   32..48   ImageHandle, SystemTable (passed to `entry` by address)
+  //   48..208  ten vector registers xmm6..xmm15
+  //   208..224 MXCSR saved and target
+  //   224..248 saved CR4, saved XCR0, entry result
+  //   248..264 NUL-padded ASCII name of a missing feature (r10, r11)
+  //   264..344 UTF-16LE console line ("puck: CPU lacks <name>\r\n\0")
+  let words_at: i32 = 32
+  let vectors_at: u32 = 48
+  let control_at: i32 = 208
+  let kept_at: i32 = 224
+  let name_at: i32 = 248
+  let message_at: i32 = 264
+  let bytes: u32 = 344
   made.fault = .room
   let fits = e.notes.supply.run(from = &from, work = () {
     Handmade.begin(&e, true, (1 << rbx) | (1 << rsi) | (1 << rdi), bytes)
 
     let n = &e.notes
+    let say_lacks = n.new_label()
     let refused = n.new_label()
     let done = n.new_label()
-    for k: u8 in 0..kept_vectors { Handmade.save_vector(&e, first_kept + k, 16 + 16 * u32(k)) }
-    n.move(Notes.slot(rsp, 0, 1), Notes.register(rcx), 0, false)
-    n.move(Notes.slot(rsp, 8, 1), Notes.register(rdx), 0, false)
-    // Leaf 0: highest basic leaf in eax. Leaf 13 (XSAVE states) is the highest basic leaf needed.
+    for k: u8 in 0..kept_vectors { Handmade.save_vector(&e, first_kept + k, vectors_at + 16 * u32(k)) }
+    n.move(Notes.slot(rsp, words_at, 1), Notes.register(rcx), 0, false)
+    n.move(Notes.slot(rsp, words_at + 8, 1), Notes.register(rdx), 0, false)
+    // Leaf 0: highest basic leaf in eax, saved in r9.
     n.load(rax, 0)
     n.load(rcx, 0)
     named(&e, "cpuid", 4, 0, 0, 0)
     n.move(Notes.register(r9), Notes.register(rax), 0, false)
-    n.load(r8, 13)
+    let has_leaf1 = n.new_label()
+    n.load(r8, 1)
     named(&e, "cmp", 4, 2, r9, r8)
-    n.jump_if_so(.below, refused)
+    n.jump_if_so(.above_or_equal, has_leaf1)
+    jump_lacks(&e, "PCLMULQDQ", say_lacks)
+    n.bind(has_leaf1, 0)
     // Leaf 1: ecx features of ISA 1 (including XSAVE and AVX).
     n.load(rax, 1)
     n.load(rcx, 0)
     named(&e, "cpuid", 4, 0, 0, 0)
-    n.load(r8, isa1_leaf1_ecx)
-    named(&e, "and", 4, 2, rcx, r8)
-    named(&e, "cmp", 4, 2, rcx, r8)
-    n.jump_if_so(.unequal, refused)
+    let ok1 = begin_feature_check(&e, rcx, isa1_leaf1_ecx)
+    for one in leaf1_bits { check_feature_bit(&e, rcx, one, say_lacks) }
+    n.bind(ok1, 0)
     // Leaf 7, subleaf 0: ebx has BMI1, AVX2, BMI2 and ADX.
+    let has_leaf7 = n.new_label()
+    n.load(r8, 7)
+    named(&e, "cmp", 4, 2, r9, r8)
+    n.jump_if_so(.above_or_equal, has_leaf7)
+    jump_lacks(&e, "BMI1", say_lacks)
+    n.bind(has_leaf7, 0)
     n.load(rax, 7)
     n.load(rcx, 0)
     named(&e, "cpuid", 4, 0, 0, 0)
-    n.load(r8, isa1_leaf7_ebx)
-    named(&e, "and", 4, 2, rbx, r8)
-    named(&e, "cmp", 4, 2, rbx, r8)
-    n.jump_if_so(.unequal, refused)
+    let ok7 = begin_feature_check(&e, rbx, isa1_leaf7_ebx)
+    for one in leaf7_bits { check_feature_bit(&e, rbx, one, say_lacks) }
+    n.bind(ok7, 0)
     // Extended leaf 0x80000000: highest extended leaf, then 0x80000001 ecx for LAHF/SAHF and LZCNT.
     n.load(rax, cpuid_extended)
     n.load(rcx, 0)
     named(&e, "cpuid", 4, 0, 0, 0)
+    let has_ext1 = n.new_label()
     n.load(r8, cpuid_extended_features)
     named(&e, "cmp", 4, 2, rax, r8)
-    n.jump_if_so(.below, refused)
+    n.jump_if_so(.above_or_equal, has_ext1)
+    jump_lacks(&e, "LAHF/SAHF", say_lacks)
+    n.bind(has_ext1, 0)
     n.load(rax, cpuid_extended_features)
     n.load(rcx, 0)
     named(&e, "cpuid", 4, 0, 0, 0)
-    n.load(r8, isa1_ext1_ecx)
-    named(&e, "and", 4, 2, rcx, r8)
-    named(&e, "cmp", 4, 2, rcx, r8)
-    n.jump_if_so(.unequal, refused)
+    let ok_ext = begin_feature_check(&e, rcx, isa1_ext1_ecx)
+    for one in ext1_bits { check_feature_bit(&e, rcx, one, say_lacks) }
+    n.bind(ok_ext, 0)
     // Leaf 13, subleaf 0: eax reports supported XCR0 states. Require x87, SSE and AVX before touching CR4.
+    let has_leaf13 = n.new_label()
+    n.load(r8, 13)
+    named(&e, "cmp", 4, 2, r9, r8)
+    n.jump_if_so(.above_or_equal, has_leaf13)
+    jump_lacks(&e, "AVX state", say_lacks)
+    n.bind(has_leaf13, 0)
     n.load(rax, 13)
     n.load(rcx, 0)
     named(&e, "cpuid", 4, 0, 0, 0)
     n.move(Notes.register(r9), Notes.register(rax), 0, false)
+    let has_avx_state = n.new_label()
     n.load(r8, required_states)
     named(&e, "and", 4, 2, rax, r8)
     named(&e, "cmp", 4, 2, rax, r8)
-    n.jump_if_so(.unequal, refused)
+    n.jump_if_so(.equal, has_avx_state)
+    jump_lacks(&e, "AVX state", say_lacks)
+    n.bind(has_avx_state, 0)
     n.load(r8, states)
     named(&e, "and", 4, 2, r9, r8)
     named(&e, "movfromcr4", 8, 1, rax, 0)
@@ -322,11 +433,10 @@ export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.S
     n.move(Notes.slot(rsp, kept_at + 8, 1), Notes.register(rax), 0, false)
     named(&e, "or", 4, 2, rax, r9)
     named(&e, "xsetbv", 4, 0, 0, 0)
-    let control_at: i32 = 16 + 16 * i32(kept_vectors)
     load_control(&e, "stmxcsr", control_at)
     n.move(Notes.slot(rsp, control_at + 8, 1), Notes.Spot(number = control, at = .number), r11, false)
     load_control(&e, "ldmxcsr", control_at + 8)
-    n.move(Notes.register(rdi), Notes.register(rsp), 0, false)
+    n.move(Notes.register(rdi), Notes.Spot(disp = words_at, at = .address, register = rsp), 0, false)
     n.call(entry)
     extend(&e, rax, .u32)
     n.move(Notes.slot(rsp, kept_at + 16, 1), Notes.register(rax), 0, false)
@@ -341,12 +451,52 @@ export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.S
     named(&e, "movtocr4", 8, 1, rax, 0)
     n.move(Notes.register(rax), Notes.slot(rsp, kept_at + 16, 1), 0, false)
     n.jump(done)
+
+    // Refused: build "puck: CPU lacks <name>\r\n\0" in UTF-16LE on the stack and write it by ConOut->OutputString.
+    n.bind(say_lacks, 0)
+    n.move(Notes.slot(rsp, name_at, 1), Notes.register(r10), 0, false)
+    n.move(Notes.slot(rsp, name_at + 8, 1), Notes.register(r11), 0, false)
+    let prefix: [u8] = "puck: CPU lacks "
+    for k in 0..4u64 {
+      n.load(rax, pack_utf16(prefix, 4 * k))
+      n.move(Notes.slot(rsp, message_at + i32(8 * k), 1), Notes.register(rax), 0, false)
+    }
+    n.move(Notes.register(rsi), Notes.Spot(disp = name_at, at = .address, register = rsp), 0, false)
+    n.move(Notes.register(rdi), Notes.Spot(disp = message_at + 32, at = .address, register = rsp), 0, false)
+    let widen_loop = n.new_label()
+    let widen_done = n.new_label()
+    n.load(r8, 0)
+    n.load(r9, 1)
+    n.load(r10, 2)
+    n.bind(widen_loop, 0)
+    n.extend(rax, Notes.slot(rsi, 0, 1), 1, false)
+    named(&e, "cmp", 4, 2, rax, r8)
+    n.jump_if_so(.equal, widen_done)
+    n.add(Assembler.Note(row = Notes.mov, size = 2, a = Assembler.memory, b = rax, count = 2, base = rdi))
+    named(&e, "add", 8, 2, rsi, r9)
+    named(&e, "add", 8, 2, rdi, r10)
+    n.jump(widen_loop)
+    n.bind(widen_done, 0)
+    // "\r\n\0\0" in UTF-16LE.
+    n.load(rax, 0x00000000000A000D)
+    n.move(Notes.slot(rdi, 0, 1), Notes.register(rax), 0, false)
+    n.move(Notes.register(rax), Notes.slot(rsp, words_at + 8, 1), 0, false)
+    named(&e, "cmp", 8, 2, rax, r8)
+    n.jump_if_so(.equal, refused)
+    n.move(Notes.register(rcx), Notes.slot(rax, console_out_at, 1), 0, false)
+    named(&e, "cmp", 8, 2, rcx, r8)
+    n.jump_if_so(.equal, refused)
+    n.move(Notes.register(rax), Notes.slot(rcx, output_string_at, 1), 0, false)
+    named(&e, "cmp", 8, 2, rax, r8)
+    n.jump_if_so(.equal, refused)
+    n.move(Notes.register(rdx), Notes.Spot(disp = message_at, at = .address, register = rsp), 0, false)
+    n.call_register(rax)
     n.bind(refused, 0)
     n.load(rax, unsupported)
     n.bind(done, 0)
     for k: u8 in 0..kept_vectors {
       let kept = Notes.register(Assembler.first_vector + first_kept + k)
-      n.move(kept, Notes.slot(rsp, 16 + 16 * i32(k), 2), 0, false)
+      n.move(kept, Notes.slot(rsp, i32(vectors_at) + 16 * i32(k), 2), 0, false)
     }
     Handmade.leave(&e)
     Handmade.end(&e, &made, &from)
@@ -355,8 +505,9 @@ export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.S
 }
 
 // A minimal processor for testing [make_start_returning]: runs its decoded baseline x86-64 instructions with scripted
-// CPUID answers, checks that no VEX/EVEX instruction runs before AVX is enabled, and records whether `entry` ran and
-// what CR4/XCR0 it saw.
+// CPUID answers, checks that no VEX/EVEX instruction runs before AVX is enabled, captures console output written via
+// `ConOut->OutputString`, checks stack alignment at every call, and records whether `entry` ran and what CR4/XCR0 it
+// saw.
 struct Simulated {
   max_basic: u32 = 13
   leaf1_ecx: u32 = u32(isa1_leaf1_ecx)
@@ -365,14 +516,19 @@ struct Simulated {
   ext1_ecx: u32 = u32(isa1_ext1_ecx)
   leaf13_eax: u32 = u32(required_states)
   entry_result: u32 = 0
+  has_table: bool = true
+  has_console: bool = true
   cr4: u64 = 0x668
   xcr0: u64 = 1
   entry_called: bool = false
   entry_cr4: u64 = 0
   entry_xcr0: u64 = 0
   used_vex_early: bool = false
+  bad_align: bool = false
   unknown: bool = false
   returned: u64 = 0
+  console: [u8; 64]
+  console_len: u32 = 0
 }
 
 positional fn sim_read64(mem: [u8], at: u64) -> u64 {
@@ -384,22 +540,34 @@ positional fn sim_write64(mem: &[u8], at: u64, value: u64) {
   store(u64, slot, value)
 }
 
-positional fn sim_run(code: [u8], s: &Simulated) -> bool {
-  let steps = stack([Instructions.Step; 256])
-  let count = Instructions.read_all(code = code, at = 0, end = wrap(u32(length(code))), to = steps)
-  if count == 0 or steps[count - 1].next != length(code) { return false }
+positional fn sim_write16(mem: &[u8], at: u64, value: u16) {
+  let slot = &mem[at..at + 2] else { return }
+  store(u16, slot, value)
+}
+
+positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
+  let count = length(steps)
+  if count == 0 { return false }
   let regs = stack([u64; 16])
   let mem = stack([u8; 2048])
+  // Fake UEFI SystemTable at 1280, ConOut at 1408, OutputString sentinel at 0xF001.
+  let table_at: u64 = 1280
+  let con_out_at: u64 = 1408
+  let output_fn: u64 = 0xF001
+  if s.has_console {
+    sim_write64(&mem, table_at + u64(console_out_at), con_out_at)
+    sim_write64(&mem, con_out_at + u64(output_string_at), output_fn)
+  }
   // Start with rsp = 1024 - 8 (return address pushed at 1016, matching Windows x64 entry).
   regs[rsp] = 1016
   sim_write64(&mem, 1016, 0xDEAD)
   regs[rcx] = 0x1111
-  regs[rdx] = 0x2222
+  regs[rdx] = if s.has_table then table_at else 0
   var ip: u32 = 0
   var zf = false
   var cf = false
-  for _ in 0..500 {
-    let at = first_position(for step in steps[0..count] where step.at == ip) else {
+  for _ in 0..1000 {
+    let at = first_position(for step in steps where step.at == ip) else {
       s.unknown = true
       return false
     }
@@ -424,10 +592,29 @@ positional fn sim_run(code: [u8], s: &Simulated) -> bool {
       return true
     } else if st.map == 0 and st.opcode == 0xE8 {
       // call rel32 (`entry`)
+      if (regs[rsp] & 15) != 0 { s.bad_align = true }
       s.entry_called = true
       s.entry_cr4 = s.cr4
       s.entry_xcr0 = s.xcr0
       regs[rax] = u64(s.entry_result)
+    } else if st.map == 0 and st.opcode == 0xFF and (st.reg & 7) == 2 {
+      // call reg (`ConOut->OutputString`)
+      if (regs[rsp] & 15) != 0 { s.bad_align = true }
+      if regs[rm] == output_fn and regs[rcx] == con_out_at {
+        var ptr_at = regs[rdx]
+        s.console_len = 0
+        for _ in 0..64 {
+          let ch = load(u16, mem[ptr_at..ptr_at + 2] else []) else 0
+          if ch == 0 { break }
+          s.console[s.console_len] = wrap(u8(ch & 0xFF)) else { break }
+          s.console_len += 1
+          ptr_at = wrap(ptr_at + 2)
+        }
+        regs[rax] = 0
+      } else {
+        s.unknown = true
+        return false
+      }
     } else if st.map == 0 and (st.opcode == 0xEB or st.opcode == 0xE9) {
       // jmp
       ip = wrap(u32(wrap(i64(st.next) + st.immediate)))
@@ -445,18 +632,29 @@ positional fn sim_run(code: [u8], s: &Simulated) -> bool {
       // mov o4,i4 or movabs o8,i8
       let mask: u64 = if st.wide then ~0u64 else 0xFFFFFFFF
       regs[rm] = wrap(u64(st.immediate)) & mask
+    } else if st.map == 0 and st.opcode == 0x8D {
+      // lea r, m
+      regs[reg] = wrap(u64(i64(regs[base]) + st.disp))
     } else if st.map == 0 and st.opcode == 0x8B {
       // mov r, m
       let val = if st.memory then sim_read64(mem, wrap(u64(i64(regs[base]) + st.disp))) else regs[rm]
       regs[reg] = if st.wide then val else val & 0xFFFFFFFF
     } else if st.map == 0 and st.opcode == 0x89 {
-      // mov m, r
-      let val = if st.wide then regs[reg] else regs[reg] & 0xFFFFFFFF
-      if st.memory {
-        sim_write64(&mem, wrap(u64(i64(regs[base]) + st.disp)), val)
+      // mov m, r (2, 4 or 8 bytes)
+      if st.memory and st.size == 2 {
+        sim_write16(&mem, wrap(u64(i64(regs[base]) + st.disp)), wrap(u16(regs[reg] & 0xFFFF)))
       } else {
-        regs[rm] = val
+        let val = if st.wide then regs[reg] else regs[reg] & 0xFFFFFFFF
+        if st.memory {
+          sim_write64(&mem, wrap(u64(i64(regs[base]) + st.disp)), val)
+        } else {
+          regs[rm] = val
+        }
       }
+    } else if st.map == 1 and st.opcode == 0xB6 {
+      // movzx r4, m1
+      let val: u64 = if st.memory then u64(mem[wrap(u64(i64(regs[base]) + st.disp))] else 0) else regs[rm] & 0xFF
+      regs[reg] = val
     } else if st.map == 0 and st.opcode == 0xC7 and (st.reg & 7) == 0 {
       // mov m, i4
       if st.memory {
@@ -478,7 +676,9 @@ positional fn sim_run(code: [u8], s: &Simulated) -> bool {
         return false
       }
     } else if st.map == 0
-        and (st.opcode == 0x09
+        and (st.opcode == 0x01
+            or st.opcode == 0x03
+            or st.opcode == 0x09
             or st.opcode == 0x0B
             or st.opcode == 0x21
             or st.opcode == 0x23
@@ -486,7 +686,7 @@ positional fn sim_run(code: [u8], s: &Simulated) -> bool {
             or st.opcode == 0x33
             or st.opcode == 0x39
             or st.opcode == 0x3B) {
-      // or / and / xor / cmp reg, reg
+      // add / or / and / xor / cmp reg, reg
       let back = (st.opcode & 2) != 0
       let dst = if back then reg else rm
       let src = if back then rm else reg
@@ -494,7 +694,12 @@ positional fn sim_run(code: [u8], s: &Simulated) -> bool {
       let a = regs[dst] & mask
       let b = regs[src] & mask
       let op = st.opcode >> 3
-      if op == 1 {
+      if op == 0 {
+        let r = wrap(a + b) & mask
+        regs[dst] = r
+        zf = r == 0
+        cf = r < a
+      } else if op == 1 {
         let r = a | b
         regs[dst] = r
         zf = r == 0
@@ -560,14 +765,40 @@ positional fn sim_run(code: [u8], s: &Simulated) -> bool {
     } else if st.map == 1 and st.opcode == 0x01 and st.rm == 1 {
       // xsetbv
       s.xcr0 = (regs[rax] & 0xFFFFFFFF) | ((regs[rdx] & 0xFFFFFFFF) << 32)
-    } else if st.map == 1 and (st.opcode == 0x10 or st.opcode == 0x11 or st.opcode == 0xAE or st.opcode == 0x77) {
-      // movups / stmxcsr / ldmxcsr / vzeroupper
+    } else if (st.map == 0 and st.opcode == 0x90)
+        or (st.map == 1
+            and (st.opcode == 0x10
+                or st.opcode == 0x11
+                or st.opcode == 0x1F
+                or st.opcode == 0xAE
+                or st.opcode == 0x77)) {
+      // nop / movups / stmxcsr / ldmxcsr / vzeroupper
     } else {
       s.unknown = true
       return false
     }
   }
   return false
+}
+
+positional fn said_text(s: &Simulated) -> [u8] { return s.console[0..min(s.console_len, 64)] }
+
+positional fn expected_lacks(name: [u8], to: &[u8; 64]) -> [u8] {
+  let prefix: [u8] = "puck: CPU lacks "
+  var n: u32 = 0
+  for c in prefix {
+    to[n] = c else { break }
+    n += 1
+  }
+  for c in name {
+    to[n] = c else { break }
+    n += 1
+  }
+  to[n] = '\r' else { return "" }
+  n += 1
+  to[n] = '\n' else { return "" }
+  n += 1
+  return to[0..n]
 }
 
 example {
@@ -591,19 +822,33 @@ example {
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)
   begun.fault == .none
   begun.fixups.count == 2
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
   let returning = stack(Handmade.Code)
   make_start_returning(entry = 1, made = &returning, from = &arena.source)
   returning.fault == .none
   returning.fixups.count == 1
+  let steps = stack([Instructions.Step; 512])
+  let count = Instructions.read_all(
+    code = returning.bytes,
+    at = 0,
+    end = wrap(u32(length(returning.bytes))),
+    to = steps,
+  )
+  count > 0 and steps[count - 1].next == length(returning.bytes)
+  let decoded = steps[0..count]
 
-  // Full ISA 1 processor: turns CR4.OSXSAVE and XCR0 on, calls entry, restores both.
+  // Full ISA 1 processor: turns CR4.OSXSAVE and XCR0 on, calls entry with aligned rsp, restores both, prints nothing.
   let ok = stack(Simulated)
-  sim_run(returning.bytes, &ok)
-  ok.entry_called and not ok.used_vex_early and ok.returned == 0
+  sim_run(decoded, &ok)
+  ok.entry_called and not ok.used_vex_early and not ok.bad_align and ok.returned == 0 and ok.console_len == 0
   (ok.entry_cr4 & keeps_states) == keeps_states and (ok.entry_xcr0 & required_states) == required_states
   ok.cr4 == 0x668 and ok.xcr0 == 1
 
-  // SandyBridge (has AVX and XSAVE, lacks FMA, BMI1, AVX2, BMI2, ADX, LZCNT): refused without AVX or CR4 change.
+  // SandyBridge (has AVX and XSAVE, lacks FMA, BMI1, AVX2, BMI2, ADX, LZCNT): refused, names FMA, no AVX.
   let sandy = stack(Simulated(
     leaf1_ecx = u32((1 << 0)
         | (1 << 1)
@@ -618,32 +863,62 @@ example {
     leaf7_ebx = 0,
     ext1_ecx = 1,
   ))
-  sim_run(returning.bytes, &sandy)
-  not sandy.entry_called and not sandy.used_vex_early and sandy.returned == unsupported and sandy.cr4 == 0x668
+  sim_run(decoded, &sandy)
+  not sandy.entry_called and not sandy.used_vex_early and not sandy.bad_align
+  sandy.returned == unsupported and sandy.cr4 == 0x668 and said_text(&sandy) == "puck: CPU lacks FMA\r\n"
 
-  // Every single missing feature of ISA 1 is refused.
-  for bit in stack([0u32, 1, 9, 12, 13, 19, 20, 22, 23, 25, 26, 28, 29]) {
-    let lack = stack(Simulated(leaf1_ecx = u32(isa1_leaf1_ecx) & ~(1u32 << (bit & 31))))
-    if not sim_run(returning.bytes, &lack) or lack.entry_called or lack.used_vex_early or lack.returned != unsupported {
+  // Every single missing feature of ISA 1 is refused and named on the console.
+  let want = stack([u8; 64])
+  for one in leaf1_bits {
+    let lack = stack(Simulated(leaf1_ecx = u32(isa1_leaf1_ecx) & ~(1u32 << (one.bit & 31))))
+    if not sim_run(decoded, &lack)
+        or lack.entry_called
+        or lack.used_vex_early
+        or lack.bad_align
+        or lack.returned != unsupported
+        or said_text(&lack) != expected_lacks(one.name, &want) {
       return false
     }
   }
-  for bit in stack([3u32, 5, 8, 19]) {
-    let lack = stack(Simulated(leaf7_ebx = u32(isa1_leaf7_ebx) & ~(1u32 << (bit & 31))))
-    if not sim_run(returning.bytes, &lack) or lack.entry_called or lack.used_vex_early or lack.returned != unsupported {
+  for one in leaf7_bits {
+    let lack = stack(Simulated(leaf7_ebx = u32(isa1_leaf7_ebx) & ~(1u32 << (one.bit & 31))))
+    if not sim_run(decoded, &lack)
+        or lack.entry_called
+        or lack.used_vex_early
+        or lack.bad_align
+        or lack.returned != unsupported
+        or said_text(&lack) != expected_lacks(one.name, &want) {
       return false
     }
   }
-  for bit in stack([0u32, 5]) {
-    let lack = stack(Simulated(ext1_ecx = u32(isa1_ext1_ecx) & ~(1u32 << (bit & 31))))
-    if not sim_run(returning.bytes, &lack) or lack.entry_called or lack.used_vex_early or lack.returned != unsupported {
+  for one in ext1_bits {
+    let lack = stack(Simulated(ext1_ecx = u32(isa1_ext1_ecx) & ~(1u32 << (one.bit & 31))))
+    if not sim_run(decoded, &lack)
+        or lack.entry_called
+        or lack.used_vex_early
+        or lack.bad_align
+        or lack.returned != unsupported
+        or said_text(&lack) != expected_lacks(one.name, &want) {
       return false
     }
   }
-  let low_basic = stack(Simulated(max_basic = 12))
-  sim_run(returning.bytes, &low_basic) and not low_basic.entry_called and low_basic.returned == unsupported
+  let low_basic7 = stack(Simulated(max_basic = 6))
+  sim_run(decoded, &low_basic7)
+  not low_basic7.entry_called and said_text(&low_basic7) == "puck: CPU lacks BMI1\r\n"
+  let low_basic13 = stack(Simulated(max_basic = 12))
+  sim_run(decoded, &low_basic13)
+  not low_basic13.entry_called and said_text(&low_basic13) == "puck: CPU lacks AVX state\r\n"
   let low_ext = stack(Simulated(max_ext = u32(cpuid_extended)))
-  sim_run(returning.bytes, &low_ext) and not low_ext.entry_called and low_ext.returned == unsupported
+  sim_run(decoded, &low_ext)
+  not low_ext.entry_called and said_text(&low_ext) == "puck: CPU lacks LAHF/SAHF\r\n"
   let no_avx_state = stack(Simulated(leaf13_eax = 3))
-  sim_run(returning.bytes, &no_avx_state) and not no_avx_state.entry_called and no_avx_state.returned == unsupported
+  sim_run(decoded, &no_avx_state)
+  not no_avx_state.entry_called and said_text(&no_avx_state) == "puck: CPU lacks AVX state\r\n"
+  // Missing ConOut or SystemTable skips printing without faulting and still returns EFI_UNSUPPORTED.
+  let no_con = stack(Simulated(leaf7_ebx = 0, has_console = false))
+  sim_run(decoded, &no_con)
+  not no_con.entry_called and no_con.returned == unsupported and no_con.console_len == 0
+  let no_tbl = stack(Simulated(leaf7_ebx = 0, has_table = false))
+  sim_run(decoded, &no_tbl)
+  not no_tbl.entry_called and no_tbl.returned == unsupported and no_tbl.console_len == 0
 }
