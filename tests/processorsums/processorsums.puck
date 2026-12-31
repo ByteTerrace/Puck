@@ -9,7 +9,8 @@
 ///
 /// It writes a line for each sum by the console of the firmware, with `=` where the word is the interpreter's and `!`
 /// where it is another, then a line with the count of those behind `#`, and last the verdict: `puck: sums agree` or
-/// `puck: sums differ`. It returns the count. A run that shows no verdict has failed: on x86-64 the start returns
+/// `puck: sums differ`. Then it leaves them on the screen for five seconds and switches the machine off, and returns
+/// the count only where the firmware does not. A run that shows no verdict has failed: on x86-64 the start returns
 /// `EFI_UNSUPPORTED` on a processor without AVX before any of this runs. The reader of ARM64 is made from the table
 /// that the compiler writes its instructions from, so a wrong belief about an instruction that both share shows only
 /// here (`spec/arm64.md` §6).
@@ -27,8 +28,17 @@ import Utf16
 import Vectors
 
 foreign c {
+  fn call_1(a: ptr) -> u64
   fn call_2(a: ptr, b: ptr) -> u64
+  fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
 }
+
+// Where the firmware has `Stall` and `ResetSystem` (UEFI 2.11 §4.4, §4.5), the reset that switches the machine off
+// (§8.5.1), and how long the verdict stays on the screen before that, in µs.
+const stall_at: u64 = 248
+const reset_system_at: u64 = 104
+const reset_shutdown: u64 = 2
+const shown_us: u64 = 5000000
 
 const golden: u64 = 0x9E3779B97F4A7C15
 const first: u64 = 0x123456789ABCDEF
@@ -536,5 +546,9 @@ entry(start: ptr) -> u32 {
   let _ = tell(out, '#', u64(others), 0)
   // The verdict, in words that a script can look for.
   say(out, if others == 0 then "puck: sums agree\r\n" else "puck: sums differ\r\n")
+  // The program ends the run itself, so that who runs it can tell this end from a machine that hangs.
+  let _ = call_1(at = load(ptr, load(ptr, table + 96) + stall_at), a = ptr(shown_us))
+  let runtime = load(ptr, table + 88)
+  let _ = call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null)
   return others
 }

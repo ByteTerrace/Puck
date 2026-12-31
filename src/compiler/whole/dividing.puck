@@ -132,11 +132,13 @@ export positional fn bodies(
   if length(found) < count or length(hands) < many or length(known) < count or length(names) < count { return false }
   // What the store has is put in place before any core begins.
   let keys = stack(Recalling.Keys)
+  if not keys.begin(&by) { return false }
   for k in 0..count {
     let name = Establishing.key_of(&c, &keys, cache, of, k)
     names[k] = name
     if Establishing.recalls(&c, cache, name, k, turn) { known[k] = true }
   }
+  keys.end()
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }

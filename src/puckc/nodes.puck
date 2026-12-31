@@ -5,6 +5,7 @@ raw module Nodes
 import HttpConnections
 import Consoles
 import ConsoleWires
+import Instants
 import Os
 import Readers
 import Shell
@@ -19,7 +20,7 @@ export struct Node {
   link: HttpConnections.Connection
   is_open: bool
   process: u32                       /// The number of the host.
-  opened: u64                        /// When the console was opened, in seconds since 1970.
+  opened: Instants.Instant?          /// When the console was opened, as its notice says.
   /// The version of its console if that is another one, so that [open] cannot help, or 0.
   speaks: u32
   heard: [u8; Consoles.message_most]
@@ -84,7 +85,7 @@ positional fn prove(n: &Node, notice: &Consoles.Notice) -> [u8] {
   r.open(n.hear())
   if r.byte() != u8(Consoles.Kind.prove) { return "the console does not take the secret" }
   n.process = r.word()
-  n.opened = notice.opened
+  n.opened = Instants.from_unix_count(notice.opened)
   return ""
 }
 

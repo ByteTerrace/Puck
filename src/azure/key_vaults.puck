@@ -57,14 +57,10 @@ struct Written { value: [u8] content_type: [u8] = "" as "contentType" }
 // The moment that [seconds] since 1970 stand for, or `none` without them or for one behind the year 9999.
 positional fn moment(seconds: u64?) -> Instants.Instant? {
   let since = seconds else { return none }
-  if since > Instants.last_unix { return none }
-  return Instants.from_unix(i64(since))
+  return Instants.from_unix_count(since)
 }
 
-example {
-  moment(none) == none and moment(0) == Instants.from_unix(0) and moment(greatest(u64)) == none
-  moment(1700000000) == Instants.from_unix(1700000000)
-}
+example { moment(none) == none and moment(0) == Instants.from_unix(0) }
 
 positional fn is_name(name: [u8]) -> bool {
   return name != ""

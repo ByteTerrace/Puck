@@ -31,8 +31,8 @@ struct Search {
   found: Lists.List(Taker)
 }
 
-/// Names what takes the most of the need of [plan], with the texts of the [layouts] that it names.
-export positional fn say(m: &Shell.Shell, plan: &Blueprints.Plan, layouts: [Holdings.Layout]) {
+/// Puts behind [to] what takes the most of the need of [plan], with the texts of the [layouts] that it names.
+export positional fn put(m: &Shell.Shell, plan: &Blueprints.Plan, layouts: [Holdings.Layout], to: &Lists.List(u8)) {
   let s = stack(Search)
   s.shown = plan.shown
   // An edit also needs room for the plan before, which is no field of this one.
@@ -50,15 +50,14 @@ export positional fn say(m: &Shell.Shell, plan: &Blueprints.Plan, layouts: [Hold
   let twice = again_of(&m, plan.shown)
   if twice != 0 {
     let all: u64 = sat(readers * twice)
-    Shell.say(m.room.joined([
-      "  ",
-      m.room.decimal(all),
-      " bytes are copies for one pass of what another one has already\n"
-    ]))
+    m.room.push_all(
+      &to,
+      m.room.joined(["  ", m.room.decimal(all), " bytes are copies for one pass of what another one has already\n"]),
+    )
   }
   for k in 0..min(s.found.count, most_named) {
     let one = &s.found.used()[k] else { break }
-    Shell.say(line(&m, &one, own))
+    m.room.push_all(&to, line(&m, &one, own))
   }
 }
 

@@ -3,6 +3,7 @@
 /// addresses.
 raw module Overwriting
 import Commands
+import Durations
 import Lists
 import Os
 import Shell
@@ -28,12 +29,13 @@ export struct Rewrite {
 export struct Outcome { wrong: [u8] = "" is_other: bool = false }
 
 // For how long a file waits for its place while another program has the one there open.
-const patience: u64 = 500000000
+const patience: Durations.Duration = Durations.milliseconds(500)
 
 /// Gives all files of [all] their new texts, or none.
 export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
   if length(all) == 0 { return Outcome() }
-  let ending = m.room.joined([".", m.room.decimal(Os.now_ns()), ".new\0"])
+  // What the timer shows tells the drafts apart from those of another command.
+  let ending = m.room.joined([".", m.room.decimal(Os.timer().nanoseconds), ".new\0"])
   let given: &[u64] = m.room.zeros(length(all))
   for k in 0..length(all) {
     let one = &all[k]
@@ -111,14 +113,14 @@ fn draft_one(given: ptr) -> u32 {
 
 fn move_one(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Rewrite], given, 1)[0]
-  let until = sat(Os.now_ns() + patience)
+  let until = Os.timer().plus(patience)
   while true unbounded {
     if Os.replace(from = address(one.draft), to = address(one.place)) {
       one.is_moved = true
       return 0
     }
     one.refused = Os.last_error()
-    if not Os.in_use() or Os.now_ns() >= until { return 0 }
+    if not Os.in_use() or not Os.timer().is_before(until) { return 0 }
     Os.sleep_ms(milliseconds = 1)
   }
   return 0

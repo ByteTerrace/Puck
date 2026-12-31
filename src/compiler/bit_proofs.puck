@@ -607,7 +607,7 @@ positional fn worked_out(w: &Walk, c: &Circuits.Circuit, one: Unknowns.Unknown, 
         else Circuits.product(&c, words[0], words[1], wide)
   } else {
     let by = second else { return }
-    let is_power = by != 0 and by & wrap(by - 1) == 0
+    let is_power = Bits.is_power_of_two(x = by)
     let is_least = one.kind.has_sign() and (by >> (sat(wide - 1) & 255)) & 1 == 1
     if not is_power or is_least { return }
     gives = by_power(&c, one.kind, words[0], u32(tzcnt(by)), false)
@@ -2035,7 +2035,9 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
     let number = one else { return none }
     let up = of.to.fraction()
     // By a power of two that is no less than a step of 1.
-    if number >> up == 0 or number & wrap(number - 1) != 0 or (number >> (sat(of.to.width() - 1) & 255)) & 1 == 1 {
+    if number >> up == 0
+        or not Bits.is_power_of_two(x = number)
+        or (number >> (sat(of.to.width() - 1) & 255)) & 1 == 1 {
       return none
     }
     let more = Circuits.wide(&c, of.x, wrap(of.x.count + 1), true)
@@ -2047,7 +2049,7 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
   let has_sign = of.to.has_sign()
   let by: u256? = Circuits.known(&c, of.y)
   if let one = by {
-    let is_power = one != 0 and one & wrap(one - 1) == 0
+    let is_power = Bits.is_power_of_two(x = one)
     let is_below = has_sign and (one >> (sat(wide - 1) & 255)) != 0
     if is_power and not is_below { return by_power(&c, of.to, of.x, u32(tzcnt(one)), is_rest) }
   }

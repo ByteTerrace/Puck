@@ -141,13 +141,14 @@ export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [
   }
 }
 
+const some_frame: [u8] = [0, 0, 0, 0, 254, 0, 9, 255]
+const none_frame: [u8] = [0, 0, 0, 0, 255, 255, 0, 254]
+
 // A `u8 in 0..=254?`, a `bool?`, a `u8 in 1..=9?` and a `bool??`, each one byte: a value lies there as itself, and
 // `none` as all bits set for the first two and as 0 for the third. Of the last the outer `none` is 254 and the inner one
 // 255.
-example {
-  let i = stack(Domains.Inputs)
-  i.items = Lists.List(memory = stack([Domains.Item; 9]))
-  i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 255))
+positional fn optional_items(i: &Domains.Inputs) -> bool {
+  return i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 255))
       and i.items.push(Domains.Item(kind = .u8, at = 4, tag = 0, named = 1, span = 254))
       and i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 255))
       and i.items.push(Domains.Item(kind = .bool, at = 5, tag = 2, named = 1, span = 1))
@@ -164,6 +165,12 @@ example {
         pattern = 255,
       ))
       and i.items.push(Domains.Item(kind = .bool, at = 7, tag = 7, named = 1, span = 1))
+}
+
+example {
+  let i = stack(Domains.Inputs)
+  i.items = Lists.List(memory = stack([Domains.Item; 9]))
+  optional_items(&i)
   let from = stack(Domains.Input)
   from.numbers = Lists.List(memory = stack([u256; 9]))
   from.runs = Lists.List(memory = stack([Spans.Span; 9]))
@@ -171,30 +178,39 @@ example {
   from.numbers.push(1) and from.numbers.push(9)
   // `some(none)`
   from.numbers.push(1) and from.numbers.push(0) and from.numbers.push(0)
-  for k: u32 in 0..9 { let _ = from.runs.push(Spans.Span(at = k, count = 1)) }
+  for k: u32 in 0..9 { from.runs.push(Spans.Span(at = k, count = 1)) }
   let frame = stack([u8; 8])
   write(&i, &from, frame)
-  frame[4] == 254 and frame[5] == 0 and frame[6] == 9 and frame[7] == 255
+  frame == some_frame
 
+  // None is there.
+  from.numbers.set(index = 0, item = 0)
+  from.numbers.set(index = 2, item = 0)
+  from.numbers.set(index = 4, item = 0)
+  from.numbers.set(index = 6, item = 0)
+  write(&i, &from, frame)
+  frame == none_frame
+}
+
+// Reading into the same lists must discard the values that are no longer there.
+example {
+  let i = stack(Domains.Inputs)
+  i.items = Lists.List(memory = stack([Domains.Item; 9]))
+  optional_items(&i)
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let back = stack(Domains.Input)
-  read_back(&i, &room, frame, &back)
+  read_back(&i, &room, some_frame, &back)
+  not room.short and back.numbers.count == i.items.count and back.runs.count == i.items.count
   Domains.number_of(&back, 0) == 1 and Domains.number_of(&back, 1) == 254
   Domains.number_of(&back, 2) == 1 and Domains.number_of(&back, 3) == 0
   Domains.number_of(&back, 4) == 1 and Domains.number_of(&back, 5) == 9
   Domains.number_of(&back, 6) == 1 and Domains.number_of(&back, 7) == 0 and Domains.number_of(&back, 8) == 0
 
-  // None is there.
-  let _ = from.numbers.set(index = 0, item = 0)
-  let _ = from.numbers.set(index = 2, item = 0)
-  let _ = from.numbers.set(index = 4, item = 0)
-  let _ = from.numbers.set(index = 6, item = 0)
-  write(&i, &from, frame)
-  frame[4] == 255 and frame[5] == 255 and frame[6] == 0 and frame[7] == 254
-  read_back(&i, &room, frame, &back)
+  read_back(&i, &room, none_frame, &back)
+  not room.short and back.numbers.count == i.items.count and back.runs.count == i.items.count
   Domains.number_of(&back, 0) == 0 and Domains.number_of(&back, 1) == 0 and Domains.number_of(&back, 2) == 0
   Domains.number_of(&back, 3) == 0 and Domains.number_of(&back, 4) == 0 and Domains.number_of(&back, 5) == 0
   Domains.number_of(&back, 6) == 0 and Domains.number_of(&back, 7) == 0 and Domains.number_of(&back, 8) == 0

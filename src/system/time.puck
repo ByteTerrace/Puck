@@ -16,6 +16,12 @@ import Timers
 /// The clock can jump or go back, so measure elapsed time with [timer].
 export fn now() -> Instants.Instant { return Instants.from_unix_nanoseconds(Startup.unix_nanoseconds()) }
 
+/// By how many minutes the clocks of the user are ahead of UTC at [time], for a record that says so, such as a commit
+/// of Git. It is 0 where the system does not tell.
+export positional fn minutes_ahead(time: Instants.Instant) -> i32 {
+  return Startup.minutes_ahead(seconds = time.unix_seconds())
+}
+
 /// Returns a reading for elapsed time and deadlines within one run of the machine. On Windows and Linux it includes
 /// time asleep and stops at the largest u64 count of nanoseconds. A failed Linux clock read faults. A browser timer can
 /// stand still while the page is hidden.

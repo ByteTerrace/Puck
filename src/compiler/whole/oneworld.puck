@@ -443,6 +443,8 @@ positional fn has_page_table(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -
   if Shell.is_folder(folder) and not m.remove_all(folder) {
     return wrong.add(&m, ["cannot empty ", folder, "\n"])
   }
+  // `compose` writes there, and the next run takes it away.
+  let _ = m.mark_made(folder)
   let page = systems[2]
   let said = m.room.joined([out, "/afloat/said.txt"])
   let words: [[u8]] = ["compose", source_at, "--platform", page.word, "--out", folder]

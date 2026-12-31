@@ -186,6 +186,9 @@ const lines: [[u8]] = [
   "yield - 1101010100_0_00_011_0010_0000_001_11111 >",
   "isb - 1101010100_0_00_011_0011_1111_110_11111 >",
   "dmb =ish 1101010100_0_00_011_0011_1011_101_11111 >",
+  "dsb =ish 1101010100_0_00_011_0011_1011_100_11111 >",
+  "dc =cvau,Xd 1101010100001011_0111_1011_001_ddddd >",
+  "ic =ivau,Xd 1101010100001011_0111_0101_001_ddddd >",
   "mrs Xd,%i 1101010100_1_1_iiiiiiiiiiiiiii_ddddd",
   "msr %i,Xd 1101010100_0_1_iiiiiiiiiiiiiii_ddddd >",
   // Loads and stores of one register (C4.1.96.25 to C4.1.96.30).
@@ -802,6 +805,9 @@ export positional fn run_for(number: u64, wide: bool) -> u32? {
 example {
   begin(row_of("ret -")) == 0xD65F03C0
   begin(row_of("nop -")) == 0xD503201F and begin(row_of("dmb =ish")) == 0xD5033BBF
+  begin(row_of("dsb =ish")) == 0xD5033B9F
+  made(row_of("dc =cvau,Xd"), "d", [3]) == 0xD50B7B23
+  made(row_of("ic =ivau,Xd"), "d", [3]) == 0xD50B7523
   let add = row_of("add Pd,Pn,Ui,Lh")
   let word = with(add, with(add, with(add, with(add, begin(add), 'f', 1), 'd', 0), 'n', 1), 'i', 1)
   word == 0x91000420 and read(word, true) == add and field(add, word, 'n') == 1

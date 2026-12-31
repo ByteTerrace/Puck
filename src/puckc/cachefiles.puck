@@ -92,7 +92,7 @@ export positional fn cache(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   o.has_days = CommandLines.given(&typed, CommandLine.opt_older)
   o.days = CommandLines.number(&typed, CommandLine.opt_older) else 0
   let home = Checkouts.home(&m)
-  let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  let folder = m.cache_at(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or not Shell.is_folder(folder) {
     return Checkouts.refuse(first = "there is no cache at `", second = folder, third = "`")
   }

@@ -307,7 +307,7 @@ export fn open(
   let presented = r.word()
   let budgeted = r.word()
   if r.cut { return .plan_cut }
-  if not ((p.kind == .world and os == 0) or (p.kind == .node and os >= 1 and os <= 3)) {
+  if not ((p.kind == .world and os == 0) or (p.kind == .node and PlanDigests.is_platform(number = os))) {
     return .plan_kind
   }
   let whole = u64(ruled) + u64(passed) + u64(presented) + u64(budgeted)
@@ -328,6 +328,17 @@ export fn open(
   if why != .none { return why }
   if shows != (length(p.frame) != 0) { return .code }
   return p.sound()
+}
+
+// The header of a node plan of each system is read, up to the first section that it lacks.
+property(number: u32 in 0..=8) {
+  let bytes = stack([u8; 32])
+  Views.copy(to = &bytes, from = PlanDigests.magic)
+  bytes[8] = u8(u32(Kind.node))
+  bytes[12] = u8(number)
+  let p = stack(Plan)
+  let why = open(p = &p, name = "", bytes = &bytes, table = "", memory = null, processor = .x86_64, target = 1)
+  (why == .plan_kind) == (not PlanDigests.is_platform(number = number))
 }
 
 // Returns what is wrong with a section of which all was read, where [behind] bytes follow it and [why] was wrong inside. One

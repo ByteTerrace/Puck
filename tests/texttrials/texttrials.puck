@@ -26,6 +26,7 @@
 /// The cut check is then shown, and it fails. Or have `show_whole` not call `take_back`: what was said of a text that
 /// is gone, and of the other program's file, then stays, and both fail.
 raw module TextTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Errands, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Letters, Looks, Memory, OpenTexts, Os, Pages, Polishing, PresentBuffers, Remarks, Replies, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+import Durations
 import Errands
 import Grammar
 import Letters
@@ -73,9 +74,9 @@ positional fn closed_early(m: &Shell.Shell) -> bool {
 // Goes on until no check runs and none is due.
 positional fn rest(d: &OpenTexts.Desk) {
   for _ in 0..patience {
-    let wait = d.go_on()
+    let wait: Durations.Duration? = d.go_on()
     drain(&d)
-    if d.running == 0 and wait == greatest(u64) { return }
+    if d.running == 0 and wait == none { return }
     Os.sleep_ms(milliseconds = 1)
   }
 }

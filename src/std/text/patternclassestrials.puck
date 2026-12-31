@@ -5,6 +5,7 @@
 /// apart so that a program that reads patterns does not take these files in.
 module PatternClassesTrials
 import PatternClasses
+import TextLayouts
 import Texts
 
 const unicode_data: [u8] = file("unicode/UnicodeData.txt")
@@ -191,4 +192,14 @@ example {
 // The files are of the version that the module of the classes names.
 example {
   Texts.find(text = read_me, part = "version 18.0.0") != none
+}
+
+// A line of [TextLayouts] breaks at each white space but the three that keep their neighbours together.
+example {
+  var holds = true
+  for c in 0..code_points {
+    let breaks = PatternClasses.has(c, PatternClasses.space) and c != 0xA0 and c != 0x2007 and c != 0x202F
+    if TextLayouts.is_space(c) != breaks { holds = false }
+  }
+  holds
 }

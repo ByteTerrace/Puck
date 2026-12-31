@@ -34,6 +34,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Timers
 import Trying
 import Workers
 
@@ -100,7 +101,7 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   let options = stack(Options)
   options.only = CommandLines.value(&typed, CommandLine.opt_only) else ""
   options.all = CommandLines.given(&typed, CommandLine.opt_all)
-  let begun = Shell.now()
+  let begun = Os.timer()
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let first = stack(Making.Making)
@@ -256,27 +257,56 @@ positional fn mutate_module(
   ))
   let crew = Commands.deep_crew(&m)
   let many = clamp(u64(crew.cores), 1, most_hands)
-  let words: &[u64] = m.room.zeros(many * (size(Hand) / 8 + 1))
-  let tasks = stack(Lists.List(u64))
-  for k in 0..many {
-    let place = &words[k * (size(Hand) / 8 + 1)..] else { break }
-    let at = u64(address(place))
-    view_from_pointer(&[Hand], ptr(at), 1)[0].desk = address(d)
-    m.room.push(&tasks, at)
-  }
-  if m.room.short { return false }
-  Crews.run(crew, address(mutate_some), tasks.used())
+  let tasks = tasks_for(&m.room, &d, many) else { return false }
+  Crews.run(crew, address(mutate_some), tasks)
   // What a hand said of its cases lies in what it kept.
   for k in 0..to.cases.count {
     let one = &to.cases.used()[k] else { break }
     if one.shown != "" { one.shown = m.room.copy(one.shown) }
   }
-  for at in tasks.used() {
+  for at in tasks {
     let hand = &view_from_pointer(&[Hand], ptr(at), 1)[0]
     hand.kept.close()
     hand.work.close()
   }
   return d.is_short == 0 and not m.room.short
+}
+
+// Each hand has its own arenas. Give their addresses to the crew only when every hand has a desk.
+positional fn tasks_for(room: &Supplies.Supply, d: &Desk, many: u64 in 1..=most_hands) -> [u64]? {
+  let tasks: &[u64] = room.zeros(many)
+  if length(tasks) != many { return none }
+  let hands = alloc([Hand; many], &room.from) else {
+    room.mark_short()
+    return none
+  }
+  for k in 0..many {
+    let hand = &hands[k] else { return none }
+    hand.desk = address(d)
+    tasks[k] = u64(address(hand))
+  }
+  return tasks
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  let room = stack(Supplies.Supply)
+  let d = stack(Desk)
+  arena.over(stack([u8; 64]))
+  room.open(&arena.source)
+  tasks_for(&room, &d, 1) == none and room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  let room = stack(Supplies.Supply)
+  let d = stack(Desk)
+  arena.over(stack([u8; 4096]))
+  room.open(&arena.source)
+  let tasks = tasks_for(&room, &d, 2) else { return false }
+  if length(tasks) != 2 { return false }
+  tasks[0] != tasks[1] and not room.short
+  all(for at in tasks { view_from_pointer(&[Hand], ptr(at), 1)[0].desk == address(d) })
 }
 
 // By node, whether a block of the module [unit] reaches that function.
@@ -760,7 +790,14 @@ positional fn say_places(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, a
 }
 
 // Reports the results for [from] and returns the number of locations with a missed mutation.
-positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, begun: u64) -> u32 {
+positional fn say(
+  p: &Excerpts.Page,
+  tree: &Grammar.Tree,
+  from: Source,
+  all: bool,
+  of: &Told,
+  begun: Timers.Reading,
+) -> u32 {
   let cases = of.cases.used()
   let found = say_places(&p, &tree, from, all, &of, .unnoticed)
   let _ = say_places(&p, &tree, from, all, &of, .unjudged)
@@ -799,7 +836,8 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
   )
   write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
   p.write(" (")
-  p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
+  // In tenths of a second.
+  p.write_steps(Os.timer().since(begun).whole_milliseconds() / 100, 1)
   p.write(" s)\n")
   return found
 }

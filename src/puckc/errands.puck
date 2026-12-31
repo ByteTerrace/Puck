@@ -347,6 +347,7 @@ positional fn rename(m: &Shell.Shell, e: &Errand) {
   if not e.is_wide {
     // A server that was ended in a rename can have left a copy of this number.
     if Shell.is_folder(root) { let _ = m.remove_all(root) }
+    let _ = m.mark_made(root)
     for one in e.files.used() {
       if not m.write(copy_of(&m, root, one.path), one.text, false) {
         e.said = "puckc cannot write the copy that the new name is tried on."

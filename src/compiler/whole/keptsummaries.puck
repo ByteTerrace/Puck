@@ -1,0 +1,254 @@
+/// The summaries of a module ([Auditing.summaries]) that a build before worked out, for one that has the same module.
+/// To work them out takes more than all else that reads a module, and an edit of one module leaves those of the others
+/// as they were, as long as what they are made of stays.
+///
+///     let had = KeptSummaries.find(&c, cache, key)
+///     if not Auditing.summaries(.., had, ..) { return false }
+///     if length(had) == 0 { KeptSummaries.keep(&c, cache, key, learned) }
+///
+/// **The key** has all that they hang on: the compiler, how hard the check looks, all tokens of the module with its
+/// bodies ([Recalling.whole]), the stamps of the modules that it names, the whole texts of these and of all that they
+/// name in turn, bodies and all, the files beside it, and what those that it sees learned of where views lie. A comment
+/// is in none of these. A body of another module is: where a call can hand over one place twice, the walk that makes a
+/// summary reads the body of what is called, so a summary can hang on a body that no stamp has.
+///
+/// **What is kept** is what each function says it does with memory, and what the module learned of where views lie. Of
+/// the rest, which costs little, nothing is kept: it is worked out each time. Nothing is kept of a module of which
+/// something was told.
+raw module KeptSummaries
+import Arenas
+import Auditing
+import BuildCaches
+import Effort
+import Lists
+import Modules
+import Pens
+import Recalling
+import Said
+import Subjects
+import Summaries
+import Supplies
+import Types
+import Views
+import Writing
+
+// Another way to write one, or to work them out, gets another number.
+const form: u32 = 1
+
+/// What the key of the summaries of a module is made of beside the module itself.
+export struct Rests {
+  compiler: [u8] = ""
+  imported: [u8] = ""        /// The stamps of the modules that it names,
+  imported_whole: [u8] = ""  /// and the digests of their whole texts, with those of all that they name.
+  lies: [Summaries.Lies] = []
+  beside: [Subjects.Beside] = []
+  effort: Effort.Effort = Effort.Effort()
+}
+
+/// The key of the summaries of the module that [c] has read, whose node is [node].
+export positional fn key(c: &Writing.Writer, node: u32, of: Rests) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&c.s.work.from)
+  let _ = p.string("summaries")
+  let _ = p.word(form)
+  let _ = p.long_text(of.compiler)
+  for at in 0..Effort.marked { let _ = p.word(Effort.mark(of.effort, at)) }
+  let _ = p.long_text(of.imported)
+  let _ = p.long_text(of.imported_whole)
+  let _ = p.long_text(Recalling.whole(&c, node, ""))
+  let _ = p.word(u32(min(length(of.beside), greatest(u32))))
+  for one in of.beside {
+    let _ = p.long_text(one.name)
+    let _ = p.flag(one.is_there)
+    let _ = p.long_text(Recalling.hashed(&c, one.text))
+  }
+  let said = stack(Lists.List([u8]))
+  let read = stack(Recalling.Read)
+  read.room.open(&c.s.work.from)
+  for one in of.lies { c.s.work.push(&said, lie_said(&c, &read, one)) }
+  c.s.work.sort(items = &said.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  let _ = p.word(said.count)
+  for one in said.used() { let _ = p.long_text(one) }
+  return if p.is_whole() then Recalling.hashed(&c, p.text.used()) else ""
+}
+
+positional fn lie_said(c: &Writing.Writer, r: &Recalling.Read, one: Summaries.Lies) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&c.s.work.from)
+  put_lie(&c, &r, &p, one)
+  return p.text.used()
+}
+
+positional fn put_lie(c: &Writing.Writer, r: &Recalling.Read, p: &Pens.Pen, one: Summaries.Lies) {
+  let t = &c.s.desk.types[0] else { return }
+  let is = t.row(one.type).is
+  let _ = p.long_text(t.run(is.home))
+  let _ = p.long_text(t.run(is.name))
+  let _ = p.digest(Recalling.type_digest(&t, &r, one.type))
+  let _ = p.byte(u32(u8(one.how)))
+  for number in stack([one.view, one.source]) {
+    let _ = p.long(wrap(u64(number & u128(greatest(u64)))))
+    let _ = p.long(wrap(u64(number >> 64)))
+  }
+}
+
+// Writes the eight words of [one]: a byte that says which of them are not 0, and of each of these its bits in groups of
+// seven, the low ones first, with a bit on each byte that another one follows. Most words are 0 or small, and a
+// compiler has two million rows.
+positional fn put_row(p: &Pens.Pen, one: Modules.Kept) {
+  let words = stack([
+    one.words.x, one.words.y, one.words.z, one.words.w, one.more.x, one.more.y, one.below.x, one.below.y
+  ])
+  var which: u32 = 0
+  for k in 0..8u32 { if words[k] != 0 { which = which | (1 << k) } }
+  let _ = p.byte(which)
+  for word in words {
+    var left = word
+    while left != 0 bound 10 {
+      let part = u32(left & 0x7F)
+      left = left >> 7
+      let _ = p.byte(if left != 0 then part | 0x80 else part)
+    }
+  }
+}
+
+positional fn row_of(p: &Pens.Pen) -> Modules.Kept {
+  let which = p.byte(0)
+  let words = stack([u64; 8])
+  for k in 0..8u32 {
+    if which & (1 << k) == 0 { continue }
+    for n in 0..10u32 {
+      let part = p.byte(0)
+      words[k] = words[k] | (u64(part & 0x7F) << (7 * n))
+      if part & 0x80 == 0 { break }
+    }
+  }
+  let first: u64x4 = (words[0], words[1], words[2], words[3])
+  let more: u64x2 = (words[4], words[5])
+  let below: u64x2 = (words[6], words[7])
+  return Modules.Kept(words = first, more = more, below = below)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let words: u64x4 = (0, 127, 128, greatest(u64))
+  let more: u64x2 = (1 << 63, 0)
+  let below: u64x2 = (5, 0)
+  let one = Modules.Kept(words = words, more = more, below = below)
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  put_row(&p, one)
+  let text = p.text.used()
+  p.read(text, &arena.source)
+  let had = row_of(&p)
+  p.is_whole() and p.bytes.rest == ""
+  had.words.x == 0 and had.words.y == 127 and had.words.z == 128 and had.words.w == greatest(u64)
+  had.more.x == 1 << 63 and had.more.y == 0 and had.below.x == 5 and had.below.y == 0
+}
+
+// What names a function here, so that rows are never taken for another one.
+positional fn head_of(c: &Writing.Writer, f: Modules.Function) -> [u8] { return c.s.text(f.name) }
+
+/// Keeps under [name], the [key], what the functions of the module say, and what it [learned] of where views lie.
+export positional fn keep(
+  c: &Writing.Writer,
+  cache: &BuildCaches.Cache,
+  name: [u8],
+  learned: [Summaries.Lies],
+  turn: Recalling.Turn,
+) {
+  if length(name) == 0 { return }
+  let m = &c.s.m
+  let p = stack(Pens.Pen)
+  p.write(&c.s.work.from)
+  let _ = p.word(m.functions.count)
+  for f in m.functions.used() {
+    if f.marks & .imported != .none { continue }
+    let _ = p.long_text(head_of(&c, f))
+    let rows = f.keeps.view(m.kept.used()) else []
+    let _ = p.word(u32(min(length(rows), greatest(u32))))
+    for one in rows { put_row(&p, one) }
+  }
+  let read = stack(Recalling.Read)
+  read.room.open(&c.s.work.from)
+  let _ = p.word(u32(min(length(learned), greatest(u32))))
+  for one in learned { put_lie(&c, &read, &p, one) }
+  if not p.is_whole() { return }
+  Recalling.take(turn)
+  cache.put(name, p.text.used())
+  Recalling.give_up(turn)
+}
+
+/// The summaries under [name], the [key], one or none. What was learned of where views lie is put behind [lies]. There
+/// is none where the store is verified, and where a type of which something was learned is not found again.
+export positional fn find(
+  c: &Writing.Writer,
+  cache: &BuildCaches.Cache,
+  name: [u8],
+  lies: &Summaries.Shapes,
+  turn: Recalling.Turn,
+) -> [Auditing.Found] {
+  if cache.verifies or length(name) == 0 { return [] }
+  Recalling.take(turn)
+  let had = cache.find(name)
+  Recalling.give_up(turn)
+  if length(had) == 0 { return [] }
+  let m = &c.s.m
+  let p = stack(Pens.Pen)
+  p.read(had, &c.s.work.from)
+  if p.word(0) != m.functions.count { return [] }
+  let says: &[Auditing.Says] = c.s.work.zeros(m.functions.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.marks & .imported != .none { continue }
+    if p.long_text("") != head_of(&c, f) { return [] }
+    // Each row has a byte at least.
+    let count = p.word(0)
+    if count == 0 { continue }
+    let rows: &[Modules.Kept] = c.s.work.zeros(if count <= length(p.bytes.rest) then count else 0)
+    if length(rows) != count { return [] }
+    for n in 0..count { rows[n] = row_of(&p) }
+    says[k] = Auditing.Says(rows = rows) else { return [] }
+  }
+  let read = stack(Recalling.Read)
+  read.room.open(&c.s.work.from)
+  let learned = stack(Lists.List(Summaries.Lies))
+  for _ in 0..p.word(0) {
+    let home = p.long_text("")
+    let own = p.long_text("")
+    let digest = p.digest("")
+    let how = p.byte(0)
+    var view: u128 = p.long(0)
+    view = view | (u128(p.long(0)) << 64)
+    var source: u128 = p.long(0)
+    source = source | (u128(p.long(0)) << 64)
+    if not p.is_whole() or how > u32(u8(Summaries.How.copy)) { return [] }
+    let type = type_of(&c, &read, home, own, digest) else { return [] }
+    c.s.kept.push(
+      &learned,
+      Summaries.Lies(
+        type = type,
+        how = if how == 0 then .taken else if how == 1 then .shows else .copy,
+        view = view,
+        source = source,
+      ),
+    )
+  }
+  if not p.is_whole() or c.s.kept.short or c.s.work.short { return [] }
+  for one in learned.used() { lies.note(&c.s.kept, one) }
+  let found: &[Auditing.Found] = c.s.kept.zeros(1)
+  found[0] = Auditing.Found(says = says) else { return [] }
+  return found
+}
+
+// The type [name] of the module [home] that has the digest [digest], if the process has it.
+positional fn type_of(c: &Writing.Writer, r: &Recalling.Read, home: [u8], name: [u8], digest: [u8]) -> u32? {
+  let t = &c.s.desk.types[0] else { return none }
+  for k in 1..max(t.rows.count, 1) {
+    let is = t.row(k).is
+    if t.run(is.name) != name or t.run(is.home) != home { continue }
+    if Recalling.type_digest(&t, &r, k) == digest { return k }
+  }
+  return none
+}

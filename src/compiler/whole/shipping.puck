@@ -21,6 +21,7 @@ import Examining
 import LineBooks
 import Lists
 import Making
+import Narrowing
 import Packs
 import Paths
 import Rooting
@@ -31,6 +32,8 @@ import Targets
 // The exit codes of the command: no program was made, and it was called otherwise than it takes.
 const wrong: u32 = 1
 const misused: u32 = 2
+// And what [linked] returns where the program looked for a source that [Narrowing] had left away. Nothing was said.
+const too_narrow: u32 = greatest(u32)
 
 // What the words of the command ask.
 struct Asked {
@@ -45,12 +48,19 @@ struct Asked {
 
 /// Does `puckc link` with the words behind its name. Returns the exit code.
 export positional fn link(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let code = link_of(&m, &typed, false)
+  return if code == too_narrow then link_of(&m, &typed, true) else code
+}
+
+positional fn link_of(m: &Shell.Shell, typed: &CommandLines.Parsed, is_wide: bool) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   h.program.lines_known = LineBooks.of(&m)
-  let code = linked(&m, &h, &typed)
+  let n = stack(Narrowing.Narrowed)
+  let code = linked(&m, &h, &n, &typed, is_wide)
+  Narrowing.close(&m, &n)
   Making.close(&h)
   return code
 }
@@ -60,7 +70,13 @@ positional fn misuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return misused
 }
 
-positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Parsed) -> u32 {
+positional fn linked(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  n: &Narrowing.Narrowed,
+  typed: &CommandLines.Parsed,
+  is_wide: bool,
+) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
   let asked = stack(Asked(platform = "", out = ""))
@@ -87,15 +103,14 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   if paths.count == 0 {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
   }
-  // No service of `src/system` is implemented for UEFI, and a program that imports one is refused.
-  if system != .uefi { Checkouts.add_services(&m, system, &paths) }
+  Checkouts.add_services(&m, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))
-  for one in sources.used() {
-    Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked)
-    if one.is_asked { m.room.push(&files, Shell.Path(text = one.path)) }
-  }
+  for one in sources.used() { if one.is_asked { m.room.push(&files, Shell.Path(text = one.path)) } }
+  Narrowing.open(&m, &n, sources.used(), false)
+  if is_wide { Narrowing.widen(&m, &n) }
+  Narrowing.note(&m, &n, &h)
   var out = asked.out
   if out == "" { out = Checkouts.name_of_entry(&m, files.used(), Systems.suffix_of(system)) }
   if h.who.product != "" { h.who.file = Paths.name_of(out) }
@@ -112,7 +127,12 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   for one in files.used() { m.room.push(&thing, m.shown(one.text)) }
   Packs.open(&m, &h.cache, m.cache_in(folder), thing.used())
   h.own.reports = m.reports_cache
-  let is_made = Making.make(&h, order)
+  var is_made = Making.takes_whole(&h, order)
+  if not is_made {
+    Narrowing.add(&m, &n, &h, true)
+    is_made = Making.make(&h, order)
+  }
+  if h.program.lacks_file and not is_wide { return too_narrow }
   Packs.close(&m, &h.cache, "the program")
   LineBooks.give(&m)
   Shell.say(h.program.messages.used())
@@ -149,7 +169,10 @@ positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -
       else if asked.arm64 then .arm64
       else if asked.upper then .x64_wide
       else .x64
-  // On x86-64 the firmware calls and is called as Windows does (UEFI 2.11 §2.3.4.2), and on ARM64 by AAPCS64.
-  let windows = system == .windows or (system == .uefi and not asked.arm64)
-  return Making.Order(target = target, windows = windows, window = asked.window, returns = system == .uefi, crew = crew)
+  return Making.Order(
+    target = target,
+    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    window = asked.window,
+    crew = crew,
+  )
 }

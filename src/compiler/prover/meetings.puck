@@ -137,6 +137,8 @@ example {
   t.arena.over(stack([u8; 16384]))
   t.rows_room.over(stack([u8; 8192]))
   t.runs_room.over(stack([u8; 1024]))
+  t.atoms_room.over(stack([u8; 1024]))
+  t.firsts_room.over(stack([u8; 1024]))
   t.work.over(stack([u8; 256]))
   t.start()
   let k = stack(Proof.Knowledge)

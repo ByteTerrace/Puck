@@ -49,7 +49,7 @@ The checker refuses, each with a message and a program in `puckc explain`:
 | SEC02 | An index, the end of a slice or an address that comes from a secret. |
 | SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `bit_matrix`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
 | SEC04 | A secret that goes into a parameter, a result or memory whose type is public. |
-| SEC05 | `secret` before another type, and in the declaration of a foreign function. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
+| SEC05 | `secret` before another type, and in the declaration of a foreign function. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets that is kept in memory: in a struct, in an array, or behind another view or reference, also where a function or a struct leaves the type open. |
 | SEC06 | A side of a choice by a secret that cannot run where the other is meant. |
 | SEC07 | A secret for the open type of a function that decides by `==`, `rank` or `hash` of it. |
 | SEC08 | `erase` or `reveal` of something that it does not take. |
@@ -57,6 +57,11 @@ The checker refuses, each with a message and a program in `puckc explain`:
 
 A member that is read through a variable index into a row of structs with
 secret and public members counts as a secret.
+
+A view of secrets goes from function to function as a parameter or a result, and
+lies in no memory. The two later checks count on that: an address that they see
+read from memory leads to nothing secret for them. A program that keeps many
+buffers of secrets keeps their bytes in one buffer, and says where each begins.
 
 ## 2. What is guaranteed
 

@@ -10,6 +10,7 @@ module WebRules
 import Lists
 import Readers
 import Supplies
+import Views
 import WebBytes
 
 /// An instruction by its bytes: the one, or the prefix and the number behind it. The names are those of the
@@ -240,17 +241,58 @@ export const all: [Rule] = [
 // Whether the bytes rise, so that [rule_of] finds each.
 example { all(for k in 1..length(all) { u16(all[k].op) > u16(all[k - 1].op) }) }
 
+// A table of structs cannot form a view. Search its column of numbers.
+const opcodes: [u16] = [for k in 0..length(all) { u16(all[k].op) }]
+
+// Count every instruction with the high byte [high], including those with no row in [all].
+positional fn with_high_byte(high: u16 in 0..256) -> u32 {
+  var many: u32 = 0
+  for low in 0..256 {
+    let _ = Op((high << 8) | u16(low)) else { continue }
+    many = many + 1
+  }
+  return many
+}
+
+const variants: [u32] = [for high in 0..256 { with_high_byte(u16(high)) }]
+
 // The row of [op].
 positional fn rule_of(op: Op) -> Rule {
-  let code = u16(op)
-  var low: u32 = 0
-  var high: u32 = length(all)
-  while low < high bound 32 {
-    let middle = low + (high - low) / 2
-    if u16((all[middle] else all[0]).op) < code { low = middle + 1 } else { high = middle }
-  }
+  let low = Views.partition_point(items = opcodes, before = (code) { code < u16(op) })
   return all[low] else all[0]
 }
+
+// The rows rise strictly. Counting the variants independently catches an instruction with no row.
+example { length(all) == sum(for n in variants { u64(n) }) }
+
+example {
+  rule_of(.unreachable).name == "unreachable"
+  rule_of(.i64_atomic_rmw_cmpxchg).name == "i64.atomic.rmw.cmpxchg"
+}
+
+// Give each part its own run with the memory below the stack overwritten.
+const row_parts = 8
+
+// Adjacent parts share a boundary even when the number of rows does not divide evenly.
+positional fn finds_rows(part: u32 in 0..row_parts) -> bool {
+  let first = length(all) * part / row_parts
+  let past = length(all) * (part + 1) / row_parts
+  if first >= past { return false }
+  for k in first..past {
+    let row = all[k] else { return false }
+    if rule_of(row.op).op != row.op { return false }
+  }
+  return true
+}
+
+example { finds_rows(0) }
+example { finds_rows(1) }
+example { finds_rows(2) }
+example { finds_rows(3) }
+example { finds_rows(4) }
+example { finds_rows(5) }
+example { finds_rows(6) }
+example { finds_rows(7) }
 
 /// The name that the specification has for [op].
 export positional fn name_of(op: Op) -> [u8] { return rule_of(op).name }
