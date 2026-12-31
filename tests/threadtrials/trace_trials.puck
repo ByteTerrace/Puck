@@ -33,7 +33,7 @@ export struct Trial {
 // What a thread is given that a lead starts.
 struct Help { trial: ptr mark: u64 pieces: u32 is_done: u32 }
 
-fn clock() -> u64 { return Os.now_ns() }
+fn clock() -> u64 { return Os.timer().nanoseconds }      // A trace counts in bare nanoseconds.
 
 fn thread() -> u64 { return Os.thread_id() }
 

@@ -31,7 +31,7 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   TrialRuns.begin(&r, "a server of Git")
   let j = &TrialRuns.new_job(&r)[0] else { return }
   let heap = stack(Heaps.Heap)
-  heap.open(by = &system)
+  let _ = heap.open(by = &system)
   let top = path(&r, "git")
   let why = stack(SystemErrors.Failure)
   let _ = FileSystem.remove_all(top, &TrialRuns.side(&r)[0].room, &why)

@@ -1,4 +1,4 @@
-/// The commands of [GitTool], each in the words that a person gives it. They are a module of their own so that trials
+/// The commands of `GitTool`, each in the words that a person gives it. They are a module of their own so that trials
 /// can say the same words.
 ///
 /// It writes what `git` writes for the command beside it, so that the two can be compared:

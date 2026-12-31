@@ -13,7 +13,7 @@ import Consoles
 import Descriptions
 import Holdings
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Nodes
 import Os
@@ -584,7 +584,7 @@ positional fn told(m: &Shell.Shell, p: &Place, id: [u8], outcomes: [u8]) -> Answ
         line.status = .refused
         line.why = why
       } else if value.count != 0 {
-        line.value = JsonRooms.some(Json.look(value.used()), &m.room)
+        line.value = JsonSupplies.some(Json.look(value.used()), &m.room)
       }
     }
     if line.status == .unknown or (line.status == .refused and status == .completed) { status = line.status }
@@ -645,17 +645,20 @@ positional fn put_value(m: &Shell.Shell, p: &Place, note: Note, of: Consoles.Out
           ),
         )
       }
-      m.room.push_all(&to, JsonRooms.text_of(value = rows.used(), indent = 0, more = &m.room) else "")
+      m.room.push_all(&to, JsonSupplies.text_of(value = rows.used(), indent = 0, more = &m.room) else "")
     }
     log {
       let rows = stack(Lists.List(Logged))
       while length(r.rest) != 0 bound Consoles.lines_most {
         let one = Consoles.read_told(&r)
         if not r.cut {
-          m.room.push(&rows, Logged(number = one.number, tick = one.tick, text = JsonRooms.as_text(one.text, &m.room)))
+          m.room.push(
+            &rows,
+            Logged(number = one.number, tick = one.tick, text = JsonSupplies.as_text(one.text, &m.room)),
+          )
         }
       }
-      m.room.push_all(&to, JsonRooms.text_of(value = rows.used(), indent = 0, more = &m.room) else "")
+      m.room.push_all(&to, JsonSupplies.text_of(value = rows.used(), indent = 0, more = &m.room) else "")
     }
     capture {
       let still = Consoles.read_still(&r)
@@ -679,7 +682,7 @@ positional fn put_value(m: &Shell.Shell, p: &Place, note: Note, of: Consoles.Out
         }
       }
       let one = Taken(width = still.width, height = still.height, file = kept.file, results = results.used())
-      m.room.push_all(&to, JsonRooms.text_of(value = one, indent = 0, more = &m.room) else "")
+      m.room.push_all(&to, JsonSupplies.text_of(value = one, indent = 0, more = &m.room) else "")
     }
     wait, pause, resume, step, quit { }
   }
@@ -733,12 +736,12 @@ example {
     status = .completed,
     world = "boats",
     tick = 60,
-    value = JsonRooms.some(Json.look("7"), &r),
+    value = JsonSupplies.some(Json.look("7"), &r),
   )
   lines[1] = Told(line = 2, says = "wait", status = .completed, world = "boats", tick = 70)
   lines[2] = Told(line = 3, says = "tide.cast", status = .refused, world = "tide", tick = 35, why = "that tick is over")
   let all = Answer(operation = "0a", status = .refused, lines = lines)
   text_of(&r, all) == "Boats.hold = 7\nwait: tick 70\ntide.cast: refused: that tick is over\n"
-  (JsonRooms.text_of(value = all, indent = 0, more = &r)
+  (JsonSupplies.text_of(value = all, indent = 0, more = &r)
       else "") == "{\"operation\":\"0a\",\"status\":\"refused\",\"lines\":[{\"line\":1,\"says\":\"Boats.hold\",\"status\":\"completed\",\"world\":\"boats\",\"tick\":60,\"value\":7},{\"line\":2,\"says\":\"wait\",\"status\":\"completed\",\"world\":\"boats\",\"tick\":70},{\"line\":3,\"says\":\"tide.cast\",\"status\":\"refused\",\"world\":\"tide\",\"tick\":35,\"why\":\"that tick is over\"}]}"
 }

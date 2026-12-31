@@ -1,0 +1,23 @@
+/// A call that returns early, or resets the arena and takes the member anew, leaves the member good on either way. What
+/// the functions of the module put into the struct is known to each of them, whichever stands first.
+module SetAnewBehindAnEarlyReturn
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] n: u32 }
+
+export fn reads(d: &Desk, n: u32) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  readies(d = &d, n = n)
+  return d.taken[0] else 0
+}
+
+export fn finds(d: &Desk, n: u32) -> u32 {
+  readies(d = &d, n = n)
+  return d.taken[0] else 0
+}
+
+fn readies(d: &Desk, n: u32) {
+  if n == d.n { return }
+  d.arena.reset(0)
+  d.taken = alloc([u32; 2], &d.arena.source) else []
+}

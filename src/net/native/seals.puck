@@ -102,7 +102,8 @@ positional fn ring_key(to: &[u8; 32]) -> bool {
   let there = look_up(at = looks, schema = schema, table = table, cancel = null, mistake = null)
   var is_done = false
   if there != null {
-    is_done = Texts.read_hex(text = Bytes.borrow_c_string(p = there), to = &to)
+    // What is kept without an end is no key, as an empty text is none.
+    is_done = Texts.read_hex(text = Bytes.borrow_c_string(p = there) else "", to = &to)
     give(at = frees, a = there)
   } else if Os.random(to = &to) {
     let w = stack(Texts.Writer(to = digits))

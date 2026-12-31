@@ -1,0 +1,27 @@
+/// A block is given back for good, though a function between has a branch: the one below may leave the view of it as it
+/// was, and what comes behind gives back all.
+module MadeReversed
+import Arenas
+struct Desk { a: Arenas.Arena t: [u32] n: u32 }
+// Here it is taken anew behind the branch.
+fn anew(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between(d = &d, s = s, q = q)
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  return d.t[0]
+}
+fn work(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  between(d = &d, s = s, q = q)
+  return d.t[0] else 0  // says E019
+}
+fn between(d: &Desk, s: bool, q: bool) {
+  leaves(d = &d, s = s)
+  d.a.reset(0)
+  if q { d.n = 1 }
+}
+fn leaves(d: &Desk, s: bool) {
+  if s { return }
+  d.a.reset(0)
+  d.t = []
+}

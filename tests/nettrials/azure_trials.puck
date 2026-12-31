@@ -6,6 +6,7 @@ import BlobLinks
 import Admissions
 import BlobStand
 import Credentials
+import Durations
 import Entra
 import EntraApps
 import EntraDevice
@@ -13,6 +14,7 @@ import EntraStand
 import EntraTenants
 import Http
 import HttpRequests
+import Instants
 import Jobs
 import KeyVaults
 import Lists
@@ -258,9 +260,9 @@ positional fn hosts(r: &TrialRuns.Run) {
   let own = &TrialRuns.side(&r)[0]
   if r.folder != "" {
     // Each file makes the folder that it lies in.
-    let _ = Surroundings.keep_file(own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\probe\0"]), "")
+    let _ = Surroundings.keep_file(own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\probe\0"]), "", .visible)
     let probe = own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\Tokens\\probe\0"])
-    if Surroundings.keep_file(probe, "") {
+    if Surroundings.keep_file(probe, "", .visible) {
       let arc = stack(["IMDS_ENDPOINT", "/", "IDENTITY_ENDPOINT", "/arc/token"])
       by_host(&r, arc, .client, "", "a server of Azure Arc, with the file of its challenge")
       by_host(&r, arc, .client, EntraStand.machine, "the same with a user-assigned identity")
@@ -386,10 +388,10 @@ positional fn users(r: &TrialRuns.Run) {
     "the sign-out of the first one leaves the second alone",
     is_out and TrialRuns.count(&r, by_code) == second,
   )
-  j.limit(1)
+  j.limit(Durations.seconds(1))
   let is_late = Credentials.get(&j, &who, &vault, &grant)
   TrialRuns.fails(&r, &j, "the first one has to sign in again, and does not in time", is_late, .late, "nobody typed")
-  j.limit(0)
+  j.limit(none)
   TrialRuns.teach(&r, "user", "no")
   TrialRuns.fails(&r, &j, "or says no", Credentials.get(&j, &who, &vault, &grant), .refused, "authorization_declined")
   TrialRuns.teach(&r, "user", "")
@@ -1172,7 +1174,11 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let personal = AzureBlobs.delegated_link(
     &j,
     &box,
-    &stack(BlobLinks.Terms(name = "plain", permissions = "r", delegated_user_object_id = claims.text_of("oid"))),
+    &stack(BlobLinks.Terms(
+      name = "plain",
+      permissions = "r",
+      delegated_user_object_id = claims.text_of("oid") else "",
+    )),
   )
   TrialRuns.works(&r, &j, "one for a single user, who comes along", reads(&j, personal, &user, "plain", "plain"))
   let is_alone = reads(&j, personal, &nobody, "plain", "plain")
@@ -1222,6 +1228,7 @@ positional fn vaults(r: &TrialRuns.Run) {
   let page = stack(KeyVaults.Page)
   let is_listed = KeyVaults.list(&j, place, &who, &page)
       and page.secrets.count == 2
+      and all(for one in page.secrets.used() { one.updated == Instants.from_unix(1700000000) })
       and page.marker != ""
       and KeyVaults.list(&j, place, &who, &page)
       and page.secrets.count == 1
@@ -1352,21 +1359,21 @@ positional fn refusals(r: &TrialRuns.Run) {
     let silent = stack(HttpRequests.Request(
       message = Http.Request(method = "GET", url = j.room.joined(["http://127.0.0.1:", j.room.decimal(port[0]), "/"])),
     ))
-    let from = Surroundings.now()
-    j.limit(2)
+    let from = Surroundings.timer()
+    j.limit(Durations.seconds(2))
     let is_answered = HttpRequests.send(&j, &silent, &response)
-    let took = sat(Surroundings.now() - from) / 1000000
+    let took = Surroundings.timer().since(from).whole_milliseconds()
     TrialRuns.fails(&r, &j, "a service that never answers", is_answered, .late, "")
     TrialRuns.hold(&r, "ends after the 2 seconds that the job has", took >= 1500 and took < 4000, j.room.decimal(took))
     // The same one is asked for a handshake.
     silent.message.url = j.room.joined(["https://127.0.0.1:", j.room.decimal(port[0]), "/"])
-    let next = Surroundings.now()
-    j.limit(1)
+    let next = Surroundings.timer()
+    j.limit(Durations.seconds(1))
     let is_met = HttpRequests.send(&j, &silent, &response)
-    let shook = sat(Surroundings.now() - next) / 1000000
+    let shook = Surroundings.timer().since(next).whole_milliseconds()
     TrialRuns.fails(&r, &j, "a service that never begins with TLS", is_met, .late, "")
     TrialRuns.hold(&r, "ends after one second", shook >= 900 and shook < 8000, j.room.decimal(shook))
-    j.limit(0)
+    j.limit(none)
     Surroundings.hang_up(door)
   }
   drips(&r, &j)
@@ -1375,10 +1382,10 @@ positional fn refusals(r: &TrialRuns.Run) {
   let busy = stack(HttpRequests.Request(
     message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .blobs), "/"])),
   ))
-  let began = Surroundings.now()
-  j.limit(10)
+  let began = Surroundings.timer()
+  j.limit(Durations.seconds(10))
   let is_told = HttpRequests.send(&j, &busy, &response)
-  let waited = sat(Surroundings.now() - began) / 1000000
+  let waited = Surroundings.timer().since(began).whole_milliseconds()
   TrialRuns.works(&r, &j, "a pause that ends behind the time of the job is none", is_told and response.status == 503)
   TrialRuns.hold(&r, "and is not waited for", waited < 10000, j.room.decimal(waited))
   TrialRuns.end_job(&j)
@@ -1389,13 +1396,13 @@ positional fn drips(r: &TrialRuns.Run, j: &Jobs.Job) {
   let request = stack(HttpRequests.Request(
     message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .blobs), "/stand/drip"])),
   ))
-  let from = Surroundings.now()
-  j.limit(1)
+  let from = Surroundings.timer()
+  j.limit(Durations.seconds(1))
   let is_answered = HttpRequests.send(&j, &request, &stack(HttpRequests.Response))
-  let took = sat(Surroundings.now() - from) / 1000000
+  let took = Surroundings.timer().since(from).whole_milliseconds()
   TrialRuns.fails(&r, &j, "a service that sends a byte at a time", is_answered, .late, "")
   TrialRuns.hold(&r, "ends after the second that the job has", took >= 900 and took < 8000, j.room.decimal(took))
-  j.limit(0)
+  j.limit(none)
 }
 
 // ---- In a page
@@ -1519,15 +1526,15 @@ positional fn visitors(r: &TrialRuns.Run) {
   }
   Credentials.forget_all(&j)
   TrialRuns.teach(&r, "user", "waits")
-  let from = Surroundings.now()
+  let from = Surroundings.timer()
   // The frame comes back at once, since the browser does not know the user, and the window does not.
-  j.limit(3)
+  j.limit(Durations.seconds(3))
   let is_there = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
       and gets_in(&r, &j, &who)
-  let took = sat(Surroundings.now() - from) / 1000000
+  let took = Surroundings.timer().since(from).whole_milliseconds()
   TrialRuns.fails(&r, &j, "a visitor who never signs in", is_there, .late, "")
   TrialRuns.hold(&r, "ends after the 3 seconds that the job has", took >= 2900 and took < 9000, j.room.decimal(took))
-  j.limit(0)
+  j.limit(none)
   TrialRuns.teach(&r, "user", "")
   Credentials.forget_all(&j)
   let _ = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)

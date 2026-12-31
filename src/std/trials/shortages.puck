@@ -14,12 +14,15 @@ export struct Shortage {
   /// Which of them is refused, from 1, or 0 for none. So is the one behind it: a list that got nothing asks again for
   /// less.
   refused: u64
+  /// Whether a resize to fewer bytes, or to as many, is a request too, as it is of a heap that has to move a block and
+  /// finds no memory. Set it behind [over].
+  tight: bool
 }
 
 /// Has [of] take its memory from [arena], which must stay where it is, and refuse the request [refused] and the next.
 export positional fn over(of: &Shortage, arena: &Arenas.Arena, refused: u64) {
   let source = Memory.Source(take = address(take), resize = address(resize), of = address(of), keeps = true)
-  of = Shortage(source = source, arena = address(arena), asked = 0, refused = refused)
+  of = Shortage(source = source, arena = address(arena), asked = 0, refused = refused, tight = false)
 }
 
 /// Returns a copy of [arena]'s source with the given [keeps], [secret] and [stays_from], for tests in modules that are
@@ -45,8 +48,8 @@ fn take(of: &Shortage, bytes: u64) -> ptr {
 }
 
 fn resize(of: &Shortage, at: ptr, had: u64, bytes: u64) -> ptr {
-  // What becomes no longer is never refused.
-  if bytes > had and is_refused(&of) { return null }
+  // What becomes no longer is refused only where the shortage is tight.
+  if (bytes > had or of.tight) and is_refused(&of) { return null }
   return Arenas.resize(of = &Arenas.Arena(of.arena), at = at, had = had, bytes = bytes)
 }
 

@@ -212,7 +212,7 @@ export positional fn inbound(
 }
 
 /// Makes the function with which a program starts, which calls [entry], into [out]. With [exit] 0 it returns to its
-/// caller, as ARM64 does in UEFI and x86-64 nowhere. Else it leaves by [exit], by the convention of Windows if
+/// caller, as an application of UEFI does to the firmware. Else it leaves by [exit], by the convention of Windows if
 /// [windows] and of Linux if not.
 export positional fn start(
   which: Which,
@@ -224,12 +224,12 @@ export positional fn start(
 ) {
   match row(which).chip {
     x64 {
-      if exit == 0 {
-        out.fault = .instruction
-        return
-      }
       let made = stack(Handmade.Code)
-      Thunks.make_start(windows = windows, entry = entry, exit = exit, made = &made, from = &from)
+      if exit == 0 {
+        Thunks.make_start_returning(entry = entry, made = &made, from = &from)
+      } else {
+        Thunks.make_start(windows = windows, entry = entry, exit = exit, made = &made, from = &from)
+      }
       taken(&made, &from, &out)
     }
     arm64 {

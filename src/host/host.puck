@@ -160,7 +160,8 @@ export fn prepare_calls() -> bool {
   let memory = Os.reserve(bytes = Faults.room)
   if memory == null { return false }
   Faults.begin(memory = memory)
-  return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
+  // Where nothing that a program writes runs, the system makes the calls itself, and no code of [Faults] is called.
+  return not Os.runs_code or Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
 /// Opens the code table [name] and the plan that it is of, and reads both into [plan]. A frame program whose stages are
@@ -316,7 +317,8 @@ export fn last_line() -> [u8] {
   return view_from_pointer([u8], last + 8, min(load(u64, last), log_line_most))
 }
 
-fn now_ns() -> u64 { return Os.now_ns() }
+// `host.now()` of the ABI gives bare nanoseconds (`spec/abi.md`).
+fn now_ns() -> u64 { return Os.timer().nanoseconds }
 
 // sym: resolves a symbol from an already loaded library for OS modules.
 fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }

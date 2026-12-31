@@ -9,7 +9,7 @@ import Arenas
 import Consoles
 import Consoling
 import InputLines
-import JsonRooms
+import JsonSupplies
 import Letters
 import LineBooks
 import Os
@@ -178,6 +178,6 @@ positional fn tell_next(c: &Channel, w: &Work) {
 
 positional fn said(c: &Channel, m: &Shell.Shell, answer: Consoling.Answer) -> [u8] {
   if not c.is_json { return Consoling.text_of(&m.room, answer) }
-  let text = JsonRooms.text_of(value = answer, indent = 0, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = answer, indent = 0, more = &m.room) else ""
   return m.room.joined([text, "\n"])
 }

@@ -4,6 +4,7 @@
 raw module Promises
 import Console
 import Disk
+import Durations
 import Environment
 import FileSystem
 import Lists
@@ -362,7 +363,7 @@ fn write_often(given: ptr) -> u32 {
       let _ = atomic_add(u32, address(s.failed), 1)
     }
     // In a page threads take turns, and this one gives the other its own.
-    Time.pause(0)
+    Time.pause(Durations.Duration())
   }
   let _ = FileSystem.close(&f, &why)
   let _ = atomic_add(u32, address(s.going), greatest(u32))
@@ -402,7 +403,7 @@ positional fn try_threads(r: &Run) {
     }
     r.program.arena.reset(mark)
     r.program.room.open(&r.program.arena.source)
-    Time.pause(0)
+    Time.pause(Durations.Duration())
   }
   hold(&r, "two threads write one file, and none of them fails", s.failed == 0)
   if s.missed != 0 { r.why = missed }
@@ -430,7 +431,7 @@ positional fn try_threads(r: &Run) {
 
 fn ring(given: ptr) -> u32 {
   let s = &view_from_pointer(&[Shared], given, 1)[0]
-  Time.pause(100)
+  Time.pause(Durations.milliseconds(100))
   store_release(u32, address(s.going), 0)
   Threads.wake(at = address(s.going), count = 1)
   return 0
@@ -444,7 +445,7 @@ positional fn try_system(r: &Run) {
   let is_filled = Environment.random(one, &r.why) and Environment.random(other, &r.why)
   hold(&r, "chance", is_filled and one != other and any(for k in 290..300 { one[k] != 0 }))
   let from = Time.timer()
-  Time.pause(20)
+  Time.pause(Durations.milliseconds(20))
   let took = Time.timer().since(from)
   hold(&r, "a pause", took.whole_milliseconds() >= 15 and took.whole_seconds() < 5)
   let year = Time.now().utc_date().parts().year

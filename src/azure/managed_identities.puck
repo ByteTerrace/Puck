@@ -25,6 +25,7 @@ import Secrets
 import Surroundings
 import Texts
 import TimeTexts
+import Timers
 import TimesOfDay
 import Trusted
 import Urls
@@ -236,8 +237,8 @@ positional fn send_request(
 }
 
 // Reads a nonnegative whole or plain fractional count of seconds, validating all digits behind any point.
-positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32) -> u64? {
-  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32?) -> u64? {
+  let text = if d.kind(field) == .number then d.digits(field) else (d.text(field) else "")
   let number = Decimals.read(text, 0)
   if number.end == 0 or number.end != length(text) or number.is_negative { return none }
   if let whole = Json.whole(Json.look(text)) {
@@ -319,8 +320,8 @@ example {
 // A Unix second, RFC 3339 timestamp or MSI 2017-09-01 date takes precedence. Fall back to a relative
 // lifetime for an unrecognized date, but never for a number outside the calendar.
 positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Instant? {
-  let field = d.member(0, "expires_on")
-  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  let field: u32? = d.member(0, "expires_on")
+  let text = if d.kind(field) == .number then d.digits(field) else (d.text(field) else "")
   // Json.whole reads a prefix. A year at the front of a date is not a Unix second.
   let number = Decimals.read(text, 0)
   if number.end != 0 and number.end == length(text) {
@@ -421,16 +422,16 @@ positional fn take(
   let d = stack(JsonTrees.Tree)
   let is_read = d.read_from(response.body, &j.room)
   if response.status != u32(HttpMessages.Status.ok) {
-    var code = if is_read then d.text_of("error") else ""
-    var text = if is_read then d.text_of("error_description") else ""
-    if text == "" and is_read { text = d.text_of("message") }
+    var code = if is_read then (d.text_of("error") else "") else ""
+    var text = if is_read then (d.text_of("error_description") else "") else ""
+    if text == "" and is_read { text = d.text_of("message") else "" }
     // Cloud Shell has both one deeper.
-    if code == "" and is_read { code = d.text(d.find(0, "/error/code")) }
-    if text == "" and is_read { text = d.text(d.find(0, "/error/message")) }
+    if code == "" and is_read { code = d.text(d.find(0, "/error/code")) else "" }
+    if text == "" and is_read { text = d.text(d.find(0, "/error/message")) else "" }
     if word != "" and Texts.find(text = text, part = word) != none { text = "" }
     return HttpRequests.fail_with_status(&j, &response, what, code, text)
   }
-  let token = if is_read then d.text_of("access_token") else ""
+  let token = if is_read then (d.text_of("access_token") else "") else ""
   if token == "" { return j.fail(.failed, [what, ": the answer has no token in it"]) }
   let now = j.now()
   let expires = end_of(&d, now) else { return j.fail(.failed, [what, ": the answer has no readable expiry"]) }
@@ -592,11 +593,11 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
   let _ = d.read_from(response.body, &j.room)
   var told = match s.kind {
     system { "" }
-    client { d.text_of("client_id") }
-    object { d.text_of("object_id") }
-    resource { d.text_of("msi_res_id") }
+    client { d.text_of("client_id") else "" }
+    object { d.text_of("object_id") else "" }
+    resource { d.text_of("msi_res_id") else "" }
   }
-  if told == "" and s.kind == .resource { told = d.text_of("mi_res_id") }
+  if told == "" and s.kind == .resource { told = d.text_of("mi_res_id") else "" }
   if Texts.is_same_word(a = told, b = s.id) { return true }
   to = Admissions.Grant()
   return j.fail(
@@ -630,8 +631,8 @@ positional fn by_machine(j: &Jobs.Job, s: &Setup, resource: [u8], is_chained: bo
 // updated. Anything else is the word of a proxy or a router.
 positional fn answers(j: &Jobs.Job, url: [u8]) -> bool {
   let response = stack(HttpRequests.Response)
-  let previous = j.until
-  j.until = sat(Surroundings.now() + u64(j.left(probe_ms)) * Surroundings.millisecond)
+  let previous: Timers.Reading? = j.until
+  j.until = Surroundings.timer().plus(Durations.milliseconds(j.left(probe_ms)))
   let is_answered = send_request(&j, "GET", url, "", [], probe_ms, 1, "", &response)
   j.until = previous
   return is_answered and any(for known in stack([

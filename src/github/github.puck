@@ -19,6 +19,7 @@ import Credentials
 import Http
 import HttpMessages
 import HttpRequests
+import Durations
 import Jobs
 import JsonTrees
 import Lists
@@ -27,6 +28,7 @@ import Sha256
 import Supplies
 import Surroundings
 import Texts
+import Timers
 import Trusted
 import Urls
 
@@ -219,8 +221,8 @@ positional fn post(j: &Jobs.Job, s: Setup, path: [u8], form: &Lists.List(u8), tr
   let response = stack(HttpRequests.Response)
   if not HttpRequests.send(&j, &request, &response) { return false }
   let is_read = to.read_from(response.body, &j.room)
-  let code = if is_read then to.text_of("error") else ""
-  let text = if is_read then to.text_of("error_description") else "that is not the answer of a GitHub"
+  let code = if is_read then (to.text_of("error") else "") else ""
+  let text = if is_read then (to.text_of("error_description") else "") else "that is not the answer of a GitHub"
   if is_read and code == "" and response.status == u32(HttpMessages.Status.ok) { return true }
   let _ = HttpRequests.fail_with_status(&j, &response, name, code, text)
   j.why = why_of(code, j.why)
@@ -242,15 +244,15 @@ positional fn ask(j: &Jobs.Job, s: Setup, form: &Lists.List(u8), tries: u32, to:
   put(&j, &form, "client_id", s.client)
   let d = stack(JsonTrees.Tree)
   if not post(&j, s, "/login/oauth/access_token", &form, tries, &d) { return false }
-  let token = d.text_of("access_token")
-  if token == "" or not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
+  let token = d.text_of("access_token") else ""
+  if token == "" or not Texts.is_same_word(a = d.text_of("token_type") else "", b = "Bearer") {
     return j.fail(.failed, [name, ": it answered without a token"])
   }
   to.value = Secrets.lying(token)
   // An App can have tokens that never end. Then nothing says when, and there is no refresh token.
   let life = d.amount_of("expires_in") else 0
   if life != 0 { to.expires = j.in_seconds(life) }
-  let refresh = d.text_of("refresh_token")
+  let refresh = d.text_of("refresh_token") else ""
   if refresh != "" {
     // Each one does once, so the new one has to be kept before anything else can go wrong.
     let next = stack(Admissions.Grant(value = Secrets.lying(refresh)))
@@ -312,10 +314,14 @@ positional fn sign_in(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool {
   put(&j, &form, "client_id", s.client)
   let d = stack(JsonTrees.Tree)
   if not post(&j, s, "/login/device/code", &form, usual_tries, &d) { return false }
-  let from = Surroundings.now()
-  let code = Secrets.lying(d.text_of("device_code"))
+  let from = Surroundings.timer()
+  let code = Secrets.lying(d.text_of("device_code") else "")
   let seconds = d.amount_of("expires_in") else 0
-  let prompt = stack(Prompt(address = d.text_of("verification_uri"), code = d.text_of("user_code"), seconds = seconds))
+  let prompt = stack(Prompt(
+    address = d.text_of("verification_uri") else "",
+    code = d.text_of("user_code") else "",
+    seconds = seconds,
+  ))
   if not Secrets.is_there(code) or seconds == 0 or not can_show(s.host, prompt.address, prompt.code) {
     return j.fail(.failed, [name, ": it answered without a code that can be shown"])
   }
@@ -324,9 +330,9 @@ positional fn sign_in(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool {
   } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
     return j.fail(.signed_out, [name, ": the program did not show the code"])
   }
-  let until = sat(from + min(seconds, s.patience) * Surroundings.second)
-  let previous = j.until
-  j.until = if previous == 0 then until else min(previous, until)
+  let until = from.plus(Durations.seconds(min(seconds, s.patience)))
+  let previous: Timers.Reading? = j.until
+  j.until = Timers.earlier(previous else until, until)
   let interval = d.amount_of("interval") else 0
   let is_in = poll(&j, s, code, if interval == 0 then usual_interval else interval, &to)
   j.until = previous

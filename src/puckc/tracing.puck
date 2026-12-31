@@ -47,7 +47,7 @@ export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool 
     Shell.warn("no memory for the trace\n")
     return false
   }
-  m.trace = Traces.Trace(book = u64(address(b)))
+  m.trace.book = u64(address(b))
   Traces.joined(m.trace, 0)
   m.traced = whole
   // Every line behind this one begins with a comma, whoever writes it.
@@ -55,19 +55,19 @@ export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool 
   return true
 }
 
-/// Ends the trace of the command [word], and sums it up.
+/// Ends the last phase of the command [word] and its trace, and sums that up.
 export positional fn close(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) {
+  Traces.phase(m.trace, "")
   if m.trace.book == 0 { return }
   let b = &view_from_pointer(&[Traces.Book], ptr(m.trace.book), 1)[0]
   let is_first = CommandLines.given(&typed, CommandLine.opt_trace)
-  Traces.phase(m.trace, "")
   let took = sat(Shell.now() - m.began)
   Traces.end(m.trace, m.began, Traces.Piece(stage = .command, name = m.room.joined(["puckc ", word])))
   Traces.finish(m.trace)
   if is_first { let _ = Os.write(file = b.given, bytes = "]\n") }
   Os.close(file = b.given)
   if is_first { sums(&m, &b, took) }
-  m.trace = Traces.Trace()
+  m.trace.book = 0
 }
 
 positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {

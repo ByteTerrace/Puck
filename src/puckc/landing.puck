@@ -457,6 +457,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     worlds_check { LandingWorlds.checked(&m, &of, &t) }
     web_link { LandingWorlds.web_images(&m, &of, &t) }
     web_compose { LandingWorlds.composed(&m, &of, &t) }
+    web_check { LandingWorlds.page_checked(&m, &of, &t) }
     worlds_8 { LandingWorlds.on_eight_cores(&m, &of, &t) }
     format { formatted(&m, &of, &t) }
     systemtrials { LandingTrials.system_trials(&m, &of, &t) }
@@ -721,6 +722,9 @@ positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
     let words = stack(["check", "--program", word, "--one-way"])
     pool.hand(&m, words, of.in_folder(&m, m.room.joined(["program-", word, ".txt"])), program_cores, none)
   }
+  // The blocks of the programs that the landing before checked too: only these can be held against it.
+  let held = stack(Lists.List(u8))
+  let fresh = stack(Lists.List(u8))
   var number: u32 = 0
   var count: u64 = 0
   for which in Systems.programs {
@@ -728,12 +732,23 @@ positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
     let word = Systems.program_word(which)
     if not pool.until_over(&m, number) { break }
     let log = m.room.joined(["program-", word, ".txt"])
+    let from = apart.count
     judge_check(&m, &of, &t, pool.exit_of(number), log, "", m.room.joined([word, ", "]), kept, &apart)
+    if Shell.is_file(of.in_baseline(&m, log)) {
+      let all: [u8] = apart.used()
+      m.room.push_all(&held, all[from..] else "")
+    } else {
+      m.room.push_all(&fresh, m.room.joined([" ", word]))
+    }
     number = sat(number + 1)
     wrap(count += 1)
   }
   if not pool.finish(&m) { t.tells_bad(&m, ["not every program was checked"]) }
-  hold_apart(&m, &of, &t, kept, apart.used())
+  // All of them are kept, so that the next landing holds the new programs too.
+  t.keeps_file(&m, &of, kept, apart.used())
+  let before: [u8]? = m.read(of.in_baseline(&m, kept))
+  Landings.judge_apart(&m.room, before else "", before != none, held.used(), kept, &t.found)
+  if fresh.count != 0 { t.tells_unheld(&m, ["no check before:", fresh.used()]) }
   t.compared(&m, count)
 }
 

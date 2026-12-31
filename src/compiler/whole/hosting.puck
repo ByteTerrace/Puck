@@ -29,6 +29,7 @@ export enum Way: u8 {
   fault = 1            /// With a fault, which [Ended.text] tells of.
   endless = 2          /// Not by itself: it, or one turn of it, took longer than one may.
   overdue = 3          /// Not by itself: the calls of its [Ended.block] took longer than all of them together may.
+  deep = 4             /// It needed more of a browser's own stack than there is, which no code of the caller's sets.
 }
 
 /// What a call gave. The program around the compiler writes it, so its members and their order are those of
@@ -69,6 +70,8 @@ export struct Host {
   /// `fn(seat: u32, slot: u32, from: ptr, bytes: u64)`, for a host that holds code to the memory that it was given: the
   /// calls of the seat may use these bytes too, until other bytes take the same slot. Null for one that does not.
   lend: ptr = null
+  /// Whether a browser runs the code, as a module of WebAssembly that is not laid by [lay] ([Trapping.lay_page]).
+  in_page: bool = false
 }
 
 foreign puck {

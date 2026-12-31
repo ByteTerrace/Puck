@@ -1,0 +1,108 @@
+/// Where the whole blocks of a loop in lanes leave no turn, the block under a mask is jumped over: it would read and
+/// write nothing, but behind a view that ends where a page does it can take a long time over it. Every length from 0 to
+/// four blocks is held against the same work done one element after the other by a function that calls itself and then
+/// adds, of which no pass makes lanes, for each width. A trial puts what it is given at the end of pages that nothing
+/// lies behind, or at the beginning of pages that nothing lies in front of, so the last element of a view here is the
+/// last one that may be read or written. This module is raw since a property gives views to read alone.
+// puckc check --passes
+// puckc ask LanesEndWithNothingLeft.total --code --isa upper prints 1 time "and {..}, 7"
+// puckc ask LanesEndWithNothingLeft.set_bytes --code --isa upper prints 1 time "and {..}, 63"
+// puckc ask LanesEndWithNothingLeft.raise_words --code --isa upper prints 1 time "and {..}, 15"
+// puckc ask LanesEndWithNothingLeft.total_of_64 --code --isa upper prints "vmovdqu64 zmm"
+// puckc ask LanesEndWithNothingLeft.total_of_64 --code --isa upper lacks "kmovq"
+// puckc ask LanesEndWithNothingLeft.total_of_65 --code --isa upper prints "kmovq"
+// puckc ask LanesEndWithNothingLeft.total_of_65 --code --isa upper lacks "and {..}, 7"
+raw module LanesEndWithNothingLeft
+import Views
+
+// The most elements that are four blocks: 64 lanes of one byte each in a block.
+const most: u32 = 256
+
+/// Loads alone, of a number of elements that nobody knows, and of one that is and one that is not a multiple of the
+/// lanes.
+export fn total(v: [u64]) -> u64 {
+  var all: u64 = 0
+  for x in v { all = wrap(all + x) }
+  return all
+}
+export fn total_of_64(v: [u64; 64]) -> u64 {
+  var all: u64 = 0
+  for x in v { all = wrap(all + x) }
+  return all
+}
+export fn total_of_65(v: [u64; 65]) -> u64 {
+  var all: u64 = 0
+  for x in v { all = wrap(all + x) }
+  return all
+}
+
+/// Stores alone, of one byte, and a load and a store in one turn, of four.
+export fn set_bytes(to: &[u8], x: u8) { for i in 0..length(to) { to[i] = x } }
+export fn raise_words(to: &[u32], x: u32) { for i in 0..length(to) { to[i] = wrap(to[i] + x) } }
+
+fn sum_of(v: [T]) -> T where T in unsigned {
+  var all: T = 0
+  for x in v { all = wrap(all + x) }
+  return all
+}
+
+// Stores alone.
+fn set_all(to: &[T], x: T) where T in unsigned { for i in 0..length(to) { to[i] = x } }
+
+// A load and a store in one turn.
+fn raise(to: &[T], x: T) where T in unsigned { for i in 0..length(to) { to[i] = wrap(to[i] + x) } }
+
+fn summed(v: [T]) -> T depth most + 1 where T in unsigned {
+  let x = v[0] else { return 0 }
+  let rest = summed(v = v[1..])
+  return wrap(rest + x)
+}
+
+fn is_raised(now: [T], was: [T], x: T) -> bool depth most + 1 where T in unsigned {
+  let one = now[0] else { return true }
+  let before = was[0] else { return false }
+  let rest = is_raised(now = now[1..], was = was[1..] else [], x = x)
+  return rest and one == wrap(before + x)
+}
+
+fn is_set(now: [T], x: T) -> bool depth most + 1 where T in unsigned {
+  let one = now[0] else { return true }
+  let rest = is_set(now = now[1..], x = x)
+  return rest and one == x
+}
+
+// The last [n] elements of [v], or its first ones.
+fn part_of(v: [T], n: u32 in 0..=most, ends: bool) -> &[T] where T in unsigned where length(result) == n {
+  let from = if ends then sat(length(v) - n) else 0
+  return view_from_pointer(&[T], address(v) + from * size(T), n)
+}
+
+// Loads.
+property(v: [T; most], ends: bool) {
+  for n in 0..=4 * 64 / size(T) {
+    let own = part_of(v = v, n = min(n, most), ends = ends)
+    sum_of(v = own) == summed(v = own)
+  }
+}
+
+// Loads and stores in the same turns. What was there stays in `room`, and goes back for the next length.
+property(v: [T; most], ends: bool, x: T) {
+  let room = stack([T; most])
+  for n in 0..=4 * 64 / size(T) {
+    let own = part_of(v = v, n = min(n, most), ends = ends)
+    let was = &room[0..min(n, most)]
+    Views.copy_items(to = was, from = own)
+    raise(to = &own, x = x)
+    is_raised(now = own, was = was, x = x)
+    Views.copy_items(to = own, from = was)
+  }
+}
+
+// Stores.
+property(v: [T; most], ends: bool, x: T) {
+  for n in 0..=4 * 64 / size(T) {
+    let own = part_of(v = v, n = min(n, most), ends = ends)
+    set_all(to = &own, x = x)
+    is_set(now = own, x = x)
+  }
+}

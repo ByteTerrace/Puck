@@ -12,6 +12,7 @@ import Bytes
 import Os
 import Sha1
 import Sockets
+import Timers
 import Views
 
 /// What became of a handshake.
@@ -138,7 +139,7 @@ positional fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
 }
 
 // Has more come into the room, or returns false.
-positional fn more(t: &Tls, until: u64) -> bool {
+positional fn more(t: &Tls, until: Timers.Reading) -> bool {
   let filled = t.filled
   if filled >= room_bytes { return false }
   let got = Sockets.receive(
@@ -159,7 +160,7 @@ positional fn leave(t: &Tls, count: u64) {
 }
 
 // Goes through a handshake, or answers a message that comes behind one.
-positional fn shake(t: &Tls, host: [u8], until: u64) -> u32 {
+positional fn shake(t: &Tls, host: [u8], until: Timers.Reading) -> u32 {
   let steps = security(name = "InitializeSecurityContextW")
   let frees = security(name = "FreeContextBuffer")
   if steps == null or frees == null { return no_package }
@@ -227,7 +228,7 @@ struct Wants {
   parameters: ptr
 }
 
-positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
+positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
   let acquires = security(name = "AcquireCredentialsHandleW")
   let asks_context = security(name = "QueryContextAttributesW")
   if acquires == null or asks_context == null { return .missing }
@@ -291,7 +292,7 @@ positional fn has_pin_windows(t: &Tls, asks_context: ptr, pin: [u8]) -> bool {
   return own[..] == pin
 }
 
-positional fn send_windows(t: &Tls, bytes: [u8], until: u64) -> bool {
+positional fn send_windows(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
   let seals = security(name = "EncryptMessage")
   if seals == null { return false }
   let out = t.came + room_bytes
@@ -317,7 +318,7 @@ positional fn send_windows(t: &Tls, bytes: [u8], until: u64) -> bool {
   return true
 }
 
-positional fn receive_windows(t: &Tls, to: &[u8], until: u64) -> u64? {
+positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64? {
   let opens = security(name = "DecryptMessage")
   if opens == null { return none }
   while true unbounded {
@@ -398,7 +399,7 @@ const turns_most = 1000
 const verdicts_most = 1000
 
 // Waits for what the link wants, or returns false for an end or a fault.
-positional fn waits(t: &Tls, result: i32, until: u64) -> bool {
+positional fn waits(t: &Tls, result: i32, until: Timers.Reading) -> bool {
   let tells = ssl(name = "SSL_get_error")
   if tells == null { return false }
   let why = error_of(at = tells, link = t.link, result = result)
@@ -406,7 +407,7 @@ positional fn waits(t: &Tls, result: i32, until: u64) -> bool {
   return (why == 2 or why == 3) and Sockets.ready(s = t.socket, sends = why == 3, until = until)
 }
 
-positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
+positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
   let methods = ssl(name = "TLS_client_method")
   let makes = ssl(name = "SSL_CTX_new")
   let paths = ssl(name = "SSL_CTX_set_default_verify_paths")
@@ -504,12 +505,12 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
   return if is_done and own[0..Sha1.digest_bytes] == pin then .fine else .other_pin
 }
 
-positional fn send_linux(t: &Tls, bytes: [u8], until: u64) -> bool {
+positional fn send_linux(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
   let writes = ssl(name = "SSL_write")
   if writes == null { return false }
   var rest = bytes
   while length(rest) > 0 unbounded {
-    if Os.now_ns() >= until { return false }
+    if not Os.timer().is_before(until) { return false }
     let done = move_bytes(
       at = writes,
       link = t.link,
@@ -525,10 +526,10 @@ positional fn send_linux(t: &Tls, bytes: [u8], until: u64) -> bool {
   return true
 }
 
-positional fn receive_linux(t: &Tls, to: &[u8], until: u64) -> u64? {
+positional fn receive_linux(t: &Tls, to: &[u8], until: Timers.Reading) -> u64? {
   let reads = ssl(name = "SSL_read")
   if reads == null or length(to) == 0 { return none }
-  while Os.now_ns() < until unbounded {
+  while Os.timer().is_before(until) unbounded {
     if t.is_over { return 0 }
     let got = move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), record_most)))
     if got > 0 { return min(u64(got), length(to)) }
@@ -541,7 +542,7 @@ positional fn receive_linux(t: &Tls, to: &[u8], until: u64) -> u64? {
 
 /// Begins TLS with [host] over [socket]. With a [pin], the 20 bytes of the SHA-1 thumbprint, the certificate has to be
 /// that one, and no authority is asked. [close] it in any case.
-export fn open(t: &Tls, socket: u64, host: [u8], pin: [u8], until: u64) -> Met {
+export fn open(t: &Tls, socket: u64, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
   t = Tls()
   t.socket = socket
   if length(pin) != 0 and length(pin) != Sha1.digest_bytes { return .other_pin }
@@ -555,13 +556,13 @@ export fn open(t: &Tls, socket: u64, host: [u8], pin: [u8], until: u64) -> Met {
 }
 
 /// Sends all of [bytes].
-export fn send(t: &Tls, bytes: [u8], until: u64) -> bool {
+export fn send(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
   return if Os.system == "win" then send_windows(&t, bytes, until) else send_linux(&t, bytes, until)
 }
 
 /// Receives what has come into [to], as [Sockets.receive] does. An end without the word that TLS has for it is a
 /// connection that broke, so nobody can cut an answer short unseen.
-export fn receive(t: &Tls, to: &[u8], until: u64) -> u64? {
+export fn receive(t: &Tls, to: &[u8], until: Timers.Reading) -> u64? {
   if Os.system == "win" { return receive_windows(&t, &to, until) }
   return receive_linux(&t, &to, until)
 }

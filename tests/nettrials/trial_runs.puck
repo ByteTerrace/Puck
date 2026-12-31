@@ -192,7 +192,7 @@ export positional fn step(r: &Run, j: &Jobs.Job, seconds: u32) {
 export positional fn write(r: &Run, name: [u8], text: [u8]) -> [u8] {
   let j = &side(&r)[0]
   let path = j.room.joined([r.folder, "/", name])
-  if not Surroundings.keep_file(j.room.joined([path, "\0"]), text) {
+  if not Surroundings.keep_file(j.room.joined([path, "\0"]), text, .visible) {
     hold(&r, name, false, "the file cannot be written")
   }
   return path

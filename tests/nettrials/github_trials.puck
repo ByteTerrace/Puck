@@ -1,6 +1,7 @@
 /// The trials of `src/github` against the [GitHubStand].
 raw module GitHubTrials
 import Credentials
+import Durations
 import GitHub
 import GitHubStand
 import Http
@@ -116,9 +117,9 @@ positional fn mistakes(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.teach(&r, "github address", "https://github.com.example/login/device")
   TrialRuns.fails(&r, &j, "a code for a page elsewhere", uses_git(&r, &j, &who), .failed, "can be shown")
   TrialRuns.teach(&r, "github address", "")
-  j.limit(1)
+  j.limit(Durations.seconds(1))
   TrialRuns.fails(&r, &j, "nobody types the code in time", uses_git(&r, &j, &who), .late, "nobody typed")
-  j.limit(0)
+  j.limit(none)
   let hidden = stack(options_for(&r))
   hidden.shows_code = u64(address(show_nothing))
   let is_shown = GitHub.device_code(&j, &who, GitHubStand.client, &hidden) and uses_git(&r, &j, &who)

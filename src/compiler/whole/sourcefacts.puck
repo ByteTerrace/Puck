@@ -16,6 +16,7 @@ import Interners
 import Leads
 import Lists
 import Pens
+import Relied
 import Supplies
 import Texts
 
@@ -155,6 +156,13 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     if sort == 1 { continue }
     room.push(&heads, front)
     room.push_all(&heads, text)
+  }
+  // What is written for a module that asks for JSON calls a module that it does not name itself. Json asks for none.
+  if not any(for page in pages.used() where page.name == "Json") {
+    for both in 0..2 {
+      let to = if both == 0 then &names else &tests
+      if any(for face in Relied.json_faces where to.find(face) != none) { put_name(&room, &to, Relied.json_codecs) }
+    }
   }
   return Facts(
     pages = pages.used(),

@@ -4,6 +4,7 @@ balance tick 36000 holds 9df214aab16a1fefddeba7bd374882f3
 boats tick 36000 holds fac67f3e7c9cbdd41294fc9c4b4e6cc8
 cellar tick 11653 holds 058e5b3718cdabc7b0ecd23729a7070d over 8 worlds
 cells tick 36000 holds 0eae6642127fb62f71cb6a6aa298802f
+clearing tick 36000 holds aa90021feb4680d8a958741df5e657fb
 court tick 36000 holds 48dc4a566bfdcd42defc36bc69cc464e
 east tick 36000 holds 203fe19e46d72cd122e15c3109b50838
 fell tick 12000 holds 24920a69a959df3efa6e876cb8e4a4bf
@@ -20,6 +21,7 @@ rustler tick 1200 holds d4b11c056e95ad3f6304897d3856603f
 scales tick 6000 holds c30cb6a2450a0e050d542093aca5269f
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds dbafbcd6d1d91ff560f3b4795ea2f3d6
+snowglobe tick 36000 holds 50c9a937dfc588992019dc5d1ff5cd63
 stroll tick 36000 holds cdaa713fdfd96a28c34e2e61b8981237
 tide tick 18000 holds ef735f3621cac45a0412a7b3ee525f1a
 twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81

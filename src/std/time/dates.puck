@@ -168,6 +168,12 @@ example {
 /// Whether [date] comes before [other].
 export positional fn is_before(date: Date, other: Date) -> bool { return date.number < other.number }
 
+/// Returns the earlier of [a] and [b].
+export positional fn earlier(a: Date, b: Date) -> Date { return if is_before(b, a) then b else a }
+
+/// Returns the later of [a] and [b].
+export positional fn later(a: Date, b: Date) -> Date { return if is_before(a, b) then b else a }
+
 /// Adds [days] calendar days to [date], going back for a negative count. Returns `none` outside years 1 to 9999. For 24
 /// hours of elapsed time use [Durations.hours] with an [Instants.Instant]. A change of clocks can make a local day
 /// longer or shorter.
@@ -187,6 +193,15 @@ export positional fn plus_months(date: Date, months: i32) -> Date? {
   return date(year = year, month = month, day = min(p.day, days_in(year, month)))
 }
 
+/// Adds [years] calendar years to [date], going back for a negative count. Returns `none` outside years 1 to 9999. The
+/// month and the day stay, but for February 29, which is February 28 in a year without one. Any count is taken, where
+/// twelve times as many months need not fit [plus_months].
+export positional fn plus_years(date: Date, years: i32) -> Date? {
+  let p = parts(date)
+  let year: u32 in 1..=9999 = i64(p.year) + years else { return none }
+  return date(year = year, month = p.month, day = min(p.day, days_in(year, p.month)))
+}
+
 /// Counts calendar days from [earlier] to [date]. Equal dates give zero and a date before [earlier] gives a negative
 /// count.
 export positional fn days_since(date: Date, earlier: Date) -> i32 { return i32(date.number) - i32(earlier.number) }
@@ -196,6 +211,25 @@ property(from: u32 in 1..=last_number, to: u32 in 1..=last_number) {
   let b = nth(to)
   plus_days(a, days_since(b, a)) == b
   is_before(a, b) == (days_since(b, a) > 0)
+  earlier(a, b) == nth(min(from, to)) and later(a, b) == nth(max(from, to))
+}
+
+// A year is twelve months, wherever twelve times the count is a count of months.
+property(number: u32 in 1..=last_number, years: i32 in -10000..=10000) {
+  plus_years(nth(number), years) == plus_months(nth(number), years * 12)
+}
+
+example {
+  let leap = date(year = 2028, month = 2, day = 29) else { return false }
+  plus_years(leap, 1) == date(year = 2029, month = 2, day = 28)
+      and plus_years(leap, 4) == date(year = 2032, month = 2, day = 29)
+  plus_years(leap, -28) == date(year = 2000, month = 2, day = 29)
+      and plus_years(leap, -128) == date(year = 1900, month = 2, day = 28)
+  plus_years(first, 9998) == date(year = 9999, month = 1, day = 1) and plus_years(first, 9999) == none
+  plus_years(last, -9998) == date(year = 1, month = 12, day = 31) and plus_years(last, -9999) == none
+  plus_years(first, -1) == none and plus_years(last, 1) == none and plus_years(first, 0) == first
+  plus_years(first, greatest(i32)) == none and plus_years(last, least(i32)) == none
+  earlier(first, last) == first and later(first, last) == last and earlier(last, last) == last
 }
 
 example {

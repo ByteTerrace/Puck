@@ -35,6 +35,7 @@
 /// has written what it has not. Who has to know keeps a digest in the file.
 module FileSystem
 import Disk
+import Durations
 import Lists
 import Paths
 import Services
@@ -42,6 +43,7 @@ import Startup
 import Supplies
 import SystemErrors
 import Texts
+import Time
 import Views
 
 /// What has to be so when a write returns.
@@ -475,7 +477,7 @@ positional fn put_at(file: u64, at: u64, bytes: [u8], path: [u8], why: &SystemEr
 
 // How long a move waits for who holds the file: half a second.
 const waits: u32 = 50
-const pause: u32 = 10
+const pause: Durations.Duration = Durations.milliseconds(10)
 
 // Gives what lies at [from] the name [to], and waits for who holds one of them.
 positional fn placed(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &SystemErrors.Failure) -> bool {
@@ -486,7 +488,7 @@ positional fn placed(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &Syste
     if done.value != 0 or nth == waits { break }
     if is_broken_off(done.code) { continue }
     if kind_from(done.code) != .held { break }
-    Startup.pause(milliseconds = pause)
+    Time.pause(pause)
   }
   let _ = refused(&why, done.code, to)
   // A disk that fails, or one whose server does not answer, may have done it.
@@ -659,7 +661,7 @@ export positional fn open(f: &File, path: [u8], use: Services.Use, why: &SystemE
 export positional fn lock(f: &File, path: [u8], milliseconds: u32, why: &SystemErrors.Failure) -> bool {
   f = File()
   if not may_name(path, &why) { return false }
-  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  let until = Time.timer().plus(Durations.milliseconds(milliseconds))
   while true unbounded {
     let there = look(path, false)
     if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
@@ -669,8 +671,8 @@ export positional fn lock(f: &File, path: [u8], milliseconds: u32, why: &SystemE
       return true
     }
     if is_broken_off(own.code) { continue }
-    if kind_from(own.code) != .held or Startup.now() >= until { return refused(&why, own.code, path) }
-    Startup.pause(milliseconds = pause)
+    if kind_from(own.code) != .held or not Time.timer().is_before(until) { return refused(&why, own.code, path) }
+    Time.pause(pause)
   }
   return false
 }

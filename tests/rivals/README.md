@@ -21,8 +21,9 @@ The same work on what every runtime has: a program in [Puck](puck/rivals.puck), 
   digest must be equal across the three for every row: a row whose digests differ compares nothing and is a failure.
   Inputs are made outside the timed part; the timed part repeats until at least 0.2 s, and the program reports the least
   and the median of at least 7 repeats.
-- One process, one thread. The README gives the command that pins it (`taskset -c <core>`), and says that the core, its
-  clock and the versions of the three go beside every number, and that only what ran on the same core is compared.
+- One process, and one thread that does the work. The README gives the command that pins it (`taskset -c <core>`), and says
+  that the core, its clock and the versions of the three go beside every number, and that only what ran on the same core is
+  compared. C# with the JIT gets a second core for the thread that compiles, and for nothing else.
 
 Where a call of C#'s library is, or is believed to be, native code underneath, C# has a second row with the algorithm
 written in C#, so that compiler stands beside compiler.
@@ -110,7 +111,7 @@ To check the Puck program without linking it, on Windows, in a shell that expand
 Every program takes `--quick`, which runs each operation once, for the digests alone, and `--only <start of a name>`.
 The rows of 64 MiB take several times that in memory.
 
-Pin the whole process to one fast core, and leave the other thread of that core and the machine idle. On the Steam
+Pin Puck, C++ and Native AOT to one fast core, and leave the other thread of that core and the machine idle. On the Steam
 Machine `taskset -c 4` is a Zen 4 core and not a Zen 4c one; on the Deck all cores are alike, here core 2
 ([the machines](../../src/puckc/README.md#the-machines-that-measure)).
 
@@ -120,13 +121,32 @@ Steam Machine:
 
     taskset -c 4 out/rivals/puck-zen4 > out/rivals/puck.txt
     taskset -c 4 out/rivals/rivals-cpp > out/rivals/cpp.txt
-    taskset -c 4 dotnet out/rivals/dotnet/bin/rivals/release/rivals.dll > out/rivals/csharp.txt
     taskset -c 4 out/rivals/aot/publish/rivals/release_linux-x64/rivals > out/rivals/aot.txt
 
 Deck:
 
     taskset -c 2 out/rivals/puck-zen2 > out/rivals/puck.txt
-    taskset -c 2 dotnet out/rivals/dotnet/bin/rivals/release/rivals.dll > out/rivals/csharp.txt
+
+C# with the JIT compiles on a thread of its own while the row runs. On one core the two share it, and a row is then
+timed in code that should have been replaced: on the Deck `map_miss` 512 took 23.6 ns on one core and 2.82 with a second
+one, `big_product` 4096bit 55826 and 6424. So that program gets two cores, and once it runs, its first thread, which
+does the rows, is pinned to the first of them. On the Deck, in bash:
+
+    export DOTNET_TC_BackgroundWorkerTimeoutMs=927C0
+    taskset -c 2,4 dotnet out/rivals/dotnet/bin/rivals/release/rivals.dll > out/rivals/csharp.txt &
+    sleep 3; taskset -cp 2 $!
+    grep Cpus_allowed_list /proc/$!/task/*/status
+
+- The three seconds are needed. A thread gets the cores of the one that makes it, so if the first is pinned at once, the
+  one that compiles is on its core too, and `map_miss` 512 is back at 23 ns.
+- The variable is hexadecimal, ten minutes. Without it the runtime ends the idle thread that compiles and later makes a
+  new one, on the core of the row. With it that thread is the same for the whole run.
+- The last line has to show `2` for the first thread and `2,4` for the one whose `comm` is `.NET Tiered JIT`. Look again
+  near the end of the run.
+- While it runs, read each second how busy the two cores and their other threads are (`cpu2` to `cpu5` in `/proc/stat`)
+  and the clock of both. The first core is busy all the time, the second for some hundredths, and the other threads idle.
+
+On another machine take its fast core and one more whose other thread is idle too, on the Steam Machine 4 and a second one.
 
 Then hold the digests together, on the Deck without the two files that are not there. This prints nothing if they agree,
 and else each row with every digest that it has:
@@ -141,6 +161,9 @@ Beside every number go the core, its clock while it ran
 Only what ran on the same core is compared.
 
 ## Results
+
+The columns of C# JIT below come from runs on one core, which the JIT shared with the row, and so do the numbers `Puck : C#`.
+They do not hold until they are taken again as [above](#run).
 
 Three whole runs of each program in turn, one process at a time. Each cell has the least and the median nanoseconds for
 each operation, and how much the greatest of the three medians is above the least one, in percent. The least is that of

@@ -34,7 +34,7 @@
 ///
 /// Refresh views after growth. An arena retains moved storage until reset or close, but it no longer tracks the
 /// collection. A heap can free it immediately. Discard old views after [free_block] or [shrink_block], regardless of
-/// source.
+/// source: [shrink_block] answers with the block to use from then on, also where it could not make it smaller.
 ///
 /// Growth can fail for lack of memory or because a view cannot exceed 4,294,967,295 bytes ([Views.most]). Failure
 /// preserves the contents, though an index may already have grown or acquired a seed. Use these functions in nodes and
@@ -157,18 +157,36 @@ export fn free_block(block: &[T], from: &Memory.Source) where T in zeroed {
   if length(block) != 0 { let _ = resize([T; 0], &from, block) }
 }
 
-/// Returns at most the first [count] elements of [block], even if the source cannot reclaim the suffix. Pass the whole
-/// `alloc` allocation and its original source [from]. A count at least as large as the length returns the original
-/// block. After shortening, use only the returned view. An arena can reclaim only its tail. A reserve can reclaim the
-/// tail of each large block.
+/// What [shrink_block] did to a block.
+export enum Shrinking {
+  smaller   /// It has the count that was asked for.
+  unchanged  /// The count was not below its length, so there was nothing to do.
+  refused   /// The source could not make it smaller, and it is as it was.
+}
+
+/// A block behind [shrink_block], and what was done to it.
+export struct Shrunk {
+  /// The block from here on, whatever was done: use and free this view, and no other.
+  block: &[T]
+  how: Shrinking
+} where T in zeroed
+
+/// Shortens [block] to its first [count] elements. Pass the whole `alloc` allocation and its original source [from].
+/// The answer says which of three happened ([Shrinking]) and has the block, which is all that there is of it from then
+/// on: [count] elements where it is [Shrinking.smaller], and else as long as it was.
 ///
-/// For a heap allocation larger than [Heaps.largest] that must shrink to a nonzero size at or below that threshold, use
-/// `resize` directly and handle failure. If resizing fails here, the result is a shorter view of the original
-/// allocation. The heap needs the actual allocation size to free or resize it, and this function does not tell you
-/// which size to use.
-export fn shrink_block(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
-  if count >= length(block) { return block }
-  return resize([T; count], &from, block) else block[0..count]
+///     let shrunk = Growable.shrink_block(block = all, count = used, from = &heap.source)
+///     if shrunk.how == .refused { ... }      // All of `shrunk.block` is still held.
+///     Growable.free_block(block = shrunk.block, from = &heap.source)
+///
+/// A heap refuses where a block of more than [Heaps.largest] bytes shrinks to that or less, not to zero, and there is
+/// no memory for the smaller one. [Shrinking.smaller] says what the block holds, not what memory came back: an arena
+/// gets back only its tail, a reserve the tail of each large block, and a heap that finds no smaller place keeps the
+/// block where it is. It takes the time of one `resize`, which can copy [count] elements, and nothing waits.
+export fn shrink_block(block: &[T], count: u64, from: &Memory.Source) -> Shrunk(T) where T in zeroed {
+  if count >= length(block) { return Shrunk(block = block, how = .unchanged) }
+  let shorter = resize([T; count], &from, block) else { return Shrunk(block = block, how = .refused) }
+  return Shrunk(block = shorter, how = .smaller)
 }
 
 example {
@@ -176,10 +194,26 @@ example {
   arena.over(stack([u8; 256]))
   let all: &[u32] = alloc([u32; 32], &arena.source) else { return }
   all[4] = 9
-  let first = shrink_block(block = all, count = 5, from = &arena.source)
-  length(first) == 5
-  first[4] == 9
+  let same = shrink_block(block = all, count = 40, from = &arena.source)
+  same.how == .unchanged and length(same.block) == 32 and arena.in_use() == 128
+  let first = shrink_block(block = same.block, count = 5, from = &arena.source)
+  first.how == .smaller and length(first.block) == 5
+  first.block[4] == 9
   arena.in_use() == 20
+}
+
+// A source that cannot make the block smaller says so, and the block is whole.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let short = stack(Shortages.Shortage)
+  Shortages.over(&short, &arena, 2)
+  short.tight = true
+  let all: &[u32] = alloc([u32; 32], &short.source) else { return }
+  all[4] = 9
+  let shrunk = shrink_block(block = all, count = 5, from = &short.source)
+  shrunk.how == .refused
+  length(shrunk.block) == 32 and shrunk.block[4] == 9 and arena.in_use() == 128
 }
 
 /// Returns list storage to its original source [from] and resets length and capacity to zero. Free arena lists in

@@ -15,7 +15,7 @@ import Consoles
 import Consoling
 import InputLines
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonRpc
 import Letters
 import LineBooks
@@ -265,11 +265,11 @@ positional fn id_of(c: &Call) -> [u8] { return c.id[0..c.id_bytes] }
 struct Refusal { status: Consoles.Status why: [u8] }
 
 positional fn refuse(m: &Shell.Shell, of: Mcp.Message, why: [u8]) {
-  tell(&m, of, json(&m, Refusal(status = .refused, why = JsonRooms.as_text(why, &m.room))), true)
+  tell(&m, of, json(&m, Refusal(status = .refused, why = JsonSupplies.as_text(why, &m.room))), true)
 }
 
 positional fn json(m: &Shell.Shell, of: Refusal) -> [u8] {
-  return JsonRooms.text_of(value = of, indent = 0, more = &m.room) else "{}"
+  return JsonSupplies.text_of(value = of, indent = 0, more = &m.room) else "{}"
 }
 
 positional fn tell(m: &Shell.Shell, of: Mcp.Message, value: [u8], is_error: bool) {
@@ -385,7 +385,7 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
         Listed(
           run = number,
           is_own = any(for k in 0..runs_most { w.runs[k].is_there and w.runs[k].number == number }),
-          store = JsonRooms.as_text(root.text, &m.room),
+          store = JsonSupplies.as_text(root.text, &m.room),
           worlds = worlds.used(),
           operations = Consoling.operations(&m, &p),
         ),
@@ -396,7 +396,7 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
         Listed(
           run = p.node.process,
           is_own = false,
-          store = JsonRooms.as_text(root.text, &m.room),
+          store = JsonSupplies.as_text(root.text, &m.room),
           why = Nodes.why_not(&m.room, p.node.speaks),
         ),
       )
@@ -411,7 +411,7 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
     m.room.push(&starting, Consoling.Before(operation = m.room.hex(one.id), is_over = false, seconds = age))
   }
   let all = All(runs = runs.used(), starting = starting.used(), commands = McpCommands.open(&w.commands, &m))
-  return JsonRooms.text_of(value = all, indent = 0, more = &m.room) else "{}"
+  return JsonSupplies.text_of(value = all, indent = 0, more = &m.room) else "{}"
 }
 
 // Finds the run [number]. Returns the address of its [Consoling.Place], or null once [why] says why there is
@@ -518,7 +518,7 @@ positional fn answer(m: &Shell.Shell, c: &Call, of: Consoling.Answer) {
     all.seconds = sat(Os.now_ns() - c.began) / second
     all.next = "call `wait` with this operation; do not send the lines again"
   }
-  let value = JsonRooms.text_of(value = all, indent = 0, more = &m.room) else "{}"
+  let value = JsonSupplies.text_of(value = all, indent = 0, more = &m.room) else "{}"
   // A script that ran is an answer, whatever its lines came to.
   let is_error = (of.status == .refused or of.status == .unknown)
       and not any(for one in of.lines { one.status == .completed })
@@ -843,7 +843,7 @@ positional fn look_after(m: &Shell.Shell, w: &Work) -> bool {
   for k in 0..runs_most {
     let r = &w.runs[k]
     if r.is_there and r.asked_to_end != 0 and not is_over(&r) and now - min(r.asked_to_end, now) > end_patience {
-      Os.end_process(process = atomic_add(u32, address(r.process), 0))
+      Os.end_started(started = address(r.process))
     }
   }
   for k in 0..calls_most {
@@ -900,7 +900,7 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
     all.status = .refused
     all.why = "the worlds did not start"
     let log = m.read(r.log_path) else ""
-    all.log = JsonRooms.as_text(log[sat(length(log) - 4000)..], &m.room)
+    all.log = JsonSupplies.as_text(log[sat(length(log) - 4000)..], &m.room)
   } else if is_ready(&m, &r) {
     all.status = .completed
     all.run = r.number
@@ -933,7 +933,7 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
     all.seconds = sat(Os.now_ns() - r.began) / second
     all.next = "call `wait` with this operation; do not start it again"
   }
-  let value = JsonRooms.text_of(value = all, indent = 0, more = &m.room) else "{}"
+  let value = JsonSupplies.text_of(value = all, indent = 0, more = &m.room) else "{}"
   tell(&m, message_of(&c), value, all.status == .refused)
   c = Call()
   if all.status == .refused and is_over(&r) { forget(&m, &r) }
@@ -952,11 +952,18 @@ positional fn look_at_stop(m: &Shell.Shell, w: &Work, c: &Call) {
     all.code = r.code
     forget(&m, &r)
   }
-  tell(&m, message_of(&c), JsonRooms.text_of(value = all, indent = 0, more = &m.room) else "{}", false)
+  tell(&m, message_of(&c), JsonSupplies.text_of(value = all, indent = 0, more = &m.room) else "{}", false)
   c = Call()
 }
 
 // ---- The end
+
+// Waits for the end of [r], but not after the clock has [until].
+positional fn wait_until(r: &Run, until: u64) {
+  while not is_over(&r) and Os.now_ns() < until unbounded {
+    let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = second / 10)
+  }
+}
 
 positional fn end_all(m: &Shell.Shell, w: &Work) {
   for k in 0..runs_most { if w.runs[k].is_there { end_run(&w.runs[k]) } }
@@ -965,10 +972,13 @@ positional fn end_all(m: &Shell.Shell, w: &Work) {
   for k in 0..runs_most {
     let r = &w.runs[k]
     if not r.is_there { continue }
-    while not is_over(&r) and Os.now_ns() < until unbounded {
-      let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = second / 10)
+    wait_until(&r, until)
+    if not is_over(&r) {
+      // The thread that starts it ends it if there is no process yet, so this program must not be gone before that.
+      Os.end_started(started = address(r.process))
+      wait_until(&r, sat(Os.now_ns() + end_patience))
     }
-    if is_over(&r) { forget(&m, &r) } else { Os.end_process(process = atomic_add(u32, address(r.process), 0)) }
+    if is_over(&r) { forget(&m, &r) }
   }
   if w.lock != 0 { Os.close(file = w.lock) }
   let _ = m.remove_all(w.folder)

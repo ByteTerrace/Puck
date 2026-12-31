@@ -1,0 +1,185 @@
+// puckc check --arm64 prints "All checks passed"
+
+/// Vectors whose slots lie far up the frame and off a multiple of 16 are stored at an address that is worked out from
+/// an index. ARM64 reaches such a slot by an address of its own, which the address of the store has to outlast.
+module FarSlot
+
+// The words are held from the first of these lines to the last: more than registers hold, so that the slots of an odd
+// number of them stand below those of the vectors.
+export fn carry(out: &[u32], words: &[u64], from: [u32], at: u64 in 0..=64) -> u64 where length(from) >= 160
+    and length(out) >= 416
+    and length(words) >= 26 {
+  let g0 = words[0]
+  words[0] = 0
+  let g1 = words[1]
+  words[1] = 0
+  let g2 = words[2]
+  words[2] = 0
+  let g3 = words[3]
+  words[3] = 0
+  let g4 = words[4]
+  words[4] = 0
+  let g5 = words[5]
+  words[5] = 0
+  let g6 = words[6]
+  words[6] = 0
+  let g7 = words[7]
+  words[7] = 0
+  let g8 = words[8]
+  words[8] = 0
+  let g9 = words[9]
+  words[9] = 0
+  let g10 = words[10]
+  words[10] = 0
+  let g11 = words[11]
+  words[11] = 0
+  let g12 = words[12]
+  words[12] = 0
+  let g13 = words[13]
+  words[13] = 0
+  let g14 = words[14]
+  words[14] = 0
+  let g15 = words[15]
+  words[15] = 0
+  let g16 = words[16]
+  words[16] = 0
+  let g17 = words[17]
+  words[17] = 0
+  let g18 = words[18]
+  words[18] = 0
+  let g19 = words[19]
+  words[19] = 0
+  let g20 = words[20]
+  words[20] = 0
+  let g21 = words[21]
+  words[21] = 0
+  let g22 = words[22]
+  words[22] = 0
+  let g23 = words[23]
+  words[23] = 0
+  let g24 = words[24]
+  words[24] = 0
+  let g25 = words[25]
+  words[25] = 0
+  let v0 = load(u32x4, from[0..][0..4])
+  let v1 = load(u32x4, from[4..][0..4])
+  let v2 = load(u32x4, from[8..][0..4])
+  let v3 = load(u32x4, from[12..][0..4])
+  let v4 = load(u32x4, from[16..][0..4])
+  let v5 = load(u32x4, from[20..][0..4])
+  let v6 = load(u32x4, from[24..][0..4])
+  let v7 = load(u32x4, from[28..][0..4])
+  let v8 = load(u32x4, from[32..][0..4])
+  let v9 = load(u32x4, from[36..][0..4])
+  let v10 = load(u32x4, from[40..][0..4])
+  let v11 = load(u32x4, from[44..][0..4])
+  let v12 = load(u32x4, from[48..][0..4])
+  let v13 = load(u32x4, from[52..][0..4])
+  let v14 = load(u32x4, from[56..][0..4])
+  let v15 = load(u32x4, from[60..][0..4])
+  let v16 = load(u32x4, from[64..][0..4])
+  let v17 = load(u32x4, from[68..][0..4])
+  let v18 = load(u32x4, from[72..][0..4])
+  let v19 = load(u32x4, from[76..][0..4])
+  let v20 = load(u32x4, from[80..][0..4])
+  let v21 = load(u32x4, from[84..][0..4])
+  let v22 = load(u32x4, from[88..][0..4])
+  let v23 = load(u32x4, from[92..][0..4])
+  let v24 = load(u32x4, from[96..][0..4])
+  let v25 = load(u32x4, from[100..][0..4])
+  let v26 = load(u32x4, from[104..][0..4])
+  let v27 = load(u32x4, from[108..][0..4])
+  let v28 = load(u32x4, from[112..][0..4])
+  let v29 = load(u32x4, from[116..][0..4])
+  let v30 = load(u32x4, from[120..][0..4])
+  let v31 = load(u32x4, from[124..][0..4])
+  let v32 = load(u32x4, from[128..][0..4])
+  let v33 = load(u32x4, from[132..][0..4])
+  let v34 = load(u32x4, from[136..][0..4])
+  let v35 = load(u32x4, from[140..][0..4])
+  let v36 = load(u32x4, from[144..][0..4])
+  let v37 = load(u32x4, from[148..][0..4])
+  let v38 = load(u32x4, from[152..][0..4])
+  let v39 = load(u32x4, from[156..][0..4])
+  store(u32x4, out[4 * at + 0..][0..4], v0)
+  store(u32x4, out[4 * at + 4..][0..4], v1)
+  store(u32x4, out[4 * at + 8..][0..4], v2)
+  store(u32x4, out[4 * at + 12..][0..4], v3)
+  store(u32x4, out[4 * at + 16..][0..4], v4)
+  store(u32x4, out[4 * at + 20..][0..4], v5)
+  store(u32x4, out[4 * at + 24..][0..4], v6)
+  store(u32x4, out[4 * at + 28..][0..4], v7)
+  store(u32x4, out[4 * at + 32..][0..4], v8)
+  store(u32x4, out[4 * at + 36..][0..4], v9)
+  store(u32x4, out[4 * at + 40..][0..4], v10)
+  store(u32x4, out[4 * at + 44..][0..4], v11)
+  store(u32x4, out[4 * at + 48..][0..4], v12)
+  store(u32x4, out[4 * at + 52..][0..4], v13)
+  store(u32x4, out[4 * at + 56..][0..4], v14)
+  store(u32x4, out[4 * at + 60..][0..4], v15)
+  store(u32x4, out[4 * at + 64..][0..4], v16)
+  store(u32x4, out[4 * at + 68..][0..4], v17)
+  store(u32x4, out[4 * at + 72..][0..4], v18)
+  store(u32x4, out[4 * at + 76..][0..4], v19)
+  store(u32x4, out[4 * at + 80..][0..4], v20)
+  store(u32x4, out[4 * at + 84..][0..4], v21)
+  store(u32x4, out[4 * at + 88..][0..4], v22)
+  store(u32x4, out[4 * at + 92..][0..4], v23)
+  store(u32x4, out[4 * at + 96..][0..4], v24)
+  store(u32x4, out[4 * at + 100..][0..4], v25)
+  store(u32x4, out[4 * at + 104..][0..4], v26)
+  store(u32x4, out[4 * at + 108..][0..4], v27)
+  store(u32x4, out[4 * at + 112..][0..4], v28)
+  store(u32x4, out[4 * at + 116..][0..4], v29)
+  store(u32x4, out[4 * at + 120..][0..4], v30)
+  store(u32x4, out[4 * at + 124..][0..4], v31)
+  store(u32x4, out[4 * at + 128..][0..4], v32)
+  store(u32x4, out[4 * at + 132..][0..4], v33)
+  store(u32x4, out[4 * at + 136..][0..4], v34)
+  store(u32x4, out[4 * at + 140..][0..4], v35)
+  store(u32x4, out[4 * at + 144..][0..4], v36)
+  store(u32x4, out[4 * at + 148..][0..4], v37)
+  store(u32x4, out[4 * at + 152..][0..4], v38)
+  store(u32x4, out[4 * at + 156..][0..4], v39)
+  words[0] = g0
+  words[1] = g1
+  words[2] = g2
+  words[3] = g3
+  words[4] = g4
+  words[5] = g5
+  words[6] = g6
+  words[7] = g7
+  words[8] = g8
+  words[9] = g9
+  words[10] = g10
+  words[11] = g11
+  words[12] = g12
+  words[13] = g13
+  words[14] = g14
+  words[15] = g15
+  words[16] = g16
+  words[17] = g17
+  words[18] = g18
+  words[19] = g19
+  words[20] = g20
+  words[21] = g21
+  words[22] = g22
+  words[23] = g23
+  words[24] = g24
+  words[25] = g25
+  return at
+}
+
+// More than one call, so that the function stands by itself.
+example {
+  let from = stack([u32; 160])
+  for k in 0u32..160 { from[k] = k + 1 }
+  let out = stack([u32; 416])
+  let words = stack([u64; 26])
+  for k in 0u64..26 { words[k] = k + 7 }
+  carry(out = out, words = words, from = from, at = 5) == 5
+  carry(out = out, words = words, from = from, at = 5) == 5
+  carry(out = out, words = words, from = from, at = 5) == 5
+  all(for k in 0u32..160 { out[k + 20] == k + 1 })
+  all(for k in 0u64..26 { words[k] == k + 7 })
+}

@@ -28,7 +28,7 @@ fn command(start: ptr) -> u32 {
   let here = p.environment.working_folder(&p.room, &disk) else { return p.end(1) }
   let why = stack(GitTroubles.Trouble)
   let heap = stack(Heaps.Heap)
-  heap.open(by = &p.system)
+  let _ = heap.open(by = &p.system)
   let is_right = GitCommands.run(&p, &t, here, &heap.source, &why)
   if t.out.count != 0 { Console.write(t.out.used()) }
   if is_right { return p.end(0) }

@@ -754,7 +754,7 @@ fn command(start: ptr) -> u32 {
   }
   Native.begin()
   let heap = stack(Heaps.Heap)
-  heap.open(by = &p.system)
+  let _ = heap.open(by = &p.system)
   let t = stack(GitRuns.Run)
   t.room.open(&heap.source)
   t.system = address(&p.system)

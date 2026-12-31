@@ -1,0 +1,175 @@
+/// A call that sets a member on some of its ways alone leaves what was over ahead of it over on the others. Each
+/// function reads such a member after another block has the memory.
+module OverAheadOfCallsOnOtherWays
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] }
+
+struct Room { desk: Desk }
+
+enum Said: u8 { early = 0 done = 1 }
+
+fn readies(d: &Desk, skips: bool) {
+  if skips { return }
+  d.arena.reset(0)
+  d.taken = alloc([u32; 2], &d.arena.source) else []
+}
+
+fn answers(d: &Desk, skips: bool) -> bool {
+  if skips { return false }
+  d.arena.reset(0)
+  d.taken = alloc([u32; 2], &d.arena.source) else []
+  return true
+}
+
+fn takes(d: &Desk, skips: bool) -> bool {
+  if skips { return false }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return false }
+  d.arena.reset(0)
+  return true
+}
+
+fn says(d: &Desk, skips: bool) -> Said {
+  if skips { return .early }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return .early }
+  d.arena.reset(0)
+  return .done
+}
+
+fn gives(d: &Desk, skips: bool) -> u32? {
+  if skips { return none }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return none }
+  d.arena.reset(0)
+  return 1
+}
+
+fn resets(d: &Desk) { d.arena.reset(0) }
+
+fn through(d: &Desk, skips: bool) {
+  if skips { return }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return }
+  resets(d = &d)
+}
+
+fn inner(r: &Room, skips: bool) -> bool {
+  if skips { return false }
+  r.desk.taken = alloc([u32; 2], &r.desk.arena.source) else { return false }
+  r.desk.arena.reset(0)
+  return true
+}
+
+fn three_ways(d: &Desk, way: u32) -> bool {
+  if way == 0 { return false }
+  if way == 1 { return false }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return false }
+  d.arena.reset(0)
+  return true
+}
+
+fn set_ahead(d: &Desk, first: bool, second: bool) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  readies(d = &d, skips = second)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn asked_not(d: &Desk, first: bool, second: bool) -> u32 {
+  if not takes(d = &d, skips = first) { return 0 }
+  if not takes(d = &d, skips = second) {
+    let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+    other[0] = 9
+    return d.taken[0] else 0  // says E019
+  }
+  return 0
+}
+
+fn bound_and_asked_later(d: &Desk, first: bool, second: bool) -> u32 {
+  if not takes(d = &d, skips = first) { return 0 }
+  let did = takes(d = &d, skips = second)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  if did { return 0 }
+  return d.taken[0] else 0  // says E019
+}
+
+fn matched(d: &Desk, first: bool, second: bool) -> u32 {
+  if says(d = &d, skips = first) != .done { return 0 }
+  match says(d = &d, skips = second) {
+    early {
+      let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+      other[0] = 9
+      return d.taken[0] else 0  // says E019
+    }
+    done { return 0 }
+  }
+}
+
+fn optional(d: &Desk, first: bool, second: bool) -> u32 {
+  let _ = gives(d = &d, skips = first) else { return 0 }
+  if let _ = gives(d = &d, skips = second) { return 0 }
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn three_calls(d: &Desk, first: bool, second: bool) -> u32 {
+  if not takes(d = &d, skips = first) { return 0 }
+  if takes(d = &d, skips = second) { return 0 }
+  if takes(d = &d, skips = second) { return 0 }
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn reset_in_a_callee(d: &Desk, first: bool, second: bool) -> u32 {
+  through(d = &d, skips = first)
+  through(d = &d, skips = false)
+  through(d = &d, skips = second)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn never_written_by_the_caller(d: &Desk, skips: bool) -> u32 {
+  d.arena.reset(0)
+  readies(d = &d, skips = skips)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn a_member_of_a_member(r: &Room, skips: bool) -> u32 {
+  r.desk.taken = alloc([u32; 2], &r.desk.arena.source) else { return 0 }
+  r.desk.arena.reset(0)
+  let _ = inner(r = &r, skips = skips)
+  let other = alloc([u32; 2], &r.desk.arena.source) else { return 0 }
+  other[0] = 9
+  return r.desk.taken[0] else 0  // says E019
+}
+
+fn more_than_two_ways(d: &Desk, way: u32) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  let _ = three_ways(d = &d, way = way)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn in_a_loop(d: &Desk, ways: [bool]) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  for skips in ways { readies(d = &d, skips = skips) }
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
+
+fn given_by_the_caller(d: &Desk, skips: bool) -> [u32] {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return [] }
+  d.arena.reset(0)
+  readies(d = &d, skips = skips)
+  return d.taken  // says E019
+}

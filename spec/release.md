@@ -48,6 +48,50 @@ cannot run it: the publisher refuses a release in which one that has any lacks o
 So the signature covers all that runs. It names each plan and each code table, a code table names its images, and an image
 is verified by its name before it is mapped.
 
+### The compiler list
+
+[`puckc-release.txt`](../tools/release/compilerreleases.puck) uses the text, number, channel, SHA-256 and ordering
+rules above. Its own title keeps an installer from reading a game manifest. The sequence is the landing number.
+The owner can skip landings, so there is no parent chain. Files replace plans, code tables and objects because
+the installer needs exact paths and bytes. The machine names include the architecture.
+
+```
+puckc-release 1
+channel <name>
+sequence <n>
+file <group> <path> <hash> <size>
+signer <hash>
+signature ecdsa-p384-sha384 <192 hex>
+```
+
+Repeat `file` in strictly increasing byte order of (group, path). All four groups are required.
+
+| Group | Files |
+|---|---|
+| `all` | Shared installed files, including the standard library. The first component cannot be `puckc` or `puckc.exe` in any ASCII case. |
+| `download` | Exactly `puck.vsix`, `puckc-<n>-linux-x64.tar`, `puckc-<n>-win-x64.tar`, in that order. |
+| `linux-x64` | Only `puckc`. |
+| `win-x64` | Only `puckc.exe`. |
+
+The list is at most 1 MiB. Each download and each installation (`all` plus one executable) is at most 1 GiB.
+Only shared files may be empty and together they must have at least one byte. Paths are at most 88 printable
+ASCII bytes without spaces. Separate nonempty Windows filenames with `/`. No dot components, devices,
+trailing dots or characters in `<>:"\|?*`. Installed paths are relative to `puckc-<n>/` in the tar.
+
+Both final lines are absent today. An unsigned list relies on the repository and HTTPS for authenticity.
+A digest catches corruption and mixed releases. Whoever can replace the list can replace the digests too.
+With signing, use §0 including low S and the same signed byte range as above. For this one publisher,
+`signer` identifies the pinned public key by its §0 name, without a certificate. Refuse signed lists without
+verification and refuse unsigned ones once a key is required. To introduce signing without stranding older installs,
+ship the pinned key in one release that verifies signatures when present before signing later releases and refusing
+unsigned ones.
+
+Fetch the list from the repository's latest release over HTTPS. Require the expected channel (`vnext`),
+and a sequence greater than the last installed one to update. Fetch the chosen download from tag `puckc-<n>`,
+limit its size and verify it before opening it. Extract into an empty private folder. Refuse links, special
+files, duplicate or aliasing paths and anything outside the named tree. Verify every installed file by exact
+name, size and hash, refuse extras, then activate the installation and remember its sequence together.
+
 ## 2. The signer certificate
 
 Each publisher has its own key. The owner's root certifies that key for the listed channels.

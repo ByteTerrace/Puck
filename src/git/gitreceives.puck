@@ -568,7 +568,7 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
   let s = stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots))
   for i in 0..count {
     let h = &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0]
-    h.heap.open(by = &system)
+    let _ = h.heap.open(by = &system)
     h.room.open(&h.heap.source)
     h.found.begin_found()
     h.packs.open(v.naming, &h.heap.source)

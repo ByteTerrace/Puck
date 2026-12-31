@@ -16,6 +16,8 @@ A program outside of a world can reach [Azure](src/azure/README.md) and [GitHub]
 by an [interface](spec/identity.md). [Three programs](examples/guide) show how. It can work with repositories of
 [Git](src/git/README.md) by itself.
 
+Friends can [talk and write](src/voice/README.md) by a program of their own, also about worlds and in them.
+
 ## Build
 
 Nothing has to be built: the [seed](bootstrap/seed/README.md) is the compiler. After a

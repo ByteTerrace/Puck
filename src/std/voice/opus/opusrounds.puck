@@ -1,0 +1,68 @@
+/// The codec tried against itself, on a voice that is made up: what [OpusEncoder] packs, [OpusDecoder] opens again, and
+/// both stand the same behind each packet. The examples have the first packets. `opus_trials` of `tests/voicetrials`
+/// goes on with them, and has the published packets as well.
+module OpusRounds
+
+/// What packs and what opens. It is big: keep it in memory of its own.
+export struct Pair { from: OpusEncoder.Encoder to: OpusDecoder.Decoder }
+
+/// Codes [packets] of [count] samples a channel and decodes them again. Returns the sum of their bytes, or 0 if the two
+/// sides did not stand the same behind each. The sum is one on every machine, since all of this is counted in whole
+/// numbers.
+export positional fn there_and_back(
+  p: &Pair,
+  how: OpusEncoder.Settings,
+  use: OpusEncoder.Use,
+  channels: u32 in 1..=2,
+  count: u32 in 1..=960,
+  packets: u32,
+) -> u32 {
+  if not p.from.open(rate = 48000, channels = channels, use = use) { return 0 }
+  if not p.to.open(rate = 48000, channels = channels) { return 0 }
+  p.from.set(how = how)
+  let s = stack(OpusSpeakers.Speaker)
+  let pcm = stack([i16; 1920])
+  let packet = stack([u8; 1276])
+  var bytes: u32 = 0
+  for i in 0..packets {
+    OpusSpeakers.speak(&s, &pcm[0..count * channels], channels)
+    let made = p.from.encode(pcm = pcm[0..count * channels], to = &packet) else { return 0 }
+    let back = stack([i16; 1920])
+    let got = p.to.decode(packet = packet[0..made] else "", pcm = &back, most = count, is_repair = false) else {
+      return 0
+    }
+    if got != count or (made > 1 and p.to.last_range != p.from.range_final) { return 0 }
+    bytes = sat(bytes + made)
+  }
+  return bytes
+}
+
+example {
+  // Speech at one channel.
+  there_and_back(&stack(Pair), OpusEncoder.Settings(bits = 14000), .talk, 1, 960, 1) == 32
+}
+
+example {
+  // Two packets with the least effort, of which the second needs the first.
+  there_and_back(&stack(Pair), OpusEncoder.Settings(bits = 14000, effort = 0), .talk, 1, 960, 2) != 0
+}
+
+example {
+  // Both halves, with repairs.
+  there_and_back(&stack(Pair), OpusEncoder.Settings(bits = 28000, repairs = true, loss = 10), .talk, 1, 960, 1) == 52
+}
+
+example {
+  // Music in two channels, all packets of one length.
+  there_and_back(&stack(Pair), OpusEncoder.Settings(bits = 96000, is_even = true), .sound, 2, 960, 1) == 240
+}
+
+example {
+  // The quickest, 10 ms.
+  there_and_back(&stack(Pair), OpusEncoder.Settings(bits = 48000, effort = 5), .quick, 1, 480, 2) == 155
+}
+
+example {
+  // Speech that may pause.
+  there_and_back(&stack(Pair), OpusEncoder.Settings(bits = 16000, effort = 5, pauses = true), .talk, 1, 960, 1) == 37
+}

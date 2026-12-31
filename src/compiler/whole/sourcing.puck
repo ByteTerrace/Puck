@@ -141,6 +141,7 @@ export struct Program {
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   finished: u32            // How many readings of a module are done.
   lies: Summaries.Shapes
+  digests: Recalling.Read  // Those of the types that [lies] are of.
   befores: Lists.List(Before)
   /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
   /// is proved and no checks are run. Said before [read].
@@ -688,7 +689,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
 positional fn lies_said(p: &Program) -> [u8] {
   let all = stack(Lists.List([u8]))
   let t = &table(&p)[0] else { return "" }
-  for one in p.lies.rows.used() { p.room.push(&all, lie_said(&t, &p.room, one)) }
+  for one in p.lies.rows.used() { p.room.push(&all, lie_said(&p, &t, &p.room, one)) }
   let rows = &all.used()
   p.room.sort(items = &rows, less = (a, b) { Views.is_less(a = a, b = b) })
   let joined = stack(Lists.List(u8))
@@ -700,13 +701,12 @@ positional fn lies_said(p: &Program) -> [u8] {
   return joined.used()
 }
 
-// What [one] says, with the type by its module and its name, so that it is the same in every program.
-positional fn lie_said(t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
+// What [one] says, with the type by its digest, so that it is the same in every program. Its module and its name do not
+// say which one it is: `Rows(u8)` and `Rows(u32)` have both in common, and what is known of one does not hold for the
+// other.
+positional fn lie_said(p: &Program, t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
   let said = stack(Lists.List(u8))
-  let is = t.row(one.type).is
-  room.push_all(&said, t.run(is.home))
-  room.push(&said, '.')
-  room.push_all(&said, t.run(is.name))
+  room.push_all(&said, Recalling.type_digest(&t, &p.room, &p.digests, one.type))
   room.push(&said, u8(one.how))
   // Both are ways of 128 bits.
   for number in stack([one.view, one.source]) {
@@ -813,7 +813,7 @@ export positional fn learned_of_others(p: &Program, k: u32, room: &Supplies.Supp
   let unit = p.units.get(k) else { return }
   for one in unit.told {
     let home = t.row(one.type).is.home
-    if home != unit.name { room.push(&to, Foreign(home = room.copy(t.run(home)), said = lie_said(&t, &room, one))) }
+    if home != unit.name { room.push(&to, Foreign(home = room.copy(t.run(home)), said = lie_said(&p, &t, &room, one))) }
   }
 }
 
@@ -960,6 +960,14 @@ positional fn tell(
   for one in b.mistakes.used() { say(&p, path, source, one, b.edits.used(), b.words.used()) }
 }
 
+// The unit of [Relied.json_codecs] for one that names the unit [at], or [nowhere] if [at] asks for no code to be
+// written or the program has no such module.
+positional fn codecs_beside(p: &Program, names: &Names, t: &Types.Table, at: u32) -> u32 {
+  let named = t.run((p.units.get(at) else Unit()).name)
+  if not any(for face in Relied.json_faces where face == named) { return nowhere }
+  return names.modules.get(t.enter_run(Relied.json_codecs)) else nowhere
+}
+
 // The units that the unit [from] names, and those that they name, as far as what is read with it goes.
 positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   if let had = first(for one in names.closures.used() where one.from == from { one.seen }) { return had }
@@ -986,6 +994,11 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
       if at != nowhere and not (seen[at] else true) {
         seen[at] = true else { continue }
         p.room.push(&open, at)
+        let codecs = codecs_beside(&p, &names, &t, at)
+        if codecs != nowhere and not (seen[codecs] else true) {
+          seen[codecs] = true else { continue }
+          p.room.push(&open, codecs)
+        }
       }
       id += 1
     }
@@ -1107,6 +1120,12 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       let other = p.units.get(at) else Unit()
       if other.closes and other.state == 3 and other.read == 0 { unit.closes = true }
       need(&p, &needs, at)
+      // What is written behind this one calls that. It is not planned from within its own, as Json's faces are.
+      let codecs = codecs_beside(&p, &names, &t, at)
+      if codecs != nowhere and codecs != k and (p.units.get(codecs) else Unit()).state != 1 {
+        if not plan(&p, &names, codecs, sat(deep + 1)) { return false }
+        need(&p, &needs, codecs)
+      }
     }
     id += 1
   }

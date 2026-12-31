@@ -6,16 +6,17 @@
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
 /// `out/run/balance+5-8267f6c15848`. With `--window` it opens windows for the pictures. It takes about a minute. The
 /// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `again`, `late`, `looks`, `sessions`, `channels`,
-/// `replay` and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but
-/// not `channels` beside `loss`.
+/// `replay`, `loss`, `ends` and `memory`. Without a part it tries all of them. With folders of their own, some can run
+/// beside others, but not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
 import Consoles
+import Durations
 import Environment
 import FileSystem
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonRpc
 import Lists
 import Program
@@ -49,6 +50,7 @@ const parts: [[u8]] = [
   "replay",
   "loss",
   "ends",
+  "memory",
 ]
 
 fn command(start: ptr) -> u32 {
@@ -91,6 +93,7 @@ positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument])
   if is_wanted(all, "replay") { try_replay(&m, &b) }
   if is_wanted(all, "loss") { try_loss(&m, &b) }
   if is_wanted(all, "ends") { try_ends(&m, &b) }
+  if is_wanted(all, "memory") { try_memory(&m, &b) }
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_early_picture(&m, &b)
@@ -235,7 +238,7 @@ positional fn call(m: &Program.Program, t: &Talk, tool: [u8], given: [u8]) -> [u
 positional fn text(m: &Program.Program, name: [u8], of: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, m.room.joined(["\"", name, "\":"]))
-  JsonRooms.push_text(&to, of, &m.room)
+  JsonSupplies.push_text(&to, of, &m.room)
   return to.used()
 }
 
@@ -342,7 +345,22 @@ positional fn try_cut(m: &Program.Program, b: &Bench, t: &Talk) {
   let cut = call(&m, &t, "wait", m.room.joined(["\"operation\":", id, ",\"cancel\":true"]))
   let is_told = member(cut, "/status") == "\"unknown\"" and has(cut, "it was cut off")
   expect(&m, &b, "code: one that is cut off was not refused", is_told, cut)
+  // Cut off as soon as it is asked for, it may have no process yet. None goes on, whichever comes first.
+  var over: u32 = 0
+  var last: [u8] = ""
+  for _ in 0..hasty_cuts {
+    let begun = call(&m, &t, "puckc", m.room.joined([text(&m, "folder", b.here), ",", words, ",\"wait_ms\":0"]))
+    let hasty = m.room.joined(["\"operation\":", member(begun, "/operation"), ",\"cancel\":true,\"wait_ms\":1000"])
+    last = call(&m, &t, "wait", hasty)
+    let status = member(last, "/status")
+    if status == "\"unknown\"" or status == "\"refused\"" { sat(over += 1) }
+  }
+  let count = m.room.joined([m.room.decimal(over), " of ", m.room.decimal(hasty_cuts), " ended, the last: ", last])
+  expect(&m, &b, "code: one that is cut off at once does not go on", over == hasty_cuts, count)
 }
+
+// So many that some come before the system has started the program.
+const hasty_cuts: u32 = 20
 
 positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
@@ -546,7 +564,7 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     let began = Time.timer()
     var said: [u8] = ""
     while member(said, "/lines/0/value") != one.new and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
-      Time.pause(50)
+      Time.pause(Durations.milliseconds(50))
       put(&m, &t, one.shown)
       said = line_of(&m, &t)
     }
@@ -568,7 +586,7 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
   let began = Time.timer()
   var said: [u8] = ""
   while not has(said, by.value) and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
-    Time.pause(20)
+    Time.pause(Durations.milliseconds(20))
     put(&m, &t, by.line)
     said = line_of(&m, &t)
   }
@@ -750,8 +768,30 @@ positional fn try_looks(m: &Program.Program, b: &Bench) {
   }
 }
 
+const long_name: [u8; 200] = [for i in 0..200 { u8('a' + i % 26) }]
+
+// A session takes away what one before it left, also paths that are longer than `puckc` takes: `land` could not start
+// again where a trial had left some. Of two that part late, each has to move, and to a name of its own.
+positional fn try_leftovers(m: &Program.Program, b: &Bench) {
+  let left = m.room.joined([b.here, "/out/mcp/left-by-a-trial"])
+  for branch in stack(["one", "two"]) {
+    var path = m.room.joined([left, "/~0/", branch])
+    for _ in 0..12 { path = m.room.joined([path, "/", long_name]) }
+    let is_made = FileSystem.create_folders(path, .visible, &b.why)
+        and FileSystem.write(m.room.joined([path, "/f"]), branch, .visible, FileSystem.How(), &b.why)
+    expect(&m, &b, "leftovers: (a long path is made)", is_made, b.why.path)
+  }
+  let one = stack(Talk)
+  let _ = client(&m, &b, &one)
+  let _ = close(&one)
+  let is_gone = FileSystem.kind_of(left, stack(SystemErrors.Failure)) == .absent
+  expect(&m, &b, "leftovers: a session takes away paths of thousands of letters", is_gone, errors(&m, &b))
+  if not is_gone { let _ = FileSystem.remove_all(left, &m.room, &b.why) }
+}
+
 // Two sessions, each with a world of its own.
 positional fn try_sessions(m: &Program.Program, b: &Bench) {
+  try_leftovers(&m, &b)
   let one = stack(Talk)
   let other = stack(Talk)
   let _ = client(&m, &b, &one)
@@ -926,6 +966,39 @@ positional fn try_ends(m: &Program.Program, b: &Bench) {
   }
 }
 
+// A check says with `--memory` at the end of each phase who holds memory, without a trace. The total at its end is the
+// peak of the phase that it names.
+positional fn try_memory(m: &Program.Program, b: &Bench) {
+  // What a cache knows of the file already is not checked, and then there is no phase.
+  let cache = m.room.joined([b.folder, "/cache-of-memory"])
+  if FileSystem.is_folder(cache) and not FileSystem.remove_all(cache, &m.room, &b.why) {
+    expect(&m, &b, "memory: (the cache begins empty)", false, b.why.path)
+  }
+  let t = stack(Talk)
+  let words = m.room.joined(["check\0--memory\0--cache-at\0", cache, "\0src/std/memory/pages.puck\0"])
+  let _ = begin(&m, &b, &t, words)
+  while not t.is_over unbounded { let _ = line_of(&m, &t) }
+  let code = close(&t)
+  let said = errors(&m, &b)
+  let is_told = has(said, "memory after read: ")
+      and has(said, "\nmemory after check: ")
+      and has(said, "\nmemory after link: ")
+  expect(&m, &b, "memory: a check tells it after each phase", code == 0 and is_told and not has(said, "trace: "), said)
+  let named = part_behind(said, "that was in the phase `")
+  let phase = named[0..(first_position(for c in named where c == '`') else 0)] else ""
+  let line = part_behind(said, m.room.joined(["memory after ", phase, ": "]))
+  let total = part_behind(said, "all together, at most at one moment: ")
+  let most = behind(total, "MiB, ")
+  let is_named = phase != "" and most != "" and most == behind(line, "at most ")
+  expect(&m, &b, "memory: the total is the peak of the phase that it names", is_named, said)
+}
+
+// All of [of] behind [front], or nothing where that is not in it.
+positional fn part_behind(of: [u8], front: [u8]) -> [u8] {
+  let at = Texts.find(text = of, part = front) else { return "" }
+  return of[at + length(front)..]
+}
+
 // The client of a run is gone in the midst of an operation. The node keeps what came of it for the next one, and the
 // worlds that the lost session started end with it.
 positional fn try_loss(m: &Program.Program, b: &Bench) {
@@ -952,7 +1025,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   for _ in 0..1500 {
     is_gone = Children.at(number) == none
     if is_gone { break }
-    Time.pause(10)
+    Time.pause(Durations.milliseconds(10))
   }
   expect(&m, &b, "a lost session: its own worlds end", ran and is_gone, own)
   let _ = close(&next)

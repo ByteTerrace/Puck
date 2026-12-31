@@ -5,7 +5,7 @@ import EntraStand
 import Http
 import Durations
 import Instants
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Judges
 import Lists
@@ -323,7 +323,7 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
       "This request is not authorized to perform this operation using this permission.",
     )
   }
-  Stands.tally(&t, j.room.joined(["by ", d.text_of("sub")]))
+  Stands.tally(&t, j.room.joined(["by ", (d.text_of("sub") else "")]))
   return true
 }
 
@@ -409,7 +409,8 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   }
   if Stands.asked(&t, "sduoid") != "" {
     let claims = stack(JsonTrees.Tree)
-    if not Stands.is_ticket(&t, Stands.bearer(&t), &claims) or claims.text_of("oid") != Stands.asked(&t, "sduoid") {
+    if not Stands.is_ticket(&t, Stands.bearer(&t), &claims)
+        or (claims.text_of("oid") else "") != Stands.asked(&t, "sduoid") {
       return Stands.refuse_xml(
         &t,
         403,
@@ -477,8 +478,8 @@ positional fn delegation_key(t: &Stands.Talk) {
     let _ = Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Only a token of Entra ID gets this key.")
     return
   }
-  let from: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Start"))
-  let until: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry"))
+  let from: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Start") else "")
+  let until: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry") else "")
   let now = Stands.now(&t)
   if let date = TimeTexts.http(at = now, to = &stack([u8; TimeTexts.longest])) {
     Stands.put_header(&t, "Date", j.room.copy(date))
@@ -504,11 +505,11 @@ positional fn delegation_key(t: &Stands.Talk) {
   Stands.put(&t, ["<?xml version=\"1.0\" encoding=\"utf-8\"?><UserDelegationKey>"])
   Xml.put_element(&j.room, &to, "SignedOid", who)
   Xml.put_element(&j.room, &to, "SignedTid", EntraStand.tenant)
-  Xml.put_element(&j.room, &to, "SignedStart", d.text_of(0, "Start"))
-  Xml.put_element(&j.room, &to, "SignedExpiry", d.text_of(0, "Expiry"))
+  Xml.put_element(&j.room, &to, "SignedStart", d.text_of(0, "Start") else "")
+  Xml.put_element(&j.room, &to, "SignedExpiry", d.text_of(0, "Expiry") else "")
   Xml.put_element(&j.room, &to, "SignedService", "b")
   Xml.put_element(&j.room, &to, "SignedVersion", Stands.header(&t, "x-ms-version"))
-  Xml.put_element(&j.room, &to, "Value", key_for(&t, who, d.text_of(0, "Expiry")))
+  Xml.put_element(&j.room, &to, "Value", key_for(&t, who, d.text_of(0, "Expiry") else ""))
   Stands.put(&t, ["</UserDelegationKey>"])
 }
 
@@ -603,7 +604,7 @@ export positional fn vault(t: &Stands.Talk) {
       )
       return
     }
-    if not d.read_from(t.body, &j.room) or d.text_of("value") == "" {
+    if not d.read_from(t.body, &j.room) or (d.text_of("value") else "") == "" {
       let _ = Stands.answer(
         &t,
         400,
@@ -612,7 +613,7 @@ export positional fn vault(t: &Stands.Talk) {
       )
       return
     }
-    let value = Stands.keep(&s, d.text_of("value"))
+    let value = Stands.keep(&s, d.text_of("value") else "")
     ThingStand.put(&t, "vault", name, stack([value]), "", [])
   } else if length(own) == 0 {
     let _ = Stands.answer(
@@ -629,7 +630,7 @@ export positional fn vault(t: &Stands.Talk) {
   }
   let found = &ThingStand.find(&t, "vault", name)
   if length(found) == 0 or length(found[0].pieces) == 0 { return }
-  let body: [u8] = JsonRooms.text_of(
+  let body: [u8] = JsonSupplies.text_of(
     value = Told(
       value = found[0].pieces[0] else "",
       id = j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/11111111111111111111111111111111"]),

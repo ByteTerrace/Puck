@@ -21,10 +21,10 @@ exclusive instructions, and one instruction only where a target says that it has
 | Results | in `x0` to `x7` and `v0` to `v7`, further ones in slots of the caller above those of the arguments |
 | Kept by the called function | `x19` to `x28`, `x29` and `sp`. No vector register is kept between functions of Puck. |
 | `x18` | never named: it is the system's |
-| Scratch | `x8`, `x13` to `x17` and `v29` to `v31` are the encoder's |
+| Scratch | `x8`, `x13` to `x17` and `v29` to `v31` are the encoder's. `x16` takes the address of a slot or another place that no one instruction reaches, so it holds nothing across a load or a store: an address that is held across one is in `x17`. |
 | Stack | `sp` is a multiple of 16 always (AAPCS64 6.4.5.1). The record of a frame, the caller's `x29` and the return address, is its lowest 16 bytes. A frame of 4096 bytes or more touches each page downwards before `sp` moves. A frame of 16 MiB or more is refused (`R008`). |
 | Code of others | A thunk extends narrow arguments and results, which AAPCS64 leaves open (6.8.2). Around a call from outside it keeps the low halves of `v8` to `v15` and has `FPCR` be 0 (6.1.2). |
-| Reach | Code is position-independent. A call reaches 128 MiB. A jump by a condition that does not reach becomes the opposite condition over a `b` (Arm ARM C1.3.2). |
+| Reach | Code is position-independent. A call reaches 128 MiB. A jump by a condition that does not reach becomes the opposite condition over a `b` (Arm ARM C1.3.2): `b.cond`, `cbz` and `cbnz` reach 1 MiB, `tbz` and `tbnz` 32 KiB. `adrp` reaches 4 GiB of pages, with an `add` or a load for the bytes below a page. A load or a store reaches 4095 times its size above its base, or from 256 bytes below it to 255 above it, and else takes its address in `x16` first. |
 
 ## 3. Words that threads share
 

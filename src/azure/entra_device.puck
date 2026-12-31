@@ -5,6 +5,7 @@
 raw module EntraDevice
 import Admissions
 import Credentials
+import Durations
 import EntraTokens
 import HttpMessages
 import HttpRequests
@@ -13,6 +14,7 @@ import JsonTrees
 import Lists
 import Secrets
 import Surroundings
+import Timers
 import Trusted
 import Urls
 
@@ -75,12 +77,16 @@ export positional fn sign_in(
     return false
   }
   if response.status != u32(HttpMessages.Status.ok) { return EntraTokens.refuse(&j, &s, &response) }
-  let from = Surroundings.now()
+  let from = Surroundings.timer()
   let d = stack(JsonTrees.Tree)
   let is_read = d.read_from(response.body, &j.room)
-  let code = Secrets.lying(d.text_of("device_code"))
+  let code = Secrets.lying(d.text_of("device_code") else "")
   let seconds = d.amount_of("expires_in") else 0
-  let prompt = stack(Prompt(address = d.text_of("verification_uri"), code = d.text_of("user_code"), seconds = seconds))
+  let prompt = stack(Prompt(
+    address = d.text_of("verification_uri") else "",
+    code = d.text_of("user_code") else "",
+    seconds = seconds,
+  ))
   if not is_read or not Secrets.is_there(code) or seconds == 0 or not can_show(prompt.address, prompt.code) {
     return j.fail(.failed, [s.name, ": the authority answered without a code that can be shown"])
   }
@@ -89,9 +95,9 @@ export positional fn sign_in(
   } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
     return j.fail(.signed_out, [s.name, ": the program did not show the code"])
   }
-  let until = sat(from + min(seconds, s.patience) * Surroundings.second)
-  let previous = j.until
-  j.until = if previous == 0 then until else min(previous, until)
+  let until = from.plus(Durations.seconds(min(seconds, s.patience)))
+  let previous: Timers.Reading? = j.until
+  j.until = Timers.earlier(previous else until, until)
   let interval = d.amount_of("interval") else 0
   let is_in = poll(&j, &s, &want, code, if interval == 0 then usual_interval else interval, &to)
   j.until = previous

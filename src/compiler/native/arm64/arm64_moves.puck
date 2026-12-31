@@ -2,9 +2,11 @@
 /// by a condition, and the two that are long, a division of two words by one and the square root of two words. Each
 /// notes its instructions in [Arm64Assembler]; none knows of values, steps or frames.
 ///
-/// `x16` and `x17` hold an address or a number on the way, and `x14` and `x15` are the encoder's (`spec/arm64.md` §2).
-/// `x18` is never named.
+/// `x16` takes the address of a place that lies far, in [read], [write] and the two of vectors: nothing is held in it
+/// across one of them. `x17` holds an address or a number on the way, and `x14` and `x15` are the encoder's
+/// (`spec/arm64.md` §2). `x18` is never named.
 module Arm64Moves
+import Arenas
 import Arm64Assembler
 import Arm64Instructions
 import Features
@@ -244,9 +246,12 @@ export positional fn add_number(w: &Work, d: u32, n: u32, value: i64) {
       w.i(row, "fdni", [1, d, d, wrap(u32(size & 0xFFF))])
     }
   } else {
-    w.set_number(by, size)
+    // The number is written to a register of its own: [d], which gets the result, where that leaves [n] as it is, and
+    // else one of the two for a number on the way. So an address in `x17` stays where [d] is another register.
+    let spare = if d != n and d != sp then d else if n == by then at else by
+    w.set_number(spare, size)
     w.names_it()
-    w.i(if value < 0 then sub_e else add_e, "fdnmo", [1, d, n, by, Arm64Instructions.uxtx])
+    w.i(if value < 0 then sub_e else add_e, "fdnmo", [1, d, n, spare, Arm64Instructions.uxtx])
   }
 }
 
@@ -467,4 +472,51 @@ export positional fn root_of_pair(w: &Work, low: u32, high: u32, nearest: bool) 
     w.rrr(sbcs, true, 16, 16, high)
     w.i(csinc, "fdnmc", [1, d, d, d, hs])
   }
+}
+
+// The register that the note `k` writes its result to, which its lowest five bits name.
+positional fn written_by(w: &Work, k: u32) -> u32 { return (w.n.all.get(k) else Arm64Assembler.Note()).word & 31 }
+
+// How far a load or a store reaches by itself: 12 bits of its own size above the base, or 9 bits of bytes with a sign.
+// Past that `x16` takes the address first.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let w = stack(Work)
+  w.n.room.open(&arena.source)
+  w.read(0, fp, 4095 * 8, 8, false)
+  w.n.all.count == 1
+  w.read(0, fp, 255, 8, false)
+  w.read(0, fp, -256, 8, false)
+  w.n.all.count == 3
+  // A vector of 16 bytes whose place is no multiple of 16, one byte past what is reached: the address, then the load.
+  w.read_vector(30, fp, 256, 16)
+  w.n.all.count == 4
+  w.read_vector(30, fp, 264, 16)
+  w.n.all.count == 6 and w.written_by(4) == at
+  w.read(0, fp, -257, 8, false)
+  w.n.all.count == 8
+  w.read(0, fp, 4096 * 8, 8, false)
+  w.n.all.count == 10
+}
+
+// A number that no `add` holds, of 2^24 or more, is written to `d` where that is not `n`, so an address that is held in
+// `x17` outlasts it, also one that is the base.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let w = stack(Work)
+  w.n.room.open(&arena.source)
+  w.add_number(0, fp, (1 << 24) - 1)
+  w.n.all.count == 2
+  // `movz` and `add`, both on the register that gets the sum,
+  w.add_number(0, fp, 1 << 24)
+  w.n.all.count == 4 and w.written_by(2) == 0
+  // and where that is also what is added to, on the other of the two for a number on the way.
+  w.add_number(by, by, 1 << 24)
+  w.n.all.count == 6 and w.written_by(4) == at
+  w.add_number(at, by, 1 << 24)
+  w.written_by(6) == at
+  w.add_number(sp, sp, 1 << 24)
+  w.written_by(8) == by
 }

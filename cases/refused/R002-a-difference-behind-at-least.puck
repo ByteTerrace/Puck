@@ -1,0 +1,4 @@
+module Wrong
+fn f(first: i32 in 0..320, last: i32 in 0..320) -> i32 {
+  return if last >= first then 100 / (last - first) else 0  // says R002
+}

@@ -7,8 +7,10 @@
 /// for unless `kernel.perf_event_paranoid` is above 2.
 raw module Sampler
 import Bytes
+import Durations
 import Os
 import Texts
+import Timers
 
 foreign sysv "libc.so.6" {
   fn sampler_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
@@ -30,10 +32,10 @@ export const most_threads: u32 = 256
 /// A thread of the process.
 export struct Thread {
   id: u64
-  looks: u64           /// How many milliseconds it lived,
-  in_system: u64       /// and for how many of these it worked in the kernel, which counts them by tens.
+  looks: u64           /// How many notes were due while it lived, one each [period],
+  in_system: u64       /// and in how many of these it worked in the kernel, which counts its time in steps of 10 ms.
   page: ptr            // What the kernel writes the notes to: a page about them, and behind it those.
-  since: u64
+  since: Timers.Reading    // When it was found.
   before: u64          // What it had worked in the kernel when somebody looked first.
   is_there: bool
 }
@@ -86,7 +88,7 @@ const ms_per_tick = 10
 const maps_bytes = 1048576                    // Of the file `maps`, as much as is read.
 const name_room = 64
 
-const period: u64 = 1000000                   // Nanoseconds from one note to the next.
+const period: Durations.Duration = Durations.milliseconds(1)     // From one note to the next.
 const notes: u64 = 32768                      // Bytes for those of a thread: about a second of them.
 const page: u64 = 4096
 
@@ -123,16 +125,25 @@ fn find_threads(t: &Target) {
   let _ = Os.each_directory(path = address(path.to), given = address(t), visit = address(note_thread))
 }
 
+// How many notes are due in [length], one each [period].
+positional fn notes_in(length: Durations.Duration) -> u64 {
+  return length.whole_pieces(period) else fault("the period of the notes has no length")
+}
+
 fn note_thread(given: ptr, name: ptr) {
   let t = &view_from_pointer(&[Target], given, 1)[0]
-  let id = Texts.parse_u64(text = Bytes.borrow_c_string(p = name)) else { return }
-  let now = Os.now_ns()
+  // A name that no view holds is no number of a thread.
+  let entry = Bytes.borrow_c_string(p = name) else { return }
+  let id = Texts.parse_u64(text = entry) else { return }
+  let now = Os.timer()
   for i in 0..t.count {
     let one = &t.threads[i]
     if one.id != id { continue }
     one.is_there = true
-    one.looks = sat(now - one.since) / period
-    one.in_system = sat(kernel_time(t = &t, id = id) - one.before)
+    // A note is due every [period].
+    one.looks = notes_in(now.since(one.since))
+    let in_kernel = min(sat(kernel_time(t = &t, id = id) - one.before), Durations.most_milliseconds)
+    one.in_system = notes_in(Durations.milliseconds(in_kernel))
     return
   }
   let one = &t.threads[t.count] else { return }
@@ -152,7 +163,7 @@ fn notes_of(t: &Target, id: u64) -> ptr {
   store(u32, asked, type_software)
   store(u32, asked + attr_size_at, attr_bytes)
   store(u64, asked + attr_config_at, count_task_clock)
-  store(u64, asked + attr_period_at, period)
+  store(u64, asked + attr_period_at, period.nanoseconds)
   store(u64, asked + attr_sample_at, sample_ip)
   store(u64, asked + attr_flags_at, exclude_kernel | exclude_hv)
   let file = sampler_syscall(nr_perf_event_open, asked, id, i64(-1), i64(-1), flag_fd_cloexec)

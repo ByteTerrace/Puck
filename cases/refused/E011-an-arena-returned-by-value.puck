@@ -1,0 +1,21 @@
+/// An arena is given back by value: its source leads to where it lay.
+module E16ArenaReturned
+import Arenas
+fn made(from: &Arenas.Arena) -> Arenas.Arena {
+  let kept = stack(Arenas.Arena)
+  let pad = stack([u8; 8192])
+  let part = alloc([u8; 64], &from.source) else []
+  kept.over(part)
+  // says E011 placeholder "view of a local buffer"
+  pad[kept.used] = 1 else { return kept }
+  // says E011 placeholder "view of a local buffer"
+  return kept
+}
+fn door() -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 128]))
+  let own = stack(made(from = &from))
+  let words = alloc([u32; 4], &own.source) else { return false }
+  return length(words) == 4 and own.used == 0
+}
+example { door() }

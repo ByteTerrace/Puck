@@ -1,0 +1,38 @@
+/// Behind `a > b` the difference `a - b` is at least 1, so it can divide: also where it has a sign, where it is stored
+/// first and where the comparison stands the other way round. A dividend of any size is then no overflow, since the
+/// divisor is not -1.
+module DifferenceAsADivisor
+
+fn step(a: i32, first: i32 in 0..320, last: i32 in 0..320) -> i32 {
+  return if last > first then a / (last - first) else 0
+}
+fn turned(a: i32, first: i32 in 0..320, last: i32 in 0..320) -> i32 {
+  return if first < last then a / (last - first) else 0
+}
+fn stored(a: i32, first: i32 in 0..320, last: i32 in 0..320) -> i32 {
+  if last <= first { return 0 }
+  let long = last - first
+  return a / long
+}
+fn kept(a: i32, first: i32 in 0..320, last: i32 in 0..320) -> i32 {
+  var long = 1
+  if first < last { long = last - first }
+  return a / long
+}
+fn unsigned(p: u32, q: u32) -> u32 {
+  var v: u32 = 1
+  if p > q { v = p - q }
+  return 100 / v
+}
+fn fixed(a: fixed64, first: fixed64 in 0..=320, last: fixed64 in 0..=320) -> fixed64 {
+  return if last > first then a / (last - first) else 0
+}
+
+example {
+  step(a = 100, first = 3, last = 7) == 25 and step(a = 100, first = 7, last = 7) == 0
+  step(a = least(i32), first = 0, last = 1) == least(i32)
+  turned(a = 100, first = 0, last = 2) == 50 and stored(a = -100, first = 2, last = 4) == -50
+  kept(a = 100, first = 9, last = 4) == 100 and kept(a = 100, first = 4, last = 9) == 20
+  unsigned(p = 9, q = 4) == 20 and unsigned(p = 4, q = 9) == 100
+  fixed(a = 10, first = 1, last = 3) == 5 and fixed(a = 10, first = 3, last = 1) == 0
+}
