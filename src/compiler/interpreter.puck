@@ -1155,128 +1155,78 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         branch {
-          let next = if frame[one.a & mask] != 0 then one.to else one.c
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          let yes = frame[one.a & mask] != 0
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
           left -= cost
-          here = next
+          here = if yes then one.to else one.c
         }
         branch_equal {
-          let next = if frame[one.a & mask] == frame[one.b & mask] then one.to else one.c
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          let yes = frame[one.a & mask] == frame[one.b & mask]
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
           left -= cost
-          here = next
+          here = if yes then one.to else one.c
         }
         branch_less {
-          let next = if frame[one.a & mask] < frame[one.b & mask] then one.to else one.c
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          let yes = frame[one.a & mask] < frame[one.b & mask]
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
           left -= cost
-          here = next
+          here = if yes then one.to else one.c
         }
         branch_at_most {
-          let next = if frame[one.a & mask] <= frame[one.b & mask] then one.to else one.c
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          let yes = frame[one.a & mask] <= frame[one.b & mask]
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
           left -= cost
-          here = next
+          here = if yes then one.to else one.c
         }
         branch_less_signed {
-          let next = if as_signed(frame[one.a & mask]) < as_signed(frame[one.b & mask]) then one.to else one.c
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          let yes = as_signed(frame[one.a & mask]) < as_signed(frame[one.b & mask])
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
           left -= cost
-          here = next
+          here = if yes then one.to else one.c
         }
         branch_at_most_signed {
-          let next = if as_signed(frame[one.a & mask]) <= as_signed(frame[one.b & mask]) then one.to else one.c
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          let yes = as_signed(frame[one.a & mask]) <= as_signed(frame[one.b & mask])
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
           left -= cost
-          here = next
+          here = if yes then one.to else one.c
         }
         branch_equal_imm {
           let next = if frame[one.a & mask] == one.number then one.to else one.c
           let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          if cost > left { break }
           left -= cost
           here = next
         }
         branch_less_imm {
           let next = if frame[one.a & mask] < one.number then one.to else one.c
           let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          if cost > left { break }
           left -= cost
           here = next
         }
         jump {
-          let next = one.to
           if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
-          left -= cost
-          here = next
+          if one.b > left { return r.rests(one.to, left) }
+          left -= one.b
+          here = one.a
         }
         move {
-          let next = one.c
+          if one.b > left { break }
+          left -= one.b
           frame[one.to & mask] = frame[one.a & mask]
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
-          left -= cost
-          here = next
+          here = one.c
         }
         move_const {
-          let next = one.c
+          if one.b > left { break }
+          left -= one.b
           frame[one.to & mask] = one.number
-          let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
-          left -= cost
-          here = next
+          here = one.c
         }
         loop {
           let next = one.c

@@ -1723,10 +1723,10 @@ positional fn within(how: How, first: How, last: How) -> bool { return u8(how) >
 
 // Resolves a temporary slot tag into its final slot number.
 positional fn resolved(m: &Maker, slot: u32, copy_at: u32, words: u32) -> u32 {
+  if slot < frame_pool_tag { return slot }
   if slot > waits_from { return wrap(m.spare + (greatest(u32) - slot)) }
   if slot >= ro_tag { return wrap(words + (slot - ro_tag)) }
-  if slot >= frame_pool_tag { return wrap(copy_at + (slot - frame_pool_tag)) }
-  return slot
+  return wrap(copy_at + (slot - frame_pool_tag))
 }
 
 // Resolves all temporary slot tags and step targets, and verifies every slot and jump target once for the whole function.
@@ -1745,7 +1745,8 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
   let codes = m.codes.used()
   let code_count = m.codes.count
   let pair_count = m.pairs.count
-  for n in 0..length(codes) {
+  for i in 0..length(codes) {
+    let n = length(codes) - 1 - i
     let code = &codes[n]
     let how = code.how
     code.a = m.resolved(code.a, copy_at, words)
@@ -1797,6 +1798,7 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
       }
     }
     if not checks_slots(&code, words) { return false }
+    if how.within(.branch, .move_const) and not routes(&codes, n) { return false }
   }
   return true
 }
@@ -2018,4 +2020,41 @@ positional fn groups_scatter(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
   }
   if j == next.to or head.rest == 0 { return }
   head.how = .scatter
+}
+
+// A path over yields with nothing to copy, including the cost of the final straight run.
+struct Way { target: u32 cost: u32 }
+
+// [leads] walks backwards. The target of a yield lies ahead, so it already knows the rest of the path.
+// A yield that moves values still has to run.
+positional fn onward(code: [Code], target: u32) -> Way? {
+  let one = code[target] else { return none }
+  if one.how != .jump or one.many != 0 { return Way(target = target, cost = one.rest) }
+  let cost: u32 = one.rest + one.b else { return none }
+  return Way(target = one.a, cost = cost)
+}
+
+// Keep the first target of a jump, too. A loop exit shares its step with the preceding test. On a short
+// budget it must resume after the exit, since its test may already have consumed the comparison.
+positional fn routes(code: &[Code], at: u64) -> bool {
+  let one = &code[at] else { return false }
+  if one.how == .jump {
+    if one.to <= at { return false }
+    let way = onward(code, one.to) else { return false }
+    one.a = way.target
+    one.b = way.cost
+  } else if one.how == .move or one.how == .move_const {
+    if one.c <= at { return false }
+    let way = onward(code, one.c) else { return false }
+    one.c = way.target
+    one.b = way.cost
+  } else if one.how.within(.branch, .branch_at_most_signed) {
+    if one.to <= at or one.c <= at { return false }
+    let yes = onward(code, one.to) else { return false }
+    let no = onward(code, one.c) else { return false }
+    one.to = yes.target
+    one.c = no.target
+    one.number = u64(yes.cost) | (u64(no.cost) << 32)
+  }
+  return true
 }

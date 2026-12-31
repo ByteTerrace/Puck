@@ -24,6 +24,7 @@ struct Ended {
   gives: [u128; 12]
   look: u32 = 0
   how: Runcode.How = .stays
+  target: u32 = 0
   many: u16 = 0
   entries: u64 = 0
   bytes: u64 = 0
@@ -59,6 +60,7 @@ positional fn ran(
   let size_of_main = &r.sizes[0] else { return }
   if let entry = &size_of_main.made.code[to.look] {
     to.how = entry.how
+    to.target = entry.to
     to.many = entry.many
   }
   to.entries = length(size_of_main.made.steps)
@@ -954,4 +956,36 @@ example {
   let to = stack(Ended)
   gives(erased, [base, memory_bytes], 0)
   both(erased, [base, memory_bytes + 1], 100, &to) and to.stop == .astray and to.step == 0
+}
+
+// Both empty yields on the inner true path count, even when the call runs out between them.
+const nested: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %inner: bool) -> (u64) effect sim {
+  %p = stack 8
+  %less = lt %a, %b
+  if %less {
+    if %inner {
+      yield
+    } else {
+      store %a, %p + 0
+      yield
+    }
+    yield
+  } else {
+    store %b, %p + 0
+    yield
+  }
+  %x = load u64, %p + 0
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended(look = 2))
+  both(nested, [1, 2, 1], 100, &to) and to.stop == .done and to.plain == 1
+  to.how == .branch and to.target == 9 and to.left == 92 and to.gives[0] == 0
+  gives(nested, [1, 2, 0], 1)
+  gives(nested, [2, 1, 1], 1)
+  for left in 0..10 { both(nested, [1, 2, 1], left, &to) }
 }
