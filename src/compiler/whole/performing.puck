@@ -219,8 +219,7 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   h.program.lines_known = LineBooks.of(&m)
   Narrowing.read(&m, &n)
   for one in n.sources.used() {
-    if one.is_away { Assembling.add_names(&h.program, one) }
-        else { Making.add(&h, one.path, one.text, one.is_asked) }
+    if one.is_away { Assembling.add_names(&h.program, one) } else { Making.add(&h, one.path, one.text, one.is_asked) }
   }
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,

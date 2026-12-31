@@ -294,11 +294,8 @@ const second_seed: u64 = 0x13198A2E03707344
 
 /// The digest of the type [type] by all that its row and its runs say, and by no number that another program would give
 /// it: nothing for none. A type is made of types that were there before it, so this comes to an end.
-export positional fn type_digest(
-  t: &Types.Table,
-  r: &Read,
-  type: u32,
-) -> [u8] depth Types.most_deep + 1 bound greatest(u32) {
+export positional fn type_digest(t: &Types.Table, r: &Read, type: u32) -> [u8] depth Types.most_deep
+    + 1 bound greatest(u32) {
   if type == 0 { return "" }
   if let at = r.types.get(type) { return r.digests.used()[at..sat(at + 32)] else "" }
   let row = t.row(type)

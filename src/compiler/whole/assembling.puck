@@ -1,5 +1,5 @@
-/// Makes of each world and node of some sources its plan and the files that the plan
-/// names, in a folder that a node runs from.
+/// Makes of each world and node of some sources its plan and the files that the plan names, in a folder that a node
+/// runs from.
 ///
 ///     puckc compose <file or folder>.. [--out <folder>] [--platform windows|linux|web]
 ///
@@ -51,7 +51,8 @@ export struct Source {
   is_away: bool = false
   pages: [SourceFacts.Page] = []
   beside: [[u8]] = []  /// The files beside it that its constants name, where [Narrowing] says that,
-  code: [u8] = ""      /// and the digest of its code without comments, blanks and tests, or nothing where all of it counts.
+  /// and the digest of its code without comments, blanks and tests, or nothing where all of it counts.
+  code: [u8] = ""
   file: u64 = 0        /// The [Files.File] that it was read into, which [Narrowing] keeps, or 0.
 }
 
@@ -230,8 +231,11 @@ export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [S
       add_names(&w.program, one)
       continue
     }
-    if one.file != 0 { Worldmaking.add_read(&w, one.path, one.text, one.file, one.is_asked) }
-        else { Worldmaking.add(&w, one.path, one.text, one.is_asked) }
+    if one.file != 0 {
+      Worldmaking.add_read(&w, one.path, one.text, one.file, one.is_asked)
+    } else {
+      Worldmaking.add(&w, one.path, one.text, one.is_asked)
+    }
     let names = stack(Lists.List([u8]))
     Worldmaking.beside_names(&w, one.path, &names)
     let folder = Paths.folder_of(one.path)

@@ -238,9 +238,8 @@ export struct Table {
   runs_room: Arenas.Arena
   rows_index: Indexes.Index
   runs_index: Indexes.Index
-  /// What [atoms] and [firsts] found, by the numbers of the types: a run, or 0 where nobody asked.
-  /// Each has an arena of its own too, so that a thread looks into them without the lock: every step that takes a value
-  /// apart asks.
+  /// What [atoms] and [firsts] found, by the numbers of the types: a run, or 0 where nobody asked. Each has an arena of
+  /// its own too, so that a thread looks into them without the lock: every step that takes a value apart asks.
   atoms_of: Lists.List(u32)
   firsts_of: Lists.List(u32)
   atoms_room: Arenas.Arena

@@ -96,7 +96,9 @@ positional fn put_lie(c: &Writing.Writer, r: &Recalling.Read, p: &Pens.Pen, one:
 // seven, the low ones first, with a bit on each byte that another one follows. Most words are 0 or small, and a
 // compiler has two million rows.
 positional fn put_row(p: &Pens.Pen, one: Modules.Kept) {
-  let words = stack([one.words.x, one.words.y, one.words.z, one.words.w, one.more.x, one.more.y, one.below.x, one.below.y])
+  let words = stack([
+    one.words.x, one.words.y, one.words.z, one.words.w, one.more.x, one.more.y, one.below.x, one.below.y
+  ])
   var which: u32 = 0
   for k in 0..8u32 { if words[k] != 0 { which = which | (1 << k) } }
   let _ = p.byte(which)

@@ -292,13 +292,7 @@ export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], fu
 
 /// Does [said] for the program of [h], whose steps are shared ([Making.share_steps]) and made by an [order_of] that
 /// differs in nothing but the system and in whether the steps say where they come from. Each line is a way of its own.
-export positional fn said_of(
-  m: &Shell.Shell,
-  h: &Making.Making,
-  module: [u8],
-  function: [u8],
-  to: &Lists.List(u8),
-) {
+export positional fn said_of(m: &Shell.Shell, h: &Making.Making, module: [u8], function: [u8], to: &Lists.List(u8)) {
   let plain = m.room.joined([module, ".", function])
   let order = order_of(&m, plain)
   let tests = stack(Lists.List(Modules.Test))

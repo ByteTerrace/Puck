@@ -1,5 +1,5 @@
-/// `puckc compose`: for each world and node of the sources, its plan and the files that the plan names, in a folder that
-/// a node runs from.
+/// `puckc compose`: for each world and node of the sources, its plan and the files that the plan names, in a folder
+/// that a node runs from.
 ///
 ///     puckc compose <file or folder>.. [--out <folder>] [--platform windows|linux|web]
 ///
@@ -40,12 +40,7 @@ export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   return code
 }
 
-positional fn composed(
-  m: &Shell.Shell,
-  s: &Standing.Store,
-  n: &Narrowing.Narrowed,
-  asked: &Assembling.Asked,
-) -> u32 {
+positional fn composed(m: &Shell.Shell, s: &Standing.Store, n: &Narrowing.Narrowed, asked: &Assembling.Asked) -> u32 {
   let names = stack(Lists.List(Assembling.Named))
   if not Performing.declared(&m, &s, &n, &names) {
     return Assembling.refuse("out of memory reading world declarations", "", 1)
