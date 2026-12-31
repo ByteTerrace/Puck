@@ -21,6 +21,7 @@ import Arenas
 import Checkouts
 import Cpu
 import Followed
+import LineBooks
 import Lists
 import OneWorld
 import Os
@@ -124,7 +125,9 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let whole = names.count == 0
   let out = m.room.joined([home, "/out/states"])
   if on_uefi {
-    m.shared = m.room.joined([out, "/cache"])
+    if m.shared == "" { m.shared = m.room.joined([out, "/cache"]) }
+    // The next run and the last write of the book both read it after the first run gives back its memory.
+    let _ = LineBooks.of(&m)
     let arch = CommandLines.value(&typed, CommandLine.opt_arch) else "x86-64"
     return compare_on_uefi(&m, home, folders.used(), m.room.joined([out, "/uefi"]), arch, emulator, whole, &wrong)
   }
@@ -553,6 +556,9 @@ positional fn compare_on_uefi(
     }
     m.arena.reset(mark)
   }
+  if wrong.kept.short or m.room.short {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   if not is_whole { return 1 }
   let file = m.room.joined([home, "/spec/states.txt"])
   let text = m.read(file) else { return Checkouts.cannot(&m, "read", file) }
@@ -581,6 +587,9 @@ positional fn compare_on_uefi(
     return 1
   }
   let goes_on = moves(&m, folders, out, more, &wrong)
+  if wrong.kept.short or m.room.short {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   if Os.times_asked() != 0 { return ended() }
   if not goes_on { return 1 }
   Shell.say("all ")

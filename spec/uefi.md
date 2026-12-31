@@ -121,5 +121,7 @@ channel over HTTP while receiving UDP console lines on the same port. `puckc emu
 `localhost/uefi-emulator:latest` (OVMF for x86-64, AAVMF for ARM64), and `puckc emulate --netboot --out <dir> -- <run
 args>` runs an HTTP netboot test inside the container. `puckc states --platform uefi` compares final world states
 against `spec/states.txt` and checks moving a store halfway between UEFI and the host in both directions.
+With `states --platform uefi stroll --emulator out/no-firmware` and no such file, the command must say
+`stroll did not play to its end on UEFI` and exit 1, including when it writes its cache on exit.
 Use `--arch arm64` on `states` to run those checks on ARM64. In the emulator, x86-64 with the host CPU uses KVM.
 Other named processors use TCG so a missing instruction really is unavailable.
