@@ -20,6 +20,7 @@ import Lists
 import Memory
 import Spellings
 import Pens
+import PlanDigests
 import Said
 import Texts
 import Views
@@ -1466,6 +1467,12 @@ positional fn budget(w: &Work, id: u32) {
 
 // The systems for which there are nodes, by their numbers in a plan.
 const systems: [[u8]] = ["", "windows", "linux", "web", "uefi"]
+
+// Each system that a node reads a plan of has its word here, and no other does.
+property(number: u32 in 1..=8) {
+  PlanDigests.is_platform(number = number) == (number < length(systems))
+}
+
 // The most worlds, or plans on their way out, that a node can have.
 const most_limit: u64 = 65536
 // What the host calls, by the kinds of its numbers.
