@@ -368,8 +368,7 @@ positional fn draw_row(
   let angle: u32 = wrap(s.angle + v.angles[x1])
   let at_x: i32 = wrap(s.view_x + Fixeds.mul(Fixeds.cosine(angle), along))
   let at_y: i32 = wrap(-s.view_y - Fixeds.mul(Fixeds.sine(angle), along))
-  let shade = if s.fixed != 0 then u32(s.fixed)
-      else u32(v.by_far[light][min(wrap(u32(far)) >> 20, far_lights - 1)])
+  let shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_far[light][min(wrap(u32(far)) >> 20, far_lights - 1)])
   let colors = shade_of(&s, shade)
   let out = s.screen[0..Pictures.frame_bytes] else { return }
   var at: u32 = place(&v, x1, y)
