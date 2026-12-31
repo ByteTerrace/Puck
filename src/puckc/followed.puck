@@ -10,7 +10,7 @@
 raw module Followed
 import Installs
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Os
 import Stores
@@ -375,7 +375,7 @@ positional fn heard(m: &Shell.Shell, c: &Child, from: u64, event: [u8]) -> Heard
       if let end = first_position(for it in line where it == '\n') {
         let r = stack(Json.Reader(text = line[0..end], allows = .unknown_names))
         let to = stack(Told)
-        if JsonRooms.read_in(r = &r, to = &to, more = &m.room) {
+        if JsonSupplies.read_in(r = &r, to = &to, more = &m.room) {
           return Heard(line = to, end = sat(sat(from + at) + end + 1))
         }
       }

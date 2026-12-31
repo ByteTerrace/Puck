@@ -5,7 +5,7 @@
 module JsonMessages
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Supplies
 
@@ -53,7 +53,7 @@ export positional fn read_full(text: [u8], scratch: &[u8]) -> bool {
     size = Size(x = 0, y = 0),
     seller = Seller(name = "", city = "", since = 0),
   ))
-  return JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &to, more = &r.more)
+  return JsonSupplies.read_in(r = &stack(Json.Reader(text = text)), to = &to, more = &r.more)
 }
 
 example { read_full(full, stack([u8; 1024])) and not read_full(item, stack([u8; 1024])) }

@@ -1,6 +1,6 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/node/places.puck src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/compiler/traces.puck src/host/win --platform windows --out-file out/threadtrials.exe
+///     puckc link tests/threadtrials src/node/places.puck src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/os/soundlinks.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/compiler/traces.puck src/host/win --platform windows --out-file out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the

@@ -47,13 +47,14 @@ export enum Group: u8 {
   states = 23
   pages = 24
   lanes = 25
+  web_check = 26
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
   .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check, .web_link,
   .web_compose, .systemtrials, .trials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs,
-  .scribble, .states, .pages, .lanes
+  .scribble, .states, .pages, .lanes, .web_check
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
@@ -321,6 +322,16 @@ export const rows: [Row; Group] = [
     "nothing: each world has to play",
     "a world that does not play, none that plays, or no node"
   ),
+  web_check = (
+    "web-check",
+    none,
+    4,
+    false,
+    "page, and in it under node by tests/pagevisits/checks.mjs each world built and checked, and a check of each world here",
+    "",
+    "`check` of each world here: the verdict and the count of tests, and how many blocks only machine code finishes",
+    "a world that the page cannot build, another answer than here, none compared, or no node"
+  ),
   lanes = (
     "lanes",
     none,
@@ -528,6 +539,166 @@ example {
   states_ended(1, "x\n\nIn short:\n  x\n")
   not states_ended(0, "") and not states_ended(0, "playing a\n") and not states_ended(1, "x\n")
   not states_ended(139, "In short:\n  x\n")
+}
+
+// ---- What a check in a page says
+
+/// What `tests/pagevisits/checks.mjs` said of one world: whether its build asked the page to play, the exit code of its
+/// check and what that said.
+export struct PageRun { asked: bool = false code: u32 = 1 said: [u8] = "" }
+
+/// Reads of [said], what `checks.mjs` said, what it says of [world], or `none` if that does not stand there whole.
+export positional fn page_run(room: &Supplies.Supply, said: [u8], world: [u8]) -> PageRun? {
+  let front = room.joined(["build ", world, "\n"])
+  let checks = room.joined(["check ", world, "\n"])
+  let r = stack(Texts.Cursor(rest = said))
+  while r.rest != "" bound greatest(u32) {
+    if not Texts.starts_with(text = r.read_part(0), front = front) { continue }
+    let built = r.read_part(0)
+    let check = r.read_part(0)
+    let checked = r.read_part(0)
+    if not Texts.starts_with(text = built, front = "built ")
+        or not Texts.starts_with(text = check, front = checks)
+        or not Texts.starts_with(text = checked, front = "checked ") {
+      return none
+    }
+    let code = Texts.trimmed(Texts.nth_part(checked, ' ', 1))
+    return PageRun(
+      asked = Texts.trimmed(Texts.nth_part(built, ' ', 1)) == "1",
+      code = if code == "0" then 0 else 1,
+      said = check[min(length(checks), length(check))..],
+    )
+  }
+  return none
+}
+
+/// How many tests a check that passed says it ran: the sentence behind the one that its report begins with. Nothing
+/// where [said] has no report.
+export positional fn tests_of(said: [u8]) -> [u8] {
+  let report = report_of(said)
+  let from = Texts.find(text = report, part = ". ") else { return "" }
+  let rest = report[min(sat(from + 2), length(report))..]
+  let end = Texts.find(text = rest, part = ". ") else { return rest }
+  return rest[0..min(end, length(rest))]
+}
+
+// The first line of [said], what a check in a page said, that tells of something wrong, or else its first line. A
+// message begins with its path, and one of the command with its name.
+positional fn wrong_in(said: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = said))
+  var first_line: [u8] = ""
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if first_line == "" { first_line = line }
+    if not Texts.starts_with(text = line, front = "/") and not Texts.starts_with(text = line, front = "puckc:") {
+      continue
+    }
+    if Texts.find(text = line, part = ": info ") != none or Texts.find(text = line, part = ": warning ") != none {
+      continue
+    }
+    return line
+  }
+  return first_line
+}
+
+// Which block a line of [put_apart] is about: what stands behind the name of its way, without the `/` with which a page
+// begins a path.
+positional fn block_of(line: [u8]) -> [u8] {
+  let way = if Texts.starts_with(text = line, front = Examining.part_front)
+      then line[min(length(Examining.part_front), length(line))..]
+      else line
+  let at = Texts.find(text = way, part = ": ") else { return way }
+  let block = way[min(sat(at + 2), length(way))..]
+  return if Texts.starts_with(text = block, front = "/") then block[min(1, length(block))..] else block
+}
+
+example {
+  block_of("As native code: worlds/a/b.puck f example for its steps") == "worlds/a/b.puck f example for its steps"
+  block_of("in part: As WebAssembly: /worlds/a/b.puck g property") == "worlds/a/b.puck g property"
+}
+
+// The first block that [page], a check in a page, lists as not run both ways, and [said], the check here, does not, or
+// nothing.
+positional fn only_there(room: &Supplies.Supply, said: [u8], page: [u8]) -> [u8] {
+  let here = stack(Lists.List(u8))
+  let there = stack(Lists.List(u8))
+  put_apart(&room, said, "", &here)
+  put_apart(&room, page, "", &there)
+  let theirs = stack(Texts.Cursor(rest = there.used()))
+  while theirs.rest != "" bound greatest(u32) {
+    let block = block_of(theirs.read_part('\n'))
+    var is_here = false
+    let ours = stack(Texts.Cursor(rest = here.used()))
+    while ours.rest != "" and not is_here bound greatest(u32) { is_here = block_of(ours.read_part('\n')) == block }
+    if not is_here { return block }
+  }
+  return ""
+}
+
+/// Why the check of a world in a page does not answer as the one here does, or nothing. [here] is the exit code of
+/// `check --one-way` here and [said] what it said. A page has to run the tests that run here, as WebAssembly where here
+/// they run as machine code, and no block may run in one way there that runs in both here.
+export positional fn page_apart(room: &Supplies.Supply, here: u32, said: [u8], page: PageRun) -> [u8] {
+  let tests = tests_of(said)
+  let there = tests_of(page.said)
+  if here != 0 {
+    return if page.code != 0 then "" else room.joined(["fails here, and the page says `", there, "`"])
+  }
+  if tests == "" { return "passes here, and says no count of tests" }
+  if page.code != 0 {
+    return room.joined(["passes here (`", tests, "`), and fails in the page: ", wrong_in(page.said)])
+  }
+  if there != tests { return room.joined(["here `", tests, "`, in the page `", there, "`"]) }
+  if tests != "No tests to run." {
+    let why = not_passed(&room, page.said, "as WebAssembly")
+    if why != "" { return room.joined(["the check in the page ", why]) }
+  }
+  let block = only_there(&room, said, page.said)
+  return if block == "" then "" else room.joined(["runs both ways here, and not in the page: ", block])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let here = "All checks passed. Ran 5 examples. All ran in the interpreter and as native code.\n"
+  let same = "All checks passed. Ran 5 examples. All ran in the interpreter and as WebAssembly.\n"
+  tests_of(here) == "Ran 5 examples" and tests_of(same) == "Ran 5 examples"
+  page_apart(&room, 0, here, PageRun(asked = true, code = 0, said = same)) == ""
+  // Another count, and a pass where this system fails, are answers of their own.
+  let fewer = "All checks passed. Ran 4 examples. All ran in the interpreter and as WebAssembly.\n"
+  page_apart(&room, 0, here, PageRun(code = 0, said = fewer)) == "here `Ran 5 examples`, in the page `Ran 4 examples`"
+  page_apart(&room, 1, "", PageRun(code = 0, said = same)) != ""
+  page_apart(&room, 1, "", PageRun(code = 1, said = "")) == ""
+  // A page that ran nothing as code is not passed, though it counts as many.
+  let not_run = "No check failed, but not every block ran every way. Ran 5 examples. All ran only in the interpreter.\n"
+  page_apart(&room, 0, here, PageRun(code = 0, said = not_run)) != ""
+  // A right example that is reported as failed, and a block that was not tried to its end.
+  let failed = "/worlds/a/b.puck:3:1: error X004: Example failed\n"
+  Texts.ends_with(text = page_apart(&room, 0, here, PageRun(code = 1, said = failed)), end = "X004: Example failed")
+  let gave_up = "/worlds/a/b.puck:9: this block was not tried to its end: no machine code runs here\n"
+  page_apart(&room, 0, here, PageRun(code = 1, said = gave_up)) != ""
+  page_apart(&room, 0, here, PageRun(code = 1, said = "RangeError: invalid address\n")) != ""
+  // A block may run one way in a page only if it does so here.
+  let some = "No check failed, but not every block ran every way. Ran 5 examples. All ran as WebAssembly.\n"
+  let halting = room.joined([here, "one way: As native code: worlds/a/b.puck f example for its steps\n"])
+  let same_half = room.joined([some, "one way: As WebAssembly: /worlds/a/b.puck f example for its steps\n"])
+  let other_half = room.joined([some, "one way: As WebAssembly: /worlds/a/b.puck g example for its stack\n"])
+  page_apart(&room, 0, halting, PageRun(code = 0, said = same_half)) == ""
+  page_apart(&room, 0, halting, PageRun(code = 0, said = other_half)) != ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = "\n\0build a\nmade\n\0built 1\n\0check a\nAll checks passed. No tests to run.\n\n\0checked 0\n"
+  let run = page_run(&room, said, "a") else { return false }
+  run.asked and run.code == 0 and tests_of(run.said) == "No tests to run."
+  page_run(&room, said, "b") == none
+  page_run(&room, "\n\0build a\nmade\n\0built 1\n\0check a\nand no end", "a") == none
 }
 
 // ---- What a check says

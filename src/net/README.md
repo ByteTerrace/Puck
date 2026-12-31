@@ -1,7 +1,7 @@
 # The system behind requests
 
 [`native`](native/native.puck) gives the modules of [`src/std/net`](../std/net) what Windows and Linux have: sockets, TLS
-(SChannel, OpenSSL 3), signatures (CNG, libcrypto), a seal for files (DPAPI, the keyring) and the shell.
+(SChannel, OpenSSL 3), doors and datagrams for other machines, AES-GCM and P-256 (CNG, libcrypto), a seal for files (DPAPI, the keyring) and the shell.
 [`web`](web/page_side.puck) gives them what a page has, with [`net.js`](web/net.js) beside
 [`system.js`](../host/web/system.js) and [`back.html`](web/back.html) where sign-ins come back to.
 

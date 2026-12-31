@@ -19,7 +19,7 @@ place, and nothing else is.
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
-| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
+| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources that a world is built with (the library and [`ShaderMath`](../src/compiler/shader_math.puck)) and the compiled objects of the node, which no page builds |
 | `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
@@ -61,7 +61,8 @@ to all modules in it. From the lowest:
 Nothing there is reserved without being taken. So arenas begin small in a page and double
 ([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
-160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
+160 MiB, of which 96 MiB are the pools. To build one the compiler takes from 160 MiB to 1.2 GiB, and more than 1 GiB for
+`nightshift`, `pinball` and `slice`.
 
 `puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
 stack is the browser's: the code cannot see it, and `Wasm` counts 8 bytes for each local
@@ -140,6 +141,14 @@ browser has an instruction. Ask the profiler of a browser for a time. What the
 lines for one instruction of x86 say is held against V8 by
 [`tries.mjs`](../src/host/web/tries.mjs), if somebody asks for it.
 
+In a page the browser is the processor of `check`. It runs each test in the interpreter, and as a module of WebAssembly of
+all tests, which [`Trapping`](../src/compiler/whole/trapping.puck) has placed. Each turn of a loop takes one from a count,
+which each input of a test fills again,
+so a call that would not end stops. What a test is handed by an address has ranges beside it in which a load or a store
+of one value stops; a copy or a fill of many is not watched there. Calls that call themselves are not counted, two runs
+with other secrets are not compared, and a test that needs more of the browser's own stack than there is counts as one
+that was not run for its stack.
+
 ## 5. What a program calls
 
 Numbers are `i32` and addresses, sizes and times `i64`. A path ends in a NUL. A time is in nanoseconds, and the greatest
@@ -156,7 +165,8 @@ number is one that never comes. `~` marks what may let other threads run.
 | `begin_thread(start, given, stack) -> i32`, `begin_helper(start, given, stack) -> i32` | runs the function at `start` with `given` and a stack that ends at `stack`, as §3 says |
 | `thread_with(at) -> i64`, `count_cores() -> i32`, `level() -> i32` | the thread whose stack has that address, the cores, and the form of the code (§4) |
 | `images_at(rows, count, last, split)`, `place_image(nth) -> i32`, `take_code()` | where the images stand and what runs their loops; places one or takes it away; places what other threads have placed |
-| `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
+| `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module of the tests that `puckc check` runs, and takes it away (§4) |
+| `try_trial(target, context, end, came) -> i32` | calls `target(context)` of such a module with its stack in memory ending at `end`. 0 if it returned, with what it returned at `came`, else why not: a [cause](abi.md#9-a-fault-in-the-code-of-a-world) with its words behind that at `came`, or 6 for a call that needs more of the browser's stack than there is |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
 | `use_keys(names, count, requests)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `requests` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
@@ -165,14 +175,17 @@ number is one that never comes. `~` marks what may let other threads run.
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
 | `send_datagrams(batch) -> i32`, `receive_datagrams(batch) -> i32` | sends the datagrams of a [`Datagrams.Batch`](../src/std/datagrams.puck) and returns 1 if they were handed on, and puts those that came into one and returns how many (§10) |
-| `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
+| `sound_open(is_mic, name, count, bell) -> i32`, `sound_close(is_mic)` | opens the microphone or the loudspeaker with this name, or the usual one. `bell` rings when one wants or has something. |
+| `sound_level() -> i32`, `sound_play(from, count)` | how many frames wait to be played, and frames of two `f32` to play behind them, 48,000 in a second. While the browser plays nothing it is always full. |
+| `sound_hear(to) -> i32`, `sound_name(is_mic, nth, to, room) -> i64` | the next 480 samples of the microphone, or 0, and the name of the nth device |
+| `sound_give(from, count, rate, tick) -> i32`, `sound_collect(who, to, most, told) -> i32` | hands samples of a world to the page around this one, or returns 0 if that does not mix them; and takes those of the frame in this page |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over from the beginning, where what lies behind stays. 2 and 3 make a file that is not there. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
 | `disk_kind`, `disk_open`, `disk_size`, `disk_read`, `disk_write`, `disk_close`, `disk_move`, `disk_remove`, `disk_make`, `disk_unmake`, `disk_list`, `disk_next` | the same files for [`src/system`](../src/system/web/disk.puck). Each gives an `i64`, which below 0 is a number of Linux for why it is refused. A path comes as an address and a count of bytes, and has to be UTF-8. |
 | `~disk_store(path, count) -> i64`, `~disk_store_file(file) -> i64` | waits until the browser has kept all that changed before (§11), or says why not |
 | `word_at(nth, to, room) -> i64`, `variable_at(name, count, to, room) -> i64` | a word of the command or a variable, as many bytes as it has, also if there is less room |
 | `heap_of_system() -> i64` | as `heap`, for a program that takes its memory by `src/system`. One that asks for both is stopped. |
-| `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
+| `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `folder_remove`, `stamp_of`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
 
 ## 6. The picture
 
@@ -228,8 +241,9 @@ of two gamepads of one kind nobody knows which is which after a reload.
 
 ## 8. Sound
 
-The page plays the samples of a world by WebAudio at their own rate, one buffer behind the other, 80 ms ahead: a page has
-no thread that comes on time. A browser plays nothing before the player has clicked or typed.
+`Sound` in [`system.js`](../src/host/web/system.js) has the loudspeaker and the microphone of a page, for a node and for the
+[voice program](voice.md#8-in-a-page) alike, by one audio worklet at 48,000 samples in a second. A world keeps 80 ms ahead,
+since all of a page takes turns in one thread. A browser plays nothing before the player has clicked or typed.
 
 ## 9. What a player gives
 

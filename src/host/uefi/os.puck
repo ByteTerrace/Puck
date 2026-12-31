@@ -2137,6 +2137,11 @@ export fn decommit_pages(at: ptr, bytes: u64) {
   Bytes.fill(to = at, value = 0, count = bytes)
 }
 
+/// Whether instructions that a program has just written into its memory can run, once [protect] let them.
+export const runs_code = true
+/// See `host/web/os.puck`.
+export const too_deep: u32 = 6
+
 /// Has the pages be read and run, or only read. Without `EFI_MEMORY_ATTRIBUTE_PROTOCOL` they stay as the firmware gave
 /// them. Returns `false` if the firmware refuses.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
@@ -2524,8 +2529,11 @@ export fn catch_up() {
   interrupts(at = s.code + forget_translations_at)
 }
 
-/// Writes to [to] the functions with which a browser runs modules of WebAssembly beside this program. There is none.
-export fn browser(to: &[ptr; 2]) -> bool { return false }
+/// See `host/web/os.puck`: no browser runs modules beside a program of this system, so none is placed or called.
+export const runs_modules = false
+export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
+export fn drop_module(module: u64) { }
+export fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 { return 0 }
 
 /// What this machine lacks to run programs of the engine, or an empty text.
 export fn lacking() -> [u8] { return if Cpu.is_there() then Cpu.missing_baseline_feature() else "" }

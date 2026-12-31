@@ -18,7 +18,7 @@
 ///
 /// Of a long document of which a few things are of interest, `look` asks for these alone and passes by the rest. What
 /// has a shape that nobody knows before is a tree (JsonTrees), and what needs memory of its own is read with a supply
-/// (JsonRooms).
+/// (JsonSupplies).
 ///
 /// A text comes from a stranger. So a document is strict by default ([Allows]), values stand in each other at most
 /// [Reader.most_deep] deep, and nothing here calls itself or reads past the end of a text. All of it works with bytes
@@ -64,7 +64,7 @@ export fn read_next(r: &Reader, to: &T) -> bool where T in data { }
 /// Writes [value], of any type that is data, behind what [w] holds. Returns `false` if something in it has no form in
 /// JSON, such as a text that is no UTF-8, or a [Value] that [put_value] does not take. Whether all of it fits is what
 /// [written] says. It returns `false` too for a list of [Entry] with one name twice (`repeated`), since a reader
-/// refuses that text. To find one, the names are sorted ([are_all_apart]).
+/// refuses that text. To find one, the names are sorted ([JsonCodecs.are_all_apart]).
 export fn write(w: &Writer, value: T) -> bool where T in data { }
 
 /// Writes [value] in the canonical form of RFC 8785: without blanks, with the names of each object in order, and with
@@ -165,7 +165,7 @@ export struct Reader without == {
   buffer: &[u8] = []
   used: u64 = 0               /// How many bytes of [buffer] are taken.
   /// Room to compare the names of objects, two words for each name and for each object that is open at once. While it
-  /// is empty that can be [most_names] of them. JsonRooms gives as much as it takes.
+  /// is empty that can be [most_names] of them. JsonSupplies gives as much as it takes.
   names: &[u64] = []
   deep: u32 = 0               /// How many lists and objects are open at [at].
   fault: Fault = .none        /// What is wrong, if something is,
@@ -637,53 +637,6 @@ positional fn stops_in(word: u64) -> u64 {
       | (word & ByteWords.eight_times(ByteWords.top))
 }
 
-/// Goes on to the value of the member whose name stands at [at], if that is the one asked for with its quotes and its
-/// colon just like this, or returns 0. So a member that comes where it is expected is found by a comparison. The name
-/// with all that has [n] bytes, which are those of [word].
-export positional fn past_word(r: &Reader, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
-  let eight = r.text[at..][0..8] else { return 0 }
-  if (load(u64, eight) ^ word) << (64 - 8 * n) != 0 { return 0 }
-  return behind_colon(&r, (at + n))
-}
-
-// A name that is mostly the one that is expected.
-workload(turn: u32 in 0..10) {
-  let text = stack([u8; 40])
-  put_letters(&text, 7)
-  store(u64, text, ByteWords.first_word(if turn == 0 then "\"in\":1" else "\"id\":1"))
-  past_word(&stack(Reader(text = text)), 0, ByteWords.first_word("\"id\":"), 5)
-}
-
-/// Does that for one of up to 16 bytes, which begins with [first] and ends with [last].
-export positional fn past_words(r: &Reader, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
-  let all = r.text[at..][0..16] else { return 0 }
-  if load(u64, all) != first or load(u64, all[n - 8..]) != last { return 0 }
-  return behind_colon(&r, (at + n))
-}
-
-/// Does that for one of any length, which begins with [first].
-export positional fn past_long(r: &Reader, at: u64, first: u64, front: [u8]) -> u64 {
-  let eight = r.text[at..][0..8] else { return 0 }
-  if load(u64, eight) != first or (r.text[at..at + length(front)] else "") != front { return 0 }
-  return behind_colon(&r, (at + length(front)))
-}
-
-workload(seed: u64) {
-  let text = stack([u8; 60])
-  put_letters(&text, seed)
-  past_long(&stack(Reader(text = text)), 0, load(u64, text), text[0..30])
-}
-
-positional fn behind_colon(r: &Reader, at: u64) -> u64 {
-  // Mostly there is no blank or one.
-  if let two = r.text[at..][0..2] {
-    if two[0] > ' ' and two[0] != '/' { return at }
-    if two[0] == ' ' and two[1] > ' ' and two[1] != '/' { return at + 1 }
-  }
-  let value = past_blanks(&r, at)
-  return if value >= length(r.text) then 0 else value
-}
-
 /// Returns a number for [name], by which code finds a member with a few comparisons. Two names of up to eight bytes
 /// have the same only if they are the same, or one of them is longer.
 export positional fn word_of(name: [u8]) -> u64 {
@@ -984,8 +937,9 @@ positional fn past_digits(text: [u8], from: u64) -> u64 where from <= result {
 /// to its end, and its names are as long as it is.
 export const most_names: u32 = 2 * deepest
 
-// As many as most values have, which take little room.
-const few_names: u32 = 32
+/// So many names are compared in a small frame, as most values have no more. Only for more is the frame of [most_names]
+/// taken.
+export const few_names: u32 = 32
 
 const high_half: u64 = u64(greatest(u32)) << 32
 
@@ -1094,8 +1048,8 @@ positional fn end_object(r: &Reader, names: &Names) -> bool {
 }
 
 // The name whose `"` stands at [at], as it is written.
-positional fn name_at(text: [u8], at: u32) -> [u8] {
-  let from = u64(at) + 1
+positional fn name_at(text: [u8], at: u64) -> [u8] {
+  let from = sat(at + 1)
   return text[from..text_end(text, from)] else ""
 }
 
@@ -1130,81 +1084,16 @@ positional fn differ_in(r: &Reader, from: u64, memory: &[u64]) -> bool {
   return end_object(&r, &names)
 }
 
-/// Takes each entry out of [to] whose name comes again behind it, if the reader allows a name twice. [to] is what the
-/// object at [from] has. Returns `false`, and notes it, if there are more than there is room to compare.
-export positional fn keep_last(r: &Reader, to: &Lists.List(Entry(T)), from: u64) -> bool where T in any {
-  if r.allows & .repeated_names == .none or to.count < 2 { return true }
-  let is_done = if length(r.names) != 0 then last_in(&to, r.names)
-      else last_in(&to, stack([u64; 2 * few_names])) or last_of_many(&to)
-  if not is_done { let _ = stop(&r, .many, from) }
-  return is_done
-}
-
-positional fn last_of_many(to: &Lists.List(Entry(T))) -> bool where T in any {
-  return last_in(&to, stack([u64; 2 * most_names]))
-}
-
-// Does that with a word for each entry in one half of [memory], or returns `false` if they do not fit there.
-positional fn last_in(to: &Lists.List(Entry(T)), memory: &[u64]) -> bool where T in any {
-  let all = to.used()
-  let half = length(memory) / 2
-  if length(all) > half { return false }
-  let words = &memory[0..length(all)]
-  let room = &memory[half..half + length(all)]
-  for i in 0..length(all) { words[i] = numbered(all[i].name, i) }
-  var is_twice = false
-  each_twice(all = words, scratch = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
-    is_twice = true
-  })
-  if not is_twice { return true }
-  // Those that are the same stand beside each other in `words`, the last one behind the others.
-  for i in 0..length(room) { room[i] = 0 }
-  for i in 1..length(words) {
-    let a: u32 = wrap(u32(words[i - 1]))
-    let b: u32 = wrap(u32(words[i]))
-    if (words[i - 1] ^ words[i]) & high_half == 0 and not is_entry_before(all, a, b) {
-      room[a] = 1 else { return true }
-    }
-  }
-  var kept: u32 = 0
-  for i in 0..length(all) {
-    if room[i] != 0 { continue }
-    all[kept] = all[i] else { return true }
-    kept = sat(kept + 1)
-  }
-  to.truncate(kept)
-  return true
-}
-
-positional fn is_entry_before(all: [Entry(T)], a: u32, b: u32) -> bool where T in any {
-  let one = all[a] else { return false }
-  let other = all[b] else { return false }
-  return is_plain_before(one.name, other.name)
-}
-
-/// Returns whether the member [name], whose value stands at [at], comes again behind that in its object. What is wrong
-/// on the way there is told by whoever reads it.
-export positional fn comes_again(r: &Reader, at: u64, name: [u8]) -> bool {
-  let own = stack(over_again(&r))
-  var value = at
-  while value != 0 bound Views.most {
-    let next = next_member(&own, past_known(&own, value))
-    if next == 0 or is_end(&own, next) { return false }
-    let end = pass_text(&own, next)
-    if end == 0 { return false }
-    if says(r.text[next + 1..end - 1] else "", name, r.allows) { return true }
-    value = value_behind(&own, end)
-  }
-  return false
-}
-
-// A reader for a second way through a part of the text, where no names are compared.
-positional fn over_again(r: &Reader) -> Reader {
+/// Returns a reader for a second way through a part of the text of [r], with its depth and what it allows. It compares
+/// no names, has no fault and no [Reader.buffer], and what it goes over is not read by it: [r] stays where it was.
+export positional fn over_again(r: &Reader) -> Reader {
   return Reader(text = r.text, allows = r.allows | .repeated_names, most_deep = r.most_deep, deep = r.deep)
 }
 
-// Goes past a value that is checked by whoever reads it. Only remarks can have quotes and brackets that do not count.
-positional fn past_known(r: &Reader, at: u64) -> u64 {
+/// Goes past the value at [at], which whoever reads it checks, and returns the place behind it. It is not checked here:
+/// only where [r] allows remarks is it gone over as [pass] does, since a remark can have quotes and brackets that do
+/// not count.
+export positional fn past_known(r: &Reader, at: u64) -> u64 {
   return if r.allows & .comments == .none then past_value(r.text, at) else pass(&r, at)
 }
 
@@ -1714,12 +1603,13 @@ export struct Writer without == {
   is_canonical: bool = false    /// Whether numbers are written as RFC 8785 asks for it.
   fault: Fault = .none          /// Why something could not be written at all, if so.
   /// Room to compare the names in a [Value] that is written, as [Reader.names] has it. While it is empty that can be
-  /// [most_names] of them at once. JsonRooms gives as much as it takes.
+  /// [most_names] of them at once. JsonSupplies gives as much as it takes.
   names: &[u64] = []
   unroomed: u64 = 0             /// How many bytes the values have whose names had no room.
   /// Room to sort the names of objects for the canonical form, or to find two alike, a place for each name of an object
-  /// that the frame has no places for ([most_sorted]). While it has too few, such names are sorted in batches, which
-  /// takes longer the more there are ([next_in_order]). `JsonRooms` gives as much as it takes.
+  /// that the frame has no places for ([JsonCodecs.most_sorted]). While it has too few, such names are sorted in
+  /// batches, which takes longer the more there are ([JsonCodecs.next_in_order]). `JsonSupplies` gives as much as it
+  /// takes.
   order: &[u32] = []
   taken: u64 = 0                /// How many places the objects written so far ask of it.
   is_roomed: bool = false       /// Whether whoever made this writer gives more [order] and writes once more.
@@ -2581,8 +2471,9 @@ positional fn past_part(part: [u8], at: u64, byte: u8) -> u64? {
 // does not know whether its reader allowed one.
 positional fn is_name(raw: [u8], name: [u8]) -> bool { return says(raw, name, .halves) }
 
-// Does that for a text that a reader who [allows] that takes.
-positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
+/// Returns whether [raw], a text as it stands between its quotes, says [name] for a reader who [allows] that: byte for
+/// byte, or by its escapes. An escape that the reader refuses says nothing.
+export positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
   if raw == name { return first_position(for c in raw where c == '\\') == none }
   // Every escape is longer than what it says.
   if length(raw) <= length(name) { return false }
@@ -2725,17 +2616,6 @@ export positional fn unknown(r: &Reader, name: [u8], from: u64, at: u64, names: 
   return stop_in(&r, name, names)
 }
 
-/// Notes that the object that ends at [at] lacks a member, and returns 0. The first bit of [bits] says which of
-/// [names], one on each line.
-export positional fn lacks(r: &Reader, at: u64, bits: u64, names: [u8]) -> u64 {
-  let _ = stop(&r, .missing, at)
-  return stop_in(&r, Texts.nth_part(names, '\n', tzcnt(bits)), "a value")
-}
-
-workload(nth: u32 in 0..4) {
-  lacks(&stack(Reader(text = "{}")), 1, 1u64 << nth, "id\nname\nprice\non")
-}
-
 /// Notes that there was too little memory for the value at [at]. What else seemed wrong with it can follow from that.
 export positional fn runs_short(r: &Reader, at: u64) {
   r.fault = .room
@@ -2743,39 +2623,6 @@ export positional fn runs_short(r: &Reader, at: u64) {
   r.name = ""
   r.wants = ""
 }
-
-/// Returns [of] with its sign, or `none` if no `i64` holds that.
-export positional fn signed(of: Whole) -> i64? {
-  if of.size <= greatest(i64) { return if of.is_negative then -i64(of.size) else i64(of.size) }
-  return if of.is_negative and of.size == 1 << 63 then least(i64) else none
-}
-
-/// Does what [signed] does for up to 256 bits.
-export positional fn signed_wide(of: Wide) -> i256? {
-  let size: i256 = of.size else { return if of.is_negative and of.size == 1 << 255 then least(i256) else none }
-  return if of.is_negative then -size else size
-}
-
-property(n: i64) { signed(Whole(size = wrap(u64(if n < 0 then 0 - i128(n) else n)), is_negative = n < 0)) == n }
-
-/// Returns the `fixed64` nearest to [of], or `none` if it lies outside.
-export positional fn fixed_at(r: &Reader, of: Decimals.Decimal) -> fixed64? { return Decimals.fixed64_of(r.text, of) }
-
-/// Returns the `unit64` nearest to [of], or `none` if it lies outside.
-export positional fn unit_at(r: &Reader, of: Decimals.Decimal) -> unit64? { return Decimals.unit64_of(r.text, of) }
-
-/// Returns the `float32` nearest to [of], or `none` if it lies outside.
-export positional fn float_at(r: &Reader, of: Decimals.Decimal) -> float32? { return Decimals.float32_of(r.text, of) }
-
-/// Returns the whole number that the name [text] of a member is, for a map whose keys are numbers. Each has one
-/// spelling only, that of [put_key].
-export positional fn key_of(text: [u8]) -> Whole {
-  let is_negative = Texts.starts_with(text = text, front = "-")
-  let size = Texts.parse_u64(text = text[(if is_negative then 1 else 0)..] else "") else { return Whole() }
-  return if is_negative and size == 0 then Whole() else Whole(size = size, is_negative = is_negative, end = 1)
-}
-
-workload(value: u32) { key_of(Texts.decimal(value, stack([u8; Texts.longest_number]))) }
 
 /// A value with a name. A list of these is an object whose names nobody knows before.
 export struct Entry { name: [u8] value: T } where T in any
@@ -2785,87 +2632,13 @@ export struct Entry { name: [u8] value: T } where T in any
 /// In JSON it is that value or `null`, and a member of this type may be left out.
 export struct Perhaps { of: [T] = [] } where T in any
 
-/// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
-/// among them, and the last one counts if the reader allows it twice. If not, whoever reads the object tells of that.
-/// The [Text.end] is 0 if there is none, and that is noted.
-export positional fn tag_of(r: &Reader, at: u64, name: [u8]) -> Text {
-  let own = stack(over_again(&r))
-  var value: u64 = 0
-  var here = into_object(&own, at)
-  while here != 0 and not is_end(&own, here) bound Views.most {
-    let end = pass_text(&own, here)
-    let next = if end == 0 then 0 else value_behind(&own, end)
-    if next == 0 { break }
-    if says(r.text[here + 1..end - 1] else "", name, r.allows) {
-      value = next
-      if r.allows & .repeated_names == .none { break }
-    }
-    here = next_member(&own, past_known(&own, next))
-  }
-  if value != 0 { return read_text(&r, value) }
-  if own.fault != .none { return Text(text = "", end = stop(&r, own.fault, own.fault_at)) }
-  let _ = stop(&r, .missing, at)
-  return Text(text = "", end = stop_in(&r, name, ""))
-}
-
-workload(n: u32 in 0..=20, seed: u64) {
-  let text = stack([u8; 80])
-  let own = put_example(&text, n, seed)
-  tag_of(&stack(Reader(text = own)), 0, "name")
-}
-
-/// Goes past the object at [at], which has nothing but the member [name].
-export positional fn only_tag(r: &Reader, at: u64, name: [u8]) -> u64 {
-  var here = into_object(&r, at)
-  if here == 0 { return 0 }
-  var has_tag = false
-  var has_others = false
-  while not is_end(&r, here) bound Views.most {
-    let end = pass_text(&r, here)
-    if end == 0 { return 0 }
-    let own = r.text[here + 1..end - 1] else ""
-    let value = value_behind(&r, end)
-    if value == 0 { return 0 }
-    let is_tag = says(own, name, r.allows)
-    if is_tag and has_tag and r.allows & .repeated_names == .none { return again(&r, own, here) }
-    has_tag = has_tag or is_tag
-    has_others = has_others or not is_tag
-    here = if is_tag then pass(&r, value) else unknown(&r, own, here, value, name)
-    if here == 0 { return 0 }
-    here = next_member(&r, here)
-    if here == 0 { return 0 }
-  }
-  if has_others and not names_differ(&r, at) { return 0 }
-  return out_of(&r, here)
-}
-
-workload(turn: u8 in 0..=9) {
-  let text = stack([u8; 40])
-  let from = "{\"type\":\"gone0\"}                      "
-  for i in 0..40 { text[i] = from[i] else ' ' }
-  text[13] = '0' + turn
-  only_tag(&stack(Reader(text = text)), 0, "type")
-}
-
-/// Returns the place of the value that counts in an object that has the member [name] alone, whose value stands at
-/// [at]: if the reader allows it more than once, that of the last one in a row.
-export positional fn last_of(r: &Reader, at: u64, name: [u8]) -> u64 {
-  if r.allows & .repeated_names == .none { return at }
-  let own = stack(over_again(&r))
-  var value = at
-  while true bound Views.most {
-    let next = next_member(&own, pass(&own, value))
-    if next == 0 or is_end(&own, next) or not has_name(&own, next, name) { return value }
-    value = value_behind(&own, pass_text(&own, next))
-    if value == 0 { return at }
-  }
-  return at
-}
-
 /// Returns whether the name that stands at [at] says [name].
 export positional fn has_name(r: &Reader, at: u64, name: [u8]) -> bool {
-  return says(name_at(r.text, wrap(u32(at))), name, r.allows)
+  return says(name_at(r.text, at), name, r.allows)
 }
+
+// A place behind the text holds no name, also where its low 32 bits are those of one that does.
+example { not has_name(&stack(Reader(text = "\"a\":1")), 1 << 32, "a") }
 
 /// Writes the name [name] of a member and its colon, behind a `{` if it [is_first] and else behind a `,`.
 export positional fn put_name(w: &Writer, at: u64, is_first: bool, name: [u8]) -> u64 {
@@ -2879,16 +2652,6 @@ workload(n: u32 in 1..=20, seed: u64) {
   put_letters(&name, seed)
   let w = stack(Writer(to = stack([u8; 64])))
   put_name(&w, 0, false, name[0..n])
-}
-
-/// Does that for a whole number, whose digits are the name.
-export positional fn put_key(w: &Writer, at: u64, is_first: bool, key: T) -> u64 where T in integer {
-  return put_name(&w, at, is_first, Texts.decimal(key, stack([u8; Texts.longest_number])))
-}
-
-workload(key: u32) {
-  let w = stack(Writer(to = stack([u8; 64])))
-  put_key(&w, 0, false, key)
 }
 
 /// Writes [value] with the bytes that it has in its own text, or `null` if it is not there. They are checked first, as
@@ -2985,268 +2748,6 @@ property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
   let is_before = first < second or (first == second and a < b)
   is_name_before(x[0..one.length], y[0..other.length]) == is_before
 }
-
-/// So many names of one object are merged in the frame of the code that writes them, and twice as many are sorted there
-/// without a second half. More are sorted in batches, or in the room of a writer ([next_in_order]).
-export const most_sorted: u64 = 2048
-
-/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It is asked
-/// for each [nth] from 0 on, with what it gave for the one before as [last], and with the same [order], whose places it
-/// sorts them in. So it takes no other memory, for any count:
-///
-/// - Up to half as many things as there are places are merged, with the other half as room, at the first call: n log2 n
-///   comparisons at most.
-/// - Up to as many as there are places are sorted in them at the first call, in about n log2 n comparisons.
-/// - More of them come in batches of as many as there are places. Each batch takes a walk over all, so n things and m
-///   places take about 2n^2/m + n log2 m comparisons, and n^2 log2 m / m at most.
-///
-/// Two that are alike are told at the first call, or with batches where their turn comes. With no places at all the
-/// things are taken as they stand and nothing is asked: [order_room] gives that for a text that is written once more.
-///
-/// [count] is at most [Views.most], since the places are `u32`s.
-export positional fn next_in_order(
-  order: &[u32],
-  count: u64 in 0..=Views.most,
-  nth: u64,
-  last: u64,
-  is_before: fn(a: u64, b: u64) -> bool,
-) -> u64? where result < count {
-  let size = length(order)
-  let half = size / 2
-  if count <= half {
-    let places = &order[0..count]
-    if nth == 0 {
-      for i in 0..count { places[i] = u32(i) }
-      sort_places(places, &order[half..half + count], is_before)
-      // Those that are alike stand beside each other now.
-      for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
-    }
-    let one = places[nth] else { return none }
-    if one >= count { return none }
-    return one
-  }
-  if size == 0 { return if nth < count then nth else none }
-  let turn = nth % size
-  if turn == 0 {
-    // What the batches before did not take: nothing that comes before [last], and not that one itself. One that is
-    // alike with it comes first then, and is told.
-    let kept = Sorts.least_numbers(
-      to = order,
-      count = count,
-      is_wanted = (n) { nth == 0 or (n != last and not is_before(a = n, b = last)) },
-      is_before = (a, b) { is_before(a = a, b = b) },
-    )
-    if kept == 0 or (nth != 0 and not is_before(a = last, b = order[0] else 0)) { return none }
-    for k in 1..kept { if not is_before(a = order[k - 1] else 0, b = order[k] else 0) { return none } }
-  }
-  let one = order[turn] else { return none }
-  if one >= count { return none }
-  return one
-}
-
-// Every count on both sides of each limit of 8 places, against a plain search, and with two that are alike.
-property(seed: u64, n: u32 in 0..=26, twice: bool) {
-  let keys = stack([u64; 26])
-  // Each key once, in an order that the seed makes.
-  for i in 0..n {
-    let at = hash(i, seed) % (u64(i) + 1)
-    keys[i] = keys[at] else 0
-    keys[at] = i
-  }
-  let from = hash(100u64, seed) % 26
-  let to = hash(101u64, seed) % 26
-  let is_twice = twice and n > 1 and from < n and to < n and from != to
-  if is_twice { keys[to] = keys[from] else 0 }
-  let order = stack([u32; 8])
-  var last: u64 = 0
-  for nth in 0..n {
-    let one = next_in_order(&order, n, nth, last, (a, b) { (keys[a] else 0) < (keys[b] else 0) }) else {
-      return is_twice
-    }
-    // What is given comes behind as many as have gone before.
-    if not is_twice and count(for k in 0..n where keys[k] < (keys[one] else 0)) != nth { return false }
-    last = one
-  }
-  return not is_twice
-}
-
-// Few names, sorted at once.
-workload(n: u32 in 1..=20, seed: u64) {
-  let keys = stack([u64; 20])
-  for i in 0..n { keys[i] = hash(i, seed) }
-  next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-}
-
-/// Returns whether no two of [count] things are alike by [is_before], which says of the places `a` and `b` whether that
-/// of `a` comes first. They are sorted in the frame as [next_in_order] does it, with places for twice [most_sorted].
-export positional fn are_all_apart(count: u64 in 0..=Views.most, is_before: fn(a: u64, b: u64) -> bool) -> bool {
-  if count < 2 { return true }
-  let order = stack([u32; 2 * min(count, most_sorted)])
-  return is_walked(order, count, is_before)
-}
-
-// Merged, sorted in place, and in batches, with two alike at both ends of a batch and across two. Eight places stand
-// for the frame's, so that both ways of running the example come to its end: the ways part at the same counts of
-// places, whatever their number.
-example {
-  let keys = stack([u64; 17])
-  for i in 0..17 { keys[i] = 17 - u64(i) }
-  for n in stack([0u32, 1, 2, 3, 4, 5, 8, 9, 16, 17]) {
-    is_walked(stack([u32; 8]), n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-    are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  }
-  // The two greatest of the first batch of 8.
-  keys[10] = keys[9]
-  not is_walked(stack([u32; 8]), 17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  not are_all_apart(17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  keys[10] = 17 - 10
-  // One of the first batch and one of the second.
-  keys[8] = keys[9]
-  not is_walked(stack([u32; 8]), 17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  keys[8] = 17 - 8
-  // The last of the second batch and the one name of the third.
-  keys[1] = keys[0]
-  not is_walked(stack([u32; 8]), 17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-}
-
-/// Does what [are_all_apart] does for what [w] writes, with the room of [w] for more than the frame sorts
-/// ([order_room]).
-export positional fn are_apart_for(
-  w: &Writer,
-  count: u64 in 0..=Views.most,
-  is_before: fn(a: u64, b: u64) -> bool,
-) -> bool {
-  if count < 2 { return true }
-  let order = stack([u32; 2 * min(count, most_sorted)])
-  let room = order_room(&w, order, count)
-  return is_walked(room, count, is_before)
-}
-
-// Asks [next_in_order] for each of [count] things, and returns whether it gave all of them.
-positional fn is_walked(order: &[u32], count: u64 in 0..=Views.most, is_before: fn(a: u64, b: u64) -> bool) -> bool {
-  var last: u64 = 0
-  var nth: u64 = 0
-  while nth < count bound Views.most {
-    last = next_in_order(&order, count, nth, last, is_before) else { return false }
-    nth += 1
-  }
-  return true
-}
-
-// All of 2,049 and of 100,000 names, by their digits, with the places that the written code has in its frame.
-workload many(n: u32 in 2049..=2049) {
-  is_walked(stack([u32; 2 * most_sorted]), n, (a, b) { is_number_before(a, b) })
-}
-
-workload very_many(n: u32 in 100000..=100000) {
-  is_walked(stack([u32; 2 * most_sorted]), n, (a, b) { is_number_before(a, b) })
-}
-
-// The same with a place for each, as a supply gives it.
-workload very_many_roomed(n: u32 in 100000..=100000) {
-  is_walked(stack([u32; 100000]), n, (a, b) { is_number_before(a, b) })
-}
-
-/// Returns the places in which [next_in_order] brings [count] names into order for [w]: [frame], if it has one for
-/// each, else as many of [Writer.order], which sorts them all at once. If that has too few, [frame] has to do it in
-/// batches, unless whoever made [w] gives more and writes once more ([Writer.is_roomed]). Then it returns no places, so
-/// that no time goes into an order that is thrown away, and notes the fault [Fault.many].
-export positional fn order_room(w: &Writer, frame: &[u32], count: u64 in 0..=Views.most) -> &[u32] {
-  if count <= length(frame) { return frame }
-  // The places of a list stay taken while what it holds is written, so each takes its own. Only more lists than a
-  // program has memory for would have the sum pass a `u64`; a sum past what a view holds is more than any room, so
-  // that the names are sorted in batches.
-  let from = w.taken
-  w.taken = sat(from + count)
-  if let room = w.order[from..][0..count] { return room }
-  if not w.is_roomed { return frame }
-  w.fault = .many
-  return frame[0..0]
-}
-
-example {
-  let w = stack(Writer(to = stack([u8; 16]), order = stack([u32; 8])))
-  let frame = stack([u32; 2])
-  length(order_room(&w, frame, 2)) == 2 and w.taken == 0
-  length(order_room(&w, frame, 5)) == 5 and w.taken == 5
-  length(order_room(&w, frame, 4)) == 2 and w.taken == 9 and w.fault == .none
-  w.clear()
-  w.is_roomed = true
-  length(order_room(&w, frame, 9)) == 0 and w.fault == .many and w.taken == 9
-}
-
-// Sorts [places] by [is_before] with [room]. It stands by itself so that the memory check judges [next_in_order] whole,
-// which it does not where the call of the sort stands there.
-positional fn sort_places(
-  places: &[u32],
-  room: &[u32],
-  is_before: fn(a: u64, b: u64) -> bool,
-) where length(places) <= length(room) {
-  Sorts.sort(items = places, scratch = room, less = (a, b) { is_before(a = a, b = b) })
-}
-
-// The last two stand in the other order by their bytes in UTF-8.
-const tried_names: [[u8]; 6] = ["b", "a", "ab", "", "\u{10000}", "\u{E000}"]
-
-// Which of [names] is number [nth] in the canonical order, by a plain search, if no two are alike.
-positional fn searched(names: [[u8]], nth: u64) -> u64? {
-  return first_position(for one in names where count(for other in names where is_name_before(other, one)) == nth)
-}
-
-// Whether [next_in_order] with [order] gives what that search does, or `none` at some place if [is_twice].
-positional fn is_as_searched(names: [[u8]], order: &[u32], is_twice: bool) -> bool {
-  var last: u64 = 0
-  for nth in 0..length(names) {
-    let one = next_in_order(&order, length(names), nth, last, (a, b) {
-      if a >= length(names) or b >= length(names) { false } else { is_name_before(names[a], names[b]) }
-    }) else { return is_twice }
-    if not is_twice and one != (searched(names, nth) else length(names)) { return false }
-    last = one
-  }
-  return not is_twice
-}
-
-// Sorted, and by walks for want of places.
-property(picks: u32 in 0..7776, n: u32 in 0..=5) {
-  let names = stack([[u8]; 5])
-  var left = picks
-  for i in 0..5 {
-    names[i] = tried_names[left % 6]
-    left /= 6
-  }
-  let all = names[0..n]
-  let is_twice = any(for i in 0..length(all) { any(for k in 0..i { all[k] == all[i] }) })
-  is_as_searched(all, stack([u32; 10]), is_twice) and is_as_searched(all, stack([u32; 2]), is_twice)
-}
-
-example {
-  let order = stack([u32; 6])
-  // A name that is there twice behind the first one.
-  let twice: [[u8]] = ["a", "b", "b"]
-  is_as_searched(twice, order, true) and is_as_searched(twice, stack([u32; 2]), true)
-  next_in_order(order, 3, 0, 0, (a, b) {
-    if a >= 3 or b >= 3 { false } else { is_name_before(twice[a], twice[b]) }
-  }) == none
-  is_as_searched([], order, false)
-  // UTF-16 has the scalar with four bytes of UTF-8 first.
-  let units: [[u8]] = ["\u{E000}", "\u{10000}"]
-  searched(units, 0) == 1 and is_as_searched(units, order, false)
-}
-
-/// Returns whether the digits of [a] come before those of [b] in the canonical order of names.
-export positional fn is_number_before(a: T, b: T) -> bool where T in integer {
-  let one = Texts.decimal(a, stack([u8; Texts.longest_number]))
-  return is_name_before(one, Texts.decimal(b, stack([u8; Texts.longest_number])))
-}
-
-example {
-  let keys: [u32] = [10, 9, 1]
-  let order = stack([u32; 6])
-  next_in_order(order, 3, 0, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
-  next_in_order(order, 3, 2, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
-}
-
-workload(a: u32, b: u32) { is_number_before(a, b) }
 
 // ---- Text that comes in pieces
 

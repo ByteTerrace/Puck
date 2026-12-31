@@ -7,7 +7,7 @@ import Console
 import Durations
 import Environment
 import FileSystem
-import JsonRooms
+import JsonSupplies
 import Lists
 import Paths
 import Program
@@ -91,9 +91,9 @@ struct Wish {
 
 // Says why nothing is done.
 positional fn refuse(m: &Program.Program, w: &Wish, parts: [[u8]]) -> u32 {
-  let why = JsonRooms.as_text(m.room.joined(parts), &m.room)
+  let why = JsonSupplies.as_text(m.room.joined(parts), &m.room)
   if w.json {
-    say_line(JsonRooms.text_of(value = Records.Refusal(refused = why), indent = 0, more = &m.room) else "")
+    say_line(JsonSupplies.text_of(value = Records.Refusal(refused = why), indent = 0, more = &m.room) else "")
   } else {
     Console.write_error(m.room.joined(["puck-agents: ", why, "\n"]))
   }
@@ -531,7 +531,7 @@ positional fn said(state: Records.State) -> [u8] {
 
 positional fn tell(m: &Program.Program, w: &Wish, s: Records.Status) {
   if w.json {
-    say_line(JsonRooms.text_of(value = s, indent = 0, more = &m.room) else "")
+    say_line(JsonSupplies.text_of(value = s, indent = 0, more = &m.room) else "")
     return
   }
   tell_state(&m, s)
@@ -666,7 +666,7 @@ positional fn list(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
   let all = stack(Lists.List(Records.Status))
   if not all_runs(&m, store, w.only_running, &all, &w.why) { return unlisted(&m, &w) }
   if w.json {
-    say_line(JsonRooms.text_of(value = Records.Statuses(runs = all.used()), indent = 0, more = &m.room) else "")
+    say_line(JsonSupplies.text_of(value = Records.Statuses(runs = all.used()), indent = 0, more = &m.room) else "")
     return 0
   }
   for one in all.used() { tell_line(&m, one) }
@@ -705,7 +705,7 @@ positional fn probe(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
     it.is_installed = it.path != ""
     if it.is_installed {
       let version = asked(&m, it.path, "--version")
-      it.version = JsonRooms.as_text(Texts.nth_part(version.text, '\n', 0), &m.room)
+      it.version = JsonSupplies.as_text(Texts.nth_part(version.text, '\n', 0), &m.room)
       // What it says of the account is nobody's business here.
       it.is_signed_in = asked(&m, it.path, Clis.sign_in_of(cli)).code == 0
     }
@@ -724,7 +724,7 @@ positional fn probe(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
   }
   if w.json {
     let it = Records.Probe(clis = clis.used(), running = running.used(), ended = ended.used())
-    say_line(JsonRooms.text_of(value = it, indent = 0, more = &m.room) else "")
+    say_line(JsonSupplies.text_of(value = it, indent = 0, more = &m.room) else "")
     return 0
   }
   for one in clis.used() {

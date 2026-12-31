@@ -1,0 +1,33 @@
+/// A voice that is made up, for what tries or times the codec: pulses at 110 to 170 Hz that ring at two tones, with
+/// breath over them, and now and then nothing.
+module OpusSpeakers
+
+/// Where such a voice stands. Two that begin alike say the same.
+export struct Speaker { time: u32 = 0 phase: u32 = 0 state: u32 = 1 near: [i32; 2] far: [i32; 2] }
+
+/// Fills [pcm] with what [s] says next, at 48,000 samples in a second, those of two channels in turns.
+export positional fn speak(s: &Speaker, pcm: &[i16], channels: u32 in 1..=2) {
+  for i in 0..length(pcm) / channels {
+    let second = s.time / 48000
+    wrap(s.time += 1)
+    let is_quiet = s.time % 48000 > 36000
+    let step = 48000 / (110 + (second * 17 + s.time / 9600) % 61)
+    wrap(s.phase += 1)
+    s.state = wrap(s.state * 1664525 + 1013904223)
+    let breath = i32(s.state >> 23) - 256
+    var push: i32 = breath
+    if s.phase >= step {
+      s.phase = 0
+      push = 9000
+    }
+    if is_quiet { push = 0 }
+    let a = wrap(push + ((s.near[0] * 1980) >> 10) - ((s.near[1] * 990) >> 10))
+    s.near[1] = s.near[0]
+    s.near[0] = clamp(a, -200000, 200000)
+    let b = wrap(push + ((s.far[0] * 1820) >> 10) - ((s.far[1] * 960) >> 10))
+    s.far[1] = s.far[0]
+    s.far[0] = clamp(b, -200000, 200000)
+    let sound: i16 = i16(clamp(wrap(a + b) >> 3, -32768, 32767))
+    for c in 0..channels { pcm[i * channels + c] = if c == 0 then sound else sound >> 1 else { return } }
+  }
+}

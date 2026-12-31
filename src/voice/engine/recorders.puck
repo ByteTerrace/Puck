@@ -1,0 +1,140 @@
+/// Records what is heard in a room, and the one here with it, into a file that plays everywhere (`Webm`). Everybody in
+/// the room sees that somebody does.
+///
+/// The thread of the sound only leaves blocks here ([hear]). Packing them and writing goes with the thread of the
+/// network ([work]), so no sound waits for a disk. The module is raw because files are.
+raw module Recorders
+import MlsWires
+import OpusEncoder
+import Os
+import Spectra
+import Webm
+
+const block: u32 = 480
+// Blocks of 10 ms on their way to the disk, 1.28 seconds.
+const waiting_most: u32 = 128
+// Frames of 20 ms in a part of the file.
+const part_frames: u32 = 50
+const part_most: u32 = 40000
+
+export struct Recorder {
+  file: u64 = 0
+  wants: u32 = 0                       /// 1 while the sound is to come here.
+  has_failed: bool = false             /// The disk took no more.
+  path: [u8; 1024]
+  path_count: u32 in 0..=1023 = 0
+  length_at: u64 = 0
+  at: u64 = 0                          // Bytes of the file.
+  frames: u64 = 0
+  lost: u64 = 0                        /// Blocks that came too fast for the disk, which are silent in the file.
+  encoder: OpusEncoder.Encoder
+  blocks: [[i16; 960]; waiting_most]
+  put: u32 = 0
+  taken: u32 = 0
+  pcm: [i16; 1920]
+  half: bool = false
+  part: [u8; part_most]
+  part_count: u32 in 0..=part_most = 0
+  part_has: u32 in 0..=part_frames = 0
+  part_begins: u64 = 0
+}
+
+/// How long it is by now, in milliseconds.
+export positional fn long(r: Recorder) -> u64 { return min(r.frames, 1 << 40) * 20 }
+export positional fn is_on(r: Recorder) -> bool { return r.file != 0 }
+
+/// Begins a file at [path], which is not there yet. The caller holds the lock of the engine.
+export positional fn begin(r: &Recorder, path: [u8]) -> bool {
+  if r.file != 0 or length(path) > 1023 { return false }
+  for i in 0..length(path) { r.path[i] = path[i] }
+  r.path[length(path)] = 0
+  r.path_count = u32(length(path))
+  if not r.encoder.open(rate = 48000, channels = 2, use = .sound) { return false }
+  r.encoder.set(how = OpusEncoder.Settings(bits = 96000, is_bounded = true, effort = 9))
+  r.file = Os.open_new(path = address(r.path))
+  if r.file == 0 { return false }
+  let w = stack(MlsWires.Writer(to = stack([u8; Webm.front_most])))
+  r.length_at = Webm.begin(&w, "Puck voice", 312)
+  let is_kept = Os.write(file = r.file, bytes = w.written())
+  r.at = w.at
+  r.frames = 0
+  r.lost = 0
+  r.has_failed = not is_kept
+  r.half = false
+  r.part_count = 0
+  r.part_has = 0
+  r.part_begins = 0
+  r.taken = r.put
+  let _ = atomic_exchange(u32, address(r.wants), 1)
+  return true
+}
+
+/// Leaves 10 ms of what is heard at the left and the right, and of the one here. For the thread of the sound, which
+/// never waits here.
+export positional fn hear(r: &Recorder, left: [float32; block], right: [float32; block], own: [float32; block]) {
+  if atomic_add(u32, address(r.wants), 0) == 0 { return }
+  if wrap(r.put - atomic_add(u32, address(r.taken), 0)) >= waiting_most {
+    r.lost = sat(r.lost + 1)
+    return
+  }
+  let to = &r.blocks[r.put % waiting_most]
+  for i in 0..block {
+    to[2 * i] = i16(clamp(Spectra.nearest((left[i] + own[i]) * 32767.0), -32768, 32767))
+    to[2 * i + 1] = i16(clamp(Spectra.nearest((right[i] + own[i]) * 32767.0), -32768, 32767))
+  }
+  let _ = atomic_exchange(u32, address(r.put), wrap(r.put + 1))
+}
+
+/// Packs and writes what waits.
+export positional fn work(r: &Recorder) {
+  if r.file == 0 { return }
+  while r.taken != atomic_add(u32, address(r.put), 0) bound waiting_most + 1 else { return } {
+    let at: u32 in 0..=960 = if r.half then 960 else 0
+    for i in 0..960 { r.pcm[at + i] = r.blocks[r.taken % waiting_most][i] }
+    let _ = atomic_exchange(u32, address(r.taken), wrap(r.taken + 1))
+    if not r.half {
+      r.half = true
+      continue
+    }
+    r.half = false
+    put_frame(&r)
+  }
+}
+
+positional fn put_frame(r: &Recorder) {
+  let packet = stack([u8; 1276])
+  let count = r.encoder.encode(pcm = r.pcm, to = &packet) else 0
+  let w = stack(MlsWires.Writer(to = &r.part[r.part_count..]))
+  Webm.put_block(&w, u16(min(r.part_has * 20, 32000)), packet[0..count] else "")
+  if not w.is_full { r.part_count = u32(min(sat(r.part_count + w.at), part_most)) }
+  r.frames = sat(r.frames + 1)
+  r.part_has = min(r.part_has + 1, part_frames)
+  if r.part_has == part_frames or r.part_count > part_most - 1400 { put_part(&r) }
+}
+
+positional fn put_part(r: &Recorder) {
+  if r.part_has == 0 or r.has_failed { return }
+  let front = stack(MlsWires.Writer(to = stack([u8; 40])))
+  Webm.cluster_front(&front, r.part_begins, r.part_count)
+  let is_kept = Os.write(file = r.file, bytes = front.written())
+      and Os.write(file = r.file, bytes = r.part[0..r.part_count])
+  if not is_kept { r.has_failed = true }
+  r.at = sat(r.at + sat(front.at + r.part_count))
+  r.part_count = 0
+  r.part_has = 0
+  r.part_begins = long(r)
+}
+
+/// Ends the file and says how long it is. For the thread that calls [work], or once that has ended.
+export positional fn end(r: &Recorder) {
+  if r.file == 0 { return }
+  let _ = atomic_exchange(u32, address(r.wants), 0)
+  work(&r)
+  put_part(&r)
+  let bytes = stack([u8; 8])
+  Webm.length_bytes(long(r), &bytes)
+  if Os.seek(file = r.file, at = min(r.length_at, 1 << 40)) { let _ = Os.write(file = r.file, bytes = bytes) }
+  let _ = Os.sync(file = r.file)
+  Os.close(file = r.file)
+  r.file = 0
+}

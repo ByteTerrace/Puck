@@ -443,6 +443,4 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
-export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool { return false }
-
-export fn close_audio(host: Host, audio: &[u8; 4096]) { }
+export fn sounds(host: Host, ways: ptr) -> bool { return false }

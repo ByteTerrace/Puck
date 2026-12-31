@@ -66,6 +66,7 @@ import Trying
 import Twinning
 import Upholding
 import Views
+import WebTarget
 
 // The addresses that the arena of a run begins with.
 const first_bytes: u64 = 1 << 26
@@ -99,13 +100,12 @@ struct Tired { block: u32 = 0 needs: u64 = 0 on: [u8] = "" }
 const page: u64 = 4096
 const frame_step: u64 = 64
 
+// What the line of a block says that the interpreter gave up on where no code runs at all.
+const not_tried_here: [u8] = "this block was not tried to its end: no machine code runs here"
+
 // What a block says that the interpreter gave up on after [steps] steps, where no code runs at all.
 positional fn not_tried(room: &Supplies.Supply, steps: u32) -> [u8] {
-  return room.joined([
-    "this block was not tried to its end: no machine code runs here, and the interpreter gave up after ",
-    room.decimal(steps),
-    " steps"
-  ])
+  return room.joined([not_tried_here, ", and the interpreter gave up after ", room.decimal(steps), " steps"])
 }
 
 example {
@@ -938,19 +938,61 @@ export positional fn go(
   }
   // Where the cell of each block lies as WebAssembly.
   let web_places: &[u32] = of_way.zeros(s.all.count)
-  if goes_on and tries.web {
+  // A page runs the WebAssembly itself, and reads none of it back.
+  if goes_on and tries.web and not host.in_page {
     let names = stack(Lists.List([u8]))
     for k in 0..s.all.count { Trying.cell_names(&of_way, k, &names) }
     goes_on = Making.through_web(&h, functions_of(&of_way, s.all.count, false), names.used(), web_places)
   }
   if not goes_on {
     // It said why.
+  } else if host.in_page and not comes_behind(&h, &room, of.failed, s.all.count) {
+    let kept = stack(Lists.List([u8]))
+    let made = stack(WebTarget.Made)
+    if Making.web_module(&h, functions_of(&of_way, s.all.count, true), tries.upper, &kept, &made) {
+      let beside = stack(InPage(names = kept.used(), made = made))
+      let image = stack(Binaries.Image)
+      run_coded(
+        &h,
+        &of_way,
+        &image,
+        host,
+        all,
+        of,
+        handed(&s),
+        web_places,
+        &beside,
+        &s.keeper,
+        &told,
+        crew,
+        &by,
+        tries,
+        way,
+      )
+    }
   } else if Hosting.is_there(host) and not comes_behind(&h, &room, of.failed, s.all.count) {
     // Made here and not in [run_coded], which is a part of what tries blocks and not of what makes code, by which the
     // compiler tells them apart.
     let image = stack(Binaries.Image)
     if Making.program(&h, order_of(host, tries, crew), &image) {
-      run_coded(&h, &of_way, &image, host, all, of, handed(&s), web_places, &s.keeper, &told, crew, &by, tries, way)
+      let beside = stack(InPage)
+      run_coded(
+        &h,
+        &of_way,
+        &image,
+        host,
+        all,
+        of,
+        handed(&s),
+        web_places,
+        &beside,
+        &s.keeper,
+        &told,
+        crew,
+        &by,
+        tries,
+        way,
+      )
     }
   } else {
     for k in 0..length(of.left) {
@@ -1851,7 +1893,7 @@ fn run_some(given: ptr) -> u32 {
     Hosting.clear(spot)
     if all.is_web { Bytes.copy(to = address(Hosting.constants(spot)), from = address(fresh), count = length(fresh)) }
     if to.every {
-      let own = Hosting.cells(spot)
+      let own = if all.is_web then Hosting.constants(spot) else Hosting.cells(spot)
       own[sat((cells[k] else 0) + Trying.every_at)] = 1 else {
         atomic_exchange(u32, address(all.is_short), 1)
         break
@@ -2118,6 +2160,26 @@ positional fn function_at(all: &Runs, at: u64) -> Around {
   return Around()
 }
 
+// The WebAssembly of the blocks in a page: the names of its exports, by their numbers, and what [WebTarget] made.
+struct InPage { names: [[u8]] = [] made: WebTarget.Made }
+
+// Where the function [name] of the module of a page lies, by its number among the exports, and how much stack it takes,
+// or `none` if the module does not export it.
+positional fn page_entry(h: &Making.Making, beside: &InPage, name: [u8]) -> Making.Entry? {
+  let m = &h.steps
+  let number = first(for k in 0..wrap(u32(length(beside.names))) where (beside.names[k] else "") == name { k }) else {
+    return none
+  }
+  let symbol = Pir.find(of = &m, name = name) else { return none }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.name != symbol { continue }
+    let need = beside.made.needs[k] else { return none }
+    return Making.Entry(offset = wrap(u32(number)), stack = need.memory, recurses = "")
+  }
+  return none
+}
+
 // Links the program and runs as machine code the blocks that held in the interpreter, on the cores of [crew], and tells
 // of those that do not hold, in their order.
 positional fn run_coded(
@@ -2129,6 +2191,7 @@ positional fn run_coded(
   found: Found,
   views: Handed,
   web_places: [u32],
+  beside: &InPage,
   keeper: &CachedTrials.Keeper,
   told: &Told,
   crew: Crews.Crew,
@@ -2160,7 +2223,11 @@ positional fn run_coded(
   // Code runs here, so there is a processor to ask.
   let has = Cpu.features()
   let keys: &[[u8]] = room.zeros(count)
-  if keeper.is_on() { keeper.begin_made(&h.linked, &h.press.linked) }
+  // A page links no program by which what is kept of a run could be known.
+  let keeps = keeper.is_on() and not host.in_page
+  if keeps { keeper.begin_made(&h.linked, &h.press.linked) }
+  // Whether the code is WebAssembly, whose cells lie among its constants.
+  let is_web = tries.web or host.in_page
   let handed_by = stack(Lists.List(u32))
   // How many blocks have to run.
   var runs: u32 = 0
@@ -2170,7 +2237,7 @@ positional fn run_coded(
     // The processor would stop at an instruction that it lacks, so such a block stays with the interpreter. The
     // WebAssembly of a block works these out without them.
     let lacked = lacking(meets[k] else Needs(), has, tries.least)
-    if not tries.web and not tries.reads and (lacked.sha or lacked.aes) {
+    if not is_web and not tries.reads and (lacked.sha or lacked.aes) {
       // One that the interpreter gave up on has then not been tried to its end by anything.
       let gave_up = left[k] else false
       if gave_up { count_in(&told.unended, lacked) } else { count_in(&told.untried, lacked) }
@@ -2178,15 +2245,21 @@ positional fn run_coded(
       if let own = &told.units[block.version.home] { own.untried = true }
       continue
     }
-    let entry = Making.entry_at(&h, asking(&room, k)) else {
+    let found_entry: Making.Entry? = if host.in_page then page_entry(&h, &beside, asking(&room, k))
+        else Making.entry_at(&h, asking(&room, k))
+    let entry = found_entry else {
       Sourcing.complain(&h.program, "puckc", "puckc bug finding native test code. Report a minimal program")
       return
     }
     let names = stack(Lists.List([u8]))
     Trying.cell_names(&room, k, &names)
     let name = names.get(0) else { return }
-    let place: u64 = if tries.web then u64(Making.web_place(&h, web_places[k] else 0))
-        else u64(cells[(Pir.find(of = &m, name = name) else 0)] else 0) * u64(cell_bytes)
+    let numbered = cells[(Pir.find(of = &m, name = name) else 0)] else 0
+    // From 1 where it lies among the constants, which a module of a page has behind its own.
+    let place: u64 = if host.in_page
+        then if numbered == 0 then 0 else u64(beside.made.cells_at) + u64(numbered - 1) * u64(cell_bytes) + 1
+        else if tries.web then u64(Making.web_place(&h, web_places[k] else 0))
+        else u64(numbered) * u64(cell_bytes)
     if place == 0 {
       Sourcing.complain(&h.program, "puckc", lost)
       return
@@ -2204,10 +2277,12 @@ positional fn run_coded(
       continue
     }
     let plan = views.plans[k] else { break }
-    // WebAssembly has no pages that nothing lies in, and is not run twice.
+    // WebAssembly has no pages that nothing lies in, and is not run twice. A page has ranges in place of such pages.
     let twin = views.twins[k] else Trying.TwoRuns()
-    if (plan.points != 0 or twin.pairs != 0) and not tries.web {
-      let one = Making.entry_at(&h, room.joined([asking(&room, k), "'one"])) else {
+    if (plan.points != 0 or twin.pairs != 0) and (host.in_page or not tries.web) {
+      let framed: [u8] = room.joined([asking(&room, k), "'one"])
+      let other: Making.Entry? = if host.in_page then page_entry(&h, &beside, framed) else Making.entry_at(&h, framed)
+      let one = other else {
         Sourcing.complain(&h.program, "puckc", "puckc bug finding native test code. Report a minimal program")
         return
       }
@@ -2216,7 +2291,7 @@ positional fn run_coded(
     }
     offsets[k] = entry.offset else { break }
     stacks[k] = entry.stack else { break }
-    places[k] = if tries.web then place - 1 else sat(place - u64(cell_bytes)) else { break }
+    places[k] = if is_web then place - 1 else sat(place - u64(cell_bytes)) else { break }
     let inputs = views.inputs[k] else Trying.Coverage()
     // The reader takes some hundred times as long as the processor, so it tries no whole table.
     let every = not tries.web and not tries.reads and Trying.is_quick(inputs, steps[k] else 0)
@@ -2225,7 +2300,7 @@ positional fn run_coded(
       one.every = every
     }
     runs = sat(runs + 1)
-    if not keeper.is_on() { continue }
+    if not keeps { continue }
     handed_by.clear()
     // Whether its first instructions run one at a time is nothing that its code says.
     room.push_all(&handed_by, stack([bit(every), bit(twin.hides), twin.pairs, twin.bytes, bit(tries.scribbles)]))
@@ -2256,7 +2331,9 @@ positional fn run_coded(
     }
   }
   // Where all is known no core gets a copy of the program.
-  let many = if runs == 0 then 0 else min(min(max(crew.cores, 1), count), Trapping.seats)
+  // A page lays one module and calls it on one thread.
+  let cores_that = if host.in_page then 1 else crew.cores
+  let many = if runs == 0 then 0 else min(min(max(cores_that, 1), count), Trapping.seats)
   let words: &[u64] = room.zeros((size(Runs) + size(Hosting.Host)) / 8 + 2)
   let held: &[u64] = room.zeros(u64(many) * (size(Runner) / 8 + 1))
   let lies: &[u64] = room.zeros(u64(many) * (size(Hosting.Spot) / 8 + 1))
@@ -2278,7 +2355,7 @@ positional fn run_coded(
   shared.results = address(results)
   shared.count = count
   shared.by = address(by)
-  shared.is_web = tries.web
+  shared.is_web = is_web
   shared.steps = if tries.scribbles then most_stepped else 0
   shared.seconds = h.program.effort.test_seconds
   shared.plans = address(views.plans)
@@ -2289,7 +2366,7 @@ positional fn run_coded(
   shared.entries = address(entries)
   shared.entry_stacks = address(entry_stacks)
   // [Twinning] reads the instructions of x86-64.
-  shared.is_recorded = image.chip == .x64 and not tries.web
+  shared.is_recorded = image.chip == .x64 and not is_web
   shared.twins = address(views.twins)
   shared.pairs = address(views.pairs)
   shared.pair_bytes = length(views.pairs)
@@ -2306,8 +2383,11 @@ positional fn run_coded(
   shared.name_bytes = length(names)
   shared.trace = crew.trace
   shared.placed = address(placed(&h, &room, all[0..count] else all, crew.trace))
-  Traces.phase(crew.trace, if tries.web then "run the blocks as WebAssembly" else "run the blocks as machine code")
-  shared.places = if tries.web then 0 else min(most_points, 64)
+  Traces.phase(crew.trace, if is_web then "run the blocks as WebAssembly" else "run the blocks as machine code")
+  // Each place takes a range of those that stop the code of a page, and one more lies in front of the first.
+  shared.places = if host.in_page then min(most_points, WebTarget.most_ranges - 1)
+      else if tries.web then 0
+      else min(most_points, 64)
   shared.place_bytes = (u64(most_lent) / page + 1) * page
   // Each place and, in front of it and behind it, a page that is never committed.
   let span: u64 = sat(sat(u64(shared.places) * sat(shared.place_bytes + page)) + page)
@@ -2328,9 +2408,25 @@ positional fn run_coded(
     laying.reset(0)
     let scratch = stack(Supplies.Supply)
     scratch.open(&laying.source)
-    let spot = Hosting.lay(host, &image, &scratch, &reason) else {
-      Sourcing.complain(&h.program, "puckc", room.copy(Texts.shortened(w = &reason)))
+    let at_exports: &[u64] = scratch.zeros(if host.in_page then length(beside.names) else 0)
+    let laid_spot: Hosting.Spot? = if host.in_page
+        then Trapping.lay_page(beside.made.bytes, beside.made.head.bytes, beside.made.turns_at, at_exports)
+        else Hosting.lay(host, &image, &scratch, &reason)
+    let spot = laid_spot else {
+      let why: [u8] = if host.in_page then "WEB02 The browser refuses the WebAssembly of the tests"
+          else room.copy(Texts.shortened(w = &reason))
+      Sourcing.complain(&h.program, "puckc", why)
       break
+    }
+    // A function of a page is called by its place in the table, which is known once the module lies.
+    if host.in_page {
+      for n in 0..count {
+        if not (results[n] else Ran()).is_run { continue }
+        let own = offsets[n] else { break }
+        let framed = entries[n] else { break }
+        offsets[n] = wrap(u32(at_exports[own] else 0)) else { break }
+        entries[n] = wrap(u32(at_exports[framed] else 0)) else { break }
+      }
     }
     spots[k] = spot else { break }
     let one = &runners[k] else { break }
@@ -2366,13 +2462,13 @@ positional fn run_coded(
   if shared.is_short != 0 or (laid == many and many != 0 and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
-    let where_: [u8] = if tries.web then " as WebAssembly"
+    let where_: [u8] = if is_web then " as WebAssembly"
         else if tries.reads then " as ARM64 code in the reader"
         else " in native code"
     for k in 0..count {
       let got = results[k] else { break }
       let one = all[k] else { break }
-      if got.is_run and not got.is_known {
+      if got.is_run and not got.is_known and not host.in_page {
         let kept: [u32] = if is_held(got) then words_of_ran(&room, got) else []
         note_run(&h, &keeper, one, keys[k] else "", kept)
       }
@@ -2389,6 +2485,18 @@ positional fn run_coded(
         told.failed = sat(told.failed + 1)
         let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
         tell_twins(&h, &room, one, got, said, tries.upper)
+        continue
+      }
+      // Nobody sets how much of its own stack a browser has, so such a block is one that is not run for its stack.
+      if got.is_run and got.way == .deep {
+        let is_given_up = left[k] else false
+        if is_given_up {
+          told.failed = sat(told.failed + 1)
+          let deep: [u8] = " was not tried to its end: it needs more of the browser's stack than there is"
+          tell(&h, &room, one, k, Trying.Kept(), deep, max(lines[k] else 1, 1), "")
+        } else {
+          note_half(&h, &told, one, .stacked, 0, 0)
+        }
         continue
       }
       if got.is_tired {
@@ -2422,7 +2530,7 @@ positional fn run_coded(
       let how: [u8] = match got.way {
         returned { "" }
         fault { room.joined([" failed", where_, ": ", said]) }
-        endless, overdue { "" }
+        endless, overdue, deep { "" }
       }
       if got.way == .endless or got.way == .overdue {
         var came = got.progress

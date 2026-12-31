@@ -403,7 +403,7 @@ export positional fn resumed(r: &TrialRuns.Run) {
   TrialRuns.works(&r, &j, "it goes on where it stopped", is_on and now.asked == 1 and is_right(&j, path, right))
 
   // The program ended between the move of the file and the removal of its notes.
-  let _ = Surroundings.keep_file(notes, kept)
+  let _ = Surroundings.keep_file(notes, kept, .visible)
   let is_again = Storage.download_file(&j, &box, "one", path, &how, &thing)
   TrialRuns.works(&r, &j, "notes without their file are taken for nothing", is_again and is_right(&j, path, right))
 

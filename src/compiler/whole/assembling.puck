@@ -226,12 +226,14 @@ export positional fn gather_for(
   let root = home(&m)
   if root == "" { return true }
   let library = stack(Lists.List(Shell.Path))
-  if not m.list_all(m.room.joined([root, "/src/std"]), ".puck", &library) { return false }
-  // What a card has no instruction for is made of this one.
-  m.room.push(&library, Shell.Path(text = m.room.joined([root, "/src/compiler/shader_math.puck"])))
+  if not Checkouts.list_library(&m, root, &library) { return false }
   for file in library.used() {
     if any(for had in to.used() { had.path == file.text }) { continue }
-    let text = m.read(file.text) else { continue }
+    // Without one of them a reading would say what it misses there, and not which file is gone.
+    let text = m.read(file.text) else {
+      let _ = refuse("cannot read ", file.text, 2)
+      return false
+    }
     m.room.push(&to, Source(path = file.text, text = text))
   }
   return true

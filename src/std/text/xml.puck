@@ -6,6 +6,10 @@
 ///     let d = stack(Xml.Document)
 ///     if not d.read(text, &room) { return false }
 ///     let key = d.text_of(d.find(0, "Credentials"), "AccessKeyId")
+///
+/// An element is known by its number: 0 is the outermost one. What is not there is `none`, and of that comes nothing:
+/// no element, no text, no name and no attribute. So questions can follow each other, and only the last one has to be
+/// looked at. A number that is kept is a `u32?`: `let blobs: u32? = d.child(0, "Blobs")`.
 module Xml
 import Arenas
 import Lists
@@ -16,9 +20,6 @@ import Utf8
 
 /// How deep elements can stand in each other.
 export const deepest: u32 = 32
-
-/// The number of an element that is not there. It has no text and no children.
-export const nowhere: u32 = greatest(u32)
 
 /// An element, or a piece of text that stands between the elements of one, which has no name. Those that stand in an
 /// element are the nodes behind it, up to [end].
@@ -241,57 +242,66 @@ export positional fn read(d: &Document, text: [u8], supply: &Supplies.Supply) ->
   return depth == 0 and d.nodes.count > 0 and not supply.short
 }
 
-/// Returns the first element with the name [name] that stands in [of], or [nowhere].
-export positional fn child(d: &Document, of: u32, name: [u8]) -> u32 { return child_behind(&d, of, of, name) }
+/// Returns the first element with the name [name] that stands in [of], or `none`.
+export positional fn child(d: &Document, of: u32?, name: [u8]) -> u32? { return child_behind(&d, of, of, name) }
 
 /// Returns the next element with the name [name] that stands in [of] behind its child [at], or behind the start of [of]
-/// if that is [of] itself, or else [nowhere].
-export positional fn child_behind(d: &Document, of: u32, at: u32, name: [u8]) -> u32 {
+/// if that is [of] itself, or else `none`.
+export positional fn child_behind(d: &Document, of: u32?, at: u32?, name: [u8]) -> u32? {
+  let place = of else { return none }
+  let from = at else { return none }
   let all = d.nodes.used()
-  let own = all[of] else { return nowhere }
-  var next = (if at == of then of + 1 else (all[at] else own).end) else { return nowhere }
+  let own = all[place] else { return none }
+  var next = (if from == place then place + 1 else (all[from] else own).end) else { return none }
   while next < own.end bound greatest(u32) {
-    let one = all[next] else { return nowhere }
+    let one = all[next] else { return none }
     if one.name == name { return next }
-    next = max(one.end, next + 1) else { return nowhere }
+    next = max(one.end, next + 1) else { return none }
   }
-  return nowhere
+  return none
 }
 
-/// Returns the first element with the name [name] at any depth in [of], or [nowhere].
-export positional fn find(d: &Document, of: u32, name: [u8]) -> u32 {
+/// Returns the first element with the name [name] at any depth in [of], or `none`.
+export positional fn find(d: &Document, of: u32?, name: [u8]) -> u32? {
+  let place = of else { return none }
   let all = d.nodes.used()
-  let own = all[of] else { return nowhere }
-  for at in of..min(own.end, d.nodes.count) { if (all[at] else Node()).name == name { return at } }
-  return nowhere
+  let own = all[place] else { return none }
+  for at in place..min(own.end, d.nodes.count) { if (all[at] else Node()).name == name { return at } }
+  return none
 }
 
 /// Returns the value of the attribute [name] of [of], decoded, or `none` if it has none of that name.
-export positional fn attribute(d: &Document, of: u32, name: [u8]) -> [u8]? {
-  let one = d.nodes.get(of) else { return none }
+export positional fn attribute(d: &Document, of: u32?, name: [u8]) -> [u8]? {
+  let place = of else { return none }
+  let one = d.nodes.get(place) else { return none }
   for each in (one.attributes.view(d.attributes.used()) else []) { if each.name == name { return each.value } }
   return none
 }
 
-/// Returns all the text that stands in [of] at any depth, in its order.
-export positional fn text_in(d: &Document, of: u32, supply: &Supplies.Supply) -> [u8] {
+/// Returns all the text that stands in [of] at any depth, in its order, which can be empty, or `none` if [of] is not
+/// there.
+export positional fn text_in(d: &Document, of: u32?, supply: &Supplies.Supply) -> [u8]? {
+  let place = of else { return none }
   let all = d.nodes.used()
-  let own = all[of] else { return "" }
-  if own.end == of + 1 { return own.text }
+  let own = all[place] else { return none }
+  if own.end == place + 1 { return own.text }
   let text = stack(Lists.List(u8))
-  for at in of..min(own.end, d.nodes.count) { supply.push_all(&text, (all[at] else Node()).text) }
+  for at in place..min(own.end, d.nodes.count) { supply.push_all(&text, (all[at] else Node()).text) }
   return text.used()
 }
 
-/// Returns the text of the child [name] of [of], or an empty one.
-export positional fn text_of(d: &Document, of: u32, name: [u8]) -> [u8] {
-  let one = d.nodes.get(child(&d, of, name)) else { return "" }
+/// Returns the text of the child [name] of [of], which is empty where elements stand in that child, or `none` if there
+/// is no such child.
+export positional fn text_of(d: &Document, of: u32?, name: [u8]) -> [u8]? {
+  let at = child(&d, of, name) else { return none }
+  let one = d.nodes.get(at) else { return none }
   return one.text
 }
 
-/// Returns the name of [at], or an empty one.
-export positional fn name_of(d: &Document, at: u32) -> [u8] {
-  let one = d.nodes.get(at) else { return "" }
+/// Returns the name of [at], which is empty for a piece of text, or `none` if [at] is not there.
+export positional fn name_of(d: &Document, at: u32?) -> [u8]? {
+  let place = at else { return none }
+  let one = d.nodes.get(place) else { return none }
   return one.name
 }
 
@@ -341,14 +351,17 @@ example {
     &room,
   )
   d.name_of(0) == "Result" and d.text_of(0, "Next") == ""
-  let blobs = d.child(0, "Blobs")
-  let first = d.child(blobs, "Blob")
+  let blobs: u32? = d.child(0, "Blobs")
+  let first: u32? = d.child(blobs, "Blob")
   d.text_of(first, "Name") == "a&b c" and d.text_of(first, "Size") == "7"
-  let second = d.child_behind(blobs, first, "Blob")
-  d.text_of(second, "Name") == "<x>" and d.child_behind(blobs, second, "Blob") == nowhere
-  d.find(0, "Size") != nowhere and d.child(0, "Size") == nowhere and d.child(nowhere, "a") == nowhere
+  let second: u32? = d.child_behind(blobs, first, "Blob")
+  d.text_of(second, "Name") == "<x>" and d.child_behind(blobs, second, "Blob") == none
+  d.find(0, "Size") != none and d.child(0, "Size") == none and d.child(none, "a") == none
+  // A text that is empty is one, and of what is not there comes none.
+  d.text_of(0, "Next") != none and d.text_of(0, "No") == none and d.text_of(none, "Next") == none
+  d.name_of(none) == none and d.text_in(none, &room) == none and d.name_of(d.nodes.count) == none
   d.attribute(0, "note") == "a>b/" and d.attribute(0, "xmlns:R") == "urn:x"
-  d.attribute(0, "R") == none and d.attribute(nowhere, "note") == none
+  d.attribute(0, "R") == none and d.attribute(none, "note") == none
 }
 
 // Texts between elements, comments and CDATA, and attributes.
@@ -360,7 +373,7 @@ example {
   let d = stack(Document)
   d.read("<a>const <b one = 'x&lt;y' two=\"\"/>* <c>p<!-- - -->q<![CDATA[<r>]]>s</c>[4]<!---->;</a>", &room)
   d.text_in(0, &room) == "const * pq<r>s[4];" and d.text_of(0, "c") == "pq<r>s"
-  let b = d.child(0, "b")
+  let b: u32? = d.child(0, "b")
   d.attribute(b, "one") == "x<y" and d.attribute(b, "two") == "" and d.attribute(b, "three") == none
   d.name_of(1) == "" and d.text_in(1, &room) == "const " and b == 2
   d.text_of(0, "b") == "" and (d.nodes.get(0) else Node()).text == "" and d.nodes.count == 6

@@ -170,14 +170,20 @@ export enum Program: u8 {
   worlds = 12
   worlds_fall = 13
   doom = 14
-  system_uefi = 15
-  host_uefi = 16
+  voice_windows = 15
+  voice_linux = 16
+  voice_web = 17
+  voice_host = 18
+  voice_trials = 19
+  system_uefi = 20
+  host_uefi = 21
 }
 
 /// All of them, by their numbers.
 export const programs: [Program] = [
   .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
-  .trials, .worlds, .worlds_fall, .doom, .system_uefi, .host_uefi
+  .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials,
+  .system_uefi, .host_uefi
 ]
 
 // What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
@@ -214,7 +220,7 @@ const wholes: [Whole; Program] = [
   ),
   trials = (
     "trials",
-    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/edittrials tests/jsontrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tests/memoryfiletrials src/host/uefi/memoryfiles.puck tests/processorsums tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/edittrials tests/jsontrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tests/memoryfiletrials src/host/uefi/memoryfiles.puck tests/processorsums tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/soundlinks.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
   ),
   // Two worlds of one name are two programs.
   worlds = (
@@ -224,6 +230,28 @@ const wholes: [Whole; Program] = [
   worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std"),
   // A game and not a part of the engine: its modules have names that other programs can want, as `Games` and `States`.
   doom = ("doom", "src/doom src/std"),
+  // The window of voice is one program for each system, by the files that `src/voice/README.md` links.
+  voice_windows = (
+    "voice-windows",
+    "src/voice/app src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+  ),
+  // The trial of the sound card has a stand for each system under one name. This is the program with that for Linux.
+  voice_linux = (
+    "voice-linux",
+    "src/voice/app src/voice/engine src/voice/ways/linux tests/soundtrials/* tests/soundtrials/linux src/os/soundlinks.puck src/os/soundways.puck src/os/linux/linuxgamepads.puck src/os/linux/linuxsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/linux src/std"
+  ),
+  voice_web = (
+    "voice-web",
+    "src/voice/app src/voice/engine src/voice/ways/web src/os/soundlinks.puck src/os/soundways.puck src/os/web/websounds.puck src/host/web/host/sounds.puck src/net/web src/host/gates.puck src/host/faults.puck src/host/web/os.puck src/std"
+  ),
+  voice_host = (
+    "voice-host",
+    "src/voice/host src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+  ),
+  voice_trials = (
+    "voice-trials",
+    "tests/voicetrials tests/soundtrials/* tests/soundtrials/win src/voice/app/keeps.puck src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+  ),
   system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
   host_uefi = ("host-uefi", "src/std")
 ]
@@ -250,8 +278,9 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     host_linux { hosted(&m, root, .linux, &to) }
     host_web { hosted(&m, root, .web, &to) }
     host_uefi { host(&m, root, .uefi, &to) }
-    launcher, net, tools, trials { services(&m, root, .windows, &to) }
-    net_page { services(&m, root, .web, &to) }
+    launcher, net, tools, trials, voice_windows, voice_host, voice_trials { services(&m, root, .windows, &to) }
+    voice_linux { services(&m, root, .linux, &to) }
+    net_page, voice_web { services(&m, root, .web, &to) }
     system_uefi { services(&m, root, .uefi, &to) }
     system_memory, worlds, worlds_fall, doom { }
   }
@@ -269,7 +298,7 @@ example {
 }
 
 // Each program is called by one word, which names it again.
-property(one: u32 in 0..=16) {
+property(one: u32 in 0..length(programs)) {
   let which = programs[one] else { return }
   u32(which) == one and (program_named(program_word(which)) else .puckc) == which
 }

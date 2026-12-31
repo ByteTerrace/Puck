@@ -11,7 +11,7 @@
 module JsonRpc
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Supplies
 import Texts
@@ -61,7 +61,7 @@ export positional fn read(more: &Supplies.Supply, text: [u8], dialect: Dialect) 
   // RFC 8259 lets a text have half of a surrogate pair. A name twice it only asks against, but [of] takes one of the two,
   // and whoever read the message before may have taken the other (RFC 7493).
   let whole = stack(Json.Reader(text = text, allows = .halves, most_deep = read_deep))
-  if not JsonRooms.check(&whole, &more) {
+  if not JsonSupplies.check(&whole, &more) {
     // What is JSON and refused all the same is no parse error.
     match whole.fault {
       repeated, deep, long, many { m.fault = invalid_request }
@@ -85,8 +85,9 @@ example {
   Texts.starts_with(text = read(&more, "{\"a\":1,\"a\":1}", .standard).why, front = "the message is refused: ")
 }
 
-/// Takes [v], the value of a text that is JSON, as a message. Whoever has a text of a stranger asks [JsonRooms.check]
-/// first, without [Json.Allows.repeated_names]: of two members with one name this takes the first and says nothing.
+/// Takes [v], the value of a text that is JSON, as a message. Whoever has a text of a stranger asks
+/// [JsonSupplies.check] first, without [Json.Allows.repeated_names]: of two members with one name this takes the first
+/// and says nothing.
 export positional fn of(more: &Supplies.Supply, v: Json.Value, dialect: Dialect) -> Message {
   let m = stack(Message(fault = invalid_request))
   if v.kind() != .object {
@@ -140,7 +141,7 @@ export positional fn of(more: &Supplies.Supply, v: Json.Value, dialect: Dialect)
 // The text that [v] is, which is one, or `none` if there was no memory to take its escapes.
 positional fn text_in(more: &Supplies.Supply, v: Json.Value) -> [u8]? {
   let r = stack(Json.Reader(text = v.text, allows = .halves))
-  let own = JsonRooms.read_text(&r, v.at, &more)
+  let own = JsonSupplies.read_text(&r, v.at, &more)
   if own.end == 0 { return none }
   return own.text
 }
@@ -200,7 +201,7 @@ export positional fn error(
   more.push_all(&to, "\"error\":{\"code\":")
   more.push_number(&to, code)
   more.push_all(&to, ",\"message\":")
-  JsonRooms.push_text(&to, JsonRooms.as_text(says, &more), &more)
+  JsonSupplies.push_text(&to, JsonSupplies.as_text(says, &more), &more)
   if data != "" {
     more.push_all(&to, ",\"data\":")
     more.push_all(&to, data)
@@ -218,7 +219,7 @@ const read_deep: u32 = 64
 positional fn fits(more: &Supplies.Supply, value: [u8], below: u32 in 1..=2) -> bool {
   if first_position(for c in value where c == '\n' or c == '\r') != none { return false }
   let r = stack(Json.Reader(text = value, allows = .halves, most_deep = read_deep - below))
-  return JsonRooms.check(&r, &more)
+  return JsonSupplies.check(&r, &more)
 }
 
 example {
@@ -257,7 +258,7 @@ positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8],
   let to = stack(Lists.List(u8))
   begin(&more, &to, id, dialect)
   more.push_all(&to, "\"method\":")
-  JsonRooms.push_text(&to, JsonRooms.as_text(method, &more), &more)
+  JsonSupplies.push_text(&to, JsonSupplies.as_text(method, &more), &more)
   if params != "" {
     more.push_all(&to, ",\"params\":")
     more.push_all(&to, params)

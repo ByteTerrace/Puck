@@ -12,6 +12,7 @@
 raw module OpenTexts
 import Arenas
 import BuildCaches
+import Checkouts
 import Commands
 import Crews
 import FileNames
@@ -369,7 +370,8 @@ positional fn words_of_checkout(d: &Desk, path: [u8], to: &Lists.List(Shell.Path
   // file wins, so those that only share files with others come last.
   let engine: [Systems.Program] = [
     .node, .host_windows, .host_linux, .host_web, .host_uefi, .launcher, .channel, .system_memory, .system_uefi, .net,
-    .tools, .puckc, .net_page, .trials, .worlds, .worlds_fall, .doom
+    .tools, .puckc, .net_page, .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web,
+    .voice_host, .voice_trials
   ]
   for which in engine {
     let paths = stack(Lists.List(Shell.Path))
@@ -481,9 +483,7 @@ export positional fn files_of(d: &Desk, words: [Shell.Path], to: &Lists.List(Lis
   }
   if d.home == "" { return true }
   let library = stack(Lists.List(Shell.Path))
-  if not m.list_all(m.room.joined([d.home, "/src/std"]), ".puck", &library) { return false }
-  // What a card has no instruction for is made of this one.
-  m.room.push(&library, Shell.Path(text = m.room.joined([d.home, "/src/compiler/shader_math.puck"])))
+  if not Checkouts.list_library(&m, d.home, &library) { return false }
   for one in library.used() { put_listed(&m.room, &to, one.text, false) }
   return true
 }

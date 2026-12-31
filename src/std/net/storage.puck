@@ -401,7 +401,8 @@ positional fn down(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   if let done = &w.is_done[number..number + 1] { done[0] = '1' }
   let sum = u64(number) * Xxh128.digest_bytes
   if let own = &w.sums[sum..sum + Xxh128.digest_bytes] { Xxh128.hash(data = part, out = own) }
-  if w.notes != "" { let _ = Surroundings.keep_file(w.notes, j.room.joined([w.head, w.sums])) }
+  // Whoever goes on takes the digest of the bytes themselves ([take_over]), so all lanes need not wait for the disk here.
+  if w.notes != "" { let _ = Surroundings.keep_file(w.notes, j.room.joined([w.head, w.sums]), .visible) }
   b.unlock()
   return true
 }

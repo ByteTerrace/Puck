@@ -514,7 +514,7 @@ export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
   value = "<name>",
   kind = .text,
-  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall or doom.",
+  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
 )
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
@@ -814,7 +814,7 @@ export const opt_trace_behind: CommandLines.Option = CommandLines.Option(
 )
 export const opt_memory: CommandLines.Option = CommandLines.Option(
   name = "--memory",
-  says = "Tell who holds memory after each phase, and how much was reserved at the highest.",
+  says = "Tell who holds memory after each phase, and at the end the most at one moment and its phase.",
 )
 export const opt_guard: CommandLines.Option = CommandLines.Option(
   name = "--guard",

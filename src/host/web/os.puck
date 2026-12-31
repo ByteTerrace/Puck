@@ -31,6 +31,10 @@ foreign sysv "page" {
   fn file_remove(path: ptr) -> u32
   fn folder_make(path: ptr) -> u32
   fn folder_is(path: ptr) -> u32
+  // Takes an empty folder away. Returns 0, or the number of Linux for why not.
+  fn folder_remove(path: ptr) -> u32
+  // Another number once a file has other bytes, or a folder other names, and 0 where there is neither.
+  fn stamp_of(path: ptr) -> u64
   fn entry_name(path: ptr, folders: u32, nth: u32, to: ptr, room: u64) -> i64
   fn argument_of(nth: u32, to: ptr, room: u64) -> i64
   fn variable_of(name: ptr, to: ptr, room: u64) -> i64
@@ -57,6 +61,10 @@ foreign sysv "page" {
   // on, to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
   fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
   fn drop_trial(module: u64)
+  // Calls `target(context)` of such a module with its stack in memory ending at [end]. Returns 0 if it returned, with
+  // what it returned at [came], and else what ended it: the number of a `Faults.Cause`, with the address of its words
+  // behind that at [came], or [too_deep].
+  fn try_trial(target: ptr, context: ptr, end: ptr, came: ptr) -> u32
   // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
   fn run_program_at(path: ptr, arguments: ptr, count: u64, started: ptr) -> i64
   fn hear_end(quit: ptr)
@@ -156,15 +164,15 @@ export fn file_size(file: u64) -> u64? { return file_size_of(file = clamp(file))
 /// When a file was taken last: nobody keeps that here.
 export fn marked(path: ptr) -> u64? { return none }
 
-/// Tells whether there is a file or a folder at [path]. Nobody keeps here when it was written, so only its size tells
-/// one version from another. Nobody else writes the files of a page.
+/// Tells whether there is a file or a folder at [path], and one version of it from another: the page counts what
+/// changes. A file has another version once it was written, a folder once it has other names.
 export fn version(path: ptr) -> u128? {
-  if is_directory(path = path) { return 1 << 64 }
-  let file = open_read(path = path)
-  if file == 0 { return none }
-  let bytes = file_size(file = file) else 0
-  close(file = file)
-  return (1 << 64) | u128(bytes)
+  let stamp = stamp_of(path = path)
+  if stamp == 0 {
+    fails(why = no_entry)
+    return none
+  }
+  return u128(stamp) << 64
 }
 
 /// Notes that a file is taken.
@@ -324,8 +332,13 @@ export fn create_dir(path: ptr) -> bool {
   return false
 }
 
-/// Folders stay.
-export fn remove_dir(path: ptr) -> bool { return true }
+/// Takes a folder away if nothing is in it. Returns `false` if something is, or if there is none ([absent]).
+export fn remove_dir(path: ptr) -> bool {
+  let why = folder_remove(path = path)
+  if why == 0 { return true }
+  fails(why = why)
+  return false
+}
 
 /// Has a folder be there.
 export fn make_dir(path: ptr) -> bool {
@@ -384,8 +397,13 @@ export fn open_memory(to: &Pages.System) {
   to.flat = true
 }
 
-/// Nobody can keep a program from what lies in its memory, and nothing there runs.
-export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return true }
+/// Whether instructions that a program has just written into its memory can run. A page runs modules of WebAssembly
+/// alone.
+export const runs_code = false
+
+/// Returns `false` for [executable], which a page cannot make any bytes. Nobody can keep a program from writing to what
+/// lies in its memory either, so for the rest it returns `true` and changes nothing.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return not executable }
 
 /// Nobody unwinds a stack here.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
@@ -595,20 +613,27 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was placed since it last worked.
 export fn catch_up() { take_code() }
 
-/// Writes to [to] the functions with which the browser runs modules of WebAssembly beside this program: `place_trial`
-/// and `drop_trial`, as they stand above.
-export fn browser(to: &[ptr; 2]) -> bool {
-  to[0] = address(to_place)
-  to[1] = address(to_drop)
-  return true
+/// What [try_module] says of a call that needed more of the browser's own stack than there is, which no code sees and
+/// no program can make larger.
+export const too_deep: u32 = 6
+
+/// Whether a browser runs modules of WebAssembly beside this program, as [place_module] asks it to.
+export const runs_modules = true
+
+/// Has the browser run the module of WebAssembly at [bytes] with its constants at [base]. Writes the places of its
+/// first [exports] functions to [to], and returns a number for [drop_module], or `0` if the browser refuses it.
+export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+  return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
 }
 
-// An address leads to a function of this module, and to none of the page.
-foreign puck {
-  fn to_place(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
-    return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
-  }
-  fn to_drop(module: u64) { drop_trial(module = module) }
+/// Takes such a module away.
+export fn drop_module(module: u64) { drop_trial(module = module) }
+
+/// Calls `target(context)` of such a module with its stack in memory ending at [end]. Returns 0 if it returned, with
+/// what it returned at [came], and else what ended it: the number of a `Faults.Cause`, with the address of its words
+/// behind that at [came], or [too_deep].
+export fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 {
+  return try_trial(target = target, context = context, end = end, came = came)
 }
 
 /// What this machine lacks to run programs of the engine: nothing, as its browser took the code. That one says which

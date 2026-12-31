@@ -21,7 +21,7 @@ module JsonTrees
 import Arenas
 import Decimals
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Multipliers
 import SplitMix64
@@ -150,7 +150,7 @@ positional fn go_on(t: &Tree, r: &Json.Reader, at: u64, open: &Lists.List(Open),
 }
 
 positional fn read_name(t: &Tree, r: &Json.Reader, at: u64, open: &Lists.List(Open), more: &Supplies.Supply) -> u64 {
-  let own = JsonRooms.read_text(&r, at, &more)
+  let own = JsonSupplies.read_text(&r, at, &more)
   if own.end == 0 { return 0 }
   let digest = digest_of(own.text)
   let all = open.used()
@@ -192,7 +192,7 @@ positional fn digest_of(name: [u8]) -> u16 {
 positional fn read_single(t: &Tree, r: &Json.Reader, at: u64, more: &Supplies.Supply) -> u64 {
   let c = r.text[at] else 0
   if c == '"' {
-    let own = JsonRooms.read_text(&r, at, &more)
+    let own = JsonSupplies.read_text(&r, at, &more)
     if own.end != 0 { put_text(&t, own, at, 0, &more) }
     return own.end
   }
@@ -326,8 +326,11 @@ positional fn text_at(t: &Tree, at: u32?) -> [u8] {
   return t.source[u64(own.at)..][0..own.length] else ""
 }
 
-/// Returns the text that [at] is, or an empty one if it is none.
-export positional fn text(t: &Tree, at: u32?) -> [u8] { return if kind(&t, at) == .text then text_at(&t, at) else "" }
+/// Returns the text that [at] is, which can be empty, or `none` if it is no text.
+export positional fn text(t: &Tree, at: u32?) -> [u8]? {
+  if kind(&t, at) != .text { return none }
+  return text_at(&t, at)
+}
 
 /// Returns the number that [at] is as it is written, or nothing if it is none.
 export positional fn digits(t: &Tree, at: u32?) -> [u8] {
@@ -427,8 +430,8 @@ workload(n: u32 in 0..=20, seed: u64) {
   at(&own.tree, 0, ["at", "line"])
 }
 
-/// Returns the text of the member [name] of the whole, or an empty one.
-export positional fn text_of(t: &Tree, name: [u8]) -> [u8] { return text(&t, member(&t, 0, name)) }
+/// Returns the text of the member [name] of the whole, or `none` if it has no member of that name that is a text.
+export positional fn text_of(t: &Tree, name: [u8]) -> [u8]? { return text(&t, member(&t, 0, name)) }
 
 workload(n: u32 in 0..=20, seed: u64) {
   let own = stack(Tried)
@@ -874,12 +877,18 @@ example {
   ))
   t.read(&r, &own.more)
   t.text(t.member(0, "c\u{E4}")) == "x\u{1F600}\n" and t.truth(t.member(0, "t")) == true
+  // A text that is empty is one, and what is no text is none.
+  let empty = stack(Json.Reader(text = "{\"a\":\"\",\"b\":1}"))
+  let other = stack(Tree)
+  other.read(&empty, &own.more)
+  other.text_of("a") == "" and other.text_of("a") != none
+  other.text_of("b") == none and other.text_of("c") == none and other.text(0) == none
   let list: u32? = t.member(0, "a")
   t.count_of(list) == 4 and t.whole(t.element(list, 0)) == 1 and t.fixed(t.element(list, 1)) == -2500
   t.digits(t.element(list, 1)) == "-2.5e+3" and t.kind(t.find(0, "/a/2/b")) == .empty
   t.find(0, "/a/4") == none and t.find(0, "/a/2/c") == none and t.find(0, "") == 0 and t.find(0, "a") == none
   t.kind(t.find(0, "/m~0~1")) == .object and t.first_of(t.find(0, "/m~0~1")) == none
-  t.whole(t.member(0, "t")) == none and t.text(none) == "" and t.member(none, "a") == none
+  t.whole(t.member(0, "t")) == none and t.text(none) == none and t.member(none, "a") == none
   let w = stack(Json.Writer(to = stack([u8; 200])))
   t.write(0, &w, &own.more)
   w.written() == "{\"a\":[1,-2.5e+3,{\"b\":null},[]],\"c\u{E4}\":\"x\u{1F600}\\n\",\"t\":true,\"m~/\":{}}"
@@ -921,12 +930,12 @@ example {
   t.text(t.at(0, ["params", "tA"])) == "x\u{1F600}" and t.written(t.at(0, ["params", "tA"])) == "\"x\\ud83d\\ude00\""
   t.at(0, ["params", "no", "such"]) == none and t.written(none) == ""
   t.amount_of("left") == 3599 and t.amount_of("id") == none and t.amount(t.element(t.at(0, ["params", "at"]), 0)) == 1
-  not t.read_from("{\"id\": 1, \"a\": [1, 2}", &own.more) and t.text_of("id") == "" and not t.read_from("", &own.more)
+  not t.read_from("{\"id\": 1, \"a\": [1, 2}", &own.more) and t.text_of("id") == none and not t.read_from("", &own.more)
   let half = "\"a\\ud83d!\""
   not t.read_from(half, &own.more)
   t.read(&stack(Json.Reader(text = half, allows = .halves)), &own.more) and t.text(0) == "a\u{FFFD}!"
   let line = stack(Lists.List(u8))
   own.more.push_all(&line, "{\"id\":")
-  JsonRooms.push_text(&line, "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", &own.more)
+  JsonSupplies.push_text(&line, "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", &own.more)
   line.used() == "{\"id\":\"\\u0001\\u0001\\u0001\\u0001\\u0001\\u0001\""
 }

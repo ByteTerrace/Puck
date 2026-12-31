@@ -574,7 +574,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | explicit list | e.g. `where T in u32, u64` |
 | `any` | [every value type](#a-type-left-open) |
 | `zeroed` | `any` types that [start as zeros](#failure) ([`alloc`](#memory-from-a-source)) |
-| `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
+| `data` | types that have a [form in JSON](#values-as-json), in Json and JsonSupplies alone |
 | `id` | the [ids](#ids) that modules declare |
 
 - `fractional`/`number` drop `float32` if a `T` parameter declares a range. Groups drop `u256`/`i256` when the function uses vectors of `T`.
@@ -864,7 +864,7 @@ if not r.read(&item) { return r.message(&line) }   // 1:20: /price: `price` take
 let is_written = w.write(item)
 ```
 
-- `Json.read`, `read_next`, `write` and `write_canonical`, and `JsonRooms.read_in`, `read_next_in`, `text_of` and
+- `Json.read`, `read_next`, `write` and `write_canonical`, and `JsonSupplies.read_in`, `read_next_in`, `text_of` and
   `canonical_of` leave their type open in `data`. They have no body. The compiler writes a function of Puck for each type
   that a module asks for and checks it with the module, so it is proved and runs like any other code. No other module can
   leave a type open so (`T040`), and a body with an open type cannot call them.

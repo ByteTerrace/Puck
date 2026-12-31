@@ -2,7 +2,7 @@
 module JsonValues
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import Supplies
 
 struct In { v: Json.Value }
@@ -61,7 +61,7 @@ example {
   let out = Out(v = Json.look("{\"a\":1,\"b\":2,\"c\":3}"))
   let w = stack(Json.Writer(to = more.zeros(64), names = more.zeros(4)))
   not w.write(out) and w.fault == .many
-  JsonRooms.makes_room(&w, &more) and w.write(out) and w.written() == "{\"v\":{\"a\":1,\"b\":2,\"c\":3},\"id\":7}"
+  JsonSupplies.makes_room(&w, &more) and w.write(out) and w.written() == "{\"v\":{\"a\":1,\"b\":2,\"c\":3},\"id\":7}"
 }
 
 // Half of a surrogate pair says U+FFFD to whoever asks a value, as to a reader that allows it.

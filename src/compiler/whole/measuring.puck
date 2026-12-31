@@ -41,7 +41,7 @@ import Excerpts
 import Guarding
 import Hosting
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Making
 import Modules
@@ -2230,7 +2230,7 @@ positional fn told_loop(w: &Work, loop: Loop, around: Loop) -> ToldLoop {
 
 positional fn told_side(w: &Work, room: &Supplies.Supply, row: &Row, side: &Side) -> ToldSide {
   var waiting: Json.Perhaps(ToldLoop) = Json.Perhaps(of = [])
-  if side.has_chain { waiting = JsonRooms.some(told_loop(&w, side.chained, row.link), &room) }
+  if side.has_chain { waiting = JsonSupplies.some(told_loop(&w, side.chained, row.link), &room) }
   return ToldSide(
     name = side.name,
     bytes = side.bytes,
@@ -2258,7 +2258,7 @@ positional fn told_compared(c: Compared, first: i64) -> ToldCompared {
 positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
   let room = &p.room
   if row.why != "" {
-    let line: [u8] = JsonRooms.text_of(value = NotTold(name = row.name, why = row.why), indent = 0, more = &room)
+    let line: [u8] = JsonSupplies.text_of(value = NotTold(name = row.name, why = row.why), indent = 0, more = &room)
         else ""
     p.write(line)
     p.write("\n")
@@ -2271,12 +2271,12 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
   var alone: Json.Perhaps(ToldCompared) = Json.Perhaps(of = [])
   var waiting = alone
   if row.has_second {
-    alone = JsonRooms.some(told_compared(row.alone, row.first.alone.middle), &room)
+    alone = JsonSupplies.some(told_compared(row.alone, row.first.alone.middle), &room)
     if row.chained.is_there {
-      waiting = JsonRooms.some(told_compared(row.chained, row.first.chained.middle), &room)
+      waiting = JsonSupplies.some(told_compared(row.chained, row.first.chained.middle), &room)
     }
   }
-  let line: [u8] = JsonRooms.text_of(
+  let line: [u8] = JsonSupplies.text_of(
     value = ToldRow(
       name = row.name,
       cycles = if w.counts then "core" else "time",
