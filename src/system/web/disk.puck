@@ -48,6 +48,7 @@ const holds: Services.Disk = Services.Disk(
   make_link = make_link,
   read_link = read_link,
   let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -166,3 +167,4 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
 export fn make_link(path: [u8], target: [u8]) -> u32 { return not_supported }
 export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
 export fn let_run(path: [u8], runs: bool) -> u32 { return 0 }
+export fn renew(path: [u8]) -> u32 { return kind_of(path = path, follows = true).code }

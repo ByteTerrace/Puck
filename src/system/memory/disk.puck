@@ -41,6 +41,7 @@ const holds: Services.Disk = Services.Disk(
   make_link = make_link,
   read_link = read_link,
   let_run = let_run,
+  renew = renew,
   lock = lock,
   unlock = unlock,
 )
@@ -62,11 +63,11 @@ const no_name: u32 = 84
 const no_support: u32 = 95
 
 /// The longest name of a file here.
-export const longest_name: u32 = 40
+export const longest_name: u32 = 48
 /// The most bytes that a file has here.
-export const most_bytes: u32 = 64
-const most_names: u32 = 20
-const most_open: u32 = 4
+export const most_bytes: u32 = 1024
+const most_names: u32 = 96
+const most_open: u32 = 8
 const most_links: u32 = 4
 const address_digits = 16       // hexadecimal ones, behind the `/` of a root
 const root_bytes: u32 = 1 + address_digits
@@ -114,6 +115,8 @@ export struct World {
   refuses_at: u32 = 0
   refuses_for: u32 = 0
   code: u32 = 0
+  /// Whether a move that is refused was done all the same, as by a server whose answer got lost.
+  moves_all_the_same: bool = false
   /// The most bytes that one call writes or reads, as a system is free to do less than it was asked for.
   at_once: u32 in 1..=most_bytes = 5
   root: [u8; root_bytes]
@@ -153,6 +156,16 @@ export positional fn cut_power(w: &World) {
   }
   for i in 0..most_open { w.opens[i].is_open = false }
   w.refuses_for = 0
+}
+
+/// Has all that is there now lie on the disk, as if everything had been flushed long ago.
+export positional fn settle(w: &World) {
+  for i in 0..most_names {
+    let name = &w.now[i]
+    let kept = &w.kept[i]
+    copy_name(from = &name, to = &kept)
+    flush_node(node = &w.nodes[i])
+  }
 }
 
 /// Lets nobody into the file or folder at [path], or lets them in again.
@@ -483,7 +496,15 @@ export fn flush_at(path: [u8]) -> u32 {
 // ---- Names
 
 export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
-  let own = asked(from, false)
+  let code = asked(from, false).code
+  let all = &world_at(at = world_of(path = from))
+  if code != 0 and (length(all) == 0 or not all[0].moves_all_the_same) { return answer(code = code) }
+  let done = moved(from = from, to = to, replaces = replaces)
+  return if code == 0 then done else answer(code = code)
+}
+
+fn moved(from: [u8], to: [u8], replaces: bool) -> Services.Answer {
+  let own = locate(from, false)
   if own.code != 0 { return answer(code = own.code) }
   let all = &world_at(at = own.world)
   if not own.is_there or length(all) == 0 { return answer(code = no_entry) }
@@ -602,3 +623,6 @@ export fn let_run(path: [u8], runs: bool) -> u32 {
   w.nodes[place.node].rights = if runs then Services.Rights.program else .ordinary
   return 0
 }
+
+/// Files here have no times.
+export fn renew(path: [u8]) -> u32 { return asked(path, true).code }
