@@ -14,7 +14,6 @@ import Utf8
 import WinGamepads
 import WinSounds
 import InputRequests
-import SoundWays
 
 foreign win64 {
   fn module_handle(name: ptr) -> ptr
