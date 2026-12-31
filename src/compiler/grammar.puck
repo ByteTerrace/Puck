@@ -1466,6 +1466,9 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
       "",
     )
     p.close(from, .Missing)
+  } else if p.kind == .Number or (p.kind == .Minus and p.next == .Number) {
+    p.number_for_type()
+    p.close(from, .Missing)
   } else if p.kind != .Name or is_reserved(p.word) {
     p.wants("a type", "fixed64")
     p.close(from, .Missing)
@@ -1499,6 +1502,30 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
   }
   // Each `?` is around the ones before it: `T??` may be none of a `T?`.
   while p.accept(.Question) bound Views.most { p.close(from, .MaybeType) }
+}
+
+// Reports a number where a type is read, and writes no edit: a type in front of the number would mean nothing. `[0; 5]`
+// is read as a type for its `;`.
+positional fn number_for_type(p: &Parser) {
+  let open = wrap(p.at - 1)
+  let element = p.kind_at(open) == .OpenBracket and (p.next == .Semicolon or p.kind == .Minus)
+  // Behind these the brackets stand for a value, and elsewhere for the type of one.
+  let before = p.kind_at(wrap(open - 1))
+  let value = before == .Assign or before == .OpenParen or before == .Comma
+  p.report(
+    .S001,
+    p.start,
+    p.end,
+    if not element then "Expected {a}, found `{}`"
+        else if not value
+        then "Expected {a}, found `{}`\nnote: `[T; n]` is a type, with the element type before the `;`."
+        else "Expected {a}, found `{}`\nnote: `[T; n]` is a type, with the element type before the `;`.\nhelp: List the elements, or for zeros give a struct member or `state` field no value and a local `stack([T; n])`.",
+    "a type",
+    "",
+  )
+  // The number is taken, so that it is not read again as the count.
+  let _ = p.accept(.Minus)
+  p.take()
 }
 
 // Parses `[T]` or `[T; n]`.
