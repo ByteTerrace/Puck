@@ -16,6 +16,7 @@ import Files
 import Grammar
 import Lists
 import Pages
+import Purposes
 import Sorts
 import Spans
 import Supplies
@@ -89,6 +90,7 @@ export struct Name {
 export fn open(t: &Table, by: &Pages.System) -> bool {
   t.by = address(by)
   if not t.arena.open(by = &by, first = 1 << 26) { return false }
+  t.arena.count_as(u32(Purposes.Purpose.command))
   t.room.open(&t.arena.source)
   return true
 }
