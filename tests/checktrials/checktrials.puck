@@ -143,6 +143,7 @@ fn command(start: ptr) -> u32 {
   try_unreached(&r)
   try_recall(&r)
   try_joined(&r)
+  try_joined_through(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -1561,6 +1562,57 @@ positional fn try_joined(r: &Run) {
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
 }
 
+const joined_between: [u8] = """
+module Middle
+import Arenas
+import Lower
+export fn both(p: &Lower.Pair, a: &Arenas.Arena) -> [u8] { return Lower.first(p = &p, q = &p, a = &a) }
+
+"""
+
+const joined_top: [u8] = """
+raw module Top
+import Arenas
+import Lower
+import Middle
+struct Desk { a: Arenas.Arena p: Lower.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = Lower.Pair(x = "", y = "")
+  let v = Middle.both(p = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Desk)
+  return if start == null then last(d = &d) else 1
+}
+
+"""
+
+// The same with a module between: it is the middle one that hands the place over twice, so what it says of itself
+// hangs on the body of the lowest, and whoever keeps what a module says of its functions has to have that body in the
+// key. The top is right or wrong by what the middle one says.
+positional fn try_joined_through(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "through/top.puck")
+  let between = path(&r, "through/middle.puck")
+  let below = path(&r, "through/lower.puck")
+  let out = path(&r, "through/built.exe")
+  let kept = path(&r, "through/kept")
+  write(&r, "through/top.puck", joined_top)
+  write(&r, "through/middle.puck", joined_between)
+  write(&r, "through/lower.puck", joined_below)
+  let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a place that a module between hands over twice is linked", words, true, "")
+  let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "through/lower.puck", late)
+  let warm = said_of(&r, words)
+  let is_told = warm.code != 0 and has(warm.text, "error E019")
+  hold(&r, "  and refused once the lowest reads it behind what it puts there", is_told, warm.text)
+  let anew = path(&r, "through/anew")
+  let cold = said_of(&r, ["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", anew])
+  hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
 // A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one
 // into which the callee is written, so that the code of before must not be.
 positional fn try_recall(r: &Run) {
