@@ -154,3 +154,12 @@ fn by_other_memory(d: &Desk, way: u32, memory: &[u8]) -> u32 {
   d.a.over(memory)
   return d.t[0] else 0  // says E019
 }
+
+fn in_one_function(d: &Desk, s: bool) -> u32 {
+  if s {
+    d.a.reset(0)
+    d.t = []
+  }
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
