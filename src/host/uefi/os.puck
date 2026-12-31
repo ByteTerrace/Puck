@@ -2044,7 +2044,16 @@ export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
 }
 
 /// Whether [path] is a file: firmware has no other sorts.
-export fn is_plain(path: ptr) -> bool { return not is_directory(path = path) and version(path = path) != none }
+export fn is_plain(path: ptr) -> bool {
+  if is_directory(path = path) { return false }
+  if Machine(m()).in_memory != 0 {
+    let text = Bytes.borrow_c_string(p = path) else { return false }
+    return MemoryFiles.kind_of(path = text) == .file
+  }
+  let file = opened(path, Firmware.mode_read, 0)
+  if file != 0 { close(file = file) }
+  return file != 0
+}
 
 /// Nobody asks here how much room a volume has.
 export fn free_bytes(path: ptr) -> u64? { return none }

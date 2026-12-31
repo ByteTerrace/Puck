@@ -326,7 +326,8 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   ChannelDownloads.set_server(at = address(asked.server))
   let is_served = length(ChannelDownloads.server()) > 0
-  if is_served and before != .whole and before.may_begin() and Os.installs_alone() {
+  // [Installs.may_begin] takes an empty `saves` away, so only a system that then installs asks it.
+  if is_served and before != .whole and Os.installs_alone() and before.may_begin() {
     if not Updates.install(channel = Heads.trial_channel, own = stack([u8; 32]), pinned = false) {
       return u32(Exit.refused)
     }

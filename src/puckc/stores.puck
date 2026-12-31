@@ -897,9 +897,8 @@ export positional fn release(
   if not give_data(&m, &p, o.given.used(), data, system == .web) { return 1 }
   let digest = digest_of(&m, program)
   p.made_of = m.room.joined([m.room.hex(digest[0..min(length(digest), 4)]), " of ", home])
-  if not install(&m, &p, plan, worlds, digest, system, o.arch) {
-    return Checkouts.refuse(first = "cannot write to `", second = p.root, third = "`")
-  }
+  // What it could not do, [install] has said.
+  if not install(&m, &p, plan, worlds, digest, system, o.arch) { return 1 }
   return 0
 }
 
@@ -2078,7 +2077,9 @@ positional fn install(
   m.sort_paths(&codes.used())
   for one in codes.used() { m.room.push_all(&all, one.text) }
   let manifest = digest_of(&m, all.used())
-  if not m.write(m.room.joined([p.objects, "/", m.room.hex(manifest)]), all.used(), false) { return false }
+  if not m.write(m.room.joined([p.objects, "/", m.room.hex(manifest)]), all.used(), false) {
+    return Checkouts.refuse(first = "cannot write to `", second = p.root, third = "`") == 0
+  }
   let r = stack(Installs.Record)
   let found = Installs.read(to = &r)
   if found == .missing and Installs.may_begin(found = found) {
