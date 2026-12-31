@@ -7,10 +7,12 @@
 raw module Parcels
 import Circles
 import CircleWire
+import Durations
 import MlsWires
 import Os
 import Previews
 import Surroundings
+import Timers
 import Vaults
 
 // The bytes of a file that are sealed together, and what that adds.
@@ -19,6 +21,8 @@ const tag: u32 = 16
 const sealed: u32 = 32768
 /// The biggest file. Sealed it still fits what a host takes ([CircleWire.file_most]).
 export const size_most: u64 = 67000000
+// After so long without an answer the host is asked again.
+const answer_patience: Durations.Duration = Durations.seconds(20)
 export const called_most: u32 = 120
 export const jobs_most: u32 = 8
 export const looks_most: u32 = 24
@@ -162,7 +166,7 @@ export struct Job {
   buffer: [u8; sealed]
   count: u32 in 0..=sealed = 0         // What waits in it: a sealed piece that goes out or has come.
   is_full: bool = false
-  asked: u64 = 0                       // When the host was asked, 0 if it was not.
+  asked: Timers.Reading? = none        // When the host was asked, if it was.
   is_lost: bool = false                // The connection was lost, so nobody knows how far the host is.
   is_over: bool = false
   has_failed: bool = false
@@ -428,7 +432,7 @@ positional fn work_on(p: &Parcels, j: &Job, i: u32 in 0..=jobs_most) {
 
 /// Talks with the host about what is on its way, under the lock of the engine: one piece at a time to it and one from
 /// it. Returns whether something went out.
-export positional fn step(p: &Parcels, c: &Circles.Circle, now: u64) -> bool {
+export positional fn step(p: &Parcels, c: &Circles.Circle, now: Timers.Reading) -> bool {
   let is_inside = c.way == .inside
   var has_up = false
   var has_down = false
@@ -438,7 +442,7 @@ export positional fn step(p: &Parcels, c: &Circles.Circle, now: u64) -> bool {
     if j.way == .free or j.way == .done or j.way == .failed { continue }
     if end_job(&p, &c, &j) { continue }
     if not is_inside {
-      j.asked = 0
+      j.asked = none
       j.is_lost = true
       continue
     }
@@ -465,12 +469,12 @@ export positional fn step(p: &Parcels, c: &Circles.Circle, now: u64) -> bool {
   return has_said
 }
 
-positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> bool {
+positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: Timers.Reading) -> bool {
   let name = stack([u8; 16])
   if j.is_look { name = j.about.look } else { name = j.about.name }
   if j.is_lost {
     // How far the host is it says by the size of what it has.
-    if j.asked == 0 or now > sat(j.asked + 20000000000) {
+    if now.has_passed(j.asked, answer_patience) {
       Circles.load_part(&c, name, 0, 0)
       j.asked = now
       return true
@@ -479,10 +483,10 @@ positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> boo
     j.at = min(c.part.total / sealed * piece, whole(j))
     j.is_full = false
     j.is_lost = false
-    j.asked = 0
+    j.asked = none
     return false
   }
-  if j.asked != 0 {
+  if j.asked != none {
     if c.stored_name == name and c.stored != 0 {
       if c.stored > sealed_size(j) {
         j.has_failed = true
@@ -490,7 +494,7 @@ positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> boo
       }
       j.at = min(sat(j.at + sat(j.count - tag)), whole(j))
       j.is_full = false
-      j.asked = 0
+      j.asked = none
       c.stored = 0
       wrap(p.news += 1)
       if j.at >= whole(j) {
@@ -501,9 +505,9 @@ positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> boo
           j.is_over = true
         }
       }
-    } else if now > sat(j.asked + 20000000000) {
+    } else if now.has_passed(j.asked, answer_patience) {
       j.is_lost = true
-      j.asked = 0
+      j.asked = none
     }
     return false
   }
@@ -514,15 +518,15 @@ positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> boo
   return true
 }
 
-positional fn step_down(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> bool {
+positional fn step_down(p: &Parcels, c: &Circles.Circle, j: &Job, now: Timers.Reading) -> bool {
   if j.is_full { return false }
   let name = stack([u8; 16])
   if j.is_look { name = j.about.look } else { name = j.about.name }
   let from = min(j.at, size_most) / piece * sealed
-  if j.asked != 0 and now <= sat(j.asked + 20000000000) {
+  if not now.has_passed(j.asked, answer_patience) {
     if not c.part.is_there or c.part.name != name or c.part.at != from { return false }
     c.part.is_there = false
-    j.asked = 0
+    j.asked = none
     if c.part.total != sealed_size(j) or c.part.count > sealed or c.part.count == 0 {
       j.has_failed = true
       return false

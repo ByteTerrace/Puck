@@ -7,10 +7,12 @@
 /// can be seen without that. It ends with 0 if all held.
 raw module PictureTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Pictures, Shares, Sockets, Surroundings, Tls
 import Arenas
+import Durations
 import Native
 import Os
 import Pages
 import Shares
+import Timers
 import VoiceTalks
 import Texts
 
@@ -76,7 +78,7 @@ positional fn hand_over(own: &Room, bytes: [u8], loss: u32) {
 struct Tally { seen: u64 = 0 wrong: u64 = 0 last: u32 = 0 }
 
 // Takes what has come, and holds a picture that is whole against what went out under its number.
-positional fn look(own: &Room, now: u64, loss: u32, t: &Tally) {
+positional fn look(own: &Room, now: Timers.Reading, loss: u32, t: &Tally) {
   for _ in 0..16 {
     if not Shares.gather(&own.in_, &own.sees, now) { break }
     let one = &own.in_.coming[own.in_.ready]
@@ -134,14 +136,14 @@ entry(start: ptr) -> u32 {
   let silence = stack([float32; block])
   let frame = stack([u8; VoiceTalks.frame_bytes])
   let big = stack([u8; VoiceTalks.frame_bytes_most])
-  var now: u64 = 1000000000
+  var now = Timers.Reading(nanoseconds = 1000000000)
   let tally = stack(Tally)
   var keys: u64 = 0
   var wants_key = true
   for n in 0..u32(min(numbers[0], 100000)) {
     // Both say how it is with them once in a while, and that can get lost as well.
     for _ in 0..6 {
-      now = sat(now + 11000000)
+      now = now.plus(Durations.milliseconds(11))
       look(&own, now, loss, &tally)
       let a = VoiceTalks.speak(&own.shows, silence, silence, &frame)
       if a > 0 { hand_over(&own, frame[0..a] else "", loss) }

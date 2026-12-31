@@ -4,7 +4,9 @@
 ///
 /// All of it is for one thread. The module is raw because it calls objects of COM by their tables.
 raw module Pictures
+import Durations
 import Os
+import Timers
 
 foreign c {
   fn begin_com(none_: ptr, how: u32) -> i32
@@ -98,7 +100,7 @@ export struct Pictures {
   wide: u32 = 0
   high: u32 = 0
   rate: u32 = 15
-  last: u64 = 0                        // When the last picture was taken.
+  last: Timers.Reading? = none         // When the last picture was taken.
   whole: bool = true
   bits: ptr = null                     // The pixels of the screen, made smaller by GDI.
   sheet: ptr = null
@@ -210,7 +212,7 @@ export positional fn begin(p: &Pictures, source: Source, wide: u32, high: u32, r
   if source == .none or not ready(&p) { return false }
   p.rate = max(rate, 1)
   p.whole = true
-  p.last = 0
+  p.last = none
   p.has_failed = false
   var from_wide: u32 = 0
   var from_high: u32 = 0
@@ -359,17 +361,17 @@ export positional fn want_whole(p: &Pictures) { p.whole = true }
 
 /// Takes the next picture once it is time and somebody watches, and writes it packed to [to] and its size to [size].
 export positional fn take(p: &Pictures, watched: bool, to: &[u8], size: &[u32; 2]) -> u64 {
-  let now = Os.timer().nanoseconds
+  let now = Os.timer()
   if p.encoder == null { return 0 }
   if not watched {
     p.whole = true
     return 0
   }
-  if now < sat(p.last + 1000000000 / u64(max(p.rate, 1))) { return 0 }
+  if not now.has_passed(p.last, Durations.seconds(1).divided(max(p.rate, 1))) { return 0 }
   p.last = now
   let made = if p.source == .camera then of_camera(&p) else of_screen(&p)
   if made == null { return 0 }
-  let _ = set_time(at = method(made, 36), of = made, time = i64(min(now / 100, 1 << 60)))
+  let _ = set_time(at = method(made, 36), of = made, time = i64(min(now.nanoseconds / 100, 1 << 60)))
   let _ = set_time(at = method(made, 38), of = made, time = i64(10000000 / max(p.rate, 1)))
   if p.whole {
     set_codec(p, address(key_whole), 19, 1)
@@ -453,7 +455,8 @@ positional fn sample_with(count: u32, fills: fn(to: ptr)) -> ptr {
 positional fn make_up(p: Pictures) {
   let w = min(p.wide, 4096)
   let to = view_from_pointer(&[u32], p.bits, u64(w) * min(p.high, 4096))
-  let bar = u32(p.last / 10000000 % max(w, 1))
+  let time = if let last = p.last then last.nanoseconds else 0
+  let bar = u32(time / 10000000 % max(w, 1))
   for y in 0..min(p.high, 4096) {
     for x in 0..w {
       let is_bar = x >= bar and x < bar + 24

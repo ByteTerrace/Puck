@@ -8,7 +8,9 @@
 ///
 /// All of it has a thread of its own. The module is raw because pixels lie at addresses.
 raw module Shares
+import Durations
 import Pictures
+import Timers
 import VoiceTalks
 
 export const wide_most: u32 = 1280
@@ -24,9 +26,9 @@ const patience: u64 = 48000 * 3
 // How many pictures are kept on each side.
 const kept: u32 = 8
 // How long the ones behind wait for a picture, and how long an answer takes at least, in nanoseconds.
-const gives_up: u64 = 400000000
-const asks_after: u64 = 25000000
-const asks_every: u64 = 90000000
+const gives_up: Durations.Duration = Durations.milliseconds(400)
+const asks_after: Durations.Duration = Durations.milliseconds(25)
+const asks_every: Durations.Duration = Durations.milliseconds(90)
 
 export struct Sent {
   number: u32 = 0 count: u32 in 0..=packed_most = 0 is_key: bool = false size: [u32; 2] bytes: [u8; packed_most]
@@ -39,8 +41,8 @@ export struct Coming {
   has: [bool; pieces_most]
   has_count: u32 in 0..=pieces_most = 0
   size: u32 in 0..=packed_most = 0
-  since: u64 = 0                       // When its last piece came, and when it was asked for last.
-  asked: u64 = 0
+  since: Timers.Reading? = none        // When its last piece came, and when it was asked for last.
+  asked: Timers.Reading? = none
   bytes: [u8; packed_most]
 }
 
@@ -60,11 +62,11 @@ export struct Shares {
   coming: [Coming; kept]               // The ones that come, each at its number.
   next: u32 = 0                        // The number of the picture that is to be seen next.
   newest: u32 = 0
-  waits_since: u64 = 0                 // Since when that one is all that others wait for.
+  waits_since: Timers.Reading? = none  // Since when that one is all that others wait for.
   ready: u32 in 0..kept = 0            /// Where the picture lies that [gather] has said is whole.
   has_begun: bool = false
   needs_key: bool = false
-  asked_at: u64 = 0
+  asked_at: Timers.Reading? = none
   piece: VoiceTalks.Piece
   pixels: ptr = null                   /// The picture that is watched, [wide_most] pixels in each row.
   wide: u32 in 0..=wide_most = 0
@@ -170,12 +172,12 @@ positional fn clear(c: &Coming, number: u32) {
   c.has = false
   c.has_count = 0
   c.size = 0
-  c.asked = 0
+  c.asked = none
 }
 
 /// Goes over to who is to be watched, and takes the pieces that came. The caller holds the lock of the talk. Returns
 /// whether the next picture is whole, which then lies at `ready`.
-export positional fn gather(s: &Shares, t: &VoiceTalks.Talk, now: u64) -> bool {
+export positional fn gather(s: &Shares, t: &VoiceTalks.Talk, now: Timers.Reading) -> bool {
   if s.watched != s.watched_now {
     s.watched_now = s.watched
     s.has_begun = false
@@ -185,7 +187,7 @@ export positional fn gather(s: &Shares, t: &VoiceTalks.Talk, now: u64) -> bool {
     t.pieces_taken = t.pieces_put
     t.watches = u16(s.watched) | (wrap(t.watches + 256) & 0xFF00)
   }
-  if s.needs_key and now > sat(s.asked_at + 500000000) {
+  if s.needs_key and now.has_passed(s.asked_at, Durations.milliseconds(500)) {
     s.asked_at = now
     t.watches = u16(s.watched) | (wrap(t.watches + 256) & 0xFF00)
   }
@@ -197,7 +199,7 @@ export positional fn gather(s: &Shares, t: &VoiceTalks.Talk, now: u64) -> bool {
   return find_next(&s, now)
 }
 
-positional fn take(s: &Shares, p: &VoiceTalks.Piece, now: u64) {
+positional fn take(s: &Shares, p: &VoiceTalks.Piece, now: Timers.Reading) {
   let count = p.count
   let nth = p.nth
   if count == 0 or count > pieces_most or nth >= count or nth >= pieces_most { return }
@@ -236,13 +238,13 @@ positional fn is_complete(c: &Coming, number: u32) -> bool {
   return c.is_there and c.number == number and c.has_count == c.count and c.count > 0
 }
 
-positional fn go_on(s: &Shares, number: u32, now: u64) {
+positional fn go_on(s: &Shares, number: u32, now: Timers.Reading) {
   s.ready = number % kept
   s.next = wrap(number + 1)
   s.waits_since = now
 }
 
-positional fn find_next(s: &Shares, now: u64) -> bool {
+positional fn find_next(s: &Shares, now: Timers.Reading) -> bool {
   if not s.has_begun { return false }
   let one = &s.coming[s.next % kept]
   if is_complete(&one, s.next) and (one.is_key or not s.needs_key) {
@@ -251,7 +253,7 @@ positional fn find_next(s: &Shares, now: u64) -> bool {
     return true
   }
   // A later one that needs none before it is better than waiting, if this one could not be seen anyway or takes too long.
-  let is_late = now > sat(s.waits_since + gives_up)
+  let is_late = now.has_passed(s.waits_since, gives_up)
   if s.needs_key or is_late {
     for i in 1..kept {
       let number = wrap(s.next + i)
@@ -273,7 +275,7 @@ positional fn find_next(s: &Shares, now: u64) -> bool {
 }
 
 /// Says in [to] what of the pictures that are waited for did not arrive, if it is time to ask for that.
-export positional fn missing(s: &Shares, now: u64, to: &VoiceTalks.Ask) -> bool {
+export positional fn missing(s: &Shares, now: Timers.Reading, to: &VoiceTalks.Ask) -> bool {
   if not s.has_begun or s.watched_now == 0 { return false }
   for i in 0..kept {
     let number = wrap(s.next + i)
@@ -281,9 +283,9 @@ export positional fn missing(s: &Shares, now: u64, to: &VoiceTalks.Ask) -> bool 
     let one = &s.coming[number % kept]
     if one.number != number { clear(&one, number) }
     // While its pieces still come nothing is missing. One that has none at all is missing once a later one is there.
-    let is_open = one.is_there and one.has_count < one.count and now > sat(one.since + asks_after)
+    let is_open = one.is_there and one.has_count < one.count and now.has_passed(one.since, asks_after)
     let is_gone = not one.is_there and is_behind(number, s.newest)
-    if (not is_open and not is_gone) or now < sat(one.asked + asks_every) { continue }
+    if (not is_open and not is_gone) or not now.has_passed(one.asked, asks_every) { continue }
     one.asked = now
     to.who = sat(s.watched_now - 1) & 63
     to.number = number

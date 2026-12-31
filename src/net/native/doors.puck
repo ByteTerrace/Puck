@@ -3,7 +3,9 @@
 /// byte first. One of IPv4 stands there as RFC 4291 §2.5.5.2 maps it. The module is raw because sockets take addresses.
 /// A page has none of these.
 raw module Doors
+import Durations
 import Os
+import Timers
 
 foreign c {
   fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
@@ -240,8 +242,9 @@ export struct Watched {
   socket: u64 = 0 sends: bool = false reads: bool = false can_send: bool = false is_over: bool = false
 }
 
-/// Waits until one of [all] is ready, [milliseconds] at most, and writes down which are.
-export positional fn wait(all: &[Watched], milliseconds: u32) {
+/// Waits until one of [all] is ready, or until the timer is at [until], and writes down which are. It is a minute at
+/// most. A wait that is over already looks once.
+export positional fn wait(all: &[Watched], until: Timers.Reading) {
   let waits = net(name = if is_win then "WSAPoll" else "poll")
   if waits == null or length(all) == 0 or length(all) > waits_most { return }
   let step: u64 = if is_win then 16 else 8
@@ -256,7 +259,13 @@ export positional fn wait(all: &[Watched], milliseconds: u32) {
     store(u16, one + at, if all[i].sends then reads | sends else reads)
     store(u16, one + at + 2, 0)
   }
-  let got = wait_for(at = waits, all = list, count = length(all), milliseconds = i32(min(milliseconds, 60000)))
+  let left = Durations.shorter(until.since(Os.timer()), Durations.minutes(1))
+  let got = wait_for(
+    at = waits,
+    all = list,
+    count = length(all),
+    milliseconds = i32(min(left.started_milliseconds(), 60000)),
+  )
   for i in 0..length(all) {
     let came: u16 = if got > 0 then load(u16, list + i * step + at + 2) else 0
     // An error or an end shows when somebody reads.

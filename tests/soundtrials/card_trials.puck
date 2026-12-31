@@ -12,11 +12,13 @@ raw module CardTrials takes Arenas, Bytes, Cards, CardStand, Cpu, Faults, Gates,
 import Bytes
 import Cards
 import CardStand
+import Durations
 import Mixes
 import Os
 import SoundRings
 import SoundWays
 import Texts
+import Timers
 
 const block: u32 = Mixes.block
 
@@ -50,6 +52,9 @@ positional fn check(t: &Trial, holds: bool, what: [u8]) {
 
 positional fn card() -> ptr { return Cards.own() }
 
+// What the timer of the made-up card shows.
+positional fn at(nanoseconds: u64) -> Timers.Reading { return Timers.Reading(nanoseconds = nanoseconds) }
+
 // The tick that is due now.
 positional fn tick_at(c: Cards.Card) -> u64 { return min(c.now / 1000, 1 << 40) * c.rate / c.tick / 1000000 }
 
@@ -78,8 +83,7 @@ positional fn turn(t: &Trial, talks: bool, late: u64) {
   let c = &Cards.Card(card())
   let w = &t.ways
   Cards.give_ticks(&c, &t.world, &t.tick, late)
-  let rest = SoundWays.wait(&w, c.now)
-  if rest != 0 { Cards.go(&c, sat(c.now + min(rest, 10000000))) }
+  if let rest = SoundWays.wait(&w, at(c.now)) { Cards.go(&c, sat(c.now + min(rest.nanoseconds, 10000000))) }
   Cards.give_ticks(&c, &t.world, &t.tick, late)
   let out = stack([float32x2; block])
   for _ in 0..16 {
@@ -252,15 +256,15 @@ positional fn hands_on(t: &Trial) {
   t.world.give(samples = tick, rate = 60)
   check(
     &t,
-    not SoundWays.give(&t.ways, &t.world, now) and t.world.taken.value == 0,
+    not SoundWays.give(&t.ways, &t.world, at(now)) and t.world.taken.value == 0,
     "without another program a node plays by itself",
   )
   SoundWays.mix_for(&t.other, CardStand.process())
-  SoundWays.collect(&t.other, &t.far, now)
+  SoundWays.collect(&t.other, &t.far, at(now))
   now = min(now + 150000000, 1 << 60)
-  SoundWays.collect(&t.other, &t.far, now)
-  check(&t, SoundWays.give(&t.ways, &t.world, now), "a program that mixes is found")
-  SoundWays.collect(&t.other, &t.far, now)
+  SoundWays.collect(&t.other, &t.far, at(now))
+  check(&t, SoundWays.give(&t.ways, &t.world, at(now)), "a program that mixes is found")
+  SoundWays.collect(&t.other, &t.far, at(now))
   check(
     &t,
     t.far.written.value == 320 and t.far.samples[319].x == 319 and t.far.rate == 19200,
@@ -269,35 +273,35 @@ positional fn hands_on(t: &Trial) {
   for i in 0..200 {
     now = min(now + 16000000, 1 << 60)
     t.world.give(samples = tick, rate = 60)
-    check(&t, SoundWays.give(&t.ways, &t.world, now), "it goes on")
-    SoundWays.collect(&t.other, &t.far, now)
+    check(&t, SoundWays.give(&t.ways, &t.world, at(now)), "it goes on")
+    SoundWays.collect(&t.other, &t.far, at(now))
     t.far.taken.publish(t.far.written.read())
   }
   check(&t, t.far.written.value == 201 * 320, "none is lost")
   t.world.give(samples = tick, rate = 60)
-  check(&t, not SoundWays.give(&t.ways, &t.world, now + 150000000), "of one that hangs the node hears soon")
-  SoundWays.collect(&t.other, &t.far, now + 160000000)
+  check(&t, not SoundWays.give(&t.ways, &t.world, at(now + 150000000)), "of one that hangs the node hears soon")
+  SoundWays.collect(&t.other, &t.far, at(now + 160000000))
   now = min(now + 400000000, 1 << 60)
-  SoundWays.collect(&t.other, &t.far, now)
-  let is_back = SoundWays.give(&t.ways, &t.world, now) or SoundWays.give(&t.ways, &t.world, now + 1000000)
+  SoundWays.collect(&t.other, &t.far, at(now))
+  let is_back = SoundWays.give(&t.ways, &t.world, at(now)) or SoundWays.give(&t.ways, &t.world, at(now + 1000000))
   check(&t, is_back, "and when it is back")
   SoundWays.mix_for(&t.other, 0)
-  SoundWays.collect(&t.other, &t.far, now)
+  SoundWays.collect(&t.other, &t.far, at(now))
   check(&t, t.far.rate == 0, "a world that was let go is silent there")
   t.world.give(samples = tick, rate = 60)
-  check(&t, not SoundWays.give(&t.ways, &t.world, now), "and plays by itself at once")
+  check(&t, not SoundWays.give(&t.ways, &t.world, at(now)), "and plays by itself at once")
   // Another program that mixes, after the first has gone.
   now = min(now + 400000000, 1 << 60)
-  let _ = SoundWays.give(&t.ways, &t.world, now)
+  let _ = SoundWays.give(&t.ways, &t.world, at(now))
   SoundWays.mix_for(&t.other, CardStand.process())
-  SoundWays.collect(&t.other, &t.far, now)
+  SoundWays.collect(&t.other, &t.far, at(now))
   now = min(now + 90000000, 1 << 60)
-  SoundWays.collect(&t.other, &t.far, now)
+  SoundWays.collect(&t.other, &t.far, at(now))
   now = min(now + 90000000, 1 << 60)
-  SoundWays.collect(&t.other, &t.far, now)
-  check(&t, SoundWays.give(&t.ways, &t.world, now), "it can be let in again")
+  SoundWays.collect(&t.other, &t.far, at(now))
+  check(&t, SoundWays.give(&t.ways, &t.world, at(now)), "it can be let in again")
   SoundWays.close(&t.other)
-  check(&t, not SoundWays.give(&t.ways, &t.world, now), "who closes lets go")
+  check(&t, not SoundWays.give(&t.ways, &t.world, at(now)), "who closes lets go")
   SoundWays.end(&t.ways)
   SoundWays.end(&t.other)
 }
@@ -309,7 +313,11 @@ positional fn is_mute(t: &Trial) {
   c.is_there = false
   turns(&t, false, 0, 5000)
   check(&t, not t.ways.speaker.is_open and c.opens <= 12, "without a device nobody asks more than once a second")
-  check(&t, SoundWays.wait(&t.ways, c.now) > 20000000, "and the thread can rest")
+  check(
+    &t,
+    SoundWays.longest_wait.is_shorter(SoundWays.wait(&t.ways, at(c.now)) else Durations.Duration()),
+    "and the thread can rest",
+  )
   SoundWays.end(&t.ways)
   check(&t, c.objects == 0, "all is given back")
 }

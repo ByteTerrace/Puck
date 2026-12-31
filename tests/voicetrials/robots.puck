@@ -30,6 +30,7 @@ raw module VoiceRobot takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faults, 
 import Arenas
 import Circles
 import CircleWire
+import Durations
 import Engines
 import MlsWires
 import Neighbors
@@ -300,15 +301,15 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     if own.watches[0] != 0 { write_watched(&own) }
     if own.shows != .none { told("pictures that went out ", e.shares.number) }
     Engines.take(&e.lock)
-    let has_datagrams = e.caller.answered != 0
+    let has_datagrams = e.caller.answered != none
     Engines.let_go(&e.lock)
     // The clock at the first sample, so that two recordings can be laid beside each other.
-    told("begun ", e.stand.begun)
+    if let begun = e.stand.begun { told("begun ", begun.nanoseconds) }
     told("holes ", e.stand.holes)
     told("datagrams ", if has_datagrams then 1 else 0)
-    told("round in microseconds ", e.caller.round / 1000)
-    told("longest gap of the sound in microseconds ", e.sound_gap / 1000)
-    told("longest gap of the network in microseconds ", e.net_gap / 1000)
+    told("round in microseconds ", (e.caller.round else Durations.Duration()).whole_microseconds())
+    told("longest gap of the sound in microseconds ", e.sound_gap.whole_microseconds())
+    told("longest gap of the network in microseconds ", e.net_gap.whole_microseconds())
     for i in 0..32 {
       let v = &e.talk.voices[i]
       if not v.is_there { continue }

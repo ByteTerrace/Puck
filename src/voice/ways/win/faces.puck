@@ -8,12 +8,14 @@
 /// The module is raw because it calls functions by their addresses and takes messages.
 raw module Faces
 import Devices
+import Durations
 import GamepadModels
 import Gamepads
 import Instants
 import Os
 import Previews
 import Texts
+import Timers
 import Utf16
 import Utf8
 
@@ -184,7 +186,9 @@ export struct Face {
 export struct Given { count: u32 in 0..=files_room = 0 bytes: [u8; files_room] state: u32 = 0 chosen: [u16; 4096] }
 const files_room: u32 = 16384
 
-export struct Pad { is_there: bool = false packet: u32 = 0 buttons: u16 = 0 axes: [i32; 6] tried: u64 = 0 }
+export struct Pad {
+  is_there: bool = false packet: u32 = 0 buttons: u16 = 0 axes: [i32; 6] tried: Timers.Reading? = none
+}
 
 cell current
 
@@ -301,14 +305,14 @@ export positional fn close(f: &Face) {
 // ---- What the user does
 
 /// Takes what has happened into [ring], waiting for something until [until].
-export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
+export positional fn pump(f: &Face, ring: &Devices.Ring, until: Timers.Reading) {
   f.ring = address(ring)
-  let now = Os.timer().nanoseconds
-  if until > now {
+  let now = Os.timer()
+  if now.is_before(until) {
     // QS_ALLINPUT, and MWMO_INPUTAVAILABLE for what was seen and not taken.
     // A pad wakes nobody, so with one it is looked at 250 times a second.
     let longest: u64 = if any(for k in 0..4 { f.pads[k].is_there }) then 4 else 1000
-    let ms = u32(min((until - now) / 1000000, longest))
+    let ms = u32(min(until.since(now).whole_milliseconds(), longest))
     let _ = wait(at = user("MsgWaitForMultipleObjectsEx"), count = 0, all = null, ms = ms, mask = 0x4FF, flags = 4)
   }
   let m = stack(Posted)
@@ -581,12 +585,12 @@ positional fn read_pads(f: &Face, ring: &Devices.Ring) {
   let more = Os.symbol(library = "xinput1_4.dll", name = ptr(100u64))
   let asks = if more != null then more else Os.symbol(library = "xinput1_4.dll", name = "XInputGetState")
   if asks == null { return }
-  let now = Os.timer().nanoseconds
-  let time = ring.time_at(now)
+  let now = Os.timer()
+  let time = ring.time_at(now.nanoseconds)
   for i in 0..4 {
     let p = &f.pads[i]
     // Asking for one that is not there takes long, so it is done once in two seconds.
-    if not p.is_there and p.tried != 0 and now < sat(p.tried + 2000000000) { continue }
+    if not p.is_there and not now.has_passed(p.tried, Durations.seconds(2)) { continue }
     p.tried = now
     let s = stack(Played)
     let is_there = pad(at = asks, number = i, to = address(s)) == 0
@@ -1215,17 +1219,16 @@ foreign c {
   fn drop_value(key_: ptr, path: ptr, name: ptr) -> i32
 }
 
-/// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.
+/// The hour and minute of a moment where this machine is, and how many days ago it was.
 export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
-export positional fn day_of(seconds: u64) -> Day {
-  let now = u64(max(Instants.unix_seconds(Os.now()), 0))
+export positional fn day_of(at: Instants.Instant) -> Day {
   // TIME_ZONE_INFORMATION has the minutes behind UTC first, and those of summer and winter further on.
   let zone = stack(172)
   let sort = u1(at = kernel("GetTimeZoneInformation"), a = zone)
   let more = if sort == 2 then load(i32, zone + 168) else if sort == 1 then load(i32, zone + 84) else 0
   let shift = i64(load(i32, zone)) + more
-  let local = i64(min(seconds, 1 << 40)) - shift * 60
-  let today = i64(min(now, 1 << 40)) - shift * 60
+  let local = at.unix_seconds() - shift * 60
+  let today = Os.now().unix_seconds() - shift * 60
   let own = clamp(local, 0, 1 << 41)
   return Day(
     hour = u32(own / 3600 % 24),

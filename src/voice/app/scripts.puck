@@ -8,6 +8,7 @@ raw module Scripts
 import Engines
 import Os
 import Texts
+import Timers
 
 export struct Script {
   is_on: bool = false
@@ -18,7 +19,7 @@ export struct Script {
   text: [u8; 65536]
   count: u32 in 0..=65536 = 0
   at: u32 in 0..=200000 = 0
-  until: u64 = 0
+  until: Timers.Reading? = none      /// Before that no other line is done.
   code: u32 = 0
   shot: [u8; 512]
   shot_count: u32 in 0..=511 = 0

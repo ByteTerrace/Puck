@@ -6,23 +6,27 @@
 /// [waiting] has goes out. Files lie under one folder, so a host can stop at any moment and go on later.
 module Relays
 import CircleWire
+import Durations
 import Hpke
+import Instants
 import MlsWires
 import NoiseLinks
 import SFrames
 import Sha256
 import Surroundings
-import WholeFiles
 import Texts
+import Timers
+import TimesOfDay
+import WholeFiles
 
 const packages_most: u32 = 4
 const package_room: u32 = 1280
 const strangers_most: u32 = 8
 /// What waits to go out to one device, at most.
 export const out_most: u32 = 196608
-// For how long a stranger can wait at the door, in seconds, and a handshake can last, in nanoseconds.
+// For how long a stranger can wait at the door, in seconds, and a handshake can last.
 const patience: u64 = 30 * 86400
-const shaking_most: u64 = 10000000000
+const shaking_most: Durations.Duration = Durations.seconds(10)
 
 export struct Slot { count: u32 in 0..=package_room = 0 bytes: [u8; package_room] }
 
@@ -55,7 +59,7 @@ export struct Session {
   step: Step = .free
   who: u32 in 0..64 = 0
   link: NoiseLinks.Link
-  since: u64 = 0
+  since: Timers.Reading? = none                /// When it began. A session without that is not in use.
   group: u32 in 0..64 = 0
   room: u16 = CircleWire.nowhere
   taken: u32 in 0..=65537 = 0                  /// Bytes of a message that is not whole yet.
@@ -64,7 +68,7 @@ export struct Session {
   last: u32 in 0..=out_most = 0
   output: [u8; out_most]
   allowance: u64 = 0                           /// How many bytes it can say right now, and since when.
-  at: u64 = 0
+  at: Timers.Reading? = none
   up: [u8; 16]                                 /// The keys for datagrams from the device and to it.
   down: [u8; 16]
   sent: u64 = 0
@@ -72,7 +76,7 @@ export struct Session {
   seen: SFrames.Seen
   has_place: bool = false
   place: [u8; 18]
-  heard: u64 = 0
+  heard: Timers.Reading? = none
 }
 
 export struct Relay {
@@ -331,10 +335,10 @@ positional fn refuse(r: &Relay, s: u32 in 0..CircleWire.sessions_most, why: Circ
 // ---- What comes in
 
 /// Begins a session for a connection that is new, and returns its number. There is none if the host is full.
-export positional fn meet(r: &Relay, now: u64) -> u32? {
+export positional fn meet(r: &Relay, now: Timers.Reading) -> u32? {
   for i in 0..CircleWire.sessions_most {
     let one = &r.sessions[i]
-    if one.step != .free or one.since != 0 { continue }
+    if one.step != .free or one.since != none { continue }
     begin_session(&one, now)
     if not NoiseLinks.begin(&one.link, false, r.own, CircleWire.about) { return none }
     return i
@@ -342,9 +346,9 @@ export positional fn meet(r: &Relay, now: u64) -> u32? {
   return none
 }
 
-positional fn begin_session(s: &Session, now: u64) {
+positional fn begin_session(s: &Session, now: Timers.Reading) {
   s.step = .shaking
-  s.since = max(now, 1)
+  s.since = now
   s.room = CircleWire.nowhere
   s.taken = 0
   s.first = 0
@@ -354,7 +358,7 @@ positional fn begin_session(s: &Session, now: u64) {
   s.sent = 0
   s.seen = SFrames.Seen()
   s.has_place = false
-  s.heard = 0
+  s.heard = none
 }
 
 /// Ends the session [s], whose connection is over.
@@ -362,7 +366,7 @@ export positional fn part(r: &Relay, s: u32 in 0..CircleWire.sessions_most) {
   let own = &r.sessions[s]
   let was_known = own.step == .known or own.who != 0 or own.link.step == 3
   own.step = .free
-  own.since = 0
+  own.since = none
   own.room = CircleWire.nowhere
   own.link = NoiseLinks.Link()
   if was_known { for g in 0..CircleWire.groups_most { if is_in(r, g, own.who) { tell_present(&r, g) } } }
@@ -370,8 +374,8 @@ export positional fn part(r: &Relay, s: u32 in 0..CircleWire.sessions_most) {
 }
 
 /// Whether the connection of session [s] has to end: it broke the rules, or takes too long to shake hands.
-export positional fn is_over(r: Relay, s: u32 in 0..CircleWire.sessions_most, now: u64) -> bool {
-  let is_slow = r.sessions[s].step == .shaking and now > sat(r.sessions[s].since + shaking_most)
+export positional fn is_over(r: Relay, s: u32 in 0..CircleWire.sessions_most, now: Timers.Reading) -> bool {
+  let is_slow = r.sessions[s].step == .shaking and now.has_passed(r.sessions[s].since, shaking_most)
   return r.sessions[s].step == .free or is_slow
 }
 
@@ -379,10 +383,11 @@ export positional fn is_over(r: Relay, s: u32 in 0..CircleWire.sessions_most, no
 const allowance_most: u64 = 4 << 20
 const allowance_rate: u64 = 1 << 20
 
-positional fn pay(s: &Session, now: u64, count: u64) -> bool {
-  let passed = min(sat(now - s.at), 10000000000)
+positional fn pay(s: &Session, now: Timers.Reading, count: u64) -> bool {
+  // More than the time in which all of it comes back makes no difference.
+  let passed = min(now.since(s.at else now).nanoseconds, Durations.seconds(10).nanoseconds)
   s.at = now
-  s.allowance = min(sat(s.allowance + passed * allowance_rate / 1000000000), allowance_most)
+  s.allowance = min(sat(s.allowance + passed * allowance_rate / TimesOfDay.nanoseconds_of_second), allowance_most)
   // A small message costs something as well.
   let price = sat(count + 200)
   if s.allowance < price { return false }
@@ -390,8 +395,15 @@ positional fn pay(s: &Session, now: u64, count: u64) -> bool {
   return true
 }
 
-/// Takes [bytes] that came over the connection of [s]. [now] counts nanoseconds and [seconds] since 1970.
-export positional fn feed(r: &Relay, s: u32 in 0..CircleWire.sessions_most, bytes: [u8], now: u64, seconds: u64) {
+/// Takes [bytes] that came over the connection of [s]. [now] is the timer, and [clock] the moment that the entries of
+/// the groups get.
+export positional fn feed(
+  r: &Relay,
+  s: u32 in 0..CircleWire.sessions_most,
+  bytes: [u8],
+  now: Timers.Reading,
+  clock: Instants.Instant,
+) {
   let own = &r.sessions[s]
   var rest = bytes
   while own.step != .free bound 1 << 20 else { return } {
@@ -403,7 +415,7 @@ export positional fn feed(r: &Relay, s: u32 in 0..CircleWire.sessions_most, byte
           own.step = .free
           return
         }
-        take(&r, s, count, now, seconds)
+        take(&r, s, count, now, CircleWire.seconds_of(clock))
         own.taken = 0
         continue
       }
@@ -428,7 +440,7 @@ positional fn add(s: &Session, bytes: [u8]) {
 }
 
 // The message with [count] bytes in the input of [s] is whole.
-positional fn take(r: &Relay, s: u32 in 0..CircleWire.sessions_most, count: u32, now: u64, seconds: u64) {
+positional fn take(r: &Relay, s: u32 in 0..CircleWire.sessions_most, count: u32, now: Timers.Reading, seconds: u64) {
   let own = &r.sessions[s]
   let message = own.input[2..u64(count) + 2] else { return }
   if own.step == .shaking {
@@ -1091,13 +1103,13 @@ export positional fn id_of(r: Relay, s: u32) -> u32 { return (r.salt & 0xFFFFFFE
 
 // Brings a frame to all others in the room, by a datagram where that works and over the connection where not. There it is
 // left out if much waits already, since sound that comes late is no use.
-positional fn pass(r: &Relay, s: u32 in 0..CircleWire.sessions_most, frame: [u8], now: u64) {
+positional fn pass(r: &Relay, s: u32 in 0..CircleWire.sessions_most, frame: [u8], now: Timers.Reading) {
   let own = &r.sessions[s]
   if own.room == CircleWire.nowhere or length(frame) == 0 or length(frame) > CircleWire.frame_most { return }
   for i in 0..CircleWire.sessions_most {
     let to = &r.sessions[i]
     if i == s or to.step != .known or to.room != own.room or to.group != own.group { continue }
-    if to.has_place and sat(now - to.heard) < 30000000000 {
+    if to.has_place and not now.has_passed(to.heard, Durations.seconds(30)) {
       send_datagram(&r, i, 1, frame)
     } else if held(to) < 32768 {
       let w = stack(MlsWires.Writer(to = r.room))
@@ -1157,7 +1169,7 @@ positional fn send_datagram(r: &Relay, s: u32 in 0..CircleWire.sessions_most, so
 
 /// Takes a [datagram] that came from the address [from]. Who cannot prove it with the key of its session is not
 /// answered.
-export positional fn take_datagram(r: &Relay, from: [u8; 18], datagram: [u8], now: u64) {
+export positional fn take_datagram(r: &Relay, from: [u8; 18], datagram: [u8], now: Timers.Reading) {
   let q = stack(MlsWires.Reader(rest = datagram))
   let id = q.take32()
   let count = q.take64()
@@ -1260,7 +1272,8 @@ positional fn load_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &Ml
 }
 
 /// Lets go of what is too old: strangers at the door, and invitations that have ended.
-export positional fn tidy(r: &Relay, seconds: u64) {
+export positional fn tidy(r: &Relay, clock: Instants.Instant) {
+  let seconds = CircleWire.seconds_of(clock)
   for i in 0..strangers_most { if seconds > sat(r.strangers[i].since + patience) { r.strangers[i].is_there = false } }
   for i in 0..CircleWire.invitations_most { if seconds > r.invited[i].ends { r.invited[i].is_there = false } }
 }

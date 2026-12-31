@@ -14,6 +14,7 @@ raw module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Mem
 import Arenas
 import CircleWire
 import Doors
+import Durations
 import Hpke
 import Instants
 import Invitations
@@ -24,6 +25,7 @@ import Relays
 import Surroundings
 import SystemErrors
 import Texts
+import Timers
 import WebSockets
 import WholeFiles
 
@@ -381,7 +383,7 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
   if not own.relay.has_founder { show_way_in(wishes, port[0], secret) }
   if wishes.once { return 0 }
 
-  var tidied: u64 = 0
+  var tidied: Timers.Reading? = none
   while Os.times_asked() == 0 unbounded {
     var count: u32 in 0..=connections_most + 2 = 2
     own.watched[0] = Doors.Watched(socket = door)
@@ -394,9 +396,9 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
       which[count] = u8(i)
       count = count + 1
     }
-    Doors.wait(&own.watched[0..count], 1000)
-    let now = Os.timer().nanoseconds
-    let seconds = u64(max(Instants.unix_seconds(Os.now()), 0))
+    Doors.wait(&own.watched[0..count], Os.timer().plus(Durations.seconds(1)))
+    let now = Os.timer()
+    let clock = Os.now()
     if own.relay.cannot_keep != own.told {
       own.told = own.relay.cannot_keep
       tell_keeping(own.relay)
@@ -404,7 +406,7 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
     if own.watched[1].reads { take_datagrams(&own, box, now) }
     for k in 2..count {
       let i = which[k] & 31
-      if own.watched[k].reads { read_from(&own, i, now, seconds) }
+      if own.watched[k].reads { read_from(&own, i, now, clock) }
     }
     if own.watched[0].reads { greet(&own, door, now) }
     for i in 0..connections_most {
@@ -412,16 +414,16 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
       flush(&own, i)
       if own.all[i].ends or Relays.is_over(own.relay, own.all[i].session & 31, now) { hang_up(&own, i) }
     }
-    if now > sat(tidied + 60000000000) {
+    if now.has_passed(tidied, Durations.minutes(1)) {
       tidied = now
-      Relays.tidy(&own.relay, seconds)
+      Relays.tidy(&own.relay, clock)
     }
   }
   say("The host ends.\n")
   return 0
 }
 
-positional fn take_datagrams(own: &Room, box: u64, now: u64) {
+positional fn take_datagrams(own: &Room, box: u64, now: Timers.Reading) {
   let from = stack([u8; 18])
   let bytes = stack([u8; CircleWire.datagram_most + 1])
   // Not without an end, so that datagrams cannot keep the connections from their turn.
@@ -431,7 +433,7 @@ positional fn take_datagrams(own: &Room, box: u64, now: u64) {
   }
 }
 
-positional fn greet(own: &Room, door: u64, now: u64) {
+positional fn greet(own: &Room, door: u64, now: Timers.Reading) {
   for _ in 0..8 {
     let s = Os.accept(s = door)
     if s == 0 { return }
@@ -474,7 +476,7 @@ positional fn hang_up(own: &Room, i: u32 in 0..connections_most) {
 
 // ---- What comes in
 
-positional fn read_from(own: &Room, i: u32 in 0..connections_most, now: u64, seconds: u64) {
+positional fn read_from(own: &Room, i: u32 in 0..connections_most, now: Timers.Reading, clock: Instants.Instant) {
   let c = &own.all[i]
   for _ in 0..8 {
     let got = Os.receive(s = c.socket, to = &own.room)
@@ -483,12 +485,18 @@ positional fn read_from(own: &Room, i: u32 in 0..connections_most, now: u64, sec
       c.ends = true
       return
     }
-    take_bytes(&own, i, own.room[0..got] else "", now, seconds)
+    take_bytes(&own, i, own.room[0..got] else "", now, clock)
     if c.ends { return }
   }
 }
 
-positional fn take_bytes(own: &Room, i: u32 in 0..connections_most, bytes: [u8], now: u64, seconds: u64) {
+positional fn take_bytes(
+  own: &Room,
+  i: u32 in 0..connections_most,
+  bytes: [u8],
+  now: Timers.Reading,
+  clock: Instants.Instant,
+) {
   let c = &own.all[i]
   var rest = bytes
   if c.sort == .unknown {
@@ -517,7 +525,7 @@ positional fn take_bytes(own: &Room, i: u32 in 0..connections_most, bytes: [u8],
     }
   }
   if c.sort == .plain {
-    Relays.feed(&own.relay, c.session & 31, rest, now, seconds)
+    Relays.feed(&own.relay, c.session & 31, rest, now, clock)
     return
   }
   while length(rest) > 0 and not c.ends bound 65537 else { return } {
@@ -531,7 +539,7 @@ positional fn take_bytes(own: &Room, i: u32 in 0..connections_most, bytes: [u8],
       c.turn = (c.turn + u32(count)) & 3
       c.left = c.left - count else 0
       rest = rest[count..]
-      take_part(&own, i, part[0..count], now, seconds)
+      take_part(&own, i, part[0..count], now, clock)
       continue
     }
     let place = c.front_count
@@ -555,16 +563,22 @@ positional fn take_bytes(own: &Room, i: u32 in 0..connections_most, bytes: [u8],
     // The mask goes to where a part finds it.
     for k in 0..4 { c.front[k] = c.front[f.size - 4 + k] else 0 }
     c.front_count = 0
-    if f.count == 0 { take_part(&own, i, "", now, seconds) }
+    if f.count == 0 { take_part(&own, i, "", now, clock) }
   }
 }
 
 positional fn mask_of(c: Connection, k: u64) -> u8 { return c.front[(c.turn + k) & 3] }
 
-positional fn take_part(own: &Room, i: u32 in 0..connections_most, bytes: [u8], now: u64, seconds: u64) {
+positional fn take_part(
+  own: &Room,
+  i: u32 in 0..connections_most,
+  bytes: [u8],
+  now: Timers.Reading,
+  clock: Instants.Instant,
+) {
   let c = &own.all[i]
   match c.kind {
-    bytes, more { Relays.feed(&own.relay, c.session & 31, bytes, now, seconds) }
+    bytes, more { Relays.feed(&own.relay, c.session & 31, bytes, now, clock) }
     ping {
       for k in 0..length(bytes) {
         let place = c.control_count

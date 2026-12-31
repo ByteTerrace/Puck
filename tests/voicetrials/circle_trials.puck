@@ -10,7 +10,6 @@ import Blocks
 import CircleWire
 import Circles
 import Hpke
-import Instants
 import Invitations
 import Native
 import NoiseLinks
@@ -227,7 +226,7 @@ fn chance() -> u32 {
 
 positional fn meet(own: &Room, i: u32 in 0..devices) {
   if own.is_met[i] { return }
-  let s = Relays.meet(&own.relay, Os.timer().nanoseconds) else {
+  let s = Relays.meet(&own.relay, Os.timer()) else {
     holds(false, "the host is full ")
     return
   }
@@ -246,12 +245,12 @@ positional fn lose(own: &Room, i: u32 in 0..devices) {
 positional fn move_some(own: &Room, i: u32 in 0..devices) -> bool {
   if not own.is_met[i] { return false }
   let s = own.session[i] & 31
-  let seconds = u64(max(Instants.unix_seconds(Os.now()), 0))
+  let clock = Os.now()
   let up = Circles.waiting(own.all[i])
   let some = min(length(up), 1 + chance() % 5000)
   let is_up = length(up) > 0
   if is_up {
-    Relays.feed(&own.relay, s, up[0..some], Os.timer().nanoseconds, seconds)
+    Relays.feed(&own.relay, s, up[0..some], Os.timer(), clock)
     Circles.went(&own.all[i], some)
     // What the host has after it opened a message lies in its room.
     watch(&own, own.relay.text[0..4096])
@@ -262,7 +261,7 @@ positional fn move_some(own: &Room, i: u32 in 0..devices) -> bool {
     Circles.feed(&own.all[i], down[0..more])
     Relays.went(&own.relay, s, more)
   }
-  if Relays.is_over(own.relay, s, Os.timer().nanoseconds) { lose(&own, i) }
+  if Relays.is_over(own.relay, s, Os.timer()) { lose(&own, i) }
   return is_up or length(down) > 0
 }
 
@@ -495,14 +494,8 @@ positional fn harm(own: &Room) {
     if plain[0] == 4 or plain[0] == 5 or plain[0] == 9 { continue }
     let made = NoiseLinks.seal(&c.link, plain[0..count] else "", &sealed) else { break }
     let front = stack([u8((made >> 8) & 255), u8(made & 255)])
-    Relays.feed(&own.relay, s, front, Os.timer().nanoseconds, u64(max(Instants.unix_seconds(Os.now()), 0)))
-    Relays.feed(
-      &own.relay,
-      s,
-      sealed[0..made] else "",
-      Os.timer().nanoseconds,
-      u64(max(Instants.unix_seconds(Os.now()), 0)),
-    )
+    Relays.feed(&own.relay, s, front, Os.timer(), Os.now())
+    Relays.feed(&own.relay, s, sealed[0..made] else "", Os.timer(), Os.now())
   }
   told("connections that ended by harm ", ends)
   // Everybody comes back, and it goes on.
@@ -572,11 +565,11 @@ positional fn strangers(own: &Room, arena: &Arenas.Arena) {
       let _ = Circles.invite(&own.all[0], false, 1, &one.secret)
     }
     run(&own)
-    let s = Relays.meet(&own.relay, Os.timer().nanoseconds) else { return }
+    let s = Relays.meet(&own.relay, Os.timer()) else { return }
     let _ = Circles.call(&one)
     for _ in 0..200 {
       let up = Circles.waiting(one)
-      Relays.feed(&own.relay, s & 31, up, Os.timer().nanoseconds, u64(max(Instants.unix_seconds(Os.now()), 0)))
+      Relays.feed(&own.relay, s & 31, up, Os.timer(), Os.now())
       Circles.went(&one, length(up))
       let down = Relays.waiting(own.relay, s & 31)
       Circles.feed(&one, down)

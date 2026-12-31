@@ -13,6 +13,7 @@ import CircleWire
 import Controls
 import Devices
 import Docks
+import Durations
 import Engines
 import Faces
 import Gamepads
@@ -34,6 +35,7 @@ import Sights
 import SoundWays
 import Surroundings
 import Texts
+import Timers
 import Utf8
 import WholeFiles
 
@@ -46,28 +48,27 @@ struct Room {
   mine: Focus.Router                          // Only its table: what belongs to the person and to no part.
   keys: Keeps.Keep
   guests: Guests.Guests                      // The world that is in.
-  looked: u64                                // When it was last looked for worlds that run here.
-  traded: u64                                // When two parts traded, until all of it was seen.
-  trade_first: u64                           // From the trade to the first picture of it, and until the world had its
-  trade_whole: u64                           // new size, in nanoseconds. The longest of each.
-  is_trading: bool
+  looked: Timers.Reading?                    // When it was last looked for worlds that run here.
+  traded: Timers.Reading?                    // When two parts traded, until all of it was seen.
+  trade_first: Durations.Duration?           // From the trade to the first picture of it, and until the world had its
+  trade_whole: Durations.Duration            // new size. The longest of each.
   first_part: u32
   pixels: ptr
   stick_x: i32
   stick_y: i32
-  stick_next: u64
+  stick_next: Timers.Reading?
   finger_y: i32 in -40000..=40000
   finger_moved: bool
-  back_down: u64                             // When the small button on the left went down.
+  back_down: Timers.Reading?                        // When the small button on the left went down.
   shift: bool
   ctrl: bool
   alt: bool
   saw: u32
-  pressed_at: u64                            // When the last press came, until its picture was shown.
-  slowest: u64                               // From a press to the picture, and to paint it, in nanoseconds.
-  painted: u64
+  pressed_at: Timers.Reading?                // When the last press came, until its picture was shown.
+  slowest: Durations.Duration                // From a press to the picture, and to paint it.
+  painted: Durations.Duration
   presses: u64
-  sum: u64
+  sum: Durations.Duration
   script: Scripts.Script
   strip_on: bool
   preview: ptr                               // The pixels of a picture that is chosen.
@@ -76,7 +77,7 @@ struct Room {
   views: [u8; Circles.views_most]            // The arrangement as the other devices of this person have it,
   views_count: u32 in 0..=Circles.views_most
   // and since when the one here is another.
-  views_at: u64
+  views_at: Timers.Reading?
   knocks: bool
   recorded: bool
   leaves_settings: bool                      // They could not be read, so they are not written.
@@ -186,7 +187,7 @@ positional fn begin_views(own: &Room) {
 positional fn settle_in(own: &Room) -> bool {
   let v = &own.ui
   let e = &own.engine
-  v.now = Os.timer().nanoseconds
+  v.now = Os.timer()
   match Keeps.recall(e.vault, &own.keys) {
     nothing { }
     all { take_settings(&own) }
@@ -214,7 +215,7 @@ positional fn settle_in(own: &Room) -> bool {
 
 positional fn tell_long(own: &Room, text: [u8]) {
   Sights.tell(&own.ui, text)
-  own.ui.told_until = sat(own.ui.now + 15000000000)
+  own.ui.told_until = own.ui.now.plus(Durations.seconds(15))
 }
 
 positional fn warn_of(own: &Room) {
@@ -281,24 +282,25 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let e = &own.engine
   let f = &own.face
   let v = &own.ui
-  let now = Os.timer().nanoseconds
+  let now = Os.timer()
   let is_talking = e.circle.talk_room != CircleWire.nowhere
   // The next picture is needed at once while something moves, 30 times a second while somebody talks, twice a second for a
   // caret, and otherwise only if something happens. News of the network are looked for four times a second.
   let is_small = Faces.is_small(f)
-  let pause: u64 = if v.is_new or Sights.is_moving(v) then 0
-      else if own.stick_x != 0 or own.stick_y != 0 then 8000000
-      else if is_talking and not is_small then 33000000
-      else if v.talk_key != 0 and is_talking then 10000000
-      else 100000000
-  Faces.pump(&f, &own.ring, sat(now + pause))
+  let pause = Durations.milliseconds(if v.is_new or Sights.is_moving(v) then 0
+      else if own.stick_x != 0 or own.stick_y != 0 then 8
+      else if is_talking and not is_small then 33
+      else if v.talk_key != 0 and is_talking then 10
+      else 100)
+  Faces.pump(&f, &own.ring, now.plus(pause))
   if own.script.is_on { play(&own) }
   hear(&own)
   steer(&own)
-  let later = Os.timer().nanoseconds
-  if v.told_until != 0 and later > v.told_until {
-    v.told_until = 0
-    v.is_new = true
+  if let until = v.told_until {
+    if until.is_before(Os.timer()) {
+      v.told_until = none
+      v.is_new = true
+    }
   }
   talk_by_key(&own)
   if e.circle.changes != own.saw {
@@ -340,24 +342,23 @@ positional fn paint(own: &Room, pixels: &[u32]) {
   let v = &own.ui
   let was_moving = Sights.is_moving(v)
   v.is_new = false
-  let begun = Os.timer().nanoseconds
+  let begun = Os.timer()
   Engines.take(&e.lock)
   Sights.draw(&v, &e, &f, clamp(f.wide, 0, 3840), clamp(f.high, 0, 2160), begun)
   Engines.let_go(&e.lock)
   let c = stack(Painters.Canvas(pixels = pixels, masks = v.masks, pictures = Parcels.all_pixels(e.parcels)))
   let has_changed = Painters.paint(&v.painter, &c)
-  let done = Os.timer().nanoseconds
-  own.painted = max(own.painted, sat(done - begun))
+  own.painted = Durations.longer(own.painted, Os.timer().since(begun))
   if has_changed or not f.is_painted {
     let a = if f.is_painted then v.painter.changed else Painters.area(0, 0, f.wide, f.high)
     Faces.present(&f, pixels, Painters.wide_most, a.x, a.y, a.w, a.h)
   }
-  if own.pressed_at != 0 {
-    let took = sat(Os.timer().nanoseconds - own.pressed_at)
-    own.slowest = max(own.slowest, took)
-    own.sum = sat(own.sum + took)
+  if let pressed = own.pressed_at {
+    let took = Os.timer().since(pressed)
+    own.slowest = Durations.longer(own.slowest, took)
+    own.sum = own.sum.plus(took) else Durations.longest
     own.presses = sat(own.presses + 1)
-    own.pressed_at = 0
+    own.pressed_at = none
   }
   // The last picture of a movement shows where all of it ended.
   if was_moving and not Sights.is_moving(v) { v.is_new = true }
@@ -450,13 +451,13 @@ positional fn record(own: &Room) {
   }
   let folder = stack([u8; 1024])
   let front = Faces.downloads(&folder)
-  let now = u64(max(Instants.unix_seconds(Os.now()), 0))
+  let now = Os.now()
+  let seconds = max(now.unix_seconds(), 0)
   // The day where this machine is: its hour is at most 14 before that of UTC and at most 12 behind it.
   let here = Faces.day_of(now)
-  var ahead = i64(min(here.hour, 23) * 3600 + min(here.minute, 59) * 60) - i64(now % 86400 / 60 * 60)
+  var ahead = i64(min(here.hour, 23) * 3600 + min(here.minute, 59) * 60) - seconds % 86400 / 60 * 60
   if ahead > 14 * 3600 { ahead = ahead - 86400 } else if ahead < -12 * 3600 { ahead = ahead + 86400 }
-  let own_time: i64 = max(i64(min(now, 1 << 37)) + ahead, 0)
-  let day = Dates.parts(Instants.utc_date(Instants.from_unix(min(own_time, 1 << 37))))
+  let day = Dates.parts(Instants.utc_date(Instants.from_unix(clamp(seconds + ahead, 0, Instants.last_unix))))
   var is_on = false
   Engines.take(&e.lock)
   for k in 0..100u32 {
@@ -582,20 +583,20 @@ positional fn tend_views(own: &Room) {
     for i in 0..length(theirs) { own.views[i] = theirs[i] }
     own.views_count = u32(length(theirs))
     let _ = take_views(&own)
-    own.views_at = 0
+    own.views_at = none
     return
   }
   let now = stack([u8; Circles.views_most])
   let count = views_of(&v, &now)
   if count == 0 or now[0..count] == own.views[0..own.views_count] {
-    own.views_at = 0
+    own.views_at = none
     return
   }
   // It goes out once the hands have been off it for two seconds.
-  let time = Os.timer().nanoseconds
-  if own.views_at == 0 { own.views_at = time }
-  if time < sat(own.views_at + 2000000000) { return }
-  own.views_at = 0
+  let time = Os.timer()
+  own.views_at = own.views_at else time
+  if not time.has_passed(own.views_at, Durations.seconds(2)) { return }
+  own.views_at = none
   let is_first = own.views_count == 0 and not v.has_moved
   own.views = now
   own.views_count = count
@@ -680,9 +681,9 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   let v = &own.ui
   let f = &own.face
   let g = &own.guests
-  let now = Os.timer().nanoseconds
+  let now = Os.timer()
   // A button that is held long enough is a command without another event.
-  obey(&own, Focus.told_of(p = &own.mine, player = 0, from = own.ring.time_at(now), span = 1))
+  obey(&own, Focus.told_of(p = &own.mine, player = 0, from = own.ring.time_at(now.nanoseconds), span = 1))
   for k in over_all { Guests.take_key(&g, &f, k.command, k.place, is_talking or v.world_there) }
   if f.hot != 0 {
     let hot = f.hot
@@ -696,11 +697,10 @@ positional fn tend_world(own: &Room, is_talking: bool) {
     v.wishes_world = 0
     if v.only_stage { set_whole(&own, false) }
     Sights.tell(&v, "The world has ended.")
-    own.looked = 0
+    own.looked = none
   }
-  if not v.world_there and now >= own.looked and not Faces.is_small(f) {
-    // Once in a second.
-    own.looked = sat(now + 1000000000)
+  if not v.world_there and now.has_passed(own.looked, Durations.seconds(1)) and not Faces.is_small(f) {
+    own.looked = now
     let before = v.guests_count
     v.guests_count = 0
     for i in 0..16u32 {
@@ -723,12 +723,15 @@ positional fn tend_world(own: &Room, is_talking: bool) {
     v.wishes_world = 0
   }
   put_world(&own)
-  if own.is_trading {
-    let took = sat(Os.timer().nanoseconds - own.traded)
-    if own.trade_first == 0 or (not v.is_new and took < 60000000) { own.trade_first = max(own.trade_first, took) }
+  if let traded = own.traded {
+    let took = Os.timer().since(traded)
+    let first = own.trade_first else Durations.Duration()
+    if own.trade_first == none or (not v.is_new and took.is_shorter(Durations.milliseconds(60))) {
+      own.trade_first = Durations.longer(first, took)
+    }
     if not Sights.is_moving(v) and (not v.world_there or Guests.has_size(&g, f)) {
-      own.trade_whole = max(own.trade_whole, took)
-      own.is_trading = false
+      own.trade_whole = Durations.longer(own.trade_whole, took)
+      own.traded = none
     }
   }
 }
@@ -762,7 +765,7 @@ positional fn show_strip(own: &Room, pixels: &[u32], is_talking: bool) {
   }
   let e = &own.engine
   Engines.take(&e.lock)
-  let wide = Sights.draw_strip(&own.ui, &own.strip, &e, &f, Os.timer().nanoseconds)
+  let wide = Sights.draw_strip(&own.ui, &own.strip, &e, &f, Os.timer())
   Engines.let_go(&e.lock)
   let c = stack(Painters.Canvas(pixels = pixels, masks = own.strip.masks, pictures = []))
   let has_changed = Painters.paint(&own.strip.painter, &c)
@@ -945,13 +948,13 @@ positional fn finger(own: &Room, code: u16, value: i32) {
   v.is_new = true
 }
 
-positional fn note_press(own: &Room) { if own.pressed_at == 0 { own.pressed_at = Os.timer().nanoseconds } }
+positional fn note_press(own: &Room) { own.pressed_at = own.pressed_at else Os.timer() }
 
 positional fn drag(own: &Room) {
   let v = &own.ui
   if v.dragged == 0 or v.dragged > v.places.count { return }
   Docks.move(&v.dock, v.places.cuts[(v.dragged - 1) & 31], v.mouse_x, v.mouse_y)
-  v.moved_at = 0
+  v.moved_at = none
 }
 
 // ---- Keys
@@ -1053,8 +1056,7 @@ positional fn command(own: &Room, n: u32) {
 // The world and the part on the stage change places, or the two biggest parts if there is no world.
 positional fn trade(own: &Room) {
   let v = &own.ui
-  own.traded = Os.timer().nanoseconds
-  own.is_trading = true
+  own.traded = Os.timer()
   if not v.world_there and v.guests_count > 0 {
     // A world that runs beside comes in first, right onto the stage.
     v.wishes_world = 1
@@ -1280,7 +1282,7 @@ positional fn go_to(own: &Room, dx: i32 in -1..=1, dy: i32 in -1..=1) {
 
 positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
   let v = &own.ui
-  let now = Os.timer().nanoseconds
+  let now = Os.timer()
   // Who takes up the pad does not go on writing with the keys, and the letters would only hide half of the picture.
   if v.by != .pad { v.field = 0 }
   v.by = .pad
@@ -1290,7 +1292,11 @@ positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
       own.back_down = now
       return
     }
-    if now < sat(own.back_down + 400000000) { trade(&own) } else { press(&own, Sights.Target(act = .arrange)) }
+    if not now.has_passed(own.back_down, Durations.milliseconds(400)) {
+      trade(&own)
+    } else {
+      press(&own, Sights.Target(act = .arrange))
+    }
     return
   }
   if not down { return }
@@ -1353,12 +1359,12 @@ positional fn next_part(own: &Room, back: bool) {
 // A stick that is held goes on: after 300 ms, and then eight times a second.
 positional fn steer(own: &Room) {
   if own.stick_x == 0 and own.stick_y == 0 {
-    own.stick_next = 0
+    own.stick_next = none
     return
   }
-  let now = Os.timer().nanoseconds
-  if now < own.stick_next { return }
-  own.stick_next = sat(now + (if own.stick_next == 0 then 300000000 else 120000000))
+  let now = Os.timer()
+  if now.is_before(own.stick_next else now) { return }
+  own.stick_next = now.plus(Durations.milliseconds(if own.stick_next == none then 300 else 120))
   own.ui.by = .pad
   if own.stick_x != 0 { go_to(&own, clamp(own.stick_x, -1, 1), 0) } else { go_to(&own, 0, clamp(own.stick_y, -1, 1)) }
 }
@@ -1598,7 +1604,7 @@ positional fn press(own: &Room, t: Sights.Target) {
       Guests.let_out(&own.guests, own.face)
       SoundWays.mix_for(&e.ways, 0)
       v.world_there = false
-      own.looked = 0
+      own.looked = none
     }
     whole { set_whole(&own, not v.only_stage) }
     bigger { v.zoom = min(v.zoom + 10, 300) }
@@ -1784,16 +1790,16 @@ positional fn play(own: &Room) {
   // One line in each turn, so that everything that it causes is seen.
   let s = &own.script
   let v = &own.ui
-  let now = Os.timer().nanoseconds
-  if now < s.until { return }
+  let now = Os.timer()
+  if now.is_before(s.until else now) { return }
   let line = Scripts.next(&s) else { return }
   let blank = min(first_blank(line), length(line))
   let what = line[0..blank]
   let with = line[blank + 1..] else ""
   let ring = &own.ring
-  let time = ring.time_at(now)
+  let time = ring.time_at(now.nanoseconds)
   if what == "wait" {
-    s.until = sat(now + min(Texts.parse_u64(text = with) else 0, 600000) * 1000000)
+    s.until = now.plus(Durations.milliseconds(min(Texts.parse_u64(text = with) else 0, 600000)))
   } else if what == "key" {
     // Names of keys with + between them, all down and then all up.
     for turn in 0..2 {
@@ -1865,12 +1871,12 @@ positional fn play(own: &Room) {
   } else if what == "strip" {
     own.strip_on = with == "on"
   } else if what == "times" {
-    told("longest from a press to the picture, in microseconds ", own.slowest / 1000)
-    told("usual ", own.sum / max(own.presses, 1) / 1000)
-    told("longest to make a picture, in microseconds ", own.painted / 1000)
-    if own.trade_first != 0 {
-      told("longest from a trade to its first picture, in microseconds ", own.trade_first / 1000)
-      told("until all was in place, in microseconds ", own.trade_whole / 1000)
+    told("longest from a press to the picture, in microseconds ", own.slowest.whole_microseconds())
+    told("usual ", own.sum.whole_microseconds() / max(own.presses, 1))
+    told("longest to make a picture, in microseconds ", own.painted.whole_microseconds())
+    if let first = own.trade_first {
+      told("longest from a trade to its first picture, in microseconds ", first.whole_microseconds())
+      told("until all was in place, in microseconds ", own.trade_whole.whole_microseconds())
     }
   } else if what == "end" {
     v.wishes_close = true

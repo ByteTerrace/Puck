@@ -10,8 +10,10 @@
 ///
 /// The module is raw because threads and systems share a [Ways] by its address.
 raw module SoundWays
+import Durations
 import SoundLinks
 import SoundRings
+import Timers
 
 /// How many frames the microphone gives at once.
 export const block: u32 = 480
@@ -25,7 +27,7 @@ export struct Name { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 export struct Side {
   wanted: Name                 /// The one that was chosen, or the usual one without a name.
   is_open: bool = false
-  tried: u64 = 0
+  tried: Timers.Reading? = none
   device: ptr = null
   service: ptr = null
   frames: u32 = 0              /// How many it has room for, those that wait among them.
@@ -35,7 +37,7 @@ export struct Side {
 export enum Task: u32 {
   open = 0             /// Opens a device. Returns 1 if that worked.
   close = 1
-  rest = 2             /// Waits for the devices, or says for how many nanoseconds the caller has to.
+  rest = 2             /// Waits for the devices and returns 0, or says for how many nanoseconds the caller has to.
   hear = 3             /// Puts what the microphone has behind [Ways.heard].
   level = 4            /// How many frames the loudspeaker has yet, or less than 0 if it has gone.
   play = 5
@@ -71,7 +73,7 @@ export struct Ways {
   bell: u32 = 0                                /// What a page rings when a device wants something.
   link: ptr = null                             // The [SoundLinks.Shared], and for whom.
   link_for: u32 = 0
-  link_next: u64 = 0
+  link_tried: Timers.Reading? = none           // When it was looked for or made last.
   wants_from: u32 = 0
 }
 
@@ -143,30 +145,39 @@ export positional fn end(w: &Ways) {
   if f != null { finishes(at = f, ways = address(w)) }
 }
 
-/// Waits until a device wants or has something, at most 20 ms, and opens what is to be open. Returns 0, or for how many
-/// nanoseconds the caller has to wait at [Ways.bell], if that still has the value from before this call. It is a second
-/// while no device is open.
-export positional fn wait(w: &Ways, now: u64) -> u64 {
+/// The longest wait while a device is open.
+export const longest_wait: Durations.Duration = Durations.milliseconds(20)
+
+// How often a device is looked for that is not there, and a world to mix. A node looks for who mixes more often.
+const looks_every: Durations.Duration = Durations.seconds(1)
+const mix_looks_every: Durations.Duration = Durations.milliseconds(100)
+
+/// Waits until a device wants or has something, for [longest_wait] at most, and opens what is to be open. Returns for
+/// how long the caller has to wait itself, at [Ways.bell], if that still has the value from before this call, or `none`
+/// if it has not to. It is a second while no device is open.
+export positional fn wait(w: &Ways, now: Timers.Reading) -> Durations.Duration? {
   let asked = atomic_add(u32, address(w.asks), 0)
   if asked != w.seen {
     if w.mic.is_open { close_side(&w, true) }
     if w.speaker.is_open { close_side(&w, false) }
-    w.mic.tried = 0
-    w.speaker.tried = 0
+    w.mic.tried = none
+    w.speaker.tried = none
     w.seen = asked
   }
   let f = does(w, .open)
   for k in 0..2 {
     let s = if k == 0 then &w.mic else &w.speaker
     let is_wanted = not w.is_silent and f != null and (k == 1 or w.hears)
-    if s.is_open or not is_wanted or (s.tried != 0 and now < sat(s.tried + 1000000000)) { continue }
-    s.tried = max(now, 1)
+    if s.is_open or not is_wanted or not now.has_passed(s.tried, looks_every) { continue }
+    s.tried = now
     s.is_open = opens(at = f, ways = address(w), is_mic = if k == 0 then 1 else 0) != 0
     if not s.is_open { close_side(&w, k == 0) }
   }
   let rest = does(w, .rest)
-  if rest == null or (not w.mic.is_open and not w.speaker.is_open) { return 1000000000 }
-  return min(rests(at = rest, ways = address(w)), 20000000)
+  if rest == null or (not w.mic.is_open and not w.speaker.is_open) { return looks_every }
+  let left = rests(at = rest, ways = address(w))
+  if left == 0 { return none }
+  return Durations.shorter(Durations.Duration(nanoseconds = left), longest_wait)
 }
 
 /// How many frames the loudspeaker is to get now. [Ways.ahead] is what it still has.
@@ -215,19 +226,18 @@ export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
 
 /// Hands what waits in [from] on to the program that mixes it. Returns `false` if there is none, so that the sound is
 /// to be played here.
-export positional fn give(w: &Ways, from: &SoundRings.Ring, now: u64) -> bool {
+export positional fn give(w: &Ways, from: &SoundRings.Ring, now: Timers.Reading) -> bool {
   let f = does(w, .give)
   if f != null { return gives(at = f, ways = address(w), ring = address(from)) != 0 }
   if w.link == null {
-    // Ten times a second it is looked for.
-    if now < w.link_next or does(w, .map) == null { return false }
-    w.link_next = sat(now + 100000000)
+    if not now.has_passed(w.link_tried, mix_looks_every) or does(w, .map) == null { return false }
+    w.link_tried = now
     w.link = maps(at = does(w, .map), ways = address(w), who = 0)
     if w.link == null { return false }
   }
   if SoundLinks.give(s = &SoundLinks.Shared(w.link), from = &from, now = now) { return true }
   // The next one who mixes makes another one.
-  if now >= w.link_next {
+  if now.has_passed(w.link_tried, mix_looks_every) {
     unmaps(at = does(w, .unmap), ways = address(w), place = w.link, who = 0)
     w.link = null
   }
@@ -235,12 +245,12 @@ export positional fn give(w: &Ways, from: &SoundRings.Ring, now: u64) -> bool {
 }
 
 /// Puts what the world gave that [mix_for] names behind what lies in [to]. Without a world [to] is empty.
-export positional fn collect(w: &Ways, to: &SoundRings.Ring, now: u64) {
+export positional fn collect(w: &Ways, to: &SoundRings.Ring, now: Timers.Reading) {
   let who = atomic_add(u32, address(w.wants_from), 0)
   if who != w.link_for {
     leave(&w)
     w.link_for = who
-    w.link_next = 0
+    w.link_tried = none
     to.empty()
   }
   if who == 0 { return }
@@ -250,13 +260,13 @@ export positional fn collect(w: &Ways, to: &SoundRings.Ring, now: u64) {
     return
   }
   if w.link == null {
-    if now < w.link_next or does(w, .map) == null { return }
-    w.link_next = sat(now + 1000000000)
+    if not now.has_passed(w.link_tried, looks_every) or does(w, .map) == null { return }
+    w.link_tried = now
     w.link = maps(at = does(w, .map), ways = address(w), who = who)
     if w.link == null { return }
-    SoundLinks.begin(s = &SoundLinks.Shared(w.link), now = max(now, 1))
+    SoundLinks.begin(s = &SoundLinks.Shared(w.link), now = now)
   }
-  SoundLinks.collect(s = &SoundLinks.Shared(w.link), to = &to, now = max(now, 1))
+  SoundLinks.collect(s = &SoundLinks.Shared(w.link), to = &to, now = now)
 }
 
 // Lets go of the world, which plays by itself then.

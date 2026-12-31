@@ -5,6 +5,7 @@
 /// The module is raw because it calls functions by their addresses and reads what they fill.
 raw module Faces
 import Devices
+import Durations
 import GamepadSources
 import InputRequests
 import Instants
@@ -13,6 +14,7 @@ import Os
 import Previews
 import Surroundings
 import Texts
+import Timers
 import Utf8
 
 // Numbers of X.h, Xlib.h and XI2.h. An `unsigned long` is a u64, and an `XID` is one.
@@ -370,15 +372,15 @@ export positional fn close(f: &Face) {
 // ---- What the user does
 
 /// Takes what has happened into [ring], waiting for something until [until].
-export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
+export positional fn pump(f: &Face, ring: &Devices.Ring, until: Timers.Reading) {
   let d = f.display
   if d == null { return }
   let counts = x11("XPending")
-  let now = Os.timer().nanoseconds
-  if until > now and i1(at = counts, a = d) == 0 {
+  let now = Os.timer()
+  if now.is_before(until) and i1(at = counts, a = d) == 0 {
     // A pad does not wake anybody here, so with one it is looked at 250 times a second.
     let longest: u64 = if has_pads(f) then 4 else 1000
-    let _ = Os.poll(s = f.poll, sends = false, milliseconds = u32(min((until - now) / 1000000, longest)))
+    let _ = Os.poll(s = f.poll, sends = false, milliseconds = u32(min(until.since(now).whole_milliseconds(), longest)))
   }
   let e = stack(192)
   let next = x11("XNextEvent")
@@ -851,11 +853,11 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
     time = 0,
   )
   let e = stack(192)
-  let until = sat(Os.timer().nanoseconds + 300000000)
+  let until = Os.timer().plus(Durations.milliseconds(300))
   while typed_event(at = x11("XCheckTypedWindowEvent"), d = d, w = f.own, type = 31, to = e) == 0 bound 400 else {
     return 0
   } {
-    if Os.timer().nanoseconds > until { return 0 }
+    if not Os.timer().is_before(until) { return 0 }
     let _ = i1(at = x11("XFlush"), a = d)
     let _ = Os.poll(s = f.poll, sends = false, milliseconds = 5)
   }
@@ -1056,17 +1058,17 @@ export positional fn start_with_system(line: [u8], on: bool) -> bool {
   return Surroundings.keep_file(whole_path, text.shortened(), .visible)
 }
 
-/// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.
+/// The hour and minute of a moment where this machine is, and how many days ago it was.
 export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
-export positional fn day_of(seconds: u64) -> Day {
+export positional fn day_of(at: Instants.Instant) -> Day {
   // `tm_gmtoff` of `struct tm` has the seconds that the clock here is in front of UTC at that time.
-  let time = stack([u64; 1])
+  let time = stack([i64; 1])
   let made = stack([u64; 8])
-  time[0] = min(seconds, 1 << 40)
+  time[0] = at.unix_seconds()
   let there = local_time(at = libc("localtime_r"), seconds = address(time), to = address(made))
   let shift = if there == null then 0 else clamp(load(i64, address(made) + 40), -86400, 86400)
-  let own = clamp(i64(min(seconds, 1 << 40)) + shift, 0, 1 << 41)
-  let today = i64(min(u64(max(Instants.unix_seconds(Os.now()), 0)), 1 << 40)) + shift
+  let own = clamp(at.unix_seconds() + shift, 0, 1 << 41)
+  let today = Os.now().unix_seconds() + shift
   return Day(
     hour = u32(own / 3600 % 24),
     minute = u32(own / 60 % 60),

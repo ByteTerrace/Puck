@@ -2,6 +2,7 @@
 /// [NoiseLinks.Link], with its length in two bytes in front. The first byte says what it is, and the rest is laid out
 /// as [MlsWires] does it. `spec/voice.md` has the whole contract.
 module CircleWire
+import Instants
 
 /// The version of all this. A host refuses another one.
 export const version: u16 = 1
@@ -77,3 +78,8 @@ export const datagram_most: u32 = datagram_front + 1 + frame_most + 16
 /// The most bytes of a part of a file, of a whole one, and of all that a host keeps.
 export const part_most: u32 = 32768
 export const file_most: u64 = 64 << 20
+
+/// The seconds from the start of 1970 to [at], as messages and files have a moment. A clock that stands before that
+/// says 0. `Instants.from_unix_count` leads back, as far as there is such a moment: others write these numbers.
+export positional fn seconds_of(at: Instants.Instant) -> u64 { return u64(max(at.unix_seconds(), 0)) }
+example { seconds_of(Instants.from_unix(1700000000)) == 1700000000 and seconds_of(Instants.from_unix(-5)) == 0 }

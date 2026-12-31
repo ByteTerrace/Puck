@@ -203,7 +203,7 @@ export struct Circle {
   part: Part                         /// The part that came last, and how far the host has a file that is sent.
   stored: u64 = 0
   stored_name: [u8; 16]
-  seconds: u64 = 0                   /// The clock of the host, near enough.
+  seconds: u64? = none               /// The clock of the host, near enough, once it has said something.
   changes: u32 = 0                   /// Counts what somebody could see.
   keys_changed: u32 = 0              /// Counts changes of the circle's keys, for the sound.
   strange: u64 = 0                   /// Entries that could not be opened.
@@ -514,10 +514,10 @@ positional fn take_note(c: &Circle, q: &MlsWires.Reader) {
   enter(&c)
 }
 
-// The clock of the machine, or that of the host if it has none.
+// The clock of the machine, or that of the host if it has none and stands at the start of 1970.
 positional fn clock(c: Circle) -> u64 {
-  let own = u64(max(Instants.unix_seconds(Surroundings.now()), 0))
-  return if own == 0 then c.seconds else own
+  let own = CircleWire.seconds_of(Surroundings.now())
+  return if own == 0 then (c.seconds else 0) else own
 }
 
 // Asks to be let in: with the invitation, or as who was here before and has lost the keys of the group.
@@ -747,7 +747,7 @@ positional fn posted(c: &Circle, q: &MlsWires.Reader) {
 positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, message: [u8]) {
   let g = own_group(c, id) else { return }
   let own = &c.groups[g]
-  c.seconds = max(c.seconds, seconds)
+  c.seconds = max(c.seconds else 0, seconds)
   if number <= own.after { return }
   if number != sat(own.after + 1) {
     fetch(&c, g)

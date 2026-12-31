@@ -4,8 +4,10 @@
 ///
 /// The module is raw because it calls functions by their addresses.
 raw module Guests
+import Durations
 import Faces
 import Os
+import Timers
 
 foreign c {
   fn root_of(d: ptr, screen: i32) -> u64
@@ -52,7 +54,7 @@ export struct Guests {
   y: i32 = 0
   is_shown: bool = false
   own: u64 = 0
-  looked: u64 = 0
+  looked: Timers.Reading? = none
   keys: u32 = 0
 }
 
@@ -140,8 +142,8 @@ export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
 export positional fn is_there(g: &Guests, f: Faces.Face) -> bool {
   if g.window == null { return false }
   // Asking the server takes a way there and back, so twice a second is enough.
-  let now = Os.timer().nanoseconds
-  if now < sat(g.looked + 500000000) { return true }
+  let now = Os.timer()
+  if not now.has_passed(g.looked, Durations.milliseconds(500)) { return true }
   g.looked = now
   let all = stack(136)
   if attributes(at = x11("XGetWindowAttributes"), d = f.display, w = g.own, to = all) != 0 { return true }

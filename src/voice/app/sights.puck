@@ -9,9 +9,11 @@ raw module Sights
 import CircleWire
 import Circles
 import Docks
+import Durations
 import Engines
 import Faces
 import Guests
+import Instants
 import Invitations
 import MlsWires
 import Os
@@ -23,6 +25,7 @@ import Recorders
 import Shares
 import SoundWays
 import SystemErrors
+import Timers
 import VoiceTalks
 import Texts
 import Utf8
@@ -153,7 +156,7 @@ export struct Ui {
   places: Docks.Places                       /// Where the parts are going, and where they are right now.
   shown: [Painters.Area; Docks.parts_most]
   from: [Painters.Area; Docks.parts_most]
-  moved_at: u64 = 0
+  moved_at: Timers.Reading? = none
   has_places: bool = false
   still: bool = false                        /// Whether nothing moves, as the user wishes.
   zoom: u32 in 0..=400 = 100
@@ -179,7 +182,7 @@ export struct Ui {
   link_count: u32 in 0..=400 = 0
   told: [u8; 200]                            /// Something to say to the user, until a time.
   told_count: u32 in 0..=200 = 0
-  told_until: u64 = 0
+  told_until: Timers.Reading? = none
   muted: bool = false
   deaf: bool = false
   talk_key: u32 = 0                          /// The key to talk with, or 0 for an open microphone.
@@ -190,7 +193,7 @@ export struct Ui {
   guest: Guests.Called                       /// The one that is in.
   world_there: bool = false
   world: Painters.Area                       /// Where the picture of a running world belongs.
-  now: u64 = 0
+  now: Timers.Reading                        /// Whoever begins sets it, and each picture anew.
   scale: u32 in 0..=1000 = 96
   wishes_world: u32 in 0..=16 = 0             /// The world that is to come in, from 1 on.
   is_choosing: bool = false                  /// Whether it is open which of a screen and a camera is to be shown.
@@ -223,7 +226,7 @@ export positional fn tell(v: &Ui, text: [u8]) {
   let count = min(length(text), 200)
   for i in 0..count { v.told[i] = text[i] }
   v.told_count = u32(count)
-  v.told_until = sat(v.now + 4000000000)
+  v.told_until = v.now.plus(Durations.seconds(4))
   v.is_new = true
 }
 
@@ -483,7 +486,9 @@ positional fn draw_caret(
   high: i32 in -reach..=reach,
 ) {
   // It blinks once in a second, and not at all if nothing is to move.
-  if v.still or (v.now / 500000000) & 1 == 0 { Painters.fill(&v.painter, at(x, y, max(u(v, 2), 1), high), 0, ember) }
+  if v.still or (v.now.nanoseconds / 500000000) & 1 == 0 {
+    Painters.fill(&v.painter, at(x, y, max(u(v, 2), 1), high), 0, ember)
+  }
   Faces.put_caret(&f, x, y)
 }
 
@@ -699,7 +704,7 @@ positional fn draw_clearing(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Paint
     let is_here = is_talking_in(&e, r)
     let inside = i32(min(count(for k in 0..Circles.people_most where is_inside(e, k, r)), 12))
     // The more people, the bigger the fire. It flickers a little unless nothing is to move.
-    let flicker = if v.still or inside == 0 then 0 else i32((v.now / 90000000 + i * 7) % 5) * 2
+    let flicker = if v.still or inside == 0 then 0 else i32((v.now.nanoseconds / 90000000 + i * 7) % 5) * 2
     let size = u(v, 90 + inside * 14 + flicker)
     let area = at(x - size / 2, y - size / 2, size, size)
     let is_focus = target(&v, inner(own, 6), .open_room, i, 0)
@@ -1398,7 +1403,7 @@ positional fn begins_talk(c: Circles.Circle, i: u32 in 0..Circles.lines_most, r:
 
 positional fn draw_time(v: &Ui, f: &Faces.Face, a: Painters.Area, seconds: u64) {
   // The time of day by the clock of the machine, and the days since if it was not today.
-  let own = Faces.day_of(seconds)
+  let own = Faces.day_of(Instants.from_unix_count(seconds) else Instants.last)
   let w = stack(Texts.Writer(to = stack([u8; 40])))
   if own.days > 0 {
     w.write_number(own.days)
@@ -2181,10 +2186,10 @@ export positional fn settle_parts(v: &Ui) {
   v.is_new = true
 }
 
-const motion: u64 = 120000000
+const motion: Durations.Duration = Durations.milliseconds(120)
 
 /// Whether something moves by itself right now, so that the next picture is needed soon.
-export positional fn is_moving(v: Ui) -> bool { return v.now < sat(v.moved_at + motion) and not v.still }
+export positional fn is_moving(v: Ui) -> bool { return not v.now.has_passed(v.moved_at, motion) and not v.still }
 
 positional fn place_parts(v: &Ui, a: Painters.Area) {
   Docks.lay(v.dock, a, clamp(u(v, 8), 0, 200), &v.places)
@@ -2201,15 +2206,15 @@ positional fn place_parts(v: &Ui, a: Painters.Area) {
       Docks.lay(d, a, clamp(u(v, 8), 0, 200), &v.places)
     }
   }
-  let passed = sat(v.now - v.moved_at)
+  let passed = if let began = v.moved_at then v.now.since(began) else motion
   for i in 0..Docks.parts_most {
     let to = v.places.all[i]
-    if not v.has_places or v.still or passed >= motion or v.moved_at == 0 or v.from[i].w == 0 {
+    if not v.has_places or v.still or not passed.is_shorter(motion) or v.from[i].w == 0 {
       v.shown[i] = to
       continue
     }
     // Fast at first and slow at the end.
-    let left = i32((motion - passed) / 1000000)
+    let left = i32(min((motion.minus(passed) else Durations.Duration()).whole_milliseconds(), 120))
     let share = 1000 - left * left * 1000 / 14400
     let b = v.from[i]
     v.shown[i] = at(mid(b.x, to.x, share), mid(b.y, to.y, share), mid(b.w, to.w, share), mid(b.h, to.h, share))
@@ -2228,7 +2233,7 @@ export positional fn draw(
   f: &Faces.Face,
   wide: i32 in -reach..=reach,
   high: i32 in -reach..=reach,
-  now: u64,
+  now: Timers.Reading,
 ) {
   v.now = now
   v.scale = min(f.scale, 1000)
@@ -2284,7 +2289,7 @@ export positional fn draw(
   if e.near.asks { draw_knock(&v, &e, &f, all) }
   if e.cannot_keep { draw_unkept(&v, &e, &f, all) }
   if needs_letters { draw_letters(&v, &f, at(0, main.h, wide, high - main.h)) }
-  if v.told_until > now and v.told_count > 0 {
+  if now.is_before(v.told_until else now) and v.told_count > 0 {
     let w = wide_of(&v, &f, v.told[0..v.told_count], u(v, 14), true) + u(v, 40)
     let box = at((wide - w) / 2, u(v, 18), w, u(v, 40))
     Painters.fill(&v.painter, box, u(v, 20), 0xF0303E4C)
@@ -2383,7 +2388,7 @@ positional fn draw_arranging(v: &Ui, f: &Faces.Face, a: Painters.Area) {
 }
 
 /// Writes the strip that lies above a game: who speaks, and whether the one here is muted. Returns how wide it is.
-export positional fn draw_strip(v: &Ui, p: &Ui, e: &Engines.Engine, f: &Faces.Face, now: u64) -> i32 {
+export positional fn draw_strip(v: &Ui, p: &Ui, e: &Engines.Engine, f: &Faces.Face, now: Timers.Reading) -> i32 {
   let high = u(v, 34)
   p.now = now
   p.scale = v.scale

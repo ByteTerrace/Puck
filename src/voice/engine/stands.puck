@@ -2,12 +2,14 @@
 /// With it nothing opens a microphone and nothing is to be heard. Both go by the clock of the system, 10 ms at a time.
 // Raw: samples lie at addresses.
 raw module Stands
+import Durations
 import SoundWays
 import Spectra
 import Surroundings
+import Timers
 
 const block: u32 = SoundWays.block
-const block_ns: u64 = 10000000
+const block_time: Durations.Duration = Durations.milliseconds(10)
 
 /// Both have samples of 16 bits, 48,000 a second.
 export struct Stand {
@@ -18,7 +20,7 @@ export struct Stand {
   heard_most: u64 = 0
   heard_count: u64 in 0..=1 << 40 = 0
   at: u64 = 0
-  begun: u64 = 0                    /// The clock when the first sample was spoken, and the first one played.
+  begun: Timers.Reading? = none     /// When the first sample was spoken, and the first one played.
   given: u64 = 0                    // How many blocks the microphone gave since then,
   played: u64 = 0                   // and how many frames the loudspeaker got.
   /// How many frames the loudspeaker has ahead, as a real one does, which wants the next whether they are there or not.
@@ -42,7 +44,11 @@ export positional fn begin(w: &SoundWays.Ways, s: &Stand) {
   w.begun = true
 }
 
-positional fn blocks_since(s: Stand) -> u64 { return sat(Surroundings.timer().nanoseconds - s.begun) / block_ns }
+positional fn time_since(s: Stand) -> Durations.Duration {
+  let now = Surroundings.timer()
+  return now.since(s.begun else now)
+}
+positional fn blocks_since(s: Stand) -> u64 { return time_since(s).nanoseconds / block_time.nanoseconds }
 
 // Notes that [left] and [right] were heard.
 positional fn note(s: &Stand, left: float32, right: float32) {
@@ -58,7 +64,7 @@ foreign puck {
     let w = &SoundWays.Ways(ways)
     let s = &Stand(w.own)
     if is_mic != 0 or not w.mic.is_open {
-      s.begun = Surroundings.timer().nanoseconds
+      s.begun = Surroundings.timer()
       s.given = 0
     }
     if is_mic == 0 { s.played = 0 }
@@ -68,7 +74,8 @@ foreign puck {
   fn close(ways: ptr, is_mic: u32) { }
   fn rest(ways: ptr) -> u64 {
     let s = &Stand(SoundWays.Ways(ways).own)
-    let gone = sat(Surroundings.timer().nanoseconds - s.begun)
+    let gone = time_since(s).nanoseconds
+    let block_ns = block_time.nanoseconds
     // A block that was not fetched yet is there already.
     return if s.given <= gone / block_ns then 0 else block_ns - gone % block_ns
   }

@@ -44,6 +44,7 @@ import Sorts
 import Stages
 import States
 import Texts
+import Timers
 import Views
 import InputRequests
 import ReplayedDevices
@@ -6934,7 +6935,7 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
 // there is sound that nobody takes, and this system has nothing to play it with.
 positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, world: &SoundRings.Ring) -> bool {
   let rung = atomic_add(u32, address(world.bell), 0)
-  let now = host.now_ns()
+  let now = Timers.Reading(nanoseconds = host.now_ns())
   if world.rate == 0 or SoundWays.give(&ways, &world, now) {
     let time: u64 = if world.rate == 0 then 1000000000 else 100000000
     let _ = host.wait(word = address(world.bell), expected = rung, timeout = time)
@@ -6946,13 +6947,14 @@ positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, wor
     return false
   }
   let before = atomic_add(u32, address(ways.bell), 0)
-  let rest = SoundWays.wait(&ways, now)
-  if rest > 20000000 {
-    // No loudspeaker is there now.
-    let _ = host.wait(word = address(world.bell), expected = rung, timeout = rest)
-    return true
+  if let rest = SoundWays.wait(&ways, now) {
+    if SoundWays.longest_wait.is_shorter(rest) {
+      // No loudspeaker is there now.
+      let _ = host.wait(word = address(world.bell), expected = rung, timeout = rest.nanoseconds)
+      return true
+    }
+    let _ = host.wait(word = address(ways.bell), expected = before, timeout = rest.nanoseconds)
   }
-  if rest != 0 { let _ = host.wait(word = address(ways.bell), expected = before, timeout = rest) }
   let out = stack([float32x2; Mixes.block])
   for _ in 0..16 {
     let hungry = SoundWays.hungry(&ways)

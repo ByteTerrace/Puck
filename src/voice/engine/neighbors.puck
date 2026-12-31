@@ -7,15 +7,17 @@
 module Neighbors
 import Circles
 import CircleWire
+import Durations
 import MlsWires
 import Spectra
 import Surroundings
+import Timers
 import VoiceTalks
 
 export const usual_port: u32 = 18778
 const letter_most: u32 = 120
 // A world that says nothing for so long is gone, in nanoseconds.
-const patience: u64 = 2000000000
+const patience: Durations.Duration = Durations.seconds(2)
 
 export struct Neighbors {
   box: u64 = 0
@@ -26,7 +28,7 @@ export struct Neighbors {
   is_near: bool = false                  /// Whether a world places the voices now.
   world: [u8; 16]                        /// What it calls itself.
   world_count: u32 in 0..=16 = 0
-  heard: u64 = 0
+  heard: Timers.Reading? = none
   place: [i16; 4]
   hearing: [VoiceTalks.Hearing; Circles.people_most]
   next: u32 in 0..64 = 0
@@ -58,7 +60,7 @@ positional fn is_own(from: [u8; 18]) -> bool {
 }
 
 /// Takes what worlds have said and answers it. The caller holds the locks of the circle and of the talk.
-export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk, now: u64) {
+export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk, now: Timers.Reading) {
   if n.box == 0 { return }
   let room = stack([u8; 256])
   let from = stack([u8; 18])
@@ -68,7 +70,7 @@ export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk
     if count > letter_most or not is_own(from) { continue }
     take(&n, &c, &t, room[0..count], from, now)
   }
-  if n.is_near and now > sat(n.heard + patience) {
+  if n.is_near and now.has_passed(n.heard, patience) {
     n.is_near = false
     for i in 0..Circles.people_most { n.hearing[i] = VoiceTalks.Hearing() }
   }
@@ -76,7 +78,14 @@ export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk
   t.position = n.place
 }
 
-positional fn take(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk, bytes: [u8], from: [u8; 18], now: u64) {
+positional fn take(
+  n: &Neighbors,
+  c: &Circles.Circle,
+  t: &VoiceTalks.Talk,
+  bytes: [u8],
+  from: [u8; 18],
+  now: Timers.Reading,
+) {
   let r = stack(MlsWires.Reader(rest = bytes))
   if r.take8() != 'P' or r.take8() != 'V' or r.take8() != 1 or r.take8() != 1 { return }
   let long = min(r.take8(), 16)

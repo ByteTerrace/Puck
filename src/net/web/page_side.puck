@@ -107,9 +107,10 @@ positional fn space_at(at: ptr, count: u64) -> &[u8] {
   return view_from_pointer(&[u8], at, if at == null then 0 else min(count, greatest(u32)))
 }
 
-fn timer() -> u64 { return Os.now_ns() }
+// A system gives [Surroundings] bare numbers.
+fn timer() -> u64 { return Os.timer().nanoseconds }
 
-fn clock() -> u64 { return Os.unix_seconds() }
+fn clock() -> u64 { return u64(max(Os.now().unix_seconds(), 0)) }
 
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 
