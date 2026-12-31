@@ -294,656 +294,1114 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
 
 // ---- The loop
 
-// What an entry pays where a straight run of steps begins: all of them, or nothing if fewer are left.
-positional fn paid(code: &[Runcode.Code], here: u32, left: u64) -> u64? {
-  let one = &code[here] else { return none }
-  return left - one.rest else none
-}
-
-// The number in the 4 bytes at [there], and so on. The buffers come first, since most of what a block reaches lies there.
+// The number in the 1, 2, 4 or 8 bytes at [there]. Stack buffers and unlent heap memory take the short path.
 positional fn read_1(r: &Run, there: u64) -> u64? {
   let place = wrap(there - buffers_at)
   if place < r.top { return r.buffers.memory[place] else none }
+  if there < buffers_at and length(r.lent) == 0 { return r.memory[wrap(there - r.base)] else none }
   let some = r.bytes(there, 1) else { return none }
   return some[0] else none
 }
 positional fn read_2(r: &Run, there: u64) -> u64? {
+  let place = wrap(there - buffers_at)
+  if place < r.top { return load(u16, r.buffers.memory[place..r.top] else []) else none }
+  if there < buffers_at and length(r.lent) == 0 {
+    return load(u16, r.memory[wrap(there - r.base)..] else []) else none
+  }
   let some = r.bytes(there, 2) else { return none }
   return load(u16, some) else none
 }
 positional fn read_4(r: &Run, there: u64) -> u64? {
   let place = wrap(there - buffers_at)
   if place < r.top { return load(u32, r.buffers.memory[place..r.top] else []) else none }
+  if there < buffers_at and length(r.lent) == 0 {
+    return load(u32, r.memory[wrap(there - r.base)..] else []) else none
+  }
   let some = r.bytes(there, 4) else { return none }
   return load(u32, some) else none
 }
 positional fn read_8(r: &Run, there: u64) -> u64? {
   let place = wrap(there - buffers_at)
   if place < r.top { return load(u64, r.buffers.memory[place..r.top] else []) else none }
+  if there < buffers_at and length(r.lent) == 0 {
+    return load(u64, r.memory[wrap(there - r.base)..] else []) else none
+  }
   let some = r.bytes(there, 8) else { return none }
   return load(u64, some) else none
 }
 
-// Runs entries of the current call from [entry] on, whose straight run is paid for, and those of all that it calls and
-// goes back to, up to one that it leaves to [run]. Nothing of that one is done then, and the steps that nobody ran are
-// given back. Returns false if even the place at which to resume is missing. Returns `false` if it cannot say where the run stands, which ends it.
-positional discrete fn fast(r: &Run, entry: u32) -> bool {
-  let own = &r.sizes[r.now.function] else { return false }
-  var code = own.made.code
-  var pairs = own.made.pairs
-  var words = &r.words.memory[r.now.low..r.end] else { return false }
-  var left = r.left
-  var here = entry
-  while true unbounded {
-    let one = &code[here] else { break }
-    let x = words[one.a] else { break }
-    let y = words[one.b] else { break }
-    var made: u64 = 0
-    match one.how {
-      stays { break }
-      copy {
-        if not copies(words, pairs, one.number, one.many) { break }
-        wrap(here += 1)
-        continue
-      }
-      holds_to {
-        if x > one.number { break }
-        wrap(here += 1)
-        continue
-      }
-      holds {
-        let z = words[one.c] else { break }
-        if wrap(x - y) > z { break }
-        wrap(here += 1)
-        continue
-      }
-      holds_wide {
-        let second = pair_at(words, one.b) else { break }
-        let first = pair_at(words, one.a) else { break }
-        let third = pair_at(words, one.c) else { break }
-        if wrap(first - second) > third { break }
-        wrap(here += 1)
-        continue
-      }
-      holds_order {
-        if x > one.number or y < one.c or x > wrap(y - one.c) { break }
-        wrap(here += 1)
-        continue
-      }
-      add { made = wrap(x + y) }
-      subtract { made = wrap(x - y) }
-      multiply { made = wrap(x * y) }
-      add_fits { made = x + y else { break } }
-      subtract_fits { made = x - y else { break } }
-      multiply_fits { made = x * y else { break } }
-      add_signed {
-        made = wrap(x + y)
-        if ((x ^ made) & (y ^ made)) >> 63 != 0 { break }
-      }
-      subtract_signed {
-        made = wrap(x - y)
-        if ((x ^ y) & (x ^ made)) >> 63 != 0 { break }
-      }
-      multiply_signed {
-        let all: i64 = as_signed(x) * as_signed(y) else { break }
-        made = wrap(u64(all))
-      }
-      add_low {
-        made = wrap(x + y)
-        if wrap(made + one.c) > one.number { break }
-      }
-      subtract_low {
-        made = wrap(x - y)
-        if wrap(made + one.c) > one.number { break }
-      }
-      multiply_low {
-        made = wrap(x * y)
-        if wrap(made + one.c) > one.number { break }
-      }
-      add_cut { made = wrap(x + y) & one.number }
-      subtract_cut { made = wrap(x - y) & one.number }
-      multiply_cut { made = wrap(x * y) & one.number }
-      add_most { made = min(sat(x + y), one.number) }
-      subtract_least { made = sat(x - y) }
-      extend { made = wrap(u64(as_signed(wrap(x << (one.c & 63))) >> (one.c & 63))) }
-      divide {
-        if y == 0 { break }
-        made = x / y
-      }
-      remainder {
-        if y == 0 { break }
-        made = x % y
-      }
-      divide_signed {
-        let by: i64 = wrap(i64(y))
-        if by == 0 or by == -1 { break }
-        made = wrap(u64(as_signed(x) / by))
-      }
-      remainder_signed {
-        let by: i64 = wrap(i64(y))
-        if by == 0 or by == -1 { break }
-        made = wrap(u64(as_signed(x) % by))
-      }
-      least { made = min(x, y) }
-      greatest { made = max(x, y) }
-      least_signed { made = if as_signed(x) < as_signed(y) then x else y }
-      greatest_signed { made = if as_signed(x) < as_signed(y) then y else x }
-      shift_up {
-        if y >= one.c { break }
-        made = wrap(x << (y & 63)) & one.number
-      }
-      shift_up_fits {
-        if y >= one.c { break }
-        made = wrap(x << (y & 63)) & one.number
-        if made >> (y & 63) != x { break }
-      }
-      shift_down {
-        if y >= one.c { break }
-        made = x >> (y & 63)
-      }
-      shift_down_signed {
-        if y >= one.c { break }
-        made = wrap(u64(as_signed(x) >> (y & 63)))
-      }
-      bits_and { made = x & y }
-      bits_or { made = x | y }
-      bits_xor { made = x ^ y }
-      select {
-        let z = words[one.c] else { break }
-        made = if x != 0 then y else z
-      }
-      equal { made = if x == y then 1 else 0 }
-      unequal { made = if x != y then 1 else 0 }
-      less { made = if x < y then 1 else 0 }
-      at_most { made = if x <= y then 1 else 0 }
-      less_signed { made = if as_signed(x) < as_signed(y) then 1 else 0 }
-      at_most_signed { made = if as_signed(x) <= as_signed(y) then 1 else 0 }
-      turn_up { made = turned(x, wrap(u32(one.c - (y & 63))), one.c) & one.number }
-      turn_down { made = turned(x, wrap(u32(y)), one.c) & one.number }
-      ones { made = popcount(x) }
-      zeros_below { made = min(tzcnt(x), one.number) }
-      zeros_above { made = wrap(lzcnt(x) - one.number) }
-      swap_bytes { made = bswap(x) >> (one.c & 63) }
-      root {
-        // Whatever gives it, a root is one that its square and that of the next number say.
-        let found = isqrt(x)
-        if u128(found) * found > x or (u128(found) + 1) * (u128(found) + 1) <= x { break }
-        made = found
-      }
-      offset { made = wrap(x + one.number) }
-      index { made = wrap(x + wrap(y * one.number)) }
-      load_1 { made = read_1(&r, wrap(x + one.number)) else { break } }
-      load_2 { made = read_2(&r, wrap(x + one.number)) else { break } }
-      load_4 { made = read_4(&r, wrap(x + one.number)) else { break } }
-      load_8 { made = read_8(&r, wrap(x + one.number)) else { break } }
-      load_16 {
-        let some = r.bytes(wrap(x + one.number), 16) else { break }
-        let number = load(u128, some) else { break }
-        if not put_pair(&words, one.to, number) { break }
-        wrap(here += 1)
-        continue
-      }
-      store_1 {
-        let some = r.bytes(wrap(y + one.number), 1) else { break }
-        some[0] = wrap(u8(x)) else { break }
-        wrap(here += 1)
-        continue
-      }
-      store_2 {
-        let some = r.bytes(wrap(y + one.number), 2) else { break }
-        store(u16, some, wrap(x)) else { break }
-        wrap(here += 1)
-        continue
-      }
-      store_4 {
-        let some = r.bytes(wrap(y + one.number), 4) else { break }
-        store(u32, some, wrap(x)) else { break }
-        wrap(here += 1)
-        continue
-      }
-      store_8 {
-        let some = r.bytes(wrap(y + one.number), 8) else { break }
-        store(u64, some, x) else { break }
-        wrap(here += 1)
-        continue
-      }
-      store_16 {
-        let first = pair_at(words, one.a) else { break }
-        let some = r.bytes(wrap(y + one.number), 16) else { break }
-        store(u128, some, first) else { break }
-        wrap(here += 1)
-        continue
-      }
-      look_1 { made = r.module.data.used()[wrap(x + one.number)] else { break } }
-      look_2 {
-        let some = r.module.data.used()[wrap(wrap(x * 2) + one.number)..] else { break }
-        made = load(u16, some) else { break }
-      }
-      look_4 {
-        let some = r.module.data.used()[wrap(wrap(x * 4) + one.number)..] else { break }
-        made = load(u32, some) else { break }
-      }
-      look_8 {
-        let some = r.module.data.used()[wrap(wrap(x * 8) + one.number)..] else { break }
-        made = load(u64, some) else { break }
-      }
-      widen {
-        if not put_pair(&words, one.to, Integers.u128_of(high = y, low = x)) { break }
-        wrap(here += 1)
-        continue
-      }
-      add_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, wrap(first + second)) { break }
-        wrap(here += 1)
-        continue
-      }
-      subtract_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, wrap(first - second)) { break }
-        wrap(here += 1)
-        continue
-      }
-      add_wide_fits {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        let all: u128 = first + second else { break }
-        if not put_pair(&words, one.to, all) { break }
-        wrap(here += 1)
-        continue
-      }
-      subtract_wide_fits {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        let all: u128 = first - second else { break }
-        if not put_pair(&words, one.to, all) { break }
-        wrap(here += 1)
-        continue
-      }
-      multiply_wide {
-        if not put_pair(&words, one.to, u128(x) * y) { break }
-        wrap(here += 1)
-        continue
-      }
-      shift_up_wide {
-        let second = pair_at(words, one.b) else { break }
-        let first = pair_at(words, one.a) else { break }
-        if second >= 128 { break }
-        if not put_pair(&words, one.to, wrap(first << (y & 127))) { break }
-        wrap(here += 1)
-        continue
-      }
-      shift_down_wide {
-        let second = pair_at(words, one.b) else { break }
-        let first = pair_at(words, one.a) else { break }
-        if second >= 128 { break }
-        if not put_pair(&words, one.to, first >> (y & 127)) { break }
-        wrap(here += 1)
-        continue
-      }
-      equal_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        made = if first == second then 1 else 0
-      }
-      unequal_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        made = if first != second then 1 else 0
-      }
-      less_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        made = if first < second then 1 else 0
-      }
-      at_most_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        made = if first <= second then 1 else 0
-      }
-      add_carry {
-        let z = words[one.c] else { break }
-        let all = u128(x) + y + z
-        words[u64(one.to) + 1] = wrap(u64(all >> 64)) else { break }
-        made = wrap(all)
-      }
-      subtract_borrow {
-        let z = words[one.c] else { break }
-        let less = u128(y) + z
-        words[u64(one.to) + 1] = if less > x then 1 else 0 else { break }
-        made = wrap(u64(wrap(x - less)))
-      }
-      branch {
-        here = if x != 0 then one.to else one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      branch_equal {
-        here = if x == y then one.to else one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      branch_less {
-        here = if x < y then one.to else one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      branch_at_most {
-        here = if x <= y then one.to else one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      branch_less_signed {
-        here = if as_signed(x) < as_signed(y) then one.to else one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      branch_at_most_signed {
-        here = if as_signed(x) <= as_signed(y) then one.to else one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      jump {
-        if not copies(words, pairs, one.number, one.many) { break }
-        here = one.to
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      move {
-        words[one.to] = x else { break }
-        here = one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      loop {
-        if one.to >= length(words) { break }
-        if not copies(words, pairs, one.number, one.many) { break }
-        words[one.to] = 0 else { break }
-        here = one.c
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      next, next_less, next_always {
-        let how = one.how
-        let goes = if how == .next_less then x < y else how == .next_always or x != 0
-        let before = words[one.to] else { break }
-        let turns = wrap(before + 1)
-        if goes and turns != one.number & Runcode.bound_bits {
-          if not copies(words, pairs, one.number >> Runcode.first_at, one.many) { break }
-          words[one.to] = turns else { break }
-          here = one.c
-          left = paid(code, here, left) else {
-            return r.rests(here, left)
-          }
-          continue
-        }
-        // One that claims to end by itself does not at its bound.
-        if goes and one.each != 0 { break }
-        wrap(here += 1)
-        continue
-      }
-      switch {
-        var way = one.c
-        if x < one.many {
-          let listed = pairs[wrap(one.number + x)] else { break }
-          way = listed.from
-        }
-        here = way
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      call {
-        if not r.goes_in(&one, here) { break }
-        let size = &r.sizes[one.c] else { break }
-        code = size.made.code
-        pairs = size.made.pairs
-        words = &r.words.memory[r.now.low..r.end] else { return false }
-        here = 0
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      leave {
-        here = r.goes_out(&one) else { break }
-        let size = &r.sizes[r.now.function] else { return false }
-        code = size.made.code
-        pairs = size.made.pairs
-        words = &r.words.memory[r.now.low..r.end] else { return false }
-        left = paid(code, here, left) else {
-          return r.rests(here, left)
-        }
-        continue
-      }
-      index_load_1 { made = read_1(&r, wrap(wrap(x + wrap(y * one.number)) + one.c)) else { break } }
-      index_load_2 { made = read_2(&r, wrap(wrap(x + wrap(y * one.number)) + one.c)) else { break } }
-      index_load_4 { made = read_4(&r, wrap(wrap(x + wrap(y * one.number)) + one.c)) else { break } }
-      index_load_8 { made = read_8(&r, wrap(wrap(x + wrap(y * one.number)) + one.c)) else { break } }
-      below_index {
-        if x > one.number or x >= y { break }
-        let z = words[one.c] else { break }
-        made = wrap(z + wrap(x * one.each))
-      }
-      below_load_1 {
-        if x > one.number or x >= y { break }
-        let z = words[one.c] else { break }
-        made = read_1(&r, wrap(z + wrap(x * one.each))) else { break }
-      }
-      below_load_2 {
-        if x > one.number or x >= y { break }
-        let z = words[one.c] else { break }
-        made = read_2(&r, wrap(z + wrap(x * one.each))) else { break }
-      }
-      below_load_4 {
-        if x > one.number or x >= y { break }
-        let z = words[one.c] else { break }
-        made = read_4(&r, wrap(z + wrap(x * one.each))) else { break }
-      }
-      below_load_8 {
-        if x > one.number or x >= y { break }
-        let z = words[one.c] else { break }
-        made = read_8(&r, wrap(z + wrap(x * one.each))) else { break }
-      }
-      widen_signed {
-        if not put_pair(&words, one.to, Integers.u128_of(high = if x >> 63 != 0 then greatest(u64) else 0, low = x)) {
-          break
-        }
-        wrap(here += 1)
-        continue
-      }
-      multiply_wide_signed {
-        if not put_pair(&words, one.to, wrap(u128(i128(as_signed(x)) * as_signed(y)))) { break }
-        wrap(here += 1)
-        continue
-      }
-      add_wide_signed {
-        let first = signed_at(words, one.a) else { break }
-        let second = signed_at(words, one.b) else { break }
-        let all: i128 = first + second else { break }
-        if not put_pair(&words, one.to, wrap(u128(all))) { break }
-        wrap(here += 1)
-        continue
-      }
-      subtract_wide_signed {
-        let first = signed_at(words, one.a) else { break }
-        let second = signed_at(words, one.b) else { break }
-        let all: i128 = first - second else { break }
-        if not put_pair(&words, one.to, wrap(u128(all))) { break }
-        wrap(here += 1)
-        continue
-      }
-      shift_down_wide_signed {
-        let second = pair_at(words, one.b) else { break }
-        let first = signed_at(words, one.a) else { break }
-        if second >= 128 { break }
-        if not put_pair(&words, one.to, wrap(u128(first >> (y & 127)))) { break }
-        wrap(here += 1)
-        continue
-      }
-      less_wide_signed {
-        let first = signed_at(words, one.a) else { break }
-        let second = signed_at(words, one.b) else { break }
-        made = if first < second then 1 else 0
-      }
-      at_most_wide_signed {
-        let first = signed_at(words, one.a) else { break }
-        let second = signed_at(words, one.b) else { break }
-        made = if first <= second then 1 else 0
-      }
-      least_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, min(first, second)) { break }
-        wrap(here += 1)
-        continue
-      }
-      greatest_wide {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, max(first, second)) { break }
-        wrap(here += 1)
-        continue
-      }
-      least_wide_signed {
-        let first = signed_at(words, one.a) else { break }
-        let second = signed_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, wrap(u128(min(first, second)))) { break }
-        wrap(here += 1)
-        continue
-      }
-      greatest_wide_signed {
-        let first = signed_at(words, one.a) else { break }
-        let second = signed_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, wrap(u128(max(first, second)))) { break }
-        wrap(here += 1)
-        continue
-      }
-      divide_wide {
-        let second = pair_at(words, one.b) else { break }
-        let first = pair_at(words, one.a) else { break }
-        if second == 0 { break }
-        if not put_pair(&words, one.to, first / second) { break }
-        wrap(here += 1)
-        continue
-      }
-      remainder_wide {
-        let second = pair_at(words, one.b) else { break }
-        let first = pair_at(words, one.a) else { break }
-        if second == 0 { break }
-        if not put_pair(&words, one.to, first % second) { break }
-        wrap(here += 1)
-        continue
-      }
-      multiply_wide_cut {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        if not put_pair(&words, one.to, wrap(first * second)) { break }
-        wrap(here += 1)
-        continue
-      }
-      multiply_wide_fits {
-        let first = pair_at(words, one.a) else { break }
-        let second = pair_at(words, one.b) else { break }
-        let all: u128 = first * second else { break }
-        if not put_pair(&words, one.to, all) { break }
-        wrap(here += 1)
-        continue
-      }
-      add_fixed {
-        if x == 1 << 63 { break }
-        made = fixed_of(i128(as_signed(x)) + as_signed(y))
-      }
-      subtract_fixed {
-        if x == 1 << 63 { break }
-        made = fixed_of(i128(as_signed(x)) - as_signed(y))
-      }
-      buffer {
-        let at = buffers_at + u64(r.now.buffers) + one.c
-        let used = if one.each == 0 then one.number else x
-        let all = r.bytes(at, one.number) else { break }
-        let target = &words[one.to] else { break }
-        if used > length(all) { break }
-        Views.clear(of = &all[0..used])
-        Views.fill(to = &all[used..], value = 0xCD)
-        target = at
-        wrap(here += 1)
-        continue
-      }
-      load_row {
-        if not r.reads_row(&words, &one, wrap(x + one.number)) { break }
-        wrap(here += 1)
-        continue
-      }
-      store_row {
-        if not r.writes_row(&words, &one, wrap(y + one.number)) { break }
-        wrap(here += 1)
-        continue
-      }
-    }
-    words[one.to] = made else { break }
-    wrap(here += 1)
+positional fn write_1(r: &Run, there: u64, value: u8) -> bool {
+  let place = wrap(there - buffers_at)
+  if place < r.top {
+    r.buffers.memory[place] = value else { return false }
+    return true
   }
-  let one = &code[here] else { return false }
-  let size = &r.sizes[r.now.function] else { return false }
-  let place = size.made.steps[here] else { return false }
-  r.now.at = place.own
-  r.left = sat(left + one.rest - (place.own - place.first))
+  if there < buffers_at and length(r.lent) == 0 {
+    r.memory[wrap(there - r.base)] = value else { return false }
+    return true
+  }
+  let some = r.bytes(there, 1) else { return false }
+  some[0] = value else { return false }
+  return true
+}
+positional fn write_2(r: &Run, there: u64, value: u16) -> bool {
+  let place = wrap(there - buffers_at)
+  if place < r.top {
+    let some = &r.buffers.memory[place..r.top] else { return false }
+    store(u16, some, value) else { return false }
+    return true
+  }
+  if there < buffers_at and length(r.lent) == 0 {
+    let some = &r.memory[wrap(there - r.base)..] else { return false }
+    store(u16, some, value) else { return false }
+    return true
+  }
+  let some = r.bytes(there, 2) else { return false }
+  store(u16, some, value) else { return false }
+  return true
+}
+positional fn write_4(r: &Run, there: u64, value: u32) -> bool {
+  let place = wrap(there - buffers_at)
+  if place < r.top {
+    let some = &r.buffers.memory[place..r.top] else { return false }
+    store(u32, some, value) else { return false }
+    return true
+  }
+  if there < buffers_at and length(r.lent) == 0 {
+    let some = &r.memory[wrap(there - r.base)..] else { return false }
+    store(u32, some, value) else { return false }
+    return true
+  }
+  let some = r.bytes(there, 4) else { return false }
+  store(u32, some, value) else { return false }
+  return true
+}
+positional fn write_8(r: &Run, there: u64, value: u64) -> bool {
+  let place = wrap(there - buffers_at)
+  if place < r.top {
+    let some = &r.buffers.memory[place..r.top] else { return false }
+    store(u64, some, value) else { return false }
+    return true
+  }
+  if there < buffers_at and length(r.lent) == 0 {
+    let some = &r.memory[wrap(there - r.base)..] else { return false }
+    store(u64, some, value) else { return false }
+    return true
+  }
+  let some = r.bytes(there, 8) else { return false }
+  store(u64, some, value) else { return false }
   return true
 }
 
-// Copies the words of [many] pairs from [first] on, one after the other.
-positional fn copies(words: &[u64], pairs: [Runcode.Pair], first: u64, many: u32) -> bool {
-  let some = pairs[first..][0..many] else { return false }
-  // A later pair can read a saved word made by an earlier one. Check the slots first, then copy in order.
-  if many > 1 {
-    for one in some { if one.from >= length(words) or one.to >= length(words) { return false } }
+// Clears a stack buffer and fills its unused tail with 0xCD, kept out of [fast].
+positional discrete fn clears_buffer(r: &Run, frame: &[u64], one: &Runcode.Code) -> bool {
+  let at = buffers_at + u64(r.now.buffers) + one.c
+  var used = one.number
+  if one.each != 0 { used = frame[one.a] else { return false } }
+  let all = r.bytes(at, one.number) else { return false }
+  let target = &frame[one.to] else { return false }
+  if used > length(all) { return false }
+  Views.clear(of = &all[0..used])
+  Views.fill(to = &all[used..], value = 0xCD)
+  target = at
+  return true
+}
+
+// Less frequent and 128-bit entries, kept out of [fast] so the hot loop stays small and in registers.
+positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) -> bool {
+  let sub = Runcode.Other(one.each) else { return false }
+  match sub {
+    holds_big {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      let z = words[one.c] else { return false }
+      return wrap(x - y) <= z
+    }
+    holds_wide {
+      let second = pair_at(words, one.b) else { return false }
+      let first = pair_at(words, one.a) else { return false }
+      let third = pair_at(words, one.c) else { return false }
+      return wrap(first - second) <= third
+    }
+    divide_signed {
+      let x = words[one.a] else { return false }
+      let raw_b = words[one.b] else { return false }
+      let by: i64 = as_signed(raw_b)
+      if by == 0 or by == -1 { return false }
+      words[one.to] = wrap(u64(as_signed(x) / by)) else { return false }
+      return true
+    }
+    remainder_signed {
+      let x = words[one.a] else { return false }
+      let raw_b = words[one.b] else { return false }
+      let by: i64 = as_signed(raw_b)
+      if by == 0 or by == -1 { return false }
+      words[one.to] = wrap(u64(as_signed(x) % by)) else { return false }
+      return true
+    }
+    negate_signed {
+      let x = words[one.a] else { return false }
+      if x == 1 << 63 { return false }
+      words[one.to] = wrap(0u64 - x) else { return false }
+      return true
+    }
+    negate_low {
+      let x = words[one.a] else { return false }
+      let made = wrap(0u64 - x)
+      if wrap(made + one.c) > one.number { return false }
+      words[one.to] = made else { return false }
+      return true
+    }
+    turn_up {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      words[one.to] = turned(x, wrap(u32(one.c - (y & 63))), one.c) & one.number else { return false }
+      return true
+    }
+    turn_down {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      words[one.to] = turned(x, wrap(u32(y)), one.c) & one.number else { return false }
+      return true
+    }
+    root {
+      let x = words[one.a] else { return false }
+      // Whatever gives it, a root is one that its square and that of the next number say.
+      let found = isqrt(x)
+      if u128(found) * found > x or (u128(found) + 1) * (u128(found) + 1) <= x { return false }
+      words[one.to] = found else { return false }
+      return true
+    }
+    load_16 {
+      let x = words[one.a] else { return false }
+      let some = r.bytes(wrap(x + one.number), 16) else { return false }
+      let number = load(u128, some) else { return false }
+      return put_pair(&words, one.to, number)
+    }
+    store_16 {
+      let first = pair_at(words, one.a) else { return false }
+      let y = words[one.b] else { return false }
+      let some = r.bytes(wrap(y + one.number), 16) else { return false }
+      store(u128, some, first) else { return false }
+      return true
+    }
+    widen {
+      let x = words[one.a] else { return false }
+      return put_pair(&words, one.to, u128(x))
+    }
+    widen_signed {
+      let x = words[one.a] else { return false }
+      return put_pair(&words, one.to, Integers.u128_of(high = if x >> 63 != 0 then greatest(u64) else 0, low = x))
+    }
+    add_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, wrap(first + second))
+    }
+    subtract_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, wrap(first - second))
+    }
+    add_wide_fits {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      let all: u128 = first + second else { return false }
+      return put_pair(&words, one.to, all)
+    }
+    subtract_wide_fits {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      let all: u128 = first - second else { return false }
+      return put_pair(&words, one.to, all)
+    }
+    add_wide_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      let all: i128 = first + second else { return false }
+      return put_pair(&words, one.to, wrap(u128(all)))
+    }
+    subtract_wide_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      let all: i128 = first - second else { return false }
+      return put_pair(&words, one.to, wrap(u128(all)))
+    }
+    multiply_wide {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      return put_pair(&words, one.to, u128(x) * y)
+    }
+    multiply_wide_signed {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      return put_pair(&words, one.to, wrap(u128(i128(as_signed(x)) * as_signed(y))))
+    }
+    multiply_wide_cut {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, wrap(first * second))
+    }
+    multiply_wide_fits {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      let all: u128 = first * second else { return false }
+      return put_pair(&words, one.to, all)
+    }
+    divide_wide {
+      let second = pair_at(words, one.b) else { return false }
+      let first = pair_at(words, one.a) else { return false }
+      if second == 0 { return false }
+      return put_pair(&words, one.to, first / second)
+    }
+    remainder_wide {
+      let second = pair_at(words, one.b) else { return false }
+      let first = pair_at(words, one.a) else { return false }
+      if second == 0 { return false }
+      return put_pair(&words, one.to, first % second)
+    }
+    shift_up_wide {
+      let second = pair_at(words, one.b) else { return false }
+      let first = pair_at(words, one.a) else { return false }
+      if second >= 128 { return false }
+      let by = wrap(u64(second)) & 127
+      return put_pair(&words, one.to, wrap(first << by))
+    }
+    shift_down_wide {
+      let second = pair_at(words, one.b) else { return false }
+      let first = pair_at(words, one.a) else { return false }
+      if second >= 128 { return false }
+      let by = wrap(u64(second)) & 127
+      return put_pair(&words, one.to, first >> by)
+    }
+    shift_down_wide_signed {
+      let second = pair_at(words, one.b) else { return false }
+      let first = signed_at(words, one.a) else { return false }
+      if second >= 128 { return false }
+      let by = wrap(u64(second)) & 127
+      return put_pair(&words, one.to, wrap(u128(first >> by)))
+    }
+    equal_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      words[one.to] = if first == second then 1 else 0 else { return false }
+      return true
+    }
+    unequal_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      words[one.to] = if first != second then 1 else 0 else { return false }
+      return true
+    }
+    less_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      words[one.to] = if first < second then 1 else 0 else { return false }
+      return true
+    }
+    at_most_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      words[one.to] = if first <= second then 1 else 0 else { return false }
+      return true
+    }
+    less_wide_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      words[one.to] = if first < second then 1 else 0 else { return false }
+      return true
+    }
+    at_most_wide_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      words[one.to] = if first <= second then 1 else 0 else { return false }
+      return true
+    }
+    least_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, min(first, second))
+    }
+    greatest_wide {
+      let first = pair_at(words, one.a) else { return false }
+      let second = pair_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, max(first, second))
+    }
+    least_wide_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, wrap(u128(min(first, second))))
+    }
+    greatest_wide_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      return put_pair(&words, one.to, wrap(u128(max(first, second))))
+    }
+    add_carry {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      let z = words[one.c] else { return false }
+      let all = u128(x) + y + z
+      return put_pair(&words, one.to, all)
+    }
+    subtract_borrow {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      let z = words[one.c] else { return false }
+      let less = u128(y) + z
+      let two = &words[one.to..][0..2] else { return false }
+      two[0] = wrap(u64(wrap(x - less)))
+      two[1] = if less > x then 1 else 0
+      return true
+    }
+    add_fixed {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      if x == 1 << 63 { return false }
+      words[one.to] = fixed_of(i128(as_signed(x)) + as_signed(y)) else { return false }
+      return true
+    }
+    subtract_fixed {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      if x == 1 << 63 { return false }
+      words[one.to] = fixed_of(i128(as_signed(x)) - as_signed(y)) else { return false }
+      return true
+    }
   }
+}
+
+// Runs entries of the current call from [entry] on, whose straight run is paid for, and those of all that it calls and
+// goes back to, up to one that it leaves to [run]. Nothing of that one is done then, and the steps that nobody ran are
+// given back. Returns `false` if it cannot say where the run stands, which ends it.
+positional discrete fn fast(r: &Run, entry: u32) -> bool {
+  var left = r.left
+  var here = entry
+  while true unbounded {
+    let own = &r.sizes[r.now.function] else { return false }
+    let code = own.made.code
+    if length(code) == 0 { return false }
+    let code_mask: u64 = length(code) - 1
+    let pairs = own.made.pairs
+    let pool = own.made.pool
+    let words = own.made.words
+    let copy_at = own.made.pool_at
+    let cap = own.made.cap
+    if cap == 0 { return false }
+    let frame = &r.words.memory[r.now.low..][0..cap] else { return false }
+    let mask: u64 = cap - 1
+    while true unbounded {
+      let one = &code[here & code_mask]
+      match one.how {
+        stays { break }
+        copy {
+          if not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
+          wrap(here += 1)
+        }
+        holds_to {
+          if frame[one.a & mask] > one.number { break }
+          wrap(here += 1)
+        }
+        holds {
+          if wrap(frame[one.a & mask] - one.number) > one.c { break }
+          wrap(here += 1)
+        }
+        holds_order {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          if x > one.number or y < one.c or x > wrap(y - one.c) { break }
+          wrap(here += 1)
+        }
+        add {
+          frame[one.to & mask] = wrap(frame[one.a & mask] + frame[one.b & mask])
+          wrap(here += 1)
+        }
+        subtract {
+          frame[one.to & mask] = wrap(frame[one.a & mask] - frame[one.b & mask])
+          wrap(here += 1)
+        }
+        multiply {
+          frame[one.to & mask] = wrap(frame[one.a & mask] * frame[one.b & mask])
+          wrap(here += 1)
+        }
+        add_fits {
+          let made = frame[one.a & mask] + frame[one.b & mask] else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        subtract_fits {
+          let made = frame[one.a & mask] - frame[one.b & mask] else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        multiply_fits {
+          let made = frame[one.a & mask] * frame[one.b & mask] else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        add_signed {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          let made = wrap(x + y)
+          if ((x ^ made) & (y ^ made)) >> 63 != 0 { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        subtract_signed {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          let made = wrap(x - y)
+          if ((x ^ y) & (x ^ made)) >> 63 != 0 { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        multiply_signed {
+          let all: i64 = as_signed(frame[one.a & mask]) * as_signed(frame[one.b & mask]) else { break }
+          frame[one.to & mask] = wrap(u64(all))
+          wrap(here += 1)
+        }
+        add_low {
+          let made = wrap(frame[one.a & mask] + frame[one.b & mask])
+          if wrap(made + one.c) > one.number { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        subtract_low {
+          let made = wrap(frame[one.a & mask] - frame[one.b & mask])
+          if wrap(made + one.c) > one.number { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        multiply_low {
+          let made = wrap(frame[one.a & mask] * frame[one.b & mask])
+          if wrap(made + one.c) > one.number { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        add_cut {
+          frame[one.to & mask] = wrap(frame[one.a & mask] + frame[one.b & mask]) & one.number
+          wrap(here += 1)
+        }
+        subtract_cut {
+          frame[one.to & mask] = wrap(frame[one.a & mask] - frame[one.b & mask]) & one.number
+          wrap(here += 1)
+        }
+        multiply_cut {
+          frame[one.to & mask] = wrap(frame[one.a & mask] * frame[one.b & mask]) & one.number
+          wrap(here += 1)
+        }
+        add_most {
+          frame[one.to & mask] = min(sat(frame[one.a & mask] + frame[one.b & mask]), one.number)
+          wrap(here += 1)
+        }
+        subtract_least {
+          frame[one.to & mask] = sat(frame[one.a & mask] - frame[one.b & mask])
+          wrap(here += 1)
+        }
+        extend {
+          let by = one.c & 63
+          frame[one.to & mask] = wrap(u64(as_signed(wrap(frame[one.a & mask] << by)) >> by))
+          wrap(here += 1)
+        }
+        divide {
+          let y = frame[one.b & mask]
+          if y == 0 { break }
+          frame[one.to & mask] = frame[one.a & mask] / y
+          wrap(here += 1)
+        }
+        remainder {
+          let y = frame[one.b & mask]
+          if y == 0 { break }
+          frame[one.to & mask] = frame[one.a & mask] % y
+          wrap(here += 1)
+        }
+        least {
+          frame[one.to & mask] = min(frame[one.a & mask], frame[one.b & mask])
+          wrap(here += 1)
+        }
+        greatest {
+          frame[one.to & mask] = max(frame[one.a & mask], frame[one.b & mask])
+          wrap(here += 1)
+        }
+        least_signed {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          frame[one.to & mask] = if as_signed(x) < as_signed(y) then x else y
+          wrap(here += 1)
+        }
+        greatest_signed {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          frame[one.to & mask] = if as_signed(x) < as_signed(y) then y else x
+          wrap(here += 1)
+        }
+        shift_up {
+          let y = frame[one.b & mask]
+          if y >= one.c { break }
+          frame[one.to & mask] = wrap(frame[one.a & mask] << (y & 63)) & one.number
+          wrap(here += 1)
+        }
+        shift_up_fits {
+          let x = frame[one.a & mask]
+          let y = frame[one.b & mask]
+          if y >= one.c { break }
+          let made = wrap(x << (y & 63)) & one.number
+          if made >> (y & 63) != x { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        shift_down {
+          let y = frame[one.b & mask]
+          if y >= one.c { break }
+          frame[one.to & mask] = frame[one.a & mask] >> (y & 63)
+          wrap(here += 1)
+        }
+        shift_down_signed {
+          let y = frame[one.b & mask]
+          if y >= one.c { break }
+          frame[one.to & mask] = wrap(u64(as_signed(frame[one.a & mask]) >> (y & 63)))
+          wrap(here += 1)
+        }
+        shift_up_imm {
+          frame[one.to & mask] = wrap(frame[one.a & mask] << (one.c & 63)) & one.number
+          wrap(here += 1)
+        }
+        shift_down_imm {
+          frame[one.to & mask] = frame[one.a & mask] >> (one.c & 63)
+          wrap(here += 1)
+        }
+        shift_down_signed_imm {
+          frame[one.to & mask] = wrap(u64(as_signed(frame[one.a & mask]) >> (one.c & 63)))
+          wrap(here += 1)
+        }
+        bits_and {
+          frame[one.to & mask] = frame[one.a & mask] & frame[one.b & mask]
+          wrap(here += 1)
+        }
+        bits_or {
+          frame[one.to & mask] = frame[one.a & mask] | frame[one.b & mask]
+          wrap(here += 1)
+        }
+        bits_xor {
+          frame[one.to & mask] = frame[one.a & mask] ^ frame[one.b & mask]
+          wrap(here += 1)
+        }
+        bits_and_imm {
+          frame[one.to & mask] = frame[one.a & mask] & one.number
+          wrap(here += 1)
+        }
+        bits_or_imm {
+          frame[one.to & mask] = frame[one.a & mask] | one.number
+          wrap(here += 1)
+        }
+        bits_xor_imm {
+          frame[one.to & mask] = frame[one.a & mask] ^ one.number
+          wrap(here += 1)
+        }
+        select {
+          frame[one.to & mask] = if frame[one.a & mask] != 0 then frame[one.b & mask] else frame[one.c & mask]
+          wrap(here += 1)
+        }
+        equal {
+          frame[one.to & mask] = if frame[one.a & mask] == frame[one.b & mask] then 1 else 0
+          wrap(here += 1)
+        }
+        unequal {
+          frame[one.to & mask] = if frame[one.a & mask] != frame[one.b & mask] then 1 else 0
+          wrap(here += 1)
+        }
+        less {
+          frame[one.to & mask] = if frame[one.a & mask] < frame[one.b & mask] then 1 else 0
+          wrap(here += 1)
+        }
+        at_most {
+          frame[one.to & mask] = if frame[one.a & mask] <= frame[one.b & mask] then 1 else 0
+          wrap(here += 1)
+        }
+        less_signed {
+          frame[one.to & mask] = if as_signed(frame[one.a & mask]) < as_signed(frame[one.b & mask]) then 1 else 0
+          wrap(here += 1)
+        }
+        at_most_signed {
+          frame[one.to & mask] = if as_signed(frame[one.a & mask]) <= as_signed(frame[one.b & mask]) then 1 else 0
+          wrap(here += 1)
+        }
+        equal_imm {
+          frame[one.to & mask] = if frame[one.a & mask] == one.number then 1 else 0
+          wrap(here += 1)
+        }
+        unequal_imm {
+          frame[one.to & mask] = if frame[one.a & mask] != one.number then 1 else 0
+          wrap(here += 1)
+        }
+        less_imm {
+          frame[one.to & mask] = if frame[one.a & mask] < one.number then 1 else 0
+          wrap(here += 1)
+        }
+        ones {
+          frame[one.to & mask] = popcount(frame[one.a & mask])
+          wrap(here += 1)
+        }
+        zeros_below {
+          frame[one.to & mask] = min(tzcnt(frame[one.a & mask]), one.number)
+          wrap(here += 1)
+        }
+        zeros_above {
+          frame[one.to & mask] = wrap(lzcnt(frame[one.a & mask]) - one.number)
+          wrap(here += 1)
+        }
+        swap_bytes {
+          frame[one.to & mask] = bswap(frame[one.a & mask]) >> (one.c & 63)
+          wrap(here += 1)
+        }
+        offset {
+          frame[one.to & mask] = wrap(frame[one.a & mask] + one.number)
+          wrap(here += 1)
+        }
+        index {
+          frame[one.to & mask] = wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number))
+          wrap(here += 1)
+        }
+        load_1 {
+          let made = read_1(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        load_2 {
+          let made = read_2(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        load_4 {
+          let made = read_4(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        load_8 {
+          let made = read_8(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        store_1 {
+          if not write_1(&r, wrap(frame[one.b & mask] + one.number), wrap(u8(frame[one.a & mask]))) { break }
+          wrap(here += 1)
+        }
+        store_2 {
+          if not write_2(&r, wrap(frame[one.b & mask] + one.number), wrap(u16(frame[one.a & mask]))) { break }
+          wrap(here += 1)
+        }
+        store_4 {
+          if not write_4(&r, wrap(frame[one.b & mask] + one.number), wrap(u32(frame[one.a & mask]))) { break }
+          wrap(here += 1)
+        }
+        store_8 {
+          if not write_8(&r, wrap(frame[one.b & mask] + one.number), frame[one.a & mask]) { break }
+          wrap(here += 1)
+        }
+        look_1 {
+          let made = r.module.data.used()[wrap(frame[one.a & mask] + one.number)] else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        look_2 {
+          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 2) + one.number)..] else { break }
+          let made = load(u16, some) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        look_4 {
+          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 4) + one.number)..] else { break }
+          let made = load(u32, some) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        look_8 {
+          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 8) + one.number)..] else { break }
+          let made = load(u64, some) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        index_load_1 {
+          let made = read_1(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+            break
+          }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        index_load_2 {
+          let made = read_2(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+            break
+          }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        index_load_4 {
+          let made = read_4(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+            break
+          }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        index_load_8 {
+          let made = read_8(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+            break
+          }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        below_index {
+          let x = frame[one.a & mask]
+          if x > one.number or x >= frame[one.b & mask] { break }
+          frame[one.to & mask] = wrap(frame[one.c & mask] + wrap(x * one.each))
+          wrap(here += 1)
+        }
+        below_load_1 {
+          let x = frame[one.a & mask]
+          if x > one.number or x >= frame[one.b & mask] { break }
+          let made = read_1(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        below_load_2 {
+          let x = frame[one.a & mask]
+          if x > one.number or x >= frame[one.b & mask] { break }
+          let made = read_2(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        below_load_4 {
+          let x = frame[one.a & mask]
+          if x > one.number or x >= frame[one.b & mask] { break }
+          let made = read_4(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        below_load_8 {
+          let x = frame[one.a & mask]
+          if x > one.number or x >= frame[one.b & mask] { break }
+          let made = read_8(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          frame[one.to & mask] = made
+          wrap(here += 1)
+        }
+        branch {
+          let next = if frame[one.a & mask] != 0 then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_equal {
+          let next = if frame[one.a & mask] == frame[one.b & mask] then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_less {
+          let next = if frame[one.a & mask] < frame[one.b & mask] then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_at_most {
+          let next = if frame[one.a & mask] <= frame[one.b & mask] then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_less_signed {
+          let next = if as_signed(frame[one.a & mask]) < as_signed(frame[one.b & mask]) then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_at_most_signed {
+          let next = if as_signed(frame[one.a & mask]) <= as_signed(frame[one.b & mask]) then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_equal_imm {
+          let next = if frame[one.a & mask] == one.number then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        branch_less_imm {
+          let next = if frame[one.a & mask] < one.number then one.to else one.c
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        jump {
+          let next = one.to
+          if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        move {
+          let next = one.c
+          frame[one.to & mask] = frame[one.a & mask]
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        move_const {
+          let next = one.c
+          frame[one.to & mask] = one.number
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        loop {
+          let next = one.c
+          if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
+          frame[one.to & mask] = 0
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        next {
+          let goes = frame[one.a & mask] != 0
+          let turns = wrap(frame[one.to & mask] + 1)
+          if goes and turns != one.number & Runcode.bound_bits {
+            let next = one.c
+            if one.many != 0
+                and not copies(frame, mask, pool, words, copy_at, pairs, one.number >> Runcode.first_at, one.many) {
+              break
+            }
+            frame[one.to & mask] = turns
+            let cost = code[next & code_mask].rest
+            if cost > left {
+              let _ = r.rests(next, left)
+              here = Pir.nowhere
+              break
+            }
+            left -= cost
+            here = next
+          } else {
+            if goes and one.each != 0 { break }
+            wrap(here += 1)
+          }
+        }
+        next_less {
+          let goes = frame[one.a & mask] < frame[one.b & mask]
+          let turns = wrap(frame[one.to & mask] + 1)
+          if goes and turns != one.number & Runcode.bound_bits {
+            let next = one.c
+            if one.many != 0
+                and not copies(frame, mask, pool, words, copy_at, pairs, one.number >> Runcode.first_at, one.many) {
+              break
+            }
+            frame[one.to & mask] = turns
+            let cost = code[next & code_mask].rest
+            if cost > left {
+              let _ = r.rests(next, left)
+              here = Pir.nowhere
+              break
+            }
+            left -= cost
+            here = next
+          } else {
+            if goes and one.each != 0 { break }
+            wrap(here += 1)
+          }
+        }
+        next_always {
+          let turns = wrap(frame[one.to & mask] + 1)
+          if turns != one.number & Runcode.bound_bits {
+            let next = one.c
+            if one.many != 0
+                and not copies(frame, mask, pool, words, copy_at, pairs, one.number >> Runcode.first_at, one.many) {
+              break
+            }
+            frame[one.to & mask] = turns
+            let cost = code[next & code_mask].rest
+            if cost > left {
+              let _ = r.rests(next, left)
+              here = Pir.nowhere
+              break
+            }
+            left -= cost
+            here = next
+          } else {
+            if one.each != 0 { break }
+            wrap(here += 1)
+          }
+        }
+        switch {
+          let x = frame[one.a & mask]
+          var next = one.c
+          if x < one.many {
+            let listed = pairs[wrap(one.number + x)] else { break }
+            next = listed.from
+          }
+          let cost = code[next & code_mask].rest
+          if cost > left {
+            let _ = r.rests(next, left)
+            here = Pir.nowhere
+            break
+          }
+          left -= cost
+          here = next
+        }
+        call { break }
+        leave { break }
+        load_row {
+          if not r.reads_row(frame, &one, wrap(frame[one.a & mask] + one.number)) { break }
+          wrap(here += 1)
+        }
+        store_row {
+          if not r.writes_row(frame, &one, wrap(frame[one.b & mask] + one.number)) { break }
+          wrap(here += 1)
+        }
+        buffer {
+          if not r.clears_buffer(frame, &one) { break }
+          wrap(here += 1)
+        }
+        other {
+          if not r.fast_other(frame, &one) { break }
+          wrap(here += 1)
+        }
+      }
+    }
+    if here == Pir.nowhere { return true }
+    let one = &code[here] else { return false }
+    if one.how == .call {
+      if r.goes_in(&one, here) {
+        let callee = &r.sizes[one.c] else { return false }
+        let first = callee.made.code[0] else { return false }
+        if first.rest > left { return r.rests(0, left) }
+        left -= first.rest
+        here = 0
+        continue
+      }
+    } else if one.how == .leave {
+      if let next = r.goes_out(&one) {
+        let caller = &r.sizes[r.now.function] else { return false }
+        let target = caller.made.code[next] else { return false }
+        if target.rest > left { return r.rests(next, left) }
+        left -= target.rest
+        here = next
+        continue
+      }
+    }
+    let place = own.made.steps[here] else { return false }
+    r.now.at = place.own
+    r.left = sat(left + one.rest - (place.own - place.first))
+    return true
+  }
+  return false
+}
+
+// Copies the words of [many] pairs from [first] on, reading read-only constants from [pool] when `from >= words`.
+// [Runcode.make] verifies every slot once for the function, so one pass is atomic.
+positional fn copies(
+  frame: &[u64],
+  mask: u64,
+  pool: [u64],
+  words: u32,
+  copy_at: u32,
+  pairs: [Runcode.Pair],
+  first: u64,
+  many: u32,
+) -> bool where mask < length(frame) {
+  let some = pairs[first..][0..many] else { return false }
   for one in some {
-    let word = words[one.from] else { return false }
-    words[one.to] = word else { return false }
+    var word = 0u64
+    if one.from < words {
+      word = frame[one.from & mask]
+    } else {
+      word = pool[one.from - copy_at] else { return false }
+    }
+    frame[one.to & mask] = word
   }
   return true
 }
 
 example {
   let words = stack([3u64, 5])
+  let pool = stack([99u64])
   let pairs = stack([Runcode.Pair(from = 0, to = 1), Runcode.Pair(from = 2, to = 0)])
-  not copies(&words, pairs, 0, 2) and words[1] == 5
-  pairs[1] = Runcode.Pair(from = 1, to = 2)
-  not copies(&words, pairs, 0, 2) and words[1] == 5
-  copies(&words, pairs, 0, 1) and words[1] == 3
+  copies(&words, 1, pool, 2, 2, pairs, 0, 2) and words[1] == 3 and words[0] == 99
 }
 
-// Copies arguments or results between disjoint frames. Nothing in the destination changes on failure.
-positional fn gathers(to: &[u64], from: [u64], some: [Runcode.Pair]) -> bool {
+// Copies arguments or results between disjoint frames, reading read-only constants from [pool] when `from >= words`.
+positional fn gathers(to: &[u64], from: [u64], pool: [u64], words: u32, copy_at: u32, some: [Runcode.Pair]) -> bool {
   if length(some) > length(to) { return false }
   if length(some) > 1 {
-    for one in some { if one.from >= length(from) { return false } }
+    for one in some {
+      if one.from >= words and one.from - copy_at >= length(pool) { return false }
+      if one.from < words and one.from >= length(from) { return false }
+    }
   }
   for k in 0..length(some) {
-    let word = from[some[k].from] else { return false }
+    let src = some[k].from
+    var word = 0u64
+    if src < words {
+      word = from[src] else { return false }
+    } else {
+      word = pool[src - copy_at] else { return false }
+    }
     to[k] = word
   }
   return true
@@ -951,10 +1409,11 @@ positional fn gathers(to: &[u64], from: [u64], some: [Runcode.Pair]) -> bool {
 
 example {
   let words = stack([3u64, 5])
+  let pool = stack([42u64])
   let pairs = stack([Runcode.Pair(from = 1), Runcode.Pair(from = 2)])
-  not gathers(&words, [7, 9], pairs) and words[0] == 3
-  not gathers(&words[0..1], [7, 9, 11], pairs) and words[0] == 3
-  gathers(&words, [7, 9, 11], pairs) and words[0] == 9 and words[1] == 11
+  not gathers(&words, [7, 9], [], 2, 2, pairs) and words[0] == 3
+  not gathers(&words[0..1], [7, 9], pool, 2, 2, pairs) and words[0] == 3
+  gathers(&words, [7, 9], pool, 2, 2, pairs) and words[0] == 9 and words[1] == 42
 }
 
 // The current call stands in front of the entry [here], which is not paid for, with [left] steps left.
@@ -1039,22 +1498,25 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
   let depth = r.frames.count
   let low = r.end
   let end: u32 = low + size.made.words else { return false }
+  let need: u32 = low + size.made.cap else { return false }
   let top: u32 = r.top + size.made.buffers else { return false }
-  // One word more, so that a slot 0 is there also in a call without any.
-  if end >= length(r.words.memory) or top > length(r.buffers.memory) or depth >= length(r.frames.memory) {
+  if need > length(r.words.memory) or top > length(r.buffers.memory) or depth >= length(r.frames.memory) {
     return false
   }
   let from = &r.words.memory[r.now.low..low] else { return false }
   let to = &r.words.memory[low..end] else { return false }
   if one.many != size.made.takes or one.many > size.made.pool_at { return false }
   let some = caller.made.pairs[(one.number & greatest(u32))..][0..one.many] else { return false }
-  let pool = size.made.pool
-  let behind = &to[size.made.pool_at..] else { return false }
-  if length(pool) > length(behind) { return false }
+  let copied = size.made.copied
   let last = &r.frames.memory[depth - 1] else { return false }
   let place = caller.made.steps[here] else { return false }
-  if not gathers(to, from, some) { return false }
-  Views.copy_items(to = behind, from = pool)
+  if not gathers(to, from, caller.made.pool, caller.made.words, caller.made.pool_at, some) { return false }
+  if copied != 0 {
+    let behind = &to[size.made.pool_at..] else { return false }
+    let copy_from = size.made.pool[0..copied] else { return false }
+    if length(copy_from) > length(behind) { return false }
+    Views.copy_items(to = behind, from = copy_from)
+  }
   // There is room for the frame by the depth check above.
   let new = Frame(function = one.c, low = low, buffers = r.top)
   if not r.frames.push(new) { return false }
@@ -1081,7 +1543,7 @@ positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
   let some = callee.made.pairs[one.number..][0..one.many] else { return none }
   let from = &r.words.memory[own.low..r.end] else { return none }
   let to = &r.words.memory[u64(last.low) + call.to..own.low] else { return none }
-  if not gathers(to, from, some) { return none }
+  if not gathers(to, from, callee.made.pool, callee.made.words, callee.made.pool_at, some) { return none }
   r.end = own.low
   r.top = own.buffers
   r.now = last
@@ -1290,7 +1752,13 @@ positional fn first(r: &Run) -> u32 { return (r.module.functions.get(r.now.funct
 positional fn lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32) -> u128 {
   let size = &r.sizes[r.now.function] else { return 0 }
   let each = Runcode.lane_words(kind)
-  let place = u64(r.now.low) + (size.made.places[value] else 0) + u64(nth) * each
+  let slot = u64(size.made.places[value] else 0) + u64(nth) * each
+  if slot >= size.made.words and slot >= size.made.pool_at {
+    let at = slot - size.made.pool_at
+    let pool = size.made.pool
+    return Runcode.bits_of(kind, pool[at] else 0, if each == 2 then (pool[at + 1] else 0) else 0)
+  }
+  let place = u64(r.now.low) + slot
   let words = r.words.memory
   return Runcode.bits_of(kind, words[place] else 0, if each == 2 then (words[place + 1] else 0) else 0)
 }
@@ -1299,7 +1767,9 @@ positional fn lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32) -> u128 {
 positional fn put_lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32, bits: u128) {
   let size = &r.sizes[r.now.function] else { return }
   let each = Runcode.lane_words(kind)
-  let place = u64(r.now.low) + (size.made.places[value] else 0) + u64(nth) * each
+  let slot = u64(size.made.places[value] else 0) + u64(nth) * each
+  if slot >= size.made.words { return }
+  let place = u64(r.now.low) + slot
   let words = r.words.memory
   words[place] = Runcode.word_of(kind, bits) else { return }
   if each == 2 { words[place + 1] = wrap(u64(bits >> 64)) else { return } }
@@ -1309,7 +1779,9 @@ positional fn put_lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32, bits: u1
 positional fn word(r: &Run, step: Pir.Step, nth: u32) -> u64 {
   let value = step.operands.get(r.body.operands, nth) else { return 0 }
   let size = &r.sizes[r.now.function] else { return 0 }
-  return r.words.memory[u64(r.now.low) + (size.made.places[value] else 0)] else 0
+  let slot = u64(size.made.places[value] else 0)
+  if slot >= size.made.words { return size.made.pool[slot - size.made.pool_at] else 0 }
+  return r.words.memory[u64(r.now.low) + slot] else 0
 }
 
 positional fn known(r: &Run, step: Pir.Step, nth: u32 in 0..3, to: &Evaluator.Known) {
@@ -1343,6 +1815,7 @@ example {
   r.body.values = stack([Pir.Value(type = Pir.vector(kind = .u64, lanes = 2))])
   let sizes = stack([Size; 1])
   sizes[0].made.places = stack([0u32])
+  sizes[0].made.words = 2
   r.sizes = sizes
   r.words = Lists.List(memory = stack([7u64, 9]))
   r.end = 2
@@ -1940,8 +2413,8 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   if let last = &r.frames.used()[depth - 1] { last = r.now }
   let end: u32 = r.end + size.made.words else { return .full }
   let top: u32 = r.top + size.made.buffers else { return .full }
-  // One word more, so that a slot 0 is there also in a call without any.
-  if not Growable.reserve(of = &r.words, least = u64(end) + 1, from = &from) { return .full }
+  // Reserve the power-of-two window so [fast] indexes slots with a mask and no per-step bounds checks.
+  if not Growable.reserve(of = &r.words, least = u64(r.end) + size.made.cap, from = &from) { return .full }
   if not Growable.reserve(of = &r.buffers, least = top, from = &from) { return .full }
   let new = stack(Frame(function = function, low = r.end, buffers = r.top))
   if not Growable.push(to = &r.frames, item = new, from = &from) { return .full }
@@ -1955,8 +2428,11 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   if not r.shows() { return .unknown }
   let params = (r.body.regions[0] else Pir.Region()).params
   if not r.take(params.at, params.count) { return .unknown }
-  let behind = &r.words.memory[u64(new.low) + size.made.pool_at..] else { return .full }
-  Views.copy_items(to = behind, from = size.made.pool) else { return .full }
+  if size.made.copied != 0 {
+    let behind = &r.words.memory[u64(new.low) + size.made.pool_at..] else { return .full }
+    let copy_from = size.made.pool[0..size.made.copied] else { return .full }
+    Views.copy_items(to = behind, from = copy_from) else { return .full }
+  }
   return .none
 }
 

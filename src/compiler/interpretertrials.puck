@@ -53,8 +53,8 @@ positional fn ran(
   to.left = r.left
   to.plain = r.plain
   let size_of_main = &r.sizes[0] else { return }
-  to.entries = length(size_of_main.made.code)
-  to.bytes = size(size_of_main.made.code)
+  to.entries = length(size_of_main.made.steps)
+  to.bytes = to.entries * size(Runcode.Code)
   let gives = r.handed()
   to.count = length(gives)
   if hands_over(to.stop) and length(gives) > length(to.gives) { to.stop = .unknown }
