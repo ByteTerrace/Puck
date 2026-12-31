@@ -22,6 +22,7 @@ import Texts
 
 const page_text: [u8] = file("page.txt")
 const live_text: [u8] = file("live.txt")
+const steps_text: [u8] = file("steps.txt")
 const world_text: [u8] = file("world.txt")
 const canvas_text: [u8] = file("canvas.txt")
 const picture_text: [u8] = file("picture.txt")
@@ -56,7 +57,7 @@ entry(start: ptr) -> u32 {
   if not w.p.open(start, &w.why) { return w.p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
-  w.puckc = "bootstrap/seed/puckc"
+  w.puckc = if Environment.is_windows() then "bootstrap/seed/puckc.exe" else "bootstrap/seed/puckc"
   w.out = "out/interface"
   var n: u32 = 0
   while n < words.count bound 64 {
@@ -108,21 +109,23 @@ positional fn made(w: &Work) -> bool {
   if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
   // The font first, since what is drawn is measured with it.
   let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
-  let font_name = Texts.nth_part(w.letters, '/', clamp(Texts.count_of(w.letters, "/")))
+  let font_name = file_name(w.letters)
   if w.letters != "" {
-    let baker = w.p.room.joined([w.made, "/letters"])
-    if not linked(&w, "tools/letters/letterbaker.puck", "linux", baker) { return false }
+    let baker = w.p.room.joined([w.made, "/letters", program_end()])
+    if not linked(&w, "tools/letters/letterbaker.puck", false, baker) { return false }
     if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), "24", "3"]) { return false }
     if not copied(&w, w.letters, font_name) { return false }
   }
   let page = w.p.room.joined([w.made, "/", w.name, "_page.puck"])
-  let writer = w.p.room.joined([w.made, "/", w.name, "_page"])
-  if not written(&w, page, page_text, font_name) or not linked(&w, page, "linux", writer) { return false }
+  let writer = w.p.room.joined([w.made, "/", w.name, "_page", program_end()])
+  if not written(&w, page, page_text, font_name) or not linked(&w, page, false, writer) { return false }
   if not run(&w, writer, [w.out]) { return false }
+  let steps = w.p.room.joined([w.made, "/", w.name, "_steps.puck"])
+  if (w.is_live or w.letters != "") and not written(&w, steps, steps_text, font_name) { return false }
   if w.is_live {
     let live = w.p.room.joined([w.made, "/", w.name, "_live.puck"])
     let program = w.p.room.joined([w.out, "/", w.name, ".wasm"])
-    if not written(&w, live, live_text, font_name) or not linked(&w, live, "web", program) { return false }
+    if not written(&w, live, live_text, font_name) or not linked(&w, live, true, program) { return false }
     let start = w.p.room.joined([w.out, "/", w.name, ".js"])
     if not written(&w, start, if w.tag == "" then start_text else element_text, font_name) { return false }
     if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
@@ -137,16 +140,26 @@ positional fn made(w: &Work) -> bool {
     if not written(&w, world, world_text, font_name) { return false }
     let canvas = w.p.room.joined([w.made, "/", w.name, "_canvas.puck"])
     let shown = w.p.room.joined([w.out, "/", w.name, "_canvas.wasm"])
-    if not written(&w, canvas, canvas_text, font_name) or not linked(&w, canvas, "web", shown) { return false }
+    if not written(&w, canvas, canvas_text, font_name) or not linked(&w, canvas, true, shown) { return false }
     if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
     if not copied(&w, "src/host/web/canvas.js", "canvas.js") { return false }
     let picture = w.p.room.joined([w.made, "/", w.name, "_picture.puck"])
-    let painter = w.p.room.joined([w.made, "/", w.name, "_picture"])
-    if not written(&w, picture, picture_text, font_name) or not linked(&w, picture, "linux", painter) { return false }
+    let painter = w.p.room.joined([w.made, "/", w.name, "_picture", program_end()])
+    if not written(&w, picture, picture_text, font_name) or not linked(&w, picture, false, painter) { return false }
     let shot = w.p.room.joined([w.out, "/", w.name, ".png"])
     if not run(&w, painter, [shot, "1280", "800", "0"]) { return false }
   }
   return true
+}
+
+// How the name of a program ends here.
+positional fn program_end() -> [u8] { return if Environment.is_windows() then ".exe" else "" }
+
+// The name of a file without the folders in front, which Windows can part by both signs.
+positional fn file_name(path: [u8]) -> [u8] {
+  var at = length(path)
+  while at > 0 and path[at - 1] != '/' and path[at - 1] != '\\' bound 65536 { at -= 1 }
+  return path[at..] else ""
 }
 
 // ---- What the module says
@@ -186,6 +199,7 @@ positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "effects" { return w.has_effects }
   if flag == "begins" { return w.begins }
   if flag == "part" { return w.tag != "" }
+  if flag == "field" { return has(w.text, "export fn form_value(") }
   if flag == "font" { return w.letters != "" }
   return false
 }
@@ -234,6 +248,10 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "name" { return w.name }
   if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
   if word == "Event" { return if w.is_live then w.p.room.joined([w.module_name, ".Event"]) else "bool" }
+  if word == "Model" { return if w.is_live then w.p.room.joined([w.module_name, ".Model"]) else "bool" }
+  if word == "view_call" {
+    return w.p.room.joined([w.module_name, ".view(ui = &ui", if w.is_live then ", model = live.model)" else ")"])
+  }
   if word == "parts" { return w.parts }
   if word == "bytes" { return w.bytes }
   // A word of a text has four letters and a blank or more, so there are never as many as this.
@@ -246,6 +264,7 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "font" { return font }
   if word == "attributes" { return attributes(&w) }
   if word == "blank" { return blank(&w) }
+  if word == "heard" { return heard(&w) }
   if word == "heard_lines" { return if w.has_heard then heard_lines(&w) else "" }
   // A letter of a text can take six in JSON.
   if word == "said_bytes" { return w.p.room.decimal(min(Texts.parse_u64(text = w.bytes) else 0, 1 << 30) * 6 + 1024) }
@@ -263,19 +282,20 @@ positional fn copied(w: &Work, from: [u8], name: [u8]) -> bool {
   return FileSystem.write(w.p.room.joined([w.out, "/", name]), bytes, .stored, FileSystem.How(), &w.why)
 }
 
-positional fn linked(w: &Work, module: [u8], platform: [u8], to: [u8]) -> bool {
+// Makes a program of [module] and of what belongs to it, for the web or for this machine.
+positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
   let words = stack(Lists.List([u8]))
   let room = &w.p.room
   for one in stack(["link", module]) { room.push(&words, one) }
+  let is_live = has(module, "_live.puck") or has(module, "_canvas.puck")
+  if is_live { room.push(&words, room.joined([w.made, "/", w.name, "_steps.puck"])) }
   if has(module, "_picture.puck") or has(module, "_canvas.puck") {
     room.push(&words, room.joined([w.made, "/", w.name, "_letters.puck"]))
   }
-  if has(module, "_page.puck")
-      or has(module, "_live.puck")
-      or has(module, "_picture.puck")
-      or has(module, "_canvas.puck") {
+  if has(module, "_page.puck") or is_live or has(module, "_picture.puck") or has(module, "_canvas.puck") {
     room.push(&words, w.source)
   }
+  let platform: [u8] = if is_web then "web" else if Environment.is_windows() then "windows" else "linux"
   for one in stack(["--platform", platform, "--out-file", to]) { room.push(&words, one) }
   return run(&w, w.puckc, words.used())
 }
@@ -288,6 +308,9 @@ positional fn run(w: &Work, path: [u8], words: [[u8]]) -> bool {
   }
   if end.code == 0 and end.signal == 0 { return true }
   Console.write_error(said.used())
+  if has(said.used(), "error T031") {
+    Console.write_error("interfaces: the memory of a page begins as zeros, and a member of `Model` cannot. That is a `?` of an enum with a variant 0 or of a range from 0. Number the variants from 1, or keep a `bool` beside it.\n")
+  }
   return false
 }
 
@@ -436,6 +459,16 @@ positional fn attributes(w: &Work) -> [u8] {
     room.push_all(&to, room.joined([if to.count > 1 then "," else "", " ", member, ": '", script_type(type), "'"]))
   })
   room.push_all(&to, " }")
+  return to.used()
+}
+
+// The names of what the interface hears, for the script.
+positional fn heard(w: &Work) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  room.push_all(&to, "[")
+  hearers(&w, (name, _) { room.push_all(&to, room.joined([if to.count > 1 then ", '" else "'", name, "'"])) })
+  room.push_all(&to, "]")
   return to.used()
 }
 

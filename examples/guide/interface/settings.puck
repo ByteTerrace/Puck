@@ -1,0 +1,212 @@
+/// The settings of a game: choices, a slider, several lines of text, a question before all is lost, a word that goes by
+/// itself after a while, and news from an address.
+///
+/// It is the same on a page, on a canvas and in a world. A world has no addresses, so the news fail there.
+module Settings
+import Effects
+import HtmlTexts
+import Parts
+import Styles
+import Texts
+
+export const page = HtmlTexts.Document(
+  title = "Settings",
+  language = "en",
+  description = "The settings of a small game, made with Puck.",
+)
+
+export const theme = Styles.Theme(text_font = "\"JetBrains Mono\", ui-monospace, monospace")
+
+export enum Class: u8 {
+  page = 0
+  title = 1
+  news = 2
+  part = 3
+  row = 4
+  label = 5
+  field = 6
+  picker = 7
+  text = 8
+  check = 9
+  buttons = 10
+  first = 11
+  second = 12
+  saved = 13
+  question = 14
+  asked = 15
+}
+
+const thumb: Styles.Length = .rem(2.75)
+const round: Styles.Length = .px(10)
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(
+    flow = .column,
+    gap = .rem(1.5),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(40),
+    padding = Styles.all(.rem(1.5)),
+  ),
+  title = Styles.Style(size = .rem(2), weight = .bold, line = 1.125),
+  news = Styles.Style(color = .quiet),
+  part = Styles.Style(flow = .column, gap = .rem(1)),
+  row = Styles.Style(flow = .column, gap = .rem(0.375)),
+  label = Styles.Style(size = .rem(0.875), weight = .semibold),
+  field = Styles.Style(
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(0.875)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = round,
+  ),
+  picker = Styles.Style(
+    height = thumb,
+    padding = Styles.Edges(top = .px(0), right = .rem(2), bottom = .px(0), left = .rem(0.875)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = round,
+  ),
+  text = Styles.Style(
+    height = .rem(7),
+    padding = Styles.all(.rem(0.875)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = round,
+  ),
+  check = Styles.Style(flow = .row, align = .center, gap = .rem(0.625)),
+  buttons = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.75)),
+  first = Styles.Style(
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(1.25)),
+    color = .on_accent,
+    background = .accent,
+    round = round,
+    hover = Styles.Look(background = .accent_strong),
+    motion = .quick,
+  ),
+  second = Styles.Style(
+    height = thumb,
+    padding = Styles.sides(.px(0), .rem(1.25)),
+    border = .line,
+    border_width = 1,
+    round = round,
+    hover = Styles.Look(border = .accent),
+    motion = .quick,
+  ),
+  saved = Styles.Style(weight = .semibold, color = .good),
+  question = Styles.Style(
+    most_width = .rem(28),
+    padding = Styles.all(.rem(1.5)),
+    background = .surface,
+    border = .line,
+    border_width = 1,
+    round = .px(16),
+    shadow = .high,
+  ),
+  asked = Styles.Style(flow = .column, gap = .rem(1.25))
+]
+
+const levels: [[u8]] = ["Calm", "Usual", "Wild"]
+
+export struct Model {
+  name: Parts.Written(40)
+  level: u32 in 0..3 = 1
+  volume: u32 in 0..=100 = 70
+  has_words: bool = true
+  notes: Parts.Written(400)
+  news: Parts.Written(120)
+  is_asked: bool = false
+  saves: u32 = 0                       /// How often it was saved, so that only the last word of that goes away.
+  shows_saved: bool = false
+}
+
+export enum Event { name level volume words notes save saved_long(u32) ask keep forget came missing }
+
+export fn begin(model: &Model, do: &Effects.Wants(Event)) {
+  model.notes.set("Turn left at the mill.")
+  do.load("news.txt", .came, .missing)
+}
+
+export fn update(model: &Model, event: Event, value: [u8], do: &Effects.Wants(Event)) {
+  match event {
+    name { model.name.set(value) }
+    level { if let nth = first_position(for it in levels where it == value) { model.level = clamp(nth) } }
+    volume { model.volume = clamp(Texts.parse_u64(text = value) else 70) }
+    words { model.has_words = value == "on" }
+    notes { model.notes.set(value) }
+    save {
+      model.shows_saved = true
+      model.saves = wrap(model.saves + 1)
+      do.after(2000, .saved_long(model.saves))
+    }
+    saved_long(nth) { if nth == model.saves { model.shows_saved = false } }
+    ask { model.is_asked = true }
+    keep { model.is_asked = false }
+    forget {
+      model.name.set("")
+      model.notes.set("")
+      model.level = 1
+      model.volume = 70
+      model.has_words = true
+      model.is_asked = false
+    }
+    came { model.news.set(value) }
+    missing { model.news.set("There are no news here.") }
+  }
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, 64, 2048), model: Model) {
+  let volume = stack(Texts.Writer(to = stack([u8; 32])))
+  volume.write("Volume: ")
+  volume.write_number(model.volume)
+  ui.page(none, () {
+    ui.main(.page, () {
+      ui.heading(.title, 1, "Settings")
+      ui.status(.news, model.news.shown())
+      ui.form(.part, "", .save, () {
+        ui.label(.row, () {
+          ui.text(.label, "Name")
+          ui.field(.field, .name, Parts.Field(value = model.name.shown(), hint = "Ada"))
+        })
+        ui.label(.row, () {
+          ui.text(.label, "How it plays")
+          ui.pick(.picker, .level, "", "", () {
+            for nth in 0..3u32 { ui.option(levels[nth], "", nth == model.level) }
+          })
+        })
+        ui.label(.row, () {
+          ui.text(.label, volume.shortened())
+          ui.range(none, .volume, Parts.Range(value = i32(model.volume), step = 5))
+        })
+        ui.label(.check, () {
+          ui.check(none, .words, "", model.has_words)
+          ui.text(none, "Show what is said")
+        })
+        ui.label(.row, () {
+          ui.text(.label, "Notes")
+          ui.area(.text, .notes, Parts.Field(value = model.notes.shown()))
+        })
+        ui.group(.buttons, () {
+          ui.send(.first, "Save")
+          ui.button(.second, "Forget all", .ask)
+          ui.status(.saved, if model.shows_saved then "Saved" else "")
+        })
+      })
+    })
+    if model.is_asked {
+      ui.dialog(.question, "Forget all settings", .keep, () {
+        ui.group(.asked, () {
+          ui.paragraph(none, "Your name, your notes and how it plays are gone then.")
+          ui.group(.buttons, () {
+            ui.button(.first, "Forget them", .forget)
+            ui.press_button(.second, "Keep them", .keep, Parts.Press(is_first = true))
+          })
+        })
+      })
+    }
+  })
+}

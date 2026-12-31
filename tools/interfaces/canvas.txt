@@ -1,23 +1,28 @@
 /// [{Name}] for a `<canvas>`: the same view, styles and events as those of the page, laid out and painted by this
-/// program alone. The page gives it what somebody does and shows its pixels (`canvas.js`).
-raw module {Name}Canvas takes {Name}Canvas
+/// program alone. The canvas has the page itself in it too, which nobody sees, for whoever hears the page and for the
+/// keyboard (`canvas.js`).
+raw module {Name}Canvas takes {Name}Canvas, {Name}Steps
 import Drawings
-%effects:import Effects
 import Gestures
-%says:import Json
 import Parts
+import Patches
 import Screens
 import {Name}
 import {Letters}
+import {Name}Steps
 import Styles
 
 foreign sysv "ui" {
+  /// Says once where in the memory lies what a live page hands over, and where the numbers of the places begin.
+  fn placed(live: ptr, places: ptr)
   /// The page goes to an address.
   fn follow(link: ptr, count: u64)
   /// Somebody copies a text.
   fn copy(text: ptr, count: u64)
-%says:  /// What the interface says to the page around it, as JSON.
-%says:  fn tell(text: ptr, count: u64)
+  /// Somebody wants to pick a file, for the field at the end of a way of numbers.
+  fn pick(way: ptr, count: u64)
+  /// The picture gave the focus to a part.
+  fn focus(way: ptr, count: u64)
 }
 
 const parts: u32 = {parts}
@@ -35,26 +40,26 @@ struct Told {
   wheel: i32 = 0
   keys: u32 = 0                      // `Gestures.Keys`
   is_dark: u32 = 0
+  is_focused: u32 = 0                // 1 if a part in the canvas has the focus, whose way the live part has. 2 if none has.
   count: u32 = 0
-  typed: [u8; 4052]
+  typed: [u8; 4048]
 }
 // Where a part stands on the page, in 1/64 of a CSS pixel.
 struct Place { x: i32 y: i32 wide: i32 high: i32 }
 
 struct Shown {
   told: Told
+  is_open: bool
+  live: {Name}Steps.Live
+  value: Gestures.Value
+  touched: Drawings.Touched
+  moods: Drawings.Moods
+  way: [u32; Parts.deepest]
   /// For how many parts there is room, how many there are, and the place of each.
   room: u32
   count: u32
   places: [Place; parts]
   pixels: [u32; most_pixels]
-  value: Gestures.Value
-  is_open: bool = false
-%says:  said: [u8; {said_bytes}]
-%effects:  later: Effects.Later({Name}.Event)
-  touched: Drawings.Touched
-  moods: Drawings.Moods
-%live:  model: {Name}.Model
 }
 
 fn show(
@@ -64,7 +69,7 @@ fn show(
   window: Screens.Window,
 ) {
   ui.clear()
-%live:  {Name}.view(ui = &ui, model = s.model)
+%live:  {Name}.view(ui = &ui, model = s.live.model)
 %!live:  {Name}.view(ui = &ui)
   Screens.lay(
     ui = &ui,
@@ -77,10 +82,18 @@ fn show(
   )
 }
 
-/// The answer has a bit for each: 1 if colours still change, so that the page asks again, 2 if a field waits for words.
+/// What is no picture is done as on a page. With no address it says how much memory it has to be given.
+///
+/// The answer for a picture has a bit for each: 1 if colours still change, so that the page asks again, 2 if a field
+/// waits for words.
 entry(start: ptr) -> u32 {
   if start == null { return u32(size(Shown)) }
   let s = &Shown(start)
+  if not s.is_open {
+    s.is_open = true
+    placed(live = address(s.live), places = address(s.room))
+  }
+  if s.live.page.told.act != .draw { return {Name}Steps.step(&s.live) }
   // What only lasts for one picture.
   let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
   let screen = stack(Screens.Screen({parts}, {words}))
@@ -88,6 +101,12 @@ entry(start: ptr) -> u32 {
   let told = &s.told
   let window = Screens.Window(wide = clamp(told.wide), high = clamp(told.high))
   show(s = &s, ui = &ui, screen = &screen, window = window)
+  if told.is_focused == 2 { s.touched.focused = 0 }
+  if told.is_focused == 1 {
+    let at = Patches.part_at(&ui, s.live.page.told.way[0..s.live.page.told.depth]) else 0
+    if at > 0 { Gestures.focus(&ui, &screen, &s.touched, at % parts) }
+  }
+  let had = s.touched.focused
   let done = stack(Gestures.Done({Event}))
   Gestures.take(
     ui = &ui,
@@ -101,33 +120,13 @@ entry(start: ptr) -> u32 {
       went_up = told.pointer & 4 != 0,
       wheel = told.wheel,
       keys = Gestures.Keys(told.keys),
-      typed = told.typed[0..min(told.count, 4052)],
+      typed = told.typed[0..min(told.count, 4048)],
     ),
     letters = {Letters}.metrics,
     font = {Letters}.font,
     value = &s.value,
     done = &done,
   )
-%effects:  let do = stack(Effects.Wants({Name}.Event))
-%begins:%effects:  if not s.is_open { {Name}.begin(model = &s.model, do = &do) done.is_changed = true }
-%begins:%!effects:  if not s.is_open { {Name}.begin(model = &s.model) done.is_changed = true }
-  s.is_open = true
-%live:  if let event = done.event {
-%effects:%live:    {Name}.update(model = &s.model, event = event, value = Gestures.text_of(&s.value), do = &do)
-%!effects:%live:    {Name}.update(model = &s.model, event = event, value = Gestures.text_of(&s.value))
-%says:    {Name}.says(event = event, model = s.model, say = (one) {
-%says:      let text = stack(Json.Writer(to = s.said))
-%says:      if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
-%says:      let all = text.written() else ""
-%says:      tell(text = address(all), count = length(all))
-%says:    })
-%live:  }
-%effects:  while true bound Effects.most_open {
-%effects:    let event = s.later.next(told.now) else { break }
-%effects:    {Name}.update(model = &s.model, event = event, value = "", do = &do)
-%effects:    done.is_changed = true
-%effects:  }
-%effects:  if not s.later.take_all(&do, told.now) { fault("the interface asked for too much at once") }
   if done.copies.bytes > 0 {
     let text = ui.text_of(done.copies)
     copy(text = address(text), count = length(text))
@@ -136,7 +135,18 @@ entry(start: ptr) -> u32 {
     let text = ui.text_of(ui.parts[link % parts].link)
     follow(link = address(text), count = length(text))
   }
+  if let part = done.picks {
+    let many = screen.way_of(part % parts, &s.way)
+    pick(way = address(s.way), count = many)
+  }
+%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, Gestures.text_of(&s.value)) }
   if done.is_changed { show(s = &s, ui = &ui, screen = &screen, window = window) }
+  if s.touched.focused != had and s.touched.focused != 0 {
+    if let part = Gestures.find(&ui, &screen, s.touched.focused) {
+      let many = screen.way_of(part % parts, &s.way)
+      focus(way = address(s.way), count = many)
+    }
+  }
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
   let is_moving = Drawings.draw(
@@ -166,7 +176,6 @@ entry(start: ptr) -> u32 {
   for i in 0..length(pixels) { pixels[i] = back }
   Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = scale, read = (n) { {Letters}.texel(n) })
   var says: u32 = if is_moving then 1 else 0
-%effects:  if s.later.is_waiting() { says = 1 }
   if let f = Gestures.find(&ui, &screen, s.touched.focused) {
     if ui.parts[f].kind == .field or ui.parts[f].kind == .area { says = says | 2 }
   }

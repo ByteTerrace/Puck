@@ -89,7 +89,10 @@ entry(start: ptr) -> u32 {
 %!part:    ui = &ui,
 %!part:    name = (w, class) { name(&w, class) },
 %!part:  )
+%part:  // An element that stands there before its script has arrived.
+%part:  html.write("<{tag}>\n<template shadowrootmode=\"open\">\n<link rel=\"stylesheet\" href=\"{name}.css\">\n")
 %part:  HtmlTexts.write_parts(to = &html, ui = &ui, from = 0, name = (w, class) { name(&w, class) })
+%part:  html.write("</template>\n</{tag}>\n<script type=\"module\" src=\"{name}.js\"></script>\n")
   let css = stack(Texts.Writer(to = p.room.zeros(1 << 20)))
   StyleSheets.write(
     to = &css,

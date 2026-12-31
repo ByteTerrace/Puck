@@ -345,8 +345,8 @@ export fn take(
   }
 }
 
-// Gives the part [n] the focus, as the keyboard does.
-positional fn focus(
+/// Gives the part [n] the focus, as the keyboard does.
+export positional fn focus(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen(N, W),
   touched: &Drawings.Touched,

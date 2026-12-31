@@ -1,0 +1,113 @@
+/// What the page of [{Name}] and its canvas do with an event.
+raw module {Name}Steps takes {Name}Steps
+%effects:import Effects
+%effects:import HtmlTexts
+%says:import Json
+import LivePages
+import {Name}
+import StyleSheets
+import Texts
+%!says:import Json
+
+foreign sysv "ui" {
+  fn apply(steps: ptr, count: u64)
+%says:  fn tell(text: ptr, count: u64)
+%field:  /// What a form sends for the element.
+%field:  fn value(text: ptr, count: u64)
+%effects:  /// Each answers later with the number: after so many milliseconds, or with the text at an address.
+%effects:  fn after(milliseconds: u32, number: u32)
+%effects:  fn load(address: ptr, count: u64, number: u32)
+}
+
+export struct Live { page: LivePages.Page({Name}.Class, {Event}, {parts}, {bytes}) model: {Model} }
+
+/// Does what the page tells, and returns a [LivePages.Becomes].
+export positional fn step(live: &Live) -> u32 {
+%live:  // Its memory is zeros, and a model can begin with something else.
+%live:  if not live.page.is_open { live.model = {Name}.Model() }
+%reads:  let told = &live.page.told
+%talks:  let handed: [u8] = told.value[0..told.many] else ""
+%attributes:  if told.act == .given or told.act == .begin {
+%attributes:    // Names and values, one behind the other.
+%attributes:    let given = stack({Name}.Attributes)
+%attributes:    var nth: u32 = 0
+%attributes:    while true bound 256 {
+%attributes:      let name = LivePages.piece(handed, nth) else { break }
+%attributes:      let value = LivePages.piece(handed, sat(nth + 1)) else ""
+{attribute_lines}
+%attributes:      sat(nth += 2)
+%attributes:    }
+%attributes:    {Name}.given(model = &live.model, attributes = given)
+%attributes:  }
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%begins:  if {begins_when} { {begin_call} }
+%hears:  if told.act == .hear {
+%hears:    let name = LivePages.piece(handed, 0) else ""
+%hears:    var is_known = false
+{heard_lines}
+%hears:    if not is_known { return 0 }
+%hears:  }
+  let answer = LivePages.step(
+    page = &live.page,
+%effects:    update = (event, value) { does(&live, event, value, &do) },
+%!effects:    update = (event, value) { does(&live, event, value) },
+    view = (ui) { {view_call} },
+    name = (w, class) { name(&w, class) },
+  )
+  if length(answer.steps) > 0 { apply(steps = address(answer.steps), count = length(answer.steps)) }
+%effects:  ask(&live, &do)
+%field:  tell_value(live)
+  return u32(answer.becomes)
+}
+
+/// Does [event], which came from the picture of a canvas, and has the page follow.
+export positional fn happen(live: &Live, event: {Event}, value: [u8]) {
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%effects:  does(&live, event, value, &do)
+%!effects:  does(&live, event, value)
+  let steps = LivePages.changes(
+    page = &live.page,
+    view = (ui) { {view_call} },
+    name = (w, class) { name(&w, class) },
+  )
+  if length(steps) > 0 { apply(steps = address(steps), count = length(steps)) }
+%effects:  ask(&live, &do)
+%field:  tell_value(live)
+}
+
+%field:positional fn tell_value(live: Live) {
+%field:  let text = stack(Texts.Writer(to = stack([u8; 65536])))
+%field:  {Name}.form_value(model = live.model, to = &text)
+%field:  let all = text.written() else { fault("the value for the form is longer than 65,536 bytes") }
+%field:  value(text = address(all), count = length(all))
+%field:}
+
+%effects:positional fn does(live: &Live, event: {Event}, value: [u8], do: &Effects.Wants({Name}.Event)) {
+%effects:  {Name}.update(model = &live.model, event = event, value = value, do = &do)
+%!effects:positional fn does(live: &Live, event: {Event}, value: [u8]) {
+%live:%!effects:  {Name}.update(model = &live.model, event = event, value = value)
+%says:  {Name}.says(event = event, model = live.model, say = (one) {
+%says:    // The steps for the page are only written behind this.
+%says:    let text = stack(Json.Writer(to = live.page.steps))
+%says:    if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
+%says:    let all = text.written() else ""
+%says:    tell(text = address(all), count = length(all))
+%says:  })
+}
+
+%effects:positional fn ask(live: &Live, do: &Effects.Wants({Name}.Event)) {
+%effects:  if do.short { fault("one update asked for too much at once") }
+%effects:  for n in 0..do.count {
+%effects:    let number = live.page.open.take(&do, n) else { fault("too many answers are on their way") }
+%effects:    let from = do.address_of(n)
+%effects:    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
+%effects:    // The page answers an address that runs a program as one that does not come.
+%effects:    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
+%effects:  }
+%effects:}
+
+positional fn name(w: &Texts.Writer, class: {Name}.Class) {
+  let text = stack(Json.Writer(to = stack([u8; 256])))
+  let _ = Json.write(w = &text, value = class)
+  StyleSheets.class_name(&w, text.written() else "")
+}

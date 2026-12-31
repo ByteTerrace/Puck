@@ -175,6 +175,36 @@ positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
   return s
 }
 
+/// Puts the way to the part [i] into [way], as [Patches.part_at] takes it, and returns how many numbers that are: which
+/// child it is of each part from the outside on.
+export positional fn way_of(
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+  way: &[u32; Parts.deepest],
+) -> u32 where N in 1..=Parts.most_nodes, W in 1..=65536 where result <= Parts.deepest {
+  // From the inside on, and then turned around.
+  var many: u32 in 0..=Parts.deepest = 0
+  var at: u32 in 0..N = i
+  while at != 0 and many < Parts.deepest bound Parts.deepest {
+    let up: u32 in 0..N = clamp(screen.worn[at].parent)
+    var nth: u32 = 0
+    var k = up + 1
+    while k < at bound Parts.most_nodes {
+      sat(nth += 1)
+      k = max(screen.page.items[k % N].end, k + 1)
+    }
+    way[many] = nth
+    many += 1
+    at = up
+  }
+  for k in 0..many / 2 {
+    let one = way[k]
+    way[k] = way[many - 1 - k]
+    way[many - 1 - k] = one
+  }
+  return many
+}
+
 /// Whether a part shows a text of its own.
 export positional fn has_text(kind: Parts.Kind) -> bool {
   return match kind {

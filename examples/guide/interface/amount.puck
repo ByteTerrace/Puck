@@ -1,6 +1,9 @@
 /// How many of something: a number with a button at each side, as an element for the pages of others.
 ///
-///     <puck-amount label="Tickets" value="2" most="8"></puck-amount>
+///     <puck-amount name="tickets" label="Tickets" value="2" most="8">seats</puck-amount>
+///
+/// In a form it is a field like any other: the form sends its number, and its reset button takes back what was chosen.
+/// What stands between the tags shows behind the number.
 module Amount
 import Parts
 import Styles
@@ -65,6 +68,12 @@ export fn given(model: &Model, attributes: Attributes) {
   model.value = clamp(clamp(model.value, model.least, model.most))
 }
 
+/// What a form sends.
+export fn form_value(model: Model, to: &Texts.Writer) { to.write_number(model.value) }
+export fn hear_reset(model: &Model) {
+  if let first = model.given { model.value = clamp(max(min(first, model.most), model.least)) }
+}
+
 export fn update(model: &Model, event: Event, value: [u8]) {
   match event {
     less { if model.value > model.least { model.value -= 1 } }
@@ -82,6 +91,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 8, 256), model: Model) {
   ui.controls(.amount, model.label.shown(), () {
     ui.press_button(.step, "\u{2212}", .less, Parts.Press(is_disabled = model.value <= model.least, label = "Less"))
     ui.status(.number, number.shortened())
+    ui.slot("", () { })
     ui.press_button(.step, "+", .more, Parts.Press(is_disabled = model.value >= model.most, label = "More"))
   })
 }

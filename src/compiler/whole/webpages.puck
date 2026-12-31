@@ -27,7 +27,7 @@ const own_files: [[u8]] = [
   "/card.js",
 ]
 // The program of what stands around the world, and the interface that it shows.
-const panel_files: [[u8]] = ["/panel/panel_live.puck", "/panel/panel.puck"]
+const panel_files: [[u8]] = ["/panel/panel_live.puck", "/panel/panel_steps.puck", "/panel/panel.puck"]
 // What a host needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
 // table, and the file that brings edits.
 // The rest is of the machine that made it.

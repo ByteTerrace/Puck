@@ -22,6 +22,7 @@ export enum Act: u32 {
   /// To something that [Effects] asked for: its number, and 1 if it went well, are the way.
   answer = 9
   hear = 10                    /// What the page says to the program by name, which the caller has done already.
+  draw = 11                    /// A picture is wanted, for a program that draws. The way leads to what has the focus.
 }
 
 /// What the page hands over, at the front of all: a [Told.value] is the text of a field, the value of what was chosen,
@@ -86,7 +87,7 @@ export fn step(
       Patches.write_whole(to = &to, ui = &page.trees[is], name = name)
       return Answer(.steps, all_of(&to))
     }
-    given, hear { }
+    given, hear, draw { }
     answer {
       let event = page.open.answer(told.way[0], told.way[1] == 1) else { return Answer() }
       update(event = event, value = value)
@@ -111,12 +112,23 @@ export fn step(
       update(event = event, value = value)
     }
   }
+  return Answer(.steps, changes(page = &page, view = view, name = name))
+}
+
+/// Makes the tree once more, and returns the steps to it from the one that is on the page.
+export fn changes(
+  page: &Page(C, E, N, B),
+  view: fn(ui: &Parts.Ui(C, E, N, B)),
+  name: fn(w: &Texts.Writer, class: C),
+) -> [u8] where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let is = page.shows
   let next: u32 in 0..2 = 1 - is
+  let to = stack(Texts.Writer(to = page.steps))
   page.trees[next].clear()
   view(ui = &page.trees[next])
   Patches.write(to = &to, before = &page.trees[is], after = &page.trees[next], has_moved = &page.has_moved, name = name)
   page.shows = next
-  return Answer(.steps, all_of(&to))
+  return all_of(&to)
 }
 
 // The page would show something else than the model from here on if some were left out.

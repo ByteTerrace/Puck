@@ -104,9 +104,9 @@ export positional fn answer(open: &Open(E), number: u32, is_good: bool) -> E? wh
 /// What an interface waits for where no page answers: in a world and on a canvas. The time is the caller's, in
 /// milliseconds, so that a world that counts its ticks does the same again.
 export struct Later {
-  open: Open(E)
+  /// Nothing waits where there is none.
+  events: [E?; most_open]
   due: [i64; most_open]
-  is_good: [bool; most_open]
 } where E in zeroed
 
 /// Takes all that was asked for. No text comes from an address there, so that fails at once. Returns `false` if some
@@ -114,8 +114,8 @@ export struct Later {
 export positional fn take_all(later: &Later(E), do: &Wants(E), now: i64) -> bool extra where E in zeroed {
   var fits = not do.short
   for n in 0..do.count {
-    let at = later.open.take(&do, n) else { fits = false break }
-    later.is_good[at] = do.all[n].bytes == 0
+    let at = first_position(for it in later.events where it == none) else { fits = false break }
+    later.events[at] = if do.all[n].bytes == 0 then do.comes[n] else do.fails[n]
     later.due[at] = sat(now + do.all[n].milliseconds)
   }
   do.count = 0
@@ -127,17 +127,20 @@ export positional fn take_all(later: &Later(E), do: &Wants(E), now: i64) -> bool
 export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
   var found: u32? = none
   for at in 0..most_open {
-    if not later.open.waits[at] or later.due[at] > now { continue }
+    if later.events[at] == none or later.due[at] > now { continue }
     if let f = found { if f < most_open { if later.due[f] <= later.due[at] { continue } } }
     found = at
   }
   let at = found else { return none }
-  return later.open.answer(at, at < most_open and later.is_good[at])
+  if at >= most_open { return none }
+  let event = later.events[at] else { return none }
+  later.events[at] = none
+  return event
 }
 
 /// Whether an answer is still to come.
 export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
-  for one in later.open.waits { if one { return true } }
+  for one in later.events { if one != none { return true } }
   return false
 }
 
