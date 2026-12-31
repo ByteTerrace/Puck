@@ -169,7 +169,7 @@ export positional fn piece(all: [u8], nth: u32) -> [u8]? {
 }
 positional fn length_of(all: [u8]) -> u64? {
   let four = all[0..4] else { return none }
-  return u64(four[0]) | (u64(four[1]) << 8) | (u64(four[2]) << 16) | (u64(four[3]) << 24)
+  return load(u32, four)
 }
 
 example {

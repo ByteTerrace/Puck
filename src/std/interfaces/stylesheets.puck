@@ -173,14 +173,14 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if sheet.is_part {
     // The surrounding page determines the font, unless the theme sets one.
     w.write(";\n  font-size: 1rem;\n  line-height: ")
-    decimal(&w, Styles.text_line)
+    Texts.write_fixed64(w = &w, value = Styles.text_line)
     if sheet.theme.text_font != "" {
       w.write(";\n  font-family: ")
       w.write(sheet.theme.text_font)
     }
   } else {
     w.write(";\n  font: 1rem / ")
-    decimal(&w, Styles.text_line)
+    Texts.write_fixed64(w = &w, value = Styles.text_line)
     w.write(" ")
     w.write(font_of(sheet.theme, .text))
   }
@@ -255,20 +255,15 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
 
 // ---- One class
 
-positional fn decimal(w: &Texts.Writer, n: fixed64) {
-  let room = stack([u8; Texts.longest_number])
-  w.write(Texts.decimal_fixed64(n, &room))
-}
-
 positional fn length_of(w: &Texts.Writer, of: Styles.Length) {
   match of {
     auto { w.write("auto") }
-    px(n) { decimal(&w, n) if n != 0 { w.write("px") } }
-    rem(n) { decimal(&w, n) if n != 0 { w.write("rem") } }
-    percent(n) { decimal(&w, n) w.write("%") }
+    px(n) { Texts.write_fixed64(w = &w, value = n) if n != 0 { w.write("px") } }
+    rem(n) { Texts.write_fixed64(w = &w, value = n) if n != 0 { w.write("rem") } }
+    percent(n) { Texts.write_fixed64(w = &w, value = n) w.write("%") }
     least { w.write("min-content") }
     most { w.write("max-content") }
-    window(n) { decimal(&w, n) w.write("dvh") }
+    window(n) { Texts.write_fixed64(w = &w, value = n) w.write("dvh") }
   }
 }
 
@@ -280,8 +275,8 @@ positional fn track(w: &Texts.Writer, of: Styles.Track) {
     percent(n) { length_of(&w, .percent(n)) }
     least { w.write("min-content") }
     most { w.write("max-content") }
-    part(n) { decimal(&w, n) w.write("fr") }
-    share(n) { w.write("minmax(0, ") decimal(&w, n) w.write("fr)") }
+    part(n) { Texts.write_fixed64(w = &w, value = n) w.write("fr") }
+    share(n) { w.write("minmax(0, ") Texts.write_fixed64(w = &w, value = n) w.write("fr)") }
   }
 }
 
@@ -392,7 +387,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     says_text(&w, 1, if s.flow == .layers then "place-items" else "align-items", align_name(s.align))
   }
   if s.gap != .px(0) { says(&w, 1, "gap", () { length_of(&w, s.gap) }) }
-  if s.grows != 0 { says(&w, 1, "flex-grow", () { decimal(&w, s.grows) }) }
+  if s.grows != 0 { says(&w, 1, "flex-grow", () { Texts.write_fixed64(w = &w, value = s.grows) }) }
   if s.is_rigid { says_text(&w, 1, "flex-shrink", "0") }
   if let down = s.own_down {
     says_text(&w, 1, "align-self", align_name(down))
@@ -416,7 +411,12 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     scrolled { says_text(&w, 1, "overflow", "hidden auto") }
   }
   if s.border_width != 0 {
-    says(&w, 1, "border", () { decimal(&w, s.border_width) w.write("px solid ") paint(&w, s.border, is_part) })
+    says(
+      &w,
+      1,
+      "border",
+      () { Texts.write_fixed64(w = &w, value = s.border_width) w.write("px solid ") paint(&w, s.border, is_part) },
+    )
   }
   if s.round != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.round) }) }
   if s.background != .clear { says(&w, 1, "background-color", () { paint(&w, s.background, is_part) }) }
@@ -425,8 +425,8 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if let face = s.face { says_text(&w, 1, "font-family", font_of(sheet.theme, face)) }
   if let size = s.size { says(&w, 1, "font-size", () { length_of(&w, size) }) }
   if let weight = s.weight { says(&w, 1, "font-weight", () { w.write_number(u16(weight)) }) }
-  if let line = s.line { says(&w, 1, "line-height", () { decimal(&w, line) }) }
-  if let by = s.tracking { says(&w, 1, "letter-spacing", () { decimal(&w, by) w.write("em") }) }
+  if let line = s.line { says(&w, 1, "line-height", () { Texts.write_fixed64(w = &w, value = line) }) }
+  if let by = s.tracking { says(&w, 1, "letter-spacing", () { Texts.write_fixed64(w = &w, value = by) w.write("em") }) }
   if let lean = s.lean {
     says_text(&w, 1, "text-align", match lean { start { "start" } center { "center" } end { "end" } })
   }
@@ -517,8 +517,15 @@ positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool
   if let s = l.shadow { says_text(&w, deep, "box-shadow", shadow_name(s)) }
   if let c = l.color { says(&w, deep, "color", () { paint(&w, c, is_part) }) }
   if let is_so = l.underlined { says_text(&w, deep, "text-decoration", if is_so then "underline" else "none") }
-  if let o = l.opacity { says(&w, deep, "opacity", () { decimal(&w, o) }) }
-  if let by = l.lift { says(&w, deep, "translate", () { w.write("0 ") decimal(&w, -by) if by != 0 { w.write("px") } }) }
+  if let o = l.opacity { says(&w, deep, "opacity", () { Texts.write_fixed64(w = &w, value = o) }) }
+  if let by = l.lift {
+    says(
+      &w,
+      deep,
+      "translate",
+      () { w.write("0 ") Texts.write_fixed64(w = &w, value = -by) if by != 0 { w.write("px") } },
+    )
+  }
 }
 
 positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, is_part: bool) {

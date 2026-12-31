@@ -250,11 +250,7 @@ positional fn begin(w: &Texts.Writer) -> u64 {
 }
 positional fn finish(w: &Texts.Writer, at: u64) {
   let head = &w.to[at..][0..4] else { return }
-  var rest = sat(sat(w.used - at) - 4)
-  for i in 0..4 {
-    head[i] = u8(rest % 256)
-    rest = rest / 256
-  }
+  store(u32, head, sat(sat(w.used - at) - 4))
 }
 
 // Writes the steps for the differences of a part itself, after the steps along [way] that lead to it.
