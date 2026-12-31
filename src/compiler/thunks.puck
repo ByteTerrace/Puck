@@ -234,8 +234,9 @@ const cpuid_extended_features: u64 = 0x80000001
 const keeps_states: u64 = 1 << 18
 const required_states: u64 = 0x07
 const states: u64 = 0xE7
-// `EFI_UNSUPPORTED` (UEFI 2.11 appendix D).
+// `EFI_UNSUPPORTED` and the error bit of `EFI_STATUS` (UEFI 2.11 appendix D).
 const unsupported: u64 = 0x8000000000000003
+const efi_error_bit: u64 = 1 << 63
 const r9: u8 = 9
 const r10: u8 = 10
 // Offsets in `EFI_SYSTEM_TABLE` (UEFI 2.11 §4.3.1) and `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL` (§12.4).
@@ -439,6 +440,14 @@ export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.S
     n.move(Notes.register(rdi), Notes.Spot(disp = words_at, at = .address, register = rsp), 0, false)
     n.call(entry)
     extend(&e, rax, .u32)
+    // A nonzero exit code is an error to the firmware, which has bit 63 set (UEFI 2.11 appendix D).
+    let zero_exit = n.new_label()
+    n.load(r8, 0)
+    named(&e, "cmp", 4, 2, rax, r8)
+    n.jump_if_so(.equal, zero_exit)
+    n.load(r8, efi_error_bit)
+    named(&e, "or", 8, 2, rax, r8)
+    n.bind(zero_exit, 0)
     n.move(Notes.slot(rsp, kept_at + 16, 1), Notes.register(rax), 0, false)
     load_control(&e, "ldmxcsr", control_at)
     // The upper halves go before their state does.
@@ -847,6 +856,14 @@ example {
   ok.entry_called and not ok.used_vex_early and not ok.bad_align and ok.returned == 0 and ok.console_len == 0
   (ok.entry_cr4 & keeps_states) == keeps_states and (ok.entry_xcr0 & required_states) == required_states
   ok.cr4 == 0x668 and ok.xcr0 == 1
+
+  // Nonzero exit codes from `entry` have bit 63 set so the firmware treats them as UEFI errors.
+  let one_wrong = stack(Simulated(entry_result = 1))
+  sim_run(decoded, &one_wrong)
+  one_wrong.entry_called and one_wrong.returned == (efi_error_bit | 1)
+  let many_wrong = stack(Simulated(entry_result = 16))
+  sim_run(decoded, &many_wrong)
+  many_wrong.entry_called and many_wrong.returned == (efi_error_bit | 16)
 
   // SandyBridge (has AVX and XSAVE, lacks FMA, BMI1, AVX2, BMI2, ADX, LZCNT): refused, names FMA, no AVX.
   let sandy = stack(Simulated(

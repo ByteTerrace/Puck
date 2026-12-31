@@ -49,7 +49,9 @@ An image whose signature or hash is not in the firmware's `db` is not started on
 ## 3. The entry
 
 The firmware calls with the handle of the image and the address of the system table. The program's `entry(start)` gets
-the address of these two words, and what it returns goes back to the firmware as the status (UEFI §4.1.1).
+the address of these two words. A `0` that it returns goes back to the firmware as `EFI_SUCCESS`; any nonzero `u32`
+code goes back with bit 63 set (`0x8000000000000000 | code`), so the firmware treats it as an `EFI_ERROR` (UEFI
+§4.1.1, Appendix D).
 
 `foreign c` is the convention of the firmware in such a program ([thunks](abi.md#2-foreign-thunks)).
 
