@@ -2,8 +2,10 @@
 /// and for the memory being there. Prefer [Views] or [Texts] when lengths are available. Counts are in bytes. Each
 /// takes time by its count and nothing waits. A loop that exceeds 2^32 - 1 turns ([Views.most]) faults, with what came
 /// before it already written: [copy] goes by 16 bytes and takes up to 64 GiB, [fill] goes by 32 and takes up to 128
-/// GiB, [equals] goes by eight and takes less than 32 GiB, and [c_string_length] goes by one and takes less than 4 GiB.
+/// GiB, [equals] goes by the longest view and takes any count, and [c_string_length] goes by one and takes less than 4
+/// GiB.
 raw module Bytes
+import Views
 
 const most: u32 = greatest(u32)
 // Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
@@ -92,9 +94,27 @@ property(n: u32 in 0..=longest_tried) {
 
 /// Returns `true` if the [count] bytes at [a] match those at [b].
 export fn equals(a: ptr, b: ptr, count: u64) -> bool {
-  let words = count / word
-  for i in 0..words bound most { if load(u64, a + i * word) != load(u64, b + i * word) { return false } }
-  for i in words * word..count bound word { if load(u8, a + i) != load(u8, b + i) { return false } }
+  // The first word ahead of all else, and up to two words as two loads from each, which may lie over each other. So a
+  // short row, and one that differs at its start, is done without the way through views.
+  if count >= word {
+    if load(u64, a) != load(u64, b) { return false }
+    if count <= 2 * word { return load(u64, a + (count - word)) == load(u64, b + (count - word)) }
+    return long_equals(a = a, b = b, count = count)
+  }
+  for i in 0..count bound word { if load(u8, a + i) != load(u8, b + i) { return false } }
+  return true
+}
+
+// As much at once as a view holds, compared as two views are.
+fn long_equals(a: ptr, b: ptr, count: u64) -> bool {
+  var at: u64 = 0
+  while at < count bound most {
+    let n = min(count - at, u64(Views.most))
+    let x = view_from_pointer([u8], a + at, n) else { fault("a view holds its most bytes") }
+    let y = view_from_pointer([u8], b + at, n) else { fault("a view holds its most bytes") }
+    if not Views.equals(a = x, b = y) { return false }
+    at += n
+  }
   return true
 }
 
@@ -106,6 +126,26 @@ property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
     store(u8, b + i, 1 << bit)
     equals(a = a, b = b, count = n) == (i >= n)
     store(u8, b + i, 0)
+  }
+}
+
+// Against one byte after the other, of every short length, with the two sides at places of their own in a word, and one
+// byte that differs at each place up to one behind the end.
+property(n: u32 in 0..=70, from: u32 in 0..=8, other: u32 in 0..=8) {
+  let a = stack(80)
+  let b = stack(80)
+  for i in 0..80 {
+    store(u8, a + i, u8(i))
+    store(u8, b + i, 0)
+  }
+  for i in 0..n { store(u8, b + other + i, u8(from + i)) }
+  for wrong in 0..=n {
+    store(u8, b + other + wrong, u8(from + wrong) ^ 1)
+    var same = true
+    for i in 0..n { if load(u8, a + from + i) != load(u8, b + other + i) { same = false } }
+    equals(a = a + from, b = b + other, count = n) == same
+    same == (wrong == n)
+    store(u8, b + other + wrong, u8(from + wrong))
   }
 }
 
