@@ -1,0 +1,440 @@
+/// Sound in space: things that sound as they go, and whoever listens. The original has this in `s_3d.c`.
+///
+/// How loud a thing is hangs on how far away it is, its side on where it is, and its pitch on how fast the two come
+/// together. Where many things make the same sound, only the loudest of them do.
+module Emitters
+import Banks
+import Frames
+import Instruments
+import Mixers
+import Singles
+
+/// So many things may sound at a time.
+export const most: u32 = 512
+const listeners_most: u32 = 4
+const groups_most: u32 = 64
+const starts_most: u32 = 32
+const no_note: u32 = Instruments.no_note
+
+/// What is true of a thing that sounds.
+export const goes_on: u32 = 0x1               // Only the loudest of its group are heard.
+export const begins_again: u32 = 0x2
+export const rests_when_far: u32 = 0x4
+export const has_doppler: u32 = 0x8
+const is_active: u32 = 0x10000
+const must_start: u32 = 0x20000
+const must_end: u32 = 0x40000
+const rests: u32 = 0x80000
+const rises: u32 = 0x100000
+
+export struct Emitter {
+  next: u32 = most
+  before: u32 = most
+  flags: u32 = 0
+  at: Frames.Point
+  goes: Frames.Point
+  reach: Singles.Single = Singles.zero
+  loudest: Singles.Single = Singles.zero
+  softest: Singles.Single = Singles.zero
+  bow: Singles.Single = Singles.zero          // How little it loses near to it.
+  sound: u32 = no_note
+  group: u32 = 0
+  effect: u32 = 0
+  tries: u32 = 0
+  rise: Singles.Single = Singles.zero
+}
+export struct Listener without == {
+  name: u32 = 0
+  hears_doppler: bool = false
+  at: Frames.Point
+  goes: Frames.Point
+  turn: [Singles.Single; 9]                   // Three rows of three numbers.
+  shift: Frames.Point
+  front: Singles.Single
+  back: Singles.Single
+  speed: Singles.Single                       // How far sound gets in a second.
+  loud: Singles.Single
+}
+/// How something is heard.
+export struct Heard {
+  loud: Singles.Single = Singles.zero
+  side: Singles.Single = Singles.zero
+  up: Singles.Single = Singles.zero
+  depth: Singles.Single = Singles.zero
+  pitch: Singles.Single = Singles.zero
+}
+struct Start { next: u32 = starts_most emitter: u32 = 0 heard: Heard = Heard() }
+struct Running { next: u32 = most emitter: u32 = 0 loud: Singles.Single = Singles.zero }
+struct Group { id: u32 = 0 starts: u32 = starts_most running: u32 = most }
+
+export struct Space without == {
+  emitters: [Emitter; most]
+  first: u32 = most
+  listeners: [Listener; listeners_most]       // The one that came last stands first.
+  count: u32 in 0..=listeners_most = 0
+}
+
+const zero = Singles.zero
+const one = Singles.one
+const half_way: Singles.Single = Singles.of("64")
+const all_way: Singles.Single = Singles.of("127")
+const usual_pitch: Singles.Single = Singles.of("8192")
+const a_little: Singles.Single = Singles.of("0.08")
+const a_bit: Singles.Single = Singles.of("0.15")
+const rise_step: Singles.Single = Singles.of("0.3")
+const frame_time: Singles.Single = one.over(Singles.of("60"))
+
+export positional fn begin(s: &Space) {
+  s.first = most
+  s.count = 0
+}
+
+// ---- Who listens
+
+positional fn part_of(loud: u32) -> Singles.Single { return Singles.packed(0, 0, loud & 0xFF).over(all_way) }
+/// Where a listener is, how fast it goes, and which way it looks. Up is down here, as the library has it.
+export struct Ear {
+  at: Frames.Point
+  goes: Frames.Point
+  ahead: Frames.Point
+  up: Frames.Point
+  loud: u32
+}
+positional fn aim(l: &Listener, e: Ear) {
+  l.at = e.at
+  l.goes = e.goes
+  l.loud = part_of(e.loud)
+  let up = Frames.Point(x = e.up.x.negated(), y = e.up.y.negated(), z = e.up.z.negated())
+  let right = Frames.cross(up, e.ahead)
+  // The columns of what is turned back are the right, the up and the ahead.
+  let a = right.x
+  let b = up.x
+  let c = e.ahead.x
+  let d = right.y
+  let f = up.y
+  let g = e.ahead.y
+  let h = right.z
+  let i = up.z
+  let j = e.ahead.z
+  let c0 = f.times(j).minus(i.times(g))
+  let c1 = d.times(j).minus(h.times(g)).negated()
+  let c2 = d.times(i).minus(h.times(f))
+  let by = one.over(a.times(c0).plus(b.times(c1)).plus(c.times(c2)))
+  let less = by.negated()
+  l.turn[0] = by.times(c0)
+  l.turn[3] = by.times(c1)
+  l.turn[6] = by.times(c2)
+  l.turn[1] = less.times(b.times(j).minus(i.times(c)))
+  l.turn[4] = by.times(a.times(j).minus(h.times(c)))
+  l.turn[7] = less.times(a.times(i).minus(h.times(b)))
+  l.turn[2] = by.times(b.times(g).minus(f.times(c)))
+  l.turn[5] = less.times(a.times(g).minus(d.times(c)))
+  l.turn[8] = by.times(a.times(f).minus(d.times(b)))
+  l.shift = Frames.Point(x = back_of(l, e.at, 0), y = back_of(l, e.at, 3), z = back_of(l, e.at, 6))
+}
+positional fn back_of(l: Listener, at: Frames.Point, row: u32 in 0..=6) -> Singles.Single {
+  return at.x.negated().times(l.turn[row]).minus(at.y.times(l.turn[row + 1])).minus(at.z.times(l.turn[row + 2]))
+}
+positional fn seen_from(l: Listener, at: Frames.Point) -> Frames.Point {
+  return Frames.Point(x = seen(l, at, 0, l.shift.x), y = seen(l, at, 3, l.shift.y), z = seen(l, at, 6, l.shift.z))
+}
+positional fn seen(l: Listener, at: Frames.Point, row: u32 in 0..=6, shift: Singles.Single) -> Singles.Single {
+  return Frames.dot3(l.turn[row], at.x, l.turn[row + 1], at.y, l.turn[row + 2], at.z).plus(shift)
+}
+
+/// Has somebody listen, who goes by a name. [front] and [back] are how far away something is quite in front or behind.
+export positional fn listen(
+  s: &Space,
+  name: u32,
+  e: Ear,
+  front: Singles.Single,
+  back: Singles.Single,
+  speed: Singles.Single,
+  hears_doppler: bool,
+) {
+  if s.count < listeners_most { s.count += 1 }
+  for i in 1..s.count { s.listeners[s.count - i] = s.listeners[s.count - i - 1] }
+  let l = &s.listeners[0]
+  l.name = name
+  l.front = front
+  l.back = back
+  l.speed = speed
+  l.hears_doppler = hears_doppler
+  aim(&l, e)
+}
+export positional fn move_listener(s: &Space, name: u32, e: Ear) {
+  for i in 0..s.count { if s.listeners[i].name == name { aim(&s.listeners[i], e) } }
+}
+export positional fn stop_listening(s: &Space, name: u32) {
+  for i in 0..s.count {
+    if s.listeners[i].name != name { continue }
+    for k in i + 1..s.count { s.listeners[k - 1] = s.listeners[k] }
+    s.count = s.count - 1
+    return
+  }
+}
+
+// ---- What sounds
+
+// How something is heard now. Where nobody is near enough, its side and its depth stay as they were.
+positional fn hear(s: Space, m: Emitter, h: &Heard) {
+  h.loud = zero
+  h.pitch = one
+  for i in 0..s.count { hear_by(s.listeners[i], m, &h) }
+}
+positional fn hear_by(l: Listener, m: Emitter, h: &Heard) {
+  let far = Frames.length_of(Frames.difference(m.at, l.at))
+  if not m.reach.at_least(far) { return }
+  let part = far.over(m.reach)
+  let less = one.minus(m.bow).times(part).plus(m.bow.times(part).times(part))
+  h.loud = h.loud.plus(l.loud.times(m.softest.plus(m.loudest.minus(m.softest).times(one.minus(less)))))
+  if m.flags & rests != 0 { return }
+  if m.flags & has_doppler != 0 or l.hears_doppler {
+    let speed = Frames.length_of(Frames.difference(l.goes, m.goes))
+    if speed.above(zero) {
+      let next = Frames.length_of(Frames.difference(
+        Frames.reached(m.at, frame_time, m.goes),
+        Frames.reached(l.at, frame_time, l.goes),
+      ))
+      h.pitch = l.speed.over(if next.less(far) then l.speed.minus(speed) else l.speed.plus(speed))
+    }
+  }
+  var p = seen_from(l, m.at)
+  if p.z.at_least(zero) {
+    h.depth = if p.z.less(l.front) then p.z.over(l.front) else one
+  } else {
+    h.depth = if l.back.negated().less(p.z) then p.z.over(l.back) else one.negated()
+  }
+  if not p.x.same(zero) or not p.y.same(zero) or not p.z.same(zero) { p = Frames.unit(p) }
+  h.side = p.x
+  h.up = p.y
+}
+positional fn step_of(x: Singles.Single) -> u32 in 0..=127 { return min(wrap(u32(x.cut())) & 0xFF, 127) }
+positional fn tell(band: &Instruments.Band, m: Emitter, h: Heard) {
+  let loud = if m.flags & rises != 0 then m.rise.times(h.loud) else h.loud
+  Instruments.set_loud(&band, m.sound, step_of(loud.times(all_way)))
+  Instruments.set_side(&band, m.sound, step_of(h.side.plus(one).times(half_way)))
+  Instruments.set_back(&band, m.sound, step_of(one.minus(h.depth).times(half_way)))
+  Instruments.set_doppler(&band, m.sound, min(wrap(u32(h.pitch.times(usual_pitch).cut())), 0x3FFF))
+}
+
+/// What is to sound: how far it is heard, how loud it is there and near by, and which others it goes with.
+export struct Order {
+  at: Frames.Point
+  goes: Frames.Point
+  reach: Singles.Single
+  bow: Singles.Single
+  flags: u32
+  effect: u32
+  group: u32
+  loudest: u32
+  softest: u32
+}
+/// The group of all things that make the same sound, unless they are to have another.
+export positional fn group_of(effect: u32) -> u32 { return effect | 0x80000000 }
+positional fn made(o: Order) -> Emitter {
+  return Emitter(
+    flags = o.flags,
+    at = o.at,
+    goes = o.goes,
+    reach = o.reach,
+    loudest = part_of(o.loudest),
+    softest = part_of(o.softest),
+    bow = o.bow,
+    group = o.group,
+    effect = o.effect,
+  )
+}
+/// Has something sound at a place once, and gives the number of the sound.
+export positional fn sound_once(
+  s: Space,
+  band: &Instruments.Band,
+  bank: Banks.Bank,
+  board: &Mixers.Board,
+  o: Order,
+) -> u32 {
+  var m = made(o)
+  let h = stack(Heard())
+  hear(s, m, &h)
+  if h.loud.same(zero) { return no_note }
+  m.sound = Instruments.start_effect(&band, bank, &board, o.effect, 127, 64)
+  if m.sound != no_note { tell(&band, m, h) }
+  return m.sound
+}
+/// Has the thing [n] sound from now on. Which of the [most] places it takes is for whoever asks to keep.
+export positional fn add(s: &Space, n: u32 in 0..most, o: Order) {
+  s.emitters[n] = made(o)
+  let m = &s.emitters[n]
+  m.flags = m.flags | is_active | must_start
+  m.next = s.first
+  if let a = &s.emitters[s.first] { a.before = n }
+  s.first = n
+}
+export positional fn is_there(s: Space, n: u32 in 0..most) -> bool { return s.emitters[n].flags & is_active != 0 }
+export positional fn sound_of(s: Space, n: u32 in 0..most) -> u32 {
+  return if is_there(s, n) then s.emitters[n].sound else no_note
+}
+/// Moves it. [loudest] is how loud it is near by.
+export positional fn move(s: &Space, n: u32 in 0..most, at: Frames.Point, goes: Frames.Point, loudest: u32) {
+  let m = &s.emitters[n]
+  m.at = at
+  m.goes = goes
+  m.loudest = part_of(loudest)
+  if m.softest.above(m.loudest) { m.softest = m.loudest }
+}
+/// Ends it.
+export positional fn remove(s: &Space, band: &Instruments.Band, n: u32 in 0..most) {
+  let own = s.emitters[n]
+  if let a = &s.emitters[own.next] { a.before = own.before }
+  if let b = &s.emitters[own.before] { b.next = own.next } else { s.first = own.next }
+  s.emitters[n].flags = own.flags & 0xFFFF
+  if own.sound != no_note { Instruments.let_go(&band, own.sound) }
+}
+export positional fn remove_all(s: &Space, band: &Instruments.Band) {
+  while s.first < most bound most { remove(&s, &band, s.first) }
+}
+
+// ---- Each time the mixer is asked for more
+
+struct Lists {
+  groups: [Group; groups_most]
+  group_count: u32 in 0..=groups_most = 0
+  starts: [Start; starts_most]
+  start_count: u32 in 0..=starts_most = 0
+  running: [Running; most]
+  running_count: u32 in 0..=most = 0
+}
+positional fn group_in(l: &Lists, id: u32) -> u32 in 0..groups_most {
+  for i in 0..l.group_count { if l.groups[i].id == id { return i } }
+  let n = min(l.group_count, groups_most - 1)
+  l.groups[n] = Group(id = id)
+  l.group_count = n + 1
+  return n
+}
+// The softest first.
+positional fn note_running(l: &Lists, n: u32, m: Emitter, loud: Singles.Single) {
+  let g = group_in(&l, m.group)
+  let own = l.running_count
+  if own >= most { return }
+  l.running_count = own + 1
+  var last: u32 = most
+  var at = l.groups[g].running
+  while at < most bound most {
+    let r = l.running[at]
+    if r.loud.above(loud) { break }
+    last = at
+    at = r.next
+  }
+  l.running[own] = Running(next = at, emitter = n, loud = loud)
+  if let r = &l.running[last] { r.next = own } else { l.groups[g].running = own }
+}
+positional fn note_start(l: &Lists, n: u32, m: Emitter, h: Heard) -> bool {
+  let is_new_one = is_new(l, m.group)
+  if is_new_one and l.group_count == starts_most { return false }
+  let g = group_in(&l, m.group)
+  if l.start_count >= starts_most { return false }
+  let own = l.start_count
+  l.start_count += 1
+  l.starts[own] = Start(next = l.groups[g].starts, emitter = n, heard = h)
+  if let first = &l.starts[l.groups[g].starts] {
+    // Behind the first one that is softer, or at the end. So the order is only about right, as in the original.
+    var at = l.groups[g].starts
+    while at < starts_most bound starts_most {
+      let r = l.starts[at]
+      if r.next >= starts_most or r.heard.loud.less(h.loud) { break }
+      at = r.next
+    }
+    if at < starts_most {
+      l.starts[own].next = l.starts[at].next
+      l.starts[at].next = own
+    }
+  } else {
+    l.groups[g].starts = own
+  }
+  return true
+}
+positional fn is_new(l: Lists, id: u32) -> bool {
+  for i in 0..l.group_count { if l.groups[i].id == id { return false } }
+  return true
+}
+
+/// Has all that sounds be heard as it is now.
+export positional fn advance(s: &Space, band: &Instruments.Band, bank: Banks.Bank, board: &Mixers.Board) {
+  let l = stack(Lists)
+  let h = stack(Heard())
+  var n = s.first
+  while n < most bound most {
+    let m = &s.emitters[n]
+    let own = n
+    n = m.next
+    if m.flags & must_end != 0 {
+      remove(&s, &band, own)
+      continue
+    }
+    if m.flags & (must_start | goes_on) != 0 { hear(s, m, &h) }
+    if m.flags & rests != 0 {
+      if not h.loud.same(zero) { m.flags = (m.flags & ~rests) | must_start }
+      continue
+    }
+    if m.flags & must_start != 0 {
+      if h.loud.same(zero) and m.flags & rests_when_far != 0 {
+        m.flags = (m.flags & ~must_start) | rests
+      } else if m.flags & goes_on != 0 {
+        if note_start(&l, own, m, h) { continue }
+      } else {
+        m.sound = Instruments.start_effect(&band, bank, &board, m.effect, 127, 64)
+        if m.sound == no_note {
+          if m.flags & begins_again != 0 { continue }
+          m.flags = (m.flags & ~must_start) | must_end
+        }
+      }
+    } else if Instruments.root_of(band, m.sound) == no_note {
+      m.sound = no_note
+      m.flags = m.flags | (if m.flags & begins_again != 0 then must_start else must_end)
+    }
+    if m.sound != no_note {
+      if m.flags & goes_on != 0 { note_running(&l, own, m, h.loud) }
+      if h.loud.same(zero) and m.flags & rests_when_far != 0 {
+        m.flags = m.flags | rests
+        Instruments.let_go(&band, m.sound)
+        m.sound = no_note
+      } else {
+        tell(&band, m, h)
+      }
+    }
+    if m.flags & rises != 0 {
+      m.rise = m.rise.plus(rise_step)
+      if m.rise.at_least(one) { m.flags = m.flags & ~rises }
+    }
+  }
+  // Those that wait begin if they are louder than the softest of their group.
+  for i in 0..l.group_count {
+    var at = l.groups[i].starts
+    while at < starts_most bound starts_most {
+      let r = l.starts[at]
+      at = r.next
+      let m = &s.emitters[r.emitter] else { continue }
+      let softest = l.groups[i].running
+      if softest < most {
+        let more = r.heard.loud.minus(l.running[softest].loud)
+        if more.at_most(a_little) { continue }
+        if more.at_most(a_bit) {
+          m.tries = (m.tries + 1) & 0xFFFF
+          if m.tries < 20 { continue }
+        } else {
+          m.tries = 0
+        }
+      }
+      m.sound = Instruments.start_effect(&band, bank, &board, m.effect, 127, 64)
+      if m.sound == no_note {
+        if m.flags & begins_again == 0 { m.flags = (m.flags & ~must_start) | must_end }
+        continue
+      }
+      m.rise = zero
+      m.flags = m.flags | rises
+      tell(&band, m, r.heard)
+      m.flags = m.flags & ~must_start
+      if softest < most { l.groups[i].running = l.running[softest].next }
+    }
+  }
+}

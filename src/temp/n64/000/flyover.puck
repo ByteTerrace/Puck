@@ -1,0 +1,656 @@
+/// A flight over the ground of [Landscapes], to look at what [Sights] finds. The camera and the tiles that it sees are
+/// worked out in the tick with the numbers of the game. The card then draws each tile as fine as they say, as the
+/// graphics chip of the console did by a command of the game's own: the points between two of the next coarser kind go
+/// over to the middle of those, and a side goes by the coarser tile. With `--text "words=detail"` the colour of a tile
+/// says how fine it is, and its triangles have edges.
+module Flyover
+import Draws
+import Frames
+import Grounds
+import Landscapes
+import Lenses
+import Lights
+import Scenes
+import Sights
+import Singles
+import Squadrons
+import Textures
+import Vectors
+import Waters
+import Waves
+
+// Numbers that the original writes out.
+const n1_75: Singles.Single = Singles.of("1.75")
+const n11: Singles.Single = Singles.of("11")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_004: Singles.Single = Singles.of("0.004")
+const n48: Singles.Single = Singles.of("48")
+const n40: Singles.Single = Singles.of("40")
+const n0_06: Singles.Single = Singles.of("0.06")
+const n4: Singles.Single = Singles.of("4")
+const n0_03: Singles.Single = Singles.of("0.03")
+const n0_32: Singles.Single = Singles.of("0.32")
+const n24: Singles.Single = Singles.of("24")
+const n196: Singles.Single = Singles.of("196")
+const n144: Singles.Single = Singles.of("144")
+const n64: Singles.Single = Singles.of("64")
+const n36: Singles.Single = Singles.of("36")
+const n1_3333334: Singles.Single = Singles.of("1.3333334")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n9: Singles.Single = Singles.of("9")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n10: Singles.Single = Singles.of("10")
+const n1_7777778: Singles.Single = Singles.of("1.7777778")
+
+input words: [u8]
+
+// The most tiles that are drawn.
+const drawn: u32 = 800
+// The points of a tile.
+const points: u32 = 25
+
+export struct Patch {
+  tile: u32 in 0..Grounds.tiles_most = 0
+  column: i32 = 0                           // Its place on the map, which can be outside of it.
+  row: i32 = 0
+  x: i32 = 0                                // Its corner from the middle of the view, in 1/256.
+  z: i32 = 0
+  steps: [u32; 5]
+  parts: [u32; 5]
+  colours: [u32; points]                    // Red in the lowest byte.
+}
+
+// The lamps that can be seen themselves: first those that stand.
+const standing: u32 = 48
+const flying: u32 = 3
+const bulbs: u32 = standing + flying
+
+export state {
+  time: i32 = 0
+  is_ready: bool = false
+  shows_detail: bool = false
+  is_night: bool = false
+  high: Singles.Single
+  ground: Grounds.Map
+  sight: Sights.View
+  night: Lights.Night
+  used: u32 in 0..=drawn = 0
+  patches: [Patch; drawn]
+  middle: fixed64x3 = (0, 0, 0)
+  eye: fixed64x3 = (0, 0, 0)
+  right: fixed64x3 = (1, 0, 0)
+  down: fixed64x3 = (0, 1, 0)
+  ahead: fixed64x3 = (0, 0, 1)
+  ends: fixed64 = 1
+  flight: Squadrons.Flight
+  is_empty: bool = false
+  bulb_at: [fixed64x3; bulbs]
+  bulb_colour: [fixed64x3; bulbs]
+}
+
+const degrees: Singles.Single = Singles.of("50")
+const radius: Singles.Single = Singles.of("22")
+const lean_by: Singles.Single = Singles.of("0.2")
+const many: Singles.Single = Singles.of("65536")
+
+// As a number that the card can take.
+positional fn plain(x: Singles.Single) -> fixed64 { return fixed64(x.times(many).cut()) / 65536 }
+positional fn plain3(x: Singles.Single, y: Singles.Single, z: Singles.Single) -> fixed64x3 {
+  return (plain(x), plain(y), plain(z))
+}
+
+positional fn point(x: [u8], y: [u8], z: [u8]) -> Frames.Point {
+  return Frames.Point(x = Singles.of(x), y = Singles.of(y), z = Singles.of(z))
+}
+
+// Puts up the sun, or the lamps of the night.
+positional fn light_up(
+  n: &Lights.Night,
+  m: Grounds.Map,
+  is_night: bool,
+  at: &[fixed64x3; bulbs],
+  ink: &[fixed64x3; bulbs],
+) {
+  Lights.clear(&n, Lights.nodes_most)
+  n.sun_from = Frames.unit(point("-0.52", "0.64", "0.566"))
+  n.sky = if is_night then point("26", "32", "52") else point("72", "78", "92")
+  n.sun = if is_night then point("34", "42", "70") else point("172", "164", "140")
+  if not is_night { return }
+  let hit = stack(Grounds.Hit)
+  let d = stack(Draws.Draw)
+  Draws.begin_case(&d, 200, 0)
+  for i in 0..standing {
+    let x = Singles.whole(i32(8 + Draws.next(&d) % 80))
+    let z = Singles.whole(i32(8 + Draws.next(&d) % 64))
+    let y = Grounds.height_at(m, x, z, &hit).minus(n1_75)
+    let kind = Draws.next(&d) % 4
+    let l = &n.lamps[i]
+    l.at = Frames.Point(x = x, y = y, z = z).difference(m.origin)
+    l.colour = if kind == 0 then point("90", "150", "255") else point("255", "150", "60")
+    l.wide = n11
+    l.is_box = false
+    at[i] = plain3(x, y, z)
+    ink[i] = plain3(l.colour.x, l.colour.y, l.colour.z) / 256
+    let _ = Lights.stand(&n, m, i, true)
+  }
+  for i in 0..flying {
+    let g = &n.glows[i]
+    g.changes = true
+    g.ends = false
+    g.first = 0
+    g.last = 8
+    g.speed = n0_25
+    for k in 0..16u32 {
+      let much = u8(if k < 4 then 255 - k * 40 else 95 + min(k - 4, 4) * 40)
+      g.colours[k][0] = if i == 1 then much / 4 else much
+      g.colours[k][1] = if i == 1 then much else much / 5
+      g.colours[k][2] = if i == 1 then much / 3 else much / 6
+    }
+    Lights.begin(&g)
+  }
+}
+
+tick {
+  if not is_ready {
+    Landscapes.make(&ground, false)
+    Landscapes.fix_some(&ground)
+    Landscapes.level_border(&ground)
+    Landscapes.begin_at_zero(&ground)
+    Landscapes.turn_over(&ground)
+    shows_detail = words == "detail"
+    is_night = words == "night" or words == "empty night"
+    is_empty = words == "empty" or words == "empty night" or shows_detail
+    Squadrons.begin(&flight)
+    light_up(&night, ground, is_night, &bulb_at, &bulb_colour)
+    is_ready = true
+  }
+  // Round and round over the hills, as high above them as they are on average.
+  let angle = Singles.whole(time).times(n0_004)
+  let x = Waves.cosine(angle).times(radius).plus(n48)
+  let z = Waves.sine(angle).times(radius).plus(n40)
+  // Up is where `y` gets less. The highest of what lies under it and somewhat ahead of it.
+  let hit = stack(Grounds.Hit)
+  var floor = Grounds.height_at(ground, x, z, &hit)
+  for i in 1..5 {
+    let there = angle.plus(Singles.whole(i).times(n0_06))
+    let next_x = Waves.cosine(there).times(radius).plus(n48)
+    let next_z = Waves.sine(there).times(radius).plus(n40)
+    let next = Grounds.height_at(ground, next_x, next_z, &hit)
+    if next.less(floor) { floor = next }
+  }
+  floor = floor.minus(n4)
+  if time == 0 { high = floor }
+  high = high.plus(floor.minus(high).times(n0_03))
+  // It looks where it flies, somewhat down, and leans into the turn.
+  let along = Frames.unit(Frames.Point(x = Waves.sine(angle).negated(), y = n0_32, z = Waves.cosine(angle)))
+  let lean = Frames.Point(x = Waves.cosine(angle).times(lean_by), y = Singles.one, z = Waves.sine(angle).times(lean_by))
+  let side = Frames.unit(Frames.cross(lean, along))
+  let over = Frames.cross(along, side)
+  let frame = stack(Frames.Frame)
+  for i in 0..3 {
+    let p = if i == 0 then side else if i == 1 then over else along
+    frame.m[i] = p.x
+    frame.m[i + 3] = p.y
+    frame.m[i + 6] = p.z
+  }
+  frame.m[9] = x
+  frame.m[10] = high
+  frame.m[11] = z
+  let reach = n24
+  let bands = stack([Singles.zero, n196, n144, n64, n36])
+  let how = stack(Sights.Detail(wide = n1_3333334, reach = reach, bands = bands, apart = Singles.zero))
+  Sights.look(&sight, ground, frame, degrees, how)
+
+  if is_night {
+    for i in 0..flying {
+      // Two on the way ahead, and one that crosses it.
+      let far = angle.plus(n0_32).plus(Singles.whole(i32(i)).times(n0_1))
+      let swing = Waves.sine(angle.times(n9).plus(Singles.whole(i32(i * 2)))).times(n4)
+      let out = radius.plus(swing)
+      let bulb_x = Waves.cosine(far).times(out).plus(n48)
+      let bulb_z = Waves.sine(far).times(out).plus(n40)
+      let bulb_y = Grounds.height_at(ground, bulb_x, bulb_z, &hit).minus(n1_5)
+      Lights.move_to(&night, ground, i, Frames.Point(x = bulb_x, y = bulb_y, z = bulb_z), n10)
+      let _ = Lights.pass(&night, ground, i, Singles.one)
+      let colour = night.glows[i].lamp.colour
+      bulb_at[standing + i] = plain3(bulb_x, bulb_y, bulb_z)
+      bulb_colour[standing + i] = plain3(colour.x, colour.y, colour.z) / 256
+    }
+  }
+
+  if not is_empty {
+    let v = stack(Scenes.View)
+    Frames.inverse(frame, &v.lens.eye)
+    v.lens.degrees = degrees
+    v.lens.near = n0_25
+    v.lens.far = n40
+    v.lens.wide = n1_7777778
+    v.projection = Lenses.projection_of(v.lens)
+    let way = Squadrons.Way(angle = angle, radius = radius, x = n48, z = n40)
+    let from = Frames.Point(x = x, y = high, z = z)
+    Squadrons.advance(&flight, ground, night, is_night, v, from, along, way, high, u32(max(time, 0)))
+  }
+
+  used = 0
+  var n = sight.first
+  while n != Sights.no_tile and used < drawn bound drawn else { } {
+    let t = &sight.tiles[n] else { break }
+    let p = &patches[used]
+    p.column = wrap(sight.column + t.column)
+    p.row = wrap(sight.row + t.row)
+    let on_x = clamp(p.column, 0, i32(Landscapes.wide) - 1)
+    let on_z = clamp(p.row, 0, i32(Landscapes.deep) - 1)
+    p.tile = min(ground.cells[on_z * i32(Landscapes.wide) + on_x] & 0x1FFF, Grounds.tiles_most - 1)
+    p.x = t.x
+    p.z = t.z
+    for i in 0..5 {
+      p.steps[i] = t.steps[i]
+      p.parts[i] = t.parts[i]
+    }
+    if let own = Lights.tile_at(&night, u32(on_x), u32(on_z), Landscapes.wide) {
+      let colours = stack([[u8; 3]; 25])
+      Lights.paint(
+        &night,
+        ground,
+        stack(Waters.Sea),
+        min(own, Lights.tiles_most - 1),
+        0,
+        min(t.steps[0], 2),
+        &colours,
+        &stack([i8; 25]),
+      )
+      for k in 0..25 {
+        p.colours[k] = u32(colours[k][0]) | (u32(colours[k][1]) << 8) | (u32(colours[k][2]) << 16)
+      }
+    }
+    used += 1
+    n = t.behind
+  }
+  middle = plain3(sight.middle.x, sight.middle.y, sight.middle.z)
+  eye = plain3(x, high, z)
+  right = plain3(side.x, side.y, side.z)
+  down = plain3(over.x, over.y, over.z)
+  ahead = plain3(along.x, along.y, along.z)
+  ends = plain(Sights.end_of(reach))
+  time = min(time + 1, 1000000)
+}
+
+const day_haze: float32x3 = (0.42, 0.55, 0.68)
+const night_haze: float32x3 = (0.006, 0.009, 0.022)
+
+// The height of each point of each tile, in units, and its light.
+pass relief: compute(20000) {
+  kernel(i: element_index) -> float32x4 {
+    let n = min(u32(i) / points, drawn - 1)
+    if n >= latest(used) { return (0, 0, 0, 0) }
+    let k = u32(i) % points
+    let c = latest(patches[n].colours[k])
+    let high = float32(latest(ground.tiles[latest(patches[n].tile)].heights[k])) * 0.0625
+    return (high, float32(c & 255) / 255, float32((c >> 8) & 255) / 255, float32((c >> 16) & 255) / 255)
+  }
+}
+
+// The same at the points that a tile is drawn with, on their way to the next coarser kind.
+pass eased: compute(20000) {
+  kernel(i: element_index) -> float32x4 {
+    let n = min(u32(i) / points, drawn - 1)
+    let base = i32(n * points)
+    let own = relief[i]
+    let row = i32(u32(i) % points / 5)
+    let column = i32(u32(i) % points % 5)
+    let kind = latest(patches[n].steps[0])
+    if n >= latest(used) or kind >= 2 { return own }
+    let step = if kind == 0 then 1 else 2
+    if row % step != 0 or column % step != 0 { return own }
+    // Which side it lies on.
+    let place = if column == 0 then 1 else if column == 4 then 2 else if row == 0 then 3 else if row == 4 then 4 else 0
+    let is_coarser = latest(patches[n].steps[place]) > kind
+    let part = float32(latest(patches[n].parts[place])) / 65535
+    let is_odd_row = row / step % 2 != 0
+    let is_odd_column = column / step % 2 != 0
+    if not is_odd_row and not is_odd_column {
+      // The middle of a side of sixteen goes with the coarser neighbour, which is on its way itself.
+      if step != 1 or place == 0 or not is_coarser or (row != 2 and column != 2) { return own }
+      let a = relief[clamp(base + (if row == 2 then column else row * 5), 0, 19999)]
+      let b = relief[clamp(base + (if row == 2 then 20 + column else row * 5 + 4), 0, 19999)]
+      return own + ((a + b) * 0.5 - own) * part
+    }
+    let share = if place != 0 and is_coarser then 1 else part
+    let by = (if is_odd_row then step * 5 else 0) + (if is_odd_column then step else 0)
+    var ends_at: float32x4 = (0, 0, 0, 0)
+    for k in 0..2 {
+      let at = clamp(row * 5 + column + (if k == 0 then -by else by), 0, 24)
+      let r = at / 5
+      let c = at % 5
+      var value = relief[clamp(base + at, 0, 19999)]
+      let is_middle = step == 1 and is_coarser and place != 0 and (r == 2 or c == 2)
+      if is_middle {
+        let is_along = place <= 2
+        let a = relief[clamp(base + (if is_along then c else r * 5), 0, 19999)]
+        let b = relief[clamp(base + (if is_along then 20 + c else r * 5 + 4), 0, 19999)]
+        value = value + ((a + b) * 0.5 - value) * part
+      }
+      ends_at = ends_at + value * 0.5
+    }
+    return own + (ends_at - own) * share
+  }
+}
+
+pass sky: graphics(screen, depth, clear = (0.42, 0.55, 0.68, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let p = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
+    ((p, 0, 1), p)
+  }
+  fragment(at: float32x2) -> color0 {
+    let wide = screen_size.x / screen_size.y
+    let way = shown(ahead) + shown(right) * (at.x * wide * 0.4663) + shown(down) * (at.y * 0.4663)
+    let rise = -way.y / Vectors.magnitude(v = way)
+    let haze = if latest(is_night) then night_haze else day_haze
+    let top: float32x3 = if latest(is_night) then (0.001, 0.001, 0.004) else (0.09, 0.2, 0.42)
+    let c = haze + (top - haze) * smoothstep(0, 0.55, rise)
+    (c, 1)
+  }
+  draw 3
+}
+
+const corners: [i32x2; 6] = [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
+
+pass land: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, on: float32x3, light: float32x3, kind: u32) {
+    let k = min(u32(n), drawn - 1)
+    let kind = min(latest(patches[k].steps[0]), 2)
+    let cells = if kind == 0 then 4 else if kind == 1 then 2 else 1
+    let square = i / 6
+    let corner_at = corners[i % 6]
+    if k >= latest(used) or square >= cells * cells { return ((2, 2, 0, 1), (0, 0, 0), (0, 0, 0), (0, 0, 0), 0) }
+    let step = 4 / cells
+    let column = (square % cells + corner_at.x) * step
+    let row = (square / cells + corner_at.y) * step
+    let e = eased[clamp(i32(k * points) + row * 5 + column, 0, 19999)]
+    let m = latest(middle)
+    let from: float32x3 = (float32(m.x), float32(m.y), float32(m.z))
+    let p: float32x3 = from
+        + (
+          float32(latest(patches[k].x)) / 256 + float32(column) * 0.5,
+          e.x,
+          float32(latest(patches[k].z)) / 256 + float32(row) * 0.5
+        )
+    let d = p - shown(eye)
+    let w = Vectors.dot(a = d, b = shown(ahead))
+    let x = Vectors.dot(a = d, b = shown(right)) / 0.4663 * screen_size.y / screen_size.x
+    let y = Vectors.dot(a = d, b = shown(down)) / 0.4663
+    // The third number is 0 on both edges of a triangle that go along the tile, so all three edges can be found.
+    ((x, y, 0.25, w), p, (float32(corner_at.x), float32(corner_at.y), w), (e.y, e.z, e.w), kind)
+  }
+  fragment(at: float32x3, on: float32x3, light: float32x3, kind: u32) -> color0 {
+    let far = on.z
+    let high = clamp((6.25 - at.y) / 9, 0, 1)
+    let patchy = sin_turns(at.x * 0.31 + sin_turns(at.z * 0.23) * 0.4) * sin_turns(at.z * 0.37 + at.x * 0.11)
+    var c: float32x3 = (0.12, 0.2, 0.05)
+        + ((0.36, 0.27, 0.14) - (0.12, 0.2, 0.05)) * smoothstep(0.25, 0.75, high + patchy * 0.12)
+    let is_told = latest(shows_detail)
+    if is_told {
+      c = if kind == 0 then (0.5, 0.12, 0.05) else if kind == 1 then (0.4, 0.36, 0.05) else (0.06, 0.2, 0.42)
+    }
+    c = c * light * (light * 1.2 + 0.2)
+    if is_told {
+      let edge = min(min(on.x, on.y), min(min(1 - on.x, 1 - on.y), abs(on.x - on.y)))
+      let line = 0.0022 * far * (if kind == 0 then 2 else if kind == 1 then 1 else 0.5)
+      c = c * (0.35 + 0.65 * smoothstep(line * 0.5, line * 1.5, edge))
+    }
+    let end = shown(ends)
+    let haze = if latest(is_night) then night_haze else day_haze
+    (c + (haze - c) * smoothstep(end * 0.45, end, far), 1)
+  }
+  draw 96, instances = 800
+}
+
+// ---- What flies. The kernels work out four corners for each thing that is drawn: those that nothing is seen through
+// first, and from [through] on the others.
+
+const shapes: u32 = Squadrons.shapes_most * 2
+const through: u32 = Squadrons.shapes_most
+const nothing_drawn: u32 = 0xFFFFFFFF
+
+// What is drawn there, with its frame in the high half.
+pass shape: compute(2048) {
+  kernel(i: element_index) -> u32 {
+    let n = min(u32(i), shapes - 1)
+    if latest(is_empty) { return nothing_drawn }
+    if n < through {
+      if n >= latest(flight.solid_count) { return nothing_drawn }
+      return latest(flight.solids[n])
+    }
+    if n - through >= latest(flight.clear_count) { return nothing_drawn }
+    return latest(flight.clears[n - through])
+  }
+}
+
+// Where a corner lies in what the camera sees: to the right, down and ahead.
+pass corner_at: compute(8192) {
+  kernel(i: element_index) -> float32x4 {
+    let word = shape[clamp(i / 4, 0, 2047)]
+    if word == nothing_drawn { return (0, 0, 0, 0) }
+    let own = min(word & 0xFFFF, Scenes.drawn_most - 1)
+    let frame = word >> 16
+    let k = u32(i) % 4
+    let count = latest(flight.picture.drawn[own].count)
+    let from = if count == 1 then 0 else if k < count then k else 2
+    let x = float32(latest(flight.picture.drawn[own].spots[from].at[0])) / 256
+    let y = float32(latest(flight.picture.drawn[own].spots[from].at[1])) / 256
+    let z = float32(latest(flight.picture.drawn[own].spots[from].at[2])) / 256
+    if frame >= Squadrons.views_most { return (x, y, z, 1) }
+    // The places move on between two ticks with the camera, since they are what it sees.
+    let p = latest(flight.places[frame])
+    let right_row = latest(flight.rows[frame * 3])
+    let down_row = latest(flight.rows[frame * 3 + 1])
+    let ahead_row = latest(flight.rows[frame * 3 + 2])
+    var at: float32x3 = (float32(p.x), float32(p.y), float32(p.z))
+    at = at + (float32(right_row.x), float32(right_row.y), float32(right_row.z)) * x
+    at = at + (float32(down_row.x), float32(down_row.y), float32(down_row.z)) * y
+    at = at + (float32(ahead_row.x), float32(ahead_row.y), float32(ahead_row.z)) * z
+    if count == 1 {
+      // A picture around a spot, always toward the camera.
+      let wide = float32(latest(flight.picture.drawn[own].wide)) / 512
+      let high = float32(latest(flight.picture.drawn[own].high)) / 512
+      at = at + (if k == 1 or k == 2 then wide else -wide, if k >= 2 then high else -high, 0)
+    }
+    return (at, 1)
+  }
+}
+
+pass corner_ink: compute(8192) {
+  kernel(i: element_index) -> float32x4 {
+    let word = shape[clamp(i / 4, 0, 2047)]
+    if word == nothing_drawn { return (0, 0, 0, 0) }
+    let own = min(word & 0xFFFF, Scenes.drawn_most - 1)
+    let look = min(latest(flight.picture.drawn[own].look), Scenes.looks_most - 1)
+    let is_picture = latest(flight.picture.looks[look].mixes) & 0x100 != 0
+    let ink = if is_picture then latest(flight.picture.drawn[own].ink)
+        else latest(flight.picture.drawn[own].spots[i % 4].ink)
+    return (float32(ink & 255), float32((ink >> 8) & 255), float32((ink >> 16) & 255), float32(ink >> 24)) / 255
+  }
+}
+
+// The place on its texture, where 1 is once across.
+pass corner_on: compute(8192) {
+  kernel(i: element_index) -> float32x2 {
+    let word = shape[clamp(i / 4, 0, 2047)]
+    if word == nothing_drawn { return (0, 0) }
+    let own = min(word & 0xFFFF, Scenes.drawn_most - 1)
+    let k = u32(i) % 4
+    if latest(flight.picture.drawn[own].count) != 1 {
+      return (
+        float32(latest(flight.picture.drawn[own].spots[k].across)) / 4096,
+        float32(latest(flight.picture.drawn[own].spots[k].down)) / 4096
+      )
+    }
+    let mirrors = latest(flight.picture.drawn[own].mirrors)
+    let x: float32 = if (k == 1 or k == 2) != (mirrors & 1 != 0) then 1 else 0
+    let y: float32 = if (k >= 2) != (mirrors & 2 != 0) then 1 else 0
+    return if mirrors & 4 != 0 then (y, x) else (x, y)
+  }
+}
+
+// Where the texture of each begins, how wide and deep it is, and whether it repeats.
+pass sheet: compute(2048) {
+  kernel(i: element_index) -> u32x4 {
+    let word = shape[i]
+    if word == nothing_drawn { return (0, 1, 1, 0) }
+    let own = min(word & 0xFFFF, Scenes.drawn_most - 1)
+    let look = min(latest(flight.picture.drawn[own].look), Scenes.looks_most - 1)
+    let t = min(latest(flight.picture.looks[look].texture), Textures.textures_most - 1)
+    return (
+      latest(flight.store.textures[t].levels[0].first),
+      clamp(latest(flight.store.textures[t].levels[0].wide), 1, 1024),
+      clamp(latest(flight.store.textures[t].levels[0].deep), 1, 1024),
+      latest(flight.store.textures[t].marks) & 0x200
+    )
+  }
+}
+
+positional fn colour_of(word: u32) -> float32x4 {
+  return (float32(word & 255), float32((word >> 8) & 255), float32((word >> 16) & 255), float32(word >> 24)) / 255
+}
+// The point of a texture beside [at] on a side with so many, and how much of it is seen there.
+positional fn point_of(at: float32, by: i32 in -1..=1, side: u32, repeats: bool) -> u32 {
+  let x = clamp(i32(sat(floor(at))), -1000000, 1000000) + by
+  return if repeats then u32(x & 0x3FFFFFFF) % max(side, 1) else u32(clamp(x, 0, 1023)) % max(side, 1)
+}
+positional fn weight_of(at: float32, by: i32) -> float32 {
+  let part = fract(at)
+  return if by == 0 then 1 - part else part
+}
+positional fn looks_away(a: float32x4, b: float32x4, c: float32x4) -> bool {
+  let from: float32x3 = (a.x, a.y, a.z)
+  let out = Vectors.cross3(a = (b.x, b.y, b.z) - from, b = (c.x, c.y, c.z) - from)
+  return Vectors.dot(a = out, b = from) >= 0
+}
+// Colour is a square root of light here.
+positional fn light_of(texel: float32x4, ink: float32x4) -> float32x3 {
+  let c: float32x3 = (texel.x * ink.x, texel.y * ink.y, texel.z * ink.z)
+  return c * c
+}
+
+const order: [i32; 6] = [0, 1, 2, 0, 2, 3]
+
+pass solids: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, sheet: u32x4, blends: u32) {
+    let own = clamp(n, 0, 1023)
+    let word = shape[own]
+    let k = order[i]
+    let nowhere: float32x4 = (2, 2, 0, 1)
+    if word == nothing_drawn { return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0) }
+    let which = min(word & 0xFFFF, Scenes.drawn_most - 1)
+    if i >= 3 and latest(flight.picture.drawn[which].count) == 3 {
+      return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0)
+    }
+    if not latest(flight.picture.drawn[which].is_two_sided)
+        and looks_away(corner_at[own * 4], corner_at[own * 4 + 1], corner_at[own * 4 + 2]) {
+      return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0)
+    }
+    let p = corner_at[own * 4 + k]
+    let on = corner_on[own * 4 + k]
+    let x = p.x / 0.4663 * screen_size.y / screen_size.x
+    let look = min(latest(flight.picture.drawn[which].look), Scenes.looks_most - 1)
+    (
+      (x, p.y / 0.4663, 0.25, p.z),
+      (on.x, on.y, p.z),
+      corner_ink[own * 4 + k],
+      sheet[own],
+      u32(latest(flight.picture.looks[look].blends))
+    )
+  }
+  fragment(on: float32x3, ink: float32x4, sheet: u32x4, blends: u32) -> color0 {
+    let s = on.x * (float32(sheet.y) - 1)
+    let r = on.y * (float32(sheet.z) - 1)
+    var texel: float32x4 = (0, 0, 0, 0)
+    for n in 0..4 {
+      let at = wrap(sheet.x
+          + point_of(r, n / 2, sheet.z, sheet.w != 0) * sheet.y
+          + point_of(s, n % 2, sheet.y, sheet.w != 0))
+      let c = latest(flight.store.texels[min(at, Textures.texels_most - 1)])
+      texel = texel + colour_of(c) * (weight_of(s, n % 2) * weight_of(r, n / 2))
+    }
+    let c = light_of(texel, ink)
+    let end = shown(ends)
+    let haze = if latest(is_night) then night_haze else day_haze
+    (c + (haze - c) * smoothstep(end * 0.45, end, on.z), 1)
+  }
+  draw 6, instances = 1024
+}
+
+// From far to near, in the order of the game, which lays each over what is there and never adds light.
+pass clears: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, sheet: u32x4) {
+    let own = clamp(n, 0, 1023) + 1024
+    let word = shape[own]
+    let k = order[i]
+    let nowhere: float32x4 = (2, 2, 0, 1)
+    if word == nothing_drawn { return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0)) }
+    let which = min(word & 0xFFFF, Scenes.drawn_most - 1)
+    if i >= 3 and latest(flight.picture.drawn[which].count) == 3 {
+      return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
+    }
+    if not latest(flight.picture.drawn[which].is_two_sided)
+        and looks_away(corner_at[own * 4], corner_at[own * 4 + 1], corner_at[own * 4 + 2]) {
+      return (nowhere, (0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
+    }
+    let p = corner_at[own * 4 + k]
+    let on = corner_on[own * 4 + k]
+    let x = p.x / 0.4663 * screen_size.y / screen_size.x
+    let look = min(latest(flight.picture.drawn[which].look), Scenes.looks_most - 1)
+    // What lies on the ground is drawn a little nearer than it.
+    let near = if latest(flight.picture.looks[look].blends) & 2 != 0 then 0.264 else 0.25
+    ((x, p.y / 0.4663, near, p.z), (on.x, on.y, p.z), corner_ink[own * 4 + k], sheet[own])
+  }
+  fragment(on: float32x3, ink: float32x4, sheet: u32x4) -> color0 {
+    let s = on.x * (float32(sheet.y) - 1)
+    let r = on.y * (float32(sheet.z) - 1)
+    var texel: float32x4 = (0, 0, 0, 0)
+    for n in 0..4 {
+      let at = wrap(sheet.x
+          + point_of(r, n / 2, sheet.z, sheet.w != 0) * sheet.y
+          + point_of(s, n % 2, sheet.y, sheet.w != 0))
+      let c = latest(flight.store.texels[min(at, Textures.texels_most - 1)])
+      texel = texel + colour_of(c) * (weight_of(s, n % 2) * weight_of(r, n / 2))
+    }
+    let much = clamp(texel.w * ink.w, 0, 1)
+    if much < 0.004 { discard }
+    let end = shown(ends)
+    let gone = smoothstep(end * 0.45, end, on.z)
+    let haze = if latest(is_night) then night_haze else day_haze
+    let c = light_of(texel, ink)
+    ((c + (haze - c) * gone) * much, much)
+  }
+  draw 6, instances = 1024
+}
+
+// The lamps themselves, as soft balls that face the camera.
+pass lights: graphics(screen, depth, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x2, ink: float32x3) {
+    let k = clamp(n, 0, i32(bulbs) - 1)
+    let d = shown(bulb_at[k] - eye)
+    let w = Vectors.dot(a = d, b = shown(ahead))
+    if not latest(is_night) or w < 0.3 { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
+    let c = corners[i]
+    let on: float32x2 = (float32(c.x) * 2 - 1, float32(c.y) * 2 - 1)
+    let x = (Vectors.dot(a = d, b = shown(right)) + on.x * 0.45) / 0.4663 * screen_size.y / screen_size.x
+    let y = (Vectors.dot(a = d, b = shown(down)) + on.y * 0.45) / 0.4663
+    ((x, y, 0.25, w), on, shown(bulb_colour[k]) * (1 - smoothstep(16, 38, w)))
+  }
+  fragment(on: float32x2, ink: float32x3) -> color0 {
+    let far = Vectors.dot(a = on, b = on)
+    if far >= 1 { discard }
+    let soft = (1 - far) * (1 - far)
+    (ink * ink * soft * 0.6 + smoothstep(0.86, 0.95, 1 - far), 0)
+  }
+  draw 6, instances = 51
+}
+
+world flyover {
+  rate 60
+  data words
+  Flyover(words = words)
+  budget { cpu 128 MiB, gpu 120 MiB }
+}

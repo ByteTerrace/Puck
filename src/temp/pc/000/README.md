@@ -6,8 +6,8 @@ of the shareware, `doom.wad`, `doom2.wad` or those of [Freedoom](https://freedoo
 
 ## Playing
 
-    puckc run src/doom --data wad=doom1.wad
-    puckc page src/doom --serve
+    puckc run src/temp/pc/000 --data wad=doom1.wad
+    puckc page src/temp/pc/000 --serve
 
 `puckc check --program doom` checks it with the library, without the data file. The second command above gives a page at `http://127.0.0.1:8080/?play=doom` that asks for the data file and keeps it in the
 browser. Click into the picture for the mouse, and press Escape to have it back.
@@ -41,8 +41,8 @@ steer, as with `-classic`. When the game ends, its page of text stands in the te
 For a game of several, each names its own number and where all others are, in the order of their numbers. The first one
 says what is played. On two machines:
 
-    puckc run src/doom --data wad=doom1.wad --network --text "words=-net 1 10.0.0.2 -warp 1 1"
-    puckc run src/doom --data wad=doom1.wad --network --text "words=-net 2 10.0.0.1"
+    puckc run src/temp/pc/000 --data wad=doom1.wad --network --text "words=-net 1 10.0.0.2 -warp 1 1"
+    puckc run src/temp/pc/000 --data wad=doom1.wad --network --text "words=-net 2 10.0.0.1"
 
 A machine can also be `10.0.0.2:5030`, or have a name: `--find mate.local --text "words=-net 1 mate.local"`. A page
 plays along with `?play=doom&network&words=-net 2 10.0.0.1`, if its server runs with `--network` and its machine is

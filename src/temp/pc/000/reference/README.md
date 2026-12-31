@@ -5,8 +5,8 @@ Whether this port plays Doom one to one is decided by the original. These files 
 `linuxdoom-1.10`, which plays a demo and writes a digest of the whole state after each tic. The port writes the same
 lines ([traces.puck](../traces.puck)), so the first line that differs names the tic.
 
-    sh src/doom/reference/build.sh <an empty folder>
-    puckc run src/doom --data wad=doom1.wad --text "words=-gameversion 1.10 -timedemo demo1 -states" --ticks 520 --export states=demo1.txt
+    sh src/temp/pc/000/reference/build.sh <an empty folder>
+    puckc run src/temp/pc/000 --data wad=doom1.wad --text "words=-gameversion 1.10 -timedemo demo1 -states" --ticks 520 --export states=demo1.txt
 
 The first line needs Emscripten and fetches the source and the data files, each checked by its digest. The second one
 needs neither. `-gameversion 1.10` has the port play like the released source: without it the port plays the shareware

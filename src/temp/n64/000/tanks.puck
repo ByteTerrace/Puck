@@ -1,0 +1,343 @@
+/// Tank droids: they drive along a path, turn their head to a target and fire a cannon and a small gun. The original
+/// has them in `tankdroid.c`.
+module Tanks
+import Actors
+import Aims
+import Blasts
+import Bolts
+import Commons
+import Crafts
+import Doubles
+import Frames
+import Heads
+import Levels
+import Minds
+import Moves
+import Poses
+import Routes
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+const n0_075: Singles.Single = Singles.of("0.075")
+const less0_54: Singles.Single = Singles.of("-0.54")
+const n15: Singles.Single = Singles.of("15")
+const n12: Singles.Single = Singles.of("12")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n30: Singles.Single = Singles.of("30")
+const n35: Singles.Single = Singles.of("35")
+const n8: Singles.Single = Singles.of("8")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n50: Singles.Single = Singles.of("50")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n80: Singles.Single = Singles.of("80")
+const n3: Singles.Single = Singles.of("3")
+const n4: Singles.Single = Singles.of("4")
+const long_27: Doubles.Double = Doubles.of("27")
+const n91_42857: Singles.Single = Singles.of("91.42857")
+const n320: Singles.Single = Singles.of("320")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n5: Singles.Single = Singles.of("5")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const ten: Singles.Single = Singles.of("10")
+const loud: Singles.Single = Singles.of("24")
+
+// Where a record says what.
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const side_at: u32 = 0xA0
+const is_wanted_at: u32 = 0xA4
+const goal_at: u32 = 0xA8
+const other_goal_at: u32 = 0xAC
+const cone_at: u32 = 0xB0
+const far_at: u32 = 0xB4
+const turn_rate_at: u32 = 0xB8
+const player_cone_at: u32 = 0xBC
+const player_far_at: u32 = 0xC0
+const period_at: u32 = 0xC4
+const rests_at: u32 = 0xC8
+const shots_at: u32 = 0xCC
+const varies_at: u32 = 0xD0
+const lead_at: u32 = 0xD4
+
+export struct Tank without == {
+  size: Commons.Size
+  head: Heads.Head
+  recoil: Heads.Recoil = Heads.Recoil()
+  high: Singles.Single                        // How high the barrels are, down from where it stands.
+  falls: bool = false
+  far: Commons.Away = Commons.Away(ticks = 0)
+  parts: [u32 in 0..Crafts.parts_most; 2]     // The head and the barrels.
+  ranks: Commons.Ranks = Commons.Ranks()
+}
+export struct Column { all: [Tank; most] }
+
+export positional fn begin(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  let size = stack(Commons.set_down(&s, slot, "tankdroid", true))
+  t = Tank(
+    size = size,
+    head = Heads.Head(yaw = zero, pitch = zero),
+    high = size.scale.over(n0_075).times(less0_54),
+    parts = [0, 0],
+  )
+  let is_empire = Commons.word_of(s, slot, side_at) == 1
+  t.ranks = Commons.enlist(
+    &s,
+    slot,
+    if is_empire then .fifth_wanted else .fourth_wanted,
+    if is_empire then .enemies_on_ground else .friends_on_ground,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
+  )
+  t.parts[0] = Stages.part_of(s, slot, "toptrns")
+  t.parts[1] = Stages.part_of(s, slot, "barreltr")
+  let d = s.difficulty * 4
+  Minds.make(&s, &c, slot, 0)
+  let _ = Minds.begin_health(&s, &c, slot)
+  Aims.begin_target(
+    &c.all[slot].target,
+    Commons.single_of(s, slot, cone_at + d),
+    Commons.single_of(s, slot, far_at + d),
+    Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d),
+    &s.dice,
+  )
+  for i in 0..2 {
+    Aims.begin_gun(
+      &c.all[slot].guns[i],
+      Commons.single_of(s, slot, period_at),
+      Commons.single_of(s, slot, rests_at),
+      Commons.single_of(s, slot, shots_at),
+      Commons.single_of(s, slot, varies_at),
+      ten,
+      n15,
+      zero,
+    )
+  }
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
+  let name = Levels.text_of(s.things[..], s.records[slot], path_at)
+  if (name[0] else 0) == '-' { return }
+  if let n = Routes.named(s.things[..], name) {
+    Moves.attach(&s, &c, slot, n, Moves.Start(speed = Commons.single_of(s, slot, speed_at + d), leaning = zero), false)
+    Moves.set_ways(&c, slot, .tells_speed | .tells_start | .on_ground)
+  }
+  Stages.begin_sound(
+    &s,
+    slot,
+    1,
+    Stages.Sound(
+      effect = 0x3A,
+      loudest = 0x78,
+      softest = 0,
+      flags = 0xF,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = n12,
+      bow = n0_5,
+    ),
+  )
+}
+
+// The tank as its head looks.
+positional fn looking(s: Stages.Stage, t: Tank, slot: u32 in 0..most) -> Poses.Pose {
+  let on = s.pool.actors[slot].on
+  return Poses.Pose(at = on.at, ahead = Heads.look(t.head, zero, on.ahead), up = Heads.look(t.head, zero, on.up))
+}
+positional fn turn(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 0..most) {
+  let on = s.pool.actors[slot].on
+  let sees = Minds.sees_target(&s, &c, slot, on, .all)
+  var to = Heads.ahead
+  if sees {
+    if let at = Minds.aim_at(&s, &c, slot) {
+      let m = stack(Frames.Frame)
+      let back = stack(Frames.Frame)
+      Poses.write_frame(on, Commons.even(one), &m)
+      Frames.inverse(m, &back)
+      to = Frames.moved(back, at)
+      to.y = to.y.minus(t.high)
+      to = to.unit()
+    }
+  }
+  let far = Heads.turn(
+    &t.head,
+    to,
+    Heads.ahead,
+    zero,
+    Commons.single_of(s, slot, turn_rate_at + s.difficulty * 4).times(s.time.times(n30)),
+  )
+  if not Heads.is_turning(far) {
+    if s.belongs[slot].sounds[0] { Stages.stop_sound(&s, slot, 0) }
+    return
+  }
+  if sees {
+    let highest: Singles.Single = n35
+    if t.head.pitch.above(highest) {
+      t.head.pitch = highest
+    } else if t.head.pitch.less(ten.negated()) {
+      t.head.pitch = ten.negated()
+    }
+  }
+  if far.above(ten) and not s.belongs[slot].sounds[0] {
+    Stages.begin_sound(
+      &s,
+      slot,
+      0,
+      Stages.Sound(
+        effect = 0x49,
+        loudest = 0x6E,
+        softest = 0x28,
+        flags = 7,
+        group = 1,
+        at = on.at,
+        way = s.pool.actors[slot].way,
+        reach = n8,
+        bow = n0_1,
+      ),
+    )
+  }
+}
+
+positional fn aim(s: Stages.Stage, slot: u32 in 0..most, name: [u8]) -> Poses.Pose {
+  let mount = Stages.mount_of(s, slot, name, 0) else { return s.pool.actors[slot].on }
+  return Stages.mounted(s, slot, mount)
+}
+positional fn fire_cannon(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 0..most) {
+  let on = stack(aim(s, slot, "a"))
+  if not Minds.is_free(s, &c, slot, 0, on) { return }
+  let far = Commons.single_of(s, slot, player_far_at + s.difficulty * 4).plus(ten).times(n0_25)
+  let farthest: Singles.Single = n50
+  t.recoil.fired = zero
+  let id = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .green,
+      on = on,
+      size = Frames.Point(x = one, y = one, z = n1_5),
+      speed = ten,
+      is_lit = true,
+      far = Minds.room_of(c, slot, 0),
+    ),
+  )
+  Bolts.stretch(&s, id, if far.above(farthest) then farthest else far, .as_ever)
+  Commons.hear(&s, slot, ten, n0_3, 0xC, 0x7D, 0x28)
+}
+positional fn fire_gun(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most) {
+  let on = stack(aim(s, slot, "b"))
+  let turn = Commons.single_of(s, slot, lead_at + s.difficulty * 4)
+  if not turn.same(zero) { Minds.lead(&s, &c, slot, &on, ten, turn) }
+  if not Minds.is_free(s, &c, slot, 1, on) { return }
+  let half: Singles.Single = n0_5
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .green,
+      on = on,
+      size = Frames.Point(x = half, y = half, z = n0_9),
+      speed = ten,
+      is_lit = true,
+      far = Minds.room_of(c, slot, 1),
+    ),
+  )
+  Commons.hear(&s, slot, ten, n0_1, 0x1C, 0x78, 0x28)
+}
+positional fn shoot(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 0..most) {
+  if Minds.target_of(&s, &c, slot) == none { return }
+  let on = stack(looking(s, t, slot))
+  if Minds.sees_target(&s, &c, slot, on, .player) {
+    if let _ = Aims.pull(&c.all[slot].guns[0], s.time) {
+      fire_cannon(&s, &t, &c, slot)
+      Aims.finish(&c.all[slot].guns[0], &s.dice)
+    }
+  }
+  if Minds.sees_within(&s, &c, slot, on, n80, Commons.single_of(s, slot, lead_at + s.difficulty * 4)) {
+    if let _ = Aims.pull(&c.all[slot].guns[1], s.time) {
+      fire_gun(&s, &c, slot)
+      Aims.finish(&c.all[slot].guns[1], &s.dice)
+    }
+  }
+}
+
+positional fn burst(s: &Stages.Stage, t: Tank, slot: u32 in 0..most) {
+  let on = s.pool.actors[slot].on
+  let count = Stages.throw(&s) % 2 + 3
+  Commons.scatter(
+    &s,
+    on.at,
+    count,
+    Commons.Pieces(
+      from = t.size.reach.times(n0_5),
+      cone = 90,
+      slow = n3,
+      fast = n4,
+      rate = long_27,
+      size = Commons.long_of("0.6"),
+      size_by = n91_42857,
+      life = Commons.long_of("0.2"),
+      life_by = n320,
+    ),
+  )
+  let _ = Blasts.cloud(&s, on.at, nothing, one, n0_7, n1_2, n0_5)
+  Blasts.mark(&s, on, t.size.scale.times(n8), t.size.scale.times(ten))
+  Blasts.explode(&s, on.at, t.size.reach.times(n5))
+  Blasts.light_up(&s, on.at, 0)
+  Commons.hear(&s, slot, loud, n0_7, 0x20, 0x7D, 0x50)
+  Stages.destroy(&s, s.pool.actors[slot].id)
+}
+
+export positional fn update(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  Heads.recover(&t.recoil, s.time)
+  if t.falls {
+    burst(&s, t, slot)
+    return
+  }
+  Moves.pass_zones(&s, slot)
+  let _ = Moves.go(&s, &c, slot)
+  Minds.look(&s, &c, slot, Commons.goal_of(s, slot, goal_at), Commons.goal_of(s, slot, other_goal_at), s.time)
+  turn(&s, &t, &c, slot)
+  shoot(&s, &t, &c, slot)
+  if Commons.leaves(&s, slot, &t.far) { return }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+
+export positional fn draw(s: &Stages.Stage, q: &Column, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  Stages.bend(&s, slot, t.parts[0], none, t.head.yaw, none, false)
+  Stages.bend(
+    &s,
+    slot,
+    t.parts[1],
+    t.head.pitch,
+    none,
+    Frames.Point(x = zero, y = zero, z = t.recoil.now.negated().times(n1_2)),
+    true,
+  )
+  Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x64)
+  Stages.stand(&s, slot, Commons.even(t.size.scale))
+  let _ = Stages.is_drawn(&s, slot, t.size.reach)
+}
+
+/// It is hit.
+export positional fn hit(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
+  if Commons.suffers(&s, &c, slot, by, loud, n0_5, 0x7D, 0x50) {
+    q.all[slot].falls = true
+    Commons.fell(&s, slot, q.all[slot].ranks)
+    Minds.let_go(&s, &c, slot)
+    Commons.hush(&s, slot)
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}

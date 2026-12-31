@@ -1,0 +1,762 @@
+/// Which song plays: the one of the level, those of the places that the player comes to, and short ones when something
+/// happens. A place can have a second song that plays while a flag or a counter of the mission is so and so, and one
+/// that comes after some time or after some rounds. Songs that were left wait for a while, so that they can go on where
+/// they were. The original has this in `songmgr.c`.
+module Jukeboxes
+import Banks
+import Cartridges
+import Inflates
+import Instruments
+import Levels
+import Singles
+import Songs
+import Sprays
+import Studios
+
+// Numbers that the original writes out.
+const n1000: Singles.Single = Singles.of("1000")
+
+const nobody: u32 = 0xFFFFFFFF
+const no_group: u32 = 0xFFFF
+const shelf_most: u32 = 8
+const stack_most: u32 = 8
+const songs_at: u32 = 0x800FCDB0
+const level_songs_at: u32 = 0x800FCEDC
+const short_songs_at: u32 = 0x800FCEF4
+const zero = Singles.zero
+
+/// What the game's numbers for songs mean apart from a song: silence, and the song from before.
+export const no_song: u32 = 0
+export const former_song: u32 = 1
+// The songs come after these two.
+const first_song: u32 = 2
+
+/// A song, and how the change to it goes.
+export struct Entry without == {
+  id: u32 = 0
+  group: u32 = 0
+  song: u32 = 0
+  loud: u32 in 0..=255 = 0
+  number: u32 = 0
+  ends_former: bool = false                   // The former song doesn't wait.
+  mutes_former: bool = false                  // It goes on without a sound.
+  goes_on: bool = false                       // Where it was, if it still waits.
+  at_mark: bool = false                       // It begins only where the former song has a mark.
+  out_time: u32 in 0..=65535 = 0
+  in_time: u32 in 0..=65535 = 0
+}
+export struct Left without == { key: u32 id: u32 age: u32 = 0 is_mute: bool = false }
+export struct Pushed without == { id: u32 = 0 group: u32 = 0 song: u32 = 0 number: u32 = 0 loud: u32 in 0..=255 = 0 }
+
+/// What has to be so for the second song of a place: a flag that has a value, and a counter that has got to one, or,
+/// with a value below 0, has not got to its opposite. The first of each is 1, and 0 is none.
+export struct Terms { flag: u32 = 0 value: u32 = 0 counter: u32 = 0 count: i32 = 0 }
+/// What a place has. A [rounds] of 0 is any number up to [rounds_most].
+export struct Box {
+  delay: Singles.Single = Singles.zero        // Before the song from before comes again.
+  other_delay: Singles.Single = Singles.zero  // Before that, when the player leaves while the second song plays.
+  rounds: i32 = 1
+  rounds_most: i32 = 1
+  song: u32 = 0
+  after: u32 = 0                              // The song that comes after those rounds.
+  other: u32 = 0                              // The second song.
+  in_time: u32 in 0..=65535 = 0
+  out_time: u32 in 0..=65535 = 0
+  is_entered: bool = true                     // Or left.
+  ends_former: bool = false
+  breaks_off: bool = false                    // What counts down for another place doesn't any more.
+  at_mark: bool = false
+  terms: Terms = Terms()
+}
+/// How the flags and the counters of the mission stand. The first ones have the number 1.
+export struct Signs without == { flags: [u8] counters: [i32] }
+
+export struct Jukebox without == {
+  has_begun: bool = false
+  is_playing: bool = false
+  is_changing: bool = false
+  is_ending: bool = false
+  wants: bool = false                         // Something has happened by which another song may be due.
+  now: Entry
+  next: Entry
+  due: Entry
+  saved: Entry
+  first: Entry
+  of_box: Entry
+  short: Entry
+  instead: Entry
+  has_instead: bool = false                   // The first song is to be another one.
+  short_wanted: bool = false
+  short_starts: bool = false
+  short_plays: bool = false
+  short_ended: bool = false
+  box: Box
+  box_is_new: bool = false
+  has_other: bool = false
+  other_plays: bool = false
+  other_played: bool = false
+  other_changed: bool = false
+  terms: Terms = Terms()
+  waits: bool = false
+  waited: Singles.Single = Singles.zero
+  waits_for: Singles.Single = Singles.zero
+  counts: bool = false
+  counts_from: i32 = -1
+  counts_to: i32 = 0
+  left: [Left; shelf_most]
+  left_count: u8 = 0
+  pushed: [Pushed; stack_most]
+  depth: u32 = 0
+  is_over: bool = false                       // A short song has come to its end in this step.
+}
+
+export positional fn begin(j: &Jukebox) {
+  let empty = stack(Entry)
+  copy(empty, &j.now)
+  copy(empty, &j.next)
+  copy(empty, &j.due)
+  copy(empty, &j.saved)
+  copy(empty, &j.of_box)
+  forget(&j)
+  j.has_begun = false
+  j.box.delay = zero
+  j.box.other_delay = zero
+  j.box.rounds = 0
+  j.box.rounds_most = 0
+  j.box.breaks_off = false
+}
+positional fn forget(j: &Jukebox) {
+  j.due.id = nobody
+  j.now.id = nobody
+  j.is_changing = false
+  j.short_plays = false
+  j.is_playing = false
+  j.wants = false
+  j.short_ended = false
+  j.short_starts = false
+  j.short_wanted = false
+  j.box_is_new = false
+  j.has_instead = false
+  j.left_count = 0
+  j.counts = false
+  j.waits = false
+  j.waited = zero
+  j.counts_to = 0
+  j.has_other = false
+  j.other_changed = false
+  j.other_played = false
+  j.other_plays = false
+  for i in 0..shelf_most {
+    j.left[i].key = nobody
+    j.left[i].age = 0
+  }
+  j.depth = 0
+  j.counts_from = -1
+}
+
+// ---- Songs
+
+struct Song { group: u32 song: u32 loud: u32 in 0..=255 }
+positional fn song_of(rom: [u8], number: u32) -> Song {
+  let at = Cartridges.table_at(wrap(songs_at + (number - first_song) * 6))
+  return Song(
+    group = Cartridges.half_at(rom, at),
+    song = Cartridges.half_at(rom, wrap(at + 2)),
+    loud = Cartridges.byte_at(rom, wrap(at + 4)),
+  )
+}
+positional fn count_songs(rom: [u8]) -> u32 in 0..=128 {
+  for i in 0..128u32 { if song_of(rom, i + first_song).group == no_group { return i } }
+  return 0
+}
+/// The number of a level's own song.
+export positional fn song_of_level(rom: [u8], level: u32) -> u32 {
+  let wanted = Cartridges.byte_at(rom, Cartridges.table_at(level_songs_at + min(level, 23)))
+  for i in 0..count_songs(rom) { if song_of(rom, i + first_song).song == wanted { return i + first_song } }
+  return no_song
+}
+positional fn set_song(e: &Entry, rom: [u8], number: u32) {
+  let own = song_of(rom, number)
+  e.number = number
+  e.group = own.group
+  e.song = own.song
+  e.loud = own.loud
+}
+positional fn copy(from: Entry, to: &Entry) {
+  to.id = from.id
+  to.group = from.group
+  to.song = from.song
+  to.loud = from.loud
+  to.number = from.number
+  to.ends_former = from.ends_former
+  to.mutes_former = from.mutes_former
+  to.goes_on = from.goes_on
+  to.at_mark = from.at_mark
+  to.out_time = from.out_time
+  to.in_time = from.in_time
+}
+positional fn key_of(e: Entry) -> u32 { return wrap((e.group << 16) | e.song) }
+
+const box_songs: u32 = 0x3C
+const box_marks: u32 = 0x34
+const has_songs: u32 = 0x80
+/// Gets the sounds of the songs that a level needs, by the places that its file [b] has.
+export positional fn load_level(rom: [u8], b: [u8], level: u32, bank: &Banks.Bank) -> bool {
+  let used = stack([bool; 128])
+  for i in 0..Levels.count_of(b, .area) {
+    let at = Levels.record_at(b, .area, i)
+    if Cartridges.word_at(b, wrap(at + box_marks)) & has_songs == 0 { continue }
+    for k in 0..4u32 {
+      let own = Cartridges.word_at(b, wrap(at + box_songs + k * 4))
+      if own >= first_song { if let place = &used[own - first_song] { place = true } }
+    }
+  }
+  let own = song_of_level(rom, level)
+  if own >= first_song { if let place = &used[own - first_song] { place = true } }
+  var is_good = true
+  for i in 0..count_songs(rom) {
+    if used[i] and not Banks.push(&bank, song_of(rom, i + first_song).group) { is_good = false }
+  }
+  return is_good
+}
+/// The groups of the short songs. They come before those of the level.
+export positional fn load_short(bank: &Banks.Bank) -> bool {
+  let is_there = Banks.push(&bank, 0x1D)
+  return Banks.push(&bank, 0x1E) and is_there
+}
+
+positional fn is_there(s: Studios.Studio, id: u32) -> bool { return Songs.is_there(s.songs, id) }
+positional fn start(s: &Studios.Studio, d: &Inflates.Desk, rom: [u8], e: Entry) -> u32 {
+  let _ = Banks.load_song(&s.bank, &d, rom, e.song)
+  let id = Songs.play(&s.songs, &s.band, s.bank, e.group, e.song, Songs.Opening())
+  Instruments.fade(&s.band, e.loud, 0, Instruments.usual_music, .nothing, 0)
+  return id
+}
+
+// ---- Songs that were left
+
+positional fn find_left(j: Jukebox, key: u32) -> u32 in 0..shelf_most? {
+  for i in 0..shelf_most { if j.left[i].key == key { return i } }
+  return none
+}
+positional fn take_left(j: &Jukebox, n: u32 in 0..shelf_most) {
+  j.left[n].key = nobody
+  j.left[n].id = 0
+  j.left[n].age = 0
+  j.left_count = wrap(j.left_count - 1)
+}
+// The original counts how many songs wait only when one is taken out again. So it never sees that all places are used,
+// and a ninth song finds none.
+positional fn make_place(j: &Jukebox, s: &Studios.Studio) {
+  if j.left_count != 8 { return }
+  var oldest: u32 in 0..shelf_most = 0
+  var most: u32 = 0
+  for i in 0..shelf_most {
+    if j.left[i].age > most {
+      most = j.left[i].age
+      oldest = i
+    }
+  }
+  Songs.stop(&s.songs, &s.band, &s.board, j.left[oldest].id)
+  j.left[oldest].key = nobody
+}
+positional fn leave(j: &Jukebox, is_mute: bool) {
+  let key = key_of(j.now)
+  let free = find_left(j, nobody) else shelf_most
+  let n = find_left(j, key) else free
+  if n >= shelf_most { return }
+  j.left[n].key = key
+  j.left[n].id = j.now.id
+  j.left[n].is_mute = is_mute
+  j.left[n].age = 0
+}
+
+// ---- From one song to the next
+
+positional fn change(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8]) {
+  for i in 0..shelf_most { if j.left[i].key != nobody { j.left[i].age = wrap(j.left[i].age + 1) } }
+  let place: u32 in 0..shelf_most? = find_left(j, key_of(j.next))
+  if not j.is_playing {
+    if j.next.number == no_song {
+      copy(j.next, &j.now)
+      j.now.id = nobody
+      return
+    }
+    var is_old = false
+    if let n = place {
+      let id = j.left[n].id
+      is_old = is_there(s, id)
+      if is_old {
+        // The song that goes on isn't kept in mind.
+        Songs.resume(&s.songs, id)
+        Songs.fade(&s.songs, &s.band, j.next.loud, j.next.in_time, id, .nothing)
+      }
+      take_left(&j, n)
+    }
+    if not is_old {
+      make_place(&j, &s)
+      j.next.id = start(&s, &d, rom, j.next)
+    }
+    copy(j.next, &j.now)
+    j.is_playing = true
+    return
+  }
+  if j.next.number == no_song {
+    j.is_changing = true
+    j.is_ending = true
+    j.next.id = nobody
+    Songs.fade(&s.songs, &s.band, 0, j.next.out_time, j.now.id, .stop)
+    return
+  }
+  if is_there(s, j.now.id) {
+    cross(&j, &s, &d, rom, place)
+    return
+  }
+  var goes_on = false
+  if let n = place {
+    let id = j.left[n].id
+    let is_old = is_there(s, id)
+    if j.next.goes_on and is_old {
+      if j.left[n].is_mute { Songs.mute(&s.songs, id, nobody, nobody) }
+      Songs.resume(&s.songs, id)
+      Songs.fade(&s.songs, &s.band, j.next.loud, j.next.in_time, id, .nothing)
+      j.next.id = id
+      goes_on = true
+    } else if is_old {
+      Songs.stop(&s.songs, &s.band, &s.board, id)
+    }
+    take_left(&j, n)
+  }
+  if not goes_on {
+    make_place(&j, &s)
+    j.next.id = start(&s, &d, rom, j.next)
+  }
+  copy(j.next, &j.now)
+  j.is_changing = false
+  j.is_ending = false
+}
+positional fn cross(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8], place: u32 in 0..shelf_most?) {
+  var ways = if j.next.ends_former then 0u32 else if j.next.mutes_former then Songs.mutes_former else Songs.holds_former
+  if j.next.at_mark { ways = ways | Songs.waits_for_mark }
+  var to: u32 = 0
+  if let n = place {
+    let id = j.left[n].id
+    if j.next.goes_on and is_there(s, id) {
+      ways = ways | Songs.has_next
+      to = id
+      if j.left[n].is_mute { Songs.mute(&s.songs, id, nobody, nobody) }
+      j.next.id = id
+    } else if not j.next.goes_on {
+      Songs.stop(&s.songs, &s.band, &s.board, id)
+    }
+    take_left(&j, n)
+  }
+  if ways & Songs.has_next == 0 {
+    let _ = Banks.load_song(&s.bank, &d, rom, j.next.song)
+    make_place(&j, &s)
+  }
+  if not j.next.ends_former {
+    make_place(&j, &s)
+    leave(&j, j.next.mutes_former)
+  }
+  j.is_changing = true
+  j.is_ending = false
+  let id = Songs.cross(
+    &s.songs,
+    &s.band,
+    s.bank,
+    &s.board,
+    Songs.Crossing(
+      from = j.now.id,
+      out_time = j.next.out_time,
+      to = to,
+      in_time = j.next.in_time,
+      group = j.next.group,
+      song = j.next.song,
+      loud = j.next.loud,
+      mute_low = 0,
+      mute_high = 0,
+      speed = 0,
+      ways = ways,
+    ),
+  )
+  j.next.id = id
+}
+
+// ---- Which song is due
+
+positional fn is_so(j: Jukebox, signs: Signs) -> bool {
+  if not j.has_other { return false }
+  let t = j.terms
+  if t.flag != 0 and u32(signs.flags[t.flag - 1] else 0) != t.value { return false }
+  if t.counter != 0 {
+    let own = signs.counters[t.counter - 1] else 0
+    if t.count < 0 { if own >= wrap(-t.count) { return false } } else if own < t.count { return false }
+  }
+  return t.flag != 0 or t.counter != 0
+}
+positional fn try_other(j: &Jukebox, signs: Signs, rom: [u8]) -> bool {
+  if not is_so(j, signs) { return false }
+  j.other_plays = true
+  j.other_played = true
+  let number = j.box.other
+  if number < first_song {
+    copy(j.now, &j.of_box)
+    return true
+  }
+  set_song(&j.of_box, rom, number)
+  j.of_box.goes_on = false
+  j.of_box.ends_former = false
+  j.of_box.mutes_former = false
+  j.of_box.at_mark = false
+  return true
+}
+positional fn start_count(j: &Jukebox, dice: &Sprays.Dice) {
+  if j.box.delay.bits & 0x7FFFFFFF != 0 {
+    j.waits_for = j.box.delay
+    j.waits = true
+  } else if j.box.rounds != 1 {
+    j.counts = true
+    j.counts_from = -1
+    j.counts_to = if j.box.rounds == 0 then wrap(Sprays.next(&dice) % max(j.box.rounds_most, 1) + 1) else j.box.rounds
+  }
+}
+positional fn choose(j: &Jukebox, s: &Studios.Studio, signs: Signs, dice: &Sprays.Dice, rom: [u8]) {
+  let is_free = not j.short_plays and not j.short_starts
+  if j.short_wanted {
+    if is_free {
+      copy(j.short, &j.due)
+      j.short_starts = true
+      j.short_plays = false
+      j.short_ended = false
+      j.counts = false
+      j.waits = false
+    }
+    j.short_wanted = false
+  } else if is_free {
+    if j.box_is_new {
+      follow_box(&j, signs, &dice, rom)
+    } else if j.short_ended {
+      j.short_ended = false
+      if j.other_plays { copy(j.of_box, &j.due) } else { copy(j.saved, &j.due) }
+      j.due.number = former_song
+      j.due.at_mark = false
+      j.due.out_time = 100
+      j.due.in_time = 100
+      j.due.ends_former = true
+      j.due.mutes_former = false
+      j.due.goes_on = true
+    } else {
+      if j.other_changed {
+        if j.other_plays {
+          let _ = try_other(&j, signs, rom)
+          copy(j.of_box, &j.due)
+        } else {
+          copy(j.saved, &j.due)
+          start_count(&j, &dice)
+        }
+      } else if j.counts_from != -1 {
+        j.counts_from = -1
+        if j.box.after >= first_song {
+          copy(j.now, &j.due)
+          set_song(&j.due, rom, j.box.after)
+          j.due.ends_former = true
+          j.due.mutes_former = false
+          j.due.goes_on = true
+          j.due.at_mark = false
+          j.due.out_time = 0
+          j.due.in_time = 0
+        }
+      } else {
+        copy(j.saved, &j.due)
+      }
+      j.other_changed = false
+    }
+  }
+  if j.has_instead and key_of(j.due) == key_of(j.first) { replace(&j, &s, false) }
+}
+positional fn follow_box(j: &Jukebox, signs: Signs, dice: &Sprays.Dice, rom: [u8]) {
+  if not j.box.is_entered {
+    j.box_is_new = false
+    let waits = j.other_plays and j.box.other_delay.above(zero)
+    if waits {
+      j.waits = true
+      j.counts = false
+      j.waits_for = j.box.other_delay
+      j.waited = zero
+      j.box.other_delay = zero
+    }
+    j.other_played = false
+    j.other_plays = false
+    if not waits and not j.waits and not j.counts { copy(j.of_box, &j.due) }
+    j.has_other = false
+    return
+  }
+  j.other_played = false
+  j.other_plays = false
+  j.has_other = true
+  j.terms = j.box.terms
+  if j.box.breaks_off {
+    j.counts = false
+    j.waits = false
+  }
+  if try_other(&j, signs, rom) {
+    j.box_is_new = false
+    copy(j.of_box, &j.due)
+  } else if not j.waits and not j.counts {
+    j.box_is_new = false
+    start_count(&j, &dice)
+    copy(j.of_box, &j.due)
+  } else {
+    copy(j.now, &j.due)
+  }
+}
+// Puts another song in the place of the first one, wherever that one is kept.
+positional fn replace(j: &Jukebox, s: &Studios.Studio, is_wanted: bool) {
+  if let n = find_left(j, key_of(j.first)) {
+    Songs.stop(&s.songs, &s.band, &s.board, j.left[n].id)
+    j.left[n].key = nobody
+  }
+  // The original means to do this only where the first song waits, but does it everywhere.
+  for i in 0..stack_most {
+    j.pushed[i].group = j.instead.group
+    j.pushed[i].song = j.instead.song
+    j.pushed[i].id = nobody
+  }
+  j.has_instead = false
+  copy(j.instead, &j.due)
+  copy(j.instead, &j.saved)
+  copy(j.instead, &j.first)
+  j.wants = is_wanted
+}
+
+// ---- What happens
+
+/// The player comes to a place, or leaves it.
+export positional fn enter(j: &Jukebox, rom: [u8], box: Box) {
+  let e = &j.of_box
+  if box.is_entered {
+    if j.depth < stack_most {
+      let own = &j.pushed[j.depth]
+      own.id = j.saved.id
+      own.group = j.saved.group
+      own.song = j.saved.song
+      own.loud = j.saved.loud
+      own.number = j.saved.number
+    }
+    j.depth = min(j.depth + 1, 255)
+  } else {
+    j.depth = sat(j.depth - 1)
+    if j.depth < stack_most {
+      let own = &j.pushed[j.depth]
+      e.id = own.id
+      e.group = own.group
+      e.song = own.song
+      e.loud = own.loud
+      e.number = own.number
+    }
+  }
+  if box.song == no_song {
+    e.number = no_song
+    e.group = no_group
+    e.song = no_group
+  } else if box.song == former_song {
+    e.number = former_song
+    if box.is_entered {
+      e.group = j.saved.group
+      e.song = j.saved.song
+      e.loud = j.saved.loud
+    }
+  } else {
+    set_song(&e, rom, box.song)
+  }
+  e.ends_former = box.ends_former
+  e.mutes_former = false
+  e.goes_on = e.number == former_song
+  e.at_mark = box.at_mark
+  e.out_time = box.out_time
+  e.in_time = box.in_time
+  copy(e, &j.saved)
+  j.box_is_new = true
+  j.box = box
+  j.wants = true
+}
+/// Has the first song of the level be another one: at once, or when it would come the next time.
+export positional fn set_first(
+  j: &Jukebox,
+  s: &Studios.Studio,
+  rom: [u8],
+  number: u32,
+  out: Singles.Single,
+  into: Singles.Single,
+  at_once: bool,
+) {
+  if number < first_song { return }
+  let own = song_of(rom, number)
+  let e = &j.instead
+  e.id = nobody
+  e.group = own.group
+  e.song = own.song
+  e.loud = own.loud
+  // The original looks for the number again and takes the first one of the same group.
+  for i in 0..count_songs(rom) {
+    let other = song_of(rom, i + first_song)
+    if other.song == own.song or other.group == own.group {
+      e.number = i + first_song
+      break
+    }
+  }
+  e.ends_former = false
+  e.mutes_former = false
+  e.goes_on = false
+  e.at_mark = false
+  e.out_time = thousandths(out)
+  e.in_time = thousandths(into)
+  j.has_instead = true
+  if at_once { replace(&j, &s, true) }
+}
+export positional fn thousandths(time: Singles.Single) -> u32 in 0..=65535 {
+  let own: u32 = wrap(time.times(n1000).cut())
+  return own & 65535
+}
+/// Plays a short song, and then the one from before again. [n] is one of 8.
+export positional fn play_short(j: &Jukebox, rom: [u8], n: u32) {
+  if n >= 8 { return }
+  play_other(&j, if n == 3 then 0x1E else 0x1D, Cartridges.half_at(rom, Cartridges.table_at(short_songs_at + n * 2)))
+}
+export positional fn play_other(j: &Jukebox, group: u32, song: u32) {
+  let e = &j.short
+  e.number = former_song
+  e.group = group
+  e.song = song
+  e.loud = 127
+  e.at_mark = false
+  e.out_time = 100
+  e.in_time = 100
+  e.ends_former = false
+  e.mutes_former = false
+  e.goes_on = false
+  j.short_wanted = true
+  j.wants = true
+}
+/// Has all songs fade out in so many seconds.
+export positional fn fade_out(j: &Jukebox, s: &Studios.Studio, time: Singles.Single) {
+  for i in 0..shelf_most {
+    if j.left[i].key == nobody { continue }
+    j.left[i].key = nobody
+    Songs.stop(&s.songs, &s.band, &s.board, j.left[i].id)
+  }
+  if j.is_changing { Songs.stop(&s.songs, &s.band, &s.board, j.now.id) }
+  Songs.fade(&s.songs, &s.band, 0, thousandths(time), if j.is_changing then j.next.id else j.now.id, .stop)
+  forget(&j)
+}
+export positional fn stop(j: &Jukebox, s: &Studios.Studio) {
+  if j.is_changing { Songs.stop(&s.songs, &s.band, &s.board, j.next.id) }
+  Songs.stop(&s.songs, &s.band, &s.board, j.now.id)
+  forget(&j)
+}
+/// Begins again with the first song.
+export positional fn restart(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8]) {
+  if not j.has_begun { return }
+  copy(j.first, &j.next)
+  copy(j.first, &j.saved)
+  change(&j, &s, &d, rom)
+  j.first.id = j.now.id
+}
+
+/// Goes on by [by] seconds. The first time it begins the song of the level.
+export positional fn advance(
+  j: &Jukebox,
+  s: &Studios.Studio,
+  d: &Inflates.Desk,
+  rom: [u8],
+  level: u32,
+  signs: Signs,
+  dice: &Sprays.Dice,
+  by: Singles.Single,
+) {
+  j.is_over = false
+  if not j.has_begun {
+    j.has_begun = true
+    let e = &j.first
+    e.id = nobody
+    set_song(&e, rom, song_of_level(rom, level))
+    e.ends_former = false
+    e.mutes_former = false
+    e.goes_on = false
+    e.at_mark = false
+    e.out_time = 0
+    e.in_time = 0
+    copy(e, &j.next)
+    change(&j, &s, &d, rom)
+    j.first.id = j.now.id
+    copy(j.first, &j.saved)
+  }
+  if j.is_changing {
+    if j.is_ending {
+      if is_there(s, j.now.id) { return }
+      j.is_playing = false
+    } else {
+      let id = Songs.now(s.songs, j.next.id)
+      j.next.id = id
+      if id != nobody and id & Songs.comes_later != 0 { return }
+    }
+    let was_ending = j.is_ending
+    j.is_ending = false
+    j.is_changing = false
+    copy(j.next, &j.now)
+    j.waited = zero
+    if j.short_starts and not was_ending {
+      j.short_starts = false
+      j.short_plays = true
+      Songs.set_loop(&s.songs, j.now.id, false)
+    }
+    return
+  }
+  if j.waits {
+    j.waited = j.waited.plus(by)
+    if j.waited.at_least(j.waits_for) {
+      j.wants = true
+      j.waits = false
+      j.other_plays = false
+    }
+  } else if j.counts {
+    let rounds = i32(Songs.loops_of(s.songs, j.now.id) & 65535)
+    if j.counts_from == -1 {
+      j.counts_from = rounds
+      j.counts_to = wrap(j.counts_to + rounds)
+    }
+    if rounds >= j.counts_to {
+      j.wants = true
+      j.counts = false
+      j.other_plays = false
+    }
+  }
+  if j.short_plays and not is_there(s, j.now.id) {
+    j.short_plays = false
+    j.short_ended = true
+    j.wants = true
+    j.is_over = true
+  }
+  if j.has_other {
+    j.other_played = j.other_plays
+    j.other_plays = is_so(j, signs)
+    if j.other_plays != j.other_played {
+      j.other_changed = true
+      j.other_played = j.other_plays
+      j.wants = true
+    }
+  }
+  if j.wants {
+    choose(&j, &s, signs, &dice, rom)
+    if not j.is_changing {
+      j.wants = false
+      if key_of(j.now) != key_of(j.due) {
+        copy(j.due, &j.next)
+        change(&j, &s, &d, rom)
+      }
+    }
+  } else if j.has_instead and key_of(j.now) == key_of(j.first) {
+    replace(&j, &s, true)
+  }
+}

@@ -1,0 +1,270 @@
+/// Flies levels again that the original has flown, with the same hands on the pad, and compares after each part of a
+/// tick who is there, where everybody is, and how often chance has been asked. `--data rom=file` names the cartridge,
+/// and `--data things=file` the recording. [lines] tells of what is not the same.
+module Sorties
+import Actors
+import Battles
+import Flights
+import Frames
+import Levels
+import Pilots
+import Rosters
+import Singles
+import Sprays
+import Stages
+import Texts
+input rom: [u8]
+input things: [u8]
+input words: [u8]
+
+const nothing = Actors.nothing
+const most = Actors.actors_most
+
+export state {
+  battle: Battles.Battle
+  works: Rosters.Works
+  pad: Pilots.Pad
+  at: u32 = 0
+  tick_count: u32 = 0
+  words_met: u32 = 0
+  words_wrong: u32 = 0
+  told: u32 = 0
+  is_over: bool = false
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+struct Reader { from: [u8] at: u32 }
+positional fn next(r: &Reader) -> u32 {
+  let word = r.from[r.at..][0..4] else { return 0 }
+  r.at += 4
+  return load(u32, word)
+}
+positional fn number(r: &Reader) -> Singles.Single { return Singles.Single(bits = next(&r)) }
+
+positional fn write_word(to: &Texts.Writer, n: u32) {
+  to.write(Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+
+const tells_most: u32 = 60
+// Says that a word is another one. [what] is its name.
+positional fn tell(own: &State, to: &Texts.Writer, phase: u32, id: u32, what: [u8], mine: u32, right: u32) {
+  own.words_wrong = sat(own.words_wrong + 1)
+  if own.told >= tells_most { return }
+  own.told += 1
+  to.write("tick ")
+  to.write_number(own.tick_count)
+  to.write(" phase ")
+  to.write_number(phase)
+  to.write(" of ")
+  to.write_number(id)
+  to.write(" ")
+  to.write(what)
+  to.write(": ")
+  write_word(&to, mine)
+  to.write(" but ")
+  write_word(&to, right)
+  to.write("\n")
+}
+positional fn compare(own: &State, to: &Texts.Writer, phase: u32, id: u32, what: [u8], mine: u32, right: u32) {
+  own.words_met = sat(own.words_met + 1)
+  if mine != right { tell(&own, &to, phase, id, what, mine, right) }
+}
+
+const names: [[u8]; 12] = [
+  "x",
+  "y",
+  "z",
+  "ahead x",
+  "ahead y",
+  "ahead z",
+  "up x",
+  "up y",
+  "up z",
+  "way x",
+  "way y",
+  "way z",
+]
+
+// Everybody that is there, in the order of the list of all.
+positional fn compare_things(own: &State, to: &Texts.Writer, r: &Reader, phase: u32) {
+  let count = next(&r)
+  var node = Actors.behind(own.battle.stage.pool, u16(Actors.List.all))
+  for _ in 0..count bound 256 {
+    let head = next(&r)
+    let kind = next(&r)
+    let marks = next(&r)
+    let health = next(&r)
+    let slot = Actors.slot_of(own.battle.stage.pool, node) else {
+      tell(&own, &to, phase, head & 0xFFFF, "nobody, but the kind", 0, kind)
+      for _ in 0..12 { let _ = next(&r) }
+      continue
+    }
+    let a = &own.battle.stage.pool.actors[slot]
+    let id = u32(a.id)
+    compare(&own, &to, phase, id, "head", id | (u32(a.first) << 16), head)
+    compare(&own, &to, phase, id, "kind", u32(u8(a.kind)), kind)
+    let mine = u32(u16(a.marks)) | (if a.has_pose then 0x10000 else 0)
+    compare(&own, &to, phase, id, "marks", mine, marks & 0x1FFFF)
+    compare(&own, &to, phase, id, "health", Battles.health_of(own.battle, slot), health)
+    let has_pose = marks & 0x10000 != 0 and a.has_pose
+    let p = stack([Frames.Point; 4])
+    p[0] = a.on.at
+    p[1] = a.on.ahead
+    p[2] = a.on.up
+    p[3] = a.way
+    let is_bare = a.kind == .place
+        or a.kind == .generator
+        or (a.kind == .scenery and own.battle.town.all[slot].is_simple)
+    for i in 0..4 {
+      let x = next(&r)
+      let y = next(&r)
+      let z = next(&r)
+      // Of a place for a song, and of the simplest things, the original only sets where they are.
+      if not has_pose or (i != 0 and is_bare) { continue }
+      compare(&own, &to, phase, id, names[i * 3], p[i].x.bits, x)
+      compare(&own, &to, phase, id, names[i * 3 + 1], p[i].y.bits, y)
+      compare(&own, &to, phase, id, names[i * 3 + 2], p[i].z.bits, z)
+    }
+    node = Actors.behind(own.battle.stage.pool, node)
+  }
+  while node != nothing bound 256 else { } {
+    if let slot = Actors.slot_of(own.battle.stage.pool, node) {
+      let a = &own.battle.stage.pool.actors[slot]
+      tell(&own, &to, phase, u32(a.id), "one too many", u32(u8(a.kind)), 0)
+    }
+    node = Actors.behind(own.battle.stage.pool, node)
+  }
+}
+
+positional fn begin(rom: [u8], own: &State, r: &Reader) -> bool {
+  let s = &own.battle.stage
+  s.level = min(next(&r), Levels.levels_most - 1)
+  s.make = Flights.Make(u8(next(&r) % 9))
+  s.difficulty = next(&r) & 3
+  let here = r.at
+  let count = next(&r)
+  r.at = wrap(r.at + min(count, 4096) * 64)
+  // What the player wants, and what the craft takes along, comes in a record of its own.
+  let long = next(&r)
+  let _ = long
+  let kind = next(&r)
+  if kind != 15 { return false }
+  for i in 0..Pilots.keys_most { own.pad.keys[i] = u16(next(&r) & 0xFFFF) }
+  own.pad.marks = Pilots.Marks(next(&r) & 0x0180037F)
+  let _ = next(&r)
+  let _ = next(&r)
+  s.gifts = next(&r)
+  let _ = next(&r)
+  let state = stack([u32; 8])
+  for i in 0..8 { state[i] = next(&r) }
+  s.dice.word = 1
+  let is_good = Battles.begin(
+    rom,
+    &own.battle,
+    &own.works,
+    &own.pad,
+    Pilots.Arms(kind = .nothing, count = u8(state[3] & 255)),
+  )
+  own.battle.lives = i8(i32(state[0] & 127))
+  r.at = here
+  return is_good
+}
+
+positional fn step(rom: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: u32) {
+  let s = &own.battle.stage
+  match kind {
+    10 {
+      if not begin(rom, &own, &r) { to.write("something of the level is missing\n") }
+      compare_things(&own, &to, &r, 0)
+    }
+    11 {
+      own.tick_count = sat(own.tick_count + 1)
+      s.time = number(&r)
+      compare(&own, &to, 0, 0, "dice", s.dice.word, next(&r))
+      let mode = next(&r)
+      if mode > 1 {
+        // The level is over.
+        own.is_over = true
+        return
+      }
+      compare(&own, &to, 0, 0, "mode", u32(u8(own.battle.mode)), mode)
+      let _ = next(&r)
+      own.pad.buttons = u16(next(&r) & 0xFFFF)
+      own.pad.x = number(&r)
+      own.pad.y = number(&r)
+      for i in 0..16 { own.pad.times[i] = number(&r) }
+      let _ = next(&r)
+      // Nothing plays here, so the recording says when the song of a lost craft is over.
+      let asks = next(&r)
+      if asks & 0x100 != 0 { own.battle.asks = own.battle.asks | .song_ends }
+      // A film is shown, or the level is over.
+      if asks & 0xCD != 0 { own.is_over = true }
+    }
+    12 {
+      let phase = next(&r)
+      match phase {
+        1 { Battles.update(&own.battle, &own.pad, s.time) }
+        2 { Battles.look(&own.battle, own.pad) }
+        3 { Battles.come_near(&own.battle, own.pad) }
+        else { Battles.draw(&own.battle, own.pad) }
+      }
+      compare(&own, &to, phase, 0, "dice", s.dice.word, next(&r))
+      for i in 0..12 {
+        let right = next(&r)
+        if phase == 2 { compare(&own, &to, phase, i, "of the camera", s.eye.m[i].bits, right) }
+      }
+      if phase == 1 or phase == 3 { compare_things(&own, &to, &r, phase) } else { let _ = next(&r) }
+      if phase == 1 {
+        let f = &own.battle.pilot.f
+        compare(&own, &to, phase, 0, "health", f.health.bits, next(&r))
+        compare(&own, &to, phase, 0, "speed", f.speed.bits, next(&r))
+        compare(&own, &to, phase, 0, "state", u32(u16(f.state)), next(&r))
+        for _ in 0..4 { let _ = next(&r) }
+        compare(&own, &to, phase, 0, "free grains", Sprays.count_free(s.grains), next(&r))
+      }
+      // A wrong throw would spoil all that comes after it.
+      s.dice.word = s.dice.word
+    }
+    else { }
+  }
+}
+
+tick {
+  if not is_over {
+    let to = stack(Texts.Writer(to = &lines[used..]))
+    let r = stack(Reader(from = things, at = at))
+    for _ in 0..16 {
+      let from = r.at
+      let long = next(&r)
+      if long == 0 or u64(from) + u64(long) * 4 > length(things) {
+        is_over = true
+        break
+      }
+      let kind = next(&r)
+      step(rom, &state, &r, &to, kind)
+      if is_over { break }
+      r.at = wrap(from + min(long, 262144) * 4)
+    }
+    at = r.at
+    if is_over {
+      to.write_number(tick_count)
+      to.write(" ticks, ")
+      to.write_number(words_met)
+      to.write(" words, wrong: ")
+      to.write_number(words_wrong)
+      to.write("\n")
+    }
+    used = u32(min(used + to.used, 262144))
+  }
+}
+
+world sorties {
+  rate 60
+  data rom
+  data things
+  data words
+  Sorties(rom = rom, things = things, words = words)
+  export lines = Sorties.lines
+  budget { cpu 256 MiB, gpu 1 MiB }
+}
