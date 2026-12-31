@@ -25,6 +25,7 @@ import Arenas
 import Auditing
 import BuildCaches
 import CachedLines
+import Clearing
 import Comments
 import Core
 import Crews
@@ -1396,9 +1397,9 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     if not is_whole { without_memory(&p, &wave, unit.path) }
     // What only its tests need goes behind those ([read_tests]), which wait until all modules are read.
     if not reads_tests_of(&names, unit.is_asked, unit.has_lines) {
-      Reading.settle(&to, &by)
+      Clearing.settle(&to, &by)
     } else if is_whole {
-      Reading.pause(&to, &by)
+      Clearing.pause(&to, &by)
     }
     return is_whole
   }
@@ -1546,7 +1547,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
       unit.wrote = if one.parsed == 0 then "" else (tree.tokens.source[end..] else "")
     }
   }
-  Reading.settle(&to, &by)
+  Clearing.settle(&to, &by)
   return true
 }
 
