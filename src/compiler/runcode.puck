@@ -163,6 +163,7 @@ export enum How: u8 {
   checksum = 109        /// Continue CRC32C from `x` over the eight bytes of `y`.
   round_pair = 110      /// Bias a signed pair, add the low bit of its shift and shift the sum.
   fields = 111          /// Store a word and two bytes at distances [Code.each] and [Code.many] from it.
+  walk = 112           /// Fill a row through a loop with [Code.many] entries, leaving the last next to run.
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -1864,7 +1865,7 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   if how == .checksum { return code.a < words and code.b < words and code.to < words }
   if how == .erase { return code.a < words and code.b < words }
   // Only [groups] may issue these, after the slots of all their entries have been checked.
-  if how.within(.count_marks, .branch_wide) or how == .round_pair or how == .fields { return false }
+  if how.within(.count_marks, .branch_wide) or how == .round_pair or how == .fields or how == .walk { return false }
   if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
   if how == .load_row {
     let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
@@ -1943,6 +1944,8 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
       } else if sub == u8(Other.widen) {
         m.groups_order(&b, at)
       }
+    } else if how == .add_low or how == .add_fits {
+      if (code[at + 1] else Code()).how == .store_4 { m.groups_walk(&b, at, copy_at) }
     } else if how == .store_4 {
       fields(&code, at)
     } else if how == .multiply_fits {
@@ -2261,4 +2264,72 @@ positional fn fields(code: &[Code], at: u64) {
   first.to = a[2].a
   first.each = second
   first.many = third
+}
+
+// A counted walk stores a marker and fills a row with a word or the changing index.
+// Keep the original next for the final turn. Between turns its only transfer must be j back to i.
+positional fn groups_walk(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
+  let code = m.codes.used()[at..] else { return }
+  let a = code[0..6] else { return }
+  let head = &a[0]
+  let i = head.a
+  let j = head.to
+  if a[1].how != .store_4
+      or a[2].how != .holds_to
+      or a[2].a != i
+      or a[3].how != .index
+      or a[3].b != i
+      or i == j
+      or head.rest == 0
+      or m.literal(head.b, copy_at) != 1 {
+    return
+  }
+  let each = a[3].number
+  if each != 1 and each != 4 { return }
+  let mask: u64 = if each == 1 then greatest(u8) else greatest(u32)
+  var high = min(a[2].number, u64(greatest(u32) - 1))
+  if head.how == .add_low {
+    if head.c != 0 or head.number == 0 { return }
+    high = min(high, head.number - 1)
+  }
+  var k: u32 = 4
+  if a[4].how == .holds {
+    if a[4].a != j or a[4].number != 1 { return }
+    high = min(high, a[4].c)
+    k = 5
+  }
+  let cut = a[k] else { return }
+  let clips = cut.how == .bits_and_imm
+  if clips { k += 1 }
+  let put = code[k] else { return }
+  let next = code[k + 1] else { return }
+  let turns = next.to
+  if next.how != .next_less
+      or next.a != j
+      or next.c != at
+      or next.many != 1
+      or turns == i
+      or turns == j
+      or put.how != (if each == 1 then How.store_1 else .store_4)
+      or put.b != a[3].to
+      or put.number != 0 {
+    return
+  }
+  let back = m.pairs.used()[next.number >> first_at] else { return }
+  if back.from != j or back.to != i { return }
+  let value = if clips then cut.a else put.a
+  if clips and (cut.to != put.a or cut.number != mask) { return }
+  for slot in stack([a[1].a, a[1].b, a[3].a, next.b]) {
+    if slot == i or slot == j or slot == turns or slot == a[3].to or (clips and slot == cut.to) { return }
+  }
+  let end = m.steps.used()[at + k] else { return }
+  if a[3].to == i or a[3].to == j or a[3].to == turns { return }
+  if clips and (cut.to == i or cut.to == j or cut.to == turns or cut.to == put.b) { return }
+  if value == turns or value == a[3].to or not m.private_at(&b, at + 3, end.own) { return }
+  if clips and (value == cut.to or not m.private_at(&b, at + k - 1, end.own)) { return }
+  head.how = .walk
+  head.b = value
+  head.many = wrap(u16(k + 2))
+  head.each = wrap(u8(each))
+  head.number = high
 }

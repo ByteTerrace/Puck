@@ -1437,6 +1437,13 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           here = wrap(here + done * Runcode.mark_entries)
           if done != one.many { return r.resumes(here, left) }
         }
+        walk {
+          r.left = left
+          let ok = r.walks(frame, code[here..] else [])
+          left = r.left
+          if not ok { return r.resumes(here, left) }
+          here = wrap(here + one.many - 1)
+        }
         scatter {
           r.left = left
           let ok = r.scatters(frame, code[here..] else [])
@@ -2659,5 +2666,57 @@ positional fn shows(r: &Run) -> bool {
   let size = &r.sizes[r.now.function] else { return false }
   r.body = size.body[0] else { return false }
   r.shown = wrap(r.now.function + 1)
+  return true
+}
+
+// A whole prefix ending just before its final next. Check the largest index, the two spans and all
+// the back edges before the first write. A short budget can still pay for a prefix of one.
+positional discrete fn walks(r: &Run, frame: &[u64], code: [Runcode.Code]) -> bool {
+  let a = code[0..4] else { return false }
+  let one = a[0]
+  let next = code[one.many - 1] else { return false }
+  let i = &frame[one.a] else { return false }
+  let j = &frame[one.to] else { return false }
+  let turns = &frame[next.to] else { return false }
+  let limit = frame[next.b] else { return false }
+  let most = next.number & Runcode.bound_bits
+  if turns >= most or one.rest == 0 { return false }
+  let possible = min(sat(limit - i - 1), most - turns - 1)
+  let extra = min(possible, r.left / one.rest)
+  let last: u64 = i + extra else { return false }
+  if last > one.number { return false }
+  let cost: u64 = one.rest * extra else { return false }
+  let left: u64 = r.left - cost else { return false }
+  let from = frame[a[3].a] else { return false }
+  let there = wrap(from + wrap(i * one.each))
+  let count: u64 = extra + 1 else { return false }
+  let bytes: u64 = count * one.each else { return false }
+  let row = r.stack_part(there, bytes) else { return false }
+  let base = frame[a[1].b] else { return false }
+  let point = wrap(base + a[1].number)
+  if point >= buffers_at or buffers_at - point < 4 { return false }
+  let at = r.bytes(point, 4) else { return false }
+  let mark = &at[0..4] else { return false }
+  let tag = frame[a[1].a] else { return false }
+  let word = frame[one.b] else { return false }
+  let changes = one.b == one.a or one.b == one.to
+  let first = if changes then wrap(i + (if one.b == one.to then 1 else 0)) else word
+  if one.each == 1 {
+    for k in 0..length(row) {
+      store(u32, mark, wrap(u32(tag)))
+      row[k] = wrap(u8(if changes then wrap(first + k) else first))
+    }
+  } else {
+    if one.each != 4 { return false }
+    for k in 0..length(row) / 4 {
+      let dest = &row[4 * k..4 * k + 4]
+      store(u32, mark, wrap(u32(tag)))
+      store(u32, dest, wrap(u32(if changes then wrap(first + k) else first)))
+    }
+  }
+  i = last
+  j = wrap(last + 1)
+  wrap(turns += extra)
+  r.left = left
   return true
 }
