@@ -1467,6 +1467,31 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           frame[(u64(one.to) + 1) & mask] = 0
           wrap(here += one.many)
         }
+        scaled_product {
+          let made = u128(frame[one.a & mask]) * frame[one.b & mask]
+          let low = wrap(u64(made))
+          frame[one.to & mask] = low
+          frame[(u64(one.to) + 1) & mask] = wrap(u64(made >> bits(u64)))
+          frame[one.number & mask] = wrap(low * frame[one.c & mask])
+          wrap(here += one.many)
+        }
+        upper_minus {
+          let high = frame[(u64(one.a) + 1) & mask]
+          if high > one.number { break }
+          frame[one.to & mask] = high
+          frame[(u64(one.to) + 1) & mask] = 0
+          frame[one.c & mask] = wrap(high - frame[one.b & mask])
+          wrap(here += one.many)
+        }
+        adjust {
+          let yes = frame[(u64(one.b) + 1) & mask] != 0 or frame[one.a & mask] <= frame[one.b & mask]
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
+          left -= cost
+          let x = frame[one.many & mask]
+          frame[one.to & mask] = if yes then x else wrap(x + frame[one.each & mask])
+          here = one.c
+        }
         product_top {
           frame[one.to & mask] = Integers.high_product(a = frame[one.a & mask], b = frame[one.b & mask])
           wrap(here += 3)

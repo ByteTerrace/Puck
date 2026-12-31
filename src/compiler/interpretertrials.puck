@@ -1683,3 +1683,57 @@ example {
   let last = stack(Runcode.Maker)
   last.make(&body, &about, &to, &arena.source)
 }
+
+const parts: [u8] = """
+module m
+fn @main(%a: u64, %b: u64, %c: u64) -> (u128, u64, u128, u64) effect pure {
+  %k = const u128 64
+  %x = mul.wide %a, %b
+  %all = prove %x, 0, 340282366920938463426481119284349108225
+  %lo = wrap u64, %all
+  %scaled = mul.wrap %lo, %c
+  %y = shr %all, %k
+  %high = prove %y, 0, 18446744073709551613
+  %hi = wrap u64, %high
+  %less = sub.wrap %hi, %c
+  return %all, %scaled, %high, %less
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big = greatest(u64)
+  both(parts, [big, big - 1, 5], 100, &to) and to.how == .scaled_product and to.gives[1] == 10
+  to.look = 3
+  both(parts, [big, big - 1, 5], 100, &to) and to.how == .upper_minus and to.gives[3] == big - 7
+  refuses(parts, [big, big, 3], 6)
+  both(parts, [3, 4, 5], 100, &to) and to.gives[3] == big - 4
+  for left in 0..12 { both(parts, [big, big, 3], left, &to) }
+}
+
+const adjusted: [u8] = """
+module m
+fn @main(%x: u64, %y: u128, %a: u64, %b: u64) -> (u64) effect pure {
+  %wide = convert u128, %x
+  %yes = le %wide, %y
+  %z = if %yes -> (u64) {
+    yield %a
+  } else {
+    %more = add.wrap %a, %b
+    yield %more
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(adjusted, [9, 8, 5, 3], 100, &to) and to.how == .adjust and to.gives[0] == 8
+  gives(adjusted, [9, 9, 5, 3], 5)
+  gives(adjusted, [9, 1 << 64, 5, 3], 5)
+  gives(adjusted, [9, 8, greatest(u64), 3], 2)
+  for left in 0..9 {
+    both(adjusted, [9, 8, 5, 3], left, &to)
+    both(adjusted, [9, 9, 5, 3], left, &to)
+  }
+}
