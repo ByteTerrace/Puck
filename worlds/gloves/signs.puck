@@ -1,5 +1,5 @@
-/// What one reads in [Gloves]: the name and what to do, a number and the points for each player, the paper with what was
-/// printed, and what waits. It is an interface like that of a page ([Parts]), laid out for a picture of 1280 by 720
+/// What one reads in [Gloves]: the name and what to do, a number and the points for each player, the paper with what
+/// was printed, and what waits. It is an interface like that of a page ([Parts]), laid out for a picture of 1280 by 720
 /// that is stretched over the window as the belts are.
 module GlovesSigns
 import Drawings
@@ -76,7 +76,14 @@ const styles: [Styles.Style; Class] = [
     blanks = .whole,
     color = .rgb(night),
   ),
-  last = Styles.Style(height = .px(55), padding = Styles.all(.px(14)), size = .px(20), lean = .center, blanks = .whole, color = .quiet),
+  last = Styles.Style(
+    height = .px(55),
+    padding = Styles.all(.px(14)),
+    size = .px(20),
+    lean = .center,
+    blanks = .whole,
+    color = .quiet,
+  ),
   tray = Styles.Style(own = .center, own_down = .end, height = .px(130), padding = Styles.all(.px(4))),
   queue = Styles.Style(size = .px(20), line = 1.35, blanks = .whole, color = .accent),
   red = Styles.Style(color = .rgb(0xFF8361)),
