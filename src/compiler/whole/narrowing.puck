@@ -1,0 +1,131 @@
+/// The sources of a command without those that nothing in it leads to. A command takes in the whole library, some
+/// hundreds of files, and a world or a function needs a few of them:
+///
+///     let n = stack(Narrowing.Narrowed)
+///     Narrowing.open(&m, &n, sources, [], false)    // Says of each source in [Narrowed.sources] whether it is away.
+///     .. a look into the cache, whose key has the names alone of what is away ..
+///     Narrowing.read(&m, &n)                        // Reads the others, once, on the cores of the command.
+///     .. programs of [Narrowed.sources] ..
+///     Narrowing.close(&m, &n)
+///
+/// What leads to what is taken from the facts of each text, as a check takes it ([Verdicts.reach_all]). Of a source that
+/// is away a program still has the names of its modules, since a message can propose one and a name that leads nowhere
+/// can hang on whether there is a module of it. A program that looks for more than that says so ([Sourcing.Program.
+/// lacks_file]), and [widen] gives it everything.
+raw module Narrowing
+import Assembling
+import Effort
+import Guarding
+import Lists
+import Making
+import Paths
+import ProcessorStages
+import Shell
+import Sourcing
+import StopWords
+import Verdicts
+
+/// The sources of a command. It stays where it is while it is open.
+export struct Narrowed {
+  sources: Lists.List(Assembling.Source)
+  /// The files beside those that are not away, as [note] read them.
+  beside: Lists.List(Beside)
+  book: Verdicts.Book
+  is_read: bool
+  is_beside: bool   // Whether [beside] is there.
+}
+
+/// The file [name] beside the source [path], as it is.
+export struct Beside { path: [u8] = "" name: [u8] = "" text: [u8] = "" is_there: bool = false }
+
+/// Opens [n] for [sources]. With [has_tests] the tests of the asked ones are read too.
+export positional fn open(m: &Shell.Shell, n: &Narrowed, sources: [Assembling.Source], has_tests: bool) {
+  m.room.push_all(&n.sources, sources)
+  let v = &n.book
+  Verdicts.open(&m, &v, sources, [], false, Effort.Effort())
+  // What the making of code asks for by itself.
+  let names: [[u8]] = [
+    Guarding.asker, StopWords.hearer, StopWords.own_name, Making.shader_math, ProcessorStages.library
+  ]
+  Verdicts.reach_all(&m, &v, names, has_tests)
+  for k in 0..n.sources.count {
+    let one = &n.sources.used()[k] else { break }
+    let facts = v.facts[k] else { break }
+    one.is_away = not (v.reached[k] else true)
+    one.pages = facts.pages
+    one.beside = facts.beside
+    if not has_tests and not facts.has_mistakes { one.code = facts.code }
+  }
+}
+
+/// Reads what is not away, where nobody did.
+export positional fn read(m: &Shell.Shell, n: &Narrowed) {
+  if n.is_read { return }
+  n.is_read = true
+  Verdicts.read_trees(&m, &n.book)
+  for k in 0..n.sources.count {
+    let one = &n.sources.used()[k] else { break }
+    one.file = (if one.is_away then 0 else n.book.trees[k]) else 0
+  }
+}
+
+/// Has nothing be away any more, for a program that looked for more than there was.
+export positional fn widen(m: &Shell.Shell, n: &Narrowed) {
+  for k in 0..n.sources.count {
+    if let one = &n.sources.used()[k] { one.is_away = false }
+    n.book.reached[k] = true else { break }
+  }
+  n.beside.count = 0
+  n.is_beside = false
+  n.is_read = false
+  read(&m, &n)
+}
+
+/// Gives back the memory of the files. No program of them is open any more.
+export positional fn close(m: &Shell.Shell, n: &Narrowed) { Verdicts.close(&m, &n.book) }
+
+// Reads the files beside the sources that are not away, once.
+positional fn look_beside(m: &Shell.Shell, n: &Narrowed) {
+  if n.is_beside { return }
+  n.is_beside = true
+  for one in n.sources.used() {
+    if one.is_away { continue }
+    let path = m.shown(one.path)
+    let folder = Paths.folder_of(path)
+    for name in one.beside {
+      let file = stack(Beside(path = path, name = name))
+      if let found = m.read(if folder == "" then name else m.room.joined([folder, "/", name])) {
+        file.text = found
+        file.is_there = true
+      }
+      m.room.push(&n.beside, file)
+    }
+  }
+}
+
+/// Notes all of [n] in [h] as what a program hangs on, which reads nothing but the files beside the sources. [add] adds
+/// them.
+export positional fn note(m: &Shell.Shell, n: &Narrowed, h: &Making.Making) {
+  for one in n.sources.used() {
+    if one.is_away {
+      for page in one.pages { if not page.is_plan { Making.note_name(&h, page.name, page.is_interface) } }
+      continue
+    }
+    let path = m.shown(one.path)
+    Making.note_code(&h, path, one.text, one.code, one.is_asked)
+  }
+  look_beside(&m, &n)
+  for one in n.beside.used() { Making.note_beside(&h, one.path, one.name, one.text, one.is_there) }
+}
+
+/// Adds all of [n] to the program of [h], and reads first what nobody did. The files stay those of [n].
+export positional fn add(m: &Shell.Shell, n: &Narrowed, h: &Making.Making) {
+  read(&m, &n)
+  look_beside(&m, &n)
+  h.program.lends_files = true
+  for one in n.sources.used() {
+    if one.is_away { Assembling.add_names(&h.program, one) }
+        else { Sourcing.add_read(&h.program, m.shown(one.path), one.file, one.is_asked) }
+  }
+  for one in n.beside.used() { Sourcing.put_beside(&h.program, one.path, one.name, one.text, one.is_there) }
+}
