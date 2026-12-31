@@ -529,9 +529,13 @@ their places.
 
 A command of puckc takes files away only in a folder that it made. It marks such a folder with a file
 `puck-made` before it writes there, and holds it with a lock in `puck-lock` while it takes files away. A folder that holds
-files and no marker is left as it is, and the command says so: remove it yourself if all in it may go, or name another.
-That is also what an `out/` folder of a build from before the markers gets the first time. No command empties the root of a
+files and no marker is left as it is, and the command says so. No command empties the root of a
 disk, a home folder, a checkout, or the folder that it works in or one above it.
+
+An `out/` folder of a build from before the markers is refused like that: `out/cache`, `out/states`, `out/watched`, or a
+store under `out/run`. No command marks such a folder by itself. If `puckc` made it and you put nothing of your own into
+it, put an empty file `puck-made` into it and run the command again. Else move it away, or remove it yourself. A store
+under `out/run` holds the saves of its worlds: removing it removes them.
 
 ## Lines for worlds that run
 

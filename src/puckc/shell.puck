@@ -885,6 +885,30 @@ export positional fn mark_made(m: &Shell, folder: [u8]) -> bool {
   )
 }
 
+// What [claim] says of the folder [named], whose whole path is [all], that holds files and no marker.
+positional fn unmarked(room: &Supplies.Supply, named: [u8], all: [u8]) -> [u8] {
+  return room.joined([
+    "cannot take files away in `", named, "`: it holds files and no `", made_file,
+    "`, so `puckc` did not make it, or made it before it marked folders. Nothing was touched.\n",
+    "Do one of these two:\n",
+    "1. If `puckc` made this folder and you put nothing of your own into it: put an empty file at `", all, "/",
+    made_file, "`, and run the command again.\n", "2. Else move the folder away, or remove it yourself.\n",
+    "A store under `out/run` holds the saves of its worlds: removing it removes them.\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096])) == true
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = unmarked(&room, "out/run/w", "/c/out/run/w")
+  Texts.find(text = said, part = "`out/run/w`") != none
+  Texts.find(text = said, part = "put an empty file at `/c/out/run/w/puck-made`, and run") != none
+  Texts.find(text = said, part = "move the folder away, or remove it yourself") != none
+  Texts.find(text = said, part = "removing it removes them") != none
+}
+
 /// Has the command hold [folder], in which it then may take files away, until it ends. The folder is one that `puckc`
 /// made: it holds [made_file], or nothing lies in it, or it lies in a folder that the command holds already. It is made
 /// if it is not there. No root of a disk, home folder, checkout or folder that the command works in is ever held.
@@ -910,11 +934,13 @@ export positional fn claim(m: &Shell, folder: [u8]) -> bool {
     return false
   }
   if not m.mark_made(folder) {
-    warn(m.room.joined([
-      "cannot take files away in `", folder, "`: it holds files and no `", made_file,
-      "`, so `puckc` did not make it, or made it before it marked folders. Nothing was touched. Remove the folder ",
-      "yourself if all in it may go, or name another\n"
-    ]))
+    // A folder with nothing in it takes a marker, so here the marker could not be written.
+    m.heed()
+    if m.holds_nothing(folder) == true {
+      warn(m.room.joined(["cannot write `", all, "/", made_file, "`: ", m.why(), ". Nothing was touched\n"]))
+    } else {
+      warn(unmarked(&m.room, folder, all))
+    }
     return false
   }
   let lock = Os.lock_file(path = ended(m.room.joined([folder, "/", held_file]), stack([u8; 1024])))
