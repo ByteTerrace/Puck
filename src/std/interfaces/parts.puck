@@ -163,13 +163,18 @@ export struct Written {
 /// Returns the text.
 export positional fn shown(of: Written(N)) -> [u8] where N in 1..=most_bytes { return of.bytes[0..of.count] }
 
+positional fn keep_bytes(to: &[u8], text: [u8]) -> u32 where result <= length(to) {
+  var many: u64 = min(length(text), length(to))
+  while many > 0 and many < length(text) and Utf8.is_tail(text[many]) bound Utf8.longest { many -= 1 }
+  Views.copy(to = to[0..many], from = text[0..many]) else { return 0 }
+  return u32(many)
+}
+
 /// Replaces the text with [text]. Truncates a text of more than `N` bytes at a code point boundary and returns `false`.
 export positional fn set(of: &Written(N), text: [u8]) -> bool extra where N in 1..=most_bytes {
-  var many: u32 in 0..=N = u32(min(length(text), u64(N)))
-  while many > 0 and many < length(text) and Utf8.is_tail(text[many] else 0) bound Utf8.longest { many -= 1 }
-  Views.copy(to = of.bytes[0..many], from = text[0..many]) else { return false }
-  of.count = many
-  return many == length(text)
+  let many = keep_bytes(&of.bytes[0..], text)
+  of.count = min(many, u32(N))
+  return u64(many) == length(text)
 }
 
 example {

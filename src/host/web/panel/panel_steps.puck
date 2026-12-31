@@ -1,12 +1,9 @@
 /// Handles the events of [Panel] for its page and its canvas.
 raw module PanelSteps takes PanelSteps
-import Requests
-import HtmlTexts
-import Json
 import LivePages
 import Patches
+import Requests
 import Panel
-import StyleSheets
 import Texts
 
 foreign sysv "ui" {
@@ -14,8 +11,42 @@ foreign sysv "ui" {
   fn tell(text: ptr, count: u64)
   /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
   fn after(milliseconds: u32, number: u32)
-  fn load(address: ptr, count: u64, number: u32)
 }
+
+const class_names: [[u8]; Panel.Class] = [
+  page = "page",
+  alone = "alone",
+  shown = "shown",
+  side = "side",
+  bar = "bar",
+  control = "control",
+  frames = "frames",
+  source = "source",
+  foot = "foot",
+  over = "over",
+  log = "log",
+  own = "own",
+  wrong = "wrong",
+  command = "command",
+  question = "question",
+  form = "form",
+  row = "row",
+  name = "name",
+  half = "half",
+  whole = "whole",
+  picker = "picker",
+]
+const saying_names: [[u8]; Panel.Saying] = [
+  plays = "plays",
+  shows = "shows",
+  edited = "edited",
+  command = "command",
+  fix = "fix",
+  data = "data",
+  fresh = "fresh",
+  words = "words",
+  answer = "answer",
+]
 
 export struct Live { page: LivePages.Page(Panel.Class, Panel.Event, 2200, 425984) model: Panel.Model }
 
@@ -62,7 +93,7 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Panel.hear_line(
         model = &live.model,
-        kind = clamp(Texts.parse_i128(text = LivePages.piece(handed, 1) else "") else 0),
+        kind = clamp(Texts.parse_u64(text = LivePages.piece(handed, 1) else "") else 0),
         text = LivePages.piece(handed, 2) else "",
       )
     }
@@ -117,31 +148,55 @@ positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Requests.W
   Panel.update(model = &live.model, event = event, value = value, do = &do)
   Panel.says(event = event, model = live.model, say = (one) {
     // This can use the buffer for steps, because the steps for the page are written later.
-    let text = stack(Json.Writer(to = live.page.steps))
-    if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
-    let all = text.written() else ""
+    let text = stack(Texts.Writer(to = live.page.steps))
+    write_said(&text, one)
+    let all = text.written() else { fault("what the interface says is too long") }
     tell(text = address(all), count = length(all))
   })
+}
+
+const hex_digits: [u8] = "0123456789abcdef"
+
+positional fn put_json(w: &Texts.Writer, text: [u8]) {
+  w.write("\"")
+  var from: u64 = 0
+  for i in 0..length(text) {
+    let c = text[i]
+    if c >= 0x20 and c != '"' and c != '\\' { continue }
+    if i > from { w.write(text[from..i]) }
+    if c == '"' or c == '\\' or c == '\n' or c == '\r' or c == '\t' {
+      let esc: [u8] = if c == '"' then "\\\""
+          else if c == '\\' then "\\\\"
+          else if c == '\n' then "\\n"
+          else if c == '\r' then "\\r"
+          else "\\t"
+      w.write(esc)
+    } else {
+      w.write(['\\', 'u', '0', '0', hex_digits[c >> 4], hex_digits[c & 15]])
+    }
+    from = i + 1
+  }
+  if from < length(text) { w.write(text[from..]) }
+  w.write("\"")
+}
+
+positional fn write_said(w: &Texts.Writer, one: Panel.Said) {
+  w.write("{\"what\":\"")
+  w.write(saying_names[one.what])
+  w.write("\"")
+  if one.file != "" { w.write(",\"file\":") put_json(&w, one.file) }
+  if one.text != "" { w.write(",\"text\":") put_json(&w, one.text) }
+  w.write(if one.is_yes then ",\"is_yes\":true" else ",\"is_yes\":false")
+  w.write("}")
 }
 
 positional fn ask(live: &Live, do: &Requests.Wants(Panel.Event)) {
   var is_short = do.short
   for n in 0..do.count {
     let number = live.page.open.take(&do, n) else { is_short = true break }
-    let from = do.address_of(n)
-    if from == "" {
-      after(milliseconds = do.all[n].milliseconds, number = number)
-    }
-    // An unsafe address is passed on as an empty one, which the page fails to load.
-    else {
-      load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
-    }
+    after(milliseconds = do.all[n].milliseconds, number = number)
   }
   if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
 }
 
-positional fn name(w: &Texts.Writer, class: Panel.Class) {
-  let text = stack(Json.Writer(to = stack([u8; 256])))
-  let _ = Json.write(w = &text, value = class)
-  StyleSheets.class_name(&w, text.written() else "")
-}
+positional fn name(w: &Texts.Writer, class: Panel.Class) { w.write(class_names[class]) }

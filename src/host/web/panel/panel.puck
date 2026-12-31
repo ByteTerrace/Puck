@@ -3,20 +3,18 @@
 ///
 /// `page.js` puts the world into its place, and does what is asked for here. `tools/interfaces` makes the page of this.
 module Panel
-import Requests
 import HtmlTexts
 import Logs
 import Parts
+import Requests
 import Styles
 import Texts
 
 export const page = HtmlTexts.Document(title = "Puck", language = "en", icon = "data:,", script = "page.js")
 
-const night: u32 = 0x101014
-
 /// By night only: the colours are those of the page around the pictures of the worlds.
 export const theme = Styles.Theme(
-  page = Styles.Shade(night, night),
+  page = Styles.Shade(0x101014, 0x101014),
   surface = Styles.Shade(0x16161C, 0x16161C),
   raised = Styles.Shade(0x1A1A21, 0x1A1A21),
   text = Styles.Shade(0xC9C9D2, 0xC9C9D2),
@@ -29,30 +27,15 @@ export const theme = Styles.Theme(
 
 /// The parts that have a look of their own.
 export enum Class: u8 {
-  page = 0
-  alone = 1
-  shown = 2
-  side = 3
-  bar = 4
-  control = 5
-  frames = 6
-  source = 7
-  foot = 8
-  over = 9
-  log = 10
-  own = 11
-  wrong = 12
-  command = 13
-  question = 14
-  form = 15
-  row = 16
-  name = 17
-  half = 18
-  whole = 19
-  picker = 20
+  page = 0 alone = 1 shown = 2 side = 3 bar = 4 control = 5 frames = 6 source = 7 foot = 8 over = 9 log = 10
+  own = 11 wrong = 12 command = 13 question = 14 form = 15 row = 16 name = 17 half = 18 whole = 19 picker = 20
 }
 
 const text_size: Styles.Length = .px(13)
+const pad: Styles.Edges = Styles.all(.rem(0.5))
+const pick_pad: Styles.Edges = Styles.Edges(top = .rem(0.2), right = .rem(1.5), bottom = .rem(0.2), left = .rem(0.5))
+const cmd_pad: Styles.Edges = Styles.sides(.rem(0.4), .rem(0.5))
+const btn_pad: Styles.Edges = Styles.sides(.rem(0.2), .rem(0.5))
 
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .row, height = .window(100), size = text_size, line = 1.45),
@@ -66,10 +49,10 @@ export const styles: [Styles.Style; Class] = [
     border = .line,
     border_width = 1,
   ),
-  bar = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.5), padding = Styles.all(.rem(0.5))),
+  bar = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.5), padding = pad),
   control = Styles.Style(
     is_rigid = true,
-    padding = Styles.sides(.rem(0.2), .rem(0.5)),
+    padding = btn_pad,
     background = .raised,
     border = .line,
     border_width = 1,
@@ -79,7 +62,7 @@ export const styles: [Styles.Style; Class] = [
   source = Styles.Style(
     grows = 1,
     height = .px(0),
-    padding = Styles.all(.rem(0.5)),
+    padding = pad,
     blanks = .whole,
     background = .raised,
     border = .line,
@@ -87,12 +70,12 @@ export const styles: [Styles.Style; Class] = [
   ),
   foot = Styles.Style(flow = .column, is_rigid = true, height = .rem(13)),
   over = Styles.Style(flow = .column, own = .stretch, own_down = .end, most_height = .percent(40), background = .page),
-  log = Styles.Style(grows = 1, height = .px(0), padding = Styles.all(.rem(0.5)), overflow = .scrolled, blanks = .kept),
+  log = Styles.Style(grows = 1, height = .px(0), padding = pad, overflow = .scrolled, blanks = .kept),
   own = Styles.Style(color = .accent),
   wrong = Styles.Style(color = .danger),
   command = Styles.Style(
     width = .percent(100),
-    padding = Styles.sides(.rem(0.4), .rem(0.5)),
+    padding = cmd_pad,
     background = .raised,
     border = .line,
     border_width = 1,
@@ -115,7 +98,7 @@ export const styles: [Styles.Style; Class] = [
   picker = Styles.Style(
     width = .rem(9),
     least_width = .px(0),
-    padding = Styles.Edges(top = .rem(0.2), right = .rem(1.5), bottom = .rem(0.2), left = .rem(0.5)),
+    padding = pick_pad,
     background = .raised,
     border = .line,
     border_width = 1,
@@ -126,6 +109,7 @@ export const styles: [Styles.Style; Class] = [
 const most_source: u32 = 131072
 const most_said: u32 = 262144
 const most_fields: u32 = 8
+const command_hint: [u8] = "puckc: check worlds/pinball, ask Lists, explain T011, format worlds, run worlds/slice --ticks 600"
 
 // One thing that a world takes from whoever plays, as a file or as words.
 export struct Asked { name: Parts.Written(64) words: Parts.Written(4096) }
@@ -158,40 +142,25 @@ export struct Model {
 }
 
 export enum Event {
-  nothing
-  world
-  file
-  source
-  settle(u32)
-  fix
-  data
-  fresh
-  command
-  send
-  recall
-  words(u32)
-  answer
-  refuse
+  nothing world file source settle(u32) fix data fresh command send recall words(u32) answer refuse
 }
 
 // ---- What the page tells the panel: `page.tell('worlds', text)` calls [hear_worlds]
 
-/// The worlds and the files are one on each line.
-export fn hear_worlds(model: &Model, all: [u8]) { Parts.set(&model.worlds, all) }
-export fn hear_world(model: &Model, name: [u8]) { Parts.set(&model.world, name) }
-export fn hear_files(model: &Model, all: [u8]) { Parts.set(&model.files, all) }
+export fn hear_worlds(model: &Model, all: [u8]) { model.worlds.set(all) }
+export fn hear_world(model: &Model, name: [u8]) { model.world.set(name) }
+export fn hear_files(model: &Model, all: [u8]) { model.files.set(all) }
 export fn hear_source(model: &Model, file: [u8], text: [u8]) {
   // What somebody types while a program changes the same file stays, and goes on in a moment.
   if model.is_typed and file == model.edited.shown() { return }
-  Parts.set(&model.file, file)
+  model.file.set(file)
   model.is_typed = false
-  if not Parts.set(&model.source, text) {
+  if not model.source.set(text) {
     model.said.add(.wrong, "This file is too long for the page, which shows only its front. Do not edit it here.\n")
   }
 }
-/// Whether the world takes something from whoever plays.
 export fn hear_data(model: &Model, has: bool) { model.has_data = has }
-export fn hear_frames(model: &Model, text: [u8]) { Parts.set(&model.frames, text) }
+export fn hear_frames(model: &Model, text: [u8]) { model.frames.set(text) }
 /// What a program says: 2 for what is wrong, and 3 for the page itself.
 export fn hear_line(model: &Model, kind: u32, text: [u8]) {
   let of: Class = if kind == 2 then .wrong else if kind == 3 then .own else .log
@@ -201,9 +170,9 @@ export fn hear_line(model: &Model, kind: u32, text: [u8]) {
 export fn hear_alone(model: &Model) { model.is_alone = true }
 /// Asks something. [no] is "" if there is only one answer.
 export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
-  Parts.set(&model.question, text)
-  Parts.set(&model.yes, yes)
-  Parts.set(&model.no, no)
+  model.question.set(text)
+  model.yes.set(yes)
+  model.no.set(no)
   model.field_count = 0
   model.is_asked = true
 }
@@ -211,60 +180,41 @@ export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
 export fn hear_field(model: &Model, name: [u8], words: [u8]) {
   let n = model.field_count
   if n >= most_fields { return }
-  Parts.set(&model.fields[n].name, name)
-  Parts.set(&model.fields[n].words, words)
+  model.fields[n].name.set(name)
+  model.fields[n].words.set(words)
   model.field_count = n + 1
 }
 
 // ---- What the panel says to the page
 
 /// Each is an event of the document, with the rest of [Said] as its `detail`.
-export enum Saying {
-  plays                        /// Another one is to play, whose folder is the text.
-  shows                        /// Another file is to be shown.
-  edited                       /// This is what stands in [Said.file] now.
-  command
-  fix
-  data
-  fresh
-  words                        /// For each field of a question, in front of the answer.
-  answer
-}
-export struct Said {
-  what: Saying
-  file: [u8] = ""
-  text: [u8] = ""
-  is_yes: bool = false
-}
+export enum Saying { plays shows edited command fix data fresh words answer }
+export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool = false }
 
 export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
   model.settles = false
   match event {
-    nothing { }
-    world { settle(&model) Parts.set(&model.world, value) }
-    file { settle(&model) Parts.set(&model.file, value) }
+    nothing, data, fresh { }
+    world { model.settle() model.world.set(value) }
+    file { model.settle() model.file.set(value) }
     source {
-      Parts.set(&model.source, value)
+      model.source.set(value)
       model.is_typed = true
-      Parts.set(&model.edited, model.file.shown())
+      model.edited.set(model.file.shown())
       model.typed = wrap(model.typed + 1)
       // An edit goes on a moment after the last key.
       do.after(250, .settle(model.typed))
     }
-    settle(nth) { if nth == model.typed { settle(&model) } }
-    fix { settle(&model) }
-    data, fresh { }
-    command { Parts.set(&model.command, value) }
+    settle(nth) { if nth == model.typed { model.settle() } }
+    fix { model.settle() }
+    command { model.command.set(value) }
     send {
-      settle(&model)
-      Parts.set(&model.sends, Texts.trimmed(model.command.shown()))
-      if model.sends.shown() != "" {
-        Parts.set(&model.last, model.command.shown())
-        Parts.set(&model.command, "")
-      }
+      model.settle()
+      model.sends.set(Texts.trimmed(model.command.shown()))
+      if model.sends.count > 0 { model.last.set(model.command.shown()) model.command.set("") }
     }
-    recall { Parts.set(&model.command, model.last.shown()) }
-    words(n) { Parts.set(&model.fields[n % most_fields].words, value) }
+    recall { model.command.set(model.last.shown()) }
+    words(n) { model.fields[n % most_fields].words.set(value) }
     answer, refuse { model.is_asked = false }
   }
 }
@@ -300,42 +250,28 @@ export fn view(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
     if not model.is_alone {
       ui.aside(.side, () {
         ui.group(.bar, () {
-          pick_of(&ui, .world, "World", model.worlds, model.world.shown())
-          pick_of(&ui, .file, "File", model.files, model.file.shown())
+          pick_of(&ui, .world, "World", model.worlds.shown(), model.world.shown())
+          pick_of(&ui, .file, "File", model.files.shown(), model.file.shown())
           ui.press_button(.control, "Fix", .fix, Parts.Press(tip = "Takes the edits that the messages suggest"))
           if model.has_data {
-            ui.press_button(
-              .control,
-              "Data",
-              .data,
-              Parts.Press(tip = "Gives the world a file or words, and begins it again"),
-            )
+            let tip = "Gives the world a file or words, and begins it again"
+            ui.press_button(.control, "Data", .data, Parts.Press(tip = tip))
           }
-          ui.press_button(
-            .control,
-            "Begin again",
-            .fresh,
-            Parts.Press(tip = "Begins the world again, without its save"),
-          )
+          let fresh_tip = "Begins the world again, without its save"
+          ui.press_button(.control, "Begin again", .fresh, Parts.Press(tip = fresh_tip))
           ui.text(.frames, model.frames.shown())
         })
-        ui.area(
-          .source,
-          .source,
-          Parts.Field(value = model.source.shown(), entry = .code, label = "Source", indents = true),
-        )
+        let src = Parts.Field(value = model.source.shown(), entry = .code, label = "Source", indents = true)
+        ui.area(.source, .source, src)
         ui.group(.foot, () {
           log_of(&ui, model)
-          ui.field(
-            .command,
-            .command,
-            Parts.Field(
-              value = model.command.shown(),
-              entry = .code,
-              hint = "puckc: check worlds/pinball, ask Lists, explain T011, format worlds, run worlds/slice --ticks 600",
-              label = "A command of puckc",
-            ),
+          let cmd = Parts.Field(
+            value = model.command.shown(),
+            entry = .code,
+            hint = command_hint,
+            label = "A command of puckc",
           )
+          ui.field(.command, .command, cmd)
           ui.on_key(.enter, .send)
           ui.on_key(.up, .recall)
         })
@@ -357,19 +293,13 @@ positional fn log_of(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
 }
 
 // A choice of the lines of [all].
-positional fn pick_of(
-  ui: &Parts.Ui(Class, Event, 2200, 425984),
-  event: Event,
-  label: [u8],
-  all: Parts.Written(N),
-  now: [u8],
-) where N in 1..=Parts.most_bytes {
+positional fn pick_of(ui: &Parts.Ui(Class, Event, 2200, 425984), event: Event, label: [u8], all: [u8], now: [u8]) {
   ui.pick(.picker, event, "", label, () {
-    var rest = all.shown()
+    var rest = all
     while rest != "" bound 1024 {
-      let one = rest[0..Texts.end_of_part(rest, '\n')] else ""
-      rest = rest[sat(length(one) + 1)..] else ""
-      ui.option(Texts.nth_part(one, '/', clamp(Texts.count_of(one, "/"))), one, one == now)
+      let one = rest[0..Texts.end_of_part(rest, '\n')]
+      rest = rest[length(one) + 1..] else ""
+      ui.option(Texts.last_part(one, '/'), one, one == now)
     }
   })
 }
@@ -385,11 +315,8 @@ positional fn question_of(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Mode
         ui.group(.row, () {
           ui.text(.name, name)
           ui.file(.half, none, name, name, "")
-          ui.field(
-            .half,
-            .words(n),
-            Parts.Field(value = model.fields[n].words.shown(), hint = "or words", label = name),
-          )
+          let words = Parts.Field(value = model.fields[n].words.shown(), hint = "or words", label = name)
+          ui.field(.half, .words(n), words)
         })
       }
       ui.press_send(.control, model.yes.shown(), Parts.Press(is_first = not has_no))

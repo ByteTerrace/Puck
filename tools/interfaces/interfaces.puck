@@ -50,9 +50,11 @@ struct Work {
   is_live: bool
   has_theme: bool
   has_says: bool
+  direct_says: bool
   has_attributes: bool
   has_heard: bool
   has_effects: bool
+  has_loads: bool
   begins: bool
 }
 
@@ -107,9 +109,11 @@ positional fn made(w: &Work) -> bool {
   w.is_live = has(w.text, "export fn update(")
   w.has_theme = has(w.text, "export const theme")
   w.has_says = has(w.text, "export fn says(")
+  w.direct_says = w.has_says and can_write_said(&w)
   w.has_attributes = has(w.text, "export struct Attributes")
   w.has_heard = has(w.text, "export fn hear_")
   w.has_effects = has(w.text, "do: &Requests.Wants(")
+  w.has_loads = w.has_effects and has(w.text, ".load(")
   w.begins = has(w.text, "export fn begin(")
   w.made = w.p.room.joined([w.out, "/made"])
   if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
@@ -135,6 +139,7 @@ positional fn made(w: &Work) -> bool {
     let start = w.p.room.joined([w.out, "/", w.name, ".js"])
     if not written(&w, start, if w.tag == "" then start_text else element_text, font_name) { return false }
     if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
+    if w.tag != "" and not copied(&w, "src/host/web/element.js", "element.js") { return false }
     if not types(&w) { return false }
   }
   if w.letters != "" {
@@ -223,11 +228,14 @@ positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "live" { return w.is_live }
   if flag == "theme" { return w.has_theme }
   if flag == "says" { return w.has_says }
+  if flag == "direct_says" { return w.direct_says }
+  if flag == "json_says" { return w.has_says and not w.direct_says }
   if flag == "attributes" { return w.has_attributes }
   if flag == "hears" { return w.has_heard }
   if flag == "talks" { return w.has_heard or w.has_attributes }
   if flag == "reads" { return w.has_heard or w.has_attributes or (w.begins and w.tag != "") }
   if flag == "effects" { return w.has_effects }
+  if flag == "loads" { return w.has_loads }
   if flag == "begins" { return w.begins }
   if flag == "part" { return w.tag != "" }
   if flag == "field" { return has(w.text, "export fn form_value(") }
@@ -262,7 +270,7 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
       let end = Texts.end_of_part(at, '}')
       let word = at[1..end] else ""
       let value = value_of(&w, word, font)
-      if value != "" or word == "font" or word == "attribute_lines" or word == "heard_lines" {
+      if value != "" or word == "font" or word == "attribute_lines" or word == "heard_lines" or word == "said_lines" {
         room.push_all(&to, value)
         at = at[sat(end + 1)..] else ""
       } else {
@@ -278,6 +286,11 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
 positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "Name" { return w.module_name }
   if word == "name" { return w.name }
+  if word == "Saying" { return saying(&w) }
+  if word == "class_names" { return quoted_variants(&w, "Class", true) }
+  if word == "saying_names" { return quoted_variants(&w, saying(&w), false) }
+  if word == "said_lines" { return if w.direct_says then said_lines(&w) else "" }
+  if word == "used_kinds" { return used_kinds(&w) }
   if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
   if word == "Event" { return if w.is_live then w.p.room.joined([w.module_name, ".Event"]) else "bool" }
   if word == "Model" { return if w.is_live then w.p.room.joined([w.module_name, ".Model"]) else "bool" }
@@ -434,18 +447,162 @@ positional fn attribute_lines(w: &Work) -> [u8] {
 
 // Calls [each] for the name of every variant of the enum [name] in the module, in order.
 positional fn variants(w: &Work, name: [u8], each: fn(name: [u8])) {
-  var rest = behind_all(w.text, w.p.room.joined(["export enum ", name, " {"]))
+  if name == "" { return }
+  var rest = behind_all(w.text, w.p.room.joined(["export enum ", name]))
+  if rest == "" { return }
+  let head = rest[0] else 0
+  if head != ' ' and head != ':' and head != '{' { return }
+  rest = behind_all(rest, "{")
+  rest = rest[0..Texts.end_of_part(rest, '}')]
   while rest != "" bound 4096 {
     rest = Texts.trimmed(rest)
+    if rest == "" { return }
     if Texts.starts_with(text = rest, front = "//") {
-      rest = rest[Texts.end_of_part(rest, '\n')..] else ""
+      rest = rest[Texts.end_of_part(rest, '\n')..]
       continue
     }
     let one = word_of(rest)
     if one == "" { return }
     each(name = one)
-    rest = rest[length(one)..] else ""
+    rest = Texts.trimmed(rest[length(one)..] else "")
+    if (rest[0] else 0) == '=' {
+      rest = Texts.trimmed(rest[1..] else "")
+      while length(rest) > 0 and not Texts.is_blank(c = rest[0]) and rest[0] != ',' bound 64 { rest = rest[1..] }
+    }
+    if (rest[0] else 0) == ',' { rest = rest[1..] else "" }
   }
+}
+
+positional fn quoted_variants(w: &Work, name: [u8], hyphen: bool) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  variants(&w, name, (one) {
+    if to.count > 0 { room.push_all(&to, ", ") }
+    room.push_all(&to, one)
+    room.push_all(&to, " = \"")
+    for c in one { room.push(&to, if hyphen and c == '_' then '-' else c) }
+    room.push(&to, '"')
+  })
+  return to.used()
+}
+
+positional fn is_unsigned_word(type: [u8]) -> bool {
+  let w = word_of(type)
+  return w == "u8" or w == "u16" or w == "u32" or w == "u64"
+}
+positional fn is_integer_word(type: [u8]) -> bool {
+  let w = word_of(type)
+  return is_unsigned_word(type) or w == "i8" or w == "i16" or w == "i32" or w == "i64" or w == "u128" or w == "i128"
+}
+positional fn can_write_said(w: &Work) -> bool {
+  if saying(&w) == "" { return false }
+  var ok = true
+  members(&w, "Said", (member, type) {
+    if member != "what" {
+      let is_plain = not has(type, "?")
+          and (Texts.starts_with(text = type, front = "[u8]")
+              or Texts.starts_with(text = type, front = "bool")
+              or is_fixed(type)
+              or is_integer_word(type))
+      if not is_plain { ok = false }
+    }
+  })
+  return ok
+}
+
+positional fn said_lines(w: &Work) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  members(&w, "Said", (member, type) {
+    if member != "what" {
+      if to.count > 0 { room.push(&to, '\n') }
+      if Texts.starts_with(text = type, front = "[u8]") {
+        room.push_all(
+          &to,
+          room.joined([
+            "  if one.", member, " != \"\" { w.write(\",\\\"", member, "\\\":\") put_json(&w, one.", member, ") }"
+          ]),
+        )
+      } else if Texts.starts_with(text = type, front = "bool") {
+        room.push_all(
+          &to,
+          room.joined([
+            "  w.write(if one.", member, " then \",\\\"", member, "\\\":true\" else \",\\\"", member, "\\\":false\")"
+          ]),
+        )
+      } else if is_fixed(type) {
+        room.push_all(
+          &to,
+          room.joined(["  w.write(\",\\\"", member, "\\\":\") Texts.write_fixed64(w = &w, value = one.", member, ")"]),
+        )
+      } else {
+        room.push_all(
+          &to,
+          room.joined(["  w.write(\",\\\"", member, "\\\":\") Texts.write_number(w = &w, value = one.", member, ")"]),
+        )
+      }
+    }
+  })
+  return to.used()
+}
+
+// Bitmask of `Parts.Kind` values that the module constructs directly, so a live sheet can drop unused base rules.
+positional fn used_kinds(w: &Work) -> [u8] {
+  if has(w.text, ".put(") { return "StyleSheets.all_kinds" }
+  let methods: [[u8]] = [
+    ".page(",
+    ".header(",
+    ".nav(",
+    ".main(",
+    ".footer(",
+    ".section(",
+    ".article(",
+    ".aside(",
+    ".group(",
+    ".form(",
+    ".list(",
+    ".steps(",
+    ".item(",
+    ".details(",
+    ".summary(",
+    ".label(",
+    ".heading(",
+    ".paragraph(",
+    ".passage(",
+    ".status(",
+    ".text(",
+    ".words(",
+    ".strong(",
+    ".emphasis(",
+    ".code(",
+    ".link(",
+    ".button(",
+    ".field(",
+    ".area(",
+    ".check(",
+    ".choice(",
+    ".image(",
+    ".rule(",
+    ".progress(",
+    ".pick(",
+    ".option(",
+    ".range(",
+    ".file(",
+    ".dialog(",
+    ".log(",
+    ".place(",
+    ".slot(",
+  ]
+  var mask: u64 = 0
+  for k in 0..length(methods) {
+    if has(w.text, methods[k]) { mask = mask | (1u64 << (k & 63)) }
+  }
+  if has(w.text, ".controls(") { mask = mask | (1u64 << 8) }
+  if has(w.text, ".press_button(") or has(w.text, ".send(") or has(w.text, ".press_send(") {
+    mask = mask | (1u64 << 26)
+  }
+  if has(w.text, ".line(") { mask = mask | (1u64 << 17) }
+  return w.p.room.decimal(mask)
 }
 
 // Calls [each] for every function of the module that receives messages from the page. [takes] contains its parameters
@@ -475,9 +632,8 @@ positional fn read_of(room: &Supplies.Supply, type: [u8], nth: u64) -> [u8] {
   let kind = script_type(type)
   if kind == "string" { return piece }
   if kind == "boolean" { return room.joined(["(", piece, ") == \"true\""]) }
-  return room.joined([
-    "clamp(Texts.parse_", if is_fixed(type) then "fixed64" else "i128", "(text = ", piece, ") else 0)"
-  ])
+  let parser: [u8] = if is_fixed(type) then "fixed64" else if is_unsigned_word(type) then "u64" else "i128"
+  return room.joined(["clamp(Texts.parse_", parser, "(text = ", piece, ") else 0)"])
 }
 
 // Returns the code that dispatches each message from the page to its function.

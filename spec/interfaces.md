@@ -219,9 +219,9 @@ The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, nat
 | `interface.js`, not minified | 26,367 | 9,200 |
 | Canvas program, with its font | 343,866 | 137,200 |
 
-The page of the web player loads about 40 KB more, compressed, than the one written by hand, beside a compiler of 13 MB.
-Its interface is 400 lines of Puck in place of 45 lines of HTML and 97 of JavaScript, which also carry its styles and
-its keyboard.
+The page of the web player loads about 33 KB compressed (81 KB raw across `index.html`, `panel.css`, `panel.js`,
+`panel.wasm` and `interface.js`), beside a compiler of 13 MB. Its interface is 307 lines of Puck in place of 45 lines of
+HTML and 97 of JavaScript, which also carry its styles and its keyboard.
 
 A world skips its work in ticks without input or motion.
 
