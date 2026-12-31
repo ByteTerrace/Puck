@@ -6,7 +6,7 @@ struct Below { of: [u8; N - 9] all: [u8; N] } where N in 1..=64
 struct Back { of: [u8; N] } where N in 9..=3
 // says T040
 export struct Unused { at: u32 } where N in 2..=64
-// says T040, N002 suggestion
+// says T040, N002 placeholder
 fn named(N: u32) -> u32 where N in 2..=64 { return N }
 // says T040
 fn silent(n: u32) -> u32 where N in 2..=64 { return n }

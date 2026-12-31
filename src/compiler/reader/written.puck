@@ -233,7 +233,10 @@ export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps
   state.keeps = keeps
   state.is_done = true
   if is.form != .view and is.form != .array {
-    c.s.tell(.T011, node, "This value must be `{a}`, but it is a list", Typing.told(&c.s, type), "")
+    // Of a type that is not known there is nothing to say: what made it so is told where it was read.
+    if c.s.is_known(type) {
+      c.s.tell(.T011, node, "This value must be `{a}`, but it is a list", Typing.told(&c.s, type), "")
+    }
     state.made = c.broken()
     return state
   }

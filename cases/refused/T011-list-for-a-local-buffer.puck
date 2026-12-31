@@ -1,0 +1,6 @@
+module M
+fn f() -> u32 {
+  // says T011 "A local holds a view of the buffer"
+  let steps: [i32; 3] = [1, 2, 3]
+  return 0
+}
