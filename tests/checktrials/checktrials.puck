@@ -1809,6 +1809,7 @@ positional fn try_names(r: &Run) {
   try_comments(&r)
   try_moved_comments(&r)
   try_clauses(&r)
+  try_open_types(&r)
   try_choices(&r)
   try_faces(&r)
 }
@@ -1977,6 +1978,33 @@ positional fn try_clauses(r: &Run) {
   let ids = said_of(&r, stack(["rename", "Shelves", "Racks", path(&r, "clauses/ids")]))
   let ids_now = text_of(&r, "clauses/ids/slots.puck")
   hold(&r, "  and a module behind `with`", ids.code == 0 and has(ids_now, "u16 with Racks"), ids.text)
+}
+
+// What stands in the brackets of a type is no member of that type, wherever it stands: a bracket, which is no name, a
+// constant, or a type that is called as one of the members.
+positional fn try_open_types(r: &Run) {
+  write(&r, "open/view/box.puck", "module Box\nexport struct Thing { one: T } where T in any\n")
+  let shelf_of_views = "module Shop\nimport Box\nstruct Shelf { of: Box.Thing([u8]) }\nfn price() -> u32 { return 1 }\n"
+  write(&r, "open/view/shop.puck", shelf_of_views)
+  let fee = said_of(&r, stack(["rename", "Shop.price", "fee", path(&r, "open/view")]))
+  let is_fee = fee.code == 0 and has(text_of(&r, "open/view/shop.puck"), "fn fee()")
+  hold(&r, "`rename` goes past a type of views", is_fee, fee.text)
+
+  write(&r, "open/count/box.puck", "module Box\nexport struct Row { all: [u32; N] } where N in 1..=8\n")
+  let shelf_of_most = "module Shop\nimport Box\nconst most: u32 = 4\nstruct Shelf { of: Box.Row(most) }\n"
+  write(&r, "open/count/shop.puck", r.program.room.joined([shelf_of_most, "fn price() -> u32 { return most }\n"]))
+  let uses = said_of(&r, stack(["ask", "Shop.most", path(&r, "open/count")]))
+  let has_both = uses.code == 0 and has(uses.text, "2 references") and has(uses.text, "Shelf 4; price 5")
+  hold(&r, "`ask` counts a constant that a type is given", has_both, uses.text)
+  let many = said_of(&r, stack(["rename", "Shop.most", "greatest_count", path(&r, "open/count")]))
+  let is_many = many.code == 0 and has(text_of(&r, "open/count/shop.puck"), "Box.Row(greatest_count)")
+  hold(&r, "  and `rename` writes it there", is_many, many.text)
+
+  write(&r, "open/type/box.puck", "module Box\nexport struct Thing { u8: u32 = 0 one: T } where T in any\n")
+  write(&r, "open/type/shop.puck", "module Shop\nimport Box\nstruct Shelf { of: Box.Thing(u8) }\n")
+  let none_of_it = said_of(&r, stack(["ask", "Box.Thing.u8", path(&r, "open/type")]))
+  let is_none = none_of_it.code == 0 and has(none_of_it.text, "No references")
+  hold(&r, "  and takes no type for the member that is called as it", is_none, none_of_it.text)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
