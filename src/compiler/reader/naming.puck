@@ -427,7 +427,8 @@ export positional fn taken(s: &Subjects.Subject, token: u32, text: [u8], what: [
     what,
   )
   s.book.c = s.kept.joined([text, "2"])
-  at_token(&s, token, "\nsuggestion: {c}")
+  // What uses the name is not read yet. Renamed alone, the declaration leaves it to what stood for the name before.
+  at_token(&s, token, "\nplaceholder: {c}")
 }
 
 positional fn local_word(c: &Writing.Writer, at: u32) -> [u8] {
