@@ -64,7 +64,7 @@ positional fn own_key(kind: u64, private: [u8; 32], public: [u8; 65]) -> ptr {
     count = 104,
     flags = 0,
   )
-  for i in 0..32 { b.number[i] = 0 }
+  erase(&b.number)
   return if status == 0 then load(ptr, key) else null
 }
 
@@ -249,7 +249,7 @@ export positional fn agree(private: [u8; 32], public: [u8; 65], other: [u8; 65],
         flags = 0,
       ) == 0
       for i in 0..32 { to[i] = turned[31 - i] }
-      Bytes.fill(to = address(turned), value = 0, count = 32)
+      erase(&turned)
       let _ = drop(at = drops, object = load(ptr, secret))
     }
     drop_key(own)

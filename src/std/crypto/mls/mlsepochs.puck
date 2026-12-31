@@ -88,8 +88,8 @@ positional fn begin_ratchets(e: &Epoch, place: u32 in 0..64) -> bool {
   return is_made
 }
 
-/// Has nothing be left of a secret.
-export positional fn forget(secret: &[u8; 32]) { for i in 0..32 { secret[i] = 0 } }
+/// Has nothing be left of a secret: no pass leaves these zeros out, also if nobody reads them.
+export positional fn forget(secret: &[u8; 32]) { erase(&secret) }
 
 positional fn step(r: &Ratchet, to: &Key) -> bool {
   let next = stack([u8; 32])

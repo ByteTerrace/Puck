@@ -69,7 +69,7 @@ positional fn mix_key(l: &Link, secret: [u8]) -> bool {
 positional fn agree(l: &Link, own: Hpke.Pair, other: [u8; 65]) -> bool {
   let secret = stack([u8; 32])
   let is_made = Surroundings.agree(own.private, own.public, other, &secret) and mix_key(&l, secret)
-  for i in 0..32 { secret[i] = 0 }
+  erase(&secret)
   return is_made
 }
 
@@ -128,13 +128,11 @@ positional fn end(l: &Link) -> bool {
     l.sends.key = second
     l.takes.key = first
   }
-  for i in 0..32 {
-    first[i] = 0
-    second[i] = 0
-    l.short.private[i] = 0
-    l.chain[i] = 0
-    l.now.key[i] = 0
-  }
+  erase(&first)
+  erase(&second)
+  erase(&l.short.private)
+  erase(&l.chain)
+  erase(&l.now.key)
   return true
 }
 

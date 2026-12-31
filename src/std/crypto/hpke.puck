@@ -27,7 +27,7 @@ positional fn labeled_extract(suite: [u8], salt: [u8], label: [u8], secret: [u8]
   put(&l, label)
   put(&l, secret)
   let is_made = not l.is_full and Hkdf.extract(salt, l.bytes[0..l.count], &to)
-  for i in 0..l.count { l.bytes[i] = 0 }
+  erase(&l.bytes[0..l.count])
   return is_made
 }
 
@@ -98,11 +98,9 @@ positional fn schedule(agreed: [u8; 32], sent: [u8; 65], receiver: [u8; 65], abo
   let is_made = labeled_extract(for_hpke, shared, "secret", "", &secret)
       and labeled_expand(for_hpke, secret, "key", context, &to.key)
       and labeled_expand(for_hpke, secret, "base_nonce", context, &to.nonce)
-  for i in 0..32 {
-    shared[i] = 0
-    first[i] = 0
-    secret[i] = 0
-  }
+  erase(&shared)
+  erase(&first)
+  erase(&secret)
   return is_made
 }
 
@@ -119,7 +117,7 @@ export positional fn seal_for(receiver: [u8; 65], about: [u8; 32], bytes: [u8], 
   let agreed = stack([u8; 32])
   let keys = stack(Keys)
   if not make(&own) or not Surroundings.agree(own.private, own.public, receiver, &agreed) { return false }
-  for i in 0..32 { own.private[i] = 0 }
+  erase(&own.private)
   sent = own.public
   if not schedule(agreed, sent, receiver, about, &keys) { return false }
   return Surroundings.seal(false, keys.key, keys.nonce, "", bytes, &to) != none

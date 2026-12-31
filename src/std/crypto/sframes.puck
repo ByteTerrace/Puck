@@ -38,7 +38,7 @@ export positional fn derive(base: [u8; 16], kid: u64, to: &Keys) -> bool {
   to.kid = kid
   let is_made = Hkdf.expand(secret, joined("SFrame 1.0 Secret key ", end, &label), &to.key)
       and Hkdf.expand(secret, joined("SFrame 1.0 Secret salt ", end, &label), &to.salt)
-  for i in 0..32 { secret[i] = 0 }
+  erase(&secret)
   return is_made
 }
 
