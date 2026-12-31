@@ -12,6 +12,7 @@ raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Envi
 import Children
 import Console
 import Consoles
+import Durations
 import Environment
 import FileSystem
 import Json
@@ -561,7 +562,7 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     let began = Time.timer()
     var said: [u8] = ""
     while member(said, "/lines/0/value") != one.new and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
-      Time.pause(50)
+      Time.pause(Durations.milliseconds(50))
       put(&m, &t, one.shown)
       said = line_of(&m, &t)
     }
@@ -583,7 +584,7 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
   let began = Time.timer()
   var said: [u8] = ""
   while not has(said, by.value) and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
-    Time.pause(20)
+    Time.pause(Durations.milliseconds(20))
     put(&m, &t, by.line)
     said = line_of(&m, &t)
   }
@@ -989,7 +990,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   for _ in 0..1500 {
     is_gone = Children.at(number) == none
     if is_gone { break }
-    Time.pause(10)
+    Time.pause(Durations.milliseconds(10))
   }
   expect(&m, &b, "a lost session: its own worlds end", ran and is_gone, own)
   let _ = close(&next)

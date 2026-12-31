@@ -7,6 +7,7 @@
 ///
 /// A length is measured with the timer ([Timers]), or lies between two moments ([Instants.since]).
 module Durations
+import Integers
 import TimesOfDay
 
 const nanoseconds_of_microsecond = 1000
@@ -68,6 +69,24 @@ export positional fn whole_milliseconds(of: Duration) -> u64 in 0..=most_millise
 /// Returns the microseconds of [of], without the part of one.
 export positional fn whole_microseconds(of: Duration) -> u64 in 0..=most_microseconds {
   return of.nanoseconds / nanoseconds_of_microsecond
+}
+
+/// Returns the milliseconds that [of] takes up, a part of one counted as a whole one: what a wait that counts
+/// milliseconds has to be given so that it is not shorter than [of].
+export positional fn started_milliseconds(of: Duration) -> u64 {
+  return Integers.ceil_divide(a = of.nanoseconds, b = nanoseconds_of_millisecond)
+}
+
+example {
+  started_milliseconds(Duration()) == 0 and started_milliseconds(Duration(nanoseconds = 1)) == 1
+  started_milliseconds(milliseconds(5)) == 5 and started_milliseconds(Duration(nanoseconds = 5000001)) == 6
+  started_milliseconds(longest) == most_milliseconds + 1
+}
+
+property(of: Duration) {
+  let count = i128(started_milliseconds(of))
+  count * nanoseconds_of_millisecond >= of.nanoseconds
+  (count - 1) * nanoseconds_of_millisecond < of.nanoseconds
 }
 
 property(count: u64 in 0..=most_seconds) {

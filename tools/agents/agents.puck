@@ -4,6 +4,7 @@ raw module Agents takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Envi
 import Children
 import Clis
 import Console
+import Durations
 import Environment
 import FileSystem
 import JsonRooms
@@ -449,7 +450,7 @@ positional fn send(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
 
 // ---- wait
 
-const each_look: u32 = 250
+const each_look: Durations.Duration = Durations.milliseconds(250)
 
 positional fn wait(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
   var most: u64 = greatest(u64)
@@ -492,7 +493,7 @@ positional fn stop(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   let end = Stores.turn_file(&m, p, turn, ".end.json")
   for _ in 0..200 {
     if FileSystem.is_file(end) { break }
-    Time.pause(100)
+    Time.pause(Durations.milliseconds(100))
   }
   if not FileSystem.is_file(end) {
     // Its supervisor does not hear, or is gone. The CLI goes with it.
