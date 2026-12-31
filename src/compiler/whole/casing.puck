@@ -176,7 +176,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
     let crew = Commands.deep_crew(&m)
     if order.tests {
-      let _ = Trapping.open(&host)
+      let _ = Trapping.open_trials(&host)
       run_ways(&m, &h, crew, host, order.tries, &to)
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))

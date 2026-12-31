@@ -989,7 +989,7 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
 
 /// `web-check`: a page is made, and in it under node each world is built and checked by the compiler of the page. Each
 /// answer is held against that of `check` here ([Landings.page_apart]). No other group runs a compiler in a page, where
-/// no machine code runs and only the sources that the page carries are there.
+/// the browser runs the tests as WebAssembly and only the sources that the page carries are there.
 export positional fn page_checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let all = stack(Lists.List(u8))
   let node = of.node_for_a_page(&m, &t, &all) else { return }
@@ -1020,7 +1020,6 @@ export positional fn page_checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &L
   }
   if ended != 0 { t.tells_bad(&m, ["checks.mjs ended with ", m.room.decimal(ended), " (web-check.txt)"]) }
   let said = of.text_in(&m, "web-check.txt")
-  let unfinished = stack(Lists.List(u8))
   var compared: u64 = 0
   let done = jobs.used()
   let names = worlds.used()
@@ -1039,15 +1038,7 @@ export positional fn page_checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &L
     wrap(compared += 1)
     let here = of.text_in(&m, m.room.joined(["web-check/", name, ".txt"]))
     let why = Landings.page_apart(&m.room, one.code, here, run)
-    if why != "" {
-      t.tells_bad(&m, [name, ": ", why])
-      continue
-    }
-    let count = Landings.unfinished_of(run.said)
-    if count != 0 { m.room.push_all(&unfinished, m.room.joined([" ", name, " ", m.room.decimal(count)])) }
-  }
-  if unfinished.count != 0 {
-    t.tells_open(&m, ["a page does not finish these, which only machine code does here:", unfinished.used()])
+    if why != "" { t.tells_bad(&m, [name, ": ", why]) }
   }
   t.tells(&m, [m.room.decimal(compared), " of ", m.room.decimal(length(done)), " worlds compared"])
   t.compared(&m, compared)

@@ -31,4 +31,29 @@ puckc page --out out/page
 node tests/pagevisits/plays.mjs out/page
 ```
 
+[`stores.mjs`](stores.mjs) has the compiler of a page build a world over a store with saves, with its install record
+and without it, under node. Without the record nothing is built over the saves. It says nothing if all holds.
+
+```
+puckc page --out out/page
+node tests/pagevisits/stores.mjs out/page
+```
+
+[`faults.mjs`](faults.mjs) has the compiler of a page check tests that go wrong only as code, after more steps than the
+interpreter takes: one that does not hold, one that faults and one that does not end. Each has to be told as that of its
+block. It says nothing if all holds.
+
+```
+puckc page --out out/page
+node tests/pagevisits/faults.mjs out/page
+```
+
+[`edits.mjs`](edits.mjs) edits a source, which stays as long as it was, while `puckc format` of a page is between
+reading and writing it, under node. The edit has to stay. It says nothing if all holds.
+
+```
+puckc page --out out/page
+node tests/pagevisits/edits.mjs out/page
+```
+
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.

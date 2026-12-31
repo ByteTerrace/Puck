@@ -282,6 +282,13 @@ block loop g4 eqz ?b1
 g0 g1 + g3 long0 >u g0 g3 long8 <u &w if
 g2 8 + g0 g3 long0 @max_u store trap end
 g3 16 + s3 g4 1 - s4 b0 end end
+// What a loop does once the count of turns at the address is spent: if the word in which the code counts its turns,
+// whose address lies behind the ranges, has moved since the count was filled, it is filled again, else the program stops.
+fn refill l _ l
+g0 long1000 t1 eqz if trap end
+g1 long0 g0 long1008 = if trap end
+g0 1008 + g1 long0 store
+g0 g0 long1016 store
 // Eight tables of 1024 bytes each lie at the start of the constants ([WebTarget]).
 fn crc32 il i ll
 g0 wide g1 ^ s2 base s3

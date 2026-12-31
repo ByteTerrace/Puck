@@ -50,7 +50,7 @@ for (const world of worlds) {
   await out(`\n\0build ${world}\n`);
   const built = await puckc(['run', `/worlds/${world}`, '--out', '/out', '--headless']);
   await out(`\n\0built ${built.asked}\n\0check ${world}\n`);
-  const checked = await puckc(['check', `/worlds/${world}`]);
+  const checked = await puckc(['check', `/worlds/${world}`, '--one-way']);
   await out(`\n\0checked ${checked.code}\n`);
 }
 process.exit(0);
