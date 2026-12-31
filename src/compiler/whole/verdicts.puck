@@ -116,7 +116,7 @@ export struct Book {
   under: &[[u8]]                 /// the key of the verdict that such a one is known by,
   remarks: &[Remarks]            /// what the check remarked on it,
   halves: &[Halves]              /// and which of its blocks did not run both ways, also of one that was just checked,
-  along: &[bool]                 /// whether it has to be read along with those that are checked,
+  taught: &[bool]                /// whether what it learned is told to those that are checked, though nobody reads it,
   reached: &[bool]               /// and whether any of these leads to it.
   left: u32                      /// How many are asked.
   front: [u8]                    // What all stamps have in common.
@@ -475,6 +475,12 @@ positional fn learned_of(m: &Shell.Shell, v: &Book, words: [u32]) -> Learned {
       else Learned()
 }
 
+// Whether [one] is of a type of a source of [marks].
+positional fn is_of(v: &Book, one: Lie, marks: [bool]) -> bool {
+  let name = one.home else { return false }
+  return any(for home in homes_of(&v, name) { marks[home.source] else false })
+}
+
 // The digest of what others than those of [marks] learned of the types of these, among the sources that this command
 // takes in. With [guesses] a source of which it is not known counts with what the one before it learned.
 positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [bool], guesses: bool) -> [u8] {
@@ -484,8 +490,7 @@ positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [boo
     if not is_outside { continue }
     let own = v.lies[at] else Learned()
     for one in if guesses and not own.is_known then own.before else own.all {
-      let name = one.home else { continue }
-      if any(for home in homes_of(&v, name) { marks[home.source] else false }) { m.room.push(&all, one.said) }
+      if is_of(&v, one, marks) { m.room.push(&all, one.said) }
     }
   }
   m.room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a, b = b) })
@@ -531,7 +536,7 @@ export positional fn open(
   v.under = m.room.zeros(count)
   v.remarks = m.room.zeros(count)
   v.halves = m.room.zeros(count)
-  v.along = m.room.zeros(count)
+  v.taught = m.room.zeros(count)
   v.reached = m.room.zeros(count)
   v.by_code = m.room.zeros(count)
   v.by_tests = m.room.zeros(count)
@@ -726,8 +731,8 @@ example {
   }
 }
 
-/// Says of each source in [Book.how] whether it has to be checked, in [Book.along] which others have to be read with
-/// those, and in [Book.reached] all that the check can look into.
+/// Says of each source in [Book.how] whether it has to be checked, in [Book.reached] all that the check can look into,
+/// and in [Book.taught] who else learned something of the types of these.
 export positional fn decide(m: &Shell.Shell, v: &Book) {
   let count = count_of(&v)
   let taken = taken_in(&m, &v)
@@ -735,7 +740,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
   if keeps { for at in 0..count { if (taken[at] else false) { find_lies(&m, &v, at) } } }
   v.left = 0
   for at in 0..count {
-    v.along[at] = false else { break }
+    v.taught[at] = false else { break }
     v.reached[at] = false else { break }
     if let had = &v.halves[at] { had.all.clear() }
   }
@@ -767,15 +772,16 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     v.how[at] = how else { break }
   }
   if v.left == 0 { return }
-  // What the others learned of the types of these counts here too.
-  for at in 0..count {
-    let is_taken = taken[at] else false
-    if not is_taken or length((v.lies[at] else Learned()).all) == 0 { continue }
-    v.along[at] = true else { break }
-    v.reached[at] = true else { break }
-  }
   // All that the code of what is reached leads to is reached with it.
   spread(&m, &v, v.reached)
+  // What the others learned of the types of these counts here too. The store has it, so nobody reads them for it: each
+  // leads to much that nothing here asks for. One that learned only of other types says nothing that the key of a verdict
+  // here has ([from_outside]).
+  for at in 0..count {
+    let is_outside = (taken[at] else false) and not (v.reached[at] else true)
+    let learned = v.lies[at] else Learned()
+    v.taught[at] = is_outside and any(for one in learned.all { is_of(&v, one, v.reached) }) else { break }
+  }
 }
 
 // The verdict on the source [at], if a check found it right with the same stamp where the same came from outside of
@@ -952,11 +958,14 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       }
     }
     for k in v.units.count..p.units.count {
-      if let unit = &p.units.used()[k] {
-        unit.is_known = how_of(&v, at) == .known
-        unit.is_along = v.along[at] else false
-      }
+      if let unit = &p.units.used()[k] { unit.is_known = how_of(&v, at) == .known }
       m.room.push(&v.units, at)
+    }
+    if not (v.taught[at] else false) { continue }
+    for row in (v.lies[at] else Learned()).all {
+      if not is_of(&v, row, v.reached) { continue }
+      let home = row.home else { continue }
+      Sourcing.teach(&p, v.names.text(home) else "", row.said)
     }
   }
 }

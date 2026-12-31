@@ -53,7 +53,10 @@ struct Run {
 }
 
 /// What a check said without its lines on the cache, and how many sources it knew.
-struct Answer { code: u32 = 1 text: [u8] = "" known: u64 = 0 }
+struct Answer { code: u32 text: [u8] known: u64 }
+
+// The greatest code of a check that came to its end: 0 for sources that are right, and 1 for wrong ones.
+const last_verdict: u32 = 1
 
 fn command(start: ptr) -> u32 {
   let r = stack(Run)
@@ -79,7 +82,7 @@ fn command(start: ptr) -> u32 {
     Console.write_error(m.room.joined(["cannot read the sources of `", r.why.path, "`: ", m.reason(&r.why), "\n"]))
     return m.end(2)
   }
-  let first = checked(&r, "kept")
+  let first = checked(&r, "kept") else { return m.end(2) }
   if first.code != 0 {
     Console.write(first.text)
     Console.write_error("edittrials: the sources are wrong before any edit\n")
@@ -117,15 +120,27 @@ positional fn take_sources(r: &Run) -> bool {
   return true
 }
 
-// What `check` says of the folder with the cache [kept] in it.
-positional fn checked(r: &Run, kept: [u8]) -> Answer {
+// What `check` says of the folder with the cache [kept] in it. One that the system ended, or that did not start, says
+// nothing of the sources, and two of these would agree. So that is `none`, and told.
+positional fn checked(r: &Run, kept: [u8]) -> Answer? {
   let room = &r.program.room
   let words = stack(Lists.List([u8]))
   room.push_all(&words, stack(["check", "--in", r.folder, "--cache-at", kept, "--cache-report"]))
   room.push_all(&words, r.words)
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words.used(), Children.Within(), &room, &said, &r.why) else { return Answer() }
+  let end = Children.run(order, words.used(), Children.Within(), &room, &said, &r.why) else {
+    Console.write_error(room.joined(["edittrials: cannot run `", r.why.path, "`: ", r.program.reason(&r.why), "\n"]))
+    return none
+  }
+  if end.code > last_verdict {
+    Console.write(said.used())
+    let how = if end.signal != 0 then room.joined(["by signal ", room.decimal(end.signal)])
+        else room.joined(["with exit ", room.decimal(end.code)])
+    let what = " and not with a verdict, so this run counts for nothing\n"
+    Console.write_error(room.joined(["edittrials: the check with the cache `", kept, "` ended ", how, what]))
+    return none
+  }
   let text = stack(Lists.List(u8))
   var known: u64 = 0
   let lines = stack(Texts.Cursor(rest = said.used()))
@@ -168,9 +183,9 @@ positional fn try_round(r: &Run) -> bool {
     if r.changed.count >= wanted { break }
     if not edit(&r, &told) { return refused(&r) }
   }
-  let one = checked(&r, "kept")
+  let one = checked(&r, "kept") else { return false }
   if not empty(&r) { return refused(&r) }
-  let other = checked(&r, "cold")
+  let other = checked(&r, "cold") else { return false }
   let is_same = one.code == other.code and one.text == other.text
   if is_same { r.agreed = sat(r.agreed + 1) } else { r.apart = sat(r.apart + 1) }
   if one.known > 0 { r.knew = sat(r.knew + 1) }
