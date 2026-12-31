@@ -3,8 +3,8 @@
 ///
 /// Without `--emulator`, [play] boots the medium directly via [UefiEmulator.boot_folder]. When `--emulator` names a
 /// command, it is invoked with its own words followed by `--arch <processor> --seconds <seconds> <folder>`. It only
-/// reads the folder. It writes the console to `<folder>-emulated/console.txt`, and what the machine's volume held at the
-/// end under `<folder>-emulated/volume`.
+/// reads the folder. It writes the console to `<folder>-emulated/console.txt`, and what the machine's volume held at
+/// the end under `<folder>-emulated/volume`.
 raw module Booting
 import BootFiles
 import Checkouts

@@ -551,7 +551,10 @@ positional fn compare_on_uefi(
     // The first boot that fails ends all of them: it can be the machine that fails, and then each further one is more
     // load on it.
     if code != 0 {
-      let _ = wrong.add(&m, [Paths.name_of(folder.text), " did not play to its end on UEFI, so no further world is booted"])
+      let _ = wrong.add(
+        &m,
+        [Paths.name_of(folder.text), " did not play to its end on UEFI, so no further world is booted"],
+      )
       return 1
     } else {
       let before = now.count

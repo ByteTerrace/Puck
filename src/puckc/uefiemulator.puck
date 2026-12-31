@@ -94,8 +94,8 @@ export positional fn boot_folder(m: &Shell.Shell, arch: [u8], folder: [u8], seco
   return boot_with(&m, &order)
 }
 
-/// Validates [order] and boots [DiskOrder.folder] under emulated UEFI firmware. Returns 0 if the machine ran to its end,
-/// whatever the guest said.
+/// Validates [order] and boots [DiskOrder.folder] under emulated UEFI firmware. Returns 0 if the machine ran to its
+/// end, whatever the guest said.
 export positional fn boot_with(m: &Shell.Shell, order: &DiskOrder) -> u32 {
   if order.arch != "x86-64" and order.arch != "arm64" {
     return Checkouts.refuse(first = "no processor `", second = order.arch, third = "`")
@@ -200,9 +200,28 @@ positional fn container_name(m: &Shell.Shell) -> [u8] {
 positional fn bounded_words(m: &Shell.Shell, to: &Lists.List(u8), b: &Bounds) {
   let memory = m.room.joined([m.room.decimal(b.gigabytes), "g"])
   let words: [[u8]] = [
-    "run", "-i", "--rm", "--init", "--name", b.name, "--timeout", m.room.decimal(b.seconds), "--memory", memory,
-    "--memory-swap", memory, "--cpus", m.room.decimal(b.cores), "--pids-limit", "512", "--cap-drop", "all",
-    "--security-opt", "no-new-privileges", "--network", "none"
+    "run",
+    "-i",
+    "--rm",
+    "--init",
+    "--name",
+    b.name,
+    "--timeout",
+    m.room.decimal(b.seconds),
+    "--memory",
+    memory,
+    "--memory-swap",
+    memory,
+    "--cpus",
+    m.room.decimal(b.cores),
+    "--pids-limit",
+    "512",
+    "--cap-drop",
+    "all",
+    "--security-opt",
+    "no-new-privileges",
+    "--network",
+    "none"
   ]
   for word in words { push_arg(&m, &to, word) }
   if b.kvm {
@@ -231,8 +250,8 @@ export positional fn disk_words(m: &Shell.Shell, b: &Bounds, folder: [u8], out: 
   return to.used()
 }
 
-/// The words of `podman` for a netboot: the checkout [home], the program [puckc] and the [disk], where there is one, are
-/// read, and [out] alone is written.
+/// The words of `podman` for a netboot: the checkout [home], the program [puckc] and the [disk], where there is one,
+/// are read, and [out] alone is written.
 export positional fn netboot_words(
   m: &Shell.Shell,
   b: &Bounds,
@@ -298,8 +317,8 @@ positional fn contained(
   return code
 }
 
-/// Why the console does not show a guest that ended well, or nothing if it does: the launcher ended with 0, or one of the
-/// trials said that all held.
+/// Why the console does not show a guest that ended well, or nothing if it does: the launcher ended with 0, or one of
+/// the trials said that all held.
 export positional fn verdict(console: [u8]) -> [u8] {
   var good = false
   var refused: [u8] = ""
@@ -575,8 +594,7 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
   let secs = m.room.decimal(order.seconds)
   let procs = m.room.decimal(order.processors)
   return m.room.joined([
-    "set -e\ncp ", vars, " /tmp/vars.fd\ntruncate -s ", mb, "M /tmp/vol.img\n",
-    "mformat -i /tmp/vol.img -F ::\n",
+    "set -e\ncp ", vars, " /tmp/vars.fd\ntruncate -s ", mb, "M /tmp/vol.img\n", "mformat -i /tmp/vol.img -F ::\n",
     "mcopy -i /tmp/vol.img -s /volume/* ::\n", "python3 -c 'import socket,time\n", "t0=time.time();end=t0+", secs,
     ";d=[]\n", "for x in \"", order.keys, "\".split(\",\"):\n", " p=x.split(\":\")\n",
     " if len(p)>=2:d.append((float(p[0]),\"sendkey \"+p[1]+\" \"+(p[2] if len(p)>2 else \"100\")))\n", "for x in \"",
@@ -592,9 +610,8 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
     " try:return s.recv(65536).decode(errors=\"replace\")\n", " except OSError:return \"\"\n", "ask(\"\");q=0\n",
     "while time.time()<end:\n", " while d and time.time()-t0>=d[0][0]:ask(d.pop(0)[1],0.02)\n",
     " if time.time()-q>=0.3:\n", "  q=time.time()\n", "  if \"shutdown\" in ask(\"info status\",0.05):break\n",
-    " time.sleep(0.01)\n", "ask(\"screendump /out/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n", "( ", machine,
-    " -smp ", procs, " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ", "-drive format=raw,file=/tmp/vol.img ",
-    devices,
+    " time.sleep(0.01)\n", "ask(\"screendump /out/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n", "( ", machine, " -smp ",
+    procs, " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ", "-drive format=raw,file=/tmp/vol.img ", devices,
     " -device virtio-rng-pci -serial stdio -display none -netdev user,id=net0 -device virtio-net-pci,netdev=net0 ",
     "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait && touch /tmp/finished ) | ",
     "sed -u -e 's/\\x1b\\[[0-9;=?]*[A-Za-z]//g' -e 's/\\r//g' | ", capped, "/out/console.txt\n", fails_if_cut,
@@ -772,7 +789,10 @@ example {
   Texts.find(text = disk, part = "--device\0/dev/kvm\0") != none
   let net = netboot_words(&m, &b, "/c", "/c/out/sm/puckc", "/c/out/n", "/d/disk.img", "true")
   Texts.find(text = net, part = "--timeout\090\0") != none
-  Texts.find(text = net, part = "-v\0/c:/c:ro\0-v\0/c/out/n:/c/out/n:rw\0-v\0/c/out/sm/puckc:/c/out/sm/puckc:ro\0") != none
+  Texts.find(
+    text = net,
+    part = "-v\0/c:/c:ro\0-v\0/c/out/n:/c/out/n:rw\0-v\0/c/out/sm/puckc:/c/out/sm/puckc:ro\0",
+  ) != none
   Texts.find(text = net, part = "/d/disk.img:/disk.img:ro\0") != none
   removal_words(&m, b.name) == "rm\0--force\0--ignore\0puck-emulate-7\0"
   waited_words(&m, "podman", 120, "x\0") == "--foreground\0--kill-after=10\0120\0podman\0x\0"
