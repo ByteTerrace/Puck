@@ -18,20 +18,13 @@ export fn standard(which: Services.Standard) -> u64 {
 
 export fn read(stream: u64, to: &[u8]) -> Services.Answer { return Services.Answer(code = no_file_open) }
 
+const io_error: u32 = 5
+
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
   if stream != 1 and stream != 2 { return Services.Answer(code = no_file_open) }
   let out = Startup.console_out()
   if out == null { return Services.Answer(code = no_file_open) }
-  if length(bytes) == 0 { return Services.Answer(value = 0) }
-  // Write in chunks that fit the stack UCS-2 buffer (each ASCII '\n' expands to 2 code units).
-  let wide = stack([u16; 512])
-  var at: u64 = 0
-  while at < length(bytes) bound greatest(u32) {
-    let take = min(length(bytes) - at, 250u64)
-    let _ = Firmware.widen(to = address(wide), room = 512, text = bytes[at..at + take], as_path = false)
-    let _ = Firmware.do_2(out, Firmware.output_string_at, out, address(wide))
-    at = at + take
-  }
+  if not Firmware.print(out, bytes) { return Services.Answer(code = io_error) }
   return Services.Answer(value = length(bytes))
 }
 

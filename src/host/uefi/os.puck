@@ -1220,15 +1220,7 @@ export fn out(text: [u8]) -> bool {
   }
   var taken = false
   if s.console_out != null and s.window == 0 {
-    let wide = stack([u16; 258])
-    var rest = text
-    while length(rest) > 0 bound 4294967295 {
-      let part = rest[0..min(length(rest), 120)]
-      rest = rest[length(part)..]
-      let _ = Firmware.widen(to = address(wide), room = 258, text = part, as_path = false)
-      // `OutputString` lies behind `Reset`.
-      taken = Firmware.do_2(s.console_out, 8, s.console_out, address(wide)) == 0 or taken
-    }
+    taken = Firmware.print(s.console_out, text)
   } else if s.serial != null {
     let size = stack(8)
     store(u64, size, length(text))

@@ -214,28 +214,56 @@ export positional fn do_7(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e
 
 /// Writes [text], which is UTF-8, to [to] as UCS-2 with a zero behind it, of at most [room] units with that. A `/`
 /// becomes a `\` if [as_path], as the firmware separates folders (UEFI §13.5.2), and otherwise a line feed gets a
-/// carriage return in front, as its console wants (UEFI §12.4.3). Scalars past U+FFFF and ill-formed bytes become `?`.
-/// Returns the units without the zero.
+/// carriage return in front, as its console wants (UEFI §12.4.3). NUL, scalars past U+FFFF and ill-formed bytes become
+/// `?`. Returns the units without the zero.
 export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> u64 {
+  return converted(to, room, text, as_path).units
+}
+
+struct Count { units: u64 bytes: u64 }
+
+positional fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> Count {
   var used: u64 = 0
   var at: u32 = 0
   let total = min(length(text), greatest(u32))
-  while u64(at) < total and used + 2 < room bound greatest(u32) {
+  while u64(at) < total and used + 1 < room bound greatest(u32) {
     let one = Utf8.decode(bytes = text, at = at)
     if one.length == 0 { break }
-    at = sat(at + one.length)
     // The firmware console is UCS-2 and takes no surrogate pairs (UEFI §12.4).
-    var sign: u32 = if not one.valid or one.scalar > 0xFFFF then '?' else one.scalar
+    var sign: u32 = if not one.valid or one.scalar == 0 or one.scalar > 0xFFFF then '?' else one.scalar
     if as_path and sign == '/' { sign = '\\' }
     if not as_path and sign == '\n' {
+      if used + 2 >= room { break }
       store(u16, to + 2 * used, '\r')
       used = wrap(used + 1)
     }
+    at = sat(at + one.length)
     store(u16, to + 2 * used, wrap(u16(sign & 0xFFFF)))
     used = wrap(used + 1)
   }
   store(u16, to + 2 * used, 0)
-  return used
+  return Count(units = used, bytes = at)
+}
+
+example {
+  let w = stack([u16; 4])
+  converted(address(w), 3, "aé中", false) == Count(units = 2, bytes = 3)
+  w[0] == 'a' and w[1] == 0xE9 and w[2] == 0
+  converted(address(w), 3, "a\n", false) == Count(units = 1, bytes = 1)
+  converted(address(w), 4, "\n\0", false) == Count(units = 3, bytes = 2)
+  w[0] == '\r' and w[1] == '\n' and w[2] == '?' and w[3] == 0
+}
+
+/// Writes whole scalars to the firmware console. A failed OutputString stops the write and returns false.
+export positional fn print(out: ptr, text: [u8]) -> bool {
+  let wide = stack([u16; 512])
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let took = converted(address(wide), length(wide), rest, false)
+    if took.bytes == 0 or do_2(out, output_string_at, out, address(wide)) != 0 { return false }
+    rest = rest[took.bytes..] else { return false }
+  }
+  return true
 }
 
 /// Writes the UCS-2 text at [from], which a zero or [most] units end, to [to] as UTF-8 with a NUL behind it. Returns
