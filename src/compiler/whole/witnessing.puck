@@ -536,7 +536,9 @@ positional fn compare_on_uefi(
   let more: [[u8]] = with_emulator[0..(if emulator == "" then 4 else 6)]
   let now = stack(Lists.List(Shell.Path))
   var is_whole = true
+  let until = sat(Os.now_ns() + firmware_ns)
   for folder in folders {
+    if not has_time(Os.now_ns(), until) { return out_of_time() }
     let mark = m.arena.mark()
     let words = stack(Lists.List(Shell.Path))
     m.room.push(&words, Shell.Path(text = folder.text))
@@ -546,9 +548,11 @@ positional fn compare_on_uefi(
     let told = stack(Lists.List(u8))
     let code = Performing.play_watched(&m, words.used(), &told, null)
     if Os.times_asked() != 0 { return ended() }
+    // The first boot that fails ends all of them: it can be the machine that fails, and then each further one is more
+    // load on it.
     if code != 0 {
-      let _ = wrong.add(&m, [Paths.name_of(folder.text), " did not play to its end on UEFI"])
-      is_whole = false
+      let _ = wrong.add(&m, [Paths.name_of(folder.text), " did not play to its end on UEFI, so no further world is booted"])
+      return 1
     } else {
       let before = now.count
       keep_ends(&m, told.used(), &wrong, &now)
@@ -586,6 +590,7 @@ positional fn compare_on_uefi(
     if wrong.differ == 0 { let _ = wrong.add(&m, ["empty or repeated state in the firmware run or spec/states.txt"]) }
     return 1
   }
+  if not has_time(Os.now_ns(), until) { return out_of_time() }
   let goes_on = moves(&m, folders, out, more, &wrong)
   if wrong.kept.short or m.room.short {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
@@ -596,6 +601,18 @@ positional fn compare_on_uefi(
   Shell.say_number(now.count)
   Shell.say(" worlds end on UEFI in the state that spec/states.txt says\n")
   return 0
+}
+
+// The time after which `states --platform uefi` boots nothing more. A boot has a bound of its own, so the command ends
+// that much later at most.
+const firmware_ns: u64 = 10800000000000
+
+positional fn has_time(now: u64, until: u64) -> bool { return now < until }
+
+example { has_time(1, 2) and not has_time(2, 2) }
+
+positional fn out_of_time() -> u32 {
+  return Checkouts.refuse(first = "stopped after 3 hours, before every world was booted", second = "", third = "")
 }
 
 // Both lists are sorted by the entire line. A named run can skip other worlds in the file.
@@ -628,6 +645,8 @@ positional fn moves(m: &Shell.Shell, folders: [Shell.Path], out: [u8], on_uefi: 
   let folder = (folders[0] else Shell.Path(text = "")).text
   if folder == "" { return wrong.add(&m, ["no store to move"]) }
   let never = held_uefi(&m, folder, m.room.joined([out, "/never-moved"]), "600", true, [], &wrong)
+  // Nothing is booted for a comparison that has nothing to be held against.
+  if never == "" { return wrong.add(&m, [Paths.name_of(folder), " did not play to tick 600 on this system"]) }
   let from = m.room.joined([out, "/from-uefi"])
   let to = m.room.joined([out, "/to-uefi"])
   let first = held_uefi(&m, folder, from, "300", true, on_uefi, &wrong)
@@ -637,14 +656,13 @@ positional fn moves(m: &Shell.Shell, folders: [Shell.Path], out: [u8], on_uefi: 
   if second != first { return wrong.add(&m, [folder, " has different states before the store moves"]) }
   let there = held_uefi(&m, folder, to, "300", false, on_uefi, &wrong)
   if Os.times_asked() != 0 { return false }
-  if never != "" and here == never and there == never {
+  if here == never and there == never {
     Shell.say(
       "a store that UEFI wrote goes on under this system, and one of this system on UEFI, to the state of a run that never moved\n",
     )
     return true
   }
   let name = Paths.name_of(folder)
-  if never == "" { return wrong.add(&m, [name, " did not play to tick 600 on this system"]) }
   if here != never { let _ = wrong.add(&m, [name, " from UEFI to this system: `", here, "`, not `", never, "`"]) }
   if there != never { let _ = wrong.add(&m, [name, " from this system to UEFI: `", there, "`, not `", never, "`"]) }
   return false
