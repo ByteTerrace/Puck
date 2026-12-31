@@ -36,7 +36,9 @@ import Proven
 import Sha256
 import Spans
 import Subjects
+import Summaries
 import Supplies
+import Twins
 import Types
 import Views
 import Writing
@@ -226,6 +228,24 @@ export struct Read {
   types: Maps.Map(u32, u32)      /// By the number of a type where its digest begins in [digests],
   constants: Maps.Map(u32, u32)  /// and the same by the number of a constant.
   digests: Lists.List(u8)
+}
+
+/// Whether the memory check of the function [at] can walk the body of one that it calls, with two parameters as one
+/// place (`walk_joined` in [Lifetimes]). Whether it does hangs on what the arguments are. This says it of each call
+/// where that could matter by the summary of the callee, so of more than those, and of no fewer: that check asks the
+/// same first.
+export positional fn can_join(c: &Writing.Writer, at: u32) -> bool {
+  let f = c.s.m.functions.get(at) else { return false }
+  let body = stack(Core.Body)
+  if f.code.steps.count == 0 or not c.s.m.core.show(f.code, &body) { return false }
+  for step in body.steps {
+    if step.op != .call or step.operands.count < 2 { continue }
+    let uses = Twins.uses(Summaries.rows(&c.s.m, c.s.others, step.number))
+    if uses.written == 0 { continue }
+    let count = (c.s.m.functions.get(step.number) else Modules.Function()).params.count
+    for a in 0..count { for b in 0..count { if a != b and Twins.may_matter(uses, a, b) { return true } } }
+  }
+  return false
 }
 
 /// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
