@@ -600,7 +600,7 @@ const most_named: u32 = 16
 // Says what the store saves the command, and where it has something to check yet, what.
 positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
   let known = count(for how in v.how where how == .known)
-  let along = count(for is in v.along where is)
+  let taught = count(for is in v.taught where is)
   let reached = count(for is in v.reached where is)
   let read = count(for at in v.trees where at != 0)
   Shell.warn(m.room.joined([
@@ -612,9 +612,9 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
     m.room.decimal(known),
     " known as right, ",
     m.room.decimal(reached),
-    " to read for that (",
-    m.room.decimal(along),
-    " for what they learn), ",
+    " to read for that, ",
+    m.room.decimal(taught),
+    " only for what they learned, ",
     m.room.decimal(read),
     " new texts\n"
   ]))

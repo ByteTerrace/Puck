@@ -645,7 +645,8 @@ positional fn try_learned(r: &Run) {
 }
 
 // Only the reader changes, and two modules that are known learned something: one of the shelf, that this one reads, and
-// one of a tray that it does not lead to. The first is read with it, since it decides what is told, and the other is not.
+// one of a tray that it does not lead to. What the first learned is told to it, since it decides what is wrong, and the
+// other is not asked. Nobody reads either: a report counts the files that are read.
 positional fn try_taught(r: &Run) {
   let words = stack(["check", path(&r, "taught"), "--cache-at", path(&r, "taught/kept"), "--cache-report"])
   let clerk = edited(&r, edited(&r, filler, "module Filler", "module Clerk"), "import Shelf", "import Tray")
@@ -657,10 +658,10 @@ positional fn try_taught(r: &Run) {
   says(&r, "five modules pass of which two learn of others", words, true, "5 files to check")
   write(&r, "taught/reader.puck", edited(&r, reader, "own.room.zeros(2)", "own.room.zeros(3)"))
   let one = said_of(&r, words)
-  let is_so = has(one.text, "1 files to check, 4 known as right") and has(one.text, "(1 for what they learn)")
+  let is_so = has(one.text, "1 files to check, 4 known as right") and has(one.text, "1 only for what they learned")
   hold(
     &r,
-    "  and an edit of a third reads the one that learned of what it reads alone",
+    "  and an edit of a third is told what the one learned that learned of what it reads",
     one.code == 0 and is_so,
     one.text,
   )

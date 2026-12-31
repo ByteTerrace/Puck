@@ -142,6 +142,7 @@ export struct Program {
   finished: u32            // How many readings of a module are done.
   lies: Summaries.Shapes
   digests: Recalling.Read  // Those of the types that [lies] are of.
+  taught: Lists.List(Foreign)  // What modules that nobody reads learned ([teach]).
   befores: Lists.List(Before)
   /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
   /// is proved and no checks are run. Said before [read].
@@ -664,6 +665,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     return false
   }
   Traces.phase(crew.trace, "check")
+  take_taught(&p)
   // What is known of where views lie, which the checks of every module read.
   let told_lies = lies_said(&p)
   // Digested once, and each module's stamp takes the digest.
@@ -707,12 +709,15 @@ positional fn lies_said(p: &Program) -> [u8] {
 positional fn lie_said(p: &Program, t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
   let said = stack(Lists.List(u8))
   room.push_all(&said, Recalling.type_digest(&t, &p.room, &p.digests, one.type))
-  room.push(&said, u8(one.how))
-  // Both are ways of 128 bits.
-  for number in stack([one.view, one.source]) {
-    for byte in 0..u32(size(u128)) { room.push(&said, wrap(u8((number >> (8 * byte)) & 0xFF))) }
-  }
+  push_lie(&room, &said, one)
   return said.used()
+}
+
+// What [lie_said] has behind the type. [lie_in] reads it again.
+positional fn push_lie(room: &Supplies.Supply, to: &Lists.List(u8), one: Summaries.Lies) {
+  room.push(&to, u8(one.how))
+  // Both are ways of 128 bits.
+  for number in stack([one.view, one.source]) { room.push_bytes(&to, number) }
 }
 
 /// What a module learned of a struct of another one, whose name is [home] ([Summaries.Lies]).
@@ -814,6 +819,65 @@ export positional fn learned_of_others(p: &Program, k: u32, room: &Supplies.Supp
   for one in unit.told {
     let home = t.row(one.type).is.home
     if home != unit.name { room.push(&to, Foreign(home = room.copy(t.run(home)), said = lie_said(&p, &t, &room, one))) }
+  }
+}
+
+/// Has the checks know what a module that is not read learned of a struct of the module [home], in the words [said] of
+/// [learned_of_others]. Said before [read].
+export positional fn teach(p: &Program, home: [u8], said: [u8]) {
+  p.room.push(&p.taught, Foreign(home = p.room.copy(home), said = p.room.copy(said)))
+}
+
+// Puts what [teach] was given into [Program.lies]. A type that no module here made is asked by none of them.
+positional fn take_taught(p: &Program) {
+  if p.taught.count == 0 { return }
+  let t = &table(&p)[0] else { return }
+  let all = &p.taught.used()
+  p.room.sort(items = &all, less = (a, b) { Views.is_less(a = a.said, b = b.said) })
+  let homes = stack(Maps.Map(u32, u32))
+  for one in all {
+    if not Growable.put(into = &homes, key = t.enter_run(one.home), value = 1u32, from = &p.room.from) {
+      p.room.mark_short()
+    }
+  }
+  for type in 1..u32(min(t.rows.count, greatest(u32))) {
+    let is = t.row(type).is
+    if is.form != .record or homes.get(is.home) == none { continue }
+    let digest = p.room.copy(Recalling.type_digest(&t, &p.room, &p.digests, type))
+    let from = Views.partition_point(items = all, before = (it) { Views.is_less(a = it.said, b = digest) })
+    for one in (all[from..] else []) {
+      if not Texts.starts_with(text = one.said, front = digest) { break }
+      if let row = lie_in(type, one.said[length(digest)..] else "") { p.lies.note(&p.room, row) }
+    }
+  }
+}
+
+// What the words behind the type say in one of [lie_said].
+positional fn lie_in(type: u32, words: [u8]) -> Summaries.Lies? {
+  let said = words[0] else { return none }
+  let how = first(for one in stack([Summaries.How.taken, .shows, .copy, .kin]) where u8(one) == said) else {
+    return none
+  }
+  let bytes = u32(size(u128))
+  return Summaries.Lies(
+    type = type,
+    how = how,
+    view = Views.read_number(words, 1, bytes, 0u128),
+    source = Views.read_number(words, 1 + bytes, bytes, 0u128),
+  )
+}
+
+property(type: u32, view: u128, source: u128) {
+  let arena = stack(Arenas.Arena)
+  let _ = arena.over(stack([u8; 256]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for how in stack([Summaries.How.taken, .shows, .copy, .kin]) {
+    let one = Summaries.Lies(type = type, how = how, view = view, source = source)
+    let said = stack(Lists.List(u8))
+    push_lie(&room, &said, one)
+    let had = lie_in(type, said.used()) else { return false }
+    had == one
   }
 }
 
