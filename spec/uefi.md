@@ -93,16 +93,78 @@ While they are on, the firmware's timer interrupts the program. A handler of the
 keeps no upper half of a `ymm` register, so the halves live only as long as that firmware is built without VEX code.
 No document promises that.
 
-### Turns on ARM64
+### 3.1 Memory
+
+The launcher stays in boot services. It takes whole pages and zeros them before use. A reservation includes
+its backing pages. The count before the returned address lets the launcher free the whole allocation by address
+alone (UEFI §7.2). A separate page below a thread stack serves as a guard where the firmware supports it.
+
+### 3.2 Mapped code
+
+The node has platform 4. World plans keep platform 0. The processor selects the code for both from the release.
+On x86-64 the platform slot of a call to the firmware selects Win64. On ARM64 the launcher uses the routine
+passed by the entry to publish new instructions before running them. Where available, the memory attribute
+protocol makes code read-only and executable and protects read-only data from execution (UEFI §37.7).
+
+### 3.3 Time and threads
+
+The host measures the counter over a firmware stall and uses elapsed time for scheduling and deadlines
+(UEFI §7.5.2). Neither this counter nor the firmware calendar supplies simulation time. A thread yields
+when it waits. Only the boot processor calls firmware. It can hand computation to other processors on x86-64.
 
 The [launcher procedures](../src/host/uefi/armfirmware.puck) keep the twelve registers `x19` through `x30` on
 the outgoing stack. A new stack starts with a record of the same size. All threads take turns on the boot
 processor. The helpers of the x86-64 host use its interrupt table and run only there.
 
-During a protected turn, the host saves the interrupt mask and vector base of the current exception level and
+### 3.4 Faults
+
+On x86-64 the host copies the interrupt table and replaces entries 0, 1, 6, 12, 13 and 14. If any entry lies
+outside the table the launch fails. On ARM64 the host saves the interrupt mask and vector base of the current exception level and
 installs its own vectors with interrupts masked. An exception switches to a separate stack before storing
 anything. The handler records the fault and resumes at the saved return of the protected call. A turn outside
 a protected call restores the firmware's vector base before restoring its interrupt mask.
+
+### 3.5 The picture
+
+The node takes the current graphics output mode (UEFI §12.9). The software card draws bands directly into
+the screen after the node checks its address, pitch and size. With `PixelBltOnly` the card instead needs
+four bytes per screen pixel from its graphics pool. The frame thread sends the complete picture with
+`EfiBltBufferToVideo`. A failed transfer loses the display.
+
+### 3.6 Input
+
+The USB callback puts reports into a ring. The node reads keyboard and mouse boot reports and gamepad
+input when it pumps events (UEFI §17.2.8). The text console has strokes without releases. The node
+supplies both edges of a stroke when the console is the source.
+
+### 3.7 Sound
+
+The node declines audio output.
+
+### 3.8 Storage
+
+The launcher looks for the volume of the loaded image. A network boot starts with files in memory.
+Only `--volume` in the image's own load options can ask it to find a writable volume. Neither a file
+nor an HTTP reply can give that permission. The host seeks to the end on every append and flushes logs
+periodically because power can go before a file is closed (UEFI §13.5).
+
+### 3.9 Network
+
+The launcher can fetch arguments and an update channel. A network boot can use the boot server's address,
+or the launch can name a server with `--server a.b.c.d:port`. The host's TCP and UDP services do not provide
+datagram sockets to a world. The node reports those unavailable.
+
+### 3.10 Console
+
+The host uses firmware text output until the window opens, then serial output where available.
+It also writes `/console.txt` on a volume and can send lines by UDP to `--console-at a.b.c.d:port`.
+The command needs a complete `puck: ended <code>` line to know how the launcher ended.
+
+### 3.11 A machine without a disk
+
+An unsigned trial needs a successful read of a single zero byte from `SecureBoot`. An unknown value
+refuses the trial. The store needs `EFI_RNG_PROTOCOL` for draft names even in memory. A seed for a new
+world is separate and never replaces the identity in an existing save.
 
 ## 4. Files in memory
 

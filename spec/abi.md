@@ -153,7 +153,7 @@ then the data that is given (spec/release.md §4), 96 bytes each:
 ## 2. Foreign thunks
 
 Thunks accept only §4 scalars (`ABI03`). For [`foreign c`](lang.md#foreign-calls),
-images embed System V and Win64 outbound thunks and call through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and System V
+images embed System V and Win64 outbound thunks and call through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and x86-64 UEFI and System V
 on Linux once per slot. Executables resolve `c` at link time, also for a function with a body under `foreign c`. An image has no such function: the linker refuses it there (`E008`).
 
 - **Outbound Win64:** argument `i` (`0..3`, counting all arguments) passes in `rcx rdx r8 r9` (integer/pointer) or
@@ -195,7 +195,7 @@ A mismatch [prevents linking](image.md#6-what-the-host-refuses) (`PKM23`).
 off        field
 0          32   hash: SHA-256(tag("puck.host.v1") ‖ entries)
 32         u32  version = 1
-36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web
+36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web, 4 UEFI
 40         u32  processor: 1 x86-64, 2 arm64, 3 web (spec/plan.md §3)
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
