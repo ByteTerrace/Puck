@@ -44,6 +44,8 @@ const file_attribute_reparse_point = 0x400
 const linked_folder = file_attribute_reparse_point | file_attribute_directory
 const invalid_file_attributes = 0xFFFFFFFF
 const file_flag_write_through = 0x80000000
+const file_flag_backup_semantics = 0x02000000    // Without it CreateFileW opens no folder.
+const file_flag_open_reparse_point = 0x00200000  // Opens a link, not what it names.
 const file_begin = 0
 const file_rename_info = 3                       // FileRenameInfo
 const get_file_ex_info_standard = 0
@@ -771,7 +773,8 @@ export fn flushes_moves() -> bool { return true }
 export fn begin_sync(file: u64) { }
 
 /// Renames [from] over [to] and flushes, returning `false` on failure, also if the file is at [to] and only the flush
-/// failed. Fails if another process holds [to] open.
+/// failed. Fails if another process holds [to] open. [from] can be a folder, if nothing is at [to]; a link moves as it
+/// is, and what it names stays.
 export fn rename(from: ptr, to: ptr) -> bool { return moved(from, to, true) }
 
 /// Does [rename] without the flush, which takes most of its time. A loss of power can leave a file at [to] without its
@@ -781,12 +784,15 @@ export fn replace(from: ptr, to: ptr) -> bool { return moved(from, to, false) }
 positional fn moved(from: ptr, to: ptr, flushes: bool) -> bool {
   // FileRenameInfo works across Windows filesystems. The flush makes the rename durable; write-through covers a writer
   // that dies before the flush.
+  // A folder opens only with the backup flag, which changes nothing for a file. The other one keeps a link to a folder
+  // from moving what it names.
+  let plain: u32 = file_attribute_normal | file_flag_backup_semantics | file_flag_open_reparse_point
   let file = opened_with(
     path = from,
     access = if flushes then generic_write | delete_access else delete_access,
     share = share_all,
     disposition = open_existing,
-    flags = if flushes then file_flag_write_through | file_attribute_normal else file_attribute_normal,
+    flags = if flushes then file_flag_write_through | plain else plain,
     security = null,
   )
   if file == 0 { return false }
