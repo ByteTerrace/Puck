@@ -252,7 +252,7 @@ export positional fn add(v: Vault, name: [u8], at: u64, bytes: [u8], room: &[u8]
   let file = Surroundings.open_file(path, .goes_on)
   if file == 0 { return none }
   let size = Surroundings.size_of(file) else 0
-  let is_written = size == at and Surroundings.write_file(file, at, part) and Os.sync(file = file)
+  let is_written = size == at and Surroundings.write_file(file = file, place = at, bytes = part) and Os.sync(file = file)
   Surroundings.close_file(file)
   return if is_written then sat(at + made) else none
 }
@@ -286,7 +286,7 @@ export positional fn go_on(v: Vault, name: [u8], a: &Anew, bytes: [u8], room: &[
   } else {
     let file = Surroundings.open_file(path, .goes_on)
     if file == 0 { return false }
-    let is_written = Surroundings.write_file(file, a.at, part) and Os.sync(file = file)
+    let is_written = Surroundings.write_file(file = file, place = a.at, bytes = part) and Os.sync(file = file)
     Surroundings.close_file(file)
     if not is_written { return false }
   }
@@ -347,12 +347,12 @@ positional fn read_part(
   if at >= size { return if at == size and size > 0 then .end else .strange }
   if size - at < 4 { return .torn }
   let front = stack([u8; 4])
-  if Surroundings.read_file(file, at, &front) != 4 { return .closed }
+  if Surroundings.read_file(file = file, place = at, to = &front) != 4 { return .closed }
   let r = stack(MlsWires.Reader(rest = front))
   let long = u64(r.take32())
   if long > sat(size - at) - 4 { return .torn }
   if long < 28 or long > length(room) { return .strange }
-  if Surroundings.read_file(file, sat(at + 4), &room[0..long]) != long { return .closed }
+  if Surroundings.read_file(file = file, place = sat(at + 4), to = &room[0..long]) != long { return .closed }
   let own = unseal(v, name, room[0..long], &to) else { return .strange }
   count[0] = own
   next[0] = sat(at + long + 4)

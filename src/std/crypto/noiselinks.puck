@@ -38,7 +38,7 @@ export struct Link {
 const name: [u8] = "Noise_XX_P256_AESGCM_SHA256"
 
 positional fn mix_hash(l: &Link, bytes: [u8]) {
-  let s = stack(Sha256.Hasher)
+  let s = stack(Sha256.Hasher(u8))
   s.begin()
   s.update(l.hash)
   s.update(bytes)

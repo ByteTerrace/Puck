@@ -144,7 +144,7 @@ positional fn beyond(per_second: u32 in rate_least..=rate_most) -> u32 in 16..=6
 // has all that it has room for. The fewest of these since a while say whether the next tick may come late: they are to
 // be `aim` to 8 ms more, and by them the two clocks are brought together.
 fn pace(s: &Ring, way: &Way, written: u64, count: u64, hungry: u64, aim: u64 in 0..=65536) -> u32 {
-  let own = rate_of(s)
+  let own = rate_of(&s)
   let tick = u64(clamp(s.tick, 1, samples_most / 4))
   let some = u64(own / 128)
   let asked = i64(min(max(hungry, count), samples_most / 2))
@@ -196,7 +196,7 @@ export fn take(
   way.fetch = max(way.fetch, sat(way.level - ahead))
   // Before anything else that the thread which gives writes.
   let written = s.written.read()
-  let own = rate_of(s)
+  let own = rate_of(&s)
   let far = beyond(own)
   let step = if s.rate == 0 or not filter.is_ready then 0
       else s.pace(
@@ -214,7 +214,7 @@ export fn take(
     let on = (((u64(own) << 32) / heard) * min(step, faster)) >> 16
     for i in 0..length(to) {
       if waiting < u64(far) + 1 { break }
-      to[i] = between_others(s, at, filter, own, far, way.part)
+      to[i] = between_others(&s, at, filter, own, far, way.part)
       let next = way.part + min(on, 1 << 36)
       let gone = next >> 32
       way.part = next & 0xFFFFFFFF

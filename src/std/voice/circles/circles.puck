@@ -516,7 +516,7 @@ positional fn take_note(c: &Circle, q: &MlsWires.Reader) {
 
 // The clock of the machine, or that of the host if it has none.
 positional fn clock(c: Circle) -> u64 {
-  let own = u64(max(Instants.unix_seconds(Surroundings.timer().nanoseconds), 0))
+  let own = u64(max(Instants.unix_seconds(Surroundings.now()), 0))
   return if own == 0 then c.seconds else own
 }
 

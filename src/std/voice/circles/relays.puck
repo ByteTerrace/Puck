@@ -958,7 +958,7 @@ positional fn append(r: &Relay, g: u32 in 0..64, message: [u8], seconds: u64) ->
   if w.is_full or there < own.size { return false }
   let file = Surroundings.open_file(place, .goes_on)
   if file == 0 { return false }
-  let is_written = Surroundings.write_file(file, own.size, w.written())
+  let is_written = Surroundings.write_file(file = file, place = own.size, bytes = w.written())
   Surroundings.close_file(file)
   if not is_written { return false }
   own.last = sat(own.last + 1)
@@ -978,13 +978,13 @@ positional fn fetch(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
   let size = r.groups[g].size
   while file != 0 and at < size and held(r.sessions[s]) < out_most / 3 bound 1 << 22 else { return } {
     let front = stack([u8; entry_front])
-    if Surroundings.read_file(file, at, &front) != entry_front { break }
+    if Surroundings.read_file(file = file, place = at, to = &front) != entry_front { break }
     let f = stack(MlsWires.Reader(rest = front))
     let count = f.take32()
     let number = f.take64()
     let seconds = f.take64()
     if number > after {
-      let some = Surroundings.read_file(file, sat(at + entry_front), &r.text[0..min(count, CircleWire.entry_most)])
+      let some = Surroundings.read_file(file = file, place = sat(at + entry_front), to = &r.text[0..min(count, CircleWire.entry_most)])
           else 0
       if some != count { break }
       tell_entry(&r, s, g, number, seconds, r.text[0..some] else "")
@@ -1221,7 +1221,7 @@ positional fn store_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &M
     tell_stored(&r, s, name, greatest(u64))
     return
   }
-  let is_written = Surroundings.write_file(file, at, bytes)
+  let is_written = Surroundings.write_file(file = file, place = at, bytes = bytes)
   Surroundings.close_file(file)
   if is_written {
     r.files = sat(r.files + length(bytes))
@@ -1243,7 +1243,7 @@ positional fn load_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &Ml
   var got: u64 = 0
   if file != 0 {
     total = Surroundings.size_of(file) else 0
-    got = Surroundings.read_file(file, at, &r.text[0..count]) else 0
+    got = Surroundings.read_file(file = file, place = at, to = &r.text[0..count]) else 0
     Surroundings.close_file(file)
   }
   let w = stack(MlsWires.Writer(to = r.room))

@@ -39,7 +39,7 @@ export positional fn read(path: [u8], to: &[u8]) -> Read {
   var why: u32 = 0
   while at < size bound 1 << 20 {
     let rest = &to[at..size] else { break }
-    let got = Surroundings.read_file(file[0], at, &rest) else 0
+    let got = Surroundings.read_file(file = file[0], place = at, to = &rest) else 0
     if got == 0 {
       why = Surroundings.why_not()
       break
