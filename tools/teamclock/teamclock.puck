@@ -16,6 +16,7 @@
 /// one says how long a step is, which is measured otherwise: give both of two runs the same.
 raw module TeamClock takes Arenas, Boots, Bytes, Console, Cpu, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Team, TeamClock, Threads
 import Console
+import Durations
 import Environment
 import Faults
 import Lists
@@ -32,8 +33,14 @@ const behind: u32 = 500
 // Ticks in a row in the last block, and the steps of work in each beside the loop.
 const row: u32 = 20
 const between: u32 = 300
-// Nanoseconds between the loop that all helpers were woken for and the one that is timed.
-const gaps: [u64; 5] = [3000, 30000, 150000, 0, 0]
+// The time between the loop that all helpers were woken for and the one that is timed.
+const gaps: [Durations.Duration; 5] = [
+  Durations.microseconds(3),
+  Durations.microseconds(30),
+  Durations.microseconds(150),
+  Durations.Duration(),
+  Durations.Duration()
+]
 const names: [[u8]; 5] = ["looking", "near   ", "asleep ", "idle   ", "in rows"]
 const idle: u32 = 3
 const in_rows: u32 = 4
@@ -64,9 +71,9 @@ fn call(host: ptr, own: ptr, i: u32) {
   let _ = turns(at = address(body), context = host, from = from, to = wrap(from + steps + more), place = 0)
 }
 
-fn busy(ns: u64) {
-  let end = wrap(Os.now_ns() + ns)
-  while Os.now_ns() < end unbounded { }
+fn busy(length: Durations.Duration) {
+  let end = Os.timer().plus(length)
+  while Os.timer().is_before(end) unbounded { }
 }
 
 // Ends a line with the middle and the ninth tenth of the [rounds] times on one core, and of those of the team.
@@ -103,9 +110,9 @@ fn command(start: ptr) -> u32 {
   store(u32, context, 32)
   var best: u64 = greatest(u64)
   for r in 0..2000 {
-    let before = Os.now_ns()
+    let before = Os.timer()
     let _ = turns(at = address(body), context = context, from = 0, to = warm, place = 0)
-    best = min(best, wrap(Os.now_ns() - before))
+    best = min(best, Os.timer().since(before).nanoseconds)
   }
   let own = clamp(3200000 / max(best, 1), 1, 10000)
   let length = u32(min(Texts.parse_u64(text = word(&given, 1)) else own, 10000))
@@ -137,8 +144,8 @@ fn command(start: ptr) -> u32 {
               body = address(body),
             )
           }
-          if state == idle { Os.sleep_ms(milliseconds = 1) } else { busy(ns = gaps[state]) }
-          let before = Os.now_ns()
+          if state == idle { Os.sleep_ms(milliseconds = 1) } else { busy(length = gaps[state]) }
+          let before = Os.timer()
           for _ in 0..ticks {
             if way == 0 {
               let _ = turns(at = address(body), context = context, from = 0, to = steps, place = 0)
@@ -154,7 +161,7 @@ fn command(start: ptr) -> u32 {
             }
             let _ = turns(at = address(body), context = context, from = 0, to = rest, place = 0)
           }
-          times[way * most_rounds + r] = wrap(Os.now_ns() - before) / ticks
+          times[way * most_rounds + r] = Os.timer().since(before).nanoseconds / ticks
         }
       }
       Console.write(names[state])
@@ -180,14 +187,14 @@ fn command(start: ptr) -> u32 {
               grain = 50,
               body = address(body),
             )
-            if state == idle { Os.sleep_ms(milliseconds = 1) } else { busy(ns = gaps[state]) }
-            let before = Os.now_ns()
+            if state == idle { Os.sleep_ms(milliseconds = 1) } else { busy(length = gaps[state]) }
+            let before = Os.timer()
             if way == 0 {
               for i in 0..calls { call(host = context, own = address(sizes), i = i) }
             } else {
               Team.each(count = calls, rest = rest, target = address(call), host = context, own = address(sizes))
             }
-            times[way * most_rounds + r] = wrap(Os.now_ns() - before)
+            times[way * most_rounds + r] = Os.timer().since(before).nanoseconds
           }
         }
         Console.write(names[state])

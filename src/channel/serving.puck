@@ -9,6 +9,7 @@ import ChannelDownloads
 import Console
 import ContentStore
 import DurableFiles
+import Durations
 import FileAccess
 import FileErrors
 import FileSystem
@@ -25,6 +26,7 @@ import Sha256
 import StorePaths
 import SystemErrors
 import Texts
+import Timers
 
 /// The most bytes of a manifest, an association or a report.
 export const most_text: u64 = 1 << 20
@@ -32,13 +34,12 @@ export const most_text: u64 = 1 << 20
 export const most_wait: u64 = 25
 // Stack bytes of the thread that answers a connection.
 const connection_stack = 1 << 21
-// How long (ns) a thread waits for the lock of the records before it looks again.
-const lock_wait: u64 = 10000000
+// How long a thread waits for the lock of the records before it looks again.
+const lock_wait: Durations.Duration = Durations.milliseconds(10)
 // Room for a path in the store.
 const path_room = 1024
 // [HttpConnections] reads no head with more bytes.
 const head_most = 8192
-const per_second: u64 = 1000000000      // Nanoseconds.
 // The most digits of an end of a range: every number of so many fits a u64.
 const digits_most = 18
 // The greatest place in a file that the systems take, as they read it with a sign.
@@ -74,7 +75,7 @@ export fn serve() {
 fn lock() {
   let at = address(server)
   while atomic_exchange(u32, at, 1) != 0 unbounded {
-    let _ = Os.wait_u32(at = at, expected = 1, timeout = lock_wait)
+    let _ = Os.wait_u32(at = at, expected = 1, timeout = lock_wait.nanoseconds)
   }
 }
 
@@ -374,10 +375,10 @@ positional fn wait_of(h: &HttpConnections.Head) -> u64 in 0..=most_wait {
 }
 
 // Waits for news after [seen] until [until]. Returns false if it is that late already.
-positional fn wait_news(seen: u32, until: u64) -> bool {
-  let now = Os.now_ns()
-  if now >= until { return false }
-  let _ = Os.wait_u32(at = news(), expected = seen, timeout = until - now)
+positional fn wait_news(seen: u32, until: Timers.Reading) -> bool {
+  let now = Os.timer()
+  if not now.is_before(until) { return false }
+  let _ = Os.wait_u32(at = news(), expected = seen, timeout = until.since(now).nanoseconds)
   return true
 }
 
@@ -390,7 +391,7 @@ positional fn put_waited(w: &Work, seconds: u64) {
 
 positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
-  let until = sat(Os.now_ns() + seconds * per_second)
+  let until = Os.timer().plus(Durations.seconds(seconds))
   let known = h.header("If-None-Match") else ""
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   while true unbounded {
@@ -716,7 +717,7 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
     c = &c,
     root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
     channel = channel,
-    now = Os.unix_seconds(),
+    now = Os.now(),
     signed = signed,
     signature = signature,
   )
@@ -853,7 +854,7 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
 
 positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
-  let until = sat(Os.now_ns() + seconds * per_second)
+  let until = Os.timer().plus(Durations.seconds(seconds))
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   while true unbounded {
     let seen = atomic_add(u32, news(), 0)

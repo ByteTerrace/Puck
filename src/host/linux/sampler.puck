@@ -7,8 +7,10 @@
 /// for unless `kernel.perf_event_paranoid` is above 2.
 raw module Sampler
 import Bytes
+import Durations
 import Os
 import Texts
+import Timers
 
 foreign sysv "libc.so.6" {
   fn sampler_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
@@ -33,7 +35,7 @@ export struct Thread {
   looks: u64           /// How many milliseconds it lived,
   in_system: u64       /// and for how many of these it worked in the kernel, which counts them by tens.
   page: ptr            // What the kernel writes the notes to: a page about them, and behind it those.
-  since: u64
+  since: Timers.Reading    // When it was found.
   before: u64          // What it had worked in the kernel when somebody looked first.
   is_there: bool
 }
@@ -86,7 +88,7 @@ const ms_per_tick = 10
 const maps_bytes = 1048576                    // Of the file `maps`, as much as is read.
 const name_room = 64
 
-const period: u64 = 1000000                   // Nanoseconds from one note to the next.
+const period: Durations.Duration = Durations.milliseconds(1)     // From one note to the next.
 const notes: u64 = 32768                      // Bytes for those of a thread: about a second of them.
 const page: u64 = 4096
 
@@ -128,12 +130,13 @@ fn note_thread(given: ptr, name: ptr) {
   // A name that no view holds is no number of a thread.
   let entry = Bytes.borrow_c_string(p = name) else { return }
   let id = Texts.parse_u64(text = entry) else { return }
-  let now = Os.now_ns()
+  let now = Os.timer()
   for i in 0..t.count {
     let one = &t.threads[i]
     if one.id != id { continue }
     one.is_there = true
-    one.looks = sat(now - one.since) / period
+    // A note is due every [period], which is a millisecond.
+    one.looks = now.since(one.since).whole_milliseconds()
     one.in_system = sat(kernel_time(t = &t, id = id) - one.before)
     return
   }
@@ -154,7 +157,7 @@ fn notes_of(t: &Target, id: u64) -> ptr {
   store(u32, asked, type_software)
   store(u32, asked + attr_size_at, attr_bytes)
   store(u64, asked + attr_config_at, count_task_clock)
-  store(u64, asked + attr_period_at, period)
+  store(u64, asked + attr_period_at, period.nanoseconds)
   store(u64, asked + attr_sample_at, sample_ip)
   store(u64, asked + attr_flags_at, exclude_kernel | exclude_hv)
   let file = sampler_syscall(nr_perf_event_open, asked, id, i64(-1), i64(-1), flag_fd_cloexec)
