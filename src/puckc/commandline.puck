@@ -1422,6 +1422,20 @@ positional fn run_combinations(name: [u8], parsed: &CommandLines.Parsed) -> Comm
         if CommandLines.given(&parsed, o) { return refused("requires --platform uefi for", o.name) }
       }
     }
+    if platform == "uefi" {
+      for o in stack([opt_paused, opt_console, opt_json, opt_owner]) {
+        if CommandLines.given(&parsed, o) { return refused("a firmware host has no process console for", o.name) }
+      }
+      if let devices = CommandLines.value(&parsed, opt_devices) {
+        if devices != "none" { return refused("firmware has no gamepad pipe for", opt_devices.name) }
+      }
+      if CommandLines.given(&parsed, opt_at) {
+        // A network boot installs the channel in its own store. No file of this run crosses with it.
+        for o in stack([opt_replay, opt_export, opt_data, opt_text, opt_find]) {
+          if CommandLines.given(&parsed, o) { return conflict(opt_at, o) }
+        }
+      }
+    }
     if CommandLines.given(&parsed, opt_emulator) and CommandLines.given(&parsed, opt_at) {
       return conflict(opt_emulator, opt_at)
     }
@@ -1712,6 +1726,12 @@ example {
   accepts("help", ["compiler"])
   accepts("run", ["a", "--platform", "web", "--isa", "upper", "--ticks", "3"])
   accepts("run", ["a", "--platform", "uefi", "--ticks", "3"])
+  accepts("run", ["a", "--platform", "uefi", "--devices", "none", "--split-screen", "--isa", "baseline"])
+  not accepts("run", ["a", "--platform", "uefi", "--devices", "pipe"])
+  not accepts("run", ["a", "--platform", "uefi", "--console"])
+  not accepts("run", ["a", "--platform", "uefi", "--paused"])
+  not accepts("run", ["a", "--platform", "uefi", "--at", "127.0.0.1:8080", "--replay", "tape"])
+  not accepts("run", ["a", "--platform", "uefi", "--at", "127.0.0.1:8080", "--data", "wad=game.wad"])
   accepts("run", ["a", "--platform", "uefi", "--at", "127.0.0.1:8080", "--power-off", "--volume"])
   not accepts("run", ["a", "--platform", "uefi", "--isa", "upper"])
   not accepts("run", ["a", "--emulator", "e"])

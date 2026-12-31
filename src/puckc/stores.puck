@@ -1066,12 +1066,14 @@ export positional fn report_uefi(
   played: [Shell.Path],
   known: [Made],
   told: &Lists.List(u8),
+  keeps: bool,
 ) -> u32 {
   let log = Saves.records_of(&m, p.root)
   let is_held = hold(&m, &p, log, o.quiet, o.bytes, &told)
   let stopped = if o.ticks == 0 then "" else stopped_in(&m, log)
   if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
   let is_whole = is_held and stopped == ""
+  if keeps and not keep_exports(&m, &p, played, o.kept.used()) { return 1 }
   if o.headless and not say_all(&m, &p, played, known, log, &told, not o.quiet) { return 1 }
   return if is_whole then 0 else 1
 }

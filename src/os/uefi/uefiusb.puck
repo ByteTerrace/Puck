@@ -170,6 +170,7 @@ export struct State {
   // the address of `CloseProtocol` and that of [usb_io].
   binding: [u64; 8]
   is_bound: bool
+  takes_gamepads: bool
   first_counter: u64         // What the counter said when this began, and the clock of the host then in ns,
   first_ns: u64
   counts_per_ms: u64         // and what it counts in a millisecond, or 0 until that is known.
@@ -442,7 +443,7 @@ positional fn take(s: &State, handle: ptr, now: u64) {
   if is_told and part[5] == class_hid and one.endpoint != 0 {
     if GamepadModels.is_read(family = family) {
       // A controller has other interfaces too, for its sound or as a keyboard and a mouse. Those stay where they are.
-      if one.reads_as(family) { sort = .gamepad }
+      if s.takes_gamepads and one.reads_as(family) { sort = .gamepad }
     } else if part[6] == subclass_boot and part[7] == protocol_keyboard {
       sort = .keyboard
     } else if part[6] == subclass_boot and part[7] == protocol_mouse {

@@ -4,6 +4,7 @@
 /// of the firmware (`spec/uefi.md` §3.6). It has no sound.
 raw module Uefi implements Os
 import Devices
+import GamepadSources
 import InputRequests
 import Refusals
 import Texts
@@ -154,8 +155,10 @@ export fn open(
   open_console(table, boot, &w)
   w.pointer[0] = i32(min(w.width / 2, 0x3FFF))
   w.pointer[1] = i32(min(w.height / 2, 0x3FFF))
+  let usb = &UefiUsb.State(address(window) + usb_at)
+  usb.takes_gamepads = not GamepadSources.is_nothing(&GamepadSources.Source(gamepads))
   UefiUsb.open(
-    s = &UefiUsb.State(address(window) + usb_at),
+    s = &usb,
     table = table,
     image = host.sym(library = "uefi", symbol = "ImageHandle"),
     callback = host.sym(library = "uefi", symbol = "AsyncUsbTransferCallback"),

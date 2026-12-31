@@ -627,6 +627,7 @@ positional fn play_uefi(
   worlds: [Stores.Made],
   program: [u8],
   told: &Lists.List(u8),
+  keeps: bool,
 ) -> u32 {
   if not o.quiet {
     Shell.say("seed ")
@@ -651,6 +652,10 @@ positional fn play_uefi(
   }
   if ticks != 0 { m.room.push_all(&counts, m.room.joined([" --ticks ", m.room.decimal(ticks)])) }
   if o.frames != 0 { m.room.push_all(&counts, m.room.joined([" --frames ", m.room.decimal(o.frames)])) }
+  if m.most != 0 { m.room.push_all(&counts, m.room.joined([" --cores ", m.room.decimal(m.most)])) }
+  if o.low { m.room.push_all(&counts, " --isa baseline") }
+  if o.beside { m.room.push_all(&counts, " --split-screen") }
+  if o.devices == "none" { m.room.push_all(&counts, " --devices none") }
   if o.twice { m.room.push_all(&counts, " --verify-replay") }
   if o.record { m.room.push_all(&counts, " --record") }
   if o.network { m.room.push_all(&counts, " --network") }
@@ -685,8 +690,7 @@ positional fn play_uefi(
   }
   let ended = Booting.play(&m, o.emulator, p.root, program, counts.used(), seconds, Processors.names[u32(o.arch)])
   if ended != 0 { return ended }
-  if ticks == 0 and o.replay == "" { return 0 }
-  return Stores.report_uefi(&m, &o, &p, names, worlds, &told)
+  return Stores.report_uefi(&m, &o, &p, names, worlds, &told, keeps)
 }
 
 // Does the run with what stays of it however it ends.
@@ -761,8 +765,9 @@ positional fn play_in(
   if replay.count != 0 and not Stores.fits(&m, &o, &p, &replay, names.used(), made.worlds.used()) { return 2 }
   let noted = m.room.joined([p.root, Consoling.sources_name])
   if not Descriptions.note_sources(&m, noted, paths.used()) { return Checkouts.cannot(&m, "write", noted) }
+  let is_kept = o.kept.count != 0 or any(for one in exports.used() { one == "parting" })
   if o.system == .uefi {
-    return play_uefi(&m, &o, &p, names.used(), made.worlds.used(), program, &told)
+    return play_uefi(&m, &o, &p, names.used(), made.worlds.used(), program, &told, is_kept)
   }
   // Read now, since an edit can change them.
   let drawn = stack(Lists.List(CardTimes.Known))
@@ -848,7 +853,6 @@ positional fn play_in(
   f.played = names.used()
   // A replay in bytes plays its own world and no other.
   if replay.count == 0 and o.replay != "" { f.played = Stores.only(names.used(), Stores.family_of(o.bytes)) }
-  let is_kept = o.kept.count != 0 or any(for one in exports.used() { one == "parting" })
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let code = Stores.land(&m, &o, &p, &f, known.used(), &told, is_kept)
   if f.ends_told {
