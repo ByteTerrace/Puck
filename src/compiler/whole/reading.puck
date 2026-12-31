@@ -182,7 +182,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let items = Ordering.all(&c)
   if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
   to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
-  if not ordered(&c, &to.machine, &to.proving, items, given.crew) { return false }
+  if not ordered(&c, &to.machine, &to.proving, items, &to.work, given.crew) { return false }
   // What answers another world stands behind a signature, so all of those are known.
   Answering.place(&c)
   Formerly.all(&c)
@@ -381,18 +381,24 @@ positional fn bodies(
 }
 
 // Reads each item behind what it names, and then what stands behind all of them. Returns `false` if somebody ended
-// that.
+// that. What an item took of [work] goes behind it, or a module with many long tables would hold the drafts of all.
 positional fn ordered(
   c: &Writing.Writer,
   machine: &Machines.Machine,
   proving: &Establishing.Provers,
   items: [Ordering.Item],
+  work: &Arenas.Arena,
   crew: Crews.Crew,
 ) -> bool {
+  // The items lie there too, below the mark.
+  let mark = work.mark()
   for item in items {
     if not Crews.goes_on(crew) { return false }
     worked_out(&c, &machine, item)
     Establishing.constants(&proving, &c)
+    // This stands behind the proofs: they read the rows of [Modules.Asked.refused], whose texts can lie in [work].
+    Spreading.renew(&c)
+    work.reset(mark)
   }
   fed(&c, &machine)
   Establishing.constants(&proving, &c)

@@ -139,7 +139,7 @@ export positional fn take_back(s: &Subjects.Subject, before: Written) {
 }
 
 /// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
-/// numbers:whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
+/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
 export positional fn to_prove(c: &Writing.Writer) -> bool {
   if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return false }
   c.s.kept.push(&c.s.m.asked, Modules.Asked(code = copied(&c), refused = c.s.kept.copy(c.s.refused.used())))

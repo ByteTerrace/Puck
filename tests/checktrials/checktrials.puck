@@ -55,7 +55,8 @@
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
 /// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
 ///   asked with `icacls` or `stat`.
-/// - Whether the code of a long constant is given back once it has run, by the memory that `--memory` tells.
+/// - Whether the code of a long constant is given back once it has run, and what it was read in before the next one is
+///   read, by the memory that `--memory` tells.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
@@ -2496,6 +2497,10 @@ example { at(k = 49151) == 151 }
 // ran, and 322 where it stays.
 const most_bodies: u64 = 200
 
+// The same for what reading and proving work in: 421 where the drafts of a constant go behind it, and 558 where those
+// of the first one stay beside those of the second.
+const most_work: u64 = 490
+
 // The most whole MiB that `--memory` tells of [purpose] in [text], or `none` where it tells nothing of it.
 positional fn told_memory(text: [u8], purpose: [u8]) -> u64? {
   let at = Texts.find(text = text, part = purpose) else { return none }
@@ -2526,6 +2531,8 @@ positional fn try_answered(r: &Run) {
   let one = said_of(&r, words)
   let most = told_memory(one.text, "  the bodies of modules:") else greatest(u64)
   hold(&r, "the code of a constant is given back once it has run", one.code == 0 and most <= most_bodies, one.text)
+  let work = told_memory(one.text, "  what reading and proving work in:") else greatest(u64)
+  hold(&r, "  and what it was read in before the next one is read", one.code == 0 and work <= most_work, one.text)
 }
 
 positional fn try_profile(r: &Run) {
