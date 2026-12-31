@@ -332,6 +332,7 @@ export fn install(channel: [u8], own: [u8; 32], pinned: bool) -> bool {
     say_verdict(verdict = verdict, after = "\n")
     return false
   }
+  if length(m.signed) == 0 { Terminal.say(text = "puck: using an unsigned trial from the boot server\n") }
   let r = stack(Installs.Record)
   // Neither is longer: the command line asked both for their form.
   Views.copy(to = r.channel, from = channel) else { return false }

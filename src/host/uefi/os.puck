@@ -831,7 +831,7 @@ fn boots_securely() -> bool {
   let _ = Firmware.widen(to = address(name), room = 16, text = "SecureBoot", as_path = false)
   let size = stack(8)
   store(u64, size, 1)
-  let secure = stack(8)
+  let secure = stack([1u8])
   let status = Firmware.do_5(
     s.runtime,
     Firmware.get_variable_at,
@@ -839,9 +839,19 @@ fn boots_securely() -> bool {
     address(Firmware.global_variable),
     null,
     size,
-    secure,
+    address(secure),
   )
-  return status == 0 and load(u8, secure) == 1
+  return not permits_trial(status, load(u64, size), secure[0])
+}
+
+// A missing answer cannot grant the unsigned trial or network commands.
+positional fn permits_trial(status: u64, count: u64, value: u8) -> bool {
+  return status == 0 and count == 1 and value == 0
+}
+
+example {
+  permits_trial(0, 1, 0) and not permits_trial(0, 1, 1)
+  not permits_trial(Firmware.not_found, 1, 0) and not permits_trial(0, 0, 0) and not permits_trial(0, 1, 2)
 }
 
 // Memory of the firmware's pool for the files in memory, of the kind `EfiLoaderData` (UEFI §7.2.4), or null.
