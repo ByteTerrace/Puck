@@ -315,12 +315,15 @@ positional fn folders(own: &Room) {
 
 // ---- Two at once
 
-struct Twin { line: [u8; 1600] count: u32 in 0..=1600 out: [u8; 200] out_count: i64 done: u32 }
+struct Twin {
+  own: [u8; 600] own_count: u32 in 0..=600 path: [u8; 1200] count: u32 in 0..=1200 out: [u8; 200] out_count: i64
+  done: u32
+}
 fn run_twin(given: ptr) -> u32 {
   let t = &Twin(given)
-  let code = stack([u32; 1])
-  let got = Surroundings.run(t.line[0..t.count], &t.out, 20000, code) else 0
-  t.out_count = i64(min(got, 200))
+  let got = stack([u64; 1])
+  let _ = Blocks.run(t.own[0..t.own_count], ["key", t.path[0..t.count]], &t.out, got)
+  t.out_count = i64(min(got[0], 200))
   let _ = atomic_exchange(u32, address(t.done), 1)
   return 0
 }
@@ -334,12 +337,10 @@ positional fn twins(own: &Room) {
     let path = plain(path_of(own, name.shortened(), "", &place))
     let two = stack([Twin; 2])
     for i in 0..2 {
-      let w = stack(Texts.Writer(to = two[i].line))
-      Blocks.write_path(&w, own.own[0..own.own_count])
-      w.write(" key ")
-      Blocks.write_path(&w, path)
-      w.write("\0")
-      two[i].count = u32(min(length(w.shortened()), 1600))
+      two[i].own_count = own.own_count
+      for k in 0..own.own_count { two[i].own[k] = own.own[k] }
+      two[i].count = u32(min(length(path), 1200))
+      for k in 0..two[i].count { two[i].path[k] = path[k] else 0 }
     }
     for i in 0..2 { let _ = Surroundings.thread(address(run_twin), address(two[i]), 1 << 20) }
     for _ in 0..4000 {
@@ -415,16 +416,12 @@ positional fn killed(own: &Room) {
   var last: u64 = 0
   var torn_: u64 = 0
   for turn in 0..60u32 {
-    let w = stack(Texts.Writer(to = stack([u8; 1600])))
-    Blocks.write_path(&w, own.own[0..own.own_count])
-    w.write(" busy ")
-    Blocks.write_path(&w, path)
-    w.write(" ")
+    let w = stack(Texts.Writer(to = stack([u8; 16])))
     w.write_number(30 + turn * 37 % 170)
-    w.write("\0")
     let out = &own.kept[0..1 << 20]
-    let code = stack([u32; 1])
-    let count = Surroundings.run(w.shortened(), &out, 20000, code) else 0
+    let got = stack([u64; 1])
+    let _ = Blocks.run(own.own[0..own.own_count], ["busy", path, w.shortened()], &out, got)
+    let count = got[0]
     // The last whole line that it said.
     var end: u64 = min(count, 1 << 20)
     while end > 0 and out[end - 1] != '\n' bound 1 << 20 { end = sat(end - 1) }
@@ -460,15 +457,11 @@ positional fn killed(own: &Room) {
 // Starts the host, which ends once it has opened all. Returns whether it could.
 positional fn host_runs(own: &Room, part: [u8]) -> bool {
   let place = stack([u8; 1200])
-  let w = stack(Texts.Writer(to = stack([u8; 1900])))
-  Blocks.write_path(&w, own.host[0..own.host_count])
-  w.write(" ")
-  Blocks.write_path(&w, plain(path_of(own, part, "", &place)))
-  w.write(" --near --port 18991 --once\0")
+  let folder = plain(path_of(own, part, "", &place))
   let out = stack([u8; 2000])
-  let code = stack([u32; 1])
-  let _ = Surroundings.run(w.shortened(), &out, 20000, code)
-  return code[0] == 0
+  let got = stack([u64; 1])
+  let code = Blocks.run(own.host[0..own.host_count], [folder, "--near", "--port", "18991", "--once"], &out, got)
+  return code == 0
 }
 
 positional fn hosts(own: &Room) {

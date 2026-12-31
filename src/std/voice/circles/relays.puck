@@ -984,7 +984,11 @@ positional fn fetch(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
     let number = f.take64()
     let seconds = f.take64()
     if number > after {
-      let some = Surroundings.read_file(file = file, place = sat(at + entry_front), to = &r.text[0..min(count, CircleWire.entry_most)])
+      let some = Surroundings.read_file(
+        file = file,
+        place = sat(at + entry_front),
+        to = &r.text[0..min(count, CircleWire.entry_most)],
+      )
           else 0
       if some != count { break }
       tell_entry(&r, s, g, number, seconds, r.text[0..some] else "")

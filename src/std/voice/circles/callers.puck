@@ -72,12 +72,7 @@ export positional fn is_time(k: Caller, now: u64, is_awake: bool) -> bool {
 /// Looks for the host, which can take some seconds. It touches nothing of the circle, so nobody has to wait.
 export positional fn dial(k: &Caller) -> u64 {
   let why = stack([Surroundings.Met.there])
-  let link = Surroundings.connect(
-    k.host[0..k.host_count],
-    k.port,
-    Surroundings.timer().plus(Durations.seconds(6)),
-    why,
-  )
+  let link = Surroundings.connect(k.host[0..k.host_count], k.port, Surroundings.timer().plus(Durations.seconds(6)), why)
   k.why = why[0]
   return link
 }

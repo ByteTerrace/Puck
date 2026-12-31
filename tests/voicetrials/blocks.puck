@@ -3,20 +3,63 @@
 /// a Linux is refused nothing, so [is_shut] has to be asked before a trial counts.
 // Raw: runs programs of the system.
 raw module Blocks
+import Arenas
+import Children
+import FileSystem
+import Lists
 import Os
+import Pages
+import Supplies
 import Surroundings
+import SystemErrors
 import Texts
+import Views
 import WholeFiles
 
-positional fn run(front: [u8], path: [u8], behind: [u8]) {
-  let w = stack(Texts.Writer(to = stack([u8; 1200])))
-  w.write(front)
-  write_path(&w, path)
-  w.write(behind)
-  w.write("\0")
-  let to = stack([u8; 2000])
-  let code = stack([u32; 1])
-  let _ = Surroundings.run(w.shortened(), &to, 20000, code)
+/// Runs the program at [path] with [arguments], for 20 seconds at most. The front of what it said goes to [to] and its
+/// count to [count]. Returns the code that it ended with, or `none` if it did not run to its end.
+export positional fn run(path: [u8], arguments: [[u8]], to: &[u8], count: &[u64; 1]) -> u32? {
+  count[0] = 0
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 22) { return none }
+  defer
+  arena.close()
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = path, output = .pipe)
+  let why = stack(SystemErrors.Failure)
+  let within = Children.Within(milliseconds = 20000, bytes = 1 << 20)
+  let end = Children.run(order, arguments, within, &room, &said, &why)
+  let some = said.used()
+  count[0] = min(length(some), length(to))
+  Views.copy(to = to[0..count[0]] else "", from = some[0..count[0]] else "")
+  arena.close()
+  let own = end else { return none }
+  return own.code
+}
+
+// Runs the program of the system with the name [name], which the path of the user leads to.
+positional fn tool(name: [u8], arguments: [[u8]]) {
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 20) { return }
+  defer
+  arena.close()
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let folders = stack([u8; 32767])
+  let long = Surroundings.variable("PATH\0", &folders) else 0
+  let why = stack(SystemErrors.Failure)
+  if let program = FileSystem.find_program(name, folders[0..long] else "", &room, &why) {
+    let said = stack([u8; 2000])
+    let count = stack([u64; 1])
+    let _ = run(program, arguments, &said, &count)
+  }
+  arena.close()
 }
 
 /// Writes a path as the shell of the system takes it: that of Windows reads what follows a / as a wish.
@@ -28,27 +71,31 @@ const is_windows: bool = Os.system == "win"
 
 /// Lets nobody read the file at [path], or lets everybody again. The path has no NUL behind it.
 export positional fn shut(path: [u8], yes: bool) {
+  let w = stack(Texts.Writer(to = stack([u8; 1200])))
+  write_path(&w, path)
   if is_windows {
-    if yes { run("icacls \"", path, "\" /deny *S-1-1-0:(R)") } else { run("icacls \"", path, "\" /remove:d *S-1-1-0") }
-  } else if yes {
-    run("chmod 000 '", path, "'")
+    if yes {
+      tool("icacls", [w.shortened(), "/deny", "*S-1-1-0:(R)"])
+    } else {
+      tool("icacls", [w.shortened(), "/remove:d", "*S-1-1-0"])
+    }
   } else {
-    run("chmod 600 '", path, "'")
+    tool("chmod", [if yes then "000" else "600", w.shortened()])
   }
 }
 
 /// Lets nobody write into the folder at [path], or lets everybody again.
 export positional fn shut_folder(path: [u8], yes: bool) {
+  let w = stack(Texts.Writer(to = stack([u8; 1200])))
+  write_path(&w, path)
   if is_windows {
     if yes {
-      run("icacls \"", path, "\" /deny *S-1-1-0:(WD,AD,DC,WA)")
+      tool("icacls", [w.shortened(), "/deny", "*S-1-1-0:(WD,AD,DC,WA)"])
     } else {
-      run("icacls \"", path, "\" /remove:d *S-1-1-0")
+      tool("icacls", [w.shortened(), "/remove:d", "*S-1-1-0"])
     }
-  } else if yes {
-    run("chmod 500 '", path, "'")
   } else {
-    run("chmod 700 '", path, "'")
+    tool("chmod", [if yes then "500" else "700", w.shortened()])
   }
 }
 

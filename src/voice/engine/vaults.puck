@@ -252,7 +252,9 @@ export positional fn add(v: Vault, name: [u8], at: u64, bytes: [u8], room: &[u8]
   let file = Surroundings.open_file(path, .goes_on)
   if file == 0 { return none }
   let size = Surroundings.size_of(file) else 0
-  let is_written = size == at and Surroundings.write_file(file = file, place = at, bytes = part) and Os.sync(file = file)
+  let is_written = size == at
+      and Surroundings.write_file(file = file, place = at, bytes = part)
+      and Os.sync(file = file)
   Surroundings.close_file(file)
   return if is_written then sat(at + made) else none
 }
