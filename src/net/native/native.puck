@@ -232,7 +232,12 @@ fn keep_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32 {
 
 fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
   let to = stack([u64; 1])
-  let met = Sockets.connect(host = text(host, count), port = clamp(port, 1, greatest(u16)), until = deadline(until), to = to)
+  let met = Sockets.connect(
+    host = text(host, count),
+    port = clamp(port, 1, greatest(u16)),
+    until = deadline(until),
+    to = to,
+  )
   store(u32, why, u32(match met {
       there { Surroundings.Met.there }
       unknown_name { .unknown_name }
