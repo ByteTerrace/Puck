@@ -141,6 +141,14 @@ browser has an instruction. Ask the profiler of a browser for a time. What the
 lines for one instruction of x86 say is held against V8 by
 [`tries.mjs`](../src/host/web/tries.mjs), if somebody asks for it.
 
+In a page the browser is the processor of `check`. It runs each test in the interpreter, and as a module of WebAssembly of
+all tests, which [`Trapping`](../src/compiler/whole/trapping.puck) has placed. Each turn of a loop takes one from a count,
+which each input of a test fills again,
+so a call that would not end stops. What a test is handed by an address has ranges beside it in which a load or a store
+of one value stops; a copy or a fill of many is not watched there. Calls that call themselves are not counted, two runs
+with other secrets are not compared, and a test that needs more of the browser's own stack than there is counts as one
+that was not run for its stack.
+
 ## 5. What a program calls
 
 Numbers are `i32` and addresses, sizes and times `i64`. A path ends in a NUL. A time is in nanoseconds, and the greatest
@@ -157,7 +165,8 @@ number is one that never comes. `~` marks what may let other threads run.
 | `begin_thread(start, given, stack) -> i32`, `begin_helper(start, given, stack) -> i32` | runs the function at `start` with `given` and a stack that ends at `stack`, as §3 says |
 | `thread_with(at) -> i64`, `count_cores() -> i32`, `level() -> i32` | the thread whose stack has that address, the cores, and the form of the code (§4) |
 | `images_at(rows, count, last, split)`, `place_image(nth) -> i32`, `take_code()` | where the images stand and what runs their loops; places one or takes it away; places what other threads have placed |
-| `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
+| `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module of the tests that `puckc check` runs, and takes it away (§4) |
+| `try_trial(target, context, end, came) -> i32` | calls `target(context)` of such a module with its stack in memory ending at `end`. 0 if it returned, with what it returned at `came`, else why not: a [cause](abi.md#9-a-fault-in-the-code-of-a-world) with its words behind that at `came`, or 6 for a call that needs more of the browser's stack than there is |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
 | `use_keys(names, count, requests)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `requests` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
@@ -173,7 +182,7 @@ number is one that never comes. `~` marks what may let other threads run.
 | `~disk_store(path, count) -> i64`, `~disk_store_file(file) -> i64` | waits until the browser has kept all that changed before (§11), or says why not |
 | `word_at(nth, to, room) -> i64`, `variable_at(name, count, to, room) -> i64` | a word of the command or a variable, as many bytes as it has, also if there is less room |
 | `heap_of_system() -> i64` | as `heap`, for a program that takes its memory by `src/system`. One that asks for both is stopped. |
-| `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
+| `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `folder_remove`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
 
 ## 6. The picture
 

@@ -354,6 +354,8 @@ function without_constants(bytes) {
 
 // What a fault of a program and the end of a protected call are as exceptions.
 class Fault { constructor(at) { this.at = at; } }
+// A call, by a module that the compiler tries, of a function that nobody gives it.
+class Unbound {}
 class Left { constructor(call) { this.call = call; } }
 
 // The number in `Faults.Cause` of what a browser says of a trap. The words are those of each browser, so what none of
@@ -607,7 +609,8 @@ export class Program {
   }
 
   // Places a module that the compiler tries, and writes where its functions are. Its places are taken again by the next
-  // one.
+  // one. It gets nothing of this program: a call of what it takes from others faults, and a loop that it would give to
+  // several threads runs on this one.
   trial(bytes, base, to, exports) {
     const { places } = head_of(bytes), size = places + exports;
     let own = this.trials.find(one => one.free && one.size >= size);
@@ -616,12 +619,48 @@ export class Program {
       this.table.grow(BigInt(own.size));
       this.trials.push(own);
     }
-    own.free = false;
+    const module = new WebAssembly.Module(bytes_for(bytes, this.shared));
+    const imports = {};
+    for (const { module: of, name, kind } of WebAssembly.Module.imports(module)) {
+      if (of !== 'env' && kind === 'function') (imports[of] ??= {})[name] = () => { throw new Unbound(); };
+    }
+    const constant = value => new WebAssembly.Global({ value: 'i64' }, BigInt(value));
+    const { memory, table, stack } = this;
+    const instance = new WebAssembly.Instance(module, {
+      ...imports,
+      env: {
+        memory, table, stack, base: constant(base), first: constant(own.first), fault: at => { throw new Fault(at); },
+        split: (context, from, to, grain, body) => this.table.get(body)(context, from, to, 0),
+      },
+    });
     const at = own.first + places;
-    this.show(this.place(new WebAssembly.Module(bytes_for(bytes, this.shared)), Number(base), own.first), at, exports);
+    this.show(instance, at, exports);
+    own.free = false;
     const out = new BigUint64Array(this.memory.buffer, Number(to), exports);
     for (let k = 0; k < exports; k++) out[k] = BigInt(at + k);
     return BigInt(this.trials.indexOf(own) + 1);
+  }
+
+  // Calls a function of such a module, as `try_trial` of the module Os says.
+  try_trial(target, context, end, came) {
+    const top = this.stack.value;
+    this.stack.value = end;
+    let got = 0, cause = 0, text = 0n;
+    try {
+      got = this.table.get(target)(context) | 0;
+    } catch (error) {
+      if (error instanceof Fault) [cause, text] = [1, error.at];
+      else if (error instanceof Unbound) cause = 4;
+      // A browser ends its own stack by an error of its own kind, which each one words its way.
+      else if (/call stack|recursion/i.test(String(error?.message))) cause = 6;
+      else if (error instanceof WebAssembly.RuntimeError) cause = cause_of(error.message);
+      else throw error;
+    } finally {
+      this.stack.value = top;
+    }
+    const out = new BigUint64Array(this.memory.buffer, Number(came), 2);
+    [out[0], out[1]] = [BigInt(got >>> 0), text];
+    return cause;
   }
 
   drop(module) {
@@ -748,6 +787,7 @@ export class Program {
       place_trial: (bytes, count, base, to, exports) =>
         this.or_say(() => this.trial(this.view(bytes, count), base, to, exports), 0n),
       drop_trial: module => this.drop(module),
+      try_trial: (target, context, end, came) => this.try_trial(target, context, end, came),
       attempt: (...all) => this.attempt(...all),
       end_attempt: call => { throw new Left(call); },
       hear_end: quit => { this.quit = quit; },

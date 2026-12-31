@@ -39,4 +39,13 @@ puckc page --out out/page
 node tests/pagevisits/stores.mjs out/page
 ```
 
+[`faults.mjs`](faults.mjs) has the compiler of a page check tests that go wrong only as code, after more steps than the
+interpreter takes: one that does not hold, one that faults and one that does not end. Each has to be told as that of its
+block. It says nothing if all holds.
+
+```
+puckc page --out out/page
+node tests/pagevisits/faults.mjs out/page
+```
+
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.

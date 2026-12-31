@@ -716,6 +716,8 @@ export fn reserve(bytes: u64) -> ptr {
 
 /// Whether instructions that a program has just written into its memory can run, once [protect] let them.
 export const runs_code = true
+/// See `host/web/os.puck`.
+export const too_deep: u32 = 6
 
 /// Changes page protection to read-execute (`PROT_READ | PROT_EXEC`) or read-only (`PROT_READ`). Returns `false` on
 /// failure.
@@ -1128,7 +1130,7 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 export fn catch_up() { }
 
 /// Writes to [to] the functions with which a browser runs modules of WebAssembly beside this program. There is none.
-export fn browser(to: &[ptr; 2]) -> bool { return false }
+export fn browser(to: &[ptr; 3]) -> bool { return false }
 
 /// What this machine lacks to run programs of the engine, or an empty text. Runs on any x86-64 processor.
 export fn lacking() -> [u8] { return Cpu.missing_baseline_feature() }
