@@ -364,17 +364,27 @@ export enum How: u8 {
 export struct Shapes {
   rows: Lists.List(Lies)
   heads: Lists.List(u32)  /// Of each type one more than the number of the first, or 0.
+  /// The types that somebody asked about since this was last made 0, each by its [type_bit]. A summary that was made of
+  /// what there is of a type has to be made again when that grows.
+  asked: u64 = 0
 }
 
+/// The bit of [type] in [Shapes.asked]. Types that share one are walked again for each other, which only costs time.
+export positional fn type_bit(type: u32) -> u64 { return u64(1) << (type % 64) }
+
 /// The first row of [type], as [row] takes it, or 0.
-export positional fn first(of: &Shapes, type: u32) -> u32 { return of.heads.get(type) else 0 }
+export positional fn first(of: &Shapes, type: u32) -> u32 {
+  of.asked = of.asked | type_bit(type)
+  return of.heads.get(type) else 0
+}
 
 /// The row [nth], counted from 1. [Lies.next] is the one behind it.
 export positional fn row(of: &Shapes, nth: u32) -> Lies { return of.rows.get(i64(nth) - 1) else Lies() }
 
 /// Adds [made], in memory of [room], if it is not there.
 export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
-  let head = to.first(made.type)
+  // Who adds asks nothing by it.
+  let head = to.heads.get(made.type) else 0
   var nth = head
   while nth != 0 bound greatest(u32) {
     let had = to.row(nth)

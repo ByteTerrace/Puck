@@ -8,6 +8,7 @@
 | Compiler and generated code | [PIR, effects and proofs](pir.md) · [Arithmetic and random draws](arithmetic.md) · [Secrets and constant time](secrets.md) |
 | Launch and loading | [ELF and PE](executables.md) · [Mapped images](image.md) · [ABI and host calls](abi.md) |
 | A second processor | [ARM64 code and how it is tried](arm64.md) |
+| A machine with no system | [UEFI: the application, its entry and what is there](uefi.md) |
 | Composer and node | [Plans, keys and migrations](plan.md) · [Budgets and pools](budget.md) |
 | Simulation and display | [State layout, hashes and snapshots](layout.md) · [Input and replay](input.md) · [Frames](frame.md) |
 | A person or an agent and worlds that run | [Console](console.md) |

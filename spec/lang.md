@@ -250,7 +250,8 @@ would give does not count behind it. Types are checked as anywhere, but for [a c
 is no mistake, since a type or a constant can decide it. The variant of an enum
 is no number: each arm of a `match` over one is checked.
 
-For unsigned operands, `b < a` proves `a - b >= 1`. Comparing a difference
+Behind `b < a` the difference `a - b` is at least 1, and behind `b <= a` at least 0, with or without a sign, where
+the parts cannot be further apart than the type reaches: `i32` in `0..320` cannot, two of any `i32` can. Comparing a difference
 or its absolute value bounds both directions per lane. Linear combinations
 retain constant offsets, so `y * 16 + x + 1 < 256` bounds that index.
 For nonnegative `n`, comparing `n % k` with constant divisor `k` can narrow

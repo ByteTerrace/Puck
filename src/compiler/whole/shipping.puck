@@ -1,6 +1,7 @@
 /// `puckc link` on the new compiler: makes the program of some paths for a system and writes it to a file.
 ///
-///     puckc link <path>.. [--root <file>] --platform windows|linux|web [--out-file <file>] [--subsystem gui|console] [--isa upper]
+///     puckc link <path>.. [--root <file>] --platform windows|linux|web|uefi [--arch x86-64|arm64]
+///                [--out-file <file>] [--subsystem gui|console] [--isa upper]
 ///                [--reveals]
 ///                [--product <text>] [--company <text>] [--description <text>] [--version <text>]
 ///                [--version-text <text>]
@@ -38,6 +39,7 @@ struct Asked {
   out: [u8] = ""
   window: bool = false
   upper: bool = false
+  arm64: bool = false      // Which processor a program for UEFI is made for.
   reveals: bool = false
 }
 
@@ -66,6 +68,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
   asked.out = CommandLines.value(&typed, CommandLine.opt_out_file) else ""
   asked.upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  asked.arm64 = (CommandLines.value(&typed, CommandLine.opt_arch) else "") == "arm64"
   asked.window = (CommandLines.value(&typed, CommandLine.opt_subsystem) else "") == "gui"
   asked.reveals = CommandLines.given(&typed, CommandLine.opt_reveals)
   h.who.product = CommandLines.value(&typed, CommandLine.opt_product) else h.who.product
@@ -74,7 +77,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   h.who.version = CommandLines.value(&typed, CommandLine.opt_version) else h.who.version
   h.who.text = CommandLines.value(&typed, CommandLine.opt_version_text) else h.who.text
   let system = Systems.named(asked.platform) else {
-    return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
   }
   if asked.root != "" {
     let files = Rooting.files(&m, asked.root, paths.used(), system) else { return wrong }
@@ -82,9 +85,10 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
     m.room.push_all(&paths, files)
   }
   if paths.count == 0 {
-    return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
   }
-  Checkouts.add_services(&m, system, &paths)
+  // No service of `src/system` is implemented for UEFI, and a program that imports one is refused.
+  if system != .uefi { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))
@@ -103,7 +107,8 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   let thing = stack(Lists.List([u8]))
   let form: [u8] = if asked.upper then "upper" else ""
   let subsystem: [u8] = if asked.window then "gui" else ""
-  for word in stack(["link", Systems.word_of(system), form, subsystem]) { m.room.push(&thing, word) }
+  let chip: [u8] = if asked.arm64 then "arm64" else ""
+  for word in stack(["link", Systems.word_of(system), form, subsystem, chip]) { m.room.push(&thing, word) }
   for one in files.used() { m.room.push(&thing, m.shown(one.text)) }
   Packs.open(&m, &h.cache, m.cache_in(folder), thing.used())
   h.own.reports = m.reports_cache
@@ -140,6 +145,11 @@ positional fn tell_worlds(m: &Shell.Shell, sources: [Assembling.Source]) {
 
 // What [link] has made.
 positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -> Making.Order {
-  let target: Targets.Which = if system == .web then .web else if asked.upper then .x64_wide else .x64
-  return Making.Order(target = target, windows = system == .windows, window = asked.window, crew = crew)
+  let target: Targets.Which = if system == .web then .web
+      else if asked.arm64 then .arm64
+      else if asked.upper then .x64_wide
+      else .x64
+  // On x86-64 the firmware calls and is called as Windows does (UEFI 2.11 §2.3.4.2), and on ARM64 by AAPCS64.
+  let windows = system == .windows or (system == .uefi and not asked.arm64)
+  return Making.Order(target = target, windows = windows, window = asked.window, returns = system == .uefi, crew = crew)
 }

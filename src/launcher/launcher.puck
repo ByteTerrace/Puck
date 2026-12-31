@@ -196,7 +196,7 @@ fn run_host(told: &Told, trial: bool, program: [u8; 32], name: [u8; 32]) -> u32?
   let arguments = w.written() else { return none }
   let code = Os.run_program(path = path, arguments = arguments) else {
     Terminal.say(text = "refused: could not start host ")
-    Terminal.say(text = Bytes.borrow_c_string(p = path))
+    Terminal.say(text = Bytes.borrow_c_string(p = path) else "(whose path has no end)")
     Terminal.refuse(
       text = if Os.system == "linux" then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
       plain = "Your system would not start a part of the game. A virus scanner may hold it back: look there, and start the game again.\n",

@@ -1,0 +1,165 @@
+/// A member that one way leaves as it was, and another empties before it gives its memory back, is over once the memory
+/// is given back again on every way. Each function reads such a member behind that.
+module GivenBackAgainWhereAWayKeptIt
+import Arenas
+
+struct Desk { a: Arenas.Arena t: [u32] }
+
+struct Room { desk: Desk }
+
+export fn fill(d: &Desk) { d.t = alloc([u32; 2], &d.a.source) else [] }
+fn runs(f: fn()) { f() }
+
+fn resets(a: &Arenas.Arena) { a.reset(0) }
+
+fn closes(d: &Desk) { d.a.close() }
+
+fn one_return(d: &Desk, way: u32) {
+  if way == 1 { return }
+  d.t = []
+  d.a.reset(0)
+}
+
+fn two_returns(d: &Desk, s: bool, q: bool) {
+  if s { return }
+  if q { return }
+  d.t = []
+  d.a.reset(0)
+}
+
+fn three_returns(d: &Desk, way: u32) {
+  if way == 0 { return }
+  if way == 1 { return }
+  if way == 2 { return }
+  d.t = []
+  d.a.reset(0)
+}
+
+fn returns_in_a_loop(d: &Desk, turns: u32, way: u32) {
+  for k in 0..turns { if k == way { return } }
+  d.t = []
+  d.a.reset(0)
+}
+
+fn does_it_early(d: &Desk, s: bool) {
+  if s {
+    d.t = []
+    d.a.reset(0)
+    return
+  }
+}
+
+fn through(d: &Desk, s: bool, q: bool) { two_returns(d = &d, s = s, q = q) }
+
+fn inner(r: &Room, s: bool) {
+  if s { return }
+  r.desk.t = []
+  r.desk.a.reset(0)
+}
+
+fn by_two_returns(d: &Desk, s: bool, q: bool) -> u32 {
+  two_returns(d = &d, s = s, q = q)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_three_returns(d: &Desk, way: u32) -> u32 {
+  three_returns(d = &d, way = way)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_return_in_a_loop(d: &Desk, turns: u32, way: u32) -> u32 {
+  returns_in_a_loop(d = &d, turns = turns, way = way)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_an_early_way(d: &Desk, s: bool) -> u32 {
+  does_it_early(d = &d, s = s)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_second_callee(d: &Desk, s: bool, q: bool) -> u32 {
+  through(d = &d, s = s, q = q)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_view_taken_between(d: &Desk, s: bool, q: bool) -> u32 {
+  two_returns(d = &d, s = s, q = q)
+  let view = d.t
+  d.a.reset(0)
+  return view[0] else 0  // says E019
+}
+
+fn of_a_member_of_a_member(r: &Room, s: bool) -> u32 {
+  inner(r = &r, s = s)
+  r.desk.a.reset(0)
+  return r.desk.t[0] else 0  // says E019
+}
+
+fn set_ahead(d: &Desk, s: bool, q: bool) -> u32 {
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  two_returns(d = &d, s = s, q = q)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn twice_in_turn(d: &Desk, ways: [bool]) -> u32 {
+  for s in ways { two_returns(d = &d, s = s, q = false) }
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_one_return(d: &Desk, way: u32) -> u32 {
+  one_return(d = &d, way = way)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_callee_of_the_arena(d: &Desk, way: u32) -> u32 {
+  one_return(d = &d, way = way)
+  resets(a = &d.a)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_callee_that_closes(d: &Desk, way: u32) -> u32 {
+  one_return(d = &d, way = way)
+  closes(d = &d)
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_close(d: &Desk, way: u32) -> u32 {
+  one_return(d = &d, way = way)
+  d.a.close()
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_loop(d: &Desk, way: u32) -> u32 {
+  one_return(d = &d, way = way)
+  for _ in 0..3 { d.a.reset(0) }
+  return d.t[0] else 0  // says E019
+}
+
+fn by_a_block(d: &Desk, way: u32) -> u32 {
+  one_return(d = &d, way = way)
+  runs(f = () { d.a.reset(0) })
+  return d.t[0] else 0  // says E019
+}
+
+fn by_other_memory(d: &Desk, way: u32, memory: &[u8]) -> u32 {
+  one_return(d = &d, way = way)
+  d.a.over(memory)
+  return d.t[0] else 0  // says E019
+}
+
+fn in_one_function(d: &Desk, s: bool) -> u32 {
+  if s {
+    d.a.reset(0)
+    d.t = []
+  }
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}

@@ -106,9 +106,9 @@ positional fn clock(r: &TrialRuns.Run) {
   let j = &TrialRuns.new_job(&r)[0] else { return }
   let b = &j.base_of()[0]
   b.ahead = 0
-  let before = Surroundings.swap(.seconds, address(stands))
+  let before = Surroundings.swap(.clock, address(stands))
   let is_over = together(&j, address(learns))
-  let _ = Surroundings.swap(.seconds, before)
+  let _ = Surroundings.swap(.clock, before)
   TrialRuns.hold(&r, "several jobs correct the clock once", is_over and b.ahead == i64(off), "")
   TrialRuns.end_job(&j)
 }

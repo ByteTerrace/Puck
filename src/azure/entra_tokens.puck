@@ -178,7 +178,7 @@ export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
 
 // Reads a nonnegative count of seconds from a JSON number or string, checking all fractional digits.
 positional fn whole_seconds(d: &JsonTrees.Tree, name: [u8]) -> u64? {
-  let field = d.member(0, name)
+  let field: u32? = d.member(0, name)
   let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
   let number = Decimals.read(text, 0)
   if number.end == 0 or number.end != length(text) or number.is_negative { return none }

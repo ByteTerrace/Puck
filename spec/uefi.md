@@ -1,0 +1,89 @@
+# UEFI
+
+A machine without an operating system is started by its firmware, as UEFI 2.11 describes it. `puckc` makes programs
+for it on x86-64 and on [ARM64](arm64.md). Each rule names the section that it rests on.
+
+| Short | Document |
+|---|---|
+| UEFI | UEFI Specification 2.11 |
+| PE | Microsoft, PE Format (the page has no section numbers, so its headings are named) |
+
+## 1. What there is
+
+`puckc link <path>.. --platform uefi [--arch x86-64|arm64]` makes an application of the modules of the paths and
+those that they import (§2, §3). It reaches the firmware through the system table that its `entry` gets, and
+[`tests/processorsums`](../tests/processorsums/processorsums.puck) is such a program. There is no launcher, no node and
+no host of this system, so no world runs on it, and no module of [`src/system`](../src/system/README.md) is implemented
+for it.
+
+A program for UEFI is refused where it imports a function of a library (`EXE03`), and where a chain of its calls takes
+more than 124 KiB of stack (`R008`): the firmware calls with at least 128 KiB and promises no more (UEFI §2.3.4,
+§2.3.6), its timer interrupts on the same stack, and a page is left for that and for the start. A call into the
+firmware, which goes through a pointer, is counted as 64 KiB of that: no document says what one takes. It has no
+[handler of stops](executables.md#4-a-program-that-stops-itself). `--isa upper` is refused: who starts a program here
+has not asked what the processor has.
+
+## 2. The image
+
+[`Pefile`](../src/compiler/link/pefile.puck) writes the application as it writes a program for Windows, with these
+differences. A test there holds the fields.
+
+| Property | Encoding | Rests on |
+|---|---|---|
+| Machine | `0x8664` for x86-64, `0xAA64` for ARM64 | UEFI §2.1.1; PE "Machine Types" |
+| Subsystem | 10, `EFI_APPLICATION` | UEFI §2.1.1; PE "Windows Subsystem" |
+| Imports | none. The services come through the system table that the entry gets. | UEFI §4.1.1 |
+| Sections | `.text` RX, `.rdata` R, `.data` RW, `.reloc` R, each left out where it has no byte. Pages of 4 KiB, file offsets of 512 bytes. No `.pdata`, `.xdata` or `.rsrc`: no system unwinds here or asks who the program is. | PE "Optional Header Windows-Specific Fields" |
+| Relocations | Directory 5 names `.reloc`, which holds one block of 12 bytes for the page at 0 with two entries of the type `ABSOLUTE`. `RELOCS_STRIPPED` is clear. | PE "Base Relocation Types" |
+| Traits | `EXECUTABLE_IMAGE`, `LARGE_ADDRESS_AWARE`; `DYNAMIC_BASE` and `NX_COMPAT`. Times and checksum are zero. | PE "DLL Characteristics" |
+| File | `\EFI\BOOT\BOOTx64.EFI` or `\EFI\BOOT\BOOTAA64.EFI` on a medium | UEFI §3.5.1.1, Table 3.2 |
+
+The firmware loads all sections, applies the fix-ups and calls the entry (UEFI §2.1.1, §2.1.2). Code of this compiler
+reaches everything by distances ([executables](executables.md#1-the-image)), so there is nothing to fix up. The block of
+two entries that mean nothing is there because the firmware is told by the directory that an image can be moved: an
+`ABSOLUTE` entry "is skipped" (PE).
+
+An image whose signature or hash is not in the firmware's `db` is not started on a machine with Secure Boot on (UEFI
+§32.5.1). `puckc` signs nothing.
+
+## 3. The entry
+
+The firmware calls with the handle of the image and the address of the system table. The program's `entry(start)` gets
+the address of these two words, and what it returns goes back to the firmware as the status (UEFI §4.1.1).
+
+`foreign c` is the convention of the firmware in such a program ([thunks](abi.md#2-foreign-thunks)).
+
+| | x86-64 | ARM64 |
+|---|---|---|
+| Convention | that of Microsoft: `rcx rdx r8 r9`, then the stack above 32 bytes of shadow space (UEFI §2.3.4.2) | AAPCS64 (UEFI §2.3.6.4) |
+| The firmware keeps | `rbx rbp rdi rsi r12`–`r15`, `xmm6`–`xmm15` | `x19`–`x29`, `sp`, the low 64 bits of `v8`–`v15` |
+| State that both sides want | `MXCSR` `0x1F80`, direction flag clear | `FPCR` 0. `x18` is never touched (UEFI §2.3.6.4). |
+| Where the code runs | ring 0 in long mode, all memory mapped at its own address (UEFI §2.3.4) | EL2 or EL1 as the firmware chose, MMU on, memory at its own address (UEFI §2.3.6) |
+
+**The registers of AVX.** The firmware promises the registers of SSE and no more: UEFI §2.3.4 names `MXCSR` and the
+direction flag, and says nothing of `CR4.OSXSAVE` or `XCR0`. All code of Puck for x86-64 counts on AVX
+([ABI §1](abi.md#1-the-puck-abi)). So the function that the firmware enters, which has no AVX itself
+([`Thunks.make_start_returning`](../src/compiler/thunks.puck)), does what a system does before any other code runs:
+
+1. `CPUID` leaf 1 has to report XSAVE and AVX in `ecx`, bits 26 and 28 (Intel SDM Vol. 2, CPUID). Without both it
+   returns `EFI_UNSUPPORTED`, and no other code has run.
+2. It sets `CR4.OSXSAVE`, bit 18 (Intel SDM Vol. 3 §2.5), without which `XSETBV` is undefined.
+3. It sets in `XCR0` the states x87, SSE and AVX, bits 0 to 2, and the three of AVX-512, bits 5 to 7, each where
+   `CPUID` leaf 13 reports it (Intel SDM Vol. 1 §13.3).
+4. Before it returns to the firmware it clears the upper halves and puts `XCR0` and `CR4` back.
+
+While they are on, the firmware's timer interrupts the program. A handler of the firmware that saves with `fxsave`
+keeps no upper half of a `ymm` register, so the halves live only as long as that firmware is built without VEX code.
+No document promises that.
+
+## 4. Files in memory
+
+[`MemoryFiles`](../src/host/uefi/memoryfiles.puck) keeps files and folders in memory of who begins it, for a machine
+that writes to no disk. [`tests/memoryfiletrials`](../tests/memoryfiletrials/memoryfiletrials.puck) tries it under a
+system. Nothing on UEFI calls it.
+
+## 5. Trying it
+
+No program for UEFI has been started by a firmware from this tree. `tests/processorsums` says on a machine or an
+emulator whether its processor does what the interpreter does: put its `.efi` where §2 names it on a FAT volume, and
+start the machine from that.

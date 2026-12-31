@@ -171,6 +171,11 @@ const lines = [
   "nop m2 66.0F1F/0 > @n",
   "cpuid - 0FA2 >b",
   "xgetbv - 0F01/2 >ad",
+  // What only code at ring 0 runs, as an application of UEFI is: XCR0 from edx and eax, and CR4 to and from a register
+  // (Intel SDM Vol. 2, XSETBV and "MOV, Move to/from Control Registers").
+  "xsetbv - 0F01/21 >",
+  "movfromcr4 q 0F20/4",
+  "movtocr4 q 0F22/4 >",
   "rdpru - 0F01/75 >ad",
   "rdtsc - 0F31 >ad",
   "rdpmc - 0F33 >ad",
@@ -1223,6 +1228,7 @@ const sign_word: u128 = letters("cqo")
 const swap_if: u128 = letters("cmpxchg")
 const processor: u128 = letters("cpuid")
 const state_bits: u128 = letters("xgetbv")
+const state_set: u128 = letters("xsetbv")
 const counter: u128 = letters("rdpmc")
 const cycles: u128 = letters("rdpru")
 const blend_bytes: u128 = letters("pblendvb")
@@ -1240,6 +1246,7 @@ positional fn hidden_reads(r: Row, operands: u32) -> u32 {
   if (name == product or name == signed_product) and operands == 1 { return 1 }
   if name == sign_half or name == sign_word or name == swap_if { return 1 }
   if name == processor { return 3 }
+  if name == state_set { return 7 }
   if name == state_bits or name == counter or name == cycles { return 2 }
   return 0
 }

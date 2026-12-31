@@ -584,7 +584,8 @@ positional fn fail_bare(w: &Work) -> bool {
 
 fn tell_failure() {
   Console.write_error("puck-channel: ")
-  Console.write_error(Bytes.borrow_c_string(p = FileErrors.last()))
+  // What was noted is never `null` and never as long as a view can be, so nothing noted is an empty text.
+  Console.write_error(Bytes.borrow_c_string(p = FileErrors.last()) else "")
   Console.write_error("\n")
 }
 

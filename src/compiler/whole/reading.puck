@@ -466,7 +466,7 @@ positional fn packs(to: &Read, by: &Pages.System) {
   }
   to.writer.s.m.core = made
   to.code.close()
-  fresh.move(&to.code)
+  if not fresh.move(&to.code) { fault("the code was not closed") }
   to.writer.s.code.open(&to.code.source)
   let mark = to.code.in_use()
   let _: &[u8] = to.writer.s.code.zeros(1)

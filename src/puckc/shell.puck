@@ -746,7 +746,9 @@ fn put_name(given: ptr, name: ptr) {
   let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
   let folder = view_from_pointer([Path], n.folder, 1)[0].text
   let front = if folder == "" then "" else m.room.joined([folder, "/"])
-  m.room.push(&to, Path(text = m.room.joined([front, Bytes.borrow_c_string(p = name)])))
+  // No system has a name that long, and a list without the entry would say that it is not there.
+  let entry = Bytes.borrow_c_string(p = name) else { fault("the name of an entry of a folder has no end") }
+  m.room.push(&to, Path(text = m.room.joined([front, entry])))
 }
 
 // What a folder is asked for.

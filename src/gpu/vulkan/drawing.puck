@@ -464,9 +464,10 @@ fn refused_statistic(host: Host, d: &Device.Block, s: &Vk.PipelineExecutableStat
   line.write("FRM02: pipeline ")
   line.write_number(pass)
   line.write(" on ")
-  line.write(Bytes.borrow_c_string(p = address(d.name)))
+  // A driver ends its names. The line says so where one has no end, and the statistic is refused all the same.
+  line.write(Bytes.borrow_c_string(p = address(d.name)) else "(a name with no end)")
   line.write(" reports ")
-  line.write(Bytes.borrow_c_string(p = address(s.name)))
+  line.write(Bytes.borrow_c_string(p = address(s.name)) else "(a name with no end)")
   line.write(" = ")
   line.write_number(value)
   if floats { line.write(" (float64 bits)") }

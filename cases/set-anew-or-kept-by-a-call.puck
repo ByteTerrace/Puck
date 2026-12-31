@@ -1,0 +1,44 @@
+/// A call that sets a member on some of its ways alone takes nothing from a caller that had memory there, or that sets
+/// the member anew itself.
+module SetAnewOrKeptByACall
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] }
+
+fn takes(d: &Desk, skips: bool) -> bool {
+  if skips { return false }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return false }
+  d.arena.reset(0)
+  return true
+}
+
+fn readies(d: &Desk, skips: bool) {
+  if skips { return }
+  d.arena.reset(0)
+  d.taken = alloc([u32; 2], &d.arena.source) else []
+}
+
+/// The caller sets the member between the calls.
+export fn set_between(d: &Desk, first: bool, second: bool) -> u32 {
+  if not takes(d = &d, skips = first) { return 0 }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  if takes(d = &d, skips = second) { return 0 }
+  return d.taken[0] else 0
+}
+
+/// The caller sets the member behind the call.
+export fn set_behind(d: &Desk, skips: bool) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  readies(d = &d, skips = skips)
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  return d.taken[0] else 0
+}
+
+/// Where the call says that it did all, what was over ahead of it is replaced.
+export fn asked_for_the_way(d: &Desk, skips: bool) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  if not takes(d = &d, skips = skips) { return 0 }
+  return 1
+}

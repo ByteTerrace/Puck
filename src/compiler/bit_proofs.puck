@@ -2520,10 +2520,10 @@ positional fn agrees(
   d.gates.reset(0)
   d.audit.reset(0)
   let w = stack(Walk)
-  d.work.move(&w.desk)
+  if not d.work.move(&w.desk) { fault("the walk has a desk already") }
   let is_so = agrees_in(&w, &d, step, kind, other, given, is_known)
   w.desk.reset(0)
-  w.desk.move(&d.work)
+  if not w.desk.move(&d.work) { fault("the desk was never taken") }
   return is_so
 }
 

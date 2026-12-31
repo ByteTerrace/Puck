@@ -1,0 +1,60 @@
+/// The timer that elapsed time is measured with, and what it shows.
+///
+///     let from = Time.timer()
+///     build()
+///     let took = Time.timer().since(from)      // A Durations.Duration
+///
+/// A [Reading] of the timer says nothing of the date, and nothing leads from one to an [Instants.Instant]. The clock on
+/// the wall can be set back while somebody measures, and the timer cannot. A program gets a reading from `Time.timer`
+/// of `src/system`. A world has no timer.
+module Timers
+import Durations
+
+/// What the timer showed. Two readings of one run of the machine can be compared. Alone, one says nothing.
+export struct Reading {
+  /// The nanoseconds since some point that nobody knows.
+  nanoseconds: u64
+}
+
+/// Returns the elapsed time since [earlier]. Equal or reversed readings give zero, as for a timer yet to start. Compare
+/// readings only within one run of the machine.
+export positional fn since(reading: Reading, earlier: Reading) -> Durations.Duration {
+  return Durations.Duration(nanoseconds = sat(reading.nanoseconds - earlier.nanoseconds))
+}
+
+/// Returns the timer deadline [after] from [reading]. A deadline beyond the range stays at the greatest reading so that
+/// it cannot wrap to a time already past.
+export positional fn plus(reading: Reading, after: Durations.Duration) -> Reading {
+  return Reading(nanoseconds = sat(reading.nanoseconds + after.nanoseconds))
+}
+
+/// Whether the timer showed [reading] before [other].
+export positional fn is_before(reading: Reading, other: Reading) -> bool {
+  return reading.nanoseconds < other.nanoseconds
+}
+
+/// Returns the earlier of [a] and [b]: of two deadlines the one that holds.
+export positional fn earlier(a: Reading, b: Reading) -> Reading { return if is_before(b, a) then b else a }
+
+property(a: Reading, b: Reading) { earlier(a, b).nanoseconds == min(a.nanoseconds, b.nanoseconds) }
+
+example {
+  let from = Reading(nanoseconds = 5)
+  from.plus(Durations.milliseconds(1)).since(from) == Durations.milliseconds(1)
+  from.since(from.plus(Durations.seconds(1))) == Durations.Duration()
+  from.is_before(from.plus(Durations.seconds(1))) and not from.is_before(from)
+  from.plus(Durations.longest) == Reading(nanoseconds = greatest(u64))
+}
+
+property(reading: Reading, other: Reading, after: Durations.Duration) {
+  let a = i128(reading.nanoseconds)
+  let b = i128(other.nanoseconds)
+  reading.is_before(other) == (a < b)
+  reading.since(other).nanoseconds == max(a - b, 0)
+  reading.plus(after).nanoseconds == min(a + after.nanoseconds, greatest(u64))
+}
+
+example {
+  let start = Reading(nanoseconds = 0)
+  start.plus(Durations.longest).since(start) == Durations.longest and start.since(start) == Durations.Duration()
+}

@@ -6,6 +6,7 @@
 /// bytes. The sections are the code, what is only read with the tables of the imports behind it, the data, how the
 /// functions unwind, and the resources that say who the program is. A section without a byte is left out.
 raw module Pefile
+import Arenas
 import Binaries
 import Chips
 import Executables
@@ -401,6 +402,44 @@ export fn write(
   let code = &file[first..first + length(image.code)] else { return none }
   if not image.settle(code = code, at = f.places, slots = &slots, told = &told) { return none }
   return file
+}
+
+// An application of UEFI, field by field. UEFI 2.11 §2.1.1 takes a PE32+ image whose subsystem is 10 for an application
+// and whose machine is 0x8664 or 0xAA64; the other fields are of Microsoft's "PE Format". It has no imports, and its
+// directory 5 names one block of relocations for the page at 0 with two entries of the type ABSOLUTE, which is skipped.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let image = stack(Binaries.Image)
+  image.code = [0xC3u8]
+  image.returns = true
+  let who = stack(Resources.Identity)
+  let file = write(image = &image, subsystem = .efi_application, who = &who, from = &arena.source, told = &told) else {
+    return false
+  }
+  let is = headers_of(file) else { return false }
+  is.machine == 0x8664 and is.subsystem == .efi_application and is.traits == 0x0140
+  is.image_traits == 0x0022 and is.page == 4096 and is.file_page == 512
+  is.imports == Directory() and is.resources == Directory() and is.exceptions == Directory()
+  is.section_count == 2
+  let text = row_of(file, 0) else { return false }
+  let reloc = row_of(file, 1) else { return false }
+  let code = Section(address(text))
+  let moves = Section(address(reloc))
+  (text[0..8] else "") == ".text\0\0\0" and code.traits == Traits.code | Traits.execute | Traits.read
+  (reloc[0..8] else "") == ".reloc\0\0" and moves.traits == Traits.data | Traits.read
+  is.entry == code.at and is.relocations == Directory(at = moves.at, size = 12)
+  let block = file[moves.offset..moves.offset + 12] else { return false }
+  // The page, the bytes of the block, and the two entries, each of the type 0 at the place 0.
+  (load(u32, block) else 1) == 0 and (load(u32, block[4..]) else 0) == 12 and (load(u32, block[8..]) else 1) == 0
+  // The same for ARM64, which differs by the machine alone.
+  image.chip = .arm64
+  let other = write(image = &image, subsystem = .efi_application, who = &who, from = &arena.source, told = &told) else {
+    return false
+  }
+  let arm = headers_of(other) else { return false }
+  arm.machine == 0xAA64 and arm.subsystem == .efi_application and arm.section_count == 2
 }
 
 // ---- A file that is already there

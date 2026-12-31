@@ -105,7 +105,7 @@ fn speak(given: ptr) -> u32 {
 // ---- A turn
 
 // Whether [seconds] have gone by from [since] to [now]. Nothing has from what has not come yet.
-positional fn has_passed(since: Durations.Reading?, now: Durations.Reading, seconds: u64) -> bool {
+positional fn has_passed(since: Timers.Reading?, now: Timers.Reading, seconds: u64) -> bool {
   let from = since else { return false }
   return now.since(from).whole_seconds() >= seconds
 }
@@ -126,7 +126,7 @@ struct Work {
   is_silent: bool          // Whether the CLI sends no more,
   is_shut: bool            // and whether it gets no more.
   is_changed: bool         // Whether the last summary is old,
-  published: Durations.Reading  // and when it was written.
+  published: Timers.Reading  // and when it was written.
   why: SystemErrors.Failure  // Why the system refused what failed last.
 }
 
@@ -311,9 +311,9 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   spare.open(&w.spare.source)
   Clis.begin(own.cli, &w.talk, &spare)
   publish(&m, &w)
-  var done_since: Durations.Reading? = none  // When the CLI said that the turn is over,
-  var over_since: Durations.Reading? = none  // when nothing more could come of it,
-  var gone_since: Durations.Reading? = none  // and when the CLI had ended.
+  var done_since: Timers.Reading? = none  // When the CLI said that the turn is over,
+  var over_since: Timers.Reading? = none  // when nothing more could come of it,
+  var gone_since: Timers.Reading? = none  // and when the CLI had ended.
   while is_heard unbounded {
     let mark = m.arena.mark()
     hear(&w)
@@ -525,7 +525,7 @@ export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u3
             else "nothing that is started here goes on by itself, so the run ends with this shell or agent"
       }
       if not Stores.runs(made.process) { break }
-      Time.pause(10)
+      Time.pause(Durations.milliseconds(10))
     }
     let _ = Children.end_process(made.process)
     why = SystemErrors.Failure()

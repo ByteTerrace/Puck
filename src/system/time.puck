@@ -1,7 +1,7 @@
 /// The time, for whoever waits for something or writes down when it was. A world has neither: its ticks are its time.
 ///
 ///     let until = Time.timer().plus(Durations.seconds(5))
-///     while not is_there() and Time.timer().is_before(until) unbounded { Time.pause(20) }
+///     while not is_there() and Time.timer().is_before(until) unbounded { Time.pause(Durations.milliseconds(20)) }
 ///
 /// [now] says what day and time it is, and [timer] how long something took. They are of two types, so nothing takes the
 /// one for the other.
@@ -9,6 +9,7 @@ raw module Time
 import Durations
 import Instants
 import Startup
+import Timers
 
 /// Returns the machine clock in UTC for records and for people. Its unsigned nanoseconds run from the start of 1970
 /// into 2554. Native clocks stop at those limits. A page supplies whole seconds. On Linux a failed clock read faults.
@@ -22,7 +23,19 @@ export fn now() -> Instants.Instant { return Instants.from_unix_nanoseconds(Star
 /// See
 /// [QueryPerformanceCounter](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
 /// and [CLOCK_BOOTTIME](https://man7.org/linux/man-pages/man2/clock_gettime.2.html).
-export fn timer() -> Durations.Reading { return Durations.Reading(nanoseconds = Startup.now()) }
+export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = Startup.now()) }
 
-/// Does nothing for so many [milliseconds], or some more: Windows wakes a thread every 16 or so.
-export positional fn pause(milliseconds: u32) { Startup.pause(milliseconds = milliseconds) }
+// The longest that one [Startup.pause] is asked for. The greatest u32 stands for no end on Windows.
+const longest_step: u64 = greatest(u32) - 1
+
+/// Does nothing for [length], or some more: it counts whole milliseconds, and Windows wakes a thread every 16 or so.
+/// With no length it only lets another thread run first.
+export positional fn pause(length: Durations.Duration) {
+  var left = length.started_milliseconds()
+  while true unbounded {
+    let step = min(left, longest_step)
+    Startup.pause(milliseconds = u32(step))
+    left = sat(left - step)
+    if left == 0 { break }
+  }
+}

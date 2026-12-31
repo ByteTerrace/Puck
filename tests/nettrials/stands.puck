@@ -10,6 +10,7 @@
 /// line on, to see what a client makes of one that no server should give.
 raw module Stands
 import Base64
+import Durations
 import Http
 import Instants
 import Jobs
@@ -400,7 +401,7 @@ fn keep_door(given: ptr) -> u32 {
   let way = &view_from_pointer(&[Visitor], given, 1)[0]
   let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
   while true unbounded {
-    let link = Surroundings.accept(way.link, sat(Surroundings.now() + 3600000000000))
+    let link = Surroundings.accept(way.link, Surroundings.timer().plus(Durations.hours(1)))
     if link == 0 { continue }
     let b = &base_of(&s)[0]
     b.lock()
@@ -425,7 +426,7 @@ fn attend(given: ptr) -> u32 {
   return 0
 }
 
-const patience: u64 = 120000000000
+const patience: Durations.Duration = Durations.minutes(2)
 
 positional fn reason_of(status: u32) -> [u8] {
   return if status < 300 then "Fine" else if status < 400 then "Elsewhere" else "Refused"
@@ -438,7 +439,7 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   var end: u64 = 0
   while end == 0 bound 65536 {
     let rest = &head[count..] else { return false }
-    let got = Surroundings.receive(link, &rest, sat(Surroundings.now() + patience)) else 0
+    let got = Surroundings.receive(link, &rest, Surroundings.timer().plus(patience)) else 0
     if got == 0 { return false }
     count = min(sat(count + got), length(head))
     if let at = Texts.find(text = head[0..count], part = "\r\n\r\n") { end = at + 4 }
@@ -478,7 +479,7 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   for i in 0..have { body[i] = head[end + i] }
   while have < size bound greatest(u32) {
     let rest = &body[have..] else { return false }
-    let got = Surroundings.receive(link, &rest, sat(Surroundings.now() + patience)) else 0
+    let got = Surroundings.receive(link, &rest, Surroundings.timer().plus(patience)) else 0
     if got == 0 { return false }
     have = min(sat(have + got), size)
   }
@@ -515,7 +516,7 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
     j.room.push_all(&answer, if is_whole then whole else whole[0..length(whole) / 2])
   }
   if t.path == drip { return give_slowly(link, answer.used(), t.out.count) }
-  let is_out = Surroundings.send(link, answer.used(), sat(Surroundings.now() + patience))
+  let is_out = Surroundings.send(link, answer.used(), Surroundings.timer().plus(patience))
   return is_out and is_whole and kept != "close"
 }
 
@@ -525,10 +526,10 @@ const wire: [u8] = "/stand/wire"
 // Sends the last [slow] bytes of [answer] one after the other, a tenth of a second apart.
 positional fn give_slowly(link: u64, answer: [u8], slow: u64) -> bool {
   let front = sat(length(answer) - slow)
-  if not Surroundings.send(link, answer[0..front], sat(Surroundings.now() + patience)) { return false }
+  if not Surroundings.send(link, answer[0..front], Surroundings.timer().plus(patience)) { return false }
   for i in front..length(answer) {
     Surroundings.sleep(100)
-    if not Surroundings.send(link, answer[i..i + 1], sat(Surroundings.now() + patience)) { return false }
+    if not Surroundings.send(link, answer[i..i + 1], Surroundings.timer().plus(patience)) { return false }
   }
   return true
 }

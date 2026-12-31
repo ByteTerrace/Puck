@@ -869,7 +869,7 @@ fn command(start: ptr) -> u32 {
   if not scratch.open(by = &p.system, first = 1 << 28) { return p.end(1) }
   // What a list, a map and a sort allocate comes from a heap, which gives each block back when it is asked to.
   let heaps = alloc([Heaps.Heap; 1], &scratch.source) else { return p.end(1) }
-  Heaps.open(of = &heaps[0], by = &p.system)
+  if not Heaps.open(of = &heaps[0], by = &p.system) { return p.end(1) }
   bytes_rows(&h, &scratch, "sha256", 1, address(run_sha256), address(digest_sha256), false)
   bytes_rows(&h, &scratch, "sha256_software", 1, address(run_sha256_software), address(digest_sha256), false)
   bytes_rows(&h, &scratch, "crc32", 2, address(run_crc32), address(digest_last), false)

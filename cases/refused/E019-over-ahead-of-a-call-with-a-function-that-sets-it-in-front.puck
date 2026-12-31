@@ -1,0 +1,21 @@
+/// What is known of a member does not hang on the order of the functions. `fills` is called by nobody, and stands ahead
+/// of `readies`, which may return early with a member that was over before.
+module OverAheadOfACallWithAFunctionThatSetsItInFront
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] }
+
+fn fills(d: &Desk) { d.taken = alloc([u32; 2], &d.arena.source) else [] }
+fn readies(d: &Desk, n: u32) {
+  if n == 5 { return }
+  d.arena.reset(0)
+  d.taken = alloc([u32; 2], &d.arena.source) else []
+}
+fn reads(d: &Desk, n: u32) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  readies(d = &d, n = n)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}

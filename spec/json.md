@@ -112,7 +112,7 @@ supply.
 A program that answers requests reads a message where it lies. A member of the type `Json.Value` keeps the bytes that
 stand there, so an `id` goes back as it came, and `member` and `items` of it look further. In a tree `written` gives the
 same bytes. An answer is a struct that `write` puts into a room, and `JsonRooms.push_text` puts one text behind a list that
-grows. [JsonMessages](../src/std/text/jsonmessages.puck) has both for a message of an editor.
+grows. [JsonMessages](../tests/jsontrials/jsonmessages.puck) has both for a message of an editor.
 
 ## What is taken
 
@@ -241,7 +241,9 @@ target and in a constant, and costs what the same code by hand does.
   decimal of the nearest binary64 is the same number: all up to 2^53 are, and 10^17 is. Any other is a fault (`outside`)
   and belongs into a text, such as 2^53 + 1 and 2^56, for which JavaScript writes 72057594037927940. So no two values that a
   type tells apart have one form. A `Json.Value` is a fault too (`kind`), since nobody put its bytes into that form.
-  `JsonTrees.write` does so with a writer that is `is_canonical`.
+  `JsonTrees.write` does so with a writer that is `is_canonical`. `JsonTrees.equals` says whether two values have one such
+  text, so `1`, `1.0` and `1e0` are one value and the order of names counts for nothing. A number that has no canonical
+  form equals only the same number, digit for digit.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
 A `Json.Value` is written with its bytes, after a check: a reader that allows nothing has to take them. A remark, a comma
@@ -249,8 +251,8 @@ behind the last element, half of a surrogate pair or a name twice makes `write` 
 reader, also where the reader that the value came from allowed it. The check is a pass over the value.
 
 Two entries with one name in a list of entries are a fault (`repeated`), since a reader refuses that text. To find them
-`write` sorts the names of each such list in the frame, which takes n log n comparisons up to `Json.most_sorted` names.
-Of more, it holds each against each.
+`write` sorts the names of each such list, as `write_canonical` does to put them in order ([what that
+takes](#names-that-are-sorted)).
 
 The same value gives the same bytes on every machine and target.
 
@@ -276,8 +278,24 @@ A text comes from a stranger, so each of these has a number:
 Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
 what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there
 twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
-[Maps](../src/std/collections/maps.puck) says what that promises. `write_canonical` sorts the names of a list of
-entries or a map in its frame. Above `Json.most_sorted` names it finds each place by a walk over all of them.
+[Maps](../src/std/collections/maps.puck) says what that promises.
+
+### Names that are sorted
+
+`write_canonical` puts the names of a list of entries, or of a map whose keys are numbers, in order, and `write` sorts
+those of a list of entries to find two alike. For n names, with `Json.most_sorted` = 2,048:
+
+| Names | Memory beside the frame | Comparisons |
+|---|---|---|
+| up to 2,048 | none | n log2 n at most: merged |
+| up to 4,096 | none | about n log2 n: sorted in place |
+| more, with a supply (`JsonRooms.text_of` and `canonical_of`) | 4 bytes a name of each such list | about n log2 n |
+| more, without one | none | about n^2/2048 + n log2 4096, in batches of 4,096; n^2 log2 4096 / 4096 at most |
+
+A writer has `Writer.order` for the room of a supply, which `JsonRooms` fills when it writes the value once more. A
+supply that has too little for it is no failure: the names are then sorted in batches.
+
+`JsonTrees.write` sorts the names of each object with memory of its supply, in n log2 n comparisons.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part
 of a value there.

@@ -1750,8 +1750,60 @@ positional fn give_back(
     if gone == was { break }
   }
   finish(&l, gone, by)
-  if is_all { spend(&l, &types, of, by) }
+  if is_all {
+    spend(&l, &types, of, by)
+    end_spared(&l, &types, &facts, of, by)
+  }
   return both(&l, SetPools.without(&l.sets, l.now.dead, dead_before), gone)
+}
+
+// Ends what was found and is there still, where the places [of] give back all once more, by the step [by]. Such memory is
+// what lay there on a way that did not give back, and is spared from those that had done so on the other one
+// ([Abodes.Abode.spared], and what a view showed). [State.spent] has them already, so that alone says nothing of an end
+// that comes on every way. It is noted in [State.dead], which holds for the values that lead to it as well.
+//
+// Only what some place holds here is ended. A number that nothing holds may be handed out later for what is there still
+// on another way ([spared_now]), which would be born over.
+positional fn end_spared(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, of: u32, by: u32) {
+  var key: u32 = 0
+  while true bound greatest(u32) {
+    let n = next_held(&l, &l.now, key) else { break }
+    key = sat(n + 1)
+    // The set that is there is read: one that was put together of all of them would count as work of the function.
+    let held = entry(&l, &l.now, n) >> 1
+    for nth in 0..size(&l, held) {
+      let k = abode(&l, member(&l, held, nth)).base
+      if not is_spared_from(&l, &types, &facts, k, of) { continue }
+      l.now.dead = SetPools.with(&l.sets, l.now.dead, k)
+      if let row = &l.g.all.used()[k] { row.ender = by }
+    }
+  }
+}
+
+// Whether [k] is found memory that is there still, and is over if it is spared from none of the places [of], which give
+// back all.
+positional fn is_spared_from(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, k: u32, of: u32) -> bool {
+  let one = abode(&l, k)
+  if k == outer or one.kind != .found or one.is_sum or one.nth & Abodes.still == 0 { return false }
+  if over_by(&l, &types, &facts, &l.now, k) != nowhere { return false }
+  var whole = one
+  whole.nth = one.nth & ~Abodes.still
+  whole.spared = empty
+  return any(for m in 0..size(&l, of) {
+    let c = member(&l, of, m)
+    c != outer and judge(&l, &types, &facts, whole, shown_from(&l, &types, c), SetPools.one(c)) != 0
+  })
+}
+
+// What was found that the place [c] shows, by the places that showed it.
+positional fn shown_from(l: &Lifetimes, types: &Types.Table, c: u32) -> u32 {
+  var roots = empty
+  let shown = shown_by(&l, &types, c)
+  for n in 0..size(&l, shown) {
+    let base = base_of(&l, member(&l, shown, n))
+    if base.kind == .found { roots = SetPools.with(&l.sets, roots, base.root) }
+  }
+  return roots
 }
 
 // Notes that the places [of] gave back all, by the step [by].
@@ -4227,8 +4279,39 @@ positional fn stays_matching(
   return made
 }
 
+// What the place that the sentence [one] shows, with [path] behind it, held in [before], the state at the call, and was over
+// there already. It is asked of what the place held then: an end of this call that hits memory which was there still on one
+// way gives all that have it the number of the one that was over earlier ([spared_now]), so that number alone says nothing.
+// What the callee took itself is new with this call.
+positional fn over_ahead(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  at: u32,
+  step: Core.Step,
+  facts: &Summaries.Shapes,
+  one: Summaries.Said,
+  path: u128,
+  before: &State,
+) -> u32 {
+  if one.by.rest & Summaries.still == 0 or one.by.rest & Summaries.outside != 0 { return empty }
+  let holds = l.now.holds
+  l.now.holds = before.holds
+  let held = meant(&l, &types, &m, f, at, step, one.by, path)
+  l.now.holds = holds
+  var over = empty
+  for n in 0..size(&l, held) {
+    let k = member(&l, held, n)
+    // Over for sure. What is over only if a source frees that a caller knows stays a question for that one.
+    if over_by(&l, &types, &facts, &before, k) != nowhere { over = SetPools.with(&l.sets, over, k) }
+  }
+  return over
+}
+
 // [set], which the sentence [one] of a callee puts somewhere, with what the call ended as what is there still, if that
-// sentence says so.
+// sentence says so. What was over [ahead] of the call stays over ([over_ahead]): a way of the callee that does not set the
+// place anew leaves there what the caller had, and only what the call itself ended is there still on that way.
 positional fn still_there(
   l: &Lifetimes,
   types: &Types.Table,
@@ -4236,12 +4319,16 @@ positional fn still_there(
   all: [Modules.Kept],
   one: Summaries.Said,
   ended: Ended,
+  ahead: u32,
   set: u32,
 ) -> u32 {
   if one.by.rest & Summaries.still == 0 { return set }
+  let over = SetPools.common(&l.sets, set, ahead)
+  let rest = SetPools.without(&l.sets, set, over)
   let depth = u32((one.by.rest >> spared_at) & 0xF)
-  return if depth == 0 then stays(&l, &types, &facts, set)
-      else stays_matching(&l, &types, &facts, all, one.what, depth, ended, set)
+  let spared = if depth == 0 then stays(&l, &types, &facts, rest)
+      else stays_matching(&l, &types, &facts, all, one.what, depth, ended, rest)
+  return both(&l, spared, over)
 }
 
 // Whether the sentence [one] of a callee, that an element by the number of a parameter keeps what it had, says nothing
@@ -4301,7 +4388,8 @@ positional fn puts(
     if not is_put(one, which, side) or Summaries.is_empty(one) or is_answered(&l, all, one, which, side) { continue }
     look(&l, any_time, empty)
     let shows = meant_since(&l, &types, &m, f, at, step, one.by, 0, &was, false, &stack(Ahead))
-    let its = still_there(&l, &types, &lies, all, one, ended, shows)
+    let ahead = over_ahead(&l, &types, &m, f, at, step, &lies, one, 0, &at_call)
+    let its = still_there(&l, &types, &lies, all, one, ended, ahead, shows)
     let its_time = looked(&l)
     // What a block gave it can have had for long.
     note(&l, times + k, if is_given_by_block(one.by) then empty else its_time)
@@ -4350,6 +4438,7 @@ positional fn puts(
         &begins,
         &lies,
         &was,
+        &at_call,
       )
     }
   }
@@ -4517,6 +4606,7 @@ positional fn put_group(
   begins: &State,
   facts: &Summaries.Shapes,
   at_call: &State,
+  before: &State,
 ) {
   let what = Summaries.said(all[group.first] else Modules.Kept()).what
   let flags = Summaries.sure | Summaries.only | Summaries.failing
@@ -4584,7 +4674,8 @@ positional fn put_group(
         l.now.holds = begins.holds
         let its = meant_since(&l, &types, &m, f, at, step, one.by, path, &at_call, false, &stack(Ahead))
         l.now.holds = holds
-        push_members(&l, still_there(&l, &types, &facts, all, one, ended, its))
+        let ahead = over_ahead(&l, &types, &m, f, at, step, &facts, one, path, &before)
+        push_members(&l, still_there(&l, &types, &facts, all, one, ended, ahead, its))
       }
       let its = gathered(&l, from)
       if its == empty { continue }
@@ -5252,6 +5343,7 @@ positional fn walk_joined(
     l.room.mark_short()
     return made
   }
+  facts.asked = facts.asked | told.asked
   // What it could not know the caller does not know either.
   if inner.gaps != .none { l.gaps = l.gaps | .deep | (inner.gaps & .unread) }
   let rows = stack(Lists.List(Modules.Kept))

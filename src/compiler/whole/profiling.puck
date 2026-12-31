@@ -105,7 +105,9 @@ fn put_region(given: ptr, from: u64, bytes: u64, file: ptr) {
   let l = &look_at(given)[0]
   let here = wrap(from + (u64(min(l.round, most_rounds)) << round_bits))
   if any(for one in l.regions.used() { one.at == here and one.bytes == bytes }) { return }
-  let path = l.room.joined([if file == null then "" else Bytes.borrow_c_string(p = file)])
+  // A region of no file, or of a path too long to be one, has no name: what is in it is kept instead.
+  let named = Bytes.borrow_c_string(p = file) else ""
+  let path = l.room.joined([named])
   // By the rules of Windows both \ and / stand between two parts, so this serves the paths of either system.
   let name = Paths.name_by(path, .windows)
   var text: [u8] = ""
