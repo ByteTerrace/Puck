@@ -1794,6 +1794,8 @@ after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards
 An `else` answers for a divisor that is one number, also one that is written as a formula: `a / (b * c) else d` gives
 `d` where `b * c` is exactly zero, so where `b` or `c` is, and nowhere else. A fixed-point divisor
 [does not round](arithmetic.md#fixed-formulas) in front of the quotient. A divisor with several lanes needs proof.
+A divisor that is always 0, however that comes about, goes to the `else` and is told (`T052`). Without an `else` it is
+refused (`R002`).
 
 A decimal that is no binary fraction makes a divisor finer than its type, and the division can take more than one word,
 as in `x / (a + 0.01)`. Where the decimal alone is why, and the divisor is not
