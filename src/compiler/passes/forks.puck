@@ -15,8 +15,8 @@
 /// front of a `match`, as a decoder has one, costs no load.
 ///
 /// The passes in front work a number out ahead of the questions that lead to the arms which share it. What stands
-/// between two questions that way and cannot fail goes to the arms that read it. Only a long prefix stays ahead of
-/// the `switch`, to bound the work and the extra code for each arm.
+/// between two questions that way and cannot fail goes to the arms that read it. Only a long prefix stays ahead of the
+/// `switch`, to bound the work and the extra code for each arm.
 ///
 /// An `if` that the source wrote for one number, in front of a `match` over the same value, stays a branch of its own:
 /// whoever writes it asks for that number first.

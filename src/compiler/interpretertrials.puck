@@ -85,7 +85,8 @@ positional fn both(source: [u8], given: [u128], left: u64, to: &Ended) -> bool {
   let plain = stack(Ended)
   ran(&m, &memory, given, left, false, &from, &to)
   ran(&m, &other, given, left, true, &from, &plain)
-  return to.stop != .unknown and to.stop != .full
+  return to.stop != .unknown
+      and to.stop != .full
       and to.stop == plain.stop
       and to.step == plain.step
       and to.left == plain.left
@@ -334,9 +335,10 @@ const steps: [Tried] = [
   ("mul", .two), ("mul.wrap", .two), ("mul.sat", .two), ("div", .two), ("rem", .two), ("min", .two), ("max", .two),
   ("and", .two), ("or", .two), ("xor", .two), ("shl", .two), ("shl.wrap", .two), ("shr", .two), ("rotl", .two),
   ("rotr", .two), ("eq", .asks), ("ne", .asks), ("lt", .asks), ("le", .asks), ("gt", .asks), ("ge", .asks),
-  ("not", .one), ("neg", .one, signed_word), ("abs", .one, signed_word), ("popcount", .one), ("lzcnt", .one), ("tzcnt", .one),
-  ("bswap", .one), ("isqrt", .one, long), ("clamp", .three), ("convert", .cast), ("wrap", .cast, long, word),
-  ("narrow", .cast, long, word), ("raw", .cast, signed_long, fixed), ("mul.wide", .cast, long, double_word)
+  ("not", .one), ("neg", .one, signed_word), ("abs", .one, signed_word), ("popcount", .one), ("lzcnt", .one),
+  ("tzcnt", .one), ("bswap", .one), ("isqrt", .one, long), ("clamp", .three), ("convert", .cast),
+  ("wrap", .cast, long, word), ("narrow", .cast, long, word), ("raw", .cast, signed_long, fixed),
+  ("mul.wide", .cast, long, double_word)
 ]
 const kinds: [[u8]] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "fixed64", "unit64"]
 const widths: [u32] = [8, 8, 16, 16, 32, 32, 64, 64, 128, 128, 64, 64]
@@ -579,4 +581,30 @@ example {
   to.plain == 1 and to.entries == 5 and to.bytes == 160
   both(two_buffers, [8], 5, &to) and to.stop == .done and to.gives[1] == 0
   both(two_buffers, [9], 5, &to) and to.stop == .astray and to.step == 1 and to.left == 3
+}
+
+// The reference must judge the first unrepresentable quotient, remainder and shift, even for a wrapping shift.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for op in stack([Tried("div", .two), Tried("rem", .two)]) {
+    let source = one_step(&room, op, signed_long, signed_long, 1)
+    refuses(source, [1 << 63, greatest(u64), 0], 0)
+    refuses(source, [1, 0, 0], 0)
+  }
+  for op in stack([Tried("shl.wrap", .two), Tried("shr", .two)]) {
+    let source = one_step(&room, op, double_word, double_word, 1)
+    refuses(source, [1, 128, 0], 0)
+    refuses(source, [1, 1 << 64, 0], 0)
+    let to = stack(Ended)
+    both(source, [1, 127, 0], 100, &to) and to.stop == .done and to.plain == 1
+  }
+  let high = u128(greatest(i64))
+  let low = high + 2
+  let plus = one_step(&room, Tried("add", .two), fixed, fixed, 1)
+  let minus = one_step(&room, Tried("sub", .two), fixed, fixed, 1)
+  gives(plus, [high, 1, 0], high) and gives(minus, [low, 1, 0], low)
+  refuses(plus, [high + 1, high, 0], 0)
 }
