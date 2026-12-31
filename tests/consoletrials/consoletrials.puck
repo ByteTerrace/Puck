@@ -765,8 +765,30 @@ positional fn try_looks(m: &Program.Program, b: &Bench) {
   }
 }
 
+const long_name: [u8; 200] = [for i in 0..200 { u8('a' + i % 26) }]
+
+// A session takes away what one before it left, also paths that are longer than `puckc` takes: `land` could not start
+// again where a trial had left some. Of two that part late, each has to move, and to a name of its own.
+positional fn try_leftovers(m: &Program.Program, b: &Bench) {
+  let left = m.room.joined([b.here, "/out/mcp/left-by-a-trial"])
+  for branch in stack(["one", "two"]) {
+    var path = m.room.joined([left, "/~0/", branch])
+    for _ in 0..12 { path = m.room.joined([path, "/", long_name]) }
+    let is_made = FileSystem.create_folders(path, .visible, &b.why)
+        and FileSystem.write(m.room.joined([path, "/f"]), branch, .visible, FileSystem.How(), &b.why)
+    expect(&m, &b, "leftovers: (a long path is made)", is_made, b.why.path)
+  }
+  let one = stack(Talk)
+  let _ = client(&m, &b, &one)
+  let _ = close(&one)
+  let is_gone = FileSystem.kind_of(left, stack(SystemErrors.Failure)) == .absent
+  expect(&m, &b, "leftovers: a session takes away paths of thousands of letters", is_gone, errors(&m, &b))
+  if not is_gone { let _ = FileSystem.remove_all(left, &m.room, &b.why) }
+}
+
 // Two sessions, each with a world of its own.
 positional fn try_sessions(m: &Program.Program, b: &Bench) {
+  try_leftovers(&m, &b)
   let one = stack(Talk)
   let other = stack(Talk)
   let _ = client(&m, &b, &one)
