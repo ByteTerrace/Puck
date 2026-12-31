@@ -1910,57 +1910,48 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
 
 // Verifies that every frame slot read or written by [code] lies within `0..words`.
 positional fn checks_slots(code: &Code, words: u32) -> bool {
-  let how = code.how
-  if how == .stays or how == .copy or how == .jump or how == .call or how == .leave { return true }
-  if how == .move_const or how == .loop or how == .next_always { return code.to < words }
-  if how == .or_row { return code.a <= words and code.many <= words - code.a and code.to < words }
-  if how == .checksum { return code.a < words and code.b < words and code.to < words }
-  if how == .widen_signed { return words >= 2 and code.a < words and code.to < words - 1 }
-  if how == .carries or how == .borrows {
-    return words >= 2 and code.a < words and code.b < words and code.c < words and code.to < words - 1
+  match code.how {
+    stays, copy, jump, call, leave { return true }
+    move_const, loop, next_always { return code.to < words }
+    holds_to, holds, branch, branch_equal_imm, branch_less_imm, switch { return code.a < words }
+    holds_order, store_1, store_2, store_4, store_8, branch_equal, branch_less, branch_at_most, branch_less_signed,
+        branch_at_most_signed, erase, holds_big {
+      return code.a < words and code.b < words
+    }
+    extend, shift_up_imm, shift_down_imm, shift_down_signed_imm, bits_and_imm, bits_or_imm, bits_xor_imm, equal_imm,
+        unequal_imm, less_imm, ones, zeros_below, zeros_above, swap_bytes, offset, load_1, load_2, load_4, load_8,
+        look_1, look_2, look_4, look_8, move, next {
+      return code.a < words and code.to < words
+    }
+    add, subtract, multiply, add_fits, subtract_fits, multiply_fits, add_signed, subtract_signed, multiply_signed,
+        add_low, subtract_low, multiply_low, add_cut, subtract_cut, multiply_cut, add_most, subtract_least, divide,
+        remainder, least, greatest, least_signed, greatest_signed, shift_up, shift_up_fits, shift_down,
+        shift_down_signed, bits_and, bits_or, bits_xor, equal, unequal, less, at_most, less_signed, at_most_signed,
+        index, index_load_1, index_load_2, index_load_4, index_load_8, next_less, checksum {
+      return code.a < words and code.b < words and code.to < words
+    }
+    select, below_index, below_load_1, below_load_2, below_load_4, below_load_8 {
+      return code.a < words and code.b < words and code.c < words and code.to < words
+    }
+    or_row { return code.a <= words and code.many <= words - code.a and code.to < words }
+    widen_signed { return words >= 2 and code.a < words and code.to < words - 1 }
+    carries, borrows {
+      return words >= 2 and code.a < words and code.b < words and code.c < words and code.to < words - 1
+    }
+    buffer { return code.to < words and (code.each == 0 or code.a < words) }
+    load_row {
+      let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
+      return code.a < words and code.to <= words and count <= words - code.to
+    }
+    store_row {
+      let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
+      return code.b < words and code.a <= words and count <= words - code.a
+    }
+    other { return checks_other(&code, words) }
+    // Only [groups] may issue these, after the slots of all their entries have been checked.
+    count_marks, scatter, product, upper, product_top, branch_wide, round_pair, fields, walk, across, choices,
+        capped_index { return false }
   }
-  if how == .erase or how == .holds_big { return code.a < words and code.b < words }
-  // Only [groups] may issue these, after the slots of all their entries have been checked.
-  if how.within(.count_marks, .branch_wide)
-      or how == .round_pair
-      or how == .fields
-      or how == .walk
-      or how == .across
-      or how == .choices
-      or how == .capped_index {
-    return false
-  }
-  if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
-  if how == .load_row {
-    let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
-    return code.a < words and code.to <= words and count <= words - code.to
-  }
-  if how == .store_row {
-    let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
-    return code.b < words and code.a <= words and count <= words - code.a
-  }
-  if how == .other { return checks_other(&code, words) }
-  let reads_b = how == .holds_order
-      or how.within(.add, .subtract_least)
-      or how.within(.divide, .shift_down_signed)
-      or how.within(.bits_and, .bits_xor)
-      or how.within(.select, .at_most_signed)
-      or how == .index
-      or how.within(.store_1, .store_8)
-      or how.within(.index_load_1, .below_load_8)
-      or how.within(.branch_equal, .branch_at_most_signed)
-      or how == .next_less
-  let reads_c = how == .select or how.within(.below_index, .below_load_8)
-  let writes_to = how.within(.add, .load_8)
-      or how.within(.look_1, .below_load_8)
-      or how == .move
-      or how == .next
-      or how == .next_less
-  if code.a >= words { return false }
-  if reads_b and code.b >= words { return false }
-  if reads_c and code.c >= words { return false }
-  if writes_to and code.to >= words { return false }
-  return true
 }
 
 positional fn checks_other(code: &Code, words: u32) -> bool {
