@@ -1,5 +1,6 @@
 /// What a page of the web gives a program at its start, its clocks, chance and memory ([Services.Startup]). The folder
-/// that the program works in is the root, and it lies in no file.
+/// that the program works in is what the page gives as the variable `PWD`, or else the root. The program lies in no
+/// file.
 raw module Startup
 import Bytes
 import Pages
@@ -60,6 +61,8 @@ export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
 }
 
 export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+  let own = variable(start = start, name = "PWD", to = &to)
+  if own.code == 0 and own.value != 0 { return own }
   to[0] = '/' else { return Services.Answer(value = 1) }
   return Services.Answer(value = 1)
 }
