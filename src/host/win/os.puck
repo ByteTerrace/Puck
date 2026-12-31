@@ -1039,6 +1039,9 @@ export fn reserve(bytes: u64) -> ptr {
   return VirtualAlloc(address = null, size = bytes, kind = mem_commit | mem_reserve, protect = page_readwrite)
 }
 
+/// Whether instructions that a program has just written into its memory can run, once [protect] let them.
+export const runs_code = true
+
 /// Changes page protection to read-execute (`PAGE_EXECUTE_READ`) or read-only (`PAGE_READONLY`), never both writable
 /// and executable. Flushes the instruction cache when executable. Returns `false` on failure.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {

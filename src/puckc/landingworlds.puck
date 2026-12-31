@@ -986,3 +986,69 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
   }
   t.compared(&m, made)
 }
+
+/// `web-check`: a page is made, and in it under node each world is built and checked by the compiler of the page. Each
+/// answer is held against that of `check` here ([Landings.page_apart]). No other group runs a compiler in a page, where
+/// no machine code runs and only the sources that the page carries are there.
+export positional fn page_checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let all = stack(Lists.List(u8))
+  let node = of.node_for_a_page(&m, &t, &all) else { return }
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let page = of.in_folder(&m, "web-check/page")
+  let made = LandingRuns.words(&m, ["page", "--out", page])
+  let code = of.run_seed(&m, &t, made, "web-check-page.txt") else { return }
+  if code != 0 {
+    t.tells_bad(&m, ["puckc page ended with ", m.room.decimal(code), " (web-check-page.txt)"])
+    return
+  }
+  LandingRuns.put_word(&m, &all, "tests/pagevisits/checks.mjs")
+  LandingRuns.put_word(&m, &all, page)
+  let jobs = stack(Lists.List(LandingRuns.Job))
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    LandingRuns.put_word(&m, &all, name)
+    let world = m.room.joined(["worlds/", name])
+    let words = LandingRuns.words(&m, ["check", "--cores", "1", world, "--one-way"])
+    let log = of.in_folder(&m, m.room.joined(["web-check/", name, ".txt"]))
+    m.room.push(&jobs, LandingRuns.job(&m, words, log))
+  }
+  LandingRuns.run_beside(&m, of.program, &jobs.used(), 4)
+  let ended = LandingRuns.run_into(&m, node, all.used(), of.in_folder(&m, "web-check.txt")) else {
+    t.tells_bad(&m, ["node does not run"])
+    return
+  }
+  if ended != 0 { t.tells_bad(&m, ["checks.mjs ended with ", m.room.decimal(ended), " (web-check.txt)"]) }
+  let said = of.text_in(&m, "web-check.txt")
+  let unfinished = stack(Lists.List(u8))
+  var compared: u64 = 0
+  let done = jobs.used()
+  let names = worlds.used()
+  for k in 0..length(done) {
+    let one = done[k]
+    let name = Paths.name_of((names[k] else Shell.Path()).text)
+    if not one.ran {
+      t.tells_bad(&m, [name, ": no check of it ran here"])
+      continue
+    }
+    let run = Landings.page_run(&m.room, said, name) else {
+      t.tells_bad(&m, [name, ": the page does not come to the end of its check (web-check.txt)"])
+      continue
+    }
+    if not run.asked { t.tells_bad(&m, [name, ": the page cannot build it (web-check.txt)"]) }
+    wrap(compared += 1)
+    let here = of.text_in(&m, m.room.joined(["web-check/", name, ".txt"]))
+    let why = Landings.page_apart(&m.room, one.code, here, run)
+    if why != "" {
+      t.tells_bad(&m, [name, ": ", why])
+      continue
+    }
+    let count = Landings.unfinished_of(run.said)
+    if count != 0 { m.room.push_all(&unfinished, m.room.joined([" ", name, " ", m.room.decimal(count)])) }
+  }
+  if unfinished.count != 0 {
+    t.tells_open(&m, ["a page does not finish these, which only machine code does here:", unfinished.used()])
+  }
+  t.tells(&m, [m.room.decimal(compared), " of ", m.room.decimal(length(done)), " worlds compared"])
+  t.compared(&m, compared)
+}

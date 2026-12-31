@@ -384,8 +384,13 @@ export fn open_memory(to: &Pages.System) {
   to.flat = true
 }
 
-/// Nobody can keep a program from what lies in its memory, and nothing there runs.
-export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return true }
+/// Whether instructions that a program has just written into its memory can run. A page runs modules of WebAssembly
+/// alone.
+export const runs_code = false
+
+/// Returns `false` for [executable], which a page cannot make any bytes. Nobody can keep a program from writing to what
+/// lies in its memory either, so for the rest it returns `true` and changes nothing.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return not executable }
 
 /// Nobody unwinds a stack here.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }

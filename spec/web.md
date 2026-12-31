@@ -19,7 +19,7 @@ place, and nothing else is.
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
-| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
+| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources that a world is built with (the library and [`ShaderMath`](../src/compiler/shader_math.puck)) and the compiled objects of the node, which no page builds |
 | `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
@@ -61,7 +61,8 @@ to all modules in it. From the lowest:
 Nothing there is reserved without being taken. So arenas begin small in a page and double
 ([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
-160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
+160 MiB, of which 96 MiB are the pools. To build one the compiler takes from 160 MiB to 1.2 GiB, and more than 1 GiB for
+`nightshift`, `pinball` and `slice`.
 
 `puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
 stack is the browser's: the code cannot see it, and `Wasm` counts 8 bytes for each local
