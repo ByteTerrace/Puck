@@ -385,25 +385,35 @@ positional fn is_one_number(f: &Finder, set: Spans.Span) -> bool {
   return one.low == one.high
 }
 
+// Whether [kind] is a whole number, truth value or address: conversions among these cannot fail.
+positional fn is_exact(kind: Kinds.Kind) -> bool {
+  return kind == .bool or kind == .ptr or kind.is_integer()
+}
+
 // Whether the step [at] can run though the question in front of it would not have come to it: it only works out a number
 // of one instruction or a few, fails for no operand and claims nothing that the question could have shown.
 positional fn may_run_early(f: &Finder, at: u32) -> bool {
   let one = f.step_at(at)
   let op = one.op
-  if op == .select or op == .index or op == .offset or op == .multiply_wide or op.within(.count_ones, .trailing_zeros) {
-    return true
-  }
-  if op == .constant or op == .complement or op.is_comparison() or op == .wrap { return true }
-  if op.within(.least, .bits_xor) or op.within(.rotate_left, .rotate_right) { return true }
-  if op.within(.add, .multiply) { return one.mode != .proved }
+  let kind = f.type_of(one.results.at).kind
+  if op == .constant or op == .wrap { return true }
+  if op == .select { return not kind.is_float() }
+  if op == .offset { return one.holds == 0 and one.operands.count == 1 }
+  if op == .convert { return is_exact(kind) and is_exact(f.type_of(f.read(at, 0)).kind) }
+  if op == .index or op == .multiply_wide or op.within(.count_ones, .trailing_zeros) { return true }
+  if op == .complement or op.within(.least, .bits_xor) { return is_exact(kind) }
+  if op.is_comparison() { return is_exact(f.type_of(f.read(at, 0)).kind) }
+  if op.within(.rotate_left, .rotate_right) { return kind.is_integer() }
+  if op.within(.add, .multiply) { return one.mode != .proved and kind.is_integer() }
   // Zero and, for numbers with a sign, -1 are the divisors that a division can fail by.
   if op == .divide or op == .remainder {
+    if not kind.is_integer() { return false }
     let by = f.number(f.read(at, 1)) else { return false }
     return by != 0 and by != -1
   }
   // A count that is no constant is below the width by a claim.
   if op.within(.shift_left, .shift_right) {
-    return f.number(f.read(at, 1)) != none and (op == .shift_right or one.mode != .proved)
+    return kind.is_integer() and f.number(f.read(at, 1)) != none and (op == .shift_right or one.mode != .proved)
   }
   return false
 }

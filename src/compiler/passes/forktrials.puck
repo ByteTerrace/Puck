@@ -756,3 +756,73 @@ example {
   RunTrials.left_of(shared_count, .add, Polishing.Order(), only) == 2
   for k in 0..4 { RunTrials.held(shared_count, [k, 14], 0, Polishing.Order(), only) == .same }
 }
+
+// A widening conversion shared between two arms stays inside those arms and keeps the whole chain one switch.
+const shared_convert: [u8] = """
+module m
+fn @main(%k: u32, %x: u64) -> (u128) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %z = const u128 0
+  %a = eq %k, %zero
+  %r = if %a -> (u128) {
+    yield %z
+  } else {
+    %b = eq %k, %one
+    %w = convert u128, %x
+    %y = if %b -> (u128) {
+      yield %w
+    } else {
+      %c = eq %k, %two
+      %u = if %c -> (u128) {
+        %s = add.wrap %w, %w
+        yield %s
+      } else {
+        yield %z
+      }
+      yield %u
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+// A float32 select between questions can yield NaN on a dead arm and must not be admitted as an early step.
+const float_select_between: [u8] = """
+module m
+fn @main(%k: u32, %yes: bool, %a: float32, %b: float32) -> (float32) effect floats {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %q0 = eq %k, %zero
+  %r = if %q0 -> (float32) {
+    yield %b
+  } else {
+    %picked = select %yes, %a, %b
+    %q1 = eq %k, %one
+    %y = if %q1 -> (float32) {
+      yield %picked
+    } else {
+      %q2 = eq %k, %two
+      %z = if %q2 -> (float32) {
+        yield %picked
+      } else {
+        yield %b
+      }
+      yield %z
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+example {
+  let only = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(shared_convert, .switch, Polishing.Order(), only) == 1
+  RunTrials.left_of(shared_convert, .convert, Polishing.Order(), only) == 2
+  for k in 0..4 { RunTrials.held(shared_convert, [k, 7], 0, Polishing.Order(), only) == .same }
+  RunTrials.left_of(float_select_between, .switch, Polishing.Order(), only) == 0
+}
