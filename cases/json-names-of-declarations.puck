@@ -1,0 +1,22 @@
+/// A variant can have the name of what begins a declaration. The code that writes and reads it for Json has these names
+/// where a line begins.
+module JsonNamesOfDeclarations
+import Json
+
+enum Shows { world entry state tick pass }
+enum Holds { world(u32) entry }
+struct Both { shows: Shows holds: Holds }
+
+fn comes_back(shows: Shows) -> bool {
+  let w = stack(Json.Writer(to = stack([u8; 64])))
+  let is = Both(shows = shows, holds = .world(3))
+  if not Json.write(w = &w, value = is) { return false }
+  let r = stack(Json.Reader(text = w.written() else ""))
+  let back = stack(Both(shows = .world, holds = .entry))
+  return Json.read(r = &r, to = &back) and back == is
+}
+
+example {
+  comes_back(shows = .world) and comes_back(shows = .entry) and comes_back(shows = .state)
+  comes_back(shows = .tick) and comes_back(shows = .pass)
+}
