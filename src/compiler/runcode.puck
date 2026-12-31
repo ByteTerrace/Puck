@@ -192,6 +192,11 @@ export struct Code {
 /// Where the words of a copy come from and go to: a pair of slots.
 export struct Pair { from: u32 = 0 to: u32 = 0 }
 
+/// What is known of a step beside its entry: the entry that begins with it or has it as its [Place.own], from 1, or 0.
+/// And for one that ends a region the step that this belongs to, for a `loop` the slot of its count, and for a `stack`
+/// the byte at which its buffer begins.
+export struct Mark { entry: u32 = 0 side: u32 = 0 }
+
 /// Where an entry stands among the steps: the first one that it counts, and the first one that does anything. Those in
 /// between are constants and values under another name, so a stop in front of the entry stands at [own].
 export struct Place { first: u32 = 0 own: u32 = 0 }
@@ -202,10 +207,7 @@ export struct Function {
   code: &[Code]
   pairs: &[Pair]       /// The pairs, slots and ways of the entries. A slot or a way is a [Pair.from].
   steps: &[Place]      /// For each entry where it stands.
-  /// For each step the entry that begins with it or has it as its [Place.own], from 1, or 0.
-  entries: &[u32]
-  /// For a step that ends a region the one that this belongs to, and for a `stack` the byte at which its buffer begins.
-  sides: &[u32]
+  marks: &[Mark]       /// By step.
   places: &[u32]      /// The first slot of each value.
   pool: &[u64]        /// The words of the constants, which lie from the slot [pool_at] on.
   pool_at: u32
@@ -236,7 +238,7 @@ const looked_at: u32 = 16
 /// has, or itself, and one from 1 in whose slot it is to be made.
 export struct Seat { uses: u32 = 0 last: u32 = 0 origin: u32 = 0 wanted: u32 = 0 }
 
-/// What [make] works in. It can make any number of functions, and holds the memory of the largest.
+/// What [make] works in. It makes one function, whose code is then the lists that it filled.
 export struct Maker {
   codes: Lists.List(Code)
   pairs: Lists.List(Pair)
@@ -245,8 +247,7 @@ export struct Maker {
   seats: Lists.List(Seat)  // By value.
   written: Lists.List(u32)  // By slot the last of the [turns] in which a pair writes it.
   turns: u32
-  sides: &[u32]        // What becomes the members of the same names in [Function].
-  entries: &[u32]
+  marks: &[Mark]       // What becomes the members of the same names in [Function].
   places: &[u32]
   pool_at: u32
   begun: u32           // The first step that no entry has yet,
@@ -310,39 +311,25 @@ export positional fn make(m: &Maker, b: &Pir.Body, about: &About, to: &Function,
   m.spare = to.pool_at + m.pool.count else { return false }
   to.words = m.spare + m.spares else { return false }
   m.leads()
-  to.code = kept(m.codes.used(), &from) else { return false }
-  to.pairs = kept(m.pairs.used(), &from) else { return false }
-  to.steps = kept(m.steps.used(), &from) else { return false }
-  to.pool = kept(m.pool.used(), &from) else { return false }
-  to.sides = m.sides
-  to.entries = m.entries
+  to.code = m.codes.used()
+  to.pairs = m.pairs.used()
+  to.steps = m.steps.used()
+  to.pool = m.pool.used()
+  to.marks = m.marks
   to.places = m.places
   to.is_made = true
   return true
 }
 
-positional fn kept(items: [T], from: &Memory.Source) -> &[T]? where T in zeroed {
-  let to = alloc([T; length(items)], &from) else { return none }
-  Views.copy_items(to = to, from = items) else { return none }
-  return to
-}
-
-// Empties [m] and has it have room for what is known of each value and step.
+// Has [m] have room for what is known of each value and step. Nearly no step has more than one entry, so the lists of
+// these seldom grow, which would leave what they were behind in an arena.
 positional fn begins(m: &Maker, b: &Pir.Body, from: &Memory.Source) -> bool {
-  m.codes.clear()
-  m.pairs.clear()
-  m.steps.clear()
-  m.pool.clear()
-  m.seats.clear()
-  m.begun = 0
-  m.run_at = 0
-  m.spares = 0
-  m.is_short = false
   let values = length(b.values)
-  m.sides = alloc([u32; length(b.steps)], &from) else { return false }
-  m.entries = alloc([u32; length(b.steps)], &from) else { return false }
+  m.marks = alloc([Mark; length(b.steps)], &from) else { return false }
   m.places = alloc([u32; values], &from) else { return false }
-  return Growable.extend_zeroed(of = &m.seats, count = values, from = &from)
+  return Growable.reserve(of = &m.codes, least = length(b.steps), from = &from)
+      and Growable.reserve(of = &m.steps, least = length(b.steps), from = &from)
+      and Growable.extend_zeroed(of = &m.seats, count = values, from = &from)
 }
 
 // ---- Where values lie
@@ -373,6 +360,12 @@ positional fn asks(m: &Maker, b: &Pir.Body) {
 // What is known of [value], or a seat that nothing has.
 positional fn seat_of(m: &Maker, value: u32) -> Seat {
   return m.seats.get(value) else Seat(last = nowhere, origin = nowhere)
+}
+
+// The [Mark.side] of the step [k], if there is one.
+positional fn side_of(m: &Maker, k: u64) -> u32? {
+  let mark = m.marks[k] else { return none }
+  return mark.side
 }
 
 // How many slots behind its first operand the result of [step] lies, if it has the same words.
@@ -481,25 +474,27 @@ positional fn places_all(m: &Maker, b: &Pir.Body, to: &Function, from: &Memory.S
     let op = step.op
     if op == .constant or op == .address { continue }
     if op == .stack {
-      m.sides[k] = buffers else { return false }
+      m.marks[k].side = buffers else { return false }
       buffers = buffers + (step.number + 15) / 16 * 16 else { return false }
     }
     if op == .branch or op == .loop or op == .switch {
       var number = step.region
       while number != 0 bound Pir.most_ways else { return false } {
         let region = b.regions[number] else { return false }
-        m.sides[wrap(region.end - 1)] = wrap(u32(k)) else { return false }
+        m.marks[wrap(region.end - 1)].side = wrap(u32(k)) else { return false }
         number = Pir.next_region(step, number, region)
       }
     }
     if op == .loop {
       let region = b.regions[step.region] else { return false }
       if step.traits & .indexed != .indexed {
-        m.sides[k] = next else { return false }
+        m.marks[k].side = next else { return false }
         next = next + 1 else { return false }
       }
       for v in region.params.at..region.params.end() { next = m.seat(&b, v, next) else { return false } }
-      if step.traits & .indexed == .indexed { m.sides[k] = m.places[region.params.at] else 0 else { return false } }
+      if step.traits & .indexed == .indexed {
+        m.marks[k].side = m.places[region.params.at] else 0 else { return false }
+      }
       continue
     }
     if op == .next {
@@ -516,8 +511,6 @@ positional fn places_all(m: &Maker, b: &Pir.Body, to: &Function, from: &Memory.S
   to.pool_at = next
   m.pool_at = next
   to.buffers = buffers
-  m.written.clear()
-  m.turns = 0
   return Growable.extend_zeroed(of = &m.written, count = next, from = &from)
 }
 
@@ -532,7 +525,7 @@ positional fn seat(m: &Maker, b: &Pir.Body, value: u32, next: u32) -> u32? {
 // The results of a loop are what its last turn hands on, and lie where that does if it was made in the loop: nothing
 // writes there behind the last turn.
 positional fn seats_behind(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, next: u32) -> u32? {
-  let owner = b.steps[(m.sides[k] else nowhere)] else { return none }
+  let owner = b.steps[(m.side_of(k) else nowhere)] else { return none }
   var free = next
   for n in 0..owner.results.count {
     let result: u32 = wrap(owner.results.at + n)
@@ -556,7 +549,7 @@ positional fn put(m: &Maker, k: u64, code: Code, from: &Memory.Source) {
   let at: u32 = wrap(u32(k))
   if m.begun <= at {
     for place in stack([m.begun, at]) {
-      m.entries[place] = wrap(m.codes.count + 1) else {
+      m.marks[place].entry = wrap(m.codes.count + 1) else {
         m.is_short = true
         return
       }
@@ -1298,8 +1291,8 @@ positional fn puts_way(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k
   let x = m.places[(reads[0] else nowhere)] else 0
   if op == .branch { return m.puts_branch(&b, step, reads[0] else nowhere, k, &from) }
   if op == .yield {
-    let owner = b.steps[(m.sides[k] else nowhere)] else { return false }
-    let after = Pir.after(of = &b, at = m.sides[k] else nowhere)
+    let owner = b.steps[(m.side_of(k) else nowhere)] else { return false }
+    let after = Pir.after(of = &b, at = m.side_of(k) else nowhere)
     if not m.hands(&b, reads, owner.results.at, &from) { return false }
     let count: u16 = m.pairs.count - first else { return false }
     let one = m.pairs.get(first) else Pair()
@@ -1314,7 +1307,7 @@ positional fn puts_way(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k
     let own = if step.traits & .indexed == .indexed then 1 else 0
     if not m.hands(&b, reads, wrap(region.params.at + own), &from) { return false }
     let count: u16 = m.pairs.count - first else { return false }
-    m.put(k, Code(how = .loop, many = count, to = m.sides[k] else 0, number = first, c = region.first), &from)
+    m.put(k, Code(how = .loop, many = count, to = m.side_of(k) else 0, number = first, c = region.first), &from)
   } else if op == .next {
     return m.puts_next(&b, step, reads, k, &from)
   } else if op == .switch {
@@ -1395,7 +1388,7 @@ positional fn puts_branch(m: &Maker, b: &Pir.Body, step: Pir.Step, asks: u32, k:
 
 // An entry that asks for another turn, and one behind it for what comes after the last one.
 positional fn puts_next(m: &Maker, b: &Pir.Body, step: Pir.Step, reads: [u32], k: u64, from: &Memory.Source) -> bool {
-  let at = m.sides[k] else { return false }
+  let at = m.side_of(k) else { return false }
   let owner = b.steps[at] else { return false }
   let region = b.regions[owner.region] else { return false }
   let is_asked = step.traits & .optional == .optional
@@ -1410,7 +1403,7 @@ positional fn puts_next(m: &Maker, b: &Pir.Body, step: Pir.Step, reads: [u32], k
     how = if is_asked then .next else .next_always,
     each = if owner.traits & .ends == .ends then 1 else 0,
     many = many,
-    to = m.sides[at] else 0,
+    to = m.side_of(at) else 0,
     number = wrap(u64(owner.number)) | (u64(first) << first_at),
     c = region.first,
   )
@@ -1443,7 +1436,7 @@ positional fn waits(m: &Maker, slot: u32) -> u32 {
 // Has each entry that leads elsewhere name the entry there in place of the step, and gives the words that wait slots.
 positional fn leads(m: &Maker) {
   let pairs = m.pairs.used()
-  let entries = m.entries
+  let marks = m.marks
   for n in 0..length(pairs) { pairs[n] = Pair(from = m.waits(pairs[n].from), to = m.waits(pairs[n].to)) }
   let codes = m.codes.used()
   for n in 0..length(codes) {
@@ -1452,11 +1445,11 @@ positional fn leads(m: &Maker) {
     code.b = m.waits(code.b)
     if not within(code.how, .branch, .jump) { code.to = m.waits(code.to) }
     let how = code.how
-    if how.within(.branch, .jump) { code.to = sat((entries[code.to] else 0) - 1) }
-    if how.within(.branch, .next_always) or how == .switch { code.c = sat((entries[code.c] else 0) - 1) }
+    if how.within(.branch, .jump) { code.to = sat((marks[code.to] else Mark()).entry - 1) }
+    if how.within(.branch, .next_always) or how == .switch { code.c = sat((marks[code.c] else Mark()).entry - 1) }
     if how == .switch {
       for w in 0..code.many {
-        if let way = &pairs[wrap(code.number + w)] { way.from = sat((entries[way.from] else 0) - 1) }
+        if let way = &pairs[wrap(code.number + w)] { way.from = sat((marks[way.from] else Mark()).entry - 1) }
       }
     }
   }

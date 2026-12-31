@@ -205,7 +205,6 @@ export struct Run {
   cells: &[u8]
   scratch: &[u128]           // Room for the lanes of three operands and of a result, of [widest] each, and a carry.
   widest: u32                // The most lanes of a value in the functions that are ready.
-  maker: Runcode.Maker
   // The current call, whose code is shown in [body]: that of the function [shown], from 1.
   now: Frame
   body: Pir.Body
@@ -226,8 +225,6 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   r.held = Lists.List(memory = [])
   r.handing = Lists.List(memory = [])
   r.buffers = Lists.List(memory = [])
-  let maker = stack(Runcode.Maker)
-  r.maker = maker
   r.now = Frame()
   r.shown = 0
   r.end = 0
@@ -290,7 +287,9 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
   about.tables_end = cells_at
   about.apart = r.apart
   about.told = length(r.seen) != 0
-  return r.maker.make(&b, &about, &size.made, &from)
+  // Not in [Run]: whoever holds two of these would be a function that the memory check cannot judge whole.
+  let maker = stack(Runcode.Maker)
+  return maker.make(&b, &about, &size.made, &from)
 }
 
 // ---- The loop
@@ -943,7 +942,7 @@ positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
   if own.side != 0 or depth < 2 { return none }
   let last = r.frames.memory[depth - 2] else { return none }
   let size = &r.sizes[last.function] else { return none }
-  let entry: u32 = (size.made.entries[last.at] else 0) - 1 else { return none }
+  let entry: u32 = (size.made.marks[last.at] else Runcode.Mark()).entry - 1 else { return none }
   let call = &size.made.code[entry] else { return none }
   if call.how != .call or call.number >> 32 != one.many { return none }
   let callee = &r.sizes[own.function] else { return none }
@@ -1130,7 +1129,8 @@ export positional fn go(r: &Run, from: &Memory.Source) -> Stop {
 // The entry that begins with the step at which the current call stands, from 1, or 0.
 positional fn entry_here(r: &Run) -> u32 {
   let size = &r.sizes[r.now.function] else { return 0 }
-  return size.made.entries[r.now.at] else 0
+  let mark = size.made.marks[r.now.at] else { return 0 }
+  return mark.entry
 }
 
 // Pays for the straight run that begins there. Returns whether [fast] can run it: `false` changes nothing.
@@ -1320,7 +1320,8 @@ positional fn goes(r: &Run, step: Pir.Step) -> Stop {
   let size = &r.sizes[r.now.function] else { return .unknown }
   let words = r.words.memory
   let op = step.op
-  let side = size.made.sides[at] else { return .unknown }
+  let mark = size.made.marks[at] else { return .unknown }
+  let side = mark.side
   if op == .branch or op == .switch {
     let x = r.word(step, 0)
     var number = step.region
@@ -1353,7 +1354,7 @@ positional fn goes(r: &Run, step: Pir.Step) -> Stop {
   if op == .next {
     let region = r.body.regions[owner.region] else { return .unknown }
     let own: u32 = if owner.traits & .indexed == .indexed then 1 else 0
-    let count = u64(r.now.low) + (size.made.sides[side] else 0)
+    let count = u64(r.now.low) + (size.made.marks[side] else Runcode.Mark()).side
     let turns = wrap((words[count] else 0) + 1)
     // Without a condition only the number of turns ends it.
     let is_asked = step.traits & .optional == .optional
@@ -1486,7 +1487,7 @@ positional fn reaches(r: &Run) -> Stop {
     }
   } else if op == .stack {
     let size = &r.sizes[r.now.function] else { return .unknown }
-    let at: u64 = wrap(buffers_at + r.now.buffers + (size.made.sides[r.now.at] else 0))
+    let at: u64 = wrap(buffers_at + r.now.buffers + (size.made.marks[r.now.at] else Runcode.Mark()).side)
     let count: u64 = step.number else { return .unknown }
     let all = r.bytes(at, count) else { return .full }
     // What is not in use holds something else, so that a program that reads it is found out.
