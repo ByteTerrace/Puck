@@ -12,6 +12,7 @@ import Arenas
 import Commands
 import Examining
 import Grammar
+import Hosting
 import Letters
 import Lists
 import Looks
@@ -28,6 +29,7 @@ import Supplies
 import Symbols
 import TextChanges
 import Texts
+import Trapping
 import Views
 
 const nowhere: u32 = greatest(u32)
@@ -254,14 +256,22 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   }
   for one in e.files.used() { Examining.add(&m, &h, one.path, one.text, one.path == e.path) }
   let told = stack(Examining.Told)
-  let _ = Examining.check(&h, Commands.deep_crew(&m), &told, &m.system)
+  // The blocks run as machine code too, as for `puckc check`. The interpreter alone gives up on a long block.
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let _ = Trapping.open_trials(&host)
+  let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  Sourcing.settle(&h.program)
   put_told(&h, &e)
+  // A complaint that is no mistake in a source says that something was not checked.
+  let is_complained = h.program.wrong != 0 and not any(for one in h.program.told.used() { not one_is_remark(one) })
   // Only then is a block that nothing is told of one that held.
   let is_tried = told.untried.blocks == 0 and told.unended.blocks == 0
-  let is_complete = is_sound_at(&h, e.path) and told.is_whole and is_tried
+  let is_complete = is_sound_at(&h, e.path) and told.is_whole and is_tried and not is_complained
   judge(&e, is_complete, is_tried)
   Making.close(&h)
 }
+
+positional fn one_is_remark(one: Sourcing.Told) -> bool { return Sourcing.is_remark(one.said) }
 
 // Puts what the check behind [h] told of the text of [e] behind its remarks.
 positional fn put_told(h: &Making.Making, e: &Errand) {
