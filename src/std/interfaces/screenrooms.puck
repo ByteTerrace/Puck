@@ -30,17 +30,16 @@ export positional fn bytes_needed(
   let p = u64(parts)
   let w = u64(words)
   let l = u64(lanes)
-  let items_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(Placements.Item), to = a) else 0)
-  let words_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = w * size(Placements.Word), to = a) else 0)
-  let lanes_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = l * size(Placements.Lane), to = a) else 0)
-  let worn_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(Screens.Worn), to = a) else 0)
-  let at_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(i32x2), to = a) else 0)
-  let said_b: u64 in 0..=1 << 34 = clamp(w * size(Screens.Said))
-  return items_b + words_b + lanes_b + worn_b + at_b + said_b
+  let extra = a - 1
+  let items_b = Integers.align_down(x = p * size(Placements.Item) + extra, to = a)
+  let words_b = Integers.align_down(x = w * size(Placements.Word) + extra, to = a)
+  let lanes_b = Integers.align_down(x = l * size(Placements.Lane) + extra, to = a)
+  let worn_b = Integers.align_down(x = p * size(Screens.Worn) + extra, to = a)
+  let at_b = Integers.align_down(x = p * size(i32x2) + extra, to = a)
+  return items_b + words_b + lanes_b + worn_b + at_b + w * size(Screens.Said)
 }
 
-// Tests whether a Screens.single contiguous allocation of [bytes] fits in [from], immediately releasing it so bump allocators
-// rewind cleanly to their original mark.
+// Release the probe before trying another size so that an arena can rewind.
 fn has_room(bytes: u64, from: &Memory.Source) -> bool {
   let probe = alloc([u8; bytes], &from) else { return false }
   Growable.free_block(block = probe, from = &from)
@@ -92,7 +91,7 @@ export fn open(
   }
   var low: u32 in 0..=Parts.most_nodes = 0
   var high: u32 in 0..=Parts.most_nodes = parts
-  while low + 1 < high bound 20 {
+  while low + 1 < high bound bits(u32) {
     let mid: u32 in 1..=Parts.most_nodes = clamp(low + (high - low) / 2)
     if has_room(bytes = bytes_needed(mid, words, lanes), from = &from) { low = mid } else { high = mid }
   }
