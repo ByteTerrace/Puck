@@ -1,0 +1,281 @@
+/// MemoryCalls tries what a function says to its callers in the model of the memory check ([MemoryStates]): a small
+/// graph of the steps of it that matter for memory, in the words of the model, over the things that it was handed. A
+/// caller does not read the function again. It binds what it hands over to the roles of the graph, all at once, and
+/// walks the graph on its own state ([apply]).
+///
+/// Two roles can be bound to one thing. That is the whole of how the model sees two names for one holder in a call: the
+/// steps then meet in the caller's state as they would in the program.
+///
+/// A step has the one that follows it, the next in the list unless it says another, and can have a second one that
+/// follows instead ([Step.or_else]): a taking that failed, a test, a block that is not run. A step past the last one is
+/// the return of the function. The states of all ways to the return are joined.
+///
+/// Not in it yet: a way back to an earlier step. A loop of a function is said by its steps for one turn and a way
+/// around them, which is right for a function that keeps nothing from one turn to the next and for no other.
+module MemoryCalls
+import Arenas
+import Meanings
+import MemoryStates
+
+/// What a step does.
+export enum Does: u8 {
+  takes = 0         /// Takes a block from [Step.holder] and has [Step.place] show it.
+  uses = 1          /// Reads or writes what [Step.place] shows.
+  copies = 2        /// Has [Step.place] show what [Step.from] shows.
+  marks = 3         /// Keeps a mark of [Step.holder] under the number [Step.mark].
+  resets = 4        /// Resets [Step.holder] to the mark kept under [Step.mark], or wholly without one.
+  closes = 5        /// Closes [Step.holder].
+  frees = 6         /// Frees the block that [Step.place] shows in [Step.holder].
+  grows = 7         /// Makes the block that [Step.from] shows longer in [Step.holder] and has [Step.place] show it.
+  writes_under = 8  /// Writes the memory that [Step.place] shows by a name of its own.
+  runs = 9          /// Runs the block that was handed under the number [Step.block].
+  passes = 10       /// Does nothing: a place for two ways to part or to meet.
+}
+
+/// A step of a function. [holder], [place] and [from] are roles: numbers of what a caller binds.
+export struct Step {
+  does: Does
+  holder: u32 = 0
+  place: u32 = 0
+  from: u32 = 0
+  mark: u32? = none
+  block: u32 = 0
+  /// What the kind of [holder] leaves of a block that moves.
+  before: Meanings.Old = .kept
+  /// The step that follows, where it is not the next one.
+  jumps: u32? = none
+  /// A step that can follow in place of that one.
+  or_else: u32? = none
+}
+
+/// The most marks that the steps of one function keep, and the most blocks that it is handed.
+export const most_marks: u32 = 8
+export const most_blocks: u32 = 4
+
+/// What a caller hands over: the place and the holder of each role, the blocks, and a number of its own for the call,
+/// by which what the function takes there is told from what it takes at another call.
+export struct Handed {
+  places: [u32]
+  holders: [u32]
+  blocks: [[Step]; most_blocks]
+  site: u32 in 0..1024 = 0
+}
+
+// The steps that one call can have, so that a step has a number of its own among those of all calls.
+const most_steps: u32 = 4096
+
+// Where the ways of a walk end: what holds on those that came to the return so far.
+struct Ends { state: MemoryStates.State any: bool = false }
+
+/// Walks [steps] on the state [s] of the caller with what [given] binds, and has [s] be what holds behind the call. The
+/// faults of the steps are faults of [s]. A function with no way to its return leaves [s] as the walk left it.
+export positional fn apply(w: &MemoryStates.World, s: &MemoryStates.State, steps: [Step], given: &Handed) {
+  let ends = stack(Ends)
+  MemoryStates.begin(&ends.state, &s.room.from)
+  let marks = stack([u32?; most_marks])
+  walk(&w, &s, steps, 0, &given, marks, &ends, 0)
+  if ends.any { MemoryStates.fork(&ends.state, &s) }
+}
+
+positional fn walk(
+  w: &MemoryStates.World,
+  s: &MemoryStates.State,
+  steps: [Step],
+  from: u32,
+  given: &Handed,
+  marks: &[u32?; most_marks],
+  ends: &Ends,
+  inside: u32,
+) depth 64 bound greatest(u32) {
+  var at = from
+  for _ in 0..most_steps {
+    let one = steps[at] else { break }
+    let holder = given.holders[one.holder] else 0
+    let place = given.places[one.place] else 0
+    let other = given.places[one.from] else 0
+    match one.does {
+      takes {
+        let step = sat(given.site * most_steps + sat(inside * 256) + at)
+        if let made = MemoryStates.take_at(&w, &s, holder, step) { MemoryStates.hold(&s, place, made) }
+      }
+      uses { let _ = MemoryStates.use(&s, place) }
+      copies { MemoryStates.copy(&s, place, other) }
+      marks { if let slot = one.mark { marks[slot] = MemoryStates.mark(&w, &s, holder) else { break } } }
+      resets {
+        var to: u32? = none
+        if let slot = one.mark { to = marks[slot] else none }
+        MemoryStates.reset(&w, &s, holder, to)
+      }
+      closes { MemoryStates.close(&w, &s, holder) }
+      frees { let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before) }
+      grows {
+        if let made = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
+          MemoryStates.hold(&s, place, made)
+        }
+      }
+      writes_under { let _ = MemoryStates.write_under(&w, &s, place) }
+      runs {
+        let block = given.blocks[one.block] else []
+        let behind = stack(Ends)
+        MemoryStates.begin(&behind.state, &s.room.from)
+        // A block has marks of its own, and what it takes is told from what the function takes.
+        walk(&w, &s, block, 0, &given, stack([u32?; most_marks]), &behind, sat(inside + 1 + one.block))
+        if behind.any { MemoryStates.fork(&behind.state, &s) }
+      }
+      passes { }
+    }
+    if let instead = one.or_else {
+      let way = stack(MemoryStates.State)
+      MemoryStates.begin(&way, &s.room.from)
+      MemoryStates.fork(&s, &way)
+      let own = stack([u32?; most_marks])
+      for k in 0..most_marks { own[k] = marks[k] }
+      walk(&w, &way, steps, instead, &given, own, &ends, inside)
+    }
+    at = one.jumps else at + 1
+  }
+  if ends.any {
+    let _ = MemoryStates.join(&ends.state, &s)
+  } else {
+    MemoryStates.fork(&s, &ends.state)
+    ends.any = true
+  }
+}
+
+// ---- The trial
+
+// Places and holders of the caller in the examples.
+const view: u32 = 1
+const kept: u32 = 2
+const scratch: u32 = 3
+const desk: u32 = 1
+const other_desk: u32 = 2
+
+// What the examples begin with: a world, a state, and one arena that is open.
+struct Tried { room: Arenas.Arena w: MemoryStates.World s: MemoryStates.State }
+
+positional fn begin(t: &Tried, memory: &[u8]) {
+  t.room.over(memory)
+  MemoryStates.open(&t.w, &t.room.source)
+  MemoryStates.begin(&t.s, &t.room.source)
+  let _ = MemoryStates.opened(&t.w, &t.s, desk, none, none)
+}
+
+// `refill(of, into)`: resets the arena and takes a block into a place.
+
+// A function that resets an arena and fills a place anew: the view that the caller kept from before is gone behind
+// the call, and the place that was filled is good. The steps said one by one in the caller give the same.
+example {
+  let refill: [Step] = [Step(does = .resets, holder = 0), Step(does = .takes, holder = 0, place = 0)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, view, first)
+  MemoryStates.copy(&t.s, kept, view)
+  let direct = stack(MemoryStates.State)
+  MemoryStates.begin(&direct, &t.room.source)
+  MemoryStates.fork(&t.s, &direct)
+  apply(&t.w, &t.s, refill, &stack(Handed(places = stack([view]), holders = stack([desk]), site = 1)))
+  MemoryStates.use(&t.s, view) and not MemoryStates.use(&t.s, kept)
+  MemoryStates.reset(&t.w, &direct, desk, none)
+  let again = MemoryStates.take(&t.w, &direct, desk) else { return false }
+  MemoryStates.hold(&direct, view, again)
+  MemoryStates.use(&direct, view) and not MemoryStates.use(&direct, kept)
+}
+
+// `turn(supply, arena, work)`: takes from the supply into `work`, resets the arena, reads `work`. It is right where
+// the two are two holders, and reads memory that is gone where a caller hands the same holder for both. Nothing but
+// the binding differs.
+
+example {
+  let turn: [Step] = [
+    Step(does = .takes, holder = 0, place = 0),
+    Step(does = .resets, holder = 1),
+    Step(does = .uses, place = 0)
+  ]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let _ = MemoryStates.opened(&t.w, &t.s, other_desk, none, none)
+  let apart = stack(MemoryStates.State)
+  MemoryStates.begin(&apart, &t.room.source)
+  MemoryStates.fork(&t.s, &apart)
+  apply(&t.w, &apart, turn, &stack(Handed(places = stack([scratch]), holders = stack([desk, other_desk]), site = 1)))
+  not apart.has(.over)
+  apply(&t.w, &t.s, turn, &stack(Handed(places = stack([scratch]), holders = stack([desk, desk]), site = 2)))
+  t.s.has(.over)
+}
+
+// `made(from, into)`: takes a block, or takes none where there is no memory.
+
+// Two calls of one function that takes a block give two blocks. Freeing the first leaves the second.
+example {
+  let free_it: [Step] = [Step(does = .frees, holder = 0, place = 0, before = .given)]
+  let made: [Step] = [Step(does = .takes, holder = 0, place = 0, or_else = 1)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  apply(&t.w, &t.s, made, &stack(Handed(places = stack([view]), holders = stack([desk]), site = 1)))
+  apply(&t.w, &t.s, made, &stack(Handed(places = stack([kept]), holders = stack([desk]), site = 2)))
+  MemoryStates.use(&t.s, view) and MemoryStates.use(&t.s, kept)
+  apply(&t.w, &t.s, free_it, &stack(Handed(places = stack([view]), holders = stack([desk]), site = 3)))
+  not MemoryStates.use(&t.s, view) and MemoryStates.use(&t.s, kept)
+  not t.s.has(.not_whole) and not t.s.has(.unusable)
+}
+
+// `each(arena, work, block)`: takes a block of its own, runs the block that it was handed, reads its own, runs the
+// block again or not, and reads its own once more.
+
+// A function that keeps a view across the runs of a block. A block that takes from the arena disturbs nothing. One
+// that resets the arena ends what the function kept, also where it does so in the second run alone, which may not
+// come.
+example {
+  let each: [Step] = [
+    Step(does = .takes, holder = 0, place = 0),
+    Step(does = .runs, block = 0),
+    Step(does = .uses, place = 0),
+    Step(does = .passes, or_else = 4),
+    Step(does = .runs, block = 0),
+    Step(does = .uses, place = 0)
+  ]
+  let takes: [Step] = [Step(does = .takes, holder = 0, place = 1)]
+  let resets: [Step] = [Step(does = .resets, holder = 0)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let wrong = stack(MemoryStates.State)
+  MemoryStates.begin(&wrong, &t.room.source)
+  MemoryStates.fork(&t.s, &wrong)
+  let right = stack(Handed(places = stack([scratch, view]), holders = stack([desk]), site = 1))
+  right.blocks[0] = takes
+  apply(&t.w, &t.s, each, &right)
+  not t.s.has(.over) and MemoryStates.use(&t.s, view)
+  let bad = stack(Handed(places = stack([scratch, view]), holders = stack([desk]), site = 2))
+  bad.blocks[0] = resets
+  apply(&t.w, &wrong, each, &bad)
+  wrong.has(.over)
+}
+
+// A call of one of two functions, of which one resets the arena: what the caller kept may be gone behind it.
+example {
+  let either: [Step] = [Step(does = .passes, or_else = 2), Step(does = .resets, holder = 0)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, kept, first)
+  apply(&t.w, &t.s, either, &stack(Handed(places = stack([view]), holders = stack([desk]), site = 1)))
+  not MemoryStates.use(&t.s, kept)
+  not t.s.has(.unusable)
+}
+
+// A function that marks, takes and resets to its mark leaves what the caller had, and what it took itself is gone.
+example {
+  let scoped: [Step] = [
+    Step(does = .marks, holder = 0, mark = 0),
+    Step(does = .takes, holder = 0, place = 0),
+    Step(does = .resets, holder = 0, mark = 0)
+  ]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, kept, first)
+  apply(&t.w, &t.s, scoped, &stack(Handed(places = stack([scratch]), holders = stack([desk]), site = 1)))
+  MemoryStates.use(&t.s, kept) and not MemoryStates.use(&t.s, scratch)
+}
