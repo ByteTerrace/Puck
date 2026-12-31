@@ -1998,7 +1998,8 @@ export fn unfit_to_follow(path: ptr) -> u32? { return none }
 // no kind whether its pages run (UEFI §2.3.4), and where it says so by `EFI_MEMORY_ATTRIBUTE_PROTOCOL`, [protect] asks.
 positional fn pages_for(bytes: u64) -> ptr {
   let s = &Machine(m())
-  let count = (min(bytes, 1 << 40) + 2 * page - 1) / page
+  if bytes == 0 or bytes > Pages.most { return null }
+  let count = (bytes + 2 * page - 1) / page
   let found = stack(8)
   let status = Firmware.do_4(
     s.boot,
@@ -2067,7 +2068,8 @@ positional fn sealed(at: ptr, bytes: u64, executable: bool) -> bool {
 export fn release(at: ptr) {
   let s = &Machine(m())
   let base = ptr(wrap(u64(at) - page))
-  let count = min(load(u64, base), 1 << 28)
+  let count = load(u64, base)
+  if count == 0 or count > Pages.most / page + 1 { return }
   if s.attributes != null {
     let _ = Firmware.do_4(
       s.attributes,
@@ -2084,13 +2086,13 @@ export fn release(at: ptr) {
 
 foreign c {
   fn pages_allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then pages_for(bytes) else at
+    return if kind & mem_reserve != 0 then Firmware.reserve_pages(Machine(m()).boot, bytes) else at
   }
   fn pages_free(at: ptr, bytes: u64, kind: u32) -> i32 {
     if kind & mem_release != 0 {
-      if at != null { release(at = at) }
+      return if Firmware.release_pages(Machine(m()).boot, at) then 1 else 0
     } else if at != null and bytes > 0 {
-      decommit_pages(at = at, bytes = bytes)
+      Bytes.fill(to = at, value = 0, count = bytes)
     }
     return 1
   }

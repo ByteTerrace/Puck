@@ -60,6 +60,9 @@ positional fn check_disk(p: &Program.Program) -> u32 {
   let entries = stack(Lists.List(FileSystem.Entry))
   if not FileSystem.list("/trial", &p.room, &entries, &why) { return 27 }
   if entries.count != 1 or (entries.get(0) else FileSystem.Entry()).path != "/trial/two.txt" { return 28 }
+  let cursor = Disk.open_folder(path = "/trial")
+  if cursor.code != 0 or Disk.close_folder(folder = cursor.value) != 0 { return 32 }
+  if Disk.next_in(folder = cursor.value, to = &buf).code == 0 { return 33 }
   // Removing non-empty folder fails with not_empty; removing file then folder succeeds.
   if FileSystem.remove_folder("/trial", &why) or why.kind != .not_empty { return 29 }
   if not FileSystem.remove("/trial/two.txt", &why) { return 30 }

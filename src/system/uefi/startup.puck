@@ -28,11 +28,8 @@ const no_entry: u32 = 2
 const not_supported: u32 = 95
 const mem_reserve: u32 = 0x2000
 const mem_release: u32 = 0x8000
-const page_bytes: u64 = 4096
-const step_pages: u64 = Pages.step / page_bytes
 const stall_chunk_us: u64 = 1000000
 const millisecond_ns: u64 = 1000000
-const most_reserved: u64 = 1 << 40
 
 // Cached firmware pointers and monotonic clock state, allocated from the UEFI pool on first use.
 struct State {
@@ -238,51 +235,14 @@ export fn unix_nanoseconds() -> u64 {
 
 // ---- Memory
 
-// Reserves [bytes] aligned to [Pages.step] (64 KiB) via `BootServices->AllocatePages`. Stores the raw base and page
-// count in the 16 bytes immediately preceding the returned 64 KiB-aligned pointer.
-positional fn reserve_pages(bytes: u64) -> ptr {
-  if bytes == 0 or bytes > most_reserved { return null }
-  let boot = boot_services()
-  if boot == null { return null }
-  let data_pages = (bytes + page_bytes - 1) / page_bytes
-  let total_pages = data_pages + step_pages
-  let base_out = stack([0u64])
-  let status = Firmware.do_4(
-    boot,
-    Firmware.allocate_pages_at,
-    ptr(Firmware.any_pages),
-    ptr(Firmware.loader_data),
-    ptr(total_pages),
-    address(base_out),
-  )
-  if status != 0 or base_out[0] == 0 { return null }
-  // Advance strictly past `base` to the next 64 KiB boundary so at least 4 KiB precedes `aligned` for the header.
-  let aligned = wrap(base_out[0] + Pages.step) & ~(Pages.step - 1)
-  if aligned < Pages.step { return null }
-  store(u64, ptr(aligned - 16), base_out[0])
-  store(u64, ptr(aligned - 8), total_pages)
-  Bytes.fill(to = ptr(aligned), value = 0, count = data_pages * page_bytes)
-  return ptr(aligned)
-}
-
-positional fn release_pages(at: ptr) {
-  let boot = boot_services()
-  if boot == null or at == null { return }
-  let base = load(u64, at - 16)
-  let total_pages = load(u64, at - 8)
-  if base != 0 and total_pages != 0 {
-    let _ = Firmware.do_2(boot, Firmware.free_pages_at, ptr(base), ptr(total_pages))
-  }
-}
-
 // Callbacks for [Pages.windows] with `flat = true`.
 foreign c {
   fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then reserve_pages(bytes) else at
+    return if kind & mem_reserve != 0 then Firmware.reserve_pages(boot_services(), bytes) else at
   }
   fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
     if kind & mem_release != 0 {
-      release_pages(at)
+      return if Firmware.release_pages(boot_services(), at) then 1 else 0
     } else if at != null and bytes > 0 {
       Bytes.fill(to = at, value = 0, count = bytes)
     }

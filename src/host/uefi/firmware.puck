@@ -2,9 +2,12 @@
 /// section of the UEFI Specification 2.11 that says it. A function of the firmware is an address in a table, so each is
 /// called as `foreign c` with `at`. The module is raw because all of it is addresses.
 raw module Firmware
+import Bytes
 import Dates
 import Durations
 import Instants
+import Integers
+import Pages
 import TimesOfDay
 import Utf8
 
@@ -280,6 +283,56 @@ example {
   // Invalid date returns 0.
   efi_time_to_unix_ns(2026, 2, 30, 0, 0, 0, 0, 0) == 0
   efi_time_to_unix_ns(1969, 12, 31, 23, 59, 59, 0, 0) == 0
+}
+
+const page_bytes: u64 = 4096
+const step_pages: u64 = Pages.step / page_bytes
+
+positional fn after_header(base: u64) -> u64? {
+  let first = base + page_bytes else { return none }
+  return Integers.align_up(x = first, to = Pages.step)
+}
+
+example {
+  after_header(Pages.step) == 2 * Pages.step
+  after_header(Pages.step - page_bytes) == Pages.step
+  after_header(greatest(u64)) == none
+}
+
+// Reserves [bytes] aligned to [Pages.step] (64 KiB) via `BootServices->AllocatePages`. Stores the raw base and page
+// count in the 16 bytes immediately preceding the returned 64 KiB-aligned pointer.
+export positional fn reserve_pages(boot: ptr, bytes: u64) -> ptr {
+  if bytes == 0 or bytes > Pages.most { return null }
+  if boot == null { return null }
+  let data_pages = (bytes + page_bytes - 1) / page_bytes
+  let total_pages = data_pages + step_pages
+  let base_out = stack([0u64])
+  let status = do_4(
+    boot,
+    allocate_pages_at,
+    ptr(any_pages),
+    ptr(loader_data),
+    ptr(total_pages),
+    address(base_out),
+  )
+  if status != 0 or base_out[0] == 0 { return null }
+  // Advance strictly past `base` to the next 64 KiB boundary so at least 4 KiB precedes `aligned` for the header.
+  let aligned = after_header(base_out[0]) else 0
+  if aligned < Pages.step {
+    let _ = do_2(boot, free_pages_at, ptr(base_out[0]), ptr(total_pages))
+    return null
+  }
+  store(u64, ptr(aligned - 16), base_out[0])
+  store(u64, ptr(aligned - 8), total_pages)
+  Bytes.fill(to = ptr(aligned), value = 0, count = data_pages * page_bytes)
+  return ptr(aligned)
+}
+
+export positional fn release_pages(boot: ptr, at: ptr) -> bool {
+  if boot == null or at == null { return false }
+  let base = load(u64, at - 16)
+  let total_pages = load(u64, at - 8)
+  return base != 0 and total_pages != 0 and do_2(boot, free_pages_at, ptr(base), ptr(total_pages)) == 0
 }
 
 struct Count { units: u64 bytes: u64 }
