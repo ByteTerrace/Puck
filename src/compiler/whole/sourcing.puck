@@ -1702,6 +1702,95 @@ positional fn keep_vetted(p: &Program, key: [u8], had: [u32], secret: [bool], ke
   return is_same
 }
 
+// The functions of a module that [vets] has to check, and the keys under which the store has or gets what was found.
+struct Vetted {
+  todo: Lists.List(u32)       // The functions to check,
+  keys: Lists.List([u8])      // the key of each of these, or nothing,
+  all_keys: Lists.List([u8])  // and that of each function of the module.
+}
+
+// What the keys of the functions of [unit] begin with, or nothing if none has a key. What an earlier build found hangs
+// on the stamp of the module, and on where views lie, which the digests of the types have in [take_known].
+positional fn vetting_stamp(p: &Program, unit: &Unit, c: &Writing.Writer) -> [u8] {
+  if length(unit.stamp) == 0 { return "" }
+  let all = stack(Lists.List(u8))
+  p.room.push_all(&all, unit.stamp)
+  // And on how hard it was looked at.
+  for at in 0..Effort.marked { p.room.push_number(&all, u64(Effort.mark(p.effort, at))) }
+  return Recalling.hashed(&c, all.used())
+}
+
+// Makes the keys of the first [count] functions of the unit [k], and takes from the store what it has by them. The
+// others are left in [to]. [of] is that of [vetting_stamp].
+positional fn take_known(p: &Program, k: u32, c: &Writing.Writer, of: [u8], count: u32, crew: Crews.Crew, to: &Vetted) {
+  let unit = &p.units.used()[k] else { return }
+  let made = stack(Recalling.Keys)
+  made.read.lies = p.lies.rows.used()
+  made.read.first_lies = p.lies.heads.used()
+  for n in 0..count {
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and no key has a
+    // body of another function. So such a function is checked each time.
+    let is_kept = length(of) != 0 and not Recalling.can_join(&c, n)
+    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n) else ""
+    p.room.push(&to.all_keys, key)
+    if let store = &p.cache[0] {
+      let begun = Traces.begin(crew.trace)
+      let had = if length(key) == 0 or store.verifies then "" else store.find(key)
+      if length(had) == 1 {
+        let name = (c.s.m.functions.get(n) else Modules.Function()).name
+        Traces.end(
+          crew.trace,
+          begun,
+          Traces.Piece(stage = .check, home = name_of(&p, k), name = c.s.text(name), is_kept = true),
+        )
+        if had == "\u{1}" { unit.secret[n] = true else { break } }
+        continue
+      }
+    }
+    p.room.push(&to.todo, n)
+    p.room.push(&to.keys, key)
+  }
+}
+
+// Takes [vetted], what the store has of all functions of the unit [k] at once. Only those without a key are left in
+// [to], since they were not kept with the others.
+positional fn take_vetted(p: &Program, k: u32, vetted: [u32], crew: Crews.Crew, to: &Vetted) {
+  let unit = &p.units.used()[k] else { return }
+  to.todo.truncate(0)
+  to.keys.truncate(0)
+  for n in 0..to.all_keys.count {
+    if length(to.all_keys.get(n) else "") == 0 {
+      p.room.push(&to.todo, n)
+      p.room.push(&to.keys, "")
+    } else {
+      unit.secret[n] = is_marked(vetted, n) else { break }
+    }
+  }
+  Traces.end(crew.trace, Traces.begin(crew.trace), Traces.Piece(stage = .check, name = name_of(&p, k), is_kept = true))
+}
+
+// Tells what was [found] of the functions of [of], and keeps what is new and silent. Returns whether nothing was told of
+// any that has a key.
+positional fn take_found(p: &Program, unit: &Unit, c: &Writing.Writer, of: &Vetted, found: [Vetting.Found]) -> bool {
+  var is_silent = true
+  for nth in 0..of.todo.count {
+    let n = of.todo.get(nth) else { break }
+    let one = found[nth] else { break }
+    if one.is_secret { unit.secret[n] = true else { break } }
+    Made.mistakes(&c, one.mistakes, one.edits, one.words)
+    let is_test = any(for test in c.s.m.tests.used() { test.function == n and test.line == nowhere })
+    if not is_test and any(for told in one.mistakes { not is_remark(told) }) { unit.breaks = true }
+    let key = of.keys.get(nth) else { break }
+    if length(key) == 0 { continue }
+    if length(one.mistakes) != 0 {
+      is_silent = false
+      continue
+    }
+    if let store = &p.cache[0] { store.put(key, if one.is_secret then "\u{1}" else "\u{2}") }
+  }
+  return is_silent
+}
+
 // Checks the functions of the unit [k] of which no earlier build has the result, and keeps what is new and silent.
 positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
   let unit = &p.units.used()[k] else { return true }
@@ -1714,66 +1803,12 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
     return true
   }
   unit.secret = p.room.zeros(count)
-  // What an earlier build found hangs on the stamp of the module, and on where views lie, which the digests of the
-  // types have below.
-  var of: [u8] = ""
-  if length(unit.stamp) != 0 {
-    let all = stack(Lists.List(u8))
-    p.room.push_all(&all, unit.stamp)
-    // And on how hard it was looked at.
-    for at in 0..Effort.marked { p.room.push_number(&all, u64(Effort.mark(p.effort, at))) }
-    of = Recalling.hashed(&c, all.used())
-  }
-  let todo = stack(Lists.List(u32))
-  let keys = stack(Lists.List([u8]))
-  let all_keys = stack(Lists.List([u8]))
-  var is_silent = true
-  let made = stack(Recalling.Keys)
-  made.read.lies = p.lies.rows.used()
-  made.read.first_lies = p.lies.heads.used()
-  for n in 0..count {
-    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and no key has a
-    // body of another function. So such a function is checked each time.
-    let is_kept = length(of) != 0 and not Recalling.can_join(&c, n)
-    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n) else ""
-    p.room.push(&all_keys, key)
-    if let store = &p.cache[0] {
-      let begun = Traces.begin(crew.trace)
-      let had = if length(key) == 0 or store.verifies then "" else store.find(key)
-      if length(had) == 1 {
-        let name = (m.functions.get(n) else Modules.Function()).name
-        Traces.end(
-          crew.trace,
-          begun,
-          Traces.Piece(stage = .check, home = name_of(&p, k), name = c.s.text(name), is_kept = true),
-        )
-        if had == "\u{1}" { unit.secret[n] = true else { break } }
-        continue
-      }
-    }
-    p.room.push(&todo, n)
-    p.room.push(&keys, key)
-  }
-  let module_key = if length(of) == 0 then "" else vetted_key(&p, &c, all_keys.used())
+  let of = vetting_stamp(&p, &unit, &c)
+  let left = stack(Vetted)
+  take_known(&p, k, &c, of, count, crew, &left)
+  let module_key = if length(of) == 0 then "" else vetted_key(&p, &c, left.all_keys.used())
   let vetted = vetted_of(&p, module_key, count)
-  if length(vetted) != 0 and not rechecks(&p) {
-    // What has no key was not kept with the others.
-    todo.truncate(0)
-    keys.truncate(0)
-    for n in 0..count {
-      if length(all_keys.get(n) else "") == 0 {
-        p.room.push(&todo, n)
-        p.room.push(&keys, "")
-      } else {
-        unit.secret[n] = is_marked(vetted, n) else { break }
-      }
-    }
-    Traces.end(
-      crew.trace,
-      Traces.begin(crew.trace),
-      Traces.Piece(stage = .check, name = name_of(&p, k), is_kept = true),
-    )
-  }
+  if length(vetted) != 0 and not rechecks(&p) { take_vetted(&p, k, vetted, crew, &left) }
   let asked = stack(Vetting.Asked(
     effort = p.effort,
     types = p.types,
@@ -1781,27 +1816,15 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
     others = p.shown.used(),
     tree = address(tree_of(unit)[0]),
     facts = address(p.lies),
-    todo = todo.used(),
+    todo = left.todo.used(),
   ))
-  let found: &[Vetting.Found] = p.room.zeros(todo.count)
+  let found: &[Vetting.Found] = p.room.zeros(left.todo.count)
   let hands = Spreading.hands(&p.room, max(crew.cores, 1))
   let is_whole = Vetting.all(&asked, crew, hands, found, &p.room, &by)
   if is_whole {
-    for nth in 0..todo.count {
-      let n = todo.get(nth) else { break }
-      let one = found[nth] else { break }
-      if one.is_secret { unit.secret[n] = true else { break } }
-      Made.mistakes(&c, one.mistakes, one.edits, one.words)
-      let is_test = any(for test in m.tests.used() { test.function == n and test.line == nowhere })
-      if not is_test and any(for told in one.mistakes { not is_remark(told) }) { unit.breaks = true }
-      let key = keys.get(nth) else { break }
-      if length(key) != 0 and length(one.mistakes) == 0 {
-        if let store = &p.cache[0] { store.put(key, if one.is_secret then "\u{1}" else "\u{2}") }
-      }
-      if length(key) != 0 and length(one.mistakes) != 0 { is_silent = false }
-    }
+    let is_silent = take_found(&p, &unit, &c, &left, found)
     if length(vetted) == 0 or rechecks(&p) {
-      if not keep_vetted(&p, module_key, vetted, unit.secret, all_keys.used(), is_silent) {
+      if not keep_vetted(&p, module_key, vetted, unit.secret, left.all_keys.used(), is_silent) {
         p.room.push(&p.vetted_differ, unit.path)
       }
     }
