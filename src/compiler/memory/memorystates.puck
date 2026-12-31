@@ -54,6 +54,10 @@ export struct Version {
   /// holder's own memory, and whether it does so for sure.
   beside: u32? = none
   surely_beside: bool = false
+  /// The memory that this is a part of, such as a row of a buffer, and which part it is. A part without a number is one
+  /// of which nobody knows which it is. Two parts of one memory with two numbers share no byte.
+  within: u32? = none
+  part: u32? = none
 }
 
 /// The place [place] is the slot [slot] inside the memory [version]: a view that is stored there, as in a row of views
@@ -258,6 +262,75 @@ positional fn hand_on(w: &World, s: &State, from: u32, to: u32) {
   }
 }
 
+/// Has [to] show the part [number] of the memory that [of] shows, or with `none` a part of which nobody knows which it
+/// is. The same part is the same version each time, and it is there as long as the memory is. Returns `false` with a
+/// fault [Why.over] if [of] does not show one memory for sure.
+export positional fn part(w: &World, s: &State, to: u32, of: u32, number: u32?) -> bool {
+  let whole_one = shown_alone(&s, of) else { return false }
+  var found: u32? = none
+  for v in 0..w.versions.count {
+    let one = w.versions.get(v) else { break }
+    if one.within == whole_one and one.part == number and number != none { found = v }
+  }
+  let made = found else w.room.put(&w.versions, Version(within = whole_one, part = number))
+  add(&s, &s.given, made)
+  hold(&s, to, made)
+  return true
+}
+
+// How two memories lie to each other.
+enum Meets: u8 {
+  apart = 0   // They share no byte.
+  maybe = 1   // They can share bytes: two parts of one memory, of which one has no number.
+  surely = 2  // One is the other, or a part of it.
+}
+
+positional fn meets(w: &World, one: u32, other: u32) -> Meets {
+  if one == other or is_part_of(&w, one, other) or is_part_of(&w, other, one) { return .surely }
+  let left = w.versions.get(one) else Version()
+  let right = w.versions.get(other) else Version()
+  let home = left.within else { return .apart }
+  if right.within != home { return .apart }
+  if left.part == none or right.part == none { return .maybe }
+  return if left.part == right.part then .surely else .apart
+}
+
+// Whether [inner] is a part of [outer], or a part of a part of it.
+positional fn is_part_of(w: &World, inner: u32, outer: u32) -> bool {
+  var at = inner
+  for _ in 0..w.versions.count {
+    let home = (w.versions.get(at) else Version()).within else { break }
+    if home == outer { return true }
+    at = home
+  }
+  return false
+}
+
+// Has what lies over a memory that meets [memory] be dead, with what it gave: another name wrote there, or took it
+// for itself. Where the two only may meet, or with [surely] false, it may be dead and may be as it was.
+positional fn breaks(w: &World, s: &State, memory: u32, surely: bool) {
+  for o in 0..w.openings.count {
+    let lies = (w.openings.get(o) else Opening()).over else { continue }
+    let how = meets(&w, lies, memory)
+    if how == .apart { continue }
+    let is_sure = surely and how == .surely
+    var was_open = false
+    let count = s.standings.count
+    for k in 0..count {
+      let one = s.standings.get(k) else { break }
+      if one.opening != o or one.stands != .open { continue }
+      was_open = true
+      let dead = Standing(holder = one.holder, stands = .dead, opening = o)
+      if is_sure {
+        let _ = s.standings.set(index = k, item = dead)
+      } else if not any(for x in s.standings.used() where x == dead) {
+        s.room.push(&s.standings, dead)
+      }
+    }
+    if was_open { end_opening(&w, &s, o, is_sure) }
+  }
+}
+
 /// Returns a buffer of a frame as a version of its own, which nobody gave.
 export positional fn frame(w: &World, s: &State) -> u32 {
   let made = w.room.put(&w.versions, Version())
@@ -367,21 +440,9 @@ export positional fn opened(w: &World, s: &State, holder: u32, over: u32?, backi
     }
     from = by
   }
-  // A loan is exclusive: a holder that lay over this memory has it no more, and what it gave is gone. The model has
-  // no part of a memory yet, so two holders over two parts of one buffer count as over the same.
-  if let memory = lent {
-    for o in 0..w.openings.count {
-      if (w.openings.get(o) else Opening()).over != memory { continue }
-      var was_open = false
-      for k in 0..s.standings.count {
-        let one = s.standings.get(k) else { break }
-        if one.opening != o or one.stands != .open { continue }
-        let _ = s.standings.set(index = k, item = Standing(holder = one.holder, stands = .dead, opening = o))
-        was_open = true
-      }
-      if was_open { end_opening(&w, &s, o, true) }
-    }
-  }
+  // A loan is exclusive: a holder that lay over this memory, or over a part that meets it, has it no more, and what
+  // it gave is gone.
+  if let memory = lent { breaks(&w, &s, memory, true) }
   let made = w.room.put(&w.openings, Opening(over = lent, backing = from))
   s.room.push(&s.standings, Standing(holder = holder, stands = .open, opening = made))
   return made
@@ -548,6 +609,9 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
     }
   }  // A place that was written both ways above can say the same thing twice.
   dedupe(&s)
+  for v in 0..w.versions.count {
+    if (w.versions.get(v) else Version()).within == version and is_in(&s.given, v) { end(&w, &s, v, surely) }
+  }
   if surely { drop(&s.whole, version) }
   for o in 0..w.openings.count {
     let rests = w.openings.get(o) else Opening()
@@ -669,25 +733,11 @@ export positional fn move(s: &State, holder: u32, to: u32) -> bool {
 /// memory is dead after it, and what it gave is over. Returns what [use] of the place returns.
 export positional fn write_under(w: &World, s: &State, place: u32) -> bool {
   if not use(&s, place) { return false }
-  let shown = count(for f in s.facts.used() where f.place == place)
-  let count = s.facts.count
-  for k in 0..count {
-    let f = s.facts.get(k) else { break }
-    if f.place != place { continue }
-    for o in 0..w.openings.count {
-      if (w.openings.get(o) else Opening()).over != f.version { continue }
-      for j in 0..s.standings.count {
-        let one = s.standings.get(j) else { break }
-        if one.opening == o and one.stands == .open {
-          let _ = s.standings.set(index = j, item = Standing(holder = one.holder, stands = .dead, opening = o))
-        }
-      }
-      end_opening(&w, &s, o, shown == 1)
-    }
-  }
+  let shown = stack(Lists.List(u32))
+  for f in s.facts.used() { if f.place == place and not is_aside(&s, f) { s.room.push(&shown, f.version) } }
+  for memory in shown.used() { breaks(&w, &s, memory, shown.count == 1) }
   return true
 }
-
 /// Resizes the block that [place] shows in [holder], whose kind leaves the old place of a block that moves as [before]
 /// says, and returns the new version, or `none` for a block that was freed. The place still shows the old one: the
 /// caller writes the result where it belongs.
@@ -1429,4 +1479,45 @@ example {
   take(&w, &s, other_arena) == none and s.has(.unusable)
   took(&w, &s, third, c)
   use(&s, c)
+}
+
+// Two arenas over two rows of one buffer. Each has its row for itself: a write to one row leaves the arena over the
+// other, and laying a third arena over a row takes it from the one that had it and from no other.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 32768]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let row: u32 = 7
+  let other_row: u32 = 8
+  let third: u32 = 3
+  hold(&s, buffer, frame(&w, &s))
+  part(&w, &s, row, buffer, 0) and part(&w, &s, other_row, buffer, 1)
+  opened(&w, &s, arena, row, none) != none
+  opened(&w, &s, other_arena, other_row, none) != none
+  took(&w, &s, arena, a)
+  took(&w, &s, other_arena, b)
+  use(&s, a) and use(&s, b)
+  let unknown = stack(State)
+  begin(&unknown, &room.source)
+  fork(&s, &unknown)
+  let whole_one = stack(State)
+  begin(&whole_one, &room.source)
+  fork(&s, &whole_one)
+  write_under(&w, &s, row)
+  not use(&s, a) and use(&s, b)
+  opened(&w, &s, third, other_row, none) != none
+  not use(&s, b)
+  // A write to a row of which nobody knows which it is may be under either arena.
+  let some_row: u32 = 9
+  part(&w, &unknown, some_row, buffer, none)
+  write_under(&w, &unknown, some_row)
+  not use(&unknown, a) and not use(&unknown, b)
+  // A write by the name of the whole buffer is under both, and the end of the buffer ends both rows.
+  write_under(&w, &whole_one, buffer)
+  not use(&whole_one, a) and not use(&whole_one, b)
+  leave(&w, &whole_one, buffer)
+  not use(&whole_one, row) and not use(&whole_one, other_row)
 }
