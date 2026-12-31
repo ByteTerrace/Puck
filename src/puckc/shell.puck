@@ -284,16 +284,16 @@ positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
 }
 
 /// The folder of the build cache of a command that writes to the folder [out], or nothing if there is none: the shared
-/// one, or a folder of its own under [out].
-export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
+/// one, or a folder of its own under [out]. Nothing is made there.
+export positional fn cache_at(m: &Shell, out: [u8]) -> [u8] {
   if m.shared != "" or out == "" { return m.shared }
   return m.room.joined([out, "/cache"])
 }
 
-/// [cache_in] for whoever fills the folder. A cache that this command makes is marked ([claim]), since a landing takes
-/// caches away.
-export positional fn cache_made(m: &Shell, out: [u8]) -> [u8] {
-  let folder = m.cache_in(out)
+/// [cache_at] for whoever uses the cache. One that is new or empty is made and marked ([claim]), since a landing takes
+/// caches away, and whoever writes there first may be any of its users.
+export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
+  let folder = m.cache_at(out)
   if folder != "" and not m.only_reads_cache { let _ = m.mark_made(folder) }
   return folder
 }

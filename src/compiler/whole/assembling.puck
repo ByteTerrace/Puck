@@ -110,7 +110,7 @@ export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
     )
   }
   let folder = m.room.joined([asked.out, "/o"])
-  asked.cache = m.cache_made(asked.out)
+  asked.cache = m.cache_in(asked.out)
   for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
   Shell.make_folders(m.room.joined([asked.out, "/code/", processor(&asked)]))
   for one in names.used() {
@@ -143,7 +143,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   add_all(&m, &w, sources.used())
   let order = stack(Worldmaking.Order(target = asked.target, windows = asked.is_windows, crew = Commands.deep_crew(&m)))
   let system: [u8] = if asked.is_windows then "windows" else "linux"
-  Packs.open(&m, &w.cache, m.cache_made(asked.out), stack(["modules", processor(&asked), system]))
+  Packs.open(&m, &w.cache, m.cache_in(asked.out), stack(["modules", processor(&asked), system]))
   var is_made = Worldmaking.modules(&w, order)
   Shell.say(w.program.messages.used())
   if is_made {

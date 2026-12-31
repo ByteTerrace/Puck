@@ -520,7 +520,7 @@ export positional fn close_edition(e: &Edition) { e.table.close() }
 positional fn open_store(b: &Book, m: &Shell.Shell) {
   let own = OwnCode.digest_of(OwnCode.program, "")
   let home = Checkouts.home(&m)
-  let folder = m.cache_made(if home == "" then "" else m.room.joined([home, "/out"]))
+  let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   b.front = m.room.copy(own)
   if own == "" or folder == "" or not b.store.open(by = &m.system) { return }
   b.store.folder = b.store.room.copy(folder)
