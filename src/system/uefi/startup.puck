@@ -70,11 +70,7 @@ positional fn ensure(start: ptr) -> ptr {
   s.boot = boot
   s.runtime = load(ptr, table + Firmware.runtime_services_at)
   s.console_out = load(ptr, table + Firmware.console_out_at)
-  // Locate EFI_RNG_PROTOCOL if present.
-  let rng_out = stack([null])
-  if Firmware.do_3(boot, Firmware.locate_protocol_at, address(Firmware.random_numbers), null, address(rng_out)) == 0 {
-    s.rng = rng_out[0]
-  }
+  s.rng = Firmware.random_source(boot)
   // Read LoadOptions from EFI_LOADED_IMAGE_PROTOCOL if present.
   if image != null {
     let li_out = stack([null])

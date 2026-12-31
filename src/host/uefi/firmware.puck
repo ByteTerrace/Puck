@@ -222,6 +222,36 @@ export positional fn do_7(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e
   return call_7(at = load(ptr, table + at), a = a, b = b, c = c, d = d, e = e, f = f, g = g)
 }
 
+// The first interface of the protocol [name], or null.
+export positional fn located(boot: ptr, name: [u8; 16]) -> ptr {
+  let found = stack(8)
+  let status = do_3(boot, locate_protocol_at, address(name), null, found)
+  return if status == 0 then load(ptr, found) else null
+}
+
+// Has the firmware start the drivers of every device (`ConnectController` with all drivers, and the same for what
+// they make, UEFI §7.3.12): a boot manager starts those alone that it boots from (UEFI §3.1.2).
+export positional fn connect_all(boot: ptr) {
+  let count = stack(8)
+  let handles = stack(8)
+  // `AllHandles` is the search of kind 0 (UEFI §7.3.15).
+  if do_5(boot, locate_handle_buffer_at, null, null, null, count, handles) != 0 { return }
+  let all = load(ptr, handles)
+  if all == null { return }
+  for k in 0..min(load(u64, count), 65536) {
+    let _ = do_4(boot, connect_controller_at, load(ptr, all + 8 * k), null, null, ptr(1))
+  }
+  let _ = do_1(boot, free_pool_at, all)
+}
+
+// A machine that booted without using its random device can have the controller but no driver for it yet.
+export positional fn random_source(boot: ptr) -> ptr {
+  let rng = located(boot, random_numbers)
+  if rng != null { return rng }
+  connect_all(boot)
+  return located(boot, random_numbers)
+}
+
 /// Writes a complete UCS-2 name and its terminator, with firmware separators. Truncating it or replacing a scalar could
 /// open another file. Returns the number of units before the terminator, or `none` on failure.
 export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8]) -> u64? {

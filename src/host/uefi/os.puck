@@ -440,10 +440,10 @@ export fn begin(start: ptr) -> bool {
   s.console_in = load(ptr, table + Firmware.console_in_at)
   // The boot manager arms a watchdog of five minutes (UEFI §3.1.2). An argument arms ours ([read_arguments]).
   let _ = Firmware.do_4(boot, Firmware.set_watchdog_timer_at, null, null, null, null)
-  s.serial = located(Firmware.serial_io)
-  s.attributes = located(Firmware.memory_attribute)
+  s.serial = Firmware.located(boot, Firmware.serial_io)
+  s.attributes = Firmware.located(boot, Firmware.memory_attribute)
   if Cpu.is_there() {
-    s.processors = located(Firmware.mp_services)
+    s.processors = Firmware.located(boot, Firmware.mp_services)
   } else {
     s.publish = load(ptr, start + 16)
     if s.publish == null { return false }
@@ -455,11 +455,7 @@ export fn begin(start: ptr) -> bool {
     let status = Firmware.do_3(s.processors, Firmware.get_number_of_processors_at, s.processors, count, enabled)
     if status == 0 { s.enabled = clamp(load(u64, enabled), 1, 16) }
   }
-  s.random = located(Firmware.random_numbers)
-  if s.random == null {
-    connect_all()
-    s.random = located(Firmware.random_numbers)
-  }
+  s.random = Firmware.random_source(boot)
   s.code = reserve(bytes = page)
   if s.code == null {
     let _ = Firmware.print(s.console_out, "puck: no memory for the host procedures\n")
@@ -826,28 +822,6 @@ fn heard(frame: ptr) {
     store(u64, frame, 1)
     store(u64, frame + 8, entry)
   }
-}
-
-// The first interface of the protocol [name], or null.
-positional fn located(name: [u8; 16]) -> ptr {
-  let found = stack(8)
-  let status = Firmware.do_3(Machine(m()).boot, Firmware.locate_protocol_at, address(name), null, found)
-  return if status == 0 then load(ptr, found) else null
-}
-
-// Has the firmware start the drivers of every device (`ConnectController` with all drivers, and the same for what
-// they make, UEFI §7.3.12): a boot manager starts those alone that it boots from (UEFI §3.1.2).
-fn connect_all() {
-  let s = &Machine(m())
-  let count = stack(8)
-  let handles = stack(8)
-  // `AllHandles` is the search of kind 0 (UEFI §7.3.15).
-  if Firmware.do_5(s.boot, Firmware.locate_handle_buffer_at, null, null, null, count, handles) != 0 { return }
-  let all = load(ptr, handles)
-  for k in 0..min(load(u64, count), 65536) {
-    let _ = Firmware.do_4(s.boot, Firmware.connect_controller_at, load(ptr, all + 8 * k), null, null, ptr(1))
-  }
-  let _ = Firmware.do_1(s.boot, Firmware.free_pool_at, all)
 }
 
 // The interface of the protocol [name] on [handle], or null.
@@ -1501,7 +1475,7 @@ fn network() -> ptr {
     store(u64, count, 0)
     if s.connected_all != 0 { return null }
     s.connected_all = 1
-    connect_all()
+    Firmware.connect_all(s.boot)
   }
   if load(u64, count) == 0 { return null }
   let handle = load(ptr, load(ptr, handles))
