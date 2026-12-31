@@ -543,10 +543,13 @@ positional fn made(h: &Making, order: Order) -> bool {
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
   let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
   let before = census(&h.steps)
+  if not lines_hold(&h, order.crew) { return false }
+  // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
+  // them for some finds nothing, and never what came in its place.
+  Polishing.forgets_code(&h.versions.o.m)
   if not passed(&h, how) { return false }
   if h.counts_rows { count_rows(&h, before) }
   Traces.phase(order.crew.trace, "verify the passes")
-  Polishing.forgets_code(&h.versions.o.m)
   if not verified(&h, &told) { return false }
   // The web takes its structs as they are, so what comes behind that for a processor comes here.
   if row.way == .module and not branched(&h, &told) { return false }
