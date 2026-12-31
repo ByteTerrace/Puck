@@ -755,11 +755,18 @@ positional discrete fn scatters(r: &Run, frame: &[u64], code: [Runcode.Code]) ->
 positional discrete fn fast(r: &Run, entry: u32) -> bool {
   var left = r.left
   var here = entry
+  var paid = true
   while true unbounded {
     let own = &r.sizes[r.now.function] else { return false }
     let code = own.made.code
     if length(code) == 0 { return false }
     let code_mask: u64 = length(code) - 1
+    if not paid {
+      let price = code[here & code_mask].rest
+      if price > left { return r.rests(here, left) }
+      left -= price
+    }
+    paid = false
     let pairs = own.made.pairs
     let pool = own.made.pool
     let words = own.made.words
@@ -771,23 +778,23 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
     while true unbounded {
       let one = &code[here & code_mask]
       match one.how {
-        stays { break }
+        stays { return r.resumes(here, left) }
         copy {
-          if not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
+          if not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { return r.resumes(here, left) }
           wrap(here += 1)
         }
         holds_to {
-          if frame[one.a & mask] > one.number { break }
+          if frame[one.a & mask] > one.number { return r.resumes(here, left) }
           wrap(here += 1)
         }
         holds {
-          if wrap(frame[one.a & mask] - one.number) > one.c { break }
+          if wrap(frame[one.a & mask] - one.number) > one.c { return r.resumes(here, left) }
           wrap(here += 1)
         }
         holds_order {
           let x = frame[one.a & mask]
           let y = frame[one.b & mask]
-          if x > one.number or y < one.c or x > wrap(y - one.c) { break }
+          if x > one.number or y < one.c or x > wrap(y - one.c) { return r.resumes(here, left) }
           wrap(here += 1)
         }
         add {
@@ -803,17 +810,17 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         add_fits {
-          let made = frame[one.a & mask] + frame[one.b & mask] else { break }
+          let made = frame[one.a & mask] + frame[one.b & mask] else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         subtract_fits {
-          let made = frame[one.a & mask] - frame[one.b & mask] else { break }
+          let made = frame[one.a & mask] - frame[one.b & mask] else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         multiply_fits {
-          let made = frame[one.a & mask] * frame[one.b & mask] else { break }
+          let made = frame[one.a & mask] * frame[one.b & mask] else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
@@ -821,7 +828,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           let x = frame[one.a & mask]
           let y = frame[one.b & mask]
           let made = wrap(x + y)
-          if ((x ^ made) & (y ^ made)) >> 63 != 0 { break }
+          if ((x ^ made) & (y ^ made)) >> 63 != 0 { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
@@ -829,30 +836,32 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           let x = frame[one.a & mask]
           let y = frame[one.b & mask]
           let made = wrap(x - y)
-          if ((x ^ y) & (x ^ made)) >> 63 != 0 { break }
+          if ((x ^ y) & (x ^ made)) >> 63 != 0 { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         multiply_signed {
-          let all: i64 = as_signed(frame[one.a & mask]) * as_signed(frame[one.b & mask]) else { break }
+          let all: i64 = as_signed(frame[one.a & mask]) * as_signed(frame[one.b & mask]) else {
+            return r.resumes(here, left)
+          }
           frame[one.to & mask] = wrap(u64(all))
           wrap(here += 1)
         }
         add_low {
           let made = wrap(frame[one.a & mask] + frame[one.b & mask])
-          if wrap(made + one.c) > one.number { break }
+          if wrap(made + one.c) > one.number { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         subtract_low {
           let made = wrap(frame[one.a & mask] - frame[one.b & mask])
-          if wrap(made + one.c) > one.number { break }
+          if wrap(made + one.c) > one.number { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         multiply_low {
           let made = wrap(frame[one.a & mask] * frame[one.b & mask])
-          if wrap(made + one.c) > one.number { break }
+          if wrap(made + one.c) > one.number { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
@@ -883,13 +892,13 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         }
         divide {
           let y = frame[one.b & mask]
-          if y == 0 { break }
+          if y == 0 { return r.resumes(here, left) }
           frame[one.to & mask] = frame[one.a & mask] / y
           wrap(here += 1)
         }
         remainder {
           let y = frame[one.b & mask]
-          if y == 0 { break }
+          if y == 0 { return r.resumes(here, left) }
           frame[one.to & mask] = frame[one.a & mask] % y
           wrap(here += 1)
         }
@@ -915,28 +924,28 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         }
         shift_up {
           let y = frame[one.b & mask]
-          if y >= one.c { break }
+          if y >= one.c { return r.resumes(here, left) }
           frame[one.to & mask] = wrap(frame[one.a & mask] << (y & 63)) & one.number
           wrap(here += 1)
         }
         shift_up_fits {
           let x = frame[one.a & mask]
           let y = frame[one.b & mask]
-          if y >= one.c { break }
+          if y >= one.c { return r.resumes(here, left) }
           let made = wrap(x << (y & 63)) & one.number
-          if made >> (y & 63) != x { break }
+          if made >> (y & 63) != x { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         shift_down {
           let y = frame[one.b & mask]
-          if y >= one.c { break }
+          if y >= one.c { return r.resumes(here, left) }
           frame[one.to & mask] = frame[one.a & mask] >> (y & 63)
           wrap(here += 1)
         }
         shift_down_signed {
           let y = frame[one.b & mask]
-          if y >= one.c { break }
+          if y >= one.c { return r.resumes(here, left) }
           frame[one.to & mask] = wrap(u64(as_signed(frame[one.a & mask]) >> (y & 63)))
           wrap(here += 1)
         }
@@ -1041,210 +1050,224 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         load_1 {
-          let made = read_1(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_1(&r, wrap(frame[one.a & mask] + one.number)) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         load_2 {
-          let made = read_2(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_2(&r, wrap(frame[one.a & mask] + one.number)) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         load_4 {
-          let made = read_4(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_4(&r, wrap(frame[one.a & mask] + one.number)) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         load_8 {
-          let made = read_8(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_8(&r, wrap(frame[one.a & mask] + one.number)) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         store_1 {
-          if not write_1(&r, wrap(frame[one.b & mask] + one.number), wrap(u8(frame[one.a & mask]))) { break }
+          if not write_1(&r, wrap(frame[one.b & mask] + one.number), wrap(u8(frame[one.a & mask]))) {
+            return r.resumes(here, left)
+          }
           wrap(here += 1)
         }
         store_2 {
-          if not write_2(&r, wrap(frame[one.b & mask] + one.number), wrap(u16(frame[one.a & mask]))) { break }
+          if not write_2(&r, wrap(frame[one.b & mask] + one.number), wrap(u16(frame[one.a & mask]))) {
+            return r.resumes(here, left)
+          }
           wrap(here += 1)
         }
         store_4 {
-          if not write_4(&r, wrap(frame[one.b & mask] + one.number), wrap(u32(frame[one.a & mask]))) { break }
+          if not write_4(&r, wrap(frame[one.b & mask] + one.number), wrap(u32(frame[one.a & mask]))) {
+            return r.resumes(here, left)
+          }
           wrap(here += 1)
         }
         store_8 {
-          if not write_8(&r, wrap(frame[one.b & mask] + one.number), frame[one.a & mask]) { break }
+          if not write_8(&r, wrap(frame[one.b & mask] + one.number), frame[one.a & mask]) {
+            return r.resumes(here, left)
+          }
           wrap(here += 1)
         }
         look_1 {
-          let made = r.module.data.used()[wrap(frame[one.a & mask] + one.number)] else { break }
+          let made = r.module.data.used()[wrap(frame[one.a & mask] + one.number)] else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         look_2 {
-          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 2) + one.number)..] else { break }
-          let made = load(u16, some) else { break }
+          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 2) + one.number)..] else {
+            return r.resumes(here, left)
+          }
+          let made = load(u16, some) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         look_4 {
-          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 4) + one.number)..] else { break }
-          let made = load(u32, some) else { break }
+          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 4) + one.number)..] else {
+            return r.resumes(here, left)
+          }
+          let made = load(u32, some) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         look_8 {
-          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 8) + one.number)..] else { break }
-          let made = load(u64, some) else { break }
+          let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 8) + one.number)..] else {
+            return r.resumes(here, left)
+          }
+          let made = load(u64, some) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_1 {
           let made = read_1(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
-            break
+            return r.resumes(here, left)
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_2 {
           let made = read_2(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
-            break
+            return r.resumes(here, left)
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_4 {
           let made = read_4(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
-            break
+            return r.resumes(here, left)
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_8 {
           let made = read_8(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
-            break
+            return r.resumes(here, left)
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_index {
           let x = frame[one.a & mask]
-          if x > one.number or x >= frame[one.b & mask] { break }
+          if x > one.number or x >= frame[one.b & mask] { return r.resumes(here, left) }
           frame[one.to & mask] = wrap(frame[one.c & mask] + wrap(x * one.each))
           wrap(here += 1)
         }
         below_load_1 {
           let x = frame[one.a & mask]
-          if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_1(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          if x > one.number or x >= frame[one.b & mask] { return r.resumes(here, left) }
+          let made = read_1(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_load_2 {
           let x = frame[one.a & mask]
-          if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_2(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          if x > one.number or x >= frame[one.b & mask] { return r.resumes(here, left) }
+          let made = read_2(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_load_4 {
           let x = frame[one.a & mask]
-          if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_4(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          if x > one.number or x >= frame[one.b & mask] { return r.resumes(here, left) }
+          let made = read_4(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_load_8 {
           let x = frame[one.a & mask]
-          if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_8(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          if x > one.number or x >= frame[one.b & mask] { return r.resumes(here, left) }
+          let made = read_8(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { return r.resumes(here, left) }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         branch {
           let yes = frame[one.a & mask] != 0
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         branch_equal {
           let yes = frame[one.a & mask] == frame[one.b & mask]
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         branch_less {
           let yes = frame[one.a & mask] < frame[one.b & mask]
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         branch_at_most {
           let yes = frame[one.a & mask] <= frame[one.b & mask]
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         branch_less_signed {
           let yes = as_signed(frame[one.a & mask]) < as_signed(frame[one.b & mask])
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         branch_at_most_signed {
           let yes = as_signed(frame[one.a & mask]) <= as_signed(frame[one.b & mask])
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         branch_equal_imm {
           let next = if frame[one.a & mask] == one.number then one.to else one.c
           let cost = code[next & code_mask].rest
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = next
         }
         branch_less_imm {
           let next = if frame[one.a & mask] < one.number then one.to else one.c
           let cost = code[next & code_mask].rest
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = next
         }
         jump {
-          if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
+          if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) {
+            return r.resumes(here, left)
+          }
           if one.b > left { return r.rests(one.to, left) }
           left -= one.b
           here = one.a
         }
         move {
-          if one.b > left { break }
+          if one.b > left { return r.resumes(here, left) }
           left -= one.b
           frame[one.to & mask] = frame[one.a & mask]
           here = one.c
         }
         move_const {
-          if one.b > left { break }
+          if one.b > left { return r.resumes(here, left) }
           left -= one.b
           frame[one.to & mask] = one.number
           here = one.c
         }
         loop {
           let next = one.c
-          if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) { break }
+          if one.many != 0 and not copies(frame, mask, pool, words, copy_at, pairs, one.number, one.many) {
+            return r.resumes(here, left)
+          }
           frame[one.to & mask] = 0
           let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          if cost > left { return r.rests(next, left) }
           left -= cost
           here = next
         }
@@ -1255,19 +1278,15 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
             let next = one.c
             if one.many != 0
                 and not copies(frame, mask, pool, words, copy_at, pairs, one.number >> Runcode.first_at, one.many) {
-              break
+              return r.resumes(here, left)
             }
             frame[one.to & mask] = turns
             let cost = code[next & code_mask].rest
-            if cost > left {
-              let _ = r.rests(next, left)
-              here = Pir.nowhere
-              break
-            }
+            if cost > left { return r.rests(next, left) }
             left -= cost
             here = next
           } else {
-            if goes and one.each != 0 { break }
+            if goes and one.each != 0 { return r.resumes(here, left) }
             wrap(here += 1)
           }
         }
@@ -1278,19 +1297,15 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
             let next = one.c
             if one.many != 0
                 and not copies(frame, mask, pool, words, copy_at, pairs, one.number >> Runcode.first_at, one.many) {
-              break
+              return r.resumes(here, left)
             }
             frame[one.to & mask] = turns
             let cost = code[next & code_mask].rest
-            if cost > left {
-              let _ = r.rests(next, left)
-              here = Pir.nowhere
-              break
-            }
+            if cost > left { return r.rests(next, left) }
             left -= cost
             here = next
           } else {
-            if goes and one.each != 0 { break }
+            if goes and one.each != 0 { return r.resumes(here, left) }
             wrap(here += 1)
           }
         }
@@ -1300,19 +1315,15 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
             let next = one.c
             if one.many != 0
                 and not copies(frame, mask, pool, words, copy_at, pairs, one.number >> Runcode.first_at, one.many) {
-              break
+              return r.resumes(here, left)
             }
             frame[one.to & mask] = turns
             let cost = code[next & code_mask].rest
-            if cost > left {
-              let _ = r.rests(next, left)
-              here = Pir.nowhere
-              break
-            }
+            if cost > left { return r.rests(next, left) }
             left -= cost
             here = next
           } else {
-            if one.each != 0 { break }
+            if one.each != 0 { return r.resumes(here, left) }
             wrap(here += 1)
           }
         }
@@ -1320,20 +1331,16 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           let x = frame[one.a & mask]
           var next = one.c
           if x < one.many {
-            let listed = pairs[wrap(one.number + x)] else { break }
+            let listed = pairs[wrap(one.number + x)] else { return r.resumes(here, left) }
             next = listed.from
           }
           let cost = code[next & code_mask].rest
-          if cost > left {
-            let _ = r.rests(next, left)
-            here = Pir.nowhere
-            break
-          }
+          if cost > left { return r.rests(next, left) }
           left -= cost
           here = next
         }
         or_row {
-          let row = frame[one.a..][0..one.many] else { break }
+          let row = frame[one.a..][0..one.many] else { return r.resumes(here, left) }
           var bits_set: u64 = 0
           for word in row { bits_set = bits_set | word }
           frame[one.to & mask] = bits_set
@@ -1364,30 +1371,40 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         branch_wide {
           let yes = frame[(u64(one.b) + 1) & mask] != 0 or frame[one.a & mask] <= frame[one.b & mask]
           let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
-          if cost > left { break }
+          if cost > left { return r.resumes(here, left) }
           left -= cost
           here = if yes then one.to else one.c
         }
         call {
-          if one.each == 0 { break }
-          let callee = &r.sizes[one.c] else { break }
-          let first = &callee.made.code[0] else { break }
-          if first.how != .product_top or not callee.made.is_made or callee.made.takes != 2 { break }
-          // Use the usual frame path if this call might need to grow either list.
-          if u64(r.end) + callee.made.cap > length(r.words.memory) or r.frames.count >= length(r.frames.memory) {
-            break
+          if one.each != 0 and one.many == 2 and one.number >> 32 == 1 {
+            let callee = &r.sizes[one.c] else { return r.resumes(here, left) }
+            let first = &callee.made.code[0] else { return r.resumes(here, left) }
+            if first.how == .product_top
+                and callee.made.is_made
+                and callee.made.takes == 2
+                and u64(r.end) + callee.made.cap <= length(r.words.memory)
+                and r.frames.count < length(r.frames.memory) {
+              let next: u32 = wrap(here + 1)
+              let cost = u64(first.rest) + code[u64(next) & code_mask].rest
+              if cost <= left {
+                left -= cost
+                frame[one.to & mask] = Integers.high_product(a = frame[one.a & mask], b = frame[one.b & mask])
+                here = next
+                continue
+              }
+            }
           }
-          let next: u32 = wrap(here + 1)
-          let cost = u64(first.rest) + code[u64(next) & code_mask].rest
-          if cost > left { break }
-          left -= cost
-          frame[one.to & mask] = Integers.high_product(a = frame[one.a & mask], b = frame[one.b & mask])
-          here = next
+          if not r.goes_in(&one, here) { return r.resumes(here, left) }
+          here = 0
+          break
         }
-        leave { break }
+        leave {
+          here = r.goes_out(&one) else { return r.resumes(here, left) }
+          break
+        }
         erase {
           let at = frame[one.a & mask]
-          let all = r.bytes(at, frame[one.b & mask]) else { break }
+          let all = r.bytes(at, frame[one.b & mask]) else { return r.resumes(here, left) }
           r.asked = at
           Views.clear(of = all)
           wrap(here += 1)
@@ -1395,58 +1412,33 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         count_marks {
           let done = r.counted_marks(frame, code[here..] else [])
           here = wrap(here + done * Runcode.mark_entries)
-          if done != one.many { break }
+          if done != one.many { return r.resumes(here, left) }
         }
         scatter {
           r.left = left
           let ok = r.scatters(frame, code[here..] else [])
           left = r.left
-          if not ok { break }
+          if not ok { return r.resumes(here, left) }
           here = wrap(here + Runcode.scatter_entries - 1)
         }
         load_row {
-          if not r.reads_row(frame, &one, wrap(frame[one.a & mask] + one.number)) { break }
+          if not r.reads_row(frame, &one, wrap(frame[one.a & mask] + one.number)) { return r.resumes(here, left) }
           wrap(here += 1)
         }
         store_row {
-          if not r.writes_row(frame, &one, wrap(frame[one.b & mask] + one.number)) { break }
+          if not r.writes_row(frame, &one, wrap(frame[one.b & mask] + one.number)) { return r.resumes(here, left) }
           wrap(here += 1)
         }
         buffer {
-          if not r.clears_buffer(frame, &one) { break }
+          if not r.clears_buffer(frame, &one) { return r.resumes(here, left) }
           wrap(here += 1)
         }
         other {
-          if not r.fast_other(frame, &one) { break }
+          if not r.fast_other(frame, &one) { return r.resumes(here, left) }
           wrap(here += 1)
         }
       }
     }
-    if here == Pir.nowhere { return true }
-    let one = &code[here] else { return false }
-    if one.how == .call {
-      if r.goes_in(&one, here) {
-        let callee = &r.sizes[one.c] else { return false }
-        let first = callee.made.code[0] else { return false }
-        if first.rest > left { return r.rests(0, left) }
-        left -= first.rest
-        here = 0
-        continue
-      }
-    } else if one.how == .leave {
-      if let next = r.goes_out(&one) {
-        let caller = &r.sizes[r.now.function] else { return false }
-        let target = caller.made.code[next] else { return false }
-        if target.rest > left { return r.rests(next, left) }
-        left -= target.rest
-        here = next
-        continue
-      }
-    }
-    let place = own.made.steps[here] else { return false }
-    r.now.at = place.own
-    r.left = sat(left + one.rest - (place.own - place.first))
-    return true
   }
   return false
 }
@@ -1512,6 +1504,17 @@ example {
   not gathers(&words, [7, 9], [], 2, 2, pairs) and words[0] == 3
   not gathers(&words[0..1], [7, 9], pool, 2, 2, pairs) and words[0] == 3
   gathers(&words, [7, 9], pool, 2, 2, pairs) and words[0] == 9 and words[1] == 42
+}
+
+// Resume at the first step with an effect in this entry. Only its suffix of the straight run
+// is still unpaid. A call changes the current frame only on success.
+positional discrete fn resumes(r: &Run, here: u32, left: u64) -> bool {
+  let own = &r.sizes[r.now.function] else { return false }
+  let one = &own.made.code[here] else { return false }
+  let place = own.made.steps[here] else { return false }
+  r.now.at = place.own
+  r.left = sat(left + one.rest - (place.own - place.first))
+  return true
 }
 
 // The current call stands in front of the entry [here], which is not paid for, with [left] steps left.
@@ -1604,11 +1607,29 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
   let from = &r.words.memory[r.now.low..low] else { return false }
   let to = &r.words.memory[low..end] else { return false }
   if one.many != size.made.takes or one.many > size.made.pool_at { return false }
-  let some = caller.made.pairs[(one.number & greatest(u32))..][0..one.many] else { return false }
   let copied = size.made.copied
   let last = &r.frames.memory[depth - 1] else { return false }
   let place = caller.made.steps[here] else { return false }
-  if not gathers(to, from, caller.made.pool, caller.made.words, caller.made.pool_at, some) { return false }
+  if one.each != 0 {
+    // The new frame is private until the push. A short copy can abandon it without changing the caller.
+    let word0 = from[one.a] else { return false }
+    to[0] = word0 else { return false }
+    if one.many >= 2 {
+      let word1 = from[one.b] else { return false }
+      to[1] = word1 else { return false }
+    }
+    if one.many >= 3 {
+      let word2 = from[one.number & greatest(u16)] else { return false }
+      to[2] = word2 else { return false }
+    }
+    if one.many == 4 {
+      let word3 = from[(one.number >> bits(u16)) & greatest(u16)] else { return false }
+      to[3] = word3 else { return false }
+    }
+  } else if one.many != 0 {
+    let some = caller.made.pairs[(one.number & greatest(u32))..][0..one.many] else { return false }
+    if not gathers(to, from, caller.made.pool, caller.made.words, caller.made.pool_at, some) { return false }
+  }
   if copied != 0 {
     let behind = &to[size.made.pool_at..] else { return false }
     let copy_from = size.made.pool[0..copied] else { return false }
@@ -1637,11 +1658,16 @@ positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
   let entry: u32 = (size.made.marks[last.at] else Runcode.Mark()).entry - 1 else { return none }
   let call = &size.made.code[entry] else { return none }
   if call.how != .call or call.number >> 32 != one.many { return none }
-  let callee = &r.sizes[own.function] else { return none }
-  let some = callee.made.pairs[one.number..][0..one.many] else { return none }
   let from = &r.words.memory[own.low..r.end] else { return none }
   let to = &r.words.memory[u64(last.low) + call.to..own.low] else { return none }
-  if not gathers(to, from, callee.made.pool, callee.made.words, callee.made.pool_at, some) { return none }
+  if one.each != 0 {
+    let value = from[one.a] else { return none }
+    to[0] = value else { return none }
+  } else if one.many != 0 {
+    let callee = &r.sizes[own.function] else { return none }
+    let some = callee.made.pairs[one.number..][0..one.many] else { return none }
+    if not gathers(to, from, callee.made.pool, callee.made.words, callee.made.pool_at, some) { return none }
+  }
   r.end = own.low
   r.top = own.buffers
   r.now = last

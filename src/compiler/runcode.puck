@@ -142,7 +142,8 @@ export enum How: u8 {
   switch = 94
   /// Calls the function in the row [Code.c], with the words in the [Code.many] slots that [Function.pairs] has from the
   /// low half of [Code.number] on. The words that it gives, as many as the high half says, go to [Code.to] and behind.
-  /// For two frame words giving one, [Code.each] is 1 and [Code.a] and [Code.b] hold the input slots.
+  /// With [Code.each] of 1 the slots are in the entry instead. The first two are [Code.a] and [Code.b], followed by two
+  /// 16-bit slots in the low half of [Code.number]. A return uses just the first.
   call = 95
   leave = 96            /// Ends the call and gives the words in such slots.
   load_row = 97         /// Reads [Code.many] numbers of [Code.each] bytes that lie side by side, all or none,
@@ -1815,16 +1816,27 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
         let one = pairs[wrap(first + w)] else { return false }
         if one.from >= max_slot { return false }
       }
+      if code.many == 1 {
+        let arg = pairs[first] else { return false }
+        if arg.from < words {
+          code.a = arg.from
+          code.each = 1
+        }
+      } else if how == .call and code.many >= 2 and code.many <= 4 {
+        let args = pairs[first..][0..code.many] else { return false }
+        let x = args[0] else { return false }
+        let y = args[1] else { return false }
+        let z = (args[2] else Pair()).from
+        let w = (args[3] else Pair()).from
+        if x.from < words and y.from < words and z < words and w < words and max(z, w) <= greatest(u16) {
+          code.a = x.from
+          code.b = y.from
+          code.number = (code.number & (u64(greatest(u32)) << 32)) | z | (u64(w) << bits(u16))
+          code.each = 1
+        }
+      }
       if how == .call {
         let gives = code.number >> 32
-        if code.many == 2 and gives == 1 {
-          let args = pairs[first..][0..2] else { return false }
-          if args[0].from < words and args[1].from < words {
-            code.each = 1
-            code.a = args[0].from
-            code.b = args[1].from
-          }
-        }
         if gives != 0 and (code.to > words or gives > words - code.to) { return false }
       }
     }

@@ -1139,3 +1139,25 @@ example {
 example {
   gives(checksum, [123, 456], crc32(123, 456))
 }
+
+// All four words must cross, even when some are repeated. The first call prepares the function.
+const four_at_once: [u8] = """
+module m
+fn @main(%x: u64, %y: u64, %z: u64) -> (u64) effect pure {
+  %a = call @combine(%x, %y, %z, %x) -> (u64)
+  %b = call @combine(%y, %a, %x, %z) -> (u64)
+  return %b
+}
+fn @combine(%a: u64, %b: u64, %c: u64, %d: u64) -> (u64) effect pure {
+  %x = mul.wrap %a, %b
+  %y = add.wrap %x, %c
+  %z = sub.wrap %y, %d
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(four_at_once, [2, 3, 5], 100, &to) and to.stop == .done and to.gives[0] == 24 and to.left == 89
+  for left in 0..12 { both(four_at_once, [2, 3, 5], left, &to) }
+}
