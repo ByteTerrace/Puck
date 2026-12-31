@@ -418,11 +418,12 @@ positional fn enter_folder(w: &Worktree, r: &Git.Repository, folder: [u8]) {
   w.room.push(&w.levels, Level(folder = own, before = w.treats.rules.count))
   let text = stack(Lists.List(u8))
   let given = w.given.used()
-  let place = Views.partition_point(items = given, before = (it) { Views.is_less(a = it.folder, b = own) })
+  let folds = w.places.folds
+  let place = Views.partition_point(items = given, before = (it) { is_ahead(it.folder, own, folds) })
   let coming = given[place] else Given()
   let path = w.room.joined(stack([own, ".gitattributes"]))
   let trouble = stack(GitTroubles.Trouble)
-  if place < length(given) and coming.folder == own {
+  if place < length(given) and not is_ahead(own, coming.folder, folds) {
     if GitIds.is_nothing(coming.id) { return }
     if r.store.read_as(coming.id, .blob, &text, &w.room, &trouble) { w.treats.add(text.used(), own, .treats) }
     w.miss(path, &trouble)
@@ -439,8 +440,13 @@ positional fn enter_folder(w: &Worktree, r: &Git.Repository, folder: [u8]) {
   w.miss(path, &trouble)
 }
 
+/// Returns whether the folder [a] stands ahead of [b] in what [give] takes. On a disk that [folds], `A` is `a`.
+export positional fn is_ahead(a: [u8], b: [u8], folds: bool) -> bool {
+  return if folds then Texts.is_word_before(a = a, b = b) else Views.is_less(a = a, b = b)
+}
+
 /// Has the files `.gitattributes` of [files] hold before those on the disk, for a commit that is to come there, or no
-/// longer, if there are none. They stand in the order of their folders.
+/// longer, if there are none. They stand in the order of their folders, by [is_ahead].
 export positional fn give(w: &Worktree, files: [Given]) {
   w.given.clear()
   w.room.push_all(&w.given, files)
