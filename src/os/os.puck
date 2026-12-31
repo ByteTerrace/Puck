@@ -61,8 +61,10 @@ interface Os platform {
   /// Says where a card that draws on the processors puts its picture, in the words of the Graphics Output Protocol of
   /// UEFI (UEFI §12.9). [to] gets the address of the frame buffer, the pixels of a line, the width, the height, the
   /// format (0 for red, green and blue from the lowest byte of a pixel on, 1 for blue, green and red, 2 for masks), and
-  /// the masks of red, green and blue. Returns `false`, and leaves [to] as it is, where the system has no such memory:
-  /// then the card keeps the picture to itself.
+  /// the masks of red, green and blue. Format 3 takes a complete picture with blue first. The address then names the
+  /// display and the first mask names a Puck function `(display: ptr, pixels: ptr, width: u32, height: u32) -> bool`
+  /// that the frame thread calls to put the picture on it. Returns `false` where the system has no display: then the
+  /// card keeps the picture to itself.
   fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool
   /// Queries the window's display timing without waiting for the next refresh and returns `false` if unavailable. The
   /// frame thread can call this before each frame. On success, `timing[0]` is the last refresh time on the host clock

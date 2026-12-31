@@ -24,6 +24,7 @@ import Texts
 
 // The stages, by the addresses that the launcher gives for them.
 foreign puck {
+  fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool
   fn shade_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
   fn shade_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
   fn work_out(frame: ptr, first: u32, count: u32, out: ptr)
@@ -90,6 +91,9 @@ struct Drawn {
 struct Screen { base: ptr line: u32 width: u32 height: u32 left: [u32; 3] less: [u32; 3] }
 
 struct Block {
+  display: ptr         // For a screen that takes the picture only once all bands are ready,
+  send: ptr            // the procedure to send it and
+  failed: bool         // whether sending it failed.
   memory: ptr          // The `gpu` pool,
   bytes: u64
   rest: ptr            // and what the two programs share of it, half each.
@@ -161,8 +165,33 @@ positional fn place_of(mask: u32) -> Place {
   return Place(low = low, count = count)
 }
 
+enum Destination { file screen transfer }
+
+// The last picture for a file has three bytes a pixel. A display without mapped memory takes four, at full size.
+positional fn picture_bytes(
+  to: Destination,
+  pixels: u64 in 0..=most_pixels,
+  width: u32 in 1..=16384,
+  height: u32 in 1..=16384,
+) -> u64 {
+  return match to {
+    transfer { pages(u64(width) * u64(height) * 4) }
+    file { pages(pixels * 3 + 64) }
+    screen { 0 }
+  }
+}
+
+example {
+  picture_bytes(.file, 921600, 1920, 1080) == pages(921600 * 3 + 64)
+  picture_bytes(.transfer, 921600, 1920, 1080) == 1920 * 1080 * 4
+  picture_bytes(.screen, 921600, 1920, 1080) == 0
+}
+
 export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   let b = &Block(card)
+  b.send = null
+  b.failed = false
+  b.screen.base = null
   b.free = free
   let size = Os.client_size(window = os)
   var width = size.x
@@ -170,13 +199,19 @@ export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   let said = stack([u64; 8])
   let s = &b.screen
   if Os.frame_buffer(host = host, window = os, to = said) and said[0] != 0 {
-    s.base = ptr(said[0])
+    if said[4] == 3 {
+      b.display = ptr(said[0])
+      b.send = ptr(said[5])
+      if b.send == null { return u32(Refusals.Why.gpu_refused) }
+    } else {
+      s.base = ptr(said[0])
+    }
     s.line = u32(said[1] & 0xFFFFFF)
     s.width = u32(said[2] & 0xFFFFFF)
     s.height = u32(said[3] & 0xFFFFFF)
     // Red, green and blue from the lowest byte on, the other way about, or as the masks say.
     for i in 0..3 {
-      s.left[i] = if said[4] == 1 then 16 - 8 * i else 8 * i
+      s.left[i] = if said[4] == 1 or said[4] == 3 then 16 - 8 * i else 8 * i
       s.less[i] = 0
       if said[4] != 2 { continue }
       let place = place_of(u32(said[5 + i] & 0xFFFFFFFF))
@@ -200,7 +235,8 @@ export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   let row = pages(u64(run) * (corner + result))
   let colour = pages(pixels * 8)
   let deep = pages(pixels * 4)
-  let picture = if s.base == null then pages(pixels * 3 + 64) else 0
+  let to: Destination = if b.send != null then .transfer else if s.base == null then .file else .screen
+  let picture = picture_bytes(to, pixels, width, height)
   let still = pages(pixels * 4 + u64(FramePrograms.told_bytes))
   let fixed = sat(sat(sat(colour + deep) + sat(sat(bands * row) + picture)) + still)
   if b.memory == null or b.bytes < sat(fixed + (1 << 20)) or host.commit(pages = b.memory, bytes = fixed) != 0 {
@@ -214,6 +250,7 @@ export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   b.deep = b.colour + colour
   b.rows = b.deep + deep
   b.picture = b.rows + wrap(bands * row)
+  if b.send != null { s.base = b.picture }
   b.still = b.picture + picture
   b.rest = b.memory + fixed
   b.rest_bytes = (sat(b.bytes - fixed) / 2) & 0xFFFFFFFFFFFFF000
@@ -223,7 +260,7 @@ export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
 
 export fn draws(card: ptr) -> bool { return true }
 
-export fn lost(card: ptr) -> bool { return false }
+export fn lost(card: ptr) -> bool { return Block(card).failed }
 
 // The picture keeps the size that it had when the card was opened.
 export fn resized(card: ptr) { }
@@ -517,6 +554,18 @@ positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.C
 
 export fn show(host: Host, card: ptr) -> bool {
   let b = &Block(card)
+  if b.send != null
+      and not present(
+        at = b.send,
+        display = b.display,
+        pixels = b.screen.base,
+        width = b.screen.width,
+        height = b.screen.height,
+      ) {
+    b.failed = true
+    say(host, "the display refused the picture")
+    return false
+  }
   b.spent[0] = sat(host.now_ns() - b.began)
   for e in 0..entries {
     let n = b.counts[e]

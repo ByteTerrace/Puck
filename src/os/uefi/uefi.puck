@@ -12,6 +12,19 @@ import UefiUsb
 import UsLayout
 
 foreign c {
+  // `EFI_GRAPHICS_OUTPUT_PROTOCOL.Blt` (UEFI §12.9.2.3).
+  fn blt(
+    display: ptr,
+    pixels: ptr,
+    operation: u32,
+    from_x: u64,
+    from_y: u64,
+    x: u64,
+    y: u64,
+    width: u64,
+    height: u64,
+    delta: u64,
+  ) -> u64
   // `LocateProtocol` of the boot services (UEFI §7.3.16).
   fn locate_protocol(protocol: ptr, registration: ptr, interface: ptr) -> u64
   // `HandleProtocol` of the boot services (UEFI §7.3.7).
@@ -98,6 +111,7 @@ export fn headless() -> bool { return false }
 
 // Firmware gives the stride in pixels and the frame buffer size in bytes (UEFI §12.9).
 positional fn fits(base: u64, line: u64, width: u64, height: u64, bytes: u64) -> bool {
+  if width > 16384 or height > 16384 or line > 0xFFFFFF { return false }
   if base == 0 or width == 0 or height == 0 or line < width or bytes > greatest(u64) - base { return false }
   return height <= bytes / size(u32) / line
 }
@@ -106,11 +120,30 @@ example {
   fits(4096, 8, 6, 2, 64) and not fits(4096, 8, 6, 2, 63)
   not fits(4096, 5, 6, 2, 64) and not fits(4096, 0, 0, 2, 64)
   not fits(greatest(u64), 1, 1, 1, 4) and not fits(4096, greatest(u64), 1, 2, 64)
+  not fits(4096, 0x1000000, 1, 1, 0x4000000) and not fits(4096, 1, 1, 16385, 65540)
+}
+
+// The frame thread takes its turn on the boot processor after every band has been drawn. A zero stride says
+// the source has exactly the width of the rectangle. Operation 2 is EfiBltBufferToVideo.
+fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
+  return blt(
+    at = load(ptr, display + 16),
+    display = display,
+    pixels = pixels,
+    operation = 2,
+    from_x = 0,
+    from_y = 0,
+    x = 0,
+    y = 0,
+    width = width,
+    height = height,
+    delta = 0,
+  ) == 0
 }
 
 /// Takes the mode that the firmware has set: the size that is asked for is not the screen's to give. Returns 0 on
 /// success, [Refusals.Why.no_display] where the firmware has no Graphics Output Protocol, or [Refusals.Why.no_window]
-/// where it has no frame buffer memory. From here on the launcher keeps the firmware's text off the screen.
+/// where it can neither take a picture nor give us screen memory. From here on the launcher keeps text off the screen.
 export fn open(
   host: Host,
   window: &[u8; 65536],
@@ -142,7 +175,7 @@ export fn open(
   let told = load(ptr, mode + 8)
   if told == null { return u32(Refusals.Why.no_window) }
   let format = load(u32, told + 12)
-  if format >= without_memory { return u32(Refusals.Why.no_window) }
+  if format > without_memory { return u32(Refusals.Why.no_window) }
   w.base = load(u64, mode + 24)
   w.line = load(u32, told + 32)
   w.width = load(u32, told + 4)
@@ -151,7 +184,15 @@ export fn open(
   w.red = load(u32, told + 16)
   w.green = load(u32, told + 20)
   w.blue = load(u32, told + 24)
-  if not fits(w.base, w.line, w.width, w.height, load(u64, mode + 32)) { return u32(Refusals.Why.no_window) }
+  if format == without_memory {
+    if load(ptr, graphics + 16) == null or w.width == 0 or w.height == 0 or w.width > 16384 or w.height > 16384 {
+      return u32(Refusals.Why.no_window)
+    }
+    w.base = u64(graphics)
+    w.line = w.width
+  } else if not fits(w.base, w.line, w.width, w.height, load(u64, mode + 32)) {
+    return u32(Refusals.Why.no_window)
+  }
   open_console(table, boot, &w)
   w.pointer[0] = i32(min(w.width / 2, 0x3FFF))
   w.pointer[1] = i32(min(w.height / 2, 0x3FFF))
@@ -394,7 +435,7 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
   to[2] = w.width
   to[3] = w.height
   to[4] = w.format
-  to[5] = w.red
+  to[5] = if w.format == without_memory then u64(address(present)) else w.red
   to[6] = w.green
   to[7] = w.blue
   return w.base != 0
