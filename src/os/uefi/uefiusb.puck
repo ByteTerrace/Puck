@@ -1,0 +1,766 @@
+/// The USB devices of a machine with no system but its firmware (`spec/uefi.md` §3.6): keyboards and mice by the boot
+/// protocol of HID, and the gamepads whose reports [Drivers] reads. Each is an interface that the firmware's bus driver
+/// made a handle for, with `EFI_USB_IO_PROTOCOL` on it (UEFI §17.2). This module takes it from the firmware's own
+/// driver, has the firmware ask the device for its reports again and again, and gives it back at the end. It holds an
+/// interface as a driver of the firmware does (UEFI §11.1), so that the firmware can take one away whose device is
+/// unplugged.
+// Raw: calls the firmware and reads what it fills.
+raw module UefiUsb
+import BootReports
+import Bytes
+import Descriptors
+import Devices
+import Drivers
+import GamepadModels
+import GamepadReports
+import Haptics
+import InputRequests
+import Texts
+
+foreign c {
+  // Of the boot services: `LocateHandleBuffer`, `FreePool`, `OpenProtocol`, `CloseProtocol` and `ConnectController`
+  // (UEFI §7.3.15, §7.2.5, §7.3.9, §7.3.10, §7.3.12).
+  fn locate_handle_buffer(search: u64, protocol: ptr, key: ptr, count: ptr, buffer: ptr) -> u64
+  fn free_pool(buffer: ptr) -> u64
+  fn open_protocol(handle: ptr, protocol: ptr, interface: ptr, agent: ptr, controller: ptr, attributes: u32) -> u64
+  fn close_protocol(handle: ptr, protocol: ptr, agent: ptr, controller: ptr) -> u64
+  fn connect_controller(controller: ptr, driver: ptr, remaining: ptr, recursive: u8) -> u64
+  // `InstallProtocolInterface` and `UninstallProtocolInterface` (UEFI §7.3.2, §7.3.3).
+  fn install_protocol_interface(handle: ptr, protocol: ptr, type: u32, interface: ptr) -> u64
+  fn uninstall_protocol_interface(handle: ptr, protocol: ptr, interface: ptr) -> u64
+  // Of `EFI_USB_IO_PROTOCOL`: `UsbControlTransfer`, `UsbAsyncInterruptTransfer`, `UsbSyncInterruptTransfer`,
+  // `UsbGetDeviceDescriptor`, `UsbGetConfigDescriptor` and `UsbGetInterfaceDescriptor`, and
+  // `UsbGetEndpointDescriptor` (UEFI §17.2.6 to §17.2.15).
+  fn control_transfer(io: ptr, request: ptr, direction: u32, timeout: u32, data: ptr, length: u64, status: ptr) -> u64
+  fn async_interrupt_transfer(
+    io: ptr,
+    endpoint: u8,
+    is_new: u8,
+    interval: u64,
+    length: u64,
+    callback: ptr,
+    context: ptr,
+  ) -> u64
+  fn sync_interrupt_transfer(io: ptr, endpoint: u8, data: ptr, length: ptr, timeout: u64, status: ptr) -> u64
+  fn get_descriptor(io: ptr, to: ptr) -> u64
+  fn get_endpoint_descriptor(io: ptr, index: u8, to: ptr) -> u64
+  // `Pci.Read` of `EFI_PCI_IO_PROTOCOL` (UEFI §14.4).
+  fn read_configuration(io: ptr, width: u32, offset: u32, count: u64, to: ptr) -> u64
+  // The counter of the processor, as the launcher reads it.
+  fn read_counter() -> u64
+}
+
+// `EFI_USB_IO_PROTOCOL` (UEFI §17.2.4) and `EFI_PCI_IO_PROTOCOL` (UEFI §14.4).
+const usb_io: [u8; 16] = [
+  0xD6, 0x68, 0x2F, 0x2B, 0xD2, 0x0C, 0xCF, 0x44, 0x8E, 0x8B, 0xBB, 0xA2, 0x0B, 0x1B, 0x5B, 0x75
+]
+const pci_io: [u8; 16] = [
+  0x00, 0xB2, 0xF5, 0x4C, 0xB8, 0x68, 0xA5, 0x4C, 0x9E, 0xEC, 0xB2, 0x3E, 0x3F, 0x50, 0x02, 0x9A
+]
+// `EFI_DRIVER_BINDING_PROTOCOL` (UEFI §11.1.1).
+const driver_binding: [u8; 16] = [
+  0xAB, 0x31, 0xA0, 0x18, 0x43, 0xB4, 0x1A, 0x4D, 0xA5, 0xC0, 0x0C, 0x09, 0x26, 0x1E, 0x9F, 0x71
+]
+// Where the boot services lie in the system table, and their functions in them (UEFI §4.3, §4.4).
+const boot_services_at: u64 = 96
+const free_pool_at: u64 = 72
+const install_protocol_interface_at: u64 = 128
+const uninstall_protocol_interface_at: u64 = 144
+const connect_controller_at: u64 = 264
+const open_protocol_at: u64 = 280
+const close_protocol_at: u64 = 288
+const locate_handle_buffer_at: u64 = 312
+// The search `ByProtocol` of `LocateHandleBuffer` (UEFI §7.3.15).
+const by_protocol: u64 = 2
+// `EFI_OPEN_PROTOCOL_GET_PROTOCOL`, `EFI_OPEN_PROTOCOL_BY_DRIVER` and `EFI_OPEN_PROTOCOL_EXCLUSIVE` (UEFI §7.3.9).
+const get_protocol: u32 = 0x02
+const by_driver: u32 = 0x10
+const exclusive: u32 = 0x20
+// Where the functions of `EFI_USB_IO_PROTOCOL` lie (UEFI §17.2.4), and `Pci.Read` in `EFI_PCI_IO_PROTOCOL`.
+const control_transfer_at: u64 = 0
+const async_interrupt_transfer_at: u64 = 16
+const sync_interrupt_transfer_at: u64 = 24
+const get_device_descriptor_at: u64 = 48
+const get_config_descriptor_at: u64 = 56
+const get_interface_descriptor_at: u64 = 64
+const get_endpoint_descriptor_at: u64 = 72
+const read_configuration_at: u64 = 48
+// `EfiUsbDataIn`, `EfiUsbDataOut` and `EfiUsbNoData` (UEFI §17.2.6).
+const data_in: u32 = 0
+const data_out: u32 = 1
+const no_data: u32 = 2
+// The class of HID in the descriptor of an interface, its subclass for the boot protocol, and the protocols of a
+// keyboard and a mouse there (HID 1.11, section 4.2 and 4.3).
+const class_hid: u8 = 3
+const subclass_boot: u8 = 1
+const protocol_keyboard: u8 = 1
+const protocol_mouse: u8 = 2
+// The requests of HID to an interface (HID 1.11, section 7.2), in the first two bytes of a request: who it is for and
+// what it asks. `Get_Descriptor` is that of USB to an interface (HID 1.11, section 7.1.1).
+const get_report: u16 = 0x01A1
+const set_report: u16 = 0x0921
+const set_idle: u16 = 0x0A21
+const set_protocol: u16 = 0x0B21
+const get_descriptor_of: u16 = 0x0681
+const get_descriptor_device: u16 = 0x0680
+// The kinds of reports in such a request, and of descriptors: that of HID itself, and that of its reports.
+const report_out: u16 = 2
+const report_feature: u16 = 3
+const descriptor_hid: u16 = 0x21
+const descriptor_report: u16 = 0x22
+// The kinds of the descriptors of a configuration and of an interface (USB 2.0, section 9.4, Table 9-5).
+const descriptor_configuration: u16 = 2
+const descriptor_interface: u16 = 4
+// How long the device may take for an answer when it is opened, and while a world plays, in ms.
+const patience_opening: u32 = 100
+const patience_playing: u32 = 20
+// The firmware is asked this often which devices there are, in ns.
+const look_interval: u64 = 1000000000
+
+/// How many devices are open at a time.
+export const most: u32 = 12
+// How many interfaces are remembered that are not for us, so that they are not asked again each second.
+const refused_most: u32 = 64
+// The reports that the ring of a device holds, and the bytes of one: what the launcher's callback writes.
+const reports_most: u64 = 8
+const report_bytes: u64 = 64
+
+/// What an interface is.
+export enum Sort: u8 { none = 0 keyboard = 1 mouse = 2 gamepad = 3 }
+
+/// A report as the callback of the launcher leaves it: its length, the counter of the processor then, and its bytes.
+export struct Report { length: u64 counter: u64 bytes: [u8; report_bytes] }
+/// The ring that the callback writes to, in the firmware's timer: how many reports it has written so far, each to the
+/// place of its number, and how many transfers have failed.
+export struct Ring { written: u64 failed: u64 reports: [Report; reports_most] }
+
+/// An interface that is open.
+export struct Opened {
+  sort: Sort
+  handle: ptr                // The handle of the interface, and its `EFI_USB_IO_PROTOCOL`.
+  io: ptr
+  interface: u8              // Its number in the device.
+  endpoint: u8               // Where its reports come from, and where some go to, or 0.
+  endpoint_out: u8
+  listens: bool              // Whether the firmware asks it for reports.
+  is_numbered: bool          // Whether its reports begin with their number.
+  read: u64                  // How many reports of [ring] were taken.
+  keyboard: BootReports.Keyboard
+  buttons: u8                // The buttons of a mouse that are down.
+  device: GamepadReports.Device
+  ring: Ring
+}
+
+/// What a keyboard or a mouse did.
+export enum Did: u8 { key = 0 button = 1 moved = 2 }
+/// One thing that a keyboard or a mouse did, at [time] of the stream: the key at the place [code] or the button [code]
+/// of a mouse went [down] or up, or the mouse went by [x] and [y].
+export struct Told { did: Did = .key code: u16 = 0 down: bool = false x: i32 = 0 y: i32 = 0 time: u32 = 0 }
+/// How many of them one [pump] tells. What is more waits for the next one.
+export const told_most: u32 = 128
+
+/// What this module keeps, in room that begins as zeros.
+export struct State {
+  boot: ptr                  // The boot services, or null where there is nothing to do,
+  image: ptr                 // the handle of the launcher's image, which is who opens a protocol,
+  callback: ptr              // the function that the firmware calls with a report,
+  counter: ptr               // and the one that reads the counter of the processor.
+  // The `EFI_DRIVER_BINDING_PROTOCOL` that stands on the image while this is open, and whether it does: `Supported`,
+  // `Start`, `Stop`, the version, the handle of the image twice, and what `Stop` of the launcher reads behind them,
+  // the address of `CloseProtocol` and that of [usb_io].
+  binding: [u64; 8]
+  is_bound: bool
+  first_counter: u64         // What the counter said when this began, and the clock of the host then in ns,
+  first_ns: u64
+  counts_per_ms: u64         // and what it counts in a millisecond, or 0 until that is known.
+  next_look: u64             // When the firmware is asked next which devices there are.
+  opened: [Opened; most]
+  refused: [ptr; refused_most]
+  /// What the keyboards and the mice did, for the caller to tell and to set back to nothing.
+  told_count: u32 in 0..=told_most
+  told: [Told; told_most]
+  /// What is to be said in the log, one line behind the other.
+  said_count: u32 in 0..=512
+  says: [u8; 512]
+}
+
+/// The bytes of [State].
+export fn room() -> u64 { return size(State) }
+
+example { room() <= 61440 }
+
+/// Begins. [table] is the system table and [image] the handle of the launcher's image; [callback] is the function that
+/// the firmware calls with a report, and [counter] the one that reads the counter of the processor. Without these no
+/// device is taken. [stop] and [unsupported] are the functions of a driver binding, or null. The devices themselves are
+/// found by the first [pump].
+export fn open(s: &State, table: ptr, image: ptr, callback: ptr, counter: ptr, stop: ptr, unsupported: ptr, now: u64) {
+  if table == null or image == null or callback == null or counter == null { return }
+  s.boot = load(ptr, table + boot_services_at)
+  s.image = image
+  s.callback = callback
+  s.counter = counter
+  s.first_counter = read_counter(at = counter)
+  s.first_ns = now
+  s.next_look = now
+  // An interface that an application holds for itself alone cannot be taken away by the firmware: when its device is
+  // unplugged, the bus driver fails to remove the handle and keeps it for ever. A driver is asked to stop, by `Stop`
+  // of the binding on the handle that it opened the protocol with (UEFI §7.3.3, §7.3.13). So the image gets such a
+  // binding, of the lowest version, which supports no controller that the firmware offers.
+  if stop != null and unsupported != null {
+    s.binding[0] = u64(unsupported)
+    s.binding[1] = u64(unsupported)
+    s.binding[2] = u64(stop)
+    s.binding[3] = 0
+    s.binding[4] = u64(image)
+    s.binding[5] = u64(image)
+    s.binding[6] = load(u64, s.boot + close_protocol_at)
+    s.binding[7] = u64(address(usb_io))
+    let handle = stack([image])
+    s.is_bound = install_protocol_interface(
+      at = load(ptr, s.boot + install_protocol_interface_at),
+      handle = address(handle),
+      protocol = address(driver_binding),
+      type = 0,
+      interface = address(s.binding),
+    ) == 0
+  }
+  connect_controllers(s = &s)
+}
+
+// The handles that have the protocol [name], which the caller frees with [free]. Returns how many.
+positional fn handles_with(s: &State, name: [u8; 16], to: &[ptr; 1]) -> u64 in 0..=4096 {
+  let count = stack([0u64])
+  to[0] = null
+  let status = locate_handle_buffer(
+    at = load(ptr, s.boot + locate_handle_buffer_at),
+    search = by_protocol,
+    protocol = address(name),
+    key = null,
+    count = address(count),
+    buffer = address(to),
+  )
+  if status != 0 or to[0] == null { return 0 }
+  return min(count[0], 4096)
+}
+
+positional fn free(s: &State, handles: ptr) {
+  if handles != null { let _ = free_pool(at = load(ptr, s.boot + free_pool_at), buffer = handles) }
+}
+
+// Has the firmware start the drivers of its USB controllers where no device shows: a boot manager starts the drivers
+// of those devices alone that it boots from (UEFI §3.1.2), and a keyboard need not be one. A controller is a device
+// of PCI whose configuration has the class 12, a serial bus, and the subclass 3, USB.
+fn connect_controllers(s: &State) {
+  let found = stack([null])
+  let some = s.handles_with(usb_io, &found)
+  s.free(found[0])
+  if some != 0 { return }
+  let count = s.handles_with(pci_io, &found)
+  for k in 0..count {
+    let handle = load(ptr, found[0] + 8 * k)
+    let io = s.protocol_of(handle, pci_io, get_protocol)
+    if io == null { continue }
+    // The class lies in three bytes from 9 on: how it is programmed, the subclass and the class.
+    let class = stack([0u8, 0, 0, 0])
+    let status = read_configuration(
+      at = load(ptr, io + read_configuration_at),
+      io = io,
+      width = 0,
+      offset = 9,
+      count = 3,
+      to = address(class),
+    )
+    if status != 0 or class[2] != 12 or class[1] != 3 { continue }
+    let _ = connect_controller(
+      at = load(ptr, s.boot + connect_controller_at),
+      controller = handle,
+      driver = null,
+      remaining = null,
+      recursive = 1,
+    )
+  }
+  s.free(found[0])
+}
+
+// Opens the protocol [name] on [handle] as [how] says, and returns its interface or null. A driver says the
+// controller that it opens it for, which is the handle itself.
+positional fn protocol_of(s: &State, handle: ptr, name: [u8; 16], how: u32) -> ptr {
+  let found = stack([null])
+  let status = open_protocol(
+    at = load(ptr, s.boot + open_protocol_at),
+    handle = handle,
+    protocol = address(name),
+    interface = address(found),
+    agent = s.image,
+    controller = if how & by_driver != 0 then handle else null,
+    attributes = how,
+  )
+  return if status == 0 then found[0] else null
+}
+
+// Sends the request [kind] with [value] to the interface of [one], and moves [count] bytes at [data] as [direction]
+// says. Returns whether the device took it. The firmware fails a request that moved fewer bytes than were asked for
+// (EDK2 `MdeModulePkg/Bus/Usb/UsbBusDxe`, `UsbIoControlTransfer`), so [count] is what the device has, exactly.
+positional fn ask(one: &Opened, kind: u16, value: u16, direction: u32, data: ptr, count: u16, patience: u32) -> bool {
+  return one.request(kind, value, one.interface, direction, data, count, patience)
+}
+
+// The same, for the interface [index] or with 0 for the device.
+positional fn request(
+  one: &Opened,
+  kind: u16,
+  value: u16,
+  index: u16,
+  direction: u32,
+  data: ptr,
+  count: u16,
+  patience: u32,
+) -> bool {
+  // A request has who it is for, what it asks, a value, an index and the length (USB 2.0, section 9.3).
+  let request = stack([kind, value, index, count])
+  let result = stack([0u32])
+  let status = control_transfer(
+    at = load(ptr, one.io + control_transfer_at),
+    io = one.io,
+    request = address(request),
+    direction = direction,
+    timeout = patience,
+    data = data,
+    length = count,
+    status = address(result),
+  )
+  return status == 0 and result[0] == 0
+}
+
+// Notes that [handle] is not for us, until it is gone.
+positional fn refuse(s: &State, handle: ptr) {
+  if let free = first_position(for it in s.refused where it == null) { s.refused[free] = handle else { return } }
+}
+
+positional fn say(s: &State, what: [u8], family: GamepadModels.Family, behind: [u8]) {
+  let line = stack(Texts.Writer(to = &s.says[s.said_count..]))
+  line.write(what)
+  if family != .none { line.write(GamepadModels.name(family = family)) }
+  line.write(behind)
+  line.write("\n")
+  let text = line.written() else { return }
+  s.said_count = min(s.said_count + length(text), 512)
+}
+
+// Whether the descriptor of the reports of [one] has the collection in which [family] tells its controls, and
+// whether its reports begin with their number.
+positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
+  // How long the descriptor of the reports is stands in the last two bytes of the descriptor of HID (HID 1.11,
+  // section 6.2.1), which lies behind that of the interface in the descriptor of the configuration (section 7.1).
+  // That one says its whole length in its bytes 2 and 3 (USB 2.0, section 9.6.3), and each descriptor in it begins
+  // with its length and its kind, which is 4 for an interface, with its number behind.
+  let head = stack([u8; 16])
+  if get_descriptor(at = load(ptr, one.io + get_config_descriptor_at), io = one.io, to = address(head)) != 0 {
+    return false
+  }
+  let all = stack([u8; 4096])
+  let total = clamp(u16(head[2]) | (u16(head[3]) << 8), 9, 4096)
+  if not one.request(
+    get_descriptor_device,
+    descriptor_configuration << 8,
+    0,
+    data_in,
+    address(all),
+    total,
+    patience_opening,
+  ) {
+    return false
+  }
+  var count: u16 in 0..=4096 = 0
+  var at: u32 = 0
+  var is_ours = false
+  for turn in 0..512 {
+    let length = all[at] else { break }
+    let kind = all[at + 1] else { break }
+    if length < 2 or at + length > total { break }
+    if kind == descriptor_interface { is_ours = (all[at + 2] else 0) == one.interface }
+    if kind == descriptor_hid and is_ours and length >= 9 {
+      count = clamp(u16(all[at + 7]) | (u16(all[at + 8]) << 8), 0, 4096)
+      break
+    }
+    at = at + length
+  }
+  if count == 0
+      or not one.ask(get_descriptor_of, descriptor_report << 8, data_in, address(all), count, patience_opening) {
+    return false
+  }
+  let said = stack(Descriptors.Descriptor)
+  said.read(all[0..count])
+  one.is_numbered = said.is_numbered
+  for k in 0..said.count {
+    let one_of = said.collections[k]
+    if GamepadModels.is_told_in(family = family, page = one_of.page, usage = one_of.usage) { return true }
+  }
+  return false
+}
+
+// Looks at the interface [handle], which is new, and takes it if it is a keyboard, a mouse or a gamepad that is read
+// here.
+positional fn take(s: &State, handle: ptr, now: u64) {
+  let free: u32 in 0..most = first(for k in 0..most where s.opened[k].sort == .none) else { return }
+  let one = &s.opened[free]
+  Bytes.fill(to = address(one), value = 0, count = size(Opened))
+  one.io = s.protocol_of(handle, usb_io, get_protocol)
+  if one.io == null {
+    s.refuse(handle)
+    return
+  }
+  // Of the descriptor of the device the vendor and the product lie at 8 and 10 (USB 2.0, section 9.6.1), and of that
+  // of the interface its number at 2, its endpoints at 4, and its class, subclass and protocol from 5 on (section
+  // 9.6.5).
+  let whole = stack([u8; 32])
+  let part = stack([u8; 16])
+  let is_told = get_descriptor(at = load(ptr, one.io + get_device_descriptor_at), io = one.io, to = address(whole)) == 0
+      and get_descriptor(at = load(ptr, one.io + get_interface_descriptor_at), io = one.io, to = address(part)) == 0
+  let vendor = u16(whole[8]) | (u16(whole[9]) << 8)
+  let product = u16(whole[10]) | (u16(whole[11]) << 8)
+  let family = GamepadModels.of(vendor = vendor, product = product)
+  one.interface = part[2]
+  // Of an endpoint the address lies at 2, with the direction in its highest bit, and its kind at 3, which is 3 for
+  // one that is asked again and again (USB 2.0, section 9.6.6).
+  for k in 0..min(part[4], 16) {
+    let end = stack([u8; 16])
+    let status = get_endpoint_descriptor(
+      at = load(ptr, one.io + get_endpoint_descriptor_at),
+      io = one.io,
+      index = k,
+      to = address(end),
+    )
+    if status != 0 or end[3] & 3 != 3 { continue }
+    if end[2] & 0x80 != 0 {
+      if one.endpoint == 0 { one.endpoint = end[2] }
+    } else if one.endpoint_out == 0 {
+      one.endpoint_out = end[2]
+    }
+  }
+  var sort: Sort = .none
+  if is_told and part[5] == class_hid and one.endpoint != 0 {
+    if GamepadModels.is_read(family = family) {
+      // A controller has other interfaces too, for its sound or as a keyboard and a mouse. Those stay where they are.
+      if one.reads_as(family) { sort = .gamepad }
+    } else if part[6] == subclass_boot and part[7] == protocol_keyboard {
+      sort = .keyboard
+    } else if part[6] == subclass_boot and part[7] == protocol_mouse {
+      sort = .mouse
+    }
+  }
+  // From here on the firmware's own driver has it no more (UEFI §7.3.9).
+  if sort != .none { one.io = s.protocol_of(handle, usb_io, if s.is_bound then by_driver | exclusive else exclusive) }
+  if sort == .none or one.io == null {
+    s.refuse(handle)
+    return
+  }
+  one.handle = handle
+  one.sort = sort
+  if sort == .gamepad {
+    // Nothing here says the serial number of a device, so two of a kind are told apart by their turn.
+    let turn = stack([0u8])
+    for k in 0..most {
+      let other = &s.opened[k]
+      if k != free and other.sort == .gamepad and other.device.family == family { turn[0] = sat(turn[0] + 1) }
+    }
+    Drivers.begin(&one.device, vendor, product, false, .all, GamepadReports.number_of(vendor, product, turn))
+    s.say("a ", family, " is read by USB")
+  } else {
+    // The boot protocol is the 0 of `Set_Protocol`, and a keyboard that is idle for ever tells a key once, when it
+    // changes (HID 1.11, section 7.2.4 and 7.2.6).
+    let _ = one.ask(set_protocol, 0, no_data, null, 0, patience_opening)
+    let _ = one.ask(set_idle, 0, no_data, null, 0, patience_opening)
+    s.say(if sort == .keyboard then "a USB keyboard" else "a USB mouse", .none, " is read by its boot protocol")
+  }
+  // The firmware asks for a report every so many milliseconds, and its timer ticks no faster than that of EDK2 does.
+  let status = async_interrupt_transfer(
+    at = load(ptr, one.io + async_interrupt_transfer_at),
+    io = one.io,
+    endpoint = one.endpoint,
+    is_new = 1,
+    interval = 8,
+    length = report_bytes,
+    callback = s.callback,
+    context = address(one.ring),
+  )
+  one.listens = status == 0
+  if not one.listens {
+    s.leave(&one, true)
+    s.refuse(handle)
+  }
+}
+
+// Gives the interface of [one] back to the firmware, if it [is_there] still: no report is asked for any more, and
+// the firmware's own driver gets it again (UEFI §7.3.12).
+positional fn leave(s: &State, one: &Opened, is_there: bool) {
+  if one.listens and is_there {
+    let _ = async_interrupt_transfer(
+      at = load(ptr, one.io + async_interrupt_transfer_at),
+      io = one.io,
+      endpoint = one.endpoint,
+      is_new = 0,
+      interval = 0,
+      length = 0,
+      callback = null,
+      context = null,
+    )
+  }
+  let _ = close_protocol(
+    at = load(ptr, s.boot + close_protocol_at),
+    handle = one.handle,
+    protocol = address(usb_io),
+    agent = s.image,
+    controller = if s.is_bound then one.handle else null,
+  )
+  if is_there {
+    let _ = connect_controller(
+      at = load(ptr, s.boot + connect_controller_at),
+      controller = one.handle,
+      driver = null,
+      remaining = null,
+      recursive = 1,
+    )
+  }
+  one.listens = false
+  one.sort = .none
+}
+
+// Notes one thing that a keyboard or a mouse did. Returns `false` if there is no room.
+positional fn tell(s: &State, one: Told) -> bool {
+  s.told[s.told_count] = one else { return false }
+  s.told_count = min(s.told_count + 1, told_most)
+  return true
+}
+
+// Lets go of the device of [one]: its keys and buttons go up, a gamepad leaves its player and, if it [is_there],
+// hears how it was before. Then the firmware has it again.
+positional fn drop(s: &State, one: &Opened, ring: &Devices.Ring, time: u32, is_there: bool) {
+  let behind: [u8] = if is_there then " goes back to the firmware" else " is gone"
+  match one.sort {
+    keyboard {
+      s.say("a USB keyboard", .none, behind)
+      let changes = stack([BootReports.Change; BootReports.changes_most])
+      let count = BootReports.let_go(k = &one.keyboard, to = &changes)
+      for k in 0..count { let _ = s.tell(Told(code = changes[k].place, time = time)) }
+    }
+    mouse {
+      s.say("a USB mouse", .none, behind)
+      for bit in 0u16..3 {
+        if (one.buttons >> bit) & 1 != 0 { let _ = s.tell(Told(did = .button, code = bit + 1, time = time)) }
+      }
+    }
+    gamepad {
+      s.say("a ", one.device.family, behind)
+      let _ = Drivers.leave(&one.device, &ring, time)
+      if is_there {
+        let out = stack([u8; 128])
+        // The driver has begun anew with it, and what was taken from it has to be given back all the same.
+        one.device.step = 4
+        one.device.has_clock = true
+        for nth in 0u32..4 {
+          let want = Drivers.farewell(&one.device, nth, &out)
+          if want == .nothing { break }
+          one.send(want, out, 0)
+        }
+      }
+    }
+    none { }
+  }
+  s.leave(&one, is_there)
+}
+
+// Whether [handle] is one of the [count] handles at [all].
+positional fn is_among(all: ptr, count: u64 in 0..=4096, handle: ptr) -> bool {
+  return any(for i in 0..count { load(ptr, all + 8 * i) == handle })
+}
+
+// Asks the firmware which interfaces there are: one that is gone is let go, and one that is new is looked at.
+positional fn look(s: &State, ring: &Devices.Ring, now: u64, time: u32) {
+  let found = stack([null])
+  let count = s.handles_with(usb_io, &found)
+  let all = found[0]
+  for k in 0..most {
+    let one = &s.opened[k]
+    if one.sort == .none or is_among(all, count, one.handle) { continue }
+    s.drop(&one, &ring, time, false)
+  }
+  for k in 0..refused_most {
+    let was = s.refused[k]
+    if was != null and not is_among(all, count, was) { s.refused[k] = null }
+  }
+  for i in 0..count {
+    let handle = load(ptr, all + 8 * i)
+    if any(for k in 0..most { s.opened[k].sort != .none and s.opened[k].handle == handle })
+        or any(for it in s.refused { it == handle }) {
+      continue
+    }
+    s.take(handle, now)
+  }
+  s.free(all)
+}
+
+// When the counter of the processor said [counter], as a time of the stream: [time] is now, when it says [counts].
+positional fn time_of(s: &State, counter: u64, counts: u64, time: u32) -> u32 {
+  let age = wrap(counts - counter)
+  if age >= 1 << 40 { return time }
+  return wrap(time - u32(min(age * 1000 / s.counts_per_ms else 0, 1000000)))
+}
+
+/// Puts into the ring at [ring] what the gamepads did, notes in [State.told] what the keyboards and the mice did, and
+/// tells the gamepads what they are to do, by the requests at [requests] or null. Once a second it asks which devices
+/// there are.
+export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
+  if s.boot == null { return }
+  let to = &Devices.Ring(ring)
+  let time = to.time_at(now)
+  let counts = read_counter(at = s.counter)
+  let since = wrap(now - s.first_ns)
+  if s.counts_per_ms == 0 and since >= 100000000 and since < 1 << 40 {
+    s.counts_per_ms = (wrap(counts - s.first_counter) & 0xFFFFFFFFFFFF) * 1000000 / since
+  }
+  if now >= s.next_look {
+    s.next_look = wrap(now + look_interval)
+    s.look(&to, now, time)
+  }
+  for k in 0..most {
+    let one = &s.opened[k]
+    if one.sort == .none { continue }
+    // A transfer that failed is asked for no more: the device goes back to the firmware until it is plugged in anew.
+    if atomic_add(u64, address(one.ring.failed), 0) != 0 {
+      let handle = one.handle
+      s.drop(&one, &to, time, true)
+      s.refuse(handle)
+      continue
+    }
+    s.hear(&one, &to, now, time, counts)
+    if one.sort == .gamepad { one.answer(&to, requests, now, time) }
+  }
+}
+
+// Takes the reports that came from [one] since the last time.
+positional fn hear(s: &State, one: &Opened, ring: &Devices.Ring, now: u64, time: u32, counts: u64) {
+  let written = atomic_add(u64, address(one.ring.written), 0)
+  // More came than the ring holds: the oldest are lost.
+  if wrap(written - one.read) > reports_most { one.read = wrap(written - reports_most) }
+  for turn in 0..reports_most {
+    if one.read == written { break }
+    let from = &one.ring.reports[one.read % reports_most]
+    // A device without numbers gets a 0 in front, as elsewhere.
+    let bytes = stack([u8; 72])
+    let count = min(from.length, report_bytes)
+    for i in 0..count { bytes[1 + i] = from.bytes[i] }
+    let at = s.time_of(from.counter, counts, time)
+    let nth = one.read
+    one.read = wrap(one.read + 1)
+    // The firmware's timer may have written over it meanwhile.
+    if wrap(atomic_add(u64, address(one.ring.written), 0) - nth) > reports_most { continue }
+    match one.sort {
+      keyboard {
+        let changes = stack([BootReports.Change; BootReports.changes_most])
+        let some = BootReports.hear_keyboard(k = &one.keyboard, report = bytes[1..1 + count], to = &changes)
+        for k in 0..some {
+          let _ = s.tell(Told(code = changes[k].place, down = changes[k].down, time = at))
+        }
+      }
+      mouse {
+        let moved = BootReports.hear_mouse(report = bytes[1..1 + count]) else { continue }
+        if moved.x != 0 or moved.y != 0 { let _ = s.tell(Told(did = .moved, x = moved.x, y = moved.y, time = at)) }
+        for bit in 0u16..3 {
+          let down = (moved.buttons >> bit) & 1 != 0
+          if down == ((one.buttons >> bit) & 1 != 0) { continue }
+          let _ = s.tell(Told(did = .button, code = bit + 1, down = down, time = at))
+        }
+        one.buttons = moved.buttons
+      }
+      gamepad {
+        let report: [u8] = if one.is_numbered then bytes[1..1 + count] else bytes[0..1 + count]
+        Drivers.hear(&one.device, &ring, report, at, now)
+      }
+      none { }
+    }
+  }
+}
+
+// Has the gamepad of [one] do what a world says, and writes what its driver wants written.
+positional fn answer(one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
+  let d = &one.device
+  if d.has_left or d.is_lost or Drivers.is_silent(&d, now) {
+    if not Drivers.leave(&d, &ring, time) { return }
+  }
+  let haptics = stack(Haptics.Effects)
+  if requests != null and d.has_state {
+    if let player = InputRequests.haptics_of(
+      r = &InputRequests.Requests(requests),
+      device = d.teller.device,
+      now = now,
+      to = &haptics,
+    ) {
+      Drivers.set_haptics(&d, haptics, u8(player))
+    }
+  }
+  let out = stack([u8; 128])
+  for turn in 0..6 {
+    let want = Drivers.wants(&d, now, &out)
+    if want == .nothing { return }
+    one.send(want, out, now)
+  }
+}
+
+// Does what the driver of [one] wants: [out] begins with the number of the report, which is 0 for a device without
+// numbers and is not sent then.
+positional fn send(one: &Opened, want: GamepadReports.Want, out: [u8; 128], now: u64) {
+  let bytes = stack([u8; 128])
+  for i in 0..128 { bytes[i] = out[i] }
+  let skip: u16 = if one.is_numbered then 0 else 1
+  let data = address(bytes) + skip
+  let number: u16 = bytes[0]
+  match want {
+    nothing { }
+    ask(n) {
+      let count = u16(max(n, skip)) - skip
+      let got = one.ask(get_report, (report_feature << 8) | number, data_in, data, count, patience_playing)
+      Drivers.answer(&one.device, bytes[0..if got then n else 0], now)
+    }
+    set(n) {
+      let count = u16(max(n, skip)) - skip
+      let _ = one.ask(set_report, (report_feature << 8) | number, data_out, data, count, patience_playing)
+    }
+    write(n) {
+      let count = u16(max(n, skip)) - skip
+      // A device without an endpoint for what goes out takes it as a request (HID 1.11, section 7.2.2).
+      if one.endpoint_out == 0 {
+        let _ = one.ask(set_report, (report_out << 8) | number, data_out, data, count, patience_playing)
+        return
+      }
+      let length = stack([u64(count)])
+      let result = stack([0u32])
+      let _ = sync_interrupt_transfer(
+        at = load(ptr, one.io + sync_interrupt_transfer_at),
+        io = one.io,
+        endpoint = one.endpoint_out,
+        data = data,
+        length = address(length),
+        timeout = patience_playing,
+        status = address(result),
+      )
+    }
+  }
+}
+
+/// Gives every device back to the firmware, so that each is what it was before.
+export fn close(s: &State) {
+  if s.boot == null { return }
+  let nowhere = stack(Devices.Ring)
+  for k in 0..most { if s.opened[k].sort != .none { s.drop(&s.opened[k], &nowhere, 0, true) } }
+  if s.is_bound {
+    let _ = uninstall_protocol_interface(
+      at = load(ptr, s.boot + uninstall_protocol_interface_at),
+      handle = s.image,
+      protocol = address(driver_binding),
+      interface = address(s.binding),
+    )
+  }
+  s.is_bound = false
+  s.boot = null
+}

@@ -65,9 +65,9 @@ const all: [Row; System] = [
     "uefi",
     "uefi",
     ".efi",
-    "",
-    "",
-    "",
+    "Uefi",
+    "Uefi()",
+    "src/os/uefi/node.puck",
     "src/host/* !src/host/root.puck src/host/store src/host/uefi src/host/test-root",
     ""
   )
