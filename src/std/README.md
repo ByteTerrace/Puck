@@ -135,7 +135,8 @@ Which of two neighbours to take:
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck), and
-  [Sha1](hashing/sha1.puck) only for names that a protocol fixed long ago.
+  [Sha1](hashing/sha1.puck) only for names that a protocol fixed long ago. Its `Hasher` watches on demand for texts that
+  somebody [made to collide](hashing/sha1collisions.puck).
   For a test, [`SplitMix64.at`](procedural/splitmix64.puck) gives the numbers of its cases, a `SplitMix64.Stream` one
   after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
   [Multipliers](hashing/multipliers.puck) has the factors that several of these share.
@@ -255,8 +256,8 @@ Which of two neighbours to take:
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
-  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) has a
-  section of its own.
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
+  [GitHub](../github/README.md) have sections of their own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
   any kind, and refuses what two readers could understand in two ways. [JsonRpc](net/jsonrpc.puck) reads and writes the
@@ -276,7 +277,8 @@ Which of two neighbours to take:
   land from a slant without a vanishing point.
 - [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
-  for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
+  for whatever else reads zlib. [Inflates](pictures/inflates.puck) unpacks what anybody packed so, a stranger too, and
+  stays within the room that it gets. [Adler32](hashing/adler32.puck) is the checksum of both.
 - [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole

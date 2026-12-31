@@ -47,7 +47,6 @@ import Purposes
 import Reading
 import Recalling
 import Relied
-import ResultCaches
 import Said
 import Sha256
 import SourceFacts
@@ -106,6 +105,7 @@ export struct Unit {
   /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
   secret: &[bool] = []
   stamp: [u8] = ""        /// [Reading.Read.stamp].
+  whole: [u8] = ""        /// [Reading.Read.whole].
   names: [u8] = ""        /// What its names stand for, as [NameTable.write] says it, where [Program.skims] asks that,
   wrote: [u8] = ""        /// and what was written behind it for its types ([JsonCode]).
   // What was written behind the module so far: the functions, the types that they name, and the constants of those
@@ -117,6 +117,7 @@ export struct Unit {
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
   has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
+  wants: bool = false      // Whether its tests asked in this reading for something to be written behind it.
   /// Whether its reading belongs to another program ([lend]), which nobody here reads, checks or gives back.
   is_lent: bool = false
   tests_from: u32 = nowhere  // The first of its mistakes that was told since its tests are read, by its number.
@@ -162,13 +163,6 @@ export struct Program {
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
-  /// For who checks and builds nothing, the store of which modules have no function that the checks said something of,
-  /// one or none, and the digest of the compiler that this is known by. It has one short result for each module, where
-  /// [cache] has one for each function and all proofs. Said before [read].
-  vetted: &[ResultCaches.Cache] = []
-  compiler: [u8] = ""
-  /// The sources of the modules that were checked again and found to be other than [vetted] had them.
-  vetted_differ: Lists.List([u8])
   /// The lines with `=>` that commands before this one proved, one book or none. Said before they are decided.
   lines_known: &[CachedLines.Book] = []
   /// What is wrong, each with the lines of source that it is about ([Excerpts.show]).
@@ -179,7 +173,7 @@ export struct Program {
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List(Faulty)  /// The sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
-  wanting: Lists.List(u32)  // The units whose tests asked for something to be written.
+  again: bool              // Whether the tests of a module asked for something to be written ([Unit.wants]).
   unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
   /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
   /// mistakes.
@@ -582,11 +576,11 @@ export positional fn has_two(p: &Program, name: [u8]) -> bool {
   let t = &table(&p)[0] else { return false }
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
-    if t.run(one.name) != name { continue }
+    if t.run(one.name) != name or one.file == 0 { continue }
     let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
     for n in 0..k {
       let other = p.units.get(n) else { break }
-      if t.run(other.name) != name { continue }
+      if t.run(other.name) != name or other.file == 0 { continue }
       let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
       if before.tree.tokens.source != file.tree.tokens.source { return true }
     }
@@ -651,12 +645,12 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
         if (takes[k] else true) and not read_tests(&p, &names, k, crew, &by) { return false }
       }
     }
-    if p.wanting.count == 0 or round + 1 == most_again { break }
+    if not p.again or round + 1 == most_again { break }
     // What was told so far is of the plan, which stands. What is wrong in a module is told behind the last reading.
     takes = due(&p) else { return false }
     forget(&p, takes)
   }
-  if p.wanting.count != 0 {
+  if p.again {
     let so_often = p.room.decimal(most_again)
     complain(
       &p,
@@ -676,11 +670,16 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   }
   Traces.phase(crew.trace, "check")
   take_taught(&p)
+  // What is known of where views lie, which the checks of every module read.
+  let told_lies = lies_said(&p)
+  // Digested once, and each module's stamp takes the digest.
+  let lies: &[u8] = p.room.zeros(Sha256.digest_bytes)
+  if let out = &lies[0..Sha256.digest_bytes] { Sha256.hash(data = told_lies, out = out) }
   // The checks go the way of the reading, which worked out the summaries.
   let none = stack(Unjudged)
   p.unjudged = none
   for n in 0..p.order.count {
-    if not check(&p, p.order.get(n) else nowhere, crew, &by) {
+    if not check(&p, p.order.get(n) else nowhere, lies, crew, &by) {
       complain(&p, "puckc", "the system gives no memory for the checks")
       return false
     }
@@ -691,14 +690,38 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   return not p.room.short
 }
 
+// What is known of where views lie, said so that it is the same for any number of threads: a type has the number of
+// whoever entered it first, so it stands by its name, and the rows stand in the order of what they say.
+positional fn lies_said(p: &Program) -> [u8] {
+  let all = stack(Lists.List([u8]))
+  let t = &table(&p)[0] else { return "" }
+  for one in p.lies.rows.used() { p.room.push(&all, lie_said(&p, &t, &p.room, one)) }
+  let rows = &all.used()
+  p.room.sort(items = &rows, less = (a, b) { Views.is_less(a = a, b = b) })
+  let joined = stack(Lists.List(u8))
+  for one in rows {
+    p.room.push_number(&joined, length(one))
+    p.room.push(&joined, ' ')
+    p.room.push_all(&joined, one)
+  }
+  return joined.used()
+}
+
 // What [one] says, with the type by its digest, so that it is the same in every program. Its module and its name do not
 // say which one it is: `Rows(u8)` and `Rows(u32)` have both in common, and what is known of one does not hold for the
 // other.
 positional fn lie_said(p: &Program, t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
   let said = stack(Lists.List(u8))
-  room.push_all(&said, Recalling.type_digest(&t, &p.room, &p.digests, one.type))
+  room.push_all(&said, digest_of(&p, &t, one.type))
   push_lie(&room, &said, one)
   return said.used()
+}
+
+// The digest of [type], which stays in [Program.digests]. Who asks first opens their room, and that can be [lie_said] or
+// [take_taught]: what other modules taught is known before anything is said of what was learned here.
+positional fn digest_of(p: &Program, t: &Types.Table, type: u32) -> [u8] {
+  if not p.digests.room.is_open { p.digests.room.open(&p.room.from) }
+  return Recalling.type_digest(&t, &p.digests, type)
 }
 
 // What [lie_said] has behind the type. [lie_in] reads it again.
@@ -831,7 +854,7 @@ positional fn take_taught(p: &Program) {
   for type in 1..u32(min(t.rows.count, greatest(u32))) {
     let is = t.row(type).is
     if is.form != .record or homes.get(is.home) == none { continue }
-    let digest = p.room.copy(Recalling.type_digest(&t, &p.room, &p.digests, type))
+    let digest = p.room.copy(digest_of(&p, &t, type))
     let from = Views.partition_point(items = all, before = (it) { Views.is_less(a = it.said, b = digest) })
     for one in (all[from..] else []) {
       if not Texts.starts_with(text = one.said, front = digest) { break }
@@ -1348,13 +1371,13 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   // The stamps of all that it imports, which its own takes in. Many names stand for one module, whose stamp is taken in
   // once.
   let imported = stack(Lists.List(u8))
-  var stamps = keeps_results(&p)
+  let imported_whole = stack(Lists.List(u8))
   for n in 0..u32(min(length(job.needs), nowhere)) {
     let need = job.needs[n] else { break }
-    // One without a stamp says nothing of what changed in it, so who imports it has none either.
-    let other = if let one = p.units.get(need) then one.stamp else "none"
-    if other == "" { stamps = false }
+    let other = (p.units.get(need) else Unit()).stamp
     if n < job.relied or not contains(imported.used(), other) { reader.scratch.push_all(&imported, other) }
+    let whole = (p.units.get(need) else Unit()).whole
+    if not contains(imported_whole.used(), whole) { reader.scratch.push_all(&imported_whole, whole) }
   }
   // What is found of a module with a `migrate` hangs on the state before as well, so its stamp takes that in.
   let before = before_of(&p, unit.name)
@@ -1368,7 +1391,6 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   // The modules as this one sees them: by name all of them, and what was read of those that it names and theirs.
   let seen: &[Modules.Shown] = reader.room.zeros(p.units.count)
   if length(seen) < p.units.count { return false }
-  let texts: &[Recalling.Text] = reader.scratch.zeros(if stamps then p.units.count else 0)
   for j in 0..p.units.count {
     // By reference: a thread that reads this unit writes other fields of it.
     let one = &p.units.used()[j] else { break }
@@ -1376,10 +1398,6 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     var shown = Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface)
     if is_seen { if let had = p.shown.get(j) { shown = had } }
     seen[j] = shown else { break }
-    // One that this module sees was read before it, so nobody gives it another tree now.
-    if is_seen and j != k and length(texts) != 0 and one.file != 0 {
-      texts[j] = Recalling.Text(tree = tree_of(one), node = one.node) else { break }
-    }
   }
   // And what those that it sees learned of where views lie.
   let lies = stack(Lists.List(Summaries.Lies))
@@ -1400,8 +1418,6 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     view_from_pointer(&[Arenas.Arena], place, 1)[0].count_as(u32(Purposes.Purpose.checked))
     let to = &view_from_pointer(&[Reading.Read], place + read_at, 1)[0]
     let own = &tree_of(unit)[0]
-    // It can have another tree by now, with what was written behind it.
-    if let text = &texts[k] { text = Recalling.Text(tree = tree_of(unit), node = unit.node) }
     let book = stack(Said.Book)
     book.source = own.tokens.source
     // The module sees itself among the others, with what it has so far.
@@ -1428,11 +1444,9 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
         beside = beside.used(),
         lies = lies.used(),
         cache = p.cache,
-        stamps = stamps,
-        compiler = compiler_of(&p),
         turn = Recalling.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1)),
         imported = imported.used(),
-        texts = texts,
+        imported_whole = imported_whole.used(),
         before = before,
         digits = reader.digits,
       ),
@@ -1451,6 +1465,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     }
     unit.read = u64(place + read_at)
     unit.stamp = to.stamp
+    unit.whole = to.whole
     unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
@@ -1514,7 +1529,7 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   return true
 }
 
-// By unit whether it has to be read again for what is written behind those of [Program.wanting]: these, and all that
+// By unit whether it has to be read again for what is written behind those that want it ([Unit.wants]): these, and all that
 // lead to one, by what they name or by what only their tests do. They hold places in a reading that goes, and their
 // tests stand in one with them. No other one saw anything of these. `none` says that there was no memory.
 positional fn due(p: &Program) -> [bool]? {
@@ -1526,7 +1541,7 @@ positional fn due(p: &Program) -> [bool]? {
   let leads = stack(Graphs.Graph)
   let marks: &[bool] = p.room.zeros(p.units.count)
   if p.room.short or not leads.build(edges = ways.used(), count = p.units.count, from = &p.room.from) { return none }
-  for k in p.wanting.used() { marks[k] = true else { continue } }
+  for k in 0..p.units.count { marks[k] = (p.units.get(k) else Unit()).wants else { break } }
   if not leads.mark_reachable(marks = marks, from = &p.room.from) { return none }
   return marks
 }
@@ -1538,11 +1553,13 @@ positional fn forget(p: &Program, takes: [bool]) {
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
     let is_due = takes[k] else true
+    unit.wants = false
     if unit.is_lent or not is_due { continue }
     if unit.read != 0 { unit.told = [] }
     drop_read(unit.read)
     unit.read = 0
     unit.stamp = ""
+    unit.whole = ""
     unit.secret = []
     if let own = &p.shown.used()[k] { own.module = [] }
     // One that names itself, or of which nobody has the file, has no job and stays unread.
@@ -1553,7 +1570,7 @@ positional fn forget(p: &Program, takes: [bool]) {
   p.done = p.lent
   let none = stack(Summaries.Shapes)
   p.lies = none
-  p.wanting.truncate(0)
+  p.again = false
 }
 
 // Has [own] show the module of [to].
@@ -1613,7 +1630,8 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {
     if not written(&p, k, &to) { return false }
-    p.room.push(&p.wanting, k)
+    if let unit = &p.units.used()[k] { unit.wants = true }
+    p.again = true
   } else if p.skims {
     let lines = stack(Lists.List(u8))
     let first = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
@@ -1640,67 +1658,8 @@ positional fn sorts_tests(unit: &Unit, c: &Writing.Writer, tree: &Grammar.Tree, 
       })
 }
 
-// Whether results are kept by the stamps of modules, and whose they are.
-positional fn keeps_results(p: &Program) -> bool {
-  return any(for one in p.cache { one.is_open }) or any(for one in p.vetted { one.is_open })
-}
-
-positional fn compiler_of(p: &Program) -> [u8] { return if let store = &p.cache[0] then store.compiler else p.compiler }
-
-// Whether each module is checked all the same and held against what [Program.vetted] has.
-positional fn rechecks(p: &Program) -> bool { return any(for one in p.vetted { one.verifies }) }
-
-// The key of a module by [keys], those of all its functions, of which one without a key counts as that: it is checked
-// each time.
-positional fn vetted_key(p: &Program, c: &Writing.Writer, keys: [[u8]]) -> [u8] {
-  if length(p.vetted) == 0 { return "" }
-  let all = stack(Lists.List(u8))
-  p.room.push_all(&all, "vetted")
-  for one in keys {
-    p.room.push_number(&all, length(one))
-    p.room.push(&all, ' ')
-    p.room.push_all(&all, one)
-  }
-  return Recalling.hashed(&c, all.used())
-}
-
-// What [Program.vetted] has under [key] for a module of [count] functions: their number, and for each a bit that says
-// whether it has a secret. Nothing if there is none.
-positional fn vetted_of(p: &Program, key: [u8], count: u32) -> [u32] {
-  let store = &p.vetted[0] else { return [] }
-  let had = store.find(key) else { return [] }
-  // One of another length cannot come of these functions, but for a fault that is made on purpose.
-  return if length(had) == length_of_marks(count) and (store.verifies or (had[0] else 0) == count) then had else []
-}
-
-positional fn length_of_marks(count: u32) -> u64 { return u64(count) / bits(u32) + 2 }
-
-positional fn is_marked(marks: [u32], n: u32) -> bool {
-  return ((marks[u64(n) / bits(u32) + 1] else 0) >> (n % bits(u32))) & 1 != 0
-}
-
-// Keeps under [key] which functions have a secret ([secret]), if the checks said nothing of any that has one of [keys].
-// [had] is what was there. Returns `false` if that is not the same.
-positional fn keep_vetted(p: &Program, key: [u8], had: [u32], secret: [bool], keys: [[u8]], is_silent: bool) -> bool {
-  let store = &p.vetted[0] else { return true }
-  if key == "" { return true }
-  let count = u32(min(length(secret), Vetting.most))
-  let marks: &[u32] = p.room.zeros(length_of_marks(count))
-  marks[0] = count else { return true }
-  for n in 0..count {
-    if not (secret[n] else false) or length(keys[n] else "") == 0 { continue }
-    let at = u64(n) / bits(u32) + 1
-    marks[at] = (marks[at] else 0) | (u32(1) << (n % bits(u32))) else { return true }
-  }
-  if p.room.short { return true }
-  let is_same = length(had) == 0 or (is_silent and had == marks)
-  if not is_same { store.drop(key) }
-  if is_silent { store.put(key, marks) }
-  return is_same
-}
-
 // Checks the functions of the unit [k] of which no earlier build has the result, and keeps what is new and silent.
-positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
+positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages.System) -> bool {
   let unit = &p.units.used()[k] else { return true }
   let to = &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0]
   let c = &to.writer
@@ -1711,26 +1670,26 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
     return true
   }
   unit.secret = p.room.zeros(count)
-  // What an earlier build found hangs on the stamp of the module, and on where views lie, which the digests of the
-  // types have below.
+  // What an earlier build found hangs on the stamp of the module and on where views lie.
   var of: [u8] = ""
   if length(unit.stamp) != 0 {
     let all = stack(Lists.List(u8))
     p.room.push_all(&all, unit.stamp)
+    p.room.push_all(&all, lies)
     // And on how hard it was looked at.
     for at in 0..Effort.marked { p.room.push_number(&all, u64(Effort.mark(p.effort, at))) }
     of = Recalling.hashed(&c, all.used())
   }
   let todo = stack(Lists.List(u32))
   let keys = stack(Lists.List([u8]))
-  let all_keys = stack(Lists.List([u8]))
-  var is_silent = true
   let made = stack(Recalling.Keys)
-  made.read.lies = p.lies.rows.used()
-  made.read.first_lies = p.lies.heads.used()
+  let has_keys = length(of) != 0 and made.begin(&by)
+  if not has_keys { of = "" }
   for n in 0..count {
-    let key: [u8] = if length(of) == 0 then "" else Recalling.key(&c, &made, "check", of, n)
-    p.room.push(&all_keys, key)
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and no key has a
+    // body of another function. So such a function is checked each time.
+    let is_kept = length(of) != 0 and length(p.cache) != 0 and not Recalling.can_join(&c, n)
+    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n) else ""
     if let store = &p.cache[0] {
       let begun = Traces.begin(crew.trace)
       let had = if length(key) == 0 or store.verifies then "" else store.find(key)
@@ -1748,26 +1707,7 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
     p.room.push(&todo, n)
     p.room.push(&keys, key)
   }
-  let module_key = if length(of) == 0 then "" else vetted_key(&p, &c, all_keys.used())
-  let vetted = vetted_of(&p, module_key, count)
-  if length(vetted) != 0 and not rechecks(&p) {
-    // What has no key was not kept with the others.
-    todo.truncate(0)
-    keys.truncate(0)
-    for n in 0..count {
-      if length(all_keys.get(n) else "") == 0 {
-        p.room.push(&todo, n)
-        p.room.push(&keys, "")
-      } else {
-        unit.secret[n] = is_marked(vetted, n) else { break }
-      }
-    }
-    Traces.end(
-      crew.trace,
-      Traces.begin(crew.trace),
-      Traces.Piece(stage = .check, name = name_of(&p, k), is_kept = true),
-    )
-  }
+  if has_keys { made.end() }
   let asked = stack(Vetting.Asked(
     effort = p.effort,
     types = p.types,
@@ -1792,12 +1732,6 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
       if length(key) != 0 and length(one.mistakes) == 0 {
         if let store = &p.cache[0] { store.put(key, if one.is_secret then "\u{1}" else "\u{2}") }
       }
-      if length(key) != 0 and length(one.mistakes) != 0 { is_silent = false }
-    }
-    if length(vetted) == 0 or rechecks(&p) {
-      if not keep_vetted(&p, module_key, vetted, unit.secret, all_keys.used(), is_silent) {
-        p.room.push(&p.vetted_differ, unit.path)
-      }
     }
   }
   for n in 0..length(hands) {
@@ -1809,7 +1743,7 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
 
 // Holds each function of the module [k] to the rules for lifetimes and secrets, on the cores of [crew], notes which of
 // them have a secret in their code, and tells all that was found of it.
-positional fn check(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
+positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages.System) -> bool {
   let unit = &p.units.used()[k] else { return true }
   if unit.read == 0 or unit.is_lent { return true }
   let tree = &tree_of(unit)[0]
@@ -1821,7 +1755,7 @@ positional fn check(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) ->
   if unit.is_asked and not p.skims and not m.is_broken and m.stops == 0 {
     // Ahead of the checks, since a mistake that these find in this module is not one that hid anything from them.
     notes_unjudged(&p, k, &m)
-    is_whole = vets(&p, k, crew, &by)
+    is_whole = vets(&p, k, lies, crew, &by)
   }
   let book = &c.s.book
   for nth in 0..book.mistakes.count {
@@ -2183,6 +2117,7 @@ export positional fn bare(p: &Program, keeps_sources: bool) {
     // These showed what was kept of the module and by its thread.
     if let unit = &p.units.used()[k] {
       unit.stamp = ""
+      unit.whole = ""
       unit.told = []
     }
   }

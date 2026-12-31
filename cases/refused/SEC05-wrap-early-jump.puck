@@ -1,0 +1,39 @@
+module WrapEarlyJump
+
+export struct Wrap { v: [T] } where T in any
+
+// Constant-time tag comparison using `secret` types — does `Loops.leave` rewrite it to an early-exit jump?
+// says SEC05 no edit, SEC05 no edit
+export fn same_u64(a: &Wrap(secret u64), b: &Wrap(secret u64)) -> bool {
+  let n = min(length(a.v), length(b.v))
+  var ok = true
+  for i in 0..n {
+    let x = a.v[i]
+    let y = b.v[i]
+    ok = ok and (x == y)
+  }
+  return reveal(ok)
+}
+
+// Constant-time secret choice `if c then a else b` — does `Regions.choose` turn it into a jump?
+// says SEC05 no edit
+export fn pick_u64(w: &Wrap(secret u64), a: u64, b: u64) -> u64 {
+  let k = w.v[0] else { return 0 }
+  let r = if (k & 1) == 0 then wrap(a * 3 + 7) else wrap(b * 5 + 11)
+  return reveal(r)
+}
+
+export fn check_tags(a: [secret u64], b: [secret u64]) -> bool {
+  // says SEC05 no edit
+  let wa = stack(Wrap(secret u64))
+  // says SEC05 no edit
+  let wb = stack(Wrap(secret u64))
+  wa.v = a
+  wb.v = b
+  return same_u64(a = &wa, b = &wb)
+}
+
+// Run TwoRuns on check_tags!
+property(a: [secret u64; 8], b: [secret u64; 8]) {
+  check_tags(a = a, b = b) == reveal(a == b)
+}

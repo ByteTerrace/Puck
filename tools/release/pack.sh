@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run in a fresh checkout after building editors/vscode/puck.vsix and out/tools/puckc-release.
 set -euo pipefail
-landing=${1:?expected a landing number}
-[[ $landing =~ ^[1-9][0-9]{0,8}$ ]]
+landing=${1:?expected the version of a landing}
+number="(0|[1-9][0-9]{0,8})"
+[[ $landing =~ ^$number\.$number\.$number$ ]]
 mkdir out/tree out/release
 mkdir out/tree/{all,download,linux-x64,win-x64}
 # ask and page follow src/node to the whole engine, and the program of the compiler names trials: all of tests goes along.

@@ -43,9 +43,11 @@ import Crews
 import Files
 import Lists
 import Looks
+import Os
 import Said
 import Shell
 import Texts
+import Timers
 
 // More questions than a check of these programs asks. Who comes to it has a check that never gets to its end.
 const most_looks: u32 = 10000
@@ -437,7 +439,7 @@ positional fn holds_sources(
     Looks.add(&held, one.text, file, true)
   }
   let watch = stack(Crews.Watch())
-  let begun = Shell.now()
+  let begun = Os.timer()
   let came = Looks.hold(&held, Commands.deep_crew(&m), store, &watch)
   Shell.say(m.room.joined(["the check of all ", m.room.decimal(files.count), " files: ", took(&m, begun), "\n"]))
   return hold(&m, came == .whole, ["the program: ", Looks.unplaced(&held)])
@@ -486,7 +488,7 @@ positional fn times_look(
 ) -> bool {
   let one = &shelf(&m)[0] else { return true }
   let watch = stack(Crews.Watch())
-  let since = Shell.now()
+  let since = Os.timer()
   let seen = Looks.look(&one, &held, path, file, Commands.deep_crew(&m), store, &watch)
   Shell.say(m.room.joined([label, took(&m, since)]))
   let said = told_before(&m, &one, path, at, more)
@@ -501,8 +503,8 @@ positional fn times_look(
 }
 
 // The time since [begun] in milliseconds.
-positional fn took(m: &Shell.Shell, begun: u64) -> [u8] {
-  return m.room.joined([m.room.decimal(sat(Shell.now() - begun) / 1000000), " ms"])
+positional fn took(m: &Shell.Shell, begun: Timers.Reading) -> [u8] {
+  return m.room.joined([m.room.decimal(Os.timer().since(begun).whole_milliseconds()), " ms"])
 }
 
 // Asks what names and expressions of a program without a mistake are.

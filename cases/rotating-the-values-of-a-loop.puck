@@ -1,0 +1,52 @@
+module Rotation
+positional discrete fn touch(a: u32, b: u32) -> u32 { return a ^ b }
+
+// A turn overwrites every word but the last before it is read. Saving them grows the list of copies.
+positional discrete fn rotated(
+  turns: u32 in 1..=30,
+  a: u32,
+  b: u32,
+  c: u32,
+  d: u32,
+  e: u32,
+  f: u32,
+  g: u32,
+  h: u32,
+) -> u32 {
+  var aa = a
+  var bb = b
+  var cc = c
+  var dd = d
+  var ee = e
+  var ff = f
+  var gg = g
+  var hh = h
+  var total: u32 = 0
+  for _ in 0..turns {
+    // Making a separate entry for each lane grows the code after the loop's first copies.
+    let v: u32x4 = (aa, bb, cc, dd)
+    let w = v ^ (101u32, 102, 103, 104)
+    let z = w ^ v ^ w ^ v ^ w ^ v ^ w ^ v ^ w ^ v ^ w ^ v
+    total = touch(aa, bb) ^ z.x ^ 101
+    let was_a = aa
+    let was_b = bb
+    let was_c = cc
+    let was_d = dd
+    let was_e = ee
+    let was_f = ff
+    let was_g = gg
+    let was_h = hh
+    aa = was_h
+    bb = was_a
+    cc = was_b
+    dd = was_c
+    ee = was_d
+    ff = was_e
+    gg = was_f
+    hh = was_g
+  }
+  return total ^ hh
+}
+
+// After three turns the last word is 14. The last call takes 16 and 17, and the xor of six equal pairs is zero.
+example { rotated(3, 10, 11, 12, 13, 14, 15, 16, 17) == 106 }

@@ -13,6 +13,7 @@ import Base64
 import Checkouts
 import Consoles
 import Consoling
+import Durations
 import InputLines
 import Json
 import JsonSupplies
@@ -27,17 +28,19 @@ import Os
 import Paths
 import Shell
 import Texts
+import Timers
 import Views
 
-const second: u64 = 1000000000
+// How long a wait for the input or for a run lasts before this looks again.
+const each_look: Durations.Duration = Durations.milliseconds(100)
 // How long a message may be, and how many calls can wait at once.
 const message_most: u32 = 1 << 20
 const calls_most: u32 = 32
 const runs_most: u32 = 8
 // How often a call that waits tells its client so.
-const each_sign: u64 = 5 * second
+const each_sign: Durations.Duration = Durations.seconds(5)
 // How long the worlds of a run have to save and end before it is ended.
-const end_patience: u64 = 15 * second
+const end_patience: Durations.Duration = Durations.seconds(15)
 
 // A run that this session started: `puckc run`, on a thread that waits for it.
 struct Run {
@@ -58,8 +61,8 @@ struct Run {
   root: [u8] = ""
   place: ptr = null                    // The [Consoling.Place], once somebody asks.
   speaks: u32 = 0                      // The version of its console if that is another one, or 0. Then nobody can ask it.
-  began: u64 = 0
-  asked_to_end: u64 = 0                // When somebody wanted its end, or 0.
+  began: Timers.Reading = Timers.Reading(nanoseconds = 0)
+  asked_to_end: Timers.Reading? = none  // When somebody wanted its end.
 }
 
 // A call that has no answer yet.
@@ -76,9 +79,9 @@ struct Call {
   // The number of the run that it is about, or for a start, a stop or a command its place here.
   run: u32 = 0
   tells_run: bool = false              // Whether the answer says which run that was, since nobody named one.
-  began: u64 = 0
-  until: u64 = 0
-  told: u64 = 0                        // When the client last heard of it.
+  began: Timers.Reading = Timers.Reading(nanoseconds = 0)
+  until: Timers.Reading = Timers.Reading(nanoseconds = 0)    // When it is answered as pending at the latest.
+  told: Timers.Reading = Timers.Reading(nanoseconds = 0)     // When the client last heard of it.
 }
 
 struct Work {
@@ -114,7 +117,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let own = m.room.hex(w.session)
   w.folder = m.room.joined([home, "/out/mcp/", (own[0..8] else "")])
   clean(&m, m.room.joined([home, "/out/mcp"]))
-  Shell.make_folders(m.room.joined([w.folder, "/"]))
+  let _ = m.mark_made(w.folder)
   w.lock = Os.lock_file(path = address(m.room.joined([w.folder, "/lock\0"])))
   w.program = m.room.joined([m.own_path(), "\0"])
   w.written = Os.marked(path = address(w.program)) else 0
@@ -141,7 +144,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     }
     let waits = look_after(&m, &w)
     m.arena.reset(mark)
-    if not waits { Letters.wait(&w.lines.box, second / 10) }
+    if not waits { Letters.wait(&w.lines.box, each_look.nanoseconds) }
   }
   end_all(&m, &w)
   return 0
@@ -254,7 +257,7 @@ positional fn do_command(m: &Shell.Shell, w: &Work, of: Mcp.Message, tool: Mcp.T
 
 positional fn look_at_command(m: &Shell.Shell, w: &Work, c: &Call) {
   let one = &w.commands.all[c.run % McpCommands.most_commands]
-  if not McpCommands.is_over(&one) and Os.now_ns() < c.until { return }
+  if not McpCommands.is_over(&one) and Os.timer().is_before(c.until) { return }
   let told = McpCommands.told(&one, &m)
   tell(&m, message_of(&c), told.value, told.is_error)
   c = Call()
@@ -293,11 +296,11 @@ positional fn keep(w: &Work, of: Mcp.Message, waits: Waits, tool: Mcp.Tool) -> u
     Views.copy(to = c.token[0..length(of.progress)], from = of.progress)
   }
   c.is_modern = of.is_modern
-  c.began = Os.now_ns()
+  c.began = Os.timer()
   c.told = c.began
   let own = Mcp.window_of(w.client[0..w.client_bytes], w.seconds)
   // No client waits for a day.
-  c.until = sat(c.began + min(Mcp.number_given(of, "wait_ms") else own, own, 86400000) * 1000000)
+  c.until = c.began.plus(Durations.milliseconds(min(Mcp.number_given(of, "wait_ms") else own, own, 86400000)))
   return at
 }
 
@@ -407,7 +410,7 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
   for k in 0..runs_most {
     let one = &w.runs[k]
     if not one.is_there or one.number != 0 { continue }
-    let age = sat(Os.now_ns() - one.began) / second
+    let age = Os.timer().since(one.began).whole_seconds()
     m.room.push(&starting, Consoling.Before(operation = m.room.hex(one.id), is_over = false, seconds = age))
   }
   let all = All(runs = runs.used(), starting = starting.used(), commands = McpCommands.open(&w.commands, &m))
@@ -495,8 +498,8 @@ positional fn ask(m: &Shell.Shell, w: &Work, of: Mcp.Message, tool: Mcp.Tool, li
     answer(&m, &c, made)
   } else {
     // Most are over within a tick or two.
-    let now = if c.until <= Os.now_ns() then made else Consoling.ask(&m, &p, c.operation, 20)
-    if now.status != .pending or c.until <= Os.now_ns() { answer(&m, &c, now) }
+    let now = if not Os.timer().is_before(c.until) then made else Consoling.ask(&m, &p, c.operation, 20)
+    if now.status != .pending or not Os.timer().is_before(c.until) { answer(&m, &c, now) }
   }
   close_place(run)
 }
@@ -515,7 +518,7 @@ positional fn answer(m: &Shell.Shell, c: &Call, of: Consoling.Answer) {
   let all = stack(Answered(operation = of.operation, status = of.status, why = of.why, lines = of.lines))
   if c.tells_run { all.run = c.run }
   if of.status == .pending {
-    all.seconds = sat(Os.now_ns() - c.began) / second
+    all.seconds = Os.timer().since(c.began).whole_seconds()
     all.next = "call `wait` with this operation; do not send the lines again"
   }
   let value = JsonSupplies.text_of(value = all, indent = 0, more = &m.room) else "{}"
@@ -724,7 +727,7 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   r = Run()
   sat(w.count += 1)
   r.nth = w.count
-  r.began = Os.now_ns()
+  r.began = Os.timer()
   if not Consoling.new_id(&r.id) {
     refuse(&m, of, no_chance)
     return
@@ -739,6 +742,7 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   r.bond_kept = bond.kept
   let out = m.room.joined([w.folder, "/", m.room.decimal(r.nth)])
   let words = words_for(&m, of, paths.used(), out, bond.given)
+  let _ = m.mark_made(out)
   let log = m.room.joined([out, ".txt"])
   let texts = view_from_pointer(&[u8], at, if at == null then 0 else 65536)
   let room = stack(Texts.Writer(to = texts))
@@ -816,8 +820,8 @@ positional fn stop(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
 
 // Has the worlds of [r] save and end. [is_over] says once they have.
 positional fn end_run(r: &Run) {
-  if r.asked_to_end != 0 { return }
-  r.asked_to_end = Os.now_ns()
+  if r.asked_to_end != none { return }
+  r.asked_to_end = Os.timer()
   Os.close(file = r.bond_kept)
   r.bond_kept = 0
 }
@@ -838,20 +842,22 @@ positional fn forget(m: &Shell.Shell, r: &Run) {
 
 // Answers those whose time has come. Returns whether it waited for a node meanwhile.
 positional fn look_after(m: &Shell.Shell, w: &Work) -> bool {
-  let now = Os.now_ns()
+  let now = Os.timer()
   let count = count(for k in 0..calls_most where w.calls[k].waits == .operation)
   for k in 0..runs_most {
     let r = &w.runs[k]
-    if r.is_there and r.asked_to_end != 0 and not is_over(&r) and now - min(r.asked_to_end, now) > end_patience {
-      Os.end_started(started = address(r.process))
+    if let asked = r.asked_to_end {
+      if r.is_there and not is_over(&r) and end_patience.is_shorter(now.since(asked)) {
+        Os.end_started(started = address(r.process))
+      }
     }
   }
   for k in 0..calls_most {
     let c = &w.calls[k]
     if c.waits == .nothing { continue }
-    if c.token_bytes != 0 and sat(now - c.told) >= each_sign {
+    if c.token_bytes != 0 and not now.since(c.told).is_shorter(each_sign) {
       c.told = now
-      let age = sat(now - c.began) / second
+      let age = now.since(c.began).whole_seconds()
       send(
         &m,
         Mcp.progress(&m.room, c.token[0..c.token_bytes], age, if c.waits == .start then "starting" else "waiting"),
@@ -885,7 +891,7 @@ positional fn look_at(m: &Shell.Shell, w: &Work, c: &Call, milliseconds: u32 in 
   let p = &view_from_pointer(&[Consoling.Place], run.at, 1)[0]
   let now = Consoling.ask(&m, &p, c.operation, milliseconds)
   close_place(run)
-  if now.status != .pending or Os.now_ns() >= c.until { answer(&m, &c, now) }
+  if now.status != .pending or not Os.timer().is_before(c.until) { answer(&m, &c, now) }
 }
 
 positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
@@ -927,10 +933,10 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
     all.status = .refused
     all.why = Nodes.why_not(&m.room, r.speaks)
     end_run(&r)
-  } else if Os.now_ns() < c.until {
+  } else if Os.timer().is_before(c.until) {
     return
   } else {
-    all.seconds = sat(Os.now_ns() - r.began) / second
+    all.seconds = Os.timer().since(r.began).whole_seconds()
     all.next = "call `wait` with this operation; do not start it again"
   }
   let value = JsonSupplies.text_of(value = all, indent = 0, more = &m.room) else "{}"
@@ -945,7 +951,7 @@ positional fn look_at_stop(m: &Shell.Shell, w: &Work, c: &Call) {
   let r = &w.runs[c.run % runs_most]
   let all = stack(Stopped(run = r.number, status = .completed))
   if r.is_there and not is_over(&r) {
-    if Os.now_ns() < c.until { return }
+    if Os.timer().is_before(c.until) { return }
     all.status = .pending
     all.next = "the worlds save and end; `worlds` no longer lists them then"
   } else if r.is_there {
@@ -959,15 +965,15 @@ positional fn look_at_stop(m: &Shell.Shell, w: &Work, c: &Call) {
 // ---- The end
 
 // Waits for the end of [r], but not after the clock has [until].
-positional fn wait_until(r: &Run, until: u64) {
-  while not is_over(&r) and Os.now_ns() < until unbounded {
-    let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = second / 10)
+positional fn wait_until(r: &Run, until: Timers.Reading) {
+  while not is_over(&r) and Os.timer().is_before(until) unbounded {
+    let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = each_look.nanoseconds)
   }
 }
 
 positional fn end_all(m: &Shell.Shell, w: &Work) {
   for k in 0..runs_most { if w.runs[k].is_there { end_run(&w.runs[k]) } }
-  let until = sat(Os.now_ns() + end_patience)
+  let until = Os.timer().plus(end_patience)
   McpCommands.end_all(&w.commands, until)
   for k in 0..runs_most {
     let r = &w.runs[k]
@@ -976,7 +982,7 @@ positional fn end_all(m: &Shell.Shell, w: &Work) {
     if not is_over(&r) {
       // The thread that starts it ends it if there is no process yet, so this program must not be gone before that.
       Os.end_started(started = address(r.process))
-      wait_until(&r, sat(Os.now_ns() + end_patience))
+      wait_until(&r, Os.timer().plus(end_patience))
     }
     if is_over(&r) { forget(&m, &r) }
   }

@@ -93,10 +93,12 @@ struct Task { work: ptr start: ptr code: u32 is_done: u32 }
 
 fn run_task(given: ptr) -> u32 {
   let t = &Task(given)
-  t.code = body(at = t.work, start = t.start)
+  let code = body(at = t.work, start = t.start)
+  t.code = code
   store_release(u32, address(t.is_done), 1)
   Threads.wake(at = address(t.is_done), count = 1)
-  return 0
+  // Windows gives a program the code of the thread that ends last, and either can be that.
+  return code
 }
 
 /// Runs the function at [work], an `fn(start: ptr) -> u32`, on a thread with a stack of [stack] bytes, and returns its

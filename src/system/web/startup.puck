@@ -31,6 +31,7 @@ const holds: Services.Startup = Services.Startup(
   pause = pause,
   now = now,
   unix_nanoseconds = unix_nanoseconds,
+  minutes_ahead = minutes_ahead,
 )
 
 export fn rules() -> Paths.Rules { return .linux }
@@ -132,3 +133,5 @@ export fn open_memory(start: ptr, to: &Pages.System) {
   to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
   to.flat = true
 }
+
+export fn minutes_ahead(seconds: i64) -> i32 { return 0 }

@@ -51,14 +51,15 @@ is verified by its name before it is mapped.
 ### The compiler list
 
 [`puckc-release.txt`](../tools/release/compilerreleases.puck) uses the text, number, channel, SHA-256 and ordering
-rules above. Its own title keeps an installer from reading a game manifest. The sequence is the landing number.
+rules above. Its own title keeps an installer from reading a game manifest. The version is that of the landing: three numbers with
+dots between them, such as `0.0.1`, in the order of their first difference, and never `0.0.0`.
 The owner can skip landings, so there is no parent chain. Files replace plans, code tables and objects because
 the installer needs exact paths and bytes. The machine names include the architecture.
 
 ```
 puckc-release 1
 channel <name>
-sequence <n>
+version <v>
 file <group> <path> <hash> <size>
 signer <hash>
 signature ecdsa-p384-sha384 <192 hex>
@@ -69,7 +70,7 @@ Repeat `file` in strictly increasing byte order of (group, path). All four group
 | Group | Files |
 |---|---|
 | `all` | Shared installed files, including the standard library. The first component cannot be `puckc` or `puckc.exe` in any ASCII case. |
-| `download` | Exactly `puck.vsix`, `puckc-<n>-linux-x64.tar`, `puckc-<n>-win-x64.tar`, in that order. |
+| `download` | Exactly `puck.vsix`, `puckc-<v>-linux-x64.tar`, `puckc-<v>-win-x64.tar`, in that order. |
 | `linux-x64` | Only `puckc`. |
 | `win-x64` | Only `puckc.exe`. |
 

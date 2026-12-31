@@ -1,0 +1,358 @@
+/// Talks with a server for repositories over HTTPS: what references it has, and the objects that they lead to, in
+/// version 2 of the protocol (`gitprotocol-v2`, `gitprotocol-http`). A server that speaks only the older ones is
+/// refused. Only for a push ([open_for_push]) Git has nothing newer than `gitprotocol-pack`, so that is spoken there.
+///
+///     let s = stack(GitServers.Server)
+///     if not s.open(&j, "https://github.com/a/b", &who, &source, &why) { ... }
+///     let refs = stack(Lists.List(GitRefs.Ref))
+///     if not s.list(&j, ["HEAD", "refs/heads/"], &refs, &why) { ... }
+///
+/// `who` lets the program in, as for each service (`Credentials`): `Credentials.anonymous` for what is public. It is
+/// asked for each request and gives its grant to the host of the address alone. A redirect is not followed.
+module GitServers
+import Credentials
+import GitIds
+import GitLines
+import GitRefs
+import GitTroubles
+import Http
+import HttpRequests
+import Jobs
+import Lists
+import Memory
+import Supplies
+import Texts
+
+/// A server, or rather one repository there.
+export struct Server {
+  url: [u8] = ""
+  origin: [u8] = ""
+  naming: GitIds.Naming = .sha1
+  who: Credentials.Credential = Credentials.Credential()
+  lines: GitLines.Reader
+  room: Supplies.Supply
+  /// What it can do besides.
+  has_shallow: bool = false
+  has_filter: bool = false
+  has_unborn: bool = false
+  /// How many references or commits one answer may name.
+  most_lines: u32 = 1 << 22
+  heard_lines: u32 = 0
+  heard_bytes: u64 = 0
+  /// How many references [list] passed over since no reference can have their names.
+  unnamed: u32 = 0
+}
+
+/// Who asks, for the lines of a question.
+export const agent = "agent=puck-git/1"
+
+/// Asks the server what it can do.
+export positional fn open(
+  s: &Server,
+  j: &Jobs.Job,
+  url: [u8],
+  who: &Credentials.Credential,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  s.room.open(&from)
+  s.lines.buffer = s.room.zeros(GitLines.buffer_bytes)
+  s.who = who
+  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if not s.take_url(url, &why) { return false }
+  if not s.ask(&j, "/info/refs?service=git-upload-pack", "", "", &why) { return false }
+  if not s.hear_abilities(&j, &why) { return false }
+  j.connection.finish_response()
+  return true
+}
+
+positional fn hear_abilities(s: &Server, j: &Jobs.Job, why: &GitTroubles.Trouble) -> bool {
+  var is_new = false
+  while true bound 1 << 16 else { return s.broken(&j, &why) } {
+    let kind = s.lines.next(&j.connection)
+    if kind == .flush {
+      if is_new { break }
+      continue
+    }
+    if kind != .line { return s.broken(&j, &why) }
+    let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
+    if line.rest == "version 2" { is_new = true }
+    // The old form names a reference right away.
+    if not is_new {
+      if Texts.starts_with(text = line.rest, front = "#") { continue }
+      return GitTroubles.refuse(&why, .not_supported, "the server does not speak version 2 of the protocol", s.url)
+    }
+    if line.consume_prefix("fetch=") {
+      s.has_shallow = Texts.has_word(line.rest, "shallow")
+      s.has_filter = Texts.has_word(line.rest, "filter")
+    }
+    if line.consume_prefix("ls-refs=") { s.has_unborn = Texts.has_word(line.rest, "unborn") }
+    if line.consume_prefix("object-format=") {
+      if line.rest != "sha1" and line.rest != "sha256" {
+        return GitTroubles.refuse(&why, .not_supported, "the server names objects in a way of its own", s.url)
+      }
+      s.naming = if line.rest == "sha1" then .sha1 else .sha256
+    }
+  }
+  return true
+}
+
+/// What a server lets a push do.
+export struct Abilities {
+  reports: bool = false        /// It says what became of each reference (`report-status-v2`, or the older one).
+  reports_more: bool = false
+  has_bands: bool = false      /// It sends that beside what it has to say to the user.
+  is_atomic: bool = false
+  deletes: bool = false
+  has_places: bool = false     /// It reads changes that name their base by its place in the pack.
+  is_quiet: bool = false       /// It can leave out how far it is.
+  takes_thin: bool = true      /// It reads changes whose base is not in the pack.
+}
+
+/// Counts a line whose words the caller keeps. If it is one too many it returns `false`: a server that never ends would
+/// take all of the memory.
+export positional fn is_within(s: &Server, why: &GitTroubles.Trouble) -> bool {
+  s.heard_lines = sat(s.heard_lines + 1)
+  s.heard_bytes = sat(s.heard_bytes + length(GitLines.text(&s.lines)))
+  if s.heard_lines <= s.most_lines and s.heard_bytes <= u64(s.most_lines) * 256 { return true }
+  return GitTroubles.refuse(&why, .too_large, "the server names more references or commits than it may", s.url)
+}
+
+example {
+  let s = stack(Server)
+  s.most_lines = 2
+  let why = stack(GitTroubles.Trouble)
+  s.is_within(&why) and s.is_within(&why) and not s.is_within(&why) and why.kind == .too_large
+}
+
+/// Asks the server for all of its references, to change some. Those that it calls `.have`, objects that it has from
+/// elsewhere, are among them.
+export positional fn open_for_push(
+  s: &Server,
+  j: &Jobs.Job,
+  url: [u8],
+  who: &Credentials.Credential,
+  from: &Memory.Source,
+  to: &Lists.List(GitRefs.Ref),
+  abilities: &Abilities,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  s.room.open(&from)
+  s.lines.buffer = s.room.zeros(GitLines.buffer_bytes)
+  s.who = who
+  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if not s.take_url(url, &why) { return false }
+  if not s.ask(&j, "/info/refs?service=git-receive-pack", "", "", &why) { return false }
+  if s.lines.next(&j.connection) != .line or GitLines.text(&s.lines) != "# service=git-receive-pack" {
+    return s.broken(&j, &why)
+  }
+  if s.lines.next(&j.connection) != .flush { return s.broken(&j, &why) }
+  var is_first = true
+  while true bound greatest(u32) {
+    let kind = s.lines.next(&j.connection)
+    if kind == .flush { break }
+    if kind != .line { return s.broken(&j, &why) }
+    if not s.is_within(&why) {
+      j.connection.close()
+      return false
+    }
+    let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
+    if is_first and line.rest == "version 1" { continue }
+    // Where its own history ends. What goes there does not depend on that.
+    if Texts.starts_with(text = line.rest, front = "shallow ") { continue }
+    let own = line.read_part('\0')
+    if is_first {
+      is_first = false
+      read_abilities(line.rest, &abilities)
+      let naming = value_of(line.rest, "object-format=")
+      if naming != "" and naming != "sha1" and naming != "sha256" {
+        return GitTroubles.refuse(&why, .not_supported, "the server names objects in a way of its own", s.url)
+      }
+      s.naming = if naming == "sha256" then .sha256 else .sha1
+    }
+    let r = stack(Texts.Cursor(rest = own))
+    let id = GitIds.parse(r.read_part(' '), s.naming) else { return s.broken(&j, &why) }
+    // An empty repository has this line for what it can do.
+    if r.rest == "capabilities^{}" { continue }
+    if r.rest != ".have" and not GitRefs.is_name(r.rest) { continue }
+    s.room.push(&to, GitRefs.Ref(name = s.room.copy(r.rest), id = id))
+  }
+  j.connection.finish_response()
+  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+positional fn read_abilities(words: [u8], to: &Abilities) {
+  to = Abilities(
+    reports = Texts.has_word(words, "report-status") or Texts.has_word(words, "report-status-v2"),
+    reports_more = Texts.has_word(words, "report-status-v2"),
+    has_bands = Texts.has_word(words, "side-band-64k"),
+    is_atomic = Texts.has_word(words, "atomic"),
+    deletes = Texts.has_word(words, "delete-refs"),
+    has_places = Texts.has_word(words, "ofs-delta"),
+    is_quiet = Texts.has_word(words, "quiet"),
+    takes_thin = not Texts.has_word(words, "no-thin"),
+  )
+}
+
+// What stands behind [front] in the first of [words] that begins with that.
+positional fn value_of(words: [u8], front: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = words))
+  while r.rest != "" bound GitLines.most_line {
+    let word = stack(Texts.Cursor(rest = r.read_part(' ')))
+    if word.consume_prefix(front) { return word.rest }
+  }
+  return ""
+}
+
+// Takes the address apart. A name or a password in it would go to logs and settings, so none may be there.
+positional fn take_url(s: &Server, url: [u8], why: &GitTroubles.Trouble) -> bool {
+  let r = stack(Texts.Cursor(rest = url))
+  if not r.consume_prefix("https://") and not r.consume_prefix("http://") {
+    return GitTroubles.refuse(&why, .not_supported, "only addresses with https:// are supported", url)
+  }
+  let host = r.read_part('/')
+  if host == "" or any(for c in host { c == '@' }) {
+    return GitTroubles.refuse(&why, .refused, "the address has a name or a password in it, or no host", "")
+  }
+  if any(for c in url { c <= ' ' or c == '?' or c == '#' or c >= 127 }) {
+    return GitTroubles.refuse(&why, .refused, "the address is not one of a repository", "")
+  }
+  s.origin = s.room.copy(url[0..sat(length(url) - length(r.rest) - (if r.rest == "" then 0 else 1))])
+  var end = length(url)
+  while end > 0 and (url[end - 1]) == '/' bound greatest(u32) { end = end - 1 }
+  s.url = s.room.copy(url[0..end])
+  return true
+}
+
+/// Sends [body] to the [service] of the repository, or asks for that if there is none, and begins to read the lines of
+/// the response. [accepts] is the type of the body, `application/x-git-upload-pack-request` for a question to it.
+export positional fn ask(
+  s: &Server,
+  j: &Jobs.Job,
+  service: [u8],
+  accepts: [u8],
+  body: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  j.begin()
+  s.heard_lines = 0
+  s.heard_bytes = 0
+  let headers = stack([
+    Http.Header(name = "Content-Type", value = accepts),
+    Http.Header(name = "Git-Protocol", value = "version=2")
+  ])
+  let request = stack(HttpRequests.Request)
+  // A push knows no version 2.
+  let is_push = accepts == asks_receive or service == "/info/refs?service=git-receive-pack"
+  request.headers = headers[(if accepts == "" then 1 else 0)..(if is_push then 1 else 2)]
+  request.message.method = if accepts == "" then "GET" else "POST"
+  request.message.url = j.room.joined([s.url, service])
+  request.message.body = body
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(origin = s.origin))
+  for turn in 0..2 {
+    if not Credentials.apply(&j, &s.who, &want, &request) or not HttpRequests.begin(&j, &request, &response) {
+      return s.failed(&j, &why)
+    }
+    // A grant that was kept can have been taken back since: once more with a new one.
+    if response.status != 401 or not s.who.is_kept or turn == 1 { break }
+    j.connection.finish_response()
+    want.is_new = true
+  }
+  if response.status != 200 {
+    let status = response.status
+    j.connection.finish_response()
+    if status == 401 or status == 403 {
+      return GitTroubles.refuse(&why, .no_rights, "the server wants a sign-in, or this one may not do it", s.url)
+    }
+    if status == 404 or status == 410 {
+      return GitTroubles.refuse(&why, .absent, "the server shows no such repository", s.url)
+    }
+    let said = s.room.joined(stack([s.url, " (", s.room.decimal(status), ")"]))
+    return GitTroubles.refuse(&why, .network, "the server answered with something else than the repository", said)
+  }
+  s.lines.begin(s.lines.buffer, "")
+  return true
+}
+
+positional fn failed(s: &Server, j: &Jobs.Job, why: &GitTroubles.Trouble) -> bool {
+  let kind = if j.why == .refused or j.why == .signed_out or j.why == .unavailable then GitTroubles.Kind.no_rights
+      else GitTroubles.Kind.network
+  let what = if kind == .no_rights then "there is no sign-in for this server" else "the server cannot be reached"
+  return GitTroubles.refuse(&why, kind, what, s.room.copy(j.reason()))
+}
+
+/// Says that what came makes no sense, or that the connection broke off.
+export positional fn broken(s: &Server, j: &Jobs.Job, why: &GitTroubles.Trouble) -> bool {
+  let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
+  let error = if j.connection.error == .none then "the server said what makes no sense"
+      else Http.describe(j.connection.error)
+  let is_said = line.consume_prefix("ERR ")
+  j.connection.close()
+  if is_said { return GitTroubles.refuse(&why, .server, "the server says no", s.room.copy(line.rest)) }
+  return GitTroubles.refuse(&why, .network, error, s.url)
+}
+
+/// Begins the question [command] with what comes ahead of all of its arguments.
+export positional fn put_command(s: &Server, room: &Supplies.Supply, to: &Lists.List(u8), command: [u8]) {
+  GitLines.put(&room, &to, stack(["command=", command]))
+  GitLines.put(&room, &to, stack([agent]))
+  GitLines.put(&room, &to, stack(["object-format=", if s.naming == .sha1 then "sha1" else "sha256"]))
+  GitLines.put_delimiter(&room, &to)
+}
+
+/// The type of what goes to the service that takes objects.
+export const asks_receive = "application/x-git-receive-pack-request"
+
+/// The type of a question to the service that gives objects.
+export const asks_upload = "application/x-git-upload-pack-request"
+
+/// Puts the references that begin with one of [fronts] behind [to]. A symbolic one has its target. A tag with a text of
+/// its own has what it leads to in [GitRefs.Ref.peeled]. The `HEAD` of a repository without a commit has a target and
+/// no object.
+export positional fn list(
+  s: &Server,
+  j: &Jobs.Job,
+  fronts: [[u8]],
+  to: &Lists.List(GitRefs.Ref),
+  why: &GitTroubles.Trouble,
+) -> bool {
+  s.unnamed = 0
+  let body = stack(Lists.List(u8))
+  s.put_command(&s.room, &body, "ls-refs")
+  GitLines.put(&s.room, &body, stack(["peel\n"]))
+  GitLines.put(&s.room, &body, stack(["symrefs\n"]))
+  if s.has_unborn { GitLines.put(&s.room, &body, stack(["unborn\n"])) }
+  for front in fronts { GitLines.put(&s.room, &body, stack(["ref-prefix ", front, "\n"])) }
+  GitLines.put_flush(&s.room, &body)
+  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if not s.ask(&j, "/git-upload-pack", asks_upload, body.used(), &why) { return false }
+  while true bound greatest(u32) {
+    let kind = s.lines.next(&j.connection)
+    if kind == .flush { break }
+    if kind != .line { return s.broken(&j, &why) }
+    if not s.is_within(&why) {
+      j.connection.close()
+      return false
+    }
+    let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
+    let first = line.read_part(' ')
+    let own = stack(GitRefs.Ref)
+    let name = line.read_part(' ')
+    if first != "unborn" { own.id = GitIds.parse(first, s.naming) else { return s.broken(&j, &why) } }
+    // A name that no reference can have would end as a path here.
+    if name != "HEAD" and not GitRefs.is_name(name) {
+      s.unnamed = sat(s.unnamed + 1)
+      continue
+    }
+    own.name = s.room.copy(name)
+    while line.rest != "" bound GitLines.most_line {
+      let more = stack(Texts.Cursor(rest = line.read_part(' ')))
+      if more.consume_prefix("symref-target:") and GitRefs.is_name(more.rest) { own.target = s.room.copy(more.rest) }
+      if more.consume_prefix("peeled:") { own.peeled = GitIds.parse(more.rest, s.naming) else GitIds.Id() }
+    }
+    s.room.push(&to, own)
+  }
+  j.connection.finish_response()
+  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}

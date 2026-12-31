@@ -37,6 +37,10 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  look = look_at,
+  make_link = make_link,
+  read_link = read_link,
+  let_run = let_run,
   lock = lock,
   unlock = unlock,
 )
@@ -55,6 +59,7 @@ const too_long: u32 = 36
 const not_empty: u32 = 39
 const circle: u32 = 40
 const no_name: u32 = 84
+const no_support: u32 = 95
 
 /// The longest name of a file here.
 export const longest_name: u32 = 40
@@ -576,3 +581,24 @@ export fn lock(path: [u8]) -> Services.Answer {
 }
 
 export fn unlock(file: u64) -> u32 { return close(file = file) }
+
+export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
+  let place = asked(path, follows)
+  if place.code != 0 { return place.code }
+  let w = &world_at(at = place.world)[0] else { return no_entry }
+  let node = &w.nodes[place.node]
+  to = Services.Seen(kind = node.kind, runs = node.rights == .program, size = node.count, number = place.node)
+  return 0
+}
+
+/// The links here are made by [link] alone.
+export fn make_link(path: [u8], target: [u8]) -> u32 { return no_support }
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.Answer(code = no_support) }
+
+export fn let_run(path: [u8], runs: bool) -> u32 {
+  let place = asked(path, true)
+  if place.code != 0 { return place.code }
+  let w = &world_at(at = place.world)[0] else { return no_entry }
+  w.nodes[place.node].rights = if runs then Services.Rights.program else .ordinary
+  return 0
+}

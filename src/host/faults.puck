@@ -137,7 +137,8 @@ export const code_room: u64 = page
 // of its own ([through]).
 // [moves] is where the copies of [move_stack] are, or null where there is no stack to move to. [steps] is where a call
 // begins whose instructions run one at a time, or null where none can.
-struct State { run: ptr tick: ptr leave: ptr calls: ptr event: ptr moves: ptr steps: ptr }
+// [outer] is a function of the system that stands around each call ([around]), or null.
+struct State { run: ptr tick: ptr leave: ptr calls: ptr event: ptr moves: ptr steps: ptr outer: ptr }
 cell state
 
 foreign puck {
@@ -150,10 +151,11 @@ foreign puck {
 
 /// Copies the machine code into the first page of [memory], which has [room] zeroed bytes.
 export fn begin(memory: ptr) {
-  Bytes.copy(to = memory, from = address(protected_call), count = length(protected_call))
-  Bytes.copy(to = memory + end_call_at, from = address(end_call), count = length(end_call))
   let s = &State(address(state))
   s.calls = memory + page
+  if s.run != null and s.moves == null { return }
+  Bytes.copy(to = memory, from = address(protected_call), count = length(protected_call))
+  Bytes.copy(to = memory + end_call_at, from = address(end_call), count = length(end_call))
   for place in 0..ranges {
     let to = memory + moves_at + u64(place) * move_stride
     Bytes.copy(to = to, from = address(move_stack), count = length(move_stack))
@@ -182,6 +184,20 @@ export fn through(run: ptr, tick: ptr, leave: ptr) {
   s.run = run
   s.tick = tick
   s.leave = leave
+}
+
+/// Has [outer], a function of the system, stand around every protected call from here on, where the system has
+/// something to do before and after each: it is called in place of the machine code with the same arguments, a
+/// `fn(call, target, context, from, to, place) -> u32`, finds the address of the machine code in `resume` of the
+/// [Call], calls that with what it was given, and returns what it returns. A call that a fault ended returns there too.
+export fn around(outer: ptr) { State(address(state)).outer = outer }
+
+// Where a call goes in, which begins at [inner].
+positional fn through_outer(call: &Call, inner: ptr) -> ptr {
+  let outer = State(address(state)).outer
+  if outer == null { return inner }
+  call.resume = inner
+  return outer
 }
 
 /// Takes the address of a `u64` that says which iteration has left the loop that is running ([per_step]), or holds the
@@ -228,7 +244,7 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
   call.from = from
   atomic_exchange(u64, address(call.thread), thread)
   let result = protect(
-    at = call.way_in(),
+    at = call.through_outer(call.way_in()),
     call = address(call),
     target = target,
     context = context,
@@ -266,7 +282,7 @@ export fn run_trial(
   let move = stack(Move(top = high, target = target, context = context))
   atomic_exchange(u64, address(call.thread), thread)
   let result = protect(
-    at = call.way_in(),
+    at = call.through_outer(call.way_in()),
     call = address(call),
     target = if moves then s.moves + u64(place) * move_stride else target,
     context = if moves then address(move) else context,
@@ -314,7 +330,12 @@ export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
     let call = &Call(call_at(ranges + u32(wrap(near + turn) & (ranges - 1))))
     if atomic_compare_exchange(u64, at = address(call.thread), expected = 0, value = thread) != 0 { continue }
     call.cause = .none
-    protect_tick(at = State(address(state)).tick, call = address(call), target = target, context = context)
+    protect_tick(
+      at = call.through_outer(State(address(state)).tick),
+      call = address(call),
+      target = target,
+      context = context,
+    )
     let good = call.cause == .none
     if not good { out = call }
     atomic_exchange(u64, address(call.thread), 0)

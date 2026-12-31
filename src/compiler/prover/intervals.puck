@@ -14,17 +14,32 @@ import Relations
 export positional fn deposited(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
   let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
   if not mask.is_one() { return Bounds.between(0, bits) }
-  let below: u64 = Bits.low_mask(count = 64 - lzcnt(u64(clamp(x.high.near(), 0, greatest(u64)))))
+  let high: u64 = clamp(x.high.near(), 0, greatest(u64))
+  let below: u64 = Bits.low_mask(count = Bits.bit_length(x = high))
   return Bounds.between(0, deposit(below, bits))
+}
+
+example {
+  let mask = Bounds.exactly(0x81)
+  deposited(Bounds.exactly(0), mask) == Bounds.exactly(0)
+  deposited(Bounds.between(0, 1), mask) == Bounds.between(0, 1)
+  deposited(Bounds.between(0, 3), mask) == Bounds.between(0, 0x81)
 }
 
 // The same for the bits of a number of [x] at the set bits of the mask, one next to the other from the lowest place on.
 // None of them goes up.
 export positional fn gathered(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
   let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
-  let count = if mask.is_one() then popcount(bits) else 64 - lzcnt(bits)
+  let count = if mask.is_one() then popcount(bits) else Bits.bit_length(x = bits)
   let below: u64 = Bits.low_mask(count = count)
   return Bounds.between(0, min(u64(clamp(x.high.near(), 0, greatest(u64))), below))
+}
+
+example {
+  let x = Bounds.between(0, greatest(u64))
+  gathered(x, Bounds.exactly(0x81)) == Bounds.between(0, 3)
+  gathered(x, Bounds.between(0, 0x81)) == Bounds.between(0, 255)
+  gathered(x, x) == x
 }
 
 // How many bits of a number of [x], which has [width], the step [op] counts.

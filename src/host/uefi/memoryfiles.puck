@@ -56,11 +56,15 @@ struct Entry {
 // A file that is open: its place in the table and 1, or 0 for a place that is free, and where it reads and writes.
 struct Open { entry: u64 at: u64 appends: bool }
 
+// A folder scan cursor: whether active, the next table row to inspect, and the NUL-terminated plain folder path.
+struct FolderCursor { active: bool next: u64 path: ptr }
+
 // The table: the functions that take memory and give it back, the rows and how many there are at most, and how many
 // were ever used.
 struct Files {
   take: ptr give: ptr entries: ptr most: u64 in 0..=1048576 failed: Failure used: u64 in 0..=1048576
   open: [Open; 256]
+  folders: [FolderCursor; 32]
 }
 cell files
 
@@ -89,6 +93,22 @@ export fn begin(take: ptr, give: ptr, most: u64 in 1..=1048576) -> bool {
   f.entries = memory + size(Files)
   store(ptr, address(files), memory)
   return true
+}
+
+/// Whether [begin] has been called.
+export fn is_begun() -> bool { return at() != null }
+
+/// What lies at a path in memory.
+export enum Kind: u32 { absent = 0 file = 1 folder = 2 }
+
+/// Returns what lies at [path]: a folder (the root `/` is always one), a file, or `absent`.
+export fn kind_of(path: [u8]) -> Kind {
+  let f = &Files(at())
+  let name = plain(path)
+  if length(name) == 0 { return .folder }
+  let k = f.found(name) else { return .absent }
+  let e = &f.rows()[k] else { return .absent }
+  return if e.is_folder then .folder else .file
 }
 
 /// Why the last call failed.
@@ -233,6 +253,71 @@ export fn size_of(file: u64) -> u64? {
   return e.size
 }
 
+/// The bytes that [file] holds, without changing where it stands.
+export fn length_of(file: u64) -> u64? {
+  let f = &Files(at())
+  let k = f.opened(file) else { return none }
+  let o = &f.open[k] else { return none }
+  let e = &f.rows()[o.entry - 1] else { return none }
+  return e.size
+}
+
+/// Empties [file] to zero bytes and rewinds it to the start. Returns `false` if [file] is not open.
+export fn truncate(file: u64) -> bool {
+  let f = &Files(at())
+  let k = f.opened(file) else { return false }
+  let o = &f.open[k] else { return false }
+  let e = &f.rows()[o.entry - 1] else { return false }
+  e.size = 0
+  o.at = 0
+  return true
+}
+
+/// Reads into [to] from byte [at] of [file] without changing where it stands.
+export fn read_at(file: u64, at: u64, to: &[u8]) -> u64? {
+  let f = &Files(at())
+  let k = f.opened(file) else { return none }
+  let o = &f.open[k] else { return none }
+  let e = &f.rows()[o.entry - 1] else { return none }
+  let count = min(length(to), sat(e.size - min(at, e.size)))
+  if count == 0 { return 0 }
+  Bytes.copy(to = address(to), from = e.bytes + at, count = count)
+  return count
+}
+
+// Writes [bytes] into [e] at byte [pos], growing its buffer if needed.
+positional fn put_bytes(f: &Files, e: &Entry, pos: u64, bytes: [u8]) -> bool {
+  if length(bytes) == 0 { return true }
+  let end = pos + length(bytes) else {
+    f.failed = .full
+    return false
+  }
+  if end > e.room {
+    // Twice as much each time, so that a log which grows line by line is copied seldom.
+    let room = max(sat(e.room * 2), max(end, 4096))
+    let larger = f.taken(room)
+    if larger == null { return false }
+    Bytes.copy(to = larger, from = e.bytes, count = e.size)
+    f.given_back(e.bytes)
+    e.bytes = larger
+    e.room = room
+  }
+  // A place beyond the end leaves zeros between.
+  if pos > e.size { Bytes.fill(to = e.bytes + e.size, value = 0, count = sat(pos - e.size)) }
+  Bytes.copy(to = e.bytes + pos, from = address(bytes), count = length(bytes))
+  e.size = max(e.size, end)
+  return true
+}
+
+/// Writes [bytes] at byte [at] of [file] without changing where it stands.
+export fn write_at(file: u64, at: u64, bytes: [u8]) -> bool {
+  let f = &Files(at())
+  let k = f.opened(file) else { return false }
+  let o = &f.open[k] else { return false }
+  let e = &f.rows()[o.entry - 1] else { return false }
+  return f.put_bytes(&e, at, bytes)
+}
+
 /// Reads into [to] from where [file] stands. Returns how many bytes, 0 at the end, or `none` for no file.
 export fn read(file: u64, to: &[u8]) -> u64? {
   let f = &Files(at())
@@ -254,21 +339,8 @@ export fn write(file: u64, bytes: [u8]) -> bool {
   let e = &f.rows()[o.entry - 1] else { return false }
   if o.appends { o.at = e.size }
   let end = o.at + length(bytes) else { return false }
-  if end > e.room {
-    // Twice as much each time, so that a log which grows line by line is copied seldom.
-    let room = max(sat(e.room * 2), max(end, 4096))
-    let larger = f.taken(room)
-    if larger == null { return false }
-    Bytes.copy(to = larger, from = e.bytes, count = e.size)
-    f.given_back(e.bytes)
-    e.bytes = larger
-    e.room = room
-  }
-  // A place beyond the end leaves zeros between.
-  if o.at > e.size { Bytes.fill(to = e.bytes + e.size, value = 0, count = sat(o.at - e.size)) }
-  Bytes.copy(to = e.bytes + o.at, from = address(bytes), count = length(bytes))
+  if not f.put_bytes(&e, o.at, bytes) { return false }
   o.at = end
-  e.size = max(e.size, end)
   return true
 }
 
@@ -326,9 +398,9 @@ positional fn lies_in(path: [u8], folder: [u8]) -> u64? {
   return from
 }
 
-/// Has the file or the folder at [from] be at [to], in the place of a file that is there, and what lies in a folder go
+/// Has the file or the folder at [from] be at [to], replacing a file there if [replaces], and what lies in a folder go
 /// with it. A folder does not go into itself. Returns `false` on failure, and then every path is as it was.
-export fn rename(from: [u8], to: [u8]) -> bool {
+export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
   let f = &Files(at())
   let before = plain(from)
   let name = plain(to)
@@ -342,7 +414,7 @@ export fn rename(from: [u8], to: [u8]) -> bool {
     return false
   }
   let there: u64? = f.found(name)
-  if there != none and (f.is_folder(name) or f.is_folder(before)) {
+  if there != none and (not replaces or f.is_folder(name) or f.is_folder(before)) {
     f.failed = .taken
     return false
   }
@@ -374,6 +446,10 @@ export fn rename(from: [u8], to: [u8]) -> bool {
   }
   return true
 }
+
+/// Has the file or the folder at [from] be at [to], in the place of a file that is there, and what lies in a folder go
+/// with it. A folder does not go into itself. Returns `false` on failure, and then every path is as it was.
+export fn rename(from: [u8], to: [u8]) -> bool { return rename_if(from = from, to = to, replaces = true) }
 
 // Whether [path] lies in [folder], however deep.
 positional fn lies_under(path: [u8], folder: [u8]) -> bool {
@@ -409,6 +485,84 @@ export fn create_directory(path: [u8]) -> bool {
   }
   return f.made(name, true) != none
 }
+
+/// One step of [next_in]: the bytes written to `to`, whether it is a folder, whether an entry was found, and whether
+/// the name was too long for `to`.
+export struct Next { count: u64 = 0 is_folder: bool = false found: bool = false too_long: bool = false }
+
+/// Opens a folder cursor for [path]. Returns a non-zero handle, or 0 on failure.
+export fn open_folder(path: [u8]) -> u64 {
+  let f = &Files(at())
+  let folder = plain(path)
+  if not f.is_folder(folder) {
+    f.failed = .absent
+    return 0
+  }
+  let slot = first_position(for one in f.folders where not one.active) else {
+    f.failed = .full
+    return 0
+  }
+  let copy = f.taken(length(folder) + 1)
+  if copy == null { return 0 }
+  Bytes.copy(to = copy, from = address(folder), count = length(folder))
+  store(u8, copy + length(folder), 0)
+  let c = &f.folders[slot] else { return 0 }
+  c.active = true
+  c.next = 0
+  c.path = copy
+  return u64(address(c))
+}
+
+positional fn folder_cursor(f: &Files, folder: u64) -> u64? {
+  let first = u64(address(f.folders))
+  if folder < first or (folder - first) % size(FolderCursor) != 0 { return none }
+  let k = (folder - first) / size(FolderCursor)
+  if k >= length(f.folders) or not f.folders[k].active { return none }
+  return k
+}
+
+/// Writes the next direct child name of [folder] into [to]. Returns `found = false` at the end and `none` for a closed
+/// cursor.
+export fn next_in(folder: u64, to: &[u8]) -> Next? {
+  let f = &Files(at())
+  let slot = f.folder_cursor(folder) else {
+    f.failed = .absent
+    return none
+  }
+  let c = &f.folders[slot] else { return none }
+  let dir = Bytes.borrow_c_string(p = c.path) else { return none }
+  let rows = f.rows()
+  let limit = min(f.used, length(rows))
+  for k in c.next..limit {
+    let one = Bytes.borrow_c_string(p = rows[k].path) else { continue }
+    let start = lies_in(one, dir) else { continue }
+    let count = sat(length(one) - start)
+    if count > length(to) {
+      f.failed = .too_long
+      return Next(count = count, too_long = true)
+    }
+    Bytes.copy(to = address(to), from = address(one) + start, count = count)
+    c.next = k + 1
+    return Next(count = count, is_folder = rows[k].is_folder, found = true)
+  }
+  c.next = limit
+  return Next()
+}
+
+/// Closes a folder cursor returned by [open_folder]. Returns `false` if invalid.
+export fn close_folder(folder: u64) -> bool {
+  let f = &Files(at())
+  let slot = f.folder_cursor(folder) else { return false }
+  let c = &f.folders[slot] else { return false }
+  f.given_back(c.path)
+  c.path = null
+  c.next = 0
+  c.active = false
+  return true
+}
+
+/// Whether [file] is an open file handle.
+export fn is_open(file: u64) -> bool { return (&Files(at())).opened(file) != none }
 
 /// Calls `visit(given, name)` with the name of each file that lies in the folder [path], or of each folder there if
 /// [folders]. [visit] may remove what it is called with. Returns `false` if there is no such folder.

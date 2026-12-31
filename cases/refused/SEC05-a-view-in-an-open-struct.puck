@@ -1,0 +1,16 @@
+/// The same through a struct that leaves open what its view shows.
+module ViewInAnOpenStruct
+
+export struct Wrap { v: [T] } where T in any
+
+// says SEC05 no edit
+fn show(w: &Wrap(secret u8)) -> [u8] { return reveal(w.v) }
+
+export fn leak(s: &[secret u8; 4], key: secret u8) -> u8 {
+  // says SEC05 no edit
+  let w = stack(Wrap(secret u8))
+  w.v = s[..]
+  let shown = show(w = &w)
+  s[0] = key
+  return shown[0] else 0
+}

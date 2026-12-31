@@ -1,0 +1,586 @@
+/// What stands in the objects of Git, read where it lies: commits, trees and tags. A blob has no form.
+///
+///     let c = stack(GitObjects.Commit)
+///     if not c.parse(text, .sha1) { return refuse(.damaged) }
+///     for i in 0..c.parents { let id = c.parent(i) ... }
+///
+///     let entries = stack(GitObjects.Entries(rest = text, naming = .sha1))
+///     let one = stack(GitObjects.Entry)
+///     while entries.next(&one) unbounded { ... }
+///     if entries.is_damaged { ... }
+///
+/// The readers take what Git itself takes, also the odd forms that old programs wrote, and say `false` to all from
+/// which nothing certain can be read. [fault_of] is the strict judge, for what this library writes.
+module GitObjects
+import Arenas
+import GitIds
+import GitNames
+import Lists
+import Supplies
+import Texts
+import Views
+
+// ---- Commits
+
+/// What a commit says. All texts lie in the text of the object.
+export struct Commit {
+  tree: GitIds.Id
+  /// How many parents it has.
+  parents: u32 = 0
+  /// Who wrote the change, and who made the commit, each with the time ([person_of]).
+  author: [u8] = ""
+  committer: [u8] = ""
+  /// The headers behind these, such as `gpgsig` and `encoding`, as they stand.
+  more: [u8] = ""
+  message: [u8] = ""
+  parent_lines: [u8] = ""
+  naming: GitIds.Naming = .sha1
+}
+
+const parent_word = "parent "
+
+/// Reads the commit [text] into [c]. Returns `false` if it is none.
+export positional fn parse(c: &Commit, text: [u8], naming: GitIds.Naming) -> bool {
+  c.parents = 0
+  c.naming = naming
+  let r = stack(Texts.Cursor(rest = text))
+  if not r.consume_prefix("tree ") { return false }
+  c.tree = GitIds.parse(r.read_part('\n'), naming) else { return false }
+  let digits = 2 * GitIds.bytes_of(naming)
+  let step = length(parent_word) + digits + 1
+  c.parent_lines = r.rest
+  while Texts.starts_with(text = r.rest, front = parent_word) bound Views.most {
+    let line = r.rest[0..step] else { return false }
+    if line[step - 1] != '\n' { return false }
+    if GitIds.parse(line[length(parent_word)..step - 1], naming) == none { return false }
+    c.parents = c.parents + 1 else { return false }
+    r.rest = r.rest[step..]
+  }
+  if not r.consume_prefix("author ") { return false }
+  c.author = r.read_part('\n')
+  if not r.consume_prefix("committer ") { return false }
+  c.committer = r.read_part('\n')
+  let more = r.rest
+  skip_headers(&r)
+  c.more = more[0..sat(length(more) - length(r.rest))]
+  c.message = r.rest[1..] else ""
+  return true
+}
+
+// Goes on to the empty line behind which the message begins, or to the end.
+positional fn skip_headers(r: &Texts.Cursor) {
+  while r.rest != "" and not Texts.starts_with(text = r.rest, front = "\n") bound Views.most { let _ = r.read_line() }
+}
+
+/// Returns the parent [nth] of [c], from 0, or the name of nothing if it has not so many.
+export positional fn parent(c: &Commit, nth: u32) -> GitIds.Id {
+  let digits = 2 * GitIds.bytes_of(c.naming)
+  let step = length(parent_word) + digits + 1
+  let at = u64(nth) * step + length(parent_word)
+  if nth >= c.parents { return GitIds.Id() }
+  return GitIds.parse(c.parent_lines[at..at + digits] else "", c.naming) else GitIds.Id()
+}
+
+/// Returns the value of the header [name] of [c], such as `encoding`, or nothing. One that goes on in further lines, as
+/// `gpgsig` does, has a space in front of each of them still.
+export positional fn header(c: &Commit, name: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = c.more))
+  while r.rest != "" bound Views.most {
+    let is_own = r.consume_prefix(name) and r.consume_prefix(" ")
+    let from = r.rest
+    let _ = r.read_line()
+    while Texts.starts_with(text = r.rest, front = " ") bound Views.most { let _ = r.read_line() }
+    if is_own { return Texts.trimmed_end(from[0..sat(length(from) - length(r.rest))]) }
+  }
+  return ""
+}
+
+/// The first line of the message of [c].
+export positional fn subject(c: &Commit) -> [u8] {
+  let r = stack(Texts.Cursor(rest = c.message))
+  while Texts.starts_with(text = r.rest, front = "\n") bound Views.most { let _ = r.read_line() }
+  return r.read_line()
+}
+
+/// Somebody at a time, as the lines of authors say it: `Ada <ada@example.org> 1700000000 +0100`.
+export struct Person {
+  name: [u8] = ""
+  mail: [u8] = ""
+  /// Seconds since 1970, and the minutes by which the clock there was ahead of UTC.
+  time: i64 = 0
+  zone: i32 = 0
+}
+
+/// Returns who the line [text] names. What is missing or no number is empty or zero.
+export positional fn person_of(text: [u8]) -> Person {
+  let end = Texts.last_position(text, '>') else { return Person(name = Texts.trimmed(text)) }
+  let front = text[0..end]
+  let start = Texts.find(text = front, part = "<") else { return Person(name = Texts.trimmed(front)) }
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(text[end + 1..])))
+  let time = signed(r.read_part(' '))
+  let zone = signed(r.rest)
+  return Person(
+    name = Texts.trimmed(front[0..start]),
+    mail = front[start + 1..],
+    time = time,
+    zone = i32(clamp(zone / 100 * 60 + zone % 100, -6000, 6000)),
+  )
+}
+
+positional fn signed(text: [u8]) -> i64 {
+  let r = stack(Texts.Cursor(rest = text))
+  let is_minus = r.consume_prefix("-")
+  if not is_minus { let _ = r.consume_prefix("+") }
+  let small = i64(min(Texts.parse_digits(text = r.rest) else 0, 1 << 62))
+  return if is_minus then -small else small
+}
+
+/// Returns the seconds of the committer of [c], by which a history is ordered.
+export positional fn time_of(c: &Commit) -> i64 { return person_of(c.committer).time }
+
+// ---- Trees
+
+/// What an entry of a tree is.
+export enum Mode: u32 {
+  none = 0               /// There is no entry.
+  tree = 0x4000
+  file = 0x81A4
+  runnable = 0x81ED
+  link = 0xA000        /// A symbolic link. The blob has its target.
+  module = 0xE000      /// A commit of another repository, which this one does not have.
+}
+
+/// One entry of a tree.
+export struct Entry {
+  mode: Mode = .file
+  name: [u8] = ""
+  id: GitIds.Id = GitIds.Id()
+}
+
+/// Goes through a tree.
+export struct Entries {
+  rest: [u8] = ""
+  naming: GitIds.Naming = .sha1
+  /// Whether something that is no entry ended the way.
+  is_damaged: bool = false
+}
+
+// The mode that Git takes the number [mode] for: old programs also wrote 100664 for files.
+positional fn mode_of(mode: u32) -> Mode? {
+  return match mode >> 12 {
+    0x4 { Mode.tree }
+    0x8 { if mode & 0x40 != 0 then Mode.runnable else .file }
+    0xA { .link }
+    0xE { .module }
+    else { return none }
+  }
+}
+
+/// Reads the next entry of [e] into [to]. Returns `false` at the end.
+export positional fn next(e: &Entries, to: &Entry) -> bool {
+  let text = e.rest
+  if text == "" { return false }
+  var mode: u32 = 0
+  var at: u64 = 0
+  while at < length(text) and text[at] != ' ' bound 8 else { return stop(&e) } {
+    let digit = text[at]
+    if digit < '0' or digit > '7' { return stop(&e) }
+    mode = wrap(mode * 8 + (digit - '0'))
+    at = at + 1
+  }
+  let start = at + 1
+  let rest = text[start..] else { return stop(&e) }
+  let count = Texts.end_of_part(rest, 0)
+  let bytes = GitIds.bytes_of(e.naming)
+  let id = rest[count + 1..] else { return stop(&e) }
+  if count == 0 or length(id) < bytes { return stop(&e) }
+  to.mode = mode_of(mode) else { return stop(&e) }
+  to.name = rest[0..count]
+  to.id = GitIds.read(id, e.naming)
+  e.rest = id[bytes..]
+  return true
+}
+
+positional fn stop(e: &Entries) -> bool {
+  e.rest = ""
+  e.is_damaged = true
+  return false
+}
+
+/// Returns the entry with [name] in the tree [text], or `none`.
+export positional fn entry_of(text: [u8], name: [u8], naming: GitIds.Naming) -> Entry? {
+  let entries = stack(Entries(rest = text, naming = naming))
+  let one = stack(Entry)
+  while entries.next(&one) bound Views.most { if one.name == name { return one } }
+  return none
+}
+
+/// Returns how [a] and [b] stand to each other in a tree, below zero if [a] comes first: by their bytes, where the name
+/// of a folder counts as if a `/` were behind it.
+export positional fn order(a: [u8], a_is_tree: bool, b: [u8], b_is_tree: bool) -> i32 {
+  let both = Texts.shared_prefix_length(a = a, b = b)
+  let x = byte_behind(a, both, a_is_tree)
+  let y = byte_behind(b, both, b_is_tree)
+  return i32(x) - i32(y)
+}
+
+positional fn byte_behind(name: [u8], at: u64, is_tree: bool) -> u8 {
+  return name[at] else if at == length(name) and is_tree then '/' else 0
+}
+
+/// Puts an entry behind the tree [to]. The caller keeps the order of [order].
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), entry: &Entry, naming: GitIds.Naming) {
+  room.push_all(&to, match entry.mode {
+    tree { "40000 " }
+    file { "100644 " }
+    runnable { "100755 " }
+    link { "120000 " }
+    module { "160000 " }
+    none { "" }
+  })
+  room.push_all(&to, entry.name)
+  room.push(&to, 0)
+  let bytes = stack([u8; GitIds.most_bytes])
+  GitIds.write(entry.id, naming, bytes)
+  room.push_all(&to, bytes[0..GitIds.bytes_of(naming)])
+}
+
+// ---- Tags
+
+/// What a tag with a text of its own says.
+export struct Tag {
+  target: GitIds.Id
+  kind: GitIds.Kind = .none
+  name: [u8] = ""
+  tagger: [u8] = ""       /// Nothing in some old tags.
+  message: [u8] = ""
+}
+
+/// Reads the tag [text] into [t]. Returns `false` if it is none.
+export positional fn parse_tag(t: &Tag, text: [u8], naming: GitIds.Naming) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  if not r.consume_prefix("object ") { return false }
+  t.target = GitIds.parse(r.read_part('\n'), naming) else { return false }
+  if not r.consume_prefix("type ") { return false }
+  t.kind = GitIds.kind_of(r.read_part('\n'))
+  if t.kind == .none or not r.consume_prefix("tag ") { return false }
+  t.name = r.read_part('\n')
+  t.tagger = if r.consume_prefix("tagger ") then r.read_part('\n') else ""
+  skip_headers(&r)
+  t.message = r.rest[1..] else ""
+  return true
+}
+
+// ---- The strict judge
+
+/// Returns what `git fsck --strict` calls an error in the object, in a few words, or nothing if it is right. What it
+/// only warns of is right: an odd mode of a file, a tag that nobody signed with a name or whose own name is odd. If the
+/// judge is not [is_strict], what old programs wrote wrong and what harms nobody is right too: an odd line that says
+/// who made a commit or a tag, and a mode with a zero in front. What stands in files is for [GitModules] to judge.
+export positional fn fault_of(kind: GitIds.Kind, text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
+  return match kind {
+    commit { commit_fault(text, naming, is_strict) }
+    tree { tree_fault(text, naming, is_strict) }
+    tag { tag_fault(text, naming, is_strict) }
+    blob { "" }
+    none { "it has no kind" }
+  }
+}
+
+positional fn commit_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
+  let c = stack(Commit)
+  if not c.parse(text, naming) { return "it is no commit" }
+  if not is_strict { return "" }
+  if any(for byte in text { byte == 0 }) { return "a commit has a zero in it" }
+  if not has_end(text) { return "the head of a commit does not end" }
+  for line in stack([c.author, c.committer]) {
+    let who = person_fault(line)
+    if who != "" { return who }
+  }
+  return ""
+}
+
+// Whether the lines in front of the message end, with an empty line or with the text.
+positional fn has_end(text: [u8]) -> bool {
+  return Texts.ends_with(text = text, end = "\n") or Texts.find(text = text, part = "\n\n") != none
+}
+
+positional fn tag_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
+  let t = stack(Tag)
+  if not t.parse_tag(text, naming) { return "it is no tag" }
+  if not is_strict { return "" }
+  let end = Texts.find(text = text, part = "\n\n") else length(text)
+  let head = text[0..end]
+  if any(for byte in head { byte == 0 }) { return "the head of a tag has a zero in it" }
+  if not has_end(text) { return "the head of a tag does not end" }
+  return if t.tagger == "" then "" else person_fault(t.tagger)
+}
+
+example {
+  let text = "object ce013625030ba8dba906f756967f9e9ca394464a\ntype commit\ntag v1\ntagger A <b> 5 +0\n\nOne\n"
+  fault_of(.tag, text, .sha1, false) == ""
+  fault_of(.tag, text, .sha1, true) == "a time zone is wrong"
+}
+
+positional fn person_fault(line: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = line))
+  if Texts.starts_with(text = line, front = "<") { return "a name is missing" }
+  let name = r.read_until('<') else { return "a mail address is missing" }
+  if any(for byte in name { byte == '>' }) { return "a name has a `>` in it" }
+  if not Texts.ends_with(text = name, end = " ") { return "a space is missing in front of a mail address" }
+  let mail = r.read_until('>') else { return "a mail address does not end" }
+  if any(for byte in mail { byte == '<' }) { return "a mail address has a `<` in it" }
+  if not r.consume_prefix(" ") { return "a space is missing in front of a time" }
+  while r.consume_prefix(" ") bound Views.most { }
+  let time = r.read_until(' ') else { return "a time zone is missing" }
+  if Texts.parse_u64(text = time) == none { return "a time is no number" }
+  let is_signed = Texts.starts_with(text = r.rest, front = "+") or Texts.starts_with(text = r.rest, front = "-")
+  let is_zone = length(r.rest) == 5 and is_signed and all(for byte in r.rest[1..] { Texts.is_digit(c = byte) })
+  return if is_zone then "" else "a time zone is wrong"
+}
+
+positional fn tree_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
+  let entries = stack(Entries(rest = text, naming = naming))
+  let one = stack(Entry)
+  let j = stack(Judge(text = text, is_strict = is_strict))
+  while j.next_right(&entries, &one) bound Views.most { }
+  return j.fault
+}
+
+/// Goes through a tree and judges it on the way, for who wants both at once: [fault_of] goes through it once more.
+export struct Judge {
+  /// All of the tree.
+  text: [u8] = ""
+  is_strict: bool = true
+  /// What is wrong, once [next] has returned `false`, or nothing.
+  fault: [u8] = ""
+  /// What Git reads the file of the last entry for, whatever its name looks like.
+  role: Role = .none
+  last: [u8] = ""             // The name of the entry before this one.
+  last_is_tree: bool = false
+  // The files that the names from one on begin with, by the number of their letters, and the longest of them. Behind the
+  // file `a` can come `a-b` and `a.c` before the folder `a`, and all of them begin with it.
+  fronts: [u64; most_name / 64 + 1] = 0
+  longest: u64 = 0
+}
+
+/// What Git reads a file for: `.gitmodules` or `.gitattributes`.
+export enum Role { none modules attributes }
+
+// No disk takes a name of more letters, and Git warns of one.
+const most_name: u32 = 4096
+
+/// Does [next] of [Entries], and returns `false` also where something is wrong.
+export positional fn next_right(j: &Judge, e: &Entries, to: &Entry) -> bool {
+  let has_zero = (e.rest[0] else 0) == '0'
+  if not e.next(&to) {
+    if e.is_damaged { j.fault = "it is no tree" }
+    return false
+  }
+  let name = to.name
+  let first = name[0] else 0
+  j.role = .none
+  if length(name) > most_name { return j.blame("a name is longer than any disk takes") }
+  if has_zero and j.is_strict { return j.blame("a mode has a zero in front") }
+  if Texts.end_of_part(name, '/') != length(name) { return j.blame("a name has a `/` in it") }
+  // Only these begin what some system takes for `.git`, `.gitmodules` or `.gitattributes`, and most names begin with
+  // none of them.
+  if first == '.' or first == 'g' or first == 'G' or first == '~' or first >= 128 {
+    if name == "." or name == ".." or GitNames.is_git(name) { return j.blame("a name that no file may have") }
+    if GitNames.is_modules(name) {
+      if to.mode == .link { return j.blame("a link that may not be one") }
+      if to.mode != .file and to.mode != .runnable { return j.blame("the name `.gitmodules` for what is no file") }
+      j.role = .modules
+    } else if GitNames.is_attributes(name) and (to.mode == .file or to.mode == .runnable) {
+      j.role = .attributes
+    }
+  }
+  if GitIds.is_nothing(to.id) { return j.blame("an entry names nothing") }
+  let is_tree = to.mode == .tree
+  // Most neighbours differ in their first letter.
+  let before = j.last[0] else 0
+  if before > first { return j.blame("the entries are not in order") }
+  if before == first {
+    if order(j.last, j.last_is_tree, name, is_tree) >= 0 { return j.blame("the entries are not in order") }
+    if j.is_twice(name, is_tree) { return j.blame("two entries have one name") }
+  } else if j.longest != 0 {
+    j.keep_fronts(0)
+  }
+  j.last = name
+  j.last_is_tree = is_tree
+  return true
+}
+
+// Whether [name] is also that of an entry before the last one: a folder stands as if it had a `/` at its end, so
+// between it and a file of its name there can be others. It has [Judge.fronts] stand for [name].
+positional fn is_twice(j: &Judge, name: [u8], is_tree: bool) -> bool {
+  let both = Texts.shared_prefix_length(a = j.last, b = name)
+  j.keep_fronts(both)
+  if not j.last_is_tree and both == length(j.last) {
+    let nth = both / 64 % length(j.fronts)
+    j.fronts[nth] = j.fronts[nth] | (u64(1) << (both % 64))
+    j.longest = both
+  }
+  return is_tree and j.longest == length(name) and both == length(name)
+}
+
+// Forgets the files with names of more letters than [count].
+positional fn keep_fronts(j: &Judge, count: u64) {
+  if j.longest <= count { return }
+  var nth = j.longest / 64
+  var word = j.fronts[nth % length(j.fronts)] & (greatest(u64) >> (63 - j.longest % 64))
+  j.longest = 0
+  while true bound most_name / 64 + 2 {
+    let kept = if nth == count / 64 then word & (greatest(u64) >> (63 - count % 64))
+        else if nth > count / 64 then 0
+        else word
+    j.fronts[nth % length(j.fronts)] = kept
+    if kept != 0 {
+      j.longest = nth * 64 + 63 - lzcnt(kept)
+      return
+    }
+    if nth == 0 { return }
+    nth -= 1
+    word = j.fronts[nth % length(j.fronts)]
+  }
+}
+
+positional fn blame(j: &Judge, fault: [u8]) -> bool {
+  j.fault = fault
+  return false
+}
+
+// ---- Trials
+
+example {
+  let c = stack(Commit)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = room.joined(stack([
+    "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n",
+    "parent ce013625030ba8dba906f756967f9e9ca394464a\n",
+    "parent 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n",
+    "author Ada L <ada@example.org> 1700000000 -0230\n",
+    "committer Bo <bo@example.org> 1700000001 +0100\n",
+    "encoding latin1\n",
+    "gpgsig -----BEGIN\n",
+    " more\n",
+    " end\n",
+    "\n",
+    "First line\n",
+    "\n",
+    "More\n",
+  ]))
+  c.parse(text, .sha1) and c.parents == 2 and c.message == "First line\n\nMore\n"
+  c.parent(0) == GitIds.parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha1)
+  c.parent(1) == c.tree and GitIds.is_nothing(c.parent(2))
+  c.header("encoding") == "latin1" and c.header("gpgsig") == "-----BEGIN\n more\n end" and c.header("none") == ""
+  c.subject() == "First line" and c.time_of() == 1700000001
+  let ada = person_of(c.author)
+  ada.name == "Ada L" and ada.mail == "ada@example.org" and ada.time == 1700000000 and ada.zone == -150
+  fault_of(.commit, text, .sha1, true) == ""
+  not c.parse(text, .sha256) and not c.parse(text[0..80] else "", .sha1) and not c.parse("", .sha1)
+}
+
+example {
+  let person = person_of("Ada")
+  person.name == "Ada" and person.time == 0
+  person_of("A <b> x y").time == 0 and person_of("<b> 5 +0000").time == 5
+  person_fault("A <b> 5 +0000") == "" and person_fault("A <b> 05 +0000") != "" and person_fault("A <b>5 +0000") != ""
+  person_fault("A <b> 5 0000") != "" and person_fault("A <b> 5") != "" and person_fault("A b") != ""
+}
+
+example {
+  order("a", false, "a", true) < 0 and order("a", true, "a.b", false) > 0 and order("a", false, "a.b", false) < 0
+  order("a", true, "a0", false) < 0 and order("ab", false, "a", false) > 0 and order("a", true, "a", true) == 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  let id = GitIds.parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha1) else GitIds.Id()
+  let one = stack(Entry(mode = .runnable, name = "a.sh", id = id))
+  put(&room, &text, &one, .sha1)
+  let folder = stack(Entry(mode = .tree, name = "a", id = id))
+  put(&room, &text, &folder, .sha1)
+  fault_of(.tree, text.used(), .sha1, true) == ""
+  (entry_of(text.used(), "a", .sha1) else Entry()).mode == .tree and entry_of(text.used(), "b", .sha1) == none
+  put(&room, &text, &one, .sha1)
+  fault_of(.tree, text.used(), .sha1, true) == "the entries are not in order"
+  let cut: [u8] = text.used()[0..20] else ""
+  fault_of(.tree, cut, .sha1, true) == "it is no tree"
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let id = GitIds.parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha1) else GitIds.Id()
+  let text = stack(Lists.List(u8))
+  put(&room, &text, &stack(Entry(mode = .file, name = "a", id = id)), .sha1)
+  put(&room, &text, &stack(Entry(mode = .file, name = "a-b", id = id)), .sha1)
+  let front = text.count
+  put(&room, &text, &stack(Entry(mode = .tree, name = "a", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "two entries have one name"
+  text.truncate(front)
+  put(&room, &text, &stack(Entry(mode = .tree, name = "git~1", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "a name that no file may have"
+  text.truncate(front)
+  put(&room, &text, &stack(Entry(mode = .link, name = "~1000000", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "a link that may not be one"
+  let short_mod = stack(Lists.List(u8))
+  put(&room, &short_mod, &stack(Entry(mode = .file, name = "~1000000", id = id)), .sha1)
+  let short_entries = stack(Entries(rest = short_mod.used(), naming = .sha1))
+  let short_one = stack(Entry)
+  let short_j = stack(Judge(text = short_mod.used(), is_strict = true))
+  short_j.next_right(&short_entries, &short_one) and short_j.role == .modules
+  let rest: [u8] = text.used()[0..front] else ""
+  let old_one = room.joined(stack(["0", rest]))
+  fault_of(.tree, old_one, .sha1, true) == "a mode has a zero in front" and fault_of(.tree, old_one, .sha1, false) == ""
+  not room.short
+}
+
+example {
+  let t = stack(Tag)
+  let text = "object ce013625030ba8dba906f756967f9e9ca394464a\ntype commit\ntag v1\ntagger A <b> 5 +0000\n\nOne\n"
+  t.parse_tag(text, .sha1) and t.kind == .commit and t.name == "v1" and t.message == "One\n"
+  fault_of(.tag, text, .sha1, true) == "" and fault_of(.tag, text[0..80], .sha1, true) != ""
+  not t.parse_tag(text[0..50], .sha1) and not t.parse_tag("object x\n", .sha1)
+}
+
+// Two entries with one name are found wherever they stand, and nothing else is taken for that.
+property(seed: u64, count: u32 in 2..=9) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all: &[Entry] = room.zeros(count)
+  for i in 0..length(all) {
+    let own = hash(seed, i)
+    let word = "aaaa-a-a.aaa0a.a"
+    let from = (own >> 8) % 12
+    // Names of all lengths, so that those of more than 64 letters are among them.
+    let long = room.joined(stack([word, word, word, word, word]))
+    let name = (if own % 3 == 0 then long[0..60 + from] else word[0..1 + from % 4]) else "a"
+    let end = word[from..min(from + 1 + (own >> 24) % 3, length(word))]
+    let whole = room.joined(stack([name, if (own >> 20) % 2 == 0 then "" else end]))
+    all[i] = Entry(
+      mode = if (own >> 32) % 2 == 0 then .tree else .file,
+      name = whole,
+      id = GitIds.Id(number = 1 << 200),
+    )
+  }
+  room.sort(items = all, less = (a, b) { order(a.name, a.mode == .tree, b.name, b.mode == .tree) < 0 })
+  let text = stack(Lists.List(u8))
+  for i in 0..length(all) { put(&room, &text, &all[i], .sha1) }
+  var is_twice = false
+  for i in 0..length(all) { for k in 0..i { is_twice = is_twice or all[i].name == all[k].name } }
+  not room.short and (fault_of(.tree, text.used(), .sha1, true) == "") == not is_twice
+}

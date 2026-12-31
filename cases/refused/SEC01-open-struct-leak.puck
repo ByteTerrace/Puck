@@ -4,15 +4,16 @@ struct Wrap { v: [T] } where T in any
 struct OptBox { x: T? } where T in any
 
 export fn test_struct(v: [secret u8], out: &[u8; 1]) -> u8 {
+  // says SEC05 no edit
   let w = Wrap(v = v)
   let b = w.v[0] else 0
-  if b == 0 { return 1 }  // says SEC01
+  if b == 0 { return 1 }
   return 2
 }
 
 export fn test_optbox(k: secret u64) -> u64 {
   let o = OptBox(x = k)
   let y = o.x else { return 0 }
-  if y == 0 { return 1 }  // says SEC01
+  if y == 0 { return 1 }
   return 2
 }

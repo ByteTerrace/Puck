@@ -1,0 +1,27 @@
+// The block of a constant array can give a view only of what its own code has, or of a table. Of any other memory no
+// byte is taken for an element, such as of a buffer whose function has ended.
+raw module ForeignArrays
+fn gone() -> [u8] {
+  let to = stack([u8; 4])
+  for k in 0..4 { to[k] = 9 }
+  return view_from_pointer(&[u8], address(to), 4)
+}
+
+const own: [u8; 4] = {
+  let to = stack([u8; 4])
+  for k in 0..4 { to[k] = u8(k) }
+  view_from_pointer(&[u8], address(to), 4)
+}
+example { own[0] == 0 and own[3] == 3 }
+
+// says A004 "it reaches memory that is not there"
+const ended: [u8; 4] = { gone()[0..4] else stack([u8; 4]) }
+
+// says A004 "it reaches memory that is not there"
+const nowhere: [u8; 4] = { view_from_pointer(&[u8], ptr(4096), 4) }
+
+// says A004 "it reaches memory that is not there"
+const too_long: [u8; 400] = {
+  let to = stack([u8; 4])
+  view_from_pointer(&[u8], address(to), 400)
+}

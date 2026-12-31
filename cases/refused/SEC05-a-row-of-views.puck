@@ -1,0 +1,18 @@
+/// Nobody follows a view through the memory that keeps it: `reveal` shows the buffer, the key is written there behind
+/// that, and the jump goes by it.
+module RowOfViews
+
+// says SEC05 no edit
+fn show(all: [[secret u8]]) -> [u8] {
+  let one = all[0] else { return [] }
+  return reveal(one)
+}
+
+export fn leak(s: &[secret u8; 4], key: secret u8) -> u32 {
+  let all = stack([[secret u8]; 1])
+  all[0] = s[..]
+  let shown = show(all = all)
+  s[0] = key
+  if (shown[0] else 0) == 0 { return 1 }
+  return 2
+}

@@ -3,6 +3,7 @@
 /// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread. The module
 /// is raw because sockets take addresses.
 raw module HttpConnections
+import Durations
 import HttpMessages
 import Lists
 import Os
@@ -10,8 +11,8 @@ import Supplies
 import Texts
 import Views
 
-/// Nanoseconds after which a connection on which nothing comes or goes is over.
-export const idle_timeout: u64 = 300000000000
+/// How long a connection stands on which nothing comes or goes.
+export const idle_timeout: Durations.Duration = Durations.minutes(5)
 
 const most_head: u64 = 8192
 
@@ -107,8 +108,8 @@ export positional fn close(c: &Connection) {
 /// read, so this waits up to 5 s until the other end closes too (RFC 9112 §9.6).
 export positional fn close_gracefully(c: &Connection) {
   Os.end_sending(s = c.socket)
-  let until = sat(Os.now_ns() + 5000000000)
-  while Os.now_ns() < until unbounded {
+  let until = Os.timer().plus(Durations.seconds(5))
+  while Os.timer().is_before(until) unbounded {
     let is_there = Os.poll(s = c.socket, sends = false, milliseconds = 100) else { break }
     if is_there and Os.receive(s = c.socket, to = c.buffer) <= 0 { break }
   }
@@ -117,8 +118,8 @@ export positional fn close_gracefully(c: &Connection) {
 
 // Waits until the socket can send, or has something.
 positional fn waits(c: &Connection, sends: bool) -> bool {
-  let until = sat(Os.now_ns() + idle_timeout)
-  while Os.now_ns() < until unbounded {
+  let until = Os.timer().plus(idle_timeout)
+  while Os.timer().is_before(until) unbounded {
     let is_there = Os.poll(s = c.socket, sends = sends, milliseconds = 1000) else { return false }
     if is_there { return true }
   }

@@ -199,6 +199,11 @@ export positional fn swap_all(
   }
   c.room.open(&c.arena.source)
   c.rows.open(&rows.from)
+  if writes_over {
+    // Nobody reads the old code any more, so its rows move where they lie.
+    c.own_functions(&m)
+    c.hold(&m)
+  }
   let room = stack(Supplies.Supply)
   room.open(&stays.source)
   let d = stack(Desk)

@@ -1,0 +1,20 @@
+/// Datagrams on a machine with no system but its firmware (`spec/uefi.md` §3.9). UDP datagrams for worlds are not
+/// available on UEFI yet, so [open] refuses with `unavailable`, [send] and [receive] refuse with `closed` (clearing the
+/// batch first), and [close] does nothing.
+raw module UefiDatagramSockets implements DatagramSockets
+import Datagrams
+import Udp
+
+export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
+  return u32(Udp.Failure.unavailable)
+}
+
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 { return u32(Udp.Failure.closed) }
+
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+  let came = &Datagrams.Batch(batch)
+  came = Datagrams.Batch()
+  return u32(Udp.Failure.closed)
+}
+
+export fn close(host: Host, socket: &[u8; 64]) { }

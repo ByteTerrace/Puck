@@ -506,7 +506,9 @@ positional fn placed(
   told: &Texts.Writer,
 ) -> bool {
   let image = stack(Binaries.Image)
-  if not Binaries.fill(&room, &m, &laid.linked, host.windows, false, &image, &told) { return false }
+  if not Binaries.fill(&room, &m, &laid.linked, if host.windows then .windows else .linux, &image, &told) {
+    return false
+  }
   laid.spot = Hosting.lay(host, &image, &room, &told) else { return false }
   return true
 }

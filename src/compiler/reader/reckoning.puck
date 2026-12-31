@@ -45,6 +45,7 @@ export positional fn begin(c: &Writing.Writer) {
   c.draws = false
   c.is_test = false
   c.script = nowhere
+  c.returns_to = nowhere
   c.played = nowhere
   c.ticks = nowhere
   c.row_of_choice = nowhere
@@ -96,6 +97,48 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
   )
 }
 
+/// How many rows the code of a module had, and how many codes in them wait for the checks of calls ([begun_at]).
+export struct Written {
+  steps: u32 = 0
+  values: u32 = 0
+  regions: u32 = 0
+  operands: u32 = 0
+  numbers: u32 = 0
+  ways: u32 = 0
+  handed: u32 = 0
+  calls: u32 = 0
+}
+
+/// What the code of the module has by now, for [take_back].
+export positional fn begun_at(s: &Subjects.Subject) -> Written {
+  let had = &s.m.core
+  return Written(
+    steps = had.steps.count,
+    values = had.values.count,
+    regions = had.regions.count,
+    operands = had.operands.count,
+    numbers = had.numbers.count,
+    ways = had.ways.count,
+    handed = had.handed.count,
+    calls = s.constant_calls.count,
+  )
+}
+
+/// Takes back the rows that were written since [before], which the next code gets. Call it when all of them have run
+/// and nothing shows them any more. Where one waits for the checks of calls ([Subjects.Subject.constant_calls]) all of
+/// them stay: an answer is there once, so the next reading of the item does not write that code again.
+export positional fn take_back(s: &Subjects.Subject, before: Written) {
+  if s.constant_calls.count > before.calls { return }
+  let had = &s.m.core
+  had.steps.truncate(before.steps)
+  had.values.truncate(before.values)
+  had.regions.truncate(before.regions)
+  had.operands.truncate(before.operands)
+  had.numbers.truncate(before.numbers)
+  had.ways.truncate(before.ways)
+  had.handed.truncate(before.handed)
+}
+
 /// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
 /// numbers: whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
 export positional fn to_prove(c: &Writing.Writer) -> bool {
@@ -144,7 +187,7 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   if calls or hands { c.s.kept.push(&c.s.constant_calls, code) }
   d.end_whole(mark)
   c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))
-  for _ in 0..max(Constants.atoms_in(&c, type), 1) { c.s.work.push(&to, Edges.End()) }
+  for _ in 0..numbers_in(&c, type) { c.s.work.push(&to, Edges.End()) }
   return true
 }
 
@@ -765,8 +808,8 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
 }
 
 // Puts the numbers behind [to] that the block [node] gives for the array [type]: it ends with a view of as many
-// elements, as of an array that it filled. No array is a value, so the numbers are handed out as the members of a
-// struct, which lie in the same order.
+// elements, as of an array that it filled. The code gives that view, and the numbers are read where it shows them once
+// the code has run. So the code is as long as the block, however many elements there are.
 positional fn computed(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List(Edges.End)) -> bool {
   let is = c.s.row(type).is
   var cells: u64 = is.count
@@ -793,47 +836,37 @@ positional fn computed(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List
   let view = c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count, by = is.by))
   c.gives = view
   c.is_expression = false
-  let made = Bodies.block_value(&c, node, view)
+  let made = array_of(&c, node, view)
   if made == nowhere { return false }
-  let parts = stack(Lists.List(Types.Part))
-  let atoms = stack(Lists.List(u32))
-  let step = Core.Step(op = .element, type = c.draft.place_type(is.of, false))
-  for k in 0..is.count {
-    let number = c.draft.number(c.s.plain(.u64), k)
-    cells_at(&c, c.draft.pure(step, stack([c.draft.atom(made, 0), number])), is.of, &parts, &atoms)
-  }
-  let types = &c.s.desk.types[0] else { return false }
-  let record = c.s.typed(Types.Type(
-    form = .record,
-    marks = .positional,
-    name = c.s.run(""),
-    home = c.s.run(""),
-    parts = types.enter_parts(parts.used()),
-  ))
-  return numbers(&c, c.draft.make_fresh(record, atoms.used()), from, node, &to)
+  return run_or_ask(&c, made, from, node, &to)
 }
 
-// Loads what lies at [place], of the type [type], or each element of the array there. Its type goes behind [parts] and
-// its atoms behind [atoms].
-positional fn cells_at(
-  c: &Writing.Writer,
-  place: u32,
-  type: u32,
-  parts: &Lists.List(Types.Part),
-  atoms: &Lists.List(u32),
-) depth Desks.most_nested bound greatest(u32) {
+// The view of the type [view] that the block [node] gives, at its end or by a `return`, or [nowhere]. All ways meet in
+// one construct, so that the code gives the view of whichever way ran.
+positional fn array_of(c: &Writing.Writer, node: u32, view: u32) -> u32 {
   let d = &c.draft
-  let row = c.s.row(type)
-  if row.is.form == .array {
-    let step = Core.Step(op = .element, type = d.place_type(row.is.of, false))
-    for k in 0..row.is.count {
-      cells_at(&c, d.pure(step, stack([place, d.number(c.s.plain(.u64), k)])), row.is.of, &parts, &atoms)
-    }
-    return
+  let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(at)
+  c.returns_to = at
+  let last = Bodies.block_value(&c, node, view)
+  c.returns_to = nowhere
+  d.leave(at, stack([last]))
+  d.end()
+  let gives = d.close(at, stack([view]))
+  if last == nowhere { return nowhere }
+  return d.operands.get(gives.at) else nowhere
+}
+
+// How many numbers the code of a constant comes to that gives a value of [type]: of a view those of all its elements,
+// which [Evaluating] reads where they lie.
+positional fn numbers_in(c: &Writing.Writer, type: u32) -> u32 {
+  var cells: u32 = 1
+  var of = type
+  while c.s.row(of).is.form == .view or c.s.row(of).is.form == .array bound Desks.most_nested + 1 {
+    cells = sat(cells * c.s.row(of).is.count)
+    of = c.s.row(of).is.of
   }
-  let value = d.work(Core.Step(op = .load, type = type), stack([place]))
-  c.s.work.push(&parts, Types.Part(type = type))
-  for m in 0..length(d.atoms_of(type)) { c.s.work.push(&atoms, d.atom(value, sat(u32(m)))) }
+  return sat(cells * max(Constants.atoms_in(&c, of), 1))
 }
 
 positional fn by_variants(

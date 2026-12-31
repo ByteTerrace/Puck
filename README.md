@@ -12,8 +12,9 @@ and the runtime. The [launcher](src/launcher/launcher.puck) is what a player sta
 [host](src/host/README.md), which loads the [node](src/node/README.md). The node runs worlds and hands
 scenes to the [GPU](src/gpu/README.md).
 
-A program outside of a world can reach [Azure](src/azure/README.md)
-by an [interface](spec/identity.md). [Three programs](examples/guide) show how.
+A program outside of a world can reach [Azure](src/azure/README.md) and [GitHub](src/github/README.md)
+by an [interface](spec/identity.md). [Three programs](examples/guide) show how. It can work with repositories of
+[Git](src/git/README.md) by itself.
 
 Friends can [talk and write](src/voice/README.md) by a program of their own, also about worlds and in them.
 

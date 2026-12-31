@@ -1,0 +1,401 @@
+/// The trials of `src/git` against the [GitStand]: what a hostile server sends has to be found on the whole way, from
+/// its first line to the files on the disk, and leave nothing behind.
+raw module GitServerTrials
+import Credentials
+import FileSystem
+import Git
+import GitClones
+import GitFetches
+import GitHistory
+import GitIds
+import GitPushes
+import GitRefs
+import GitStand
+import GitTroubles
+import Heaps
+import Jobs
+import Lists
+import Memory
+import Pages
+import Services
+import SystemErrors
+import Texts
+import TrialRuns
+
+// A repository of the stand, and why nothing of it is taken.
+struct Case { what: [u8] = "" kind: GitTroubles.Kind = .none says: [u8] = "" }
+
+/// Runs all of them, in files of the run.
+export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
+  if r.folder == "" { return }
+  TrialRuns.begin(&r, "a server of Git")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let heap = stack(Heaps.Heap)
+  let _ = heap.open(by = &system)
+  let top = path(&r, "git")
+  let why = stack(SystemErrors.Failure)
+  let _ = FileSystem.remove_all(top, &TrialRuns.side(&r)[0].room, &why)
+  let _ = FileSystem.create_folder(top, &why)
+  right(&r, &j, &system, &heap.source)
+  hostile(&r, &j, &system, &heap.source)
+  names(&r, &j, &system, &heap.source)
+  ends(&r, &j, &system, &heap.source)
+  leftovers(&r, &j, &system, &heap.source)
+  pushes(&r, &j, &heap.source)
+  TrialRuns.end_job(&j)
+}
+
+positional fn path(r: &TrialRuns.Run, name: [u8]) -> [u8] {
+  return TrialRuns.side(&r)[0].room.joined([r.folder, "/", name])
+}
+
+positional fn is_there(at: [u8]) -> bool {
+  return (FileSystem.kind_of(at, stack(SystemErrors.Failure)) else Services.Kind.absent) != .absent
+}
+
+positional fn text_of(r: &TrialRuns.Run, at: [u8]) -> [u8] {
+  return FileSystem.read(at, 1 << 16, &TrialRuns.side(&r)[0].room, stack(SystemErrors.Failure)) else ""
+}
+
+// Notes whether [is_good] holds, with what [why] says if not.
+positional fn hold(r: &TrialRuns.Run, what: [u8], is_good: bool, why: &GitTroubles.Trouble) {
+  let words = GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))
+  TrialRuns.hold(&r, what, is_good, words)
+}
+
+positional fn address_of(r: &TrialRuns.Run, what: [u8]) -> [u8] {
+  return TrialRuns.side(&r)[0].room.joined([TrialRuns.origin(&r, .github), GitStand.front, what])
+}
+
+// Makes a copy of the repository [what] in the folder [top].
+positional fn clones(
+  r: &TrialRuns.Run,
+  j: &Jobs.Job,
+  what: [u8],
+  top: [u8],
+  is_bare: bool,
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let c = stack(GitClones.Clone)
+  c.url = address_of(&r, what)
+  if what == "next-whole" or Texts.starts_with(text = what, front = "cuts") { c.depth = 1 }
+  c.top = top
+  c.is_bare = is_bare
+  c.fetch.all_tags = true
+  if what == "small" { c.fetch.most_bytes = 100 }
+  let anyone = stack(Credentials.Credential)
+  Credentials.anonymous(&anyone)
+  let own = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  if not GitClones.run(&c, &own, &refs, &j, &anyone, Git.User(), &system, &from, &why) { return false }
+  refs.close()
+  own.close()
+  return true
+}
+
+// Gets the branches and tags of the repository [what] into [to].
+positional fn fetches(
+  r: &TrialRuns.Run,
+  j: &Jobs.Job,
+  what: [u8],
+  to: &Git.Repository,
+  refs: &GitRefs.Refs,
+  system: &Pages.System,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let f = stack(GitFetches.Fetch)
+  f.url = address_of(&r, what)
+  f.all_tags = true
+  if what == "small" { f.most_bytes = 100 }
+  if what == "next-all" or what == "next-lies" { f.depth = 5 }
+  let spec = GitFetches.spec_of("+refs/heads/*:refs/remotes/origin/*") else GitFetches.Spec()
+  f.specs = stack([spec])
+  let anyone = stack(Credentials.Credential)
+  Credentials.anonymous(&anyone)
+  return GitFetches.run(&f, &to, &refs, &j, &anyone, &system, &from, &why)
+}
+
+// A server that means well, so that the trials below are refused for what is wrong in them.
+positional fn right(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let top = path(&r, "git/right")
+  hold(&r, "a copy of a repository", clones(&r, &j, "right", top, false, &system, &from, &why), &why)
+  let file = text_of(&r, TrialRuns.side(&r)[0].room.joined([top, "/a"]))
+  TrialRuns.hold(&r, "has its files", file == "hello\n", file)
+}
+
+positional fn hostile(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
+  let cases = stack([
+    Case(what = "climbs", kind = .damaged, says = "a name has a `/` in it"),
+    Case(what = "hook", kind = .damaged, says = "a name that no file may have"),
+    Case(what = "short-name", kind = .damaged, says = "a name that no file may have"),
+    Case(what = "modules", kind = .damaged, says = "an address that is not safe"),
+    Case(what = "link", kind = .damaged, says = "link"),
+    Case(what = "twins", kind = .damaged, says = ""),
+    Case(what = "sloppy", kind = .damaged, says = ""),
+    Case(what = "tag", kind = .damaged, says = ""),
+    Case(what = "tag-of-other", kind = .damaged, says = ""),
+    Case(what = "lacks-file", kind = .damaged, says = ""),
+    Case(what = "too-long", kind = .too_large, says = ""),
+    Case(what = "small", kind = .too_large, says = ""),
+    Case(what = "one-bit", kind = .damaged, says = ""),
+    Case(what = "cut", kind = .damaged, says = ""),
+    Case(what = "breaks-off", kind = .network, says = ""),
+    Case(what = "endless", kind = .network, says = "makes no sense"),
+    Case(what = "boasts", kind = .network, says = "makes no sense"),
+    Case(what = "empty", kind = .damaged, says = ""),
+    Case(what = "silent", kind = .damaged, says = "no pack"),
+    Case(what = "says-no", kind = .server, says = "this server is closed")
+  ])
+  let j2 = &TrialRuns.side(&r)[0]
+  let why = stack(GitTroubles.Trouble)
+  // A repository that has something already, for a fetch.
+  let own = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  let top = path(&r, "git/own")
+  let is_made = own.create(top, Git.Shape(form = .files), Git.User(), &from, &why)
+  hold(&r, "a repository of its own", is_made, &why)
+  refs.open(&from)
+  for one in cases {
+    let folder = path(&r, j2.room.joined(["git/", one.what]))
+    for is_bare in stack([false, true]) {
+      let is_done = clones(&r, &j, one.what, folder, is_bare, &system, &from, &why)
+      let said = GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))
+      let is_right = not is_done and why.kind == one.kind and Texts.find(text = said, part = one.says) != none
+      hold(&r, j2.room.joined(["a clone: ", one.what, if is_bare then ", bare" else ""]), is_right, &why)
+      TrialRuns.hold(&r, "  leaves nothing", not is_there(folder), folder)
+      why = GitTroubles.Trouble()
+    }
+    let config = text_of(&r, j2.room.joined([top, "/.git/config"]))
+    let is_done = fetches(&r, &j, one.what, &own, &refs, &system, &from, &why)
+    hold(&r, j2.room.joined(["a fetch: ", one.what]), not is_done and why.kind == one.kind, &why)
+    why = GitTroubles.Trouble()
+    let there = stack(Lists.List(GitRefs.Ref))
+    refs.refresh()
+    let is_read = refs.list(&own, "refs/", &there, &why)
+    hold(&r, "  moves no reference", is_read and there.count == 0, &why)
+    let packs = stack(Lists.List(FileSystem.Entry))
+    let disk = stack(SystemErrors.Failure)
+    let _ = FileSystem.list(j2.room.joined([top, "/.git/objects/pack"]), &j2.room, &packs, &disk)
+    TrialRuns.hold(&r, "  and leaves no pack", packs.count == 0, (packs.used()[0] else FileSystem.Entry()).path)
+    TrialRuns.hold(&r, "  and no setting", text_of(&r, j2.room.joined([top, "/.git/config"])) == config, "")
+  }
+  // A branch whose name leads out of the folder of the references is passed over.
+  let config = text_of(&r, j2.room.joined([top, "/.git/config"]))
+  let is_done = fetches(&r, &j, "bad-branch", &own, &refs, &system, &from, &why)
+  hold(&r, "a fetch: bad-branch", is_done, &why)
+  let there = stack(Lists.List(GitRefs.Ref))
+  refs.refresh()
+  let is_read = refs.list(&own, "refs/", &there, &why)
+  let one = there.used()[0] else GitRefs.Ref()
+  hold(&r, "  has the tag alone", is_read and there.count == 1 and one.name == "refs/tags/v1", &why)
+  TrialRuns.hold(&r, "  and no setting", text_of(&r, j2.room.joined([top, "/.git/config"])) == config, "")
+  refs.close()
+  own.close()
+}
+
+// Opens the copy of [what] that lies in the folder [name], made for it.
+positional fn begins(
+  r: &TrialRuns.Run,
+  j: &Jobs.Job,
+  what: [u8],
+  name: [u8],
+  own: &Git.Repository,
+  refs: &GitRefs.Refs,
+  system: &Pages.System,
+  from: &Memory.Source,
+) {
+  let why = stack(GitTroubles.Trouble)
+  let top = path(&r, name)
+  let is_done = clones(&r, &j, what, top, false, &system, &from, &why) and own.open(top, Git.User(), &from, &why)
+  hold(&r, TrialRuns.side(&r)[0].room.joined(["a copy of ", what]), is_done, &why)
+  refs.open(&from)
+}
+
+// How many commits are behind the reference [name], itself with them.
+positional fn count_of(own: &Git.Repository, refs: &GitRefs.Refs, name: [u8], from: &Memory.Source) -> u32 {
+  let h = stack(GitHistory.History)
+  let why = stack(GitTroubles.Trouble)
+  h.open(&from)
+  refs.refresh()
+  let one = refs.resolve(&own, name, &why) else { return 0 }
+  if not h.add(&own.store, one.id, false, &why) { return 0 }
+  var count: u32 = 0
+  while h.next(&own.store, &why) bound 100 { count = count + 1 }
+  return if why.kind == .none then count else 0
+}
+
+const far_main = "refs/remotes/origin/main"
+
+// References that cannot be here, or not beside the others.
+positional fn names(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let folder = path(&r, "git/names")
+  let is_twice = clones(&r, &j, "twice", folder, false, &system, &from, &why)
+  hold(&r, "a copy with one name for two", not is_twice and why.kind == .refused, &why)
+  TrialRuns.hold(&r, "  leaves nothing", not is_there(folder), folder)
+  why = GitTroubles.Trouble()
+  let own = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  begins(&r, &j, "beside", "git/beside", &own, &refs, &system, &from)
+  hold(&r, "  has what can be there", refs.read(&own, "refs/remotes/origin/more", &why) != none, &why)
+  hold(&r, "  and one of two that cannot", refs.read(&own, far_main, &why) != none, &why)
+  refs.close()
+  own.close()
+  why = GitTroubles.Trouble()
+
+  // The server says of its tag that it leads to something else. Whoever reads the references later believes them.
+  begins(&r, &j, "peels", "git/peels", &own, &refs, &system, &from)
+  let tag = refs.read(&own, "refs/tags/v1", &why) else GitRefs.Ref()
+  hold(&r, "  knows itself what the tag leads to", tag.peeled.number == head_of(&own, &refs).number, &why)
+  refs.close()
+  own.close()
+  begins(&r, &j, "next-alone", "git/alone", &own, &refs, &system, &from)
+  TrialRuns.hold(&r, "  stands at a commit without a branch", count_of(&own, &refs, "HEAD", &from) == 2, "")
+  refs.close()
+  own.close()
+  begins(&r, &j, "head", "git/head", &own, &refs, &system, &from)
+  let head = refs.read(&own, "refs/remotes/origin/HEAD", &why) else GitRefs.Ref()
+  hold(&r, "  whose branch HEAD does not take the place of another", head.target == far_main, &why)
+  hold(&r, "  and the others are there", refs.read(&own, "refs/remotes/origin/more", &why) != none, &why)
+  why = GitTroubles.Trouble()
+
+  for what in stack(["next-twice", "next-head"]) {
+    let is_done = fetches(&r, &j, what, &own, &refs, &system, &from, &why)
+    hold(&r, "a fetch with a name that is not clear", not is_done and why.kind == .refused, &why)
+    let now = refs.read(&own, "refs/remotes/origin/HEAD", &why) else GitRefs.Ref()
+    hold(&r, "  leaves HEAD as it is", now.target == far_main, &why)
+    let count: u32 = if what == "next-twice" then 1 else 2
+    TrialRuns.hold(&r, "  and moves what is clear", count_of(&own, &refs, far_main, &from) == count, "")
+    why = GitTroubles.Trouble()
+  }
+
+  // One of the server is in the way of one that was here before, and the rest go on.
+  let known = GitRefs.Change(name = "refs/remotes/origin/old", after = head_of(&own, &refs))
+  hold(&r, "a branch from before", refs.change(&own, known, GitRefs.Note(), &why), &why)
+  let is_done = fetches(&r, &j, "next-more", &own, &refs, &system, &from, &why)
+  hold(&r, "a fetch where one is in the way", not is_done and why.kind == .refused, &why)
+  TrialRuns.hold(&r, "  says which", Texts.find(text = why.what, part = "origin/old/x did not move") != none, why.what)
+  TrialRuns.hold(&r, "  has the others", count_of(&own, &refs, "refs/remotes/origin/more", &from) == 2, "")
+  TrialRuns.hold(&r, "  also the first one", count_of(&own, &refs, far_main, &from) == 2, "")
+  refs.close()
+  own.close()
+}
+
+positional fn head_of(own: &Git.Repository, refs: &GitRefs.Refs) -> GitIds.Id {
+  return (refs.resolve(&own, "HEAD", stack(GitTroubles.Trouble)) else GitRefs.Ref()).id
+}
+
+// What a server says of the end of the history. A line of it must not take away what is here, or hide what is not.
+positional fn ends(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let own = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  begins(&r, &j, "right", "git/ends", &own, &refs, &system, &from)
+  hold(&r, "a fetch with a line that cuts", fetches(&r, &j, "next-cuts", &own, &refs, &system, &from, &why), &why)
+  TrialRuns.hold(&r, "  has all of the history", count_of(&own, &refs, far_main, &from) == 2, "")
+  TrialRuns.hold(&r, "  and it ends nowhere", not is_there(path(&r, "git/ends/.git/shallow")), "")
+  refs.close()
+  own.close()
+
+  let folder = path(&r, "git/tree")
+  let is_cut = clones(&r, &j, "cuts-tree", folder, false, &system, &from, &why)
+  hold(&r, "a history that ends at a tree", not is_cut and why.kind == .damaged, &why)
+  TrialRuns.hold(&r, "  leaves nothing", not is_there(folder), folder)
+  why = GitTroubles.Trouble()
+  begins(&r, &j, "cuts-first", "git/first", &own, &refs, &system, &from)
+  let is_whole = not is_there(path(&r, "git/first/.git/shallow"))
+  TrialRuns.hold(&r, "  ends nowhere at its first commit", is_whole, "")
+  refs.close()
+  own.close()
+
+  let cut = stack(Git.Repository)
+  let cut_refs = stack(GitRefs.Refs)
+  begins(&r, &j, "next-whole", "git/cut", &cut, &cut_refs, &system, &from)
+  let list = path(&r, "git/cut/.git/shallow")
+  let before = text_of(&r, list)
+  TrialRuns.hold(&r, "  has one commit", before != "" and count_of(&cut, &cut_refs, "HEAD", &from) == 1, before)
+  let is_done = fetches(&r, &j, "next-lies", &cut, &cut_refs, &system, &from, &why)
+  hold(&r, "a history that is said to go on", not is_done and why.kind == .damaged, &why)
+  TrialRuns.hold(&r, "  ends where it did", text_of(&r, list) == before, text_of(&r, list))
+  TrialRuns.hold(&r, "  and can be read", count_of(&cut, &cut_refs, "HEAD", &from) == 1, "")
+  why = GitTroubles.Trouble()
+  hold(&r, "one that goes on", fetches(&r, &j, "next-all", &cut, &cut_refs, &system, &from, &why), &why)
+  TrialRuns.hold(&r, "  is whole", count_of(&cut, &cut_refs, "HEAD", &from) == 2 and not is_there(list), "")
+  cut_refs.close()
+  cut.close()
+}
+
+// A commit that lies in the repository without its tree, as a program leaves it that ended too early.
+positional fn leftovers(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let own = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  hold(&r, "a new repository", own.create(path(&r, "git/left"), Git.Shape(), Git.User(), &from, &why), &why)
+  refs.open(&from)
+  // The tree that the commit names, made by hand and not written.
+  let file = GitIds.of(.sha1, .blob, "hello\n") else GitIds.Id()
+  let bytes = stack([u8; GitIds.most_bytes])
+  GitIds.write(file, .sha1, bytes)
+  let text = own.room.joined(stack(["100644 a\0", bytes[0..20]]))
+  let tree = GitIds.of(.sha1, .tree, text) else GitIds.Id()
+  let digits = GitIds.digits(tree, .sha1, stack([u8; GitIds.most_digits]))
+  let first = own.store.write(.commit, GitStand.first_commit(&own.room, digits), &why) else GitIds.Id()
+  hold(&r, "a commit without its tree", own.store.has(first) and not own.store.has(tree), &why)
+
+  let is_done = fetches(&r, &j, "next", &own, &refs, &system, &from, &why)
+  hold(&r, "a commit behind it", not is_done and why.kind == .absent, &why)
+  TrialRuns.hold(&r, "  gets no reference", count_of(&own, &refs, far_main, &from) == 0, "")
+  why = GitTroubles.Trouble()
+  hold(&r, "that commit itself", fetches(&r, &j, "plain", &own, &refs, &system, &from, &why), &why)
+  TrialRuns.hold(&r, "  comes with its tree", own.store.has(tree) and own.store.has(file), "")
+  // A tag that was made later, on a commit that is here.
+  let f = stack(GitFetches.Fetch)
+  f.url = address_of(&r, "right")
+  let anyone = stack(Credentials.Credential)
+  Credentials.anonymous(&anyone)
+  let spec = GitFetches.spec_of("+refs/heads/*:refs/remotes/origin/*") else GitFetches.Spec()
+  f.specs = stack([spec])
+  let has_tag = GitFetches.run(&f, &own, &refs, &j, &anyone, &system, &from, &why)
+  hold(&r, "a tag that is new on the server", has_tag, &why)
+  let tag = refs.read(&own, "refs/tags/v1", &why) else GitRefs.Ref()
+  hold(&r, "  comes too", own.store.has(tag.id), &why)
+
+  hold(&r, "and then the one behind it", fetches(&r, &j, "next", &own, &refs, &system, &from, &why), &why)
+  TrialRuns.hold(&r, "  too", count_of(&own, &refs, far_main, &from) == 2, "")
+  refs.close()
+  own.close()
+}
+
+// What a server says of a push, and what the caller hears of it.
+positional fn pushes(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let own = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  let is_open = own.open(path(&r, "git/ends"), Git.User(), &from, &why)
+  hold(&r, "a repository to push from", is_open, &why)
+  refs.open(&from)
+  let anyone = stack(Credentials.Credential)
+  Credentials.anonymous(&anyone)
+  for what in stack(["push-right", "push-refuses", "push-silent", "push-other", "push-unpacks-not"]) {
+    let p = stack(GitPushes.Push)
+    p.url = address_of(&r, what)
+    own.room.push(&p.moves, GitPushes.Move(name = "refs/heads/new", after = head_of(&own, &refs)))
+    own.room.push(&p.moves, GitPushes.Move(name = "refs/heads/nobody", goes = true))
+    let is_done = GitPushes.run(&p, &own, &refs, &j, &anyone, &from, &why)
+    let one = p.moves.used()[0] else GitPushes.Move()
+    let other = p.moves.used()[1] else GitPushes.Move()
+    hold(&r, what, not is_done, &why)
+    TrialRuns.hold(&r, "  one that is not there does not go", not other.is_done and other.said != "", other.said)
+    TrialRuns.hold(&r, "  is done", one.is_done == (what == "push-right"), one.said)
+    TrialRuns.hold(&r, "  says why not", one.is_done or one.said != "", one.said)
+    let is_left_open = what == "push-silent" or what == "push-other"
+    TrialRuns.hold(&r, "  or that nobody knows", one.is_unknown == is_left_open, one.said)
+    why = GitTroubles.Trouble()
+  }
+  refs.close()
+  own.close()
+}

@@ -6,8 +6,8 @@
 /// and all that they are handed of it. The stamp is the tokens of the module without the bodies of its functions, what
 /// the summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks
 /// that function again, one in a declaration all of its module and of those that import it, and one in a comment
-/// outside of the functions none. The stamp has the bodies of the functions, wherever they stand, that a constant of
-/// the module ran, and of its functions whose result a type can take, since declarations hang on them.
+/// outside of the functions none. A module that ran code to make a constant, and a function whose result a type can
+/// take, keep their bodies in the stamp, since declarations hang on them.
 ///
 /// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
 /// functions that the elements of one table choose and a `tick` beside the script that it was written from can each
@@ -26,19 +26,21 @@ import Arenas
 import BuildCaches
 import Core
 import Crews
-import Edges
 import Exacts
 import Grammar
 import Growable
 import Lists
 import Maps
 import Modules
+import Pages
 import Proven
+import Purposes
 import Sha256
 import Spans
 import Subjects
 import Summaries
 import Supplies
+import Twins
 import Types
 import Views
 import Writing
@@ -61,107 +63,71 @@ positional fn digest(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {
 }
 
 // The pairs of a [Modules.Function.converts], with the text of each name, since a number says which only in one run.
-positional fn put_converts(c: &Writing.Writer, to: &Lists.List(u8), converts: u32) {
+positional fn put_converts(c: &Writing.Writer, room: &Supplies.Supply, to: &Lists.List(u8), converts: u32) {
   let pairs = c.s.types_in(converts)
   for k in 0..length(pairs) / 2 {
-    put(&c.s.kept, &to, u64(pairs[2 * k] else 0))
-    c.s.kept.push_all(&to, c.s.text(pairs[2 * k + 1] else 0))
-    c.s.kept.push(&to, 0)
+    put(&room, &to, u64(pairs[2 * k] else 0))
+    room.push_all(&to, c.s.text(pairs[2 * k + 1] else 0))
+    room.push(&to, 0)
   }
-  put(&c.s.kept, &to, u64(length(pairs)))
+  put(&room, &to, u64(length(pairs)))
 }
 
 positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
   room.push_bytes(&to, number)
 }
 
-/// A function that the code of a constant could reach: the function [function] of the module with the number [home].
-export struct Ran { home: u32 = nowhere function: u32 = nowhere }
-
-/// Where the text of a module stands: its node [node] of [tree], or nothing for a module that this one does not see.
-export struct Text { tree: &[Grammar.Tree] = [] node: u32 = 0 }
-
 /// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it
-/// imports, one behind the other, [compiler] names the build, and [ran] has all functions that its constants could
-/// reach, each itself and not only by who calls it. [texts] has the text of each module by its number. Nothing where a
-/// text is missing: then no result of this module is kept, nor of one that imports it.
+/// imports, one behind the other, [compiler] names the build, [ran_code] says whether a constant took code, and
+/// [ran_imports] is then [whole] of each import, and else nothing.
 export positional fn stamp(
   c: &Writing.Writer,
   node: u32,
   imported: [u8],
   compiler: [u8],
-  ran: [Ran],
-  texts: [Text],
+  ran_code: bool,
+  ran_imports: [u8],
 ) -> [u8] {
+  // All but the stamp itself goes with the item under way: it is as much as the module and all that its summaries say.
+  let room = &c.s.work
   let all = stack(Lists.List(u8))
-  c.s.kept.push_all(&all, compiler)
-  c.s.kept.push_all(&all, imported)
-  if not put_ran(&c, &all, ran, texts) { return "" }
-  // The tokens of the module, around the bodies that nothing outside of them hangs on. Those that a constant ran are
-  // in [put_ran].
+  room.push_all(&all, compiler)
+  room.push_all(&all, imported)
+  room.push_all(&all, ran_imports)
+  // The tokens of the module, around the bodies that nothing outside of them hangs on.
   let bodies = stack(Lists.List(u32))
-  for f in c.s.m.functions.used() {
-    if f.node == nowhere or f.role != .plain or f.formula != 0 or f.marks & .imported != .none { continue }
-    let block = c.s.child(f.node, .Block)
-    if block != nowhere { c.s.kept.push(&bodies, block) }
+  if not ran_code {
+    for f in c.s.m.functions.used() {
+      if f.node == nowhere or f.role != .plain or f.formula != 0 or f.marks & .imported != .none { continue }
+      let block = c.s.child(f.node, .Block)
+      if block != nowhere { room.push(&bodies, block) }
+    }
   }
   let text = stack(Lists.List(u8))
-  put_tokens(&text, &c.s.kept, &c.s.tree, node, bodies.used())
-  digest(&c.s.kept, &all, text.used())
+  put_tokens(&text, &room, &c.s.tree, node, bodies.used())
+  digest(&room, &all, text.used())
   // What the summaries say of each function, which proofs and checks of its callers know of a call.
   let said = stack(Lists.List(u8))
   let read = stack(Read)
+  read.room.open(&c.s.work.from)
   for f in c.s.m.functions.used() {
-    put(&c.s.kept, &said, u64(u8(f.effect)))
-    put(&c.s.kept, &said, f.compares)
-    put(&c.s.kept, &said, f.ranks)
-    put_converts(&c, &said, f.converts)
-    put(&c.s.kept, &said, f.payloads)
+    put(&room, &said, u64(u8(f.effect)))
+    put(&room, &said, f.compares)
+    put(&room, &said, f.ranks)
+    put_converts(&c, &room, &said, f.converts)
+    put(&room, &said, f.payloads)
+    put(&room, &said, f.buries_secret)
+    put(&room, &said, f.buries_view)
     put_types(&c, &read, &said, f.instances)
-    put(&c.s.kept, &said, f.again)
-    put(&c.s.kept, &said, f.unsure)
-    put(&c.s.kept, &said, u64(f.keeps.count))
-    // Not all of [Modules.Module.kept]: a summary that was made again left rows there that no function has, and how
-    // often one is made again hangs on the threads.
-    for row in (f.keeps.view(c.s.m.kept.used()) else []) { put_kept(&c, &said, row) }
+    put(&room, &said, f.again)
+    put(&room, &said, f.unsure)
+    put(&room, &said, u64(f.keeps.count))
   }
-  digest(&c.s.kept, &all, said.used())
+  for row in c.s.m.kept.used() { put_kept(&room, &said, row) }
+  digest(&room, &all, said.used())
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, all.used())
   return made.used()
-}
-
-// Puts behind [to] the texts of the functions [ran], with their bodies, in an order that hangs on them alone: a constant
-// took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
-// of its whole module goes in, which it was made from. Returns `false` where a text is not there.
-positional fn put_ran(c: &Writing.Writer, to: &Lists.List(u8), ran: [Ran], texts: [Text]) -> bool {
-  let digests = stack(Lists.List([u8]))
-  for one in ran {
-    let text = texts[one.home] else Text()
-    let tree = &text.tree[0] else { return false }
-    var functions: [Modules.Function] = c.s.m.functions.used()
-    if one.home != c.s.here {
-      let shown = c.s.others[one.home] else { return false }
-      let there = &shown.module[0] else { return false }
-      functions = there.functions.used()
-    }
-    let f = functions[one.function] else Modules.Function()
-    let said = stack(Lists.List(u8))
-    put_tokens(&said, &c.s.kept, &tree, if f.node == nowhere then text.node else f.node, [])
-    let made = stack(Lists.List(u8))
-    digest(&c.s.kept, &made, said.used())
-    c.s.kept.push(&digests, made.used())
-  }
-  c.s.kept.sort(items = &digests.used(), less = (a, b) { Views.is_less(a = a, b = b) })
-  // The same function for other types has the same text.
-  var last: [u8] = ""
-  let own = stack(Lists.List(u8))
-  for one in digests.used() {
-    if one != last { c.s.kept.push_all(&own, one) }
-    last = one
-  }
-  put_text(&c.s.kept, &to, own.used())
-  return true
 }
 
 // Puts behind [to] what the parser reads of the tokens of the node [node] of [tree], but for those of the nodes
@@ -240,6 +206,18 @@ example {
   tokens_of("module A\nconst n: u32 = - 1", false, &room) != tokens_of("module A\nconst n: u32 = -1", false, &room)
 }
 
+/// The digest of all tokens of the module that [c] has read, whose node is [node], and of [imported], this for each
+/// module that it imports.
+export positional fn whole(c: &Writing.Writer, node: u32, imported: [u8]) -> [u8] {
+  let room = &c.s.work
+  let text = stack(Lists.List(u8))
+  put_tokens(&text, &room, &c.s.tree, node, [])
+  let all = stack(Lists.List(u8))
+  room.push_all(&all, imported)
+  digest(&room, &all, text.used())
+  return hashed(&c, all.used())
+}
+
 /// The sha-256 of [bytes], in memory of the module.
 export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
@@ -249,22 +227,46 @@ export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
 
 /// What the keys of the functions of one module are made with. A new one serves one module.
 export struct Keys {
+  arena: Arenas.Arena
   read: Read               /// The digests that were made.
-  is_begun: bool           // Whether [note_addressed] was asked.
   said: Lists.List(u8)     /// What goes into the key under way.
 }
 
 /// The digests of the types and constants that were put into keys, each made once.
 export struct Read {
+  /// Where they lie, with what it takes to make them. Whoever makes one opens it, and all of it goes at once.
+  room: Supplies.Supply
   types: Maps.Map(u32, u32)      /// By the number of a type where its digest begins in [digests],
   constants: Maps.Map(u32, u32)  /// and the same by the number of a constant.
   digests: Lists.List(u8)
-  /// What is known of where views lie ([Summaries.Shapes.rows]), or nothing for who does not ask it. A digest takes in
-  /// what that says of its type and of all types in it, and nobody asks it of another one: a check comes to a type only
-  /// from one that the function names. So what is learned of a type leaves the checks of those that do not reach it.
-  /// Set both before the first digest.
-  lies: [Summaries.Lies] = []
-  first_lies: [u32] = []         /// [Summaries.Shapes.heads].
+}
+
+/// Makes [k] ready for the keys of a module. Returns `false` if the system gives no memory. [end] gives that back.
+export positional fn begin(k: &Keys, by: &Pages.System) -> bool {
+  if not k.arena.open(by = &by, first = 1 << 24) { return false }
+  k.arena.count_as(u32(Purposes.Purpose.reading))
+  k.read.room.open(&k.arena.source)
+  return true
+}
+
+export positional fn end(k: &Keys) { k.arena.close() }
+
+/// Whether the memory check of the function [at] can walk the body of one that it calls, with two parameters as one
+/// place (`walk_joined` in [Lifetimes]). Whether it does hangs on what the arguments are. This says it of each call
+/// where that could matter by the summary of the callee, so of more than those, and of no fewer: that check asks the
+/// same first.
+export positional fn can_join(c: &Writing.Writer, at: u32) -> bool {
+  let f = c.s.m.functions.get(at) else { return false }
+  let body = stack(Core.Body)
+  if f.code.steps.count == 0 or not c.s.m.core.show(f.code, &body) { return false }
+  for step in body.steps {
+    if step.op != .call or step.operands.count < 2 { continue }
+    let uses = Twins.uses(Summaries.rows(&c.s.m, c.s.others, step.number))
+    if uses.written == 0 { continue }
+    let count = (c.s.m.functions.get(step.number) else Modules.Function()).params.count
+    for a in 0..count { for b in 0..count { if a != b and Twins.may_matter(uses, a, b) { return true } } }
+  }
+  return false
 }
 
 /// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
@@ -275,18 +277,16 @@ export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at:
   // element is not written in the source: neither is kept.
   if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
   if f.marks & .closed != .none { return "" }
-  if not k.is_begun { note_addressed(&c, &k.read) }
-  k.is_begun = true
   let span = c.s.tree.span(f.node)
   let source = c.s.tree.tokens.source
   k.said.truncate(0)
-  put_text(&c.s.kept, &k.said, what)
-  put_text(&c.s.kept, &k.said, of)
-  put_text(&c.s.kept, &k.said, source[span.start..span.end] else "")
+  put_text(&k.read.room, &k.said, what)
+  put_text(&k.read.room, &k.said, of)
+  put_text(&k.read.room, &k.said, source[span.start..span.end] else "")
   // What is needless is not told of a function that leaves types open or that is wrong, so it can be silent of one and
   // not of another.
-  put(&c.s.kept, &k.said, if f.opens != 0 or f.whole != nowhere or f.is_wrong then 1u64 else 0u64)
-  put(&c.s.kept, &k.said, if c.s.m.is_raw then 1u64 else 0u64)
+  put(&k.read.room, &k.said, if f.opens != 0 or f.whole != nowhere or f.is_wrong then 1u64 else 0u64)
+  put(&k.read.room, &k.said, if c.s.m.is_raw then 1u64 else 0u64)
   put_head(&c, &k.read, &k.said, f, f.cycle)
   put_body(&c, &k.read, &k.said, f)
   // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
@@ -305,9 +305,9 @@ positional fn put_hashes(room: &Supplies.Supply, to: &Lists.List(u8), one: u64, 
   put(&room, &to, other)
 }
 
-positional fn put_kept(c: &Writing.Writer, to: &Lists.List(u8), row: Modules.Kept) {
-  for word in stack([row.words.x, row.words.y, row.words.z, row.words.w]) { put(&c.s.kept, &to, word) }
-  for word in stack([row.more.x, row.more.y, row.below.x, row.below.y]) { put(&c.s.kept, &to, word) }
+positional fn put_kept(room: &Supplies.Supply, to: &Lists.List(u8), row: Modules.Kept) {
+  for word in stack([row.words.x, row.words.y, row.words.z, row.words.w]) { put(&room, &to, word) }
+  for word in stack([row.more.x, row.more.y, row.below.x, row.below.y]) { put(&room, &to, word) }
 }
 
 // The seeds of the two hashes of a row.
@@ -316,12 +316,8 @@ const second_seed: u64 = 0x13198A2E03707344
 
 /// The digest of the type [type] by all that its row and its runs say, and by no number that another program would give
 /// it: nothing for none. A type is made of types that were there before it, so this comes to an end.
-export positional fn type_digest(
-  t: &Types.Table,
-  room: &Supplies.Supply,
-  r: &Read,
-  type: u32,
-) -> [u8] depth Types.most_deep + 1 bound greatest(u32) {
+export positional fn type_digest(t: &Types.Table, r: &Read, type: u32) -> [u8] depth Types.most_deep
+    + 1 bound greatest(u32) {
   if type == 0 { return "" }
   if let at = r.types.get(type) { return r.digests.used()[at..sat(at + 32)] else "" }
   let row = t.row(type)
@@ -335,7 +331,7 @@ export positional fn type_digest(
   rest.leaves = 0
   rest.offsets = 0
   rest.spots = 0
-  put_hashes(&room, &all, hash(rest, first_seed), hash(rest, second_seed))
+  put_hashes(&r.room, &all, hash(rest, first_seed), hash(rest, second_seed))
   var own = is
   own.of = 0
   // What code reads of a function in a constant has as its name the function that chooses.
@@ -351,19 +347,19 @@ export positional fn type_digest(
   // Nothing that is proved asks for the names that a declaration keeps from being used again, or for those in JSON.
   own.retired = 0
   own.called = if is.form == .measure then is.called else 0
-  put_hashes(&room, &all, hash(own, first_seed), hash(own, second_seed))
-  if is.form != .entry { put_text(&room, &all, t.run(is.name)) }
-  for run in stack([is.home, is.spelled, is.low, is.high]) { put_text(&room, &all, t.run(run)) }
-  put_text(&room, &all, type_digest(&t, &room, &r, is.of))
+  put_hashes(&r.room, &all, hash(own, first_seed), hash(own, second_seed))
+  if is.form != .entry { put_text(&r.room, &all, t.run(is.name)) }
+  for run in stack([is.home, is.spelled, is.low, is.high]) { put_text(&r.room, &all, t.run(run)) }
+  put_text(&r.room, &all, type_digest(&t, &r, is.of))
   for run in stack([is.given, is.by]) {
     let types = t.types(run)
-    put(&room, &all, length(types))
-    for one in types { put_text(&room, &all, type_digest(&t, &room, &r, one)) }
+    put(&r.room, &all, length(types))
+    for one in types { put_text(&r.room, &all, type_digest(&t, &r, one)) }
   }
   // What a struct says of its numbers is a list of parts too, each with its fact in a run of its own.
   for list in stack([is.parts, is.facts]) {
     let parts = t.parts(list)
-    put(&room, &all, length(parts))
+    put(&r.room, &all, length(parts))
     for part in parts {
       var one = part
       one.name = 0
@@ -375,31 +371,12 @@ export positional fn type_digest(
       one.called = 0
       one.by = 0
       one.bits = 0
-      put_hashes(&room, &all, hash(one, first_seed), hash(one, second_seed))
-      for run in stack([part.name, part.start, part.number]) { put_text(&room, &all, t.run(run)) }
-      for inner in stack([part.type, part.by, part.bits]) { put_text(&room, &all, type_digest(&t, &room, &r, inner)) }
+      put_hashes(&r.room, &all, hash(one, first_seed), hash(one, second_seed))
+      for run in stack([part.name, part.start, part.number]) { put_text(&r.room, &all, t.run(run)) }
+      for inner in stack([part.type, part.by, part.bits]) { put_text(&r.room, &all, type_digest(&t, &r, inner)) }
     }
   }
-  if length(r.lies) != 0 { put_lies(&room, &all, r.lies, r.first_lies[type] else 0) }
-  return note(&room, &r.types, &r.digests, type, all.used())
-}
-
-// Puts what the rows [lies] say of one type, of which [first] is the first, counted from 1, or 0 for none. They go in the
-// order of what they say: they stand in the order in which modules were read, which another command can have otherwise.
-positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: [Summaries.Lies], first: u32) {
-  let rows = stack(Lists.List([u8]))
-  var nth = first
-  while nth != 0 bound greatest(u32) {
-    let one = lies[i64(nth) - 1] else Summaries.Lies()
-    nth = one.next
-    let said = stack(Lists.List(u8))
-    room.push(&said, u8(one.how))
-    for way in stack([one.view, one.source]) { room.push_bytes(&said, way) }
-    room.push(&rows, said.used())
-  }
-  room.sort(items = &rows.used(), less = (a, b) { Views.is_less(a = a, b = b) })
-  put(&room, &to, rows.count)
-  for one in rows.used() { put_text(&room, &to, one) }
+  return note(&r.room, &r.types, &r.digests, type, all.used())
 }
 
 // The digest of a struct of one number, of which it says [fact], in a table that has the runs [before] already.
@@ -408,6 +385,8 @@ positional fn digest_with(before: [[u8]], fact: [u8], to: &[u8; 32]) {
   t.arena.over(stack([u8; 16384]))
   t.rows_room.over(stack([u8; 8192]))
   t.runs_room.over(stack([u8; 1024]))
+  t.atoms_room.over(stack([u8; 1024]))
+  t.firsts_room.over(stack([u8; 1024]))
   t.work.over(stack([u8; 256]))
   let _ = t.start()
   for one in before { let _ = t.enter_run(one) }
@@ -419,7 +398,9 @@ positional fn digest_with(before: [[u8]], fact: [u8], to: &[u8; 32]) {
   let parts = t.enter_parts(stack([Types.Part(name = t.enter_run("a"), type = word)]))
   let facts = t.enter_parts(stack([Types.Part(start = t.enter_run(fact))]))
   let made = t.enter(Types.Type(form = .record, name = t.enter_run("One"), parts = parts, facts = facts))
-  let made_digest = type_digest(&t, &room, &stack(Read), made)
+  let read = stack(Read)
+  read.room.open(&arena.source)
+  let made_digest = type_digest(&t, &read, made)
   for k in 0..32 { to[k] = made_digest[k] else 0 }
 }
 
@@ -439,7 +420,7 @@ example {
 // The same of a type of the module that [c] reads.
 positional fn digest_of(c: &Writing.Writer, r: &Read, type: u32) -> [u8] {
   let t = &c.s.desk.types[0] else { return "" }
-  return type_digest(&t, &c.s.kept, &r, type)
+  return type_digest(&t, &r, type)
 }
 
 // Notes the digest of [bytes] as that of [number] and returns it.
@@ -460,24 +441,14 @@ positional fn note(
 positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at: u32) {
   if let noted = r.constants.get(at) {
     let made: [u8] = r.digests.used()[noted..sat(noted + 32)] else ""
-    c.s.kept.push_all(&to, made)
+    r.room.push_all(&to, made)
     return
   }
   let had = c.s.m.constants.get(at) else {
-    put(&c.s.kept, &to, 0)
+    put(&r.room, &to, 0)
     return
   }
   let all = stack(Lists.List(u8))
-  put_constant_row(&c, &r, &all, had)
-  let heads = stack(c.s.m.heads(c.s.others))
-  for number in Modules.numbers_of(&heads, had) {
-    put_hashes(&c.s.kept, &all, hash(number, first_seed), hash(number, second_seed))
-  }
-  c.s.kept.push_all(&to, note(&c.s.kept, &r.constants, &r.digests, at, all.used()))
-}
-
-// Puts what the constant [had] says beside its numbers.
-positional fn put_constant_row(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), had: Modules.Constant) {
   var own = had
   own.name = 0
   own.node = nowhere
@@ -489,50 +460,14 @@ positional fn put_constant_row(c: &Writing.Writer, r: &Read, to: &Lists.List(u8)
   own.by = 0
   own.home = 0
   own.there = if had.there == nowhere then nowhere else 0
-  put_hashes(&c.s.kept, &to, hash(own, first_seed), hash(own, second_seed))
-  put_text(&c.s.kept, &to, c.s.text(had.name))
-  for type in stack([had.type, had.shown, had.by]) { put_text(&c.s.kept, &to, digest_of(&c, &r, type)) }
-}
-
-// Notes the digest of each constant with an address in it. The number of a text is another one in each run, by which
-// thread entered it first, so its bytes stand for it. This goes ahead of the walks over functions, since asking for the
-// [Types.atoms] of a type can enter others, and the memory check follows a walk with that in it only so far.
-positional fn note_addressed(c: &Writing.Writer, r: &Read) {
-  let t = &c.s.desk.types[0] else { return }
+  put_hashes(&r.room, &all, hash(own, first_seed), hash(own, second_seed))
+  put_text(&r.room, &all, c.s.text(had.name))
+  for type in stack([had.type, had.shown, had.by]) { put_text(&r.room, &all, digest_of(&c, &r, type)) }
   let heads = stack(c.s.m.heads(c.s.others))
-  for at in 0..c.s.m.constants.count {
-    let had = c.s.m.constants.get(at) else { break }
-    // Most are numbers alone.
-    if t.row(had.type).traits & (.holds_view | .holds_address) == .none { continue }
-    let addresses = addresses_in(&t, &c.s.kept, had.type)
-    if length(addresses) == 0 { continue }
-    let all = stack(Lists.List(u8))
-    put_constant_row(&c, &r, &all, had)
-    let numbers = Modules.numbers_of(&heads, had)
-    for k in 0..length(numbers) {
-      let number = numbers[k]
-      if (addresses[k % length(addresses)] else false) and number.near() > 0 {
-        put_text(&c.s.kept, &all, t.run(u32(clamp(number.near(), 0, greatest(u32)))))
-        continue
-      }
-      put_hashes(&c.s.kept, &all, hash(number, first_seed), hash(number, second_seed))
-    }
-    let _ = note(&c.s.kept, &r.constants, &r.digests, at, all.used())
+  for number in Modules.numbers_of(&heads, had) {
+    put_hashes(&r.room, &all, hash(number, first_seed), hash(number, second_seed))
   }
-}
-
-// Of each number that a value of [type] is made of, or an element of it, in the order of [Modules.numbers_of], whether
-// it is an address: above 0 the number of a text, and below it a constant of the same module, which its stamp has.
-positional fn addresses_in(t: &Types.Table, room: &Supplies.Supply, type: u32) -> [bool] {
-  var cell = type
-  while t.row(cell).is.form == .array bound Types.most_deep { cell = t.row(cell).is.of }
-  if cell == 0 { return [] }
-  let all = stack(Lists.List(bool))
-  for one in t.atoms(cell) {
-    let is = t.row(one).is
-    for _ in 0..max(is.lanes, 1) { room.push(&all, is.form == .reference or is.form == .owner) }
-  }
-  return all.used()
+  r.room.push_all(&to, note(&r.room, &r.constants, &r.digests, at, all.used()))
 }
 
 // Puts what the function [f] says to whoever calls it and to its own proof. [around] is the cycle of calls of the
@@ -571,12 +506,12 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
   own.code = Core.Code()
   own.keeps.at = 0
   own.owner_read = 0
-  put_hashes(&c.s.kept, &to, hash(own, first_seed), hash(own, second_seed))
+  put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
   let runs = stack([f.home, f.too_deep, f.too_many, f.library, f.symbol, f.version, f.owner_read])
-  for run in runs { put_text(&c.s.kept, &to, c.s.text(run)) }
-  for type in stack([f.gives, f.said, f.formula]) { put_text(&c.s.kept, &to, digest_of(&c, &r, type)) }
+  for run in runs { put_text(&r.room, &to, c.s.text(run)) }
+  for type in stack([f.gives, f.said, f.formula]) { put_text(&r.room, &to, digest_of(&c, &r, type)) }
   for run in stack([f.opens, f.given, f.instances]) { put_types(&c, &r, &to, run) }
-  put_converts(&c, &to, f.converts)
+  put_converts(&c, &r.room, &to, f.converts)
   if f.chooses != nowhere { put_constant(&c, &r, &to, f.chooses) }
   for k in 0..f.params.count {
     let param = c.s.m.params.get(i64(f.params.at) + k) else { break }
@@ -585,9 +520,9 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
     one.type = 0
     one.node = nowhere
     one.fills = 0
-    put_hashes(&c.s.kept, &to, hash(one, first_seed), hash(one, second_seed))
-    put_text(&c.s.kept, &to, c.s.text(param.name))
-    for type in stack([param.type, param.fills]) { put_text(&c.s.kept, &to, digest_of(&c, &r, type)) }
+    put_hashes(&r.room, &to, hash(one, first_seed), hash(one, second_seed))
+    put_text(&r.room, &to, c.s.text(param.name))
+    for type in stack([param.type, param.fills]) { put_text(&r.room, &to, digest_of(&c, &r, type)) }
   }
   for k in 0..f.claims.count {
     let claim = c.s.m.claims.get(i64(f.claims.at) + k) else { break }
@@ -595,8 +530,8 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
     one.terms.at = 0
     one.node = nowhere
     one.said = 0
-    put_hashes(&c.s.kept, &to, hash(one, first_seed), hash(one, second_seed))
-    put_text(&c.s.kept, &to, c.s.text(claim.said))
+    put_hashes(&r.room, &to, hash(one, first_seed), hash(one, second_seed))
+    put_text(&r.room, &to, c.s.text(claim.said))
     put_terms(&c, &r, &to, claim.terms)
   }
   put_terms(&c, &r, &to, f.falls)
@@ -605,24 +540,24 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
     var one = end
     one.path = 0
     one.node = nowhere
-    put_hashes(&c.s.kept, &to, hash(one, first_seed), hash(one, second_seed))
-    put_text(&c.s.kept, &to, c.s.text(end.path))
+    put_hashes(&r.room, &to, hash(one, first_seed), hash(one, second_seed))
+    put_text(&r.room, &to, c.s.text(end.path))
   }
   for k in 0..f.keeps.count {
     let row = c.s.m.kept.get(i64(f.keeps.at) + k) else { break }
-    put_kept(&c, &to, row)
+    put_kept(&r.room, &to, row)
   }
 }
 
 positional fn put_terms(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), terms: Spans.Span) {
-  put(&c.s.kept, &to, u64(terms.count))
+  put(&r.room, &to, u64(terms.count))
   for k in 0..terms.count {
     let term = c.s.m.terms.get(i64(terms.at) + k) else { break }
     var one = term
     // Of a number that the declaration leaves open this is its type.
     if term.of == Modules.amount { one.atom = 0 }
-    put_hashes(&c.s.kept, &to, hash(one, first_seed), hash(one, second_seed))
-    if term.of == Modules.amount { put_text(&c.s.kept, &to, digest_of(&c, &r, term.atom)) }
+    put_hashes(&r.room, &to, hash(one, first_seed), hash(one, second_seed))
+    if term.of == Modules.amount { put_text(&r.room, &to, digest_of(&c, &r, term.atom)) }
   }
 }
 
@@ -639,16 +574,16 @@ positional fn put_named(
     none { }
     function { put_head(&c, &r, &to, c.s.m.functions.get(number) else Modules.Function(), f.cycle) }
     function_after {
-      put(&c.s.kept, &to, if number == 0 then 0u64 else 1u64)
+      put(&r.room, &to, if number == 0 then 0u64 else 1u64)
       if number != 0 { put_head(&c, &r, &to, c.s.m.functions.get(number - 1) else Modules.Function(), f.cycle) }
     }
     constant { put_constant(&c, &r, &to, number) }
-    type { put_text(&c.s.kept, &to, digest_of(&c, &r, number)) }
+    type { put_text(&r.room, &to, digest_of(&c, &r, number)) }
     types { put_types(&c, &r, &to, number) }
-    text { put_text(&c.s.kept, &to, c.s.text(number)) }
+    text { put_text(&r.room, &to, c.s.text(number)) }
     node {
       let from: u32 = wrap(number - f.node)
-      put(&c.s.kept, &to, if number == 0 then 0u64 else u64(from) + 1)
+      put(&r.room, &to, if number == 0 then 0u64 else u64(from) + 1)
     }
   }
 }
@@ -658,7 +593,7 @@ positional fn put_named(
 positional fn put_body(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Modules.Function) {
   let body = stack(Core.Body)
   if f.code.steps.count == 0 or not c.s.m.core.show(f.code, &body) { return }
-  put(&c.s.kept, &to, length(body.steps))
+  put(&r.room, &to, length(body.steps))
   for step in body.steps {
     let held = Core.numbers(step)
     var own = step
@@ -666,38 +601,38 @@ positional fn put_body(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
     own.type = 0
     if held.number != .none { own.number = 0 }
     if held.other != .none { own.other = 0 }
-    put_hashes(&c.s.kept, &to, hash(own, first_seed), hash(own, second_seed))
+    put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
     put_named(&c, &r, &to, f, held.type, step.type)
     put_named(&c, &r, &to, f, held.number, step.number)
     put_named(&c, &r, &to, f, held.other, step.other)
   }
-  put(&c.s.kept, &to, length(body.values))
+  put(&r.room, &to, length(body.values))
   for value in body.values {
     var own = value
     own.type = 0
     own.name = 0
-    put_hashes(&c.s.kept, &to, hash(own, first_seed), hash(own, second_seed))
-    put_text(&c.s.kept, &to, digest_of(&c, &r, value.type))
-    put_text(&c.s.kept, &to, c.s.text(value.name))
+    put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
+    put_text(&r.room, &to, digest_of(&c, &r, value.type))
+    put_text(&r.room, &to, c.s.text(value.name))
   }
-  put(&c.s.kept, &to, length(body.regions))
-  for region in body.regions { put_hashes(&c.s.kept, &to, hash(region, first_seed), hash(region, second_seed)) }
-  put(&c.s.kept, &to, length(body.operands))
-  for operand in body.operands { put(&c.s.kept, &to, u64(operand)) }
-  put(&c.s.kept, &to, length(body.numbers))
-  for number in body.numbers { put_hashes(&c.s.kept, &to, hash(number, first_seed), hash(number, second_seed)) }
-  put(&c.s.kept, &to, length(body.ways))
+  put(&r.room, &to, length(body.regions))
+  for region in body.regions { put_hashes(&r.room, &to, hash(region, first_seed), hash(region, second_seed)) }
+  put(&r.room, &to, length(body.operands))
+  for operand in body.operands { put(&r.room, &to, u64(operand)) }
+  put(&r.room, &to, length(body.numbers))
+  for number in body.numbers { put_hashes(&r.room, &to, hash(number, first_seed), hash(number, second_seed)) }
+  put(&r.room, &to, length(body.ways))
   for way in body.ways {
     var own = way
     own.node = wrap(way.node - f.node)
-    put_hashes(&c.s.kept, &to, hash(own, first_seed), hash(own, second_seed))
+    put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
   }
-  put(&c.s.kept, &to, length(body.handed))
+  put(&r.room, &to, length(body.handed))
   for handed in body.handed {
     var own = handed
     own.types = 0
     if handed.is == .function { own.number = 0 }
-    put_hashes(&c.s.kept, &to, hash(own, first_seed), hash(own, second_seed))
+    put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
     if handed.is == .function { put_named(&c, &r, &to, f, .function, handed.number) }
     put_named(&c, &r, &to, f, .types, handed.types)
   }
@@ -765,6 +700,6 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: 
 // A run has a different number in another process. Its length and the digests of the types identify it there too.
 positional fn put_types(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), run: u32) {
   let types = c.s.types_in(run)
-  put(&c.s.kept, &to, length(types))
-  for one in types { put_text(&c.s.kept, &to, digest_of(&c, &r, one)) }
+  put(&r.room, &to, length(types))
+  for one in types { put_text(&r.room, &to, digest_of(&c, &r, one)) }
 }

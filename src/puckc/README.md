@@ -133,7 +133,8 @@ worker process tells its own.
 `memory that stays` counts the modules whose memory did not go back once they were read, since a word of what the
 compiler knows of them may still lead there. The program gets the same answer. Behind a change of the compiler such a
 line mostly says that a list still shows memory that was to go. A number that looks like an address can bring it too.
-A trace has a piece `stay` for each.
+The look goes over the words of what is known of the module and follows no view, so it is a net and not a proof. No
+standing case plants a view that it misses. A trace has a piece `stay` for each.
 
 The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
 where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another
@@ -397,23 +398,28 @@ alone, and `reached_bytes` those with all that it calls. The `isa` field identif
 
 ### The machines that measure
 
-| | Steam Deck OLED | Steam Machine | Surface Laptop 5 |
-|---|---|---|---|
-| Says of itself | Galileo, family 23, model 145 | Fremont, family 25, model 124 | i7-1255U, family 6, model 154 |
-| Measures | Zen 2, ISA 1 | Zen 4, both ISAs | nothing |
-| Fast cores | 4 of Zen 2, up to 3.5 GHz | 2 of Zen 4, up to 4.8 GHz | 2 performance cores, up to 4.7 GHz |
-| Their threads | 0 to 7, in pairs 0-1, 2-3, 4-5, 6-7 | 0 and 6, 4 and 10 | 0 and 1, 2 and 3 |
-| Slow cores | none | 4 of Zen 4c, 3.54 GHz as measured | 8 efficient cores, up to 3.5 GHz |
-| Their threads | | 1 and 7, 2 and 8, 3 and 9, 5 and 11 | 4 to 11 |
-| Clock without boost | 2.8 GHz | 3.2 GHz | |
-| Power | 4 to 15 W for the whole chip | 30 W for the processor | 15 W, up to 55 W |
-| Last cache | 4 MB | 16 MB | 12 MB |
+| | Steam Deck OLED | Steam Machine | Desktop PC | Surface Laptop 5 |
+|---|---|---|---|---|
+| Says of itself | Galileo, family 23, model 145 | Fremont, family 25, model 124 | Ryzen 7 7800X3D, family 25, model 97 | i7-1255U, family 6, model 154 |
+| Stands for | most players | most players | the high end of players, and the authors | nobody |
+| Measures | Zen 2, ISA 1 | Zen 4, both ISAs | Zen 4, both ISAs, and what an author waits on | nothing |
+| Fast cores | 4 of Zen 2, up to 3.5 GHz | 2 of Zen 4, up to 4.8 GHz | 8 of Zen 4 | 2 performance cores, up to 4.7 GHz |
+| Their threads | 0 to 7, in pairs 0-1, 2-3, 4-5, 6-7 | 0 and 6, 4 and 10 | 16 | 0 and 1, 2 and 3 |
+| Slow cores | none | 4 of Zen 4c, 3.54 GHz as measured | none | 8 efficient cores, up to 3.5 GHz |
+| Their threads | | 1 and 7, 2 and 8, 3 and 9, 5 and 11 | | 4 to 11 |
+| Clock without boost | 2.8 GHz | 3.2 GHz | 4.2 GHz | |
+| Power | 4 to 15 W for the whole chip | 30 W for the processor | | 15 W, up to 55 W |
+| Last cache | 4 MB | 16 MB | 96 MB | 12 MB |
 
 Linux gives one highest clock for all threads of the Steam Machine. There only `acpi_cppc/highest_perf` tells the kinds
 apart: 196 for Zen 4 and 144 for Zen 4c. Clocks, power and kinds are those of [Valve](https://www.steamdeck.com/en/tech/deck),
 of [a review of the Steam Machine](https://www.club386.com/steam-machine-review/) and of
 [Intel](https://www.intel.com/content/www/us/en/products/sku/226259/intel-core-i71255u-processor-12m-cache-up-to-4-70-ghz/specifications.html).
 Threads and caches are what each system says.
+
+All of the first three are targets, and a timing from any of them counts. The desktop PC has a GeForce RTX 4070 and 32 GB, and is the one an author sits at: how
+long a build, a check or the editor takes is measured there, with all its threads and with one. A timing of one core
+names the thread. None is taken while something else works the machine.
 
 ## Where the time goes
 
@@ -530,6 +536,18 @@ people read of the bytes:
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
 their places.
 
+## The folders that a command empties
+
+A command of puckc takes files away only in a folder that it made. It marks such a folder with a file
+`puck-made` before it writes there, and holds it with a lock in `puck-lock` while it takes files away. A folder that holds
+files and no marker is left as it is, and the command says so. No command empties the root of a
+disk, a home folder, a checkout, or the folder that it works in or one above it.
+
+An `out/` folder of a build from before the markers is refused like that: `out/cache`, `out/states`, `out/watched`, or a
+store under `out/run`. No command marks such a folder by itself. If `puckc` made it and you put nothing of your own into
+it, put an empty file `puck-made` into it and run the command again. Else move it away, or remove it yourself. A store
+under `out/run` holds the saves of its worlds: removing it removes them.
+
 ## Lines for worlds that run
 
 What comes on standard input of `puckc run` goes to the [console](../../spec/console.md) of its worlds: each line is a
@@ -634,11 +652,12 @@ that folder alone, and run it at the root.
 
 ## Landing
 
-    puckc land 140
+    puckc land 0.0.2
 
-runs what a landing runs, in the same way on every system, and holds it against landing 139: `--before <M>` names another
-one, which is needed where the name is no number. The landing keeps its results in `out/t140`, and the builds of its
-worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
+runs what a landing runs, in the same way on every system, and holds it against landing 0.0.1. A landing is named by
+its version, and the seed commit, the tag `puckc-0.0.2`, the archives and the editor extension carry that one name.
+`--before <M>` names another one to hold it against, which is needed where the last number is 0 or the name is no
+version. The landing keeps its results in `out/t0.0.2`, and the builds of its worlds in `out/cache-0.0.2`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
 [seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
 makes the first seed with another compiler than the one in the checkout. Where `--only` leaves the seed out, that
 compiler runs the groups, so a landing can be tried without touching the seed.
@@ -658,7 +677,7 @@ The groups are [a table](landings.puck): the name of each, what it waits for and
 runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
 The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,
 the earlier of the table first. What they say comes in the order of the table. `programs` checks its programs side by
-side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
+side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t0.0.2-only`, which is
 nobody's baseline.
 
 `cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the
@@ -694,8 +713,9 @@ change of code. `explain` holds the cases that fail in the same way: one that fa
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
-named; one that left the list is noted, so the list can only shrink. A landing before that kept no list leaves the
-group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
+named, until `--unjudged <Module.function>=<why>` says why it is there: the group notes the reason and keeps it in
+`own-unjudged-why.txt`, and a reason that answers no new function is noted. One that left the list is noted. A landing
+before that kept no list leaves the group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in

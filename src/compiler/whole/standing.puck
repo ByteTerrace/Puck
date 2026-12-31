@@ -46,7 +46,20 @@ export positional fn key(m: &Shell.Shell, s: &Store, what: [u8], words: [[u8]], 
   for one in sources {
     let _ = p.long_text(one.path)
     let _ = p.flag(one.is_asked)
-    let _ = p.digest(digest(&m, one.text))
+    let _ = p.flag(one.is_away)
+    if not one.is_away {
+      // Behind each digest stands what it is of.
+      let _ = p.flag(one.code != "")
+      let _ = p.digest(if one.code != "" then one.code else digest(&m, one.text))
+      continue
+    }
+    // Of one that is away a program has the names alone.
+    let _ = p.word(u32(length(one.pages)))
+    for page in one.pages {
+      let _ = p.string(page.name)
+      let _ = p.flag(page.is_interface)
+      let _ = p.flag(page.is_plan)
+    }
   }
   return digest(&m, p.text.used())
 }

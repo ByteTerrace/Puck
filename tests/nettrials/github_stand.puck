@@ -1,0 +1,166 @@
+/// A stand-in for GitHub: the device flow of a GitHub App, refresh tokens that do once, a repository that Git asks for,
+/// and one thing of the REST API. It says a no to a sign-in with the status 200, as GitHub does.
+raw module GitHubStand
+import Base64
+import Lists
+import Stands
+import Texts
+
+/// The id of the App, which is all that it is known by.
+export const client: [u8] = "Iv23madeup0123456789"
+
+/// How the tokens begin that it makes.
+export const token_front: [u8] = "ghu_made-up-"
+export const refresh_front: [u8] = "ghr_made-up-"
+
+const device_grant: [u8] = "urn:ietf:params:oauth:grant-type:device_code"
+const kind_json: [u8] = "application/json; charset=utf-8"
+
+/// Answers what goes to GitHub.
+export positional fn github(t: &Stands.Talk) {
+  if t.path == "/login/device/code" and t.method == "POST" { begin_device(&t) }
+  if t.path == "/login/oauth/access_token" and t.method == "POST" { token(&t) }
+  if t.path == "/somebody/things/info/refs" and is_let_in(&t, true) {
+    let _ = Stands.answer(&t, 200, "text/plain", "the repository")
+  }
+  if t.path == "/api/v3/user" and is_let_in(&t, false) {
+    let _ = Stands.answer(&t, 200, kind_json, "{\"login\":\"somebody\"}")
+  }
+}
+
+positional fn refuse(t: &Stands.Talk, code: [u8], why: [u8]) {
+  Stands.note(&t, why)
+  let j = &Stands.job_of(&t)[0]
+  let body = j.room.joined(["{\"error\":\"", code, "\",\"error_description\":\"", why, "\",\"error_uri\":\"-\"}"])
+  let _ = Stands.answer(&t, 200, kind_json, body)
+}
+
+// Returns the row of [kind] with [code], if there is one.
+positional fn pending(t: &Stands.Talk, kind: [u8], code: [u8]) -> &[Stands.Pending] {
+  let all = Stands.stand_of(&t)[0].pendings.used()
+  let at = first_position(for it in all where it.kind == kind and it.code == code) else { return [] }
+  return &all[at..][0..1] else []
+}
+
+positional fn keep(t: &Stands.Talk, kind: [u8], front: [u8]) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let room = &Stands.room_of(&s)[0]
+  let code = room.copy(j.room.joined([front, j.room.decimal(Stands.next(&t))]))
+  room.push(
+    &s.pendings,
+    Stands.Pending(
+      kind = kind,
+      code = code,
+      client = client,
+      challenge = "",
+      redirect = "",
+      nonce = "",
+      scope = "",
+      claims = "",
+      polls = 0,
+      is_used = false,
+    ),
+  )
+  return code
+}
+
+// The text that a trial set for [name].
+positional fn told(t: &Stands.Talk, name: [u8]) -> [u8] { return Stands.text_of(&Stands.stand_of(&t)[0], name) }
+
+positional fn begin_device(t: &Stands.Talk) {
+  Stands.tally(&t, "github codes")
+  if Stands.field(&t, "client_id") != client {
+    refuse(&t, "incorrect_client_credentials", "The client_id is not that of an App.")
+    return
+  }
+  let j = &Stands.job_of(&t)[0]
+  let other = told(&t, "github address")
+  let place = if other != "" then other
+      else j.room.joined([Stands.origin_of(&Stands.stand_of(&t)[0], .github), "/login/device"])
+  let code = keep(&t, "github device", "made-up-device-")
+  let _ = Stands.answer(
+    &t,
+    200,
+    kind_json,
+    j.room.joined([
+      "{\"device_code\":\"", code, "\",\"user_code\":\"MADE-UP00\",\"verification_uri\":\"", place,
+      "\",\"expires_in\":899,\"interval\":1}"
+    ]),
+  )
+}
+
+positional fn token(t: &Stands.Talk) {
+  let kind = Stands.field(&t, "grant_type")
+  Stands.tally(&t, if kind == device_grant then "github polls" else "github refreshes")
+  if Stands.field(&t, "client_id") != client {
+    refuse(&t, "incorrect_client_credentials", "The client_id is not that of an App.")
+    return
+  }
+  let user = told(&t, "github user")
+  if kind == "refresh_token" {
+    let own = &pending(&t, "github refresh", Stands.field(&t, "refresh_token"))
+    if length(own) == 0 or own[0].is_used or user == "gone" {
+      refuse(&t, "bad_refresh_token", "The refresh token passed is incorrect or expired.")
+      return
+    }
+    own[0].is_used = true
+  } else if kind == device_grant {
+    let own = &pending(&t, "github device", Stands.field(&t, "device_code"))
+    if length(own) == 0 or own[0].is_used {
+      refuse(&t, "incorrect_device_code", "The device_code provided is not valid.")
+      return
+    }
+    if user == "no" {
+      refuse(&t, "access_denied", "The authorization request was denied.")
+      return
+    }
+    if own[0].polls < 2 {
+      own[0].polls = min(own[0].polls + 1, 2)
+      if own[0].polls == 1 {
+        refuse(&t, "slow_down", "Too many requests have been made in the same timeframe.")
+        return
+      }
+      refuse(&t, "authorization_pending", "The authorization request is still pending.")
+      return
+    }
+    own[0].is_used = true
+  } else {
+    refuse(&t, "unsupported_grant_type", "The grant type is not one of these.")
+    return
+  }
+  let j = &Stands.job_of(&t)[0]
+  let _ = Stands.answer(
+    &t,
+    200,
+    kind_json,
+    j.room.joined([
+      "{\"access_token\":\"",
+      keep(&t, "github token", token_front),
+      "\",\"expires_in\":28800,\"refresh_token\":\"",
+      keep(&t, "github refresh", refresh_front),
+      "\",\"refresh_token_expires_in\":15897600,\"token_type\":\"bearer\",\"scope\":\"\"}"
+    ]),
+  )
+}
+
+// Git sends the token as a password, and a program that uses the API sends it as it is.
+positional fn is_let_in(t: &Stands.Talk, is_git: bool) -> bool {
+  let said = stack(Texts.Cursor(rest = Stands.header(&t, "Authorization")))
+  var own: [u8] = ""
+  if is_git and said.consume_prefix("Basic ") {
+    let both = stack(Texts.Cursor(rest = Stands.from_base64(&t, said.rest, .plain)))
+    if both.consume_prefix("x-access-token:") { own = both.rest }
+  } else if not is_git and said.consume_prefix("Bearer ") {
+    own = said.rest
+  }
+  let known = &pending(&t, "github token", own)
+  // A trial has the next token that comes be taken back.
+  if length(known) != 0 and told(&t, "github revokes") == "yes" {
+    known[0].is_used = true
+    if let row = &Stands.count_of(&Stands.stand_of(&t)[0], "github revokes")[0] { row.text = "" }
+  }
+  if length(known) == 1 and not known[0].is_used { return true }
+  Stands.tally(&t, "github shut")
+  return Stands.answer(&t, 401, kind_json, "{\"message\":\"Bad credentials\"}")
+}

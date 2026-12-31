@@ -100,8 +100,24 @@ export positional fn bodies(
   of: [u8],
   turn: Recalling.Turn,
   crew: Crews.Crew,
+  by: &Pages.System,
 ) -> bool {
   let keys = stack(Recalling.Keys)
+  if not keys.begin(&by) { return false }
+  let is_done = proved(&p, &c, &keys, cache, of, turn, crew)
+  keys.end()
+  return is_done
+}
+
+positional fn proved(
+  p: &Provers,
+  c: &Writing.Writer,
+  keys: &Recalling.Keys,
+  cache: &[BuildCaches.Cache],
+  of: [u8],
+  turn: Recalling.Turn,
+  crew: Crews.Crew,
+) -> bool {
   for k in 0..c.s.m.functions.count {
     if not Crews.goes_on(crew) { return false }
     let name = key_of(&c, &keys, cache, of, k)

@@ -8,6 +8,7 @@
 module ForkTrials
 import Arenas
 import Bits
+import Interpreter
 import Lists
 import Pir
 import Polishing
@@ -231,6 +232,7 @@ positional fn write(c: &Chain, kind: u32 in 0..8, lie: Lie, seed: u64) {
 }
 
 // So many numbers are tried against one chain: each that it names with those beside it, and these.
+const probe_steps: u64 = 1 << 20
 const more_probes: u32 = 8
 const most_probes: u32 = 3 * most_arms + more_probes
 
@@ -251,19 +253,23 @@ positional fn probe(c: &Chain, nth: u32) -> i128 {
 positional fn probes(c: &Chain, m: &Pir.Module, seed: u64, from: &Arenas.Arena, to: &[u128; most_probes]) -> bool {
   // The same numbers in both runs: the stream begins anew, since both its seed and its place in it say what comes.
   c.chance = SplitMix64.Stream(seed = seed)
-  let memory = stack([u8; 16])
-  let made = stack(RunTrials.Ended)
+  // Each probe calls the same pure function. Keep its code until every number has had a turn.
+  let r = stack(Interpreter.Run)
+  r.module = m
+  if not r.open(from = &from.source) { return false }
   let count = min(3 * c.count + more_probes, most_probes)
   for nth in 0..count {
-    let mark = from.mark()
     let number = probe(&c, nth)
-    let given = stack([low_bits(&c, number), 1000])
-    RunTrials.ran(&m, &memory, given, &from, &made)
-    from.reset(mark)
-    if made.how != .done or made.count != 1 { return false }
-    to[nth] = made.gives[0]
+    let given = r.arguments(2, &from.source) else { return false }
+    given[0] = low_bits(&c, number) else { return false }
+    given[1] = 1000 else { return false }
+    r.left = probe_steps
+    if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return false }
+    let answer = r.handed()
+    if length(answer) != 1 { return false }
+    to[nth] = answer[0]
   }
-  return true
+  return count != 0
 }
 
 // The chain that the inputs say, behind the passes of [stages]. [RunTrials.Came.silent] says that the chain itself did
@@ -709,4 +715,114 @@ property(x: u32 in 0..12, walks: bool) {
   let given = stack([u64(100), u64(200), u64(x)])
   RunTrials.held(views, given, 0, Polishing.Order(), stages) == .same
   RunTrials.held(handed_past, given, 0, Polishing.Order(), stages) == .same
+}
+
+// Two arms share the bits counted behind the first question. No other arm needs the count or the sum that it reads.
+const shared_count: [u8] = """
+module m
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %a = eq %k, %zero
+  %r = if %a -> (u32) {
+    yield %zero
+  } else {
+    %b = eq %k, %one
+    %s = add.wrap %x, %one
+    %n = popcount %s
+    %y = if %b -> (u32) {
+      yield %n
+    } else {
+      %c = eq %k, %two
+      %z = if %c -> (u32) {
+        %more = xor %n, %x
+        yield %more
+      } else {
+        yield %x
+      }
+      yield %z
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+example {
+  let only = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(shared_count, .switch, Polishing.Order(), only) == 1
+  RunTrials.left_of(shared_count, .count_ones, Polishing.Order(), only) == 2
+  RunTrials.left_of(shared_count, .add, Polishing.Order(), only) == 2
+  for k in 0..4 { RunTrials.held(shared_count, [k, 14], 0, Polishing.Order(), only) == .same }
+}
+
+// A widening conversion shared between two arms stays inside those arms and keeps the whole chain one switch.
+const shared_convert: [u8] = """
+module m
+fn @main(%k: u32, %x: u64) -> (u128) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %z = const u128 0
+  %a = eq %k, %zero
+  %r = if %a -> (u128) {
+    yield %z
+  } else {
+    %b = eq %k, %one
+    %w = convert u128, %x
+    %y = if %b -> (u128) {
+      yield %w
+    } else {
+      %c = eq %k, %two
+      %u = if %c -> (u128) {
+        %s = add.wrap %w, %w
+        yield %s
+      } else {
+        yield %z
+      }
+      yield %u
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+// A float32 select between questions can yield NaN on a dead arm and must not be admitted as an early step.
+const float_select_between: [u8] = """
+module m
+fn @main(%k: u32, %yes: bool, %a: float32, %b: float32) -> (float32) effect floats {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %q0 = eq %k, %zero
+  %r = if %q0 -> (float32) {
+    yield %b
+  } else {
+    %picked = select %yes, %a, %b
+    %q1 = eq %k, %one
+    %y = if %q1 -> (float32) {
+      yield %picked
+    } else {
+      %q2 = eq %k, %two
+      %z = if %q2 -> (float32) {
+        yield %picked
+      } else {
+        yield %b
+      }
+      yield %z
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+example {
+  let only = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(shared_convert, .switch, Polishing.Order(), only) == 1
+  RunTrials.left_of(shared_convert, .convert, Polishing.Order(), only) == 2
+  for k in 0..4 { RunTrials.held(shared_convert, [k, 7], 0, Polishing.Order(), only) == .same }
+  RunTrials.left_of(float_select_between, .switch, Polishing.Order(), only) == 0
 }
