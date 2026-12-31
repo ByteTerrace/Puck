@@ -2,6 +2,7 @@
 /// ordering, and key/signature encodings; signature verification belongs to Heads.
 raw module Release
 import ChannelDownloads
+import Cpu
 import Os
 import P384
 import Processors
@@ -15,9 +16,12 @@ const family_most = 64
 export const rel_codes_end = 100
 
 /// Whom the code is for that runs here.
-export const processor: Processors.Processor = if Os.system == "web" then .web else .x86_64
+export fn processor() -> Processors.Processor {
+  if Os.system == "web" { return .web }
+  return if Os.system == "uefi" and not Cpu.is_there() then .arm64 else .x86_64
+}
 /// What a manifest and the store call it.
-export fn own_name() -> [u8] { return Processors.names[u32(processor)] }
+export fn own_name() -> [u8] { return Processors.names[u32(processor())] }
 
 /// Why a channel head is not taken. Values below [rel_codes_end] are the numeric REL codes.
 export enum Refusal: u32 {

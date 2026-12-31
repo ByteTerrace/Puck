@@ -91,7 +91,7 @@ export fn table(directory: ptr) -> ptr {
   HostTables.digest(out = head.digest)
   head.version = HostTables.version
   head.platform = Os.platform
-  head.processor = u32(Release.processor)
+  head.processor = u32(Release.processor())
   head.page_bytes = page_bytes
   head.capabilities = maps_code
   head.count = HostTables.count
@@ -172,7 +172,7 @@ export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> HostTables.Refusal {
     return .unverified
   }
   if FramePrograms.is_program(program = address(table.rest), length = length(table.rest)) {
-    let refused = stages_of(program = table.rest, processor = Release.processor, plan = &plan)
+    let refused = stages_of(program = table.rest, processor = Release.processor(), plan = &plan)
     if refused != .none { FileAccess.drop(file = table.rest) }
     return refused
   }
@@ -187,7 +187,7 @@ export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> HostTables.Refusal {
     name = digest,
     table = table.rest,
     platform = Os.platform,
-    processor = Release.processor,
+    processor = Release.processor(),
     plan = &plan,
   )
   if read == .good { return .none }

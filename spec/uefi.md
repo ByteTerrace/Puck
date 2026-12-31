@@ -18,8 +18,7 @@ those that they import (§2, §3). It reaches the firmware through the system ta
 the launcher host ([`src/host/uefi/os.puck`](../src/host/uefi/os.puck) and
 [`src/host/uefi/firmware.puck`](../src/host/uefi/firmware.puck)), and the node (`os uefi` in
 [`src/os/uefi/node.puck`](../src/os/uefi/node.puck) with `Uefi`, `UefiUsb`, `UefiDatagramSockets`, and
-`SoftwareCard`). The launcher host currently targets x86-64; standalone UEFI applications link for both x86-64 and
-ARM64.
+`SoftwareCard`). Both the launcher and standalone applications have x86-64 and ARM64 targets.
 
 A program for UEFI is refused where it imports a function of a library (`EXE03`), and where a chain of its calls takes
 more than the stack of a thread (`R008`, 16 MiB minus 64 KiB, with 8 MiB charged to a call into the firmware, as on
@@ -57,7 +56,12 @@ An image whose signature or hash is not in the firmware's `db` is not started on
 ## 3. The entry
 
 The firmware calls with the handle of the image and the address of the system table. The program's `entry(start)` gets
-the address of these two words. A `0` that it returns goes back to the firmware as `EFI_SUCCESS`; any nonzero `u32`
+the address of these two words. On ARM64 a third word points to a function of two addresses, the start and end
+of a range of whole pages, with the end excluded. Before executing the code that it wrote there, the launcher
+calls this function to clean data cache lines to the point of unification and invalidate instruction cache lines
+over the same range. The two sizes come from `CTR_EL0`. The function itself runs from the firmware-loaded image.
+
+A `0` that the entry returns goes back to the firmware as `EFI_SUCCESS`. Any nonzero `u32`
 code goes back with bit 63 set (`0x8000000000000000 | code`), so the firmware treats it as an `EFI_ERROR` (UEFI
 §4.1.1, Appendix D).
 
@@ -89,6 +93,17 @@ While they are on, the firmware's timer interrupts the program. A handler of the
 keeps no upper half of a `ymm` register, so the halves live only as long as that firmware is built without VEX code.
 No document promises that.
 
+### Turns on ARM64
+
+The [launcher procedures](../src/host/uefi/armfirmware.puck) keep the twelve registers `x19` through `x30` on
+the outgoing stack. A new stack starts with a record of the same size. All threads take turns on the boot
+processor. The helpers of the x86-64 host use its interrupt table and run only there.
+
+During a protected turn, the host saves the interrupt mask and vector base of the current exception level and
+installs its own vectors with interrupts masked. An exception switches to a separate stack before storing
+anything. The handler records the fault and resumes at the saved return of the protected call. A turn outside
+a protected call restores the firmware's vector base before restoring its interrupt mask.
+
 ## 4. Files in memory
 
 [`MemoryFiles`](../src/host/uefi/memoryfiles.puck) keeps files and folders in memory of who begins it, for a machine
@@ -99,9 +114,12 @@ that writes to no disk. [`src/system/uefi/disk.puck`](../src/system/uefi/disk.pu
 ## 5. Trying it
 
 `puckc run <world> --platform uefi` compiles the worlds with CPU shader stages, the `Uefi` node, and the UEFI host,
-lays out `<store>-uefi/EFI/BOOT/BOOTx64.EFI`, `arguments.txt`, and `/puck`, and boots it via `puckc emulate` (or
+lays out `<store>-uefi/EFI/BOOT/BOOTx64.EFI` (`BOOTAA64.EFI` with `--arch arm64`), `arguments.txt`, and `/puck`,
+and boots it via `puckc emulate` (or
 `--emulator <command>`). Passing `--at 127.0.0.1:<port>` serves the boot medium, `/boot.ipxe`, and the unsigned `test`
 channel over HTTP while receiving UDP console lines on the same port. `puckc emulate <folder>` boots a FAT volume in
 `localhost/uefi-emulator:latest` (OVMF for x86-64, AAVMF for ARM64), and `puckc emulate --netboot --out <dir> -- <run
 args>` runs an HTTP netboot test inside the container. `puckc states --platform uefi` compares final world states
 against `spec/states.txt` and checks moving a store halfway between UEFI and the host in both directions.
+Use `--arch arm64` on `states` to run those checks on ARM64. In the emulator, x86-64 with the host CPU uses KVM.
+Other named processors use TCG so a missing instruction really is unavailable.

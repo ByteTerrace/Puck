@@ -151,10 +151,11 @@ foreign puck {
 
 /// Copies the machine code into the first page of [memory], which has [room] zeroed bytes.
 export fn begin(memory: ptr) {
-  Bytes.copy(to = memory, from = address(protected_call), count = length(protected_call))
-  Bytes.copy(to = memory + end_call_at, from = address(end_call), count = length(end_call))
   let s = &State(address(state))
   s.calls = memory + page
+  if s.run != null and s.moves == null { return }
+  Bytes.copy(to = memory, from = address(protected_call), count = length(protected_call))
+  Bytes.copy(to = memory + end_call_at, from = address(end_call), count = length(end_call))
   for place in 0..ranges {
     let to = memory + moves_at + u64(place) * move_stride
     Bytes.copy(to = to, from = address(move_stack), count = length(move_stack))

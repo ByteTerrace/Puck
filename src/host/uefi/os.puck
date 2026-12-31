@@ -7,6 +7,7 @@
 /// volume that the image came from, and those of [MemoryFiles] where it came over the network. The module is raw
 /// because all of it is addresses of the firmware.
 raw module Os
+import ArmFirmware
 import Bytes
 import Cpu
 import Durations
@@ -101,6 +102,9 @@ struct Machine {
   random: ptr                    // `EFI_RNG_PROTOCOL`, or null.
   root: ptr                      // The `EFI_FILE_PROTOCOL` of the volume's first folder, or null.
   code: ptr                      // A page of machine code ([switch_stack] and what lies behind it).
+  publish: ptr                   // The ARM64 entry gives the cache maintenance routine in its third word.
+  counter: ptr
+  notification: ptr
   counter_rate: u64              // What the counter of the processor counts in a second,
   counter_first: u64             // what it said at the start,
   seconds_first: u64             // and the seconds since 1970 then.
@@ -413,7 +417,12 @@ export fn begin(start: ptr) -> bool {
   let _ = Firmware.do_4(boot, Firmware.set_watchdog_timer_at, null, null, null, null)
   s.serial = located(Firmware.serial_io)
   s.attributes = located(Firmware.memory_attribute)
-  s.processors = located(Firmware.mp_services)
+  if Cpu.is_there() {
+    s.processors = located(Firmware.mp_services)
+  } else {
+    s.publish = load(ptr, start + 16)
+    if s.publish == null { return false }
+  }
   s.enabled = 1
   if s.processors != null {
     let count = stack(8)
@@ -431,22 +440,10 @@ export fn begin(start: ptr) -> bool {
     let _ = Firmware.print(s.console_out, "puck: no memory for the host procedures\n")
     return false
   }
-  Bytes.copy(to = s.code, from = address(switch_stack), count = length(switch_stack))
-  Bytes.copy(to = s.code + begin_thread_at, from = address(begin_thread), count = length(begin_thread))
-  Bytes.copy(to = s.code + read_counter_at, from = address(read_counter), count = length(read_counter))
-  Bytes.copy(to = s.code + token_done_at, from = address(token_done), count = length(token_done))
-  Bytes.copy(to = s.code + usb_report_at, from = address(usb_report), count = length(usb_report))
-  Bytes.copy(to = s.code + driver_binding_at, from = address(driver_binding), count = length(driver_binding))
-  Bytes.copy(
-    to = s.code + forget_translations_at,
-    from = address(forget_translations),
-    count = length(forget_translations),
-  )
-  if not write_entries() {
+  if not procedures(&s) {
     let _ = Firmware.print(s.console_out, "puck: the firmware refused the host procedures\n")
     return false
   }
-  table(at = s.code + load_table_at, of = address(s.own_table))
   // The launch is thread 0, on the stack that it came with.
   s.threads[0].state = 1
   measure_counter()
@@ -519,10 +516,48 @@ export fn end(code: u32) -> u32 {
     let _ = Firmware.do_4(s.runtime, Firmware.reset_system_at, ptr(Firmware.reset_shutdown), null, null, null)
   }
   // The firmware gets its own table back.
-  if s.code != null and load(u16, address(s.firmware_table)) != 0 {
+  if s.publish == null and s.code != null and load(u16, address(s.own_table)) != 0 {
     table(at = s.code + load_table_at, of = address(s.firmware_table))
   }
   return code
+}
+
+positional fn procedures(s: &Machine) -> bool {
+  if s.publish != null {
+    let emergency = reserve(bytes = ArmFirmware.emergency_bytes)
+    if emergency == null { return false }
+    ArmFirmware.write(s.code, emergency, address(arm_fault))
+    s.counter = s.code + ArmFirmware.counter_at
+    s.notification = s.code + ArmFirmware.token_at
+    if not protect(at = s.code, bytes = page, executable = true) { return false }
+    Faults.around(outer = address(guarded))
+    return true
+  }
+  s.counter = s.code + read_counter_at
+  s.notification = s.code + token_done_at
+  Bytes.copy(to = s.code, from = address(switch_stack), count = length(switch_stack))
+  Bytes.copy(to = s.code + begin_thread_at, from = address(begin_thread), count = length(begin_thread))
+  Bytes.copy(to = s.code + read_counter_at, from = address(read_counter), count = length(read_counter))
+  Bytes.copy(to = s.code + token_done_at, from = address(token_done), count = length(token_done))
+  Bytes.copy(to = s.code + usb_report_at, from = address(usb_report), count = length(usb_report))
+  Bytes.copy(to = s.code + driver_binding_at, from = address(driver_binding), count = length(driver_binding))
+  Bytes.copy(
+    to = s.code + forget_translations_at,
+    from = address(forget_translations),
+    count = length(forget_translations),
+  )
+  if not write_entries() { return false }
+  table(at = s.code + load_table_at, of = address(s.own_table))
+  return true
+}
+
+fn arm_fault(frame: ptr) {
+  let fault = stack(Faults.Call)
+  fault.thread = thread_id()
+  if ArmFirmware.raised(frame, &fault) { return }
+  let s = &Machine(m())
+  ArmFirmware.interrupts(s.code, address(s.firmware_table), false)
+  end_by_fault(call = address(fault))
 }
 
 positional fn fits_table(last: u16) -> bool {
@@ -647,7 +682,11 @@ positional fn take_interrupts(s: &Machine, place: u32 in 0..most_threads_here) {
   let off: u32 = if s.threads[place].protected != 0 then 1 else 0
   if s.interrupts_off == off { return }
   s.interrupts_off = off
-  interrupts(at = s.code + (if off != 0 then interrupts_off_at else interrupts_on_at))
+  if s.publish != null {
+    ArmFirmware.interrupts(s.code, address(s.firmware_table), off != 0)
+  } else {
+    interrupts(at = s.code + (if off != 0 then interrupts_off_at else interrupts_on_at))
+  }
 }
 
 // Stands around each protected call ([Faults.around]): while a thread has one open, no interrupt comes to it.
@@ -792,9 +831,9 @@ positional fn protocol_of(handle: ptr, name: [u8; 16]) -> ptr {
 fn measure_counter() {
   let s = &Machine(m())
   if s.code == null { return }
-  let before = counter(at = s.code + read_counter_at)
+  let before = counter(at = s.counter)
   let _ = Firmware.do_1(s.boot, Firmware.stall_at, ptr(100000))
-  let after = counter(at = s.code + read_counter_at)
+  let after = counter(at = s.counter)
   s.counter_rate = max(wrap(wrap(after - before) * 10), 1000)
   s.counter_first = after
   s.seconds_first = Durations.Duration(nanoseconds = Firmware.read_unix_ns(s.runtime)).whole_seconds()
@@ -1410,7 +1449,7 @@ positional fn event_for(word: ptr) -> ptr {
   let s = &Machine(m())
   let event = stack(8)
   // `EVT_NOTIFY_SIGNAL` at `TPL_CALLBACK` (UEFI §7.1.1).
-  let status = Firmware.do_5(s.boot, Firmware.create_event_at, ptr(0x200), ptr(8), s.code + token_done_at, word, event)
+  let status = Firmware.do_5(s.boot, Firmware.create_event_at, ptr(0x200), ptr(8), s.notification, word, event)
   return if status == 0 then load(ptr, event) else null
 }
 
@@ -2040,6 +2079,8 @@ export fn decommit_pages(at: ptr, bytes: u64) {
 /// Has the pages be read and run, or only read. Without `EFI_MEMORY_ATTRIBUTE_PROTOCOL` they stay as the firmware gave
 /// them. Returns `false` if the firmware refuses.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
+  let publish = Machine(m()).publish
+  if executable and publish != null and bytes != 0 { ArmFirmware.publish(publish, at, bytes) }
   let is_done = sealed(at, bytes, executable)
   // Only now: a helper that sees the new count sees the new pages.
   atomic_add(u32, address(Machine(m()).code_changes), 1)
@@ -2117,7 +2158,7 @@ export fn remove_unwind(rows: ptr) -> bool { return true }
 export fn now_ns() -> u64 {
   let s = &Machine(m())
   if s.code == null or s.counter_rate == 0 { return 0 }
-  let count = wrap(counter(at = s.code + read_counter_at) - s.counter_first)
+  let count = wrap(counter(at = s.counter) - s.counter_first)
   let rate = max(s.counter_rate, 1)
   return wrap((count / rate) * 1000000000 + ((count % rate) * 1000000000) / rate)
 }
@@ -2339,16 +2380,20 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
     t.bytes = bytes
     if t.low == 0 { return false }
   }
-  // What [switch_stack] takes off: r15, r14, r13, r12, rbx, rbp and where it returns to.
-  let top = ptr(wrap(t.low + bytes - 56))
-  store(u64, top, u64(address(t)))
-  store(ptr, top + 8, address(thread_ended))
-  store(ptr, top + 16, given)
-  store(ptr, top + 24, start)
-  store(u64, top + 32, 0)
-  store(u64, top + 40, 0)
-  store(ptr, top + 48, s.code + begin_thread_at)
-  t.stack_pointer = u64(top)
+  if s.publish != null {
+    t.stack_pointer = u64(ArmFirmware.thread(s.code, ptr(wrap(t.low + bytes)), start, given, address(thread_ended), address(t)))
+  } else {
+    // What [switch_stack] takes off: r15, r14, r13, r12, rbx, rbp and where it returns to.
+    let top = ptr(wrap(t.low + bytes - 56))
+    store(u64, top, u64(address(t)))
+    store(ptr, top + 8, address(thread_ended))
+    store(ptr, top + 16, given)
+    store(ptr, top + 24, start)
+    store(u64, top + 32, 0)
+    store(u64, top + 40, 0)
+    store(ptr, top + 48, s.code + begin_thread_at)
+    t.stack_pointer = u64(top)
+  }
   t.start = start
   t.given = given
   t.wait_at = 0
@@ -2428,7 +2473,7 @@ export fn catch_up() {
 export fn browser(to: &[ptr; 2]) -> bool { return false }
 
 /// What this machine lacks to run programs of the engine, or an empty text.
-export fn lacking() -> [u8] { return Cpu.missing_baseline_feature() }
+export fn lacking() -> [u8] { return if Cpu.is_there() then Cpu.missing_baseline_feature() else "" }
 
 /// Does nothing here.
 export fn steady_waits() { }
@@ -2492,8 +2537,14 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   if asked == "SystemTable" { return Machine(m()).table }
   if asked == "ImageHandle" { return Machine(m()).image }
   if asked == "WindowOpen" { return address(Machine(m()).window) }
+  let s = &Machine(m())
+  if s.publish != null {
+    if asked == "AsyncUsbTransferCallback" { return s.code + ArmFirmware.usb_at }
+    if asked == "DriverBindingStop" { return s.code + ArmFirmware.stop_at }
+    if asked == "DriverBindingUnsupported" { return s.code + ArmFirmware.unsupported_at }
+  }
   if asked == "AsyncUsbTransferCallback" and Machine(m()).code != null { return Machine(m()).code + usb_report_at }
-  if asked == "Counter" and Machine(m()).code != null { return Machine(m()).code + read_counter_at }
+  if asked == "Counter" and Machine(m()).code != null { return s.counter }
   if asked == "DriverBindingStop" and Machine(m()).code != null { return Machine(m()).code + driver_binding_at }
   if asked == "DriverBindingUnsupported" and Machine(m()).code != null {
     return Machine(m()).code + driver_binding_unsupported_at
