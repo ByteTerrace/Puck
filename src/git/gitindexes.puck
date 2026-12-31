@@ -242,7 +242,8 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
     if name == "" {
       return GitTroubles.refuse(&why, .not_supported, "a part of this index lies in another file", path)
     }
-    if not GitNames.is_path(name, .linux) {
+    let has_back = Startup.rules() == .windows and any(for c in name { c == '\\' })
+    if has_back or not GitNames.is_path(name, .linux) {
       return GitTroubles.refuse(&why, .damaged, "the index has a file with a name that is not safe", name)
     }
     x.room.push(&x.entries, own)

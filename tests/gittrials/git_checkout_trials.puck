@@ -16,6 +16,7 @@ import GitTroubles
 import GitWorktrees
 import Lists
 import Memory
+import Startup
 import SystemErrors
 import Texts
 
@@ -373,6 +374,20 @@ positional fn strays(t: &GitRuns.Run, from: &Memory.Source) {
     t.is_refused("an index with a path that leads out", t.goes_to("other", &from, &why), .damaged, &why)
     t.holds("nothing there has gone", t.text_of("outside") == "a secret\n" and t.text_of("disk/.git/config") == config)
     t.put("disk/.git/index", right)
+  }
+  if Startup.rules() == .windows {
+    for path in stack(["..\\outside", "way\\..\\..\\outside"]) {
+      let own = stack(t.entry_of("edit", &from))
+      own.path = path
+      t.mark(&own, &from)
+      let config = t.text_of("disk/.git/config")
+      t.is_refused("an index with a backslash path on Windows", t.goes_to("other", &from, &why), .damaged, &why)
+      t.holds(
+        "nothing there has gone",
+        t.text_of("outside") == "a secret\n" and t.text_of("disk/.git/config") == config,
+      )
+      t.put("disk/.git/index", right)
+    }
   }
 }
 

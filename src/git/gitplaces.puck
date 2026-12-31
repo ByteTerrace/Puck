@@ -10,9 +10,11 @@
 module GitPlaces
 import FileSystem
 import GitIndexes
+import GitNames
 import Lists
 import Memory
 import Services
+import Startup
 import Supplies
 import SystemErrors
 import Texts
@@ -205,6 +207,7 @@ positional fn find_odd(p: &Places, top: [u8], x: &GitIndexes.Index) {
   if p.has_odd or not p.folds { return }
   p.has_odd = true
   for one in x.entries.used() {
+    if not GitNames.is_path(one.path, Startup.rules()) { continue }
     let real = p.real_of(top, one.path) else { continue }
     if real == "" or real == one.path { continue }
     // The file of an entry that is called like it belongs to that one.
