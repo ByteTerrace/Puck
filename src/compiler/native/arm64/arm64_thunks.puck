@@ -78,15 +78,16 @@ const d0_register: u32 = 72
 const inbound_fpcr_at = 16
 const inbound_vectors_at = 32
 
-// Where the frame of the start of an application has the two words, `FPCR`, the stack base out-param, the vector and
+// Where the frame of the start of an application has the three words, `FPCR`, the stack base out-param, the vector and
 // general registers, the protocol GUID, and the protocol interface out-param.
 const start_words_at = 16
-const start_fpcr_at = 32
-const start_stack_out_at = 40
-const start_vectors_at = 48
-const start_general_at = 112
-const start_guid_at = 192
-const start_attr_out_at = 208
+const start_code_at = 32
+const start_fpcr_at = 40
+const start_stack_out_at = 48
+const start_vectors_at = 56
+const start_general_at = 120
+const start_guid_at = 200
+const start_attr_out_at = 216
 
 // The most arguments on the stack that a thunk hands on.
 const most: u32 = 24
@@ -248,17 +249,45 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Sou
   if not fits { out.fault = .room }
 }
 
+// The first code the launcher copies needs this too, so the routine must be in the image the firmware loaded.
+// x0 and x1 bound whole pages, the end excluded. CTR_EL0 gives the two line sizes as powers of two in words.
+positional fn publish_code(w: &ArmPlaces.Work) {
+  let behind = w.m.n.new_label()
+  w.m.by_name("adr Xd,Ai", "di", [9, 2])
+  w.m.n.jump(Arm64Instructions.begin(b_uncond), .jump, behind)
+  let ctr_el0: u32 = 0x5801
+  w.m.i(mrs, "di", [2, ctr_el0])
+  w.m.set_number(5, 4)
+  for pass in 0..2u32 {
+    let start: u32 = if pass == 0 then 16 else 0
+    w.m.i(ubfm, "dnrs", [4, 2, start, start + 3])
+    w.m.by_name("lslv Rd,Rn,Rm", "fdnm", [1, 4, 5, 4])
+    w.m.move(3, 0)
+    let again = w.m.n.new_label()
+    w.m.n.bind(again)
+    if start == 16 { w.m.by_name("dc =cvau,Xd", "d", [3]) } else { w.m.by_name("ic =ivau,Xd", "d", [3]) }
+    w.m.i(add_r, "fdnm", [1, 3, 3, 4])
+    w.m.by_name("subs Rd,Rn,Rm,Yh", "fdnm", [1, zr, 3, 1])
+    w.m.n.jump(Arm64Instructions.made(row("b. Cc,Ji"), "c", [3]), .near, again)
+    w.m.by_name("dsb =ish", "", [])
+  }
+  w.m.by_name("isb -", "", [])
+  w.m.i(ret, "", [])
+  w.m.n.bind(behind)
+  w.m.write(9, fp, start_code_at, 8)
+}
+
 /// Makes the function with which an application of UEFI starts. The firmware calls it by AAPCS64 with the handle of the
 /// image and the address of the system table, floating point on (UEFI 2.11 §2.3.6, §4.1.1). It allocates 4097 pages via
 /// `BootServices->AllocatePages` for a 16 MiB stack above a 4 KiB guard page (marked `EFI_MEMORY_RP` if
 /// `EFI_MEMORY_ATTRIBUTE_PROTOCOL` is present), switches `sp` to the top of the new stack, gives [entry] the address of
-/// the two words, and returns `0` (`EFI_SUCCESS`) if that returns `0` or an `EFI_ERROR` with bit 63 set
-/// (`0x8000000000000000 | code`) otherwise (UEFI appendix D). Before returning it switches `sp` back, restores `FPCR`,
-/// clears `EFI_MEMORY_RP` if set, and frees the pages. What only AAPCS64 preserves is kept: `x19` to `x28`, and the low
-/// 64 bits of `v8` to `v15` (AAPCS64 6.1.1, 6.1.2).
+/// those two words followed by [publish_code]'s address, and returns `0` if that returns `0` or an error with bit 63
+/// set (`0x8000000000000000 | code`) otherwise (UEFI appendix D). Before returning it switches `sp` back, restores
+/// `FPCR`, clears `EFI_MEMORY_RP` if set, and frees the pages. What only AAPCS64 preserves is kept: `x19` to `x28`, and
+/// the low 64 bits of `v8` to `v15` (AAPCS64 6.1.1, 6.1.2).
 export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.Code) {
   out.fault = .room
-  // The record, the two words, `FPCR` + stack out-param, eight vector registers, ten general ones, GUID, attr out-param.
+  // The record, the three words, FPCR, stack out-param, eight vector registers, ten general ones, GUID, attr out-param.
   let frame: u32 = 224
   let w = stack(ArmPlaces.Work)
   let fits = w.m.n.room.run(from = &from, work = () {
@@ -269,6 +298,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
     // Only the record is told of: nothing of Puck unwinds into the firmware, so nobody asks for what it keeps.
     enter(&w, frame)
     w.m.i(stp_x, "dani", [0, 1, sp, start_words_at / 8])
+    publish_code(&w)
     w.m.i(mrs, "di", [9, fpcr])
     w.m.write(9, sp, start_fpcr_at, 8)
     for k in 0..4u32 {
@@ -420,6 +450,9 @@ example {
   // Every emitted word decodes cleanly.
   let count = length(out.bytes) / 4
   count > 20 and all(for k in 0..count { Arm64Instructions.read(load(u32, out.bytes[4 * k..4 * k + 4]), true) != none })
+  any(for k in 0..count { load(u32, out.bytes[4 * k..4 * k + 4]) == 0x10000049 })
+  any(for k in 0..count { load(u32, out.bytes[4 * k..4 * k + 4]) == 0xD50B7B23 })
+  any(for k in 0..count { load(u32, out.bytes[4 * k..4 * k + 4]) == 0xD50B7523 })
   let ref_ = out.references.get(0) else { return false }
   let bl_at = ref_.at
   arm_status_of(out.bytes, bl_at, 0) == 0
