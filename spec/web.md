@@ -19,7 +19,7 @@ place, and nothing else is.
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
-| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
+| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources that a world is built with (the library and [`ShaderMath`](../src/compiler/shader_math.puck)) and the compiled objects of the node, which no page builds |
 | `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
