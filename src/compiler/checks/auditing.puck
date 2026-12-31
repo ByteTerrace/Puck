@@ -219,7 +219,10 @@ export positional fn summaries(
   let rows = stack(Supplies.Supply)
   rows.open(&apart.source)
   let is_done = worked_out(tables, &m, others, &tree, &keep, &rows, &facts, &book, &work, effort, crew, had)
+  var count: u64 = 0
+  for f in m.functions.used() { count = sat(count + f.keeps.count) }
   let last = stack(Lists.List(Modules.Kept))
+  last = Lists.List(memory = keep.zeros(count))
   for k in 0..m.functions.count {
     let row = &m.functions.used()[k] else { break }
     let at = last.count
