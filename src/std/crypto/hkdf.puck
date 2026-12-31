@@ -1,0 +1,69 @@
+/// Keys from keys: HKDF with SHA-256 (RFC 5869). Each HMAC is [Hmac].
+module Hkdf
+import Hmac
+
+/// The most bytes that [expand] can put into a key, and how many it can give.
+export const info_most: u32 = 1200
+export const made_most: u32 = 256
+
+/// Writes the key that is behind [secret] to [to]. [salt] can be empty.
+export positional fn extract(salt: [u8], secret: [u8], to: &[u8; 32]) -> bool {
+  Hmac.mac_revealed(salt, secret, &to)
+  return true
+}
+
+/// Fills [to] with a key for what [info] says, from the key [from].
+export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
+  if length(info) > info_most or length(to) > made_most { return false }
+  let text = stack([u8; 32 + info_most + 1])
+  let last = stack([u8; 32])
+  var before: u32 in 0..=32 = 0
+  var done: u64 = 0
+  for round in 1..=8u8 {
+    if done >= length(to) { break }
+    for i in 0..before { text[i] = last[i] }
+    for i in 0..length(info) { text[before + i] = info[i] }
+    text[before + length(info)] = round
+    Hmac.mac_revealed(from, text[0..before + length(info) + 1], &last)
+    for i in 0..32 {
+      if done >= length(to) { break }
+      to[done] = last[i]
+      done = done + 1
+    }
+    before = 32
+  }
+  // What they have of the key goes as well.
+  erase(&last)
+  erase(&text[0..32])
+  return true
+}
+
+/// Whether [proof] is the HMAC of [message] that who has [key] makes, in a time that does not tell where they differ.
+export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
+  let own = stack([u8; Hmac.mac_bytes])
+  Hmac.mac_revealed(key, message, &own)
+  return is_same(own, proof)
+}
+
+// The compiler holds the compare of secrets to a time that depends on the lengths alone, as in `Secrets.same`, whose
+// module is raw.
+positional fn is_same(a: [secret u8], b: [secret u8]) -> bool { return reveal(a == b) }
+
+property(a: [u8], b: [u8]) { is_same(a, b) == (a == b) and is_same(a, a) }
+
+example {
+  let key = stack([u8; 32])
+  let proof = stack([u8; 32])
+  key[3] = 9
+  Hmac.mac_revealed(key, "said by who has the key", &proof)
+  is_proof_of(key, "said by who has the key", proof) and not is_proof_of(key, "said by nobody", proof)
+  not is_proof_of(key, "said by who has the key", proof[0..31]) and not is_proof_of(key, "said by who has the key", "")
+  for i in 0..32 {
+    // One bit that is wrong, wherever it is, is enough.
+    proof[i] = proof[i] ^ 1
+    not is_proof_of(key, "said by who has the key", proof)
+    proof[i] = proof[i] ^ 1
+  }
+  key[3] = 8
+  not is_proof_of(key, "said by who has the key", proof)
+}

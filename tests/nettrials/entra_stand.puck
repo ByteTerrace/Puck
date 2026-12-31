@@ -2,7 +2,7 @@
 /// documents of each grant say, and issues tokens that the other stand-ins of [Stands] know.
 raw module EntraStand
 import Http
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Lists
 import Stands
@@ -153,7 +153,7 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
     &t,
     200,
     "application/json; charset=utf-8",
-    JsonRooms.text_of(value = body, indent = 0, more = &j.room) else "",
+    JsonSupplies.text_of(value = body, indent = 0, more = &j.room) else "",
   )
 }
 
@@ -229,7 +229,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
       )
       return
     }
-    grant(&t, j.room.joined([scope, " openid"]), d.text_of("sub"), "", life)
+    grant(&t, j.room.joined([scope, " openid"]), d.text_of("sub") else "", "", life)
   } else if kind == "authorization_code" {
     let own = &pending(&t, "code", Stands.field(&t, "code"))
     let made = Stands.digest(&t, Stands.field(&t, "code_verifier"))
@@ -484,7 +484,7 @@ positional fn arc(t: &Stands.Talk) {
     let path = j.room.joined([s.folder, "\\AzureConnectedMachineAgent\\Tokens\\", number, ".key"])
     let key = j.room.joined(["made-up-key-", number])
     known[0].text = Stands.keep(&s, key)
-    let _ = Surroundings.keep_file(j.room.joined([path, "\0"]), key)
+    let _ = Surroundings.keep_file(j.room.joined([path, "\0"]), key, .visible)
     let named = if length(lies) > 0 and lies[0].text != "" then lies[0].text else path
     Stands.put_header(&t, "WWW-Authenticate", j.room.joined(["Basic realm=", named]))
     let _ = Stands.answer(&t, 401, "", "")

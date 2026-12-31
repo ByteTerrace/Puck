@@ -1451,7 +1451,7 @@ export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?
   let r = &d.shell()[0].room
   let whole = j.written(given)
   d.reply.write(",\"result\":")
-  let rest = stack(Texts.Cursor(rest = j.text(j.member(given, "data"))))
+  let rest = stack(Texts.Cursor(rest = j.text(j.member(given, "data")) else ""))
   let home = rest.read_part('\n')
   let name = rest.read_part('\n')
   let goal = stack(Goals.Goal)

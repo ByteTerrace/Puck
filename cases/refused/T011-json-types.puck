@@ -7,7 +7,7 @@ fn read_json(r: &Json.Reader, to: &Own) -> bool { return r.fault == .none and to
 struct Named { a: u32 as "x" b: u32 as "x" }
 fn held(to: &Held) -> bool {
   let r = stack(Json.Reader(text = "{}"))
-  // says T011 placeholder "a view of many elements needs memory: read it with `JsonRooms.read_in` and a supply"
+  // says T011 placeholder "a view of many elements needs memory: read it with `JsonSupplies.read_in` and a supply"
   return r.read(&to)
 }
 fn named(of: Named) -> bool {

@@ -21,7 +21,7 @@ import Excerpts
 import Expectations
 import Hosting
 import Interners
-import JsonRooms
+import JsonSupplies
 import LineBooks
 import LinkChecks
 import Lists
@@ -191,8 +191,8 @@ positional fn check_paths(m: &Shell.Shell, asked: Asked, paths: [Shell.Path]) ->
 positional fn check_program(m: &Shell.Shell, asked: Asked, sources: [Assembling.Source]) -> u32 {
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   // Where no code can run here the blocks run in the interpreter alone.
-  let coded = Trapping.open(&host)
-  if asked.tries.scribbles and not (coded and Trapping.can_scribble()) {
+  let coded = Trapping.open_trials(&host)
+  if asked.tries.scribbles and not (coded and not host.in_page and Trapping.can_scribble()) {
     return Checkouts.refuse(
       first = "this system keeps something of its own below the stack, or runs no machine code, so `--scribble` shows nothing",
       second = "",
@@ -211,7 +211,7 @@ positional fn check_program(m: &Shell.Shell, asked: Asked, sources: [Assembling.
   v.asks_all = ways.count > 1
   let round = stack(Round())
   let settled = readings(&m, &v, asked, ways.used(), host, &round)
-  var code = if settled.is_done then say_round(&m, &v, asked, round, settled, coded, sources)
+  var code = if settled.is_done then say_round(&m, &v, asked, round, settled, coded, host.in_page, sources)
       else Checkouts.refuse(
         first = "puckc bug: a reading without the cache leaves sources to check",
         second = "",
@@ -263,6 +263,7 @@ positional fn say_round(
   round: Round,
   came: Settled,
   coded: bool,
+  in_page: bool,
   sources: [Assembling.Source],
 ) -> u32 {
   var code = round.code
@@ -290,6 +291,7 @@ positional fn say_round(
       &v,
       round.ran,
       coded,
+      in_page,
       asked.tries,
       told.cut,
       untried,
@@ -398,7 +400,7 @@ positional fn reading(
   }
   let steps = asked.tries.effort.test_steps
   if v.left == 0 {
-    say_halves(&m, &v, &round, ways[0] else .plain, steps)
+    say_halves(&m, &v, &round, named_as(host, ways[0] else .plain), steps)
     Sourcing.settle(&h.program)
     say(&m, &h.program, asked.json)
     Worldmaking.close(&w)
@@ -418,7 +420,7 @@ positional fn reading(
   holds_still = Verdicts.still_hold(&m, &v)
   add(&m, &round.more, told)
   Verdicts.take_halves(&m, &v, told.halves.used())
-  say_halves(&m, &v, &round, ways[0] else .plain, steps)
+  say_halves(&m, &v, &round, named_as(host, ways[0] else .plain), steps)
   for way in (ways[1..] else []) {
     if not holds_still or not has_begun or h.program.wrong != 0 { break }
     let found = stack(Examining.Told)
@@ -433,7 +435,7 @@ positional fn reading(
     }
     let _ = Examining.go(&s, &h, crew, &found, own, &m.system, way)
     add(&m, &round.more, found)
-    say_partial(&m, &round, told.halves.used(), found.halves.used(), way, steps)
+    say_partial(&m, &round, told.halves.used(), found.halves.used(), named_as(own, way), steps)
   }
   Examining.end(&s, &h)
   let is_right = has_begun and h.program.wrong == 0
@@ -640,21 +642,27 @@ export const not_every_way: [u8] = "No check failed, but not every block ran eve
 // [partial] which did not run both ways and [unrun] the lines of cases that were not run,
 // or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
 // judge, one of these leaves the exit code at 0.
-positional fn opening(unread: [u8], partial: [u8], unrun: [u8]) -> [u8] {
+positional fn opening(unread: [u8], partial: [u8], unrun: [u8], uncoded: bool) -> [u8] {
   if unread != "" { return "No check failed, but not every block was held." }
-  if partial != "" { return not_every_way }
+  if partial != "" or uncoded { return not_every_way }
   return if unrun == "" then all_passed else "No check failed, but not every line of a case was run."
 }
 
 example {
-  opening("", "", "") == "All checks passed."
-  opening("1 block was not held", "", "") == "No check failed, but not every block was held."
-  opening("", "1 block was not run both ways", "") == "No check failed, but not every block ran every way."
-  opening("", "", "1 line was not run") == "No check failed, but not every line of a case was run."
+  opening("", "", "", false) == "All checks passed."
+  opening("1 block was not held", "", "", false) == "No check failed, but not every block was held."
+  opening("", "1 block was not run both ways", "", false) == "No check failed, but not every block ran every way."
+  opening("", "", "1 line was not run", false) == "No check failed, but not every line of a case was run."
+  opening("", "", "", true) == "No check failed, but not every block ran every way."
+}
+
+// The way whose name says how [host] ran blocks in [way]: a page runs them as WebAssembly in each way.
+positional fn named_as(host: Hosting.Host, way: Examining.Way) -> Examining.Way {
+  return if host.in_page then .web else way
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
-// processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, [unended] which
+// processor runs the blocks as machine code too, or with [in_page] a browser as WebAssembly, [untried] says which of them it did not, or nothing, [unended] which
 // of them nothing ran to their end, or nothing, [unread] which the ARM64 reader did not finish, or nothing, and
 // [partial] which did not run both ways, or nothing.
 positional fn praise(
@@ -662,6 +670,7 @@ positional fn praise(
   v: &Verdicts.Book,
   ran: Verdicts.Counts,
   coded: bool,
+  in_page: bool,
   tries: Examining.Tries,
   cut: u32,
   untried: [u8],
@@ -682,8 +691,9 @@ positional fn praise(
     told.twice = sat(told.twice + one.twice)
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
-  Shell.say(opening(unread, partial, unrun))
-  if told.examples == 0 and told.properties == 0 and told.identities == 0 {
+  let has_tests = told.examples != 0 or told.properties != 0 or told.identities != 0
+  Shell.say(opening(unread, partial, unrun, has_tests and not coded))
+  if not has_tests {
     Shell.say(" No tests to run.\n")
     return
   }
@@ -703,11 +713,17 @@ positional fn praise(
   }
   Shell.say(if unended == "" and partial == "" then ". All " else ". All the others ")
   Shell.say(if not coded then "ran only in the interpreter"
+      else if untried == "" and in_page then "ran in the interpreter and as WebAssembly"
       else if untried == "" then "ran in the interpreter and as native code"
       else "ran in the interpreter")
   if tries.passes { Shell.say(", with and without the optimization passes") }
   if tries.upper { Shell.say(", all of it for ISA 2 too") }
-  if tries.web and coded { Shell.say(", and as WebAssembly") }
+  if tries.web and coded and not in_page { Shell.say(", and as WebAssembly") }
+  if not coded {
+    Shell.say(": this system runs no machine code that `puckc` makes, so none ran as native code")
+    // What `puckc` tries as WebAssembly it reads back and runs as machine code ([Making.through_web]).
+    if tries.web { Shell.say(" or as WebAssembly") }
+  }
   if tries.reads {
     Shell.say(if unread == "" then ", and as ARM64 code in the reader of `puckc`"
         else ", and the others as ARM64 code in the reader of `puckc`")
@@ -838,15 +854,15 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
       let text = one.words[e.text.start..sat(e.text.start + e.text.length)] else ""
       page.room.push(&edits, Edit(line = place.line, column = place.column, start = e.start, end = e.end, text = text))
     }
-    let line: [u8] = JsonRooms.text_of(
+    let line: [u8] = JsonSupplies.text_of(
       value = Diagnostic(
         code = one.code,
-        path = JsonRooms.as_text(one.path, &page.room),
+        path = JsonSupplies.as_text(one.path, &page.room),
         line = at.line,
         column = at.column,
         start = one.said.start,
         end = one.said.end,
-        problem = JsonRooms.as_text(one.problem, &page.room),
+        problem = JsonSupplies.as_text(one.problem, &page.room),
         note = one.note,
         help = one.help,
         severity = if is_remark then "info" else "error",

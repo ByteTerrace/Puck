@@ -6,7 +6,7 @@
 /// `window` buffer before [open] and keep it at the same address through [close]. Use it for every call that takes
 /// `window`, including [surface] during setup and on the swapchain thread, and [display_timing] on the frame thread.
 /// Those calls can overlap [pump]. Keep the native handles valid and synchronize changes of display. Only the sound
-/// thread calls [play_audio] and [close_audio], which share a separate buffer.
+/// thread calls [sounds], and it alone uses what that gives it.
 interface Os platform {
   /// Returns the address of `vkGetInstanceProcAddr`, or `null` if the Vulkan entry point is unavailable. The web and
   /// headless implementations always return `null`.
@@ -73,12 +73,7 @@ interface Os platform {
   /// vertical blank, the interval between display scans. Ignore [timing] on failure, including on the web and in
   /// headless runs.
   fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool
-  /// Feeds stereo samples from the [Stages.Stage] at [stage] to the audio device and returns `true` to keep going. Zero
-  /// the 4,096-byte [audio] buffer before the first call and reuse it on the sound thread through [close_audio]. A call
-  /// can wait for samples or device space. It can return `true` without playing anything, for example while retrying a
-  /// device that failed to open. Return `false` to end playback for this run.
-  fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool
-  /// Releases the audio resources that [play_audio] keeps in [audio]. Call once on the sound thread when its playback
-  /// loop ends, even if [play_audio] returned `false`.
-  fn close_audio(host: Host, audio: &[u8; 4096])
+  /// Has the [SoundWays.Ways] at [ways] use the loudspeakers of this system. Returns `false` if nothing is to be heard.
+  /// The thread that calls it is the only one that uses them, until it calls [SoundWays.end].
+  fn sounds(host: Host, ways: ptr) -> bool
 }

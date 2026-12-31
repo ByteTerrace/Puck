@@ -1,6 +1,6 @@
 # JSON
 
-[Json](../src/std/text/json.puck) reads and writes JSON of RFC 8259 (2017), [JsonRooms](../src/std/text/jsonrooms.puck)
+[Json](../src/std/text/json.puck) reads and writes JSON of RFC 8259 (2017), [JsonSupplies](../src/std/text/jsonsupplies.puck)
 does it with memory, [JsonTrees](../src/std/text/jsontrees.puck) keeps a document as a tree, and
 [Decimals](../src/std/text/decimals.puck) has the numbers. This page says what all of them promise.
 
@@ -106,12 +106,12 @@ example { length(levels) == 2 and levels[0].name == "meadow" and levels[0].size 
 
 Use `Json.Reader` where the shape is known and `Json.look` where a few things of a long text are. A
 [JsonTrees](../src/std/text/jsontrees.puck) tree is for a document whose shape nobody knows before, or that is asked
-often. What holds lists of any length, maps or texts with escapes is read by `JsonRooms.read_in`, which takes a
+often. What holds lists of any length, maps or texts with escapes is read by `JsonSupplies.read_in`, which takes a
 supply.
 
 A program that answers requests reads a message where it lies. A member of the type `Json.Value` keeps the bytes that
 stand there, so an `id` goes back as it came, and `member` and `items` of it look further. In a tree `written` gives the
-same bytes. An answer is a struct that `write` puts into a room, and `JsonRooms.push_text` puts one text behind a list that
+same bytes. An answer is a struct that `write` puts into a room, and `JsonSupplies.push_text` puts one text behind a list that
 grows. [JsonMessages](../tests/jsontrials/jsonmessages.puck) has both for a message of an editor.
 
 ## What is taken
@@ -157,7 +157,7 @@ The names come from a stranger too. They are sorted by a number made of each and
 object take n log2 n comparisons at most, whoever chose them. For that each name takes two words of memory while its object is
 open, and so does the object:
 
-- **With a supply** there is as much of it as the text needs: in `JsonRooms.read_in`, `JsonRooms.check` and a tree.
+- **With a supply** there is as much of it as the text needs: in `JsonSupplies.read_in`, `JsonSupplies.check` and a tree.
 - **Without one** 2,048 names and objects can be open at once (`Json.most_names`). A text with more is refused (`many`),
   unless whoever reads gives more room in `Reader.names`. The members of a struct count only if some are none that it has.
 
@@ -257,9 +257,9 @@ takes](#names-that-are-sorted)).
 The same value gives the same bytes on every machine and target.
 
 A writer has a room of a fixed size. `written` gives `none` if the text did not fit, and `Writer.used` says how many bytes it
-takes. `JsonRooms.text_of` takes as much memory as it needs.
+takes. `JsonSupplies.text_of` takes as much memory as it needs.
 
-A text that arrives in pieces goes through a `JsonRooms.Pieces`, which gives each value once its end came, or through a
+A text that arrives in pieces goes through a `JsonSupplies.Pieces`, which gives each value once its end came, or through a
 `Json.Splitter`, which keeps no byte. `Pieces` keeps no more than its `most` bytes. Once a piece was left out, for that or
 for want of memory, `add` returns `false`, and only the values that ended before it are given.
 
@@ -271,7 +271,7 @@ A text comes from a stranger, so each of these has a number:
 |---|---|---|
 | How deep values stand in each other | `Reader.most_deep`, at most 1,024 | 64 |
 | How long the text is | `Reader.most_long`, at most 2^32 - 1 bytes | that |
-| How much memory a value takes | the supply of `JsonRooms` | what its owner gives |
+| How much memory a value takes | the supply of `JsonSupplies` | what its owner gives |
 | Texts with escapes, without a supply | `Reader.buffer` | none |
 | Names to compare in what is open at once, without a supply | `Reader.names`, and `Writer.names` for a `Json.Value` | 2,048 with their objects |
 
@@ -283,16 +283,16 @@ twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map
 ### Names that are sorted
 
 `write_canonical` puts the names of a list of entries, or of a map whose keys are numbers, in order, and `write` sorts
-those of a list of entries to find two alike. For n names, with `Json.most_sorted` = 2,048:
+those of a list of entries to find two alike. For n names, with `JsonCodecs.most_sorted` = 2,048:
 
 | Names | Memory beside the frame | Comparisons |
 |---|---|---|
 | up to 2,048 | none | n log2 n at most: merged |
 | up to 4,096 | none | about n log2 n: sorted in place |
-| more, with a supply (`JsonRooms.text_of` and `canonical_of`) | 4 bytes a name of each such list | about n log2 n |
+| more, with a supply (`JsonSupplies.text_of` and `canonical_of`) | 4 bytes a name of each such list | about n log2 n |
 | more, without one | none | about n^2/2048 + n log2 4096, in batches of 4,096; n^2 log2 4096 / 4096 at most |
 
-A writer has `Writer.order` for the room of a supply, which `JsonRooms` fills when it writes the value once more. A
+A writer has `Writer.order` for the room of a supply, which `JsonSupplies` fills when it writes the value once more. A
 supply that has too little for it is no failure: the names are then sorted in batches.
 
 `JsonTrees.write` sorts the names of each object with memory of its supply, in n log2 n comparisons.

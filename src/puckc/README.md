@@ -31,10 +31,11 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall` and `doom`. [Systems](systems.puck) says what each is made of. Every Puck
-file under `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a
-new module name that another file of the program has in another program. The check of a program runs the tests of its
-files on the machine of the check, also of those for another system: they cannot call a system.
+`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `voice-windows`, `voice-linux`, `voice-web`,
+`voice-host` and `voice-trials`. [Systems](systems.puck) says what each is made of. Every Puck file under `src`, `tools`
+and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
+another file of the program has in another program. The check of a program runs the tests of its files on the machine of
+the check, also of those for another system: they cannot call a system.
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
@@ -123,7 +124,11 @@ detected nor as missed. `mutate` shows where and why, and exits with status 1.
 
 ## Memory that is given back
 
-`--memory` tells what the memory of a command holds after each phase.
+`--memory` tells after each phase how much memory the arenas of the command have committed, the most that this was at
+one moment of the phase, and what holds it. At the end it tells the most that each purpose had, each at a moment of its
+own, and the most that all had together at one moment, with the phase of that. The system may count another number: it
+counts pages that were touched, and those of files too. What a [cache](#what-a-check-does-again) spares is no phase. A
+worker process tells its own.
 
 The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
 where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another
@@ -144,8 +149,7 @@ first range for what is usual and not for the most there can be.
 A process reserves at most 1 TiB at once, all its ranges together and [on every machine](../std/memory/pages.puck). A
 command that asks for more is refused like one without memory. It says what held the addresses, and fails in any case.
 
-`--memory` tells at the end of each command how much was reserved at the highest, and each phase says who
-reserves it. With `--guard` the addresses that closed arenas have used count too, since nobody gets them again.
+With `--guard` the addresses that closed arenas have used count too, since nobody gets them again.
 Arenas begin with 1 MiB at most there.
 
 A command over many programs reads one after the other and lets each go before the next. Keep what a later step reads
@@ -640,6 +644,11 @@ Puck files that Git has under `src`, `tools` and `tests` to those programs. A fi
 and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
 The list is empty.
 
+`web-check` is the group that runs the compiler inside a page: it makes a page, and under node
+[`checks.mjs`](../../tests/pagevisits/checks.mjs) has the compiler of the page build and check each world, whose answers
+are held against those of `check` here. A world that the page cannot build or answers otherwise is wrong. The page runs
+the tests as WebAssembly, so it has to finish all that machine code finishes here.
+
 The groups are [a table](landings.puck): the name of each, what it waits for and on how many cores it runs, what it
 runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
 The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,
@@ -675,7 +684,8 @@ list is `unheld`. A program that the landing before did not check has nothing to
 as `unheld` and keeps its blocks, so that the next landing holds them. In the same way `worlds-1` names a world that
 the landing before did not run, whose state has no text there. One that ran both ways for all its inputs before and
 does for some now is noted by name and is no fault, since how many inputs the interpreter finishes moves with every
-change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is
+`BAD`, and one that fails no longer is noted.
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is

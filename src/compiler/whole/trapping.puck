@@ -5,6 +5,9 @@
 ///     let host = stack(Hosting.Host)
 ///     if Trapping.open(&host) { .. }
 ///
+/// In a page the browser is the processor ([open_trials]): it runs a module of WebAssembly of the blocks ([lay_page]),
+/// on the one thread of the page, and a count of the turns of its loops ends a call that would not end.
+///
 /// Each thread that calls has a seat of its own, from 0 to [seats] - 1, which it names in [Hosting.Ended.seat] and
 /// enters once. The cost of a call beside its own is that of a new stack.
 raw module Trapping
@@ -15,6 +18,7 @@ import Faults
 import Hosting
 import Os
 import Texts
+import WebTarget
 
 // How often the thread that looks does so, in milliseconds. A call, or one turn of a call that counts them
 // ([Hosting.Ended.turn]), may be there for so many looks as the seconds of the call ([Hosting.Ended.seconds]) hold. It
@@ -28,7 +32,7 @@ export const most_block_seconds: u32 = 1800
 const most_block_looks: u32 = most_block_seconds * 1000 / each_look
 const no_event: u64 = greatest(u64)
 
-const page: u64 = 4096
+const page_bytes: u64 = 4096
 // The most that a stack can take, and the addresses behind it that nobody can reach. As many lie below it, of which the
 // system may need some to tell of a fault ([Os.heard_below]).
 const most_stack: u64 = Os.deep_stack
@@ -37,7 +41,7 @@ const behind_stack: u64 = 65536
 const step_stack: u64 = 65536
 const space_bytes: u64 = most_stack + 2 * behind_stack
 /// The most that a call can take of a stack of its own.
-export const most_needed: u64 = most_stack - 2 * page
+export const most_needed: u64 = most_stack - 2 * page_bytes
 // The stack that the handlers of the calling thread have.
 const handler_stack: u64 = 65536
 /// How many threads can call at a time: a seat is also the place of its calls among those of [Faults].
@@ -73,6 +77,160 @@ struct State {
   seen_block: u64      // what the other thread saw of it, and how often it looked at a call of that block.
   block_looks: u32
   is_overdue: u32      // Whether the other thread ended the call for the time of its block.
+}
+
+// How many turns of loops a call, or one turn of it, may take in a page for each second that it may take natively, where nobody can stop it
+// by a clock. Most turns take more than the 2 ns that this leaves for one, so a call gets longer than natively.
+const turns_a_second: u64 = 1 << 29
+
+// The least bytes of the stack in memory that the calls of a module in a page have, and what they get beside what they
+// are reckoned to take.
+const page_stack: u64 = 1 << 20
+const page_stack_beside: u64 = 65536
+
+// What lies in front of the calls of a page: there is one of it, as one thread makes them.
+struct Page {
+  module: u64          // The module that is laid, or 0,
+  memory: ptr          // its constants and cells,
+  guard: ptr           // and where among them its turns and the ranges that stop it lie ([WebTarget.Made.turns_at]).
+  stack: ptr           // The stack of its calls, or null,
+  stack_bytes: u64     // and how many bytes that has.
+}
+cell page
+
+/// Does what [open] does, and in a page fills [to] with how the browser runs the blocks of a check, whose code only
+/// [lay_page] places. Returns `false` where no code runs.
+export positional fn open_trials(to: &Hosting.Host) -> bool {
+  // The browser is asked by name and not through an address: what tries blocks has a digest only if all that it calls
+  // can be shown ([OwnCode]), and no system but the web has a function behind such an address.
+  if not Os.runs_modules { return open(&to) }
+  to = Hosting.Host(
+    place = null,
+    release = address(release_page),
+    call = address(call_page),
+    enter = address(enter_page),
+    windows = false,
+    lend = address(lend_page),
+    in_page = true,
+  )
+  return true
+}
+
+/// Has the browser run the module [bytes] with its constants in [needs] bytes of zeros, among which [guard] bytes in
+/// are its count of turns and behind it the ranges that stop it, and writes the places of its exports to [to]. Returns
+/// `none` if the browser refuses the module or there is no memory. One module is laid at a time, until [Hosting.close].
+export positional fn lay_page(bytes: [u8], needs: u32, guard: u32, to: &[u64]) -> Hosting.Spot? {
+  let p = &Page(address(page))
+  let memory = Os.reserve(bytes = u64(needs))
+  if memory == null { return none }
+  p.module = Os.place_module(
+    bytes = address(bytes),
+    count = length(bytes),
+    base = memory,
+    to = address(to),
+    exports = wrap(u32(length(to))),
+  )
+  if p.module == 0 {
+    Os.release(at = memory)
+    return none
+  }
+  p.memory = memory
+  p.guard = memory + u64(guard)
+  return Hosting.Spot(at = null, constants = u64(memory), length = min(u64(needs), 2147479551))
+}
+
+fn release_page(copy: ptr) {
+  let p = &Page(address(page))
+  if p.module == 0 { return }
+  Os.drop_module(module = p.module)
+  p.module = 0
+  Os.release(at = p.memory)
+}
+
+fn enter_page(seat: u32) { }
+
+// Keeps the calls off what lies in front of the pages that are lent and behind each of them, of the size of a page. The
+// slots come in their order from 1, each one place behind the one before; slot 0, the frame, is not kept off anything.
+fn lend_page(seat: u32, slot: u32, from: ptr, bytes: u64) {
+  let p = &Page(address(page))
+  if slot == 0 or p.module == 0 or slot >= WebTarget.most_ranges { return }
+  var count: u64 = if slot == 1 then 0 else load(u64, p.guard + 32)
+  let first = u64(from)
+  if slot == 1 {
+    store(u64, p.guard + 16, sat(first - page_bytes))
+    store(u64, p.guard + 40, sat(first - page_bytes))
+    store(u64, p.guard + 48, first)
+    count = 1
+  }
+  if count >= u64(WebTarget.most_ranges) { return }
+  let behind = sat(first + bytes)
+  store(u64, p.guard + wrap(40 + 16 * count), behind)
+  store(u64, p.guard + wrap(48 + 16 * count), sat(behind + page_bytes))
+  store(u64, p.guard + 24, sat(behind + page_bytes))
+  store(u64, p.guard + 32, wrap(count + 1))
+}
+
+// Has the calls of a page have a stack of [needed] bytes. Returns `false` if there is no memory.
+positional fn lay_page_stack(p: &Page, needed: u64) -> bool {
+  if needed > most_needed { return false }
+  let bytes = (max(needed, page_stack) + page_stack_beside + (page_stack_beside - 1))
+      / page_stack_beside
+      * page_stack_beside
+  if bytes <= p.stack_bytes { return true }
+  if p.stack != null { Os.release(at = p.stack) }
+  p.stack = Os.reserve(bytes = bytes)
+  p.stack_bytes = if p.stack == null then 0 else bytes
+  return p.stack != null
+}
+
+fn call_page(target: ptr, frame: ptr, ended: ptr) -> u32 {
+  let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
+  let p = &Page(address(page))
+  let w = stack(Texts.Writer(to = to.text))
+  if not lay_page_stack(&p, to.stack) {
+    to.way = .fault
+    w.write("out of memory for the stack of the call")
+    to.count = wrap(u32(length(w.shortened())))
+    return 0
+  }
+  let turns = sat(u64(clamp(to.seconds, 1, Effort.most_test_seconds)) * turns_a_second)
+  store(u64, p.guard, turns)
+  store(u64, p.guard + 8, 0)
+  // Where the code counts its turns, which [Hosting.Ended.seconds] are the time of one of.
+  let refill = p.guard + u64(WebTarget.turn_at)
+  store(u64, refill, u64(to.turn))
+  store(u64, refill + 8, if to.turn == null then 0 else load(u64, to.turn))
+  store(u64, refill + 16, turns)
+  let came = stack([u64; 2])
+  let cause = Os.try_module(target = target, context = frame, end = p.stack + p.stack_bytes, came = address(came))
+  if cause == 0 { return wrap(u32(came[0])) }
+  if load(i64, p.guard) < 0 {
+    to.way = .endless
+    w.write("execution exceeded ")
+    w.write_number(turns)
+    w.write(" turns of its loops")
+  } else if cause == Os.too_deep {
+    to.way = .deep
+    w.write("stack overflow")
+  } else {
+    to.way = .fault
+    // The code notes where a load or a store met a range that stops it, and then stops.
+    let stopped = load(u64, p.guard + 8)
+    let fault = stack(Faults.Call)
+    let what: Faults.Cause = match cause {
+      1 { .program }
+      2 { .memory }
+      3 { .division }
+      else { .instruction }
+    }
+    fault.cause = if stopped != 0 then .memory else what
+    fault.text = ptr(came[1])
+    fault.address = ptr(stopped)
+    Faults.describe(w = &w, fault = &fault)
+    to.address = stopped
+  }
+  to.count = wrap(u32(length(w.shortened())))
+  return 0
 }
 
 // How many looks a call of [seconds] seconds may be there for.
@@ -127,7 +285,7 @@ export fn can_scribble() -> bool {
   enter(seat = 0)
   let ended = stack(Hosting.Ended)
   ended.text = stack([u8; 240])
-  ended.stack = page
+  ended.stack = page_bytes
   ended.is_first = true
   ended.steps = 1000
   let found = call(target = code, frame = null, ended = address(ended))
@@ -149,7 +307,7 @@ const asked_leaves: u32 = 5
 /// (`--processor`).
 export positional fn words(host: &Hosting.Host, least: bool, to: &[u32; answers]) {
   to[0] = if Hosting.is_there(host) then 1 else 0
-  to[1] = (if host.windows then 1 else 0) | (if least then 2 else 0)
+  to[1] = (if host.windows then 1 else 0) | (if least then 2 else 0) | (if host.in_page then 4 else 0)
   if not Cpu.is_there() { return }
   let first = cpuid(leaf = 0, subleaf = 0)
   var one = cpuid(leaf = 1, subleaf = 0)
@@ -202,13 +360,13 @@ positional fn lay_stack(s: &State, needed: u64) {
   if s.space == null { s.space = Os.reserve_space(bytes = space_bytes) }
   if s.space == null { return }
   let high = s.space + (space_bytes - behind_stack)
-  let bytes = (needed + 2 * page - 1) / page * page
+  let bytes = (needed + 2 * page_bytes - 1) / page_bytes * page_bytes
   let below = Os.heard_below
   if s.laid != 0 { Os.decommit_pages(at = ptr(wrap(u64(high) - s.laid - below)), bytes = wrap(s.laid + below)) }
   s.laid = 0
   let low = wrap(u64(high) - bytes)
   if not Os.commit_pages(at = ptr(wrap(low - below)), bytes = bytes + below)
-      or not Os.guard_page(at = ptr(wrap(low - page))) {
+      or not Os.guard_page(at = ptr(wrap(low - page_bytes))) {
     return
   }
   s.laid = bytes

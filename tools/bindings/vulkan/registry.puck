@@ -67,26 +67,22 @@ positional fn has_vulkan(list: [u8]) -> bool {
   return false
 }
 
-positional fn has(r: &Registry, node: u32, key: [u8]) -> bool { return r.tree.attribute(node, key) != none }
+positional fn has(r: &Registry, node: u32?, key: [u8]) -> bool { return r.tree.attribute(node, key) != none }
 
 // The attribute [key] of [node], or an empty text.
-positional fn attribute(r: &Registry, node: u32, key: [u8]) -> [u8] { return r.tree.attribute(node, key) else "" }
+positional fn attribute(r: &Registry, node: u32?, key: [u8]) -> [u8] { return r.tree.attribute(node, key) else "" }
 
 // The number of the first node behind [node] and all that it holds.
 positional fn end(r: &Registry, node: u32) -> u32 { return (r.tree.nodes.used()[node] else Xml.Node()).end }
 
-positional fn is_ours(r: &Registry, node: u32) -> bool {
+positional fn is_ours(r: &Registry, node: u32?) -> bool {
   return not r.has(node, "api") or has_vulkan(r.attribute(node, "api"))
 }
 
 positional fn name_of(m: &Program.Program, r: &Registry, node: u32) -> [u8] {
   if r.has(node, "name") { return r.attribute(node, "name") }
-  let own = r.tree.child(node, "name")
-  if own != Xml.nowhere { return r.tree.text_in(own, &m.room) }
-  let front = r.tree.child(node, "proto")
-  if front == Xml.nowhere { return "" }
-  let inner = r.tree.child(front, "name")
-  return if inner == Xml.nowhere then "" else r.tree.text_in(inner, &m.room)
+  if let text = r.tree.text_in(r.tree.child(node, "name"), &m.room) { return text }
+  return r.tree.text_in(r.tree.child(r.tree.child(node, "proto"), "name"), &m.room) else ""
 }
 
 /// Reads the registry in [text] to [r].
@@ -100,41 +96,45 @@ export positional fn read(m: &Program.Program, text: [u8], r: &Registry) {
     r.fail("the file is no registry", "", "")
     return
   }
-  let types = r.tree.child(root, "types")
-  var one = r.tree.child(types, "type")
-  while one != Xml.nowhere bound greatest(u32) {
+  let types: u32? = r.tree.child(root, "types")
+  var next: u32? = r.tree.child(types, "type")
+  while true bound greatest(u32) {
+    let one = next else { break }
     if r.is_ours(one) { m.room.push(&r.types, Known(name = name_of(&m, &r, one), node = one)) }
-    one = r.tree.child_behind(types, one, "type")
+    next = r.tree.child_behind(types, one, "type")
   }
   var at = sat(root + 1)
   while at < r.end(root) bound greatest(u32) {
-    let kind = r.tree.name_of(at)
+    let kind: [u8]? = r.tree.name_of(at)
     if kind == "commands" {
-      var command = r.tree.child(at, "command")
-      while command != Xml.nowhere bound greatest(u32) {
+      var next_command: u32? = r.tree.child(at, "command")
+      while true bound greatest(u32) {
+        let command = next_command else { break }
         if r.is_ours(command) {
           m.room.push(&r.commands, Known(name = name_of(&m, &r, command), node = command))
         }
-        command = r.tree.child_behind(at, command, "command")
+        next_command = r.tree.child_behind(at, command, "command")
       }
     }
     if kind == "enums" { read_group(&m, &r, at) }
     at = r.end(at)
   }
   // The versions come before the extensions, since the first one that has a value counts.
-  at = r.tree.child(root, "feature")
-  while at != Xml.nowhere bound greatest(u32) {
-    if r.is_ours(at) { read_set(&m, &r, at, 0) }
-    at = r.tree.child_behind(root, at, "feature")
+  var version: u32? = r.tree.child(root, "feature")
+  while true bound greatest(u32) {
+    let own = version else { break }
+    if r.is_ours(own) { read_set(&m, &r, own, 0) }
+    version = r.tree.child_behind(root, own, "feature")
   }
-  let extensions = r.tree.child(root, "extensions")
-  at = r.tree.child(extensions, "extension")
-  while at != Xml.nowhere bound greatest(u32) {
-    if has_vulkan(r.attribute(at, "supported")) {
-      m.room.push(&r.extensions, Known(name = r.attribute(at, "name"), node = at))
-      read_set(&m, &r, at, u32(min(Texts.parse_u64(text = r.attribute(at, "number")) else 0, 1000000)))
+  let extensions: u32? = r.tree.child(root, "extensions")
+  var next_extension: u32? = r.tree.child(extensions, "extension")
+  while true bound greatest(u32) {
+    let own = next_extension else { break }
+    if has_vulkan(r.attribute(own, "supported")) {
+      m.room.push(&r.extensions, Known(name = r.attribute(own, "name"), node = own))
+      read_set(&m, &r, own, u32(min(Texts.parse_u64(text = r.attribute(own, "number")) else 0, 1000000)))
     }
-    at = r.tree.child_behind(extensions, at, "extension")
+    next_extension = r.tree.child_behind(extensions, own, "extension")
   }
   read_version(&m, &r)
 }
@@ -142,8 +142,9 @@ export positional fn read(m: &Program.Program, text: [u8], r: &Registry) {
 positional fn read_group(m: &Program.Program, r: &Registry, node: u32) {
   let group = r.attribute(node, "name")
   if r.attribute(node, "bitwidth") == "64" { m.room.push(&r.wide, Known(name = group, node = node)) }
-  var one = r.tree.child(node, "enum")
-  while one != Xml.nowhere bound greatest(u32) {
+  var next: u32? = r.tree.child(node, "enum")
+  while true bound greatest(u32) {
+    let one = next else { break }
     if r.is_ours(one) {
       if group == "API Constants" {
         let text = r.attribute(one, if r.has(one, "value") then "value" else "alias")
@@ -152,23 +153,25 @@ positional fn read_group(m: &Program.Program, r: &Registry, node: u32) {
         add(&m, &r, group, one, 0)
       }
     }
-    one = r.tree.child_behind(node, one, "enum")
+    next = r.tree.child_behind(node, one, "enum")
   }
 }
 
 // Reads the values that a version or an extension adds to groups.
 positional fn read_set(m: &Program.Program, r: &Registry, node: u32, number: u32) {
-  var part = r.tree.child(node, "require")
-  while part != Xml.nowhere bound greatest(u32) {
-    var one = if r.is_ours(part) then r.tree.child(part, "enum") else Xml.nowhere
-    while one != Xml.nowhere bound greatest(u32) {
+  var next_part: u32? = r.tree.child(node, "require")
+  while true bound greatest(u32) {
+    let part = next_part else { break }
+    var next: u32? = if r.is_ours(part) then r.tree.child(part, "enum") else none
+    while true bound greatest(u32) {
+      let one = next else { break }
       if r.is_ours(one) and r.has(one, "extends") {
         let own = Texts.parse_u64(text = r.attribute(one, "extnumber")) else number
         add(&m, &r, r.attribute(one, "extends"), one, u32(min(own, 1000000)))
       }
-      one = r.tree.child_behind(part, one, "enum")
+      next = r.tree.child_behind(part, one, "enum")
     }
-    part = r.tree.child_behind(node, part, "require")
+    next_part = r.tree.child_behind(node, part, "require")
   }
 }
 
@@ -206,22 +209,22 @@ positional fn number_of(text: [u8]) -> i128? {
   return Texts.parse_i128(text = text)
 }
 
-positional fn known(list: [Known], name: [u8]) -> u32 {
+positional fn known(list: [Known], name: [u8]) -> u32? {
   for back in 1..=length(list) {
     let one = list[length(list) - back]
     if one.name == name { return one.node }
   }
-  return Xml.nowhere
+  return none
 }
 
-positional fn type(r: &Registry, name: [u8]) -> u32 {
-  let node = known(r.types.used(), name)
-  if node == Xml.nowhere { r.fail("unknown type `", name, "`") }
+positional fn type(r: &Registry, name: [u8]) -> u32? {
+  let node: u32? = known(r.types.used(), name)
+  if node == none { r.fail("unknown type `", name, "`") }
   return node
 }
 
 export positional fn has_extension(r: &Registry, name: [u8]) -> bool {
-  return known(r.extensions.used(), name) != Xml.nowhere
+  return known(r.extensions.used(), name) != none
 }
 
 /// Writes the value [name] to [to].
@@ -256,9 +259,8 @@ positional fn next_part(r: &Texts.Cursor) -> [u8] {
 struct Made { major: [u8] minor: [u8] patch: [u8] }
 
 positional fn made(m: &Program.Program, r: &Registry, name: [u8], to: &Made) -> bool {
-  let node = known(r.types.used(), name)
-  if node == Xml.nowhere { return false }
-  let text = r.tree.text_in(node, &m.room)
+  let node: u32? = known(r.types.used(), name)
+  let text = r.tree.text_in(node, &m.room) else { return false }
   let front = "VK_MAKE_API_VERSION"
   let at = Texts.find(text = text, part = front) else { return false }
   let rest = stack(Texts.Cursor(rest = text[at + length(front)..]))
@@ -271,12 +273,12 @@ positional fn made(m: &Program.Program, r: &Registry, name: [u8], to: &Made) -> 
 
 positional fn read_version(m: &Program.Program, r: &Registry) {
   let own = stack(Made)
-  let node = known(r.types.used(), "VK_HEADER_VERSION")
-  if node == Xml.nowhere or not made(&m, &r, "VK_HEADER_VERSION_COMPLETE", &own) {
+  let node: u32? = known(r.types.used(), "VK_HEADER_VERSION")
+  if node == none or not made(&m, &r, "VK_HEADER_VERSION_COMPLETE", &own) {
     r.fail("the registry does not say its version", "", "")
     return
   }
-  var rest = Texts.trimmed(r.tree.text_in(node, &m.room))
+  var rest = Texts.trimmed(r.tree.text_in(node, &m.room) else "")
   while true bound 256 {
     let blank = first_position(for c in rest where c <= ' ') else { break }
     rest = rest[blank + 1..]
@@ -312,7 +314,7 @@ export positional fn constant(m: &Program.Program, r: &Registry, name: [u8]) -> 
 }
 
 export positional fn category(r: &Registry, name: [u8]) -> [u8] {
-  let node = r.type(name)
+  let node: u32? = r.type(name)
   return if r.has(node, "category") then r.attribute(node, "category") else "base"
 }
 
@@ -325,7 +327,7 @@ export positional fn is_returned(r: &Registry, name: [u8]) -> bool {
 export positional fn settled(r: &Registry, name: [u8]) -> [u8] {
   var own = name
   for _ in 0..8 {
-    let node = r.type(own)
+    let node: u32? = r.type(own)
     if not r.has(node, "alias") { break }
     own = r.attribute(node, "alias")
   }
@@ -335,7 +337,7 @@ export positional fn settled(r: &Registry, name: [u8]) -> [u8] {
 /// The enum of the bits of the set [flags], or an empty text.
 export positional fn bits(r: &Registry, flags: [u8]) -> [u8] {
   if r.category(flags) == "enum" { return flags }
-  let node = r.type(flags)
+  let node: u32? = r.type(flags)
   return r.attribute(node, if r.has(node, "requires") then "requires" else "bitvalues")
 }
 
@@ -361,15 +363,15 @@ export positional fn is_bits(r: &Registry, name: [u8]) -> bool {
 }
 
 positional fn inner_type(m: &Program.Program, r: &Registry, name: [u8]) -> [u8] {
-  let node = r.type(name)
-  let own = r.tree.child(node, "type")
-  return if own == Xml.nowhere then "" else r.tree.text_in(own, &m.room)
+  let node: u32? = r.type(name)
+  let own: u32? = r.tree.child(node, "type")
+  return r.tree.text_in(own, &m.room) else ""
 }
 
 /// Whether a set has 64 bits.
 export positional fn is_wide(m: &Program.Program, r: &Registry, flags: [u8]) -> bool {
   let own = r.bits(flags)
-  return (own != "" and known(r.wide.used(), own) != Xml.nowhere) or inner_type(&m, &r, flags) == "VkFlags64"
+  return (own != "" and known(r.wide.used(), own) != none) or inner_type(&m, &r, flags) == "VkFlags64"
 }
 
 /// Whether a handle is an address, and no number of 64 bits.
@@ -391,41 +393,45 @@ export struct Command { result: [u8] parameters: [Declared] }
 export positional fn command(m: &Program.Program, r: &Registry, name: [u8], to: &Command) {
   to.result = "void"
   to.parameters = []
-  var node = known(r.commands.used(), name)
-  if node != Xml.nowhere and r.has(node, "alias") { node = known(r.commands.used(), r.attribute(node, "alias")) }
-  if node == Xml.nowhere {
+  var node: u32? = known(r.commands.used(), name)
+  if node != none and r.has(node, "alias") { node = known(r.commands.used(), r.attribute(node, "alias")) }
+  let found = node else {
     r.fail("unknown command `", name, "`")
     return
   }
-  let front = r.tree.child(node, "proto")
-  to.result = r.tree.text_in(r.tree.child(front, "type"), &m.room)
-  to.parameters = declared_in(&m, &r, node, "param")
+  let front: u32? = r.tree.child(found, "proto")
+  to.result = r.tree.text_in(r.tree.child(front, "type"), &m.room) else ""
+  to.parameters = declared_in(&m, &r, found, "param")
 }
 
-positional fn declared_in(m: &Program.Program, r: &Registry, node: u32, kind: [u8]) -> [Declared] {
+positional fn declared_in(m: &Program.Program, r: &Registry, node: u32?, kind: [u8]) -> [Declared] {
   let all = stack(Lists.List(Declared))
-  var one = r.tree.child(node, kind)
-  while one != Xml.nowhere bound greatest(u32) {
+  var next: u32? = r.tree.child(node, kind)
+  while true bound greatest(u32) {
+    let one = next else { break }
     if r.is_ours(one) { m.room.push(&all, declared(&m, &r, one)) }
-    one = r.tree.child_behind(node, one, kind)
+    next = r.tree.child_behind(node, one, kind)
   }
   return all.used()
 }
 
 // Reads a declaration of C such as `const <type>char</type>* <name>pName</name>` with what surrounds its elements.
 positional fn declared(m: &Program.Program, r: &Registry, node: u32) -> Declared {
-  let type = r.tree.child(node, "type")
-  let name = r.tree.child(node, "name")
+  let type_found: u32? = r.tree.child(node, "type")
+  let name_found: u32? = r.tree.child(node, "name")
+  // One of them that is not there counts as behind all of the declaration.
+  let type = type_found else r.end(node)
+  let name = name_found else r.end(node)
   var made = Declared(
-    name = r.tree.text_in(name, &m.room),
-    type = r.tree.text_in(type, &m.room),
+    name = r.tree.text_in(name_found, &m.room) else "",
+    type = r.tree.text_in(type_found, &m.room) else "",
     length = r.attribute(node, "len"),
     value = r.attribute(node, "values"),
   )
   let after = stack(Lists.List(u8))
   var at = sat(node + 1)
   while at < r.end(node) bound greatest(u32) {
-    let text = if r.tree.name_of(at) == "comment" then "" else r.tree.text_in(at, &m.room)
+    let text = if r.tree.name_of(at) == "comment" then "" else (r.tree.text_in(at, &m.room) else "")
     if at < type and Texts.find(text = text, part = "const") != none { made.is_constant = true }
     if at > type and at < name {
       made.pointers = sat(made.pointers + u32(count(for c in text where c == '*')))

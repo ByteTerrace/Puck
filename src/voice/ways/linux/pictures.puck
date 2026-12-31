@@ -1,0 +1,19 @@
+/// Linux has no encoder of its own that every system has: a program for it shows no screen and sees none, and says so.
+/// A page on the same machine does both.
+module Pictures
+
+export enum Source { none screen camera made }
+export struct Pictures { is_on: bool = false }
+
+export positional fn warm(p: &Pictures) { }
+export positional fn can() -> bool { return false }
+export positional fn begin(p: &Pictures, source: Source, wide: u32, high: u32, rate: u32, bits: u32) -> bool {
+  return false
+}
+export positional fn is_on(p: &Pictures) -> bool { return false }
+export positional fn end(p: &Pictures) { }
+export positional fn want_whole(p: &Pictures) { }
+export positional fn take(p: &Pictures, watched: bool, to: &[u8], size: &[u32; 2]) -> u64 { return 0 }
+export positional fn put(p: &Pictures, bytes: [u8], is_whole: bool) -> bool { return false }
+export positional fn picture(p: &Pictures, to: &[u32], step: u32, rows: u32, size: &[u32; 2]) -> bool { return false }
+export positional fn close(p: &Pictures) { }

@@ -20,7 +20,7 @@ import CommandLine
 import Commands
 import Consoling
 import Descriptions
-import JsonRooms
+import JsonSupplies
 import LineBooks
 import LineChannel
 import Lists
@@ -60,7 +60,7 @@ struct Event {
 
 positional fn tell(m: &Shell.Shell, o: &Stores.Options, one: Event) {
   if not o.json { return }
-  let text = JsonRooms.text_of(value = one, indent = 0, more = &m.room) else { return }
+  let text = JsonSupplies.text_of(value = one, indent = 0, more = &m.room) else { return }
   let _ = Os.out(text = m.room.joined([text, "\n"]))
 }
 
@@ -685,7 +685,7 @@ positional fn play_in(
   if reads and not LineChannel.begin(&channel, &m, p.root, p.bond.kept, o.console, o.json) {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room), goes_on = p.goes_on)) }
+  if reads { tell(&m, &o, Event(event = "store", store = JsonSupplies.as_text(p.root, &m.room), goes_on = p.goes_on)) }
   // It stays from edit to edit, as each gives back what it took. A build that was cached asked for none.
   let _ = LineBooks.of(&m)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
@@ -752,6 +752,6 @@ positional fn play_in(
   }
   // An edit can have found something too.
   let told_code = if m.cache_wrong then max(code, CommandLine.failed) else code
-  if reads { tell(&m, &o, Event(event = "end", told = JsonRooms.as_text(told.used(), &m.room), code = told_code)) }
+  if reads { tell(&m, &o, Event(event = "end", told = JsonSupplies.as_text(told.used(), &m.room), code = told_code)) }
   return told_code
 }

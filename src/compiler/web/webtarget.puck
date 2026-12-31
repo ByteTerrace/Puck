@@ -55,8 +55,9 @@ export positional fn numbered(room: &Supplies.Supply, symbols: [u32]) -> [Export
 export struct Order {
   /// Whether it is for browsers that have wide arithmetic.
   is_wide: bool = false
-  /// Whether each turn of a loop takes one from the `i64` at [Made.turns_at], and the code stops when that is below
-  /// zero.
+  /// Whether each turn of a loop takes one from the `i64` at [Made.turns_at]. When that is below zero the code stops,
+  /// unless the word whose address lies [turn_at] bytes behind it, in which the code counts turns of its own, has moved
+  /// since the `u64` behind it was noted: then the count is filled with the one behind that.
   counts: bool = false
 }
 
@@ -74,7 +75,7 @@ export struct Made {
   has_wide: bool       /// Whether [Order.is_wide] makes other code.
   /// With [Order.counts] the place of the count behind the constants. Behind that stand more `u64`: where a load or a
   /// store stopped the code, the least and the greatest address that one may stop at, how many ranges stop it, at most
-  /// [most_ranges], and for each its beginning and its end.
+  /// [most_ranges], and for each its beginning and its end. [turn_at] bytes in are the three of [Order.counts].
   turns_at: u32
   needs: [Need]        /// By the row of a function.
   /// By the row of a function the calls of other images under it, in [all_outside], with what is in use there of the
@@ -103,7 +104,13 @@ export positional fn ranges(room: &Supplies.Supply, made: &Made, m: &Pir.Module)
 
 /// How many ranges can stop a load or a store of code that counts.
 export const most_ranges: u32 = 60
-const guard_bytes: u32 = 40 + 16 * most_ranges + 24
+/// Where behind [Made.turns_at] the three `u64` lie by which a count is filled again: the address of a word that the
+/// code counts turns in, or 0, what that held when the count was filled, and what it is filled with.
+export const turn_at: u32 = 40 + 16 * most_ranges
+const guard_bytes: u32 = turn_at + 24
+
+// The helper `refill` of [WebHelps] reads there.
+example { turn_at == 1000 }
 
 /// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
 export const behind_pointer: u64 = 1 << 20

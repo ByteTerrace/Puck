@@ -9,7 +9,7 @@ import Checkouts
 import CommandLine
 import CommandLines
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Os
 import Paths
@@ -192,7 +192,7 @@ struct Wish { event: [u8] = "" as "hook_event_name" name: [u8] = "" path: [u8] =
 
 positional fn wish_in(m: &Shell.Shell, text: [u8], to: &Wish) -> bool {
   let r = stack(Json.Reader(text = text, allows = .unknown_names))
-  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+  return JsonSupplies.read_in(r = &r, to = &to, more = &m.room)
 }
 
 const longest_wish: u32 = 1 << 20

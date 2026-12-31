@@ -24,7 +24,7 @@ import Clis
 import Environment
 import FileSystem
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Paths
 import Program
@@ -123,31 +123,31 @@ positional fn reader_of(m: &Program.Program, path: [u8]) -> Json.Reader {
 /// Reads the record of the run at [p]. Returns whether there is one.
 export positional fn read_run(m: &Program.Program, p: Place, to: &Records.Run) -> bool {
   let r = stack(reader_of(&m, m.room.joined([p.folder, "/run.json"])))
-  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+  return JsonSupplies.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads the claim of a turn.
 export positional fn read_turn(m: &Program.Program, p: Place, turn: u32, to: &Records.Turn) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, ".json")))
-  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+  return JsonSupplies.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads how a turn ended.
 export positional fn read_end(m: &Program.Program, p: Place, turn: u32, to: &Records.End) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, ".end.json")))
-  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+  return JsonSupplies.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads the summary of a turn.
 export positional fn read_summary(m: &Program.Program, p: Place, turn: u32, to: &Records.Summary) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, ".summary.json")))
-  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+  return JsonSupplies.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads the process of a turn that [name] says, `.supervisor.json` or `.process.json`.
 export positional fn read_process(m: &Program.Program, p: Place, turn: u32, name: [u8], to: &Records.Process) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, name)))
-  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+  return JsonSupplies.read_in(r = &r, to = &to, more = &m.room)
 }
 
 // Puts [text], a record, and the end of its line at [path], whole. Without a text there was no memory for it.
@@ -168,7 +168,7 @@ positional fn put(
 
 /// Writes the record of a run, which is new.
 export positional fn write_run(m: &Program.Program, p: Place, it: Records.Run, why: &SystemErrors.Failure) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = it, indent = 2, more = &m.room) else ""
   return put(&m, m.room.joined([p.folder, "/run.json"]), text, .stored, .nothing, &why)
 }
 
@@ -182,7 +182,7 @@ export positional fn claim(
   prompt: [u8],
   why: &SystemErrors.Failure,
 ) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = it, indent = 2, more = &m.room) else ""
   return FileSystem.write(turn_file(&m, p, turn, ".prompt.txt"), prompt, .stored, FileSystem.How(), &why)
       and put(&m, turn_file(&m, p, turn, ".json"), text, .stored, .nothing, &why)
 }
@@ -207,7 +207,7 @@ export positional fn write_end(
   it: Records.End,
   why: &SystemErrors.Failure,
 ) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = it, indent = 2, more = &m.room) else ""
   return put(&m, turn_file(&m, p, turn, ".end.json"), text, .stored, .anything, &why)
 }
 
@@ -219,7 +219,7 @@ export positional fn write_summary(
   it: Records.Summary,
   why: &SystemErrors.Failure,
 ) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = it, indent = 0, more = &m.room) else ""
   return put(&m, turn_file(&m, p, turn, ".summary.json"), text, .visible, .anything, &why)
 }
 
@@ -232,7 +232,7 @@ export positional fn write_process(
   it: Records.Process,
   why: &SystemErrors.Failure,
 ) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = it, indent = 2, more = &m.room) else ""
   return put(&m, turn_file(&m, p, turn, name), text, .visible, .anything, &why)
 }
 
@@ -242,7 +242,7 @@ export fn now() -> u64 { return u64(max(Time.now().unix_seconds(), 0)) }
 /// Notes that the turn [turn] took a message or is to stop, in the file at [path].
 export positional fn write_noted(m: &Program.Program, path: [u8], turn: u32, why: &SystemErrors.Failure) -> bool {
   let it = Records.Noted(turn = turn, at = now())
-  let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = it, indent = 0, more = &m.room) else ""
   return put(&m, path, text, .stored, .anything, &why)
 }
 
@@ -348,7 +348,7 @@ export positional fn read_events(
 export positional fn tail(m: &Program.Program, path: [u8], count: u64) -> [u8] {
   let text = Texts.trimmed(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")
   let from = sat(length(text) - count)
-  let own = m.room.copy(JsonRooms.as_text(text[from..], &m.room))
+  let own = m.room.copy(JsonSupplies.as_text(text[from..], &m.room))
   for i in 0..length(own) { if own[i] < ' ' { own[i] = ' ' } }
   return own
 }
