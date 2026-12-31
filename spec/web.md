@@ -160,7 +160,7 @@ number is one that never comes. `~` marks what may let other threads run.
 | `say(kind, text, count)` | shows text: 1 a report, 2 an error |
 | `now() -> i64`, `seconds() -> i64` | the clock of the page, and the seconds since 1970 |
 | `chance(to, count)` | random bytes |
-| `heap() -> i64`, `grow_to(end) -> i32` | where free memory begins, and whether it now reaches so far |
+| `heap_of_system() -> i64`, `grow_to(end) -> i32` | where free memory begins, and whether it now reaches so far. [`Startup`](../src/system/web/startup.puck) gives it out for all of a program. |
 | `argument_of(nth, to, room) -> i64`, `variable_of(name, to, room) -> i64` | writes a word of the command or a variable, and returns its bytes or −1 |
 | `~wait(at, expected, time) -> i32`, `wake_up(at, count)` | as a futex: 0 woken, 1 another value, 2 the time is over. A wait can end at any time, so whoever waited looks at the word again. |
 | `begin_thread(start, given, stack) -> i32`, `begin_helper(start, given, stack) -> i32` | runs the function at `start` with `given` and a stack that ends at `stack`, as §3 says |
@@ -185,7 +185,6 @@ number is one that never comes. `~` marks what may let other threads run.
 | `disk_kind`, `disk_open`, `disk_size`, `disk_read`, `disk_write`, `disk_close`, `disk_move`, `disk_remove`, `disk_make`, `disk_unmake`, `disk_list`, `disk_next` | the same files for [`src/system`](../src/system/web/disk.puck). Each gives an `i64`, which below 0 is a number of Linux for why it is refused. A path comes as an address and a count of bytes, and has to be UTF-8. |
 | `~disk_store(path, count) -> i64`, `~disk_store_file(file) -> i64` | waits until the browser has kept all that changed before (§11), or says why not |
 | `word_at(nth, to, room) -> i64`, `variable_at(name, count, to, room) -> i64` | a word of the command or a variable, as many bytes as it has, also if there is less room |
-| `heap_of_system() -> i64` | as `heap`, for a program that takes its memory by `src/system`. One that asks for both is stopped. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `folder_remove`, `stamp_of`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
 
 ## 6. The picture

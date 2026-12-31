@@ -586,13 +586,6 @@ export class Program {
     return BigInt(bytes.length);
   }
 
-  // Where free memory begins, for the one module that gives it out.
-  heap_for(module) {
-    this.gives ??= module;
-    if (this.gives !== module) throw new Error('the program takes memory from `Os` and from `src/system`');
-    return BigInt(this.end);
-  }
-
   // Writes [text] to [to] if there is room, and returns how many bytes it has.
   fill(to, room, text) {
     const bytes = this.bytes.encode(text);
@@ -900,9 +893,8 @@ export class Program {
           this.view(Number(to) + at, some.length).set(some);
         }
       },
-      // Each of them takes all that is free, so a program has one.
-      heap: () => this.heap_for('Os'),
-      heap_of_system: () => this.heap_for('Startup'),
+      // Where free memory begins. `Startup` gives out all of it.
+      heap_of_system: () => BigInt(this.end),
       grow_to: end => this.grow(Number(end)),
       argument_of: (nth, to, room) => (nth < this.args.length ? this.put(to, room, this.args[nth]) : -1n),
       variable_of: (name, to, room) => {

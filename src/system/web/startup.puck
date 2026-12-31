@@ -13,8 +13,7 @@ foreign sysv "page" {
   fn now_of_page() -> u64 as "now"
   fn seconds_of_page() -> u64 as "seconds"
   fn chance(to: ptr, count: u64)
-  // Where free memory begins. A program takes its memory either here or by `Os` of `src/host/web`, and the page stops one
-  // that does both.
+  // Where free memory begins. This module gives out all of it, also what `Os` of `src/host/web` is asked for.
   fn heap_of_system() -> u64
   fn grow_to(end: u64) -> u32
   fn wait(at: ptr, expected: u32, time: u64) -> u32
@@ -113,6 +112,9 @@ export fn reserve(bytes: u64) -> ptr {
   return ptr(got.at)
 }
 
+/// Gives back what [reserve] gave.
+export fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
+
 // The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
 // can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
 foreign sysv {
@@ -121,7 +123,7 @@ foreign sysv {
   }
   fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
     if kind & mem_release != 0 {
-      let _ = space()[0].space.give_back(at = u64(at))
+      release(at = at)
     } else {
       Bytes.fill(to = at, value = 0, count = bytes)
     }
