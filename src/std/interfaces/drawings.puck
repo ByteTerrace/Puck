@@ -937,6 +937,47 @@ export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 w
   return (inner, all - inner)
 }
 
+/// Where one of the six corners of the two triangles of a mark lies, as the marks count pixels, for the vertex stage of
+/// a pass. The fragment stage takes [cover] and [ink] of the place between them:
+///
+///     pass signs: graphics(screen, blend = over) {
+///       vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, nth: u32) {
+///         let at = Drawings.corner(mark = latest(drawing.marks[n % marks]), nth = i)
+///         ((at / (640, 360) - 1, if n < i32(latest(drawing.count)) then 0 else 2, 1), at, u32(n % marks))
+///       }
+///       fragment(at: float32x2, nth: u32) -> color0 {
+///         let mark = latest(drawing.marks[nth % marks])
+///         Drawings.ink(mark = mark, covers = Drawings.cover(at = at, pixel = 1280 / screen_size.x, mark = mark, read = (n) {
+///           ((latest(texels[n >> 2]) >> ((n & 3) * 8)) & 255) * 0x1010101
+///         }))
+///       }
+///       draw 6, instances = marks
+///     }
+export fn corner(mark: Mark, nth: i32) -> float32x2 {
+  let x: i32 = if nth == 1 or nth == 2 or nth == 4 then min(mark.at.z, mark.clip.z) else max(mark.at.x, mark.clip.x)
+  let y: i32 = if nth == 2 or nth == 4 or nth == 5 then min(mark.at.w, mark.clip.w) else max(mark.at.y, mark.clip.y)
+  // One that is cut away as a whole has no size.
+  return (float32(max(x, mark.clip.x, mark.at.x)), float32(max(y, mark.clip.y, mark.at.y))) / 64
+}
+
+/// The colour of a pixel that a mark [covers], in linear light and with its alpha, for a pass with `blend = over`.
+export fn ink(mark: Mark, covers: float32x2) -> float32x4 {
+  let fill = linear(mark.fill)
+  let edge = linear(mark.edge)
+  let a = covers.x * fill.w
+  let b = covers.y * edge.w
+  return (fill.x * a + edge.x * b, fill.y * a + edge.y * b, fill.z * a + edge.z * b, a + b)
+}
+
+/// The colour that three bytes of sRGB and one of alpha mean, the lowest first, in linear light.
+export positional fn linear(color: u32) -> float32x4 {
+  let one: float32x3 = (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255)) / 255
+  return (light(one.x), light(one.y), light(one.z), float32(color >> 24) / 255)
+}
+positional fn light(n: float32) -> float32 {
+  return if n <= 0.04045 then n / 12.92 else pow((n + 0.055) / 1.055, 2.4)
+}
+
 // How far a place is from a straight stroke.
 positional fn to_stroke(at: Tx2, from: Tx2, to: Tx2) -> T where T in fixed64, float32 {
   let way = to - from

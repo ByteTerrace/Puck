@@ -167,7 +167,10 @@ export fn check(
     if let weight = s.weight { worn.weight = u16(weight) }
     if text != "" or part.hint.bytes != 0 {
       let least: u32 = if worn.size >= 24 or (worn.size >= 18.66 and worn.weight >= 700) then 300 else 450
+      var is_plain = true
       for look in stack([none, s.hover, s.pressed, s.chosen]) {
+        if look == none and not is_plain { continue }
+        is_plain = false
         let color = if let l = look then (l.color else worn.color) else worn.color
         let behind = if let l = look then (l.background else worn.behind) else worn.behind
         for by_night in stack([false, true]) {

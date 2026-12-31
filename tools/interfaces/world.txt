@@ -125,10 +125,7 @@ pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, nth: u32) {
     let mark = latest(drawing.marks[n % marks])
     let by = fit(screen_size)
-    let corner: float32x2 = (if i == 1 or i == 2 or i == 4 then 1 else 0, if i == 2 or i == 4 or i == 5 then 1 else 0)
-    let low = max(pair(mark.at.x, mark.at.y), pair(mark.clip.x, mark.clip.y))
-    let past = min(pair(mark.at.z, mark.at.w), pair(mark.clip.z, mark.clip.w))
-    let there = (low + (past - low) * corner) / 64
+    let there = Drawings.corner(mark = mark, nth = i)
     let from = (screen_size - (float32(wide), float32(high)) * by) / 2
     let on = (from + there * by) / screen_size * 2 - 1
     ((on.x, on.y, if n < i32(latest(drawing.count)) then 0 else 2, 1), there, u32(n % marks))
@@ -138,26 +135,9 @@ pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 
     let covers = Drawings.cover(at = at, pixel = 1 / fit(screen_size), mark = mark, read = (k) {
       ((latest(ink[(k >> 2) % texels]) >> ((k & 3) * 8)) & 255) * 0x1010101
     })
-    let fill = linear(mark.fill)
-    let edge = linear(mark.edge)
-    let a = covers.x * fill.w
-    let b = covers.y * edge.w
-    (fill.x * a + edge.x * b, fill.y * a + edge.y * b, fill.z * a + edge.z * b, a + b)
+    Drawings.ink(mark = mark, covers = covers)
   }
   draw 6, instances = marks
-}
-
-positional fn pair(x: i32, y: i32) -> float32x2 { return (float32(x), float32(y)) }
-
-// What sRGB means by a number.
-positional fn light(n: float32) -> float32 {
-  return if n <= 0.04045 then n / 12.92 else pow((n + 0.055) / 1.055, 2.4)
-}
-
-// The colour of a mark in linear light, with its alpha.
-positional fn linear(color: u32) -> float32x4 {
-  let one: float32x3 = (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255)) / 255
-  return (light(one.x), light(one.y), light(one.z), float32(color >> 24) / 255)
 }
 
 world {name} {

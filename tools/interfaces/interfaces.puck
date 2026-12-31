@@ -93,6 +93,10 @@ positional fn made(w: &Work) -> bool {
     Console.write_error("the module has no `export fn view(ui: &Parts.Ui(Class, Event, <parts>, <bytes>), ...)`\n")
     return false
   }
+  if w.tag == "" and not has(w.text, "export const page") {
+    Console.write_error("the module has no `export const page = HtmlTexts.Document(title = ..., language = ...)`: a page has a title, unless `--tag` makes an element of it\n")
+    return false
+  }
   w.is_live = has(w.text, "export fn update(")
   w.has_theme = has(w.text, "export const theme")
   w.has_says = has(w.text, "export fn says(")
@@ -178,6 +182,7 @@ positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "attributes" { return w.has_attributes }
   if flag == "hears" { return w.has_heard }
   if flag == "talks" { return w.has_heard or w.has_attributes }
+  if flag == "reads" { return w.has_heard or w.has_attributes or (w.begins and w.tag != "") }
   if flag == "effects" { return w.has_effects }
   if flag == "begins" { return w.begins }
   if flag == "part" { return w.tag != "" }

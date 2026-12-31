@@ -24,7 +24,7 @@ struct Live { page: LivePages.Page({Name}.Class, {Name}.Event, {parts}, {bytes})
 entry(start: ptr) -> u32 {
   if start == null { return u32(size(Live)) }
   let live = &Live(start)
-%talks:  let told = &live.page.told
+%reads:  let told = &live.page.told
 %talks:  let handed: [u8] = told.value[0..told.many] else ""
 %attributes:  if told.act == .given or told.act == .begin {
 %attributes:    // Names and values, one behind the other.
