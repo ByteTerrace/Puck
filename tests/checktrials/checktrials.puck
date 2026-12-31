@@ -126,6 +126,7 @@ fn command(start: ptr) -> u32 {
   try_learned(&r)
   try_taught(&r)
   try_instances(&r)
+  try_wanting(&r)
   try_reached(&r)
   try_bare(&r)
   try_doubled(&r)
@@ -667,6 +668,82 @@ positional fn try_taught(r: &Run) {
   )
   write(&r, "taught/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
   says(&r, "  and a mistake in it that only that one shows is told", words, false, "error E019")
+}
+
+// Its test asks for the code that writes a `Price` as JSON, which nobody knows before it is read.
+const wanting: [u8] = """
+module Wanting
+import Json
+
+export struct Price { whole: u32 part: u32 }
+
+export positional fn twice(p: Price) -> Price { return Price(whole = 2 & p.whole, part = p.part) }
+
+example {
+  let w = stack(Json.Writer(to = stack([u8; 64])))
+  w.write(Price(whole = 3, part = 4))
+  (w.written() else "") == "{\"whole\":3,\"part\":4}"
+}
+"""
+
+const wanted_by: [u8] = """
+module User
+import Wanting
+
+export positional fn whole_of(p: Wanting.Price) -> u32 { return Wanting.twice(p).whole }
+
+example { whole_of(Wanting.Price(whole = 3, part = 4)) == 2 }
+"""
+
+const wanted_in_a_test: [u8] = """
+module Aside
+
+export positional fn halved(n: u32) -> u32 { return n / 2 }
+
+example { halved(Wanting.twice(Wanting.Price(whole = 2, part = 4)).whole) == 1 }
+"""
+
+const wanted_by_nobody: [u8] = """
+module Apart
+
+export positional fn next(n: u32) -> u32 { return n ^ 1 }
+
+example { next(2) == 3 }
+"""
+
+// How often a command that wrote the trace [name] read the module [of].
+positional fn readings(r: &Run, name: [u8], of: [u8]) -> u32 {
+  let part = r.program.room.joined(["\"cat\":\"module\",\"name\":\"", of, "\""])
+  return u32(min(Texts.count_of(text_of(&r, name), part), greatest(u32)))
+}
+
+// What the tests of one module ask to be written is there for a second reading, which takes that module and those that
+// lead to it, also by a test alone. The others stay as they were read.
+positional fn try_wanting(r: &Run) {
+  write(&r, "wanting/wanting.puck", wanting)
+  write(&r, "wanting/user.puck", wanted_by)
+  write(&r, "wanting/aside.puck", wanted_in_a_test)
+  write(&r, "wanting/apart.puck", wanted_by_nobody)
+  let folder = path(&r, "wanting")
+  let kept = path(&r, "wanting/kept")
+  let trace = path(&r, "wanting/trace.json")
+  says(
+    &r,
+    "tests ask for JSON code",
+    ["check", folder, "--cache-at", kept, "--trace", trace],
+    true,
+    "All checks passed",
+  )
+  let is_so = readings(&r, "wanting/trace.json", "Wanting") == 2
+      and readings(&r, "wanting/trace.json", "User") == 2
+      and readings(&r, "wanting/trace.json", "Aside") == 2
+      and readings(&r, "wanting/trace.json", "Apart") == 1
+  hold(&r, "  and who leads to that module is read again, and nobody else", is_so, "")
+  write(&r, "wanting/user.puck", edited(&r, wanted_by, "== 2 }", "== 3 }"))
+  let cached = said_of(&r, ["check", folder, "--cache-at", kept])
+  let cold = said_of(&r, ["check", folder, "--cache-at", path(&r, "wanting/anew")])
+  let is_told = cached.code != 0 and cached.code == cold.code and has(cached.text, "user.puck")
+  hold(&r, "  and with a cache and without a mistake reads the same", is_told and cached.text == cold.text, cached.text)
 }
 
 const shelf_of_any: [u8] = """
