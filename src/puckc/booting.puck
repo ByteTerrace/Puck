@@ -25,22 +25,31 @@ export const program_arm64: [u8] = "/BOOTAA64.EFI"
 /// The line by which the launcher says that it ended, in front of its code.
 export const ended: [u8] = "puck: ended "
 
+positional fn is_lock(path: [u8]) -> bool {
+  return path == "/open" or path == "/running" or path == "/process"
+}
+
+example { is_lock("/running") and not is_lock("/objects/running") and not is_lock("/install-a") }
+
 // Copies the files under [from] to [to], but for the locks of a store, which belong to who holds them. Returns `false`
 // if one could not be written.
 positional fn copy_all(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  let _ = m.list_all(from, "", &files)
-  var is_whole = true
+  if not m.list_all(from, "", &files) { return false }
+  var copied = false
   for one in files.used() {
-    let rest = one.text[length(from)..] else { continue }
-    if rest == "/open" or rest == "/running" or rest == "/process" { continue }
-    let bytes = m.read(one.text) else { continue }
+    let rest = one.text[length(from)..] else { return false }
+    if is_lock(rest) { continue }
+    let mark = m.arena.mark()
+    let bytes = m.read(one.text) else { return false }
     let path = m.room.joined([to, rest])
-    if (m.read(path) else "") == bytes and Shell.is_file(path) { continue }
-    Shell.make_folders(path)
-    if not m.write(path, bytes, false) { is_whole = false }
+    var same = false
+    if let before = m.read(path) { same = before == bytes }
+    if not same and not m.write(path, bytes, false) { return false }
+    copied = true
+    m.arena.reset(mark)
   }
-  return is_whole
+  return copied
 }
 
 /// Lays out the folder beside the store [root] as a boot medium has it: the launcher [program], its arguments [words]
@@ -48,11 +57,7 @@ positional fn copy_all(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
 export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: [u8]) -> [u8]? {
   let medium = m.room.joined([root, "-uefi"])
   let folder = m.room.joined([medium, programs])
-  Shell.make_folders(m.room.joined([folder, "/"]))
-  // What an earlier run left on the medium is not of this store.
-  let left = stack(Lists.List(Shell.Path))
-  let _ = m.list_all(medium, "", &left)
-  for one in left.used() { Shell.remove(one.text) }
+  if not m.clear(medium) { return none }
   let arguments = m.room.joined(["run ", store, words])
   if not m.write(m.room.joined([folder, program_x64]), program, false)
       or not m.write(m.room.joined([folder, "/arguments.txt"]), arguments, false)
@@ -98,9 +103,10 @@ export positional fn play(m: &Shell.Shell, command: [u8], root: [u8], program: [
   // An emulator has nobody to switch it off.
   let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"])) else { return 1 }
   let console = m.room.joined([medium, "-console.txt"])
-  Shell.remove(console)
+  if not m.remove_files(stack([Shell.Path(text = console)])) { return 1 }
   if command == "" {
-    let _ = UefiEmulator.boot_folder(&m, "x86-64", medium, seconds)
+    let code = UefiEmulator.boot_folder(&m, "x86-64", medium, seconds)
+    if code != 0 { return code }
   } else {
     let cut = first_position(for c in command where c == ' ') else length(command)
     let raw_runs = command[0..cut] else command
@@ -124,10 +130,13 @@ export positional fn play(m: &Shell.Shell, command: [u8], root: [u8], program: [
     let given = m.room.joined([own.used(), "--arch\0x86-64\0--seconds\0", m.room.decimal(seconds), "\0", medium, "\0"])
     let code: u32 = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
     if code == greatest(u32) { return Checkouts.refuse(first = "cannot start `", second = runs, third = "`") }
+    if code != 0 { return code }
   }
-  let said = m.read(console) else ""
-  let _ = copy_all(&m, m.room.joined([medium, store]), root)
-  if let code = ended_code(said) { return code }
+  let said = m.read(console) else { return Checkouts.cannot(&m, "read", console) }
+  if let code = ended_code(said) {
+    if not copy_all(&m, m.room.joined([medium, store]), root) { return Checkouts.cannot(&m, "copy back", root) }
+    return code
+  }
   return Checkouts.refuse(
     first = "the machine did not say how the launcher ended; its console is in `",
     second = console,

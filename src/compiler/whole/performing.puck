@@ -603,7 +603,8 @@ positional fn play_uefi(
     Shell.say(p.root)
     Shell.say(if p.goes_on then " (resuming from save, --fresh discards it)\n" else "\n")
   }
-  Shell.remove(m.room.joined([p.root, RunRecords.file]))
+  let records = m.room.joined([p.root, RunRecords.file])
+  if not m.remove_files(stack([Shell.Path(text = records)])) { return 1 }
   let counts = stack(Lists.List(u8))
   var ticks = o.ticks
   if o.replay != "" {
