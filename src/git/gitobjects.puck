@@ -377,8 +377,9 @@ export positional fn next_right(j: &Judge, e: &Entries, to: &Entry) -> bool {
   if length(name) > most_name { return j.blame("a name is longer than any disk takes") }
   if has_zero and j.is_strict { return j.blame("a mode has a zero in front") }
   if Texts.end_of_part(name, '/') != length(name) { return j.blame("a name has a `/` in it") }
-  // Only these begin what some system takes for `.git`, and most names begin with none of them.
-  if first == '.' or first == 'g' or first == 'G' or first >= 128 {
+  // Only these begin what some system takes for `.git`, `.gitmodules` or `.gitattributes`, and most names begin with
+  // none of them.
+  if first == '.' or first == 'g' or first == 'G' or first == '~' or first >= 128 {
     if name == "." or name == ".." or GitNames.is_git(name) { return j.blame("a name that no file may have") }
     if GitNames.is_modules(name) {
       if to.mode == .link { return j.blame("a link that may not be one") }
@@ -525,6 +526,15 @@ example {
   text.truncate(front)
   put(&room, &text, &stack(Entry(mode = .tree, name = "git~1", id = id)), .sha1)
   fault_of(.tree, text.used(), .sha1, false) == "a name that no file may have"
+  text.truncate(front)
+  put(&room, &text, &stack(Entry(mode = .link, name = "~1000000", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "a link that may not be one"
+  let short_mod = stack(Lists.List(u8))
+  put(&room, &short_mod, &stack(Entry(mode = .file, name = "~1000000", id = id)), .sha1)
+  let short_entries = stack(Entries(rest = short_mod.used(), naming = .sha1))
+  let short_one = stack(Entry)
+  let short_j = stack(Judge(text = short_mod.used(), is_strict = true))
+  short_j.next_right(&short_entries, &short_one) and short_j.role == .modules
   let rest: [u8] = text.used()[0..front] else ""
   let old_one = room.joined(stack(["0", rest]))
   fault_of(.tree, old_one, .sha1, true) == "a mode has a zero in front" and fault_of(.tree, old_one, .sha1, false) == ""
