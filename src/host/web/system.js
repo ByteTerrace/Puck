@@ -125,6 +125,16 @@ export class Files {
     while (this.open.length > 1 && !this.open.at(-1)) this.open.pop();
   }
 
+  // Takes a folder away that has nothing in it, and returns 0, or the number of Linux for why not.
+  remove_folder(path) {
+    if (!this.folders.has(path)) return this.all.has(path) ? errors.no_folder : errors.absent;
+    if (path === '/') return errors.invalid;
+    const front = path + '/', is_inside = one => one.startsWith(front);
+    if ([...this.all.keys(), ...this.folders].some(is_inside)) return errors.not_empty;
+    this.folders.delete(path);
+    return 0;
+  }
+
   move(from, to) {
     const file = this.all.get(from);
     if (!file) return 0;
@@ -249,10 +259,9 @@ function disk(program) {
     }),
     disk_unmake: says((at, count) => {
       const path = path_at(at, count);
-      if (there(path) === kinds.file) refuse('no_folder');
-      if (path === '/') refuse('invalid');
-      if ([...f.all.keys(), ...f.folders].some(inside(path))) refuse('not_empty');
-      f.folders.delete(path);
+      there(path);
+      const why = f.remove_folder(path);
+      if (why) throw new Refused(why);
     }),
     // The names of a folder as they are now. Each is a file or a folder, by the lowest two bits, and has so many bytes.
     disk_list: says((at, count) => {
@@ -769,6 +778,7 @@ export class Program {
         return 1;
       },
       folder_is: path => (f.folders.has(this.path(path)) ? 1 : 0),
+      folder_remove: path => f.remove_folder(this.path(path)),
       // A list is made for its first name, and goes behind the last. Whoever lists a folder in between has his own.
       entry_name: (path, folders, nth, to, room) => {
         if (nth === 0) this.lists.push(f.names(this.string(path), folders));

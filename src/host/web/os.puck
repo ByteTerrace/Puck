@@ -31,6 +31,8 @@ foreign sysv "page" {
   fn file_remove(path: ptr) -> u32
   fn folder_make(path: ptr) -> u32
   fn folder_is(path: ptr) -> u32
+  // Takes an empty folder away. Returns 0, or the number of Linux for why not.
+  fn folder_remove(path: ptr) -> u32
   fn entry_name(path: ptr, folders: u32, nth: u32, to: ptr, room: u64) -> i64
   fn argument_of(nth: u32, to: ptr, room: u64) -> i64
   fn variable_of(name: ptr, to: ptr, room: u64) -> i64
@@ -324,8 +326,13 @@ export fn create_dir(path: ptr) -> bool {
   return false
 }
 
-/// Folders stay.
-export fn remove_dir(path: ptr) -> bool { return true }
+/// Takes a folder away if nothing is in it. Returns `false` if something is, or if there is none ([absent]).
+export fn remove_dir(path: ptr) -> bool {
+  let why = folder_remove(path = path)
+  if why == 0 { return true }
+  fails(why = why)
+  return false
+}
 
 /// Has a folder be there.
 export fn make_dir(path: ptr) -> bool {

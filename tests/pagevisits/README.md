@@ -31,4 +31,12 @@ puckc page --out out/page
 node tests/pagevisits/plays.mjs out/page
 ```
 
+[`stores.mjs`](stores.mjs) has the compiler of a page build a world over a store with saves, with its install record
+and without it, under node. Without the record nothing is built over the saves. It says nothing if all holds.
+
+```
+puckc page --out out/page
+node tests/pagevisits/stores.mjs out/page
+```
+
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
