@@ -350,6 +350,8 @@ positional fn opens(s: &State, holder: u32) -> bool {
 /// is so on one way and closed on another the model cannot say what happened: `none` with a fault [Why.unsettled]. A
 /// memory to lie over that may be gone, or that is not one for sure, is a fault [Why.over] and opens nothing, and so
 /// does a holder to take from that may be closed or dead, with a fault [Why.unusable].
+///
+/// Another holder that lies over the same memory is dead after it, and what it gave is over: the loan is of one.
 export positional fn opened(w: &World, s: &State, holder: u32, over: u32?, backing: u32?) -> u32? {
   if not opens(&s, holder) { return none }
   var lent: u32? = none
@@ -364,6 +366,21 @@ export positional fn opened(w: &World, s: &State, holder: u32, over: u32?, backi
       return none
     }
     from = by
+  }
+  // A loan is exclusive: a holder that lay over this memory has it no more, and what it gave is gone. The model has
+  // no part of a memory yet, so two holders over two parts of one buffer count as over the same.
+  if let memory = lent {
+    for o in 0..w.openings.count {
+      if (w.openings.get(o) else Opening()).over != memory { continue }
+      var was_open = false
+      for k in 0..s.standings.count {
+        let one = s.standings.get(k) else { break }
+        if one.opening != o or one.stands != .open { continue }
+        let _ = s.standings.set(index = k, item = Standing(holder = one.holder, stands = .dead, opening = o))
+        was_open = true
+      }
+      if was_open { end_opening(&w, &s, o, true) }
+    }
   }
   let made = w.room.put(&w.openings, Opening(over = lent, backing = from))
   s.room.push(&s.standings, Standing(holder = holder, stands = .open, opening = made))
@@ -1351,4 +1368,65 @@ example {
   reset(&w, &resets, arena, none)
   let _ = join(&s, &resets)
   not use(&s, c)
+}
+
+// Two takes through one holder of a row, and a mark and a reset of another one between and behind them. Where the
+// two are two holders, nothing ends. Where they are one, the second block is behind the mark and gone, and the first
+// stays. Where nobody knows which, the second may be gone and the first stays.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 65536]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  let _ = opened(&w, &s, other_arena, none, none)
+  took(&w, &s, arena, a)
+  let same = stack(State)
+  begin(&same, &room.source)
+  fork(&s, &same)
+  // The index of the second is another.
+  let apart = mark(&w, &s, other_arena) else { return false }
+  took(&w, &s, arena, b)
+  reset(&w, &s, other_arena, apart)
+  use(&s, a) and use(&s, b)
+  // It is the same.
+  let own = mark(&w, &same, arena) else { return false }
+  took(&w, &same, arena, b)
+  reset(&w, &same, arena, own)
+  use(&same, a) and not use(&same, b)
+  same.faults.clear()
+  // It is not known: either happened.
+  let _ = join(&s, &same)
+  use(&s, a) and not use(&s, b)
+}
+
+// A row of holders, each over a buffer of its own: a write to one buffer leaves the holder over the other. Two holders
+// over one buffer cannot both have it: the first is dead when the second is laid there. A holder of the row that was
+// never opened gives nothing.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 32768]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let other_buffer: u32 = 7
+  let third: u32 = 3
+  hold(&s, buffer, frame(&w, &s))
+  hold(&s, other_buffer, frame(&w, &s))
+  opened(&w, &s, arena, buffer, none) != none
+  opened(&w, &s, other_arena, other_buffer, none) != none
+  took(&w, &s, arena, a)
+  took(&w, &s, other_arena, b)
+  write_under(&w, &s, buffer)
+  not use(&s, a) and use(&s, b)
+  take(&w, &s, third) == none and s.has(.unusable)
+  s.faults.clear()
+  opened(&w, &s, third, other_buffer, none) != none
+  not use(&s, b)
+  take(&w, &s, other_arena) == none and s.has(.unusable)
+  took(&w, &s, third, c)
+  use(&s, c)
 }
