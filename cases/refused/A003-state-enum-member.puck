@@ -1,0 +1,12 @@
+module M
+enum Mood { calm busy }
+struct Pet { age: u32 mood: Mood }
+struct Home { id: u32 pets: [Pet; 2] }
+state {
+  // says A003 "Array `pets` lacks defaults for `Pet`" "`Pet.mood` has no default."
+  pets: [Pet; 3]
+  // says A003 "State field `pet` needs an initial value" "`Pet.mood` has no default."
+  pet: Pet
+  // says A003 "State field `home` needs an initial value" "`Pet.mood` has no default."
+  home: Home
+}
