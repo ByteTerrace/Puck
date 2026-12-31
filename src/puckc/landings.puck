@@ -270,9 +270,9 @@ export const rows: [Row; Group] = [
     8,
     true,
     "check --program puckc: the compiler, puckc, the library and what this system runs of src/system and src/host, and which functions the memory check did not judge whole",
-    "own-apart.txt own-unjudged.txt",
+    "own-apart.txt own-unjudged.txt own-unjudged-why.txt",
     "the blocks that did not run both ways: no more of them and no other one; the functions not judged whole for memory: no more of them",
-    "a failed check, or a block that runs one way only and did not before, or a function not judged whole for memory that was not before, or a list of them that does not come to the number told"
+    "a failed check, or a block that runs one way only and did not before, or a function not judged whole for memory that was not before and has no reason (`--unjudged`), or a list of them that does not come to the number told"
   ),
   own_web = (
     "own-web",
@@ -1152,6 +1152,9 @@ example {
 /// The file that `own` keeps: the names of the functions that the memory check did not judge whole, one in a line.
 export const own_unjudged_file: [u8] = "own-unjudged.txt"
 
+/// The file in which `own` keeps the reasons of `--unjudged` that answered a function.
+export const unjudged_why_file: [u8] = "own-unjudged-why.txt"
+
 // Whether [line] is one that `--unjudged` gives for a function: its name, `Module.function`, a blank and its reason in
 // digits.
 positional fn is_unjudged_line(line: [u8]) -> bool {
@@ -1215,19 +1218,23 @@ example {
 
 /// Holds [now], the functions that the memory check did not judge whole ([put_unjudged]), against [before], those of
 /// the landing before, where that kept them ([has_before]); [file] is where [now] is kept. A function that [before]
-/// does not have is wrong, named. Those that there are now are open, and one that left [before] is noted. Without a
-/// list before nothing is held.
+/// does not have is wrong, named, unless a line `<Module.function>=<why>` of [reasons] answers it: then it is noted
+/// with its reason, and that line is put behind [kept]. Those that there are now are open, and one that left [before]
+/// is noted. Without a list before nothing is held. A reason that answers nothing is noted.
 export positional fn judge_unjudged(
   room: &Supplies.Supply,
   before: [u8],
   has_before: bool,
   now: [u8],
+  reasons: [u8],
   file: [u8],
   found: &Findings,
+  kept: &Lists.List(u8),
 ) {
   put_list(&room, now, " functions not judged whole for memory", most_named, file, &found.open)
   if not has_before {
     room.push_all(&found.unheld, "no list of the functions not judged whole was kept before: kept\n")
+    put_for_nothing(&room, "--unjudged", reasons, "", not_new, &found.notes)
     return
   }
   let now_count = room.decimal(count_lines(now))
@@ -1242,10 +1249,36 @@ export positional fn judge_unjudged(
   }
   let anew = stack(Lists.List(u8))
   put_surplus(&room, now, before, &anew)
-  if anew.count == 0 { return }
+  let unanswered = stack(Lists.List(u8))
+  let answered = stack(Lists.List(u8))
+  let names = stack(Texts.Cursor(rest = anew.used()))
+  while names.rest != "" bound greatest(u32) {
+    let name = names.read_part('\n')
+    if name == "" { continue }
+    let why = reason_of(reasons, name)
+    if why == "" {
+      room.push_all(&unanswered, name)
+      room.push(&unanswered, '\n')
+      continue
+    }
+    room.push_all(&kept, room.joined([name, "=", why, "\n"]))
+    room.push_all(&found.notes, room.joined([name, " is not judged whole for memory, and was not before: ", why, "\n"]))
+    room.push_all(&answered, room.joined([name, "\n"]))
+  }
+  put_for_nothing(&room, "--unjudged", reasons, answered.used(), not_new, &found.notes)
+  if unanswered.count == 0 { return }
   room.push_all(&found.bad, "not judged whole for memory, and were not before: ")
-  put_named(&room, anew.used(), most_named, &found.bad)
+  put_named(&room, unanswered.used(), most_named, &found.bad)
   room.push_all(&found.bad, room.joined([" (", file, ")\n"]))
+}
+
+// Why a reason of `--unjudged` answers nothing where the lists were held against each other.
+const not_new: [u8] = "no such function is newly not judged whole"
+
+/// Puts behind [to] that each reason of [reasons], which `--unjudged` gave, answers nothing, since the list of this
+/// landing is not held against that of the landing before.
+export positional fn put_unheld_reasons(room: &Supplies.Supply, reasons: [u8], to: &Lists.List(u8)) {
+  put_for_nothing(&room, "--unjudged", reasons, "", "the list of this landing is not held", &to)
 }
 
 // A function that the landing before did not have is named, one that left is noted, the same ones are no fault and stay
@@ -1255,25 +1288,62 @@ example {
   arena.over(stack([u8; 32768]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
+  let kept = stack(Lists.List(u8))
   let same = stack(Findings)
-  judge_unjudged(&room, "a.f\nb.g\n", true, "b.g\na.f\n", "f", &same)
+  judge_unjudged(&room, "a.f\nb.g\n", true, "b.g\na.f\n", "", "f", &same, &kept)
   same.bad.count == 0 and same.notes.used() == "2 not judged whole, before 2 (f)\n"
   same.open.used() == "2 functions not judged whole for memory: b.g, a.f (f)\n"
   let more = stack(Findings)
-  judge_unjudged(&room, "a.f\n", true, "a.f\nc.h\n", "f", &more)
+  judge_unjudged(&room, "a.f\n", true, "a.f\nc.h\n", "", "f", &more, &kept)
   more.bad.used() == "not judged whole for memory, and were not before: c.h (f)\n"
   let fewer = stack(Findings)
-  judge_unjudged(&room, "a.f\nb.g\n", true, "a.f\n", "f", &fewer)
+  judge_unjudged(&room, "a.f\nb.g\n", true, "a.f\n", "", "f", &fewer, &kept)
   fewer.bad.count == 0
   Texts.find(text = fewer.notes.used(), part = "no longer not judged whole: b.g (f)\n") != none
   let fresh = stack(Findings)
-  judge_unjudged(&room, "", false, "a.f\n", "f", &fresh)
+  judge_unjudged(&room, "", false, "a.f\n", "", "f", &fresh, &kept)
   fresh.bad.count == 0 and fresh.unheld.count != 0 and fresh.notes.count == 0
+}
+
+// A reason answers the new function that it names, and is noted and kept. One for a function that was there before or
+// is on no list answers nothing, and so does each where no list was kept before.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let kept = stack(Lists.List(u8))
+  let found = stack(Findings)
+  judge_unjudged(&room, "a.f\n", true, "a.f\nc.h\nd.i\n", "c.h=renamed\na.f=x\ne.j=y\n", "f", &found, &kept)
+  found.bad.used() == "not judged whole for memory, and were not before: d.i (f)\n"
+  kept.used() == "c.h=renamed\n"
+  found.notes.used() == room.joined([
+        "3 not judged whole, before 1 (f)\n",
+        "c.h is not judged whole for memory, and was not before: renamed\n",
+        "`--unjudged a.f` answers nothing: no such function is newly not judged whole\n",
+        "`--unjudged e.j` answers nothing: no such function is newly not judged whole\n",
+      ])
+  kept.clear()
+  let all_answered = stack(Findings)
+  judge_unjudged(&room, "", true, "c.h\n", "c.h=new\n", "f", &all_answered, &kept)
+  all_answered.bad.count == 0 and kept.used() == "c.h=new\n"
+  kept.clear()
+  let unheld = stack(Findings)
+  judge_unjudged(&room, "", false, "c.h\n", "c.h=new\n", "f", &unheld, &kept)
+  unheld.bad.count == 0 and kept.count == 0
+  unheld.notes.used() == "`--unjudged c.h` answers nothing: no such function is newly not judged whole\n"
+  let told = stack(Lists.List(u8))
+  put_unheld_reasons(&room, "c.h=new\n", &told)
+  told.used() == "`--unjudged c.h` answers nothing: the list of this landing is not held\n"
+  told.clear()
+  put_unheld_reasons(&room, "", &told)
+  told.count == 0
 }
 
 // The list that `own` keeps is what the row says it keeps, so that the next landing has it.
 example {
   Texts.find(text = rows[.own].keeps, part = own_unjudged_file) != none
+  Texts.find(text = rows[.own].keeps, part = unjudged_why_file) != none
 }
 
 // ---- The table
@@ -2034,24 +2104,24 @@ export positional fn put_moves(
     if one.name == "" or counted_in(now, one.name) != none { continue }
     room.push_all(&to.told, room.joined([one.name, " was in t", landing, " and is not here\n"]))
   }
-  put_for_nothing(&room, "--moved", reasons, answered.used(), "moved", &to.told)
+  put_for_nothing(&room, "--moved", reasons, answered.used(), "no such world moved", &to.told)
 }
 
-// Puts behind [to] a line for each reason of [reasons], which the option [option] gave, whose world is no line of
-// [answered]: it answers nothing, since no such world [did] what a reason is for.
+// Puts behind [to] a line for each reason of [reasons], which the option [option] gave, whose name is no line of
+// [answered]: it answers nothing, and [why] says why not.
 positional fn put_for_nothing(
   room: &Supplies.Supply,
   option: [u8],
   reasons: [u8],
   answered: [u8],
-  did: [u8],
+  why: [u8],
   to: &Lists.List(u8),
 ) {
   let given = stack(Texts.Cursor(rest = reasons))
   while given.rest != "" bound greatest(u32) {
     let name = Texts.nth_part(given.read_part('\n'), '=', 0)
     if name == "" or has_line(answered, name) { continue }
-    room.push_all(&to, room.joined(["`", option, " ", name, "` answers nothing: no such world ", did, "\n"]))
+    room.push_all(&to, room.joined(["`", option, " ", name, "` answers nothing: ", why, "\n"]))
   }
 }
 
@@ -2091,7 +2161,7 @@ export positional fn put_changes(room: &Supplies.Supply, other: [u8], reasons: [
     room.push_all(&to.told, room.joined([name, " is another by its text: ", why, "\n"]))
     room.push_all(&answered, room.joined([name, "\n"]))
   }
-  put_for_nothing(&room, "--changed", reasons, answered.used(), "differs by its text", &to.told)
+  put_for_nothing(&room, "--changed", reasons, answered.used(), "no such world differs by its text", &to.told)
 }
 
 // A reason answers its world alone, one for a world that is as before answers nothing, and none answers a world that

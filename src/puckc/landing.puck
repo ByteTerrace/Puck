@@ -152,6 +152,7 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   of.keeps = m.room.copy(CommandLines.value(&typed, CommandLine.opt_keep_states) else "")
   of.moved = reasons(&m, &typed, CommandLine.opt_moved, "count") else { return false }
   of.changed = reasons(&m, &typed, CommandLine.opt_changed, "result") else { return false }
+  of.unjudged = reasons(&m, &typed, CommandLine.opt_land_unjudged, "result") else { return false }
   of.chosen = chosen
   of.is_partial = times != 0
   return true
@@ -205,6 +206,7 @@ positional fn part_words(
   if of.keeps != "" { m.room.push_all(&to, stack(["--keep-states", of.keeps])) }
   push_given(&m, &typed, CommandLine.opt_moved, &to)
   push_given(&m, &typed, CommandLine.opt_changed, &to)
+  push_given(&m, &typed, CommandLine.opt_land_unjudged, &to)
 }
 
 // The same as one text, for the process that does all behind the seed, which has the cores that this command was told.
@@ -711,7 +713,7 @@ positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
 
 // Holds the functions that the memory check of `own` did not judge whole, which its log [log] lists, against those that
 // the landing before kept. Where the check did not pass the group is `BAD` already, and the list of the landing before
-// is kept as it was, or else what the log says.
+// is kept as it was, or else what the log says, and no reason of `--unjudged` answers anything.
 positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, log: [u8]) {
   let said = of.text_in(&m, log)
   let file = Landings.own_unjudged_file
@@ -719,11 +721,16 @@ positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingR
   let now = stack(Lists.List(u8))
   let whole = Landings.put_unjudged(&m.room, said, &now)
   let passed = Landings.report_of(said) != ""
+  let why = stack(Lists.List(u8))
   if passed and whole {
     t.keeps_file(&m, &of, file, now.used())
-    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), file, &t.found)
+    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), of.unjudged, file, &t.found, &why)
+    // It is written where it is empty too, since `landed` names it.
+    t.keeps_file(&m, &of, Landings.unjudged_why_file, why.used())
     return
   }
+  Landings.put_unheld_reasons(&m.room, of.unjudged, &t.found.notes)
+  t.keeps_file(&m, &of, Landings.unjudged_why_file, "")
   if passed { t.tells_bad(&m, ["the functions not judged whole do not come to the number that says so (", log, ")"]) }
   t.keeps_file(&m, &of, file, before else now.used())
 }

@@ -707,8 +707,9 @@ change of code. `explain` holds the cases that fail in the same way: one that fa
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
-named; one that left the list is noted, so the list can only shrink. A landing before that kept no list leaves the
-group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
+named, until `--unjudged <Module.function>=<why>` says why it is there: the group notes the reason and keeps it in
+`own-unjudged-why.txt`, and a reason that answers no new function is noted. One that left the list is noted. A landing
+before that kept no list leaves the group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in
