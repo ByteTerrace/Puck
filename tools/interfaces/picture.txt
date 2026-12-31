@@ -2,6 +2,7 @@
 raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Drawings
+%effects:import Effects
 import Environment
 import FileSystem
 import HtmlTexts
@@ -16,15 +17,6 @@ import Styles
 import SystemErrors
 import Texts
 
-struct Work {
-  ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
-  screen: Screens.Screen({parts}, {words})
-%live:  model: {Name}.Model
-  drawing: Drawings.Drawing(4096)
-  moods: Drawings.Moods
-  touched: Drawings.Touched
-}
-
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
@@ -36,16 +28,24 @@ entry(start: ptr) -> u32 {
   let high: u32 in 1..=4096 = clamp(number(given, 2, 800))
   let name = given[0].text else ""
   let is_dark = number(given, 3, 0) != 0
-  let work = stack(Work)
-%live:  {Name}.view(ui = &work.ui, model = work.model)
-%!live:  {Name}.view(ui = &work.ui)
+  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  let screen = stack(Screens.Screen({parts}, {words}))
+%live:  let model = stack({Name}.Model)
+  let drawing = stack(Drawings.Drawing(4096))
+  let moods = stack(Drawings.Moods)
+  let touched = stack(Drawings.Touched)
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%begins:%effects:  {Name}.begin(model = &model, do = &do)
+%begins:%!effects:  {Name}.begin(model = &model)
+%live:  {Name}.view(ui = &ui, model = model)
+%!live:  {Name}.view(ui = &ui)
   let window = Screens.Window(wide = wide, high = high)
   let fits = Screens.lay(
-    ui = &work.ui,
-    screen = &work.screen,
+    ui = &ui,
+    screen = &screen,
     window = window,
     style = (class) { {Name}.styles[class] },
-    turned = work.touched.turned,
+    turned = touched.turned,
     letters = {Letters}.metrics,
     font = {Letters}.font,
   )
@@ -53,38 +53,38 @@ entry(start: ptr) -> u32 {
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
   let _ = Drawings.draw(
-    ui = &work.ui,
-    screen = &work.screen,
-    touched = &work.touched,
-    moods = &work.moods,
+    ui = &ui,
+    screen = &screen,
+    touched = &touched,
+    moods = &moods,
     how = Drawings.How(theme = theme, is_dark = is_dark),
     letters = {Letters}.metrics,
     font = {Letters}.font,
-    to = &work.drawing,
+    to = &drawing,
   )
-  if work.drawing.short { Console.write_error("the drawing is too short\n") }
+  if drawing.short { Console.write_error("the drawing is too short\n") }
   let bytes: &[u8] = p.room.zeros(u64(wide) * high * 4)
   let pixels = view_from_pointer(&[u32], address(bytes), length(bytes) / 4)
-  let page = if is_dark then theme.page.dark else theme.page.light
+  let page = if Styles.is_night(theme, is_dark) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
-  Drawings.paint(drawing = &work.drawing, to = &pixels, wide = wide, scale = 1, read = (n) { {Letters}.texel(n) })
+  Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = 1, read = (n) { {Letters}.texel(n) })
   // Where each part stands, for a test: its number, left, top, width and height in 1/64 of a pixel.
   if number(given, 4, 0) != 0 {
     let all = stack(Texts.Writer(to = p.room.zeros(1 << 20)))
-    for i in 0..work.ui.count {
-      if work.screen.page.items[i].flow == .gone { continue }
-      for n in stack([i32(i), work.screen.at[i].x, work.screen.at[i].y, work.screen.page.items[i].size.x, work.screen.page.items[i].size.y]) {
+    for i in 0..ui.count {
+      if screen.page.items[i].flow == .gone { continue }
+      for n in stack([i32(i), screen.at[i].x, screen.at[i].y, screen.page.items[i].size.x, screen.page.items[i].size.y]) {
         all.write_number(n)
         all.write(" ")
       }
-      all.write(HtmlTexts.element_of(work.ui.parts[i]))
+      all.write(HtmlTexts.element_of(ui.parts[i]))
       all.write("\n")
     }
     Console.write(all.written() else "")
     return p.end(0)
   }
-  let count = work.drawing.count
+  let count = drawing.count
   let to = stack(Texts.Writer(to = stack([u8; 64])))
   to.write_number(count)
   to.write(" marks\n")

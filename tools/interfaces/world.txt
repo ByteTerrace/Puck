@@ -1,6 +1,7 @@
 /// [{Name}] as a world: the same view, styles and events as those of the page, drawn by the graphics card.
 module {Name}World
 import Drawings
+%effects:import Effects
 import Gestures
 import Parts
 import PlayerDevices
@@ -23,6 +24,7 @@ const texels: u32 = length({Letters}.ink)
 
 export state {
 %live:  model: {Name}.Model
+%effects:  later: Effects.Later({Name}.Event)
   screen: Screens.Screen({parts}, {words})
   touched: Drawings.Touched
   moods: Drawings.Moods
@@ -59,11 +61,13 @@ fn show(
 tick {
   now = wrap(now + 16)
   let given = Gestures.given_of(player, TextInput.typed(text = words), wide, high)
+%effects:  let waits = later.is_waiting()
   let blinks = writing.on and now % 500 < 16
   // Most of the time nobody does anything, and the picture stays.
   if is_open
       and not is_moving
       and not blinks
+%effects:      and not waits
       and not given.is_there
       and given.keys == .none
       and given.wheel == 0
@@ -84,7 +88,19 @@ tick {
     value = &value,
     done = &done,
   )
-%live:  if let event = done.event { {Name}.update(model = &model, event = event, value = Gestures.text_of(&value)) }
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%begins:%effects:  if not is_open { {Name}.begin(model = &model, do = &do) done.is_changed = true }
+%begins:%!effects:  if not is_open { {Name}.begin(model = &model) done.is_changed = true }
+%live:  if let event = done.event {
+%effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value), do = &do)
+%!effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value))
+%live:  }
+%effects:  while true bound Effects.most_open {
+%effects:    let event = later.next(now) else { break }
+%effects:    {Name}.update(model = &model, event = event, value = "", do = &do)
+%effects:    done.is_changed = true
+%effects:  }
+%effects:  if not later.take_all(&do, now) { fault("the interface asked for too much at once") }
 %live:  if done.is_changed { show(ui = &ui, screen = &screen, model = model, touched = touched) }
 %!live:  if done.is_changed { show(ui = &ui, screen = &screen, touched = touched) }
   is_moving = Drawings.draw(
@@ -99,7 +115,7 @@ tick {
   )
   is_open = true
   writing.on = false
-  if let f = Gestures.find(&ui, &screen, touched.focused) { writing.on = ui.parts[f].kind == .field }
+  if let f = Gestures.find(&ui, &screen, touched.focused) { writing.on = ui.parts[f].kind == .field or ui.parts[f].kind == .area }
 }
 
 // How much larger than it was laid out the interface shows, and where its upper left corner is, in pixels.

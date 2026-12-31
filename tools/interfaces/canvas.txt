@@ -2,7 +2,9 @@
 /// program alone. The page gives it what somebody does and shows its pixels (`canvas.js`).
 raw module {Name}Canvas takes {Name}Canvas
 import Drawings
+%effects:import Effects
 import Gestures
+%says:import Json
 import Parts
 import Screens
 import {Name}
@@ -12,6 +14,10 @@ import Styles
 foreign sysv "ui" {
   /// The page goes to an address.
   fn follow(link: ptr, count: u64)
+  /// Somebody copies a text.
+  fn copy(text: ptr, count: u64)
+%says:  /// What the interface says to the page around it, as JSON.
+%says:  fn tell(text: ptr, count: u64)
 }
 
 const parts: u32 = {parts}
@@ -43,25 +49,26 @@ struct Shown {
   places: [Place; parts]
   pixels: [u32; most_pixels]
   value: Gestures.Value
+  is_open: bool = false
+%says:  said: [u8; {said_bytes}]
+%effects:  later: Effects.Later({Name}.Event)
   touched: Drawings.Touched
   moods: Drawings.Moods
 %live:  model: {Name}.Model
 }
 
-// What only lasts for one picture.
-struct Work {
-  ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
-  screen: Screens.Screen({parts}, {words})
-  drawing: Drawings.Drawing(4096)
-}
-
-fn show(s: &Shown, w: &Work, window: Screens.Window) {
-  w.ui.clear()
-%live:  {Name}.view(ui = &w.ui, model = s.model)
-%!live:  {Name}.view(ui = &w.ui)
+fn show(
+  s: &Shown,
+  ui: &Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}),
+  screen: &Screens.Screen({parts}, {words}),
+  window: Screens.Window,
+) {
+  ui.clear()
+%live:  {Name}.view(ui = &ui, model = s.model)
+%!live:  {Name}.view(ui = &ui)
   Screens.lay(
-    ui = &w.ui,
-    screen = &w.screen,
+    ui = &ui,
+    screen = &screen,
     window = window,
     style = (class) { {Name}.styles[class] },
     turned = s.touched.turned,
@@ -74,14 +81,17 @@ fn show(s: &Shown, w: &Work, window: Screens.Window) {
 entry(start: ptr) -> u32 {
   if start == null { return u32(size(Shown)) }
   let s = &Shown(start)
-  let w = stack(Work)
+  // What only lasts for one picture.
+  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  let screen = stack(Screens.Screen({parts}, {words}))
+  let drawing = stack(Drawings.Drawing(4096))
   let told = &s.told
   let window = Screens.Window(wide = clamp(told.wide), high = clamp(told.high))
-  show(s = &s, w = &w, window = window)
+  show(s = &s, ui = &ui, screen = &screen, window = window)
   let done = stack(Gestures.Done({Event}))
   Gestures.take(
-    ui = &w.ui,
-    screen = &w.screen,
+    ui = &ui,
+    screen = &screen,
     touched = &s.touched,
     given = Gestures.Given(
       x = fixed64(told.x) / 64,
@@ -98,29 +108,52 @@ entry(start: ptr) -> u32 {
     value = &s.value,
     done = &done,
   )
-%live:  if let event = done.event { {Name}.update(model = &s.model, event = event, value = Gestures.text_of(&s.value)) }
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%begins:%effects:  if not s.is_open { {Name}.begin(model = &s.model, do = &do) done.is_changed = true }
+%begins:%!effects:  if not s.is_open { {Name}.begin(model = &s.model) done.is_changed = true }
+  s.is_open = true
+%live:  if let event = done.event {
+%effects:%live:    {Name}.update(model = &s.model, event = event, value = Gestures.text_of(&s.value), do = &do)
+%!effects:%live:    {Name}.update(model = &s.model, event = event, value = Gestures.text_of(&s.value))
+%says:    {Name}.says(event = event, model = s.model, say = (one) {
+%says:      let text = stack(Json.Writer(to = s.said))
+%says:      if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
+%says:      let all = text.written() else ""
+%says:      tell(text = address(all), count = length(all))
+%says:    })
+%live:  }
+%effects:  while true bound Effects.most_open {
+%effects:    let event = s.later.next(told.now) else { break }
+%effects:    {Name}.update(model = &s.model, event = event, value = "", do = &do)
+%effects:    done.is_changed = true
+%effects:  }
+%effects:  if not s.later.take_all(&do, told.now) { fault("the interface asked for too much at once") }
+  if done.copies.bytes > 0 {
+    let text = ui.text_of(done.copies)
+    copy(text = address(text), count = length(text))
+  }
   if let link = done.follows {
-    let text = w.ui.text_of(w.ui.parts[link % parts].link)
+    let text = ui.text_of(ui.parts[link % parts].link)
     follow(link = address(text), count = length(text))
   }
-  if done.is_changed { show(s = &s, w = &w, window = window) }
+  if done.is_changed { show(s = &s, ui = &ui, screen = &screen, window = window) }
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
   let is_moving = Drawings.draw(
-    ui = &w.ui,
-    screen = &w.screen,
+    ui = &ui,
+    screen = &screen,
     touched = &s.touched,
     moods = &s.moods,
     how = Drawings.How(theme = theme, is_dark = told.is_dark != 0, now = told.now),
     letters = {Letters}.metrics,
     font = {Letters}.font,
-    to = &w.drawing,
+    to = &drawing,
   )
   s.room = parts
-  s.count = w.ui.count
-  for i in 0..w.ui.count {
-    let at = w.screen.at[i]
-    let is = w.screen.page.items[i].size
+  s.count = ui.count
+  for i in 0..ui.count {
+    let at = screen.at[i]
+    let is = screen.page.items[i].size
     s.places[i] = Place(x = at.x, y = at.y, wide = is.x, high = is.y)
   }
   if told.scale == 0 { return 0 }
@@ -128,13 +161,14 @@ entry(start: ptr) -> u32 {
   let wide: u32 in 1..=16384 = clamp(u64(told.wide) * scale)
   let many = u64(wide) * clamp(u64(told.high) * scale, 0, 16384)
   let pixels = s.pixels[0..many] else { return 0 }
-  let page = if told.is_dark != 0 then theme.page.dark else theme.page.light
+  let page = if Styles.is_night(theme, told.is_dark != 0) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
-  Drawings.paint(drawing = &w.drawing, to = &pixels, wide = wide, scale = scale, read = (n) { {Letters}.texel(n) })
+  Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = scale, read = (n) { {Letters}.texel(n) })
   var says: u32 = if is_moving then 1 else 0
-  if let f = Gestures.find(&w.ui, &w.screen, s.touched.focused) {
-    if w.ui.parts[f].kind == .field or w.ui.parts[f].kind == .area { says = says | 2 }
+%effects:  if s.later.is_waiting() { says = 1 }
+  if let f = Gestures.find(&ui, &screen, s.touched.focused) {
+    if ui.parts[f].kind == .field or ui.parts[f].kind == .area { says = says | 2 }
   }
   return says
 }

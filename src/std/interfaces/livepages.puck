@@ -3,39 +3,63 @@
 /// The page is there before its program is, as the same function made it. So the program makes that tree once more, for
 /// itself, and touches nothing until something happens. Then it says what changed, as the steps of [Patches].
 module LivePages
+import Effects
 import Parts
 import Patches
 import Texts
 
-/// The most bytes that somebody can write into one field.
-export const most_value: u32 = 65536
+/// What somebody did, as a page tells it.
+export enum Act: u32 {
+  nothing = 0
+  press = 1
+  write = 2
+  turn = 3                     /// Something was chosen: a box, an [Parts.option] or a file.
+  send = 4
+  given = 5                    /// The page around says something new, which the caller has put into the model already.
+  begin = 6                    /// The same for a place where nothing stands yet, which gets the whole tree.
+  key = 7                      /// A [Parts.Key], whose number is [Told.many].
+  close = 8                    /// Somebody wants to leave a [Parts.dialog].
+  /// To something that [Effects] asked for: its number, and 1 if it went well, are the way.
+  answer = 9
+  hear = 10                    /// What the page says to the program by name, which the caller has done already.
+}
 
-/// What somebody did, as a page tells it. With `given` the page around a part says something new, which the caller has
-/// put into the model already, and `begin` asks for the whole tree, for a place on a page where nothing stands yet.
-export enum Act: u32 { nothing = 0 press = 1 write = 2 turn = 3 send = 4 given = 5 begin = 6 }
-
-/// What the page hands over, at the front of all: a [Told.value] is the text of a field, or `on` for a box that is
-/// checked.
+/// What the page hands over, at the front of all: a [Told.value] is the text of a field, the value of what was chosen,
+/// or `on` for a box that is checked.
 export struct Told {
   act: Act = .nothing
   depth: u32 in 0..=Parts.deepest = 0
   way: [u32; Parts.deepest]
-  many: u32 in 0..=most_value = 0
-  value: [u8; most_value]
-}
+  many: u32 = 0
+  /// How long a value can be. The program says so when it begins.
+  most: u32 = 0
+  value: [u8; B]
+} where B in 1..=Parts.most_bytes
+
+/// The most bytes of steps for a tree: each byte of a text can become six, and a part has a tag and its class.
+export const step_bytes: u32 = 6
+export const tag_bytes: u32 = 512
 
 /// What stays between two things that happen.
 export struct Page {
-  told: Told
+  told: Told(B)
   is_open: bool = false
   shows: u32 in 0..2 = 0               /// Which of [trees] is on the page.
   trees: [Parts.Ui(C, E, N, B); 2]
   has_moved: [bool; N]
-  steps: [u8; 262144]
+  open: Effects.Open(E)
+  steps: [u8; B * step_bytes + N * tag_bytes]
 } where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes
 
-/// Does what [Page.told] says, and returns the steps for the page: `none` if nobody waits for that, so that the browser
-/// does what it would do anyway. [update] changes the model that [view] shows, and that the caller keeps.
+/// What becomes of something that happened.
+export enum Becomes: u32 {
+  nothing = 0                  /// Nobody waits for that, so the browser does what it would do anyway.
+  steps = 1                    /// The page does [Answer.steps] now, which can be none.
+  indent = 2                   /// The page writes two blanks where the caret is.
+}
+export positional struct Answer { becomes: Becomes = .nothing steps: [u8] = "" }
+
+/// Does what [Page.told] says. [update] changes the model that [view] shows, and that the caller keeps.
 ///
 /// An event is that of the part itself or of the nearest one around it.
 export fn step(
@@ -43,41 +67,92 @@ export fn step(
   update: fn(event: E, value: [u8]),
   view: fn(ui: &Parts.Ui(C, E, N, B)),
   name: fn(w: &Texts.Writer, class: C),
-) -> [u8]? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+) -> Answer where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let told = &page.told
   if not page.is_open {
     view(ui = &page.trees[0])
     page.is_open = true
     page.shows = 0
+    told.most = B
   }
   let is = page.shows
   let to = stack(Texts.Writer(to = page.steps))
-  if page.told.act == .nothing { return "" }
-  if page.told.act == .begin {
-    page.trees[is].clear()
-    view(ui = &page.trees[is])
-    Patches.write_whole(to = &to, ui = &page.trees[is], name = name)
-    return to.written() else ""
-  }
-  if page.told.act != .given {
-    let there = part_for(&page.trees[is], &page.told) else { return none }
-    let at: u32 in 0..N = clamp(there)
-    let event = page.trees[is].event_of(at) else { return none }
-    let value = page.told.value[0..page.told.many]
-    // The page shows that already. If the model does not take it, a step puts it back.
-    page.trees[is].set_by_hand(at, value, value == "on")
-    update(event = event, value = value)
+  let value = told.value[0..min(told.many, B)]
+  match told.act {
+    nothing { return Answer(.steps, "") }
+    begin {
+      page.trees[is].clear()
+      view(ui = &page.trees[is])
+      Patches.write_whole(to = &to, ui = &page.trees[is], name = name)
+      return Answer(.steps, all_of(&to))
+    }
+    given, hear { }
+    answer {
+      let event = page.open.answer(told.way[0], told.way[1] == 1) else { return Answer() }
+      update(event = event, value = value)
+    }
+    key {
+      let way = stack([u32; Parts.deepest + 1])
+      let there = Patches.way_to(&page.trees[is], told.way[0..told.depth], &way) else { return Answer() }
+      let key = key_of(told.many)
+      let event = Parts.key_event_of(ui = &page.trees[is], way = way[0..there + 1], key = key) else {
+        let at: u32 in 0..N = clamp(way[there])
+        if key == .tab and page.trees[is].parts[at].indents { return Answer(.indent) }
+        return Answer()
+      }
+      update(event = event, value = "")
+    }
+    else {
+      let there = part_for(&page.trees[is], &told) else { return Answer() }
+      let at: u32 in 0..N = clamp(there)
+      let event = page.trees[is].event_of(at) else { return Answer() }
+      // The page shows that already. If the model does not take it, a step puts it back.
+      page.trees[is].set_by_hand(at, value, value == "on")
+      update(event = event, value = value)
+    }
   }
   let next: u32 in 0..2 = 1 - is
   page.trees[next].clear()
   view(ui = &page.trees[next])
   Patches.write(to = &to, before = &page.trees[is], after = &page.trees[next], has_moved = &page.has_moved, name = name)
   page.shows = next
-  return to.written() else ""
+  return Answer(.steps, all_of(&to))
+}
+
+// The page would show something else than the model from here on if some were left out.
+positional fn all_of(w: &Texts.Writer) -> [u8] {
+  if w.missed > 0 { fault("the steps for the page had no room: the names of the classes are too long") }
+  return w.written() else ""
+}
+
+positional fn key_of(n: u32) -> Parts.Key { return Parts.keys_by_number[n] else .none }
+
+/// The piece [nth] of what a page says at once: each has four bytes for its length, the lowest first, in front of it.
+/// `none` behind the last one.
+export positional fn piece(all: [u8], nth: u32) -> [u8]? {
+  var rest = all
+  for i in 0..=nth bound 65536 {
+    let long = length_of(rest) else { return none }
+    let one = rest[4..][0..long] else { return none }
+    if i == nth { return one }
+    rest = rest[4 + long..]
+  }
+  return none
+}
+positional fn length_of(all: [u8]) -> u64? {
+  let four = all[0..4] else { return none }
+  return u64(four[0]) | (u64(four[1]) << 8) | (u64(four[2]) << 16) | (u64(four[3]) << 24)
+}
+
+example {
+  let all = "\u{2}\u{0}\u{0}\u{0}ab\u{0}\u{0}\u{0}\u{0}\u{1}\u{0}\u{0}\u{0}c"
+  piece(all, 0) == "ab" and piece(all, 1) == "" and piece(all, 2) == "c" and piece(all, 3) == none
+  piece("\u{9}\u{0}\u{0}\u{0}ab", 0) == none and piece("ab", 0) == none and piece("", 0) == none
 }
 
 positional fn part_for(
   ui: &Parts.Ui(C, E, N, B),
-  told: &Told,
+  told: &Told(B),
 ) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
   var depth = told.depth
   while true bound Parts.deepest + 1 {
@@ -93,9 +168,10 @@ positional fn part_for(
 
 positional fn hears(kind: Parts.Kind, act: Act) -> bool {
   return match kind {
-    field, area { act == .write }
-    check, choice { act == .turn }
+    field, area, range { act == .write }
+    check, choice, pick, file { act == .turn }
     form { act == .send }
+    dialog { act == .close }
     else { act == .press }
   }
 }
@@ -113,7 +189,7 @@ fn showing(ui: &Parts.Ui(Class, Event, 16, 256), shop: Shop) {
 }
 
 fn act(page: &Page(Class, Event, 16, 256), shop: &Shop) -> [u8]? {
-  return step(
+  let answer = step(
     page = &page,
     update = (event, value) {
       match event {
@@ -125,6 +201,7 @@ fn act(page: &Page(Class, Event, 16, 256), shop: &Shop) -> [u8]? {
     view = (ui) { showing(ui = &ui, shop = shop) },
     name = (w, _) { w.write("page") },
   )
+  return if answer.becomes == .steps then answer.steps else none
 }
 
 // A press changes one text, and one that is off is not heard.

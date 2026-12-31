@@ -264,29 +264,50 @@ positional fn is_dressed_as(
       and before.text_of(p.name) == after.text_of(q.name)
       and before.text_of(p.hint) == after.text_of(q.hint)
       and before.text_of(p.label) == after.text_of(q.label)
+      and before.text_of(p.tip) == after.text_of(q.tip)
+      and p.is_first == q.is_first
+      and p.least == q.least
+      and p.most == q.most
+      and p.step == q.step
 }
 
 positional fn tagged(part: Parts.Part) -> Parts.Span {
-  return if part.kind == .field or part.kind == .choice then part.text else Parts.Span()
+  return if part.kind == .field or part.kind == .choice or part.kind == .range then part.text else Parts.Span()
 }
 
-/// The part that the way [steps] leads to from the page, as the numbers of children: the way back from a press on it.
-/// `none` if there is none, as with what a page has that is not of the tree.
-export positional fn part_at(
+/// Puts the numbers of the parts into [way] that one goes through by [steps], the numbers of children, from the page
+/// on, and returns the place of the last one: the way back from a press on it. `none` if there is none, as with what a
+/// page has that is not of the tree.
+export positional fn way_to(
   ui: &Parts.Ui(C, E, N, B),
   steps: [u32],
-) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
+  way: &[u32; Parts.deepest + 1],
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result <= Parts.deepest {
   var at: u32 in 0..N = 0
-  if ui.count == 0 { return none }
+  if ui.count == 0 or length(steps) > Parts.deepest { return none }
+  way[0] = 0
+  var on: u32 in 0..=Parts.deepest = 0
   for one in steps {
     let past = ui.parts[at].end
     var child = at + 1
     var left = one
     while left > 0 and child < past and child < N bound Parts.most_nodes { child = ui.parts[child].end left -= 1 }
-    if child >= past or child >= N { return none }
+    if child >= past or child >= N or on >= Parts.deepest { return none }
     at = child
+    on += 1
+    way[on] = at
   }
-  return at
+  return on
+}
+
+/// The part that the way [steps] leads to, or `none`.
+export positional fn part_at(
+  ui: &Parts.Ui(C, E, N, B),
+  steps: [u32],
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
+  let way = stack([u32; Parts.deepest + 1])
+  let on = way_to(&ui, steps, &way) else { return none }
+  return min(way[on], N - 1)
 }
 
 enum Class: u8 { big = 0 small = 1 }

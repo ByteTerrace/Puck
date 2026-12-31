@@ -1,54 +1,77 @@
 /// The program of the page of [{Name}].
 raw module {Name}Live takes {Name}Live
-import Json
+%effects:import Effects
+%effects:import HtmlTexts
+%says:import Json
 import LivePages
 import {Name}
 import StyleSheets
 import Texts
+%!says:import Json
 
 foreign sysv "ui" {
   fn apply(steps: ptr, count: u64)
 %says:  fn tell(text: ptr, count: u64)
+%effects:  /// Each answers later with the number: after so many milliseconds, or with the text at an address.
+%effects:  fn after(milliseconds: u32, number: u32)
+%effects:  fn load(address: ptr, count: u64, number: u32)
 }
 
 struct Live { page: LivePages.Page({Name}.Class, {Name}.Event, {parts}, {bytes}) model: {Name}.Model }
 
 /// The page asks with no address how much memory it has to give, and hands over that memory with each thing that
-/// happens. The answer is then whether anybody waited for it.
+/// happens. The answer is a [LivePages.Becomes].
 entry(start: ptr) -> u32 {
   if start == null { return u32(size(Live)) }
   let live = &Live(start)
-%attributes:  if live.page.told.act == .given or live.page.told.act == .begin {
-%attributes:    // Names and values, one behind the other, with a 0 behind each.
+%talks:  let told = &live.page.told
+%talks:  let handed: [u8] = told.value[0..told.many] else ""
+%attributes:  if told.act == .given or told.act == .begin {
+%attributes:    // Names and values, one behind the other.
 %attributes:    let given = stack({Name}.Attributes)
-%attributes:    let all = live.page.told.value[0..live.page.told.many]
 %attributes:    var nth: u32 = 0
 %attributes:    while true bound 256 {
-%attributes:      let name = Texts.nth_part(all, 0, nth)
-%attributes:      if name == "" { break }
-%attributes:      let value = Texts.nth_part(all, 0, nth + 1)
+%attributes:      let name = LivePages.piece(handed, nth) else { break }
+%attributes:      let value = LivePages.piece(handed, sat(nth + 1)) else ""
 {attribute_lines}
 %attributes:      sat(nth += 2)
 %attributes:    }
 %attributes:    {Name}.given(model = &live.model, attributes = given)
 %attributes:  }
-  let steps = LivePages.step(
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%begins:  if {begins_when} { {begin_call} }
+%hears:  if told.act == .hear {
+%hears:    let name = LivePages.piece(handed, 0) else ""
+%hears:    var is_known = false
+{heard_lines}
+%hears:    if not is_known { return 0 }
+%hears:  }
+  let answer = LivePages.step(
     page = &live.page,
     update = (event, value) {
-      {Name}.update(model = &live.model, event = event, value = value)
-%says:      if let one = {Name}.says(event = event, model = live.model) {
-%says:        let text = stack(Json.Writer(to = stack([u8; 4096])))
-%says:        if Json.write(w = &text, value = one) {
-%says:          let all = text.written() else ""
-%says:          tell(text = address(all), count = length(all))
-%says:        }
-%says:      }
+%effects:      {Name}.update(model = &live.model, event = event, value = value, do = &do)
+%!effects:      {Name}.update(model = &live.model, event = event, value = value)
+%says:      {Name}.says(event = event, model = live.model, say = (one) {
+%says:        // The steps for the page are only written behind this.
+%says:        let text = stack(Json.Writer(to = live.page.steps))
+%says:        if not Json.write(w = &text, value = one) { fault("what the interface says is too long") }
+%says:        let all = text.written() else ""
+%says:        tell(text = address(all), count = length(all))
+%says:      })
     },
     view = (ui) { {Name}.view(ui = &ui, model = live.model) },
     name = (w, class) { name(&w, class) },
-  ) else { return 0 }
-  if length(steps) > 0 { apply(steps = address(steps), count = length(steps)) }
-  return 1
+  )
+  if length(answer.steps) > 0 { apply(steps = address(answer.steps), count = length(answer.steps)) }
+%effects:  if do.short { fault("one update asked for too much at once") }
+%effects:  for n in 0..do.count {
+%effects:    let number = live.page.open.take(&do, n) else { fault("too many answers are on their way") }
+%effects:    let from = do.address_of(n)
+%effects:    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
+%effects:    // The page answers an address that runs a program as one that does not come.
+%effects:    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
+%effects:  }
+  return u32(answer.becomes)
 }
 
 positional fn name(w: &Texts.Writer, class: {Name}.Class) {

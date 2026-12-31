@@ -2,6 +2,7 @@
 raw module {Name}Page takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Reviews
 import Console
+%effects:import Effects
 import Environment
 import FileSystem
 import HtmlTexts
@@ -33,7 +34,11 @@ entry(start: ptr) -> u32 {
   if not p.environment.arguments(&p.room, &words, &why) or words.count != 1 { return p.end(2) }
   let folder = words.used()[0].text else ""
   let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
-%live:  {Name}.view(ui = &ui, model = stack({Name}.Model))
+%live:  let model = stack({Name}.Model)
+%effects:  let do = stack(Effects.Wants({Name}.Event))
+%begins:%effects:  {Name}.begin(model = &model, do = &do)
+%begins:%!effects:  {Name}.begin(model = &model)
+%live:  {Name}.view(ui = &ui, model = model)
 %!live:  {Name}.view(ui = &ui)
   // What is wrong with it is told in front of all else.
   var faults: u32 = 0
@@ -76,8 +81,10 @@ entry(start: ptr) -> u32 {
 %!part:      title = {Name}.page.title,
 %!part:      language = {Name}.page.language,
 %!part:      description = {Name}.page.description,
+%!part:      icon = {Name}.page.icon,
 %!part:      sheet = "{name}.css",
-%!part:%live:      script = "{name}.js",
+%!part:%live:      script = if {Name}.page.script != "" then {Name}.page.script else "{name}.js",
+%!part:%!live:      script = {Name}.page.script,
 %!part:    ),
 %!part:    ui = &ui,
 %!part:    name = (w, class) { name(&w, class) },

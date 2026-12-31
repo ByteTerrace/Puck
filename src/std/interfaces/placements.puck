@@ -118,6 +118,9 @@ export struct Item {
   words: u32 = 0                              /// Its first word, and the number behind its last.
   past_words: u32 = 0
   line_height: i32 = 0                        /// Of a line of its text.
+  is_whole: bool = false                      /// Whether its lines end only where a word says so, whatever the width.
+  /// Whether it stands outside of all others, where [place_apart] puts it: nothing leaves room for it.
+  is_apart: bool = false
   // What is worked out.
   at: i32x2 = i32x2(0)                        /// Its upper left corner, from that of the parent.
   size: i32x2 = i32x2(0)
@@ -291,8 +294,27 @@ export fn place(
     page.widths(n)
   }
   if page.count == 0 { return true }
-  let by: i32 = high else nothing
+  let own = height_of(&page.items[0], nothing)
+  let by: i32 = high else own
   let _ = page.settle(0, wide, by, by, true) else page.too_deep()
+  return not page.short
+}
+
+/// Places the box [n], which is [Item.is_apart], in the middle of a window behind [place]: as wide and as high as its
+/// content, if it asks for nothing else, but never closer than [edge] to a side of the window.
+export fn place_apart(
+  page: &Page(N, W, L),
+  n: u32 in 0..N,
+  window: i32x2 in 0..=farthest,
+  edge: i32 in 0..=farthest,
+) -> bool extra where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+  page.short = false
+  let most: i32x2 in 0..=farthest = max(window - 2 * i32x2(edge), i32x2(0))
+  let wide = min(fitted(&page.items[n], most.x, window.x), most.x)
+  let own = height_of(&page.items[n], window.y)
+  let high = (if own >= 0 then own else page.settle(n, wide, nothing, window.y, false)) else page.too_deep()
+  let _ = page.settle(n, wide, min(high, most.y), window.y, true) else page.too_deep()
+  page.items[n].at = (window - page.items[n].size) / 2
   return not page.short
 }
 
@@ -304,7 +326,7 @@ positional fn child(
 ) -> u32 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
   var c = at
   while c < past and c < N bound most_items {
-    if p.items[c].flow != .gone { return c }
+    if p.items[c].flow != .gone and not p.items[c].is_apart { return c }
     c = max(p.items[c].end, wrap(c + 1))
   }
   return N
@@ -470,7 +492,7 @@ positional fn settle(
         page = &p,
         from = p.items[n].words,
         past = p.items[n].past_words,
-        room = room,
+        room = if p.items[n].is_whole then farthest else room,
         line = (_, _, _) { sat(lines += 1) },
       )
       if final { p.items[n].text_lines = lines }
@@ -1649,6 +1671,16 @@ fn some_page(p: &Page(12, 32, 64), from: &SplitMix64.Stream) {
   }
 }
 
+// The page itself can say how high it is, and then the window does not count.
+example {
+  let p = stack(Page(8, 8, 8))
+  box(p = &p, of = Item(flow = .row, height = .steps(300 * step)))
+  box(p = &p, of = Item(width = .steps(20 * step)))
+  place(page = &p, wide = 100 * step, high = none)
+  is_at(p = p, n = 0, x = 0, y = 0, wide = 100, high = 300)
+  is_at(p = p, n = 1, x = 0, y = 0, wide = 20, high = 300)
+}
+
 // The places of all boxes in forty such pages, as one number.
 fn places_of(seed: u64) -> u64 {
   let from = stack(SplitMix64.Stream(seed = seed))
@@ -1656,6 +1688,7 @@ fn places_of(seed: u64) -> u64 {
   for _ in 0..40 {
     let p = stack(Page(12, 32, 64))
     some_page(p = &p, from = &from)
+    p.items[0].height = .auto
     let wide = i32(from.next_below(800)) * step
     place(page = &p, wide = wide, high = if from.next_below(2) == 0 then none else 300 * step)
     for n in 0..12 {

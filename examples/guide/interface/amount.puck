@@ -51,8 +51,9 @@ export struct Model {
 
 export enum Event { less more }
 
-/// What the page around it hears.
-export enum Said { changed(u32) }
+/// What it says to the page around it, as an event of that name with the rest as its `detail`.
+export enum Saying { changed }
+export struct Said { what: Saying value: u32 }
 
 export fn given(model: &Model, attributes: Attributes) {
   model.label.set(if attributes.label == "" then "Amount" else attributes.label)
@@ -71,7 +72,9 @@ export fn update(model: &Model, event: Event, value: [u8]) {
   }
 }
 
-export fn says(event: Event, model: Model) -> Said? { return .changed(model.value) }
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  say(said = Said(what = .changed, value = model.value))
+}
 
 export fn view(ui: &Parts.Ui(Class, Event, 8, 256), model: Model) {
   let number = stack(Texts.Writer(to = stack([u8; 16])))

@@ -89,6 +89,12 @@ export enum Align: u8 { stretch = 0 start = 1 center = 2 end = 3 }
 export enum Overflow: u8 { shown = 0 cut = 1 scrolled = 2 }
 export enum Lean: u8 { start = 0 center = 1 end = 2 }
 export enum Weight: u16 { regular = 400 medium = 500 semibold = 600 bold = 700 }
+/// What becomes of blanks and line breaks in a text.
+export enum Blanks: u16 {
+  joined = 0      /// Several are one, and a line break is a blank.
+  kept = 1        /// Each stays, and a line still goes on below where it is full.
+  whole = 2       /// Each stays, and a line is as long as it is.
+}
 /// The font of the text, or that for code, of which all letters are of one width.
 export enum Face: u8 { text = 0 code = 1 }
 
@@ -118,6 +124,9 @@ export const named: u32 = 13
 /// What a colour is by day and by night, as `0xRRGGBB`.
 export positional struct Shade { light: u32 in 0..1 << 24 dark: u32 in 0..1 << 24 }
 
+/// Whether an interface looks another way by night, as the system of the reader says, or always one way.
+export enum Times: u8 { both = 0 day = 1 night = 2 }
+
 /// What the paints are. The one that it begins with is that of Puck: ink, cream and teal by day, and brass by night.
 export struct Theme {
   page: Shade = (0xF8F4EC, 0x15121C)
@@ -133,6 +142,7 @@ export struct Theme {
   danger: Shade = (0xA3262F, 0xFF9C9C)
   on_danger: Shade = (0xFFFFFF, 0x2A0F12)
   good: Shade = (0x1F6B3A, 0x8FD6A3)
+  times: Times = .both
   /// The families of the fonts, as CSS writes them, with what a system has behind them.
   text_font: [u8] = ""
   code_font: [u8] = ""
@@ -194,6 +204,8 @@ export struct Style {
   grows: fixed64 in 0..=1000 = 0      /// How much of the free room of a row or a column it takes, beside the others.
   is_rigid: bool = false              /// Whether it stays as large as it is where there is too little room.
   own: Align? = none                  /// How it stands itself, in place of what the parent says.
+  /// The same from top to bottom, for one in layers, where [own] is from left to right.
+  own_down: Align? = none
   is_centered: bool = false           /// Whether what a stack or a column leaves of the width is on both sides of it.
   columns_wide: u8 in 1..=64 = 1      /// How many columns and rows of a grid it takes.
   rows_high: u8 in 1..=64 = 1
@@ -213,6 +225,7 @@ export struct Style {
   tracking: fixed64? = none           /// Between two letters, in sizes of the text.
   face: Face? = none
   lean: Lean? = none
+  blanks: Blanks? = none
   color: Paint? = none
   // How it is painted.
   background: Paint = .clear
@@ -255,6 +268,11 @@ export fn shade_of(theme: Theme, paint: Paint) -> Shade? {
     good { theme.good }
     rgb(n) { Shade(n, n) }
   }
+}
+
+/// Whether the colours are those of the night for somebody whose system says so or not.
+export positional fn is_night(theme: Theme, wants_dark: bool) -> bool {
+  return match theme.times { both { wants_dark } day { false } night { true } }
 }
 
 const paints: [Paint; named] = [

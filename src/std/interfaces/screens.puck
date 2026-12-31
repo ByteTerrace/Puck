@@ -33,6 +33,7 @@ export struct Worn {
   weight: Styles.Weight = .regular
   face: Styles.Face = .text
   lean: Styles.Lean = .start
+  blanks: Styles.Blanks = .joined
   tracking: fixed64 = 0
   color: Styles.Paint = .text
   is_underlined: bool = false
@@ -155,6 +156,11 @@ positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
       if s.height == .auto { s.height = .rem(1.25) }
       s.is_rigid = true
     }
+    pick, file { if s.width == .auto { s.width = .percent(100) } }
+    range {
+      if s.width == .auto { s.width = .percent(100) }
+      if s.height == .auto { s.height = .rem(1.25) }
+    }
     rule { if s.height == .auto { s.height = .px(1) } if s.background == .clear { s.background = .line } }
     progress {
       if s.width == .auto { s.width = .percent(100) }
@@ -172,7 +178,8 @@ positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
 /// Whether a part shows a text of its own.
 export positional fn has_text(kind: Parts.Kind) -> bool {
   return match kind {
-    heading, paragraph, passage, status, text, words, strong, emphasis, code, link, button, summary, field, area {
+    heading, paragraph, passage, status, text, words, strong, emphasis, code, link, button, summary, field, area, pick,
+        file {
       true
     }
     else { false }
@@ -218,6 +225,13 @@ export fn lay(
     worn.weight = s.weight else from.weight
     worn.face = s.face else from.face
     worn.lean = s.lean else from.lean
+    // A browser has rules of its own for the blanks in these.
+    worn.blanks = s.blanks else match part.kind {
+          field { .whole }
+          area { .kept }
+          button, pick, file { .joined }
+          else { from.blanks }
+        }
     worn.tracking = s.tracking else from.tracking
     worn.color = s.color else from.color
     worn.is_slanted = from.is_slanted or part.kind == .emphasis
@@ -241,10 +255,18 @@ export fn lay(
     speak(&ui, &screen, i, letters, font)
   }
   if not screen.page.place(wide = clamp(i32(window.wide) * Placements.step), high = none) { screen.short = true }
+  let all: i32x2 in 0..=Placements.farthest = clamp((window.wide, window.high) * Placements.step)
+  for i in 0..count {
+    if ui.parts[i].kind != .dialog { continue }
+    if not screen.page.place_apart(n = i, window = all, edge = 16 * Placements.step) { screen.short = true }
+  }
   // From places in the parent to places on the page.
   for i in 0..count {
     let up = screen.worn[i].parent % N
-    screen.at[i] = if i == 0 then i32x2(0) else wrap(screen.at[up] + screen.page.items[i].at)
+    // A dialog stands on the window and not on the page.
+    screen.at[i] = if i == 0 then i32x2(0)
+        else if ui.parts[i].kind == .dialog then screen.page.items[i].at
+        else wrap(screen.at[up] + screen.page.items[i].at)
   }
   for i in 0..count { if screen.page.items[i].flow == .text { set_lines(&ui, &screen, i) } }
   return not screen.short
@@ -274,7 +296,10 @@ positional fn item_of(
     align = Placements.Align(u8(s.align)),
     // In layers a part stands both ways as the parent says.
     across = if s.flow == .layers then Placements.Align(u8(s.align)) else .stretch,
-    own = if let own = s.own then Placements.Align(u8(own)) else none,
+    own = if let down = s.own_down then Placements.Align(u8(down))
+        else if let own = s.own then Placements.Align(u8(own))
+        else none,
+    own_across = if let own = s.own then Placements.Align(u8(own)) else none,
     is_centered = s.is_centered,
     width = size_of(s.width, window),
     height = size_of(s.height, window),
@@ -297,14 +322,17 @@ positional fn item_of(
     columns_wide = s.columns_wide,
     rows_high = s.rows_high,
     line_height = screen.worn[i].line,
+    is_whole = screen.worn[i].blanks == .whole or part.kind == .pick,
+    is_apart = part.kind == .dialog,
   )
   if i == 0 { return }
   let it = &screen.page.items[i]
   let around = ui.parts[up]
-  if screen.worn[up].style.flow == .layers { it.column = 1 it.line = 1 it.own_across = it.own }
+  if screen.worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
   // What is centred between two free margins is no wider than it has to be.
   if s.is_centered and screen.worn[up].style.flow == .column { it.own = .center }
   if around.kind == .details and not screen.worn[up].is_open and part.kind != .summary { it.flow = .gone }
+  if part.kind == .option { it.flow = .gone }
   if part.kind == .image {
     if s.width == .auto { it.width = .steps(steps(part.size.x)) }
     if s.most_width == .auto { it.most_width = .percent(100) }
@@ -366,17 +394,7 @@ positional fn speak(
         let last = screen.words - 1
         screen.page.words[last].blank = width_of(" ", screen.worn[i], letters, font)
       }
-      say(
-        &ui,
-        &screen,
-        k,
-        ui.parts[k].text,
-        false,
-        false,
-        not is_apart and not LineBreaks.may_break(before, first),
-        letters,
-        font,
-      )
+      say(&ui, &screen, k, ui.parts[k].text, not is_apart and not LineBreaks.may_break(before, first), letters, font)
       before = last_class(text)
     }
     screen.page.items[i].past_words = screen.words
@@ -388,17 +406,40 @@ positional fn speak(
       from = if is_open then sat(part.hint.from + 1) else part.hint.from,
       bytes = if is_open then 3 else 1,
     )
-    say(&ui, &screen, i, sign, false, false, false, letters, font)
+    say(&ui, &screen, i, sign, false, letters, font)
     if screen.words > screen.page.items[i].words {
       screen.page.words[screen.words - 1].blank = width_of(" ", screen.worn[i], letters, font)
     }
   }
-  let is_empty_field = (part.kind == .field or part.kind == .area) and part.text.bytes == 0
-  let span = if is_empty_field then part.hint else part.text
-  let keeps_lines = part.kind == .area
-  let is_one_line = part.kind == .field
-  say(&ui, &screen, i, span, keeps_lines, is_one_line, false, letters, font)
+  say(&ui, &screen, i, shown(&ui, i), false, letters, font)
   screen.page.items[i].past_words = screen.words
+}
+
+/// The bytes that a part shows: its text, what an empty field hints at, or the option that is chosen.
+export positional fn shown(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+) -> Parts.Span where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let part = ui.parts[i]
+  match part.kind {
+    field, area { return if part.text.bytes == 0 then part.hint else part.text }
+    pick {
+      let at = chosen(&ui, i) else { return Parts.Span() }
+      return ui.parts[at % N].text
+    }
+    else { return part.text }
+  }
+}
+
+/// The option that is chosen of the [Parts.pick] [i], or the first one, as in a browser. `none` if it has none.
+export positional fn chosen(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
+  let past = u32(min(ui.parts[i].end, ui.count, N))
+  for k in i + 1..past { if ui.parts[k].is_chosen { return k } }
+  if i + 1 < past { return i + 1 }
+  return none
 }
 
 positional fn last_class(text: [u8]) -> LineBreaks.Class {
@@ -415,8 +456,6 @@ positional fn say(
   screen: &Screen(N, W),
   i: u32 in 0..N,
   span: Parts.Span,
-  keeps_lines: bool,
-  is_one_line: bool,
   is_glued: bool,
   letters: [u32],
   font: Fonts.Font,
@@ -424,14 +463,23 @@ positional fn say(
   let text = ui.text_of(span)
   let worn = screen.worn[i]
   let blank = width_of(" ", worn, letters, font)
+  let keeps = worn.blanks != .joined
+  // Lines that end by themselves alone: what stands on one is not broken, so it need not be known word by word.
+  let is_one_line = ui.parts[i].kind == .field or ui.parts[i].kind == .pick
   var at: u32 = 0
   var is_first = true
   while at < length(text) and at < longest_text bound longest_text {
     let one = LineBreaks.piece(text, at)
     let word = text[at..one.word] else ""
     let past = max(one.past, at + 1)
-    if word == "" and not (keeps_lines and one.ends_line) { at = past continue }
-    let gap = if past > one.word and past <= length(text) then blank else 0
+    if word == "" and not keeps { at = past continue }
+    let feed: u32 = if one.ends_line then 1 else 0
+    let many = sat(sat(past - one.word) - feed)
+    // In a text that keeps them, each blank has its width. Else a line break is a blank too.
+    let gap = if past > length(text) then 0
+        else if keeps then i32(clamp(i64(many) * blank, 0, 1 << 30))
+        else if past > one.word then blank
+        else 0
     let glued = (is_first and is_glued) or (is_one_line and not is_first)
     if length(word) <= long_word or is_one_line {
       put(
@@ -442,7 +490,7 @@ positional fn say(
         u32(min(length(word), longest_text)),
         width_of(word, worn, letters, font),
         gap,
-        keeps_lines and one.ends_line,
+        keeps and one.ends_line,
         glued,
       )
     } else {
@@ -459,7 +507,7 @@ positional fn say(
           next - from,
           width_of(word[from..next] else "", worn, letters, font),
           if is_last then gap else 0,
-          is_last and keeps_lines and one.ends_line,
+          is_last and keeps and one.ends_line,
           from > 0 or glued,
         )
         from = max(next, from + 1)
@@ -510,12 +558,11 @@ positional fn set_lines(
   let it = screen.page.items[i]
   let room = inside(it).wide
   let lean = screen.worn[i].lean
-  let is_field = ui.parts[i].kind == .field
   var nth: u32 = 0
   screen.page.break_lines(
     from = it.words,
     past = it.past_words,
-    room = if is_field then Placements.farthest else room,
+    room = if it.is_whole then Placements.farthest else room,
     line = (first, past, wide) {
       let free = clamp(i64(max(room, 0)) * Placements.grain - wide, -(1 << 40), 1 << 40)
       var pen: i64 = match lean { start { 0 } center { max(free, 0) / 2 } end { max(free, 0) } }
@@ -527,6 +574,82 @@ positional fn set_lines(
       wrap(nth += 1)
     },
   )
+}
+
+/// Where a byte of the text of a part stands: how far right of its left edge, in steps, and on which line.
+export struct Spot { x: i32 = 0 line: u32 = 0 }
+export positional fn spot_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+  at: u32,
+  letters: [u32],
+  font: Fonts.Font,
+) -> Spot where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let it = screen.page.items[i]
+  let text = ui.parts[i].text
+  var spot = Spot()
+  for w in it.words..u32(min(it.past_words, W)) {
+    let said = screen.said[w]
+    let from = sat(said.from - text.from)
+    if from > at { break }
+    let word = screen.page.words[w]
+    let inner = min(at - from, said.bytes)
+    let part = ui.text_of(Parts.Span(from = said.from, bytes = inner))
+    let ink = if inner >= said.bytes then word.wide else width_of(part, screen.worn[i], letters, font)
+    // Behind the word stand its blanks, and behind a line break the next line.
+    let blanks: u32 = sat(at - from - said.bytes)
+    let blank = min(i64(blanks) * width_of(" ", screen.worn[i], letters, font), word.blank)
+    let is_past = word.ends_line and blanks > 0 and i64(blanks) * 1 > blanks_of(word, screen.worn[i], letters, font)
+    spot = Spot(x = sat(said.x + i32(clamp((i64(ink) + blank) / Placements.grain, 0, 1 << 30))), line = said.line)
+    if is_past { spot = Spot(x = 0, line = min(said.line, 65535) + 1) }
+  }
+  return spot
+}
+positional fn blanks_of(word: Placements.Word, worn: Worn, letters: [u32], font: Fonts.Font) -> i64 {
+  let one = width_of(" ", worn, letters, font)
+  return if one <= 0 then 0 else i64(word.blank) / one
+}
+
+/// The byte of the text of a part that lies nearest to a place: [x] steps right of its left edge, on a [line].
+export positional fn byte_at(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+  x: i32,
+  line: u32,
+  letters: [u32],
+  font: Fonts.Font,
+) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let it = screen.page.items[i]
+  let text = ui.parts[i].text
+  var best: u32 = 0
+  for w in it.words..u32(min(it.past_words, W)) {
+    let said = screen.said[w]
+    if said.line > line { break }
+    let from = sat(said.from - text.from)
+    // Behind the last line that there is, the end of it.
+    best = min(from + min(said.bytes, longest_text), text.bytes)
+    if said.line < line { continue }
+    let word = screen.page.words[w]
+    let wide = sat(i64(word.wide) + word.blank) / Placements.grain
+    if x > sat(i64(said.x) + wide) { continue }
+    let all = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
+    var at: u32 = 0
+    while at < length(all) bound longest_text {
+      let next = u32(min(u64(at) + max(Utf8.decode(bytes = all, at = at).length, 1), length(all)))
+      let low = width_of(all[0..at] else "", screen.worn[i], letters, font) / Placements.grain
+      let high = width_of(all[0..next] else "", screen.worn[i], letters, font) / Placements.grain
+      if (i64(x) - said.x) * 2 < i64(low) + high { return min(from + at, text.bytes) }
+      at = next
+    }
+    // Among the blanks behind it, of which a line break is none.
+    let blank = max(width_of(" ", screen.worn[i], letters, font) / Placements.grain, 1)
+    let most = max(i64(word.blank) / blank / Placements.grain, 0)
+    let over = clamp((i64(x) - said.x - word.wide / Placements.grain + blank / 2) / blank, 0, most)
+    return min(best + u32(clamp(over, 0, longest_text)), text.bytes)
+  }
+  return best
 }
 
 // ---- Examples

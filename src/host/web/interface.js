@@ -4,30 +4,61 @@
 // The parts in an element. In a line of text the words between them count too.
 const parts = element => /^(P|LABEL)$/.test(element.tagName) ? element.childNodes : element.children;
 const holder = document.createElement('template');
-const acts = { click: 1, input: 2, change: 3, submit: 4 };
-// `LivePages.most_value`, and how deep parts can stand one in another (`Parts.deepest`).
-const most = 65536, deepest = 32;
+// `LivePages.Act`, and the events that tell of some.
+const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10 };
+const events = { click: acts.press, input: acts.write, change: acts.turn, submit: acts.send };
+// `Parts.Key`, by the names that a browser has for them.
+const keys = ['', 'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
+  ...Array.from({ length: 12 }, (_, n) => `F${n + 1}`)];
+// Where the parts of `LivePages.Told` lie, and how deep parts can stand one in another (`Parts.deepest`).
+const deepest = 32, way_at = 8, many_at = way_at + 4 * deepest, most_at = many_at + 4, value_at = most_at + 4;
 
 function made(html) {
   holder.innerHTML = html;
   return holder.content;
 }
 
-// Gives [element] the attributes of [other]. What somebody typed since is only written over if the program says so.
+// Gives [element] the attributes of [other]. What somebody did to it since is no attribute, and only goes if the program
+// says so: these stay as the page came with them, and what shows is set beside them.
 function dress(element, other) {
+  const is_field = element.tagName === 'INPUT' && !/^(checkbox|radio|file)$/.test(element.type);
+  const is_state = name => name === 'checked' || name === 'selected' || (is_field && name === 'value')
+    || (name === 'open' && element.tagName === 'DIALOG');
   for (const name of element.getAttributeNames()) {
-    if (!other.hasAttribute(name) && !/^(data-|style$)/.test(name)) element.removeAttribute(name);
+    if (!other.hasAttribute(name) && !is_state(name) && !/^(data-|style$)/.test(name)) element.removeAttribute(name);
   }
   for (const { name, value } of other.attributes) {
-    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+    if (!is_state(name) && element.getAttribute(name) !== value) element.setAttribute(name, value);
   }
+  if (element.tagName === 'OPTION') element.selected = other.selected;
   if ('checked' in element) element.checked = other.checked;
-  if (element.type !== 'checkbox' && element.type !== 'radio' && element.tagName === 'INPUT') write(element, other.value);
+  if (is_field) write(element, other.value);
 }
 function write(field, value) { if (field.value !== value) field.value = value; }
 
+const logs = root => root.querySelectorAll('[role=log]');
+
 // Does [steps] on the page, from [root] on.
 export function apply(root, steps) {
+  if (steps.length === 0) return;
+  // A log shows its last line, unless somebody looked further up.
+  const left = new Set([...logs(root)].filter(log => log.scrollHeight - log.scrollTop - log.clientHeight > 8));
+  walk(root, steps);
+  settle(root, left);
+}
+
+// Does what only a browser can for the parts that are there now.
+function settle(root, left = new Set()) {
+  for (const dialog of root.querySelectorAll('dialog:not([open])')) dialog.showModal();
+  for (const log of logs(root)) if (!left.has(log)) log.scrollTop = log.scrollHeight;
+  const first = root.querySelector('[autofocus]:not([data-had])');
+  if (first) {
+    first.dataset.had = '';
+    first.focus();
+  }
+}
+
+function walk(root, steps) {
   const text = new TextDecoder();
   let at = 0, here = root;
   const number = () => {
@@ -36,7 +67,8 @@ export function apply(root, steps) {
     return sum;
   };
   const take = count => text.decode(steps.subarray(at, at += count));
-  const html = () => made(take(new DataView(steps.buffer, steps.byteOffset + at, 4).getUint32((at += 4, 0), true)));
+  // The page itself, whose tag no template takes, only ever gets other attributes.
+  const html = () => made(take(new DataView(steps.buffer, steps.byteOffset + at, 4).getUint32((at += 4, 0), true)).replace(/^<body/, '<div'));
   while (at < steps.length) {
     switch (steps[at++]) {
       case 1: here = parts(here)[number()]; break;
@@ -48,7 +80,13 @@ export function apply(root, steps) {
       }
       case 4: dress(here, html().firstElementChild); break;
       case 5: { const next = parts(here)[number()] ?? null; here.insertBefore(html(), next); break; }
-      case 6: parts(here)[number()].remove(); break;
+      case 6: {
+        const one = parts(here)[number()];
+        // One that is closed gives the focus back to where it was.
+        for (const dialog of [one, ...one.querySelectorAll?.('dialog') ?? []]) if (dialog.open && dialog.close) dialog.close();
+        one.remove();
+        break;
+      }
       case 7: { const one = parts(here)[number()]; here.insertBefore(one, parts(here)[number()]); break; }
     }
   }
@@ -80,53 +118,184 @@ export async function load(module, imports) {
   return { run: () => entry(BigInt(state)), memory, state };
 }
 
-// Starts the program [module], and returns once it answers. It takes over the page that [root] is, or fills [root] if
-// that is an empty shadow root. [says] hears what the program tells the page around it.
-export async function open(module, root = document.body, says = () => {}) {
-  const { run, memory, state } = await load(module, bytes => ({
-    ui: {
-      apply: (from, count) => apply(root, bytes(from, count)),
-      tell: (from, count) => says(JSON.parse(new TextDecoder().decode(bytes(from, count)))),
-    },
-  }));
+// Makes an event of what a program says (`Said`): `what` is its name, and all else its `detail`, for which
+// [blank] has the texts that are empty, as JSON leaves these out.
+export function tell_of({ what, ...rest }, around, blank) {
+  around.dispatchEvent(new CustomEvent(what, { detail: { ...blank, ...rest }, bubbles: true, composed: true }));
+}
 
-  // Tells the program what happened to [element]: whether it waited for that.
-  const tell = (act, element = root, value = '') => {
+// Starts the program [module], and returns once it answers. It takes over the page that [root] is, or fills [root] if
+// that is an empty shadow root. What the program says to the page around it becomes an event of the element that has the
+// root, or of the document.
+//
+// What comes back is `tell(name, ...values)`, which calls the function `hear_<name>` of the interface, the part [root], and
+// the files that somebody chose, by the names of their fields.
+export async function open(module, root = document.body, blank = {}) {
+  const around = root.host ?? document;
+  const said = [], files = new Map();
+  let is_dead = false, leaves = false;
+  const { run, memory, state } = await load(module, bytes => {
+    const text = (from, count) => new TextDecoder().decode(bytes(from, count));
+    return {
+      ui: {
+        apply: (from, count) => apply(root, bytes(from, count)),
+        tell: (from, count) => said.push(JSON.parse(text(from, count))),
+        after: (milliseconds, number) => { setTimeout(() => ask(acts.answer, [number, 1]), milliseconds); },
+        load: (from, count, number) => {
+          get(text(from, count)).then(value => ask(acts.answer, [number, 1], value), why => ask(acts.answer, [number, 0], String(why.message)));
+        },
+      },
+    };
+  });
+  const told = () => new DataView(memory.buffer, state);
+  const most = () => told().getUint32(most_at, true);
+
+  async function get(address) {
+    if (address === '') throw new Error('not an address');
+    const answer = await fetch(new URL(address, document.baseURI));
+    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`);
+    const value = await answer.text();
+    if (new TextEncoder().encode(value).length > most()) throw new Error('too long');
+    return value;
+  }
+
+  // Asks the program what becomes of something: 0 if nobody waits for it, and 2 if two blanks are to be written.
+  function ask(act, way = [], value = '', many = undefined) {
+    if (is_dead) return 0;
+    const at = told();
+    at.setUint32(0, act, true);
+    at.setUint32(4, way.length, true);
+    way.forEach((nth, k) => at.setUint32(way_at + 4 * k, nth, true));
+    const room = new Uint8Array(memory.buffer, state + value_at, most());
+    if (typeof value === 'string') {
+      many ??= new TextEncoder().encodeInto(value, room).written;
+    } else {
+      room.set(value);
+      many = value.length;
+    }
+    at.setUint32(many_at, many, true);
+    let becomes = 0;
+    try {
+      becomes = run();
+    } catch (why) {
+      // What it would show from here on could be anything, so the page stays as it is.
+      is_dead = true;
+      console.error(why);
+      throw why;
+    }
+    // Only now, since whoever hears it can say something in turn.
+    for (const one of said.splice(0)) tell_of(one, around, blank);
+    return becomes;
+  }
+
+  // The way from [root] to [element], or null if it does not lie there.
+  function way_to(element) {
     const way = [];
     for (let one = element; one !== root; one = one.parentNode) {
-      if (!one) return false;
-      way.unshift([].indexOf.call(parts(one.parentNode ?? root), one));
+      if (!one?.parentNode) return null;
+      way.unshift([].indexOf.call(parts(one.parentNode), one));
     }
-    if (way.length > deepest) return false;
-    const told = new DataView(memory.buffer, state);
-    told.setUint32(0, act, true);
-    told.setUint32(4, way.length, true);
-    way.forEach((nth, k) => told.setUint32(8 + 4 * k, nth, true));
-    const { written } = new TextEncoder().encodeInto(value, new Uint8Array(memory.buffer, state + 12 + 4 * deepest, most));
-    told.setUint32(8 + 4 * deepest, written, true);
-    return run() === 1;
-  };
-  for (const [name, act] of Object.entries(acts)) {
+    return way.length > deepest ? null : way;
+  }
+
+  // The part that something happened to. What an element shows for the page around it lies elsewhere.
+  const part_of = event => event.composedPath().find(one => one instanceof Node && root.contains(one));
+
+  function hear(act, element) {
+    const way = element && way_to(element);
+    if (!way) return 0;
+    const is_box = /^(checkbox|radio)$/.test(element.type);
+    let value = is_box ? (element.checked ? 'on' : '') : element.type === 'file' ? element.files[0]?.name ?? '' : String(element.value ?? '');
+    // A program gets the name of a file alone. The page around it finds the file under the name of the field.
+    if (element.type === 'file') { if (value) files.set(element.name, element.files[0]); else files.delete(element.name); }
+    if (act === acts.write) {
+      // What the program has no room for is not written either.
+      const { read } = new TextEncoder().encodeInto(value, new Uint8Array(Math.min(most(), value.length * 3)));
+      if (read < value.length) element.value = value = value.slice(0, read);
+    }
+    return ask(act, way, value);
+  }
+
+  const has_choice = element => element?.tagName === 'SELECT' || /^(checkbox|radio|file)$/.test(element?.type);
+  for (const [name, act] of Object.entries(events)) {
     root.addEventListener(name, event => {
-      const element = event.target;
-      const is_box = /^(checkbox|radio)$/.test(element.type);
-      if (is_box ? act !== 3 : act === 3) return;
-      const value = is_box ? (element.checked ? 'on' : '') : (element.value ?? '');
-      if (tell(act, element, String(value))) event.preventDefault();
+      const element = part_of(event);
+      if (act === (has_choice(element) ? acts.write : acts.turn)) return;
+      // Whoever holds one of these wants the link in a place of its own.
+      if (act === acts.press && (event.ctrlKey || event.metaKey || event.shiftKey) && element?.closest?.('a')) return;
+      if (hear(act, element)) event.preventDefault();
     });
   }
-  run();
-  const given = (values, act = 5) => tell(act, root, Object.entries(values).map(([name, value]) => `${name}\0${value}\0`).join(''));
+  root.addEventListener('keydown', event => {
+    const element = part_of(event), key = keys.indexOf(event.key);
+    if (key < 1 || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const way = element && way_to(element);
+    if (!way) return;
+    if (event.key === 'Escape') leaves = true;
+    if (event.key === 'Tab' && leaves) { leaves = false; return; }
+    const becomes = ask(acts.key, way, '', key);
+    if (becomes) event.preventDefault();
+    if (becomes === 2 && !element.readOnly) {
+      // As if somebody had written them, so that one step takes them back.
+      if (!document.execCommand?.('insertText', false, '  ')) {
+        element.setRangeText('  ', element.selectionStart, element.selectionEnd, 'end');
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+  });
+  root.addEventListener('focusout', () => { leaves = false; });
+  // The program says whether a dialog goes. A browser that closes it all the same has it opened again if it stays.
+  root.addEventListener('cancel', event => {
+    if (event.target.tagName !== 'DIALOG') return;
+    event.preventDefault();
+    hear(acts.close, part_of(event));
+  }, true);
+  root.addEventListener('close', event => {
+    const dialog = event.target;
+    if (dialog.tagName !== 'DIALOG' || !dialog.isConnected) return;
+    hear(acts.close, dialog);
+    if (dialog.isConnected && !dialog.open) dialog.showModal();
+  }, true);
+
+  // The first time it only makes its tree, and says how long a value can be.
+  ask(0);
+  const pieces = values => {
+    const all = values.map(value => new TextEncoder().encode(String(value)));
+    const to = new Uint8Array(all.reduce((sum, one) => sum + 4 + one.length, 0));
+    if (to.length > most()) throw new Error(`the interface has room for ${most()} bytes at once, and not for ${to.length}`);
+    let at = 0;
+    for (const one of all) {
+      new DataView(to.buffer).setUint32(at, one.length, true);
+      to.set(one, at + 4);
+      at += 4 + one.length;
+    }
+    return to;
+  };
+  const given = (values, act = acts.given) => ask(act, [], pieces(Object.entries(values).flat()));
   if (root instanceof ShadowRoot) {
-    given(root.host.values(), 6);
+    given(around.values(), acts.begin);
     root = root.firstElementChild;
+  } else {
+    settle(root);
+    // Somebody was faster than the program, or the browser filled in what stood there before.
+    for (const one of root.querySelectorAll('input, textarea, select')) {
+      if (one.type === 'file') continue;
+      const is_other = one.tagName === 'SELECT'
+        ? one.selectedIndex !== Math.max(0, [...one.options].findIndex(option => option.defaultSelected))
+        : has_choice(one) ? one.checked !== one.defaultChecked : one.value !== one.defaultValue;
+      if (is_other) hear(has_choice(one) ? acts.turn : acts.write, one);
+    }
   }
-  return { given };
+  const tell = (name, ...values) => {
+    if (is_dead) throw new Error('the interface has stopped at a fault');
+    if (!ask(acts.hear, [], pieces([name, ...values]))) throw new Error(`the interface does not hear "${name}"`);
+  };
+  return { given, tell, root, files };
 }
 
 // Makes an element [tag] of the program and the style sheet at two addresses. [attributes] says of each what it is:
 // 'boolean', 'number' or 'string'. Each is a property too, and what the program says becomes an event of the element.
-export function define(tag, program, sheet, attributes) {
+export function define(tag, program, sheet, attributes, blank) {
   const module = WebAssembly.compileStreaming(fetch(program));
   const style = fetch(sheet).then(answer => answer.text()).then(async text => {
     const all = await new CSSStyleSheet({ baseURL: sheet }).replace(text);
@@ -136,17 +305,20 @@ export function define(tag, program, sheet, attributes) {
     return all;
   });
   class Element extends HTMLElement {
+    // What was said to it before its program was there.
+    #early = [];
+
     static observedAttributes = Object.keys(attributes);
 
     async connectedCallback() {
       if (this.shadowRoot) return;
       const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
       root.adoptedStyleSheets = [await style];
-      this.program = await open(await module, root, said => {
-        const [type, detail] = typeof said === 'string' ? [said, null] : Object.entries(said)[0];
-        this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
-      });
+      this.program = await open(await module, root, blank);
+      for (const one of this.#early.splice(0)) this.program.tell(...one);
     }
+
+    tell(...all) { if (this.program) this.program.tell(...all); else this.#early.push(all); }
 
     attributeChangedCallback() { this.program?.given(this.values()); }
 

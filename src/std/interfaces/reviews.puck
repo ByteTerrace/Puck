@@ -13,21 +13,24 @@ export enum Fault {
   unsafe_link            /// The address of a link runs a program, or has blanks in front.
   no_name                /// Nothing says what this link, button, field or picture is.
   no_label               /// What one can enter has no words.
-  no_first_heading       /// The page has no heading of level 1, or several.
+  no_first_heading       /// The page has several headings of level 1, or none though it has others.
   passed_over_heading    /// A heading is more than one level below the one in front.
   no_main                /// The page has not one main part.
   not_an_item            /// A list has a child that is no item.
   no_list                /// An item stands in no list.
   no_summary             /// The first child of details is no summary, or a summary stands somewhere else.
+  no_pick                /// An option stands in no pick, or something else stands in one.
+  under_the_arrow        /// A pick has too little padding on the right for its arrow.
   words_apart            /// Plain words stand outside a passage and a label.
   words_together         /// Two plain words stand beside each other, or some are empty: a browser reads one.
-  line_break             /// A text has a line break. A page shows a blank there.
+  line_break             /// A text has a line break, and its style joins blanks.
   /// A link, a button, a text or a field stands in a stack, where a browser puts it into a line of text.
   inline_in_a_stack
   gap_in_a_stack         /// A stack or layers have a gap, which does nothing.
   wraps_in_a_column      /// Only a row goes on below.
+  down_in_no_layers      /// [Styles.Style.own_down] is only for a part in layers.
   details_in_a_row       /// Details have another flow than a stack, which browsers lay out each in its own way.
-  same_key               /// Two items of a list have the same key.
+  same_key               /// Two items of a list or lines of a log have the same key.
   nobody_hears           /// Something happens with this part, but the page has no program.
   /// The text is hard to read: this contrast in hundredths, and what it has to be. The last says whether by night.
   low_contrast(Contrast)
@@ -47,14 +50,17 @@ export positional fn said(of: Fault) -> [u8] {
     not_an_item { "only items stand in a list" }
     no_list { "an item stands in a list or in steps" }
     no_summary { "details begin with a summary, and it stands nowhere else" }
+    no_pick { "only options stand in a pick, and nowhere else" }
+    under_the_arrow { "the arrow of a pick takes the last 1.5 rem: give it as much padding on the right" }
     words_apart { "plain words stand in a passage or in a label" }
     words_together { "a browser would read these words and those in front as one" }
-    line_break { "a page shows a blank for a line break: use two paragraphs" }
+    line_break { "a page shows a blank for a line break: use two paragraphs, or a style that keeps blanks" }
     inline_in_a_stack { "put this into a row or a column: in a stack a browser puts it into a line of text" }
     gap_in_a_stack { "a gap does nothing in a stack or in layers: use a column" }
     wraps_in_a_column { "only a row wraps" }
+    down_in_no_layers { "`own_down` does nothing here: it is for a part in layers" }
     details_in_a_row { "details are a stack: put what they hold into a column of its own" }
-    same_key { "two items of this list have the same key" }
+    same_key { "two parts of this list have the same key" }
     nobody_hears { "something happens here, but the page has no program that hears it" }
     low_contrast(_) { "this text is hard to read on what is behind it" }
   }
@@ -62,6 +68,7 @@ export positional fn said(of: Fault) -> [u8] {
 
 struct Worn {
   color: Styles.Paint = .text behind: Styles.Paint = .page size: fixed64 = Styles.text_size weight: u16 = 400
+  blanks: Styles.Blanks = .joined
   past: u32 = 0 at: u32 = 0
 }
 
@@ -97,8 +104,10 @@ export fn check(
         if text == "" and label == "" { tell(fault = .no_name, part = i) }
       }
       button { if text == "" and label == "" { tell(fault = .no_name, part = i) } }
-      field, area, check, choice { if label == "" and not is_labelled(&ui, i) { tell(fault = .no_label, part = i) } }
-      progress { if label == "" { tell(fault = .no_name, part = i) } }
+      field, area, check, choice, pick, range, file {
+        if label == "" and not is_labelled(&ui, i) { tell(fault = .no_label, part = i) }
+      }
+      progress, dialog, log { if label == "" { tell(fault = .no_name, part = i) } }
       image { if not HtmlTexts.is_safe(ui.text_of(part.link)) { tell(fault = .unsafe_link, part = i) } }
       heading {
         if part.level == 1 { firsts = min(firsts + 1, 2) }
@@ -108,14 +117,8 @@ export fn check(
       main { mains = min(mains + 1, 2) }
       item {
         if parent.kind != .list and parent.kind != .steps { tell(fault = .no_list, part = i) }
-        if part.key != 0 {
-          var k = part.end
-          while k < min(parent.end, N) bound Parts.most_nodes {
-            if ui.parts[k].key == part.key { tell(fault = .same_key, part = k) }
-            k = max(ui.parts[k].end, k + 1)
-          }
-        }
       }
+      option { if parent.kind != .pick { tell(fault = .no_pick, part = i) } }
       summary { if parent.kind != .details or i != up.at + 1 { tell(fault = .no_summary, part = i) } }
       details {
         if s.flow != .stack { tell(fault = .details_in_a_row, part = i) }
@@ -128,10 +131,25 @@ export fn check(
       }
       else { }
     }
+    if part.key != 0 {
+      var k = part.end
+      while k < min(parent.end, N) bound Parts.most_nodes {
+        if ui.parts[k].key == part.key { tell(fault = .same_key, part = k) }
+        k = max(ui.parts[k].end, k + 1)
+      }
+    }
+    if parent.kind == .pick and i > 0 and part.kind != .option { tell(fault = .no_pick, part = i) }
+    if part.kind == .pick and part.has_class and steps_of(s.padding.right) < arrow {
+      tell(fault = .under_the_arrow, part = i)
+    }
+    if s.own_down != none and parent_style.flow != .layers { tell(fault = .down_in_no_layers, part = i) }
     if (parent.kind == .list or parent.kind == .steps) and i > 0 and part.kind != .item {
       tell(fault = .not_an_item, part = i)
     }
-    if part.kind != .area { if any(for c in text { c == '\n' }) { tell(fault = .line_break, part = i) } }
+    let blanks = s.blanks else up.blanks
+    if part.kind != .area and blanks == .joined {
+      if any(for c in text { c == '\n' }) { tell(fault = .line_break, part = i) }
+    }
     if part.has_event and not is_live { tell(fault = .nobody_hears, part = i) }
     let holds_text = parent.kind == .passage or (parent.kind == .label and parent_style.flow == .stack)
     let is_block = parent_style.flow != .stack
@@ -140,6 +158,7 @@ export fn check(
     if s.wraps and s.flow != .row { tell(fault = .wraps_in_a_column, part = i) }
     // ---- What it is written in
     var worn = up
+    worn.blanks = blanks
     worn.color = s.color else up.color
     if s.background != .clear { worn.behind = s.background }
     if let size = s.size {
@@ -152,6 +171,7 @@ export fn check(
         let color = if let l = look then (l.color else worn.color) else worn.color
         let behind = if let l = look then (l.background else worn.behind) else worn.behind
         for by_night in stack([false, true]) {
+          if Styles.is_night(theme, by_night) != by_night { continue }
           let is = contrast(theme, color, behind, by_night)
           if is < least { tell(fault = .low_contrast(Contrast(is = is, least = least, by_night = by_night)), part = i) }
         }
@@ -164,14 +184,21 @@ export fn check(
       around[depth] = worn
     }
   }
+  if ui.key_count > 0 and not is_live { tell(fault = .nobody_hears, part = ui.keys[0].part) }
   if is_part { return }
-  if firsts != 1 { tell(fault = .no_first_heading, part = 0) }
+  if firsts > 1 or (firsts == 0 and level > 0) { tell(fault = .no_first_heading, part = 0) }
   if mains != 1 { tell(fault = .no_main, part = 0) }
+}
+
+// The room that a pick keeps for its arrow, in pixels, as [StyleSheets] and [Drawings] have it.
+const arrow: fixed64 = 24
+positional fn steps_of(by: Styles.Length) -> fixed64 {
+  return match by { px(n) { n } rem(n) { min(n, 1000) * Styles.text_size } else { arrow } }
 }
 
 positional fn is_inline(kind: Parts.Kind) -> bool {
   return match kind {
-    label, text, strong, emphasis, code, link, button, field, area, check, choice, progress { true }
+    label, text, strong, emphasis, code, link, button, field, area, check, choice, progress, pick, range, file { true }
     else { false }
   }
 }
@@ -245,6 +272,7 @@ positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 
             nobody_hears { 64 }
             low_contrast { 128 }
             no_list { 256 }
+            no_pick { 512 }
             else { 1 << 31 }
           }
     },
@@ -262,11 +290,12 @@ example {
   ui.clear()
   ui.group(.page, () {
     ui.heading(none, 3, "Books")
+    ui.option("one", "", false)
     ui.field(none, true, Parts.Field())
     ui.button(none, "", true)
     ui.link(none, "Here", "javascript:run()", false)
     ui.paragraph(.faint, "Read this")
     ui.item(none, 1, () { })
   })
-  faults(&ui, true) == 1 | 2 | 4 | 8 | 16 | 32 | 128 | 256
+  faults(&ui, true) == 1 | 2 | 4 | 8 | 16 | 32 | 128 | 256 | 512
 }

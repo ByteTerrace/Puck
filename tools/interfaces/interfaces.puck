@@ -46,6 +46,9 @@ struct Work {
   has_theme: bool
   has_says: bool
   has_attributes: bool
+  has_heard: bool
+  has_effects: bool
+  begins: bool
 }
 
 entry(start: ptr) -> u32 {
@@ -94,6 +97,9 @@ positional fn made(w: &Work) -> bool {
   w.has_theme = has(w.text, "export const theme")
   w.has_says = has(w.text, "export fn says(")
   w.has_attributes = has(w.text, "export struct Attributes")
+  w.has_heard = has(w.text, "export fn hear_")
+  w.has_effects = has(w.text, "do: &Effects.Wants(")
+  w.begins = has(w.text, "export fn begin(")
   w.made = w.p.room.joined([w.out, "/made"])
   if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
   // The font first, since what is drawn is measured with it.
@@ -116,9 +122,13 @@ positional fn made(w: &Work) -> bool {
     let start = w.p.room.joined([w.out, "/", w.name, ".js"])
     if not written(&w, start, if w.tag == "" then start_text else element_text, font_name) { return false }
     if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
-    if w.tag != "" and not types(&w) { return false }
+    if not types(&w) { return false }
   }
-  if w.letters != "" {
+  // What it takes to draw one lies on the stack, which has no room for a page of long texts.
+  let is_large = (Texts.parse_u64(text = w.parts) else 0) > 1024 or (Texts.parse_u64(text = w.bytes) else 0) > 65536
+  if w.letters != "" and is_large {
+    Console.write_error("this interface is too large to be drawn, so there is only its page: that goes up to 1,024 parts with 65,536 bytes\n")
+  } else if w.letters != "" {
     let world = w.p.room.joined([w.made, "/", w.name, "_world.puck"])
     if not written(&w, world, world_text, font_name) { return false }
     let canvas = w.p.room.joined([w.made, "/", w.name, "_canvas.puck"])
@@ -166,6 +176,10 @@ positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "theme" { return w.has_theme }
   if flag == "says" { return w.has_says }
   if flag == "attributes" { return w.has_attributes }
+  if flag == "hears" { return w.has_heard }
+  if flag == "talks" { return w.has_heard or w.has_attributes }
+  if flag == "effects" { return w.has_effects }
+  if flag == "begins" { return w.begins }
   if flag == "part" { return w.tag != "" }
   if flag == "font" { return w.letters != "" }
   return false
@@ -197,7 +211,7 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
       let end = Texts.end_of_part(at, '}')
       let word = at[1..end] else ""
       let value = value_of(&w, word, font)
-      if value != "" or word == "font" or word == "attribute_lines" {
+      if value != "" or word == "font" or word == "attribute_lines" or word == "heard_lines" {
         room.push_all(&to, value)
         at = at[sat(end + 1)..] else ""
       } else {
@@ -218,7 +232,7 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "parts" { return w.parts }
   if word == "bytes" { return w.bytes }
   // A word of a text has four letters and a blank or more, so there are never as many as this.
-  if word == "words" { return w.p.room.decimal(sat((Texts.parse_u64(text = w.bytes) else 0) / 4 + 64)) }
+  if word == "words" { return w.p.room.decimal(min((Texts.parse_u64(text = w.bytes) else 0) / 4 + 64, 8192)) }
   if word == "is_live" { return if w.is_live then "true" else "false" }
   if word == "is_part" { return if w.tag != "" then "true" else "false" }
   if word == "source" { return w.source }
@@ -226,6 +240,15 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "tag" { return w.tag }
   if word == "font" { return font }
   if word == "attributes" { return attributes(&w) }
+  if word == "blank" { return blank(&w) }
+  if word == "heard_lines" { return if w.has_heard then heard_lines(&w) else "" }
+  // A letter of a text can take six in JSON.
+  if word == "said_bytes" { return w.p.room.decimal(min(Texts.parse_u64(text = w.bytes) else 0, 1 << 30) * 6 + 1024) }
+  if word == "begin_call" {
+    return w.p.room.joined([w.module_name, ".begin(model = &live.model", if w.has_effects then ", do = &do)" else ")"])
+  }
+  // An element begins once it has its attributes, and a page at once.
+  if word == "begins_when" { return if w.tag != "" then "told.act == .begin" else "not live.page.is_open" }
   if word == "attribute_lines" { return if w.has_attributes then attribute_lines(&w) else "" }
   return ""
 }
@@ -265,18 +288,44 @@ positional fn run(w: &Work, path: [u8], words: [[u8]]) -> bool {
 
 // ---- The types of an element
 
+// The name that [text] begins with.
+positional fn word_of(text: [u8]) -> [u8] {
+  var end: u64 = 0
+  while Texts.is_name_byte(c = text[end] else 0) bound 256 { end += 1 }
+  return text[0..end] else ""
+}
+
 // The members of the struct [name] of the module, one behind the other, as far as an attribute can say them.
 positional fn members(w: &Work, name: [u8], each: fn(name: [u8], type: [u8])) {
-  var rest = behind_all(w.text, w.p.room.joined(["export struct ", name, " {"]))
-  rest = rest[0..Texts.end_of_part(rest, '}')]
-  while rest != "" bound 256 {
-    let line = rest[0..Texts.end_of_part(rest, '\n')]
-    rest = rest[sat(length(line) + 1)..] else ""
-    let own = Texts.trimmed(line)
-    if own == "" or (own[0] else 0) == '/' { continue }
-    let member = own[0..Texts.end_of_part(own, ':')]
-    let type = Texts.trimmed(own[sat(length(member) + 1)..] else "")
-    if type != "" { each(name = member, type = type) }
+  let all = behind_all(w.text, w.p.room.joined(["export struct ", name, " {"]))
+  members_of(all[0..Texts.end_of_part(all, '}')], each)
+}
+positional fn members_of(all: [u8], each: fn(name: [u8], type: [u8])) {
+  var rest = all
+  while rest != "" bound 4096 {
+    rest = Texts.trimmed(rest)
+    if (rest[0] else 0) == ',' { rest = rest[1..] else "" continue }
+    if Texts.starts_with(text = rest, front = "//") {
+      rest = rest[Texts.end_of_part(rest, '\n')..] else ""
+      continue
+    }
+    let member = word_of(rest)
+    if member == "" { return }
+    rest = Texts.trimmed(rest[length(member)..] else "")
+    if (rest[0] else 0) != ':' { return }
+    rest = rest[1..] else ""
+    // Its type goes up to the next name with a colon behind it, or to a comment.
+    var end: u64 = 0
+    while end < length(rest) bound 65536 {
+      let here = rest[end..] else ""
+      if Texts.starts_with(text = here, front = "//") { break }
+      let word = word_of(here)
+      if word == "" { end += 1 continue }
+      if (Texts.trimmed(here[length(word)..])[0] else 0) == ':' { break }
+      end += length(word)
+    }
+    each(name = member, type = Texts.trimmed(rest[0..end] else ""))
+    rest = rest[end..] else ""
   }
 }
 
@@ -305,6 +354,74 @@ positional fn attribute_lines(w: &Work) -> [u8] {
   return to.used()
 }
 
+// The names of the enum [name] of the module, one after the other.
+positional fn variants(w: &Work, name: [u8], each: fn(name: [u8])) {
+  var rest = behind_all(w.text, w.p.room.joined(["export enum ", name, " {"]))
+  while rest != "" bound 4096 {
+    rest = Texts.trimmed(rest)
+    if Texts.starts_with(text = rest, front = "//") {
+      rest = rest[Texts.end_of_part(rest, '\n')..] else ""
+      continue
+    }
+    let one = word_of(rest)
+    if one == "" { return }
+    each(name = one)
+    rest = rest[length(one)..] else ""
+  }
+}
+
+// The functions of the module that hear what the page says, and what each takes beside the model, as the members of a
+// struct are written.
+positional fn hearers(w: &Work, each: fn(name: [u8], takes: [u8])) {
+  var rest = w.text
+  while true bound 1024 {
+    rest = behind_all(rest, "export fn hear_")
+    if rest == "" { return }
+    let name = word_of(rest)
+    // A type can have brackets of its own.
+    var end: u64 = 0
+    var depth: u32 = 0
+    while end < length(rest) bound 65536 {
+      if rest[end] == '(' { sat(depth += 1) }
+      if rest[end] == ')' { sat(depth -= 1) if depth == 0 { break } }
+      end += 1
+    }
+    let all = rest[length(name) + 1..end] else ""
+    each(name = name, takes = Texts.trimmed(all[sat(Texts.end_of_part(all, ',') + 1)..] else ""))
+  }
+}
+
+// What reads a value of a type out of the piece [nth].
+positional fn read_of(room: &Supplies.Supply, type: [u8], nth: u64) -> [u8] {
+  let piece = room.joined(["LivePages.piece(handed, ", room.decimal(nth), ") else \"\""])
+  let kind = script_type(type)
+  if kind == "string" { return piece }
+  if kind == "boolean" { return room.joined(["(", piece, ") == \"true\""]) }
+  return room.joined(["clamp(Texts.parse_i128(text = ", piece, ") else 0)"])
+}
+
+// What takes each thing that the page says apart.
+positional fn heard_lines(w: &Work) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  hearers(&w, (name, takes) {
+    room.push_all(
+      &to,
+      room.joined([
+        if to.count == 0 then "" else "\n", "    if name == \"", name, "\" {\n      is_known = true\n      "
+      ]),
+    )
+    room.push_all(&to, room.joined([w.module_name, ".hear_", name, "(model = &live.model"]))
+    var nth: u64 = 1
+    members_of(takes, (member, type) {
+      room.push_all(&to, room.joined([", ", member, " = ", read_of(&room, type, nth)]))
+      sat(nth += 1)
+    })
+    room.push_all(&to, ")\n    }")
+  })
+  return to.used()
+}
+
 // The attributes for the script: each with the way to read it.
 positional fn attributes(w: &Work) -> [u8] {
   let to = stack(Lists.List(u8))
@@ -317,57 +434,100 @@ positional fn attributes(w: &Work) -> [u8] {
   return to.used()
 }
 
+// What JSON leaves out of a [Said]: the texts that are empty and what is `none`.
+positional fn blank(w: &Work) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  room.push_all(&to, "{")
+  members(&w, "Said", (member, type) {
+    let is_text = Texts.starts_with(text = type, front = "[u8]")
+    if member != "what" and (is_text or has(type, "= none")) {
+      room.push_all(
+        &to,
+        room.joined([if to.count > 1 then "," else "", " ", member, if is_text then ": ''" else ": null"]),
+      )
+    }
+  })
+  room.push_all(&to, " }")
+  return to.used()
+}
+
+// What the script of a page or of an element gives, for whoever writes TypeScript or an editor that reads it.
 positional fn types(w: &Work) -> bool {
   let to = stack(Lists.List(u8))
   let room = &w.p.room
-  room.push_all(
-    &to,
-    room.joined([
-      "/** The element `<", w.tag, ">`. */\nexport class ", w.module_name, "Element extends HTMLElement {\n"
-    ]),
-  )
-  members(
-    &w,
-    "Attributes",
-    (member, type) { room.push_all(&to, room.joined(["  ", member, ": ", script_type(type), ";\n"])) },
-  )
+  let name = w.module_name
   if w.has_says {
-    // Each variant is an event of its own, whose `detail` has what the variant holds.
-    room.push_all(
-      &to,
-      room.joined([
-        "  addEventListener<K extends keyof ", w.module_name, "Events>(type: K, listener: (event: CustomEvent<",
-        w.module_name, "Events[K]>) => void): void;\n"
-      ]),
+    room.push_all(&to, room.joined(["export interface ", name, "Events {\n"]))
+    variants(
+      &w,
+      saying(&w),
+      (said) { room.push_all(&to, room.joined(["  ", said, ": CustomEvent<", name, "Said>;\n"])) },
     )
-    room.push_all(&to, "  addEventListener(type: string, listener: EventListenerOrEventListenerObject): void;\n")
-  }
-  room.push_all(&to, "}\n")
-  if w.has_says {
-    room.push_all(&to, room.joined(["export interface ", w.module_name, "Events {\n"]))
-    var rest = behind_all(w.text, "export enum Said {")
-    rest = Texts.trimmed(rest[0..Texts.end_of_part(rest, '}')])
-    while rest != "" bound 256 {
-      var end: u64 = 0
-      while Texts.is_name_byte(c = rest[end] else 0) bound 256 { end += 1 }
-      let variant = rest[0..end] else ""
-      rest = Texts.trimmed(rest[end..] else "")
-      var holds: [u8] = "null"
-      if (rest[0] else 0) == '(' {
-        let close = Texts.end_of_part(rest, ')')
-        holds = script_type(Texts.trimmed(rest[1..close] else ""))
-        rest = Texts.trimmed(rest[sat(close + 1)..] else "")
-      }
-      if variant == "" { break }
-      room.push_all(&to, room.joined(["  ", variant, ": ", holds, ";\n"]))
-    }
+    room.push_all(&to, room.joined(["}\nexport interface ", name, "Said {\n"]))
+    members(&w, "Said", (member, type) {
+      if member != "what" { room.push_all(&to, room.joined(["  ", member, ": ", script_type(type), ";\n"])) }
+    })
     room.push_all(&to, "}\n")
   }
-  room.push_all(
-    &to,
-    room.joined([
-      "declare global {\n  interface HTMLElementTagNameMap { '", w.tag, "': ", w.module_name, "Element }\n}\n"
-    ]),
-  )
+  if w.tag != "" {
+    room.push_all(
+      &to,
+      room.joined(["/** The element `<", w.tag, ">`. */\nexport class ", name, "Element extends HTMLElement {\n"]),
+    )
+    members(
+      &w,
+      "Attributes",
+      (member, type) { room.push_all(&to, room.joined(["  ", member, ": ", script_type(type), ";\n"])) },
+    )
+    tells(&w, &to)
+    if w.has_says {
+      room.push_all(
+        &to,
+        room.joined([
+          "  addEventListener<K extends keyof ", name, "Events>(type: K, listener: (event: ", name,
+          "Events[K]) => void, options?: boolean | AddEventListenerOptions): void;\n",
+          "  addEventListener(type: string, listener: EventListenerOrEventListenerObject, ",
+          "options?: boolean | AddEventListenerOptions): void;\n"
+        ]),
+      )
+    }
+    room.push_all(
+      &to,
+      room.joined(["}\ndeclare global {\n  interface HTMLElementTagNameMap { '", w.tag, "': ", name, "Element }\n}\n"]),
+    )
+  } else {
+    room.push_all(&to, "/** The page, once its program answers. */\nexport const page: {\n")
+    tells(&w, &to)
+    room.push_all(
+      &to,
+      "  root: HTMLElement;\n  /** What somebody chose, by the names of the fields. */\n  files: Map<string, File>;\n",
+    )
+    room.push_all(&to, "};\n")
+    if w.has_says {
+      room.push_all(
+        &to,
+        room.joined(["declare global {\n  interface DocumentEventMap extends ", name, "Events {}\n}\n"]),
+      )
+    }
+  }
   return FileSystem.write(room.joined([w.out, "/", w.name, ".d.ts"]), to.used(), .stored, FileSystem.How(), &w.why)
+}
+
+// The enum of what it says, which is the type of the member `what`.
+positional fn saying(w: &Work) -> [u8] {
+  var found: [u8] = ""
+  members(&w, "Said", (member, type) { if member == "what" { found = word_of(type) } })
+  return found
+}
+
+// The ways to tell it something, one for each that it hears.
+positional fn tells(w: &Work, to: &Lists.List(u8)) {
+  if not w.has_heard { return }
+  let room = &w.p.room
+  hearers(&w, (heard, takes) {
+    room.push_all(&to, room.joined(["  tell(name: '", heard, "'"]))
+    members_of(takes, (member, type) { room.push_all(&to, room.joined([", ", member, ": ", script_type(type)])) })
+    room.push_all(&to, "): void;\n")
+  })
 }

@@ -49,7 +49,7 @@ export fn write(
   // What the rules in front use.
   paints = mark(mark(paints, .page), .text)
   if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
-  if has(sheet.kinds, .rule) { paints = mark(paints, .line) }
+  if has(sheet.kinds, .rule) or has(sheet.kinds, .range) { paints = mark(paints, .line) }
   paints = mark(paints, .accent)
   for n in 0..sheet.classes bound 65536 {
     let s = style(n = n)
@@ -115,7 +115,11 @@ positional fn font_of(theme: Styles.Theme, face: Styles.Face) -> [u8] {
 
 positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
   w.write(if sheet.is_part then ":host {\n  display: block;\n  container-type: inline-size;\n" else ":root {\n")
-  w.write("  color-scheme: light dark;\n")
+  w.write(match sheet.theme.times {
+    both { "  color-scheme: light dark;\n" }
+    day { "  color-scheme: light;\n" }
+    night { "  color-scheme: dark;\n" }
+  })
   for i in 0..Styles.named {
     if (paints >> (i & 63)) & 1 == 0 { continue }
     let paint = Styles.paint_of(number = i) else { continue }
@@ -129,11 +133,16 @@ positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
       w.write(Styles.name_of(paint = paint))
       w.write(", ")
     }
-    w.write("light-dark(")
-    hex(&w, shade.light)
-    w.write(", ")
-    hex(&w, shade.dark)
-    w.write(if sheet.is_part then "));\n" else ");\n")
+    if sheet.theme.times == .both {
+      w.write("light-dark(")
+      hex(&w, shade.light)
+      w.write(", ")
+      hex(&w, shade.dark)
+      w.write(")")
+    } else {
+      hex(&w, if sheet.theme.times == .day then shade.light else shade.dark)
+    }
+    w.write(if sheet.is_part then ");\n" else ";\n")
   }
   if shadows & 2 != 0 { w.write("  --shadow-low: 0 1px 3px rgb(0 0 0 / 0.16);\n") }
   if shadows & 4 != 0 { w.write("  --shadow-high: 0 8px 24px rgb(0 0 0 / 0.2);\n") }
@@ -177,14 +186,29 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write("\nul, ol {\n  list-style: \"\";\n}\n")
   }
   if has(k, .link) { w.write("\na {\n  color: inherit;\n}\n") }
-  if has(k, .button) or has(k, .field) or has(k, .area) {
-    w.write("\nbutton, input, textarea {\n  border: 0;\n  background: none;\n  color: inherit;\n  font: inherit;\n}\n")
+  if has(k, .button) or has(k, .field) or has(k, .area) or has(k, .pick) or has(k, .file) {
+    w.write("\nbutton, input, select, textarea {\n  border: 0;\n  background: none;\n  color: inherit;\n  font: inherit;\n}\n")
   }
   if has(k, .button) {
     w.write("\nbutton {\n  cursor: pointer;\n\n  &:disabled {\n    cursor: default;\n  }\n}\n")
   }
   // A browser gives a field a width of its own, and each browser another one.
-  if has(k, .field) { w.write("\ninput {\n  width: 100%;\n}\n") }
+  if has(k, .field) or has(k, .file) { w.write("\ninput {\n  width: 100%;\n}\n") }
+  if has(k, .pick) {
+    // The arrow is two halves of a small square in the colour of the text, so that it needs no file.
+    w.write("\nselect {\n  appearance: none;\n  width: 100%;\n  background: linear-gradient(45deg, transparent 50%, currentcolor 50%) right 0.75rem center / 0.375rem 0.375rem no-repeat, linear-gradient(-45deg, transparent 50%, currentcolor 50%) right 0.375rem center / 0.375rem 0.375rem no-repeat;\n  text-overflow: ellipsis;\n}\n")
+    // The list that opens takes its colours from the system and not from the class.
+    w.write("\noption {\n  background: canvas;\n  color: canvastext;\n}\n")
+  }
+  if has(k, .range) {
+    w.write("\n[type=\"range\"] {\n  width: 100%;\n  height: 1.25rem;\n  accent-color: ")
+    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    w.write(";\n}\n")
+  }
+  if has(k, .dialog) {
+    w.write("\ndialog {\n  max-width: calc(100% - 2rem);\n  max-height: calc(100% - 2rem);\n  margin: auto;\n  border: 0;\n  background: none;\n  color: inherit;\n\n  &::backdrop {\n    background: rgb(0 0 0 / 0.5);\n  }\n}\n")
+  }
+  if has(k, .slot) { w.write("\nslot {\n  display: block;\n}\n") }
   if has(k, .area) { w.write("\ntextarea {\n  width: 100%;\n  height: 6rem;\n  resize: none;\n}\n") }
   if has(k, .field) or has(k, .area) {
     w.write("\n::placeholder {\n  color: ")
@@ -361,7 +385,12 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if s.gap != .px(0) { says(&w, 1, "gap", () { length_of(&w, s.gap) }) }
   if s.grows != 0 { says(&w, 1, "flex-grow", () { decimal(&w, s.grows) }) }
   if s.is_rigid { says_text(&w, 1, "flex-shrink", "0") }
-  if let own = s.own { says_text(&w, 1, "align-self", align_name(own)) }
+  if let down = s.own_down {
+    says_text(&w, 1, "align-self", align_name(down))
+    if let own = s.own { says_text(&w, 1, "justify-self", align_name(own)) }
+  } else if let own = s.own {
+    says_text(&w, 1, "place-self", align_name(own))
+  }
   if s.is_centered { says_text(&w, 1, "margin-inline", "auto") }
   if s.columns_wide != 1 { says(&w, 1, "grid-column", () { w.write("span ") w.write_number(s.columns_wide) }) }
   if s.rows_high != 1 { says(&w, 1, "grid-row", () { w.write("span ") w.write_number(s.rows_high) }) }
@@ -381,7 +410,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     says(&w, 1, "border", () { decimal(&w, s.border_width) w.write("px solid ") paint(&w, s.border, is_part) })
   }
   if s.round != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.round) }) }
-  if s.background != .clear { says(&w, 1, "background", () { paint(&w, s.background, is_part) }) }
+  if s.background != .clear { says(&w, 1, "background-color", () { paint(&w, s.background, is_part) }) }
   if s.shadow != .none { says_text(&w, 1, "box-shadow", shadow_name(s.shadow)) }
   if let color = s.color { says(&w, 1, "color", () { paint(&w, color, is_part) }) }
   if let face = s.face { says_text(&w, 1, "font-family", font_of(sheet.theme, face)) }
@@ -391,6 +420,9 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if let by = s.tracking { says(&w, 1, "letter-spacing", () { decimal(&w, by) w.write("em") }) }
   if let lean = s.lean {
     says_text(&w, 1, "text-align", match lean { start { "start" } center { "center" } end { "end" } })
+  }
+  if let blanks = s.blanks {
+    says_text(&w, 1, "white-space", match blanks { joined { "normal" } kept { "pre-wrap" } whole { "pre" } })
   }
   if let is_so = s.underlined { says_text(&w, 1, "text-decoration", if is_so then "underline" else "none") }
   if s.flow == .layers { w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n") }
@@ -472,7 +504,7 @@ positional fn state(w: &Texts.Writer, selector: [u8], look: Styles.Look?, is_par
 
 positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool) {
   if let c = l.border { says(&w, deep, "border-color", () { paint(&w, c, is_part) }) }
-  if let c = l.background { says(&w, deep, "background", () { paint(&w, c, is_part) }) }
+  if let c = l.background { says(&w, deep, "background-color", () { paint(&w, c, is_part) }) }
   if let s = l.shadow { says_text(&w, deep, "box-shadow", shadow_name(s)) }
   if let c = l.color { says(&w, deep, "color", () { paint(&w, c, is_part) }) }
   if let is_so = l.underlined { says_text(&w, deep, "text-decoration", if is_so then "underline" else "none") }
@@ -519,7 +551,7 @@ example {
   )
   let all = to.written() else ""
   let from = Texts.find(text = all, part = "\n.") else 0
-  all[from..] == "\n.tool-bar {\n  display: flex;\n  gap: 0.5rem;\n  width: 50%;\n  background: var(--surface);\n\n  @media (prefers-reduced-motion: no-preference) {\n    transition: 120ms ease-out;\n    transition-property: background-color, translate;\n  }\n\n  @media (hover: hover) {\n    &:hover {\n      background: var(--soft);\n      translate: 0 -1px;\n    }\n  }\n\n  @media (width >= 40rem) {\n    gap: 1rem;\n  }\n}\n"
+  all[from..] == "\n.tool-bar {\n  display: flex;\n  gap: 0.5rem;\n  width: 50%;\n  background-color: var(--surface);\n\n  @media (prefers-reduced-motion: no-preference) {\n    transition: 120ms ease-out;\n    transition-property: background-color, translate;\n  }\n\n  @media (hover: hover) {\n    &:hover {\n      background-color: var(--soft);\n      translate: 0 -1px;\n    }\n  }\n\n  @media (width >= 40rem) {\n    gap: 1rem;\n  }\n}\n"
   // No colour stands there that nothing uses.
   Texts.find(text = all, part = "--surface:") != none and Texts.find(text = all, part = "--danger:") == none
 }

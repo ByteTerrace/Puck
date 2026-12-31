@@ -15,6 +15,8 @@ export struct Document {
   language: [u8]
   /// What a search shows of it.
   description: [u8] = ""
+  /// The address of its picture in the bar of a browser. A browser asks for `/favicon.ico` if there is none.
+  icon: [u8] = ""
   /// The file of its style sheet, and of the program that makes it live, or "" for none.
   sheet: [u8] = ""
   script: [u8] = ""
@@ -35,6 +37,11 @@ export fn write_document(
   if page.description != "" {
     to.write("  <meta name=\"description\" content=\"")
     escaped(&to, page.description)
+    to.write("\">\n")
+  }
+  if page.icon != "" {
+    to.write("  <link rel=\"icon\" href=\"")
+    escaped(&to, page.icon)
     to.write("\">\n")
   }
   if page.sheet != "" {
@@ -111,7 +118,8 @@ positional fn indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth bound Par
 /// Whether a part has others in it.
 export positional fn has_parts(kind: Parts.Kind) -> bool {
   return match kind {
-    page, header, nav, main, footer, section, article, aside, group, form, list, steps, item, details, label, passage {
+    page, header, nav, main, footer, section, article, aside, group, form, list, steps, item, details, label, passage,
+        pick, dialog, log, slot {
       true
     }
     else { false }
@@ -123,7 +131,7 @@ positional fn is_one_line(kind: Parts.Kind) -> bool { return kind == .passage or
 /// The text between the two tags of a part.
 export positional fn shown(part: Parts.Part) -> Parts.Span {
   return match part.kind {
-    field, choice, check { Parts.Span() }
+    field, choice, check, range, file { Parts.Span() }
     else { part.text }
   }
 }
@@ -139,7 +147,11 @@ export positional fn element_of(part: Parts.Part) -> [u8] {
     section { "section" }
     article { "article" }
     aside { "aside" }
-    group { "div" }
+    group, log, place { "div" }
+    dialog { "dialog" }
+    slot { "slot" }
+    pick { "select" }
+    option { "option" }
     form { "form" }
     list { "ul" }
     steps { "ol" }
@@ -156,7 +168,7 @@ export positional fn element_of(part: Parts.Part) -> [u8] {
     code { "code" }
     link { "a" }
     button { "button" }
-    field, check, choice { "input" }
+    field, check, choice, range, file { "input" }
     area { "textarea" }
     image { "img" }
     rule { "hr" }
@@ -165,7 +177,7 @@ export positional fn element_of(part: Parts.Part) -> [u8] {
 }
 
 positional fn is_empty(kind: Parts.Kind) -> bool {
-  return match kind { field, check, choice, image, rule { true } else { false } }
+  return match kind { field, check, choice, range, file, image, rule { true } else { false } }
 }
 
 positional fn entry_name(entry: Parts.Entry) -> [u8] {
@@ -177,6 +189,7 @@ positional fn entry_name(entry: Parts.Entry) -> [u8] {
     number { "number" }
     phone { "tel" }
     address { "url" }
+    code { "text" }
   }
 }
 
@@ -187,7 +200,7 @@ positional fn attribute(w: &Texts.Writer, name: [u8], value: [u8]) {
   escaped(&w, value)
   w.write("\"")
 }
-positional fn number(w: &Texts.Writer, name: [u8], value: u32) {
+positional fn number(w: &Texts.Writer, name: [u8], value: i64) {
   let digits = stack([u8; Texts.longest_number])
   attribute(&w, name, Texts.decimal(value, &digits))
 }
@@ -215,6 +228,24 @@ export fn write_tag(
   match part.kind {
     group { if part.label.bytes != 0 { to.write(" role=\"group\"") } }
     status { to.write(" role=\"status\"") }
+    // Not every browser lets the keys scroll what nothing in it can have the focus.
+    log { to.write(" role=\"log\" tabindex=\"0\"") }
+    place { attribute(&to, "id", called) }
+    option {
+      if part.link.bytes != 0 { attribute(&to, "value", link) }
+      if part.is_chosen { to.write(" selected") }
+    }
+    range {
+      to.write(" type=\"range\"")
+      number(&to, "min", part.least)
+      number(&to, "max", part.most)
+      if part.step != 1 { number(&to, "step", part.step) }
+      attribute(&to, "value", ui.text_of(part.text))
+    }
+    file {
+      to.write(" type=\"file\"")
+      if part.hint.bytes != 0 { attribute(&to, "accept", ui.text_of(part.hint)) }
+    }
     link {
       attribute(&to, "href", if is_safe(link) then link else "#")
       if part.is_chosen { to.write(" aria-current=\"page\"") }
@@ -246,9 +277,14 @@ export fn write_tag(
     }
     else { }
   }
-  if called != "" { attribute(&to, "name", called) }
-  if part.hint.bytes != 0 and part.kind != .summary { attribute(&to, "placeholder", ui.text_of(part.hint)) }
+  if called != "" and part.kind != .place { attribute(&to, "name", called) }
+  if part.hint.bytes != 0 and (part.kind == .field or part.kind == .area) {
+    attribute(&to, "placeholder", ui.text_of(part.hint))
+  }
+  if part.entry == .code { to.write(" spellcheck=\"false\" autocapitalize=\"off\" autocomplete=\"off\"") }
   if part.label.bytes != 0 and part.kind != .image { attribute(&to, "aria-label", ui.text_of(part.label)) }
+  if part.tip.bytes != 0 { attribute(&to, "title", ui.text_of(part.tip)) }
+  if part.is_first { to.write(" autofocus") }
   if part.is_required { to.write(" required") }
   if part.is_disabled { to.write(" disabled") }
   to.write(">")

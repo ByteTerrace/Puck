@@ -1,0 +1,199 @@
+/// Lines that come one after the other, with room for so many: the oldest go when new ones need their place.
+///
+/// It is the part of a model that a [Parts.log] shows:
+///
+///     struct Model { said: Logs.Log(Class, 500, 65536) }
+///
+///     model.said.add(.wrong, "no such file\n")
+///
+///     ui.log(.log, "Messages", () {
+///       for n in 0..model.said.count { ui.line(model.said.kind_at(n), model.said.key_at(n), model.said.text_at(n)) }
+///     })
+///
+/// What a program says comes in pieces, and not line by line. So a piece goes on where the last one ended, unless that
+/// was the end of a line or of another kind.
+module Logs
+import Parts
+import SplitMix64
+import Texts
+import Utf8
+import Views
+
+/// The most lines, and the most bytes in them.
+export const most_lines: u32 = 8192
+export const most_bytes: u32 = Parts.most_bytes
+
+/// `L` lines with `B` bytes in all, each of a kind `K`.
+export struct Log {
+  count: u32 in 0..=L = 0
+  first: u32 in 0..L = 0
+  /// How many lines there ever were before the first one, so that each keeps its key.
+  gone: u32 = 0
+  used: u32 in 0..=B = 0
+  /// Whether the last line goes on with the next piece.
+  is_open: bool = false
+  lines: [Line; L]
+  kinds: [K; L]
+  bytes: [u8; B]
+} where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes
+export struct Line { from: u32 = 0 bytes: u32 = 0 }
+
+positional fn slot_of(
+  log: &Log(K, L, B),
+  n: u32,
+) -> u32 in 0..L where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  return u32((u64(log.first) + n) % L)
+}
+
+/// The text of the line [n], from the oldest one on, without its end.
+export positional fn text_at(
+  log: Log(K, L, B),
+  n: u32,
+) -> [u8] where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  if n >= log.count { return "" }
+  let line = log.lines[(u64(log.first) + n) % L]
+  return log.bytes[line.from..][0..line.bytes] else ""
+}
+/// Its kind.
+export positional fn kind_at(
+  log: Log(K, L, B),
+  n: u32,
+) -> K where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  return log.kinds[(u64(log.first) + n) % L]
+}
+/// A number that no other line there has, and that is never 0.
+export positional fn key_at(
+  log: Log(K, L, B),
+  n: u32,
+) -> u32 where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  return u32((u64(log.gone) + n) % 0xFFFFFF) + 1
+}
+
+/// Takes all lines out.
+export positional fn clear(log: &Log(K, L, B)) where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  log.gone = wrap(log.gone + log.count)
+  log.count = 0
+  log.used = 0
+  log.is_open = false
+}
+
+/// Puts [text] behind all others. Of one that has more bytes than there is room for, the end stays.
+export positional fn add(
+  log: &Log(K, L, B),
+  kind: K,
+  text: [u8],
+) where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  var rest = text
+  while rest != "" bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let is_whole = end < length(rest)
+    let last = slot_of(&log, sat(log.count - 1))
+    if not log.is_open or log.count == 0 or log.kinds[last] != kind {
+      if log.count == L { drop_first(&log) }
+      let at = slot_of(&log, log.count)
+      log.lines[at] = Line(from = log.used)
+      log.kinds[at] = kind
+      log.count = min(log.count + 1, L)
+    }
+    put(&log, rest[0..end] else "")
+    log.is_open = not is_whole
+    rest = rest[sat(end + 1)..] else ""
+  }
+}
+
+positional fn drop_first(log: &Log(K, L, B)) where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  if log.count == 0 { return }
+  log.first = slot_of(&log, 1)
+  log.count = sat(log.count - 1)
+  log.gone = wrap(log.gone + 1)
+}
+
+// Puts [text] into the last line, whose bytes end where all others do.
+positional fn put(log: &Log(K, L, B), text: [u8]) where K in zeroed, L in 1..=most_lines, B in 1..=most_bytes {
+  if log.count == 0 or text == "" { return }
+  var own = text
+  if length(own) > B {
+    var from = length(own) - B
+    while from < length(own) and Utf8.is_tail(own[from]) bound Utf8.longest { from += 1 }
+    own = own[from..] else ""
+  }
+  if length(own) > B - log.used {
+    // The older lines go, and then the front of this one, until it fits.
+    while log.count > 1
+        and u64(log.used - min(log.lines[log.first].from, log.used)) + length(own) > B bound most_lines {
+      drop_first(&log)
+    }
+    var from = min(log.lines[log.first].from, log.used)
+    let keeps = sat(B - length(own))
+    if log.used - from > keeps {
+      from = u32(log.used - keeps)
+      while from < log.used and Utf8.is_tail(log.bytes[from] else 0) bound Utf8.longest { from += 1 }
+      let line = &log.lines[log.first]
+      line.bytes = sat(line.bytes - (from - min(line.from, from)))
+      line.from = from
+    }
+    let many = log.used - min(from, log.used)
+    if from <= B - many { Views.copy_within(items = log.bytes, to = 0, from = from, count = many) }
+    for n in 0..log.count {
+      let line = &log.lines[slot_of(&log, n)]
+      line.from = sat(line.from - from)
+    }
+    log.used = many
+  }
+  Views.copy(to = log.bytes[log.used..], from = own) else { return }
+  log.used = clamp(log.used + length(own))
+  let line = &log.lines[slot_of(&log, sat(log.count - 1))]
+  line.bytes = sat(line.bytes + u32(length(own)))
+}
+
+example {
+  let log = stack(Log(u8, 3, 16))
+  log.add(1, "one\ntw")
+  log.add(1, "o\n")
+  log.count == 2 and log.text_at(0) == "one" and log.text_at(1) == "two" and log.kind_at(1) == 1
+  // Another kind begins a line of its own.
+  log.add(1, "a")
+  log.add(2, "b")
+  log.count == 3 and log.text_at(0) == "two" and log.text_at(1) == "a" and log.text_at(2) == "b" and log.kind_at(2) == 2
+  // Each keeps its key, and an empty line is one.
+  let key = log.key_at(1)
+  log.add(2, "\n\n")
+  log.count == 3 and log.text_at(2) == "" and log.key_at(0) == key and log.text_at(0) == "a"
+  log.clear()
+  log.count == 0 and log.text_at(0) == ""
+  // Of what is too long the end stays, and no letter is cut.
+  log.add(1, "0123456789abcdefé")
+  log.count == 1 and log.text_at(0) == "23456789abcdefé"
+  log.add(1, "ü!")
+  log.text_at(0) == "56789abcdeféü!"
+}
+
+// Whatever comes, the lines are the end of all that was said, in its order, and as many as there is room for.
+property(seed: u64) {
+  let log = stack(Log(u8, 5, 24))
+  let all = stack([u8; 400])
+  var used: u32 = 0
+  let from = stack(SplitMix64.Stream)
+  from.seed = seed
+  for _ in 0..8 {
+    let piece = stack([u8; 40])
+    let many = from.next_below(40)
+    for i in 0..many { piece[i] = if from.next_below(6) == 0 then '\n' else 'a' + u8(from.next_below(26)) }
+    log.add(u8(from.next_below(3)), piece[0..many])
+    for c in piece[0..many] {
+      if c == '\n' or used >= 400 { continue }
+      all[used] = c
+      used += 1
+    }
+  }
+  var at = used
+  var n = log.count
+  while n > 0 bound 5 {
+    n -= 1
+    let text = log.text_at(n)
+    if length(text) > at { return false }
+    if all[at - u32(length(text))..at] != text { return false }
+    at -= u32(length(text))
+  }
+  log.used <= 24 and log.key_at(0) != log.key_at(1)
+}

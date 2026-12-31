@@ -1,0 +1,167 @@
+/// What an interface wants to happen later: to hear of an event after a while, or to get a text from an address.
+///
+/// `update` only changes the model. What takes time it asks for here, and the answer comes back as an event like any
+/// other, so that the model is the same for the same events:
+///
+///     export fn update(model: &Model, event: Event, value: [u8], do: &Effects.Wants(Event)) {
+///       match event {
+///         open { model.is_loading = true do.load("prices.txt", .came, .failed) }
+///         came { model.is_loading = false model.prices.set(value) }
+///         failed { model.is_loading = false }
+///         saved { model.shows_saved = true do.after(2000, .hide) }
+///         hide { model.shows_saved = false }
+///       }
+///     }
+///
+/// Nothing can be called back. If the model does not want an answer any more, `update` leaves it out.
+module Effects
+import Views
+
+/// How many things one `update` can ask for, and how many bytes their addresses can have in all.
+export const most: u32 = 8
+export const most_bytes: u32 = 4096
+/// How many answers can be on their way at one time.
+export const most_open: u32 = 64
+
+/// Something that is asked for: a text from an address, or an event after a while if [bytes] is 0.
+export struct Want {
+  milliseconds: u32 = 0
+  from: u32 = 0
+  bytes: u32 = 0
+}
+
+/// What one `update` asks for.
+export struct Wants {
+  count: u32 in 0..=most = 0
+  used: u32 in 0..=most_bytes = 0
+  /// Whether something was left out for want of room.
+  short: bool = false
+  all: [Want; most]
+  comes: [E; most]
+  fails: [E; most]
+  addresses: [u8; most_bytes]
+} where E in zeroed
+
+/// Has [event] happen after so many [milliseconds].
+export positional fn after(do: &Wants(E), milliseconds: u32, event: E) where E in zeroed {
+  let n = do.count
+  if n >= most { do.short = true return }
+  do.all[n] = Want(milliseconds = milliseconds)
+  do.comes[n] = event
+  do.fails[n] = event
+  do.count = n + 1
+}
+
+/// Gets the text at [address] and has the event [comes] happen, whose value is that text. If it does not come, or is
+/// longer than the interface has room for, [fails] happens, and its value says why.
+export positional fn load(do: &Wants(E), address: [u8], comes: E, fails: E) where E in zeroed {
+  let n = do.count
+  let from = do.used
+  if n >= most or address == "" or length(address) > most_bytes - from { do.short = true return }
+  Views.copy(to = do.addresses[from..], from = address) else { do.short = true return }
+  do.used = from + u32(length(address))
+  do.all[n] = Want(from = from, bytes = u32(length(address)))
+  do.comes[n] = comes
+  do.fails[n] = fails
+  do.count = n + 1
+}
+
+/// The address of a [Want], or "" for one that only waits.
+export positional fn address_of(do: &Wants(E), n: u32 in 0..most) -> [u8] where E in zeroed {
+  return do.addresses[do.all[n].from..][0..do.all[n].bytes] else ""
+}
+
+/// The events of what is on its way, by the numbers that the answers come back with.
+export struct Open {
+  waits: [bool; most_open]
+  comes: [E; most_open]
+  fails: [E; most_open]
+} where E in zeroed
+
+/// Takes a number for the want [n], or returns `none` if too many are on their way.
+export positional fn take(
+  open: &Open(E),
+  do: &Wants(E),
+  n: u32 in 0..most,
+) -> u32? where E in zeroed where result < most_open {
+  for at in 0..most_open {
+    if open.waits[at] { continue }
+    open.waits[at] = true
+    open.comes[at] = do.comes[n]
+    open.fails[at] = do.fails[n]
+    return at
+  }
+  return none
+}
+
+/// Returns the event for the answer to [number], once, or `none` if nothing waits for that.
+export positional fn answer(open: &Open(E), number: u32, is_good: bool) -> E? where E in zeroed {
+  if number >= most_open or not open.waits[number] { return none }
+  open.waits[number] = false
+  return if is_good then open.comes[number] else open.fails[number]
+}
+
+/// What an interface waits for where no page answers: in a world and on a canvas. The time is the caller's, in
+/// milliseconds, so that a world that counts its ticks does the same again.
+export struct Later {
+  open: Open(E)
+  due: [i64; most_open]
+  is_good: [bool; most_open]
+} where E in zeroed
+
+/// Takes all that was asked for. No text comes from an address there, so that fails at once. Returns `false` if some
+/// was left out.
+export positional fn take_all(later: &Later(E), do: &Wants(E), now: i64) -> bool extra where E in zeroed {
+  var fits = not do.short
+  for n in 0..do.count {
+    let at = later.open.take(&do, n) else { fits = false break }
+    later.is_good[at] = do.all[n].bytes == 0
+    later.due[at] = sat(now + do.all[n].milliseconds)
+  }
+  do.count = 0
+  do.used = 0
+  return fits
+}
+
+/// Returns the next event whose time has come, the one that was due first, or `none`.
+export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
+  var found: u32? = none
+  for at in 0..most_open {
+    if not later.open.waits[at] or later.due[at] > now { continue }
+    if let f = found { if f < most_open { if later.due[f] <= later.due[at] { continue } } }
+    found = at
+  }
+  let at = found else { return none }
+  return later.open.answer(at, at < most_open and later.is_good[at])
+}
+
+/// Whether an answer is still to come.
+export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
+  for one in later.open.waits { if one { return true } }
+  return false
+}
+
+example {
+  let later = stack(Later(u8))
+  let do = stack(Wants(u8))
+  do.after(30, 1)
+  do.after(20, 2)
+  do.load("a.txt", 3, 4)
+  later.take_all(&do, 100) and do.count == 0
+  later.next(100) == 4 and later.next(100) == none and later.is_waiting()
+  later.next(200) == 2 and later.next(200) == 1 and later.next(200) == none and not later.is_waiting()
+}
+
+example {
+  let do = stack(Wants(u8))
+  do.after(20, 1)
+  do.load("a.txt", 2, 3)
+  do.count == 2 and do.address_of(0) == "" and do.address_of(1) == "a.txt" and do.all[0].milliseconds == 20
+  let open = stack(Open(u8))
+  open.take(&do, 0) == 0 and open.take(&do, 1) == 1
+  open.answer(1, false) == 3 and open.answer(1, true) == none and open.answer(0, true) == 1
+  open.take(&do, 1) == 0 and open.answer(0, true) == 2
+  open.answer(4000000000, true) == none
+  for _ in 0..20 { do.after(1, 1) }
+  do.count == most and do.short
+}

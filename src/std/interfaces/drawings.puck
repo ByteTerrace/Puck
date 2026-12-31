@@ -58,6 +58,12 @@ export struct Touched {
   scrolled: [Scrolled; 16]
   /// The details that somebody opened or closed, against what the view says of them.
   turned: [u64; 16]
+  leaves: bool = false          /// Whether Tab leaves an area in which it writes blanks: Escape says so.
+  opened: u64 = 0               /// The [Parts.pick] whose options show now.
+  picked: u32 = 0               /// Which of them the keys or the pointer are at, from 0 on.
+  dialog: u64 = 0               /// The dialog that is open, and what had the focus before it.
+  before: u64 = 0
+  has_begun: bool = false       /// Whether the part that asks for the focus was looked for.
 }
 
 /// A change of colours that is under way.
@@ -83,7 +89,7 @@ positional fn rgba(shade: u32, alpha: u32 in 0..=255) -> u32 {
 }
 positional fn paint_of(how: How, paint: Styles.Paint) -> u32 {
   let shade = Styles.shade_of(theme = how.theme, paint = paint) else { return 0 }
-  return rgba(if how.is_dark then shade.dark else shade.light, 255)
+  return rgba(if Styles.is_night(how.theme, how.is_dark) then shade.dark else shade.light, 255)
 }
 
 // Goes from [a] to [b], each byte by itself, [t] parts of 256 of the way. What is clear has the colour of the other.
@@ -123,23 +129,47 @@ export fn draw(
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536, M in 1..=65536 {
   to.count = 0
   to.short = false
-  var is_moving = false
-  let pens = stack([Pen; Parts.deepest + 1])
-  var depth: u32 in 0..=Parts.deepest = 0
-  let count = min(ui.count, N)
   let whole: i32x4 = (
     0,
     0,
     px(screen.window.wide * Placements.step, how),
     px(screen.window.high * Placements.step, how)
   )
+  let count = min(ui.count, N)
+  var is_moving = branch(&ui, &screen, &touched, &moods, how, letters, font, &to, 0, whole)
+  for i in 0..count {
+    if ui.parts[i].kind != .dialog { continue }
+    put(&to, Mark(at = whole, clip = whole, fill = 128 << 24))
+    if branch(&ui, &screen, &touched, &moods, how, letters, font, &to, i, whole) { is_moving = true }
+  }
+  if let box = popup(&ui, &screen, &touched) { draw_popup(&ui, &screen, &touched, box, how, letters, font, &to, whole) }
+  return is_moving
+}
+
+// The marks of the part [first] and of all in it, besides dialogs, which stand on their own.
+positional fn branch(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Touched,
+  moods: &Moods,
+  how: How,
+  letters: [u32],
+  font: Fonts.Font,
+  to: &Drawing(M),
+  first: u32 in 0..N,
+  whole: i32x4,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536, M in 1..=65536 {
+  var is_moving = false
+  let pens = stack([Pen; Parts.deepest + 1])
+  var depth: u32 in 0..=Parts.deepest = 0
+  let count = u32(min(ui.parts[first].end, ui.count, N))
   pens[0] = Pen(clip = whole, past = count)
-  var i: u32 = 0
+  var i: u32 = first
   while i < count bound Parts.most_nodes {
     while depth > 0 and i >= pens[depth].past bound Parts.deepest { depth -= 1 }
     let it = screen.page.items[i]
     let part = ui.parts[i]
-    if it.flow == .gone {
+    if it.flow == .gone or (part.kind == .dialog and i != first) {
       i = max(part.end, i + 1)
       continue
     }
@@ -210,6 +240,7 @@ export fn draw(
     if is_box and paints.z >> 24 == 0 { paints.z = paint_of(how, if part.is_chosen then .accent else .quiet) }
     let thick = if is_box and worn.style.border_width == 0 then 1 else worn.style.border_width
     if part.kind == .progress { paints.y = paint_of(how, .line) }
+    if part.kind == .range { draw_range(&ui, i, box, pen.clip, seen, how, &to) }
     if paints.y >> 24 != 0 or (thick > 0 and paints.z >> 24 != 0) {
       let own_round = if part.kind == .choice then px(it.size.x / 2, how)
           else if part.kind == .progress then px(it.size.y / 2, how)
@@ -256,18 +287,36 @@ export fn draw(
       }
     }
     // ---- What stands in it
-    let inside = Screens.inside(it)
     var clip = pen.clip
-    if worn.style.overflow != .shown or part.kind == .field or part.kind == .area {
+    if worn.style.overflow != .shown or part.kind == .field or part.kind == .area or part.kind == .pick {
       let edge = px(floor_steps(worn.style.border_width), how)
-      let is_field = part.kind == .field
-      let side = if is_field then px(it.padding.left, how) else 0
+      let is_field = part.kind == .field or part.kind == .pick
+      let front = if is_field then px(it.padding.left, how) else 0
+      let back = if is_field then px(it.padding.right, how) else 0
       clip = (
-        max(clip.x, sat(box.x + edge + side)),
+        max(clip.x, sat(box.x + edge + front)),
         max(clip.y, sat(box.y + edge)),
-        min(clip.z, sat(box.z - edge - side)),
+        min(clip.z, sat(box.z - edge - back)),
         min(clip.w, sat(box.w - edge))
       )
+    }
+    if part.kind == .pick {
+      // The arrow, as two strokes would make it.
+      let half = px(3 * Placements.step, how)
+      let x_of = sat(box.z - px(12 * Placements.step, how))
+      let y_of = sat(box.y + (sat(box.w - box.y) / 2) - half / 2)
+      for k in 0..4i32 {
+        let by = sat(half - half * k / 4)
+        let down = sat(y_of + half * k / 4)
+        put(
+          &to,
+          Mark(
+            at = (sat(x_of - by), down, sat(x_of + by), sat(down + max(half / 4, fine))),
+            clip = pen.clip,
+            fill = faded(paints.x, seen),
+          ),
+        )
+      }
     }
     if it.flow == .text {
       let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
@@ -284,7 +333,7 @@ export fn draw(
         past = part.end,
       )
       if worn.style.overflow == .scrolled or i == 0 {
-        for one in touched.scrolled { if one.id == worn.id and one.id != 0 { next.y = sat(next.y - one.by) } }
+        next.y = sat(next.y - scrolled_by(&ui, &screen, &touched, i))
       }
       if depth < Parts.deepest {
         depth += 1
@@ -292,7 +341,6 @@ export fn draw(
       }
       i += 1
     }
-    let _ = inside
     if touched.shows_focus and touched.focused == worn.id and worn.id != 0 {
       let out = px((ring_gap + ring) * Placements.step, how)
       put(
@@ -308,6 +356,271 @@ export fn draw(
     }
   }
   return is_moving
+}
+
+/// How far what stands in the part [i] is scrolled, in steps. A [Parts.log] counts from its end, so that it shows the
+/// last line as long as nobody scrolls back.
+export positional fn scrolled_by(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Touched,
+  i: u32 in 0..N,
+) -> i32 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let most = reach_of(&ui, &screen, i)
+  let id = screen.worn[i].id
+  var by: i32 = 0
+  for one in touched.scrolled { if one.id == id and id != 0 { by = one.by } }
+  return clamp(if ui.parts[i].kind == .log then most - min(by, most) else min(by, most))
+}
+
+/// How far the part [i] can be scrolled, in steps: the page for 0.
+export positional fn reach_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  i: u32 in 0..N,
+) -> i32 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let it = screen.page.items[i]
+  if i == 0 { return clamp(i64(it.size.y) - i64(screen.window.high) * Placements.step) }
+  if it.flow == .text {
+    let lines: i64 = if it.past_words > it.words then i64(screen.said[min(it.past_words, W) - 1].line) + 1 else 1
+    return clamp(lines * it.line_height - Screens.inside(it).high)
+  }
+  return clamp(i64(it.inside.y) - (i64(it.size.y) - it.border.top - it.border.bottom))
+}
+
+// ---- What opens over all
+
+/// The list of a [Parts.pick] that is open: where it stands on the window in steps, how high a row is, and which
+/// options show.
+export struct Popup {
+  part: u32 = 0
+  x: i32 = 0
+  y: i32 = 0
+  wide: i32 = 0
+  row: i32 in 1..=Placements.farthest = 1
+  first: u32 = 0
+  rows: u32 = 0
+}
+const popup_edge: i32 = 4 * Placements.step
+
+/// The list that is open now, or `none`.
+export positional fn popup(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Touched,
+) -> Popup? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  if touched.opened == 0 { return none }
+  for i in 0..min(ui.count, N) {
+    if screen.worn[i].id != touched.opened or ui.parts[i].kind != .pick { continue }
+    let it = screen.page.items[i]
+    let many = u32(min(sat(ui.parts[i].end - i - 1), 65535))
+    let row: i32 in 1..=Placements.farthest = clamp(i64(screen.worn[i].line) + 8 * Placements.step)
+    let high = i64(screen.window.high) * Placements.step
+    let top = i64(screen.at[i].y) - scroll_around(&ui, &screen, &touched, i)
+    let below = high - (top + it.size.y) - 2 * popup_edge
+    let above = top - 2 * popup_edge
+    // It opens where there is more room, unless all fit below.
+    let is_below = i64(many) * row <= below or below >= above
+    let fits = u32(clamp((if is_below then below else above) / row, 1, 65535))
+    let rows = min(many, fits)
+    let picked = min(touched.picked, 65535)
+    let first = min(if picked >= rows then picked + 1 - rows else 0, many - rows)
+    let y = if is_below then top + it.size.y else top - i64(rows) * row - 2 * popup_edge
+    return Popup(
+      part = i,
+      x = screen.at[i].x,
+      y = i32(clamp(y, -Placements.farthest, Placements.farthest)),
+      wide = it.size.x,
+      row = row,
+      first = first,
+      rows = rows,
+    )
+  }
+  return none
+}
+
+/// How far the part [i] stands higher on the window than on the page, by all that it lies in and that was scrolled.
+export positional fn scroll_around(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Touched,
+  i: u32 in 0..N,
+) -> i32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  var sum: i32 = 0
+  var at: u32 in 0..N = i
+  while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
+    at = screen.worn[at].parent % N
+    if at == 0 or screen.worn[at].style.overflow == .scrolled {
+      sum = sat(sum + scrolled_by(&ui, &screen, &touched, at))
+    }
+  }
+  return sum
+}
+
+/// The option at a place on the window, in steps, or `none`.
+export positional fn option_at(box: Popup, x: i64, y: i64) -> u32? {
+  let down = clamp(y, -(1 << 30), 1 << 30) - box.y - popup_edge
+  if x < box.x or x >= i64(box.x) + box.wide or down < 0 { return none }
+  let nth = down / box.row
+  if nth >= box.rows { return none }
+  return u32(clamp(nth, 0, 65535)) + min(box.first, 65535)
+}
+
+positional fn draw_popup(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Touched,
+  box: Popup,
+  how: How,
+  letters: [u32],
+  font: Fonts.Font,
+  to: &Drawing(M),
+  whole: i32x4,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536, M in 1..=65536 {
+  let i = box.part % N
+  let worn = screen.worn[i]
+  let high = clamp(i64(box.rows) * box.row + 2 * popup_edge, 0, Placements.farthest)
+  let at: i32x4 = (px(box.x, how), px(box.y, how), px(sat(box.x + box.wide), how), px(sat(box.y + i32(high)), how))
+  let far = px(24 * Placements.step, how)
+  put(
+    &to,
+    Mark(
+      at = (sat(at.x - far), sat(at.y - far), sat(at.z + far), sat(at.w + far)),
+      clip = whole,
+      fill = rgba(0, 51),
+      sort = .shadow,
+      round = u32(max(far, 1)),
+    ),
+  )
+  put(
+    &to,
+    Mark(
+      at = at,
+      clip = whole,
+      fill = paint_of(how, .raised),
+      edge = paint_of(how, .line),
+      round = clamp(px(8 * Placements.step, how)),
+      border = clamp(px(Placements.step, how)),
+    ),
+  )
+  let left = Screens.inside(screen.page.items[i]).x
+  for k in 0..box.rows bound 65536 {
+    let nth = min(box.first, 65535) + k
+    let part = ui.parts[wrap(i + 1 + nth) % N]
+    let y = i32(clamp(i64(box.y) + popup_edge + i64(k) * box.row, -Placements.farthest, Placements.farthest))
+    let is_at = nth == touched.picked
+    let row: i32x4 = (sat(at.x + fine), px(y, how), sat(at.z - fine), px(sat(y + box.row), how))
+    if is_at { put(&to, Mark(at = row, clip = whole, fill = paint_of(how, .accent))) }
+    write_plain(
+      &to,
+      letters,
+      font,
+      ui.text_of(part.text),
+      worn,
+      sat(box.x + left),
+      sat(y + 4 * Placements.step),
+      row,
+      paint_of(how, if is_at then .on_accent else .text),
+      how,
+    )
+  }
+}
+
+// One line of letters, without an underline or a caret.
+positional fn write_plain(
+  to: &Drawing(M),
+  letters: [u32],
+  font: Fonts.Font,
+  text: [u8],
+  worn: Screens.Worn,
+  x: i32,
+  y: i32,
+  clip: i32x4,
+  color: u32,
+  how: How,
+) where M in 1..=65536 {
+  let base = sat(y + baseline(worn, worn.line, font))
+  let from = i64(x) * Placements.grain
+  var pen = from
+  var at: u32 = 0
+  while at < length(text) bound Screens.longest_text {
+    let one = Utf8.decode(bytes = text, at = at)
+    let next = u32(min(u64(at) + max(one.length, 1), length(text)))
+    letter(
+      &to,
+      letters,
+      font,
+      one.scalar,
+      clamp(pen / Placements.grain),
+      base,
+      worn.size,
+      u16(worn.weight) >= 600,
+      worn.is_slanted,
+      clip,
+      color,
+      how,
+    )
+    pen = sat(from + Screens.width_of(text[0..next], worn, letters, font))
+    at = max(next, at + 1)
+  }
+}
+
+/// How far the knob of a [Parts.range] goes to each side of its middle, in steps.
+export const knob: i32 = 8 * Placements.step
+
+/// Where the value of a range lies between its ends, from 0 to 1.
+export positional fn share_of(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+) -> fixed64 in 0..=1 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let part = ui.parts[i]
+  let value: i64 in -(1 << 32)..=1 << 32 = clamp(Texts.parse_i128(text = ui.text_of(part.text)) else i128(part.least))
+  let far = i64(part.most) - part.least
+  if far <= 0 { return 0 }
+  return clamp(fixed64(i32(clamp((value - part.least) * 65536 / far, 0, 65536))) / 65536)
+}
+
+positional fn draw_range(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+  box: i32x4,
+  clip: i32x4,
+  seen: fixed64,
+  how: How,
+  to: &Drawing(M),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
+  let half = px(knob, how)
+  let thin = px(3 * Placements.step, how)
+  let middle = sat(box.y + sat(box.w - box.y) / 2)
+  let way = max(i64(sat(box.z - box.x)) - 2 * i64(half), 0)
+  let at: i32 = i32(clamp(
+    i64(box.x) + half + floor(fixed64(min(way, 1 << 24)) * share_of(&ui, i)),
+    -(1 << 30),
+    1 << 30,
+  ))
+  let color = faded(paint_of(how, if ui.parts[i].is_disabled then .quiet else .accent), seen)
+  put(
+    &to,
+    Mark(
+      at = (box.x, sat(middle - thin), box.z, sat(middle + thin)),
+      clip = clip,
+      fill = faded(paint_of(how, .line), seen),
+      round = clamp(thin),
+    ),
+  )
+  put(
+    &to,
+    Mark(at = (box.x, sat(middle - thin), at, sat(middle + thin)), clip = clip, fill = color, round = clamp(thin)),
+  )
+  put(
+    &to,
+    Mark(
+      at = (sat(at - half), sat(middle - half), sat(at + half), sat(middle + half)),
+      clip = clip,
+      fill = color,
+      round = clamp(half),
+    ),
+  )
 }
 
 positional fn floor_steps(n: fixed64) -> i32 {
@@ -442,37 +755,54 @@ positional fn write(
       else 1
   let tall: i32 = clamp(i64(lines) * worn.line, 0, Placements.farthest)
   // The text of a button and of a field stands in the middle of its height.
-  let is_middle = part.kind == .button or part.kind == .field
+  let is_middle = part.kind == .button or part.kind == .field or part.kind == .pick or part.kind == .file
   let spare: i32 = (if is_middle then max(sat(inside.high - tall), 0) / 2 else 0)
-  let top: i32 = sat(sat(y + inside.y) + spare)
+  let rolled = if part.kind == .area then scrolled_by(&ui, &screen, &touched, i) else 0
+  let top: i32 = sat(sat(sat(y + inside.y) + spare) - rolled)
   let left = sat(x + inside.x)
   let has_caret = touched.focused == worn.id and worn.id != 0 and (part.kind == .field or part.kind == .area)
   var shift: i32 = 0
-  if has_caret and part.kind == .field {
-    let wide = Screens.width_of(ui.text_of(part.text)[0..touched.caret] else "", worn, letters, font) / Placements.grain
-    shift = max(sat(wide - inside.wide + 2 * Placements.step), 0)
-    let past = if touched.anchor == touched.caret then wide
-        else Screens.width_of(ui.text_of(part.text)[0..touched.anchor] else "", worn, letters, font) / Placements.grain
-    let low = sat(left + min(wide, past) - shift)
-    let high = sat(left + max(wide, past) - shift)
-    if low < high {
-      put(
-        &to,
-        Mark(
-          at = (px(low, how), px(top, how), px(high, how), px(sat(top + worn.line), how)),
-          clip = clip,
-          fill = paint_of(how, .soft),
-        ),
-      )
-    } else if how.still or (how.now / 500) % 2 == 0 {
+  if has_caret {
+    let end = part.text.bytes
+    let one = Screens.spot_of(&ui, &screen, i, min(touched.caret, end), letters, font)
+    let two = if touched.anchor == touched.caret then one
+        else Screens.spot_of(&ui, &screen, i, min(touched.anchor, end), letters, font)
+    if part.kind == .field { shift = max(sat(one.x - inside.wide + 2 * Placements.step), 0) }
+    let is_later = two.line > one.line or (two.line == one.line and two.x > one.x)
+    let from = if is_later then one else two
+    let until = if is_later then two else one
+    for line in from.line..=until.line bound 65536 {
+      let low = if line == from.line then from.x else 0
+      // A line that is chosen to its end shows a little of what stands behind it.
+      let high = if line == until.line then until.x else inside.wide
+      let down = clamp(i64(line) * worn.line, 0, Placements.farthest)
+      let y_of = sat(top + i32(down))
+      if low >= high { continue }
       put(
         &to,
         Mark(
           at = (
-            px(low, how),
-            px(sat(top + worn.line / 8), how),
-            sat(px(low, how) + fine),
-            px(sat(top + (worn.line - worn.line / 8)), how)
+            px(sat(sat(left + low) - shift), how),
+            px(y_of, how),
+            px(sat(sat(left + high) - shift), how),
+            px(sat(y_of + worn.line), how)
+          ),
+          clip = clip,
+          fill = paint_of(how, .soft),
+        ),
+      )
+    }
+    if from == until and (how.still or (how.now / 500) % 2 == 0) {
+      let x_of = sat(sat(left + one.x) - shift)
+      let y_of = sat(top + i32(clamp(i64(one.line) * worn.line, 0, Placements.farthest)))
+      put(
+        &to,
+        Mark(
+          at = (
+            px(x_of, how),
+            px(sat(y_of + worn.line / 8), how),
+            sat(px(x_of, how) + fine),
+            px(sat(y_of + (worn.line - worn.line / 8)), how)
           ),
           clip = clip,
           fill = ink,
