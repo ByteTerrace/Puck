@@ -83,7 +83,7 @@ positional fn resolved(room: &Supplies.Supply, path: [u8]) -> [u8] {
   while at < length(now) bound greatest(u32) {
     var end = at + 1
     while end < length(now) and now[end] != '/' bound greatest(u32) { end += 1 }
-    let front = now[0..end] else now
+    let front = now[0..end]
     at = end
     // A disk and a root are no links, and `C:` alone would be the folder that somebody stands in there.
     if front == "/" or Texts.ends_with(text = front, end = "/") or Texts.ends_with(text = front, end = ":") { continue }
@@ -163,8 +163,8 @@ export positional fn drop_made(path: [u8], first: [u8], disk: &SystemErrors.Fail
   return true
 }
 
-// As many as Linux follows.
-const most_links: u32 = 40
+/// How many links are followed on one way, which is as many as Linux follows.
+export const most_links: u32 = 40
 
 positional fn has_way_up(path: [u8]) -> bool {
   let c = stack(Texts.Cursor(rest = path))
