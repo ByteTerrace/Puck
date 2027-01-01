@@ -1,0 +1,15 @@
+// puckc check --passes
+// puckc ask Chosen.twice_last --steps prints "store {..} + 1"
+// Either buffer can be read. One still gets its missing byte cleared on its own.
+module Chosen
+
+fn twice_last(first: bool) -> u8 {
+  let a = stack([u8 in 0..3; 2])
+  let b = stack([u8 in 0..3; 2])
+  a[0] = 1
+  b[0] = 2
+  let p = if first then &a else &b
+  return p[1] * 2
+}
+
+property(first: bool) { twice_last(first = first) == 0 }
