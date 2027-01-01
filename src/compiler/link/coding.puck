@@ -266,7 +266,8 @@ export positional fn function(
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   w.s.hides = Leaves.has_secrets(&m, names, f, &w.s.body)
-  if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, goal.wider, &m, &w.s.body) {
+  let widens = goal.wider and Targets.has_vectors(which)
+  if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, widens, &m, &w.s.body) {
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   let differs = b.wider.differs

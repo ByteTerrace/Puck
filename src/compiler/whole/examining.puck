@@ -142,7 +142,8 @@ const cell_bytes: u32 = 64
 /// processor run the steps as they are written. [upper] has them made for ISA 2, whose loops take other lanes, which
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]), and [odroid_go] the one that runs
+/// them as a program for that handheld. [reads] makes them as ARM64
 /// code for a host that runs that itself ([ReaderHosting]). [both] with [upper] runs each way as code of ISA 1 too, so
 /// that one reading serves the two. [least] takes the processor for one of ISA 1 without SHA instructions in choosing
 /// which blocks run as machine code ([Shell.Shell]).
@@ -154,6 +155,7 @@ export struct Tries {
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
+  odroid_go: [u8] = ""
   reads: bool = false
   least: bool = false
   /// How hard the run looks. Who makes the program hands it to that ([Sourcing.Program.effort]), where [go] reads the

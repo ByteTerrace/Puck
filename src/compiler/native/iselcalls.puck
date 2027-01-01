@@ -161,7 +161,7 @@ export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) 
 export positional fn call_pointer(s: &Leaves.Work, step: Pir.Step) {
   let reads = s.body.reads(step)
   let pointer = s.leaf(reads[0] else 0, 0)
-  if step.convention == .puck {
+  if step.convention == .puck or Chips.row(s.chip).is_alone {
     send(&s, step, 1, Lir.Call(), pointer)
     return
   }
@@ -246,7 +246,7 @@ export positional fn address(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
     return
   }
   let f = m.functions.get(entry.row) else Pir.Function()
-  if entry.what != .function or f.inbound == .puck {
+  if entry.what != .function or f.inbound == .puck or Chips.row(s.chip).is_alone {
     s.set(value, [Leaves.address_of(s.named(.function, name, 1), 0)])
     return
   }
@@ -256,7 +256,7 @@ export positional fn address(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
 
 /// The routine that writes zeros over bytes: `erase` of a source.
 export positional fn erase(s: &Leaves.Work, from: Lir.Arg, bytes: Lir.Arg) {
-  s.routine(Routines.erase, [from, bytes], [])
+  s.routine_of(Routines.erase, [.ptr, .u64], [from, bytes], [])
 }
 
 /// The routine by which a secret stops being one, word by word, so that each such place is a call in the code.

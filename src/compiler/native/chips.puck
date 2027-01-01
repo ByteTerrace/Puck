@@ -22,6 +22,8 @@ export struct Row {
   vector_bytes: u8 = 32
   /// The bytes of a general register. One of 4 holds half a number of 8 ([Halves]), and an address.
   word_bytes: u8 in 4..=8 = 8
+  /// Whether no code of others runs there. Then a convention of them is that of this language: nobody else calls.
+  is_alone: bool = false
   kept: u64 = 0                /// The registers that a function leaves as it found them.
   changed: u64 = 0             /// Those that a call may change.
   /// Where a routine of the compiler gives its results, in their order, or nothing where that is as any call has it.
@@ -117,6 +119,7 @@ export const rows: [Row] = [
     vector_base = xtensa_vectors,
     vector_bytes = 4,
     word_bytes = 4,
+    is_alone = true,
     kept = 0xF000,
     changed = 0xFFFF0FFD,
     // `call0` has 18 bits of four bytes each (Xtensa ISA Reference Manual, CALL0).

@@ -5,11 +5,16 @@
 /// The chip shows the flash in pages of 64 KiB, so a part that stays there begins at the same place of a page in the
 /// file as in memory. The file itself is put at the start of a page. The cells of the program are zeros in the file:
 /// nothing else has written there when the program begins.
+///
+/// Behind all that, where the loader no longer looks, stands a line for each function with its address and its name. A
+/// program that stops says only addresses, and whoever has the file finds out what they are.
 module Espfile
 import Binaries
 import EspMemory
+import Lists
 import Memory
 import Sha256
+import Supplies
 import Texts
 
 const magic: u8 = 0xE9
@@ -47,6 +52,15 @@ positional fn sum_of(parts: [u8], from: u8) -> u8 {
   return sum
 }
 
+positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), image: &Binaries.Image, f: Binaries.Function, at: u32) {
+  room.push_all(&to, Texts.hexadecimal(value = at, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+  room.push(&to, ' ')
+  let rest = image.names[f.name..] else ""
+  let end = first_position(for b in rest where b == 0) else length(rest)
+  room.push_all(&to, rest[0..end] else "")
+  room.push(&to, '\n')
+}
+
 /// Makes the file of the program [image] in memory of [from], where it is what was taken last. Returns `none` for a
 /// program that has no such file, which it tells to [told], and if [from] has no room, which it does not tell.
 export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
@@ -77,7 +91,13 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
   let end = if cells == 0 then code_at + code else cells_at + cells
   // The sum is the last byte of a line of 16.
   let summed = Binaries.up(x = end + 1, to = 16)
-  let file = alloc([u8; summed + Sha256.digest_bytes], &from) else { return none }
+  let listed = summed + Sha256.digest_bytes
+  let names = stack(Lists.List(u8))
+  let room = stack(Supplies.Supply)
+  room.open(&from)
+  for f in image.functions { put_name(&room, &names, &image, f, wrap(seen_at(EspMemory.code_at, code_at) + f.begin)) }
+  if room.short { return none }
+  let file = alloc([u8; listed + names.count], &from) else { return none }
   let t = stack(Binaries.Tape)
   t.to = file
   let places = Binaries.Places(
@@ -109,5 +129,6 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
   Sha256.hash(data = file[0..summed] else "", out = &digest)
   t.used = summed
   t.put(digest)
+  t.put(names.used())
   return file
 }

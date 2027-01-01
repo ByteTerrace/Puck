@@ -556,6 +556,12 @@ export const opt_arm64: CommandLines.Option = CommandLines.Option(
   operand_ending = ".puck",
   says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
+export const opt_odroid_go: CommandLines.Option = CommandLines.Option(
+  name = "--odroid-go",
+  value = "<program>",
+  kind = .text,
+  says = "Run the tests as a program for the ODROID-GO too, by a program that is handed the file of it, such as an emulator of its chip. That program ends with 0 if the tests did.",
+)
 // `ask` takes the same word, and no program behind it.
 const arm64_code: CommandLines.Option = CommandLines.Option(
   name = opt_arm64.name,
@@ -1040,7 +1046,8 @@ export positional fn with_command(
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
         opt_links, opt_unreached, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check,
-        opt_unjudged, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_unjudged, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_odroid_go,
+        opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))

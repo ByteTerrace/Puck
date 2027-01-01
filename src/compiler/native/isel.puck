@@ -756,6 +756,9 @@ positional fn shuffle(w: &Work, step: Pir.Step) {
   let made = stack(Lists.List(Lir.Arg))
   if step.op == .vector {
     for v in reads { s.room.push_all(&made, s.leaves_of(v)) }
+    // One number for all lanes, which only a pass says so.
+    let lanes = u32(s.type_of(value).lanes)
+    if made.count == 1 { for _ in 1..lanes { s.room.push(&made, s.leaf(reads[0] else 0, 0)) } }
   } else if step.op == .extract {
     w.lane_of(reads[0] else 0, wrap(u32(step.number)), &made)
   } else {

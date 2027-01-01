@@ -1,0 +1,215 @@
+/// Chooses the instructions for steps on the lanes of a vector where the processor has no registers for vectors: each
+/// lane is a leaf of its own there ([Leaves.is_packed]), and a step is done lane by lane. What other processors have
+/// for lanes that a number names, a table of bytes or lanes that move by their bits, goes through a buffer.
+///
+/// A step takes a few instructions for each lane, and none of them asks or jumps by what a lane holds.
+module LaneWords
+import CodeNames
+import Kinds
+import Leaves
+import Lir
+import Lists
+import Pir
+
+// The widest vector that a source has is one of 32 bytes, and [Pir.Type] has up to this many lanes.
+const most_lanes: u32 = 64
+// The bytes of a side of a table, which a lane of `lanes.lookup` reaches ([Pir.Op.lanes_lookup]).
+const side_bytes: u32 = 16
+// Of a buffer the bytes are a multiple of this ([Lir.Code.buffers]).
+const buffer_line: u32 = 16
+
+// Lane [k] of [value] with zeros above it.
+positional fn plain(s: &Leaves.Work, value: u32, k: u32) -> Lir.Arg {
+  let kind = s.type_of(value).kind
+  let a = s.leaf(value, k)
+  return if kind.bytes() >= 8 or not Leaves.has_sign(kind) then a else s.extend(a, kind.bytes(), false, 8)
+}
+
+// The same with its sign above it, whatever its type says.
+positional fn with_sign(s: &Leaves.Work, value: u32, k: u32) -> Lir.Arg {
+  let kind = s.type_of(value).kind
+  let a = s.leaf(value, k)
+  return if kind.bytes() >= 8 then a else s.extend(a, kind.bytes(), true, 8)
+}
+
+positional fn lanes_in(s: &Leaves.Work, value: u32) -> u32 in 1..=most_lanes {
+  return clamp(u32(s.type_of(value).lanes), 1, most_lanes)
+}
+
+positional fn width_of(kind: Kinds.Kind) -> u32 in 1..=8 { return clamp(kind.bytes(), 1, 8) }
+
+// All bits of a lane of [kind].
+positional fn full(kind: Kinds.Kind) -> Lir.Arg {
+  return Lir.number(greatest(u64) >> ((64 - 8 * width_of(kind)) & 63))
+}
+
+// A buffer of [bytes] in the frame, whose number and first byte this gives. What lies there can be a secret.
+positional fn buffer(s: &Leaves.Work, bytes: u32 in 1..=4096) -> Lir.Arg {
+  let lines = (bytes + buffer_line - 1) / buffer_line
+  let number = s.room.put(&s.code.buffers, lines * buffer_line)
+  if s.hides { s.room.push(&s.erased, number) }
+  return Lir.Arg.buffer(Lir.Address(at = number, past = 0))
+}
+
+positional fn put(s: &Leaves.Work, to: Lir.Arg, index: Lir.Arg, width: u32, past: u32, x: Lir.Arg) {
+  let ins = Lir.Ins(op = .store, bytes = wrap(u8(width)), scale = wrap(u8(width)), disp = wrap(i32(past)))
+  s.put(ins, [], [to, index, x])
+}
+
+positional fn get(s: &Leaves.Work, from: Lir.Arg, index: Lir.Arg, width: u32, past: u32) -> Lir.Arg {
+  let ins = Lir.Ins(op = .load, bytes = wrap(u8(width)), scale = wrap(u8(width)), disp = wrap(i32(past)))
+  return s.make(ins, [from, index])
+}
+
+// Each byte of the table [a] that a lane of [b] names, in its own side of 16 or in all of it.
+positional fn looks_up(s: &Leaves.Work, value: u32, a: u32, b: u32, by_side: bool) {
+  let count = lanes_in(&s, a)
+  let table = buffer(&s, count)
+  for k in 0..count { put(&s, table, .absent, 1, k, s.leaf(a, k)) }
+  let out = stack(Lists.List(Lir.Arg))
+  for k in 0..count {
+    s.room.push(&out, get(&s, table, plain(&s, b, k), 1, if by_side then k - k % side_bytes else 0))
+  }
+  s.set(value, out.used())
+}
+
+// The lanes of [a] whose bit of [bits] is set, side by side, and zeros behind. Each lane goes to the place behind the
+// last one that counted, so one that is left out lies under the next.
+positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
+  let count = lanes_in(&s, a)
+  let width = width_of(s.type_of(a).kind)
+  let room = buffer(&s, (count + 1) * width)
+  for k in 0..count { put(&s, room, .absent, width, k * width, Lir.number(0)) }
+  let mask = s.leaf(bits, 0)
+  var place = Lir.number(0)
+  for k in 0..count {
+    put(&s, room, place, width, 0, s.leaf(a, k))
+    place = s.alu(0, 8, place, s.alu(4, 8, s.shifted(1, 8, mask, Lir.number(k)), Lir.number(1)))
+  }
+  put(&s, room, place, width, 0, Lir.number(0))
+  let out = stack(Lists.List(Lir.Arg))
+  for k in 0..count { s.room.push(&out, get(&s, room, .absent, width, k * width)) }
+  s.set(value, out.used())
+}
+
+// The bits of each byte of [x] in the other order: those of each half, of each quarter and of each pair change places.
+positional fn bits_turned(s: &Leaves.Work, x: Lir.Arg, width: u32 in 1..=8) -> Lir.Arg {
+  let masks = stack([0x0F0F0F0F0F0F0F0Fu64, 0x3333333333333333, 0x5555555555555555])
+  var all_ = x
+  for k in 0..3u32 {
+    let by = Lir.number(4u64 >> k)
+    let mask = Lir.number(masks[k] & (greatest(u64) >> ((64 - 8 * width) & 63)))
+    let low = s.shifted(0, 8, s.alu(4, 8, all_, mask), by)
+    all_ = s.alu(1, 8, s.alu(4, 8, s.shifted(1, 8, all_, by), mask), low)
+  }
+  return all_
+}
+
+// The top bit of each so many bytes of [a] side by side.
+positional fn marks(s: &Leaves.Work, a: u32, each: u32 in 1..) -> Lir.Arg {
+  let width = width_of(s.type_of(a).kind)
+  var found = Lir.number(0)
+  var place: u32 = 0
+  for k in 0..lanes_in(&s, a) {
+    let x = plain(&s, a, k)
+    for part in 0..width / each {
+      let bit = s.alu(4, 8, s.shifted(1, 8, x, Lir.number(8 * each * (part + 1) - 1)), Lir.number(1))
+      found = if place == 0 then bit else s.alu(1, 8, found, s.shifted(0, 8, bit, Lir.number(place)))
+      place = sat(place + 1)
+    }
+  }
+  return found
+}
+
+// What stands in place of an instruction that the processor lacks. Who asks the processor first never comes there.
+const lacking: [u8] = "has no instruction for a step of SHA or AES\0"
+
+/// Chooses the instructions of the step [op] on [a], [b] and [c], which gives [value]. Returns `false` for one that
+/// [IselLanes] says lane by lane itself.
+export positional fn step(s: &Leaves.Work, op: Pir.Op, value: u32, a: u32, b: u32, c: u32) -> bool {
+  let of = s.type_of(a).kind
+  let gives = s.type_of(value).kind
+  let count = lanes_in(&s, a)
+  let width = width_of(of)
+  let size: u8 = if width > 4 then 8 else 4
+  let out = stack(Lists.List(Lir.Arg))
+  match op {
+    lanes_equal {
+      for k in 0..count {
+        let ins = Lir.Ins(size = size, cond = .equal)
+        s.room.push(&out, s.select(ins, plain(&s, a, k), plain(&s, b, k), full(of), Lir.number(0)))
+      }
+    }
+    lanes_above {
+      for k in 0..count {
+        let ins = Lir.Ins(size = size, cond = .greater)
+        s.room.push(&out, s.select(ins, with_sign(&s, a, k), with_sign(&s, b, k), full(of), Lir.number(0)))
+      }
+    }
+    lanes_blend {
+      for k in 0..lanes_in(&s, value) {
+        let ins = Lir.Ins(size = size, cond = .unequal)
+        s.room.push(&out, s.select(ins, plain(&s, a, k), Lir.number(0), s.leaf(b, k), s.leaf(c, k)))
+      }
+    }
+    lanes_lookup, lanes_permute {
+      looks_up(&s, value, a, b, op == .lanes_lookup)
+      return true
+    }
+    lanes_squeeze {
+      squeezes(&s, value, a, b)
+      return true
+    }
+    lanes_ones {
+      let in_word = 8 / width
+      for w in 0..count / in_word {
+        var sum = Lir.number(0)
+        for k in 0..in_word {
+          sum = s.alu(0, 8, sum, s.make(Lir.Ins(op = .count, member = 0), [plain(&s, a, w * in_word + k)]))
+        }
+        s.room.push(&out, sum)
+      }
+    }
+    lanes_bits_turned { for k in 0..count { s.room.push(&out, bits_turned(&s, plain(&s, a, k), width)) } }
+    lanes_bits { s.room.push(&out, marks(&s, a, 1)) }
+    lanes_marks { s.room.push(&out, marks(&s, a, width)) }
+    lanes_and, lanes_or, lanes_xor {
+      let member: u8 = if op == .lanes_and then 4 else if op == .lanes_or then 1 else 6
+      var found = s.leaf(a, 0)
+      for k in 1..count { found = s.alu(member, size, found, s.leaf(a, k)) }
+      s.room.push(&out, found)
+    }
+    lanes_upper {
+      if width != 2 { return false }
+      for k in 0..count {
+        let product = s.make(Lir.Ins(op = .multiply, size = 4), [s.whole(s.leaf(a, k), of), s.whole(s.leaf(b, k), of)])
+        let high = s.shifted(1, 4, product, Lir.number(16))
+        s.room.push(&out, high)
+      }
+    }
+    lanes_pairs {
+      let other = s.type_of(b).kind
+      for k in 0..count / 2 {
+        var sum = Lir.number(0)
+        for part in 0..2u32 {
+          let x = s.whole(s.leaf(a, 2 * k + part), of)
+          let y = s.whole(s.leaf(b, 2 * k + part), other)
+          sum = s.alu(0, 8, sum, s.make(Lir.Ins(op = .multiply), [x, y]))
+        }
+        s.room.push(&out, if gives.bytes() < 8 then s.extend(sum, gives.bytes(), Leaves.has_sign(gives), 8) else sum)
+      }
+    }
+    sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1,
+        sha1_msg2, aes_round, aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words,
+        aes_inverse_mix {
+      let before = s.symbols.count
+      let symbol = s.named(.table, lacking, 1)
+      if symbol == before { s.room.push(&s.pooled, CodeNames.Pooled(symbol = symbol, bytes = lacking)) }
+      s.put(Lir.Ins(op = .fault, scale = 1), [], [Leaves.address_of(symbol, 0), .absent])
+      for _ in 0..lanes_in(&s, value) { s.room.push(&out, Lir.number(0)) }
+    }
+    else { return false }
+  }
+  s.set(value, out.used())
+  return true
+}

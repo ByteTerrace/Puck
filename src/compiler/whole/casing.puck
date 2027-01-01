@@ -183,8 +183,8 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       put_all(&m, &h.program, 0, &to)
     }
     // A program has all of its modules or none, so one with a mistake has nothing to run.
-    if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
-      m.room.push_all(&to.stops, Emulating.wrong(&m, sources, order.tries.arm64))
+    if order.tests and h.program.wrong == 0 {
+      m.room.push_all(&to.stops, Emulating.wrong(&m, sources, order.tries))
     }
     if w.homes.count != 0 {
       let _ = Worldmaking.declarations(&w, crew)

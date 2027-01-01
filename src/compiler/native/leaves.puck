@@ -291,10 +291,16 @@ export positional fn select(s: &Work, cond: Lir.Ins, a: Lir.Arg, b: Lir.Arg, yes
 
 /// Calls the routine [name] with the words [args], which gives its results to [defs].
 export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.Arg]) {
+  routine_of(&s, name, [], args, defs)
+}
+
+/// The same for one that takes other things than words: the kind of each of them that [kinds] has. A processor can have
+/// a word in two registers and an address in one.
+export positional fn routine_of(s: &Work, name: [u8], kinds: [Kinds.Kind], args: [Lir.Arg], defs: [Lir.Arg]) {
   let l = stack(Chips.locator(s.chip))
   let at = s.code.places.count
-  for _ in 0..length(args) {
-    let place = l.take(.puck, .u64)
+  for k in 0..length(args) {
+    let place = l.take(.puck, kinds[k] else .u64)
     s.room.push(&s.code.places, place)
   }
   let taken = Spans.between(at = at, end = s.code.places.count)
@@ -303,7 +309,7 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
   l.begin_results()
   for k in 0..length(defs) {
     let place = if let register = gives[k] then Operations.Place(number = register, in_register = true)
-        else l.give(.u64)
+        else l.give(if is_float(&s, defs[k]) then .float32 else .u64)
     s.room.push(&s.code.places, place)
   }
   s.outgoing = max(s.outgoing, l.stacked)
@@ -313,6 +319,11 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
     target = s.named(.function, name, 1),
   )
   s.call(call, defs, args)
+}
+
+positional fn is_float(s: &Work, a: Lir.Arg) -> bool {
+  let id = a.register() else { return false }
+  return s.code.regs.must_get(id).vector
 }
 
 /// Adds the call [call].

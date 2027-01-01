@@ -42,7 +42,7 @@ import Views
 import Workers
 
 // Past this many words in the table of one block no more drawn inputs are made, once there are [enough].
-const most_words: u32 = 1 << 19
+export const most_words: u32 = 1 << 19
 // How many inputs have to be made, unless all that there are were tried, and have to meet each condition of an
 // `identity`.
 const enough: u32 = 32
@@ -149,7 +149,9 @@ export positional fn read(cells: [u8]) -> Kept {
 /// and behind [names] the name of each `'asks.N`. The tables of the inputs go into the steps of [v] right away: they
 /// are nearly all of it. Returns `false`, and says why in the messages of [p], if one of them cannot be asked. The text
 /// and the names lie in memory of [room]. What it takes to draw the inputs of one block goes into [draws], which the
-/// next block empties: nobody reads it, and of all blocks together it is far the most.
+/// next block empties: nobody reads it, and of all blocks together it is far the most. With fewer words in [most] than
+/// [most_words] no table gets more either where that leaves inputs untried: then the program is for a machine that has
+/// no room for them.
 export positional fn put(
   room: &Supplies.Supply,
   draws: &Arenas.Arena,
@@ -157,6 +159,7 @@ export positional fn put(
   v: &Versions.Versions,
   text: &Lists.List(u8),
   names: &Lists.List([u8]),
+  most: u32,
 ) -> bool {
   let all = stack(Lists.List(Block))
   blocks(&room, &p, &v, &all)
@@ -171,7 +174,7 @@ export positional fn put(
       draws.reset(0)
       let drawn = stack(Supplies.Supply)
       drawn.open(&draws.source)
-      if not put_property(&room, &drawn, &p, &v, &text, one, name) { return false }
+      if not put_property(&room, &drawn, &p, &v, &text, one, name, most) { return false }
     }
     room.push(&names, name)
   }
@@ -646,6 +649,7 @@ positional fn put_property(
   text: &Lists.List(u8),
   one: Block,
   name: [u8],
+  most: u32,
 ) -> bool {
   let types = Sourcing.table(&p)
   let t = &types[0] else { return refuse(&p, &room, ["puckc bug reading types. Report with a minimal program"]) }
@@ -682,7 +686,7 @@ positional fn put_property(
   var made: u64 = 0
   let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
   for place in 0..turns {
-    if entries >= u64(most_words) and made >= u64(enough) and not drawing.is_all { break }
+    if entries >= u64(most) and made >= u64(enough) and (most < most_words or not drawing.is_all) { break }
     let is_made = make_at(&i, &drawn, drawing, u64(place), &input)
     if room.short or drawn.short or v.o.room.short {
       return refuse(&p, &room, ["out of memory generating test inputs"])
@@ -756,7 +760,8 @@ positional fn put_property(
   var line: [u8] = "%line"
   if is_identity {
     let left = never_met(&m, one.version.function)
-    let need: u64 = if drawing.is_all then 1 else u64(enough)
+    // A table that was cut short says nothing of what its inputs would have met.
+    let need: u64 = if most < most_words then 0 else if drawing.is_all then 1 else u64(enough)
     let lines: &[u32] = room.zeros(most_conditions)
     condition_lines(&m, one.version.function, lines)
     say(&room, &text, ["  %made = const u32 ", room.decimal(made), "\n"])

@@ -12,6 +12,7 @@ import IselRanges
 import IselWide
 import IselWords
 import Kinds
+import LaneWords
 import Leaves
 import Lir
 import Lists
@@ -872,7 +873,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
     lanes_permute { permutes(&s, value, a, b) }
     bit_matrix { bit_matrices(&s, value, a, b) }
     lanes_sum {
-      if h.width == 1 {
+      if h.width == 1 and Leaves.has_vectors(&s) {
         leafwise_one(&s, value, said(.vector_unary, op, 1, false, h.bytes, 0), a)
       } else {
         // The lanes of each word one behind the other.
@@ -1141,6 +1142,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     tabled(&s, value, Leaves.Ternary(a = a, b = b, c = c, table = wrap(u8(step.number & 255))))
     return true
   }
+  if not Leaves.has_vectors(&s) and LaneWords.step(&s, op, value, a, b, c) { return true }
   if op.within(.sha_rounds, .aes_inverse_mix) {
     let args = stack(Lists.List(Lir.Arg))
     for v in reads { s.room.push(&args, s.leaf(v, 0)) }

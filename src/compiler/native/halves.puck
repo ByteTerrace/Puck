@@ -28,6 +28,7 @@ import Operations
 import Pir
 import Spans
 import Supplies
+import Texts
 
 // The two halves of an operand.
 struct Pair { low: Lir.Arg = Lir.Arg.absent high: Lir.Arg = Lir.Arg.absent }
@@ -47,6 +48,7 @@ struct Work {
   kinds: IdMaps.IdMap(Lir.RegId, u8)       // What is known of the upper half.
   written: IdMaps.IdMap(Lir.RegId, u32)    // How many instructions define it.
   moving: u32                              // The new registers up to this number are written more than once.
+  entered: &[u32]                          // By label how many jumps lead to it.
   asked: [Asked; 2]                        // By whether the code is cold, the last comparison.
 }
 
@@ -1054,6 +1056,8 @@ positional fn moves(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
   if to.count != 0 { s.moves(to.used(), from.used()) }
 }
 
+positional fn is_entered(w: &Work, label: Lir.Ins) -> bool { return (w.entered[label.label] else 1) != 0 }
+
 // Remembers what the jumps behind the comparison at [n] ask. What a move in between writes is kept aside.
 positional fn asks(w: &Work, s: &Leaves.Work, i: Lir.Ins, n: u32) {
   if i.tests != 0 or i.size > 8 {
@@ -1069,6 +1073,7 @@ positional fn asks(w: &Work, s: &Leaves.Work, i: Lir.Ins, n: u32) {
     let next = w.was.ins.get(k) else { break }
     k = k + 1
     if next.cold != i.cold or next.op == .jcc or next.op == .nothing { continue }
+    if next.op == .label and not w.is_entered(next) { continue }
     if next.op != .moves and next.op != .step { break }
     for d in w.was.defined(next) {
       if d == first { a = Pair(low = w.steady(&s, a.low), high = w.steady(&s, a.high)) }
@@ -1084,7 +1089,8 @@ positional fn instruction(w: &Work, s: &Leaves.Work, i: Lir.Ins, n: u32, kinds: 
   match i.op {
     nothing { }
     label {
-      w.asked[side].is_there = false
+      // Who comes to a label that no jump leads to has what the comparison in front of it left.
+      if w.is_entered(i) { w.asked[side].is_there = false }
       s.put(Lir.Ins(op = .label, label = i.label, number = i.number, told = i.told), [], [])
     }
     jump { s.code.jump(&s.room, i.label) }
@@ -1340,8 +1346,19 @@ positional fn selects(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
   )
 }
 
+// What a message calls [i] by: the numbers of [Lir.Ins.op] and [Lir.Ins.member], the first letter in the low byte.
+positional fn letters_of(i: Lir.Ins) -> u128 {
+  let text = stack([u8; 16])
+  let w = stack(Texts.Writer(to = text))
+  w.write("step ")
+  w.write_number(u32(i.op))
+  w.write(".")
+  w.write_number(i.member)
+  return load(u128, text)
+}
+
 /// Has the code of [s] be on registers of 32 bits. What no such code can be made of is refused.
-export positional fn take(s: &Leaves.Work) {
+export positional fn take(s: &Leaves.Work) -> u128 {
   let w = stack(Work)
   w.was = s.code
   s.room.follow(&w.low, &w.was.regs)
@@ -1351,9 +1368,13 @@ export positional fn take(s: &Leaves.Work) {
   let count = w.was.ins.count
   let heads: &[u32] = s.room.zeros(count)
   let ends: &[u32] = s.room.zeros(count)
-  if s.room.short { return }
+  if s.room.short { return 0 }
+  w.entered = s.room.zeros(w.was.labels)
   w.learn(&s)
-  if s.room.short { return }
+  if s.room.short { return 0 }
+  for i in w.was.ins.used() {
+    if i.op == .jump or i.op == .jcc { if let had = &w.entered[i.label] { had = sat(had + 1) } }
+  }
   let made = stack(Lir.Code)
   s.code = made
   s.code.buffers = w.was.buffers
@@ -1377,8 +1398,10 @@ export positional fn take(s: &Leaves.Work) {
     s.code.statement = i.statement
     heads[n] = s.code.ins.count else { break }
     w.instruction(&s, i, n, &kinds)
+    if s.fault != .none { return letters_of(i) }
     ends[n] = sat(s.code.ins.count - 1) else { break }
-    if s.room.short { return }
+    if s.room.short { return 0 }
   }
   s.code.move_loops(heads, ends)
+  return 0
 }

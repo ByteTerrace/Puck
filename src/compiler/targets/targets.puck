@@ -138,7 +138,8 @@ export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from:
     if not s.room.short { Carries.take(&s.code, &s.room, s.features) }
   }
   if not s.room.short and Chips.row(s.chip).word_bytes < 8 {
-    Halves.take(&s)
+    out.missing = Halves.take(&s)
+    if out.missing != 0 { out.fault = .lacks }
     if s.fault != .none { return }
     if not s.room.short { Lir.drop_unread(&s.code, &s.room) }
   }
@@ -188,6 +189,9 @@ export positional fn aim(kind: u8, own: &[u8], by: i64, at: u64) -> bool where l
   store(u32, own, wrap(u32(wrap(u64(by)) & 0xFFFFFFFF)))
   return true
 }
+
+/// Whether the processor of [which] works on the lanes of a vector at once.
+export positional fn has_vectors(which: Which) -> bool { return Chips.row(row(which).chip).vector_bytes >= 16 }
 
 /// Whether the four bytes of a reference of the sort [kind] hold an address, and no distance. Then the place that they
 /// count from is to be the one that it has when the program runs.

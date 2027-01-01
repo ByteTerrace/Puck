@@ -1,36 +1,50 @@
-/// Has the blocks of `check` run as an ARM64 program of Linux, by a program that can run such a file: an emulator, or
-/// one that hands it to another machine or a container.
+/// Has the blocks of `check` run as a program for another processor, by a program that can run such a file: an emulator,
+/// or one that hands it to another machine or a container. That is an ARM64 program of Linux, or one for the ODROID-GO.
 ///
 ///     puckc check src/std --arm64 /usr/bin/qemu-aarch64
 ///     puckc check src/std --arm64 "/usr/bin/podman exec -w /puck emulated"
 ///     puckc check src/std --arm64 qemu-aarch64
+///     puckc check src/std --odroid-go tools/odroid-go/emulated
 ///
 /// A program named without a folder is the first of that name on `PATH`.
 ///
-/// The program lies under `out/arm64` of the checkout and is named from the folder of the command, behind the words
+/// The program lies under `out/arm64` or `out/odroid-go` of the checkout and is named from the folder of the command, behind the words
 /// that were given. Its exit code says whether all blocks hold, and what it says stands here.
 module Emulating
 import Assembling
 import Checkouts
 import Commands
 import Examining
+import Linked
 import Lists
 import Making
 import Os
 import Shell
+import Sourcing
+import Targets
 import Texts
+import Trying
 
 // No program ends with this.
 const not_started: u32 = greatest(u32)
 
-/// Tries the blocks of [sources] with the program that [words] name, as the passes leave them, which is how a program
-/// ships. Returns what does not hold, or nothing if all do.
-export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words: [u8]) -> [u8] {
-  if not any(for one in sources { one.is_asked }) { return "" }
+// For what a program of the blocks is made, where it lies, and how a message calls it.
+struct Other { target: Targets.Which system: Linked.System folder: [u8] named: [u8] }
+
+/// Tries the blocks of [sources] with each program that [tries] name for another processor, as the passes leave them,
+/// which is how a program ships. Returns what does not hold, or nothing if all do.
+export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], tries: Examining.Tries) -> [u8] {
+  let arm64 = Other(target = .arm64, system = .linux, folder = "out/arm64/", named = "ARM64")
+  let odroid_go = Other(target = .xtensa, system = .esp32, folder = "out/odroid-go/", named = "ODROID-GO")
+  return m.room.joined([tried(&m, sources, tries.arm64, arm64), tried(&m, sources, tries.odroid_go, odroid_go)])
+}
+
+positional fn tried(m: &Shell.Shell, sources: [Assembling.Source], words: [u8], other: Other) -> [u8] {
+  if words == "" or not any(for one in sources { one.is_asked }) { return "" }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return "out of memory\n" }
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-  let order = Making.Order(target = .arm64, system = .linux, examples = true, crew = Commands.deep_crew(&m))
+  let order = Making.Order(target = other.target, system = other.system, examples = true, crew = Commands.deep_crew(&m))
   if not Making.make(&h, order) {
     let why = m.room.copy(h.program.messages.used())
     Making.close(&h)
@@ -39,9 +53,16 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   // Several checks can run at a time, each with a program of its own.
   let name = m.room.decimal(Os.process_id())
   let home = Checkouts.home(&m)
-  let path = m.room.joined([if home == "" then "" else m.room.joined([home, "/"]), "out/arm64/", name])
+  let path = m.room.joined([if home == "" then "" else m.room.joined([home, "/"]), other.folder, name])
   Shell.make_folders(path)
   let is_written = m.write(path, h.image, true)
+  // By number, where each block stands.
+  let blocks = stack(Lists.List(Trying.Block))
+  Trying.blocks(&m.room, &h.program, &h.versions, &blocks)
+  let places = stack(Lists.List([u8]))
+  for one in blocks.used() {
+    m.room.push(&places, m.room.copy(Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)))
+  }
   Making.close(&h)
   if not is_written { return m.room.joined(["cannot write `", path, "`: ", m.why(), "\n"]) }
   let rest = stack(Texts.Cursor(rest = words))
@@ -50,7 +71,7 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   if program == "" {
     Shell.remove(path)
     return m.room.joined([
-      "cannot start `", named, "` for the ARM64 program: no folder of `PATH` has `", named, Os.suffix,
+      "cannot start `", named, "` for the ", other.named, " program: no folder of `PATH` has `", named, Os.suffix,
       "`. A program that lies elsewhere is named with its whole path\n"
     ])
   }
@@ -69,11 +90,21 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   Shell.remove(said)
   Shell.remove(path)
   if code == not_started {
-    return m.room.joined(["cannot start `", program, "` for the ARM64 program\n"])
+    return m.room.joined(["cannot start `", program, "` for the ", other.named, " program\n"])
   }
   if code == 0 { return "" }
+  // A program for a chip says by number which blocks did not hold.
+  let unheld = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    if line.read_part(' ') != Making.unheld { continue }
+    let nth = Texts.parse_hexadecimal(text = line.read_part(' ')) else { continue }
+    let place = places.used()[wrap(u64(nth - 1))] else { continue }
+    m.room.push_all(&unheld, m.room.joined([place, " does not hold there\n"]))
+  }
   let end = m.room.decimal(code)
-  return m.room.joined([text, "The blocks do not hold as ARM64 code: their program ended with ", end, "\n"])
+  return m.room.joined([text, unheld.used(), "The blocks do not hold as ", other.named, " code: their program ended with ", end, "\n"])
 }
 
 // The program that [word] names: a path as it stands, and a name alone as the first folder of `PATH` that has it, as a

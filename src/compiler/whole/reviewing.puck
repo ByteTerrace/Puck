@@ -118,6 +118,7 @@ positional fn put_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, asked: &As
   asked.tries.upper = asked.tries.both or isa == "upper"
   asked.tries.web = (CommandLines.value(&typed, CommandLine.opt_platform) else "") == "web"
   asked.tries.arm64 = CommandLines.value(&typed, CommandLine.opt_arm64) else ""
+  asked.tries.odroid_go = CommandLines.value(&typed, CommandLine.opt_odroid_go) else ""
   // Without a program the reader of `puckc` runs the ARM64 code.
   asked.tries.reads = CommandLines.given(&typed, CommandLine.opt_arm64) and asked.tries.arm64 == ""
   asked.tries.least = m.lessens
@@ -275,8 +276,8 @@ positional fn say_round(
   // What an earlier check could not judge says nothing of one that judged nothing.
   if not round.is_ended { say_unjudged(&m, &v, asked) }
   let told = round.more
-  if code == 0 and asked.tries.arm64 != "" {
-    let why = Emulating.wrong(&m, sources, asked.tries.arm64)
+  if code == 0 {
+    let why = Emulating.wrong(&m, sources, asked.tries)
     tell(why, asked.json)
     if why != "" { code = wrong }
   }
@@ -728,6 +729,7 @@ positional fn praise(
         else ", and the others as ARM64 code in the reader of `puckc`")
   }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
+  if tries.odroid_go != "" { Shell.say(", and on the ODROID-GO by the program that `--odroid-go` names") }
   Shell.say(".")
   if partial != "" {
     Shell.say(" ")

@@ -968,6 +968,14 @@ positional fn own_steps(h: &Making) -> bool {
 // The module of the functions that shaders call, `src/compiler/shader_math.puck`.
 export const shader_math: [u8] = "ShaderMath"
 
+// How many words the table of one block gets where a whole program has 4 MiB for its constants.
+const few_words: u32 = 1 << 10
+
+/// What a line begins with that tells of a block which did not hold on a chip ([put_runner]).
+export const unheld: [u8] = "unheld"
+// The same and the end of the line in front of it as one number, the first letter in the low byte.
+const unheld_letters: u64 = 0x646C65686E750A
+
 // The function that runs the examples. No source can say a name that begins so, so it is no function of theirs.
 export const runner: [u8] = "'examples"
 // And the one that clears the cells between them.
@@ -1280,8 +1288,18 @@ positional fn merged_behind(
   room.push_all(&text, "module behind\n")
   if order.examples {
     let tried = stack(Lists.List([u8]))
-    if not Trying.put(&room, &draws, &h.program, &h.versions, &text, &tried) { return false }
-    put_runner(&h, &room, tried.used(), &text)
+    let most = if order.system == .esp32 then few_words else Trying.most_words
+    if not Trying.put(&room, &draws, &h.program, &h.versions, &text, &tried, most) { return false }
+    let says = order.system == .esp32
+    if says {
+      // The start of the program calls them too, but the steps of a program have all that they call.
+      for name in stack(["chip_says", "chip_tells", "chip_puts"]) {
+        let steps = Targets.steps_of(order.target, &room, name)
+        let head = first_position(for b in steps where b == '\n') else 0
+        room.push_all(&text, steps[head..] else "")
+      }
+    }
+    put_runner(&h, &room, tried.used(), &text, says)
   }
   var first = begins(order)
   // In front of `entry` and behind all else, since it is made for the program's processor and not for every one.
@@ -1310,10 +1328,15 @@ positional fn merged_behind(
 // Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
 // returns 0 if all of them held and else 1. In front of each block it calls another one that puts zeros into all cells
 // of the program, so that the two together grow with the blocks and the cells and not with one times the other.
-positional fn put_runner(h: &Making, room: &Supplies.Supply, tried: [[u8]], text: &Lists.List(u8)) {
+//
+// Where the program says nothing else of a block ([says]), a line of each that did not hold goes to the port of the
+// chip: [unheld], the number of the block counted from 1, that of its input, and what the block gave for it, each in
+// eight digits of base 16.
+positional fn put_runner(h: &Making, room: &Supplies.Supply, tried: [[u8]], text: &Lists.List(u8), says: bool) {
   put_clearing(&h, &room, &text)
   room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n")
+  if says { room.push_all(&text, room.joined(["  %unheld = const u64 ", room.decimal(unheld_letters), "\n"])) }
   var nth: u32 = 0
   for name in tried {
     nth = (nth + 1)
@@ -1322,6 +1345,18 @@ positional fn put_runner(h: &Making, room: &Supplies.Supply, tried: [[u8]], text
     room.push_all(&text, room.joined(["  %got.", got, " = call @", name, "(%report) -> (u32)\n"]))
     let before: [u8] = room.decimal((nth - 1))
     room.push_all(&text, room.joined(["  %all.", got, " = or %all.", before, ", %got.", got, "\n"]))
+    if says {
+      room.push_all(&text, room.joined(["  %is.", got, " = ne %got.", got, ", %all.0\n  if %is.", got, " {\n"]))
+      room.push_all(&text, room.joined(["    %nth.", got, " = const u32 ", got, "\n"]))
+      let kept = room.joined(["%kept.", got])
+      room.push_all(&text, room.joined(["    ", kept, " = address @", name, "'kept\n"]))
+      room.push_all(&text, room.joined(["    %input.", got, " = load u32, ", kept, " + 0\n"]))
+      room.push_all(&text, room.joined(["    %what.", got, " = load u32, ", kept, " + 4\n    call @chip_says(%unheld) -> ()\n"]))
+      for one in stack(["%nth.", "%input.", "%what."]) {
+        room.push_all(&text, room.joined(["    call @chip_tells(", one, got, ") -> ()\n"]))
+      }
+      room.push_all(&text, "    yield\n  }\n")
+    }
   }
   room.push_all(&text, "  return %all.")
   room.push_number(&text, nth)
