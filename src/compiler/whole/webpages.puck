@@ -129,6 +129,8 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   add(&m.room, &all, m.room.joined([Performing.shipped, "/code"]), table)
   let made = stack(Lists.List(Shell.Path))
   if not m.list(objects, false, &made) { return 1 }
+  // A system can list them in any order, and the page that a page builds has the same bytes.
+  m.sort_paths(&made.used())
   for one in made.used() {
     let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     add(&m.room, &all, m.room.joined([Performing.shipped, "/objects/", Paths.name_of(one.text)]), text)
