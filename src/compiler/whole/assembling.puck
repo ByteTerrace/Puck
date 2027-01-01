@@ -189,7 +189,7 @@ export positional fn gather_for(
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".puck", &files) { return false }
+      if not m.list_kept(path, ".puck", &files) { return false }
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {

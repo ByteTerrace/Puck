@@ -57,7 +57,7 @@ export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      is_whole = m.list_all(path, ".puck", &all) and is_whole
+      is_whole = m.list_kept(path, ".puck", &all) and is_whole
     } else if Shell.is_file(path) {
       m.room.push(&all, Shell.Path(text = path))
     } else {

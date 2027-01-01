@@ -24,6 +24,8 @@ This program is the [compiler](../compiler/README.md) itself.
 Use `--out <dir>` for a directory and `--out-file <file>` for one file.
 `page --serve` builds before serving. `page --serve-existing` serves the files already on disk.
 `check --links` checks links in documents and source comments without accessing the network.
+Where `check` and `format` walk a folder, they leave out what the repository's `.gitignore` files and `info/exclude`
+ignore there. A folder or file that is ignored itself and is named counts whole.
 
 A platform selects the system. An ISA selects the instructions. Native `--isa baseline` means ISA 1
 and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For example, compare
