@@ -2,6 +2,7 @@
 module Systems
 import Lists
 import Os
+import Paths
 import Shell
 import Texts
 
@@ -142,14 +143,27 @@ export enum Program: u8 {
   humble_gaming_deck = 23
 }
 
-/// All of them, by their numbers.
-export const programs: [Program] = [
-  .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
-  .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials,
-  .interfaces, .system_uefi, .host_uefi, .humble_gaming_deck
-]
+// Top-level source lists are check groups. Shared lists and target descriptions live below them.
+positional fn valid(word: [u8]) -> bool {
+  return word != "" and all(for c in word { Texts.is_name_byte(c = c) or c == '-' })
+}
 
-// Stable names for the editor and for the positions used by Unreached.
+/// The same names that --program accepts, in byte order for a reproducible landing.
+export positional fn list_programs(m: &Shell.Shell, root: [u8], to: &Lists.List([u8])) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([root, "/programs"]), false, &files) { return false }
+  m.sort_paths(&files.used())
+  for file in files.used() {
+    let word = Texts.without_end(text = Paths.name_of(file.text), end = ".sources") else { continue }
+    if not valid(word) { Shell.warn(m.room.joined(["Invalid program name in ", file.text, "\n"])) return false }
+    m.room.push(&to, word)
+  }
+  return not m.lacks() and any(for word in to.used() { word == "puckc" })
+}
+
+example { valid("one-more") and not valid("../else") and not valid("") and not valid("host/Web") }
+
+// Program identifiers still used by the editor.
 const words: [[u8]; Program] = [
   puckc = "puckc",
   channel = "channel",
@@ -177,32 +191,10 @@ const words: [[u8]; Program] = [
   humble_gaming_deck = "humble-gaming-deck",
 ]
 
-/// What `--program` calls it.
-export positional fn program_word(which: Program) -> [u8] { return words[which] }
-
-/// The program that [word] names, or `none`.
-export positional fn program_named(word: [u8]) -> Program? {
-  for which in programs { if words[which] == word { return which } }
-  return none
-}
-
-// What stands between two names of a list, and before its last.
-const between: [u8] = ", "
-const before_last: [u8] = " or "
-
-/// Writes the names of all programs into [to], as a sentence lists them.
-export positional fn list_programs(to: &Texts.Writer) {
-  for i in 0..length(programs) {
-    if i != 0 { to.write(if i == length(programs) - 1 then before_last else between) }
-    let which = programs[i] else { return }
-    to.write(program_word(which))
-  }
-}
-
 /// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with
 /// it are those of the system that puckc runs on.
 export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &Lists.List(Shell.Path)) {
-  sources(&m, root, program_word(which), &to)
+  sources(&m, root, words[which], &to)
 }
 
 /// Puts the files of the program that `--program` names with [word] behind [to], from the checkout at [root], which is
@@ -210,22 +202,11 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
 export positional fn put_program(m: &Shell.Shell, root: [u8], word: [u8], to: &Lists.List(Shell.Path)) -> [u8]? {
   if root == "" { return "`--program` needs a checkout, whose program it is" }
   let key = m.room.joined([root, "/programs/", word, ".sources"])
-  if word == "" or not all(for c in word { Texts.is_name_byte(c = c) or c == '-' }) or not Shell.is_file(key) {
+  if not valid(word) or not Shell.is_file(key) {
     return m.room.joined(["no program of the checkout is called `", word, "`"])
   }
   sources(&m, root, word, &to)
   return none
-}
-
-example {
-  (program_named("puckc") else .node) == .puckc and (program_named("worlds-fall") else .node) == .worlds_fall
-  program_named("") == none and program_named("host") == none
-}
-
-// Each program is called by one word, which names it again.
-property(one: u32 in 0..length(programs)) {
-  let which = programs[one] else { return }
-  u32(which) == one and (program_named(program_word(which)) else .puckc) == which
 }
 
 example {

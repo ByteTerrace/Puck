@@ -60,19 +60,24 @@ struct Walk {
   trial_files: &[bool]
   requested: Interners.Interner
   whole: bool
+  groups: Lists.List([u8])
+  tools: u32? = none
 }
 
 // An explicit list is one program. Otherwise take even programs with no entry, and include the worlds
 // separately since two worlds can declare modules of the same name.
-positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
+positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope, w: &Walk) -> bool {
   let home = Checkouts.home(&m)
   if home == "" { return false }
-  for which in Systems.programs {
+  if not Systems.list_programs(&m, home, &w.groups) { return false }
+  for k in 0..w.groups.count {
+    let which = w.groups.get(k) else { return false }
+    if which == "tools" { w.tools = k }
     let paths = stack(Lists.List(Shell.Path))
-    Systems.program(&m, home, which, &paths)
-    if which == .puckc and Systems.own == .linux { Systems.sources(&m, home, "extra/agents", &paths) }
-    if which == .system_memory { Systems.sources(&m, home, "extra/system_memory", &paths) }
-    if which == .net_page { Systems.sources(&m, home, "extra/net_page", &paths) }
+    Systems.sources(&m, home, which, &paths)
+    if which == "puckc" and Systems.own == .linux { Systems.sources(&m, home, "extra/agents", &paths) }
+    if which == "system-memory" { Systems.sources(&m, home, "extra/system_memory", &paths) }
+    if which == "net-page" { Systems.sources(&m, home, "extra/net_page", &paths) }
     m.room.push_all(&scope.paths, paths.used())
     m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
   }
@@ -122,12 +127,12 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
   let scope = stack(NameBook.Scope)
   m.room.push_all(&scope.paths, paths)
   let whole = length(paths) == 0
-  if whole and not checkout(&m, &scope) {
+  let w = stack(Walk)
+  if whole and not checkout(&m, &scope, &w) {
     let _ = Checkouts.refuse(first = "cannot list the checkout for --unreached", second = "", third = "")
     return 1
   }
   let b = stack(NameBook.Book)
-  let w = stack(Walk)
   if not whole {
     let asked = stack(Lists.List(Shell.Path))
     let missing = Checkouts.list(&m, paths, &asked) else {
@@ -309,7 +314,7 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
         // InterfaceMaker.read_sizes takes the capacities of Parts.Ui from the view signature.
         // Its value_of_constant can read those only where the module exports them.
         let capacity = w.whole
-            and program == u32(Systems.Program.interfaces)
+            and (w.groups.get(program) else "") == "interfaces"
             and item.kind == .Function
             and item.name == "view"
             and named.kind == .Constant
@@ -399,9 +404,9 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
     }
   }
   if w.whole
-      and (program == u32(Systems.Program.tools)
-          or program == u32(Systems.Program.interfaces)
-          or program == u32(Systems.Program.worlds))
+      and ((w.groups.get(program) else "") == "tools"
+          or (w.groups.get(program) else "") == "interfaces"
+          or (w.groups.get(program) else "") == "worlds")
       and not templates(&w, &e, &m, program) {
     return false
   }
@@ -430,7 +435,8 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
 // names of imports through the book, and bind {Name} to each interface that the tool can build.
 positional fn templates(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u32) -> bool {
   let t = &e.table
-  let maker = NameBook.pages_named(&e, u32(Systems.Program.tools), "InterfaceMaker")[0] else { return false }
+  let tools = w.tools else { return false }
+  let maker = NameBook.pages_named(&e, tools, "InterfaceMaker")[0] else { return false }
   let page = t.pages.get(maker) else { return false }
   let source = t.sources.get(page.source) else { return false }
   let facts = e.facts[page.source] else { return false }
@@ -453,7 +459,7 @@ positional fn templates(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program
       if name == "import" and (tokens.kinds[k + 1] else .End) == .Name {
         if imports.intern(tokens.text(k + 1), &m.room.from) == none { return false }
       }
-      if program != u32(Systems.Program.tools)
+      if program != tools
           and name == "Name"
           and (tokens.kinds[k + 1] else .End) == .CloseBrace
           and ((tokens.kinds[k + 2] else .End) == .Dot
@@ -482,7 +488,7 @@ positional fn templates(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program
       }
     }
   }
-  if program != u32(Systems.Program.tools) {
+  if program != tools {
     let group = t.programs.get(program) else { return false }
     for at in group.files {
       let one = t.sources.get(at) else { return false }

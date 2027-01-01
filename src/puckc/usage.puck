@@ -4,7 +4,6 @@ import CommandLine
 import CommandLines
 import Lists
 import Shell
-import Systems
 import Texts
 
 const page_size: u32 = 16384
@@ -46,16 +45,14 @@ example {
   }
 }
 
-// Writes the names that `--program` takes, if [command] has that option. They are read from the table of programs, so
-// that the help cannot leave one out.
+// Help is also available outside a checkout.
 positional fn put_programs(command: CommandLines.Command, to: &Texts.Writer) {
-  if not any(for o in command.options { o.name == CommandLine.opt_program.name }) { return }
-  to.write("\nA <name> of --program is ")
-  Systems.list_programs(&to)
-  to.write(".\n")
+  if any(for o in command.options { o.name == CommandLine.opt_program.name }) {
+    to.write("\nUse --program <name> for the checkout's programs/<name>.sources.\n")
+  }
 }
 
-// Whether the help of the command [name] has the name of every program.
+// Explain how to find a program exactly where the option is available.
 positional fn names_programs(name: [u8]) -> bool {
   let w = stack(Texts.Writer(to = stack([u8; page_size])))
   let _ = CommandLine.with_command(name, (command, shared) {
@@ -63,7 +60,7 @@ positional fn names_programs(name: [u8]) -> bool {
     0
   })
   let page = w.written() else { return false }
-  return all(for which in Systems.programs { Texts.find(text = page, part = Systems.program_word(which)) != none })
+  return Texts.find(text = page, part = "programs/<name>.sources") != none
 }
 
 example {

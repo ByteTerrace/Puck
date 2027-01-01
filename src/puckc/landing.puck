@@ -708,7 +708,7 @@ positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRun
 // when it comes back to it. `own` also lists the functions that the memory check did not judge whole, by name.
 positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
   let all = stack(Lists.List(u8))
-  let program = Systems.program_word(.puckc)
+  let program: [u8] = "puckc"
   for word in stack(["check", "--cores", own_cores(&m), "--program", program]) {
     LandingRuns.put_word(&m, &all, word)
   }
@@ -755,13 +755,14 @@ const program_cores: u32 = 2
 // Every other program of the checkout, each with a check of its own, side by side. What they found is judged in the
 // order of the programs, whichever ended first.
 positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let groups = stack(Lists.List([u8]))
+  if not Systems.list_programs(&m, Checkouts.home(&m), &groups) { t.tells_bad(&m, ["cannot list programs"]) return }
   let kept = "programs-apart.txt"
   let apart = stack(Lists.List(u8))
   let pool = stack(Apart.Pool)
   pool.open(&m)
-  for which in Systems.programs {
-    if which == .puckc { continue }
-    let word = Systems.program_word(which)
+  for word in groups.used() {
+    if word == "puckc" { continue }
     let words = stack(["check", "--program", word, "--one-way"])
     pool.hand(&m, words, of.in_folder(&m, m.room.joined(["program-", word, ".txt"])), program_cores, none)
   }
@@ -770,9 +771,8 @@ positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   let fresh = stack(Lists.List(u8))
   var number: u32 = 0
   var count: u64 = 0
-  for which in Systems.programs {
-    if which == .puckc { continue }
-    let word = Systems.program_word(which)
+  for word in groups.used() {
+    if word == "puckc" { continue }
     if not pool.until_over(&m, number) { break }
     let log = m.room.joined(["program-", word, ".txt"])
     let from = apart.count
@@ -800,16 +800,18 @@ positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
 positional fn put_checked(m: &Shell.Shell, t: &LandingRuns.Tally, home: [u8], to: &Lists.List(u8)) -> bool {
   let files = stack(Lists.List(Shell.Path))
   var is_whole = true
-  for which in Systems.programs {
+  let groups = stack(Lists.List([u8]))
+  if not Systems.list_programs(&m, home, &groups) { t.tells_bad(&m, ["cannot list programs"]) return false }
+  for word in groups.used() {
     let paths = stack(Lists.List(Shell.Path))
-    Systems.program(&m, home, which, &paths)
+    Systems.sources(&m, home, word, &paths)
     for one in paths.used() {
       if Shell.is_folder(one.text) {
         if not m.list_all(one.text, ".puck", &files) { is_whole = false }
       } else if Shell.is_file(one.text) {
         m.room.push(&files, one)
       } else {
-        t.tells_bad(&m, ["`", Systems.program_word(which), "` names `", m.shown(one.text), "`, which is not there"])
+        t.tells_bad(&m, ["`", word, "` names `", m.shown(one.text), "`, which is not there"])
         is_whole = false
       }
     }
