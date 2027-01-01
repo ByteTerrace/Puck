@@ -21,8 +21,8 @@ no cycle (`N013`).
 Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
 expression that it can, such as `- x` below `let y = a`. There a line may not begin with `-` or `&` right in front of
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
-`//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase. A `_` may stand among or behind the digits of
-a number, as in `1_000_000` and `0x00_FF`.
+`//` ends at newline. Hex integers need `0x` and at least one hex digit, binary ones `0b` and at least one of `0` and `1`. The `x` and the
+`b` are lowercase. A `_` may stand among or behind the digits of a number, as in `1_000_000` and `0b1010_0000`.
 Source and text are UTF-8. Escape direction marks.
 
 - A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
