@@ -51,7 +51,94 @@ example {
 // What a block calls that tries a function still runs, also where both went into what calls the block: the loop is there.
 example { (RunTrials.left_of(tries, .loop, order, stages) else 0) != 0 }
 
-const sums: [u8] = """
+// The address behind the last number of a table, which is where the next table begins: the first function asks whether
+// it is the end, and a walk that took it for the next table would say that it is not. And an address that lies in
+// front of its table, where another one is, which stays.
+example {
+  (calls_left(ends_a_table) else 9) == 0
+  (calls_left(goes_before_a_table) else 0) == 2
+}
+
+// A buffer that is larger than the room of a trial. It stays as on every machine, and does not count as too little
+// memory.
+example { (calls_left(takes_much_room) else 0) == 2 }
+
+const ends_a_table: [u8] = """
+module m
+
+table @s u32 [7, 7]
+table @t u32 [3, 1, 4, 1]
+
+fn @main() -> (u32, u32) effect sim {
+  %n = const u32 2
+  %p = call @behind(%n) -> (ptr)
+  %s = address @s
+  %e = offset %s + 8
+  %x = convert u64, %p
+  %y = convert u64, %e
+  %is = eq %x, %y
+  %one = const u32 1
+  %zero = const u32 0
+  %a = select %is, %one, %zero
+  %q = offset %p + -4
+  %b = load u32, %q + 0
+  return %a, %b
+}
+
+fn @behind(%n: u32) -> (ptr) effect sim {
+  %s = address @s
+  %p = index %s, %n, 4
+  return %p
+}
+"""
+
+const goes_before_a_table: [u8] = """
+module m
+
+table @s u32 [7, 7]
+table @t u32 [3, 1, 4, 1]
+
+fn @main() -> (u32) effect sim {
+  %n = const u32 3
+  %p = call @before(%n) -> (ptr)
+  %q = call @before(%n) -> (ptr)
+  %a = load u32, %p + 8
+  %b = load u32, %q + 8
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @before(%n: u32) -> (ptr) effect sim {
+  %t = address @t
+  %u = offset %t + -16
+  %p = index %u, %n, 4
+  return %p
+}
+"""
+
+const takes_much_room: [u8] = """
+module m
+
+fn @main() -> (u32) effect sim {
+  %n = const u32 7
+  %a = call @kept(%n) -> (u32)
+  %b = call @kept(%n) -> (u32)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @kept(%n: u32) -> (u32) effect sim {
+  %s = stack 65536
+  store %n, %s + 0
+  %p = index %s, %n, 4
+  store %n, %p + 0
+  %a = load u32, %s + 0
+  return %a
+}
+"""
+
+/// A call that has to be gone behind the walks, for a trial with too little memory.
+export const sums: [u8] = """
 module m
 
 fn @main() -> (u32, i32) effect pure {
@@ -103,7 +190,8 @@ fn @sum(%p: ptr, %n: u32) -> (u32) effect sim {
 }
 """
 
-const gives_an_address: [u8] = """
+/// Another one, which runs twice since it gives an address.
+export const gives_an_address: [u8] = """
 module m
 
 table @s u32 [7, 7, 7]

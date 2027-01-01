@@ -229,6 +229,9 @@ positional fn works(
     let hand = &hands[k]
     hand.desk = address(d)
     hand.runner.patience = order.patience
+    hand.runner.most = if length(walking) == 0 then KnownCalls.most_room else KnownCalls.trial_room
+    hand.runner.apart = d.known.apart
+    hand.runner.trace = order.crew.trace
     // The one hand of [run_in] has its memory already.
     if length(walking) != 0 {
       hand.work.over(walking)
@@ -820,6 +823,12 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
     w.runner = view_from_pointer(&[KnownCalls.Runner], address(h.runner), 1)
   }
   Rewriting.walk(&w, d.m, f, body)
+  // A call that stays since a run had no memory would make this code another one than that of a machine with more. So
+  // all of it fails, and not only this function.
+  if h.runner.room.short {
+    h.is_short = true
+    return .short
+  }
   if w.p.room.short { return .short }
   if w.fails { return if w.is_deep then .deep else .failed }
   Clearings.run(&w.p)

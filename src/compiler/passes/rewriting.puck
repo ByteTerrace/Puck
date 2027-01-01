@@ -21,7 +21,6 @@ import Arenas
 import Evaluator
 import Folds
 import Integers
-import Interpreter
 import KnownCalls
 import Lists
 import Pir
@@ -2502,8 +2501,7 @@ positional fn is_worked_out(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   return not p.room.short
 }
 
-// Puts the bits of each lane of [n] behind [to], if they are known. Those of an address in a table are where it lies in
-// a run.
+// Puts the bits of each lane of [n] behind [to], if they are known: those of an address as [KnownCalls.bits_of] has it.
 positional fn known_bits(w: &Walker, n: u32, to: &Lists.List(u128)) -> bool {
   let p = &w.p
   let own = p.bare(n)
@@ -2522,28 +2520,24 @@ positional fn known_bits(w: &Walker, n: u32, to: &Lists.List(u128)) -> bool {
   let nth: u32 = (w.callees[base.symbol] else Scouting.Callee()).table - 1 else { return false }
   let table = m.tables.get(nth) else { return false }
   if place.at < 0 or u64(place.at) > Pir.table_bytes(of = table) { return false }
-  p.room.push(&to, Interpreter.tables_at + table.at + u64(place.at))
+  let at: u32 = place.at else { return false }
+  p.room.push(&to, KnownCalls.bits_of(KnownCalls.Place(table = nth, at = at)))
   return true
 }
 
-// The address that a run gave as [bits], or [nowhere] if it leads into no table: into a buffer that is gone, say.
+// The address that a run gave as [bits].
 positional fn place_known(w: &Walker, bits: u128) -> u32 {
   let p = &w.p
   let m = &p.module[0] else { return nowhere }
-  if bits == 0 { return p.constant(Pir.single(kind = .ptr), [0]) }
-  if bits < Interpreter.tables_at or bits >= Interpreter.cells_at { return nowhere }
-  let at = u64(bits - Interpreter.tables_at)
-  for table in m.tables.used() {
-    if at < table.at or at - table.at >= Pir.table_bytes(of = table) { continue }
-    let like = stack(Pools.Node)
-    like = Pools.Node()
-    like.op = .address
-    like.type = Pir.single(kind = .ptr)
-    like.symbol = table.name
-    like.root = .table
-    return Folds.behind(&p, Folds.make(&p, &like, []), i64(at - table.at))
-  }
-  return nowhere
+  let place = KnownCalls.place_in(bits) else { return p.constant(Pir.single(kind = .ptr), [0]) }
+  let table = m.tables.get(place.table) else { return nowhere }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .address
+  like.type = Pir.single(kind = .ptr)
+  like.symbol = table.name
+  like.root = .table
+  return Folds.behind(&p, Folds.make(&p, &like, []), place.at)
 }
 
 // Whether the function that [step] calls goes in here.

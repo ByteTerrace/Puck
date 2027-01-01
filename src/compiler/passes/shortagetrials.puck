@@ -8,6 +8,7 @@ raw module ShortageTrials
 import Arenas
 import Clearings
 import Forks
+import KnownTrials
 import Memory
 import MemoryTrials
 import Pairing
@@ -20,13 +21,14 @@ import RunTrials
 import Scouting
 import Supplies
 
-// Memory that grants `left` requests from the arena at `inner`, and refuses all behind them.
-struct Ration { inner: ptr left: u32 = 0 asked: u32 = 0 }
+// Memory that grants `left` requests from the arena at `inner`, and refuses the `refuses` behind them: all, or so few
+// that whoever asks later has enough and nothing else tells that there was too little.
+struct Ration { inner: ptr left: u32 = 0 asked: u32 = 0 refuses: u32 = greatest(u32) }
 
 fn grants(of: ptr) -> bool {
   let r = &Ration(of)
   r.asked = sat(r.asked + 1)
-  return r.asked <= r.left
+  return r.asked <= r.left or r.asked - r.left > r.refuses
 }
 
 fn ration_take(of: ptr, bytes: u64) -> ptr {
@@ -253,6 +255,49 @@ positional fn left_at(bytes: u64 in 0..=RunTrials.lent_bytes) -> u32? {
 example {
   any(for k in 1u64..=64 { (left_at(min(k * 256, RunTrials.lent_bytes)) else 0) != 0 })
   (left_at(RunTrials.lent_bytes) else 1) == 0
+}
+
+// ---- Calls that are worked out
+
+// What the walks make of [source], which has a loop that only a run of its call takes away, with memory for [left]
+// requests for their notes, among them all that the run asks for, and behind [refuses] more that get none.
+positional fn known(source: [u8], left: u32, refuses: u32) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let now = stack(Pir.Module)
+  if RunTrials.read(source, &now, &from) != .same { return .unread }
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 19]))
+  let ration = stack(Ration)
+  let rationed_source = stack(Memory.Source)
+  rationed_source = rationed(&ration, &own, left)
+  ration.refuses = refuses
+  let rows = stack(Supplies.Supply)
+  rows.open(&from.source)
+  let notes = stack(Supplies.Supply)
+  notes.open(&rationed_source)
+  let did = stack(Polishing.Polish)
+  let walking = stack([u8; RunTrials.lent_bytes])
+  let handing = stack([u8; RunTrials.lent_bytes])
+  let keeping = stack([u8; RunTrials.lent_bytes])
+  let order = Polishing.Order(most = 0, copies = 0, common = 0, known = 0)
+  if not Polishing.run_in(&now, &rows, &notes, &walking, &handing, &keeping, order, &did) { return .said }
+  let f = now.functions.get(0) else { return .unread }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &now, function = f, to = &body) { return .unread }
+  return if any(for step in body.steps { step.op == .loop or step.op == .call }) then .wrong else .right
+}
+
+// A machine with too little memory makes no other code than one with enough: it says that it cannot. Nothing else
+// would tell, since the call that stayed gives the same number.
+property(left: u32 in 0..200, refuses: u32 in 1..=3, is_address: bool) {
+  let came = known(if is_address then KnownTrials.gives_an_address else KnownTrials.sums, left, refuses)
+  came == .right or came == .said
+}
+
+example {
+  known(KnownTrials.sums, greatest(u32), 1) == .right
+  known(KnownTrials.gives_an_address, greatest(u32), 1) == .right
 }
 
 // ---- Forks

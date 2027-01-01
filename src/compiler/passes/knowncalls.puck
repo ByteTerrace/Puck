@@ -5,8 +5,12 @@
 ///
 /// [finds] says beforehand which functions can be run so: those of which nothing hangs on the processor, on memory that
 /// others write, on a clock, on a system or on where something lies. A run that comes to no end within
-/// [Interpreter.patience], breaks a claim, ends at a fault or gives a `float32` that is no number has no answer, and
-/// then the call stays what it was. None of that is a mistake of the program: the call may never be reached.
+/// [Interpreter.patience], needs more room than [most_room], breaks a claim, ends at a fault or gives a `float32` that
+/// is no number has no answer, and then the call stays what it was. None of that is a mistake of the program: the call
+/// may never be reached. All of it hangs on the code alone, so each machine and each thread leaves the same calls.
+///
+/// Too little memory is no such reason: a machine with less of it would make other code. [Runner.room] is short then,
+/// and whoever asked has to fail.
 module KnownCalls
 import Arenas
 import Graphs
@@ -20,7 +24,9 @@ import Scouting
 import Spans
 import Supplies
 import Texts
+import Traces
 import Verifier
+import Views
 
 /// What [finds] says of each function by its row.
 export struct Found {
@@ -28,7 +34,54 @@ export struct Found {
   /// Whether its own calls stay: it is a block that tries functions, or it calls one. Their code has to run there, or
   /// nobody would have tried it.
   tries: &[bool]
+  apart: Apart       /// For those that give an address.
 }
+
+/// The tables of a module once more, in the opposite order and with a gap behind each one.
+///
+/// An address that a run gives is only a number, and it need not lie in the table that it was made of: one that ends a
+/// table is where the next one begins, and `raw` code can go past either end. So a call that gives one is run here too,
+/// and a table counts only if the address lies as far behind its begin in both runs. That can hold for one table at
+/// most: of two tables the one that lies behind the other here lies in front of it there, so what is equally far from
+/// both begins of one is not so from those of the other.
+export struct Apart {
+  m: Pir.Module       /// The module with these tables, which have the same rows.
+  places: &[Placed]   // By [Placed.apart], from the lowest.
+}
+
+/// Where a table begins in the module and in [Apart.m], and its bytes.
+export struct Placed { row: u32 at: u32 apart: u32 bytes: u32 }
+
+/// An address in a table: [at] bytes behind the begin of the one in the row [table], and its end at most.
+export struct Place { table: u32 at: u32 }
+
+/// How [gives] takes and gives [place] among its bits. A `null` is 0.
+export positional fn bits_of(place: Place) -> u128 { return ((u128(place.table) + 1) << bits(u64)) | place.at }
+
+/// The address that [is] stands for, or `none` for 0.
+export positional fn place_in(is: u128) -> Place? {
+  let table: u32 = (is >> bits(u64)) - 1 else { return none }
+  return Place(table = table, at = wrap(u32(is)))
+}
+
+example {
+  place_in(0) == none
+  let one = place_in(bits_of(Place(table = 0, at = 0))) else { return false }
+  one.table == 0 and one.at == 0
+  let other = place_in(bits_of(Place(table = 7, at = greatest(u32)))) else { return false }
+  other.table == 7 and other.at == greatest(u32)
+}
+
+/// The room that the open calls of one run may take. It is taken whole when a thread runs its first call, so that no
+/// answer hangs on how far earlier runs had grown it.
+export const most_room: Interpreter.Hold = Interpreter.Hold(words = 1 << 18, bytes = 1 << 22, calls = 1 << 16)
+/// What a trial has instead, whose memory is small ([Polishing.run_in]).
+export const trial_room: Interpreter.Hold = Interpreter.Hold(words = 1 << 9, bytes = 1 << 12, calls = 1 << 6)
+
+// The bytes that an address of a table can go through in a run.
+const most_data: u64 = Interpreter.cells_at - Interpreter.tables_at
+// Where a table can begin, and the least gap between two in [Apart].
+const gap: u64 = 64
 
 /// What came of a call: where its arguments and what it gave lie in [Runner.numbers].
 export struct Answer {
@@ -41,10 +94,17 @@ export struct Answer {
 /// Runs calls for one thread, and keeps what came of each. A walk meets the same call again in its next round, and one
 /// without an answer can have cost as many steps as there may be.
 export struct Runner {
-  patience: u64  /// The steps that one call may take: [Interpreter.patience], or fewer for a trial.
+  patience: u64  /// The steps that one run may take: [Interpreter.patience], or fewer for a trial.
+  most: Interpreter.Hold  /// [most_room] or [trial_room].
+  apart: Apart   /// That of [Found].
+  trace: Traces.Trace  /// Who is told of each run.
+  /// Once it is short, no answer counts, neither one of these nor that there is none.
   room: Supplies.Supply
-  run: Interpreter.Run
+  run: Interpreter.Run    // In the module itself,
+  other: Interpreter.Run  // and in that of [apart].
   is_open: bool
+  is_other_open: bool
+  steps: u64              // What the runs of one call took.
   answers: Lists.List(Answer)
   index: Indexes.Index
   numbers: Lists.List(u128)
@@ -100,7 +160,49 @@ export positional fn finds(
     return
   }
   let marks = to.fits
-  for k in 0..length(marks) { marks[k] = not marks[k] }
+  // Of more tables than that, some would lie where a run has something else.
+  let has_place = m.data.count <= most_data
+  for k in 0..length(marks) { marks[k] = has_place and not marks[k] }
+  let has_address = any(for k in 0..count {
+    (to.fits[k] else false) and gives_address(&m, m.functions.get(k) else Pir.Function())
+  })
+  if has_address { lays_apart(&room, &m, &to.apart) }
+}
+
+positional fn gives_address(m: &Pir.Module, f: Pir.Function) -> bool {
+  return any(for one in (f.gives.view(m.outcomes.used()) else []) { one.type.kind == .ptr })
+}
+
+// Makes [to] of the tables of [m]. Without a place, where they and their gaps are too many, no address is found.
+positional fn lays_apart(room: &Supplies.Supply, m: &Pir.Module, to: &Apart) {
+  let places: &[Placed] = room.zeros(m.tables.count)
+  var all: u64 = 0
+  for k in 0..length(places) {
+    let table = m.tables.get(k) else { return }
+    let bytes: u32 = Pir.table_bytes(of = table) else { return }
+    places[k] = Placed(row = wrap(u32(k)), at = table.at, apart = 0, bytes = bytes)
+    all = sat(all + bytes + 2 * gap)
+  }
+  if all > most_data { return }
+  room.sort(items = places, less = (a, b) { a.at > b.at })
+  to.m = m
+  to.m.tables = Lists.List(memory = [])
+  to.m.data = Lists.List(memory = [])
+  room.push_all(&to.m.tables, m.tables.used())
+  room.reserve(&to.m.data, all)
+  let tables = to.m.tables.used()
+  for k in 0..length(places) {
+    let one = &places[k]
+    one.apart = to.m.data.count
+    if let table = &tables[one.row] { table.at = one.apart }
+    room.push_all(
+      &to.m.data,
+      Spans.view(span = Spans.Span(at = one.at, count = one.bytes), items = m.data.used()) else [],
+    )
+    // At least [gap] bytes, so that the end of a table is none of the next one, which begins at a multiple of it.
+    room.extend_zeroed(&to.m.data, (u64(to.m.data.count) / gap + 2) * gap)
+  }
+  to.places = places
 }
 
 // Whether what [step] of [body] gives or does hangs on more than numbers and tables, or a run of it would say something
@@ -134,10 +236,15 @@ positional fn hangs_on_more(body: &Pir.Body, step: Pir.Step, callees: [Scouting.
 }
 
 /// What the function in the row [function] of [m] gives for [takes], the bits of its arguments, one number for each
-/// lane, or `none` if a run does not say. An address is one of [Interpreter.tables_at]. It is for a function that
-/// [finds] says fits. All calls of one [k] ask for the same [m], and [k] has memory in [Runner.room].
+/// lane, or `none` if no run says, or if [Runner.room] is short. An address stands as [bits_of] has it, both ways. It
+/// is for a function that [finds] says fits. All calls of one [k] ask for the same [m], and [k] has memory in
+/// [Runner.room].
 export positional fn gives(k: &Runner, m: &Pir.Module, function: u32, takes: [u128]) -> [u128]? {
-  let next: u32 in 0..=Indexes.most = k.answers.count else { return none }
+  if k.room.short { return none }
+  let next: u32 in 0..=Indexes.most = k.answers.count else {
+    k.room.mark_short()
+    return none
+  }
   let answers = k.answers.used()
   let numbers = k.numbers.used()
   let at = Growable.find_or_insert(
@@ -146,16 +253,25 @@ export positional fn gives(k: &Runner, m: &Pir.Module, function: u32, takes: [u1
     number = next,
     same = (n) { is_of(answers, numbers, n, function, takes) },
     from = &k.room.from,
-  ) else { return none }
+  ) else {
+    k.room.mark_short()
+    return none
+  }
   if at == next {
     let made = stack(Answer(function = function))
     made.takes = k.room.put_all(&k.numbers, takes)
-    if runs(&k, &m, function, takes) {
-      made.gives = k.room.put_all(&k.numbers, k.run.handed())
-      made.is_there = not k.room.short
+    let begun = Traces.begin(k.trace)
+    k.steps = 0
+    if let found = answer(&k, &m, function, takes) {
+      made.gives = found
+      made.is_there = true
     }
+    let name = Pir.text(of = &m, symbol = (m.functions.get(function) else Pir.Function()).name)
+    let stage = if made.is_there then Traces.Stage.call else Traces.Stage.given_up
+    Traces.end(k.trace, begun, Traces.Piece(stage = stage, name = name, amount = k.steps))
     k.room.push(&k.answers, made)
   }
+  if k.room.short { return none }
   let found = k.answers.get(at) else { return none }
   return if found.is_there then found.gives.view(k.numbers.used()) else none
 }
@@ -172,22 +288,132 @@ positional fn is_of(answers: [Answer], numbers: [u128], n: u32, function: u32, t
   return one.function == function and (one.takes.view(numbers) else []) == takes
 }
 
-// Runs the call, and returns whether it came to its end. [Runner.run] hands over what it gave then.
-positional fn runs(k: &Runner, m: &Pir.Module, function: u32, takes: [u128]) -> bool {
+// Runs the call, and again in [Runner.apart] if it gives an address. Returns where in [Runner.numbers] its results lie,
+// and adds the steps of both runs to [Runner.steps].
+positional fn answer(k: &Runner, m: &Pir.Module, function: u32, takes: [u128]) -> Spans.Span? {
+  let f = m.functions.get(function) else { return none }
   if not k.is_open {
-    k.run.module = m
-    k.run.same_everywhere = true
-    if not Interpreter.open(r = &k.run, from = &k.room.from) { return false }
-    k.is_open = true
+    k.is_open = opens(&k.run, m, k.most, &k.room)
+    if not k.is_open { return none }
   }
-  let to = k.run.arguments(u32(min(length(takes), greatest(u32))), &k.room.from) else { return false }
-  for nth in 0..length(to) { to[nth] = takes[nth] else 0 }
-  k.run.left = k.patience
-  var stop = k.run.enter(function, &k.room.from)
-  if stop == .none { stop = k.run.go(&k.room.from) }
+  let is_done = runs(&k.run, f, function, takes, k.patience, &k.room)
+  k.steps = sat(k.patience - k.run.left)
+  if not is_done { return none }
+  let gives = k.room.put_all(&k.numbers, k.run.handed())
+  let own = &k.numbers.used()[gives.at..gives.end()] else { return none }
+  // A `null` is one wherever the tables lie.
+  let has_place = gives_address(&m, f) and any(for nth in 0..length(own) { own[nth] != 0 and is_address(&m, f, nth) })
+  if not has_place { return gives }
+  if length(k.apart.places) == 0 { return none }
+  if not k.is_other_open {
+    k.is_other_open = opens(&k.other, k.apart.m, k.most, &k.room)
+    if not k.is_other_open { return none }
+  }
+  let is_again = runs(&k.other, f, function, takes, k.patience, &k.room)
+  k.steps = sat(k.steps + sat(k.patience - k.other.left))
+  if not is_again { return none }
+  let other = k.other.handed()
+  if length(other) != length(own) { return none }
+  for nth in 0..length(own) {
+    if own[nth] == 0 or not is_address(&m, f, nth) { continue }
+    let place = table_of(k.apart.places, own[nth], other[nth]) else { return none }
+    own[nth] = bits_of(place)
+  }
+  return gives
+}
+
+// Whether the lane [nth] of what [f] gives is an address.
+positional fn is_address(m: &Pir.Module, f: Pir.Function, nth: u64) -> bool {
+  var at: u64 = 0
+  for one in (f.gives.view(m.outcomes.used()) else []) {
+    at = sat(at + max(one.type.lanes, 1))
+    if nth < at { return one.type.kind == .ptr }
+  }
+  return false
+}
+
+// Where the address lies that is [is] in a run of the module and [other] in one of [Apart.m], or `none` if that is in
+// no table: in a buffer that is gone, or past an end.
+positional fn table_of(places: [Placed], is: u128, other: u128) -> Place? {
+  let at: u64 = is - Interpreter.tables_at else { return none }
+  let apart: u64 = other - Interpreter.tables_at else { return none }
+  let behind = Views.partition_point(items = places, before = (it) { it.apart <= apart })
+  let one = places[behind - 1] else { return none }
+  let into: u32 = apart - one.apart else { return none }
+  if into > one.bytes or u64(one.at) + into != at { return none }
+  return Place(table = one.row, at = into)
+}
+
+// Two tables of 8 bytes that touch. What ends the first one is the begin of the second in the module, and no end of it
+// in the other order. An address 8 bytes in front of the second is none of the first one.
+example {
+  let places = stack([Placed(row = 1, at = 8, apart = 0, bytes = 8), Placed(row = 0, at = 0, apart = 128, bytes = 8)])
+  let base: u128 = Interpreter.tables_at
+  let ends = table_of(places, base + 8, base + 136) else { return false }
+  ends.table == 0 and ends.at == 8
+  let begins = table_of(places, base + 8, base) else { return false }
+  begins.table == 1 and begins.at == 0
+  // One that lies in no table, in front of all of them or in the gap.
+  table_of(places, base, base - 8) == none
+  table_of(places, base + 9, base + 137) == none
+  // What goes back from the second table into the first lies in front of all tables in the other order, and what goes
+  // on from the first into the second behind all of them.
+  table_of(places, base + 4, base - 4) == none
+  table_of(places, base + 12, base + 140) == none
+  // Places in two tables are no place.
+  table_of(places, base + 12, base + 132) == none
+  table_of(places, 64, base) == none
+}
+
+// Has [r] be ready for calls in [m] with the room [most].
+positional fn opens(r: &Interpreter.Run, m: Pir.Module, most: Interpreter.Hold, room: &Supplies.Supply) -> bool {
+  r.module = m
+  r.same_everywhere = true
+  // The module was verified, so only memory can be missing.
+  let is_open = Interpreter.open(r = &r, from = &room.from) and r.hold(most, &room.from)
+  if not is_open { room.mark_short() }
+  return is_open
+}
+
+// Runs the call, and returns whether it came to its end. [Interpreter.handed] has what it gave then.
+positional fn runs(
+  r: &Interpreter.Run,
+  f: Pir.Function,
+  function: u32,
+  takes: [u128],
+  patience: u64,
+  room: &Supplies.Supply,
+) -> bool {
+  r.left = patience
+  let to = r.arguments(u32(min(length(takes), greatest(u32))), &room.from) else {
+    room.mark_short()
+    return false
+  }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &r.module, function = f, to = &body) { return false }
+  let params = (body.regions[0] else Pir.Region()).params
+  var at: u32 = 0
+  for v in params.at..params.end() {
+    let type = (body.values[v] else Pir.Value()).type
+    for _ in 0..type.lanes {
+      let bits = takes[at] else { return false }
+      to[at] = if type.kind == .ptr then address_of(&r, bits) else bits else { return false }
+      at = sat(at + 1)
+    }
+  }
+  if at != length(takes) { return false }
+  var stop = r.enter(function, &room.from)
+  if stop == .none { stop = r.go(&room.from) }
+  if stop == .full { room.mark_short() }
   // A run that broke off leaves calls open.
-  if stop != .done { k.run.unwind(0) }
+  if stop != .done { r.unwind(0) }
   return stop == .done
+}
+
+// What the address [bits] of [bits_of] is in the run [r].
+positional fn address_of(r: &Interpreter.Run, bits: u128) -> u128 {
+  let place = place_in(bits) else { return 0 }
+  return Interpreter.tables_at + (r.module.tables.get(place.table) else Pir.Table()).at + place.at
 }
 
 // ---- Trials of what fits. What is worked out is tried in `KnownTrials`.

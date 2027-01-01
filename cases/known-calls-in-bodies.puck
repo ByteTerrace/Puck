@@ -1,6 +1,8 @@
 // A call whose arguments are all known is worked out where it stands, as a constant of the module is. What takes more
 // steps than a value may, what asks a clock and what is `discrete` stays and runs, and nothing is said of it.
 // puckc check --passes
+// puckc check --passes --trace out/own/trace.json prints "  call: "
+// puckc ask KnownCallsInBodies.long --steps --trace out/own/trace.json prints "  call given up: 1, 41943"
 // puckc ask KnownCallsInBodies.tenth --steps prints "const u64 1"
 // puckc ask KnownCallsInBodies.tenth --steps lacks "load"
 // puckc ask KnownCallsInBodies.tenth --steps lacks "call"
