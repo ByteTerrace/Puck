@@ -875,6 +875,13 @@ async function start() {
     // The page is by night only, and so is the editor in it.
     editor.style.cssText = `display:block;height:100%;color-scheme:${getComputedStyle(document.body).colorScheme || 'dark'}`;
     document.getElementById('editor').append(editor);
+    // Let the browser distinguish a backdrop click from a drag that starts inside.
+    // The palette's existing cancel handler also handles Escape. Keep form dialogs modal.
+    editor.shadowRoot.addEventListener('beforetoggle', event => {
+      if (event.newState === 'open' && event.target.matches('dialog.palette')) {
+        event.target.setAttribute('closedby', 'any');
+      }
+    }, true);
     const on = (name, does) => editor.addEventListener(name, event => { event.stopPropagation(); does(event.detail); });
 
     // The files that the editor has, each with the bytes that it knows. It works with line feeds alone, so a file that has
