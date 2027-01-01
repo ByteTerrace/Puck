@@ -38,7 +38,7 @@ export struct Rule {
   is_macro: bool = false
 }
 
-/// Git passes over a line of `gitattributes` with so many bytes, and over a file with more than so many.
+/// Git passes over a line of `gitattributes` with so many bytes, and over a file with so many.
 export const most_line: u64 = 2048
 export const most_text: u64 = 100 << 20
 
@@ -66,16 +66,30 @@ export positional fn open(r: &Rules, from: &Memory.Source) {
   r.room.open(&from)
 }
 
-/// Adds the rules in [text], a file in [folder], which ends with a `/` or is empty. The texts have to stay.
+/// Adds the rules in [text], a file in [folder], which ends with a `/` or is empty. The texts have to stay. A
+/// `.gitattributes` that does not come from the disk goes to [add_stored].
 export positional fn add(r: &Rules, text: [u8], folder: [u8], says: Says) {
-  if says == .treats and length(text) > most_text { return }
+  if says == .treats and length(text) >= most_text { return }
   let lines = stack(Texts.Cursor(rest = text))
   let _ = lines.consume_prefix("\u{FEFF}")
   while lines.rest != "" bound Views.most {
     var line = lines.read_part('\n')
-    if Texts.ends_with(text = line, end = "\r") { line = line[0..sat(length(line) - 1)] }
+    // The CR of a last line without an end counts among the bytes of a treatment.
+    let is_whole = lines.rest != "" or says == .ignores or Texts.ends_with(text = text, end = "\n")
+    if is_whole and Texts.ends_with(text = line, end = "\r") { line = line[0..sat(length(line) - 1)] }
+    // For Git a line ends where a NUL stands.
+    line = line[0..Texts.end_of_part(line, '\0')]
     if says == .ignores { r.add_ignored(line, folder) } else { r.add_treated(line, folder) }
   }
+}
+
+/// Adds the rules in [text], a file `.gitattributes` of the index or of a commit in [folder]. Git reads such a one in
+/// another way than one on the disk: a NUL ends all of it, a mark of UTF-8 at its front belongs to the first name, and
+/// the CR at the end of a line counts among its bytes.
+export positional fn add_stored(r: &Rules, text: [u8], folder: [u8]) {
+  if length(text) >= most_text { return }
+  let lines = stack(Texts.Cursor(rest = text[0..Texts.end_of_part(text, '\0')]))
+  while lines.rest != "" bound Views.most { r.add_treated(lines.read_part('\n'), folder) }
 }
 
 positional fn has_meaning(pattern: [u8]) -> bool { return any(for c in pattern { any(for it in "*?[\\" { it == c }) }) }
@@ -113,10 +127,8 @@ positional fn push(r: &Rules, rule: &Rule, pattern: [u8]) {
 }
 
 positional fn add_treated(r: &Rules, line: [u8], folder: [u8]) {
-  // A line ends for Git where a NUL stands.
-  let whole = line[0..Texts.end_of_part(line, '\0')]
-  if length(whole) >= most_line { return }
-  let own = stack(Texts.Cursor(rest = Texts.trimmed(whole)))
+  if length(line) >= most_line { return }
+  let own = stack(Texts.Cursor(rest = Texts.trimmed(line)))
   if own.rest == "" or Texts.starts_with(text = own.rest, front = "#") { return }
   var pattern: [u8] = ""
   // A name with spaces stands in quotes. Without an end they belong to the name.
@@ -464,4 +476,30 @@ example {
   r.treatment_of("a").text == .on
   r.add("a eol=lf\0 -text\nc text", "", .treats)
   r.treatment_of("a").ends == .lf and r.treatment_of("a").text == .on and r.treatment_of("c").text == .on
+}
+
+// So does one of names to ignore.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Rules)
+  r.open(&arena.source)
+  r.add("a\0x\n\0c\nd  \0\nb", "", .ignores)
+  r.is_ignored("a", false) and r.is_ignored("d", false) and r.is_ignored("b", false) and not r.is_ignored("c", false)
+}
+
+// One that is stored ends at its first NUL, its mark of UTF-8 is a part of the name, and a CR makes a line longer.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let r = stack(Rules)
+  r.open(&arena.source)
+  let full = r.room.joined(stack([long[0..most_line - 1], "\r\n"]))
+  r.add_stored(full, "")
+  r.rules.count == 0
+  r.add(full, "", .treats)
+  r.rules.count == 1
+  r.add_stored("\u{FEFF}b text\nc -text\r\nd text\0\ne text\n", "")
+  r.treatment_of("b").text == .unsaid and r.treatment_of("c").text == .off
+  r.treatment_of("d").text == .on and r.treatment_of("e").text == .unsaid
 }
