@@ -112,6 +112,17 @@ puckc page --out out/page
 node tests/pagevisits/edits.mjs out/page
 ```
 
+[`exports.mjs`](exports.mjs) exports a world from the [website](../../src/site/README.md) for Windows, Linux and UEFI as
+its workshop does, under node: the compiler of the site packages it, and the checks of the workshop read what came. Each
+check has to refuse a build that lacks or changes what it looks at. The files have to be those that `puckc package`
+makes, but for the entries of the worlds, whose seed is chance. It starts no game. The third word names another world than
+`stroll`, and the fourth a folder that gets the ZIPs. The `puckc` has to be of the same sources as the site.
+
+```
+out/sitemaker --out out/site
+node tests/pagevisits/exports.mjs out/site <path of puckc> [<world> [<folder>]]
+```
+
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
 
 [`doom.mjs`](doom.mjs) plays [Doom](../../src/temp/pc/000/README.md) in a page and has the page's compiler rebuild it
