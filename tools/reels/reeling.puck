@@ -556,7 +556,21 @@ positional fn write_events(w: &Work) {
 
 const hold_time: i64 in 0..=longest = i64(Reels.held) << 16
 
+// Whether a thread whose pieces and waits took [told] of the time [all], and its waits [waits] of that, did more beside
+// its pieces than in them. Many short pieces are work on these all the same, though none of them is longer than what lies
+// between them.
+positional fn did_more_beside(all: i64, told: i64, waits: i64) -> bool { return sat(all - told) > sat(told - waits) }
+
+example {
+  // A hundred files were read, one after the other, with a little between them.
+  not did_more_beside(200, 180, 0)
+  // One short piece, and then something that no piece tells.
+  did_more_beside(200, 20, 0)
+  did_more_beside(200, 120, 110)
+}
+
 // A thread is shown with the longest stretch of each fifth of a second, or as one that waits if it does so for most of it.
+// The first thread is shown with the phase where it [did_more_beside] its pieces.
 positional fn write_holds(w: &Work) {
   let starts = stack([u32; Reels.threads])
   let turns = u32(w.end / hold_time + 1) else { return }
@@ -580,10 +594,9 @@ positional fn write_holds(w: &Work) {
           best = Stretch(begun = 0, ended = long, piece = one.piece)
         }
       }
-      let rest = to - from - told
       if waits > hold_time * 3 / 5 {
         put_hold(&w, .waits, 0, "", 0)
-      } else if best.ended == 0 or (t == 0 and rest > best.ended) {
+      } else if best.ended == 0 or (t == 0 and did_more_beside(to - from, told, waits)) {
         if t == 0 {
           put_hold(&w, .phase, 0, phase_at(&w, min(from + hold_time / 2, w.end)), 0)
         } else {
