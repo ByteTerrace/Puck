@@ -1,0 +1,9 @@
+# Steam Deck picoseconds per isolated call of the baseline Windows code.
+# Run puckc prices from the checkout. A rise over 1% in either known time fails by default.
+# Function, workload (* unnamed, - standalone), usual ps, longest ps (? unknown), evidence, source.
+# counted uses the known bounds. guess uses estimated turns. elements assumes 100 elements.
+# A standalone tick has no sampled world inputs. Its price is for one call, without the scheduler.
+Sequences.halton * 45942 108913 counted src/std/procedural/sequences.puck
+Weights.pick * 4000 4000 counted src/std/procedural/weights.puck
+Boats.tick - 869828 869828 counted worlds/harbor
+Tide.tick - 8000 8000 counted worlds/harbor

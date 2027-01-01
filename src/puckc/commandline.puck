@@ -901,6 +901,19 @@ export const verb_language: [u8] = "language"
 export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_loops: [u8] = "loops"
+export const verb_prices: [u8] = "prices"
+export const opt_percent: CommandLines.Option = CommandLines.Option(
+  name = "--percent",
+  value = "<share>",
+  kind = .number,
+  high = 100,
+  usual = 1,
+  says = "Allow either price to rise by this many percent at most.",
+)
+export const write_prices: CommandLines.Option = CommandLines.Option(
+  name = "--write-prices",
+  says = "Print fresh rows instead of checking them. No file is changed.",
+)
 export const verb_emulate: [u8] = "emulate"
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -908,7 +921,7 @@ export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
   verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops
+  verb_measure, verb_loops, verb_prices
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1172,6 +1185,18 @@ export positional fn with_command(
       ],
       rules = [wants(opt_disk, opt_netboot), wants(opt_secure, opt_netboot), wants(opt_out, opt_netboot)],
       forwards = true,
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_prices {
+    let command = stack(CommandLines.Command(
+      name = verb_prices,
+      operands = "[<board>]",
+      summary = "Check the usual and longest Steam Deck prices against spec/prices.txt or the named board.",
+      details = "A row has Module.function, workload (* unnamed, - standalone), usual and longest picoseconds, confidence and source path. In a Puck file use // price followed by a row without the path.",
+      most = 1,
+      options = [opt_percent, write_prices],
+      rules = [CommandLines.Rule(option = opt_percent.name, other = write_prices.name, relation = .excludes)],
     ))
     return does(command = command, shared = shared)
   }

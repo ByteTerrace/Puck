@@ -28,6 +28,7 @@ import Moving
 import Os
 import Performing
 import Planmaking
+import PriceBoards
 import Renaming
 import Reviewing
 import Mutating
@@ -128,6 +129,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
     return Measuring.measure(&m, &typed)
   }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
+  if word == "prices" { return PriceBoards.check(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
     if shows { return CodeShowing.show(&m, &typed) }

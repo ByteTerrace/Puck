@@ -378,8 +378,36 @@ export positional fn order_of(m: &Shell.Shell, plain: [u8]) -> Making.Order {
 /// if it has none: what a call of it costs. Says nothing where the program has no code of the function, as where it
 /// leaves a type open.
 export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], function: [u8], to: &Lists.List(u8)) {
+  let _ = read_prices(&m, [], paths, module, function, .listing, "", &to)
+}
+
+export enum Scope: u8 { listing = 0 standalone = 1 workload = 2 }
+
+/// A board row asks for one exact workload, an unnamed one (*) or the function alone (-). The listing asks for every
+/// workload. An uncounted block gives no comparison.
+export positional fn read_prices(
+  m: &Shell.Shell,
+  library: [Assembling.Source],
+  paths: [Shell.Path],
+  module: [u8],
+  function: [u8],
+  which: Scope,
+  named: [u8],
+  to: &Lists.List(u8),
+) -> Price? {
   let sources = stack(Lists.List(Assembling.Source))
-  if not Assembling.gather(&m, paths, &sources) { return }
+  // The board and the reference read the library once. Keep the same order as Assembling.gather:
+  // the requested file first, followed by all other library files in order.
+  let path = if length(paths) == 1 and length(library) > 0 then m.whole(paths[0].text) else ""
+  if let found = first(for one in library where one.path == path { one }) {
+    var own = found
+    own.is_asked = true
+    m.room.push(&sources, own)
+    for one in library { if one.path != path { m.room.push(&sources, one) } }
+  } else if not Assembling.gather(&m, paths, &sources) {
+    return none
+  }
+  var answer: Price? = none
   let n = stack(Narrowing.Narrowed)
   Narrowing.open(&m, &n, sources.used(), true)
   let h = stack(Making.Making)
@@ -388,11 +416,34 @@ export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], fu
     let order = order_of(&m, m.room.joined([module, ".", function]))
     if Making.steps(&h, order) and Making.lines_hold(&h, order.crew) {
       Making.share_steps(&h)
-      said_of(&m, &h, module, function, &to)
+      if which != .listing {
+        let tests = stack(Lists.List(Modules.Test))
+        let units = stack(Lists.List(u32))
+        blocks(&m, &h, module, function, &units, &tests)
+        let plain = m.room.joined([module, ".", function])
+        let _ = Making.begin_way(&h, false)
+        if which == .standalone {
+          answer = one_line(&m, &h, order, plain, function, nowhere, none, &to)
+        } else {
+          for nth in 0..tests.count {
+            let test = tests.get(nth) else { break }
+            let k = units.get(nth) else { break }
+            let tag = block_name(&h, k, test)
+            if named == (if tag == "" then "*" else tag) {
+              answer = one_line(&m, &h, order, plain, function, k, test, &to)
+              break
+            }
+          }
+        }
+        Making.end_way(&h)
+      } else {
+        said_of(&m, &h, module, function, &to)
+      }
     }
     Making.close(&h)
   }
   Narrowing.close(&m, &n)
+  return answer
 }
 
 /// Does [said] for the program of [h], whose steps are shared ([Making.share_steps]) and made by an [order_of] that
@@ -406,7 +457,7 @@ export positional fn said_of(m: &Shell.Shell, h: &Making.Making, module: [u8], f
   for nth in 0..min(max(tests.count, 1), 64) {
     let line = stack(Lists.List(u8))
     let _ = Making.begin_way(&h, false)
-    one_line(&m, &h, order, plain, function, units.get(nth) else nowhere, tests.get(nth), &line)
+    let _ = one_line(&m, &h, order, plain, function, units.get(nth) else nowhere, tests.get(nth), &line)
     Making.end_way(&h)
     if line.count == 0 { return }
     m.room.push_all(&to, line.used())
@@ -423,12 +474,12 @@ positional fn one_line(
   k: u32,
   test: Modules.Test?,
   to: &Lists.List(u8),
-) {
+) -> Price? {
   // The functions of a module that was asked for can lack its name in front.
   var name = if Pir.find(of = &h.steps, name = plain) != none then plain else function
   // The cases name what lies in [h], so they lie in memory that goes before it does.
   let arena = stack(Arenas.Arena)
-  if not arena.open(by = &m.system, first = first_bytes) { return }
+  if not arena.open(by = &m.system, first = first_bytes) { return none }
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let drawn = stack(Drawn)
@@ -442,7 +493,7 @@ positional fn one_line(
   }
   if Pir.find(of = &h.steps, name = name) == none {
     arena.close()
-    return
+    return none
   }
   // [h] keeps these names, so they are copies that stay as long as [m].
   let kept = stack(Lists.List([u8]))
@@ -454,7 +505,7 @@ positional fn one_line(
   if has_block { for one in drawn.cases.functions.used() { m.room.push(&kept, m.room.copy(one)) } }
   if not Making.polish_call(&h, kept.used(), order.crew, if isolated then drawn.cases.literals else []) {
     arena.close()
-    return
+    return none
   }
   var why = drawn.why
   if has_block and why == "" {
@@ -471,7 +522,7 @@ positional fn one_line(
       else "module begins\n"
   if not Making.append(&h, entry, kept.used()) or not Making.program(&h, order, &image) {
     arena.close()
-    return
+    return none
   }
   let made = price(&m, &h, name, Cores.low)
   m.room.push_all(&to, words(&r, made))
@@ -485,4 +536,5 @@ positional fn one_line(
   }
   m.room.push(&to, '\n')
   arena.close()
+  return if why == "" then made else none
 }
