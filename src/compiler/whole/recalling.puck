@@ -143,7 +143,13 @@ export positional fn stamp(
 // Puts behind [to] the texts of the functions [ran], with their bodies, in an order that hangs on them alone: a constant
 // took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
 // of its whole module goes in, which it was made from. Returns `false` where a text is not there.
-positional fn put_ran(c: &Writing.Writer, room: &Supplies.Supply, to: &Lists.List(u8), ran: [Ran], texts: [Text]) -> bool {
+positional fn put_ran(
+  c: &Writing.Writer,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  ran: [Ran],
+  texts: [Text],
+) -> bool {
   let digests = stack(Lists.List([u8]))
   for one in ran {
     let text = texts[one.home] else Text()
