@@ -1468,7 +1468,16 @@ positional fn meet(
     let b = p.bare(to[k] else 0)
     if a != b { open += 1 }
   }
-  let is_little = is_empty and not is_foreseen and open <= 2 and work_since(&w, start) <= 2
+  // One word needs only one conditional move. Allow five cheap steps to avoid a data-dependent jump.
+  // Two choices may make each turn wait for both results of the last one, so keep their smaller allowance.
+  let only = p.type(p.bare(from[0] else 0))
+  let one_word = open == 1
+      and length(from) == 1
+      and only.lanes == 1
+      and only.kind.is_integer()
+      and only.kind.bytes() <= 8
+  let allowance: u32 = if one_word then 5 else 2
+  let is_little = is_empty and not is_foreseen and open <= 2 and work_since(&w, start) <= allowance
   for k in 0..length(made) {
     let a = p.stand(from[k] else 0)
     let b = p.stand(to[k] else 0)
