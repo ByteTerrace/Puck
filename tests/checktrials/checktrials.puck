@@ -1470,6 +1470,10 @@ positional fn try_uses(r: &Run) {
   let entry = edited(&r, apart, "mixed(n = if start == null then 1 else 2)", "if start == address(mixed) then 1 else 2")
   write(&r, file, entry)
   says(&r, "an address reaches a function", words, true, "0 unreached")
+  write(&r, "detached/main.puck", "module Main\nentry(start: ptr) -> u32 { return 0 }\n")
+  write(&r, "detached/program.puck", "program App { entry Main }\n")
+  let detached = stack(["check", "--unreached", path(&r, "detached")])
+  says(&r, "a program file stays with the name book until it closes", detached, true, "0 unreached")
   let forms = edited(&r, entry, "then 1 else 2", "then if pick(n = 0unit64) == 0 then 1 else 0 else 2")
   write(
     &r,
