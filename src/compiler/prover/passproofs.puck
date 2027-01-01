@@ -113,12 +113,38 @@ positional fn ordered(c: &Circuits.Circuit, f: &Frame, a: u32, b: u32, less: i64
   return Circuits.less(&c, second, sum, true) ^ 1
 }
 
+// A local argument carries the number of its byte view. Prove the extent promised
+// to the callee for each buffer the caller can select, including a slice of another.
+positional fn local_argument(w: &Walk, p: Pir.Param, args: [Spans.Span], id: Spans.Span, path: u32) -> bool {
+  if p.holds == 0 { return true }
+  let c = &w.proof.c
+  let times = if p.times == nowhere then Circuits.number(&c, 1, 64) else args[p.times] else { return false }
+  if times.count != 64 { return fail(&w, "view length type") }
+  var fits = no
+  for k in 0..w.buffers.count {
+    let bytes = w.buffers.get(k) else { return false }
+    let here = Circuits.same(&c, id, Circuits.number(&c, k, id.count))
+    if here == no { continue }
+    let limit = Circuits.number(&c, length(bytes) / p.holds, times.count)
+    let enough = Circuits.less(&c, limit, times, false) ^ 1
+    fits = Circuits.either(&c, fits, Circuits.both(&c, here, enough))
+  }
+  require(&w, path, fits)
+  return true
+}
+
 positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> bool {
   let c = &w.proof.c
   if length(args) != length(f.body.params) { return fail(&w, "different parameters") }
   for k in 0..length(args) {
     let value = f.body.values[k] else { return false }
-    if value.type.lanes != 1 or value.type.kind.width() != args[k].count { return fail(&w, "parameter type") }
+    if value.type.lanes != 1 { return fail(&w, "vector argument") }
+    if value.type.kind == .ptr and args[k].count == local_bits {
+      let p = f.body.params[k] else { return false }
+      if not local_argument(&w, p, args, args[k], path) { return false }
+    } else if value.type.kind.width() != args[k].count {
+      return fail(&w, "parameter type")
+    }
     f.words[k] = args[k] else { return false }
   }
   for k in 0..length(args) {

@@ -860,7 +860,8 @@ without its property.
 Each comparison has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
 1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
 truth values, direct calls, branches and local buffers with constant byte offsets. Overlapping slices
-of a buffer share the same bytes, including stores through either view.
+of a buffer share the same bytes, including stores through either view. Passing one to a function
+checks its promised byte count, multiplied by the view length when the contract says so.
 Loops within the step budget run turn by turn. For larger declared bounds or no declared bound, the walks
 must agree on entry and on one arbitrary turn including the decision to continue. They share an arbitrary
 exit state. This proves agreement by induction even for a loop that never returns. A difference on a state
