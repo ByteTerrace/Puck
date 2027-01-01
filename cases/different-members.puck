@@ -1,0 +1,18 @@
+module DifferentMembers
+struct Shelf { count: u32 in 0..=8 }
+struct Mesh { rules: u32 first: u32 in 0..8 }
+state { meshes: [Mesh; 2] }
+fn place_first(s: &State, shelf: &Shelf, n: u32 in 0..2) {
+  if shelf.count >= 8 { return }
+  s.meshes[n].rules = 1
+  s.meshes[n].first = shelf.count
+}
+fn after_small_write(a: &Shelf, b: &Shelf, n: u32 in 0..8) -> u32 in 0..8 {
+  if a.count >= 8 { return 0 }
+  b.count = n
+  return a.count
+}
+example {
+  let shelf = stack(Shelf)
+  after_small_write(a = &shelf, b = &shelf, n = 7) == 7
+}

@@ -1,0 +1,262 @@
+/// A machine of 1985 that plays cartridges: what a world or a program that wants one calls. [insert] switches a [Deck]
+/// on with the bytes of a cartridge file, [press] says what the players hold, [run_tick] has it go on, and then
+/// [Deck.picture] has what is seen and [hear] what was heard.
+///
+/// A deck holds no address of anything, and the file is given anew with each call. So a copy of a deck is a save of the
+/// whole machine in the midst of whatever it did, and goes on from there. The part of it that a battery kept in the
+/// cartridge is [kept].
+module Decks
+import DeckBoards
+import DeckCartridges
+import DeckLines
+import DeckMachines
+import DeckPictures
+import DeckRunners
+import DeckTones
+
+/// The size of a picture.
+export const wide: u32 = 256
+export const tall: u32 = DeckPictures.tall
+/// Room for the memory of any board that the machine has: 32 KiB that a battery can keep, and 256 KiB of patterns.
+export const memory_most: u32 = 32768 + (1 << 18)
+/// The most that a battery keeps of both.
+export const kept_most: u32 = 32768 + DeckCartridges.drawn_kept_most
+/// Every world rate divides this many ticks per second.
+export const fastest: u32 = 50400
+
+export struct Deck {
+  is_on: bool = false          /// whether a cartridge is in it
+  cartridge: DeckCartridges.Cartridge
+  machine: DeckMachines.Machine
+  memory: [u8; memory_most]    /// the memory of the cartridge
+  /// The last whole picture, from the upper left to the lower right. Each point is a number for [DeckColors.colors].
+  picture: [u16; DeckPictures.pixels]
+  drawing: [u16; DeckPictures.pixels]   // The next one can be half drawn when the world shows this one.
+  clock: Clock
+  resets: bool = false
+  tones: DeckTones.Tones
+}
+
+/// Puts the cartridge file [image] in and switches the machine on. All that was in the deck before is lost. Returns why
+/// it does not take that file, or `none`. [power] chooses how the clocks align and what fills work memory.
+export positional fn insert(deck: &Deck, image: [u8], power: DeckMachines.PowerOn) -> DeckCartridges.Refusal? {
+  let hears = deck.tones.is_on
+  deck = Deck()
+  if let why = DeckCartridges.read(image, &deck.cartridge) { return why }
+  let memory = memory_in(&deck) else { return .memory }
+  deck.machine.begin(deck.cartridge, DeckBoards.Chips(image = image, memory = memory), power)
+  deck.tones.is_on = hears
+  deck.is_on = true
+  return none
+}
+
+positional fn memory_in(deck: &Deck) -> &[u8]? {
+  return &deck.memory[0..DeckCartridges.memory_of(cartridge = deck.cartridge)] else none
+}
+
+// The count advances at dot one of blanking. A short picture can put us one dot farther, still in blanking.
+positional fn until_picture(p: DeckPictures.Picture) -> u32 {
+  return 4 * DeckLines.dots_to(p, DeckPictures.blank_line, 1)
+}
+
+/// Goes on by [ticks] of the clock, of which 236,250,000 are eleven seconds. The [image] is the file that [insert] had.
+export positional fn run(deck: &Deck, image: [u8], ticks: u32) {
+  if not deck.is_on { return }
+  let memory = memory_in(&deck) else { return }
+  let chips = DeckBoards.Chips(image = image, memory = memory)
+  var left = ticks
+  while left != 0 bound greatest(u32) {
+    let before = deck.machine.picture.count
+    var part = min(left, until_picture(deck.machine.picture))
+    if deck.resets {
+      let past = u32(deck.machine.now % DeckMachines.cycle_ticks)
+      part = min(part, u32(DeckMachines.cycle_ticks) - past)
+    }
+    DeckRunners.run(&deck.machine, chips, &deck.drawing, &deck.tones, part)
+    if deck.machine.picture.count != before { deck.picture = deck.drawing }
+    if deck.resets and deck.machine.now % DeckMachines.cycle_ticks == 0 {
+      deck.machine.reset()
+      deck.resets = false
+    }
+    left -= part
+  }
+}
+
+/// Goes on until the next picture is whole. That is a sixtieth of a second and a little less: there are 60.0988 in one.
+export positional fn run_picture(deck: &Deck, image: [u8]) {
+  run(&deck, image, until_picture(deck.machine.picture))
+}
+
+/// The fraction of a clock tick still owed. Its denominator is [DeckMachines.clock_seconds] times the world's rate.
+export struct Clock { rest: u64 in 0..DeckMachines.clock_seconds * fastest = 0 }
+
+/// How many ticks of the machine's clock fall in the next tick of a world at [rate] ticks a second.
+export positional fn ticks_for(clock: &Clock, rate: u32 in 1..=fastest) -> u32 {
+  let parts = DeckMachines.clock_seconds * rate
+  let total = DeckMachines.clock + clock.rest
+  clock.rest = total % parts
+  return u32(total / parts)
+}
+
+// Every prefix, including rates that do not divide the number of clock ticks in eleven seconds.
+example {
+  for rate in stack([1u32, 50, 60, 144, fastest]) {
+    let clock = stack(Clock)
+    var ran: u64 = 0
+    let parts = DeckMachines.clock_seconds * rate
+    for tick in 1..=60 * DeckMachines.clock_seconds {
+      ran = ran + ticks_for(&clock, rate) else { return false }
+      ran == tick * DeckMachines.clock / parts and clock.rest == tick * DeckMachines.clock % parts
+    }
+  }
+}
+
+/// Runs one tick of a world. Give the same [rate] in ticks per second from insertion on.
+export positional fn run_tick(deck: &Deck, image: [u8], rate: u32 in 1..=fastest) {
+  if not deck.is_on { return }
+  let ticks = ticks_for(&deck.clock, rate)
+  run(&deck, image, ticks)
+}
+
+/// Says which buttons the player at [port] holds from now on.
+export positional fn press(deck: &Deck, port: u32 in 0..2, buttons: DeckMachines.Buttons) {
+  deck.machine.press(port, buttons)
+}
+
+/// Presses the button of the console that has the game begin anew. What is in its memory stays.
+export positional fn reset(deck: &Deck) {
+  // Finish the cycle within the next run. Advancing time here would add ticks every time the button was pressed.
+  if deck.machine.now % DeckMachines.cycle_ticks == 0 { deck.machine.reset() } else { deck.resets = true }
+}
+
+/// Turns what was heard since the last call into so many samples as [to] has room for, however long that was. With
+/// `deck.tones.is_on` as it is at first nothing is heard, and that is a little faster.
+export positional fn hear(deck: &Deck, to: &[i16]) { deck.tones.take(deck.machine.now, &to) }
+
+/// The memory that a battery keeps, or nothing. These bytes are what other machines have in a file `.sav`, and to put
+/// some back before the game looks for them is to have its saves again.
+export positional fn kept(deck: &Deck) -> &[u8] {
+  return if deck.is_on then DeckCartridges.kept_of(deck.cartridge, &deck.memory) else []
+}
+
+// A cartridge that counts in the memory of its battery, turns the background green in every picture and plays a tone.
+const program: [u8] = [
+  0xA9, 0x08, 0x8D, 0x01, 0x20,         // the background on
+  0xA9, 0x01, 0x8D, 0x15, 0x40,         // the first pulse on, loud and long
+  0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0xFD, 0x8D, 0x02, 0x40, 0xA9, 0x00, 0x8D, 0x03, 0x40, 0xAD, 0x02, 0x20, 0x10,
+  0xFB,         // waits for the end of the picture
+  0xEE, 0x00, 0x60,                     // counts at $6000
+  0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x2A, 0x8D, 0x07, 0x20, 0xA9, 0x00, 0x8D, 0x06,
+  0x20, 0x8D, 0x06, 0x20, 0x4C, 0x19, 0x80
+]
+const cartridge_bytes: u32 = 16 + 16384 + 8192
+positional fn make(image: &[u8; cartridge_bytes]) {
+  let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 1, 1, 2]
+  for i in 0..length(head) { image[i] = head[i] }
+  for i in 0..length(program) { image[16 + i] = program[i] }
+  image[16 + 0x3FFD] = 0x80
+}
+
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  insert(&deck, image, DeckMachines.PowerOn()) == DeckCartridges.Refusal.signature
+  not deck.is_on and length(kept(&deck)) == 0
+  run_picture(&deck, image)
+  make(&image)
+  deck.tones.is_on = true
+  insert(&deck, image, DeckMachines.PowerOn()) == none
+  for _ in 0..4 { run_picture(&deck, image) }
+  deck.machine.picture.count == 4
+  deck.picture[0] == 0x2A and deck.picture[DeckPictures.pixels - 1] == 0x2A
+  let count = kept(&deck)[0] else 0
+  count >= 2 and count <= 4 and length(kept(&deck)) == 8192
+  let heard = stack([i16; 800])
+  hear(&deck, &heard)
+  any(for x in heard where x > 1000) and any(for x in heard where x < -1000)
+  // A copy goes on from where it was taken, and comes to the same.
+  let copy = stack(Deck)
+  copy = deck
+  run(&deck, image, 100001)
+  run(&copy, image, 100001)
+  copy.machine.now == deck.machine.now and copy.picture == deck.picture and copy.memory == deck.memory
+  // The button for a reset leaves what is in memory.
+  reset(&deck)
+  run_picture(&deck, image)
+  (kept(&deck)[0] else 0) != 0
+}
+
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  make(&image)
+  insert(&deck, image, DeckMachines.PowerOn(phase = 3, fill = 0xA5)) == none
+  deck.machine.phase == 3 and all(for x in deck.machine.ram { x == 0xA5 })
+  length(kept(&deck)) == 8192 and all(for x in kept(&deck) { x == 0 })
+  deck.machine.ram[0] = 42
+  reset(&deck)
+  deck.machine.ram[0] == 42 and deck.machine.ram[1] == 0xA5
+  insert(&deck, image, DeckMachines.PowerOn()) == none
+  deck.machine.phase == 0 and all(for x in deck.machine.ram { x == 0 })
+}
+
+// A full turn of the carry in a world that ticks four times as fast as the one that plays a cartridge.
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  make(&image)
+  deck.tones.is_on = true
+  insert(&deck, image, DeckMachines.PowerOn()) == none
+  let samples = stack([i16; 48000 / 240])
+  for tick in 1..=DeckMachines.clock_seconds {
+    run_tick(&deck, image, 240)
+    deck.machine.now == tick * DeckMachines.clock / (240 * DeckMachines.clock_seconds)
+    hear(&deck, &samples)
+    deck.tones.begun == deck.machine.now / DeckMachines.cycle_ticks
+    any(for x in samples where x != 0)
+  }
+  deck.clock.rest == 0 and deck.machine.picture.count == 2
+}
+
+// At twice the world's rate, the first half must not show through. At half, keep the second picture.
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  make(&image)
+  insert(&deck, image, DeckMachines.PowerOn(phase = 3)) == none
+  deck.machine.picture.palette[0] = 17
+  run_tick(&deck, image, 120)
+  deck.machine.now == DeckMachines.clock / (120 * DeckMachines.clock_seconds)
+  deck.machine.picture.count == 0 and deck.picture[0] == 0
+  deck.drawing[0] == 17
+  reset(&deck)
+  deck.resets
+  run_tick(&deck, image, 120)
+  not deck.resets
+  deck.machine.now == DeckMachines.clock / (60 * DeckMachines.clock_seconds)
+  deck.machine.picture.count == 1 and deck.picture[0] == 17
+  insert(&deck, image, DeckMachines.PowerOn()) == none
+  // Let the write to the palette in the first blanking interval take effect.
+  deck.machine.picture.is_warming = false
+  run_tick(&deck, image, 30)
+  deck.machine.picture.count == 2 and deck.picture[0] == 0x2A
+}
+
+// The half of the patterns that a battery keeps is where the picture unit has the upper one.
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  make(&image)
+  image[5] = 0
+  image[7] = 8
+  image[10] = 0x66
+  image[11] = 0x66
+  insert(&deck, image, DeckMachines.PowerOn()) == none
+  let save = kept(&deck)
+  if length(save) != 8192 { return false }
+  save[4096] = 77
+  save[0] = 55
+  let chips = DeckBoards.Chips(image = image, memory = &deck.memory)
+  deck.machine.board.read_pattern(chips, 0x1000) == 77 and deck.machine.board.read_pattern(chips, 0) == 0
+  deck.machine.board.read(chips, 0x7000, 0) == 55 and deck.machine.board.read(chips, 0x6000, 0) == 0
+}

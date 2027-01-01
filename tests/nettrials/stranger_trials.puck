@@ -1,0 +1,59 @@
+/// Whoever knocks at a door of the stand-ins without the mark of the run is turned down, and moves nothing that a trial
+/// counts, fails or teaches.
+module StrangerTrials
+import Durations
+import Http
+import HttpRequests
+import Jobs
+import Stands
+import TrialRuns
+
+/// The trials of this module.
+export positional fn all(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "whoever is not of the run")
+  let own = &TrialRuns.new_job(&r)[0] else { return }
+  // No mark at all, and that of another run.
+  let bare = &TrialRuns.new_job(&r)[0] else { return }
+  bare.base_of()[0].agent = ""
+  let other = &TrialRuns.new_job(&r)[0] else { return }
+  other.base_of()[0].agent = "puck-trials/00000000000000000000000000000000"
+  // A door that lets one of them in can leave it waiting for an answer, which has to fail here too.
+  bare.limit(Durations.seconds(5))
+  other.limit(Durations.seconds(5))
+
+  let failed = TrialRuns.count(&r, "failed")
+  let asked = TrialRuns.count(&r, "vault asked")
+  let _ = TrialRuns.tell(&r, .vault, "fail?status=503&times=1")
+  knocks(&r, &bare, "a request without a mark", "/json")
+  knocks(&r, &other, "one with the mark of another run", "/json")
+  knocks(&r, &bare, "one that asks for a secret", "/secrets/none?api-version=7.4")
+  knocks(&r, &bare, "one that takes the failure back", "/stand/fail?times=0")
+  knocks(&r, &bare, "one that has its own bytes sent back", "/stand/wire")
+  let is_still = TrialRuns.count(&r, "failed") == failed and TrialRuns.count(&r, "vault asked") == asked
+  TrialRuns.hold(&r, "none of them is counted", is_still, "")
+
+  // The same from one of the run meets the failure that waited for it, and counts.
+  let first = answered(&r, &own, "/secrets/none?api-version=7.4")
+  let is_failed = first == 503 and TrialRuns.count(&r, "failed") == failed + 1
+  TrialRuns.hold(&r, "the failure waits for one of the run", is_failed, own.room.decimal(first))
+  let second = answered(&r, &own, "/secrets/none?api-version=7.4")
+  let is_counted = second == 401 and TrialRuns.count(&r, "vault asked") == asked + 1
+  TrialRuns.hold(&r, "whose question is counted", is_counted, own.room.decimal(second))
+  TrialRuns.end_job(&other)
+  TrialRuns.end_job(&bare)
+  TrialRuns.end_job(&own)
+}
+
+// The status of one try of [j] at [path] of the vault, or 0 without an answer.
+positional fn answered(r: &TrialRuns.Run, j: &Jobs.Job, path: [u8]) -> u32 {
+  let url = j.room.joined([TrialRuns.origin(&r, .vault), path])
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+  let response = stack(HttpRequests.Response)
+  return if HttpRequests.send_once(&j, &request, &response) then response.status else 0
+}
+
+// Holds that [j], which is not of the run, is turned down at [path].
+positional fn knocks(r: &TrialRuns.Run, j: &Jobs.Job, what: [u8], path: [u8]) {
+  let status = answered(&r, &j, path)
+  TrialRuns.hold(&r, what, status == 403, j.room.decimal(status))
+}

@@ -58,21 +58,25 @@ export struct Reserve {
   kind: u32 in 0..Pages.kinds = 0
   /// Whether the addresses of a range are lost when it is given back, so that each has little to spare.
   guarded: bool = false
+  /// Whether every reservation takes memory, so only a block that grows gets much to spare.
+  flat: bool = false
   /// One for each large block, which is all that it has. The closed ones are free. They lie at the start of [small].
   ranges: &[Long]
 }
 
 /// Opens [of] with memory from [by], which has to stay at a fixed address until [close]. Each large block gets a range
-/// of [long] bytes, or more if [range_for] says so. A list that never fills its range never moves again, so choose more
-/// than any usually has, but no more than that times the lists that can be long at once.
+/// of [long] bytes, or more if [range_for] says so. With a guard or on a flat system the hint is ignored. On a flat
+/// system the first range has room for twice [large] or the block itself if longer. A growing list takes [flat_range]
+/// once it no longer fits.
 ///
 /// Returns `false`, and changes nothing, if [of] is open already: [close] it first. Returns `false` too if the system
 /// gives no memory, and the reserve stays closed then.
 export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_bytes) -> bool {
   if of.by != null { return false }
   if not of.small.open(by = &by, first = small_first) { return false }
-  of.guarded = by.guard != null or by.flat
-  of.long = if of.guarded then Pages.step else long
+  of.guarded = by.guard != null
+  of.flat = by.flat
+  of.long = if of.flat then 2 * large else if of.guarded then Pages.step else long
   of.kind = 0
   of.ranges = alloc([Long; most_ranges], &of.small.source) else {
     of.ranges = []
@@ -126,7 +130,8 @@ fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, first: u64) -
     for k in 0..length(ranges) {
       let one = &ranges[k]
       if one.arena.is_open() { continue }
-      let first = range_for(bytes = bytes, long = of.long, guarded = of.guarded)
+      let first = if of.flat then max(bytes, of.long)
+          else range_for(bytes = bytes, long = of.long, guarded = of.guarded)
       if not start(one = address(one.arena), by = of.by, first = first) { break }
       let kind = of.kind
       if kind != 0 { one.arena.count_as(kind) }
@@ -139,6 +144,24 @@ fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, first: u64) -
   return Arenas.take(of = &of.small, bytes = bytes)
 }
 
+// A large allocation may never grow. The first range must not take twice that much memory in a page.
+example {
+  let system = stack(Pages.System)
+  let r = stack(Reserve)
+  r.by = address(system)
+  r.flat = true
+  r.long = 2 * large
+  r.ranges = stack([Long; 1])
+  var asked: u64 = 0
+  for bytes in stack([large, 8 * large]) {
+    let at = allocate(of = &r, bytes = bytes, start = (_, _, first) {
+      asked = first
+      false
+    })
+    at == null and asked == max(bytes, 2 * large)
+  }
+}
+
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A block
 /// in its own range grows and shrinks where it lies as long as it fits there, and zero bytes give the range back, with
 /// the shorter ranges that the block had before. As in [take], the most a block can hold is [Views.most] bytes.
@@ -149,6 +172,31 @@ export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
 }
 
 fn system_widen(one: &Arenas.Arena, bytes: u64) -> bool { return one.widen(bytes) }
+
+// Room for the 48 bytes of the preceding range that [Arenas.widen] puts in front of the block, with alignment.
+const room_for_head: u64 = 64
+
+// All earlier ranges of a growing list stay readable. While the system can give three times the last range,
+// all those before the new one together are smaller than half of it. A jump beyond that takes just the block
+// and header. If the system refuses, [Arenas.resize] tries with the space that the block needs.
+fn flat_range(last: u64 in 0..=Pages.most, bytes: u64 in 0..=Views.most) -> u64 {
+  return max(min(3 * last, most_bytes), bytes + room_for_head)
+}
+
+example {
+  let first = 8 * Pages.step
+  var last: u64 in 0..=Pages.most = first
+  var past: u64 = 0
+  for _ in 0..7 {
+    let bytes = u32(last + 1) else { return false }
+    let next = flat_range(last = last, bytes = bytes)
+    past += last else { return false }
+    next > 2 * past and next == 3 * last
+    last = next else { return false }
+  }
+  flat_range(last = first, bytes = 8 * first) == 8 * first + 64
+  flat_range(last = Pages.most, bytes = Views.most) == u64(Views.most) + 64
+}
 
 fn resized(
   of: &Reserve,
@@ -182,7 +230,8 @@ fn resized(
       let widened = bytes > sat(arena.most - end)
           and grow(
             one = &arena,
-            bytes = max(range_for(bytes = bytes, long = of.long, guarded = of.guarded), bytes + 64),
+            bytes = if of.flat then flat_range(last = arena.most, bytes = bytes)
+                else max(range_for(bytes = bytes, long = of.long, guarded = of.guarded), bytes + room_for_head),
           )
       let to = Arenas.resize(of = &arena, at = at, had = had, bytes = bytes)
       if to != null {

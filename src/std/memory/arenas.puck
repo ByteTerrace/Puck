@@ -14,9 +14,9 @@
 ///
 /// [open] reserves a contiguous range of virtual addresses without committing any pages. Reserve about what the arena
 /// usually needs: the last block grows in place up to the end of the range. An arena that is full goes on in another
-/// range, at least twice as long, and the blocks in the earlier ones stay where they are. So what is reserved follows
-/// from what is in use ([next_range]), and thousands of arenas can be open at once. To reduce system calls, [grow] aims
-/// to add half the committed size, between 64 KiB and 4 MiB. A larger request can commit more in one call.
+/// range, and the blocks in the earlier ones stay where they are. Ranges double ([next_range]) except where reserving
+/// addresses costs memory ([following]). To reduce system calls, [grow] aims to add half the committed size, between 64
+/// KiB and 4 MiB. A larger request can commit more in one call.
 ///
 /// [over] uses a fixed buffer such as a `stack` array and makes no system calls. [root] stores the arena itself at the
 /// start of its first allocation. One pointer then identifies both the arena and its contents, and [close] releases
@@ -176,17 +176,14 @@ fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
 // in further ranges as any arena does.
 const first_guarded: u64 = 1 << 20
 
-// The same where each address that is reserved takes memory ([Pages.System.flat]).
-const first_flat: u64 = 1 << 18
-
 // The bytes of a first range for which [first] were asked.
 fn beginning(by: &Pages.System, first: u64) -> u64 {
   if first > Pages.most { return first }
-  return if by.guard != null then min(first, first_guarded) else if by.flat then min(first, first_flat) else first
+  return if by.guard != null then min(first, first_guarded) else if by.flat then min(first, Pages.step) else first
 }
 
 /// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step], or 1 MiB at most with
-/// [guard] and 256 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Keep [by] at a
+/// [guard] and 64 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Keep [by] at a
 /// fixed address until [close].
 ///
 /// Returns `false`, and changes nothing, if [of] is open already: [close] it first. Returns `false` too if the size is
@@ -602,13 +599,39 @@ workload(before: u64 in 0..=1024, bytes: u64 in 1..=1024) {
   take(of = &arena, bytes = bytes)
 }
 
+// On a flat system every reserved byte costs memory. Double for small blocks up to what a reset keeps.
+// A larger block gets its own size rounded up, and does not set the size of the range behind it.
+fn following(last: u64 in 0..=Pages.most, bytes: u64 in 0..=Pages.most, flat: bool) -> u64 in 0..=Pages.most {
+  if not flat { return next_range(last = last, bytes = bytes) }
+  let wanted = max(min(2 * last, kept), head + bytes)
+  return Pages.whole(bytes = wanted) else Pages.most
+}
+
+// A large block followed by a small one must not leave a range twice the size of the large one nearly empty.
+example {
+  let system = stack(Pages.System)
+  let large = 1u64 << 28
+  beginning(by = &system, first = large) == large
+  following(last = large, bytes = 1, flat = false) == 2 * large
+  system.flat = true
+  beginning(by = &system, first = large) == Pages.step
+  beginning(by = &system, first = Pages.most + 1) > Pages.most
+  following(last = 2 * Pages.step, bytes = 1, flat = true) == 4 * Pages.step
+  let range = following(last = Pages.step, bytes = large, flat = true)
+  range == large + Pages.step
+  following(last = range, bytes = 1, flat = true) == kept
+  following(last = range, bytes = Pages.most, flat = true) == Pages.most
+}
+
 fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
   // Where the range has room, it is the pages that are missing, and another range would have none either.
   if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most { return of.miss() }
   // Near the budget, what is needed may still fit.
-  let wanted = next_range(last = of.most, bytes = bytes)
-  let range = if wanted <= Pages.left(by = &Pages.System(of.by)) then wanted else head + bytes
-  if of.widen(range) {
+  let by = &Pages.System(of.by)
+  let wanted = following(last = of.most, bytes = bytes, flat = by.flat)
+  let range = if wanted <= by.left() then wanted else head + bytes
+  // A flat system can run out of contiguous space long before the address budget.
+  if of.widen(range) or (by.flat and range >= head + bytes + Pages.step and of.widen(head + bytes)) {
     if of.move_mark(head + bytes) { return of.base + head }
     of.go_back()
   }
@@ -721,8 +744,8 @@ workload(bytes: u64 in 1..=2048) {
 /// decommits whole system pages beyond the [kept] bytes above the new mark, also where an earlier reset kept more, and
 /// clears all other discarded bytes. An arena opened with [over] clears the entire discarded region.
 ///
-/// Ranges that begin above the new mark go back to the system. An arena that is emptied keeps the last one instead,
-/// which is the longest: what is filled and emptied in turns then finds room for as much as it once had.
+/// Ranges that begin above the new mark go back to the system. An arena that is emptied keeps the last one instead. On
+/// a system with virtual addresses this is usually the longest. On a flat one it may be shorter.
 export fn reset(of: &Arena, to: u64) ends of since to { of.reset_keeping(to = to, spare = kept) }
 
 // Work of up to 4 KB that nobody needs any more, behind what stays.

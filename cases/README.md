@@ -85,7 +85,8 @@ first one, and so on.
 
 A line such as `// puckc rename Near.closer is_closer` makes that edit in a
 copy of `NAME.puck` in the folder of the run, without these lines. After all of
-them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
+them the copy has to be what `NAME.after.puck` says, and without that file what it was before them. For a
+`check --fix` line the copy is also without what the case says is wrong with it, which `--fix` would keep. `rename`, `move` and
 `change` work, and `edit` with `--edits <file>`. Without that file any command that takes a path last does,
 such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
 the program as it is.
