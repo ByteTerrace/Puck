@@ -1,6 +1,7 @@
 /// A head that turns on something else, with barrels that go up and down: that of a gun turret, a tank or a dish.
 module Heads
 import Frames
+import Poses
 import Singles
 
 // Numbers that the original writes out.
@@ -53,6 +54,22 @@ export positional fn turn(
   h.pitch = (if up.y.at_most(zero) then pitch else pitch.negated()).plus(base)
   return far
 }
+/// The same for barrels that only go up and down. [to] lies straight above or below what is ahead.
+export positional fn tilt(h: &Head, to: Frames.Point, fastest: Singles.Single) -> Singles.Single {
+  let m = stack(Frames.Frame)
+  Frames.set_turn(&m, .x, h.pitch)
+  Frames.turn_by(&m, .y, h.yaw)
+  let now = Frames.moved(m, ahead)
+  let far = Frames.arc_cosine(Frames.dot(now, to)).times(Frames.radian)
+  if not far.above(still) { return far }
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(Frames.cross(now, to).unit(), if fastest.less(far) then fastest else far, &q)
+  let way = Frames.quat_turned(q, now)
+  let pitch = angle_between(ahead, way)
+  h.yaw = zero
+  h.pitch = if way.y.at_most(zero) then pitch else pitch.negated()
+  return far
+}
 /// Whether a head has something left to turn, once [turn] says how far.
 export positional fn is_turning(far: Singles.Single) -> bool { return far.above(still) }
 
@@ -62,6 +79,11 @@ export positional fn look(h: Head, base: Singles.Single, way: Frames.Point) -> F
   Frames.set_turn(&m, .x, h.pitch.plus(base))
   Frames.turn_by(&m, .y, h.yaw)
   return Frames.moved(m, way)
+}
+
+/// How somebody stands once that one's head has turned.
+export positional fn looking(h: Head, on: Poses.Pose) -> Poses.Pose {
+  return Poses.Pose(at = on.at, ahead = look(h, zero, on.ahead), up = look(h, zero, on.up))
 }
 
 /// What the barrels do when they fire: they go back fast and come forth slowly.

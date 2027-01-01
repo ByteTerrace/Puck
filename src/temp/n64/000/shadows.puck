@@ -1,5 +1,6 @@
 /// Shadows on the ground: nine points that follow it, and how dark they are. The original has this in `craft_shadow.c`.
 module Shadows
+import Cartridges
 import Frames
 import Grounds
 import Lenses
@@ -27,11 +28,19 @@ export struct Shadow without == {
   at: Frames.Point
   spots: [Frames.Point; 9]                    // From [at]. Three rows of three.
   clear: u8                                   // How dark it is drawn.
+  film: u8 = 0                                // Which of the pictures it has,
+  shown_at: u32 = 0xFFFFFFFF                  // and the last tick in which it was drawn.
 }
+/// The pictures that more than one kind of thing has.
+export const small_film: u8 = 10
+export const mark_film: u8 = 12
+
 /// So many shadows ask the ground in one tick.
 export struct Asked { tick: u32 count: u32 }
 
-export positional fn begin(s: &Shadow, wide: Singles.Single, long: Singles.Single) {
+export positional fn begin(s: &Shadow, film: u8, wide: Singles.Single, long: Singles.Single) {
+  s.film = film
+  s.shown_at = 0xFFFFFFFF
   s.aside = zero
   s.ahead = zero
   s.wide = wide
@@ -41,6 +50,37 @@ export positional fn begin(s: &Shadow, wide: Singles.Single, long: Singles.Singl
   s.most = one
   s.wait = 0
   s.shown = 255
+}
+
+/// What the cartridge says of the shadow of a make of thing.
+export struct Cast without == {
+  high: Singles.Single                        // 0 for one that has none.
+  lean: Singles.Single
+  long: Singles.Single
+  wide: Singles.Single
+  ahead: Singles.Single
+  most: Singles.Single
+  film: u8
+}
+/// Reads the one with number [n] of the table that begins at [table].
+export positional fn read_cast(rom: [u8], table: u32, n: u32) -> Cast {
+  let at = wrap(Cartridges.table_at(table) + n * 28)
+  return Cast(
+    high = Cartridges.single_at(rom, at),
+    lean = Cartridges.single_at(rom, wrap(at + 4)),
+    long = Cartridges.single_at(rom, wrap(at + 8)),
+    wide = Cartridges.single_at(rom, wrap(at + 12)),
+    ahead = Cartridges.single_at(rom, wrap(at + 16)),
+    most = Cartridges.single_at(rom, wrap(at + 20)),
+    film = u8(Cartridges.byte_at(rom, wrap(at + 27))),
+  )
+}
+export positional fn begin_cast(s: &Shadow, c: Cast, scale: Singles.Single) {
+  begin(&s, c.film, c.wide.times(scale), c.long.times(scale))
+  s.high = c.high
+  s.ahead = c.ahead.times(scale)
+  s.lean = c.lean
+  s.most = c.most
 }
 
 positional fn height(m: Grounds.Map, x: Singles.Single, z: Singles.Single) -> Singles.Single {
@@ -106,7 +146,9 @@ export positional fn throw(
     at.y = height(m, at.x, at.z)
   }
   if not Lenses.sees_ball(l, at, one).is { return false }
-  return darken(&s, m, on, moves, at, eye, tick, &a, &d)
+  let is = darken(&s, m, on, moves, at, eye, tick, &a, &d)
+  if is { s.shown_at = tick }
+  return is
 }
 
 /// Lays a shadow down that stays from then on, whether the camera sees it or not.

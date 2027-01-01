@@ -1,0 +1,380 @@
+/// Those on foot: soldiers of the empire, who stop to shoot, and pilots, townspeople and guards, who only run about.
+/// Each is a flat picture, and all of a kind run in step. The original has them in `stormtrooper.c`.
+module Soldiers
+import Actors
+import Aims
+import Blasts
+import Cartridges
+import Commons
+import Frames
+import Heads
+import Levels
+import Minds
+import Moves
+import PathFiles
+import Poses
+import Rosters
+import Shadows
+import Singles
+import Stages
+import Strolls
+import Zones
+
+// Numbers that the original writes out.
+const n0_8: Singles.Single = Singles.of("0.8")
+const n5: Singles.Single = Singles.of("5")
+const n4: Singles.Single = Singles.of("4")
+const n3: Singles.Single = Singles.of("3")
+const n22_5: Singles.Single = Singles.of("22.5")
+const n180: Singles.Single = Singles.of("180")
+const n64: Singles.Single = Singles.of("64")
+const n12: Singles.Single = Singles.of("12")
+const n256: Singles.Single = Singles.of("256")
+const n30: Singles.Single = Singles.of("30")
+const n2_4: Singles.Single = Singles.of("2.4")
+const n45: Singles.Single = Singles.of("45")
+const n15: Singles.Single = Singles.of("15")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const ten: Singles.Single = Singles.of("10")
+const loud: Singles.Single = Singles.of("24")
+
+// Where a record says what.
+const needs_at: u32 = 0x60
+const goes_far_at: u32 = 0x88
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const lift_at: u32 = 0x94
+const lift_roll_at: u32 = 0x98
+const after_at: u32 = 0x9C
+const side_at: u32 = 0xA0
+const is_wanted_at: u32 = 0xA4
+const goal_at: u32 = 0xA8
+const cone_at: u32 = 0xAC
+const far_at: u32 = 0xB0
+const player_cone_at: u32 = 0xB4
+const player_far_at: u32 = 0xB8
+
+// ---- How they run
+
+/// Which pictures are shown: a soldier runs or shoots, and all others only run.
+export enum Step: u8 { soldier_runs = 0 soldier_shoots = 1 pilot_runs = 2 townsman_runs = 3 guard_runs = 4 }
+const steps_most: u32 = 5
+const files: [[u8]; 5] = [
+  "imp_stuff/trp_anm_run",
+  "imp_stuff/trp_anm_sht",
+  "reb_stuff/r_pilot_anm",
+  "gnrc_stuff/civ_anm_run",
+  "imp_stuff/blk_anm_run",
+]
+
+/// A film of pictures: how many there are, how far it is, and how far it goes in a second, both in 256ths of a picture.
+export struct Film without == { count: u32 = 0 now: u32 = 0 speed: u32 = 0 }
+export struct March { films: [Film; steps_most] shot_size: Frames.Point }
+
+/// Reads how many pictures there are of each step.
+export positional fn read(rom: [u8], w: &Rosters.Works, m: &March) {
+  m.shot_size = Cartridges.point_at(rom, Cartridges.table_at(0x800FCCAC))
+  for i in 0..steps_most {
+    let file = Levels.open(rom, files[i], &w.desk, &w.room[..])
+    m.films[i] = Film(speed = as_steps(n12))
+    var at: u32 = 0
+    while u64(at) + 16 < length(file) bound 64 else { } {
+      at = wrap(at + Cartridges.word_at(file, at) + 7) & ~u32(3)
+      m.films[i].count += 1
+    }
+  }
+}
+positional fn as_steps(speed: Singles.Single) -> u32 { return wrap(u32(speed.times(n256).cut())) }
+/// Lets the time pass for all films.
+export positional fn pass(m: &March, time: Singles.Single) {
+  for i in 0..steps_most {
+    let f = &m.films[i]
+    f.now = wrap(u32(Singles.whole(wrap(i32(f.now))).plus(Singles.whole(wrap(i32(f.speed))).times(time)).cut()))
+  }
+}
+/// Which picture of a film is shown.
+export positional fn picture_of(m: March, step: Step) -> u32 {
+  let f = m.films[u8(step) % 5]
+  return if f.count == 0 then 0 else (f.now >> 8) % f.count
+}
+
+// ---- One of them
+
+export enum Make: u8 { soldier = 0 pilot = 1 townsman = 2 guard = 3 }
+export enum State: u8 { runs = 0 falls = 1 stops = 2 shoots = 3 }
+export struct Soldier without == {
+  make: Make = .soldier
+  state: State = .runs
+  has_shot: bool = false
+  size: Commons.Size
+  head: Heads.Head
+  far: Commons.Away = Commons.Away(ticks = 0)
+  ranks: Commons.Ranks = Commons.Ranks()
+}
+export struct Troop { all: [Soldier; most] }
+
+/// Which of them a record is of, if it is one.
+export positional fn make_of(kind: u32) -> Make? {
+  return match kind { 0x3B { .soldier } 0x3C { .pilot } 0x3D { .townsman } 0x50 { .guard } else { none } }
+}
+positional fn step_of(m: Make) -> Step {
+  return match m { soldier { .soldier_runs } pilot { .pilot_runs } townsman { .townsman_runs } guard { .guard_runs } }
+}
+positional fn model_of(m: Make) -> [u8] {
+  return match m { soldier { "gt_strun" } pilot { "gt_rprun" } townsman { "gt_civrun" } guard { "gt_iburun" } }
+}
+
+// Somewhere between the middle and the edge of a place that is so large.
+positional fn aside(s: &Stages.Stage, wide: Singles.Single) -> Singles.Single {
+  return Stages.around(&s).over(n64.over(wide))
+}
+// One that a generator sends out begins anywhere in its place, and looks anywhere.
+positional fn scatter(s: &Stages.Stage, slot: u32 in 0..most, area: Strolls.Area) {
+  let on = &s.pool.actors[slot].on
+  if area.is_box {
+    on.at.x = area.at.x.plus(aside(&s, area.size.x).size_of())
+    on.at.z = area.at.z.plus(aside(&s, area.size.z).size_of())
+  } else {
+    on.at.x = area.at.x.plus(aside(&s, area.size.x))
+    on.at.y = area.at.y
+    on.at.z = area.at.z.plus(aside(&s, area.size.x))
+    let out = on.at.difference(area.at)
+    let long = out.length_of()
+    if long.above(area.size.x) {
+      let by = area.size.x.over(long)
+      on.at.x = area.at.x.plus(out.x.times(by))
+      on.at.z = area.at.z.plus(out.z.times(by))
+    }
+  }
+  on.at.y = Stages.height(s, on.at.x, on.at.z)
+  on.ahead.x = Stages.around(&s).over(n64)
+  on.ahead.y = zero
+  on.ahead.z = Stages.around(&s).over(n64)
+  on.ahead = on.ahead.unit()
+}
+// Has it go where its record or its generator says: along a path, or about in a place.
+positional fn set_out(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, name: [u8], is_sent: bool) {
+  let speed = Commons.single_of(s, slot, speed_at)
+  let found = Levels.find(s.things[..], name) else { return }
+  Moves.set_ways(&c, slot, .on_ground)
+  if found.shelf == .path {
+    if let n = PathFiles.named(s.things[..], name) {
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = speed,
+          after = Commons.single_of(s, slot, after_at),
+          lift = Commons.single_of(s, slot, lift_at),
+          lift_roll = Commons.single_of(s, slot, lift_roll_at),
+          leaning = zero,
+        ),
+        false,
+      )
+    }
+    return
+  }
+  if found.shelf != .zone and found.shelf != .area { return }
+  let area = Moves.area_of(s, found)
+  Moves.stroll(
+    s,
+    &c,
+    slot,
+    area,
+    speed,
+    n5,
+    Strolls.Whims(wait = n4, wait_varies = n3, turn = n22_5, turn_varies = n180, rate = one),
+  )
+  if is_sent { scatter(&s, slot, area) }
+}
+
+export positional fn begin(
+  s: &Stages.Stage,
+  t: &Troop,
+  m: &March,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  make: Make,
+  born: Minds.Born,
+) {
+  let k = &t.all[slot]
+  s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
+  let steps = as_steps(n12.times(Commons.single_of(s, slot, speed_at)))
+  m.films[u8(step_of(make)) % 5].speed = steps
+  if make == .soldier { m.films[u8(Step.soldier_shoots)].speed = steps }
+  let size = stack(Commons.set_down(&s, slot, model_of(make), true))
+  let name = stack([u8; 64])
+  var long = Commons.copy_text(s, slot, path_at, &name)
+  if born.maker != 0 {
+    let has_place = born.on_path or born.in_area
+    s.pool.actors[slot].on.at = if has_place then born.at else Commons.nowhere
+    name[0] = '-'
+    if has_place { for i in 0..64 { name[i] = born.name[i] } }
+    long = if has_place then born.long else 1
+    Commons.lay(&s, slot, size, true)
+  }
+  k = Soldier(make = make, size = size, head = Heads.Head(yaw = zero, pitch = zero))
+  let is_empire = Commons.word_of(s, slot, side_at) == 1
+  k.ranks = Commons.enlist(
+    &s,
+    slot,
+    if is_empire then .fifth_wanted else .fourth_wanted,
+    if is_empire then .enemies_on_ground else .friends_on_ground,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
+  )
+  let _ = Commons.enter(&s, slot, .troopers)
+  think(&s, &c, slot, make, born)
+  if name[0] != '-' { set_out(&s, &c, slot, name[0..long], born.maker != 0) }
+  let shadow = &s.shadows[slot]
+  Shadows.begin(&shadow, Shadows.small_film, size.scale, size.scale)
+  shadow.high = one
+  shadow.lean = zero
+  shadow.most = n0_8
+}
+positional fn think(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, make: Make, born: Minds.Born) {
+  Minds.make(&s, &c, slot, born.maker)
+  let _ = Minds.begin_health(&s, &c, slot)
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
+  if make != .soldier { return }
+  let d = s.difficulty * 4
+  Aims.begin_target(
+    &c.all[slot].target,
+    Commons.single_of(s, slot, cone_at + d),
+    Commons.single_of(s, slot, far_at + d),
+    Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d),
+    &s.dice,
+  )
+  load(&c, slot)
+}
+// Its gun is ready for one shot.
+positional fn load(c: &Minds.Council, slot: u32 in 0..most) {
+  Aims.begin_gun(&c.all[slot].guns[0], one, zero, one, zero, ten, n15, zero)
+}
+
+// ---- A tick
+
+positional fn look_about(s: &Stages.Stage, k: &Soldier, c: &Minds.Council, slot: u32 in 0..most) {
+  Minds.look(&s, &c, slot, Commons.goal_of(s, slot, goal_at), .nothing, s.time)
+  let on = s.pool.actors[slot].on
+  var to = Heads.ahead
+  if Minds.sees_target(&s, &c, slot, on, .all) {
+    if let of = Minds.target_of(&s, &c, slot) { to = Poses.seen_from(on, Stages.middle_of(s, of)).unit() }
+  }
+  let _ = Heads.turn(&k.head, to, Heads.ahead, zero, ten.times(s.time.times(n30)))
+  if Minds.target_of(&s, &c, slot) == none { return }
+  let looking = stack(Heads.looking(k.head, on))
+  if Minds.sees_target(&s, &c, slot, looking, .player) { k.state = .stops }
+}
+positional fn shoot(s: &Stages.Stage, k: Soldier, c: &Minds.Council, slot: u32 in 0..most, size: Frames.Point) {
+  if Minds.target_of(&s, &c, slot) == none or not Minds.sees_target(&s, &c, slot, s.pool.actors[slot].on, .player) {
+    return
+  }
+  load(&c, slot)
+  if Aims.pull(&c.all[slot].guns[0], s.time) == none { return }
+  let on = stack(s.pool.actors[slot].on)
+  on.at.y = on.at.y.minus(k.size.scale.times(n2_4))
+  Minds.lead(&s, &c, slot, &on, ten, n45)
+  if Minds.is_free(&s, &c, slot, 0, on) {
+    let _ = Minds.fire(
+      &s,
+      c,
+      slot,
+      Minds.Order(kind = .trooper, on = on, size = size, speed = ten, is_lit = true, far = Minds.room_of(c, slot, 0)),
+    )
+    Commons.hear(&s, slot, n12, n0_8, 0x1C, 0x6E, 0x28)
+  }
+  Aims.finish(&c.all[slot].guns[0], &s.dice)
+}
+// Takes the other pictures.
+positional fn change(s: &Stages.Stage, k: Soldier, slot: u32 in 0..most, name: [u8]) {
+  let _ = Stages.dress(&s, slot, name)
+  Stages.stand(&s, slot, Commons.even(k.size.scale))
+}
+positional fn go(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most) {
+  Moves.pass_zones(&s, slot)
+  let _ = Moves.go(&s, &c, slot)
+}
+
+const walk: u32 = 20
+export positional fn update(s: &Stages.Stage, t: &Troop, m: March, c: &Minds.Council, slot: u32 in 0..most) {
+  let k = &t.all[slot]
+  let id = s.pool.actors[slot].id
+  if s.level == walk {
+    // There one goes as soon as the mission no longer has a need for it.
+    let least: i32 = wrap(Commons.word_of(s, slot, needs_at + 8))
+    if not Zones.allows(s.mission, Commons.word_of(s, slot, needs_at), Commons.word_of(s, slot, needs_at + 4), least) {
+      Stages.destroy(&s, id)
+      return
+    }
+  }
+  match k.state {
+    runs {
+      let picture = picture_of(m, step_of(k.make))
+      go(&s, &c, slot)
+      if k.make == .soldier and picture >= 2 { look_about(&s, &k, &c, slot) }
+    }
+    stops {
+      if picture_of(m, .soldier_runs) == 0 {
+        change(&s, k, slot, "gt_stsht")
+        k.state = .shoots
+        k.has_shot = false
+      } else {
+        go(&s, &c, slot)
+      }
+    }
+    shoots {
+      let picture = picture_of(m, .soldier_shoots)
+      if picture == 0 and k.has_shot {
+        change(&s, k, slot, "gt_strun")
+        k.state = .runs
+      } else if picture == 4 {
+        shoot(&s, k, &c, slot, m.shot_size)
+        k.has_shot = true
+      }
+    }
+    falls {
+      Blasts.explode(&s, s.pool.actors[slot].on.at, k.size.reach.times(n3))
+      Commons.hear(&s, slot, loud, half, 0x4D, 0x78, 0x3C)
+      Stages.destroy(&s, id)
+      return
+    }
+  }
+  if Commons.word_of(s, slot, goes_far_at) == 0 { k.far.ticks = 0 } else if Commons.leaves(&s, slot, &k.far) { return }
+  if c.all[slot].goes { Stages.destroy(&s, id) }
+}
+export positional fn draw(s: &Stages.Stage, t: Troop, slot: u32 in 0..most) {
+  Stages.stand(&s, slot, Commons.even(t.all[slot].size.scale))
+  let _ = Stages.is_drawn(&s, slot, t.all[slot].size.reach)
+  Stages.shade(&s, slot)
+}
+
+// ---- What is done to them
+
+/// One is hit.
+export positional fn hit(s: &Stages.Stage, t: &Troop, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
+  if Minds.health_of(s, c, slot) > 0 {
+    Commons.hear(&s, slot, loud, half, 0xB, 0x78, 0x3C)
+    if Minds.harm(&s, &c, slot, i32(by.harm)) <= 0 {
+      t.all[slot].state = .falls
+      Commons.fell(&s, slot, t.all[slot].ranks)
+      Minds.let_go(&s, &c, slot)
+    }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
+/// Something heavy steps on one.
+export positional fn trample(s: &Stages.Stage, t: Troop, slot: u32 in 0..most) {
+  Commons.hear(&s, slot, loud, half, 0x4D, 0x78, 0x3C)
+  Minds.tell_mission(&s, slot, Commons.gains_at)
+  Blasts.mark(&s, s.pool.actors[slot].on, t.all[slot].size.scale, t.all[slot].size.scale)
+  Stages.destroy(&s, s.pool.actors[slot].id)
+}

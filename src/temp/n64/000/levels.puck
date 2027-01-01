@@ -4,9 +4,9 @@ module Levels
 import Cartridges
 import Frames
 import Grounds
-import Inflates
 import Lights
 import Singles
+import Unzips
 import Waters
 
 // Numbers that the original writes out.
@@ -367,7 +367,7 @@ positional fn kept_of(cell: u16, of_half: u8, of_even: u8) -> u8 {
 }
 
 /// The bytes of a file, for which [room] has to be large enough, or none.
-export positional fn open(rom: [u8], path: [u8], desk: &Inflates.Desk, room: &[u8]) -> [u8] {
+export positional fn open(rom: [u8], path: [u8], desk: &Unzips.Desk, room: &[u8]) -> [u8] {
   let f = Cartridges.find(rom, path) else { return "" }
   if not Cartridges.read(&desk, rom, f, &room) { return "" }
   return room[0..f.long] else ""
@@ -377,7 +377,7 @@ const paths: [u8] = "level/lv_0/hmp"
 export const levels_most: u32 = 21
 
 /// The file with the things of the level [n].
-export positional fn open_things(rom: [u8], n: u32, desk: &Inflates.Desk, room: &[u8]) -> [u8] {
+export positional fn open_things(rom: [u8], n: u32, desk: &Unzips.Desk, room: &[u8]) -> [u8] {
   let path = stack([u8; 14])
   for i in 0..14 { path[i] = paths[i] }
   path[9] = letter_of(min(n, levels_most - 1))
@@ -391,7 +391,7 @@ export positional fn open_things(rom: [u8], n: u32, desk: &Inflates.Desk, room: 
 export positional fn load(
   rom: [u8],
   n: u32 in 0..levels_most,
-  desk: &Inflates.Desk,
+  desk: &Unzips.Desk,
   room: &[u8],
   things: &[u8],
   m: &Grounds.Map,
@@ -432,7 +432,7 @@ export struct Album {
 export positional fn read_album(
   rom: [u8],
   n: u32 in 0..levels_most,
-  desk: &Inflates.Desk,
+  desk: &Unzips.Desk,
   room: &[u8],
   of_tiles: u32,
   a: &Album,
@@ -479,7 +479,7 @@ export positional fn place_of(a: Album, place: u16) -> u32 {
   return place
 }
 /// How many pictures the tiles of a level have.
-export positional fn pages_of(rom: [u8], n: u32 in 0..levels_most, desk: &Inflates.Desk, room: &[u8]) -> u32 {
+export positional fn pages_of(rom: [u8], n: u32 in 0..levels_most, desk: &Unzips.Desk, room: &[u8]) -> u32 {
   let path = stack([u8; 14])
   for i in 0..14 { path[i] = paths[i] }
   path[9] = letter_of(n)

@@ -7,12 +7,12 @@ import Bolts
 import Cartridges
 import Doubles
 import Frames
-import Grids
 import Levels
 import Poses
 import Rosters
 import Singles
 import Stages
+import ThingGrids
 import Zones
 
 // Numbers that the original writes out.
@@ -64,7 +64,6 @@ const pillar: u32 = 0x33
 export struct Building without == {
   reach: Singles.Single                       // How large the ball around it is.
   far_for: u32 in 0..=21 = 0                  // How long it has been far away, in ticks.
-  is_gone: bool = false                       // Nothing is left of it, not even a wreck.
   is_simple: bool = false                     // Whether it has a pose and stands in lists of its own.
   is_for_torpedoes: bool = false
   has_spoken: bool = false
@@ -152,7 +151,7 @@ export positional fn begin(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
   stand_at(&s, slot)
   let name = stack([u8; 64])
   let long = copy_name(s, slot, &name)
-  let _ = Stages.dress(&s, slot, name[0..long])
+  s.belongs[slot].waits = Stages.dress(&s, slot, name[0..long])
   Stages.light_lamps(&s, slot)
   let scale = record_point(s, slot, scale_at)
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
@@ -174,6 +173,7 @@ export positional fn begin(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
     b.wanted = enter(&s, slot, if side == 1 then .marked_enemies else .marked_friends)
   }
   b.solid = enter(&s, slot, .solid)
+  s.bodies[slot].stays = true
 }
 positional fn copy_name(s: Stages.Stage, slot: u32 in 0..most, to: &[u8; 64]) -> u32 in 0..=64 {
   let from = Levels.text_of(s.things[..], s.records[slot], Levels.model_place)
@@ -194,6 +194,8 @@ export positional fn begin_scenery(s: &Stages.Stage, t: &Town, slot: u32 in 0..m
   let is_simple = kind == 0 or kind == 0x52
   b = Building(reach = zero, is_simple = is_simple)
   if not Stages.dress(&s, slot, name[0..long]) { return false }
+  s.belongs[slot].waits = true
+  s.bodies[slot].stays = true
   Stages.light_lamps(&s, slot)
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   b.reach = s.library.models[model].reach.times(largest(scale))
@@ -232,13 +234,6 @@ export positional fn begin_scenery(s: &Stages.Stage, t: &Town, slot: u32 in 0..m
 }
 
 // ---- What happens to them
-
-/// Has them wait again where they were, unless nothing is left.
-export positional fn bury(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
-  if not t.all[slot].is_gone and s.pool.actors[slot].model != nothing {
-    Grids.put(&s.grid, s.records[slot], record_point(s, slot, place_at))
-  }
-}
 
 /// Lets a tick pass: one that the player has left behind goes.
 export positional fn update(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
@@ -358,7 +353,7 @@ export positional fn hit(s: &Stages.Stage, t: &Town, slot: u32 in 0..most, by: S
       if (u16(a.marks) & 0xFF) >> 6 == 2 { wrap(s.kills += 1) }
       a.marks = a.marks | .dead
       if not wreck(&s, slot) {
-        b.is_gone = true
+        s.belongs[slot].waits = false
         Stages.destroy(&s, a.id)
       }
     }

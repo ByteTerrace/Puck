@@ -14,6 +14,10 @@ __attribute__((weak)) int sound_wanted = -1;
 __attribute__((weak)) pthread_mutex_t sound_lock = PTHREAD_MUTEX_INITIALIZER;
 void sound_note(uint32_t kind, int n, ...) {
     uint32_t w[24]; int i; va_list a;
+    if (kind == 60 || kind == 65 || kind == 70 || kind == 71 || kind == 72 || kind == 123) {
+        extern void things_sound(int, int, const uint32_t *);
+        va_start(a, n); for (i = 0; i < n; i++) w[i] = va_arg(a, uint32_t); va_end(a); things_sound(kind, n, w);
+    }
     if (sound_wanted == 0) return;
     pthread_mutex_lock(&sound_lock);
     if (sound_wanted < 0) { sound_wanted = getenv("RS_SOUND") != NULL; if (sound_wanted) sound_file = fopen(getenv("RS_SOUND"), "wb"); }

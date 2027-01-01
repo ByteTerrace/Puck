@@ -3,8 +3,16 @@
 /// camera goes the way that a recording has, and otherwise it goes round over the middle of the map. The song of the
 /// level plays with it.
 module Tours
+import Actors
+import Battles
+import Cartridges
+import Commons
+import CraftFlights
 import Crafts
+import Displays
+import Flipbooks
 import Frames
+import Grips
 import Grounds
 import Halls
 import Jukeboxes
@@ -12,6 +20,8 @@ import Lenses
 import Levels
 import Lights
 import Looks
+import Pilots
+import PlayerDevices
 import Poses
 import Rosters
 import Scenes
@@ -25,6 +35,11 @@ import Vectors
 import Waters
 import Waves
 
+input player: PlayerDevices.State
+input rom: [u8]
+input words: [u8]
+input views: [u8]
+
 // Numbers that the original writes out.
 const n0_003: Singles.Single = Singles.of("0.003")
 const n0_5: Singles.Single = Singles.of("0.5")
@@ -32,14 +47,12 @@ const n0_3: Singles.Single = Singles.of("0.3")
 const n4: Singles.Single = Singles.of("4")
 const n0_25: Singles.Single = Singles.of("0.25")
 const n50: Singles.Single = Singles.of("50")
+const n0_033333335: Singles.Single = Singles.of("0.033333335")
 const n0_125: Singles.Single = Singles.of("0.125")
 const n1_7777778: Singles.Single = Singles.of("1.7777778")
 const n0_016666667: Singles.Single = Singles.of("0.016666667")
 const n1_3333334: Singles.Single = Singles.of("1.3333334")
 const n0_008726646: Singles.Single = Singles.of("0.008726646")
-input rom: [u8]
-input words: [u8]
-input views: [u8]
 
 const zero = Singles.zero
 const one = Singles.one
@@ -96,14 +109,19 @@ export state {
   time: u32 = 0
   at: u32 = 0
   works: Rosters.Works
-  library: Rosters.Library
+  battle: Battles.Battle                      // The level and, if somebody flies in it, whoever is there.
+  display: Displays.Display
+  pad: Pilots.Pad
+  grip: Grips.Grip
+  plays: bool = false
+  is_inside: bool = false
+  watches: u32 = 0
+  away: u32 = 4
+  shows: bool = false                         // Nobody flies, but some of all that one can do is done.
+  is_wide: bool = true                        // The picture goes from one side of the window to the other.
   roster: Rosters.Roster
   crafts: [Crafts.Craft; Rosters.actors_most]
   turns: Crafts.Turns = Crafts.Turns(even = 0, odd = 0)
-  things: [u8; 262144]
-  ground: Grounds.Map
-  night: Lights.Night
-  sea: Waters.Sea
   sky: Skies.Sky
   sight: Sights.View
   picture: Scenes.Picture
@@ -112,8 +130,6 @@ export state {
   failed: u32 = 0
   hall: Halls.Hall
   is_silent: bool = false                     // Something of the sound isn't there.
-  flags: [u8; 128]
-  counters: [i32; 128]
   dice: u32 = 1
   sound: [i16x2; samples_each]
   // What the card needs.
@@ -137,6 +153,7 @@ export state {
   down: fixed64x3 = (0, 1, 0)
   ahead: fixed64x3 = (0, 0, 1)
   half: fixed64 = 1                           // The tangent of half the angle of the view.
+  bars: fixed64 = 0                           // How wide the picture is for its height, if not as the window.
   haze: u32 = 0
   haze_from: fixed64 = 1
   haze_to: fixed64 = 2
@@ -151,31 +168,68 @@ positional fn plain3(x: Singles.Single, y: Singles.Single, z: Singles.Single) ->
 // ---- Reading
 
 // Writes the first picture of each texture with its own colours.
+// The second picture can be half the size of the first one, and the console then mixes what lies between two points.
+positional fn grey_of(s: Textures.Store, t: Textures.Texture, x: u32 in 0..1024, y: u32 in 0..1024) -> u32 {
+  let down = t.grey_down
+  let step = 1u32 << down
+  let across = x & (step - 1)
+  let along = y & (step - 1)
+  let left = i32(x >> down)
+  let top = i32(y >> down)
+  let above = (Textures.grey_at(s, t, left, top) & 255) * (step - across)
+      + (Textures.grey_at(s, t, left + 1, top) & 255) * across
+  let below = (Textures.grey_at(s, t, left, top + 1) & 255) * (step - across)
+      + (Textures.grey_at(s, t, left + 1, top + 1) & 255) * across
+  return ((above * (step - along) + below * along) >> (down * 2)) & 255
+}
+
 positional fn unpack(own: &State) {
   own.colours_used = 0
-  let s = &own.works.store
-  for i in 0..s.count {
-    let l = &s.textures[i].levels[0]
+  for i in 0..own.works.store.count {
+    let t = &own.works.store.textures[i]
     let to = &own.sheets[i]
-    let wide = min(s.textures[i].wide, 1024)
-    let deep = min(s.textures[i].deep, 1024)
+    let wide = min(t.wide, 1024)
+    let deep = min(t.deep, 1024)
     to.first = own.colours_used
     to.pitch = wide
     to.wide = wide
     to.deep = deep
-    to.marks = u32(s.textures[i].marks)
+    to.marks = u32(t.marks)
     if own.colours_used + wide * deep > sheet_most { return }
-    let has_grey = s.textures[i].marks & (Textures.Marks.has_grey4 | .has_grey8) != .none
-    let is_index = s.textures[i].form == .index4 or s.textures[i].form == .index8
-    for y in 0..deep {
-      for x in 0..wide {
-        var c = s.texels[wrap(l.first + y * l.wide + x)] else 0
-        if is_index { c = s.inks[wrap(s.textures[i].inks + c)] else 0 }
-        if has_grey { c = (c & 0xFFFFFF) | (Textures.grey_at(s, s.textures[i], i32(x), i32(y)) << 24) }
-        if let place = &own.colours[own.colours_used + y * wide + x] { place = c }
-      }
-    }
+    paint(&own, i, own.colours_used)
     own.colours_used = min(own.colours_used + wide * deep, sheet_most)
+  }
+}
+// Writes the colours of a texture to a place.
+positional fn paint(own: &State, i: u32 in 0..Textures.textures_most, first: u32 in 0..=sheet_most) {
+  let s = &own.works.store
+  let l = &s.textures[i].levels[0]
+  let wide = min(s.textures[i].wide, 1024)
+  let deep = min(s.textures[i].deep, 1024)
+  let has_grey = s.textures[i].marks & (Textures.Marks.has_grey4 | .has_grey8) != .none
+  let is_index = s.textures[i].form == .index4 or s.textures[i].form == .index8
+  for y in 0..deep {
+    for x in 0..wide {
+      var c = s.texels[wrap(l.first + y * l.wide + x)] else 0
+      if is_index { c = s.inks[wrap(s.textures[i].inks + c)] else 0 }
+      if has_grey { c = (c & 0xFFFFFF) | (grey_of(s, s.textures[i], x, y) << 24) }
+      if let place = &own.colours[first + y * wide + x] { place = c }
+    }
+  }
+}
+// Puts the pictures of the flipbooks where the models have theirs.
+positional fn turn_pages(own: &State) {
+  let books = &own.display.books
+  for i in 0..Flipbooks.books {
+    let k = Flipbooks.shown(books, own.battle, i) else { continue }
+    if k.texture >= Textures.textures_most or k.page >= Textures.textures_most { continue }
+    own.sheets[k.texture].first = own.sheets[k.page].first
+    own.sheets[k.texture].pitch = own.sheets[k.page].pitch
+  }
+  if not books.has_turned { return }
+  books.has_turned = false
+  if books.funnel < Textures.textures_most {
+    paint(&own, books.funnel, min(own.sheets[books.funnel].first, sheet_most))
   }
 }
 
@@ -203,21 +257,79 @@ positional fn read_pages(rom: [u8], own: &State) {
   }
 }
 
-positional fn read_level(rom: [u8], own: &State) {
-  let light = stack(Levels.Light)
+// The number behind a word.
+positional fn number_behind(words: [u8], word: [u8]) -> u32? {
+  var at: u64 = 0
+  var is_next = false
+  while at < length(words) bound 64 {
+    let end = Texts.end_of_word(words, at)
+    if is_next {
+      let n = Texts.parse_u64(text = words[at..end]) else { return none }
+      return u32(min(n, 0xFFFF))
+    }
+    is_next = words[at..end] == word
+    at = end + 1
+  }
+  return none
+}
+// With "beside 47" one begins next to the first thing of that kind, as the records of the level number them.
+positional fn begin_beside(b: &Battles.Battle, words: [u8]) {
+  let kind = number_behind(words, "beside") else { return }
+  var skips = number_behind(words, "skip") else 0
+  let high = number_behind(words, "high") else 3
+  let things = b.stage.things[..]
+  for i in 0..Levels.count_of(things, .actor) {
+    let record = Levels.record_at(things, .actor, i)
+    if Cartridges.half_at(things, record) != kind { continue }
+    if skips != 0 {
+      skips -= 1
+      continue
+    }
+    let at = Cartridges.point_at(things, wrap(record + Commons.place_at))
+    Battles.move_player(
+      &b,
+      Frames.Point(x = at.x.plus(Singles.one), y = at.y.minus(Singles.whole(i32(min(high, 100)))), z = at.z.minus(n5)),
+    )
+    return
+  }
+}
+const n5: Singles.Single = Singles.of("5")
+
+positional fn read_level(rom: [u8], words: [u8], own: &State) {
   let n = own.level
-  let of_tiles = Levels.load(
-    rom,
-    n,
-    &own.works.desk,
-    &own.works.room,
-    &own.things,
-    &own.ground,
-    &own.night,
-    &light,
-    &own.sea,
-  )
-  let _ = of_tiles
+  let b = &own.battle
+  let s = &b.stage
+  own.plays = Texts.has_word(words, "play")
+  own.is_inside = Texts.has_word(words, "inside")
+  own.shows = Texts.has_word(words, "show")
+  own.is_wide = not own.plays or Texts.has_word(words, "wide")
+  s.level = n
+  s.make = .xwing
+  for i in 0..9 { if Texts.has_word(words, crafts_by_name[i]) { s.make = CraftFlights.Make(u8(i)) } }
+  // With "all" everybody is there, whatever the mission would say.
+  s.begins_all = Texts.has_word(words, "all")
+  for i in 0..Pilots.keys_most { own.pad.keys[i] = Pilots.usual_keys[i] }
+  for i in 0..16 { own.pad.times[i] = zero }
+  own.pad.buttons = 0
+  own.pad.x = zero
+  own.pad.y = zero
+  own.pad.marks = .levels_pitch | .levels_roll | .shows_cockpit | .looks_back
+  own.failed = if Battles.begin(rom, &b, &own.works, &own.pad, Pilots.Arms(kind = .torpedo, count = 6)) then 0 else 1
+  own.watches = number_behind(words, "watch") else 0
+  own.away = number_behind(words, "away") else 4
+  if own.plays { begin_beside(&b, words) }
+  Skies.read(rom, n, s.night, &own.sky, &own.works, &s.library)
+  if own.plays {
+    // What belongs to one picture alone comes behind all else in the scene.
+    Grips.begin(&own.grip, own.pad)
+    if not Displays.begin(rom, &own.display, &b, &own.works) { own.failed = own.failed | 2 }
+  } else {
+    Rosters.read_actors(s.things[..], n, s.library, &own.roster)
+    for i in 0..own.roster.count {
+      Crafts.begin(&own.crafts[i], s.library.models[min(own.roster.actors[i].model, Rosters.models_most - 1)])
+      own.crafts[i].frames[0] = own.roster.actors[i].frame
+    }
+  }
   Levels.read_album(
     rom,
     n,
@@ -226,20 +338,15 @@ positional fn read_level(rom: [u8], own: &State) {
     Levels.pages_of(rom, n, &own.works.desk, &own.works.room),
     &own.album,
   )
-  own.failed = Rosters.stock(rom, n, own.things[..], light, &own.works, &own.library)
-  Skies.read(rom, n, own.night, &own.sky, &own.works, &own.library)
-  Rosters.read_distances(rom, &own.library)
-  Rosters.read_actors(own.things[..], n, own.library, &own.roster)
-  for i in 0..own.roster.count {
-    Crafts.begin(&own.crafts[i], own.library.models[min(own.roster.actors[i].model, Rosters.models_most - 1)])
-    own.crafts[i].frames[0] = own.roster.actors[i].frame
-  }
-  own.is_silent = not Halls.begin(&own.hall, &own.works.desk, rom, n, own.things[..])
+  own.is_silent = not Halls.begin(&own.hall, &own.works.desk, rom, n, s.things[..])
+  // Those that are there from the beginning have asked for their sounds already.
+  if own.plays { Halls.hear(&own.hall, &s) }
   unpack(&own)
   read_pages(rom, &own)
   own.haze = Levels.table_of(rom, n).haze
-  own.high = plain(own.ground.height)
+  own.high = plain(s.ground.height)
 }
+const crafts_by_name: [[u8]; 9] = ["xwing", "ywing", "awing", "vwing", "speeder", "falcon", "tie", "t16", "naboo"]
 
 // ---- The camera
 
@@ -264,7 +371,7 @@ positional fn follow(views: [u8], own: &State, eye: &Lenses.Lens) -> bool {
 // Round over the middle of the map.
 positional fn circle(own: &State, eye: &Lenses.Lens) {
   let angle = Singles.whole(i32(min(own.time, 1000000))).times(n0_003)
-  let m = &own.ground
+  let m = &own.battle.stage.ground
   let half_of = n0_5
   let wide = m.greatest_x.minus(m.least_x)
   let deep = m.greatest_z.minus(m.least_z)
@@ -352,6 +459,7 @@ positional fn sort(own: &State, skies: u32) {
 }
 
 positional fn draw_ground(own: &State) {
+  let l = &own.battle.stage
   own.used = 0
   var n = own.sight.first
   let colours = stack([[u8; 3]; 25])
@@ -361,23 +469,23 @@ positional fn draw_ground(own: &State) {
     let p = &own.patches[own.used]
     p.column = wrap(own.sight.column + t.column)
     p.row = wrap(own.sight.row + t.row)
-    let on_x = u32(clamp(p.column, 0, max(i32(own.ground.wide), 1) - 1))
-    let on_z = u32(clamp(p.row, 0, max(i32(own.ground.deep), 1) - 1))
+    let on_x = u32(clamp(p.column, 0, max(i32(l.ground.wide), 1) - 1))
+    let on_z = u32(clamp(p.row, 0, max(i32(l.ground.deep), 1) - 1))
     p.x = t.x
     p.z = t.z
-    let cell = own.ground.cells[on_z * own.ground.wide + on_x]
-    let place = own.ground.tiles[cell & 0x1FFF].picture
+    let cell = l.ground.cells[on_z * l.ground.wide + on_x]
+    let place = l.ground.tiles[cell & 0x1FFF].picture
     let page = Levels.place_of(own.album, place)
     p.sheet = own.page_of[page] else greatest(u32)
     for i in 0..5 {
       p.steps[i] = t.steps[i]
       p.parts[i] = t.parts[i]
     }
-    if let which = Lights.tile_at(&own.night, on_x, on_z, own.ground.wide) {
+    if let which = Lights.tile_at(&l.night, on_x, on_z, l.ground.wide) {
       Lights.paint(
-        &own.night,
-        own.ground,
-        own.sea,
+        &l.night,
+        l.ground,
+        l.sea,
         min(which, Lights.tiles_most - 1),
         Waters.which(p.column, p.row),
         min(t.steps[0], 2),
@@ -394,32 +502,98 @@ positional fn draw_ground(own: &State) {
   }
 }
 
+// Has the camera look at the first thing of a kind instead of the player's craft, as the word "watch" asks.
+positional fn watch(b: &Battles.Battle, kind: u32, away: u32) {
+  let s = &b.stage
+  for slot in 0..Actors.actors_most {
+    if s.records[slot] == 0
+        or not s.pool.actors[slot].has_pose
+        or Cartridges.half_at(s.things[..], s.records[slot]) != kind {
+      continue
+    }
+    let at = s.pool.actors[slot].on.at
+    let far = Singles.whole(i32(min(away, 1000)))
+    let on = stack(Poses.Pose)
+    on.at = Frames.Point(x = at.x.plus(far), y = at.y.minus(far.times(n0_5)), z = at.z.plus(far))
+    on.ahead = at.difference(on.at)
+    on.up = Frames.Point(x = zero, y = one, z = zero)
+    Poses.straighten(&on)
+    Poses.write_frame(on, Frames.Point(x = one, y = one, z = one), &s.eye)
+    Frames.inverse(s.eye, &s.lens.eye)
+    return
+  }
+}
+
+// Lets the level go on by the tick of the console, which is as long as two of this program.
+positional fn fly(own: &State, player: PlayerDevices.State) {
+  if own.shows { Grips.show(&own.grip, own.time) } else { Grips.hold(&own.grip, player) }
+  // With "inside" one sits in the craft soon after the beginning.
+  if own.is_inside and own.time / 2 % 60 == 59 and own.battle.stage.sight != .inside {
+    own.grip.buttons = own.grip.buttons | .up
+  }
+  if own.time & 1 != 0 { return }
+  let b = &own.battle
+  Grips.take(&own.grip, &own.pad, n0_033333335)
+  Battles.update(&b, &own.pad, n0_033333335)
+  Battles.look(&b, own.pad)
+  Battles.come_near(&b, own.pad)
+  if own.watches != 0 { watch(&b, own.watches, own.away) }
+  Battles.draw(&b, own.pad)
+  Displays.go_on(&own.display, &own.works.store, b, n0_033333335)
+  Halls.hear(&own.hall, &b.stage)
+  // The last craft is lost, so all begins again.
+  if b.asks & .leaves != .none { own.is_read = false }
+}
+// Has whatever stands in the level in the scene.
+positional fn stand(own: &State, v: Scenes.View, u: &Crafts.Used) {
+  let scene = &own.works.scene
+  let l = &own.battle.stage.library
+  let both = stack(own.turns)
+  scene.root = Scenes.nothing
+  for i in 0..own.roster.count {
+    let a = &own.roster.actors[i]
+    if a.waits { continue }
+    let model = min(a.model, Rosters.models_most - 1)
+    if not Crafts.is_drawn(&own.crafts[i], l.models[model], v.lens, a.on.at, a.radius, own.time, &both) { continue }
+    let _ = Crafts.put(&scene, &u, own.crafts[i], l.models[model])
+  }
+  own.turns = both
+}
+
 tick {
   if not is_read {
     is_read = true
-    let wanted = u32(Texts.parse_u64(text = words) else 0) else 0
+    let wanted = u32(Texts.parse_u64(text = words[0..Texts.end_of_word(words, 0)]) else 0) else 0
     level = min(wanted, Levels.levels_most - 1)
-    read_level(rom, &state)
+    read_level(rom, words, &state)
   }
   let v = stack(Scenes.View)
   v.lens.near = n0_125
   v.lens.wide = n1_7777778
-  let has_way = length(views) != 0
-  // A recording has 30 pictures in a second.
-  if has_way {
+  if plays {
+    fly(&state, player)
+    if not is_read { return }
+    frame.m = battle.stage.eye.m
+    v.lens = battle.stage.lens
+  } else if length(views) != 0 {
+    // A recording has 30 pictures in a second.
     let goes_on = follow(views, &state, &v.lens)
     if not goes_on { at = 0 }
   } else {
     circle(&state, &v.lens)
   }
   let step = n0_016666667
-  Waters.pass(&sea, step)
-  Lights.paint_sea(&night, ground, sea)
+  let s = &battle.stage
+  if not plays { Waters.pass(&s.sea, step) }
+  Lights.paint_sea(&s.night, s.ground, s.sea)
   Levels.turn_pages(&album, step)
 
   let own = stack(Sprays.Dice(word = dice))
-  let signs = Jukeboxes.Signs(flags = flags[..], counters = counters[..])
-  Halls.advance(&hall, &works.desk, rom, level, frame, signs, &own)
+  let signs = Jukeboxes.Signs(flags = s.mission.marks[..], counters = s.mission.counters[..])
+  // A level that is flown moves its camera in every other tick of this world.
+  let moved = if not plays then step else if time & 1 == 0 then n0_033333335 else zero
+  if plays and s.jumps and time & 1 == 0 { Halls.jump(&hall, s.jumps_to) }
+  Halls.advance(&hall, &works.desk, rom, level, frame, moved, signs, &own)
   dice = own.word
   Halls.play(&hall, rom, &sound)
 
@@ -434,34 +608,22 @@ tick {
     apart = zero,
   ))
   Levels.read_bands(rom, &how.bands)
-  Sights.look(&sight, ground, frame, v.lens.degrees, how)
-  if Lights.tiles_left(night) < tiles_drawn { Lights.forget_tiles(&night) }
+  Sights.look(&sight, s.ground, frame, v.lens.degrees, how)
+  if Lights.tiles_left(s.night) < tiles_drawn { Lights.forget_tiles(&s.night) }
   draw_ground(&state)
 
   let scene = &works.scene
-  let both = stack(turns)
-  scene.root = Scenes.nothing
   let u = stack(Crafts.Used(nodes = 0, things = 0))
-  for i in 0..roster.count {
-    if roster.actors[i].waits { continue }
-    let model = min(roster.actors[i].model, Rosters.models_most - 1)
-    if not Crafts.is_drawn(
-      &crafts[i],
-      library.models[model],
-      v.lens,
-      roster.actors[i].on.at,
-      roster.actors[i].radius,
-      time,
-      &both,
-    ) {
-      continue
-    }
-    let _ = Crafts.put(&scene, &u, crafts[i], library.models[model])
+  if plays {
+    Displays.put(&display, &scene, &battle, pad)
+    turn_pages(&state)
+    u = display.used
+  } else {
+    stand(&state, v, &u)
   }
-  turns = both
   let on = stack(Poses.Pose)
   Poses.set_frame(&on, frame)
-  Skies.draw(sky, on, library, &scene, &u)
+  Skies.draw(sky, on, s.library, &scene, &u)
   let air = stack(Looks.Air)
   air.has_fog = true
   air.edges = 1
@@ -477,6 +639,7 @@ tick {
   half = plain(Waves.sine(angle).over(Waves.cosine(angle)))
   haze_to = plain(v.lens.far)
   haze_from = plain(Levels.haze_from(level, v.lens.far))
+  bars = if is_wide then 0 else plain(v.lens.wide)
   time = wrap(time + 1)
 }
 
@@ -492,6 +655,16 @@ positional fn light(c: float32x3) -> float32x3 {
   return (light1(p.x), light1(p.y), light1(p.z))
 }
 positional fn light1(c: float32) -> float32 { return if c <= 0.04045 then c / 12.92 else pow((c + 0.055) / 1.055, 2.4) }
+// What a surface that one sees through puts into the picture, and how much it takes of what was there. The console mixed
+// the numbers of its screen, but here it is the light that gets mixed. So this counts on what mostly lies behind: where
+// that is there, the picture is that of the console, and near it elsewhere.
+positional fn mixed(c: float32x3, much: float32, haze: u32) -> float32x4 {
+  let behind = ink_of(haze) * 0.5 + (0.1, 0.1, 0.1)
+  let there = c * much + behind * (1 - much)
+  let keeps = clamp((1 - much) * (there.x + there.y + there.z) / (behind.x + behind.y + behind.z), 0, 1)
+  let glows = light(there) - light(behind) * keeps
+  return (max(glows.x, 0), max(glows.y, 0), max(glows.z, 0), 1 - keeps)
+}
 positional fn ink_of(h: u32) -> float32x3 {
   return (float32((h >> 16) & 255), float32((h >> 8) & 255), float32(h & 255)) / 255
 }
@@ -696,7 +869,7 @@ pass skies: graphics(screen, depth, blend = over) {
     }
     let much = clamp(t.w * ink.w, 0, 1)
     if much < 0.004 { discard }
-    (light((t.x * ink.x, t.y * ink.y, t.z * ink.z)) * much, much)
+    mixed((t.x * ink.x, t.y * ink.y, t.z * ink.z), much, latest(haze))
   }
   draw 6, instances = 256
 }
@@ -810,17 +983,31 @@ pass clears: graphics(screen, depth, blend = over) {
     if much < 0.004 { discard }
     let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
     let gone = if marks & is_plain != 0 then 0 else haze_at(on.z, shown(haze_from), shown(haze_to))
-    (light(c + (ink_of(latest(haze)) - c) * gone) * much, much)
+    mixed(c + (ink_of(latest(haze)) - c) * gone, much, latest(haze))
   }
   draw 6, instances = 2048
 }
 
+// What the console's picture has no room for stays black.
+pass sides: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> position {
+    let edge = shown(bars) * screen_size.y / screen_size.x
+    if edge <= 0 or edge >= 1 { return (2, 2, 0, 1) }
+    let c = corners[i % 6]
+    let x: float32 = if c.x == 0 then edge else 1
+    (if n == 0 then x else -x, float32(c.y * 2 - 1), 1, 1)
+  }
+  fragment() -> color0 { (0, 0, 0, 1) }
+  draw 6, instances = 2
+}
+
 world tour {
   rate 60
+  seat player
   data rom
   data words
   data views
-  Tours(rom = rom, words = words, views = views)
+  Tours(player = player, rom = rom, words = words, views = views)
   export sound = Tours.sound
   budget { cpu 192 MiB, gpu 160 MiB }
 }

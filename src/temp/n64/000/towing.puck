@@ -1,0 +1,162 @@
+/// How the player ties the legs of an AT-AT together: a snow speeder that is near one hangs a cable on a leg, flies
+/// three laps around it, and lets go. The original has it in `speeder.c`.
+module Towing
+import Actors
+import Cables
+import CraftCameras
+import Frames
+import Pilots
+import Poses
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+const n1000000: Singles.Single = Singles.of("1000000")
+const n2: Singles.Single = Singles.of("2")
+const n2_5: Singles.Single = Singles.of("2.5")
+const less1: Singles.Single = Singles.of("-1")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n20: Singles.Single = Singles.of("20")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n3_2: Singles.Single = Singles.of("3.2")
+const n2_6: Singles.Single = Singles.of("2.6")
+const n0_5: Singles.Single = Singles.of("0.5")
+
+const zero = Singles.zero
+const nothing = Actors.nothing
+const most = Actors.actors_most
+
+// Where the legs of an AT-AT are, at the top and at the feet.
+const corners: [[u8]; 8] = ["llft", "llrt", "rlrt", "rlft", "llfb", "llrb", "rlrb", "rlfb"]
+positional fn corner_of(s: Stages.Stage, slot: u32 in 0..most, i: u32) -> Poses.Pose {
+  let mount = Stages.mount_of(s, slot, corners[i & 7], 0) else { return s.pool.actors[slot].on }
+  return Stages.mounted(s, slot, mount)
+}
+// Finds the nearest leg of whoever is near, and the three that come after it.
+positional fn find_legs(s: Stages.Stage, at: Frames.Point, t: &Cables.Tow) {
+  t.who = nothing
+  var best: Singles.Single = n1000000
+  var first: u32 = 0
+  let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+  var id = Actors.first_of(s.pool, u16(Actors.List.can_be_towed), &w)
+  while id != nothing bound most else { } {
+    if let of = Stages.slot_of(s, id) {
+      if at.difference(s.pool.actors[of].on.at).length_of().at_most(n2_5) {
+        for i in 0..8u32 {
+          let on = stack(corner_of(s, of, i))
+          let far = at.difference(on.at).length_of()
+          if far.above(best) { continue }
+          best = far
+          first = i
+          t.who = id
+          t.legs[0] = on
+        }
+      }
+    }
+    id = Actors.next_of(s.pool, &w)
+  }
+  let of = Stages.slot_of(s, t.who) else { return }
+  for i in 1..4u32 { t.legs[i] = corner_of(s, of, (first & 4) | ((first + i) & 3)) }
+}
+
+// Where the camera hangs while there is somebody on the cable: on the far side of the speeder, and a little over it.
+positional fn place_camera(s: Stages.Stage, p: &Pilots.Pilot) {
+  let of = Stages.slot_of(s, Actors.followed(s.pool, p.tow.watches)) else { return }
+  let prey = stack(Frames.Frame)
+  prey.m = s.crafts[of].frames[0].m
+  let on = &p.tow.place
+  on.m = p.f.frame.m
+  let middle = Frames.Point(x = prey.m[9], y = prey.m[10], z = prey.m[11])
+  let way = Frames.moved(on, Frames.Point(x = zero, y = less1, z = n0_75)).difference(middle)
+  let out = Frames.safe_unit(Frames.Point(x = way.x, y = zero, z = way.z)).scaled(n2)
+  let to = middle.sum(way.sum(out))
+  on.m[9] = to.x
+  on.m[10] = to.y.minus(n0_25)
+  on.m[11] = to.z
+}
+
+positional fn begin(s: &Stages.Stage, p: &Pilots.Pilot, hook: Frames.Point) {
+  let t = &p.tow
+  Cables.begin(&t.cable, hook)
+  t.laps = Cables.Laps()
+  t.is_on = true
+  p.h.tows = true
+  t.has_told = false
+  t.time = zero
+  t.from = p.f.on.at
+  Stages.sound_at(&s, t.legs[0].at, Frames.Point(x = zero, y = zero, z = zero), n20, n0_2, 0x69, 0x78, 0x3C)
+}
+// The camera begins to watch once the speeder has its cable on somebody.
+positional fn watch_prey(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
+  p.tow.watches = Actors.follow(&s.pool, p.tow.who)
+  place_camera(s, &p)
+  Pilots.watch(s, &p, pad)
+  CraftCameras.watch_prey(&p.cams, p.watched, s.ground)
+  Pilots.see(&s, p)
+}
+positional fn let_go(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
+  let t = &p.tow
+  if p.h.tows { t.word = .goes_on }
+  Cables.let_go(&t.cable)
+  t.is_on = false
+  p.h.tows = false
+  Pilots.watch(s, &p, pad)
+  CraftCameras.leave_prey(&p.cams, p.watched, s.ground)
+  Pilots.settle(&s, &p)
+  Pilots.see(&s, p)
+}
+
+/// Lets a tick pass for the cable, and says in [Cables.Tow.word] what whoever is on it has to be told.
+export positional fn update(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
+  let slot = Stages.slot_of(s, p.id) else { return }
+  if p.f.state & .flies == .none { return }
+  let t = &p.tow
+  let at = p.f.on.at
+  let hook = if let m = Stages.mount_of(s, slot, "scnd", 0) then Stages.mounted(s, slot, m).at else at
+  if not t.is_on and p.quiet.at_most(zero) {
+    find_legs(s, at, &t)
+    if t.who != nothing { let _ = Pilots.say_once(&s, &p, 0x125, 0x209, 9) }
+  }
+  if Pilots.is_on(pad, .second_fires) {
+    if not t.is_held {
+      t.is_held = true
+      if not t.is_on and Cables.is_free(t.cable) {
+        find_legs(s, at, &t)
+        if t.who != nothing and t.legs[0].at.y.minus(at.y).size_of().at_most(n1_5) {
+          begin(&s, &p, hook)
+          watch_prey(&s, &p, pad)
+          t.word = .halts
+        } else {
+          p.h.tows = false
+        }
+        Stages.ring(&s, 0x66, 0x5A)
+      } else if t.is_on {
+        let_go(&s, &p, pad)
+      }
+    }
+  } else {
+    t.is_held = false
+  }
+  if t.is_on and CraftCameras.looks_at_prey(p.cams) { place_camera(s, &p) }
+  Cables.update(&t.cable, hook, t.legs, s.ground, s.time)
+  if not p.h.tows { return }
+  if not Cables.go_around(&t.laps, at, t.legs, n3_2) or t.from.y.minus(at.y).size_of().above(n2_6) {
+    let_go(&s, &p, pad)
+    Cables.update(&t.cable, hook, t.legs, s.ground, s.time)
+    return
+  }
+  if t.laps.count >= 3 { t.time = t.time.plus(s.time) }
+  if t.laps.count == 2 and not t.has_told {
+    t.has_told = true
+    Pilots.warn(&s, &p, 0x12A, 0x20E, 9)
+  }
+  if not t.time.above(n0_5) { return }
+  t.word = .falls
+  Cables.tie(&t.cable)
+  t.is_on = false
+  p.h.tows = false
+  let _ = Stages.throw(&s)
+  Pilots.warn(&s, &p, 0x128, 0x20C, 9)
+}

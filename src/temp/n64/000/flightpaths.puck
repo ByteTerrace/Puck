@@ -1,6 +1,6 @@
 /// How whoever flies or walks by itself follows a path of its level: the way along the curve, what is set off on it,
 /// where it goes on at its end, the pauses, and the small swings that keep a flight from looking like one on a rail.
-module Paths
+module FlightPaths
 import Aims
 import Curves
 import Frames
