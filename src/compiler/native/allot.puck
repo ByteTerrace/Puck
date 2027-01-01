@@ -348,7 +348,7 @@ export positional fn choose(
   }
   if row.borrows { scan.relieve(&c, &lives, &room, &to, row) }
   if splits { scan.save(&c, &lives, &room, &to, row) }
-  scan.lay(&c, &lives, &room, &to)
+  scan.lay(&c, &lives, &room, &to, row.word_bytes)
 }
 
 // Across 65 and 66 registers in Rewriting.tabled and Interners.find on x64, 3 and 6 read values got frame slots.
@@ -389,7 +389,7 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
   let uses = c.used(i)
   match i.op {
     // These have the registers of the convention, or none.
-    label, jump, jcc, params, leave, call, fault, nothing { return 0 }
+    label, jump, jcc, branch, params, leave, call, fault, nothing { return 0 }
     moves {
       // One way from slot to slot serves all of them.
       for k in 0..length(defs) {
@@ -683,7 +683,14 @@ struct Slot { at: u32 = 0 chain: u32 = 0 }
 // Gives the values in the frame their slots, and every part of a value the place of the whole. Values share a slot where
 // no stretch of one meets a stretch of another, also where one lives in a hole of the other: the stack of a call counts
 // against the budget of a world.
-positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Supplies.Supply, to: &Homes) {
+positional fn lay(
+  s: &Scan,
+  c: &Lir.Code,
+  lives: &LiveRanges.Lives,
+  room: &Supplies.Supply,
+  to: &Homes,
+  least: u32 in 4..=8,
+) {
   let points = u64(c.ins.count) + 1
   // By instruction the values that begin there.
   let first: &[Lir.RegId?] = room.zeros(points)
@@ -743,7 +750,7 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
       }
       if not found {
         slot = to.slots
-        to.slots = sat(to.slots + max(u32(bytes), 8))
+        to.slots = sat(to.slots + max(u32(bytes), least))
         room.push(&list, Slot(at = slot, chain = own))
       }
       to.of.must_set(id = v, item = Home(slot = slot))

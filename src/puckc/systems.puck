@@ -2,6 +2,7 @@
 /// its compiler, its host and its node. A page of the web is one of them. And which files each program of the checkout
 /// is made of, those that are no system's too.
 module Systems
+import Linked
 import Lists
 import Os
 import Shell
@@ -24,7 +25,7 @@ const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates
 const node_everywhere: [u8] = "src/node src/os src/gpu"
 
 /// The systems that puckc makes programs for.
-export enum System: u8 { windows = 0 linux = 1 web = 2 uefi = 3 }
+export enum System: u8 { windows = 0 linux = 1 web = 2 uefi = 3 odroid_go = 4 }
 
 // By their numbers in [System].
 const all: [Row; System] = [
@@ -69,18 +70,45 @@ const all: [Row; System] = [
     "src/os/uefi/node.puck",
     "src/host/* !src/host/root.puck src/host/store src/host/uefi src/host/test-root",
     ""
+  ),
+  // A handheld with no system at all (`spec/xtensa.md`). `puckc` itself does not run there.
+  odroid_go = (
+    "odroid-go",
+    "odroid-go",
+    ".bin",
+    "OdroidGo",
+    "OdroidGo()",
+    "src/os/odroid-go/node.puck",
+    "src/host/* !src/host/root.puck src/host/store src/host/odroid-go src/host/test-root",
+    ""
   )
 ]
+
+const each: [System; length(all)] = [.windows, .linux, .web, .uefi, .odroid_go]
 
 /// The system that puckc runs on.
 export const own: System = (named(Os.system) else .linux)
 
 /// The system that [word] names in either way, or `none`.
 export positional fn named(word: [u8]) -> System? {
-  for system in stack([System.windows, .linux, .web, .uefi]) {
+  for system in each {
     if all[system].word == word or all[system].name == word { return system }
   }
   return none
+}
+
+/// How many systems there are, and the one in row [nth].
+export const count: u32 = length(all)
+export positional fn nth(nth: u32 in 0..count) -> System { return each[nth] }
+
+/// As which system the linker makes the file of a program for [system].
+export positional fn linked_as(system: System) -> Linked.System {
+  return match system {
+    windows { .windows }
+    linux, web { .linux }
+    uefi { .uefi }
+    odroid_go { .esp32 }
+  }
 }
 
 /// What `--platform` calls it.

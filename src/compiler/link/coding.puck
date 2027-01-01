@@ -32,6 +32,9 @@ const first_worked: u64 = 1 << 26
 const first_name: u32 = 1
 const second_name: u32 = 2
 
+// The room for a routine that is written as steps.
+const most_steps_of: u32 = 1 << 17
+
 /// Where functions are made, one after the other: what the last one gave stays until the next begins.
 export struct Bench {
   working: Arenas.Arena     /// What a function is made with,
@@ -231,6 +234,7 @@ positional fn keep(
   made.constants = []
   made.told = told.used()
   made.line = max(out.line, 1)
+  made.lead = out.lead
   made.frame = out.frame
   made.body = out.body
   made.differs = false
@@ -319,9 +323,21 @@ export positional fn other(
   room.open(&b.emitting.source)
   let out = stack(Emitted.Code)
   let from = &b.emitting.source
-  // By number: nothing, then the two that what is written by hand can name.
-  let called = stack(["", "", ""])
-  let sorts = stack([CodeNames.Sort.function, .function, .function])
+  // Where the chip has less than the others, a routine is a function like any other.
+  let parsed = stack(Arenas.Arena)
+  parsed.over(stack([u8; most_steps_of]))
+  let own = stack(Supplies.Supply)
+  own.open(&parsed.source)
+  let steps = Targets.steps_of(which, &own, name)
+  if steps != "" {
+    let alone = stack(Pir.Module)
+    if not PirText.read(source = steps, to = &alone, told = &told, from = &own.from) { return false }
+    let f = alone.functions.get(0) else { return missing(&m, names, name, &told) }
+    return function(&b, &alone, CodeNames.index(&own, &alone), f, name, goal, which, &made, &told)
+  }
+  // By number: nothing, then those that what is written by hand can name.
+  let called = stack(["", "", "", "", ""])
+  let sorts = stack([CodeNames.Sort.function, .function, .function, .function, .function])
   if Texts.starts_with(text = name, front = "out ") {
     let s = stack(Conventions.Signature)
     Crossing.read(&room, name[4..] else "", &s)
@@ -346,11 +362,12 @@ export positional fn other(
     s.convention = if f.inbound == .c then goal.platform else f.inbound
     Targets.inbound(which, &s, first_name, &from, &out)
   } else if Routines.is_one(name = name) {
-    called[first_name] = Routines.called_by(name = name)
+    called[first_name] = Targets.called_by(which, name)
     let symbol: u32 = if called[first_name] == "" then 0 else first_name
     Targets.routine(which, name, symbol, &from, &out)
   } else if name == Linked.process_start {
     called[first_name] = if first == "" then "entry" else first
+    for k in 0..3u32 { called[second_name + k] = Targets.beside_start(which, k) }
     // A program that returns calls no function of the system to end.
     var exit: u32 = 0
     var windows = goal.platform == .win64

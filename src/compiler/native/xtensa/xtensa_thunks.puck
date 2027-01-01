@@ -1,0 +1,116 @@
+/// The code with which a program for the ESP32 starts and the one that runs where it stops, written by hand: no function
+/// of this language can say what the special registers of the processor get (`spec/xtensa.md` §5).
+module XtensaThunks
+import Emitted
+import Lists
+import Memory
+import XtensaAssembler
+import XtensaEncode
+import XtensaInstructions
+import XtensaMoves
+
+/// What [make_start] names beside the function that it calls, by the numbers from 2 on: the routine that readies the
+/// chip, the one behind the program, and the vectors.
+export const beside_start: [[u8]] = ["chip_begun", "chip_ended", vectors_name]
+const begun: u32 = 2
+const ended: u32 = 3
+const vectors: u32 = 4
+
+/// The code that runs where an instruction is refused, and the routine that it calls, which says so.
+export const vectors_name: [u8] = "wide vectors"
+export const stopped_name: [u8] = "chip_stopped"
+
+/// The highest address of the stack, which goes down from there: the end of the second block of data memory that no
+/// loader and no ROM has anything in (ESP32 Technical Reference Manual, §1.3.2.2).
+export const stack_top: u32 = 0x3FFE0000
+
+// No interrupt below the one that nothing masks, no windows, and no exception under way (§4.4.1, PS).
+const quiet: u32 = 15
+
+positional fn finish(w: &XtensaMoves.Work, line: u32, from: &Memory.Source, out: &Emitted.Code) {
+  if w.wrong or not w.n.finish() {
+    out.fault = if w.n.room.short then .room else .instruction
+    return
+  }
+  let bytes = alloc([u8; w.n.bytes.count], &from) else {
+    out.fault = .room
+    return
+  }
+  for k in 0..length(bytes) { bytes[k] = w.n.bytes.used()[k] else 0 }
+  out.bytes = bytes
+  out.lead = w.n.lead
+  out.body = wrap(u32(length(bytes)))
+  for one in w.n.fixups.used() {
+    let kind = if one.called then XtensaEncode.called else XtensaEncode.address
+    w.n.room.push(
+      &out.references,
+      Emitted.Reference(at = one.at, next = one.at, symbol = one.symbol, past = one.past, called = one.called, kind = kind),
+    )
+  }
+  out.line = line
+  out.fault = if w.n.room.short then .room else .none
+}
+
+/// Makes the function with which a program starts, which calls [entry] with the address 0, into [out]. Whoever loaded
+/// the program went to it with a stack and registers of its own, of which nothing is kept.
+export positional fn make_start(entry: u32, from: &Memory.Source, out: &Emitted.Code) {
+  let w = stack(XtensaMoves.Work)
+  w.n.room.open(&from)
+  w.set_number(2, quiet)
+  w.by_name("wsr", "tu", [2, XtensaInstructions.special("ps")])
+  w.by_name("rsync", "", [])
+  w.address_of(2, vectors, 0)
+  w.by_name("wsr", "tu", [2, XtensaInstructions.special("vecbase")])
+  // The first coprocessor is the one for floating point (§4.3.11).
+  w.set_number(2, 1)
+  w.by_name("wsr", "tu", [2, XtensaInstructions.special("cpenable")])
+  w.by_name("rsync", "", [])
+  // Numbers are rounded to the nearest one, and no exception of theirs is raised.
+  w.set_number(2, 0)
+  w.by_name("wur", "ti", [2, 232])
+  w.by_name("wur", "ti", [2, 233])
+  w.set_number(XtensaMoves.sp, stack_top)
+  w.n.call(begun)
+  w.set_number(2, 0)
+  w.n.call(entry)
+  // What it returned is in the register where the next one takes a number.
+  w.n.call(ended)
+  let stays = w.here()
+  w.jump(stays)
+  finish(&w, 4, &from, &out)
+}
+
+// Where each vector begins behind the first (ESP32, `XCHAL_*_VECOFS`), up to the last one, and how many bytes each has.
+const vector_bytes: u32 = 64
+const kernel_vector: u32 = 0x300
+const last_vector: u32 = 0x3C0
+
+/// Makes the vectors, which lie on a multiple of 1024: each goes to [stopped] with the address of a message, the place of the instruction that stopped
+/// the program and why. The registers of windows have no use here, so a spill or a fill of one is a stop too.
+export positional fn make_vectors(stopped: u32, from: &Memory.Source, out: &Emitted.Code) {
+  let w = stack(XtensaMoves.Work)
+  w.n.room.open(&from)
+  // Each has the same few bytes, filled up to the next. None has room for a number of its own, so the number of the
+  // address of the code behind them is not one: a `j` reaches it.
+  let goes_on = w.n.new_label()
+  for _ in 0..last_vector / vector_bytes + 1 {
+    w.jump(goes_on)
+    w.n.fill(vector_bytes)
+  }
+  w.n.bind(goes_on)
+  w.by_name("rsr", "tu", [3, XtensaInstructions.special("epc1")])
+  w.by_name("rsr", "tu", [4, XtensaInstructions.special("exccause")])
+  w.by_name("rsr", "tu", [5, XtensaInstructions.special("excvaddr")])
+  w.move(6, 0)
+  w.move(7, XtensaMoves.sp)
+  // A stop in the code that tells of a stop ends here again, and what it says then is true of that one.
+  w.set_number(8, quiet)
+  w.by_name("wsr", "tu", [8, XtensaInstructions.special("ps")])
+  w.by_name("rsync", "", [])
+  w.n.call(stopped)
+  let stays = w.here()
+  w.jump(stays)
+  finish(&w, 1024, &from, &out)
+  // A number ahead of the code would move the first vector.
+  if out.lead != 0 { out.fault = .instruction }
+}

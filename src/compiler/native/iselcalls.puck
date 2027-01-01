@@ -210,10 +210,12 @@ export positional fn direction(s: &Leaves.Work, value: u32, of: u32) {
   s.expect(value, &defs)
   let lanes: u32 in 2..=4 = clamp(u32(s.type_of(of).lanes), 2, 4)
   let registers = Chips.row(s.chip).lanes_of_routines
+  let l = stack(Chips.locator(s.chip))
   let at = s.code.places.count
   for k in 0..lanes {
-    let register = registers[k] else { break }
-    s.room.push(&s.code.places, Operations.Place(number = register, in_register = true))
+    let place = if let register = registers[k] then Operations.Place(number = register, in_register = true)
+        else l.take(.puck, .u64)
+    s.room.push(&s.code.places, place)
   }
   let places = Spans.between(at = at, end = s.code.places.count)
   let target = s.named(.function, directions[lanes - 2], 1)

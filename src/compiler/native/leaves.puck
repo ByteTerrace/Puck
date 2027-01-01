@@ -105,9 +105,12 @@ export positional fn refuse(s: &Work, why: CodeNames.Fault) { if s.fault == .non
 /// The type of the value [value] of PIR.
 export positional fn type_of(s: &Work, value: u32) -> Pir.Type { return (s.body.values[value] else Pir.Value()).type }
 
-/// Whether a vector of [type] lies in a vector register.
-export positional fn is_packed(type: Pir.Type) -> bool {
-  if type.lanes < 2 or not type.kind.is_integer() or type.kind.bytes() > 8 { return false }
+/// Whether the processor has registers for vectors.
+export positional fn has_vectors(s: &Work) -> bool { return Chips.row(s.chip).vector_bytes >= 16 }
+
+/// Whether a vector of [type] lies in a vector register. Where there is none, each lane is a number by itself.
+export positional fn is_packed(s: &Work, type: Pir.Type) -> bool {
+  if not has_vectors(&s) or type.lanes < 2 or not type.kind.is_integer() or type.kind.bytes() > 8 { return false }
   let bytes = type.kind.bytes() * u32(type.lanes)
   return bytes == 32 or bytes == 64 or (type.kind == .u32 and type.lanes == 4)
 }
@@ -146,14 +149,14 @@ export positional fn pieces(s: &Work, type: Pir.Type) -> u32 {
 
 /// How many leaves a value of [type] has.
 export positional fn count_of(s: &Work, type: Pir.Type) -> u32 {
-  if is_packed(type) { return s.pieces(type) }
+  if is_packed(&s, type) { return s.pieces(type) }
   if is_mask(type) { return 1 }
   return u32(max(type.lanes, 1)) * (if is_pair(type.kind) then 2 else 1)
 }
 
 /// A new register for a leaf of [type].
 export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
-  if is_packed(type) {
+  if is_packed(&s, type) {
     let bytes = u8(min(type.kind.bytes() * u32(type.lanes) / max(s.pieces(type), 1), 64))
     return s.code.reg(&s.room, true, bytes)
   }
@@ -163,7 +166,7 @@ export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
 /// Gives the value [value] registers of its own.
 export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
   let type = s.type_of(value)
-  let wide = is_packed(type) or is_mask(type)
+  let wide = is_packed(&s, type) or is_mask(type)
   if type.kind == .float16 or type.kind == .open or (type.lanes > 32 and not wide) { s.refuse(.kind) }
   let at = s.leaves.count
   for _ in 0..s.count_of(type) {
@@ -297,9 +300,11 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
   let taken = Spans.between(at = at, end = s.code.places.count)
   let from = s.code.places.count
   let gives = Chips.row(s.chip).results
+  l.begin_results()
   for k in 0..length(defs) {
-    let register = gives[k] else { break }
-    s.room.push(&s.code.places, Operations.Place(number = register, in_register = true))
+    let place = if let register = gives[k] then Operations.Place(number = register, in_register = true)
+        else l.give(.u64)
+    s.room.push(&s.code.places, place)
   }
   s.outgoing = max(s.outgoing, l.stacked)
   let call = Lir.Call(
@@ -333,7 +338,7 @@ export positional fn put_kinds(s: &Work, type: Pir.Type, kinds: &Lists.List(Kind
 /// Puts behind [to] the words that hand [value] over, extended to 8 bytes as the convention asks (`spec/abi.md` §1).
 export positional fn hand(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
   let type = s.type_of(value)
-  if is_packed(type) {
+  if is_packed(&s, type) {
     s.temp = true
     let per = max(u32(type.lanes) / max(s.pieces(type), 1), 1)
     for k in 0..u32(type.lanes) {
@@ -359,7 +364,7 @@ export positional fn hand(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
 /// Puts behind [to] a register for each word in which [value] comes from outside. [gather] makes vectors of them.
 export positional fn expect(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
   let type = s.type_of(value)
-  if not is_packed(type) {
+  if not is_packed(&s, type) {
     let made = s.define(value)
     s.room.push_all(&to, made)
     return
@@ -376,7 +381,7 @@ export positional fn expect(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
 /// Puts the words of a packed [value] that [expect] made room for into its vector register.
 export positional fn gather(s: &Work, value: u32) {
   let type = s.type_of(value)
-  if not is_packed(type) { return }
+  if not is_packed(&s, type) { return }
   s.temp = true
   let words = stack(Lists.List(Lir.Arg))
   s.room.push_all(&words, s.leaves_of(value))

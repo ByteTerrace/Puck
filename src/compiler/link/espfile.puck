@@ -1,0 +1,113 @@
+/// Writes a program as the file that the loader in the flash of an ESP32 starts ("Firmware Image Format" of Espressif's
+/// esptool): a head, the parts of the program one behind the other, each with its address and its length, a byte that
+/// all of them add up to, and the digest of all.
+///
+/// The chip shows the flash in pages of 64 KiB, so a part that stays there begins at the same place of a page in the
+/// file as in memory. The file itself is put at the start of a page. The cells of the program are zeros in the file:
+/// nothing else has written there when the program begins.
+module Espfile
+import Binaries
+import EspMemory
+import Memory
+import Sha256
+import Texts
+
+const magic: u8 = 0xE9
+const head_bytes: u64 = 24
+const part_bytes: u64 = 8
+const page: u64 = 65536
+
+// How the flash is read: two bits at a time, 40 MHz and 16 MiB. The loader reads it from its own head.
+const two_bits: u8 = 2
+const flash: u8 = 0x40
+// No pin is held for the supply of the flash.
+const no_pin: u8 = 0xEE
+// The place in the head that says whether a digest stands at the end.
+const digest_flag_at: u64 = 23
+const sum_begins: u8 = 0xEF
+
+// The constants begin behind the heads on a line of this many bytes, and the code on one that no function asks more of.
+const constants_line: u32 = 64
+const code_line: u32 = 4096
+
+// Where in memory what lies at [at] in the file is seen, in the stretch that begins at [from].
+positional fn seen_at(from: u32, at: u64) -> u32 { return wrap(from + u32(at % page)) }
+
+// Writes the head of a part of [count] bytes that goes to [to], right ahead of the place [at].
+positional fn put_part(t: &Binaries.Tape, at: u64, to: u32, count: u64 in 0..=Binaries.far) {
+  t.used = min(sat(at - part_bytes), Binaries.far)
+  t.put_low(to, 4)
+  t.put_low(count, 4)
+}
+
+// All bytes of [parts] put together without carries.
+positional fn sum_of(parts: [u8], from: u8) -> u8 {
+  var sum = from
+  for b in parts { sum = sum ^ b }
+  return sum
+}
+
+/// Makes the file of the program [image] in memory of [from], where it is what was taken last. Returns `none` for a
+/// program that has no such file, which it tells to [told], and if [from] has no room, which it does not tell.
+export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
+  if let first = image.imports[0] {
+    told.write("EXE10 The program calls `")
+    told.write(image.text(first.symbol))
+    told.write("` of a system, and the chip has none")
+    return none
+  }
+  let constants: u64 in 0..=1 << 30 = min(length(image.constants), 1 << 30)
+  let code = Binaries.up(x = min(length(image.code), 1 << 30), to = 4)
+  let cells = Binaries.up(x = image.data, to = 4)
+  if constants > EspMemory.constants_end - EspMemory.constants_at - page
+      or code > EspMemory.code_end - EspMemory.code_at - page
+      or cells > EspMemory.most_cells {
+    told.write("EXE09 The program takes ")
+    told.write_number(code)
+    told.write(" bytes of code, ")
+    told.write_number(constants)
+    told.write(" of constants and ")
+    told.write_number(cells)
+    told.write(" of cells, and the chip shows at most 3276800, 4128768 and 16384")
+    return none
+  }
+  let constants_at = Binaries.up(x = head_bytes + part_bytes, to = constants_line)
+  let code_at = Binaries.up(x = constants_at + constants + part_bytes, to = code_line)
+  let cells_at = code_at + code + part_bytes
+  let end = if cells == 0 then code_at + code else cells_at + cells
+  // The sum is the last byte of a line of 16.
+  let summed = Binaries.up(x = end + 1, to = 16)
+  let file = alloc([u8; summed + Sha256.digest_bytes], &from) else { return none }
+  let t = stack(Binaries.Tape)
+  t.to = file
+  let places = Binaries.Places(
+    code = seen_at(EspMemory.code_at, code_at),
+    constants = seen_at(EspMemory.constants_at, constants_at),
+    data = EspMemory.first,
+  )
+  t.put(stack([magic, if cells == 0 then 2 else 3, two_bits, flash]))
+  t.put_low(sat(i64(places.code) + image.entry), 4)
+  t.put(stack([no_pin]))
+  t.patch(at = digest_flag_at, value = 1, count = 1)
+  // The first part begins right behind the head, and what it has too many fills up to the line.
+  put_part(&t, head_bytes + part_bytes, seen_at(EspMemory.constants_at, head_bytes + part_bytes), sat(
+    code_at - part_bytes - head_bytes - part_bytes,
+  ))
+  t.used = constants_at
+  t.put(image.constants)
+  put_part(&t, code_at, wrap(u32(places.code)), code)
+  t.put(image.code)
+  if cells != 0 { put_part(&t, cells_at, EspMemory.first, cells) }
+  let own = &file[code_at..code_at + length(image.code)] else { return none }
+  let slots = stack(Binaries.Slots)
+  if not image.settle(code = own, at = places, slots = &slots, told = &told) { return none }
+  var sum = sum_of(file[head_bytes + part_bytes..code_at - part_bytes] else "", sum_begins)
+  sum = sum_of(file[code_at..code_at + code] else "", sum)
+  if cells != 0 { sum = sum_of(file[cells_at..cells_at + cells] else "", sum) }
+  file[summed - 1] = sum else { return none }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = file[0..summed] else "", out = &digest)
+  t.used = summed
+  t.put(digest)
+  return file
+}

@@ -1,0 +1,292 @@
+/// Holds [XtensaRoutines] against the arithmetic of the language: the interpreter runs each of them on numbers near the
+/// ends of their types and on many others, and the same steps of a source have to give the same bits. Nothing but tests
+/// stands here.
+module XtensaRoutineTrials
+import Arenas
+import Interpreter
+import Pir
+import PirText
+import RunTrials
+import SplitMix64
+import Supplies
+import Texts
+import XtensaRoutines
+
+// How often each routine is asked.
+const turns: u32 = 400
+const most_given: u32 = 5
+const most_gives: u32 = 4
+
+struct Trial {
+  lasting: [u8; 1 << 19]
+  passing: [u8; 1 << 18]
+  arena: Arenas.Arena
+  working: Arenas.Arena
+  m: Pir.Module
+  numbers: SplitMix64.Stream
+  given: [u64; most_given]
+  gives: [u64; most_gives]
+  memory: [u8; 64]
+}
+
+positional fn opens(t: &Trial, seed: u64) -> bool {
+  t.arena.over(&t.lasting)
+  t.working.over(&t.passing)
+  t.numbers.seed = seed
+  let room = stack(Supplies.Supply)
+  room.open(&t.arena.source)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return PirText.read(source = XtensaRoutines.whole(&room), to = &t.m, told = &told, from = &t.arena.source)
+}
+
+// A number for a trial: one near an end of a type or of a power of two, or one of any size.
+positional fn number(t: &Trial) -> u64 {
+  let any = t.numbers.next()
+  let by = u32(any >> 58) & 63
+  let other = t.numbers.next()
+  let sort = other & 7
+  let near = (other >> 3) & 3
+  if sort == 0 { return near }
+  if sort == 1 { return wrap(0u64 - near) }
+  if sort == 2 { return wrap((1u64 << by) + near - 1) }
+  if sort == 3 { return wrap(0u64 - (1u64 << by) + near) }
+  return if other & 64 == 0 then any >> by else any << by
+}
+
+// Runs [name] on the first [takes] of what is given. Returns whether it came to its end with [gives] results.
+positional fn runs(t: &Trial, name: [u8], takes: u32, gives: u32) -> bool {
+  t.working.reset(to = 0)
+  let symbol = Pir.find(of = &t.m, name = name) else { return false }
+  let row = first(for k in 0..t.m.functions.count where (t.m.functions.get(k) else Pir.Function()).name == symbol)
+      else { return false }
+  let r = stack(Interpreter.Run)
+  r.module = &t.m
+  r.memory = &t.memory
+  r.base = RunTrials.trial_base
+  r.left = 1 << 20
+  if not r.open(from = &t.working.source) { return false }
+  let own = r.arguments(takes, &t.working.source) else { return false }
+  for k in 0..length(own) { own[k] = t.given[k] else { return false } }
+  if r.enter(row, &t.working.source) != .none or r.go(&t.working.source) != .done { return false }
+  let made = r.handed()
+  if length(made) != gives { return false }
+  for k in 0..length(made) { t.gives[k] = (wrap(u64(made[k]))) else { return false } }
+  return true
+}
+
+positional fn draw(t: &Trial) { for k in 0..most_given { t.given[k] = number(&t) } }
+
+positional fn two(low: u64, high: u64) -> u128 { return (u128(high) << 64) | u128(low) }
+positional fn signed(x: u64) -> i64 { return wrap(i64(x)) }
+positional fn bits(x: i64) -> u64 { return wrap(u64(x)) }
+
+// Every one of them is a function that the verifier takes.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = XtensaRoutines.whole(&room), to = &m, told = &told, from = &from.source)
+  told.shortened() == ""
+  RunTrials.verifies(&m, &from)
+}
+
+positional fn products(t: &Trial) -> bool {
+  draw(&t)
+  let (a, b) = (t.given[0], t.given[1])
+  if not runs(&t, "wide_multiply", 2, 2) or two(t.gives[0], t.gives[1]) != u128(a) * u128(b) { return false }
+  let signs = i128(signed(a)) * i128(signed(b))
+  if not runs(&t, "wide_multiply_signed", 2, 2) or two(t.gives[0], t.gives[1]) != wrap(u128(signs)) { return false }
+  var plain: u128 = 0
+  for k in 0..64u32 { if (b >> k) & 1 == 1 { plain = plain ^ (u128(a) << k) } }
+  return runs(&t, "wide_carryless", 2, 2) and two(t.gives[0], t.gives[1]) == plain
+}
+
+
+positional fn shifts(t: &Trial) -> bool {
+  draw(&t)
+  t.given[2] = t.given[2] & 127
+  let x = two(t.given[0], t.given[1])
+  let by = u32(t.given[2]) & 127
+  if not runs(&t, "wide_shift_left", 3, 2) or two(t.gives[0], t.gives[1]) != x << by { return false }
+  if not runs(&t, "wide_shift_right", 3, 2) or two(t.gives[0], t.gives[1]) != x >> by { return false }
+  let down: i128 = wrap(i128(x)) >> by
+  return runs(&t, "wide_shift_right_signed", 3, 2) and two(t.gives[0], t.gives[1]) == wrap(u128(down))
+}
+
+positional fn checksums(t: &Trial) -> bool {
+  draw(&t)
+  t.given[0] = t.given[0] & 0xFFFFFFFF
+  let of: u32 = wrap(t.given[0])
+  return runs(&t, "wide_checksum", 2, 1) and t.gives[0] == crc32(of, t.given[1])
+}
+
+positional fn quotients(t: &Trial) -> bool {
+  draw(&t)
+  if t.given[1] == 0 { t.given[1] = 1 }
+  let (a, b) = (t.given[0], t.given[1])
+  let by = max(b, 1)
+  if not runs(&t, "wide_divide_word", 2, 2) or t.gives[0] != a / by or t.gives[1] != a % by { return false }
+  let (x, y) = (i128(signed(a)), i128(signed(b)))
+  let q = if y == 0 then 0 else x / y else { return false }
+  if not runs(&t, "wide_divide_signed", 2, 2) { return false }
+  if t.gives[0] != wrap(u64(q)) or t.gives[1] != wrap(u64(wrap(x - q * y))) { return false }
+  let d = max(t.given[2], 1)
+  t.given[2] = d
+  let n = two(a, b)
+  if not runs(&t, "wide_divide_long", 3, 3) { return false }
+  if two(t.gives[0], t.gives[1]) != n / d or t.gives[2] != wrap(u64(n % d)) { return false }
+  let e = max(two(t.given[2], t.given[3]), 1)
+  return runs(&t, "wide_divide", 4, 4) and two(t.gives[0], t.gives[1]) == n / e and two(t.gives[2], t.gives[3]) == n % e
+}
+
+positional fn held_products(t: &Trial) -> bool {
+  draw(&t)
+  // Half of them fit, and some only just.
+  if t.given[4] & 1 == 0 { t.given[3] = 0 }
+  if t.given[4] & 2 == 0 { t.given[1] = 0 }
+  let a = two(t.given[0], t.given[1])
+  let b = two(t.given[2], t.given[3])
+  if not runs(&t, "wide_mul_sat_u128", 4, 2) or two(t.gives[0], t.gives[1]) != sat(a * b) { return false }
+  if t.given[4] & 4 == 0 { t.given[3] = wrap(0u64 - t.given[3]) }
+  if t.given[4] & 8 == 0 { t.given[1] = wrap(0u64 - t.given[1]) }
+  let x: i128 = wrap(two(t.given[0], t.given[1]))
+  let y: i128 = wrap(two(t.given[2], t.given[3]))
+  let made: i128 = sat(x * y)
+  return runs(&t, "wide_mul_sat_i128", 4, 2) and two(t.gives[0], t.gives[1]) == wrap(u128(made))
+}
+
+// [n] over [d], rounded to even.
+positional fn nearest(n: i256, d: i256 in 1..) -> i256 {
+  let q = n / d
+  let r = n % d
+  let size = if r < 0 then -r else r
+  let up = 2 * size > d or (2 * size == d and q % 2 != 0)
+  return if not up then q else if n < 0 then wrap(q - 1) else wrap(q + 1)
+}
+
+positional fn fixed(t: &Trial) -> bool {
+  draw(&t)
+  let k = u32(t.given[2] % 63) + 1
+  t.given[2] = k
+  let a: i256 = signed(t.given[0])
+  let b: i256 = signed(t.given[1])
+  let scale: i256 in 1.. = 1i256 << k else { return false }
+  let (least, most) = (i256(signed(1 << 63)), i256(greatest(i64)))
+  let product = clamp(nearest(a * b, scale), least, most)
+  if not runs(&t, "wide_fixed_multiply", 3, 1) or i256(signed(t.gives[0])) != product { return false }
+  if b == 0 { return true }
+  let size: i256 in 1.. = if b < 0 then -b else b else { return false }
+  let over = (if b < 0 then -a else a) * scale
+  t.given[3] = t.given[3] & 1
+  let lowest = if t.given[3] == 1 then least else -most
+  let quotient = clamp(nearest(over, size), lowest, most)
+  return runs(&t, "wide_fixed_divide", 4, 1) and i256(signed(t.gives[0])) == quotient
+}
+
+positional fn roots(t: &Trial) -> bool {
+  draw(&t)
+  let (low, high) = (t.given[0], t.given[1])
+  if not runs(&t, "wide_root_down", 1, 1) or t.gives[0] != isqrt(low) { return false }
+  let n = two(low, high)
+  if not runs(&t, "wide_root_nearest", 2, 1) { return false }
+  let r = t.gives[0]
+  let most = greatest(i64)
+  if r > most { return false }
+  // Halfway between two roots is their product and a quarter.
+  return (r == 0 or n > u128(r) * u128(r - 1)) and (r == most or n <= u128(r) * u128(r + 1))
+}
+
+// Bits of a `float32`, often of one near 0 or without an end.
+positional fn of_float(t: &Trial) -> u32 {
+  let any = t.numbers.next()
+  let word: u32 = wrap(any)
+  let sort = (any >> 32) & 7
+  let ends = stack([0u32, 1, 0x7FFFFF, 0x800000, 0x7F7FFFFF, 0x7F800000, 0x3F800000, 0x7FC00000])
+  if sort == 0 { return ends[(any >> 40) & 7] | (word & 0x80000000) }
+  if sort == 1 { return word & 0x80FFFFFF }
+  if sort == 2 { return (word & 0x80000FFF) | 0x3F800000 }
+  return word
+}
+
+// Whether both are the same number, or none.
+positional fn is_same(a: u64, b: u32) -> bool {
+  let is_none = b & 0x7FFFFFFF > 0x7F800000
+  return if is_none then a == 0x7FC00000 else a == b
+}
+
+positional fn floats(t: &Trial) -> bool {
+  draw(&t)
+  let (low, high) = (t.given[0], t.given[1])
+  if not runs(&t, "wide_float", 1, 1) or t.gives[0] != raw(float32(signed(low))) { return false }
+  if not runs(&t, "wide_float32_u128", 2, 1) or t.gives[0] != raw(float32(two(low, high))) { return false }
+  let both: i128 = wrap(two(low, high))
+  if not runs(&t, "wide_float32_i128", 2, 1) or t.gives[0] != raw(float32(both)) { return false }
+  let (a, b) = (of_float(&t), of_float(&t))
+  t.given[0] = a
+  t.given[1] = b
+  let x: float32 = float32_from_raw(a)
+  let y: float32 = float32_from_raw(b)
+  if not runs(&t, "wide_float_divide", 2, 1) or not is_same(t.gives[0], raw(x / y)) { return false }
+  return runs(&t, "wide_float_root", 1, 1) and is_same(t.gives[0], raw(sqrt(x)))
+}
+
+positional fn directions(t: &Trial) -> bool {
+  draw(&t)
+  let a: unit64 = unit_from_raw(signed(t.given[0]))
+  let b: unit64 = unit_from_raw(signed(t.given[1]))
+  let c: unit64 = unit_from_raw(signed(t.given[2]))
+  let d: unit64 = unit_from_raw(signed(t.given[3]))
+  let all: unit64x4 = (a, b, c, d)
+  let first: unit64x3 = (a, b, c)
+  let pair: unit64x2 = (a, b)
+  let way = unit_vector(all)
+  if not runs(&t, "wide_direction4", 4, 4) { return false }
+  for k in 0..4u32 { if t.gives[k] != bits(raw(way[k])) { return false } }
+  let other = unit_vector(first)
+  if not runs(&t, "wide_direction3", 3, 3) { return false }
+  for k in 0..3u32 { if t.gives[k] != bits(raw(other[k])) { return false } }
+  let last = unit_vector(pair)
+  if not runs(&t, "wide_direction2", 2, 2) { return false }
+  for k in 0..2u32 { if t.gives[k] != bits(raw(last[k])) { return false } }
+  return true
+}
+
+// Writes zeros over some of the bytes, and over no other.
+positional fn erasing(t: &Trial) -> bool {
+  draw(&t)
+  let at = t.given[0] & 31
+  let count = t.given[1] & 31
+  for k in 0..length(t.memory) { t.memory[k] = 7 }
+  t.given[0] = RunTrials.trial_base + at
+  t.given[1] = count
+  if not runs(&t, "wide_erase", 2, 0) { return false }
+  return all(for k in 0..length(t.memory) { t.memory[k] == (if k >= at and k < at + count then 0 else 7) })
+}
+
+positional fn all_hold(seed: u64, asks: fn(t: &Trial) -> bool) -> bool {
+  let t = stack(Trial)
+  return opens(&t, seed) and all(for _ in 0..turns { asks(t = &t) })
+}
+
+example { all_hold(1, products) }
+
+example { all_hold(2, shifts) }
+
+example { all_hold(3, checksums) }
+
+example { all_hold(4, quotients) }
+
+example { all_hold(5, held_products) }
+
+example { all_hold(6, fixed) }
+
+example { all_hold(7, roots) }
+
+example { all_hold(8, floats) }
+
+example { all_hold(9, directions) }
+
+example { all_hold(10, erasing) }

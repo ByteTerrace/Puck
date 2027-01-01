@@ -59,7 +59,9 @@ const machines: [Machine] = [
     libc = "GLIBC_2.17",
     architecture = "arm64",
     image = 2,
-  )
+  ),
+  // No system loads such a program: it lies in the flash of its chip ([Espfile]).
+  Machine(elf = 94),
 ]
 
 /// The row of [chip].
@@ -368,7 +370,7 @@ export positional fn fill(
   to.chip = chip
   for k in 0..linked.functions.count {
     let one = &linked.functions.used()[k] else { break }
-    if one.piece.name == start { to.entry = one.offset }
+    if one.piece.name == start { to.entry = Linked.entry_of(&one) }
     if not one.stands { continue }
     var row = Function(
       begin = one.offset,
@@ -421,6 +423,10 @@ export positional fn fill(
       if cell == 0 { return outside("cell of a fixup", x.at, &told) }
       made.target = .data
       made.offset = wrap(u32(wrap(u64(i64(cell - 1) * 64 + x.past))))
+    } else if x.sort == .function {
+      let offset = Linked.offset_of(&linked, x.symbol) else { return outside("function of a fixup", x.at, &told) }
+      made.target = .code
+      made.offset = wrap(u32(wrap(u64(i64(offset) + x.past))))
     } else {
       let slot = slots[x.symbol] else 0
       if slot == 0 { return outside("import of a fixup", x.at, &told) }

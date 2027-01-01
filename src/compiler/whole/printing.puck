@@ -1,4 +1,4 @@
-/// The steps of a whole program as a file that Windows, Linux or the firmware of UEFI starts, for x86-64 or ARM64, by
+/// The steps of a whole program as a file that Windows, Linux, the firmware of UEFI or the loader of an ESP32 starts, by
 /// the linker of `link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone,
 /// and only behind the check.
 ///
@@ -18,6 +18,8 @@ import Crews
 import Depths
 import Edited
 import Elffile
+import Espfile
+import EspMemory
 import FirmwareStack
 import Guarding
 import Inspecting
@@ -85,7 +87,7 @@ export positional fn open(
     wide = which,
     platform = platform,
     executable = true,
-    returns = system == .uefi,
+    returns = not ends_by_system(system),
     wider = wider,
   )
   if not p.linker.open(goal, &by) { return false }
@@ -93,6 +95,10 @@ export positional fn open(
   p.linker.trace = crew.trace
   return true
 }
+
+// Whether a program calls a function of [system] to end. The firmware hears what `entry` returns (UEFI 2.11 §4.1.1), and
+// behind a program that has a chip for itself there is only code of its own.
+positional fn ends_by_system(system: Linked.System) -> bool { return system == .windows or system == .linux }
 
 /// Gives back all memory, and with that the file.
 export positional fn close(p: &Press) { p.linker.close() }
@@ -118,8 +124,7 @@ export positional fn link_up(
   // The linker adds names. A table of names that [m] shares with [steps] would be written where [steps] looks a name up,
   // and growing it can give back what [steps] still shows.
   Edited.own_names(&l.room, &m)
-  // The firmware hears what `entry` returns (UEFI 2.11 §4.1.1), so its program calls nothing to end.
-  if p.system != .uefi { put_exit(&p, &m) }
+  if ends_by_system(p.system) { put_exit(&p, &m) }
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)
@@ -240,7 +245,11 @@ positional fn deepest(p: &Press) -> u64 {
 // largest, what it takes and what most of that comes from.
 positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bool {
   let most = p.deepest()
-  let room: u64 = (if p.system == .uefi then FirmwareStack.bytes else most_stack) - way_in
+  let room: u64 = match p.system {
+    uefi { FirmwareStack.bytes - way_in }
+    esp32 { EspMemory.most_stack }
+    windows, linux { most_stack - way_in }
+  }
   if most <= room { return true }
   for one in p.linked.functions.used() {
     if one.stack != most { continue }
@@ -276,6 +285,7 @@ positional fn deepen(p: &Press, file: &[u8]) {
 positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
   let from = &p.linker.room.from
   if p.system == .linux { return Elffile.write(image = &image, from = &from, told = &told) }
+  if p.system == .esp32 { return Espfile.write(image = &image, from = &from, told = &told) }
   let file = Pefile.write(
     image = &image,
     subsystem = if p.system == .uefi then .efi_application else if window then .window else .console,

@@ -985,7 +985,8 @@ positional fn deepens(order: Order) -> bool {
 // UEFI and the web have none.
 positional fn may_hear(order: Order) -> bool {
   let row = Targets.row(order.target)
-  if order.examples or order.workloads or order.is_library or order.runs_here or order.system == .uefi { return false }
+  if order.examples or order.workloads or order.is_library or order.runs_here { return false }
+  if order.system == .uefi or order.system == .esp32 { return false }
   return row.way != .module and row.chip == .x64
 }
 

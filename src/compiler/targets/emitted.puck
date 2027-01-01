@@ -44,6 +44,7 @@ export struct Code {
   changes: Lists.List(Unwinding.Change)  /// and where in the code how much of that stands.
   frame: u64           /// The bytes from the return address on down, with that.
   line: u32            /// What the first byte is to lie on a multiple of.
+  lead: u32            /// How many bytes of numbers lie ahead of the first instruction, where calls of it go.
   body: u32            /// Where the body ends and what seldom runs begins.
   fault: Fault
   /// The letters of the name of that instruction, or of the one at [at], the first one in the low byte.

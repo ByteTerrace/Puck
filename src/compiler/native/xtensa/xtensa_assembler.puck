@@ -1,0 +1,364 @@
+/// Puts the instructions of a function for Xtensa at their places, from notes: one for each instruction in the order of
+/// the code, and one for each place that a jump leads to. An instruction takes 3 bytes, or 2 where the Code Density
+/// Option has a short form of it, which [put] finds (Xtensa ISA Reference Manual, §4.3.1).
+///
+/// A number that no instruction holds lies as four bytes ahead of the code, since `l32r` reaches back alone: 256 KiB
+/// (§4.3.3). So the bytes of a function begin with its numbers, and [Notes.lead] says how many bytes they take.
+///
+/// A jump by a condition begins as short as it can be and grows where it does not reach: `beqz.n` reaches 63 bytes
+/// forward, `beqz` 2 KiB and a comparison of two registers 128 bytes. What does not reach by itself becomes the jump by
+/// the opposite condition over a `j`, which reaches 128 KiB. None shrinks again, so that this ends.
+module XtensaAssembler
+import Arenas
+import Bits
+import Lists
+import Supplies
+import XtensaInstructions
+
+/// What a note asks for beside its bits.
+export enum How: u8 {
+  plain = 0
+  bind = 1             /// The label [Note.label] is here.
+  jump = 2             /// `j` to [Note.label].
+  near = 3             /// A jump to it by a condition.
+  number = 4           /// `l32r` of the number [Note.label] of [Notes.numbers].
+  call = 5             /// `call0` to the symbol [Note.label], which whoever places the code fills in.
+  fill = 6             /// Zeros up to the next multiple of [Note.label] bytes behind the first instruction.
+}
+
+/// One note.
+export struct Note { word: u32 = 0 row: u16 = 0 how: How = .plain label: u32 = 0 }
+
+/// A number of four bytes: [value], or the address [value] bytes behind the symbol [symbol], counted from 1.
+export struct Number { value: u32 = 0 symbol: u32 = 0 }
+
+/// Where the code speaks of a symbol: a `call0`, or a number that is an address.
+export struct Fixup { at: u32 symbol: u32 past: i32 called: bool }
+
+/// The notes of a function.
+export struct Notes {
+  room: Supplies.Supply
+  all: Lists.List(Note)
+  numbers: Lists.List(Number)
+  labels: u32
+  fixups: Lists.List(Fixup)
+  bytes: Lists.List(u8)
+  lead: u32            /// How many bytes of numbers lie ahead of the code, once [finish] has run,
+  places: &[u32]       /// and by label where in [bytes] it is.
+  far: bool            /// Whether a jump or a number does not reach even when grown.
+}
+
+positional fn row(name: [u8]) -> u16 { return XtensaInstructions.row_of(name) }
+
+const add: u16 = row("add")
+const add_n: u16 = row("add.n")
+const addi: u16 = row("addi")
+const addi_n: u16 = row("addi.n")
+const or_: u16 = row("or")
+const mov_n: u16 = row("mov.n")
+const movi: u16 = row("movi")
+const movi_n: u16 = row("movi.n")
+const l32i: u16 = row("l32i")
+const l32i_n: u16 = row("l32i.n")
+const s32i: u16 = row("s32i")
+const s32i_n: u16 = row("s32i.n")
+const l32r: u16 = row("l32r")
+const ret: u16 = row("ret")
+const ret_n: u16 = row("ret.n")
+const jump_row: u16 = row("j")
+const call0: u16 = row("call0")
+const beqz: u16 = row("beqz")
+const bnez: u16 = row("bnez")
+const beqz_n: u16 = row("beqz.n")
+const bnez_n: u16 = row("bnez.n")
+
+// The pairs of jumps of which each goes where the other does not.
+positional struct Pair { one: u16 other: u16 }
+const pairs: [Pair] = [
+  (beqz, bnez),
+  (row("bltz"), row("bgez")),
+  (row("beqi"), row("bnei")),
+  (row("blti"), row("bgei")),
+  (row("bltui"), row("bgeui")),
+  (row("bf"), row("bt")),
+  (row("bnone"), row("bany")),
+  (row("beq"), row("bne")),
+  (row("blt"), row("bge")),
+  (row("bltu"), row("bgeu")),
+  (row("bbci"), row("bbsi")),
+]
+
+// An instruction, and its short form where it has one.
+struct Short { row: u16 = 0 word: u32 = 0 }
+
+positional fn made(row: u16, fields: [u8], values: [u32]) -> Short {
+  return Short(row = row, word = XtensaInstructions.made(row, fields, values))
+}
+
+// The number that `movi` has in two fields, the upper one without its sign.
+positional fn moved(word: u32) -> i64 {
+  let bits = (XtensaInstructions.field(movi, word, 'j') << 8) | XtensaInstructions.field(movi, word, 'i')
+  return Bits.signed(bits, 12)
+}
+
+positional fn shortened(row: u16, word: u32) -> Short {
+  let r = XtensaInstructions.field(row, word, 'r')
+  let s = XtensaInstructions.field(row, word, 's')
+  let t = XtensaInstructions.field(row, word, 't')
+  let i = XtensaInstructions.field(row, word, 'i')
+  if row == add { return made(add_n, "rst", [r, s, t]) }
+  if row == or_ and s == t { return made(mov_n, "ts", [r, s]) }
+  if row == l32i and i < 16 { return made(l32i_n, "tsi", [t, s, i]) }
+  if row == s32i and i < 16 { return made(s32i_n, "tsi", [t, s, i]) }
+  // The short sum has 0 stand for -1.
+  if row == addi and i >= 1 and i <= 15 { return made(addi_n, "rsi", [t, s, i]) }
+  if row == addi and i == 0xFF { return made(addi_n, "rsi", [t, s, 0]) }
+  if row == ret { return made(ret_n, "", []) }
+  if row == movi {
+    let number = moved(word)
+    if number >= -32 and number <= 95 {
+      let bits: u32 = wrap(u32(wrap(u64(number)) & 0x7F))
+      return made(movi_n, "sij", [t, bits >> 4, bits & 15])
+    }
+  }
+  return Short(row = row, word = word)
+}
+
+/// Notes the instruction of the [row] with [values] in its [fields], in its short form if it has one.
+export positional fn put(n: &Notes, row: u16, fields: [u8], values: [u32]) {
+  let one = shortened(row, XtensaInstructions.made(row, fields, values))
+  n.room.push(&n.all, Note(word = one.word, row = one.row))
+}
+
+/// Gives a label that no note has yet.
+export positional fn new_label(n: &Notes) -> u32 {
+  wrap(n.labels += 1)
+  return wrap(n.labels - 1)
+}
+
+/// Says that [label] is here.
+export positional fn bind(n: &Notes, label: u32) { n.room.push(&n.all, Note(how = .bind, label = label)) }
+
+/// Goes on at [label].
+export positional fn jump(n: &Notes, label: u32) {
+  n.room.push(&n.all, Note(word = XtensaInstructions.made(jump_row, "", []), row = jump_row, how = .jump, label = label))
+}
+
+/// Notes the jump of the [row] by a condition to [label], with [values] in its [fields].
+export positional fn near(n: &Notes, row: u16, fields: [u8], values: [u32], label: u32) {
+  n.room.push(&n.all, Note(word = XtensaInstructions.made(row, fields, values), row = row, how = .near, label = label))
+}
+
+/// Has the register [t] hold [number], which lies ahead of the code. One that is there already serves again.
+export positional fn load(n: &Notes, t: u32, number: Number) {
+  let all = n.numbers.used()
+  let at = first_position(for one in all where one == number) else n.room.put(&n.numbers, number)
+  n.room.push(&n.all, Note(word = XtensaInstructions.made(l32r, "t", [t]), row = l32r, how = .number, label = at))
+}
+
+/// Calls [symbol].
+export positional fn call(n: &Notes, symbol: u32) {
+  n.room.push(&n.all, Note(word = XtensaInstructions.made(call0, "", []), row = call0, how = .call, label = symbol))
+}
+
+/// Fills up with zeros to the next multiple of [bytes] behind the first instruction, which the code never comes to.
+export positional fn fill(n: &Notes, bytes: u32) { n.room.push(&n.all, Note(how = .fill, label = bytes)) }
+
+positional fn opposite(row: u16) -> u16 {
+  for k in 0..length(pairs) {
+    let pair = pairs[k]
+    if pair.one == row { return pair.other }
+    if pair.other == row { return pair.one }
+  }
+  fault("no jump goes where this one does not")
+}
+
+// The jump [word] of the [row] by a condition as the opposite one.
+positional fn turned(row: u16, word: u32) -> Short {
+  let other = opposite(row)
+  var made = XtensaInstructions.made(other, "", [])
+  for letter in "rstj" {
+    if XtensaInstructions.bits_in(other, letter) == 0 { continue }
+    made = XtensaInstructions.with(other, made, letter, XtensaInstructions.field(row, word, letter))
+  }
+  return Short(row = other, word = made)
+}
+
+// How far a place lies from where a jump counts from, 4 bytes behind its beginning.
+const counted_from: i64 = 4
+
+// A jump of the [row] with the field for a place that lies [by] bytes from its beginning, or `none` where it reaches
+// less.
+positional fn aimed(row: u16, word: u32, by: i64) -> u32? {
+  let past = sat(by - counted_from)
+  if not XtensaInstructions.fits_signed(row, 'i', past) { return none }
+  return XtensaInstructions.with(row, word, 'i', wrap(u32(wrap(u64(past)) & 0xFFFFFFFF)))
+}
+
+// The short form of `beqz` and `bnez` for a place [by] bytes on, which has 6 bits without a sign.
+positional fn aimed_shortly(row: u16, word: u32, by: i64) -> u32? {
+  let past = sat(by - counted_from)
+  if (row != beqz and row != bnez) or past < 0 or past > 63 { return none }
+  let bits = u32(past)
+  let s = XtensaInstructions.field(row, word, 's')
+  return XtensaInstructions.made(if row == beqz then beqz_n else bnez_n, "sij", [s, bits >> 4, bits & 15])
+}
+
+positional fn push(n: &Notes, word: u32, bytes: u32) {
+  for k in 0..min(bytes, 4) { n.room.push(&n.bytes, wrap(u8((word >> (8 * k)) & 0xFF))) }
+}
+
+positional fn bytes_of(row: u16) -> u32 {
+  return u32((XtensaInstructions.rows[row] else XtensaInstructions.Row(mask = 0, bits = 0, bytes = 3)).bytes)
+}
+
+// What a jump by a condition takes when it is the opposite one over a `j`.
+const long_jump: u32 = 6
+
+/// Writes the numbers and the code of the notes to [Notes.bytes], and where they speak of symbols to [Notes.fixups].
+/// The bytes end on a multiple of 4. Returns `false` if there is no room or a jump reaches nowhere ([Notes.far]).
+export positional fn finish(n: &Notes) -> bool {
+  let notes = n.all.used()
+  let sizes: &[u8] = n.room.zeros(length(notes))
+  let at: &[u32] = n.room.zeros(n.labels)
+  if n.room.short { return false }
+  let lead = 4 * n.numbers.count
+  n.lead = lead
+  for k in 0..length(notes) {
+    let one = notes[k]
+    sizes[k] = if one.how == .bind or one.how == .fill then 0
+        else if one.how == .near and (one.row == beqz or one.row == bnez) then 2
+        else u8(min(bytes_of(one.row), 6)) else { break }
+  }
+  for _ in 0..2 * length(notes) + 1 {
+    var offset = lead
+    for k in 0..length(notes) {
+      let one = notes[k]
+      if one.how == .fill {
+        let each = clamp(one.label, 1, 128)
+        sizes[k] = u8((each - (offset - lead) % each) % each) else { return false }
+      }
+      if one.how == .bind { at[one.label] = offset else { return false } }
+      offset = wrap(offset + (sizes[k] else 0))
+    }
+    var grew = false
+    offset = lead
+    for k in 0..length(notes) {
+      let one = notes[k]
+      let had: u8 = sizes[k] else 0
+      if one.how == .near and had < long_jump {
+        let by = i64(at[one.label] else 0) - offset
+        let reaches = if had == 2 then aimed_shortly(one.row, one.word, by) != none
+            else aimed(one.row, one.word, by) != none
+        if not reaches {
+          sizes[k] = if had == 2 then 3 else long_jump else { return false }
+          grew = true
+        }
+      }
+      offset = wrap(offset + (sizes[k] else 0))
+    }
+    if not grew { break }
+  }
+  n.places = at
+  n.bytes.count = 0
+  n.fixups.count = 0
+  for one in n.numbers.used() {
+    if one.symbol != 0 {
+      let own = Fixup(at = n.bytes.count, symbol = one.symbol - 1, past = wrap(i32(one.value)), called = false)
+      n.room.push(&n.fixups, own)
+      push(&n, 0, 4)
+    } else {
+      push(&n, one.value, 4)
+    }
+  }
+  for k in 0..length(notes) {
+    let one = notes[k]
+    let offset = n.bytes.count
+    let size: u32 = sizes[k] else 0
+    let by = i64(at[one.label] else 0) - offset
+    match one.how {
+      bind { }
+      plain { push(&n, one.word, size) }
+      fill { for _ in 0..size { n.room.push(&n.bytes, 0) } }
+      jump {
+        let word = aimed(jump_row, one.word, by) else {
+          n.far = true
+          return false
+        }
+        push(&n, word, size)
+      }
+      near {
+        if size == 2 {
+          push(&n, aimed_shortly(one.row, one.word, by) else 0, 2)
+        } else if size == 3 {
+          push(&n, aimed(one.row, one.word, by) else 0, 3)
+        } else {
+          let other = turned(one.row, one.word)
+          push(&n, aimed(other.row, other.word, long_jump) else 0, 3)
+          let word = aimed(jump_row, XtensaInstructions.made(jump_row, "", []), by - 3) else {
+            n.far = true
+            return false
+          }
+          push(&n, word, 3)
+        }
+      }
+      number {
+        // It counts words back from the word behind its own first byte, and has 16 bits of a number below 0.
+        let back = (i64((offset + 3) & ~3u32) - 4 * i64(one.label)) / 4
+        if back < 1 or back > 1 << 16 {
+          n.far = true
+          return false
+        }
+        push(&n, XtensaInstructions.with(l32r, one.word, 'i', u32((1 << 16) - back)), 3)
+      }
+      call {
+        n.room.push(&n.fixups, Fixup(at = offset, symbol = one.label, past = 0, called = true))
+        push(&n, one.word, 3)
+      }
+    }
+  }
+  // A `call0` is filled in with the byte behind it, and what follows begins on a multiple of 4.
+  while n.bytes.count & 3 != 0 bound 4 { n.room.push(&n.bytes, 0) }
+  return not n.room.short
+}
+
+// The bytes that binutils for the LX106 and Capstone give for the same text.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let n = stack(Notes)
+  n.room.open(&arena.source)
+  let back = n.new_label()
+  n.load(3, Number(value = 0x12345678))
+  n.bind(back)
+  n.put(add, "rst", [2, 3, 4])
+  n.put(movi, "tij", [5, 0xE8, 3])
+  n.put(movi, "tij", [5, 0xFF, 15])
+  n.near(beqz, "s", [2], back)
+  n.put(ret, "", [])
+  n.finish() and n.lead == 4
+  (n.bytes.used()[0..4] else []) == stack([u8(0x78), 0x56, 0x34, 0x12])
+  // `l32r a3`, `add.n a2, a3, a4`, `movi a5, 1000`, `movi.n a5, -1`, `beqz a2`, and `ret.n`.
+  (n.bytes.used()[4..19] else []) == stack([u8(0x31), 0xFF, 0xFF, 0x4A, 0x23, 0x52, 0xA3, 0xE8, 0x7C, 0xF5, 0x16, 0x52, 0xFF, 0x0D, 0xF0])
+}
+
+// How many bytes a jump by a condition takes over [between] bytes, of two each.
+positional fn taken(row: u16, fields: [u8], values: [u32], between: u32) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let n = stack(Notes)
+  n.room.open(&arena.source)
+  let on = n.new_label()
+  n.near(row, fields, values, on)
+  for _ in 0..between / 2 { n.put(ret, "", []) }
+  n.bind(on)
+  if not n.finish() { return 0 }
+  return sat((n.places[on] else 0) - 2 * (between / 2))
+}
+
+example {
+  taken(beqz, "s", [2], 64) == 2 and taken(beqz, "s", [2], 66) == 3
+  taken(beqz, "s", [2], 2046) == 3 and taken(beqz, "s", [2], 2050) == 6
+  let blt = row("blt")
+  taken(blt, "st", [2, 3], 128) == 3 and taken(blt, "st", [2, 3], 130) == 6
+}

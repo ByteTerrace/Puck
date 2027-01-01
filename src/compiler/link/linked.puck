@@ -25,7 +25,7 @@ export const split_stack: u64 = 4096
 export const process_start: [u8] = "process start"
 
 /// Which system starts a program that is linked for a processor.
-export enum System: u8 { windows = 0 linux = 1 uefi = 2 }
+export enum System: u8 { windows = 0 linux = 1 uefi = 2 esp32 = 3 }
 
 /// Whom code is made for.
 export struct Goal {
@@ -63,6 +63,7 @@ export struct Fresh {
   constants: [Pooled]
   told: [Emitted.Told]          /// For `begin` the number is where in the source the statement begins.
   line: u32
+  lead: u32                     /// How many bytes of numbers lie ahead of its code ([Emitted.Code.lead]).
   frame: u64
   body: u32
   differs: bool                 /// Whether the other target may get other code.
@@ -89,6 +90,7 @@ export struct Piece {
   constants: [Constant]
   told: [Emitted.Told]
   line: u32                     /// What it begins on a multiple of.
+  lead: u32 = 0                 /// How many of [bytes] lie ahead of where calls of it go.
   frame: u64
   body: u32                     /// Where what seldom runs begins.
   differs: bool
@@ -105,7 +107,7 @@ export struct Piece {
 /// parts of the compiler and the keys of the runs of blocks are taken of it.
 export positional fn put_made(room: &Supplies.Supply, to: &Lists.List(u8), one: Piece, of: [u32]) {
   let fixups = length(one.fixups)
-  let shape: [u64] = [one.line, one.frame, one.body, code_bytes(one), fixups, length(one.constants), length(one.bytes)]
+  let shape: [u64] = [one.line, one.lead, one.frame, one.body, code_bytes(one), fixups, length(one.constants), length(one.bytes)]
   for word in shape {
     room.push_number(&to, word)
     room.push(&to, ' ')
@@ -166,10 +168,13 @@ export struct Program {
 /// The entry of [symbol] in a table by symbols, 0 behind its end.
 export positional fn entry(of: &Lists.List(u32), symbol: u32) -> u32 { return of.get(symbol) else 0 }
 
+/// Where calls of [one] go in the text.
+export positional fn entry_of(one: &Placed) -> u32 { return sat(one.offset + one.piece.lead) }
+
 /// Where the code of the function [symbol] begins in the text of [p], or `none` where it has none.
 export positional fn offset_of(p: &Program, symbol: u32) -> u32? {
   let place = entry(&p.placed_at, symbol)
   if place == 0 { return none }
   let one = &p.functions.used()[place - 1] else { return none }
-  return one.offset
+  return entry_of(&one)
 }

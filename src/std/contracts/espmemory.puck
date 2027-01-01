@@ -1,0 +1,24 @@
+/// Where a program for the ESP32 has what, in the addresses of its processor (ESP32 Technical Reference Manual,
+/// §1.3.2 and §1.3.3). The linker lays the program out by it, and the modules below the program hand out what is left.
+///
+/// The code and the constants stay in the flash, which the chip reads through two caches. No part of the chip's own
+/// loader is needed once the program runs, so all memory for data is one stretch.
+module EspMemory
+
+/// Where the chip shows constants in the flash, and where code, each up to its end.
+export const constants_at: u32 = 0x3F400000
+export const constants_end: u32 = 0x3F800000
+export const code_at: u32 = 0x400D0000
+export const code_end: u32 = 0x40400000
+
+/// The memory for data.
+export const first: u32 = 0x3FFAE000
+export const end: u32 = 0x40000000
+
+/// The cells of a program lie at its start, in at most so many bytes, and the stack at its end, which goes down.
+export const most_cells: u32 = 16384
+export const most_stack: u32 = 65536
+
+/// What a program may hand out as it likes.
+export const free_at: u32 = first + most_cells
+export const free_end: u32 = end - most_stack

@@ -9,7 +9,7 @@ import Operations
 import Pir
 
 /// Which processor.
-export enum Chip: u8 { x64 = 0 arm64 = 1 }
+export enum Chip: u8 { x64 = 0 arm64 = 1 xtensa = 2 }
 
 /// What is known of one.
 export struct Row {
@@ -17,11 +17,17 @@ export struct Row {
   generals: [u8] = []          /// The general registers that values get, the first one tried first.
   vectors: [u8] = []           /// The same for vectors, by their numbers from [vector_base] on.
   vector_base: u8 = 16
-  vector_bytes: u8 = 32        /// The bytes of a vector register. A wider vector takes several leaves.
+  /// The bytes of a vector register, and 4 where it holds one `float32` and no vector. A wider vector takes several
+  /// leaves.
+  vector_bytes: u8 = 32
+  /// The bytes of a general register. One of 4 holds half a number of 8 ([Halves]), and an address.
+  word_bytes: u8 in 4..=8 = 8
   kept: u64 = 0                /// The registers that a function leaves as it found them.
   changed: u64 = 0             /// Those that a call may change.
-  results: [u8] = []           /// Where a routine of the compiler gives its results, in their order.
-  lanes_of_routines: [u8] = []  /// Where the routine for a direction takes the lanes and gives them back.
+  /// Where a routine of the compiler gives its results, in their order, or nothing where that is as any call has it.
+  results: [u8] = []
+  /// Where the routine for a direction takes the lanes and gives them back, or nothing the same way.
+  lanes_of_routines: [u8] = []
   /// Whether an instruction works on values of the frame in registers that no value has there, and not in some that the
   /// encoder keeps for itself. Then a place where all are taken costs two moves for each that it has to have.
   borrows: bool = false
@@ -47,10 +53,12 @@ export struct Row {
 /// The stack pointers, by the numbers that the processors give them.
 export const x64_stack: u8 = 4
 export const arm64_stack: u8 = 31
+export const xtensa_stack: u8 = 1
 
 /// Where the vector registers begin among the numbers of all registers.
 export const x64_vectors: u8 = 16
 export const arm64_vectors: u8 = 32
+export const xtensa_vectors: u8 = 16
 
 /// The register of ARM64 that `bl` leaves the address of the next instruction in (Arm ARM C6.2.36).
 export const arm64_link: u8 = 30
@@ -99,6 +107,25 @@ export const rows: [Row] = [
     survive = 0xBFF80000,
     stack_register = arm64_stack,
     link = 1u128 << arm64_link,
+    call_bytes = 4,
+  ),
+  Row(
+    chip = .xtensa,
+    // a0, a8 and a9 are the encoder's, and a1 is the stack pointer. f0 to f15 hold a `float32` each.
+    generals = [10, 11, 7, 6, 5, 4, 3, 2, 12, 13, 14, 15],
+    vectors = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
+    vector_base = xtensa_vectors,
+    vector_bytes = 4,
+    word_bytes = 4,
+    kept = 0xF000,
+    changed = 0xFFFF0FFD,
+    // `call0` has 18 bits of four bytes each (Xtensa ISA Reference Manual, CALL0).
+    reach = 1 << 19,
+    arguments = [2, 3, 4, 5, 6, 7, 10, 11],
+    gives = [2, 3, 4, 5, 6, 7, 10, 11],
+    survive = 0xF002,
+    stack_register = xtensa_stack,
+    link = 1,
     call_bytes = 4,
   )
 ]
@@ -149,7 +176,7 @@ export struct Locator {
   convention: Pir.Convention = .puck  /// That of the arguments given last, by which the results go too.
   general: u32 = 0         /// How many general registers are taken, or positions,
   vectors: u32 = 0         /// how many vector registers,
-  stacked: u32 = 0         /// and how many slots of 8 bytes on the stack.
+  stacked: u32 = 0         /// and how many slots on the stack, of [Row.word_bytes] each.
 }
 
 /// A locator for [chip], which has given nothing yet.
@@ -190,6 +217,16 @@ positional fn next(l: &Locator, by: Passing, generals: [u8], kind: Kinds.Kind) -
       wrap(l.vectors += 1)
       return Operations.Place(number = number, in_register = true)
     }
+  } else if row(l.chip).word_bytes < 8 and kind.bytes() == 8 and kind != .ptr {
+    // Two halves go the same way, side by side.
+    if let upper = generals[u64(l.general) + 1] {
+      let lower = generals[l.general] else upper
+      wrap(l.general += 2)
+      return Operations.Place(number = lower, in_register = true, upper = upper)
+    }
+    let number = l.stacked
+    wrap(l.stacked += 2)
+    return Operations.Place(number = number, in_register = false, upper = wrap(number + 1))
   } else if let register = generals[l.general] {
     wrap(l.general += 1)
     return Operations.Place(number = register, in_register = true)

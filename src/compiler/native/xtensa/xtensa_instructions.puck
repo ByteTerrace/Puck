@@ -1,0 +1,382 @@
+/// The Xtensa instructions that the compiler uses (Xtensa Instruction Set Architecture Reference Manual, chapters 4 and
+/// 6 to 8), as the LX6 of the ESP32 has them: one table that `XtensaAssembler` writes them by, [read] reads them by and
+/// `XtensaListing` prints them by. No other module has the bits of one.
+module XtensaInstructions
+import Bits
+import Texts
+
+// A line of the table is a name as the manual writes it, the operands, and the bits from the highest one down: 24, or
+// 16 for an instruction of the Code Density Option, whose name ends in `.n`.
+//
+// - In the bits a digit stands for itself and a letter for a bit of the field with that letter. `_` only parts them for
+//   the eye. The fields: `r`, `s` and `t` are registers as the manual has them, `i` is a number, `j` another one or the
+//   rest of it, `u` a special register.
+// - An operand is a letter for what it is and the letter of its field:
+//   - `A` is an address register, `F` a floating-point register and `B` a boolean register.
+//   - `#` is the number in the field, or in `ssai` the one in `j` and `i`, `I` the same with its highest bit as a sign. Behind a `*` stands what it counts.
+//   - `L` is the count of `slli`, which the field has as 32 less it. `W` is the width of `extui`, one more than the
+//     field. `X` is the bit of `sext`, 7 more than the field. `N` is the number of `addi.n`, where 0 stands for -1.
+//   - `C` is a number of 4 bits that stands for one in a list, with a sign, and `D` without one (§3.5.2, `b4const`).
+//   - `J` is a place in the code, as many bytes from 4 behind this instruction as the field says with its sign. `Z` is
+//     the same without a sign, `K` one of `call0`, which counts 4 bytes from the word of this instruction, and `R` the
+//     word that `l32r` reads, which counts them back from the next word.
+//   - `M` is a number in `i` and `j` with a sign, that of `movi`, and `O` the one of `movi.n`, from -32 to 95.
+//   - `U` is the name of a special register.
+//   - `@` is memory at a register behind it, and the number that comes next counts from there.
+const lines: [[u8]] = [
+  // Numbers that one instruction holds (§4.3.5, §4.3.1).
+  "movi At,M iiiiiiii_1010_jjjj_tttt_0010",
+  "l32r At,R iiiiiiiiiiiiiiii_tttt_0001",
+  "addi At,As,Ii iiiiiiii_1100_ssss_tttt_0010",
+  "addmi At,As,Ii*256 iiiiiiii_1101_ssss_tttt_0010",
+  // Sums, bits and shifts (§4.3.6 to §4.3.8).
+  "add Ar,As,At 1000_0000_rrrr_ssss_tttt_0000",
+  "addx2 Ar,As,At 1001_0000_rrrr_ssss_tttt_0000",
+  "addx4 Ar,As,At 1010_0000_rrrr_ssss_tttt_0000",
+  "addx8 Ar,As,At 1011_0000_rrrr_ssss_tttt_0000",
+  "sub Ar,As,At 1100_0000_rrrr_ssss_tttt_0000",
+  "subx2 Ar,As,At 1101_0000_rrrr_ssss_tttt_0000",
+  "subx4 Ar,As,At 1110_0000_rrrr_ssss_tttt_0000",
+  "subx8 Ar,As,At 1111_0000_rrrr_ssss_tttt_0000",
+  "and Ar,As,At 0001_0000_rrrr_ssss_tttt_0000",
+  "or Ar,As,At 0010_0000_rrrr_ssss_tttt_0000",
+  "xor Ar,As,At 0011_0000_rrrr_ssss_tttt_0000",
+  "neg Ar,At 0110_0000_rrrr_0000_tttt_0000",
+  "abs Ar,At 0110_0000_rrrr_0001_tttt_0000",
+  "slli Ar,As,Li 000i_0001_rrrr_ssss_iiii_0000",
+  "srai Ar,At,#i 001i_0001_rrrr_iiii_tttt_0000",
+  "srli Ar,At,#i 0100_0001_rrrr_iiii_tttt_0000",
+  "extui Ar,At,#i,Wj jjjj_010i_rrrr_iiii_tttt_0000",
+  "sext Ar,As,Xi 0010_0011_rrrr_ssss_iiii_0000",
+  "src Ar,As,At 1000_0001_rrrr_ssss_tttt_0000",
+  "srl Ar,At 1001_0001_rrrr_0000_tttt_0000",
+  "sll Ar,As 1010_0001_rrrr_ssss_0000_0000",
+  "sra Ar,At 1011_0001_rrrr_0000_tttt_0000",
+  "ssr As 0100_0000_0000_ssss_0000_0000",
+  "ssl As 0100_0000_0001_ssss_0000_0000",
+  "ssa8l As 0100_0000_0010_ssss_0000_0000",
+  "ssai # 0100_0000_0100_iiii_000j_0000",
+  "nsau At,As 0100_0000_1111_ssss_tttt_0000",
+  // Products and quotients (§4.3.5, §4.3.6).
+  "mull Ar,As,At 1000_0010_rrrr_ssss_tttt_0000",
+  "muluh Ar,As,At 1010_0010_rrrr_ssss_tttt_0000",
+  "mulsh Ar,As,At 1011_0010_rrrr_ssss_tttt_0000",
+  "quou Ar,As,At 1100_0010_rrrr_ssss_tttt_0000",
+  "quos Ar,As,At 1101_0010_rrrr_ssss_tttt_0000",
+  "remu Ar,As,At 1110_0010_rrrr_ssss_tttt_0000",
+  "rems Ar,As,At 1111_0010_rrrr_ssss_tttt_0000",
+  "min Ar,As,At 0100_0011_rrrr_ssss_tttt_0000",
+  "max Ar,As,At 0101_0011_rrrr_ssss_tttt_0000",
+  "minu Ar,As,At 0110_0011_rrrr_ssss_tttt_0000",
+  "maxu Ar,As,At 0111_0011_rrrr_ssss_tttt_0000",
+  // Choices by a register (§4.3.5).
+  "moveqz Ar,As,At 1000_0011_rrrr_ssss_tttt_0000",
+  "movnez Ar,As,At 1001_0011_rrrr_ssss_tttt_0000",
+  "movltz Ar,As,At 1010_0011_rrrr_ssss_tttt_0000",
+  "movgez Ar,As,At 1011_0011_rrrr_ssss_tttt_0000",
+  "movf Ar,As,Bt 1100_0011_rrrr_ssss_tttt_0000",
+  "movt Ar,As,Bt 1101_0011_rrrr_ssss_tttt_0000",
+  // Memory (§4.3.3, §4.3.4, §4.3.12, §4.3.13).
+  "l8ui At,@s,#i iiiiiiii_0000_ssss_tttt_0010",
+  "l16ui At,@s,#i*2 iiiiiiii_0001_ssss_tttt_0010",
+  "l32i At,@s,#i*4 iiiiiiii_0010_ssss_tttt_0010",
+  "s8i At,@s,#i iiiiiiii_0100_ssss_tttt_0010",
+  "s16i At,@s,#i*2 iiiiiiii_0101_ssss_tttt_0010",
+  "s32i At,@s,#i*4 iiiiiiii_0110_ssss_tttt_0010",
+  "l16si At,@s,#i*2 iiiiiiii_1001_ssss_tttt_0010",
+  "l32ai At,@s,#i*4 iiiiiiii_1011_ssss_tttt_0010",
+  "s32c1i At,@s,#i*4 iiiiiiii_1110_ssss_tttt_0010",
+  "s32ri At,@s,#i*4 iiiiiiii_1111_ssss_tttt_0010",
+  "lsi Ft,@s,#i*4 iiiiiiii_0000_ssss_tttt_0011",
+  "ssi Ft,@s,#i*4 iiiiiiii_0100_ssss_tttt_0011",
+  // Jumps and calls (§4.3.9 to §4.3.11).
+  "j Ji iiiiiiiiiiiiiiiiii_00_0110",
+  "jx As 0000_0000_0000_ssss_1010_0000",
+  "call0 Ki iiiiiiiiiiiiiiiiii_00_0101",
+  "callx0 As 0000_0000_0000_ssss_1100_0000",
+  "ret - 0000_0000_0000_0000_1000_0000",
+  "beqz As,Ji iiiiiiiiiiii_ssss_0001_0110",
+  "bnez As,Ji iiiiiiiiiiii_ssss_0101_0110",
+  "bltz As,Ji iiiiiiiiiiii_ssss_1001_0110",
+  "bgez As,Ji iiiiiiiiiiii_ssss_1101_0110",
+  "beqi As,Cr,Ji iiiiiiii_rrrr_ssss_0010_0110",
+  "bnei As,Cr,Ji iiiiiiii_rrrr_ssss_0110_0110",
+  "blti As,Cr,Ji iiiiiiii_rrrr_ssss_1010_0110",
+  "bgei As,Cr,Ji iiiiiiii_rrrr_ssss_1110_0110",
+  "bltui As,Dr,Ji iiiiiiii_rrrr_ssss_1011_0110",
+  "bgeui As,Dr,Ji iiiiiiii_rrrr_ssss_1111_0110",
+  "bf Bs,Ji iiiiiiii_0000_ssss_0111_0110",
+  "bt Bs,Ji iiiiiiii_0001_ssss_0111_0110",
+  "bnone As,At,Ji iiiiiiii_0000_ssss_tttt_0111",
+  "bany As,At,Ji iiiiiiii_1000_ssss_tttt_0111",
+  "beq As,At,Ji iiiiiiii_0001_ssss_tttt_0111",
+  "bne As,At,Ji iiiiiiii_1001_ssss_tttt_0111",
+  "blt As,At,Ji iiiiiiii_0010_ssss_tttt_0111",
+  "bge As,At,Ji iiiiiiii_1010_ssss_tttt_0111",
+  "bltu As,At,Ji iiiiiiii_0011_ssss_tttt_0111",
+  "bgeu As,At,Ji iiiiiiii_1011_ssss_tttt_0111",
+  "bbci As,#j,Ji iiiiiiii_011j_ssss_jjjj_0111",
+  "bbsi As,#j,Ji iiiiiiii_111j_ssss_jjjj_0111",
+  // The system (§4.3.12 to §4.3.14, §4.4.1, §4.4.4).
+  "ill - 0000_0000_0000_0000_0000_0000",
+  "break #s,#t 0000_0000_0100_ssss_tttt_0000",
+  "syscall - 0000_0000_0101_0000_0000_0000",
+  "simcall - 0000_0000_0101_0001_0000_0000",
+  "rsil At,#s 0000_0000_0110_ssss_tttt_0000",
+  "waiti #s 0000_0000_0111_ssss_0000_0000",
+  "rfe - 0000_0000_0011_0000_0000_0000",
+  "rfi #s 0000_0000_0011_ssss_0001_0000",
+  "isync - 0000_0000_0010_0000_0000_0000",
+  "rsync - 0000_0000_0010_0000_0001_0000",
+  "esync - 0000_0000_0010_0000_0010_0000",
+  "dsync - 0000_0000_0010_0000_0011_0000",
+  "memw - 0000_0000_0010_0000_1100_0000",
+  "extw - 0000_0000_0010_0000_1101_0000",
+  "nop - 0000_0000_0010_0000_1111_0000",
+  "rsr At,Uu 0000_0011_uuuuuuuu_tttt_0000",
+  "wsr At,Uu 0001_0011_uuuuuuuu_tttt_0000",
+  "xsr At,Uu 0110_0001_uuuuuuuu_tttt_0000",
+  "rur Ar,#i 1110_0011_rrrr_iiii_iiii_0000",
+  "wur At,#i 1111_0011_iiii_iiii_tttt_0000",
+  // Floating point (§4.3.11, Floating-Point Coprocessor Option).
+  "add.s Fr,Fs,Ft 0000_1010_rrrr_ssss_tttt_0000",
+  "sub.s Fr,Fs,Ft 0001_1010_rrrr_ssss_tttt_0000",
+  "mul.s Fr,Fs,Ft 0010_1010_rrrr_ssss_tttt_0000",
+  "madd.s Fr,Fs,Ft 0100_1010_rrrr_ssss_tttt_0000",
+  "msub.s Fr,Fs,Ft 0101_1010_rrrr_ssss_tttt_0000",
+  "maddn.s Fr,Fs,Ft 0110_1010_rrrr_ssss_tttt_0000",
+  "divn.s Fr,Fs,Ft 0111_1010_rrrr_ssss_tttt_0000",
+  "float.s Fr,As,#t 1100_1010_rrrr_ssss_tttt_0000",
+  "ufloat.s Fr,As,#t 1101_1010_rrrr_ssss_tttt_0000",
+  "mov.s Fr,Fs 1111_1010_rrrr_ssss_0000_0000",
+  "abs.s Fr,Fs 1111_1010_rrrr_ssss_0001_0000",
+  "const.s Fr,#s 1111_1010_rrrr_ssss_0011_0000",
+  "rfr Ar,Fs 1111_1010_rrrr_ssss_0100_0000",
+  "wfr Fr,As 1111_1010_rrrr_ssss_0101_0000",
+  "neg.s Fr,Fs 1111_1010_rrrr_ssss_0110_0000",
+  "div0.s Fr,Fs 1111_1010_rrrr_ssss_0111_0000",
+  "recip0.s Fr,Fs 1111_1010_rrrr_ssss_1000_0000",
+  "sqrt0.s Fr,Fs 1111_1010_rrrr_ssss_1001_0000",
+  "rsqrt0.s Fr,Fs 1111_1010_rrrr_ssss_1010_0000",
+  "nexp01.s Fr,Fs 1111_1010_rrrr_ssss_1011_0000",
+  "mksadj.s Fr,Fs 1111_1010_rrrr_ssss_1100_0000",
+  "mkdadj.s Fr,Fs 1111_1010_rrrr_ssss_1101_0000",
+  "addexp.s Fr,Fs 1111_1010_rrrr_ssss_1110_0000",
+  "addexpm.s Fr,Fs 1111_1010_rrrr_ssss_1111_0000",
+  "un.s Br,Fs,Ft 0001_1011_rrrr_ssss_tttt_0000",
+  "oeq.s Br,Fs,Ft 0010_1011_rrrr_ssss_tttt_0000",
+  "olt.s Br,Fs,Ft 0100_1011_rrrr_ssss_tttt_0000",
+  "ole.s Br,Fs,Ft 0110_1011_rrrr_ssss_tttt_0000",
+  "moveqz.s Fr,Fs,At 1000_1011_rrrr_ssss_tttt_0000",
+  "movnez.s Fr,Fs,At 1001_1011_rrrr_ssss_tttt_0000",
+  "movltz.s Fr,Fs,At 1010_1011_rrrr_ssss_tttt_0000",
+  "movgez.s Fr,Fs,At 1011_1011_rrrr_ssss_tttt_0000",
+  "movf.s Fr,Fs,Bt 1100_1011_rrrr_ssss_tttt_0000",
+  "movt.s Fr,Fs,Bt 1101_1011_rrrr_ssss_tttt_0000",
+  // The short forms (§4.3.1, Code Density Option).
+  "l32i.n At,@s,#i*4 iiii_ssss_tttt_1000",
+  "s32i.n At,@s,#i*4 iiii_ssss_tttt_1001",
+  "add.n Ar,As,At rrrr_ssss_tttt_1010",
+  "addi.n Ar,As,Ni rrrr_ssss_iiii_1011",
+  "movi.n As,O jjjj_ssss_0iii_1100",
+  "beqz.n As,Z jjjj_ssss_10ii_1100",
+  "bnez.n As,Z jjjj_ssss_11ii_1100",
+  "mov.n At,As 0000_ssss_tttt_1101",
+  "ret.n - 1111_0000_0000_1101",
+  "nop.n - 1111_0000_0011_1101",
+  "ill.n - 1111_0000_0110_1101",
+]
+
+/// The registers of the convention without windows (§8.1.2, CALL0 ABI): where a call leaves the address behind it, and
+/// the stack pointer.
+export const link_register: u32 = 0
+export const stack_register: u32 = 1
+
+/// What the numbers of 4 bits in `beqi` and the like stand for, with a sign and without (§3.5.2).
+export const compared: [i32; 16] = [-1, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 32, 64, 128, 256]
+export const compared_plain: [i32; 16] = [32768, 65536, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 32, 64, 128, 256]
+
+/// The special registers by their numbers (§5.3).
+export positional struct Special { name: [u8] number: u32 }
+export const specials: [Special] = [
+  ("lbeg", 0),
+  ("lend", 1),
+  ("lcount", 2),
+  ("sar", 3),
+  ("br", 4),
+  ("scompare1", 12),
+  ("windowbase", 72),
+  ("windowstart", 73),
+  ("memctl", 97),
+  ("epc1", 177),
+  ("depc", 192),
+  ("excsave1", 209),
+  ("cpenable", 224),
+  ("intset", 226),
+  ("intclear", 227),
+  ("intenable", 228),
+  ("ps", 230),
+  ("vecbase", 231),
+  ("exccause", 232),
+  ("ccount", 234),
+  ("prid", 235),
+  ("excvaddr", 238),
+  ("ccompare0", 240),
+]
+
+/// The number of the special register [name]. A name that none has is a fault.
+export positional fn special(name: [u8]) -> u32 {
+  for one in specials { if one.name == name { return one.number } }
+  fault("no special register of the table has this name")
+}
+
+// The letters of the fields.
+const letters: [u8] = "rstiju"
+const field_count: u32 = length(letters)
+
+/// One line of the table.
+export struct Row {
+  mask: u32            /// The bits that the row says,
+  bits: u32            /// what they are,
+  bytes: u32 in 2..=3  /// and how many bytes the instruction has.
+}
+
+positional fn slot(letter: u8) -> u32 in 0..=6 {
+  for k in 0..field_count { if letters[k] == letter { return k } }
+  return field_count
+}
+
+// How many bits [pattern] has.
+positional fn width(pattern: [u8]) -> u32 in 0..=32 {
+  return u32(min(count(for c in pattern where c != '_'), 32))
+}
+
+// The bits of [pattern] that hold a digit if [digits], and of these only the ones if [ones], or else those of the field
+// with [letter].
+positional fn bits_of(pattern: [u8], letter: u8, ones: bool, digits: bool) -> u32 {
+  var found: u32 = 0
+  var at: u32 in 0..=32 = width(pattern)
+  for c in pattern {
+    if c == '_' or at == 0 { continue }
+    at -= 1
+    let is_digit = c == '0' or c == '1'
+    let takes = if digits then is_digit and (not ones or c == '1') else c == letter
+    if takes { found = found | (1u32 << (at & 31)) }
+  }
+  return found
+}
+
+positional fn parsed(line: [u8]) -> Row {
+  let pattern = Texts.nth_part(line, ' ', 2)
+  return Row(
+    mask = bits_of(pattern, 0, false, true),
+    bits = bits_of(pattern, 0, true, true),
+    bytes = if width(pattern) == 16 then 2 else 3,
+  )
+}
+
+/// The table.
+export const rows: [Row] = [for i in 0..length(lines) { parsed(lines[i]) }]
+
+// By row and field the bits of the field. A field can lie in two places, the upper one with its upper bits.
+positional fn mask_at(k: u32) -> u32 {
+  return bits_of(Texts.nth_part(lines[k / field_count] else "", ' ', 2), letters[k % field_count], false, false)
+}
+const masks: [u32] = [for k in 0..length(lines) * field_count { mask_at(k) }]
+
+/// The name of the [row], as the manual writes it.
+export positional fn name_of(row: u16) -> [u8] { return Texts.nth_part(lines[row] else "", ' ', 0) }
+
+/// Its operands as its line has them, or nothing.
+export positional fn operands_of(row: u16) -> [u8] {
+  let operands = Texts.nth_part(lines[row] else "", ' ', 1)
+  return if operands == "-" then "" else operands
+}
+
+/// The row whose line begins with [name]. A name that no row has is a fault, so that a constant of one fails the build.
+export positional fn row_of(name: [u8]) -> u16 {
+  for i in 0..length(lines) { if Texts.nth_part(lines[i], ' ', 0) == name { return wrap(i) } }
+  fault("the table of Xtensa has no instruction by this name")
+}
+
+/// The bits of the field [letter] in the [row].
+export positional fn mask_of(row: u16, letter: u8) -> u32 { return masks[u64(row) * field_count + slot(letter)] else 0 }
+
+/// What the field [letter] of [word] holds, which is an instruction of the [row], or 0 if the row has no such field.
+export positional fn field(row: u16, word: u32, letter: u8) -> u32 { return extract(word, mask_of(row, letter)) }
+
+/// How many bits the field has.
+export positional fn bits_in(row: u16, letter: u8) -> u32 in 0..=32 { return popcount(mask_of(row, letter)) }
+
+/// The same field with its highest bit as a sign.
+export positional fn signed_field(row: u16, word: u32, letter: u8) -> i64 {
+  let bits = bits_in(row, letter)
+  if bits == 0 { return 0 }
+  return Bits.signed(field(row, word, letter), bits)
+}
+
+/// [word] with the low bits of [value] in the field [letter].
+export positional fn with(row: u16, word: u32, letter: u8, value: u32) -> u32 {
+  let mask = mask_of(row, letter)
+  return (word & ~mask) | deposit(value, mask)
+}
+
+/// Whether [value] fits the field [letter] with a sign.
+export positional fn fits_signed(row: u16, letter: u8, value: i64) -> bool {
+  let bits = bits_in(row, letter)
+  if bits == 0 { return value == 0 }
+  let half: i64 = 1i64 << (bits - 1)
+  return value >= -half and value < half
+}
+
+/// The instruction of the [row] with each of [values] in the field that [fields] names at its place.
+export positional fn made(row: u16, fields: [u8], values: [u32]) -> u32 {
+  var word = (rows[row] else Row(mask = 0, bits = 0, bytes = 3)).bits
+  for k in 0..length(fields) { word = with(row, word, fields[k], values[k] else 0) }
+  return word
+}
+
+/// How many bytes an instruction has that begins with the byte [first] (§3.3).
+export positional fn bytes_of(first: u8) -> u32 in 2..=3 { return if first & 15 >= 8 and first & 15 < 14 then 2 else 3 }
+
+/// The row that [word] is an instruction of, of as many bytes as its lowest one says, or `none`.
+export positional fn read(word: u32) -> u16? {
+  let bytes = bytes_of(wrap(u8(word & 0xFF)))
+  let own = word & (if bytes == 2 then 0xFFFF else 0xFFFFFF)
+  for i in 0..length(rows) {
+    let r = rows[i] else { break }
+    if r.bytes == bytes and own & r.mask == r.bits { return wrap(i) }
+  }
+  return none
+}
+
+/// What the field of `beqi` and the like has for [number], or `none` if they hold no such number.
+export positional fn coded(number: i64, signed: bool) -> u32? {
+  return first_position(for one in (if signed then compared else compared_plain) where one == number)
+}
+
+/// Has the four bytes [own] name a place that lies [by] bytes from them, where they lie [at] bytes behind a multiple of
+/// 4096: a `call0` with the byte behind it if [calls], or else the address itself, and then [at] is all of theirs.
+/// Returns `false` where they cannot.
+export positional fn aim(calls: bool, own: &[u8], by: i64, at: u64) -> bool where length(own) == 4 {
+  if not calls {
+    store(u32, own, wrap(u32(wrap(at + wrap(u64(by))) & 0xFFFFFFFF)))
+    return true
+  }
+  // It counts words from the one behind that of its first byte (§6, CALL0).
+  let past = sat(by + i64(at & 3) - 4)
+  let row = row_of("call0")
+  if past & 3 != 0 or not fits_signed(row, 'i', past / 4) { return false }
+  store(u32, own, with(row, load(u32, own), 'i', wrap(u32(wrap(u64(past / 4)) & 0xFFFFFFFF))))
+  return true
+}
+
+example {
+  let call = stack([u8(0x05), 0, 0, 0x77])
+  // A call at the third byte of a word, of the word behind it.
+  aim(true, &call, 1, 3) and call == stack([u8(0x05), 0, 0, 0x77])
+  aim(true, &call, 5, 3) and call == stack([u8(0x45), 0, 0, 0x77])
+  not aim(true, &call, 4, 3) and not aim(true, &call, 1 << 20, 0)
+  let number = stack([u8(0), 0, 0, 0])
+  aim(false, &number, -16, 0x400D0010) and number == stack([u8(0), 0, 0x0D, 0x40])
+}

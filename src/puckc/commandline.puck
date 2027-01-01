@@ -170,7 +170,7 @@ export const opt_platform: CommandLines.Option = CommandLines.Option(
 )
 const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux|web|uefi",
+  value = "windows|linux|web|uefi|odroid-go",
   kind = .choice,
   says = "Select the target system. UEFI is the firmware of a machine with no system.",
 )

@@ -92,6 +92,7 @@ export positional fn row_words(chip: Chips.Chip) -> u32 {
   return match chip {
     x64 { 3 }
     arm64 { 2 }
+    xtensa { 0 }
   }
 }
 
@@ -105,6 +106,8 @@ export positional fn common_entry(chip: Chips.Chip) -> [u8] {
     x64 { return entry_x64 }
     // Code by 4, return address x30. The frame of the caller begins at sp.
     arm64 { return entry_arm64 }
+    // Nothing unwinds there: no debugger reads such a file.
+    xtensa { return "" }
   }
 }
 
@@ -114,6 +117,7 @@ export positional fn outermost(chip: Chips.Chip) -> [u8] {
   match chip {
     x64 { return outermost_x64 }
     arm64 { return outermost_arm64 }
+    xtensa { return "" }
   }
 }
 
@@ -149,6 +153,8 @@ export positional fn windows(
       return true
     }
     arm64 { return windows_arm64(&r, piece.steps, piece.changes, offset, size, origin, &rows, &data) }
+    // Windows does not run there.
+    xtensa { return false }
   }
 }
 
@@ -330,6 +336,7 @@ export positional fn dwarf(chip: Chips.Chip, r: &Supplies.Supply, to: &Lists.Lis
   match chip {
     x64 { Unwinding.tell(&r, &to, piece.steps, piece.changes) }
     arm64 { dwarf_arm64(&r, &to, piece.steps, piece.changes, u32(min(length(piece.bytes), most_code))) }
+    xtensa { }
   }
 }
 

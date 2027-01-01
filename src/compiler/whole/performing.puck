@@ -238,7 +238,7 @@ positional fn compile_host(
   for one in sources { Making.add(&h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
-    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    system = Systems.linked_as(system),
     crew = Commands.deep_crew(&m),
   ))
   var program: [u8] = ""

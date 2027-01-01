@@ -21,6 +21,7 @@ import Emitted
 import Encode
 import Features
 import FlagJumps
+import Halves
 import Handmade
 import Isel
 import KnownWays
@@ -40,6 +41,10 @@ import Supplies
 import Texts
 import Thunks
 import Verifier
+import XtensaEncode
+import XtensaInstructions
+import XtensaRoutines
+import XtensaThunks
 
 /// Which target.
 export enum Which: u8 {
@@ -48,6 +53,7 @@ export enum Which: u8 {
   arm64 = 2
   web = 3
   shader = 4           /// WGSL or SPIR-V, in `shaders`.
+  xtensa = 5           /// The LX6 of the ESP32 (`spec/xtensa.md`).
 }
 
 /// Which way a program of a target is made.
@@ -77,7 +83,16 @@ const rows: [Row] = [
   Row(name = "x64 wide", chip = .x64, features = Features.isa2, vector_bytes = 64, told = "x86-64"),
   Row(name = "arm64", chip = .arm64, way = .objects, base = .arm64, processor = .arm64, told = "ARM64"),
   Row(name = "web", registers = false, way = .module, processor = .web, told = "WebAssembly"),
-  Row(name = "shader", registers = false, way = .none, processor = .web, told = "shaders")
+  Row(name = "shader", registers = false, way = .none, processor = .web, told = "shaders"),
+  Row(
+    name = "xtensa",
+    chip = .xtensa,
+    vector_bytes = 4,
+    way = .objects,
+    base = .xtensa,
+    processor = .xtensa,
+    told = "Xtensa",
+  ),
 ]
 
 /// The row of [which].
@@ -122,6 +137,11 @@ export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from:
     Operands.take(&s.code, &s.room)
     if not s.room.short { Carries.take(&s.code, &s.room, s.features) }
   }
+  if not s.room.short and Chips.row(s.chip).word_bytes < 8 {
+    Halves.take(&s)
+    if s.fault != .none { return }
+    if not s.room.short { Lir.drop_unread(&s.code, &s.room) }
+  }
   let lives = stack(LiveRanges.Lives)
   if not s.room.short { LiveRanges.find(&s.code, s.chip, &s.room, &lives) }
   let homes = stack(Allot.Homes)
@@ -136,6 +156,7 @@ export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from:
   match s.chip {
     x64 { Encode.encode(&s, &homes, &lives, outside, &from, &out) }
     arm64 { ArmEncode.encode(&s, &homes, outside, &from, &out) }
+    xtensa { XtensaEncode.encode(&s, &homes, &from, &out) }
   }
 }
 
@@ -161,14 +182,37 @@ export positional fn reach(which: Which) -> i64 { return Chips.row(row(which).ch
 /// Has the four bytes [own] of a reference of the sort [kind] ([Emitted.Reference.kind]) hold the distance [by], in an
 /// instruction that lies [at] bytes behind a multiple of 4096. Returns `false` where they cannot.
 export positional fn aim(kind: u8, own: &[u8], by: i64, at: u64) -> bool where length(own) == 4 {
+  if kind == XtensaEncode.called or kind == XtensaEncode.address { return XtensaInstructions.aim(kind == XtensaEncode.called, own, by, at) }
   if kind != 0 { return Arm64Instructions.aim(own, by, at) }
   if by < -(1 << 31) or by >= 1 << 31 { return false }
   store(u32, own, wrap(u32(wrap(u64(by)) & 0xFFFFFFFF)))
   return true
 }
 
+/// Whether the four bytes of a reference of the sort [kind] hold an address, and no distance. Then the place that they
+/// count from is to be the one that it has when the program runs.
+export positional fn is_absolute(kind: u8) -> bool { return kind == XtensaEncode.address }
+
+/// The text of a module in memory of [room] whose only function is the routine [name], where that is written as steps
+/// for the processor of [which], or nothing where [routine] makes it.
+export positional fn steps_of(which: Which, room: &Supplies.Supply, name: [u8]) -> [u8] {
+  return if row(which).chip == .xtensa then XtensaRoutines.text_of(&room, name) else ""
+}
+
+/// The name of what the start of a program for [which] calls beside `entry` under the number [nth] behind that, or
+/// nothing.
+export positional fn beside_start(which: Which, nth: u32) -> [u8] {
+  return if row(which).chip == .xtensa then (XtensaThunks.beside_start[nth] else "") else ""
+}
+
+/// The routine that the code of [routine] for [name] calls, or nothing.
+export positional fn called_by(which: Which, name: [u8]) -> [u8] {
+  if row(which).chip == .xtensa { return XtensaThunks.stopped_name }
+  return Routines.called_by(name = name)
+}
+
 /// Makes the code of the routine [name] of the compiler for [which] into [out]. [called] is the symbol of the one that
-/// it calls, on x86-64 ([Routines.called_by]).
+/// it calls ([called_by]).
 export positional fn routine(which: Which, name: [u8], called: u32, from: &Memory.Source, out: &Emitted.Code) {
   match row(which).chip {
     x64 {
@@ -177,6 +221,10 @@ export positional fn routine(which: Which, name: [u8], called: u32, from: &Memor
       taken(&made, &from, &out)
     }
     arm64 { Arm64Routines.make(name, &from, &out) }
+    // The others are written as steps ([steps_of]).
+    xtensa {
+      if name == XtensaThunks.vectors_name { XtensaThunks.make_vectors(called, &from, &out) } else { out.fault = .instruction }
+    }
   }
 }
 
@@ -189,6 +237,8 @@ export positional fn outbound(which: Which, s: &Conventions.Signature, from: &Me
       taken(&made, &from, &out)
     }
     arm64 { Arm64Thunks.make_outbound(s = &s, from = &from, out = &out) }
+    // No function of another convention is there to call.
+    xtensa { out.fault = .instruction }
   }
 }
 
@@ -208,6 +258,7 @@ export positional fn inbound(
       taken(&made, &from, &out)
     }
     arm64 { Arm64Thunks.make_inbound(s = &s, called = called, from = &from, out = &out) }
+    xtensa { out.fault = .instruction }
   }
 }
 
@@ -239,6 +290,7 @@ export positional fn start(
         Arm64Thunks.make_start_exiting(windows = windows, entry = entry, exit = exit, from = &from, out = &out)
       }
     }
+    xtensa { XtensaThunks.make_start(entry, &from, &out) }
   }
 }
 

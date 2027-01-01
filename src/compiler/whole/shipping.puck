@@ -93,7 +93,7 @@ positional fn linked(
   h.who.version = CommandLines.value(&typed, CommandLine.opt_version) else h.who.version
   h.who.text = CommandLines.value(&typed, CommandLine.opt_version_text) else h.who.text
   let system = Systems.named(asked.platform) else {
-    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web`, `uefi` or `odroid-go`", "", "")
   }
   if asked.root != "" {
     let files = Rooting.files(&m, asked.root, paths.used(), system) else { return wrong }
@@ -101,7 +101,7 @@ positional fn linked(
     m.room.push_all(&paths, files)
   }
   if paths.count == 0 {
-    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web`, `uefi` or `odroid-go`", "", "")
   }
   Checkouts.add_services(&m, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
@@ -166,12 +166,13 @@ positional fn tell_worlds(m: &Shell.Shell, sources: [Assembling.Source]) {
 // What [link] has made.
 positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -> Making.Order {
   let target: Targets.Which = if system == .web then .web
+      else if system == .odroid_go then .xtensa
       else if asked.arm64 then .arm64
       else if asked.upper then .x64_wide
       else .x64
   return Making.Order(
     target = target,
-    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    system = Systems.linked_as(system),
     window = asked.window,
     crew = crew,
   )

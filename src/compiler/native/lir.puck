@@ -125,6 +125,12 @@ export enum Op: u8 {
   /// Writes to u0 + u1 * [Ins.scale] + [Ins.disp] what [Op.alu] by [Ins.member] makes of the [Ins.bytes] there and u2:
   /// `add [m], x` of x86-64 ([Operands]).
   update = 76
+  /// The two below are for a processor of 32 bits, whose registers hold half a number each ([Halves]), and which has no
+  /// flags: goes to [Ins.label] if u0 and u1 compare as [Ins.cond] says,
+  branch = 77
+  /// d0, d1 = the lower and the upper half of the sum of the numbers u0, u1 and u2, u3, or by [Ins.member] 5 of their
+  /// difference.
+  sum = 78
 }
 
 /// What an [Op.bits] does.
@@ -440,10 +446,10 @@ positional fn only_gives(i: Ins) -> bool {
         overflows, wide, carryless, checksum, deposit, gather, fixed_multiply, root, shift_pair, float, float_set,
         to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
-        vector_order, vector_beside, mask_compare, mask_choose, bits { return true }
+        vector_order, vector_beside, mask_compare, mask_choose, bits, sum { return true }
     label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
         zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store, raise, clear,
-        count_down, update { return false }
+        count_down, update, branch { return false }
   }
 }
 

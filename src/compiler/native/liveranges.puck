@@ -74,7 +74,7 @@ struct Graph {
 struct Ref { at: u32 = 0 writes: bool = false next: u32 = 0 }
 
 positional fn ends_block(op: Lir.Op) -> bool {
-  return op == .jump or op == .jcc or op == .leave or op == .fault or op == .table
+  return op == .jump or op == .jcc or op == .branch or op == .leave or op == .fault or op == .table
 }
 
 // The last instruction of the block [b].
@@ -88,7 +88,7 @@ positional fn exits(c: &Lir.Code, g: &Graph, b: u32) -> u32 {
   let i = last_of(&c, &g, b)
   if i.op == .leave or i.op == .fault { return 0 }
   if i.op == .table { return wrap(u32(i.number)) }
-  return if i.op == .jcc then 2 else 1
+  return if i.op == .jcc or i.op == .branch then 2 else 1
 }
 
 // The [k]th of them and 1, or 0 where there is none.
@@ -98,7 +98,7 @@ positional fn exit(c: &Lir.Code, g: &Graph, b: u32, k: u32) -> u32 {
     let label = c.ways.get(i64(i.disp) + k) else { return 0 }
     return g.label[label] else 0
   }
-  if (i.op == .jump or i.op == .jcc) and k == 0 { return g.label[i.label] else 0 }
+  if (i.op == .jump or i.op == .jcc or i.op == .branch) and k == 0 { return g.label[i.label] else 0 }
   return g.fall[b] else 0
 }
 

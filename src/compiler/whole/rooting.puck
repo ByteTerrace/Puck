@@ -131,7 +131,8 @@ positional fn above_other(path: [u8], chosen: Systems.System) -> [u8] {
   var folder = Paths.folder_of(path)
   while folder != "" bound greatest(u32) {
     let name = Paths.name_of(folder)
-    for system in stack([Systems.System.windows, .linux, .web, .uefi]) {
+    for k in 0..Systems.count {
+      let system = Systems.nth(k)
       if name != Systems.name_of(system) { continue }
       return if system == chosen then "" else (path[0..sat(length(folder) - length(name))] else "")
     }

@@ -1,0 +1,1384 @@
+/// Makes instructions on registers of 32 bits of those on 64, for a processor that has no larger ones.
+///
+/// The choosing of instructions ([Isel]) is the same for all processors: a number of 8 bytes is one register, and a
+/// shorter one has zeros above it or, with a sign, anything. Here each such register becomes a lower and an upper half,
+/// each instruction a few on halves, and what would take many a call of a routine (`XtensaRoutines`). Addresses take 4
+/// bytes of a register and 8 in memory, as on every target (`spec/layout.md`).
+///
+/// Most numbers of 8 bytes are lengths, places and products that fit 4. So it is found first which registers never have
+/// anything in their upper half but zeros, or but their sign: it is taken for granted of all and given up where an
+/// instruction can make another, until nothing changes. What [IselRanges] knows of the values of the function goes in
+/// too. Such a half is the number 0 and costs nothing, and [Lir.drop_unread] takes away the halves that nobody reads.
+///
+/// The comparison of a jump is in no flags, since such a processor has none: each jump asks its own ([Lir.Op.branch]).
+///
+/// It is one walk over the instructions, and a few more over those that define registers.
+module Halves
+import Arenas
+import Chips
+import IdLists
+import IdMaps
+import IdRanges
+import IselRanges
+import Leaves
+import Lir
+import Lists
+import Notes
+import Operations
+import Pir
+import Spans
+import Supplies
+
+// The two halves of an operand.
+struct Pair { low: Lir.Arg = Lir.Arg.absent high: Lir.Arg = Lir.Arg.absent }
+
+// What a comparison left for the jumps behind it.
+struct Asked { is_there: bool = false size: u8 = 8 a: Pair = Pair() b: Pair = Pair() }
+
+// What is known of an upper half, by bits: it is 0, or it repeats the sign of the lower one.
+const zero: u8 = 1
+const sign: u8 = 2
+const both: u8 = 3
+
+struct Work {
+  was: Lir.Code                            // The code as it was.
+  low: IdMaps.IdMap(Lir.RegId, Lir.Arg)    // By register of it what stands for its lower half,
+  high: IdMaps.IdMap(Lir.RegId, Lir.Arg)   // and for its upper one.
+  kinds: IdMaps.IdMap(Lir.RegId, u8)       // What is known of the upper half.
+  written: IdMaps.IdMap(Lir.RegId, u32)    // How many instructions define it.
+  moving: u32                              // The new registers up to this number are written more than once.
+  asked: [Asked; 2]                        // By whether the code is cold, the last comparison.
+}
+
+const word: u64 = 0xFFFFFFFF
+const top_bit: u64 = 0x80000000
+const half_bits: u32 = 32
+
+// ---- What is known of the upper halves
+
+positional fn kind_of(w: &Work, a: Lir.Arg) -> u8 {
+  return match a {
+    value(id) { w.kinds.must_get(id) }
+    number(bits) {
+      let up = bits >> half_bits
+      let is_zero: u8 = if up == 0 then zero else 0
+      let is_sign: u8 = if up == (if bits & top_bit != 0 then word else 0) then sign else 0
+      is_zero | is_sign
+    }
+    buffer, symbol, contents { zero }
+    absent, flag { 0 }
+  }
+}
+
+positional fn arg(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.used(i)[k] else Lir.Arg.absent }
+
+// What [i] leaves known of the upper half of its definition [k].
+positional fn gives(w: &Work, i: Lir.Ins, k: u32) -> u8 {
+  let a = w.kind_of(arg(&w.was, i, 0))
+  let b = w.kind_of(arg(&w.was, i, 1))
+  // A result of 4 bytes has zeros above it, or anything.
+  let small = i.size <= 4
+  match i.op {
+    moves { return w.kind_of(arg(&w.was, i, k)) }
+    step, address, checksum { return zero }
+    set, float_set, count, top_bits, cpuid, xcr0 { return if i.op == .count and i.member == 3 and not small then 0 else both }
+    params, call {
+      // A word that came in one register has nothing above it that counts.
+      let own = w.was.call_of(i)
+      let places = (if i.op == .call then own.results else own.arguments).view(w.was.places.used()) else []
+      let place = places[k] else { return 0 }
+      return if place.upper == Operations.whole then zero else 0
+    }
+    alu {
+      if small { return zero }
+      if i.member == 4 { return ((a | b) & zero) | (a & b & sign) }
+      return if i.member == 1 or i.member == 6 then a & b else 0
+    }
+    multiply, negate, invert, rotate, atomic, float_bits { return if small then zero else 0 }
+    shift {
+      if small { return zero }
+      if i.member == 0 { return 0 }
+      let by = arg(&w.was, i, 1)
+      let far = by.is_immediate() and by.immediate() & 63 >= half_bits
+      if i.member == 1 { return (a & zero) | (if far then zero else 0) }
+      return a | (if far then sign else 0)
+    }
+    extend {
+      if small { return zero }
+      if i.number >= 8 { return a }
+      if i.signed { return sign | (if a & both == both and i.number >= 4 then zero else 0) }
+      return if i.number < 4 then both else zero
+    }
+    select { return w.kind_of(arg(&w.was, i, 2)) & w.kind_of(arg(&w.was, i, 3)) }
+    load {
+      let each = u32(i.bytes) / max(i.defines, 1)
+      if each > 4 { return 0 }
+      return if i.signed then sign else if each < 4 then both else zero
+    }
+    absolute { return if small then zero else a & zero }
+    overflows { return if k == 1 then both else if small then zero else 0 }
+    divide {
+      if small { return zero }
+      if i.signed { return if a & b & both == both then both else 0 }
+      return if a & zero != 0 or (k == 1 and b & zero != 0) then zero else 0
+    }
+    wide { return if k == 1 and a & b & zero != 0 then both else 0 }
+    divide_long { return if k == 2 then w.kind_of(arg(&w.was, i, 2)) & zero else 0 }
+    root { return if i.member == u8(Lir.Root.nearest) or i.member == u8(Lir.Root.middle_nearest) then 0 else zero }
+    stamp { return zero }
+    else { return 0 }
+  }
+}
+
+// Finds [Work.kinds] and [Work.written].
+positional fn learn(w: &Work, s: &Leaves.Work) {
+  let count = w.was.regs.count()
+  // What the values say: of a register that several have, what all of them do.
+  let told: &[u8] = s.room.zeros(u64(count) + 1)
+  let open: &[u8] = s.room.zeros(u64(count) + 1)
+  if s.room.short { return }
+  for v in 0..length(s.body.values) {
+    let type = s.type_of(v)
+    if Leaves.is_pair(type.kind) or type.kind == .float32 or type.kind.bytes() > 8 { continue }
+    if type.kind.bytes() < 8 and Leaves.has_sign(type.kind) { continue }
+    let range = IselRanges.of(&s, v)
+    let is_zero: u8 = if type.kind == .ptr or (range.low >= 0 and range.high <= word) then zero else 0
+    let is_sign: u8 = if type.kind != .ptr and range.low >= -(1 << 31) and range.high < 1 << 31 then sign else 0
+    let known = is_zero | is_sign
+    for a in s.leaves_of(v) {
+      let id = a.register() else { continue }
+      let had: u8 = told[id.number] else 0
+      let other: u8 = open[id.number] else 0
+      told[id.number] = had | known else { continue }
+      open[id.number] = other | (both & ~known) else { continue }
+    }
+  }
+  w.was.regs.each(do = (id, _) { w.kinds.must_set(id = id, item = both) })
+  for i in w.was.ins.used() { for d in w.was.defined(i) { Lir.count_ref(&w.written, d) } }
+  var changed = true
+  while changed bound greatest(u32) {
+    changed = false
+    for i in w.was.ins.used() {
+      for k in 0..i.defines {
+        let d = w.was.defined(i)[k] else { break }
+        let id = d.register() else { continue }
+        let had = w.kinds.must_get(id)
+        if had == 0 { continue }
+        let sure = (told[id.number] else 0) & ~(open[id.number] else 0)
+        let now = had & (w.gives(i, k) | sure)
+        if now != had {
+          w.kinds.must_set(id = id, item = now)
+          changed = true
+        }
+      }
+    }
+  }
+}
+
+// ---- Operands
+
+positional fn is_moving(w: &Work, a: Lir.Arg) -> bool {
+  return if let id = a.register() then id.number <= w.moving else false
+}
+
+// The halves of the operand [a].
+positional fn halves(w: &Work, s: &Leaves.Work, a: Lir.Arg) -> Pair {
+  return match a {
+    value(id) {
+      if w.low.must_get(id) == .absent and not w.was.regs.must_get(id).vector {
+        // No instruction is in front of the one that defines what it reads.
+        s.refuse(.kind)
+      }
+      Pair(low = w.low.must_get(id), high = if w.kinds.must_get(id) & zero != 0 then number(0) else w.high.must_get(id))
+    }
+    number(bits) { Pair(low = number(bits & word), high = number(bits >> half_bits)) }
+    buffer, symbol, contents { Pair(low = a, high = number(0)) }
+    absent, flag { Pair() }
+  }
+}
+
+positional fn number(of: u64) -> Lir.Arg { return Lir.Arg.number(of) }
+
+positional fn known(a: Lir.Arg) -> u64? { return match a { number(bits) { bits } else { none } } }
+
+positional fn is_zero(a: Lir.Arg) -> bool { return a == .number(0) }
+
+positional fn use(w: &Work, s: &Leaves.Work, i: Lir.Ins, k: u32) -> Pair { return w.halves(&s, arg(&w.was, i, k)) }
+
+// A new register of 32 bits, for a `float32` if [is_float].
+positional fn fresh(s: &Leaves.Work, is_float: bool) -> Lir.Arg { return s.code.reg(&s.room, is_float, 4) }
+
+// Adds [ins] in 4 bytes, which defines one register, and gives that.
+positional fn make(s: &Leaves.Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
+  let made = fresh(&s, false)
+  var own = ins
+  own.size = 4
+  s.put(own, [made], uses)
+  return made
+}
+
+positional fn make_float(s: &Leaves.Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
+  let made = fresh(&s, true)
+  var own = ins
+  own.size = 4
+  s.put(own, [made], uses)
+  return made
+}
+
+// [a] in a register that nothing writes again.
+positional fn steady(w: &Work, s: &Leaves.Work, a: Lir.Arg) -> Lir.Arg {
+  if not w.is_moving(a) { return a }
+  let id = a.require_id()
+  let made = fresh(&s, s.code.regs.must_get(id).vector)
+  s.put(Lir.Ins(op = .moves), [made], [a])
+  return made
+}
+
+// Has the definition [d] of the code as it was be [is]. One that is defined once takes the operands themselves.
+positional fn define(w: &Work, s: &Leaves.Work, d: Lir.Arg, is: Pair) {
+  let id = d.register() else { return }
+  if w.written.must_get(id) == 1 {
+    w.low.must_set(id = id, item = w.steady(&s, is.low))
+    if w.kinds.must_get(id) & zero == 0 { w.high.must_set(id = id, item = w.steady(&s, is.high)) }
+    return
+  }
+  let to = w.halves(&s, d)
+  if to.high.register() != none {
+    s.put(Lir.Ins(op = .moves), [to.low, to.high], [is.low, is.high])
+  } else {
+    s.put(Lir.Ins(op = .moves), [to.low], [is.low])
+  }
+}
+
+positional fn define_word(w: &Work, s: &Leaves.Work, d: Lir.Arg, is: Lir.Arg) {
+  w.define(&s, d, Pair(low = is, high = number(0)))
+}
+
+// The same with the sign above it.
+positional fn define_signed(w: &Work, s: &Leaves.Work, d: Lir.Arg, is: Lir.Arg) {
+  w.define(&s, d, Pair(low = is, high = shifted(&s, 2, is, half_bits - 1)))
+}
+
+positional fn result(w: &Work, i: Lir.Ins, k: u32) -> Lir.Arg { return w.was.defined(i)[k] else Lir.Arg.absent }
+
+// ---- On halves
+
+// `op` of two halves: 0 add, 1 or, 4 and, 5 subtract, 6 xor. What numbers settle takes no instruction.
+positional fn alu(s: &Leaves.Work, member: u8, first: Lir.Arg, second: Lir.Arg) -> Lir.Arg {
+  // A number stands second where the order says nothing.
+  let turns = member != 5 and known(first) != none and known(second) == none
+  let a = if turns then second else first
+  let b = if turns then first else second
+  if let x = known(a) {
+    if let y = known(b) {
+      let made = match member {
+        0 { wrap(x + y) }
+        1 { x | y }
+        4 { x & y }
+        5 { wrap(x - y) }
+        else { x ^ y }
+      }
+      return number(made & word)
+    }
+  }
+  if let y = known(b) {
+    if y == 0 { return if member == 4 then b else a }
+    if y == word and member == 4 { return a }
+    if y == word and member == 1 { return b }
+  }
+  return make(&s, Lir.Ins(op = .alu, member = member), [a, b])
+}
+
+// [a] shifted by [by] below 32: [member] 0 left, 1 down with zeros, 2 down with the sign.
+positional fn shifted(s: &Leaves.Work, member: u8, a: Lir.Arg, by: u32) -> Lir.Arg {
+  let n = by & (half_bits - 1)
+  if n == 0 { return a }
+  if let x = known(a) {
+    let signed: i64 = wrap(i64(x << half_bits)) >> half_bits
+    return number((if member == 0 then x << n else if member == 1 then x >> n else wrap(u64(signed >> n))) & word)
+  }
+  return make(&s, Lir.Ins(op = .shift, member = member), [a, number(n)])
+}
+
+positional fn times(s: &Leaves.Work, first: Lir.Arg, second: Lir.Arg) -> Lir.Arg {
+  let turns = known(first) != none and known(second) == none
+  let a = if turns then second else first
+  let b = if turns then first else second
+  if let y = known(b) {
+    if y == 0 { return b }
+    if y == 1 { return a }
+    if let x = known(a) { return number(wrap(x * y) & word) }
+    if y & (y - 1) == 0 { return shifted(&s, 0, a, u32(tzcnt(y)) & 31) }
+  }
+  return make(&s, Lir.Ins(op = .multiply), [a, b])
+}
+
+// How a comparison of numbers as if without a sign is called.
+positional fn plain(cond: Notes.Condition) -> Notes.Condition {
+  return match cond {
+    less { .below }
+    less_or_equal { .below_or_equal }
+    greater { .above }
+    greater_or_equal { .above_or_equal }
+    else { cond }
+  }
+}
+
+// The one that holds where the two are not equal and [cond] does.
+positional fn strict(cond: Notes.Condition) -> Notes.Condition {
+  return match cond {
+    less_or_equal { .less }
+    greater_or_equal { .greater }
+    below_or_equal { .below }
+    above_or_equal { .above }
+    else { cond }
+  }
+}
+
+// Whether two halves that are known compare as [cond] says, or `none` where it is not known.
+positional fn settled(cond: Notes.Condition, a: Lir.Arg, b: Lir.Arg) -> bool? {
+  if let y = known(b) {
+    if y == 0 and cond == .below { return false }
+    if y == 0 and cond == .above_or_equal { return true }
+    if let x = known(a) {
+      let signed_x: i64 = wrap(i64(x << half_bits))
+      let signed_y: i64 = wrap(i64(y << half_bits))
+      return match cond {
+        equal { x == y }
+        unequal { x != y }
+        less { signed_x < signed_y }
+        less_or_equal { signed_x <= signed_y }
+        greater { signed_x > signed_y }
+        greater_or_equal { signed_x >= signed_y }
+        below { x < y }
+        below_or_equal { x <= y }
+        above { x > y }
+        above_or_equal { x >= y }
+        else { none }
+      }
+    }
+  }
+  if a == b and a != .absent {
+    if cond == .equal or cond == .less_or_equal or cond == .greater_or_equal { return true }
+    if cond == .below_or_equal or cond == .above_or_equal { return true }
+    return false
+  }
+  return none
+}
+
+// The condition that holds of (b, a) where [cond] does of (a, b).
+positional fn mirrored(cond: Notes.Condition) -> Notes.Condition {
+  return match cond {
+    less { .greater }
+    less_or_equal { .greater_or_equal }
+    greater { .less }
+    greater_or_equal { .less_or_equal }
+    below { .above }
+    below_or_equal { .above_or_equal }
+    above { .below }
+    above_or_equal { .below_or_equal }
+    else { cond }
+  }
+}
+
+// 1 if the halves [a] and [b] compare as [cond] says, or else 0.
+positional fn truth(s: &Leaves.Work, cond: Notes.Condition, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+  if let so = settled(cond, a, b) { return number(if so then 1 else 0) }
+  if known(a) != none { return make(&s, Lir.Ins(op = .set, cond = mirrored(cond)), [b, a]) }
+  return make(&s, Lir.Ins(op = .set, cond = cond), [a, b])
+}
+
+// [yes] if they do, or else [no].
+positional fn chosen(
+  s: &Leaves.Work,
+  cond: Notes.Condition,
+  a: Lir.Arg,
+  b: Lir.Arg,
+  yes: Lir.Arg,
+  no: Lir.Arg,
+) -> Lir.Arg {
+  if yes == no { return yes }
+  if let so = settled(cond, a, b) { return if so then yes else no }
+  if known(a) != none { return make(&s, Lir.Ins(op = .select, cond = mirrored(cond)), [b, a, yes, no]) }
+  return make(&s, Lir.Ins(op = .select, cond = cond), [a, b, yes, no])
+}
+
+// ---- On pairs
+
+// The number that two halves are, if both are known.
+positional fn whole_of(a: Pair) -> u64? {
+  let low = known(a.low) else { return none }
+  let high = known(a.high) else { return none }
+  return (high << half_bits) | low
+}
+
+positional fn pair_of(number_: u64) -> Pair {
+  return Pair(low = number(number_ & word), high = number(number_ >> half_bits))
+}
+
+// The sum of two numbers of two halves, or their difference if [takes].
+positional fn sum(s: &Leaves.Work, takes: bool, first: Pair, second: Pair) -> Pair {
+  var a = first
+  var b = second
+  var member: u8 = if takes then 5 else 0
+  if let more = whole_of(b) {
+    if let had = whole_of(a) { return pair_of(if takes then wrap(had - more) else wrap(had + more)) }
+    // Taking away is adding the number below 0, which one comparison with a number can tell the carry of.
+    if takes {
+      b = pair_of(wrap(0 - more))
+      member = 0
+    }
+  } else if member == 0 and (known(a.low) != none or (known(a.high) != none and known(b.high) == none)) {
+    // What goes up by the carry alone is best a register.
+    a = second
+    b = first
+  }
+  if is_zero(b.low) { return Pair(low = a.low, high = alu(&s, member, a.high, b.high)) }
+  let low = fresh(&s, false)
+  let high = fresh(&s, false)
+  s.put(Lir.Ins(op = .sum, size = 4, member = member), [low, high], [a.low, a.high, b.low, b.high])
+  return Pair(low = low, high = high)
+}
+
+// The product of two halves, with their signs if [signed].
+positional fn product(s: &Leaves.Work, signed: bool, a: Lir.Arg, b: Lir.Arg) -> Pair {
+  if is_zero(a) or is_zero(b) { return Pair(low = number(0), high = number(0)) }
+  let low = fresh(&s, false)
+  let high = fresh(&s, false)
+  s.put(Lir.Ins(op = .wide, size = 4, signed = signed), [low, high], [a, b])
+  return Pair(low = low, high = high)
+}
+
+// [a] shifted by [by] below 64, by [member] as in [shifted].
+positional fn shifted_pair(s: &Leaves.Work, member: u8, a: Pair, by: u32) -> Pair {
+  let n = by & 63
+  if n == 0 { return a }
+  let filling = if member == 2 then shifted(&s, 2, a.high, half_bits - 1) else number(0)
+  if n >= half_bits {
+    if member == 0 { return Pair(low = number(0), high = shifted(&s, 0, a.low, n - half_bits)) }
+    return Pair(low = shifted(&s, member, a.high, n - half_bits), high = filling)
+  }
+  if member == 0 {
+    let low = shifted(&s, 0, a.low, n)
+    if is_zero(a.high) { return Pair(low = low, high = shifted(&s, 1, a.low, half_bits - n)) }
+    if is_zero(a.low) { return Pair(low = low, high = shifted(&s, 0, a.high, n)) }
+  } else if is_zero(a.high) {
+    return Pair(low = shifted(&s, 1, a.low, n), high = number(0))
+  } else if is_zero(a.low) and member == 1 {
+    return Pair(low = shifted(&s, 0, a.high, half_bits - n), high = shifted(&s, 1, a.high, n))
+  }
+  return moved(&s, member, a, number(n))
+}
+
+// The same by a count in a register, or a number from 1 to 31.
+positional fn moved(s: &Leaves.Work, member: u8, a: Pair, by: Lir.Arg) -> Pair {
+  let low = fresh(&s, false)
+  let high = fresh(&s, false)
+  s.put(Lir.Ins(op = .shift_pair, size = 4, member = member), [low, high], [a.low, a.high, by])
+  return Pair(low = low, high = high)
+}
+
+// What is compared, when one half says it: the two halves and the condition. With [second] the upper halves decide
+// where they differ.
+struct Question { a: Lir.Arg b: Lir.Arg cond: Notes.Condition second: bool = false }
+
+positional fn question(w: &Work, s: &Leaves.Work, size: u8, cond: Notes.Condition, a: Pair, b: Pair, kinds: u8) -> Question {
+  let _ = w
+  if size <= 4 or kinds & sign != 0 { return Question(a = a.low, b = b.low, cond = cond) }
+  if kinds & zero != 0 { return Question(a = a.low, b = b.low, cond = plain(cond)) }
+  if cond == .equal or cond == .unequal {
+    let all = alu(&s, 1, alu(&s, 6, a.low, b.low), alu(&s, 6, a.high, b.high))
+    return Question(a = all, b = number(0), cond = cond)
+  }
+  // The sign alone says what is below 0.
+  if is_zero(b.low) and is_zero(b.high) and (cond == .less or cond == .greater_or_equal) {
+    return Question(a = a.high, b = b.high, cond = cond)
+  }
+  return Question(a = a.low, b = b.low, cond = cond, second = true)
+}
+
+// 1 if the numbers [a] and [b] of [size] bytes compare as [cond] says, or else 0. What is known of both is [kinds].
+positional fn answer(w: &Work, s: &Leaves.Work, size: u8, cond: Notes.Condition, a: Pair, b: Pair, kinds: u8) -> Lir.Arg {
+  let q = w.question(&s, size, cond, a, b, kinds)
+  if not q.second { return truth(&s, q.cond, q.a, q.b) }
+  let low = truth(&s, plain(cond), a.low, b.low)
+  let high = truth(&s, strict(cond), a.high, b.high)
+  return chosen(&s, .equal, a.high, b.high, low, high)
+}
+
+positional fn known_of(w: &Work, i: Lir.Ins) -> u8 {
+  return w.kind_of(arg(&w.was, i, 0)) & w.kind_of(arg(&w.was, i, 1))
+}
+
+// Goes on at [to] if the halves compare as [cond] says.
+positional fn branch(s: &Leaves.Work, i: Lir.Ins, cond: Notes.Condition, a: Lir.Arg, b: Lir.Arg, to: u32) {
+  if let so = settled(cond, a, b) {
+    if so { s.code.jump(&s.room, to) }
+    return
+  }
+  let turns = known(a) != none
+  let asks = if turns then mirrored(cond) else cond
+  let ins = Lir.Ins(op = .branch, size = 4, cond = asks, guessed = i.guessed, label = to, told = i.told)
+  s.put(ins, [], if turns then [b, a] else [a, b])
+}
+
+// The jump [i] by what the last comparison asked.
+positional fn jumps(w: &Work, s: &Leaves.Work, i: Lir.Ins, asked: Asked, kinds: u8) {
+  if not asked.is_there {
+    s.refuse(.kind)
+    return
+  }
+  let a = asked.a
+  let b = asked.b
+  if asked.size > 4 and kinds == 0 and (i.cond == .equal or i.cond == .unequal) {
+    if i.cond == .unequal {
+      branch(&s, i, .unequal, a.low, b.low, i.label)
+      branch(&s, i, .unequal, a.high, b.high, i.label)
+    } else {
+      let past = s.code.label()
+      branch(&s, i, .unequal, a.low, b.low, past)
+      branch(&s, i, .equal, a.high, b.high, i.label)
+      s.code.bind(&s.room, past)
+    }
+    return
+  }
+  let q = w.question(&s, asked.size, i.cond, a, b, kinds)
+  if not q.second {
+    branch(&s, i, q.cond, q.a, q.b, i.label)
+    return
+  }
+  let past = s.code.label()
+  branch(&s, i, strict(i.cond), a.high, b.high, i.label)
+  branch(&s, i, .unequal, a.high, b.high, past)
+  branch(&s, i, plain(i.cond), a.low, b.low, i.label)
+  s.code.bind(&s.room, past)
+}
+
+// ---- Calls
+
+// Calls the routine [name] with [args], each in a register of its sort, which gives [results].
+positional fn routine(s: &Leaves.Work, name: [u8], args: [Lir.Arg], results: [Lir.Arg]) {
+  let l = stack(Chips.locator(s.chip))
+  let at = s.code.places.count
+  for a in args {
+    let is_float = if let id = a.register() then s.code.regs.must_get(id).vector else false
+    s.room.push(&s.code.places, l.take(.puck, if is_float then .float32 else .u32))
+  }
+  let from = s.code.places.count
+  l.begin_results()
+  for d in results {
+    let is_float = if let id = d.register() then s.code.regs.must_get(id).vector else false
+    s.room.push(&s.code.places, l.give(if is_float then .float32 else .u32))
+  }
+  let call = Lir.Call(
+    arguments = Spans.between(at = at, end = from),
+    results = Spans.between(at = from, end = s.code.places.count),
+    target = s.named(.function, name, 1),
+  )
+  s.call(call, results, args)
+}
+
+// Calls [name] with the two halves of each of [args], and defines [count] results of [i] by what it gives, two halves
+// each.
+positional fn calls_wide(w: &Work, s: &Leaves.Work, i: Lir.Ins, name: [u8], args: [Lir.Arg], count: u32 in 1..=3) {
+  let made = stack(Lists.List(Lir.Arg))
+  for _ in 0..2 * count { s.room.push(&made, fresh(&s, false)) }
+  routine(&s, name, args, made.used())
+  for k in 0..count {
+    w.define(&s, w.result(i, k), Pair(low = made.get(2 * k) else number(0), high = made.get(2 * k + 1) else number(0)))
+  }
+}
+
+// The places [of] of a call, one for each half, behind those that there are.
+positional fn places(w: &Work, s: &Leaves.Work, of: Spans.Span) -> Spans.Span {
+  let at = s.code.places.count
+  let all = of.view(w.was.places.used()) else []
+  for p in all {
+    s.room.push(&s.code.places, Operations.Place(number = p.number, in_register = p.in_register))
+    if p.upper != Operations.whole {
+      s.room.push(&s.code.places, Operations.Place(number = p.upper, in_register = p.in_register))
+    }
+  }
+  return Spans.between(at = at, end = s.code.places.count)
+}
+
+// Puts behind [to] the halves of [uses] that go to the places [of].
+positional fn hand(w: &Work, s: &Leaves.Work, of: Spans.Span, uses: [Lir.Arg], to: &Lists.List(Lir.Arg)) {
+  let all = of.view(w.was.places.used()) else []
+  for k in 0..length(uses) {
+    let own = w.halves(&s, uses[k])
+    s.room.push(&to, own.low)
+    // What stands behind the last place is an address.
+    if (all[k] else Operations.Place(number = 0, in_register = true)).upper != Operations.whole {
+      s.room.push(&to, own.high)
+    }
+  }
+}
+
+// The entry, a call or the return.
+positional fn crosses(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let own = w.was.call_of(i)
+  let uses = stack(Lists.List(Lir.Arg))
+  let defs = stack(Lists.List(Lir.Arg))
+  w.hand(&s, if i.op == .leave then own.results else own.arguments, w.was.used(i), &uses)
+  let given = (if i.op == .call then own.results else own.arguments).view(w.was.places.used()) else []
+  for k in 0..i.defines {
+    let d = w.result(i, k)
+    let is_float = if let id = d.register() then w.was.regs.must_get(id).vector else false
+    s.room.push(&defs, fresh(&s, is_float))
+    let place = given[k] else { break }
+    if place.upper != Operations.whole { s.room.push(&defs, fresh(&s, false)) }
+  }
+  var call = own
+  call.arguments = w.places(&s, own.arguments)
+  call.results = w.places(&s, own.results)
+  let id = s.code.add_call(&s.room, call) else { return }
+  s.put(Lir.Ins(op = i.op, clobber = i.clobber, call = id), defs.used(), uses.used())
+  var at: u32 = 0
+  for k in 0..i.defines {
+    let place = given[k] else { break }
+    let low = defs.get(at) else { break }
+    wrap(at += 1)
+    var high = number(0)
+    if place.upper != Operations.whole {
+      high = defs.get(at) else { break }
+      wrap(at += 1)
+    }
+    w.define(&s, w.result(i, k), Pair(low = low, high = high))
+  }
+}
+
+// ---- Memory
+
+// The address of a load or a store.
+struct Reach { base: Lir.Arg index: Lir.Arg scale: u8 disp: i32 }
+
+positional fn reach(w: &Work, s: &Leaves.Work, i: Lir.Ins, halves: u32) -> Reach {
+  let base = w.use(&s, i, 0).low
+  let index = w.use(&s, i, 1).low
+  // One sum serves both halves.
+  if halves < 2 or index == .absent { return Reach(base = base, index = index, scale = i.scale, disp = i.disp) }
+  let made = make(&s, Lir.Ins(op = .address, scale = i.scale, disp = i.disp), [base, index])
+  return Reach(base = made, index = .absent, scale = 1, disp = 0)
+}
+
+positional fn reads(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let each = u32(i.bytes) / max(i.defines, 1)
+  let from = w.reach(&s, i, if each > 4 then 2 else i.defines)
+  var ins = Lir.Ins(op = .load, size = 4, signed = i.signed, scale = from.scale, order = i.order)
+  for k in 0..i.defines {
+    let d = w.result(i, k)
+    let id = d.register() else { continue }
+    ins.disp = sat(i32(from.disp + i64(k) * each))
+    ins.bytes = u8(min(each, 4))
+    if w.was.regs.must_get(id).vector {
+      w.define(&s, d, Pair(low = make_float(&s, ins, [from.base, from.index])))
+      continue
+    }
+    let low = make(&s, ins, [from.base, from.index])
+    if each > 4 {
+      var high = number(0)
+      if w.kinds.must_get(id) & zero == 0 {
+        ins.disp = sat(ins.disp + 4)
+        high = make(&s, ins, [from.base, from.index])
+      }
+      w.define(&s, d, Pair(low = low, high = high))
+    } else if i.signed {
+      w.define_signed(&s, d, low)
+    } else {
+      w.define_word(&s, d, low)
+    }
+  }
+}
+
+positional fn writes(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let count: u32 = if i.uses > 2 then i.uses - 2 else 0
+  let each = u32(i.bytes) / max(count, 1)
+  let to = w.reach(&s, i, if each > 4 then 2 else count)
+  var ins = Lir.Ins(op = .store, size = 4, scale = to.scale, order = i.order)
+  for k in 0..count {
+    let own = w.use(&s, i, 2 + k)
+    ins.disp = sat(i32(to.disp + i64(k) * each))
+    ins.bytes = u8(min(each, 4))
+    s.put(ins, [], [to.base, to.index, own.low])
+    if each > 4 {
+      ins.disp = sat(ins.disp + 4)
+      s.put(ins, [], [to.base, to.index, own.high])
+    }
+  }
+}
+
+// What [Lir.Ins.member] of [Lir.Op.atomic] says beside the steps themselves: no interrupt comes from the first on, and
+// from the second on again as before.
+export const begins_alone: u8 = 6
+export const ends_alone: u8 = 7
+
+// A step on a word that others share, as its parts while no interrupt comes.
+positional fn shared(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let base = w.use(&s, i, 0).low
+  let index = w.use(&s, i, 1).low
+  let given = w.use(&s, i, 2)
+  let other = w.use(&s, i, 3)
+  let is_wide = i.size > 4
+  let at = make(&s, Lir.Ins(op = .address, scale = i.scale, disp = i.disp), [base, index])
+  let level = make(&s, Lir.Ins(op = .atomic, member = begins_alone), [])
+  let load = Lir.Ins(op = .load, bytes = 4, order = 1)
+  let had = Pair(
+    low = make(&s, load, [at, .absent]),
+    high = if is_wide then make(&s, Lir.Ins(op = .load, bytes = 4, disp = 4, order = 1), [at, .absent]) else number(0),
+  )
+  let now = match i.member {
+    0 { given }
+    1 { if is_wide then sum(&s, false, had, given) else Pair(low = alu(&s, 0, had.low, given.low)) }
+    2 { Pair(low = alu(&s, 4, had.low, given.low), high = alu(&s, 4, had.high, given.high)) }
+    3 { Pair(low = alu(&s, 1, had.low, given.low), high = alu(&s, 1, had.high, given.high)) }
+    4 { Pair(low = alu(&s, 6, had.low, given.low), high = alu(&s, 6, had.high, given.high)) }
+    else {
+      // Where another value is there it is written again, which nobody can tell from no write.
+      let is_so = w.answer(&s, i.size, .equal, had, given, 0)
+      Pair(
+        low = chosen(&s, .unequal, is_so, number(0), other.low, had.low),
+        high = if is_wide then chosen(&s, .unequal, is_so, number(0), other.high, had.high) else number(0),
+      )
+    }
+  }
+  s.put(Lir.Ins(op = .store, size = 4, bytes = 4, order = 2), [], [at, .absent, now.low])
+  if is_wide { s.put(Lir.Ins(op = .store, size = 4, bytes = 4, disp = 4, order = 2), [], [at, .absent, now.high]) }
+  s.put(Lir.Ins(op = .atomic, size = 4, member = ends_alone), [], [level])
+  w.define(&s, w.result(i, 0), had)
+}
+
+// ---- Long steps
+
+// How many bits of [a] are set, in every byte at once and then in all (Warren, Hacker's Delight, 2nd ed., §5-1).
+positional fn ones(s: &Leaves.Work, a: Lir.Arg) -> Lir.Arg {
+  let pairs = alu(&s, 5, a, alu(&s, 4, shifted(&s, 1, a, 1), number(0x55555555)))
+  let low = alu(&s, 4, pairs, number(0x33333333))
+  let fours = alu(&s, 0, low, alu(&s, 4, shifted(&s, 1, pairs, 2), number(0x33333333)))
+  let bytes = alu(&s, 4, alu(&s, 0, fours, shifted(&s, 1, fours, 4)), number(0x0F0F0F0F))
+  return shifted(&s, 1, times(&s, bytes, number(0x01010101)), 24)
+}
+
+positional fn counts(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let is_wide = i.size > 4 and not (i.member == 0 and is_zero(a.high))
+  let ins = Lir.Ins(op = .count, member = i.member)
+  let d = w.result(i, 0)
+  if not is_wide {
+    w.define_word(&s, d, if i.member == 0 then ones(&s, a.low) else make(&s, ins, [a.low]))
+  } else if i.member == 0 {
+    w.define_word(&s, d, alu(&s, 0, ones(&s, a.low), ones(&s, a.high)))
+  } else if i.member == 3 {
+    w.define(&s, d, Pair(low = make(&s, ins, [a.high]), high = make(&s, ins, [a.low])))
+  } else {
+    // Those of the far half count behind all of the near one.
+    let near = if i.member == 1 then a.high else a.low
+    let far = if i.member == 1 then a.low else a.high
+    let behind = alu(&s, 0, if let n = known(far) then counted(i.member, n) else make(&s, ins, [far]), number(half_bits))
+    let here = if let n = known(near) then counted(i.member, n) else make(&s, ins, [near])
+    w.define_word(&s, d, chosen(&s, .equal, near, number(0), behind, here))
+  }
+}
+
+positional fn counted(member: u8, of: u64) -> Lir.Arg {
+  let half: u32 = wrap(u32(of & word))
+  return number(if member == 1 then lzcnt(half) else tzcnt(half))
+}
+
+// A sum, a difference or a product, and whether it left its type.
+positional fn overflows(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let b = w.use(&s, i, 1)
+  let carry = w.use(&s, i, 2).low
+  let is_wide = i.size > 4
+  let made = w.result(i, 0)
+  let over = w.result(i, 1)
+  if i.member == 7 {
+    if not is_wide {
+      let p = product(&s, i.signed, a.low, b.low)
+      let end = if i.signed then shifted(&s, 2, p.low, half_bits - 1) else number(0)
+      w.define_word(&s, over, truth(&s, .unequal, p.high, end))
+      w.define_word(&s, made, p.low)
+      return
+    }
+    let all = four(&s, if i.signed then "wide_multiply_signed" else "wide_multiply", [a.low, a.high, b.low, b.high])
+    let end = if i.signed then shifted(&s, 2, all.high.low, half_bits - 1) else number(0)
+    let rest = alu(&s, 1, alu(&s, 6, all.low.low, end), alu(&s, 6, all.low.high, end))
+    w.define_word(&s, over, truth(&s, .unequal, rest, number(0)))
+    w.define(&s, made, Pair(low = all.high.high, high = all.high.low))
+    return
+  }
+  let takes = i.member == 5
+  var low = a.low
+  var carried = carry
+  if is_wide {
+    let first = carried_sum(&s, takes, a.low, b.low, carry)
+    low = first.low
+    carried = first.high
+  }
+  let x = if is_wide then a.high else a.low
+  let y = if is_wide then b.high else b.low
+  let last = carried_sum(&s, takes, x, y, carried)
+  var is_over = last.high
+  if i.signed {
+    // The sign is wrong where both numbers of a sum have another one than it, and of a difference where the two differ
+    // and it has not that of the first.
+    let first = alu(&s, 6, x, if takes then y else last.low)
+    let second = alu(&s, 6, if takes then x else y, last.low)
+    is_over = shifted(&s, 1, alu(&s, 4, first, second), half_bits - 1)
+  }
+  w.define_word(&s, over, is_over)
+  w.define(&s, made, if is_wide then Pair(low = low, high = last.low) else Pair(low = last.low, high = number(0)))
+}
+
+// A sum or a difference of halves with the carry [carry], and the next carry.
+positional fn carried_sum(s: &Leaves.Work, takes: bool, a: Lir.Arg, b: Lir.Arg, carry: Lir.Arg) -> Pair {
+  let member: u8 = if takes then 5 else 0
+  let made = alu(&s, member, a, b)
+  let first = if takes then truth(&s, .below, a, b) else truth(&s, .below, made, a)
+  if is_zero(carry) { return Pair(low = made, high = first) }
+  let all = alu(&s, member, made, carry)
+  let second = if takes then truth(&s, .below, made, carry) else truth(&s, .below, all, made)
+  return Pair(low = all, high = alu(&s, 1, first, second))
+}
+
+// What a routine gives in four halves: [high] has the lower two, the first of them in its upper place.
+struct Four { low: Pair high: Pair }
+
+positional fn four(s: &Leaves.Work, name: [u8], args: [Lir.Arg]) -> Four {
+  let made = stack([fresh(&s, false), fresh(&s, false), fresh(&s, false), fresh(&s, false)])
+  routine(&s, name, args, made)
+  return Four(low = Pair(low = made[2], high = made[3]), high = Pair(low = made[1], high = made[0]))
+}
+
+// A sum or a difference that stops at the ends of 8 bytes.
+positional fn saturates(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let b = w.use(&s, i, 1)
+  let takes = i.member != 0
+  let made = sum(&s, takes, a, b)
+  let d = w.result(i, 0)
+  if i.signed {
+    let first = alu(&s, 6, a.high, if takes then b.high else made.high)
+    let second = alu(&s, 6, if takes then a.high else b.high, made.high)
+    let wrong = alu(&s, 4, first, second)
+    // The end past which it went is the opposite of the sign that came out, and all other bits.
+    let signs = shifted(&s, 2, made.high, half_bits - 1)
+    let end = alu(&s, 6, signs, number(top_bit))
+    w.define(
+      &s,
+      d,
+      Pair(
+        low = chosen(&s, .less, wrong, number(0), signs, made.low),
+        high = chosen(&s, .less, wrong, number(0), end, made.high),
+      ),
+    )
+    return
+  }
+  let is_over = if takes then w.answer(&s, 8, .below, a, b, 0) else w.answer(&s, 8, .below, made, a, 0)
+  let end = number(if takes then 0 else word)
+  w.define(
+    &s,
+    d,
+    Pair(
+      low = chosen(&s, .unequal, is_over, number(0), end, made.low),
+      high = chosen(&s, .unequal, is_over, number(0), end, made.high),
+    ),
+  )
+}
+
+positional fn multiplies(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let b = w.use(&s, i, 1)
+  let d = w.result(i, 0)
+  if i.size <= 4 {
+    w.define_word(&s, d, times(&s, a.low, b.low))
+    return
+  }
+  let kinds = w.known_of(i)
+  // The product of two signed halves is right in both halves of it. So is that of two without one.
+  if kinds & sign != 0 or kinds & zero != 0 {
+    w.define(&s, d, product(&s, kinds & zero == 0, a.low, b.low))
+    return
+  }
+  let p = product(&s, false, a.low, b.low)
+  let first = alu(&s, 0, p.high, times(&s, a.low, b.high))
+  w.define(&s, d, Pair(low = p.low, high = alu(&s, 0, first, times(&s, a.high, b.low))))
+}
+
+// The product of two numbers of 8 bytes, as two of them.
+positional fn multiplies_wide(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let b = w.use(&s, i, 1)
+  let kinds = w.known_of(i)
+  if kinds & zero != 0 {
+    w.define(&s, w.result(i, 0), product(&s, false, a.low, b.low))
+    w.define(&s, w.result(i, 1), Pair(low = number(0), high = number(0)))
+  } else if kinds & sign != 0 and i.signed {
+    let p = product(&s, true, a.low, b.low)
+    let signs = shifted(&s, 2, p.high, half_bits - 1)
+    w.define(&s, w.result(i, 0), p)
+    w.define(&s, w.result(i, 1), Pair(low = signs, high = signs))
+  } else {
+    let name = if i.signed then "wide_multiply_signed" else "wide_multiply"
+    w.calls_wide(&s, i, name, [a.low, a.high, b.low, b.high], 2)
+  }
+}
+
+positional fn divides(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let b = w.use(&s, i, 1)
+  let kinds = w.known_of(i)
+  if i.size <= 4 or kinds & zero != 0 {
+    let quotient = if w.result(i, 0) == .absent then Lir.Arg.absent else fresh(&s, false)
+    let rest = if w.result(i, 1) == .absent then Lir.Arg.absent else fresh(&s, false)
+    s.put(Lir.Ins(op = .divide, size = 4, signed = i.signed and i.size <= 4, told = i.told), [quotient, rest], [a.low, b.low])
+    w.define_word(&s, w.result(i, 0), quotient)
+    w.define_word(&s, w.result(i, 1), rest)
+    return
+  }
+  w.calls_wide(&s, i, if i.signed then "wide_divide_signed" else "wide_divide_word", [a.low, a.high, b.low, b.high], 2)
+}
+
+positional fn rotates(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let by = w.use(&s, i, 1).low
+  let d = w.result(i, 0)
+  if i.size <= 4 {
+    w.define_word(&s, d, make(&s, Lir.Ins(op = .rotate, member = i.member), [a.low, by]))
+    return
+  }
+  if let count = known(by) {
+    let n: u32 = wrap(u32((if i.member == 0 then count else wrap(64 - (count & 63))) & 63))
+    let from = if n >= half_bits then Pair(low = a.high, high = a.low) else a
+    if n & 31 == 0 {
+      w.define(&s, d, from)
+      return
+    }
+    // Of a pair that goes up, the upper half is its own bits and those that come from the lower one.
+    let high = moved(&s, 0, from, number(n & 31)).high
+    w.define(&s, d, Pair(low = moved(&s, 0, Pair(low = from.high, high = from.low), number(n & 31)).high, high = high))
+    return
+  }
+  // The bits that go round are shifted by 1 and then by 63 less the count, so that none do at 0.
+  let own = alu(&s, 4, by, number(63))
+  let one = moved(&s, i.member, a, own)
+  let other: u8 = if i.member == 0 then 1 else 0
+  let back = moved(&s, other, shifted_pair(&s, other, a, 1), alu(&s, 6, own, number(63)))
+  w.define(&s, d, Pair(low = alu(&s, 1, one.low, back.low), high = alu(&s, 1, one.high, back.high)))
+}
+
+// ---- Floats
+
+positional fn float_word(s: &Leaves.Work, bits: u64) -> Lir.Arg {
+  let made = fresh(&s, true)
+  s.put(Lir.Ins(op = .moves), [made], [number(bits)])
+  return made
+}
+
+// The bits of 1 as a `float32`, and how far the exponent stands from the bottom.
+const one_as_float: u64 = 0x3F800000
+const exponent_at: u32 = 23
+
+// The float next to a whole number, divided by [Lir.Ins.number].
+positional fn to_float(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.use(&s, i, 0)
+  let kinds = w.kind_of(arg(&w.was, i, 0))
+  var made = Lir.Arg.absent
+  if kinds & sign != 0 {
+    made = make_float(&s, Lir.Ins(op = .to_float, signed = true), [a.low])
+  } else if kinds & zero != 0 {
+    made = make_float(&s, Lir.Ins(op = .to_float), [a.low])
+  } else {
+    made = fresh(&s, true)
+    routine(&s, "wide_float", [a.low, a.high], [made])
+  }
+  let by: u64 = wrap(i.number)
+  if by > 1 {
+    if by & (by - 1) == 0 {
+      // No such quotient is so small that it loses a bit.
+      let scale = float_word(&s, wrap(one_as_float - (u64(tzcnt(by)) << exponent_at)))
+      made = make_float(&s, Lir.Ins(op = .float, member = u8(rank(Pir.Op.multiply))), [made, scale])
+    } else {
+      let whole = make_float(&s, Lir.Ins(op = .to_float, signed = true), [number(by)])
+      let out = fresh(&s, true)
+      routine(&s, "wide_float_divide", [made, whole], [out])
+      made = out
+    }
+  }
+  w.define(&s, w.result(i, 0), Pair(low = made))
+}
+
+// ---- One instruction
+
+positional fn moves(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let to = stack(Lists.List(Lir.Arg))
+  let from = stack(Lists.List(Lir.Arg))
+  // First what is defined here alone, which takes what it gets before any of the others changes.
+  for turn in 0..2 {
+    for k in 0..i.defines {
+      let d = w.result(i, k)
+      let id = d.register() else { continue }
+      let is_once = w.written.must_get(id) == 1
+      if is_once != (turn == 0) { continue }
+      let own = w.use(&s, i, k)
+      if w.was.regs.must_get(id).vector {
+        // A number goes into a `float32` by a move.
+        if is_once and own.low.register() != none {
+          w.low.must_set(id = id, item = w.steady(&s, own.low))
+          continue
+        }
+        let made = if is_once then fresh(&s, true) else w.low.must_get(id)
+        if is_once { w.low.must_set(id = id, item = made) }
+        if is_once {
+          s.put(Lir.Ins(op = .moves), [made], [own.low])
+        } else {
+          s.room.push(&to, made)
+          s.room.push(&from, own.low)
+        }
+        continue
+      }
+      if is_once {
+        w.define(&s, d, own)
+        continue
+      }
+      let halves = w.halves(&s, d)
+      s.room.push(&to, halves.low)
+      s.room.push(&from, own.low)
+      if halves.high.register() != none {
+        s.room.push(&to, halves.high)
+        s.room.push(&from, own.high)
+      }
+    }
+  }
+  if to.count != 0 { s.moves(to.used(), from.used()) }
+}
+
+// Remembers what the jumps behind the comparison at [n] ask. What a move in between writes is kept aside.
+positional fn asks(w: &Work, s: &Leaves.Work, i: Lir.Ins, n: u32) {
+  if i.tests != 0 or i.size > 8 {
+    s.refuse(.kind)
+    return
+  }
+  let first = arg(&w.was, i, 0)
+  let second = arg(&w.was, i, 1)
+  var a = w.halves(&s, first)
+  var b = w.halves(&s, second)
+  var k: u32 = sat(n + 1)
+  while k < w.was.ins.count bound greatest(u32) {
+    let next = w.was.ins.get(k) else { break }
+    k = k + 1
+    if next.cold != i.cold or next.op == .jcc or next.op == .nothing { continue }
+    if next.op != .moves and next.op != .step { break }
+    for d in w.was.defined(next) {
+      if d == first { a = Pair(low = w.steady(&s, a.low), high = w.steady(&s, a.high)) }
+      if d == second { b = Pair(low = w.steady(&s, b.low), high = w.steady(&s, b.high)) }
+    }
+  }
+  w.asked[if i.cold then 1 else 0] = Asked(is_there = true, size = i.size, a = a, b = b)
+}
+
+positional fn instruction(w: &Work, s: &Leaves.Work, i: Lir.Ins, n: u32, kinds: &[u8; 2]) {
+  let side = if i.cold then 1 else 0
+  let d = w.result(i, 0)
+  match i.op {
+    nothing { }
+    label {
+      w.asked[side].is_there = false
+      s.put(Lir.Ins(op = .label, label = i.label, number = i.number, told = i.told), [], [])
+    }
+    jump { s.code.jump(&s.room, i.label) }
+    compare {
+      w.asks(&s, i, n)
+      kinds[side] = w.known_of(i)
+    }
+    jcc { w.jumps(&s, i, w.asked[side], kinds[side]) }
+    moves { w.moves(&s, i) }
+    step {
+      let a = w.use(&s, i, 0).low
+      let to = w.halves(&s, d).low
+      if w.is_moving(to) {
+        s.put(Lir.Ins(op = .alu, size = 4), [to], [a, number(wrap(u64(i.number)) & word)])
+      } else {
+        w.define_word(&s, d, alu(&s, 0, a, number(wrap(u64(i.number)) & word)))
+      }
+    }
+    params, leave, call { w.crosses(&s, i) }
+    alu {
+      let a = w.use(&s, i, 0)
+      let b = w.use(&s, i, 1)
+      if i.size <= 4 {
+        w.define_word(&s, d, alu(&s, i.member, a.low, b.low))
+      } else if i.member == 0 or i.member == 5 {
+        let id = d.register() else { return }
+        // No carry is asked for where the sum has nothing above it.
+        if w.kinds.must_get(id) & zero != 0 {
+          w.define_word(&s, d, alu(&s, i.member, a.low, b.low))
+        } else if w.kinds.must_get(id) & sign != 0 {
+          w.define_signed(&s, d, alu(&s, i.member, a.low, b.low))
+        } else {
+          w.define(&s, d, sum(&s, i.member == 5, a, b))
+        }
+      } else {
+        w.define(&s, d, Pair(low = alu(&s, i.member, a.low, b.low), high = alu(&s, i.member, a.high, b.high)))
+      }
+    }
+    multiply { w.multiplies(&s, i) }
+    negate {
+      let a = w.use(&s, i, 0)
+      let low = alu(&s, 5, number(0), a.low)
+      if i.size <= 4 {
+        w.define_word(&s, d, low)
+      } else {
+        // All bits turned and one more, which comes into the upper half where the lower one is 0.
+        let over = truth(&s, .equal, a.low, number(0))
+        w.define(&s, d, Pair(low = low, high = alu(&s, 0, alu(&s, 6, a.high, number(word)), over)))
+      }
+    }
+    invert {
+      let a = w.use(&s, i, 0)
+      let low = alu(&s, 6, a.low, number(word))
+      w.define(&s, d, Pair(low = low, high = if i.size <= 4 then number(0) else alu(&s, 6, a.high, number(word))))
+    }
+    shift {
+      let a = w.use(&s, i, 0)
+      let by = w.use(&s, i, 1).low
+      if i.size <= 4 {
+        if let n32 = known(by) {
+          w.define_word(&s, d, shifted(&s, i.member, a.low, wrap(u32(n32 & 31))))
+        } else {
+          w.define_word(&s, d, make(&s, Lir.Ins(op = .shift, member = i.member), [a.low, by]))
+        }
+      } else if let n64 = known(by) {
+        w.define(&s, d, shifted_pair(&s, i.member, a, wrap(u32(n64 & 63))))
+      } else {
+        w.define(&s, d, moved(&s, i.member, a, by))
+      }
+    }
+    rotate { w.rotates(&s, i) }
+    extend {
+      let a = w.use(&s, i, 0)
+      if i.number >= 8 {
+        w.define(&s, d, a)
+      } else {
+        let low = if i.number >= 4 then a.low
+            else if let bits = known(a.low) then extended(bits, wrap(u32(i.number & 7)), i.signed)
+            else make(&s, Lir.Ins(op = .extend, signed = i.signed, number = i.number), [a.low])
+        if i.signed and i.size > 4 { w.define_signed(&s, d, low) } else { w.define_word(&s, d, low) }
+      }
+    }
+    set {
+      if i.tests != 0 or i.size > 8 { s.refuse(.kind) }
+      w.define_word(&s, d, w.answer(&s, i.size, i.cond, w.use(&s, i, 0), w.use(&s, i, 1), w.known_of(i)))
+    }
+    select { w.selects(&s, i) }
+    load { w.reads(&s, i) }
+    store { w.writes(&s, i) }
+    address {
+      let uses = stack([w.use(&s, i, 0).low, w.use(&s, i, 1).low])
+      w.define_word(&s, d, make(&s, Lir.Ins(op = .address, scale = i.scale, disp = i.disp), uses))
+    }
+    count { w.counts(&s, i) }
+    absolute {
+      let a = w.use(&s, i, 0)
+      if i.size <= 4 {
+        w.define_word(&s, d, make(&s, Lir.Ins(op = .absolute), [a.low]))
+      } else {
+        let signs = shifted(&s, 2, a.high, half_bits - 1)
+        let turned = Pair(low = alu(&s, 6, a.low, signs), high = alu(&s, 6, a.high, signs))
+        w.define(&s, d, sum(&s, true, turned, Pair(low = signs, high = signs)))
+      }
+    }
+    saturate { w.saturates(&s, i) }
+    overflows { w.overflows(&s, i) }
+    divide { w.divides(&s, i) }
+    wide { w.multiplies_wide(&s, i) }
+    carryless {
+      let a = w.use(&s, i, 0)
+      let b = w.use(&s, i, 1)
+      w.calls_wide(&s, i, "wide_carryless", [a.low, a.high, b.low, b.high], 2)
+    }
+    checksum {
+      let b = w.use(&s, i, 1)
+      let made = fresh(&s, false)
+      routine(&s, "wide_checksum", [w.use(&s, i, 0).low, b.low, b.high], [made])
+      w.define_word(&s, d, made)
+    }
+    fixed_multiply, fixed_divide {
+      let a = w.use(&s, i, 0)
+      let b = w.use(&s, i, 1)
+      let name = if i.op == .fixed_multiply then "wide_fixed_multiply" else "wide_fixed_divide"
+      w.calls_wide(&s, i, name, [a.low, a.high, b.low, b.high, number(wrap(u64(clamp(i.number, 1, 63))))], 1)
+    }
+    divide_long {
+      let a = w.use(&s, i, 0)
+      let b = w.use(&s, i, 1)
+      let c = w.use(&s, i, 2)
+      w.calls_wide(&s, i, "wide_divide_long", [a.low, a.high, b.low, b.high, c.low, c.high], 3)
+    }
+    root {
+      let a = w.use(&s, i, 0)
+      let b = w.use(&s, i, 1)
+      if i.member == u8(Lir.Root.down) or i.member == u8(Lir.Root.short_down) {
+        w.calls_wide(&s, i, "wide_root_down", [a.low, a.high], 1)
+      } else if i.member == u8(Lir.Root.short_nearest) {
+        w.calls_wide(&s, i, "wide_root_nearest", [a.low, a.high, number(0), number(0)], 1)
+      } else {
+        w.calls_wide(&s, i, "wide_root_nearest", [a.low, a.high, b.low, b.high], 1)
+      }
+    }
+    shift_pair {
+      let a = w.use(&s, i, 0)
+      let b = w.use(&s, i, 1)
+      let name = if i.member == 0 then "wide_shift_left"
+          else if i.member == 1 then "wide_shift_right"
+          else "wide_shift_right_signed"
+      w.calls_wide(&s, i, name, [a.low, a.high, b.low, b.high, w.use(&s, i, 2).low], 2)
+    }
+    zero_bytes {
+      let uses = stack([w.use(&s, i, 0).low, w.use(&s, i, 1).low])
+      s.put(Lir.Ins(op = .zero_bytes, size = 4, told = i.told), [], uses)
+    }
+    atomic { w.shared(&s, i) }
+    stamp {
+      // One counter of cycles is all that there is, of 32 bits.
+      if i.number < 0 or i.number > 2 { s.refuse(.kind) }
+      let base = w.use(&s, i, 0).low
+      let made = make(&s, Lir.Ins(op = .stamp), [])
+      s.put(Lir.Ins(op = .store, size = 4, bytes = 4, order = 2), [], [base, .absent, made])
+      s.put(Lir.Ins(op = .store, size = 4, bytes = 4, disp = 4, order = 2), [], [base, .absent, number(0)])
+      w.define_word(&s, d, made)
+    }
+    pause { s.put(Lir.Ins(op = .pause), [], []) }
+    fault {
+      let uses = stack([w.use(&s, i, 0).low, w.use(&s, i, 1).low])
+      s.put(Lir.Ins(op = .fault, scale = i.scale, disp = i.disp), [], uses)
+    }
+    // There is no such thing, and who asks learns that there is none.
+    xcr0, cpuid { for k in 0..i.defines { w.define_word(&s, w.result(i, k), number(0)) } }
+    float {
+      let uses = stack([w.use(&s, i, 0).low, w.use(&s, i, 1).low])
+      if i.member == u8(rank(Pir.Op.divide)) {
+        let made = fresh(&s, true)
+        routine(&s, "wide_float_divide", uses, [made])
+        w.define(&s, d, Pair(low = made))
+      } else {
+        w.define(&s, d, Pair(low = make_float(&s, i, uses)))
+      }
+    }
+    float_set {
+      let uses = stack([w.use(&s, i, 0).low, w.use(&s, i, 1).low])
+      w.define_word(&s, d, make(&s, Lir.Ins(op = .float_set, member = i.member), uses))
+    }
+    to_float { w.to_float(&s, i) }
+    float_bits {
+      let a = w.use(&s, i, 0).low
+      let id = d.register() else { return }
+      let ins = Lir.Ins(op = .float_bits, member = i.member)
+      if w.was.regs.must_get(id).vector {
+        w.define(&s, d, Pair(low = make_float(&s, ins, [a])))
+      } else {
+        w.define_word(&s, d, make(&s, ins, [a]))
+      }
+    }
+    float_root {
+      let made = fresh(&s, true)
+      routine(&s, "wide_float_root", [w.use(&s, i, 0).low], [made])
+      w.define(&s, d, Pair(low = made))
+    }
+    // Vectors are numbers by themselves here ([Leaves.is_packed]), and only other processors have the rest.
+    float_compare, table, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get, lanes_build,
+        top_bits, bytes_pack, lane_scatter, to_vector, from_vector, sha, deposit, gather, vector_table, vector_pack,
+        vector_order, vector_beside, mask_compare, mask_choose, mask_load, mask_store, raise, clear, count_down, bits,
+        update, branch, sum {
+      s.refuse(.kind)
+    }
+  }
+}
+
+// The low [bytes] of [of], with zeros above them or with their sign.
+positional fn extended(of: u64, bytes: u32, signed: bool) -> Lir.Arg {
+  let at = (64 - 8 * (bytes & 7)) & 63
+  let moved = of << at
+  let down: i64 = wrap(i64(moved))
+  return number((if signed then wrap(u64(down >> at)) else moved >> at) & word)
+}
+
+positional fn selects(w: &Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = w.result(i, 0)
+  let id = d.register() else { return }
+  if i.tests != 0 or i.size > 8 { s.refuse(.kind) }
+  let yes = w.use(&s, i, 2)
+  let no = w.use(&s, i, 3)
+  let kinds = w.known_of(i)
+  let a = w.use(&s, i, 0)
+  let b = w.use(&s, i, 1)
+  var q = w.question(&s, i.size, i.cond, a, b, kinds)
+  if q.second { q = Question(a = w.answer(&s, i.size, i.cond, a, b, kinds), b = number(0), cond = .unequal) }
+  if w.was.regs.must_get(id).vector {
+    if let so = settled(q.cond, q.a, q.b) {
+      w.define(&s, d, if so then yes else no)
+      return
+    }
+    if known(q.a) != none { q = Question(a = q.b, b = q.a, cond = mirrored(q.cond)) }
+    let ins = Lir.Ins(op = .select, cond = q.cond)
+    w.define(&s, d, Pair(low = make_float(&s, ins, [q.a, q.b, yes.low, no.low])))
+    return
+  }
+  let has_high = w.kinds.must_get(id) & zero == 0 and yes.high != no.high
+  // One answer serves both halves.
+  if has_high and not is_zero(q.b) {
+    q = Question(a = truth(&s, q.cond, q.a, q.b), b = number(0), cond = .unequal)
+  }
+  w.define(
+    &s,
+    d,
+    Pair(
+      low = chosen(&s, q.cond, q.a, q.b, yes.low, no.low),
+      high = if has_high then chosen(&s, q.cond, q.a, q.b, yes.high, no.high) else yes.high,
+    ),
+  )
+}
+
+/// Has the code of [s] be on registers of 32 bits. What no such code can be made of is refused.
+export positional fn take(s: &Leaves.Work) {
+  let w = stack(Work)
+  w.was = s.code
+  s.room.follow(&w.low, &w.was.regs)
+  s.room.follow(&w.high, &w.was.regs)
+  s.room.follow(&w.kinds, &w.was.regs)
+  s.room.follow(&w.written, &w.was.regs)
+  let count = w.was.ins.count
+  let heads: &[u32] = s.room.zeros(count)
+  let ends: &[u32] = s.room.zeros(count)
+  if s.room.short { return }
+  w.learn(&s)
+  if s.room.short { return }
+  let made = stack(Lir.Code)
+  s.code = made
+  s.code.buffers = w.was.buffers
+  s.code.loops = w.was.loops
+  s.code.ways = w.was.ways
+  s.code.often = w.was.often
+  s.code.labels = w.was.labels
+  s.code.hides = w.was.hides
+  // What is written more than once has registers of its own from the beginning.
+  w.was.regs.each(do = (id, own) {
+    if w.written.must_get(id) > 1 {
+      w.low.must_set(id = id, item = fresh(&s, own.vector))
+      if not own.vector and w.kinds.must_get(id) & zero == 0 { w.high.must_set(id = id, item = fresh(&s, false)) }
+    }
+  })
+  w.moving = s.code.regs.count()
+  let kinds = stack([0u8, 0])
+  for n in 0..count {
+    let i = w.was.ins.get(n) else { break }
+    s.code.cold = i.cold
+    s.code.statement = i.statement
+    heads[n] = s.code.ins.count else { break }
+    w.instruction(&s, i, n, &kinds)
+    ends[n] = sat(s.code.ins.count - 1) else { break }
+    if s.room.short { return }
+  }
+  s.code.move_loops(heads, ends)
+}

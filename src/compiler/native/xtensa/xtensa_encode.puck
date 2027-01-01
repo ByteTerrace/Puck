@@ -1,0 +1,992 @@
+/// Writes the code of a function for Xtensa from its instructions ([Lir]), which [Halves] made ones on registers of 32
+/// bits, and the places of their values ([Allot]): the frame, the calls, and for each instruction a few of Xtensa. One
+/// walk over the instructions and a second over those that are cold, so it takes time in proportion to their number.
+///
+/// The frame (`spec/xtensa.md` §2): at the stack pointer lie the words that the calls of the function hand over on the
+/// stack, above them the slots of values, the registers of the caller that the function uses with the address that it
+/// returns to, and the buffers. The stack pointer moves where the function begins and ends and nowhere else, by a
+/// multiple of 16, and nothing lies below it.
+///
+/// Where the function has to do with secrets, no jump here goes by the data of an instruction but the one of a
+/// division, which takes none.
+module XtensaEncode
+import Allot
+import Chips
+import Emitted
+import Halves
+import Integers
+import Leaves
+import Lir
+import Lists
+import Memory
+import Notes
+import Operations
+import Pir
+import Spans
+import XtensaAssembler
+import XtensaInstructions
+import XtensaMoves
+import XtensaPlaces
+
+/// How [Emitted.Reference.kind] says what the four bytes of a reference are: a `call0` with the byte behind it,
+export const called: u8 = 2
+/// or a number that is an address.
+export const address: u8 = 3
+
+const x: u32 = XtensaMoves.x
+const y: u32 = XtensaMoves.y
+const z: u32 = XtensaMoves.z
+const sp: u32 = XtensaMoves.sp
+
+// A frame stays below this, so that every place of one is reached by a few instructions and no sum of its parts leaves
+// 32 bits. No chip that this is for has as much memory for a stack.
+const largest_frame: u64 = 1 << 24
+
+positional fn row(name: [u8]) -> u16 { return XtensaInstructions.row_of(name) }
+
+const add: u16 = row("add")
+const sub: u16 = row("sub")
+const and_: u16 = row("and")
+const or_: u16 = row("or")
+const xor: u16 = row("xor")
+const neg: u16 = row("neg")
+const abs_: u16 = row("abs")
+const extui: u16 = row("extui")
+const addx: [u16; 4] = [row("add"), row("addx2"), row("addx4"), row("addx8")]
+const mull: u16 = row("mull")
+const muluh: u16 = row("muluh")
+const mulsh: u16 = row("mulsh")
+const quou: u16 = row("quou")
+const quos: u16 = row("quos")
+const remu: u16 = row("remu")
+const rems: u16 = row("rems")
+const min_: u16 = row("min")
+const max_: u16 = row("max")
+const minu: u16 = row("minu")
+const maxu: u16 = row("maxu")
+const nsau: u16 = row("nsau")
+const src: u16 = row("src")
+const sll: u16 = row("sll")
+const srl: u16 = row("srl")
+const sra: u16 = row("sra")
+const ssl: u16 = row("ssl")
+const ssr: u16 = row("ssr")
+const ssai: u16 = row("ssai")
+const moveqz: u16 = row("moveqz")
+const movnez: u16 = row("movnez")
+const movltz: u16 = row("movltz")
+const movgez: u16 = row("movgez")
+const float_moveqz: u16 = row("moveqz.s")
+const float_movnez: u16 = row("movnez.s")
+const float_movltz: u16 = row("movltz.s")
+const float_movgez: u16 = row("movgez.s")
+const memw: u16 = row("memw")
+
+// ---- The frame
+
+positional fn rounded(bytes: u64) -> u64 in 0..=1099511627776 {
+  return min(Integers.align_up(x = bytes, to = 16) else 1 << 40, 1 << 40)
+}
+
+// The words on the stack that the places [places] take.
+positional fn stacked(places: [Operations.Place]) -> u32 {
+  var found: u32 = 0
+  for p in places { if not p.in_register { found = max(found, sat(p.number + 1)) } }
+  return found
+}
+
+positional fn places_of(s: &Leaves.Work, span: Spans.Span) -> [Operations.Place] {
+  return span.view(s.code.places.used()) else []
+}
+
+// Gives the frame its parts. Returns `false` for one that is too large.
+positional fn lay_out(w: &XtensaPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes) -> bool {
+  var most: u32 = 0
+  for i in s.code.ins.used() {
+    if i.op != .call { continue }
+    let own = s.code.call_of(i)
+    most = max(most, max(stacked(places_of(&s, own.arguments)), stacked(places_of(&s, own.results))))
+  }
+  let kept = homes.used & Chips.row(.xtensa).kept
+  w.frame.saved = wrap(u32(kept & 0xFFFF))
+  let slots = 4 * u64(most)
+  let keeps = slots + min(Integers.align_up(x = u64(homes.slots), to = 4) else largest_frame, largest_frame)
+  var next = rounded(keeps + 4 * (u64(popcount(kept)) + 1))
+  let count = s.code.buffers.count
+  w.frame.buffers = w.m.n.room.zeros(count)
+  if w.m.n.room.short { return false }
+  for k in 0..count {
+    w.frame.buffers[k] = wrap(u32(next & 0xFFFFFFFF)) else { break }
+    next = next + rounded(u64(s.code.buffers.get(k) else 0))
+    if next >= largest_frame { return false }
+  }
+  w.frame.slots = wrap(u32(slots & 0xFFFFFFFF))
+  w.frame.keeps = wrap(u32(keeps & 0xFFFFFFFF))
+  w.frame.size = wrap(u32(next & 0xFFFFFFFF))
+  return next < largest_frame
+}
+
+// Makes the frame.
+positional fn enter(w: &XtensaPlaces.Work) {
+  w.m.add_number(sp, sp, 0 - i64(w.frame.size), x)
+  var at: i64 in 0..=greatest(u32) = w.frame.keeps
+  w.m.write(XtensaInstructions.link_register, sp, at, 4)
+  for r in 12..16u32 {
+    if (w.frame.saved >> r) & 1 == 0 { continue }
+    at = min(at + 4, greatest(u32))
+    w.m.write(r, sp, at, 4)
+  }
+}
+
+// Gives the frame back and returns.
+positional fn give_back(w: &XtensaPlaces.Work) {
+  var at: i64 in 0..=greatest(u32) = w.frame.keeps
+  w.m.read(XtensaInstructions.link_register, sp, at, 4, false)
+  for r in 12..16u32 {
+    if (w.frame.saved >> r) & 1 == 0 { continue }
+    at = min(at + 4, greatest(u32))
+    w.m.read(r, sp, at, 4, false)
+  }
+  w.m.add_number(sp, sp, w.frame.size, x)
+  w.m.by_name("ret", "", [])
+}
+
+// ---- Calls
+
+// Gives the definitions [defs] what a convention has at [places]: registers, or words on the stack from [past] bytes
+// on.
+positional fn receive(w: &XtensaPlaces.Work, places: [Operations.Place], defs: [Lir.Arg], past: i64) {
+  let list = stack(Lists.List(XtensaPlaces.Move))
+  for j in 0..length(defs) {
+    let p = places[j] else { break }
+    let d = defs[j] else { break }
+    if not p.in_register { continue }
+    let id = d.register() else { continue }
+    w.m.n.room.push(&list, XtensaPlaces.Move(to = w.home(id), from = XtensaPlaces.register(p.number)))
+  }
+  w.move_all(&list)
+  // The words on the stack come second: they read no register that the first moves write.
+  for j in 0..length(defs) {
+    let p = places[j] else { break }
+    let d = defs[j] else { break }
+    if p.in_register { continue }
+    let id = d.register() else { continue }
+    w.move(w.home(id), XtensaPlaces.memory(sat(past + 4 * i64(p.number))))
+  }
+}
+
+// Puts the operands [uses] where a convention has them, and the address [pointer] in `a0`.
+positional fn send(w: &XtensaPlaces.Work, places: [Operations.Place], uses: [Lir.Arg], past: i64, pointer: Lir.Arg) {
+  for j in 0..length(places) {
+    let p = places[j] else { break }
+    let u = uses[j] else { break }
+    if p.in_register { continue }
+    w.move(XtensaPlaces.memory(sat(past + 4 * i64(p.number))), w.spot(u))
+  }
+  // No argument takes `a0`, and nothing here is so far off that a move of these would take it for an address: what
+  // lies in the frame is read into the register that gets it.
+  if pointer != .absent { w.move(XtensaPlaces.general(z), w.spot(pointer)) }
+  let list = stack(Lists.List(XtensaPlaces.Move))
+  for j in 0..length(places) {
+    let p = places[j] else { break }
+    let u = uses[j] else { break }
+    if not p.in_register { continue }
+    w.m.n.room.push(&list, XtensaPlaces.Move(to = XtensaPlaces.register(p.number), from = w.spot(u)))
+  }
+  w.move_all(&list)
+}
+
+positional fn calls(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let own = s.code.call_of(i)
+  // Nothing of another convention runs on such a chip, and no image there has slots.
+  if own.through or own.thunk != Lir.none_such { w.refused = true }
+  let arguments = places_of(&s, own.arguments)
+  let results = places_of(&s, own.results)
+  let uses = s.code.used(i)
+  let pointer = uses[length(arguments)] else Lir.Arg.absent
+  send(&w, arguments, uses, 0, pointer)
+  if pointer != .absent {
+    w.m.by_name("callx0", "s", [z])
+  } else {
+    w.m.n.call(own.target)
+  }
+  receive(&w, results, s.code.defined(i), 0)
+}
+
+// ---- Operands
+
+positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
+positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg.absent }
+
+// The low half of the number [a], if it is one.
+positional fn known(a: Lir.Arg) -> u32? {
+  return match a { number(bits) { wrap(u32(bits & 0xFFFFFFFF)) } else { none } }
+}
+
+// The address that a load or a store names: a register and a number of bytes above it. The register may be `x`.
+struct Reach { base: u32 past: i64 }
+
+// Takes `x` and `y`.
+positional fn reach(w: &XtensaPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Reach {
+  var past: i64 = disp
+  let from = w.spot(base)
+  if let nth = known(index) { past = past + i64(nth) * scale }
+  let has_index = index != .absent and known(index) == none
+  if not has_index and from.at == .frame_address { return Reach(base = sp, past = sat(from.off + past)) }
+  let register = w.read(base, x)
+  if not has_index { return Reach(base = register, past = past) }
+  let which = w.read(index, y)
+  let shift = min(tzcnt(u32(max(scale, 1))), 3)
+  w.m.rrr(addx[shift], x, which, register)
+  return Reach(base = x, past = past)
+}
+
+positional fn reads_memory(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let d = def(&s, i, 0)
+  // What other threads or a device wrote is read in the order of the code (§4.3.12.1, MEMW).
+  if i.order != 0 { w.m.by_name("memw", "", []) }
+  if w.is_float(d) {
+    let f = w.open_float(d, XtensaPlaces.spare_float)
+    w.m.read_float(f, named.base, named.past)
+    w.close_float(d, f)
+    return
+  }
+  let r = w.open(d, x)
+  w.m.read(r, named.base, named.past, i.bytes, i.signed)
+  w.close(d, r)
+}
+
+positional fn writes_memory(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let value = w.spot(arg(&s, i, 2))
+  if value.at == .float {
+    if i.order != 0 { w.m.by_name("memw", "", []) }
+    w.m.write_float(value.reg, named.base, named.past)
+    return
+  }
+  let r = w.read(arg(&s, i, 2), y)
+  if i.order != 0 { w.m.by_name("memw", "", []) }
+  w.m.write(r, named.base, named.past, i.bytes)
+}
+
+// ---- Choices
+
+// A comparison with 0 that an instruction asks by itself.
+struct Sign { register: u32 negative: bool }
+
+// How the comparison of u0 and u1 of [i] came out, in `z`, or in the first operand itself.
+positional fn asked(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) -> XtensaMoves.Mark {
+  let a = w.read(arg(&s, i, 0), x)
+  let by = arg(&s, i, 1)
+  if known(by) == 0 {
+    match i.cond {
+      equal, below_or_equal { return XtensaMoves.Mark(register = a, unequal = false) }
+      unequal, above { return XtensaMoves.Mark(register = a, unequal = true) }
+      less {
+        w.m.i(extui, "rtij", [z, a, 31, 0])
+        return XtensaMoves.Mark(register = z, unequal = true)
+      }
+      greater_or_equal {
+        w.m.i(extui, "rtij", [z, a, 31, 0])
+        return XtensaMoves.Mark(register = z, unequal = false)
+      }
+      else { }
+    }
+  }
+  return w.m.mark(i.cond, a, w.read(by, y), z)
+}
+
+positional fn truth(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let r = w.open(d, x)
+  if i.cond == .less and known(arg(&s, i, 1)) == 0 {
+    w.m.i(extui, "rtij", [r, w.read(arg(&s, i, 0), x), 31, 0])
+  } else {
+    w.m.set(r, asked(&w, &s, i), y)
+  }
+  w.close(d, r)
+}
+
+// The row for the lesser or the greater one of two numbers, if that is what [cond] chooses between them: the first
+// where it holds.
+positional fn extreme(cond: Notes.Condition) -> u16? {
+  return match cond {
+    less, less_or_equal { min_ }
+    greater, greater_or_equal { max_ }
+    below, below_or_equal { minu }
+    above, above_or_equal { maxu }
+    else { none }
+  }
+}
+
+// Each way takes as long as the other: a move that happens or not.
+positional fn choice(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let first = arg(&s, i, 0)
+  let second = arg(&s, i, 1)
+  let yes = arg(&s, i, 2)
+  let no = arg(&s, i, 3)
+  if let own = extreme(i.cond) {
+    let is_so = first == yes and second == no
+    if is_so or (first == no and second == yes) {
+      let by: u16 = if is_so then own else (extreme(Notes.other(i.cond)) else own)
+      let r = w.open(d, x)
+      w.m.rrr(by, r, w.read(first, x), w.read(second, y))
+      w.close(d, r)
+      return
+    }
+  }
+  var m = asked(&w, &s, i)
+  let to = w.spot(d)
+  if to.at == .float {
+    // A `float32` in a far slot takes `z` for its address.
+    if m.register == z {
+      w.m.move(x, z)
+      m.register = x
+    }
+    let taken = w.spot(yes)
+    if taken.at == .float and taken.reg == to.reg {
+      let other = w.read_float(no, XtensaPlaces.spare_float)
+      w.m.rrr(if m.unequal then float_moveqz else float_movnez, to.reg, other, m.register)
+      return
+    }
+    w.move(to, w.spot(no))
+    w.m.rrr(
+      if m.unequal then float_movnez else float_moveqz,
+      to.reg,
+      w.read_float(yes, XtensaPlaces.spare_float),
+      m.register,
+    )
+    return
+  }
+  // A `float32` in the frame is chosen by its bits.
+  let r = w.open(d, x)
+  if m.register == r {
+    w.m.move(z, r)
+    m.register = z
+  }
+  let taken = w.spot(yes)
+  if taken.at == .general and taken.reg == r {
+    w.m.rrr(if m.unequal then moveqz else movnez, r, w.read(no, y), m.register)
+  } else {
+    w.move(XtensaPlaces.general(r), w.spot(no))
+    w.m.rrr(if m.unequal then movnez else moveqz, r, w.read(yes, y), m.register)
+  }
+  w.close(d, r)
+}
+
+positional fn jumps(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let a = w.read(arg(&s, i, 0), x)
+  let by = arg(&s, i, 1)
+  if let number = known(by) {
+    w.m.jump_if_number(i.cond, a, number, i.label, y)
+  } else {
+    w.m.jump_if(i.cond, a, w.read(by, y), i.label)
+  }
+}
+
+// ---- Numbers of two halves
+
+positional fn is_one_of(r: u32, a: XtensaPlaces.Spot, b: XtensaPlaces.Spot) -> bool {
+  return (a.at == .general and a.reg == r) or (b.at == .general and b.reg == r)
+}
+
+// A sum or a difference of two halves. The lower half of a sum is below what was added exactly if it carries, and that
+// of a difference above what it was taken from exactly if it borrows.
+positional fn sums(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let low = def(&s, i, 0)
+  let high = def(&s, i, 1)
+  let takes = i.member == 5
+  let op = if takes then sub else add
+  let a = arg(&s, i, 0)
+  let b = arg(&s, i, 2)
+  if high.register() == none {
+    let r = w.open(low, x)
+    w.m.rrr(op, r, w.read(a, x), w.read(b, y))
+    w.close(low, r)
+    return
+  }
+  let a_high = w.spot(arg(&s, i, 1))
+  let b_high = w.spot(arg(&s, i, 3))
+  // What the lower half is held against, which has to outlast it.
+  var c = w.read(a, z)
+  let number: u32? = known(b)
+  let other = if number == none or takes then w.read(b, y) else y
+  let own = w.open(low, x)
+  let low_to = w.spot(low)
+  let is_free = low_to.at == .general and own != c and not is_one_of(own, a_high, b_high)
+  let t = if is_free then own else x
+  // `x` may hold the first operand no longer than this: `c` is `z` then.
+  if let more = number {
+    if takes { w.m.rrr(op, t, c, other) } else { w.m.add_number(t, c, more, y) }
+  } else {
+    w.m.rrr(op, t, c, other)
+  }
+  let first = if takes then c else t
+  let second = if takes then t else c
+  let u = w.open(high, y)
+  let is_near = (a_high.at == .general or a_high.at == .number) and (b_high.at == .general or b_high.at == .number)
+  let is_quick = is_near and a_high.at == .general and not w.hides
+  if is_quick {
+    // `a8` or a register of its own has the lower half, and nothing else waits in `y`.
+    let to = if u != t and u != c then u else y
+    if b_high.at == .number {
+      let more: i64 = if takes then 0 - i64(b_high.number) else i64(b_high.number)
+      w.m.add_number(to, a_high.reg, more, y)
+    } else {
+      w.m.rrr(op, to, a_high.reg, b_high.reg)
+    }
+    let stays = w.m.n.new_label()
+    w.m.jump_if(.above_or_equal, first, second, stays)
+    w.m.add_number(to, to, if takes then -1 else 1, y)
+    w.m.n.bind(stays)
+    w.close(low, t)
+    w.close(high, to)
+    return
+  }
+  // The carry first, as a number in `y`, without a jump. Then `z` is free for each of the upper halves.
+  w.m.set(y, w.m.mark(.below, first, second, y), z)
+  if takes { w.m.by_name("neg", "rt", [y, y]) }
+  w.move(XtensaPlaces.general(z), a_high)
+  w.m.rrr(add, y, y, z)
+  w.move(XtensaPlaces.general(z), b_high)
+  w.m.rrr(op, y, y, z)
+  w.close(low, t)
+  w.close(high, y)
+}
+
+// The product of two halves, as two.
+positional fn wide_product(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let low = def(&s, i, 0)
+  let high = def(&s, i, 1)
+  let a = w.read(arg(&s, i, 0), x)
+  let b = w.read(arg(&s, i, 1), y)
+  let wanted = high.register() != none
+  if wanted { w.m.rrr(if i.signed then mulsh else muluh, z, a, b) }
+  let r = w.open(low, x)
+  if low.register() != none { w.m.rrr(mull, r, a, b) }
+  // The upper half first: a store of the lower one into a far slot takes `z`.
+  if wanted { w.close(high, z) }
+  w.close(low, r)
+}
+
+positional fn quotient(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let made = def(&s, i, 0)
+  let rest = def(&s, i, 1)
+  let a = w.read(arg(&s, i, 0), x)
+  let b = w.read(arg(&s, i, 1), y)
+  let by = if i.signed then quos else quou
+  let left = if i.signed then rems else remu
+  // A divisor of 0 stops the program (§4.3.6).
+  if rest.register() == none {
+    let r = w.open(made, x)
+    w.m.rrr(by, r, a, b)
+    w.close(made, r)
+  } else if made.register() == none {
+    let r = w.open(rest, x)
+    w.m.rrr(left, r, a, b)
+    w.close(rest, r)
+  } else {
+    w.m.rrr(by, z, a, b)
+    let r = w.open(rest, x)
+    w.m.rrr(left, r, a, b)
+    w.close(made, z)
+    w.close(rest, r)
+  }
+}
+
+// Two halves shifted together by [Lir.Ins.member] as one number of 64 bits. The shift register counts 5 bits, and 32
+// more move one half to the place of the other.
+positional fn shift_pair(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let low = def(&s, i, 0)
+  let high = def(&s, i, 1)
+  let by = arg(&s, i, 2)
+  let left = i.member == 0
+  let a = w.read(arg(&s, i, 0), x)
+  let b = w.read(arg(&s, i, 1), y)
+  if let number = known(by) {
+    // By less than 32 and not by 0: [Halves] says the others otherwise. `z` has the half that bits come into.
+    let n = number & 31
+    w.m.i(ssai, "ij", [if left then (32 - n) & 15 else n & 15, if left then ((32 - n) >> 4) & 1 else n >> 4])
+    w.m.rrr(src, z, b, a)
+    let outer = if left then low else high
+    let r = w.open(outer, x)
+    if outer.register() != none { w.m.shift_by(i.member, r, if left then a else b, n) }
+    w.close(if left then high else low, z)
+    w.close(outer, r)
+    return
+  }
+  let n = w.read(by, z)
+  w.m.i(if left then ssl else ssr, "s", [n])
+  if left {
+    w.m.rrr(src, y, b, a)
+    w.m.i(sll, "rs", [x, a])
+  } else {
+    w.m.rrr(src, x, b, a)
+    w.m.i(if i.member == 2 then sra else srl, "rt", [y, b])
+  }
+  // `to` got the bits that came from the other half, `from` has what is left of its own.
+  let to = if left then y else x
+  let from = if left then x else y
+  if w.hides {
+    w.m.i(extui, "rtij", [z, n, 5, 0])
+    w.m.rrr(movnez, to, from, z)
+    if i.member == 2 {
+      // All of it is the sign where the count passes 32: one more shift by 31 then, or by 0.
+      w.m.by_name("neg", "rt", [z, z])
+      w.m.i(ssr, "s", [z])
+      w.m.i(sra, "rt", [from, from])
+    } else {
+      w.m.add_number(z, z, -1, z)
+      w.m.rrr(and_, from, from, z)
+    }
+  } else {
+    let near = w.m.n.new_label()
+    w.m.n.near(row("bbci"), "sj", [n, 5], near)
+    w.m.move(to, from)
+    if i.member == 2 { w.m.shift_by(2, from, from, 31) } else { w.m.set_number(from, 0) }
+    w.m.n.bind(near)
+  }
+  let first = XtensaPlaces.Move(to = w.spot(low), from = XtensaPlaces.general(x))
+  let second = XtensaPlaces.Move(to = w.spot(high), from = XtensaPlaces.general(y))
+  // A store into a far slot takes `z`, and `y` only where it writes `z`.
+  w.move(first.to, first.from)
+  w.move(second.to, second.from)
+}
+
+// ---- Words
+
+// A run of ones from the lowest bit on, of 1 to 16, as its length, or 0.
+positional fn low_ones(mask: u32) -> u32 in 0..=32 {
+  let count = popcount(mask)
+  return if count >= 1 and count <= 16 and mask == (1u64 << count) - 1 then count else 0
+}
+
+positional fn arithmetic(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let first = arg(&s, i, 0)
+  let second = arg(&s, i, 1)
+  // A number stands second where the order says nothing.
+  let turns = i.member != 5 and known(first) != none
+  let a = w.read(if turns then second else first, x)
+  let by = if turns then first else second
+  let r = w.open(d, x)
+  if let number = known(by) {
+    if i.member == 0 or i.member == 5 {
+      let more: i64 = if i.member == 5 then 0 - i64(number) else i64(number)
+      w.m.add_number(r, a, more, y)
+      w.close(d, r)
+      return
+    }
+    if i.member == 4 and low_ones(number) != 0 {
+      w.m.i(extui, "rtij", [r, a, 0, sat(low_ones(number) - 1)])
+      w.close(d, r)
+      return
+    }
+  }
+  let op = if i.member == 0 then add
+      else if i.member == 1 then or_
+      else if i.member == 4 then and_
+      else if i.member == 5 then sub
+      else xor
+  w.m.rrr(op, r, a, w.read(by, y))
+  w.close(d, r)
+}
+
+positional fn shifts(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let a = w.read(arg(&s, i, 0), x)
+  let by = arg(&s, i, 1)
+  let r = w.open(d, x)
+  if let number = known(by) {
+    w.m.shift_by(i.member, r, a, number & 31)
+  } else {
+    w.m.i(if i.member == 0 then ssl else ssr, "s", [w.read(by, y)])
+    if i.member == 0 {
+      w.m.i(sll, "rs", [r, a])
+    } else {
+      w.m.i(if i.member == 1 then srl else sra, "rt", [r, a])
+    }
+  }
+  w.close(d, r)
+}
+
+positional fn rotates(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let a = w.read(arg(&s, i, 0), x)
+  let by = arg(&s, i, 1)
+  let r = w.open(d, x)
+  if let number = known(by) {
+    let n = (if i.member == 0 then 32 - (number & 31) else number) & 31
+    w.m.i(ssai, "ij", [n & 15, n >> 4])
+  } else {
+    w.m.i(if i.member == 0 then ssl else ssr, "s", [w.read(by, y)])
+  }
+  w.m.rrr(src, r, a, a)
+  w.close(d, r)
+}
+
+// [Lir.Ins.member] 1 the zeros from the top, 2 those from the bottom, 3 the bytes in the other order.
+positional fn counts(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let a = w.read(arg(&s, i, 0), x)
+  let r = w.open(d, x)
+  if i.member == 1 {
+    w.m.i(nsau, "ts", [r, a])
+  } else if i.member == 2 {
+    // The lowest bit that is set, less 1, has a one for each zero below it, and 32 where there is no such bit.
+    w.m.i(neg, "rt", [z, a])
+    w.m.rrr(and_, z, z, a)
+    w.m.add_number(z, z, -1, y)
+    w.m.i(nsau, "ts", [z, z])
+    w.m.i(neg, "rt", [r, z])
+    w.m.add_number(r, r, 32, y)
+  } else if i.member == 3 {
+    // The bytes 3 2 1 0 become 0 1 2 3 (§4.3.7, SRC).
+    w.m.i(ssai, "ij", [8, 0])
+    w.m.shift_by(1, z, a, 16)
+    w.m.rrr(src, z, z, a)
+    w.m.rrr(src, z, z, z)
+    w.m.rrr(src, r, a, z)
+  } else {
+    w.refused = true
+  }
+  w.close(d, r)
+}
+
+// How many bytes of zeros are written one store behind the other.
+const most_stores: u32 = 64
+
+// Zeros over as many bytes as the second operand says, a multiple of 8.
+positional fn zero_bytes(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let from = w.spot(arg(&s, i, 0))
+  if let number = known(arg(&s, i, 1)) {
+    if number <= most_stores {
+      if number == 0 { return }
+      // Near the stack pointer no address is made.
+      let is_near = from.at == .frame_address and from.off >= 0 and from.off + number <= 1020 and from.off & 3 == 0
+      let base = if is_near then sp else if from.at == .general then from.reg else x
+      if not is_near { w.move(XtensaPlaces.general(base), from) }
+      w.m.set_number(y, 0)
+      for k in 0..most_stores / 4 {
+        if 4 * k >= number { break }
+        w.m.write(y, base, (if is_near then from.off else 0) + 4 * i64(k), 4)
+      }
+      return
+    }
+  }
+  w.move(XtensaPlaces.general(x), from)
+  w.move(XtensaPlaces.general(z), w.spot(arg(&s, i, 1)))
+  w.m.rrr(add, z, x, z)
+  w.m.set_number(y, 0)
+  let again = w.m.n.new_label()
+  let done = w.m.n.new_label()
+  if known(arg(&s, i, 1)) == none { w.m.jump_if(.equal, x, z, done) }
+  w.m.n.bind(again)
+  w.m.write(y, x, 0, 4)
+  w.m.write(y, x, 4, 4)
+  w.m.add_number(x, x, 8, x)
+  w.m.jump_if(.unequal, x, z, again)
+  w.m.n.bind(done)
+}
+
+// Keeps the interrupts of this core away, or has them come as before: [Halves] has the steps on a word that others share
+// in between. The steps of two cores have no order here (`spec/xtensa.md` §4).
+positional fn alone(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  if i.member == Halves.begins_alone {
+    let d = def(&s, i, 0)
+    let r = w.open(d, x)
+    w.m.by_name("rsil", "ts", [r, 15])
+    w.close(d, r)
+  } else if i.member == Halves.ends_alone {
+    w.m.by_name("wsr", "tu", [w.read(arg(&s, i, 0), x), XtensaInstructions.special("ps")])
+    w.m.by_name("rsync", "", [])
+  } else {
+    w.refused = true
+  }
+}
+
+// ---- Floats
+
+const float_rows: [u16; 3] = [row("add.s"), row("sub.s"), row("mul.s")]
+
+// Has the boolean register `b0` tell whether [a] and [b] compare as [op] says, or, as the result tells, whether not.
+positional fn float_asked(w: &XtensaPlaces.Work, op: Pir.Op, a: u32, b: u32) -> bool {
+  if op == .equal or op == .unequal {
+    w.m.by_name("oeq.s", "rst", [0, a, b])
+    return op == .equal
+  }
+  let turns = op == .greater or op == .at_least
+  let name: [u8] = if op == .less or op == .greater then "olt.s" else "ole.s"
+  w.m.by_name(name, "rst", [0, if turns then b else a, if turns then a else b])
+  return true
+}
+
+positional fn float_two(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let op = Pir.Op(i.member) else .nothing
+  let a = w.read_float(arg(&s, i, 0), XtensaPlaces.spare_float)
+  var b = w.spot(arg(&s, i, 1)).reg
+  // One register is the encoder's, so a second operand of the frame waits in another one, which gets its own back.
+  let is_far = w.spot(arg(&s, i, 1)).at != .float
+  if is_far {
+    b = if a == 0 then 1 else 0
+    w.m.i(row("rfr"), "rs", [x, b])
+    w.move(XtensaPlaces.float(b), w.spot(arg(&s, i, 1)))
+  }
+  let r = if is_far then XtensaPlaces.spare_float else w.open_float(d, XtensaPlaces.spare_float)
+  if op == .least or op == .greatest {
+    // The first where it is the lesser or the greater one, else the second as it is (`spec/lang.md`). These move bits,
+    // so a number that is none stays as it came.
+    let _ = float_asked(&w, if op == .least then .less else .greater, a, b)
+    if r == a {
+      w.m.by_name("movf.s", "rst", [r, b, 0])
+    } else {
+      if r != b { w.m.by_name("mov.s", "rs", [r, b]) }
+      w.m.by_name("movt.s", "rst", [r, a, 0])
+    }
+  } else if op == .add or op == .subtract or op == .multiply {
+    w.m.rrr(if op == .add then float_rows[0] else if op == .subtract then float_rows[1] else float_rows[2], r, a, b)
+  } else {
+    w.refused = true
+  }
+  if is_far { w.m.i(row("wfr"), "rs", [b, x]) }
+  w.close_float(d, r)
+}
+
+positional fn float_truth(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let a = w.read_float(arg(&s, i, 0), XtensaPlaces.spare_float)
+  var b = w.spot(arg(&s, i, 1)).reg
+  let is_far = w.spot(arg(&s, i, 1)).at != .float
+  if is_far {
+    b = if a == 0 then 1 else 0
+    w.m.i(row("rfr"), "rs", [x, b])
+    w.move(XtensaPlaces.float(b), w.spot(arg(&s, i, 1)))
+  }
+  let holds = float_asked(&w, Pir.Op(i.member) else .nothing, a, b)
+  if is_far { w.m.i(row("wfr"), "rs", [b, x]) }
+  w.m.set_number(x, if holds then 1 else 0)
+  w.m.set_number(y, if holds then 0 else 1)
+  w.m.by_name("movf", "rst", [x, y, 0])
+  w.close(d, x)
+}
+
+// The float next to a word, which has a sign if [Lir.Ins.signed].
+positional fn to_float(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let a = w.read(arg(&s, i, 0), x)
+  let f = w.open_float(d, XtensaPlaces.spare_float)
+  w.m.by_name(if i.signed then "float.s" else "ufloat.s", "rst", [f, a, 0])
+  w.close_float(d, f)
+}
+
+positional fn float_bits(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let from = arg(&s, i, 0)
+  if i.member == 0 {
+    if let id = d.register() { w.move(w.home(id), w.spot(from)) }
+    return
+  }
+  let a = w.read_float(from, XtensaPlaces.spare_float)
+  let f = w.open_float(d, XtensaPlaces.spare_float)
+  w.m.by_name(if i.member == 1 then "abs.s" else "neg.s", "rs", [f, a])
+  w.close_float(d, f)
+}
+
+// ---- One instruction
+
+positional fn all_at_once(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let defs = s.code.defined(i)
+  let uses = s.code.used(i)
+  let list = stack(Lists.List(XtensaPlaces.Move))
+  for k in 0..length(defs) {
+    let d = defs[k] else { break }
+    let u = uses[k] else { break }
+    let id = d.register() else { continue }
+    w.m.n.room.push(&list, XtensaPlaces.Move(to = w.home(id), from = w.spot(u)))
+  }
+  w.move_all(&list)
+}
+
+positional fn instruction(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  match i.op {
+    nothing { }
+    label { w.m.n.bind(i.label) }
+    jump { w.m.jump(i.label) }
+    branch { jumps(&w, &s, i) }
+    moves { all_at_once(&w, &s, i) }
+    params {
+      let own = s.code.call_of(i)
+      receive(&w, places_of(&s, own.arguments), s.code.defined(i), w.frame.size)
+    }
+    leave {
+      let own = s.code.call_of(i)
+      // The registers of the caller come back behind these moves, which write none of them.
+      send(&w, places_of(&s, own.results), s.code.used(i), w.frame.size, .absent)
+      give_back(&w)
+    }
+    call { calls(&w, &s, i) }
+    alu { arithmetic(&w, &s, i) }
+    sum { sums(&w, &s, i) }
+    multiply {
+      let d = def(&s, i, 0)
+      let a = w.read(arg(&s, i, 0), x)
+      let b = w.read(arg(&s, i, 1), y)
+      let r = w.open(d, x)
+      w.m.rrr(mull, r, a, b)
+      w.close(d, r)
+    }
+    wide { wide_product(&w, &s, i) }
+    divide { quotient(&w, &s, i) }
+    negate, absolute {
+      let d = def(&s, i, 0)
+      let a = w.read(arg(&s, i, 0), x)
+      let r = w.open(d, x)
+      w.m.i(if i.op == .negate then neg else abs_, "rt", [r, a])
+      w.close(d, r)
+    }
+    invert {
+      let d = def(&s, i, 0)
+      let a = w.read(arg(&s, i, 0), x)
+      let r = w.open(d, x)
+      w.m.set_number(y, greatest(u32))
+      w.m.rrr(xor, r, a, y)
+      w.close(d, r)
+    }
+    shift { shifts(&w, &s, i) }
+    shift_pair { shift_pair(&w, &s, i) }
+    rotate { rotates(&w, &s, i) }
+    extend {
+      let d = def(&s, i, 0)
+      let a = w.read(arg(&s, i, 0), x)
+      let r = w.open(d, x)
+      w.m.extend(r, a, wrap(u32(clamp(i.number, 0, 4))), i.signed)
+      w.close(d, r)
+    }
+    set { truth(&w, &s, i) }
+    select { choice(&w, &s, i) }
+    load { reads_memory(&w, &s, i) }
+    store { writes_memory(&w, &s, i) }
+    address {
+      let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+      let d = def(&s, i, 0)
+      let r = w.open(d, x)
+      w.m.add_number(r, named.base, named.past, y)
+      w.close(d, r)
+    }
+    count { counts(&w, &s, i) }
+    zero_bytes { zero_bytes(&w, &s, i) }
+    atomic { alone(&w, &s, i) }
+    stamp {
+      let d = def(&s, i, 0)
+      let r = w.open(d, x)
+      w.m.by_name("rsr", "tu", [r, XtensaInstructions.special("ccount")])
+      w.close(d, r)
+    }
+    pause { w.m.by_name("nop", "", []) }
+    fault {
+      // Whoever handles the stop finds the address of the message in `a2` (`spec/xtensa.md` §5).
+      let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+      w.m.add_number(2, named.base, named.past, y)
+      w.m.by_name("ill", "", [])
+    }
+    float { float_two(&w, &s, i) }
+    float_set { float_truth(&w, &s, i) }
+    to_float { to_float(&w, &s, i) }
+    float_bits { float_bits(&w, &s, i) }
+    // [Halves] says these by others, and only other processors have the rest.
+    jcc, compare, step, saturate, overflows, divide_long, carryless, checksum, fixed_multiply, fixed_divide, root, xcr0,
+        cpuid, float_root, float_compare, table, vector, vector_unary, vector_immediate, vector_choose, broadcast,
+        lane_get, lanes_build, top_bits, bytes_pack, lane_scatter, to_vector, from_vector, sha, deposit, gather,
+        vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load, mask_store, raise,
+        clear, count_down, bits, update {
+      w.refused = true
+    }
+  }
+}
+
+// Has [out] be what was noted, whose cold part begins at the label [cold].
+positional fn keep(w: &XtensaPlaces.Work, cold: u32, from: &Memory.Source, out: &Emitted.Code) {
+  if w.m.wrong or w.refused or w.large or not w.m.n.finish() {
+    out.fault = if w.m.n.room.short then .room
+        else if w.large then .large
+        else if w.m.n.far then .frame
+        else .instruction
+    return
+  }
+  let bytes = alloc([u8; w.m.n.bytes.count], &from) else {
+    out.fault = .room
+    return
+  }
+  for k in 0..length(bytes) { bytes[k] = w.m.n.bytes.used()[k] else 0 }
+  out.bytes = bytes
+  out.lead = w.m.n.lead
+  out.body = w.m.n.places[cold] else wrap(u32(length(bytes)))
+  for one in w.m.n.fixups.used() {
+    w.m.n.room.push(
+      &out.references,
+      Emitted.Reference(
+        at = one.at,
+        next = one.at,
+        symbol = one.symbol,
+        past = one.past,
+        called = one.called,
+        kind = if one.called then called else address,
+      ),
+    )
+  }
+  for one in w.m.begins.used() {
+    let at = w.m.n.places[one.at] else { continue }
+    w.m.n.room.push(&out.told, Emitted.Told(at = at, mark = .begin, number = out.statements.count))
+    w.m.n.room.push(&out.statements, one.statement)
+  }
+  out.frame = w.frame.size
+  out.line = 4
+  out.fault = if w.m.n.room.short then .room else .none
+}
+
+positional fn emit_all(w: &XtensaPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes) -> u32 {
+  w.homes = homes.of
+  w.regs = s.code.regs
+  w.hides = s.hides
+  w.m.n.labels = s.code.labels
+  let cold = w.m.n.new_label()
+  if not lay_out(&w, &s, &homes) {
+    w.large = not w.m.n.room.short
+    return cold
+  }
+  enter(&w)
+  // The body, and behind it what seldom runs.
+  for turn in 0..2 {
+    if turn == 1 { w.m.n.bind(cold) }
+    // Where in the source the instructions so far come from. What seldom runs begins anew.
+    var statement: u32 = 0
+    for k in 0..s.code.ins.count {
+      let i = s.code.ins.get(k) else { break }
+      if i.cold == (turn == 1) {
+        if i.statement != statement {
+          statement = i.statement
+          w.m.n.room.push(&w.m.begins, XtensaMoves.Begun(at = w.m.here(), statement = statement))
+        }
+        instruction(&w, &s, i)
+      }
+    }
+  }
+  return cold
+}
+
+/// Writes the code of the function that [s] shows, with its values where [homes] has them, into [out], in room from
+/// [from].
+export positional fn encode(s: &Leaves.Work, homes: &Allot.Homes, from: &Memory.Source, out: &Emitted.Code) {
+  out.fault = .room
+  let w = stack(XtensaPlaces.Work)
+  var ran = false
+  let fits = w.m.n.room.run(from = &from, work = () {
+    let cold = emit_all(&w, &s, &homes)
+    keep(&w, cold, &from, &out)
+    ran = true
+  })
+  if not fits or not ran { out.fault = .room }
+}

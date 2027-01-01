@@ -1,0 +1,345 @@
+/// The short sequences of Xtensa that the encoder writes: a number, a place in memory, a jump by a condition, and the
+/// answer of a comparison in a register. Each notes its instructions in [XtensaAssembler]; none knows of values, steps
+/// or frames.
+///
+/// Three registers are the encoder's (`spec/xtensa.md` §2): [x] and [y] hold operands that lie elsewhere, and [z] is for
+/// the address of a place that lies far and for work in between. Each sequence says which of them it takes.
+module XtensaMoves
+import Arenas
+import Bits
+import Lists
+import Notes
+import XtensaAssembler
+import XtensaInstructions
+
+/// Where the instructions of [statement] begin, by a label: where in the source a step comes from.
+export struct Begun { at: u32 statement: u32 }
+
+/// The sequences that are noted.
+export struct Work {
+  n: XtensaAssembler.Notes
+  begins: Lists.List(Begun)  /// Where the code of each step of the source begins, in the order of the code.
+  wrong: bool          /// Whether something was asked for that no instruction does.
+}
+
+/// The registers of the encoder, and the stack pointer.
+export const x: u32 = 8
+export const y: u32 = 9
+export const z: u32 = XtensaInstructions.link_register
+export const sp: u32 = XtensaInstructions.stack_register
+
+positional fn row(name: [u8]) -> u16 { return XtensaInstructions.row_of(name) }
+
+const add: u16 = row("add")
+const addi: u16 = row("addi")
+const addmi: u16 = row("addmi")
+const or_: u16 = row("or")
+const xor: u16 = row("xor")
+const movi: u16 = row("movi")
+const extui: u16 = row("extui")
+const slli: u16 = row("slli")
+const srai: u16 = row("srai")
+const srli: u16 = row("srli")
+const sext: u16 = row("sext")
+const nsau: u16 = row("nsau")
+const max_: u16 = row("max")
+const maxu: u16 = row("maxu")
+const moveqz: u16 = row("moveqz")
+const movnez: u16 = row("movnez")
+const beqz: u16 = row("beqz")
+const bnez: u16 = row("bnez")
+const bltz: u16 = row("bltz")
+const bgez: u16 = row("bgez")
+const beqi: u16 = row("beqi")
+const bnei: u16 = row("bnei")
+const blti: u16 = row("blti")
+const bgei: u16 = row("bgei")
+const bltui: u16 = row("bltui")
+const bgeui: u16 = row("bgeui")
+const beq: u16 = row("beq")
+const bne: u16 = row("bne")
+const blt: u16 = row("blt")
+const bge: u16 = row("bge")
+const bltu: u16 = row("bltu")
+const bgeu: u16 = row("bgeu")
+
+/// How many bits a register has.
+export const width: u32 = 32
+const least_word: i64 = -(1 << 31)
+
+// ---- Instructions
+
+/// A label at this place.
+export positional fn here(w: &Work) -> u32 {
+  let label = w.n.new_label()
+  w.n.bind(label)
+  return label
+}
+
+/// Notes the instruction of the [row] with [values] in its [fields].
+export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) { w.n.put(row, fields, values) }
+
+/// The same by the name of a row, for those that are asked for in one place.
+export positional fn by_name(w: &Work, name: [u8], fields: [u8], values: [u32]) { w.n.put(row(name), fields, values) }
+
+/// One of three registers.
+export positional fn rrr(w: &Work, row: u16, r: u32, s: u32, t: u32) { w.n.put(row, "rst", [r, s, t]) }
+
+/// Has [d] hold what [s] does.
+export positional fn move(w: &Work, d: u32, s: u32) { if d != s { w.rrr(or_, d, s, s) } }
+
+// The low bits of [value] for a field.
+positional fn low(value: i64) -> u32 { return wrap(u32(wrap(u64(value)) & 0xFFFFFFFF)) }
+
+/// Has [d] hold [value].
+export positional fn set_number(w: &Work, d: u32, value: u32) {
+  let number = Bits.signed(value, width)
+  if number >= -2048 and number <= 2047 {
+    w.i(movi, "tij", [d, value & 0xFF, (value >> 8) & 15])
+  } else {
+    w.n.load(d, XtensaAssembler.Number(value = value))
+  }
+}
+
+/// Has [d] hold the address [past] bytes behind [symbol].
+export positional fn address_of(w: &Work, d: u32, symbol: u32, past: i32) {
+  w.n.load(d, XtensaAssembler.Number(value = wrap(u32(past)), symbol = sat(symbol + 1)))
+}
+
+/// Has [d] hold [s] and [value] more, modulo 2^32. Takes [spare] where no instruction holds the number and [d] is [s].
+export positional fn add_number(w: &Work, d: u32, s: u32, value: i64, spare: u32) {
+  let number = Bits.signed(low(value), width)
+  if number == 0 {
+    w.move(d, s)
+    return
+  }
+  if number >= -128 and number <= 127 {
+    w.i(addi, "tsi", [d, s, low(number) & 0xFF])
+    return
+  }
+  // `addmi` counts 256 bytes, and `addi` has a sign.
+  let rest = Bits.signed(low(number), 8)
+  let upper = (number - rest) / 256
+  if upper >= -128 and upper <= 127 {
+    w.i(addmi, "tsi", [d, s, low(upper) & 0xFF])
+    if rest != 0 { w.i(addi, "tsi", [d, d, low(rest) & 0xFF]) }
+    return
+  }
+  let by = if d != s then d else spare
+  w.set_number(by, low(number))
+  w.rrr(add, d, s, by)
+}
+
+/// Shifts [s] by [count], which is below 32, into [d]: [member] 0 left, 1 down with zeros, 2 down with the sign.
+export positional fn shift_by(w: &Work, member: u8, d: u32, s: u32, count: u32) {
+  let n = count & 31
+  if n == 0 {
+    w.move(d, s)
+  } else if member == 0 {
+    w.i(slli, "rsi", [d, s, 32 - n])
+  } else if member == 2 {
+    w.i(srai, "rti", [d, s, n])
+  } else if n < 16 {
+    w.i(srli, "rti", [d, s, n])
+  } else {
+    w.i(extui, "rtij", [d, s, n, 31 - n])
+  }
+}
+
+/// Has [d] hold the low [bytes] of [s], with zeros above them or with their sign.
+export positional fn extend(w: &Work, d: u32, s: u32, bytes: u32, signed: bool) {
+  if bytes == 0 or bytes >= 4 {
+    w.move(d, s)
+  } else if signed {
+    w.i(sext, "rsi", [d, s, 8 * bytes - 8])
+  } else if bytes == 3 {
+    w.shift_by(0, d, s, 8)
+    w.shift_by(1, d, d, 8)
+  } else {
+    w.i(extui, "rtij", [d, s, 0, 8 * bytes - 1])
+  }
+}
+
+// ---- Memory
+
+// The rows of 1, 2 and 4 bytes: reads with zeros above, reads with the sign, and writes.
+const reads: [u16; 3] = [row("l8ui"), row("l16ui"), row("l32i")]
+const signed_reads: [u16; 3] = [row("l8ui"), row("l16si"), row("l32i")]
+const writes: [u16; 3] = [row("s8i"), row("s16i"), row("s32i")]
+const float_read: u16 = row("lsi")
+const float_write: u16 = row("ssi")
+
+// Notes the row [own] for [r] at [base] and [past] bytes, whose field counts [bytes] and has 8 bits without a sign.
+// Takes [spare] for the address where that does not reach.
+positional fn reach(w: &Work, own: u16, r: u32, base: u32, past: i64, bytes: u32, spare: u32) {
+  let each: i64 = max(bytes, 1)
+  let span = 256 * each
+  if past >= 0 and past < span and past % each == 0 {
+    w.i(own, "tsi", [r, base, low(past / each)])
+    return
+  }
+  let over = past & (span - 1)
+  if over % each == 0 {
+    w.add_number(spare, base, sat(past - over), if spare == z then y else z)
+    w.i(own, "tsi", [r, spare, low(over / each)])
+  } else {
+    w.add_number(spare, base, past, if spare == z then y else z)
+    w.i(own, "tsi", [r, spare, 0])
+  }
+}
+
+positional fn log(bytes: u32) -> u32 in 0..=2 { return clamp(tzcnt(max(bytes, 1)), 0, 2) }
+
+/// Reads 1, 2 or 4 [bytes] at [base] and [past] bytes into [r], with zeros above them or with their sign.
+export positional fn read(w: &Work, r: u32, base: u32, past: i64, bytes: u32, signed: bool) {
+  let k = log(bytes)
+  w.reach(if signed then signed_reads[k] else reads[k], r, base, past, 1u32 << k, r)
+  if signed and k == 0 { w.extend(r, r, 1, true) }
+}
+
+/// Writes the low [bytes] of [r] there. Takes [z], or [y] if [r] is that one.
+export positional fn write(w: &Work, r: u32, base: u32, past: i64, bytes: u32) {
+  let k = log(bytes)
+  w.reach(writes[k], r, base, past, 1u32 << k, if r == z then y else z)
+}
+
+/// Reads four bytes into the floating-point register [f]. Takes [z].
+export positional fn read_float(w: &Work, f: u32, base: u32, past: i64) { w.reach(float_read, f, base, past, 4, z) }
+
+/// Writes it. Takes [z].
+export positional fn write_float(w: &Work, f: u32, base: u32, past: i64) { w.reach(float_write, f, base, past, 4, z) }
+
+// ---- Jumps
+
+/// Goes on at [label].
+export positional fn jump(w: &Work, label: u32) { w.n.jump(label) }
+
+/// Goes on there if [r] is zero, or if it is not.
+export positional fn jump_if_zero(w: &Work, r: u32, is_zero: bool, label: u32) {
+  w.n.near(if is_zero then beqz else bnez, "s", [r], label)
+}
+
+/// Goes on at [label] if the registers [a] and [b] compare as [cond] says.
+export positional fn jump_if(w: &Work, cond: Notes.Condition, a: u32, b: u32, label: u32) {
+  match cond {
+    equal { w.n.near(beq, "st", [a, b], label) }
+    unequal { w.n.near(bne, "st", [a, b], label) }
+    less { w.n.near(blt, "st", [a, b], label) }
+    greater_or_equal { w.n.near(bge, "st", [a, b], label) }
+    below { w.n.near(bltu, "st", [a, b], label) }
+    above_or_equal { w.n.near(bgeu, "st", [a, b], label) }
+    greater { w.n.near(blt, "st", [b, a], label) }
+    less_or_equal { w.n.near(bge, "st", [b, a], label) }
+    above { w.n.near(bltu, "st", [b, a], label) }
+    below_or_equal { w.n.near(bgeu, "st", [b, a], label) }
+    overflow, no_overflow, sign, no_sign, parity, no_parity { w.wrong = true }
+  }
+}
+
+/// The same against the number [b]. Takes [spare] where no instruction holds it.
+export positional fn jump_if_number(w: &Work, cond: Notes.Condition, a: u32, b: u32, label: u32, spare: u32) {
+  let number = Bits.signed(b, width)
+  if b == 0 {
+    match cond {
+      equal, below_or_equal { w.n.near(beqz, "s", [a], label) }
+      unequal, above { w.n.near(bnez, "s", [a], label) }
+      less { w.n.near(bltz, "s", [a], label) }
+      greater_or_equal { w.n.near(bgez, "s", [a], label) }
+      greater { w.n.near(bgei, "sr", [a, 1], label) }
+      less_or_equal { w.n.near(blti, "sr", [a, 1], label) }
+      above_or_equal { w.jump(label) }
+      below { }
+      overflow, no_overflow, sign, no_sign, parity, no_parity { w.wrong = true }
+    }
+    return
+  }
+  // What is greater than a number is at least the next one.
+  let next_signed: u32? = XtensaInstructions.coded(number + 1, true)
+  let next: u32? = XtensaInstructions.coded(i64(b) + 1, false)
+  let own: u32? = XtensaInstructions.coded(number, true)
+  let plain: u32? = XtensaInstructions.coded(b, false)
+  let found: u32? = match cond {
+    equal, unequal, less, greater_or_equal { own }
+    below, above_or_equal { plain }
+    greater, less_or_equal { next_signed }
+    above, below_or_equal { next }
+    else { none }
+  }
+  if let code = found {
+    let by = match cond {
+      equal { beqi }
+      unequal { bnei }
+      less, less_or_equal { blti }
+      greater, greater_or_equal { bgei }
+      below, below_or_equal { bltui }
+      else { bgeui }
+    }
+    w.n.near(by, "sr", [a, code], label)
+    return
+  }
+  w.set_number(spare, b)
+  w.jump_if(cond, a, spare, label)
+}
+
+// ---- Answers in registers, without a jump
+
+/// A register that tells how a comparison came out: it holds if that is not zero, or else if it is.
+export struct Mark { register: u32 unequal: bool }
+
+/// Has a register tell whether [a] and [b] compare as [cond] says: [a] itself where [b] is 0 and only equality is asked,
+/// or else [spare]. The greater one of two numbers is another one than the first exactly if the second is greater, so
+/// no jump is needed and it takes as long for all numbers.
+export positional fn mark(w: &Work, cond: Notes.Condition, a: u32, b: u32, spare: u32) -> Mark {
+  match cond {
+    equal, unequal { w.rrr(xor, spare, a, b) }
+    less, greater_or_equal, greater, less_or_equal { w.rrr(max_, spare, a, b) }
+    below, above_or_equal, above, below_or_equal { w.rrr(maxu, spare, a, b) }
+    overflow, no_overflow, sign, no_sign, parity, no_parity { w.wrong = true }
+  }
+  let by_second = cond == .greater or cond == .less_or_equal or cond == .above or cond == .below_or_equal
+  if cond != .equal and cond != .unequal { w.rrr(xor, spare, spare, if by_second then b else a) }
+  let is_strict = cond == .unequal or cond == .less or cond == .greater or cond == .below or cond == .above
+  return Mark(register = spare, unequal = is_strict)
+}
+
+/// Has [d] be 1 if [m] holds, or else 0. Takes [spare], which is neither [d] nor the register of [m].
+export positional fn set(w: &Work, d: u32, m: Mark, spare: u32) {
+  if not m.unequal {
+    // Only 0 has 32 zeros from the top.
+    w.i(nsau, "ts", [d, m.register])
+    w.shift_by(1, d, d, 5)
+  } else if d == m.register {
+    w.set_number(spare, 1)
+    w.rrr(movnez, d, spare, d)
+  } else {
+    w.set_number(d, 1)
+    w.rrr(moveqz, d, m.register, m.register)
+  }
+}
+
+// How many bytes it takes to have a register hold [number],
+positional fn number_bytes(number: u32) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let w = stack(Work)
+  w.n.room.open(&arena.source)
+  w.set_number(2, number)
+  return if w.n.finish() then w.n.bytes.count else 0
+}
+
+// A number of up to 12 bits is in the instruction, and another one lies ahead of the code. All ends are filled up to a
+// multiple of 4.
+example { number_bytes(95) == 4 and number_bytes(0xFFFFF800) == 4 and number_bytes(2048) == 8 }
+
+// and to read a word so many bytes above another register.
+positional fn read_bytes(past: i64) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let w = stack(Work)
+  w.n.room.open(&arena.source)
+  w.read(2, sp, past, 4, false)
+  return if w.n.finish() then w.n.bytes.count else 0
+}
+
+// A frame of 32 KiB is reached with an `addmi` in front, and one beyond that with a number.
+example { read_bytes(1020) == 4 and read_bytes(1024) == 8 and read_bytes(33000) == 12 }

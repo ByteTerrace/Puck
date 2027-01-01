@@ -306,7 +306,7 @@ positional fn write(w: &Work, a: Address, more: i64, bytes: u32, value: Lir.Arg)
 // Reads a value of [type] at [a] and [more], a leaf after the other.
 positional fn fetch(w: &Work, a: Address, more: i64, type: Pir.Type, to: [Lir.Arg]) {
   let bytes = type.kind.bytes()
-  if Leaves.is_packed(type) {
+  if Leaves.is_packed(&w.s, type) {
     let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
     for k in 0..length(to) {
       let one = to[k..=k] else { break }
@@ -326,7 +326,7 @@ positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
   let type = w.s.type_of(value)
   let bytes = type.kind.bytes()
   let all = w.s.leaves_of(value)
-  if Leaves.is_packed(type) {
+  if Leaves.is_packed(&w.s, type) {
     let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
     for k in 0..length(all) {
       let one = all[k]
@@ -370,7 +370,7 @@ positional fn vector_test(w: &Work, step: Pir.Step) -> Test? {
     if maker.results.at != joined or maker.op != .lanes_or { continue }
     let of = s.body.reads(maker)[0] else { continue }
     let type = s.type_of(of)
-    if not Leaves.is_packed(type) { continue }
+    if not Leaves.is_packed(&s, type) { continue }
     let bytes: u32 = type.kind.bytes() * u32(type.lanes)
     // Only a pass makes a vector of 64 bytes, and none compares what its lanes give together.
     if bytes > 32 { continue }
@@ -432,7 +432,7 @@ positional fn constant(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let type = s.type_of(value)
-  if Leaves.is_packed(type) {
+  if Leaves.is_packed(&s, type) {
     let lanes: &[u64] = s.room.zeros(type.lanes)
     for k in 0..length(lanes) { lanes[k] = wrap(w.constant_bits(step, wrap(u32(k)), type.kind)) }
     let parts = s.pieces(type)
@@ -2217,7 +2217,7 @@ export positional fn choose(w: &Work, m: &Pir.Module) {
     let step = s.body.steps[at] else { break }
     let reads = s.body.reads(step)
     // A choice between vectors makes a mask of the truth value, so it needs that as a number.
-    let is_mask = step.op == .select and Leaves.is_packed(s.type_of(step.results.at))
+    let is_mask = step.op == .select and Leaves.is_packed(&s, s.type_of(step.results.at))
     let asked: u64 = if step.op == .branch or (step.op == .select and not is_mask) then 0
         else if step.op == .next and step.traits & .optional == .optional then sat(length(reads) - 1)
         else greatest(u64)

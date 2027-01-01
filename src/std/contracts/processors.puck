@@ -3,14 +3,14 @@
 module Processors
 
 /// Whom code is for. A page of the web is one of them, whatever processor the browser has.
-export enum Processor: u32 { none = 0 x86_64 = 1 arm64 = 2 web = 3 }
+export enum Processor: u32 { none = 0 x86_64 = 1 arm64 = 2 web = 3 xtensa = 4 }
 
 /// What a processor is called in a store, in a manifest and by `puckc`, by its number.
-export const names: [[u8]] = ["", "x86-64", "arm64", "web"]
+export const names: [[u8]] = ["", "x86-64", "arm64", "web", "xtensa"]
 
 /// The processor with this name, or [Processor.none].
 export positional fn named(name: [u8]) -> Processor {
-  for one in stack([Processor.x86_64, .arm64, .web]) { if names[u32(one)] == name { return one } }
+  for one in stack([Processor.x86_64, .arm64, .web, .xtensa]) { if names[u32(one)] == name { return one } }
   return .none
 }
 
@@ -19,5 +19,6 @@ export const stack_most: u64 = 512 << 10
 
 example {
   named("x86-64") == .x86_64 and named("arm64") == .arm64 and named("web") == .web
+  named("xtensa") == .xtensa
   named("") == .none and named("x64") == .none
 }

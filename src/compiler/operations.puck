@@ -6,7 +6,9 @@ export const always: u32 = 1 << 31
 export const unknown: u32 = greatest(u32)
 
 /// Where the convention of calls has a value: a register as in [Machine], or a slot of 8 bytes.
-export struct Place { number: u32 in_register: bool }
+/// On a processor of 32 bits [upper] is that of the upper half of a word of 8 bytes, and [whole] says that there is none.
+export struct Place { number: u32 in_register: bool upper: u32 = whole }
+export const whole: u32 = greatest(u32)
 
 /// Secret bytes of the buffer [buffer] of the frame, as its type declares them: from [from] up to [to].
 export struct Hidden { buffer: u32 from: u32 to: u32 }

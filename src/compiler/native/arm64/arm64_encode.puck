@@ -1321,9 +1321,9 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       ArmLanes.instruction(&w, &s, i)
     }
     sha { ArmHashes.instruction(&w, &s, i) }
-    // Only x86-64 has these.
+    // Only other processors have these.
     deposit, gather, vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load,
-        mask_store, raise, clear, count_down, bits, update {
+        mask_store, raise, clear, count_down, bits, update, branch, sum {
       w.refused = true
     }
   }

@@ -1,0 +1,243 @@
+/// Where the operands of an instruction of [Lir] are on Xtensa once [Allot] has chosen, and the moves between such
+/// places: one at a time, and many at once.
+///
+/// The encoder's registers hold nothing from one instruction of [Lir] to the next (`Chips`). A move between two places
+/// of memory goes through `y`, and its addresses take `z` where they lie far. `x` or `f15` breaks a circle of moves.
+module XtensaPlaces
+import Allot
+import IdLists
+import IdMaps
+import Lir
+import Lists
+import XtensaInstructions
+import XtensaMoves
+
+/// What kind of place.
+export enum Where: u8 {
+  none = 0
+  general = 1          /// The address register [Spot.reg].
+  float = 2            /// The floating-point register [Spot.reg].
+  memory = 3           /// The four bytes at the stack pointer and [Spot.off].
+  number = 4           /// [Spot.number].
+  frame_address = 5    /// The address [Spot.off] bytes above the stack pointer.
+  symbol = 6           /// The address of symbol [Spot.symbol] and [Spot.off] bytes.
+  contents = 7         /// The four bytes at symbol [Spot.symbol].
+}
+
+/// A place that a value is read from or written to.
+export struct Spot { at: Where = .none reg: u32 = 0 off: i64 = 0 number: u32 = 0 symbol: u32 = 0 }
+
+/// One of many moves that happen at once.
+export struct Move { to: Spot = Spot() from: Spot = Spot() }
+
+/// The frame of a function. All places count up from the stack pointer, which stands still in a function.
+export struct Frame {
+  size: u32 = 0                /// The bytes of the frame.
+  saved: u32 = 0               /// The registers of the caller that it keeps, a bit for each,
+  keeps: u32 = 0               /// where those lie, and behind them the address that it returns to,
+  slots: u32 = 0               /// and where the slots of values begin.
+  buffers: &[u32]              /// By buffer where that begins.
+}
+
+/// The sequences of a function while they are noted, and where its values are.
+export struct Work {
+  m: XtensaMoves.Work
+  homes: IdMaps.IdMap(Lir.RegId, Allot.Home)
+  regs: IdLists.IdList(Lir.RegId, Lir.Reg)
+  frame: Frame
+  hides: bool          /// Whether the function has to do with secrets, so that no jump may depend on a value.
+  refused: bool        /// Whether an instruction asked for what Xtensa has no sequence for.
+  large: bool          /// Whether the frame is larger than one may be.
+}
+
+/// The floating-point register of the encoder.
+export const spare_float: u32 = 15
+
+// The number of `f0` among the registers of [Allot] and of a convention.
+const float_base: u32 = 16
+
+const x: u32 = XtensaMoves.x
+const y: u32 = XtensaMoves.y
+const z: u32 = XtensaMoves.z
+const sp: u32 = XtensaMoves.sp
+
+/// The address register [r].
+export positional fn general(r: u32) -> Spot { return Spot(at = .general, reg = r) }
+
+/// The floating-point register [f].
+export positional fn float(f: u32) -> Spot { return Spot(at = .float, reg = f) }
+
+/// The four bytes [off] above the stack pointer.
+export positional fn memory(off: i64) -> Spot { return Spot(at = .memory, off = off) }
+
+/// The register that a convention numbers [number].
+export positional fn register(number: u32) -> Spot {
+  return if number >= float_base then float(number - float_base) else general(number)
+}
+
+/// Where the value [id] of [Lir] is.
+export positional fn home(w: &Work, id: Lir.RegId) -> Spot {
+  let held = w.homes.must_get(id)
+  return if held.in_register then register(held.register) else memory(i64(w.frame.slots) + held.slot)
+}
+
+/// Where the operand [a] is.
+export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
+  return match a {
+    value(id) { w.home(id) }
+    number(bits) { Spot(at = .number, number = wrap(u32(bits & 0xFFFFFFFF))) }
+    buffer(place) {
+      let from = w.frame.buffers[place.at] else 0
+      Spot(at = .frame_address, off = i64(from) + place.past)
+    }
+    symbol(place) { Spot(at = .symbol, off = place.past, symbol = place.at) }
+    contents(id) { Spot(at = .contents, symbol = id) }
+    absent, flag { Spot() }
+  }
+}
+
+/// Whether the operand [a] is a `float32`, in a register or a slot.
+export positional fn is_float(w: &Work, a: Lir.Arg) -> bool {
+  return if let id = a.register() then w.regs.must_get(id).vector else false
+}
+
+const rfr: u16 = XtensaInstructions.row_of("rfr")
+const wfr: u16 = XtensaInstructions.row_of("wfr")
+const mov_s: u16 = XtensaInstructions.row_of("mov.s")
+
+// Has the address register [r] hold what [from] is. Takes `y` only where a place of the frame lies very far.
+positional fn into_general(w: &Work, r: u32, from: Spot) {
+  match from.at {
+    none { }
+    general { w.m.move(r, from.reg) }
+    float { w.m.i(rfr, "rs", [r, from.reg]) }
+    memory { w.m.read(r, sp, from.off, 4, false) }
+    number { w.m.set_number(r, from.number) }
+    frame_address { w.m.add_number(r, sp, from.off, y) }
+    symbol { w.m.address_of(r, from.symbol, wrap(i32(from.off & 0x7FFFFFFF))) }
+    contents {
+      w.m.address_of(r, from.symbol, 0)
+      w.m.read(r, r, 0, 4, false)
+    }
+  }
+}
+
+/// Writes to [to] what [from] is. Takes `y` and `z` where either lies in memory or [to] is a `float32`.
+export positional fn move(w: &Work, to: Spot, from: Spot) {
+  match to.at {
+    general { w.into_general(to.reg, from) }
+    float {
+      if from.at == .float {
+        if from.reg != to.reg { w.m.i(mov_s, "rs", [to.reg, from.reg]) }
+      } else if from.at == .memory {
+        w.m.read_float(to.reg, sp, from.off)
+      } else if from.at == .general {
+        w.m.i(wfr, "rs", [to.reg, from.reg])
+      } else if from.at != .none {
+        w.into_general(y, from)
+        w.m.i(wfr, "rs", [to.reg, y])
+      }
+    }
+    memory {
+      if from.at == .float {
+        w.m.write_float(from.reg, sp, to.off)
+      } else if from.at == .general {
+        w.m.write(from.reg, sp, to.off, 4)
+      } else if from.at != .none {
+        w.into_general(y, from)
+        w.m.write(y, sp, to.off, 4)
+      }
+    }
+    none, number, frame_address, symbol, contents { }
+  }
+}
+
+// Whether a write of [to] changes what [from] reads.
+positional fn overwrites(to: Spot, from: Spot) -> bool {
+  if to.at != from.at { return false }
+  if to.at == .general or to.at == .float { return to.reg == from.reg }
+  return to.at == .memory and to.off == from.off
+}
+
+/// Makes all the moves of [list] at once: each reads what was there before any of them. It asks each move of each
+/// other, and the lists are the operands of one step, which are few.
+export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
+  let count = list.count
+  var left: u32 = 0
+  if let all = &list.used()[0..count] {
+    for k in 0..length(all) {
+      // A move onto itself is done.
+      if overwrites(all[k].to, all[k].from) or all[k].to.at == .none {
+        all[k].to = Spot()
+      } else {
+        left = (left + 1)
+      }
+    }
+    // Each round either makes a move or takes one out of a circle, so there are twice as many as moves at most.
+    while left > 0 bound 1 << 24 {
+      var moved = false
+      for k in 0..length(all) {
+        let one = all[k]
+        if one.to.at == .none { continue }
+        let waits = any(for j in 0..length(all) {
+          j != k and all[j].to.at != .none and overwrites(one.to, all[j].from)
+        })
+        if waits { continue }
+        w.move(one.to, one.from)
+        all[k].to = Spot()
+        left = sat(left - 1)
+        moved = true
+      }
+      if moved { continue }
+      // All that are left wait for each other. What the first one writes goes aside, and its readers read it there.
+      for k in 0..length(all) {
+        let one = all[k]
+        if one.to.at == .none { continue }
+        let aside = if one.to.at == .float then float(spare_float) else general(x)
+        w.move(aside, one.to)
+        for j in 0..length(all) {
+          if all[j].to.at != .none and overwrites(one.to, all[j].from) { all[j].from = aside }
+        }
+        break
+      }
+    }
+  }
+}
+
+/// The address register that holds the operand [a]: its own, or [scratch], which is filled.
+export positional fn read(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let from = w.spot(a)
+  if from.at == .general { return from.reg }
+  w.into_general(scratch, from)
+  return scratch
+}
+
+/// The floating-point register that holds the operand [a]: its own, or [scratch].
+export positional fn read_float(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let from = w.spot(a)
+  if from.at == .float { return from.reg }
+  w.move(float(scratch), from)
+  return scratch
+}
+
+/// The address register in which the definition [a] is made: its own, or [scratch]. [close] stores it then.
+export positional fn open(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let to = w.spot(a)
+  return if to.at == .general then to.reg else scratch
+}
+
+/// The same of a `float32`.
+export positional fn open_float(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let to = w.spot(a)
+  return if to.at == .float then to.reg else scratch
+}
+
+/// Puts what the address register [r] holds where the definition [a] is.
+export positional fn close(w: &Work, a: Lir.Arg, r: u32) {
+  if a.register() != none { w.move(w.spot(a), general(r)) }
+}
+
+/// Puts what the floating-point register [f] holds where the definition [a] is.
+export positional fn close_float(w: &Work, a: Lir.Arg, f: u32) {
+  if a.register() != none { w.move(w.spot(a), float(f)) }
+}

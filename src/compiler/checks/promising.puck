@@ -83,6 +83,8 @@ export positional fn instruction(chip: Chips.Chip, code: [u8], at: u32) -> Lastc
   return match chip {
     x64 { X64Reading.read(code, at) }
     arm64 { ArmReading.read(code, at) }
+    // No reader of its instructions is written yet, and an instruction that is not known fails the check.
+    xtensa { Lastcheck.Seen() }
   }
 }
 

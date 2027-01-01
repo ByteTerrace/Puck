@@ -1,0 +1,1263 @@
+/// What takes more instructions on a processor with registers of 32 bits than belong at each place that needs it
+/// (`Halves`): products, quotients, roots and shifts of numbers of 64 and 128 bits, and the steps of a `float32` that
+/// the processor has no instruction for. Each is a function in the steps of PIR, which the compiler makes as it makes
+/// any other, and it has a name that no source can give one of its own.
+///
+/// The ones with two words of their own in the list of `Routines` are what the choosing of instructions calls on every
+/// processor. What can be asked with a secret takes the same time for all numbers.
+module XtensaRoutines
+import Esp32Routines
+import Supplies
+import Texts
+
+// The functions, each behind what it gives. A number of two words has its low one first. The names of the constants say
+// what they are, `m` for a sign.
+const all: [u8] = """
+# The product of two numbers of 64 bits without signs, its low word first.
+fn @wide_multiply(%a: secret u64, %b: secret u64) -> (secret u64, secret u64) effect pure {
+  %n4294967295 = const u64 4294967295
+  %n32 = const u64 32
+  %al = and %a, %n4294967295
+  %ah = shr %a, %n32
+  %bl = and %b, %n4294967295
+  %bh = shr %b, %n32
+  %ll = mul.wrap %al, %bl
+  %lh = mul.wrap %al, %bh
+  %hl = mul.wrap %ah, %bl
+  %hh = mul.wrap %ah, %bh
+  %up = shr %ll, %n32
+  %mid = add.wrap %lh, %up
+  %part = and %mid, %n4294967295
+  %mid.1 = add.wrap %hl, %part
+  %top = shl.wrap %mid.1, %n32
+  %end = and %ll, %n4294967295
+  %low = or %top, %end
+  %over = shr %mid, %n32
+  %over.1 = shr %mid.1, %n32
+  %high = add.wrap %hh, %over
+  %high.1 = add.wrap %high, %over.1
+  return %low, %high.1
+}
+
+# The same with signs: each factor below 0 counted 2^64 times the other one too much.
+fn @wide_multiply_signed(%a: secret u64, %b: secret u64) -> (secret u64, secret u64) effect pure {
+  %i64.63 = const i64 63
+  %low, %high = call @wide_multiply(%a, %b) -> (u64, u64)
+  %as = wrap i64, %a
+  %bs = wrap i64, %b
+  %an = shr %as, %i64.63
+  %bn = shr %bs, %i64.63
+  %am = wrap u64, %an
+  %bm = wrap u64, %bn
+  %less = and %am, %b
+  %less.1 = and %bm, %a
+  %high.1 = sub.wrap %high, %less
+  %high.2 = sub.wrap %high.1, %less.1
+  return %low, %high.2
+}
+
+# Words of 128 bits moved up by 0 to 127 bits.
+fn @wide_shift_left(%low: secret u64, %high: secret u64, %by: secret u32) -> (secret u64, secret u64) effect pure {
+  %u32.64 = const u32 64
+  %u32.63 = const u32 63
+  %n63 = const u64 63
+  %n1 = const u64 1
+  %n0 = const u64 0
+  %far = ge %by, %u32.64
+  %few = and %by, %u32.63
+  %n = convert u64, %few
+  %rest = sub.wrap %n63, %n
+  %n.at1 = prove %n, 0, 63
+  %l = shl.wrap %low, %n.at1
+  %n.at2 = prove %n, 0, 63
+  %h = shl.wrap %high, %n.at2
+  %half = shr %low, %n1
+  %rest.at3 = prove %rest, 0, 63
+  %over = shr %half, %rest.at3
+  %h.1 = or %h, %over
+  %high.1 = select %far, %l, %h.1
+  %low.1 = select %far, %n0, %l
+  return %low.1, %high.1
+}
+
+# The same down, with zeros above.
+fn @wide_shift_right(%low: secret u64, %high: secret u64, %by: secret u32) -> (secret u64, secret u64) effect pure {
+  %u32.64 = const u32 64
+  %u32.63 = const u32 63
+  %n63 = const u64 63
+  %n1 = const u64 1
+  %n0 = const u64 0
+  %far = ge %by, %u32.64
+  %few = and %by, %u32.63
+  %n = convert u64, %few
+  %rest = sub.wrap %n63, %n
+  %n.at1 = prove %n, 0, 63
+  %l = shr %low, %n.at1
+  %n.at2 = prove %n, 0, 63
+  %h = shr %high, %n.at2
+  %twice = shl.wrap %high, %n1
+  %rest.at3 = prove %rest, 0, 63
+  %over = shl.wrap %twice, %rest.at3
+  %l.1 = or %l, %over
+  %low.1 = select %far, %h, %l.1
+  %high.1 = select %far, %n0, %h
+  return %low.1, %high.1
+}
+
+# The same with the sign above.
+fn @wide_shift_right_signed(%low: secret u64, %high: secret u64, %by: secret u32) -> (secret u64, secret u64) effect pure {
+  %u32.64 = const u32 64
+  %u32.63 = const u32 63
+  %n63 = const u64 63
+  %i64.63 = const i64 63
+  %n1 = const u64 1
+  %far = ge %by, %u32.64
+  %few = and %by, %u32.63
+  %n = convert u64, %few
+  %m = convert i64, %few
+  %rest = sub.wrap %n63, %n
+  %n.at1 = prove %n, 0, 63
+  %l = shr %low, %n.at1
+  %s = wrap i64, %high
+  %m.at2 = prove %m, 0, 63
+  %t = shr %s, %m.at2
+  %h = wrap u64, %t
+  %all = shr %s, %i64.63
+  %sign = wrap u64, %all
+  %twice = shl.wrap %high, %n1
+  %rest.at3 = prove %rest, 0, 63
+  %over = shl.wrap %twice, %rest.at3
+  %l.1 = or %l, %over
+  %low.1 = select %far, %h, %l.1
+  %high.1 = select %far, %sign, %h
+  return %low.1, %high.1
+}
+
+# The product without carries, a bit of the second factor in each turn.
+fn @wide_carryless(%a: secret u64, %b: secret u64) -> (secret u64, secret u64) effect pure {
+  %n0 = const u64 0
+  %n1 = const u64 1
+  %n63 = const u64 63
+  %i64.63 = const i64 63
+  %low, %high, %rest = loop bound 64 carry(%l: u64 = %n0, %h: u64 = %n0, %of: u64 = %b) -> (u64, u64, u64) {
+    %up = shl.wrap %h, %n1
+    %over = shr %l, %n63
+    %h.1 = or %up, %over
+    %l.1 = shl.wrap %l, %n1
+    %top = wrap i64, %of
+    %all = shr %top, %i64.63
+    %mask = wrap u64, %all
+    %more = and %mask, %a
+    %l.2 = xor %l.1, %more
+    %of.1 = shl.wrap %of, %n1
+    next %l.2, %h.1, %of.1
+  }
+  return %low, %high
+}
+
+# CRC-32C of eight bytes behind [crc], a bit in each turn.
+fn @wide_checksum(%crc: secret u32, %x: secret u64) -> (secret u32) effect pure {
+  %n32 = const u64 32
+  %u32.1 = const u32 1
+  %u32.0 = const u32 0
+  %u32.2197175160 = const u32 2197175160
+  %l = wrap u32, %x
+  %up = shr %x, %n32
+  %h = wrap u32, %up
+  %from = xor %crc, %l
+  %first = loop bound 32 carry(%c: u32 = %from) -> (u32) {
+    %odd = and %c, %u32.1
+    %mask = sub.wrap %u32.0, %odd
+    %less = and %mask, %u32.2197175160
+    %down = shr %c, %u32.1
+    %c.1 = xor %down, %less
+    next %c.1
+  }
+  %then = xor %first, %h
+  %second = loop bound 32 carry(%d: u32 = %then) -> (u32) {
+    %odd.1 = and %d, %u32.1
+    %mask.1 = sub.wrap %u32.0, %odd.1
+    %less.1 = and %mask.1, %u32.2197175160
+    %down.1 = shr %d, %u32.1
+    %d.1 = xor %down.1, %less.1
+    next %d.1
+  }
+  return %second
+}
+
+# A word by half a one that is greater than the upper half of the word: two digits of 16 bits (Warren, Hacker's
+# Delight, 2nd ed., §9-4).
+fn @wide_divide_half(%n: u64, %d: u32) -> (u32, u32) effect pure {
+  %u32.31 = const u32 31
+  %u32.16 = const u32 16
+  %u32.65535 = const u32 65535
+  %n32 = const u64 32
+  %s = lzcnt %d
+  %s.1 = and %s, %u32.31
+  %sl = convert u64, %s.1
+  %s.1.at1 = prove %s.1, 0, 31
+  %v = shl.wrap %d, %s.1.at1
+  %v1 = shr %v, %u32.16
+  %v0 = and %v, %u32.65535
+  %sl.at2 = prove %sl, 0, 63
+  %un = shl.wrap %n, %sl.at2
+  %unh = shr %un, %n32
+  %u32 = wrap u32, %unh
+  %ul = wrap u32, %un
+  %u1 = shr %ul, %u32.16
+  %u0 = and %ul, %u32.65535
+  %q1, %rest = call @wide_digit(%u32, %u1, %v, %v1, %v0) -> (u32, u32)
+  %q0, %rest.1 = call @wide_digit(%rest, %u0, %v, %v1, %v0) -> (u32, u32)
+  %qh = shl.wrap %q1, %u32.16
+  %q = or %qh, %q0
+  %s.1.at3 = prove %s.1, 0, 31
+  %r = shr %rest.1, %s.1.at3
+  return %q, %r
+}
+
+# One digit of 16 bits: the quotient of [u] with the digit [next] behind it by [v], whose digits are [v1] and [v0] and
+# whose top bit is set, and the rest. The first guess is at most 2 too much.
+fn @wide_digit(%u: u32, %next: u32, %v: u32, %v1: u32, %v0: u32) -> (u32, u32) effect pure {
+  %u32.65535 = const u32 65535
+  %u32.16 = const u32 16
+  %u32.1 = const u32 1
+  %bool.false = const bool false
+  %v1.at1 = prove %v1, 1, 4294967295
+  %g = div %u, %v1.at1
+  %least = min %g, %u32.65535
+  %used = mul.wrap %least, %v
+  %up = shl.wrap %u, %u32.16
+  %of = or %up, %next
+  %r = sub.wrap %of, %used
+  %above = shr %u, %u32.16
+  %p = mul.wrap %least, %v1
+  %q0 = mul.wrap %least, %v0
+  %left = sub.wrap %u, %p
+  %small = le %left, %u32.65535
+  %q, %rest = if %small -> (u32, u32) {
+    %now = shl.wrap %left, %u32.16
+    %now.1 = or %now, %next
+    %over = gt %q0, %now.1
+    %a, %b = if %over -> (u32, u32) {
+      %g.1 = sub.wrap %least, %u32.1
+      %r.1 = add.wrap %r, %v
+      %more = add.wrap %now.1, %v
+      %carried = lt %more, %v
+      %still = gt %q0, %more
+      %not = select %carried, %bool.false, %still
+      %g.2 = sub.wrap %g.1, %u32.1
+      %r.2 = add.wrap %r.1, %v
+      %g.3 = select %not, %g.2, %g.1
+      %r.3 = select %not, %r.2, %r.1
+      yield %g.3, %r.3
+    } else {
+      yield %least, %r
+    }
+    yield %a, %b
+  } else {
+    yield %least, %r
+  }
+  return %q, %rest
+}
+
+# The quotient and the rest of two words without signs. The divisor is not 0.
+fn @wide_divide_word(%a: u64, %b: u64) -> (u64, u64) effect pure {
+  %n32 = const u64 32
+  %u32.0 = const u32 0
+  %u32.31 = const u32 31
+  %n1 = const u64 1
+  %u32.1 = const u32 1
+  %bhw = shr %b, %n32
+  %bh = wrap u32, %bhw
+  %short = eq %bh, %u32.0
+  %q, %r = if %short -> (u64, u64) {
+    %d = wrap u32, %b
+    %ahw = shr %a, %n32
+    %ah = wrap u32, %ahw
+    %al = wrap u32, %a
+    %d.at1 = prove %d, 1, 4294967295
+    %qh = div %ah, %d.at1
+    %d.at2 = prove %d, 1, 4294967295
+    %rh = rem %ah, %d.at2
+    %none = eq %rh, %u32.0
+    %ql, %rl = if %none -> (u32, u32) {
+      %d.at3 = prove %d, 1, 4294967295
+      %q.1 = div %al, %d.at3
+      %d.at4 = prove %d, 1, 4294967295
+      %r.1 = rem %al, %d.at4
+      yield %q.1, %r.1
+    } else {
+      %top = convert u64, %rh
+      %top.1 = shl.wrap %top, %n32
+      %low = convert u64, %al
+      %n = or %top.1, %low
+      %q.2, %r.2 = call @wide_divide_half(%n, %d) -> (u32, u32)
+      yield %q.2, %r.2
+    }
+    %x = convert u64, %qh
+    %x.1 = shl.wrap %x, %n32
+    %y = convert u64, %ql
+    %z = or %x.1, %y
+    %w = convert u64, %rl
+    yield %z, %w
+  } else {
+    %s = lzcnt %bh
+    %s.1 = and %s, %u32.31
+    %sl = convert u64, %s.1
+    %sl.at5 = prove %sl, 0, 63
+    %v = shl.wrap %b, %sl.at5
+    %vh = shr %v, %n32
+    %v1 = wrap u32, %vh
+    %half = shr %a, %n1
+    %g, %x.2 = call @wide_divide_half(%half, %v1) -> (u32, u32)
+    %back = sub.wrap %u32.31, %s.1
+    %back.at6 = prove %back, 0, 31
+    %g.1 = shr %g, %back.at6
+    %some = ne %g.1, %u32.0
+    %one = select %some, %u32.1, %u32.0
+    %g.2 = sub.wrap %g.1, %one
+    %g.3 = convert u64, %g.2
+    %p = mul.wrap %g.3, %b
+    %r.3 = sub.wrap %a, %p
+    %fits = ge %r.3, %b
+    %g.4 = add.wrap %g.3, %n1
+    %r.4 = sub.wrap %r.3, %b
+    %g.5 = select %fits, %g.4, %g.3
+    %r.5 = select %fits, %r.4, %r.3
+    yield %g.5, %r.5
+  }
+  return %q, %r
+}
+
+# The same with signs: toward 0, and the rest has the sign of the dividend.
+fn @wide_divide_signed(%a: u64, %b: u64) -> (u64, u64) effect pure {
+  %i64.63 = const i64 63
+  %as = wrap i64, %a
+  %bs = wrap i64, %b
+  %at = shr %as, %i64.63
+  %bt = shr %bs, %i64.63
+  %am = wrap u64, %at
+  %bm = wrap u64, %bt
+  %ax = xor %a, %am
+  %bx = xor %b, %bm
+  %an = sub.wrap %ax, %am
+  %bn = sub.wrap %bx, %bm
+  %q, %r = call @wide_divide_word(%an, %bn) -> (u64, u64)
+  %m = xor %am, %bm
+  %q.1 = xor %q, %m
+  %q.2 = sub.wrap %q.1, %m
+  %r.1 = xor %r, %am
+  %r.2 = sub.wrap %r.1, %am
+  return %q.2, %r.2
+}
+
+# The quotient of two words by one that is not 0, its low word first, and the rest: a word at a time, whose halves are
+# digits (Warren, Hacker's Delight, 2nd ed., §9-4).
+fn @wide_divide_long(%low: u64, %high: u64, %d: u64) -> (u64, u64, u64) effect pure {
+  %n0 = const u64 0
+  %n63 = const u64 63
+  %n32 = const u64 32
+  %n4294967295 = const u64 4294967295
+  %n1 = const u64 1
+  %one = eq %high, %n0
+  %q, %qh, %r = if %one -> (u64, u64, u64) {
+    %a, %b = call @wide_divide_word(%low, %d) -> (u64, u64)
+    yield %a, %n0, %b
+  } else {
+    %less = lt %high, %d
+    %qt, %rt = if %less -> (u64, u64) {
+      yield %n0, %high
+    } else {
+      %c, %e = call @wide_divide_word(%high, %d) -> (u64, u64)
+      yield %c, %e
+    }
+    %s = lzcnt %d
+    %s.1 = and %s, %n63
+    %s.1.at1 = prove %s.1, 0, 63
+    %v = shl.wrap %d, %s.1.at1
+    %v1 = shr %v, %n32
+    %v0 = and %v, %n4294967295
+    %rest = sub.wrap %n63, %s.1
+    %half = shr %low, %n1
+    %rest.at2 = prove %rest, 0, 63
+    %over = shr %half, %rest.at2
+    %s.1.at3 = prove %s.1, 0, 63
+    %u = shl.wrap %rt, %s.1.at3
+    %u.1 = or %u, %over
+    %s.1.at4 = prove %s.1, 0, 63
+    %l = shl.wrap %low, %s.1.at4
+    %l1 = shr %l, %n32
+    %l0 = and %l, %n4294967295
+    %q1, %r1 = call @wide_digit_long(%u.1, %l1, %v, %v1, %v0) -> (u64, u64)
+    %q0, %r0 = call @wide_digit_long(%r1, %l0, %v, %v1, %v0) -> (u64, u64)
+    %x = shl.wrap %q1, %n32
+    %x.1 = or %x, %q0
+    %s.1.at5 = prove %s.1, 0, 63
+    %y = shr %r0, %s.1.at5
+    yield %x.1, %qt, %y
+  }
+  return %q, %qh, %r
+}
+
+# One digit of 32 bits, as [wide_digit] gives one of 16.
+fn @wide_digit_long(%u: u64, %next: u64, %v: u64, %v1: u64, %v0: u64) -> (u64, u64) effect pure {
+  %n4294967295 = const u64 4294967295
+  %n32 = const u64 32
+  %n1 = const u64 1
+  %bool.false = const bool false
+  %g, %part = call @wide_divide_word(%u, %v1) -> (u64, u64)
+  %least = min %g, %n4294967295
+  %used = mul.wrap %least, %v
+  %up = shl.wrap %u, %n32
+  %of = or %up, %next
+  %r = sub.wrap %of, %used
+  %p = mul.wrap %least, %v1
+  %q0 = mul.wrap %least, %v0
+  %left = sub.wrap %u, %p
+  %small = le %left, %n4294967295
+  %q, %rest = if %small -> (u64, u64) {
+    %now = shl.wrap %left, %n32
+    %now.1 = or %now, %next
+    %over = gt %q0, %now.1
+    %a, %b = if %over -> (u64, u64) {
+      %g.1 = sub.wrap %least, %n1
+      %r.1 = add.wrap %r, %v
+      %more = add.wrap %now.1, %v
+      %carried = lt %more, %v
+      %still = gt %q0, %more
+      %not = select %carried, %bool.false, %still
+      %g.2 = sub.wrap %g.1, %n1
+      %r.2 = add.wrap %r.1, %v
+      %g.3 = select %not, %g.2, %g.1
+      %r.3 = select %not, %r.2, %r.1
+      yield %g.3, %r.3
+    } else {
+      yield %least, %r
+    }
+    yield %a, %b
+  } else {
+    yield %least, %r
+  }
+  return %q, %rest
+}
+
+# The quotient and the rest of two numbers of 128 bits. The divisor is not 0. One of two words takes an estimate that is
+# right or one too small (Warren, Hacker's Delight, 2nd ed., §9-5).
+fn @wide_divide(%al: u64, %ah: u64, %bl: u64, %bh: u64) -> (u64, u64, u64, u64) effect pure {
+  %n0 = const u64 0
+  %n63 = const u64 63
+  %n1 = const u64 1
+  %bool.false = const bool false
+  %bool.true = const bool true
+  %one = eq %bh, %n0
+  %q, %qh, %r, %rh = if %one -> (u64, u64, u64, u64) {
+    %x, %y, %z = call @wide_divide_long(%al, %ah, %bl) -> (u64, u64, u64)
+    yield %x, %y, %z, %n0
+  } else {
+    %s = lzcnt %bh
+    %s.1 = and %s, %n63
+    %rest = sub.wrap %n63, %s.1
+    %half = shr %bl, %n1
+    %rest.at1 = prove %rest, 0, 63
+    %over = shr %half, %rest.at1
+    %s.1.at2 = prove %s.1, 0, 63
+    %v = shl.wrap %bh, %s.1.at2
+    %v.1 = or %v, %over
+    %ul = shr %al, %n1
+    %uo = shl.wrap %ah, %n63
+    %ul.1 = or %ul, %uo
+    %uh = shr %ah, %n1
+    %g, %t, %w = call @wide_divide_long(%ul.1, %uh, %v.1) -> (u64, u64, u64)
+    %rest.at3 = prove %rest, 0, 63
+    %g.1 = shr %g, %rest.at3
+    %some = ne %g.1, %n0
+    %less = select %some, %n1, %n0
+    %g.2 = sub.wrap %g.1, %less
+    %pl, %ph = call @wide_multiply(%g.2, %bl) -> (u64, u64)
+    %pm = mul.wrap %g.2, %bh
+    %ph.1 = add.wrap %ph, %pm
+    %rl.1 = sub.wrap %al, %pl
+    %borrows = lt %al, %pl
+    %b = select %borrows, %n1, %n0
+    %rh.1 = sub.wrap %ah, %ph.1
+    %rh.2 = sub.wrap %rh.1, %b
+    %above = gt %rh.2, %bh
+    %same = eq %rh.2, %bh
+    %also = ge %rl.1, %bl
+    %both = select %same, %also, %bool.false
+    %fits = select %above, %bool.true, %both
+    %g.3 = add.wrap %g.2, %n1
+    %rl.2 = sub.wrap %rl.1, %bl
+    %borrows.1 = lt %rl.1, %bl
+    %b.1 = select %borrows.1, %n1, %n0
+    %rh.3 = sub.wrap %rh.2, %bh
+    %rh.4 = sub.wrap %rh.3, %b.1
+    %g.4 = select %fits, %g.3, %g.2
+    %rl.3 = select %fits, %rl.2, %rl.1
+    %rh.5 = select %fits, %rh.4, %rh.2
+    yield %g.4, %n0, %rl.3, %rh.5
+  }
+  return %q, %qh, %r, %rh
+}
+
+# The product of two numbers of 128 bits without signs, or the most that so many bits hold.
+fn @wide_mul_sat_u128(%al: u64, %ah: u64, %bl: u64, %bh: u64) -> (u64, u64) effect pure {
+  %n0 = const u64 0
+  %n18446744073709551615 = const u64 18446744073709551615
+  %ll, %lh = call @wide_multiply(%al, %bl) -> (u64, u64)
+  %ml, %mh = call @wide_multiply(%ah, %bl) -> (u64, u64)
+  %nl, %nh = call @wide_multiply(%al, %bh) -> (u64, u64)
+  %m = add.wrap %lh, %ml
+  %c = lt %m, %lh
+  %n = add.wrap %m, %nl
+  %d = lt %n, %m
+  %i = ne %ah, %n0
+  %j = ne %bh, %n0
+  %ij = and %i, %j
+  %k = or %mh, %nh
+  %kk = ne %k, %n0
+  %o = or %c, %d
+  %p = or %ij, %kk
+  %over = or %o, %p
+  %low = select %over, %n18446744073709551615, %ll
+  %high = select %over, %n18446744073709551615, %n
+  return %low, %high
+}
+
+# The same with signs: the product of the sizes, held to the greatest number of its sign.
+fn @wide_mul_sat_i128(%al: u64, %ah: u64, %bl: u64, %bh: u64) -> (u64, u64) effect pure {
+  %n9223372036854775808 = const u64 9223372036854775808
+  %n9223372036854775807 = const u64 9223372036854775807
+  %n0 = const u64 0
+  %n1 = const u64 1
+  %n18446744073709551615 = const u64 18446744073709551615
+  %al.1, %ah.1, %am = call @wide_size(%al, %ah) -> (u64, u64, u64)
+  %bl.1, %bh.1, %bm = call @wide_size(%bl, %bh) -> (u64, u64, u64)
+  %l, %h = call @wide_mul_sat_u128(%al.1, %ah.1, %bl.1, %bh.1) -> (u64, u64)
+  %m = xor %am, %bm
+  %big = ge %h, %n9223372036854775808
+  %mh = xor %n9223372036854775807, %m
+  %l.1 = xor %l, %m
+  %l.2 = sub.wrap %l.1, %m
+  %up = eq %l, %n0
+  %one = select %up, %n1, %n0
+  %h.1 = xor %h, %m
+  %carry = and %m, %one
+  %h.2 = add.wrap %h.1, %carry
+  %wrong = xor %n18446744073709551615, %m
+  %low = select %big, %wrong, %l.2
+  %high = select %big, %mh, %h.2
+  return %low, %high
+}
+
+# The size of a number with a sign, and its sign in all bits.
+fn @wide_size(%low: u64, %high: u64) -> (u64, u64, u64) effect pure {
+  %i64.63 = const i64 63
+  %n0 = const u64 0
+  %n1 = const u64 1
+  %s = wrap i64, %high
+  %t = shr %s, %i64.63
+  %m = wrap u64, %t
+  %l = xor %low, %m
+  %h = xor %high, %m
+  %l.1 = sub.wrap %l, %m
+  %up = eq %l.1, %n0
+  %one = select %up, %n1, %n0
+  %carry = and %m, %one
+  %h.1 = add.wrap %h, %carry
+  return %l.1, %h.1, %m
+}
+
+# The product of two words with signs over 2^k, rounded to even and stopped at the ends of a word. k is 1 to 63.
+fn @wide_fixed_multiply(%a: u64, %b: u64, %k: u32) -> (u64) effect pure {
+  %u32.63 = const u32 63
+  %n64 = const u64 64
+  %n63 = const u64 63
+  %n1 = const u64 1
+  %n9223372036854775807 = const u64 9223372036854775807
+  %n0 = const u64 0
+  %i64.1 = const i64 1
+  %i64.0 = const i64 0
+  %i64.63 = const i64 63
+  %low, %high = call @wide_multiply_signed(%a, %b) -> (u64, u64)
+  %k.1 = and %k, %u32.63
+  %n = convert u64, %k.1
+  %back = sub.wrap %n64, %n
+  %back.1 = and %back, %n63
+  %ns = convert i64, %k.1
+  %n.at1 = prove %n, 0, 63
+  %q = shr %low, %n.at1
+  %back.1.at2 = prove %back.1, 0, 63
+  %over = shl.wrap %high, %back.1.at2
+  %q.1 = or %q, %over
+  %hs = wrap i64, %high
+  %ns.at3 = prove %ns, 0, 63
+  %qh = shr %hs, %ns.at3
+  %back.1.at4 = prove %back.1, 0, 63
+  %rest = shl.wrap %low, %back.1.at4
+  %odd = and %q.1, %n1
+  %bias = add.wrap %n9223372036854775807, %odd
+  %sum = add.wrap %rest, %bias
+  %up = lt %sum, %bias
+  %one = select %up, %n1, %n0
+  %q.2 = add.wrap %q.1, %one
+  %turns = lt %q.2, %one
+  %more = select %turns, %i64.1, %i64.0
+  %qh.1 = add.wrap %qh, %more
+  %qs = wrap i64, %q.2
+  %sign = shr %qs, %i64.63
+  %fits = eq %qh.1, %sign
+  %end = shr %qh.1, %i64.63
+  %end.1 = wrap u64, %end
+  %held = xor %end.1, %n9223372036854775807
+  %result = select %fits, %q.2, %held
+  return %result
+}
+
+# The quotient of two words with signs times 2^k, rounded to even and stopped at the ends: at the greatest number and
+# the one below 0 of the same size, or one less than that where [least] is 1. The divisor is not 0.
+fn @wide_fixed_divide(%a: u64, %b: u64, %k: u32, %least: u32) -> (u64) effect pure {
+  %i64.63 = const i64 63
+  %u32.63 = const u32 63
+  %n64 = const u64 64
+  %n63 = const u64 63
+  %n9223372036854775807 = const u64 9223372036854775807
+  %n1 = const u64 1
+  %n0 = const u64 0
+  %as = wrap i64, %a
+  %bs = wrap i64, %b
+  %at = shr %as, %i64.63
+  %bt = shr %bs, %i64.63
+  %am = wrap u64, %at
+  %bm = wrap u64, %bt
+  %ax = xor %a, %am
+  %bx = xor %b, %bm
+  %x = sub.wrap %ax, %am
+  %y = sub.wrap %bx, %bm
+  %k.1 = and %k, %u32.63
+  %n = convert u64, %k.1
+  %back = sub.wrap %n64, %n
+  %back.1 = and %back, %n63
+  %n.at1 = prove %n, 0, 63
+  %low = shl.wrap %x, %n.at1
+  %back.1.at2 = prove %back.1, 0, 63
+  %high = shr %x, %back.1.at2
+  %fits = lt %high, %y
+  %m = xor %am, %bm
+  %more = convert u64, %least
+  %more.1 = and %more, %m
+  %most = add.wrap %n9223372036854775807, %more.1
+  %size = if %fits -> (u64) {
+    %q, %t, %r = call @wide_divide_long(%low, %high, %y) -> (u64, u64, u64)
+    %left = sub.wrap %y, %r
+    %above = gt %r, %left
+    %half = eq %r, %left
+    %odd = and %q, %n1
+    %is_odd = ne %odd, %n0
+    %even = and %half, %is_odd
+    %up = or %above, %even
+    %under = lt %q, %most
+    %up.1 = and %up, %under
+    %one = select %up.1, %n1, %n0
+    %q.1 = add.wrap %q, %one
+    %q.2 = min %q.1, %most
+    yield %q.2
+  } else {
+    yield %most
+  }
+  %z = xor %size, %m
+  %z.1 = sub.wrap %z, %m
+  return %z.1
+}
+
+# The root of a word, rounded down, two bits of it in each turn.
+fn @wide_root_down(%of: u64) -> (u64) effect pure {
+  %n0 = const u64 0
+  %n62 = const u64 62
+  %n4611686018427387904 = const u64 4611686018427387904
+  %n1 = const u64 1
+  %n2 = const u64 2
+  %n = lzcnt %of
+  %zero = eq %of, %n0
+  %root = if %zero -> (u64) {
+    yield %n0
+  } else {
+    %n.1 = and %n, %n62
+    %n.1.at1 = prove %n.1, 0, 63
+    %first = shr %n4611686018427387904, %n.1.at1
+    %rest, %made, %bit = loop bound 32 carry(%x: u64 = %of, %r: u64 = %n0, %b: u64 = %first) -> (u64, u64, u64) {
+      %try = add.wrap %r, %b
+      %fits = ge %x, %try
+      %x.1 = sub.wrap %x, %try
+      %x.2 = select %fits, %x.1, %x
+      %half = shr %r, %n1
+      %r.1 = add.wrap %half, %b
+      %r.2 = select %fits, %r.1, %half
+      %b.1 = shr %b, %n2
+      %more = ne %b.1, %n0
+      next %x.2, %r.2, %b.1 while %more
+    }
+    yield %made
+  }
+  return %root
+}
+
+# The root of two words, rounded down, and what is left above its square: a bit of the root in each turn, of which
+# the upper 32 come from the upper word alone.
+fn @wide_root_long(%low: u64, %high: u64) -> (u64, u64, u64) effect pure {
+  %n0 = const u64 0
+  %n62 = const u64 62
+  %n2 = const u64 2
+  %n1 = const u64 1
+  %top = call @wide_root_down(%high) -> (u64)
+  %square = mul.wrap %top, %top
+  %left = sub.wrap %high, %square
+  %root, %rest, %over, %from = loop bound 32 carry(%r: u64 = %top, %x: u64 = %left, %o: u64 = %n0, %f: u64 = %low) -> (u64, u64, u64, u64) {
+    %two = shr %f, %n62
+    %f.1 = shl.wrap %f, %n2
+    %o.1 = shr %x, %n62
+    %x.1 = shl.wrap %x, %n2
+    %x.2 = or %x.1, %two
+    %try = shl.wrap %r, %n2
+    %try.1 = or %try, %n1
+    %try.2 = shr %r, %n62
+    %above = gt %o.1, %try.2
+    %same = eq %o.1, %try.2
+    %also = ge %x.2, %try.1
+    %both = and %same, %also
+    %fits = or %above, %both
+    %borrows = lt %x.2, %try.1
+    %b = select %borrows, %n1, %n0
+    %x.3 = sub.wrap %x.2, %try.1
+    %o.2 = sub.wrap %o.1, %try.2
+    %o.3 = sub.wrap %o.2, %b
+    %x.4 = select %fits, %x.3, %x.2
+    %o.4 = select %fits, %o.3, %o.1
+    %one = select %fits, %n1, %n0
+    %r.1 = shl.wrap %r, %n1
+    %r.2 = or %r.1, %one
+    next %r.2, %x.4, %o.4, %f.1
+  }
+  return %root, %rest, %over
+}
+
+# The whole number nearest to the root of two words, at most that of a word with a sign.
+fn @wide_root_nearest(%low: u64, %high: u64) -> (u64) effect pure {
+  %n4611686018427387903 = const u64 4611686018427387903
+  %n9223372036854775807 = const u64 9223372036854775807
+  %n0 = const u64 0
+  %n1 = const u64 1
+  %past = ge %high, %n4611686018427387903
+  %root = if %past -> (u64) {
+    yield %n9223372036854775807
+  } else {
+    %r, %x, %o = call @wide_root_long(%low, %high) -> (u64, u64, u64)
+    %above = gt %x, %r
+    %carried = ne %o, %n0
+    %up = or %above, %carried
+    %one = select %up, %n1, %n0
+    %r.1 = add.wrap %r, %one
+    yield %r.1
+  }
+  return %root
+}
+
+# The `float32` nearest to [m] times 2^e, ties to even, with the sign bit [sign]. The last bit of [m] stands for all
+# below it too, and [m] has more than 25 bits or is exact.
+fn @wide_float_pack(%sign: u32, %m: u32, %e: i32) -> (float32) effect floats {
+  %u32.0 = const u32 0
+  %u32.31 = const u32 31
+  %i32.158 = const i32 158
+  %i32.255 = const i32 255
+  %u32.2139095040 = const u32 2139095040
+  %i32.1 = const i32 1
+  %i32.0 = const i32 0
+  %i32.25 = const i32 25
+  %i32.8 = const i32 8
+  %n1 = const u64 1
+  %n0 = const u64 0
+  %u32.1 = const u32 1
+  %u32.23 = const u32 23
+  %none = eq %m, %u32.0
+  %bits = if %none -> (u32) {
+    yield %u32.0
+  } else {
+    %n = lzcnt %m
+    %n.1 = and %n, %u32.31
+    %n.1.at1 = prove %n.1, 0, 31
+    %f = shl.wrap %m, %n.1.at1
+    %ns = convert i64, %n.1
+    %ns.1 = wrap i32, %ns
+    %up = add.wrap %e, %i32.158
+    %power = sub.wrap %up, %ns.1
+    %big = ge %power, %i32.255
+    %some = if %big -> (u32) {
+      yield %u32.2139095040
+    } else {
+      %under = sub.wrap %i32.1, %power
+      %under.1 = max %under, %i32.0
+      %under.2 = min %under.1, %i32.25
+      %down = add.wrap %under.2, %i32.8
+      %down.1 = wrap u32, %down
+      %down.2 = convert u64, %down.1
+      %f.1 = convert u64, %f
+      %down.2.at2 = prove %down.2, 0, 63
+      %q = shr %f.1, %down.2.at2
+      %down.2.at3 = prove %down.2, 0, 63
+      %scale = shl.wrap %n1, %down.2.at3
+      %mask = sub.wrap %scale, %n1
+      %rest = and %f.1, %mask
+      %half = shr %scale, %n1
+      %above = gt %rest, %half
+      %tie = eq %rest, %half
+      %odd = and %q, %n1
+      %is_odd = ne %odd, %n0
+      %even = and %tie, %is_odd
+      %ups = or %above, %even
+      %one = select %ups, %u32.1, %u32.0
+      %q.1 = wrap u32, %q
+      %q.2 = add.wrap %q.1, %one
+      %power.1 = max %power, %i32.1
+      %power.2 = sub.wrap %power.1, %i32.1
+      %power.3 = wrap u32, %power.2
+      %power.4 = shl.wrap %power.3, %u32.23
+      %all = add.wrap %q.2, %power.4
+      yield %all
+    }
+    yield %some
+  }
+  %signed = or %bits, %sign
+  %result = raw float32, %signed
+  return %result
+}
+
+# The `float32` nearest to a word with a sign.
+fn @wide_float(%a: u64) -> (float32) effect floats {
+  %i64.63 = const i64 63
+  %n0 = const u64 0
+  %s = wrap i64, %a
+  %t = shr %s, %i64.63
+  %m = wrap u64, %t
+  %x = xor %a, %m
+  %x.1 = sub.wrap %x, %m
+  %result = call @wide_float_long(%x.1, %n0, %m) -> (float32)
+  return %result
+}
+
+# The `float32` nearest to two words without a sign, below 0 where [sign] has all bits.
+fn @wide_float_long(%low: u64, %high: u64, %sign: u64) -> (float32) effect floats {
+  %n0 = const u64 0
+  %i32.0 = const i32 0
+  %i32.64 = const i32 64
+  %n63 = const u64 63
+  %n1 = const u64 1
+  %n32 = const u64 32
+  %n4294967295 = const u64 4294967295
+  %u32.1 = const u32 1
+  %u32.0 = const u32 0
+  %i32.32 = const i32 32
+  %n2147483648 = const u64 2147483648
+  %is_low = eq %high, %n0
+  %top = select %is_low, %low, %high
+  %below = select %is_low, %n0, %low
+  %base = select %is_low, %i32.0, %i32.64
+  %n = lzcnt %top
+  %zero = eq %top, %n0
+  %n.1 = and %n, %n63
+  %n.1.at1 = prove %n.1, 0, 63
+  %f = shl.wrap %top, %n.1.at1
+  %back = sub.wrap %n63, %n.1
+  %half = shr %below, %n1
+  %back.at2 = prove %back, 0, 63
+  %more = shr %half, %back.at2
+  %f.1 = or %f, %more
+  %n.1.at3 = prove %n.1, 0, 63
+  %lost = shl.wrap %below, %n.1.at3
+  %h = shr %f.1, %n32
+  %l = and %f.1, %n4294967295
+  %l.1 = or %l, %lost
+  %any = ne %l.1, %n0
+  %one = select %any, %u32.1, %u32.0
+  %m = wrap u32, %h
+  %m.1 = or %m, %one
+  %ns = wrap i32, %n.1
+  %e = sub.wrap %i32.32, %ns
+  %e.1 = add.wrap %e, %base
+  %bit = and %sign, %n2147483648
+  %bit.1 = wrap u32, %bit
+  %result = call @wide_float_pack(%bit.1, %m.1, %e.1) -> (float32)
+  return %result
+}
+
+fn @wide_float32_u128(%low: u64, %high: u64) -> (float32) effect floats {
+  %n0 = const u64 0
+  %result = call @wide_float_long(%low, %high, %n0) -> (float32)
+  return %result
+}
+
+fn @wide_float32_i128(%low: u64, %high: u64) -> (float32) effect floats {
+  %l, %h, %m = call @wide_size(%low, %high) -> (u64, u64, u64)
+  %result = call @wide_float_long(%l, %h, %m) -> (float32)
+  return %result
+}
+
+# The 24 bits of a `float32` that is neither 0 nor without an end, its top bit set, and the power of 2 that the last of
+# them counts for.
+fn @wide_float_parts(%bits: u32) -> (u32, i32) effect pure {
+  %u32.8388607 = const u32 8388607
+  %u32.23 = const u32 23
+  %u32.255 = const u32 255
+  %u32.0 = const u32 0
+  %u32.8 = const u32 8
+  %u32.31 = const u32 31
+  %i32.m149 = const i32 -149
+  %u32.8388608 = const u32 8388608
+  %i32.150 = const i32 150
+  %f = and %bits, %u32.8388607
+  %p = shr %bits, %u32.23
+  %p.1 = and %p, %u32.255
+  %small = eq %p.1, %u32.0
+  %m, %e = if %small -> (u32, i32) {
+    %n = lzcnt %f
+    %by = sub.wrap %n, %u32.8
+    %by.1 = and %by, %u32.31
+    %by.1.at1 = prove %by.1, 0, 31
+    %m.1 = shl.wrap %f, %by.1.at1
+    %by.2 = wrap i32, %by.1
+    %e.1 = sub.wrap %i32.m149, %by.2
+    yield %m.1, %e.1
+  } else {
+    %m.2 = or %f, %u32.8388608
+    %q = wrap i32, %p.1
+    %e.2 = sub.wrap %q, %i32.150
+    yield %m.2, %e.2
+  }
+  return %m, %e
+}
+
+# The quotient of two `float32`, rounded once. What is no number is always the same one.
+fn @wide_float_divide(%a: float32, %b: float32) -> (float32) effect floats {
+  %u32.2147483648 = const u32 2147483648
+  %u32.2147483647 = const u32 2147483647
+  %u32.2139095040 = const u32 2139095040
+  %u32.0 = const u32 0
+  %u32.2143289344 = const u32 2143289344
+  %n31 = const u64 31
+  %u32.1 = const u32 1
+  %i32.31 = const i32 31
+  %x = raw u32, %a
+  %y = raw u32, %b
+  %both = xor %x, %y
+  %sign = and %both, %u32.2147483648
+  %xs = and %x, %u32.2147483647
+  %ys = and %y, %u32.2147483647
+  %x_out = ge %xs, %u32.2139095040
+  %y_out = ge %ys, %u32.2139095040
+  %x_none = eq %xs, %u32.0
+  %y_none = eq %ys, %u32.0
+  %p = or %x_out, %y_out
+  %q = or %x_none, %y_none
+  %rare = or %p, %q
+  %result = if %rare -> (float32) {
+    %x_nan = gt %xs, %u32.2139095040
+    %y_nan = gt %ys, %u32.2139095040
+    %ends = and %x_out, %y_out
+    %nones = and %x_none, %y_none
+    %i = or %x_nan, %y_nan
+    %j = or %ends, %nones
+    %nan = or %i, %j
+    %large = or %x_out, %y_none
+    %size = select %large, %u32.2139095040, %u32.0
+    %word = or %size, %sign
+    %word.1 = select %nan, %u32.2143289344, %word
+    %f = raw float32, %word.1
+    yield %f
+  } else {
+    %xm, %xe = call @wide_float_parts(%xs) -> (u32, i32)
+    %ym, %ye = call @wide_float_parts(%ys) -> (u32, i32)
+    %n = convert u64, %xm
+    %n.1 = shl.wrap %n, %n31
+    %d, %r = call @wide_divide_half(%n.1, %ym) -> (u32, u32)
+    %more = ne %r, %u32.0
+    %one = select %more, %u32.1, %u32.0
+    %m = or %d, %one
+    %e = sub.wrap %xe, %ye
+    %e.1 = sub.wrap %e, %i32.31
+    %g = call @wide_float_pack(%sign, %m, %e.1) -> (float32)
+    yield %g
+  }
+  return %result
+}
+
+# The root of a `float32`, rounded once.
+fn @wide_float_root(%a: float32) -> (float32) effect floats {
+  %u32.2147483647 = const u32 2147483647
+  %u32.0 = const u32 0
+  %u32.2139095040 = const u32 2139095040
+  %u32.2143289344 = const u32 2143289344
+  %u32.1 = const u32 1
+  %n38 = const u64 38
+  %n1 = const u64 1
+  %n0 = const u64 0
+  %i32.1 = const i32 1
+  %x = raw u32, %a
+  %xs = and %x, %u32.2147483647
+  %none = eq %xs, %u32.0
+  %over = ge %x, %u32.2139095040
+  %rare = or %none, %over
+  %result = if %rare -> (float32) {
+    %end = eq %x, %u32.2139095040
+    %kept = or %none, %end
+    %word = select %kept, %x, %u32.2143289344
+    %f = raw float32, %word
+    yield %f
+  } else {
+    %m, %e = call @wide_float_parts(%xs) -> (u32, i32)
+    %odd = wrap u32, %e
+    %odd.1 = and %odd, %u32.1
+    %n = convert u64, %m
+    %one = convert u64, %odd.1
+    %by = add.wrap %n38, %one
+    %by.at1 = prove %by, 0, 63
+    %n.1 = shl.wrap %n, %by.at1
+    %r = call @wide_root_down(%n.1) -> (u64)
+    %square = mul.wrap %r, %r
+    %more = ne %square, %n.1
+    %last = select %more, %n1, %n0
+    %r.1 = or %r, %last
+    %r.2 = wrap u32, %r.1
+    %by.1 = wrap i32, %by
+    %e.1 = sub.wrap %e, %by.1
+    %e.2 = shr %e.1, %i32.1
+    %g = call @wide_float_pack(%u32.0, %r.2, %e.2) -> (float32)
+    yield %g
+  }
+  return %result
+}
+
+# The number itself: `reveal` of a source calls it, so that each place where a secret becomes public is a call.
+fn @wide_reveal(%x: secret u64) -> (secret u64) effect pure {
+  return %x
+}
+
+# Zeros over the [count] bytes from [to] on: `erase` of a source calls it. It reads nothing of what lies there, and
+# takes as long as the count says.
+fn @wide_erase(%to: ptr, %count: u64) -> () effect sim {
+  %n3 = const u64 3
+  %n0 = const u64 0
+  %n1 = const u64 1
+  %u8.0 = const u8 0
+  %words = shr %count, %n3
+  %some = ne %words, %n0
+  if %some {
+    %end = loop bound 4294967295 carry(%i: u64 = %n0) -> (u64) {
+      %p = index %to, %i, 8
+      store %n0, %p + 0
+      %i.1 = add.wrap %i, %n1
+      %more = lt %i.1, %words
+      next %i.1 while %more
+    }
+    yield
+  }
+  %first = shl.wrap %words, %n3
+  %rest = lt %first, %count
+  if %rest {
+    %last = loop bound 8 carry(%j: u64 = %first) -> (u64) {
+      %q = index %to, %j, 1
+      store %u8.0, %q + 0
+      %j.1 = add.wrap %j, %n1
+      %still = lt %j.1, %count
+      next %j.1 while %still
+    }
+    yield
+  }
+  return
+}
+
+# One lane of a direction: the step of 2^-62 that is nearest to [x] times 2^62 over the root of the sum of the squares,
+# which is [nh] and [nl] with its top two bits not both 0, and whose root from below is [root]. [x] is below 2^64 and
+# moved up by half as many bits as the sum.
+fn @wide_direction_lane(%x: u64, %nl: u64, %nh: u64, %root: u64) -> (u64) effect pure {
+  %n1 = const u64 1
+  %n62 = const u64 62
+  %n2 = const u64 2
+  %n0 = const u64 0
+  %by = add.sat %root, %n1
+  %low = shl.wrap %x, %n62
+  %high = shr %x, %n2
+  %g, %t, %r = call @wide_divide_long(%low, %high, %by) -> (u64, u64, u64)
+  %sl, %sh = call @wide_multiply(%x, %x) -> (u64, u64)
+  %al = shl.wrap %sl, %n62
+  %am = shl.wrap %sh, %n62
+  %ao = shr %sl, %n2
+  %am.1 = or %am, %ao
+  %ah = shr %sh, %n2
+  %q = loop bound 8 carry(%k: u64 = %g) -> (u64) {
+    %two = shl.wrap %k, %n1
+    %odd = or %two, %n1
+    %pl, %ph = call @wide_multiply(%odd, %odd) -> (u64, u64)
+    %w0, %w1 = call @wide_multiply(%pl, %nl) -> (u64, u64)
+    %y0, %y1 = call @wide_multiply(%pl, %nh) -> (u64, u64)
+    %z0, %z1 = call @wide_multiply(%ph, %nl) -> (u64, u64)
+    %v0, %v1 = call @wide_multiply(%ph, %nh) -> (u64, u64)
+    %s = add.wrap %w1, %y0
+    %c = lt %s, %y0
+    %s.1 = add.wrap %s, %z0
+    %d = lt %s.1, %z0
+    %c.1 = select %c, %n1, %n0
+    %d.1 = select %d, %n1, %n0
+    %u = add.wrap %y1, %c.1
+    %u.1 = add.wrap %u, %d.1
+    %b = lt %u.1, %y1
+    %u.2 = add.wrap %u.1, %z1
+    %b.1 = lt %u.2, %z1
+    %u.3 = add.wrap %u.2, %v0
+    %b.2 = lt %u.3, %v0
+    %e = select %b, %n1, %n0
+    %e.1 = select %b.1, %n1, %n0
+    %e.2 = select %b.2, %n1, %n0
+    %o = add.wrap %v1, %e
+    %o.1 = add.wrap %o, %e.1
+    %o.2 = add.wrap %o.1, %e.2
+    %top = gt %ah, %o.2
+    %top_same = eq %ah, %o.2
+    %mid = gt %am.1, %u.3
+    %mid_same = eq %am.1, %u.3
+    %end = gt %al, %s.1
+    %f.2 = and %mid_same, %end
+    %f.3 = or %mid, %f.2
+    %f.4 = and %top_same, %f.3
+    %more = or %top, %f.4
+    %one = select %more, %n1, %n0
+    %k.1 = add.wrap %k, %one
+    next %k.1 while %more
+  }
+  return %q
+}
+
+# The direction of a vector of up to four lanes, each rounded to the nearest step of 2^-62. Nothing points nowhere.
+fn @wide_direction4(%a: u64, %b: u64, %c: u64, %d: u64) -> (u64, u64, u64, u64) effect pure {
+  %n1 = const u64 1
+  %n0 = const u64 0
+  %n16140901064495857664 = const u64 16140901064495857664
+  %n32 = const u64 32
+  %n62 = const u64 62
+  %n63 = const u64 63
+  %al, %ah = call @wide_multiply_signed(%a, %a) -> (u64, u64)
+  %bl, %bh = call @wide_multiply_signed(%b, %b) -> (u64, u64)
+  %cl, %ch = call @wide_multiply_signed(%c, %c) -> (u64, u64)
+  %dl, %dh = call @wide_multiply_signed(%d, %d) -> (u64, u64)
+  %l = add.wrap %al, %bl
+  %i = lt %l, %bl
+  %l.1 = add.wrap %l, %cl
+  %j = lt %l.1, %cl
+  %l.2 = add.wrap %l.1, %dl
+  %k = lt %l.2, %dl
+  %i.1 = select %i, %n1, %n0
+  %j.1 = select %j, %n1, %n0
+  %k.1 = select %k, %n1, %n0
+  %h = add.wrap %ah, %bh
+  %h.1 = add.wrap %h, %ch
+  %h.2 = add.wrap %h.1, %i.1
+  %h.3 = add.wrap %h.2, %j.1
+  %h.4 = add.wrap %h.3, %k.1
+  %h.5 = add.wrap %h.4, %dh
+  %over = lt %h.5, %dh
+  %any = or %l.2, %h.5
+  %none = eq %any, %n0
+  %w, %x, %y, %z = if %over -> (u64, u64, u64, u64) {
+    yield %n16140901064495857664, %n16140901064495857664, %n16140901064495857664, %n16140901064495857664
+  } else {
+    %e, %f, %g, %m = if %none -> (u64, u64, u64, u64) {
+      yield %n0, %n0, %n0, %n0
+    } else {
+      %is_low = eq %h.5, %n0
+      %top = select %is_low, %l.2, %h.5
+      %below = select %is_low, %n0, %l.2
+      %base = select %is_low, %n32, %n0
+      %n = lzcnt %top
+      %n.1 = and %n, %n62
+      %back = sub.wrap %n63, %n.1
+      %half = shr %below, %n1
+      %back.at1 = prove %back, 0, 63
+      %more = shr %half, %back.at1
+      %n.1.at2 = prove %n.1, 0, 63
+      %nh = shl.wrap %top, %n.1.at2
+      %nh.1 = or %nh, %more
+      %n.1.at3 = prove %n.1, 0, 63
+      %nl = shl.wrap %below, %n.1.at3
+      %by = shr %n.1, %n1
+      %by.1 = add.wrap %by, %base
+      %root, %r, %o = call @wide_root_long(%nl, %nh.1) -> (u64, u64, u64)
+      %a.1 = call @wide_direction_part(%a, %by.1, %nl, %nh.1, %root) -> (u64)
+      %b.1 = call @wide_direction_part(%b, %by.1, %nl, %nh.1, %root) -> (u64)
+      %c.1 = call @wide_direction_part(%c, %by.1, %nl, %nh.1, %root) -> (u64)
+      %d.1 = call @wide_direction_part(%d, %by.1, %nl, %nh.1, %root) -> (u64)
+      yield %a.1, %b.1, %c.1, %d.1
+    }
+    yield %e, %f, %g, %m
+  }
+  return %w, %x, %y, %z
+}
+
+# One lane with its sign, which is moved up by [by] bits first.
+fn @wide_direction_part(%a: u64, %by: u64, %nl: u64, %nh: u64, %root: u64) -> (u64) effect pure {
+  %i64.63 = const i64 63
+  %n0 = const u64 0
+  %n63 = const u64 63
+  %s = wrap i64, %a
+  %t = shr %s, %i64.63
+  %m = wrap u64, %t
+  %x = xor %a, %m
+  %x.1 = sub.wrap %x, %m
+  %zero = eq %x.1, %n0
+  %result = if %zero -> (u64) {
+    yield %n0
+  } else {
+    %by.1 = and %by, %n63
+    %by.1.at1 = prove %by.1, 0, 63
+    %x.2 = shl.wrap %x.1, %by.1.at1
+    %q = call @wide_direction_lane(%x.2, %nl, %nh, %root) -> (u64)
+    %q.1 = xor %q, %m
+    %q.2 = sub.wrap %q.1, %m
+    yield %q.2
+  }
+  return %result
+}
+
+fn @wide_direction3(%a: u64, %b: u64, %c: u64) -> (u64, u64, u64) effect pure {
+  %n0 = const u64 0
+  %x, %y, %z, %w = call @wide_direction4(%a, %b, %c, %n0) -> (u64, u64, u64, u64)
+  return %x, %y, %z
+}
+
+fn @wide_direction2(%a: u64, %b: u64) -> (u64, u64) effect pure {
+  %n0 = const u64 0
+  %x, %y, %z, %w = call @wide_direction4(%a, %b, %n0, %n0) -> (u64, u64, u64, u64)
+  return %x, %y
+}
+
+"""
+
+const begins: [u8] = "fn @"
+const ends: [u8] = "\n}\n"
+
+/// The module, in memory of [room], that has the one function [name] of these or of [Esp32Routines], or nothing where
+/// there is none. A blank in the name is a `_` here.
+export positional fn text_of(room: &Supplies.Supply, name: [u8]) -> [u8] {
+  let own = room.copy(name)
+  for k in 0..length(own) { if own[k] == ' ' { own[k] = '_' } }
+  let first = room.joined([begins, own, "("])
+  for texts in stack([all, Esp32Routines.all]) {
+    let from = Texts.find(text = texts, part = first) else { continue }
+    let behind = texts[from..]
+    let end = Texts.find(text = behind, part = ends) else { continue }
+    return room.joined(["module m\n\n", behind[0..end], ends])
+  }
+  return ""
+}
+
+/// All of them as one module, in memory of [room].
+export positional fn whole(room: &Supplies.Supply) -> [u8] {
+  return room.joined(["module m\n\n", all, Esp32Routines.all])
+}

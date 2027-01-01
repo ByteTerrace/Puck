@@ -179,6 +179,7 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, row: u32, made: &Linke
     constants = constants.used(),
     told = l.room.copy(made.told),
     line = max(made.line, 1),
+    lead = made.lead,
     frame = made.frame,
     body = made.body,
     differs = made.differs,
@@ -288,6 +289,7 @@ positional fn piece(
     made.told = []
     made.constants = []
     made.line = 0
+    made.lead = 0
     made.body = 0
   }
   if row != 0 { wrap(l.made += 1) }
@@ -744,7 +746,8 @@ positional fn lay_out(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program,
       var moved = x
       wrap(moved.at += offset)
       wrap(moved.next += offset)
-      if x.sort != .function {
+      // A number that is an address waits until the file says where the code lies.
+      if x.sort != .function or Targets.is_absolute(x.kind) {
         l.room.push(&to.fixups, moved)
         if x.sort == .import and Texts.starts_with(text = Pir.text(of = &m, symbol = x.symbol), front = "split ") {
           to.splits = true
@@ -782,7 +785,9 @@ positional fn lay_out(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program,
       told.write("room puckc bug linking a missing function. Report with a minimal program")
       return false
     }
-    let offset = p.offsets[place - 1] else { return false }
+    let called = p.order[place - 1] else { return false }
+    let code_at = p.offsets[place - 1] else { return false }
+    let offset = sat(code_at + called.lead)
     let own = &to.text.used()[x.at..u64(x.at) + 4] else { return false }
     let at = u64(x.next)
     if Targets.aim(x.kind, own, i64(offset) + x.past - i64(x.next), at) { continue }

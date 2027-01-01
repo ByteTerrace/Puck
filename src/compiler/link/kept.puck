@@ -100,6 +100,7 @@ positional fn pass(p: &Pens.Pen, it: &Linked.Fresh) {
     Emitted.Told(at = at, mark = mark, number = p.long(one.number))
   })
   it.line = p.word(it.line)
+  it.lead = p.word(it.lead)
   it.frame = p.long(it.frame)
   it.body = p.word(it.body)
   it.differs = p.flag(it.differs)
