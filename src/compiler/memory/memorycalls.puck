@@ -817,3 +817,79 @@ example {
   t.s.faults.count == 0
   not MemoryStates.use(&t.s, view)
 }
+
+// Only a different mark should reopen a settled point. Once it is lost, no
+// later arrival can make that mark certain again.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let q = stack(Walk)
+  q.room.open(&t.room.source)
+  let key = Key(entry = Entry(), at = 0)
+  let marks = stack([u32?; most_marks])
+  marks[0] = MemoryStates.mark(&t.w, &t.s, desk)
+  marks[0] != none
+  reach(&q, key, &t.s, marks)
+  let at = q.todo.pop() else { return false }
+  let p = &q.points.used()[at] else { return false }
+  p.queued = false
+  reach(&q, key, &t.s, marks)
+  q.todo.count == 0
+  marks[0] = none
+  reach(&q, key, &t.s, marks)
+  q.todo.pop() == at
+  let joined = q.points.get(at) else { return false }
+  (joined.marks[0] else none) == none
+  register(&q.room, &q.waiting, key.entry, at)
+  register(&q.room, &q.waiting, key.entry, at)
+  let waits = q.waiting.get(key.entry) else { return false }
+  waits.count == 1 and not q.room.short
+}
+
+// Different stale places survive a nonreturning path. A repeated use adds no second fault.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view, kept]), holders = stack([desk])))
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .copies, place = 1),
+    Step(does = .resets),
+    Step(does = .uses),
+    Step(does = .uses),
+    Step(does = .uses, place = 1),
+    Step(does = .passes, jumps = 6)
+  ]
+  not apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 2 and t.s.has(.over) and not t.s.has(.unfinished)
+}
+
+// The caller's mark is not the mark that its block makes in the same slot.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let inner: [Step] = [Step(does = .marks, mark = 0)]
+  call.blocks[0] = inner
+  let run: [Step] = [
+    Step(does = .marks, mark = 0),
+    Step(does = .takes),
+    Step(does = .runs),
+    Step(does = .resets, mark = 0)
+  ]
+  apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 0 and not MemoryStates.use(&t.s, view)
+}
+
+// The last legal length is a graph. A block beyond the handed ones is not a return.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let call = stack(Handed(places = [], holders = []))
+  let full = stack([Step; most_steps])
+  full[0] = Step(does = .passes, jumps = most_steps)
+  apply(&t.w, &t.s, full, &call)
+  t.s.faults.count == 0
+  let bad: [Step] = [Step(does = .runs, block = most_blocks)]
+  not apply(&t.w, &t.s, bad, &call) and t.s.has(.unfinished)
+}

@@ -1609,3 +1609,28 @@ example {
   leave(&w, &whole_one, buffer)
   not use(&whole_one, row) and not use(&whole_one, other_row)
 }
+
+// A returned value with one local and one outer source escapes only on the
+// local side of the choice. An absent activation cannot justify a return.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  not give(&w, &s, a, arena)
+  let _ = opened(&w, &s, arena, none, none)
+  let _ = opened(&w, &s, other_arena, none, none)
+  took(&w, &s, arena, b)
+  took(&w, &s, other_arena, a)
+  let inside = stack(State)
+  begin(&inside, &room.source)
+  fork(&s, &inside)
+  copy(&inside, a, b)
+  join_as(&s, &inside, 1)
+  assume(&s, 1, false)
+  give(&w, &s, a, arena) and s.faults.count == 0
+  assume(&s, 1, true)
+  give(&w, &s, a, arena) and s.has(.escaped)
+}
