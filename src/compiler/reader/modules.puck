@@ -191,7 +191,10 @@ export struct Function {
   symbol: u32 = 0
   version: u32 = 0
   code: Core.Code = Core.Code()
-  keeps: Spans.Span = Spans.Span()  /// What it does with the memory that it is handed, in [Module.kept].
+  keeps: Spans.Span = Spans.Span()  /// What it does with memory, in the order of [sentences].
+  /// The module number holding [Function.keeps] for an import, or [nowhere] here. An interface can supply the
+  /// declaration even when the call goes to a different [Function.home].
+  keeps_from: u32 = nowhere
   stage: Pir.Stage = .none  /// Of one of the role [Role.pass] which stage of a shader it is,
   of_pass: u32 = nowhere    /// and of which of [Module.passes].
   /// Of a `begin` the name of an input with another module's state that it reads, or 0.
@@ -409,6 +412,56 @@ export struct Test {
 /// What a function does with memory that it is handed.
 export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) below: u64x2 = u64x2(0) }
 
+/// One function's sentences in order. During a walk the rows stand together. Once the module is read, equal rows share
+/// a place in the table, with one number for each occurrence.
+export struct Sentences { table: [Kept] = [] order: [u32] = [] count: u32 = 0 }
+
+/// The rows of a walk that are still together.
+export positional fn direct(rows: [Kept]) -> Sentences {
+  let count: u32 = length(rows) else { fault("too many memory summary rows") }
+  return Sentences(table = rows, count = count)
+}
+
+/// What a function of [m] says, in the same order as the walk.
+export positional fn sentences(m: &Module, span: Spans.Span) -> Sentences {
+  if span.count == 0 { return Sentences() }
+  let table = m.kept.used()
+  if length(m.sentence_order) == 0 {
+    let rows = span.view(table) else { fault("missing rows of a memory summary") }
+    return direct(rows)
+  }
+  let order = span.view(m.sentence_order) else { fault("missing memory summary") }
+  return Sentences(table = table, order = order, count = span.count)
+}
+
+/// The rows of the declaration as imported, also where a provider supplies its code. A function can be imported along
+/// with its versions, so the span stays relative to its original module.
+export positional fn declared_rows(m: &Module, others: &[Shown], f: Function) -> Sentences {
+  if f.keeps.count == 0 { return Sentences() }
+  if f.keeps_from == nowhere { return sentences(&m, f.keeps) }
+  let home = &others[f.keeps_from].module[0] else { fault("missing module of a memory summary") }
+  return sentences(&home, f.keeps)
+}
+
+example {
+  let m = stack(Module)
+  let home = stack([Module; 1])
+  home[0].kept = Lists.List(memory = stack([Kept(words = u64x4(3)), Kept(words = u64x4(4))]), count = 2)
+  home[0].sentence_order = stack([1u32, 0, 1])
+  let others = stack([Shown(name = 1, module = &home)])
+  let f = Function(home = 2, marks = .imported, keeps = Spans.Span(at = 1, count = 2), keeps_from = 0)
+  let rows = declared_rows(&m, &others, f)
+  rows.count == 2 and sentence(rows, 0).words.x == 3 and sentence(rows, 1).words.x == 4
+}
+
+/// The row at [n]. The numbers are made from the table itself, never taken from a cache.
+export positional fn sentence(rows: Sentences, n: u32) -> Kept {
+  var at = n
+  if length(rows.order) != 0 { at = rows.order[n] else { fault("missing memory summary number") } }
+  let one = rows.table[at] else { fault("missing memory summary row") }
+  return one
+}
+
 /// Another module that this one names.
 export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere at: u32 = nowhere }
 
@@ -443,6 +496,9 @@ export struct Module {
   tests: Lists.List(Test)
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
+  /// The row numbers in function order once the summaries have been shared. While they grow, each span is in
+  /// [Module.kept] itself. The short report left by the reader also uses rows directly.
+  sentence_order: [u32] = []
   core: Core.Rows
   asked: Lists.List(Asked)  /// What the code of constants asks: who reads proves it.
   /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in

@@ -215,6 +215,15 @@ export struct Lent { step: u32 = 0 said: Summaries.Said = Summaries.Said() }
 /// What a function says to one call that hands one place to two of its parameters, by a hash of which these are.
 export struct Joined { at: u32 = 0 key: u64 = 0 rows: [Modules.Kept] = [] faulty: u32 = nowhere }
 
+// Place and set numbers last for the walk. Only the way to a place can be remembered this way, never what lies there.
+export struct Reached { path: u128 = 0 places: u32 = 0 is_new: bool = false there: u32 = 0 }
+
+const reached_bits: u32 = 8
+
+const reached_slots: u32 = 1 << reached_bits
+
+const large_call: u32 = 64
+
 /// What is known of one function.
 export struct Lifetimes {
   body: Core.Body
@@ -240,6 +249,7 @@ export struct Lifetimes {
   next_of: &[u32] = []
   open: u32 = 0
   made_at: &[u32] = []    /// Of each step one more than the reference that it makes, or 0.
+  reached: &[Reached] = []
   g: Grounds.Grounds      /// The places,
   sets: SetPools.Pool     /// the sets of them,
   maps: SharedMaps.Nodes  /// and what lies in them.
@@ -394,9 +404,16 @@ positional fn inside(l: &Lifetimes, set: u32) -> u32 { return SetPools.without(&
 // Room for [count] numbers on the desk, all 0. Returns where they begin.
 positional fn frame(l: &Lifetimes, count: u32) -> u32 {
   let at = l.desk.count
-  l.room.reserve(&l.desk, u64(at) + count)
-  for _ in 0..count { l.room.push(&l.desk, 0) }
+  l.room.extend_zeroed(&l.desk, u64(at) + count)
   return at
+}
+
+example {
+  let l = stack(Lifetimes)
+  l.desk = Lists.List(memory = stack([4u32, 5, 6]), count = 1)
+  frame(&l, 0) == 1
+  frame(&l, 2) == 1
+  l.desk.used() == stack([4u32, 0, 0])
 }
 
 // The set of the numbers on the desk from [at] on, which leave it.
@@ -421,13 +438,43 @@ positional fn within(l: &Lifetimes, base: u32, path: u128) -> u32 { return Groun
 // The places [of] with the way [path] behind each.
 positional fn behind(l: &Lifetimes, of: u32, path: u128, is_new: bool) -> u32 {
   if path == 0 or of == empty { return of }
+  let slot = u32(hashed(path, of) >> (64 - reached_bits))
+  if let had = l.reached[slot] {
+    if had.path == path and had.places == of and had.is_new == is_new { return had.there }
+  }
   let at = l.desk.count
+  var there = empty
   for n in 0..size(&l, of) {
     var k = member(&l, of, n)
     for step in 0..Abodes.steps(path) { k = Grounds.stepped(&l.g, k, Abodes.step(path, step), is_new or step > 0) }
-    l.room.push(&l.desk, k)
+    if SetPools.is_single(of) { there = SetPools.one(k) } else { l.room.push(&l.desk, k) }
   }
-  return gathered(&l, at)
+  if not SetPools.is_single(of) { there = gathered(&l, at) }
+  if let to = &l.reached[slot] { to = Reached(path = path, places = of, is_new = is_new, there = there) }
+  return there
+}
+
+example {
+  let l = stack(Lifetimes)
+  l.reached = stack([Reached; reached_slots])
+  l.g.all = Lists.List(memory = stack([Abodes.Abode; 8]), count = 1)
+  l.g.index.slots = stack([u64; 16])
+  l.g.shapes = Lists.List(memory = stack([Grounds.Shape; 8]))
+  l.g.shape_index.slots = stack([u64; 16])
+  let root = memory(&l, Abodes.Abode(kind = .local))
+  let first = SetPools.one(within(&l, root, Abodes.numbered))
+  let next = u128(Abodes.numbered + 1)
+  let moved = behind(&l, first, next, false)
+  let slot = u32(hashed(next, first) >> (64 - reached_bits))
+  (l.reached[slot] else Reached()).there == moved
+  moved == SetPools.one(within(&l, root, next))
+  behind(&l, first, next, false) == moved
+  let nested = behind(&l, first, next, true)
+  nested != moved
+  nested == SetPools.one(within(&l, root, Abodes.pushed(Abodes.numbered, Abodes.numbered + 1)))
+  behind(&l, first, next, false) == moved
+  behind(&l, empty, next, true) == empty
+  behind(&l, first, 0, true) == first
 }
 
 // The step for the element with the number that the value [v] is.
@@ -571,6 +618,8 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
 
 // The memory that the places [set] lie in.
 positional fn bases_of(l: &Lifetimes, set: u32) -> u32 {
+  if set == empty { return empty }
+  if SetPools.is_single(set) { return SetPools.one(abode(&l, member(&l, set, 0)).base) }
   let from = l.desk.count
   for n in 0..size(&l, set) { l.room.push(&l.desk, abode(&l, member(&l, set, n)).base) }
   return gathered(&l, from)
@@ -986,7 +1035,8 @@ positional fn in_place(l: &Lifetimes, set: u32, those: u32, to: u32) -> u32 {
 // Gives what a call before this one took, and this one ended, a name of its own. [find_sites] gives the same memory for
 // what this one takes in its place, so that both would be one, and good again for whoever still shows the old one.
 // [was] is what was over before the call. On the desk stand [count] sets from each of [from] on that name it too.
-positional fn outdate(l: &Lifetimes, was: u32, from: [u32], count: u32) {
+// The two sets of [pending] belong to the whole call.
+positional fn outdate(l: &Lifetimes, was: u32, from: [u32], count: u32, pending: &PutOff) {
   let those = SetPools.without(&l.sets, l.now.dead, was)
   let to = l.desk.count
   var made = empty
@@ -1017,6 +1067,8 @@ positional fn outdate(l: &Lifetimes, was: u32, from: [u32], count: u32) {
       if at == nowhere { continue }
       for n in 0..count { note(&l, at + n, in_place(&l, noted(&l, at + n), made, to)) }
     }
+    pending.dead = in_place(&l, pending.dead, made, to)
+    pending.by_moves = in_place(&l, pending.by_moves, made, to)
   }
   l.desk.truncate(to)
 }
@@ -2364,14 +2416,18 @@ positional fn conclude(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
   if l.gives.is_reached and l.fails.is_reached {
     beside(&l, &types, &facts, &l.gives)
     beside(&l, &types, &facts, &l.fails)
-    let _ = lying(&l, &l.gives, Summaries.only)
-    let half = l.said.count
-    let _ = lying(&l, &l.fails, Summaries.only | Summaries.failing)
-    // Where either says the same as the whole it need not be said.
-    if not marks_ends(&l) and is_said_again(&l, before, half) and is_said_again(&l, half, l.said.count) {
-      unsay(&l, before)
-    } else {
-      say(&l, .splits, Summaries.Entry(), Summaries.Entry())
+    // After beside, lying reads just the holds of each state. With the very same map it would repeat the
+    // common writes, omitting the result. Ends can still distinguish the two ways.
+    if l.gives.holds != l.leaving.holds or l.fails.holds != l.leaving.holds or l.gives.ended != l.fails.ended {
+      let _ = lying(&l, &l.gives, Summaries.only)
+      let half = l.said.count
+      let _ = lying(&l, &l.fails, Summaries.only | Summaries.failing)
+      // Where either says the same as the whole it need not be said.
+      if not marks_ends(&l) and is_said_again(&l, before, half) and is_said_again(&l, half, l.said.count) {
+        unsay(&l, before)
+      } else {
+        say(&l, .splits, Summaries.Entry(), Summaries.Entry())
+      }
     }
   }
   took = both(&l, took, say_sides(&l, &types, &facts))
@@ -2385,8 +2441,8 @@ positional fn conclude(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
 }
 
 // Whether [row] says what lies somewhere while a block runs, or what one is handed.
-positional fn is_of_runs(row: Modules.Kept) -> bool {
-  let verb = Summaries.verb(Summaries.said(row).what)
+positional fn is_of_runs(row: Summaries.Said) -> bool {
+  let verb = Summaries.verb(row.what)
   return verb == u32(Summaries.Verb.later) or verb == u32(Summaries.Verb.gives)
 }
 
@@ -2777,7 +2833,7 @@ positional fn while_it_runs(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   meanwhile: u32,
   begins: &State,
   facts: &Summaries.Shapes,
@@ -2787,13 +2843,17 @@ positional fn while_it_runs(
   lingers: &Lists.List(u32),
   ahead: &Ahead,
 ) {
-  let count = u32(min(length(all), greatest(u32)))
-  if not any(for row in all { Summaries.verb(Summaries.said(row).what) == u32(Summaries.Verb.later) }) { return }
+  let count = all.count
+  if not any(for row in 0..all.count {
+    Summaries.verb(Summaries.said(all, row).what) == u32(Summaries.Verb.later)
+  }) {
+    return
+  }
   // All is found before anything is written.
   let sets = frame(&l, count)
   let places = frame(&l, count)
   for k in 0..count {
-    let one = Summaries.said(all[k])
+    let one = Summaries.said(all, k)
     if Summaries.verb(one.what) != u32(Summaries.Verb.later) or Summaries.is_own_put(one) { continue }
     let there = showing(&l, &types, meant(&l, &types, &m, f, at, step, one.what, 0))
     note(&l, places + k, there)
@@ -2819,7 +2879,7 @@ positional fn while_it_runs(
   }
   let parts = stack(Lists.List(Meanwhile))
   for k in 0..count {
-    let one = Summaries.said(all[k])
+    let one = Summaries.said(all, k)
     if Summaries.verb(one.what) != u32(Summaries.Verb.later) or Summaries.is_own_put(one) { continue }
     part_out(&l, &types, &m, f, at, step, one, noted(&l, places + k), noted(&l, sets + k), &begins, &parts)
   }
@@ -3053,15 +3113,8 @@ positional fn is_side_all(l: &Lifetimes, from: u32, end: u32, at: u32, until: u3
   if sat(until - at) != count { return false }
   for k in at..until {
     let one = l.said.get(k) else { return false }
-    let is_there = any(for had in all {
-      had.what.outer == one.what.outer
-          and had.what.below == one.what.below
-          and had.by.below == one.by.below
-          and had.what.rest == one.what.rest
-          and had.by.outer == one.by.outer
-          and had.by.rest == one.by.rest & ~Summaries.side
-    })
-    if not is_there { return false }
+    let put = Summaries.Said(what = one.what, by = Summaries.but(one.by, one.by.rest & ~Summaries.side))
+    if not has_put(&l, from, end, put) { return false }
   }
   return true
 }
@@ -3098,12 +3151,22 @@ positional fn beside(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shape
   l.desk.truncate(from)
 }
 
+// The index also holds the alternatives being compared. Only a whole row in the earlier range counts.
+positional fn has_put(l: &Lifetimes, from: u32, end: u32, put: Summaries.Said) -> bool {
+  let rows = l.said.used()
+  return Indexes.find(
+    of = &l.said_index,
+    hash = (seed) { hashed_row(put, seed) },
+    same = (n) { n >= from and n < end and (rows[n] else Summaries.Said()) == put },
+  ) != none
+}
+
 // Whether the sentences from [from] to [end] say no more than those of what holds in all cases, and no less.
 positional fn is_said_again(l: &Lifetimes, from: u32, end: u32) -> bool {
   let mask = ~(Summaries.only | Summaries.failing)
   var count: u32 = 0
   for k in 0..from {
-    let one = l.said.get(k) else { break }
+    let one = l.said.get(k) else { return false }
     if Summaries.verb(one.what) == u32(Summaries.Verb.puts)
         and one.what.rest & Summaries.only == 0
         and one.what.rest & Summaries.result == 0 {
@@ -3111,20 +3174,34 @@ positional fn is_said_again(l: &Lifetimes, from: u32, end: u32) -> bool {
     }
   }
   if sat(end - from) != count { return false }
-  let all: [Summaries.Said] = l.said.used()[0..from] else []
   for k in from..end {
     let one = l.said.get(k) else { return false }
-    let is_there = any(for had in all {
-      had.what.outer == one.what.outer
-          and had.what.below == one.what.below
-          and had.by.below == one.by.below
-          and had.what.rest == one.what.rest & mask
-          and had.by.outer == one.by.outer
-          and had.by.rest == one.by.rest
-    })
-    if not is_there { return false }
+    let put = Summaries.Said(what = Summaries.but(one.what, one.what.rest & mask), by = one.by)
+    if not has_put(&l, 0, from, put) { return false }
   }
   return true
+}
+
+example {
+  let l = stack(Lifetimes)
+  l.said = Lists.List(memory = stack([Summaries.Said; 5]))
+  l.said_index.slots = stack([u64; 16])
+  let what = Summaries.Entry(outer = 1, rest = Summaries.sure)
+  let by = Summaries.Entry(outer = 2, rest = Summaries.present)
+  let yes = Summaries.but(what, what.rest | Summaries.only)
+  let no = Summaries.but(yes, yes.rest | Summaries.failing)
+  say(&l, .puts, what, by)
+  say(&l, .puts, yes, by)
+  say(&l, .puts, no, by)
+  is_said_again(&l, 1, 2)
+  is_said_again(&l, 2, 3)
+  not is_said_again(&l, 1, 1)
+  say(&l, .puts, no, Summaries.Entry(outer = 2, rest = Summaries.present, below = 1))
+  not is_said_again(&l, 3, 4)
+  l.side = Summaries.side_of(true)
+  say(&l, .puts, what, by)
+  is_side_all(&l, 0, 1, 4, 5)
+  not has_put(&l, 1, 5, l.said.get(0) else Summaries.Said())
 }
 
 // Says what lies where in [s], with [which] beside it. Returns the memory in that that the function took.
@@ -3958,6 +4035,7 @@ positional fn numbered(
   step: Core.Step,
   path: u128,
 ) -> u128 {
+  if path < Abodes.by_param { return path }
   var made: u128 = 0
   for k in 0..Abodes.steps(path) {
     var one = Abodes.step(path, k)
@@ -4102,16 +4180,16 @@ positional fn find_sites(
   f: Modules.Function,
   at: u32,
   step: Core.Step,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   dead: u32,
+  count: u32,
 ) {
   l.serial = sat(l.serial + 1)
   l.has_sites = 0
-  let count = u32(count(for row in all where Summaries.verb(Summaries.said(row).what) == u32(Summaries.Verb.takes)))
   if count == 0 { return }
   if length(l.sites) < u64(count) * 3 { l.sites = l.room.zeros(max(u64(first_sites), u64(count) * 4)) }
-  for row in all {
-    let one = Summaries.said(row)
+  for row in 0..all.count {
+    let one = Summaries.said(all, row)
     if Summaries.verb(one.what) != u32(Summaries.Verb.takes) { continue }
     let number = Summaries.inner(one.what) & Summaries.most_sites
     if slot_of_site(&l, number) == none { put_site(&l, Site(serial = l.serial, number = number)) }
@@ -4140,8 +4218,8 @@ positional fn find_sites(
   let holders: &[u32] = l.room.zeros(length(l.sites))
   for round in 0..most_nested {
     var is_open = false
-    for row in all {
-      let one = Summaries.said(row)
+    for row in 0..all.count {
+      let one = Summaries.said(all, row)
       let verb = Summaries.verb(one.what)
       if verb != u32(Summaries.Verb.puts) or one.by.rest & Summaries.outside == 0 { continue }
       if one.by.rest & 0xF != Summaries.site or one.by.rest & Summaries.side != 0 { continue }
@@ -4228,10 +4306,10 @@ positional fn grows(
   f: Modules.Function,
   at: u32,
   step: Core.Step,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
 ) {
-  for row in all {
-    let one = Summaries.said(row)
+  for row in 0..all.count {
+    let one = Summaries.said(all, row)
     if Summaries.verb(one.what) != u32(Summaries.Verb.grows) { continue }
     let own = site_at(&l, one.what)
     if own == outer { continue }
@@ -4294,7 +4372,7 @@ positional fn stays_matching(
   l: &Lifetimes,
   types: &Types.Table,
   facts: &Summaries.Shapes,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   target: Summaries.Entry,
   depth: u32,
   ended: Ended,
@@ -4303,8 +4381,8 @@ positional fn stays_matching(
   var unmatched_dead = empty
   var unmatched_spent = empty
   var matched_spent = empty
-  for e in 0..min(ended.count, u32(length(all))) {
-    let s = Summaries.said(all[e])
+  for e in 0..min(ended.count, all.count) {
+    let s = Summaries.said(all, e)
     let v = Summaries.verb(s.what)
     if v != u32(Summaries.Verb.ends) and v != u32(Summaries.Verb.moves) { continue }
     let spent = noted(&l, ended.spent + e)
@@ -4370,7 +4448,7 @@ positional fn still_there(
   l: &Lifetimes,
   types: &Types.Table,
   facts: &Summaries.Shapes,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   one: Summaries.Said,
   ended: Ended,
   ahead: u32,
@@ -4387,12 +4465,12 @@ positional fn still_there(
 
 // Whether the sentence [one] of a callee, that an element by the number of a parameter keeps what it had, says nothing
 // to an unsafe call: that answers for the number, so what the callee puts there it does put.
-positional fn is_answered(step: Core.Step, all: [Modules.Kept], one: Summaries.Said, which: u64, side: u64) -> bool {
+positional fn is_answered(step: Core.Step, all: Modules.Sentences, one: Summaries.Said, which: u64, side: u64) -> bool {
   if step.flags & .answered == .none or not Summaries.is_kept(one) { return false }
   let way = if one.what.rest & Summaries.shown != 0 then u128(Summaries.inner(one.what)) else one.what.outer
   let last = Abodes.last(way)
   if last < Abodes.by_param or last >= Abodes.held { return false }
-  return any(for row in all { is_new_at(Summaries.said(row), one.what, which, side) })
+  return any(for row in 0..all.count { is_new_at(Summaries.said(all, row), one.what, which, side) })
 }
 
 // Whether [one] puts something at the place [what] that did not lie there before.
@@ -4413,7 +4491,7 @@ positional fn puts(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   which: u64,
   side: u64,
   ended: Ended,
@@ -4421,7 +4499,7 @@ positional fn puts(
   lies: &Summaries.Shapes,
   at_call: &State,
 ) {
-  let count = u32(min(length(all), greatest(u32)))
+  let count = all.count
   let what = frame(&l, count)
   let times = frame(&l, count)
   // When what the function gives was looked up, and what of it lies at places of a caller of this one.
@@ -4438,7 +4516,7 @@ positional fn puts(
   // What is put is what lay there before the call; so all of that is found first. The way behind a value of an open
   // type is not known to the callee, so such a value is looked up once more for each member, as it was then.
   for k in 0..count {
-    let one = Summaries.said(all[k])
+    let one = Summaries.said(all, k)
     if not is_put(one, which, side) or Summaries.is_empty(one) or is_answered(step, all, one, which, side) { continue }
     look(&l, any_time, empty)
     let shows = meant_since(&l, &types, &m, f, at, step, one.by, 0, &was, false, &stack(Ahead))
@@ -4459,7 +4537,7 @@ positional fn puts(
   let type = value_of(&l, step.value).type
   if gives {
     for k in 0..count {
-      let one = Summaries.said(all[k])
+      let one = Summaries.said(all, k)
       if not is_put(one, which, side) or not is_given(one, true) { continue }
       let shown = shown_type(&types, Abodes.type_at(&types, type, one.what.outer))
       typed(&l, noted(&l, what + k), shown)
@@ -4469,14 +4547,16 @@ positional fn puts(
   for is_behind in 0..2 {
     var k: u32 = 0
     while k < count bound greatest(u32) {
-      let one = Summaries.said(all[k])
+      let one = Summaries.said(all, k)
       let first = k
       k = (k + 1)
       if not is_put(one, which, side) or one.what.rest & Summaries.result != 0 { continue }
       if is_deeper(one.what) != (is_behind == 1) { continue }
-      while k < count and is_of(Summaries.said(all[k]), one.what, which, side) bound greatest(u32) { k = (k + 1) }
+      while k < count and is_of(Summaries.said(all, k), one.what, which, side) bound greatest(u32) {
+        k = (k + 1)
+      }
       // Behind the blocks only what these give is new, and all else was put before they ran.
-      if not with_result and not any(for nth in first..k { is_given_by_block(Summaries.said(all[nth]).by) }) {
+      if not with_result and not any(for nth in first..k { is_given_by_block(Summaries.said(all, nth).by) }) {
         continue
       }
       put_group(
@@ -4502,7 +4582,7 @@ positional fn puts(
     // All sentences about the result are taken together, and so are those about each member of it.
     let from = l.desk.count
     for k in 0..count {
-      let one = Summaries.said(all[k])
+      let one = Summaries.said(all, k)
       if not is_put(one, which, side) or not is_given(one, true) { continue }
       let its = noted(&l, what + k)
       typed(&l, its, shown_type(&types, Abodes.type_at(&types, type, one.what.outer)))
@@ -4517,7 +4597,7 @@ positional fn puts(
       if Summaries.leads(&types, own.type) {
         var is_said = false
         for k in 0..count {
-          let one = Summaries.said(all[k])
+          let one = Summaries.said(all, k)
           if not is_put(one, which, side) or not is_given(one, true) { continue }
           if Abodes.along(way, one.what.outer) == .apart { continue }
           let more = Abodes.rest(way, Abodes.steps(one.what.outer))
@@ -4549,6 +4629,7 @@ positional fn is_by_address(
   is_place: bool,
 ) -> bool {
   if of.rest & Summaries.outside != 0 { return false }
+  if not is_place and of.rest & Summaries.shown == 0 { return false }
   let param = m.params.get((i64(f.params.at) + Summaries.param(of))) else Modules.Param()
   let row = types.row(param.type)
   let is_behind = row.is.form == .reference or row.is.form == .view
@@ -4655,7 +4736,7 @@ positional fn put_group(
   f: Modules.Function,
   at: u32,
   step: Core.Step,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   group: Group,
   ended: Ended,
   begins: &State,
@@ -4663,7 +4744,7 @@ positional fn put_group(
   at_call: &State,
   before: &State,
 ) {
-  let what = Summaries.said(all[group.first] else Modules.Kept()).what
+  let what = Summaries.said(all, group.first).what
   let flags = Summaries.sure | Summaries.only | Summaries.failing
   let of = Summaries.but(what, what.rest & ~flags)
   let raw_to = meant(&l, &types, &m, f, at, step, of, 0)
@@ -4676,7 +4757,7 @@ positional fn put_group(
   var is_all = false
   l.left_alone = empty
   for k in group.first..group.end {
-    let one = Summaries.said(all[k] else Modules.Kept())
+    let one = Summaries.said(all, k)
     let its = noted(&l, group.what + k)
     l.left_alone = both(&l, l.left_alone, only_left(&l, there, its))
     if Summaries.is_empty(one) { is_all = what.rest & Summaries.sure != 0 }
@@ -4710,7 +4791,7 @@ positional fn put_group(
     let type = Abodes.type_at(&types, base_of(&l, c).type, place.path)
     let count = parts_of(&types, type)
     for k in group.first..group.end {
-      if count != 0 and is_by_member(Summaries.said(all[k] else Modules.Kept()).by) { continue }
+      if count != 0 and is_by_member(Summaries.said(all, k).by) { continue }
       let its = noted(&l, group.what + k)
       if count == 0 { typed(&l, its, shown_type(&types, type)) }
       push_members(&l, its)
@@ -4723,7 +4804,7 @@ positional fn put_group(
       if not Summaries.leads(&types, atoms[n] else 0) { continue }
       let path = atom_path(&types, type, n)
       for k in group.first..group.end {
-        let one = Summaries.said(all[k] else Modules.Kept())
+        let one = Summaries.said(all, k)
         if noted(&l, group.what + k) == empty or not is_by_member(one.by) { continue }
         let holds = l.now.holds
         l.now.holds = begins.holds
@@ -4889,7 +4970,7 @@ positional fn end_all(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   places: u32,
   times: u32,
   ended: Ended,
@@ -4900,10 +4981,10 @@ positional fn end_all(
 ) {
   let puts_off = Summaries.puts_off(all)
   for k in 0..ended.count {
-    let one = Summaries.said(all[k] else Modules.Kept())
-    let verb = Summaries.verb(one.what)
     let there = noted(&l, places + k)
     if there == empty { continue }
+    let one = Summaries.said(all, k)
+    let verb = Summaries.verb(one.what)
     let is_put_off = puts_off and one.what.rest & Summaries.behind_runs != 0
     // What it gives back between two runs is given back before one of a block that is handed on.
     if verb == u32(Summaries.Verb.ends) and is_onward and not is_put_off {
@@ -4983,15 +5064,15 @@ positional fn gives_behind(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   held: u32,
   ways: u32,
 ) {
   if step.count == 0 or not Summaries.leads(&types, value_of(&l, step.value).type) { return }
   let type = value_of(&l, step.value).type
   let side = side_at(&l, &types, &m, f, step, all)
-  for k in 0..u32(min(length(all), greatest(u32))) {
-    let one = Summaries.said(all[k])
+  for k in 0..all.count {
+    let one = Summaries.said(all, k)
     if not is_given(one, false) or one.by.rest & Summaries.side != side { continue }
     let is_held = Summaries.inner(one.what) & Summaries.at_earlier != 0
     look(&l, if is_held then empty else any_time, empty)
@@ -5030,12 +5111,12 @@ positional fn reads_behind(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   places: u32,
   times: u32,
 ) {
-  for k in 0..u32(min(length(all), greatest(u32))) {
-    let one = Summaries.said(all[k])
+  for k in 0..all.count {
+    let one = Summaries.said(all, k)
     if Summaries.verb(one.what) != u32(Summaries.Verb.after) or is_by_address(&types, &m, f, one.what, false) {
       continue
     }
@@ -5083,7 +5164,7 @@ positional fn calls(
 ) {
   let f = m.functions.get(step.number) else { return }
   let all = rows_at(&l, &types, &m, others, at, step, f, &lies)
-  let count = u32(min(length(all), greatest(u32)))
+  let count = all.count
   expires(&l, &types, &m, at, step, f)
   // In a cycle of calls one whose code was not read yet does nothing so far: what it says comes with the next round.
   let is_unread = not Summaries.is_read(all) and f.code.regions.count == 0
@@ -5096,6 +5177,7 @@ positional fn calls(
   if is_unread { unknown(&l, &types, &m, at, step, f) }
   // What it reads of what it is handed is judged by what lies there now, and what it moves or gives back is what lay
   // there before it wrote anything: of each sentence the places that it speaks of.
+  if count >= large_call and length(l.reached) == 0 { l.reached = l.room.zeros(reached_slots) }
   let places = frame(&l, count)
   let times = frame(&l, count)
   if step.count > 0 { l.times[step.value] = any_time else { return } }
@@ -5110,9 +5192,19 @@ positional fn calls(
     l.given = SetPools.one(its)
     l.answer = nowhere
   }
+  var sites: u32 = 0
+  var has_later = false
+  var has_growth = false
+  var has_sides = false
+  var splits = false
   for k in 0..count {
-    let one = Summaries.said(all[k])
+    let one = Summaries.said(all, k)
     let verb = Summaries.verb(one.what)
+    if verb == u32(Summaries.Verb.takes) { wrap(sites += 1) }
+    if verb == u32(Summaries.Verb.later) { has_later = true }
+    if verb == u32(Summaries.Verb.grows) { has_growth = true }
+    if verb == u32(Summaries.Verb.sides) { has_sides = true }
+    if verb == u32(Summaries.Verb.splits) { splits = true }
     let is_end = verb == u32(Summaries.Verb.moves) or verb == u32(Summaries.Verb.ends)
     let is_read = verb == u32(Summaries.Verb.reads)
         or verb == u32(Summaries.Verb.late)
@@ -5137,13 +5229,15 @@ positional fn calls(
   }
   // What lies in the places that it writes only behind the last run of a block is what was there before the call.
   let while_run = if meanwhile != nowhere then meanwhile else frame(&l, count)
-  for k in 0..count {
-    let one = Summaries.said(all[k])
-    if Summaries.verb(one.what) != u32(Summaries.Verb.later) or one.by.rest & Summaries.outside != 0 { continue }
-    if Summaries.is_empty(one) or Summaries.is_own_put(one) { continue }
-    let its = meant(&l, &types, &m, f, at, step, one.by, 0)
-    note(&l, while_run + k, its)
-    see(&l, its)
+  if has_later {
+    for k in 0..count {
+      let one = Summaries.said(all, k)
+      if Summaries.verb(one.what) != u32(Summaries.Verb.later) or one.by.rest & Summaries.outside != 0 { continue }
+      if Summaries.is_empty(one) or Summaries.is_own_put(one) { continue }
+      let its = meant(&l, &types, &m, f, at, step, one.by, 0)
+      note(&l, while_run + k, its)
+      see(&l, its)
+    }
   }
   // What it took is from behind that.
   l.put_off = PutOff()
@@ -5157,8 +5251,8 @@ positional fn calls(
     // Where the call has a block of its own too, that can be the one that runs.
     if step.region == 0 and Summaries.runs_always(all) { l.now.has_run = true }
     // A block that is handed on is handed what this function has for that.
-    for one in all {
-      let row = Summaries.said(one)
+    for one in 0..all.count {
+      let row = Summaries.said(all, one)
       l.lends_at = if row.by.rest & Summaries.not_last != 0 then nowhere else at
       if Summaries.verb(row.what) == u32(Summaries.Verb.owns) {
         let from = with_named(&l, &types, meant(&l, &types, &m, f, at, step, row.what, 0))
@@ -5183,24 +5277,23 @@ positional fn calls(
     }
     l.lends_at = nowhere
   }
-  let put_off_dead = frame(&l, count)
-  note(&l, put_off_dead, l.put_off.dead)
-  let by_moves = frame(&l, count)
-  note(&l, by_moves, l.put_off.by_moves)
-  let named = stack([ended.dead, held, while_run, put_off_dead, by_moves])
-  outdate(&l, over_before, named, count)
+  let named = stack([ended.dead, held, while_run])
+  // Keep the same names across the two results without changing what each end_all puts off.
+  let pending = stack(PutOff)
+  pending = l.put_off
+  outdate(&l, over_before, named, count, &pending)
   // By its new name some of it can be what was over before.
-  l.put_off.dead = SetPools.without(&l.sets, noted(&l, put_off_dead), here.dead)
-  l.put_off.by_moves = noted(&l, by_moves)
-  find_sites(&l, &types, &m, f, at, step, all, over_before)
+  l.put_off.dead = SetPools.without(&l.sets, pending.dead, here.dead)
+  l.put_off.by_moves = pending.by_moves
+  find_sites(&l, &types, &m, f, at, step, all, over_before, sites)
   // What grew from what it was handed is said of what lay there before.
   takes(&l, &types, at)
-  grows(&l, &types, &m, f, at, step, all)
-  if any(for one in all { Summaries.verb(Summaries.said(one).what) == u32(Summaries.Verb.splits) }) {
+  if has_growth { grows(&l, &types, &m, f, at, step, all) }
+  if splits {
     let mask = Summaries.where_gives | Summaries.where_fails
     let ending = u32(Summaries.Verb.ends)
-    let is_by_result = any(for one in all {
-      Summaries.verb(Summaries.said(one).what) == ending and Summaries.said(one).what.rest & mask != 0
+    let is_by_result = any(for one in 0..all.count {
+      Summaries.verb(Summaries.said(all, one).what) == ending and Summaries.said(all, one).what.rest & mask != 0
     })
     let behind_it = stack(State)
     behind_it = l.now
@@ -5214,7 +5307,7 @@ positional fn calls(
         }
         let kind = if is_given then Summaries.where_gives else Summaries.where_fails
         end_all(&l, &types, &m, at, step, f, all, places, times, ended, before, kind, is_onward, &lies)
-        outdate(&l, over_before, named, count)
+        outdate(&l, over_before, named, count, &pending)
         takes(&l, &types, at)
       }
       let which = if is_given then Summaries.only else Summaries.only | Summaries.failing
@@ -5229,7 +5322,8 @@ positional fn calls(
     l.split_at = at
     l.split_from = sat(at + 1)
   }
-  puts(&l, &types, &m, at, step, f, all, 0, side_at(&l, &types, &m, f, step, all), ended, true, &lies, &here)
+  let side = if has_sides then side_at(&l, &types, &m, f, step, all) else 0
+  puts(&l, &types, &m, at, step, f, all, 0, side, ended, true, &lies, &here)
   if is_onward {
     if here.ran or Summaries.runs_again(all) { l.runs_again = true }
     // What it took can have been there before the last run.
@@ -5249,7 +5343,9 @@ positional fn calls(
     ran = l.now
     l.now.over_put = here.over_put
     l.now.ran = here.ran
-    let has_more = any(for one in all { Summaries.said(one).by.rest & Summaries.not_last != 0 and is_of_runs(one) })
+    let has_more = any(for one in 0..all.count {
+      Summaries.said(all, one).by.rest & Summaries.not_last != 0 and is_of_runs(Summaries.said(all, one))
+    })
     l.now.has_run = here.has_run or has_more
     // What a run left for the next one of the callee nobody knows here, nor what the blocks of this call run.
     note_ran(&l, &types, &lies, at, step.region == 0 and not Summaries.runs_again(all))
@@ -5292,7 +5388,7 @@ positional fn put_by_call(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   begins: &State,
 ) {
   // Whatever else it put there was there when the block ran, if that did.
@@ -5300,8 +5396,8 @@ positional fn put_by_call(
   let left = stack(State)
   left = l.now
   l.now = begins
-  for row in all {
-    let one = Summaries.said(row)
+  for row in 0..all.count {
+    let one = Summaries.said(all, row)
     if not Summaries.is_own_put(one) or one.by.rest & Summaries.since_run == 0 { continue }
     put = both(&l, put, showing(&l, &types, meant(&l, &types, &m, f, at, step, one.what, 0)))
   }
@@ -5318,13 +5414,13 @@ positional fn shown_to_call(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
   begins: &State,
 ) {
   let left = stack(State)
   left = l.now
-  for row in all {
-    let one = Summaries.said(row)
+  for row in 0..all.count {
+    let one = Summaries.said(all, row)
     if not Summaries.is_own_put(one) { continue }
     l.now = begins
     let there = showing(&l, &types, meant(&l, &types, &m, f, at, step, one.what, 0))
@@ -5352,7 +5448,7 @@ positional fn rows_at(
   step: Core.Step,
   f: Modules.Function,
   facts: &Summaries.Shapes,
-) -> [Modules.Kept] {
+) -> Modules.Sentences {
   let all = Summaries.rows(&m, others, step.number)
   if Summaries.is_lost(all) { return all }
   let twins = twins_at(&l, &types, &m, step, f, all)
@@ -5376,7 +5472,7 @@ positional fn rows_at(
   if one.faulty != nowhere {
     fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = one.faulty))
   }
-  return if length(one.rows) == 0 then all else one.rows
+  return if length(one.rows) == 0 then all else Modules.direct(one.rows)
 }
 
 // Walks the function [nth] of [home], which the call at [at] calls, with [twins] as one place each. Nobody could tell
@@ -5444,7 +5540,7 @@ positional fn twins_at(
   m: &Modules.Module,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
 ) -> [Twins.Twin] {
   let made = stack(Lists.List(Twins.Twin))
   if step.operands.count < 2 { return [] }
@@ -5569,7 +5665,7 @@ positional fn side_at(
   m: &Modules.Module,
   f: Modules.Function,
   step: Core.Step,
-  all: [Modules.Kept],
+  all: Modules.Sentences,
 ) -> u64 {
   let nth = Summaries.sided(all) else { return 0 }
   let v = argument(&l, &types, &m, f, step, nth)
@@ -5600,10 +5696,10 @@ positional fn hands_on_a_block(
 }
 
 // Whether the function that says [rows] reads [what] behind something that it gave back itself.
-positional fn is_read_late(rows: [Modules.Kept], what: Summaries.Entry) -> bool {
+positional fn is_read_late(rows: Modules.Sentences, what: Summaries.Entry) -> bool {
   let one = Summaries.as_said(what_alone(what), .late)
-  return any(for row in rows {
-    let its = Summaries.said(row)
+  return any(for row in 0..rows.count {
+    let its = Summaries.said(rows, row)
     let is_after = its.what == what and its.by.rest & Summaries.behind_end != 0
     is_after or (its.what.outer == one.outer and its.what.below == one.below and its.what.rest == one.rest)
   })
@@ -6523,12 +6619,17 @@ positional fn is_asked(l: &Lifetimes, at: u32) -> bool {
 
 // Whether a function that is called within the construct at [at] says what it did by either answer.
 positional fn splits_within(l: &Lifetimes, m: &Modules.Module, others: &[Modules.Shown], at: u32) -> bool {
-  return any(for k in at..l.body.behind(at) {
+  for k in at..l.body.behind(at) {
     let step = l.body.step(k)
-    step.op == .call and any(for row in Summaries.rows(&m, others, step.number) {
-          Summaries.verb(Summaries.said(row).what) == u32(Summaries.Verb.splits)
-        })
-  })
+    if step.op != .call { continue }
+    let all = Summaries.rows(&m, others, step.number)
+    if any(for row in 0..all.count {
+      Summaries.verb(Summaries.said(all, row).what) == u32(Summaries.Verb.splits)
+    }) {
+      return true
+    }
+  }
+  return false
 }
 
 // Takes what holds where the way that the step [at] leaves gives such a choice its value into what holds where that
@@ -7208,7 +7309,7 @@ positional fn blocks(
 ) depth most_open bound greatest(u32) {
   let f = m.functions.get(step.number) else { return }
   let rows = rows_at(&l, &types, &m, others, at, step, f, &facts)
-  let count = u32(min(length(rows), greatest(u32)))
+  let count = rows.count
   let outer_given = l.given
   let outer_answer = l.answer
   l.given = empty
@@ -7222,15 +7323,15 @@ positional fn blocks(
   // And what the blocks gave in earlier runs, which the function can hand to a later one.
   let gave = frame(&l, 1)
   // Of what a run before the last one gave nobody knows which that was. Nor of several blocks which of them ran last.
-  let keeps_all = (l.body.regions[step.region] else Core.Region()).beside != 0 or any(for row in rows {
-        let one = Summaries.said(row)
+  let keeps_all = (l.body.regions[step.region] else Core.Region()).beside != 0 or any(for row in 0..rows.count {
+        let one = Summaries.said(rows, row)
         Summaries.verb(one.what) == u32(Summaries.Verb.gives)
             and is_given_by_block(one.by)
             and one.by.rest & (Summaries.fresh | Summaries.took) == 0
       })
   var has_own_ends = false
   for k in 0..count {
-    let one = Summaries.said(rows[k])
+    let one = Summaries.said(rows, k)
     let verb = Summaries.verb(one.what)
     let is_own_end = verb == u32(Summaries.Verb.ends) and one.what.rest & Summaries.own != 0
     if is_own_end { has_own_ends = true }
@@ -7263,8 +7364,8 @@ positional fn blocks(
   let at_call = stack(State)
   at_call = l.now
   // What it puts somewhere behind a run is found again by its name then.
-  for row in rows {
-    let one = Summaries.said(row)
+  for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     if not Summaries.is_own_put(one) { continue }
     see(&l, meant(&l, &types, &m, f, at, step, one.by, 0))
   }
@@ -7322,7 +7423,7 @@ positional fn blocks(
   // What it took itself and reads behind a block, and what it takes for each run.
   var owned = empty
   for k in 0..count {
-    let what = Summaries.said(rows[k]).what
+    let what = Summaries.said(rows, k).what
     if Summaries.verb(what) == u32(Summaries.Verb.owns) {
       owned = SetPools.with(&l.sets, owned, callees_own(&l, &types, &m, f, at, step, what, .own, true))
     }
@@ -7331,7 +7432,7 @@ positional fn blocks(
   var fresh = empty
   var lent = empty
   for k in 0..count {
-    let one = Summaries.said(rows[k])
+    let one = Summaries.said(rows, k)
     if Summaries.verb(one.what) != u32(Summaries.Verb.gives) or one.by.rest & Summaries.took == 0 { continue }
     let part = part_lent(one)
     let its = callees_own(&l, &types, &m, f, at, step, one.by, part, true)
@@ -7352,8 +7453,8 @@ positional fn blocks(
   ahead = l.now
   var before = empty
   for k in 0..count {
-    if Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.after) { continue }
-    let one = Summaries.said(rows[k])
+    if Summaries.verb(Summaries.said(rows, k).what) != u32(Summaries.Verb.after) { continue }
+    let one = Summaries.said(rows, k)
     let now = if one.by.rest & Summaries.at_run != 0 then meant(&l, &types, &m, f, at, step, one.what, 0) else empty
     let its = both(&l, both(&l, noted(&l, places + k), noted(&l, held + k)), as_ended(&l, now))
     before = both(&l, before, over_of(&l, &types, &facts, its))
@@ -7429,7 +7530,7 @@ positional fn blocks(
         let _ = join(&l, &types, &facts, &behind_all, &l.now)
         l.now = next
         for k in 0..count {
-          let row = Summaries.said(rows[k])
+          let row = Summaries.said(rows, k)
           let is_result = is_given(row, false)
           if not is_result and Summaries.verb(row.what) != u32(Summaries.Verb.after) { continue }
           if (if is_result then Summaries.inner(row.what) else row.by.rest) & Summaries.at_earlier == 0 { continue }
@@ -7464,9 +7565,9 @@ positional fn blocks(
     if not is_again or (not is_new and not l.changed) { break }
     if nth == l.effort.memory_walks - 1 { l.gaps = l.gaps | .turns }
   }
-  if is_again
-      and (absent.count != 0
-          or any(for row in rows { Summaries.said(row).by.rest & Summaries.not_last != 0 and is_of_runs(row) })) {
+  if is_again and (absent.count != 0 or any(for row in 0..rows.count {
+            Summaries.said(rows, row).by.rest & Summaries.not_last != 0 and is_of_runs(Summaries.said(rows, row))
+          })) {
     l.now = entry_state
     round.begun = both(&l, fresh, lent)
     round.taken_back = taken_back_by_block
@@ -7600,7 +7701,7 @@ positional fn blocks(
   let holds_at_last = l.now.holds
   l.now = at_last
   for k in 0..count {
-    let what = Summaries.said(rows[k]).what
+    let what = Summaries.said(rows, k).what
     if l.now.ran and what.rest & Summaries.own != 0 and Summaries.verb(what) == u32(Summaries.Verb.ends) {
       say_owns(&l, noted(&l, places + k))
       if not (puts_off and what.rest & Summaries.behind_runs != 0) {
@@ -7616,7 +7717,7 @@ positional fn blocks(
       continue
     }
     if Summaries.verb(what) != u32(Summaries.Verb.after) { continue }
-    let when = Summaries.said(rows[k]).by.rest
+    let when = Summaries.said(rows, k).by.rest
     // Where it says nothing of an end of its own ahead of the read, what it gives back behind the last run is there still.
     let is_behind_its_end = is_read_late(rows, what)
     let ended_by_now = l.now.ended
@@ -7879,15 +7980,15 @@ positional fn end_run(
   facts: &Summaries.Shapes,
   at: u32,
   number: u32,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
   round: &Round,
   over: OverInRun,
   is_last: bool,
 ) {
-  let count = u32(min(length(rows), greatest(u32)))
+  let count = rows.count
   for k in 0..count {
     let of = if round.has_own_ends then noted(&l, round.places + k) else empty
-    let what = Summaries.said(rows[k]).what
+    let what = Summaries.said(rows, k).what
     if of == empty or Summaries.verb(what) != u32(Summaries.Verb.ends) { continue }
     if (round.puts_off and what.rest & Summaries.behind_runs != 0) != is_last { continue }
     let _ = give_back(&l, &types, &facts, of, at, at, l.body.behind(at), false)
@@ -7895,8 +7996,8 @@ positional fn end_run(
   let by_function = SetPools.without(&l.sets, l.now.ended_in_runs, both(&l, over.ended, over.dead))
   l.now.ended_in_runs = both(&l, over.ended, without_memory(&l, by_function, round.left))
   // What the block gave can be what it was handed, which the function took itself.
-  for row in rows {
-    let one = Summaries.said(row)
+  for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     let is_held = Summaries.verb(one.what) == u32(Summaries.Verb.after)
         and one.what.rest & Summaries.outside != 0
         and one.by.rest & Summaries.at_earlier != 0
@@ -7949,7 +8050,7 @@ positional fn run_last(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
   changed: u32,
   round: &Round,
   begins: &State,
@@ -8119,10 +8220,10 @@ positional fn put_given(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
 ) {
-  for row in rows {
-    let one = Summaries.said(row)
+  for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     let verb = Summaries.verb(one.what)
     if verb != u32(Summaries.Verb.puts) and verb != u32(Summaries.Verb.later) { continue }
     if not is_given_by_block(one.by) or one.what.rest & Summaries.result != 0 { continue }
@@ -8191,14 +8292,14 @@ positional fn put_since_run(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
   is_last: bool,
   begins: &State,
   ends: &State,
 ) {
   let here = stack(State)
-  for row in rows {
-    let one = Summaries.said(row)
+  for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     let is_left = one.by.rest & Summaries.left_by_run != 0
     let is_meant = if is_last then one.by.rest & Summaries.since_run != 0 else is_left
     if not Summaries.is_own_put(one) or not is_meant { continue }
@@ -8331,6 +8432,16 @@ positional fn meant_since(
 ) -> u32 {
   let made = meant(&l, &types, &m, f, at, step, by, more)
   let holds = l.now.holds
+  // With the same contents a second look finds the same places. It can still pass sharing on from the first
+  // look. Keep the ordinary walk for sets and renamed places, since it also gives numbers to their original
+  // places and subsets. Those numbers enter later summaries.
+  if holds == at_call.holds and not is_ahead and (not l.watches or l.share == empty) {
+    if made == empty { return made }
+    if SetPools.is_single(made) {
+      let base = base_of(&l, member(&l, made, 0))
+      if base.nth & Abodes.still == 0 and base.turn & Abodes.ahead == 0 { return made }
+    }
+  }
   l.now.holds = at_call.holds
   let was = meant(&l, &types, &m, f, at, step, by, more)
   l.now.holds = holds
@@ -8361,7 +8472,7 @@ positional fn lend_block(
   f: Modules.Function,
   at: u32,
   step: Core.Step,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
   block: Core.Region,
   changed: u32,
   gave: u32,
@@ -8381,7 +8492,7 @@ positional fn lend_given(
   f: Modules.Function,
   at: u32,
   step: Core.Step,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
   param: u32,
   nth: u32,
   gave: u32,
@@ -8408,7 +8519,7 @@ positional fn lend(
   f: Modules.Function,
   at: u32,
   step: Core.Step,
-  rows: [Modules.Kept],
+  rows: Modules.Sentences,
   param: u32,
   nth: u32,
   is_last: bool,
@@ -8418,15 +8529,15 @@ positional fn lend(
   let own = value_of(&l, param)
   if not Summaries.leads(&types, own.type) { return }
   let lent = memory(&l, Abodes.Abode(kind = .local, root = at, type = shown_type(&types, own.type), born = at))
-  let is_said = any(for row in rows {
-    let one = Summaries.said(row)
+  let is_said = any(for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     Summaries.verb(one.what) == u32(Summaries.Verb.gives)
         and Summaries.param(one.what) == nth
         and one.by.rest & Summaries.took == 0
   })
   let is_all = is_said or (Summaries.is_read(rows) and Summaries.gaps(rows) == .none)
-  for row in rows {
-    let one = Summaries.said(row)
+  for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     if Summaries.verb(one.what) != u32(Summaries.Verb.gives) or Summaries.param(one.what) != nth { continue }
     if is_last and one.by.rest & Summaries.not_last != 0 { continue }
     let is_buffer = Summaries.is_buffer(one.by)
@@ -8720,6 +8831,7 @@ export positional fn walk(
   l.known = supply.zeros(16)
   l.taken = supply.zeros(most_answered + 1)
   l.room.open(&from)
+  l.reached = []
   Grounds.open(&l.g, &from)
   SetPools.open(&l.sets, &from)
   SharedMaps.open(&l.maps, &from)

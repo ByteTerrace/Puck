@@ -166,9 +166,9 @@ export positional fn keep(
   for f in m.functions.used() {
     if f.marks & .imported != .none { continue }
     let _ = p.long_text(head_of(&c, f))
-    let rows = f.keeps.view(m.kept.used()) else []
-    let _ = p.word(u32(min(length(rows), greatest(u32))))
-    for one in rows { put_row(&p, one) }
+    let rows = Modules.sentences(&m, f.keeps)
+    let _ = p.word(rows.count)
+    for n in 0..rows.count { put_row(&p, Modules.sentence(rows, n)) }
   }
   let read = stack(Recalling.Read)
   read.room.open(&c.s.work.from)
