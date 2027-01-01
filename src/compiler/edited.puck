@@ -272,6 +272,13 @@ export positional fn is_word(c: &Code, value: u32) -> bool {
   return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
 }
 
+/// Whether [value] is made in the region [body], or handed to it.
+export positional fn is_in(c: &Code, value: u32, body: u32) -> bool {
+  let maker = c.maker(value)
+  if maker != nowhere { return c.within(maker, body) }
+  return (c.values.get(value) else Pir.Value(region = body)).region == body
+}
+
 // ---- New rows
 
 /// A new value of [type], whose name is that of [like] with [tag] and [number] behind it, or without a number for 0.
@@ -413,6 +420,14 @@ example {
   let _ = c.append(Pir.Step(op = .leave), [], [], 0)
   c.room.short and c.steps.count == 1 and c.places.count == 0
   c.ends(0) == Ends()
+}
+
+/// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives, whose name begins
+/// with [tag].
+export positional fn put_before(c: &Code, row: Pir.Step, reads: [u32], type: Pir.Type, tag: [u8], at: u32) -> u32 {
+  let value = c.fresh(type, nowhere, tag, c.values.count)
+  let _ = c.add(row, reads, [value], at)
+  return value
 }
 
 /// Takes the step [number] out.
@@ -881,6 +896,45 @@ export positional fn take_step(c: &Code, renaming: Renaming, at: u32, to: u32, t
   c.set_gives(at, c.gives(at))
   c.renewed(renaming, c.step(at).results, tag, number)
   c.defined(at)
+}
+
+/// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet
+/// ([choose]).
+export positional fn copied(c: &Code, at: u32) -> u32 {
+  wrap(c.copies += 1)
+  let made = c.region(nowhere)
+  let renaming = c.rename()
+  c.copy_step(renaming, at, made, "^k", c.copies)
+  let gives = stack(Lists.List(u32))
+  for v in c.gives(at) { c.room.push(&gives, c.now(renaming, v)) }
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
+  return made
+}
+
+/// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds, and the loop otherwise.
+/// Returns the branch, which is mostly taken the first way. It gives the values that the loop gave.
+export positional fn choose(c: &Code, at: u32, yes: u32, question: u32) -> u32 {
+  let was = stack(Lists.List(u32))
+  c.room.push_all(&was, c.gives(at))
+  let no = c.region(nowhere)
+  let row = Pir.Step(
+    op = .branch,
+    answers = .mostly,
+    region = yes,
+    other = no,
+    mark = c.step(at).mark,
+    mean = if c.step(at).mean != 0 then 2 else 0,
+  )
+  let around = c.add(row, [question], was.used(), at)
+  for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
+  c.remove(at)
+  c.put_last(at, no)
+  wrap(c.copies += 1)
+  let gives = stack(Lists.List(u32))
+  for v in was.used() { c.room.push(&gives, c.fresh(c.type(v), v, "^o", c.copies)) }
+  c.set_gives(at, gives.used())
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), no)
+  return around
 }
 
 /// For the trials of what copies steps: whether the steps of [region] read what they read before once a pass that comes

@@ -22,7 +22,6 @@ module Guards
 import Arenas
 import Edited
 import Interpreter
-import Keeps
 import Lanewise
 import Lists
 import Pir
@@ -87,8 +86,8 @@ positional fn split_once(c: &Edited.Code, most: u32) -> bool {
     let asks = fixed_question(&c, at, most) else { continue }
     let answers = c.step(asks).answers
     let question = c.stand(c.read_at(asks, 0))
-    let yes = Keeps.copied(&c, at)
-    let around = Keeps.choose(&c, at, yes, question)
+    let yes = c.copied(at)
+    let around = c.choose(at, yes, question)
     if let row = &c.steps.used()[around] { row.answers = answers }
     answer(&c, yes, question, true)
     answer(&c, c.step(around).other, question, false)
