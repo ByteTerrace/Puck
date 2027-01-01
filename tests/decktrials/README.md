@@ -37,17 +37,103 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 |---|---|---|
 | `steps <file>...` | takes each step and compares registers, memory and every cycle on the bus | the files in `nes6502/v1` of [SingleStepTests](https://github.com/SingleStepTests/65x02) (MIT) |
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
-| `verdicts <phase> <cartridge>...` | runs until the cartridge says how it went at `$6000` | those of blargg |
+| `verdicts <phase> [option] <cartridge>...` | reads a signed report at `$6000` or a known cartridge's own result | blargg and `nestest` |
+| `verdicts <phase> --probe <cartridge>...` | runs the specific checks below for programs that need input or inspection | each named image must have a probe and match |
+| `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
-| `verdicts-plain`, `coin-plain` | the same, tick by tick | |
-| `lockstep <seed> <pictures> <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
-| `wild <first seed> <count> <pictures>` | the same with cartridges by chance | nothing |
+| `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
+| `boards`, `boards-plain` | compare the startup and state of 15 cartridges, by relative path | run from the collection directory |
+| `lockstep <seed> <pictures> [--pal] <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
+| `wild <first seed> <count> <pictures> [--pal]` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
 | `hear <ticks> <cartridge>` | writes 800 samples of 16 bits for each sixtieth of a second, 48,000 in a second | any |
 
-The phase, from 0 to 3, is how the clocks of the chips lie to each other when the power comes on. A change of the machine
-has to pass `verdicts` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
-piece that has it, and tells the instructions in front of it.
+The phase sets the initial alignment of the processor and picture clocks. Run `verdicts` and `coin` at phases 0 to 3
+on NTSC and `pal-apu` at phases 0 to 4 on PAL. Where `lockstep` or `wild` finds a difference, it looks for the shortest
+piece that has it, and tells the instructions in front of it. Use `lockstep 0 120 --pal` followed by the cartridge
+paths to compare both runners on PAL, even for a file without a region.
+
+The iNES headers of `5-MMC3`, `6-MMC6` and `6-MMC3_alt` are identical. Give the chip after the phase for
+each group that needs it. The same flags work with `verdicts-plain`.
+
+    out/decktrials verdicts 0 mmc3_test_2/rom_singles/5-MMC3.nes
+    out/decktrials verdicts 0 --mmc6 mmc3_test/6-MMC6.nes
+    out/decktrials verdicts 0 --mmc3-alt mmc3_test_2/rom_singles/6-MMC3_alt.nes
+    out/decktrials verdicts 0 --mmc3-alt mmc3_irq_tests/5.MMC3_rev_A.nes
+
+MMC6 has no RAM at `$6000`. The trials observe the program's writes there, including its signature and status.
+The processor still reads the open bus. A missing status cannot count as success.
+
+From the root of the NES test ROM collection, run the linked executable with `boards` and again with
+`boards-plain`. The paths distinguish the two versions of `mmc5test.nes`. Each case checks the board and
+reset vector, runs 120 frame intervals at phase zero with Start held for intervals 60 through 63, and rejects
+a jammed processor. Its digest covers the image, the processor and picture registers sampled after each interval,
+and the final memories and picture. These are regression values from the tick-by-tick machine. The MMC5 cases
+use that machine in both commands. No digest counts as a cartridge's own verdict.
+
+The PAL audio tests leave the region byte at zero. The dedicated command selects the PAL console and takes all
+ten files in any order. In a shell that expands wildcards, run it from the collection directory with
+`out/decktrials pal-apu 0 pal_apu_tests/*.nes`, adjusting the executable path as needed. A repeated title,
+an unfinished screen or a result byte other than 1 fails the suite. For the broader collection,
+`verdicts 0 --pal` selects the same timing and checks the title and both results for each known PAL test.
+
+[DeckReports](deckreports.puck) identifies the exact images in collection revision `95d8f621` by
+`MulCrc` of the file with seed zero. The digest selects how to run the test and read its answer.
+It cannot make a test pass. This keeps renamed files working and prevents a menu, a partial line or
+a different program with the same file name from supplying a verdict. A signed report takes precedence.
+
+| Images | Test | Evidence for success outside `$6000` |
+|---:|---|---|
+| 16 | 2005 APU and PPU tests | `$01` on row 5 and 1 at `$F0` |
+| 42 | Branch timing, MMC3 IRQ, sprite hit and overflow, VBL/NMI and PAL audio | Matching title and region, `PASSED` and 1 at `$F8` |
+| 6 | CPU dummy reads, three DMC DMA tests and two controller tests | The test name followed by `Passed`. For `test_buttons` press and release the eight buttons in order |
+| 2 | `dma_2007_read` and `double_2007_read` | A full set of rows and its corresponding checksum from the test source |
+| 2 | `blargg_nes_cpu_test5` | The completed eleven groups without a failed opcode |
+| 1 | `cpu_timing_test6` | Both heading lines and `PASSED` |
+| 1 | `nestest` | Start at `$C000` and check that `$02` and `$03` are zero at the final RTS at `$C66E` |
+
+To check the failure path, run `5.MMC3_rev_A.nes` on standard MMC3 and `6.MMC3_rev_B.nes` with
+`--mmc3-alt`. Expect failures 3 and 2 respectively. The two `read_joy3/count_errors` programs measure
+errors or conflicts in 1,000 reads. The command shows those counts and leaves the result unresolved.
+Other images without a recognized report get a best-effort dump of the first name table.
+
+## Interactive programs and rendered results
+
+[DeckInteractions](deckinteractions.puck) checks the following results in `verdicts` and `verdicts-plain`.
+
+- `stress/NEStress.NES` selects CPU, advances through four pages, returns to the menu and advances through
+  three PPU pages. Each page must have the right title, prompt and denominator, with the score at `$30`
+  matching the screen. The cartridge has 11 items on the first PPU page, while the assembly beside it lists 9.
+  The sound and controller pages have no points.
+- `other/test28.nes` can stop before it accepts input. Require the terminal loop, the encoded failure title
+  and the bus conflict code at `$FB`. Other outcomes stay unresolved.
+- `scanline/scanline.nes` and `scanline-a1/scanline.nes` have the same contents. Their name tables always
+  contain stars. The test says visible stars indicate errors. Check the six star columns on three consecutive
+  pictures in each of the three bands. Require the header and the adjacent rendered text as well.
+- `other/2003-test.nes` shows a measurement after rendering. The number must agree with `$02`. The word
+  `READY` gives no criterion for accepting that number.
+
+For the following checks use `verdicts 0 --probe` followed by the paths, and repeat with `verdicts-plain`.
+Both take phases 0 through 3. An unsupported file fails the command. A match verifies only the behavior
+listed here. In a collection run these matches leave the whole cartridge unresolved. For NEStress the
+controller probe is separate from its scored tests.
+
+| Files relative to the collection | What the probe checks |
+|---|---|
+| `240pee/240pee-bnrom.nes`, `240pee/240pee.nes` | A changes the menu and Start restores it |
+| `exram/mmc5exram.nes` | Execution in ExRAM and the progression of six raster bars |
+| `m22chrbankingtest/0-127.nes` | All 128 VRC2a pattern bank transitions in order, including wrap |
+| `MMC1_A12/mmc1_a12.nes` | Four directions change the delay in RAM and on screen. The test selects the SNROM wiring named in `linkfile.txt` before the first cycle |
+| `mmc5test/mmc5test.nes`, `mmc5test_v2/mmc5test.nes` | Scrolling and reversal in the first, bank order, pattern tables, sprite size, ExRAM and fill selection in the second |
+| `other/oam3.nes`, `other/TEST.NES` | Directional input changes the selection and returns it to its original value |
+| `PaddleTest3/PaddleTest.nes`, `vaus-test/vaus-test.nes` | Three dial positions, button input and on-screen indicators on ports 1 and 2 respectively |
+| `soundtest/SNDTEST.NES`, `volume_tests/volumes.nes` | Register editing and channel selection in the first, the three DAC baselines and peaks after pressing A in the second |
+| `stress/NEStress.NES` | The I/O page shows A and Right pressed together and released |
+| `tvpassfail/tv.nes` | Start and A cycle through the display tests. The viewer still judges the display |
+
+An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
+AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as
+the processor registers and cycle. `lockstep` and `wild` take 1 to 1,000,000 cartridges and 1 to 100,000 pictures each.
 
 `nestest` and the cartridges of blargg are in [a collection of such tests](https://github.com/christopherpow/nes-test-roms)
 that does not say under which license.

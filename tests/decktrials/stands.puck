@@ -9,8 +9,12 @@ import DeckTones
 import MulCrc
 import WildCartridges
 
-/// Ticks of a picture, or a third of a dot less.
+/// Mean ticks in a rendered NTSC picture.
 export const picture_ticks: u32 = 357366
+
+export positional fn frame_ticks(s: &Stand) -> u32 in picture_ticks..=DeckPictures.pal_lines * DeckPictures.dots * 5 {
+  return if s.deck.picture.is_pal then DeckPictures.pal_lines * DeckPictures.dots * 5 else picture_ticks
+}
 
 export struct Stand {
   deck: DeckMachines.Machine
@@ -20,18 +24,21 @@ export struct Stand {
   tones: DeckTones.Tones
   chips: DeckBoards.Chips
   is_plain: bool
+  pal: bool? = none
+  mapper4: DeckCartridges.Mapper4? = none
 }
 
 /// Puts [image] into the machine and switches it on. Returns why it does not take it, or `none`.
-export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..4) -> DeckCartridges.Refusal? {
-  if let why = DeckCartridges.read(image, &s.cartridge) { return why }
+export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..5) -> DeckCartridges.Refusal? {
+  if let why = DeckCartridges.read(image, &s.cartridge, s.mapper4) { return why }
   let bytes = DeckCartridges.memory_of(cartridge = s.cartridge)
   let memory = &s.memory[0..bytes] else { return .memory }
   s.chips = DeckBoards.Chips(image = image, memory = memory)
   for i in 0..length(s.memory) { s.memory[i] = 0 }
   for i in 0..DeckPictures.pixels { s.picture[i] = 0 }
   s.tones = DeckTones.Tones()
-  DeckMachines.begin(&s.deck, s.cartridge, s.chips, DeckMachines.PowerOn(phase = phase))
+  DeckMachines.begin(&s.deck, s.cartridge, s.chips, DeckMachines.PowerOn(phase = phase, pal = s.pal))
+  s.tones.is_pal = s.deck.picture.is_pal
   return none
 }
 
@@ -89,7 +96,7 @@ export positional fn jolt(s: &Stand, chance: u64) {
         s.chips,
         to,
         u8((more >> (16 + 7 * i)) & 0x7F),
-        sat(s.deck.now / DeckMachines.cycle_ticks - 30) + 4 * i,
+        sat(s.deck.now / s.deck.cycle_length() - 30) + 4 * i,
       )
     }
   }
@@ -146,6 +153,7 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   }
   if a.picture != b.picture { return "the picture" }
   if a.memory != b.memory { return "the memory of the board" }
+  if a.tones.overflowed or b.tones.overflowed { return "sound buffer overflow" }
   if a.tones.count != b.tones.count or a.tones.level != b.tones.level { return "what is heard" }
   for i in 0..a.tones.count { if a.tones.changes[i] != b.tones.changes[i] { return "what is heard" } }
   return ""

@@ -135,7 +135,7 @@ positional fn firmware(p: &Program.Program, words: [Environment.Argument]) -> bo
   let mark = Texts.parse_u64(text = words[1].text else "") else { return false }
   let file = words[2].text else { return false }
   let to = stack([u8; BrickFirmwares.size_most])
-  let chosen: BrickFirmwares.Mark = match mark { 0 { .era } 1 { .house } else { .own } }
+  let chosen: BrickFirmwares.Mark = match mark { 0 { .house } else { .own } }
   let made = BrickFirmwares.build(model, chosen, &to) else {
     Console.write_error("its times cannot be met\n")
     return false
@@ -243,7 +243,7 @@ positional fn handoffs(p: &Program.Program, files: [Environment.Argument]) -> bo
     let own = stack([u8; BrickFirmwares.size_most])
     let program = BrickFirmwares.build(model, .own, &own) else { return false }
     for what in Handoffs.descriptions {
-      Handoffs.make(what, BrickCartridges.era_mark, &image)
+      Handoffs.make(what, BrickCartridges.house_mark, &image)
       wrap(tried += 1)
       if not leaves_the_same(model, program, image, what.name) { wrap(wrong += 1) }
     }
@@ -255,20 +255,20 @@ positional fn handoffs(p: &Program.Program, files: [Environment.Argument]) -> bo
       p.arena.reset(mark)
     }
     // Which marks they take.
-    for made in 0..3u8 {
+    for made in 0..2u8 {
       let mark = BrickFirmwares.Mark(made)
       let to = stack([u8; BrickFirmwares.size_most])
       let strict = BrickFirmwares.build(model, mark, &to) else { return false }
-      for shown in 0..4u32 {
-        // Behind the two right ones comes one that is no mark, and the first one with a description that is damaged.
+      for shown in 0..3u32 {
+        // Behind the right one comes one that is no mark, and the right one with a description that is damaged.
         let picture = stack([u8; BrickCartridges.mark_size])
-        if shown == 1 { picture = BrickCartridges.house_mark } else if shown != 2 { picture = BrickCartridges.era_mark }
+        if shown != 1 { picture = BrickCartridges.house_mark }
         Handoffs.make(Handoffs.descriptions[0], picture, &image)
         let stand = stack(Stands.Stand)
         if stand.begin(image, strict, model) != none { return false }
-        if shown == 3 { image[BrickCartridges.sum_at] = image[BrickCartridges.sum_at] ^ 1 }
+        if shown == 2 { image[BrickCartridges.sum_at] = image[BrickCartridges.sum_at] ^ 1 }
         // A machine under a television looks at nothing.
-        let starts = BrickModels.is_super(model) or (shown != 3 and (mark == .own or shown == made))
+        let starts = BrickModels.is_super(model) or (shown != 2 and (mark == .own or shown == 0))
         wrap(tried += 1)
         if Handoffs.ends(&stand) == starts { continue }
         wrap(wrong += 1)

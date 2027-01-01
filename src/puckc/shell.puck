@@ -364,6 +364,13 @@ export positional fn is_folder(path: [u8]) -> bool {
   return unsafe { Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024]))) }
 }
 
+/// Whether nothing is at [path]. What is there and cannot be looked at is not absent, so that nobody takes a file that
+/// the system withholds for one that was never written.
+export positional fn is_absent(path: [u8]) -> bool {
+  let is_none = unsafe { Os.version(path = ended(path, stack([u8; 1024]))) == none and Os.absent() }
+  return is_none and said_of(path, 0) != Os.too_long
+}
+
 /// Why [read], [write], [replace] or [make_folder] failed last, or what [heed] heard, in a few words.
 export positional fn why(m: &Shell) -> [u8] {
   if m.lacks() or m.room.short { return "the system gives no memory" }

@@ -91,7 +91,8 @@ then its dots cost next to nothing.
 
 ### The start-up programs
 
-`BrickFirmwares.build(model, mark, &to)` makes the program that a machine starts with. Nothing of the makers' own is in it:
+`BrickFirmwares.build(model, mark, &to)` makes the program that a machine starts with. Nothing of the makers' own is in it, nor anywhere
+in this machine:
 it shows a mark of its own and hands over with every register, and the timer to the tick, as theirs does. Nobody counted its
 cycles. `build` runs what it made on the machine, looks how far the timer and the picture are off, and sets two delays by
 that. The `mark` says what is on the screen and whom it lets in:
@@ -99,8 +100,7 @@ that. The `mark` says what is on the screen and whom it lets in:
 | | |
 |---|---|
 | `own` | four letters, colours and two notes; every cartridge whose description adds up starts |
-| `era` | one letter; only cartridges with the picture of the makers of that time |
-| `house` | the same; only those with the picture of this house |
+| `house` | one letter; only cartridges with the picture of this house |
 
 The programs that come out are under the Apache License 2.0 or the MIT license, as you like. The notice that goes with them
 is [FIRMWARE-LICENSE](FIRMWARE-LICENSE).

@@ -1,0 +1,459 @@
+/// Reads the results of cartridges that predate the signed report at $6000.
+module DeckReports
+import DeckMachines
+import MulCrc
+import Stands
+import Texts
+import Views
+
+export enum Kind: u8 {
+  unknown = 0 number = 1 validation = 2 pal = 3 named = 4 buttons = 5 timing = 6 instructions = 7 dma = 8 pair = 9
+  nestest = 10 measurement = 11
+  delay = 12 scroll = 13 banks = 14 object_read = 15 objects = 16 menu = 17 action = 18 dial = 19 stars = 20 stress = 21
+  television = 22 vaus = 23
+  card = 24 copper = 25 patterns = 26 sound = 27 volumes = 28
+}
+
+export struct Report { kind: Kind title: [u8] = "" }
+
+export const pal_titles: [[u8]; 10] = [
+  "APU LENGTH COUNTER",
+  "APU LENGTH TABLE",
+  "APU FRAME IRQ FLAG",
+  "APU CLOCK JITTER",
+  "APU MODE 0 LENGTH TIMING",
+  "APU MODE 1 LENGTH TIMING",
+  "APU FRAME IRQ FLAG TIMING",
+  "APU FRAME IRQ TIMING",
+  "APU LENGTH HALT TIMING",
+  "APU LENGTH RELOAD TIMING",
+]
+
+// A hash selects a protocol, never a result. File names repeat between suites, and some cartridges
+// share their whole vocabulary with menus and running counters.
+positional fn protocol(key: u64) -> Report {
+  return match key {
+    // blargg_apu and blargg_ppu_tests in collection order.
+    12391123910091370852, 2786189416948512410, 11627315131079330487, 13863801895939724539, 7915084972055356342,
+        5373359619134398340, 18399806409032683234, 12925600641959791663, 8324233653112153226, 14381668393730837838,
+        1785960649538639428, 10768309346172739883, 8003191555437843423, 10372682621507682483, 10718388193196269850,
+        173592688167400205 { Report(kind = .number) }
+    14255919087693703539, 11849131985372732164 { Report(kind = .instructions) }
+    7909617205972906404 { Report(kind = .timing) }
+    9018458259578787505 { Report(kind = .dma) }
+    3912590036633182493 { Report(kind = .pair) }
+    7244642763024022007 { Report(kind = .nestest) }
+    17335649001399844329 { Report(kind = .measurement, title = "Errors: ") }
+    11397571645017370225 { Report(kind = .measurement, title = "Conflicts: ") }
+    559763343454160767 { Report(kind = .named, title = "cpu_dummy_reads") }
+    5911328860302375400 { Report(kind = .named, title = "dma_2007_write") }
+    12931295025456830890 { Report(kind = .named, title = "dma_4016_read") }
+    6304339711843717929 { Report(kind = .named, title = "read_write_2007") }
+    16899711879433771831 { Report(kind = .buttons, title = "test_buttons") }
+    5066190423525125245 { Report(kind = .named, title = "thorough_test") }
+    14906459526114170276 { Report(kind = .validation, title = "BRANCH TIMING BASICS") }
+    16969694492180765691 { Report(kind = .validation, title = "BACKWARD BRANCH TIMING") }
+    17066045075509719184 { Report(kind = .validation, title = "FORWARD BRANCH TIMING") }
+    15137716361671865591 { Report(kind = .validation, title = "MMC3 IRQ COUNTER") }
+    15238262621434868191 { Report(kind = .validation, title = "MMC3 IRQ COUNTER DETAILS") }
+    9218145647022242286 { Report(kind = .validation, title = "MMC3 IRQ COUNTER A12") }
+    9932975068030572480 { Report(kind = .validation, title = "MMC3 IRQ TIMING") }
+    8761930917392097991 { Report(kind = .validation, title = "MMC3 IRQ COUNTER REVISION B") }
+    8103491062822512584 { Report(kind = .validation, title = "SPRITE HIT BASICS") }
+    5884932723390743964 { Report(kind = .validation, title = "SPRITE HIT ALIGNMENT") }
+    5010657316617122484 { Report(kind = .validation, title = "SPRITE HIT CORNERS") }
+    5524933055179086091 { Report(kind = .validation, title = "SPRITE HIT FLIPPING") }
+    14770139491513103064 { Report(kind = .validation, title = "SPRITE HIT LEFT CLIPPING") }
+    5229903209560108951 { Report(kind = .validation, title = "SPRITE HIT RIGHT EDGE") }
+    8113529485279025713 { Report(kind = .validation, title = "SPRITE HIT SCREEN BOTTOM") }
+    2240398204800039718 { Report(kind = .validation, title = "SPRITE HIT DOUBLE HEIGHT") }
+    3177758538930149823 { Report(kind = .validation, title = "SPRITE HIT TIMING") }
+    14404739062351677236 { Report(kind = .validation, title = "SPRITE HIT ORDER") }
+    16311678036778676990 { Report(kind = .validation, title = "SPRITE HIT EDGE TIMING") }
+    16823524855256937773 { Report(kind = .validation, title = "SPRITE OVERFLOW BASICS") }
+    16795942027476660351 { Report(kind = .validation, title = "SPRITE OVERFLOW DETAILS") }
+    8881075748278425874 { Report(kind = .validation, title = "SPRITE OVERFLOW TIMING") }
+    12466227808981599010 { Report(kind = .validation, title = "SPRITE OVERFLOW OBSCURE") }
+    10316677043067681694 { Report(kind = .validation, title = "SPRITE OVERFLOW EMULATION") }
+    3423768768958978534 { Report(kind = .validation, title = "PPU FRAME BASICS") }
+    1228163492289724315 { Report(kind = .validation, title = "VBL TIMING") }
+    5574773676513272579 { Report(kind = .validation, title = "EVEN ODD FRAMES") }
+    11574570414030551004 { Report(kind = .validation, title = "VBL CLEAR TIMING") }
+    11716195912995028092 { Report(kind = .validation, title = "NMI SUPPRESSION") }
+    6984004787844822503 { Report(kind = .validation, title = "NMI DISABLE") }
+    11631459573458282439 { Report(kind = .validation, title = "NMI TIMING") }
+    18358868506285965249 { Report(kind = .validation, title = "MMC3 IRQ COUNTER REVISION A") }
+    11027950959826561060 { Report(kind = .pal, title = pal_titles[0]) }
+    857504230718380667 { Report(kind = .pal, title = pal_titles[1]) }
+    13194688430394842736 { Report(kind = .pal, title = pal_titles[2]) }
+    17868336192633818156 { Report(kind = .pal, title = pal_titles[3]) }
+    10727387368718714378 { Report(kind = .pal, title = pal_titles[4]) }
+    11343751635672075468 { Report(kind = .pal, title = pal_titles[5]) }
+    2394613151530070181 { Report(kind = .pal, title = pal_titles[6]) }
+    12295389538665106830 { Report(kind = .pal, title = pal_titles[7]) }
+    3867216905585647816 { Report(kind = .pal, title = pal_titles[8]) }
+    15750936673663074945 { Report(kind = .pal, title = pal_titles[9]) }
+    2568763214596443540 { Report(kind = .delay) }
+    14367102622093883781 { Report(kind = .scroll) }
+    7682166279722799932 { Report(kind = .banks) }
+    9738404233061133114 { Report(kind = .object_read) }
+    13648867960349174793 { Report(kind = .objects) }
+    16470620080327790998 { Report(kind = .menu) }
+    2690693407539720281 { Report(kind = .action) }
+    16398391505687570344 { Report(kind = .dial) }
+    8875058045365008073 { Report(kind = .stars) }
+    2794718220881751175 { Report(kind = .stress) }
+    1275291207903137360 { Report(kind = .television) }
+    11583487580664650986 { Report(kind = .vaus) }
+    6633651731927254026 { Report(kind = .card) }
+    3333086847320046441 { Report(kind = .card) }
+    1705315479576431605 { Report(kind = .copper) }
+    6084414169025253163 { Report(kind = .patterns) }
+    1525664469640318567 { Report(kind = .sound) }
+    7676144939284395534 { Report(kind = .volumes) }
+    else { Report(kind = .unknown) }
+  }
+}
+
+example {
+  protocol(0).kind == .unknown
+  protocol(12391123910091370852).kind == .number
+  protocol(11027950959826561060).kind == .pal
+  protocol(7244642763024022007).kind == .nestest
+  protocol(16899711879433771831).kind == .buttons
+  protocol(2568763214596443540).kind == .delay
+  protocol(14367102622093883781).kind == .scroll
+  protocol(7682166279722799932).kind == .banks
+  protocol(9738404233061133114).kind == .object_read
+  protocol(13648867960349174793).kind == .objects
+  protocol(16470620080327790998).kind == .menu
+  protocol(2690693407539720281).kind == .action
+  protocol(16398391505687570344).kind == .dial
+  protocol(8875058045365008073).kind == .stars
+  protocol(2794718220881751175).kind == .stress
+  protocol(1275291207903137360).kind == .television
+  protocol(11583487580664650986).kind == .vaus
+  protocol(6633651731927254026).kind == .card
+  protocol(3333086847320046441).kind == .card
+  protocol(1705315479576431605).kind == .copper
+  protocol(6084414169025253163).kind == .patterns
+  protocol(1525664469640318567).kind == .sound
+  protocol(7676144939284395534).kind == .volumes
+}
+
+export positional fn identify(image: [u8]) -> Report { return protocol(MulCrc.hash(data = image, seed = 0)) }
+
+// A blank tile is either zero or a space. Other control tiles inside a line must survive comparison.
+fn blank(c: u8) -> bool { return c == 0 or c == ' ' }
+
+export positional fn row(screen: [u8], y: u32 in 0..30) -> [u8] {
+  let line = screen[y * 32..y * 32 + 32] else { return "" }
+  let start = first(for x in 0..32u32 where not blank(c = line[x])) else { return "" }
+  return Texts.trimmed_end_where(line[start..], blank)
+}
+
+// In these two protocols 1 is success. Return the convention of $6000, where 0 is success.
+positional fn numbered(line: [u8], code: u8) -> u8? {
+  if length(line) != 3 or line[0] != '$' { return none }
+  let printed = Texts.parse_hexadecimal(text = line[1..]) else { return none }
+  if printed != code { return none }
+  if code == 1 { return 0 }
+  return if code == 0 then 1 else code
+}
+
+example {
+  numbered("$01", 1) == 0
+  numbered("$02", 2) == 2
+  numbered("$02", 1) == none
+  numbered("$0", 0) == none
+  numbered("$01!", 1) == none
+}
+
+positional fn validation(line: [u8], code: u8) -> u8? {
+  if line == "PASSED" and code == 1 { return 0 }
+  if line == "INTERNAL ERROR" and code == 0 { return 1 }
+  for prefix in stack(["FAILED #", "FAILED: #"]) {
+    if not Texts.starts_with(text = line, front = prefix) { continue }
+    let number = Texts.parse_digits(text = line[length(prefix)..] else "") else { return none }
+    if number == code and code > 1 { return code }
+  }
+  return none
+}
+
+example {
+  validation("PASSED", 1) == 0
+  validation("PASSED", 2) == none
+  validation("FAILED: #12", 12) == 12
+  validation("FAILED #3", 3) == 3
+  validation("FAILED #3", 2) == none
+  validation("FAILED #", 1) == none
+  validation("INTERNAL ERROR", 0) == 1
+}
+
+positional fn named(screen: [u8], title: [u8]) -> u8? {
+  for y in 0..29u32 {
+    if row(screen, y) != title { continue }
+    let next = row(screen, y + 1)
+    if next == "Passed" { return 0 }
+    // On a failure both print_filename and exit print a newline.
+    let line = if next == "" and y < 28 then row(screen, y + 2) else next
+    if line == "Failed" { return 1 }
+    if Texts.starts_with(text = line, front = "Error ") {
+      let n = Texts.parse_digits(text = line[6..] else "") else { return none }
+      if n >= 2 and n <= 255 { return u8(n) }
+    }
+  }
+  return none
+}
+
+example {
+  let tiles = stack([u8; 96])
+  Views.copy(to = &tiles[2..], from = "test_buttons")
+  Views.copy(to = &tiles[33..], from = "Passed")
+  named(tiles, "test_buttons") == 0
+  named(tiles, "thorough_test") == none
+  tiles[39] = '!'
+  named(tiles, "test_buttons") == none
+  Views.copy(to = &tiles[33..], from = "Error 2")
+  named(tiles, "test_buttons") == 2
+  Views.copy(to = &tiles[33..], from = "Failed ")
+  named(tiles, "test_buttons") == 1
+  Views.copy(to = &tiles[33..], from = "       ")
+  Views.copy(to = &tiles[64..], from = "Failed")
+  named(tiles, "test_buttons") == 1
+  Views.copy(to = &tiles[64..], from = "Passed")
+  named(tiles, "test_buttons") == none
+}
+
+// The source of each test lists several outcomes depending on phase. The data and CRC must agree.
+positional fn dma(screen: [u8], double_read: bool) -> u8? {
+  let crc = row(screen, if double_read then 4 else 7)
+  if length(crc) != 8 or Texts.parse_hexadecimal(text = crc) == none { return none }
+  if double_read {
+    if row(screen, 2) != "22 33 44 55 66" { return 1 }
+    let line = row(screen, 3)
+    if (line == "22 44 55 66 77" and crc == "85CFD627")
+        or (line == "22 33 44 55 66" and crc == "F018C287")
+        or (line == "02 44 55 66 77" and crc == "440EF923")
+        or (line == "32 44 55 66 77" and crc == "E52F41A5") {
+      return 0
+    }
+  } else {
+    for y in 2..7u32 {
+      if y == 4 { continue }
+      if row(screen, y) != "11 22" { return 1 }
+    }
+    let line = row(screen, 4)
+    if (line == "33 44" and crc == "159A7A8F") or (line == "44 55" and crc == "5E3DF9C4") { return 0 }
+  }
+  return 1
+}
+
+example {
+  let tiles = stack([u8; 256])
+  for y in 2..7u32 {
+    if y == 4 { continue }
+    Views.copy(to = &tiles[y * 32..], from = "11 22")
+  }
+  Views.copy(to = &tiles[128..], from = "33 44")
+  dma(tiles, false) == none
+  Views.copy(to = &tiles[224..], from = "159A7A8F")
+  dma(tiles, false) == 0
+  Views.copy(to = &tiles[128..], from = "44 55")
+  dma(tiles, false) == 1
+  Views.copy(to = &tiles[224..], from = "5E3DF9C4")
+  dma(tiles, false) == 0
+  tiles[64] = '0'
+  dma(tiles, false) == 1
+  Views.copy(to = &tiles[64..], from = "22 33 44 55 66")
+  Views.copy(to = &tiles[96..], from = "22 33 44 55 66")
+  Views.copy(to = &tiles[128..], from = "F018C287")
+  dma(tiles, true) == 0
+  Views.copy(to = &tiles[96..], from = "22 44 55 66 77")
+  dma(tiles, true) == 1
+  Views.copy(to = &tiles[128..], from = "85CFD627")
+  dma(tiles, true) == 0
+  tiles[96] = '0'
+  Views.copy(to = &tiles[128..], from = "440EF923")
+  dma(tiles, true) == 0
+  tiles[96] = '3'
+  Views.copy(to = &tiles[128..], from = "E52F41A5")
+  dma(tiles, true) == 0
+}
+
+// Each failed instruction adds a line. The last line alone says only that the program finished.
+const listing: [[u8]; 15] = [
+  "Running tests...",
+  "-----------------------------",
+  "01-implied",
+  "02-immediate",
+  "03-zero_page",
+  "04-zp_xy",
+  "05-absolute",
+  "06-abs_xy",
+  "07-ind_x",
+  "08-ind_y",
+  "09-branches",
+  "10-stack",
+  "11-special",
+  "-----------------------------",
+  "All tests complete",
+]
+
+positional fn instructions(screen: [u8]) -> u8? {
+  if not any(for y in 0..30u32 where row(screen, y) == "All tests complete") { return none }
+  for i in 0..length(listing) { if row(screen, u32(i) + 2) != listing[i] { return 1 } }
+  return 0
+}
+
+example {
+  let tiles = stack([u8; 960])
+  for i in 0..length(listing) { Views.copy(to = &tiles[(i + 2) * 32..], from = listing[i]) }
+  instructions(tiles) == 0
+  tiles[16 * 32] = 0
+  instructions(tiles) == none
+  tiles[16 * 32] = 'A'
+  Views.copy(to = &tiles[5 * 32..], from = "A9 LDA      ")
+  instructions(tiles) == 1
+}
+
+positional fn timing(screen: [u8]) -> u8? {
+  if row(screen, 4) != "6502 TIMING TEST (16 SECONDS)" or row(screen, 6) != "OFFICIAL INSTRUCTIONS ONLY" { return none }
+  let line = row(screen, 8)
+  if line == "PASSED" { return 0 }
+  if Texts.starts_with(text = line, front = "FAIL OP") or line == "UNKNOWN ERROR" or line == "BASIC TIMING WRONG" {
+    return 1
+  }
+  return none
+}
+
+example {
+  let tiles = stack([u8; 320])
+  Views.copy(to = &tiles[256..], from = "PASSED")
+  timing(tiles) == none
+  Views.copy(to = &tiles[128..], from = "6502 TIMING TEST (16 SECONDS)")
+  Views.copy(to = &tiles[192..], from = "OFFICIAL INSTRUCTIONS ONLY")
+  timing(tiles) == 0
+  Views.copy(to = &tiles[256..], from = "BASIC TIMING WRONG")
+  timing(tiles) == 1
+}
+
+// The two counters have no published pass threshold. Keep their measurements out of the verdict count.
+export positional fn measurement(screen: [u8], label: [u8]) -> u32? {
+  let line = row(screen, 27)
+  if not Texts.starts_with(text = line, front = label) { return none }
+  let rest = line[length(label)..] else { return none }
+  let end = Texts.find(text = rest, part = "/1000") else { return none }
+  let suffix = rest[end..] else { return none }
+  if suffix != "/1000" and suffix != "/1000-" and suffix != "/1000X" { return none }
+  let n = Texts.parse_digits(text = rest[0..end]) else { return none }
+  if n > 1000 { return none }
+  return u32(n)
+}
+
+example {
+  let tiles = stack([u8; 960])
+  Views.copy(to = &tiles[864..], from = "Conflicts: 59/1000-")
+  measurement(tiles, "Conflicts: ") == 59
+  measurement(tiles, "Errors: ") == none
+  tiles[875] = 'X'
+  measurement(tiles, "Conflicts: ") == none
+  Views.copy(to = &tiles[864..], from = "Errors: 14/1000    ")
+  measurement(tiles, "Errors: ") == 14
+  Views.copy(to = &tiles[864..], from = "Errors: 1001/1000  ")
+  measurement(tiles, "Errors: ") == none
+}
+
+export positional fn screen_result(report: Report, screen: [u8], f0: u8, f8: u8, pal: bool) -> u8? {
+  match report.kind {
+    number { return numbered(row(screen, 5), f0) }
+    validation, pal {
+      if (report.kind == .pal) != pal or row(screen, 4) != report.title { return none }
+      return validation(row(screen, 6), f8)
+    }
+    named, buttons { return named(screen, report.title) }
+    dma, pair { return dma(screen, report.kind == .pair) }
+    timing { return timing(screen) }
+    instructions { return instructions(screen) }
+    measurement {
+      if report.title == "Conflicts: " and any(for y in 0..30u32 where row(screen, y) == "Failed") { return 1 }
+    }
+    else { }
+  }
+  return none
+}
+
+example {
+  let tiles = stack([u8; 960])
+  Views.copy(to = &tiles[130..], from = "APU LENGTH TABLE")
+  Views.copy(to = &tiles[194..], from = "PASSED")
+  let task = Report(kind = .pal, title = "APU LENGTH TABLE")
+  screen_result(task, tiles, 0, 1, true) == 0
+  screen_result(task, tiles, 0, 1, false) == none
+  screen_result(Report(kind = .unknown), tiles, 0, 1, true) == none
+  tiles[130] = 0
+  screen_result(task, tiles, 0, 1, true) == none
+  let counter = Report(kind = .measurement, title = "Conflicts: ")
+  screen_result(counter, tiles, 0, 0, false) == none
+  Views.copy(to = &tiles[32..], from = "Failed")
+  screen_result(counter, tiles, 0, 0, false) == 1
+  Views.copy(to = &tiles[162..], from = "$01")
+  let early = Report(kind = .number)
+  screen_result(early, tiles, 1, 0, false) == 0
+  screen_result(early, tiles, 2, 1, false) == none
+}
+
+// Press each button for five pictures, then leave enough pictures for the program to see a release.
+export positional fn buttons(picture: u32) -> DeckMachines.Buttons {
+  if picture < 60 or picture >= 220 or picture % 20 >= 5 { return .none }
+  return match (picture - 60) / 20 {
+    0 { DeckMachines.Buttons.a }
+    1 { .b }
+    2 { .select }
+    3 { .start }
+    4 { .up }
+    5 { .down }
+    6 { .left }
+    else { .right }
+  }
+}
+
+example {
+  buttons(59) == .none
+  buttons(60) == .a
+  buttons(65) == .none
+  buttons(80) == .b
+  buttons(200) == .right
+  buttons(220) == .none
+}
+
+const final_rts: u16 = 0xC66E
+
+positional fn nestest_result(pc: u16, first_code: u8, second_code: u8) -> u8? {
+  if pc != final_rts { return none }
+  if first_code != 0 { return first_code }
+  return second_code
+}
+
+example {
+  nestest_result(0xC000, 0, 0) == none
+  nestest_result(0xC66E, 0, 0) == 0
+  nestest_result(0xC66E, 2, 0) == 2
+  nestest_result(0xC66E, 0, 3) == 3
+}
+
+// The automation entry leaves the last failed tests in $02 and $03. Only sample at the final RTS
+// in nestest.log, before it returns through the uninitialized stack.
+export positional fn nestest(stand: &Stands.Stand) -> u8? {
+  let cycle = u32(stand.deck.cycle_length())
+  stand.go(7 * cycle)
+  stand.deck.processor.pc = 0xC000
+  for _ in 0..30000 {
+    let cpu = &stand.deck.processor
+    if cpu.is_at_opcode() and cpu.pc == final_rts {
+      return nestest_result(cpu.pc, stand.peek(2), stand.peek(3))
+    }
+    stand.go(cycle)
+  }
+  return none
+}

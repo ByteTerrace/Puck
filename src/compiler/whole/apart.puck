@@ -370,10 +370,15 @@ export positional fn until_over(p: &Pool, m: &Shell.Shell, k: u32) -> bool {
 /// The exit code of the job [k], which [until_over] waited for, or that of a failure for one that did not run.
 export positional fn exit_of(p: &Pool, k: u32) -> u32 { return code_of(p.jobs.get(k) else Job()) }
 
-/// What the job [k] said.
+/// What the job [k] said, or `none` if that cannot be read ([Shell.why]).
+export positional fn heard_of(p: &Pool, m: &Shell.Shell, k: u32) -> [u8]? {
+  let one = p.jobs.get(k) else { return none }
+  return m.read(log_of(one))
+}
+
+/// Does [heard_of] for who only shows it, with nothing for what cannot be read.
 export positional fn text_of(p: &Pool, m: &Shell.Shell, k: u32) -> [u8] {
-  let one = p.jobs.get(k) else { return "" }
-  return m.read(log_of(one)) else ""
+  return p.heard_of(&m, k) else ""
 }
 
 /// Does for the job [k], a run of [run_words] that is over, what [play] does with what its run said. Returns its exit

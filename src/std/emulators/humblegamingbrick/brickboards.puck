@@ -124,14 +124,35 @@ export positional fn begin(of: &Board, cartridge: BrickCartridges.Cartridge, chi
   map(&of)
 }
 
-// A cartridge with several games has the picture of the makers in each of them. Nothing else says that its board has one
-// line less.
+// A cartridge with several games has the picture of its makers in each of them, the one that it begins with. Nothing else
+// says that its board has one line less. Where that place is blank it says nothing.
 positional fn is_multicart(image: [u8]) -> bool {
   if length(image) != 1 << 20 { return false }
+  let first = image[BrickCartridges.mark_at..BrickCartridges.mark_at + BrickCartridges.mark_size]
+  if all(for b in first { b == first[0] }) { return false }
   return all(for i in 1..4u32 {
     let at = 0x10 * i * BrickCartridges.program_bank + BrickCartridges.mark_at
-    image[at..at + BrickCartridges.mark_size] == BrickCartridges.era_mark
+    image[at..at + BrickCartridges.mark_size] == first
   })
+}
+
+example {
+  let image = stack([u8; 1 << 20])
+  // One game, blank where the others could begin, and then a picture in the first one alone.
+  not is_multicart(image)
+  let size = BrickCartridges.mark_size
+  let front = BrickCartridges.mark_at
+  Views.copy(to = &image[front..front + size], from = BrickCartridges.house_mark)
+  not is_multicart(image)
+  for i in 1..4u32 {
+    let at = 0x10 * i * BrickCartridges.program_bank + front
+    Views.copy(to = &image[at..at + size], from = BrickCartridges.house_mark)
+    is_multicart(image) == (i == 3)
+  }
+  not is_multicart(image[0..1 << 19])
+  // A picture of other makers in the last game.
+  image[0x30 * BrickCartridges.program_bank + front + 5] = 1
+  not is_multicart(image)
 }
 
 /// Has the scales stand so, each of the two up to [scales_most] to both sides.

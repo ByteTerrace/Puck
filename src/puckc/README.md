@@ -547,7 +547,9 @@ builds, restarts and momentarily empty files.
 `data`. A name without anything behind its `=` takes them back.
 
 `--export <name=file>` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
-zeros behind it.
+zeros behind it. To keep an exact number of bytes, have the same world also export a `u32` named
+`name_export_bytes`. For example, `kept_export_bytes` gives the size of `kept`, including any trailing zeros.
+The command fails if the count occupies anything other than four bytes or exceeds the export's capacity.
 
 `--card software` has the node draw with [SoftwareCard](../gpu/software/card.puck), the card that draws on the
 processors, in the place of `VulkanCard()`. No window opens: the node gets [Offscreen](../os/offscreen.puck) in the
