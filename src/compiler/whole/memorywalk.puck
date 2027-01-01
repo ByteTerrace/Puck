@@ -3550,8 +3550,6 @@ export positional fn solve(
   local.answers = room.zeros(m.functions.count)
   let order = stack(Callorder.Order)
   if room.short or not order.sort(&m, &room.from) { return false }
-  let arena = stack(Arenas.Arena)
-  if not arena.open(by = &by, first = 1 << 20) { return false }
   var ok = true
   var of_slot: u32 = 0
   for k in 0..t.rows.count {
@@ -3562,7 +3560,13 @@ export positional fn solve(
     }
   }
   let relations = stack(Lists.List(Relation))
-  for unit in book { room.push_all(&relations, unit.relations) }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = 1 << 20) { return false }
+  // The relations of the modules that were walked before, each once: a module keeps those that it made.
+  for unit in book {
+    for r in unit.relations { if not any(for x in relations.used() where x == r) { room.push(&relations, r) } }
+  }
+  let came = relations.count
   // A relation that a function of this module makes holds for those that were walked before it too.
   for sweep in 0..4 {
   let known = relations.count
@@ -3641,7 +3645,7 @@ export positional fn solve(
   if not ok or relations.count == known { break }
   }
   let mine = &book[own] else { return false }
-  mine.relations = room.copy(relations.used())
+  mine.relations = room.copy(relations.used()[came..relations.count] else [])
   arena.close()
   return ok
 }
