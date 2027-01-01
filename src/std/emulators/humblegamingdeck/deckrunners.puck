@@ -165,12 +165,25 @@ positional fn calls_of_sound(s: DeckSounds.Sound, now: u64) -> u64 {
   let c = s.samples
   if c.asks or c.starts_in != 0 or c.stops_in != 0 or s.clears or s.resets_in != 0 { return now }
   var first = never
-  if not s.is_long and not s.hides and s.cycle <= 29830 {
-    if s.cycle >= 29827 { return now }
-    first = wrap(now + (29828 - s.cycle))
+  let irq = s.interrupt_at()
+  if not s.is_long and not s.hides and s.cycle <= irq + 2 {
+    if s.cycle >= irq - 1 { return now }
+    first = wrap(now + (irq - s.cycle))
   }
   if c.is_active { first = min(first, wrap(now + (c.wait + 1 + u32(c.bits_left - 1) * c.period))) }
   return first
+}
+
+// 08. Stop before the processor samples the frame interrupt, even across the NTSC deadline.
+example {
+  let s = stack(DeckSounds.Sound(is_pal = true, cycle = 29827, resets_in = 0))
+  calls_of_sound(s, 29827) == 33252
+  s.go(33251 - 29827)
+  not s.asks() and calls_of_sound(s, 33251) == 33251
+  s.step()
+  s.asks()
+  s.write(23, 0x40)
+  not s.asks()
 }
 
 // Returns the first cycle that could find the picture unit or the board asking for something else than they do.

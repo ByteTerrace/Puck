@@ -18,6 +18,8 @@ input cartridge: [u8]
 input battery: [u8]
 
 input mapper4: [u8]
+
+input apu: [u8]
 input rate: u32 in 1..=Decks.fastest
 input even: bool = false
 
@@ -28,8 +30,11 @@ export const heard: u32 = 48000 / ticks_per_second
 /// What the battery of a cartridge kept that is not in the console now.
 export struct Shelf { of: u64 = 0 since: u64 = 0 bytes: [u8; Decks.kept_most] }
 
+export enum AudioTiming: u8 { automatic = 0 ntsc = 1 pal = 2 unknown = 3 }
+
 export state {
   deck: Decks.Deck
+  timing: AudioTiming = .automatic
   playing: u64 = 0             // the digest of the cartridge that is in it,
   given: u64 = 0               // and that of the last save that was given
   turn: u64 = 0
@@ -74,8 +79,19 @@ positional fn change_cartridge(s: &State, image: [u8], own: u64, chip: [u8]) {
     write(&s.deck.picture, 6, "Unknown mapper chip.")
     return
   }
+  let pal: bool? = match s.timing {
+    automatic { none }
+    pal { true }
+    ntsc { false }
+    unknown {
+      s.deck = Decks.Deck()
+      Views.fill(to = &s.deck.picture, value = paper)
+      write(&s.deck.picture, 6, "Unknown APU timing.")
+      return
+    }
+  }
   s.deck.tones.is_on = true
-  if let why = Decks.insert(&s.deck, image, DeckMachines.PowerOn(mapper4 = chosen)) {
+  if let why = Decks.insert(&s.deck, image, DeckMachines.PowerOn(pal_apu = pal, mapper4 = chosen)) {
     say(&s.deck.picture, image, why)
     return
   }
@@ -97,7 +113,13 @@ example {
   change_cartridge(&s, image, 3, "unknown")
   not s.deck.is_on
   change_cartridge(&s, image, 4, "")
-  s.deck.is_on and s.deck.machine.board.chip == .standard
+  s.deck.is_on and s.deck.machine.board.chip == .standard and not s.deck.machine.sound.is_pal
+  s.timing = .pal
+  change_cartridge(&s, image, 4, "")
+  s.deck.is_on and s.deck.machine.sound.is_pal
+  s.timing = .unknown
+  change_cartridge(&s, image, 4, "")
+  not s.deck.is_on
 }
 
 // ---- Words in place of a picture
@@ -232,7 +254,13 @@ tick {
   // The same image can have different battery sizes on different chips. Keep their saves apart.
   let image = digest_of(cartridge)
   let own = if length(mapper4) == 0 then image else max(MulCrc.hash(data = mapper4, seed = image), 1)
-  if own != playing {
+  // Changing the audio unit restarts the machine with the same cartridge and battery.
+  let wanted: AudioTiming = if length(apu) == 0 then .automatic
+      else if apu == "pal" then .pal
+      else if apu == "ntsc" then .ntsc
+      else .unknown
+  if own != playing or wanted != timing {
+    timing = wanted
     change_cartridge(&state, cartridge, own, mapper4)
     Views.fill(to = &kept, value = 0)
   }
@@ -340,11 +368,13 @@ world humblegamingdeck {
   data cartridge
   data battery
   data mapper4
+  data apu
   HumbleGamingDeck(
     players = players,
     cartridge = cartridge,
     battery = battery,
     mapper4 = mapper4,
+    apu = apu,
     rate = HumbleGamingDeck.ticks_per_second,
   )
   export sound = HumbleGamingDeck.sound

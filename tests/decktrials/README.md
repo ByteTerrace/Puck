@@ -37,16 +37,17 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 |---|---|---|
 | `steps <file>...` | takes each step and compares registers, memory and every cycle on the bus | the files in `nes6502/v1` of [SingleStepTests](https://github.com/SingleStepTests/65x02) (MIT) |
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
-| `verdicts <phase> [chip] <cartridge>...` | runs until the cartridge says how it went at `$6000` | those of blargg |
+| `verdicts <phase> [option] <cartridge>...` | runs until the cartridge says how it went at `$6000` | those of blargg |
+| `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
-| `verdicts-plain`, `coin-plain` | the same, tick by tick | |
+| `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
 | `lockstep <seed> <pictures> <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures>` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
 | `hear <ticks> <cartridge>` | writes 800 samples of 16 bits for each sixtieth of a second, 48,000 in a second | any |
 
 The phase, from 0 to 3, is how the clocks of the chips lie to each other when the power comes on. A change of the machine
-has to pass `verdicts` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
+has to pass `verdicts`, `pal-apu` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
 piece that has it, and tells the instructions in front of it.
 
 The iNES headers of `5-MMC3`, `6-MMC6` and `6-MMC3_alt` are identical. Give the chip after the phase for
@@ -58,6 +59,12 @@ each group that needs it. The same flags work with `verdicts-plain`.
 
 MMC6 has no RAM at `$6000`. The trials observe the program's writes there, including its signature and status.
 The processor still reads the open bus. A missing status cannot count as success.
+
+The PAL audio tests leave the region byte at zero. The dedicated command chooses PAL audio and takes all
+ten files in any order. In a shell that expands wildcards, run it from the collection directory with
+`out/decktrials pal-apu 0 pal_apu_tests/*.nes`, adjusting the executable path as needed. A repeated title,
+an unfinished screen or a result byte other than 1 fails the suite. For the broader collection,
+`verdicts 0 --pal-apu` selects the same timing and keeps the usual `$6000` rule.
 
 An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
 AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as

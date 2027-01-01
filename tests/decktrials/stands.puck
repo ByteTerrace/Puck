@@ -20,6 +20,7 @@ export struct Stand {
   tones: DeckTones.Tones
   chips: DeckBoards.Chips
   is_plain: bool
+  pal_apu: bool? = none
   mapper4: DeckCartridges.Mapper4? = none
 }
 
@@ -32,7 +33,7 @@ export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..4) -> DeckCa
   for i in 0..length(s.memory) { s.memory[i] = 0 }
   for i in 0..DeckPictures.pixels { s.picture[i] = 0 }
   s.tones = DeckTones.Tones()
-  DeckMachines.begin(&s.deck, s.cartridge, s.chips, DeckMachines.PowerOn(phase = phase))
+  DeckMachines.begin(&s.deck, s.cartridge, s.chips, DeckMachines.PowerOn(phase = phase, pal_apu = s.pal_apu))
   return none
 }
 

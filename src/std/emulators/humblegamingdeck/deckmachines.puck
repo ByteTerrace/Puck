@@ -70,6 +70,7 @@ export struct Machine {
 export struct PowerOn {
   phase: u32 in 0..4 = 0
   fill: u8 = 0                 /// The byte in the processor's work memory, outside the cartridge.
+  pal_apu: bool? = none        /// Select audio timing explicitly when a file does not identify the region.
   mapper4: DeckCartridges.Mapper4? = none   /// Which chip an ambiguous mapper 4 image uses.
 }
 
@@ -82,12 +83,32 @@ export positional fn begin(
 ) {
   deck = Machine()
   deck.phase = power.phase
+  deck.sound.is_pal = power.pal_apu else (cartridge.region == .pal)
+  if deck.sound.is_pal { deck.sound.write(16, 0) }
   if power.fill != 0 { Views.fill(to = &deck.ram, value = power.fill) }
   DeckBoards.begin(&deck.board, cartridge)
   if cartridge.trainer_at != 0 {
     let from = chips.image[cartridge.trainer_at..] else []
     for i in 0..DeckCartridges.trainer_size { chips.memory[0x1000 + i] = from[i] else { break } }
   }
+}
+
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let cartridge = DeckCartridges.Cartridge(region = .pal, programs = 16384, patterns = 8192)
+  deck.begin(cartridge, chips, PowerOn())
+  deck.sound.is_pal and deck.sound.samples.period == 398
+  deck.sound.write(14, 15)
+  deck.sound.write(16, 15)
+  deck.sound.noise.period == 3778 and deck.sound.samples.period == 50
+  deck.reset()
+  deck.sound.is_pal
+  deck.begin(cartridge, chips, PowerOn(pal_apu = false))
+  not deck.sound.is_pal and deck.sound.samples.period == 428
+  deck.sound.write(14, 15)
+  deck.sound.write(16, 15)
+  deck.sound.noise.period == 4068 and deck.sound.samples.period == 54
 }
 
 /// Presses the button for a reset. All memory stays as it is. Call it between two cycles, where [Machine.now] is a

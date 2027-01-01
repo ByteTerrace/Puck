@@ -16,6 +16,11 @@ file leaves the chip unspecified, the machine uses standard MMC3. Add `--text ma
 `--text mapper4=mmc3-alt` to the first command to choose another chip for such a file. Each choice has its own
 place for saves. MMC6 has 1 KiB of memory in two separately protected halves, mirrored from `$7000` to `$7FFF`.
 
+A file marked PAL selects the PAL audio unit. For a file with a missing or incorrect region, add `--text apu=pal`
+or `--text apu=ntsc`. Clear the choice with `--text apu=` to follow the header again. Changing it restarts the
+machine with the same battery. This selects the frame counter, noise and sample periods in processor cycles.
+The processor clock and video timing remain NTSC.
+
 | The old pad | Keys | A gamepad |
 |---|---|---|
 | the cross | the arrows, or W, A, S and D | the stick or the cross |
@@ -59,6 +64,8 @@ returns `Refusal.board`.
 
 `DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses how the picture clock lies to the processor's (0 to 3) and the
 byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
+Use `DeckMachines.PowerOn(pal_apu = true)` for PAL audio or `false` for NTSC audio. Without a choice, a file
+marked for both regions or for the Dendy uses NTSC audio.
 
 Give `Decks.run_tick` the rate of the world, a divisor of 50,400. The module takes it as an input alongside the world's
 `rate` declaration. Each tick adds 236,250,000 to the remainder, divides by eleven times the rate and keeps the new
@@ -107,7 +114,7 @@ two against each other, with cartridges that they make by chance and with real o
 ## How right it is
 
 The native trials compare the processor with the single-step vectors and the nestest log. AccuracyCoin and the
-30 cartridges of blargg run at each of the four alignments of the processor and picture clocks, both ways.
+40 cartridges of blargg run at each of the four alignments of the processor and picture clocks, both ways.
 
 | | |
 |---|---|
@@ -115,11 +122,12 @@ The native trials compare the processor with the single-step vectors and the nes
 | [the vectors for one step of a 6502](https://github.com/SingleStepTests/65x02), `nes6502` | 2,560,000 of 2,560,000, each cycle |
 | `nestest` against its log | all 8,991 lines |
 | `cpu_interrupts_v2`, `ppu_vbl_nmi`, `apu_test`, `mmc3_test_2` and `mmc3_test/6-MMC6` of blargg | 30 of 30 |
+| `pal_apu_tests` of blargg with PAL audio | 10 of 10 |
 
 It is an RP2A03G with an RP2C02G. Where revisions of the chips differ, that one decides. Where a real chip does something
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
-[The collection](https://github.com/christopherpow/nes-test-roms) that the last two rows come from has 290 cartridges.
+[The collection](https://github.com/christopherpow/nes-test-roms) that includes nestest and blargg's tests has 290 cartridges.
 At phase zero, 114 report success at `$6000`, none report failure there, 15 are refused and 161 have no final verdict at
 that address. This run selects MMC6 for `6-MMC6` and alternate MMC3 for `6-MMC3_alt` and `5.MMC3_rev_A`.
 The last of those displays a pass on screen. The command `verdicts` prints what it can read of the screen and counts
@@ -127,7 +135,8 @@ only the results at `$6000` as verdicts. A refusal or a missing verdict fails th
 
 - 15 are refused. 13 want another board, such as MMC5 or Color Dreams, one does not begin as such a file does, and the
   header of one has 1 KiB of patterns.
-- Seven of `pal_apu_tests` want a PAL machine.
+- The ten `pal_apu_tests` use the PAL audio unit. They print a result and store it at `$F8`, so they are among the
+  161 with no verdict at `$6000`. The separate `pal-apu` command checks both outputs.
 
 [Holy Mapperel](https://github.com/pinobatch/holy-mapperel) (zlib) finds out on which board it is, and tries all of its
 banks and its memory. Of 320 cartridges made of it, in every size that the six boards take, 307 get a clean sheet. The other
@@ -145,8 +154,7 @@ that `ANE` and `LXA` find high. The vectors want another number there and get it
   asks a board four things: which memory lies at an address (`program_windows` and `pattern_windows`), whether it watches
   the lines of the picture (`watches`), whether a write to it can be seen (`shows`), and whether plain memory lies at an
   address (`plain_ram`). A board that says yes too often is slower and never wrong.
-- **PAL and the Dendy:** the numbers of lines and dots, the ticks of a cycle and the tables of periods. A file says which one
-  it wants (`Cartridge.region`), and until then every cartridge has the clock of NTSC.
+- **PAL and Dendy clocks:** the numbers of lines and dots, the ticks of a processor cycle and the master clock rate.
 - **Sound on the cartridge:** a board that has some calls `DeckTones.change` with what it adds to the mix.
 
 ## Origin
