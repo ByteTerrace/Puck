@@ -113,7 +113,6 @@ entry(start: ptr) -> u32 {
   return 0
 }
 
-program FolderTrials { entry FolderTrials }
 // How many files and how many folders are listed. Each number has two digits, so that the names sort as the numbers do.
 const count: u32 = 60
 
@@ -126,3 +125,5 @@ unsafe fn see(given: ptr, name: ptr) {
   s.is_mixed = s.is_mixed or number < s.last
   s.last = number
 }
+
+program FolderTrials { entry FolderTrials }
