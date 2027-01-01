@@ -4,8 +4,7 @@
 ///
 /// The threads of a program take turns on that processor: each has a stack of its own, and one goes on until it waits
 /// in [wait_u32], [sleep_ms] or [step_aside]. Then another one runs whose wait is over. The files are those of the
-/// volume that the image came from, and those of [MemoryFiles] where it came over the network. The module is raw
-/// because all of it is addresses of the firmware.
+/// volume that the image came from, and those of [MemoryFiles] where it came over the network.
 module Os
 import ArmFirmware
 import Bytes

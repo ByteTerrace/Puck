@@ -1,8 +1,7 @@
 /// Tells the threads of a page that a row of its images changed. A row has a stamp, and one count stands for all rows:
 /// a thread looks at the rows only when the count has changed (`catch_up` of [system.js](../system.js)). So the stamp
 /// is written before the count, and a thread that reads the new count finds the stamp that belongs to it. In the other
-/// order it could find the old one, keep the count, and never place the image. The module is `raw` because the threads
-/// share these words.
+/// order it could find the old one, keep the count, and never place the image.
 module ImageStamps
 
 /// Gives the row with the stamp at [stamp] the next number. What this thread wrote into the row before is seen by the

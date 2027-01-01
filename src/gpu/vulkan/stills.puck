@@ -43,34 +43,44 @@ fn make_parts(d: &Device.Block, b: &Block) -> bool {
     samples = .count_1,
     usage = .color_attachment | .transfer_src,
   )
-  if unsafe { not Device.created(d.vk.createImage(info, address(b.color.image)), address(b.color.image)) } { return false }
+  if unsafe { not Device.created(d.vk.createImage(info, address(b.color.image)), address(b.color.image)) } {
+    return false
+  }
   let needs = stack(Vk.MemoryRequirements)
   d.vk.getImageMemoryRequirements(b.color.image, &needs)
-  if unsafe { not d.allocate(needs = &needs, wants = .device_local, rather_not = .none, out = address(b.color.memory))
-      or d.vk.bindImageMemory(b.color.image, b.color.memory, 0) != .success
-      or not d.make_view(image = b.color.image, out = address(b.color.view))
-      or (d.depth and not d.make_depth(width = b.width, height = b.height, out = &b.depth)) } {
+  if unsafe {
+    not d.allocate(needs = &needs, wants = .device_local, rather_not = .none, out = address(b.color.memory))
+        or d.vk.bindImageMemory(b.color.image, b.color.memory, 0) != .success
+        or not d.make_view(image = b.color.image, out = address(b.color.view))
+        or (d.depth and not d.make_depth(width = b.width, height = b.height, out = &b.depth))
+  } {
     return false
   }
   let bytes = u64(b.width) * b.height * 4 + FramePrograms.told_bytes else { return false }
   let room = Vk.BufferCreateInfo(size = bytes, usage = .transfer_dst)
-  if unsafe { not Device.created(d.vk.createBuffer(room, address(b.buffer.handle)), address(b.buffer.handle)) } { return false }
+  if unsafe { not Device.created(d.vk.createBuffer(room, address(b.buffer.handle)), address(b.buffer.handle)) } {
+    return false
+  }
   d.vk.getBufferMemoryRequirements(b.buffer.handle, &needs)
-  if unsafe { not d.allocate(
-    needs = &needs,
-    wants = .host_visible | .host_coherent,
-    rather_not = .device_local,
-    out = address(b.buffer.memory),
-  )
-      or d.vk.bindBufferMemory(b.buffer.handle, b.buffer.memory, 0) != .success
-      or d.vk.mapMemory(b.buffer.memory, 0, greatest(u64), 0, address(b.bytes)) != .success } {
+  if unsafe {
+    not d.allocate(
+      needs = &needs,
+      wants = .host_visible | .host_coherent,
+      rather_not = .device_local,
+      out = address(b.buffer.memory),
+    )
+        or d.vk.bindBufferMemory(b.buffer.handle, b.buffer.memory, 0) != .success
+        or d.vk.mapMemory(b.buffer.memory, 0, greatest(u64), 0, address(b.bytes)) != .success
+  } {
     return false
   }
   let pool = Vk.CommandPoolCreateInfo(flags = .reset_command_buffer, queueFamilyIndex = d.family)
   if unsafe { not Device.created(d.vk.createCommandPool(pool, address(b.pool)), address(b.pool)) } { return false }
   let wanted = Vk.CommandBufferAllocateInfo(commandPool = b.pool, commandBufferCount = 1)
-  return unsafe { d.vk.allocateCommandBuffers(wanted, address(b.commands)) == .success
-      and Device.created(d.vk.createFence(Vk.FenceCreateInfo(), address(b.done)), address(b.done)) }
+  return unsafe {
+    d.vk.allocateCommandBuffers(wanted, address(b.commands)) == .success
+        and Device.created(d.vk.createFence(Vk.FenceCreateInfo(), address(b.done)), address(b.done))
+  }
 }
 
 /// Gives back what [make] made. The card is done with it.

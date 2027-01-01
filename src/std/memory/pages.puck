@@ -24,14 +24,16 @@ module Pages
 import Bytes
 import SplitMix64
 
-unsafe { foreign c {
-  fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
-  fn virtual_free(address: ptr, size: u64, kind: u32) -> i32
-  fn mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr
-  fn mprotect(address: ptr, length: u64, protection: i32) -> i32
-  fn madvise(address: ptr, length: u64, advice: i32) -> i32
-  fn munmap(address: ptr, length: u64) -> i32
-} }
+unsafe {
+  foreign c {
+    fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
+    fn virtual_free(address: ptr, size: u64, kind: u32) -> i32
+    fn mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr
+    fn mprotect(address: ptr, length: u64, protection: i32) -> i32
+    fn madvise(address: ptr, length: u64, advice: i32) -> i32
+    fn munmap(address: ptr, length: u64) -> i32
+  }
+}
 
 /// Page size in bytes (4,096).
 export const page: u64 = 4096
@@ -375,23 +377,28 @@ example {
   for k in 0..16 {
     let base = unsafe { ptr(u64(k) * 4096) }
     let ends = stack([u64; 3])
-    let start = unsafe { mapped(
-      bytes = 131072,
-      map = (n, mode, flags, fd, offset) {
-        if n == 196608 and mode == 0 and flags == 0x4022 and fd == -1 and offset == 0 then base else ptr(greatest(u64))
-      },
-      unmap = (at, n) {
-        if at == base { ends[0] = n }
-        if at == ptr(196608) { ends[1] = n }
-        wrap(ends[2] += 1)
-      },
-    ) }
+    let start = unsafe {
+      mapped(
+        bytes = 131072,
+        map = (n, mode, flags, fd, offset) {
+          if n == 196608 and mode == 0 and flags == 0x4022 and fd == -1 and offset == 0 then base
+              else ptr(greatest(u64))
+        },
+        unmap = (at, n) {
+          if at == base { ends[0] = n }
+          if at == ptr(196608) { ends[1] = n }
+          wrap(ends[2] += 1)
+        },
+      )
+    }
     unsafe { start == ptr(65536) }
     ends[0] == (16 - k) * 4096 and ends[1] == k * 4096
     ends[2] == (if k == 0 then 1 else 2)
   }
   let calls = stack([u32; 1])
-  let failed = unsafe { mapped(bytes = 65536, map = (_, _, _, _, _) { ptr(greatest(u64)) }, unmap = (_, _) { calls[0] = 1 }) }
+  let failed = unsafe {
+    mapped(bytes = 65536, map = (_, _, _, _, _) { ptr(greatest(u64)) }, unmap = (_, _) { calls[0] = 1 })
+  }
   unsafe { failed == null and calls[0] == 0 }
 }
 
@@ -465,24 +472,26 @@ example {
       let locked = mask & 4 != 0
       for k in 0..4098 { block[k] = 57 }
       let calls = stack([u32; 3])
-      let safe = unsafe { discarded(
-        kind = kind,
-        at = at,
-        bytes = 4096,
-        guarded = guard,
-        free = (how) {
-          calls[0] = how
-          if refuse then 0 else 1
-        },
-        advise = (how) {
-          if how == 4 { calls[1] = 1 }
-          if locked then -1 else 0
-        },
-        protect = (mode) {
-          if mode == 0 and calls[1] == 1 and block[4096] == (if locked then 0 else 57) { calls[2] = 1 }
-          if refuse then -1 else 0
-        },
-      ) }
+      let safe = unsafe {
+        discarded(
+          kind = kind,
+          at = at,
+          bytes = 4096,
+          guarded = guard,
+          free = (how) {
+            calls[0] = how
+            if refuse then 0 else 1
+          },
+          advise = (how) {
+            if how == 4 { calls[1] = 1 }
+            if locked then -1 else 0
+          },
+          protect = (mode) {
+            if mode == 0 and calls[1] == 1 and block[4096] == (if locked then 0 else 57) { calls[2] = 1 }
+            if refuse then -1 else 0
+          },
+        )
+      }
       safe == (not guard or not refuse)
       if kind == 1 {
         calls[0] == 0x4000 and calls[1] == 0 and calls[2] == 0
@@ -519,17 +528,23 @@ example {
   let s = stack(System)
   let dummy = stack([u8; 16])
   let calls = stack([u32; 2])
-  unsafe { released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 }) }
+  unsafe {
+    released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  }
   s.reserved.all == Count() and s.left() == most and calls[0] == 0 and calls[1] == 0
   s.kind = on_windows
   s.claim(step)
   unsafe { released(by = &s, at = null, bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 }) }
   s.reserved.all == Count(bytes = step, ranges = 1) and calls[0] == 0
-  unsafe { released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 }) }
+  unsafe {
+    released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  }
   s.reserved.all == Count() and calls[0] == 1 and calls[1] == 0
   s.kind = on_linux
   s.claim(step)
-  unsafe { released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 2 }, unmap = () { calls[1] = 1 }) }
+  unsafe {
+    released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 2 }, unmap = () { calls[1] = 1 })
+  }
   s.reserved.all == Count() and calls[0] == 1 and calls[1] == 1
 }
 

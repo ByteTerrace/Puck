@@ -50,10 +50,12 @@ positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secr
 // The signature, and whoever goes along with it.
 struct Handed { signature: Secrets.Secret user: Credentials.Credential }
 
-unsafe { foreign puck {
-  fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32
-  fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32
-} }
+unsafe {
+  foreign puck {
+    fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32
+    fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32
+  }
+}
 
 /// A shared access signature that somebody handed over: what stands behind the `?` of a link, with or without it. The
 /// service judges what it allows and for how long. Its parameters go with every request, so nothing foreign may stand
@@ -74,14 +76,16 @@ export positional fn sas(
   }
   let own = j.room.copy(stack([Handed(signature = Secrets.kept(r.rest, &j.room), user = user)]))
   if j.room.short { return j.short() }
-  unsafe { to = Credentials.Credential(
-    name = "a link",
-    gives = u64(address(give_user)),
-    applies = u64(address(apply_signature)),
-    hears = u64(address(hear_user)),
-    own = u64(address(own)),
-    is_kept = false,
-  ) }
+  unsafe {
+    to = Credentials.Credential(
+      name = "a link",
+      gives = u64(address(give_user)),
+      applies = u64(address(apply_signature)),
+      hears = u64(address(hear_user)),
+      own = u64(address(own)),
+      is_kept = false,
+    )
+  }
   return true
 }
 

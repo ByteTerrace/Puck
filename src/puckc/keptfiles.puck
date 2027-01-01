@@ -7,8 +7,7 @@
 ///     files.parse(&m, [at])
 ///     let tree = &tree_at(files.tree_of(at))[0].tree
 ///
-/// The tree of a text that is gone stays until [settle]. The module is raw because trees lie at addresses and threads
-/// take them.
+/// The tree of a text that is gone stays until [settle].
 module KeptFiles
 import Commands
 import Crews

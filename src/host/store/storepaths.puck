@@ -1,8 +1,7 @@
 /// Where the store of this process lies, which is the folder with all that a game keeps on a disk, and the paths of the
 /// files and folders in it (`spec/channel.md` §4, `spec/release.md` §4).
 ///
-/// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the host and launcher). This
-/// module is `raw` because it passes paths to OS calls.
+/// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the host and launcher).
 module StorePaths
 import Bytes
 import FileErrors

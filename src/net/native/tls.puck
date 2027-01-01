@@ -6,7 +6,6 @@
 /// thumbprint the cluster hands to its programs. For that [open] takes a pin in place of the authorities, and refuses
 /// every other certificate.
 ///
-/// The module is raw because these libraries take and give addresses.
 module Tls
 import Bytes
 import Os
@@ -55,38 +54,40 @@ export struct Tls {
 
 // ---- Windows
 
-unsafe { foreign c {
-  fn acquire(
-    principal: ptr,
-    package: ptr,
-    use: u32,
-    logon: ptr,
-    data: ptr,
-    key: ptr,
-    argument: ptr,
-    to: ptr,
-    expiry: ptr,
-  ) -> u32
-  fn step(
-    credentials: ptr,
-    context: ptr,
-    target: ptr,
-    asks: u32,
-    first_zero: u32,
-    form: u32,
-    input: ptr,
-    second_zero: u32,
-    new_context: ptr,
-    output: ptr,
-    gives: ptr,
-    expiry: ptr,
-  ) -> u32
-  fn ask(context: ptr, what: u32, to: ptr) -> u32
-  fn seal(context: ptr, quality: u32, message: ptr, sequence: u32) -> u32
-  fn unseal(context: ptr, message: ptr, sequence: u32, quality: ptr) -> u32
-  fn drop(handle: ptr) -> u32
-  fn free_certificate(certificate: ptr) -> i32
-} }
+unsafe {
+  foreign c {
+    fn acquire(
+      principal: ptr,
+      package: ptr,
+      use: u32,
+      logon: ptr,
+      data: ptr,
+      key: ptr,
+      argument: ptr,
+      to: ptr,
+      expiry: ptr,
+    ) -> u32
+    fn step(
+      credentials: ptr,
+      context: ptr,
+      target: ptr,
+      asks: u32,
+      first_zero: u32,
+      form: u32,
+      input: ptr,
+      second_zero: u32,
+      new_context: ptr,
+      output: ptr,
+      gives: ptr,
+      expiry: ptr,
+    ) -> u32
+    fn ask(context: ptr, what: u32, to: ptr) -> u32
+    fn seal(context: ptr, quality: u32, message: ptr, sequence: u32) -> u32
+    fn unseal(context: ptr, message: ptr, sequence: u32, quality: ptr) -> u32
+    fn drop(handle: ptr) -> u32
+    fn free_certificate(certificate: ptr) -> i32
+  }
+}
 
 struct Buffer { count: u32 kind: u32 at: ptr }
 struct Buffers { version: u32 count: u32 all: ptr }
@@ -142,11 +143,9 @@ positional unsafe fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
 positional fn more(t: &Tls, until: Timers.Reading) -> bool {
   let filled = t.filled
   if filled >= room_bytes { return false }
-  let got = unsafe { Sockets.receive(
-    s = t.socket,
-    to = &view_from_pointer(&[u8], t.came + filled, room_bytes - filled),
-    until = until,
-  ) } else { return false }
+  let got = unsafe {
+    Sockets.receive(s = t.socket, to = &view_from_pointer(&[u8], t.came + filled, room_bytes - filled), until = until)
+  } else { return false }
   t.filled = min(sat(filled + got), room_bytes)
   return got > 0
 }
@@ -172,28 +171,32 @@ positional fn shake(t: &Tls, host: [u8], until: Timers.Reading) -> u32 {
     let output = stack([Buffer; 1])
     unsafe { output[0] = Buffer(count = 0, kind = token, at = null) }
     let own_output = unsafe { stack(Buffers(version = 0, count = 1, all = address(output))) }
-    let status = unsafe { step(
-      at = steps,
-      credentials = address(t.credentials),
-      context = if t.has_context then address(t.context) else null,
-      target = name,
-      asks = asks,
-      first_zero = 0,
-      form = 0,
-      input = if t.has_context then address(own_input) else null,
-      second_zero = 0,
-      new_context = address(t.context),
-      output = address(own_output),
-      gives = stack(8),
-      expiry = stack(8),
-    ) }
+    let status = unsafe {
+      step(
+        at = steps,
+        credentials = address(t.credentials),
+        context = if t.has_context then address(t.context) else null,
+        target = name,
+        asks = asks,
+        first_zero = 0,
+        form = 0,
+        input = if t.has_context then address(own_input) else null,
+        second_zero = 0,
+        new_context = address(t.context),
+        output = address(own_output),
+        gives = stack(8),
+        expiry = stack(8),
+      )
+    }
     let is_good = status == 0 or status == goes_on or status == wants_certificate
     if is_good { t.has_context = true }
     var is_sent = true
     let out = output[0]
     if unsafe { out.at != null } {
       if out.count > 0 {
-        unsafe { is_sent = Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out.at, out.count), until = until) }
+        unsafe {
+          is_sent = Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out.at, out.count), until = until)
+        }
       }
       let _ = unsafe { drop(at = frees, handle = out.at) }
     }
@@ -241,18 +244,20 @@ positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading
   wants.flags = no_default_credentials | strong_crypto | (if length(pin) == 0 then automatic_check else manual_check)
   wants.parameter_count = 1
   unsafe { wants.parameters = address(parameters) }
-  if unsafe { acquire(
-    at = acquires,
-    principal = null,
-    package = wide("Microsoft Unified Security Protocol Provider", stack([u16; wide_units])),
-    use = 2,
-    logon = null,
-    data = address(wants),
-    key = null,
-    argument = null,
-    to = address(t.credentials),
-    expiry = stack(8),
-  ) != 0 } {
+  if unsafe {
+    acquire(
+      at = acquires,
+      principal = null,
+      package = wide("Microsoft Unified Security Protocol Provider", stack([u16; wide_units])),
+      use = 2,
+      logon = null,
+      data = address(wants),
+      key = null,
+      argument = null,
+      to = address(t.credentials),
+      expiry = stack(8),
+    ) != 0
+  } {
     return .missing
   }
   let status = shake(&t, host, until)
@@ -308,11 +313,15 @@ positional fn send_windows(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool 
     unsafe { parts[1] = Buffer(count = some, kind = data, at = out + front) }
     unsafe { parts[2] = Buffer(count = back, kind = trailer, at = out + front + some) }
     let all = unsafe { stack(Buffers(version = 0, count = 4, all = address(parts))) }
-    if unsafe { seal(at = seals, context = address(t.context), quality = 0, message = address(all), sequence = 0) != 0 } {
+    if unsafe {
+      seal(at = seals, context = address(t.context), quality = 0, message = address(all), sequence = 0) != 0
+    } {
       return false
     }
     let count = min(u64(parts[0].count) + parts[1].count + parts[2].count, room_bytes)
-    if unsafe { not Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out, count), until = until) } { return false }
+    if unsafe { not Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out, count), until = until) } {
+      return false
+    }
     rest = rest[some..]
   }
   return true
@@ -335,7 +344,9 @@ positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64?
     let parts = stack([Buffer; 4])
     unsafe { parts[0] = Buffer(count = u32(t.filled), kind = data, at = t.came) }
     let all = unsafe { stack(Buffers(version = 0, count = 4, all = address(parts))) }
-    let status = unsafe { unseal(at = opens, context = address(t.context), message = address(all), sequence = 0, quality = null) }
+    let status = unsafe {
+      unseal(at = opens, context = address(t.context), message = address(all), sequence = 0, quality = null)
+    }
     if status == incomplete {
       if not more(&t, until) { return none }
       continue
@@ -371,21 +382,23 @@ positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64?
 
 // ---- Linux
 
-unsafe { foreign c {
-  fn take_nothing() -> ptr
-  fn take_one(a: ptr) -> ptr
-  fn give(a: ptr)
-  fn set_paths(library: ptr) -> i32
-  fn set_verify(of: ptr, how: i32, block: ptr)
-  fn control_library(library: ptr, what: i32, number: i64, value: ptr) -> i64
-  fn set_text(of: ptr, text: ptr) -> i32
-  fn set_socket(link: ptr, descriptor: i32) -> i32
-  fn act(link: ptr) -> i32
-  fn result(link: ptr) -> i64
-  fn error_of(link: ptr, result: i32) -> i32
-  fn move_bytes(link: ptr, bytes: ptr, count: i32) -> i32
-  fn digest_of(certificate: ptr, kind: ptr, to: ptr, count: ptr) -> i32
-} }
+unsafe {
+  foreign c {
+    fn take_nothing() -> ptr
+    fn take_one(a: ptr) -> ptr
+    fn give(a: ptr)
+    fn set_paths(library: ptr) -> i32
+    fn set_verify(of: ptr, how: i32, block: ptr)
+    fn control_library(library: ptr, what: i32, number: i64, value: ptr) -> i64
+    fn set_text(of: ptr, text: ptr) -> i32
+    fn set_socket(link: ptr, descriptor: i32) -> i32
+    fn act(link: ptr) -> i32
+    fn result(link: ptr) -> i64
+    fn error_of(link: ptr, result: i32) -> i32
+    fn move_bytes(link: ptr, bytes: ptr, count: i32) -> i32
+    fn digest_of(certificate: ptr, kind: ptr, to: ptr, count: ptr) -> i32
+  }
+}
 
 unsafe fn ssl(name: ptr) -> ptr { return Os.symbol(library = "libssl.so.3", name = name) }
 unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
@@ -419,30 +432,28 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   let sockets = unsafe { ssl(name = "SSL_set_fd") }
   let connects = unsafe { ssl(name = "SSL_connect") }
   let results = unsafe { ssl(name = "SSL_get_verify_result") }
-  if unsafe { methods == null
-      or makes == null
-      or paths == null
-      or verifies == null
-      or controls == null
-      or links == null
-      or hosts == null
-      or link_controls == null
-      or sockets == null
-      or connects == null
-      or results == null } {
+  if unsafe {
+    methods == null
+        or makes == null
+        or paths == null
+        or verifies == null
+        or controls == null
+        or links == null
+        or hosts == null
+        or link_controls == null
+        or sockets == null
+        or connects == null
+        or results == null
+  } {
     return .missing
   }
   unsafe { t.library = take_one(at = makes, a = take_nothing(at = methods)) }
   if unsafe { t.library == null } { return .missing }
   if unsafe { set_paths(at = paths, library = t.library) != 1 } { return .missing }
   // SSL_CTRL_SET_MIN_PROTO_VERSION with TLS 1.2.
-  if unsafe { control_library(
-    at = controls,
-    library = t.library,
-    what = set_least_version,
-    number = tls_1_2,
-    value = null,
-  ) != 1 } {
+  if unsafe {
+    control_library(at = controls, library = t.library, what = set_least_version, number = tls_1_2, value = null) != 1
+  } {
     return .missing
   }
   unsafe { set_verify(at = verifies, of = t.library, how = if length(pin) == 0 then 1 else 0, block = null) }
@@ -454,13 +465,9 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   if unsafe { set_text(at = hosts, of = t.link, text = address(name)) != 1 } { return .other_name }
   // SSL_CTRL_SET_TLSEXT_HOSTNAME. An address has no such name.
   if any(for c in host { (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') }) and not any(for c in host { c == ':' }) {
-    let _ = unsafe { control_library(
-      at = link_controls,
-      library = t.link,
-      what = set_host_name,
-      number = 0,
-      value = address(name),
-    ) }
+    let _ = unsafe {
+      control_library(at = link_controls, library = t.link, what = set_host_name, number = 0, value = address(name))
+    }
   }
   // A handle of [Os] is one more than the descriptor.
   let descriptor: i32 = i32(t.socket - 1) else { return .broken }
@@ -494,13 +501,15 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   let certificate = unsafe { take_one(at = certificates, a = t.link) }
   if unsafe { certificate == null } { return .other_pin }
   let own = stack([u8; 64])
-  let is_done = unsafe { digest_of(
-    at = digests,
-    certificate = certificate,
-    kind = take_nothing(at = kinds),
-    to = address(own),
-    count = stack(8),
-  ) == 1 }
+  let is_done = unsafe {
+    digest_of(
+      at = digests,
+      certificate = certificate,
+      kind = take_nothing(at = kinds),
+      to = address(own),
+      count = stack(8),
+    ) == 1
+  }
   unsafe { give(at = frees, a = certificate) }
   return if is_done and own[0..Sha1.digest_bytes] == pin then .fine else .other_pin
 }
@@ -511,12 +520,9 @@ positional fn send_linux(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
   var rest = bytes
   while length(rest) > 0 unbounded {
     if not Os.timer().is_before(until) { return false }
-    let done = unsafe { move_bytes(
-      at = writes,
-      link = t.link,
-      bytes = address(rest),
-      count = i32(min(length(rest), record_most)),
-    ) }
+    let done = unsafe {
+      move_bytes(at = writes, link = t.link, bytes = address(rest), count = i32(min(length(rest), record_most)))
+    }
     if done > 0 {
       rest = rest[done..] else { return false }
     } else if not waits(&t, done, until) {
@@ -531,7 +537,9 @@ positional fn receive_linux(t: &Tls, to: &[u8], until: Timers.Reading) -> u64? {
   if unsafe { reads == null or length(to) == 0 } { return none }
   while Os.timer().is_before(until) unbounded {
     if t.is_over { return 0 }
-    let got = unsafe { move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), record_most))) }
+    let got = unsafe {
+      move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), record_most)))
+    }
     if got > 0 { return min(u64(got), length(to)) }
     if not waits(&t, got, until) and not t.is_over { return none }
   }

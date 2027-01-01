@@ -2,19 +2,23 @@
 module Threads
 import Services
 
-unsafe { foreign win64 "kernel32.dll" {
-  fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
-  fn CloseHandle(handle: ptr) -> i32
-  fn GetProcessHeap() -> ptr
-  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
-  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-  fn GetLastError() -> u32
-} }
-unsafe { foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
-  fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
-  fn WakeByAddressSingle(at: ptr)
-  fn WakeByAddressAll(at: ptr)
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
+    fn CloseHandle(handle: ptr) -> i32
+    fn GetProcessHeap() -> ptr
+    fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+    fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+    fn GetLastError() -> u32
+  }
+}
+unsafe {
+  foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
+    fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
+    fn WakeByAddressSingle(at: ptr)
+    fn WakeByAddressAll(at: ptr)
+  }
+}
 
 const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
@@ -29,14 +33,16 @@ const millisecond_ns = 1000000
 
 struct Begun { work: ptr given: ptr }
 
-unsafe { foreign win64 {
-  // Gives the memory of [start] back before the work begins, which may never end.
-  fn thread_start(block: ptr) -> u32 {
-    let own = Begun(work = Begun(block).work, given = Begun(block).given)
-    let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = block)
-    return body(at = own.work, given = own.given)
+unsafe {
+  foreign win64 {
+    // Gives the memory of [start] back before the work begins, which may never end.
+    fn thread_start(block: ptr) -> u32 {
+      let own = Begun(work = Begun(block).work, given = Begun(block).given)
+      let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = block)
+      return body(at = own.work, given = own.given)
+    }
   }
-} }
+}
 
 export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let heap = GetProcessHeap()

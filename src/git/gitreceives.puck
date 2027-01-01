@@ -572,7 +572,9 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
   let hands: &[u8] = v.room.zeros(u64(count) * size(Hand))
   if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
   let system = unsafe { &view_from_pointer(&[Pages.System], v.system, 1)[0] }
-  let s = unsafe { stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots)) }
+  let s = unsafe {
+    stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots))
+  }
   for i in 0..count {
     let h = unsafe { &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0] }
     let _ = h.heap.open(by = &system)

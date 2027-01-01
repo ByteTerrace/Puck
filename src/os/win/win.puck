@@ -1,6 +1,5 @@
 /// Windows implementation of Os: Win32 windowing with text, touch and pen, and kernel/NVAPI display refresh timing. The
 /// gamepads are in [WinGamepads]. The platform thread owns the window.
-// Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 module Win implements Os
 import Controls
 import GamepadSources
@@ -15,76 +14,80 @@ import WinGamepads
 import WinSounds
 import InputRequests
 
-unsafe { foreign win64 {
-  fn module_handle(name: ptr) -> ptr
-  fn milliseconds() -> u32
-  fn process_dpi(context: ptr) -> i32
-  fn thread_dpi() -> ptr
-  fn equal_dpi(a: ptr, b: ptr) -> i32
-  fn register_class(info: ptr) -> u16
-  fn unregister_class(name: ptr, instance: ptr)
-  fn load_cursor(instance: ptr, name: ptr) -> ptr
-  fn create_window(
-    ex: u32,
-    class: ptr,
-    title: ptr,
-    style: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    parent: ptr,
-    menu: ptr,
-    instance: ptr,
-    data: ptr,
-  ) -> ptr
-  fn show_window(window: ptr, how: i32)
-  fn destroy_window(window: ptr)
-  fn set_title(window: ptr, text: ptr)
-  fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
-  fn get_dpi(window: ptr) -> u32
-  fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
-  fn get_data(window: ptr, index: i32) -> ptr
-  fn set_data(window: ptr, index: i32, value: ptr)
-  fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
-  fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
-  fn translate(msg: ptr)
-  fn dispatch(msg: ptr)
-  fn set_capture(window: ptr)
-  fn release_capture()
-  fn key_state(code: i32) -> i16
-  fn map_key(code: u32, how: u32) -> u32
-  fn register_raw(devices: ptr, count: u32, bytes: u32) -> i32
-  fn raw_data(input: ptr, command: u32, to: ptr, bytes: ptr, head: u32) -> u32
-  fn window_rect(window: ptr, out: ptr) -> i32
-  fn clip_cursor(rect: ptr) -> i32
-  fn show_cursor(show: i32) -> i32
-  fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr)
-  fn kill_timer(window: ptr, id: u64)
-  fn class_word(window: ptr, index: i32) -> u16
-  fn monitor_of(window: ptr, otherwise: u32) -> ptr
-  fn monitor_info(monitor: ptr, out: ptr) -> i32
-  fn query_displays(flags: u32, path_count: ptr, paths: ptr, mode_count: ptr, modes: ptr, topology: ptr) -> i32
-  fn display_info(packet: ptr) -> i32
-  fn adapter(packet: ptr) -> i32
-  fn pointer_type(id: u32, out: ptr) -> i32
-  fn pointer_more(id: u32, out: ptr) -> i32
-  fn to_client(window: ptr, place: ptr) -> i32
-  fn extra_info() -> u64
-  fn input_context(window: ptr) -> ptr
-  fn leave_context(window: ptr, context: ptr) -> i32
-  fn bind_context(window: ptr, context: ptr, flags: u32) -> i32
-  fn composition(context: ptr, what: u32, to: ptr, bytes: u32) -> i32
-  fn place_form(context: ptr, form: ptr) -> i32
-  fn nvidia_query(id: u32) -> ptr
-  fn nvidia_start() -> i32
-  fn nvidia_display(name: ptr, out: ptr) -> i32
-  fn nvidia_refresh(display: u32, out: ptr) -> i32
-} }
-unsafe { foreign c {
-  fn proc(instance: ptr, name: ptr) -> ptr
-  fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
-} }
+unsafe {
+  foreign win64 {
+    fn module_handle(name: ptr) -> ptr
+    fn milliseconds() -> u32
+    fn process_dpi(context: ptr) -> i32
+    fn thread_dpi() -> ptr
+    fn equal_dpi(a: ptr, b: ptr) -> i32
+    fn register_class(info: ptr) -> u16
+    fn unregister_class(name: ptr, instance: ptr)
+    fn load_cursor(instance: ptr, name: ptr) -> ptr
+    fn create_window(
+      ex: u32,
+      class: ptr,
+      title: ptr,
+      style: u32,
+      x: i32,
+      y: i32,
+      w: i32,
+      h: i32,
+      parent: ptr,
+      menu: ptr,
+      instance: ptr,
+      data: ptr,
+    ) -> ptr
+    fn show_window(window: ptr, how: i32)
+    fn destroy_window(window: ptr)
+    fn set_title(window: ptr, text: ptr)
+    fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
+    fn get_dpi(window: ptr) -> u32
+    fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
+    fn get_data(window: ptr, index: i32) -> ptr
+    fn set_data(window: ptr, index: i32, value: ptr)
+    fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
+    fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
+    fn translate(msg: ptr)
+    fn dispatch(msg: ptr)
+    fn set_capture(window: ptr)
+    fn release_capture()
+    fn key_state(code: i32) -> i16
+    fn map_key(code: u32, how: u32) -> u32
+    fn register_raw(devices: ptr, count: u32, bytes: u32) -> i32
+    fn raw_data(input: ptr, command: u32, to: ptr, bytes: ptr, head: u32) -> u32
+    fn window_rect(window: ptr, out: ptr) -> i32
+    fn clip_cursor(rect: ptr) -> i32
+    fn show_cursor(show: i32) -> i32
+    fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr)
+    fn kill_timer(window: ptr, id: u64)
+    fn class_word(window: ptr, index: i32) -> u16
+    fn monitor_of(window: ptr, otherwise: u32) -> ptr
+    fn monitor_info(monitor: ptr, out: ptr) -> i32
+    fn query_displays(flags: u32, path_count: ptr, paths: ptr, mode_count: ptr, modes: ptr, topology: ptr) -> i32
+    fn display_info(packet: ptr) -> i32
+    fn adapter(packet: ptr) -> i32
+    fn pointer_type(id: u32, out: ptr) -> i32
+    fn pointer_more(id: u32, out: ptr) -> i32
+    fn to_client(window: ptr, place: ptr) -> i32
+    fn extra_info() -> u64
+    fn input_context(window: ptr) -> ptr
+    fn leave_context(window: ptr, context: ptr) -> i32
+    fn bind_context(window: ptr, context: ptr, flags: u32) -> i32
+    fn composition(context: ptr, what: u32, to: ptr, bytes: u32) -> i32
+    fn place_form(context: ptr, form: ptr) -> i32
+    fn nvidia_query(id: u32) -> ptr
+    fn nvidia_start() -> i32
+    fn nvidia_display(name: ptr, out: ptr) -> i32
+    fn nvidia_refresh(display: u32, out: ptr) -> i32
+  }
+}
+unsafe {
+  foreign c {
+    fn proc(instance: ptr, name: ptr) -> ptr
+    fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
+  }
+}
 
 // The numbers of the Windows headers (winuser.h, imm.h, wingdi.h, Xinput.h, nvapi.h, vulkan_win32.h).
 const xinput_get_state_ex = 100        // XInputGetStateEx, which is exported by its ordinal alone
@@ -304,43 +307,53 @@ struct Block {
 }
 
 positional unsafe fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
-positional unsafe fn graphics(host: Host, symbol: ptr) -> ptr { return host.sym(library = "gdi32.dll", symbol = symbol) }
+positional unsafe fn graphics(host: Host, symbol: ptr) -> ptr {
+  return host.sym(library = "gdi32.dll", symbol = symbol)
+}
 positional unsafe fn imm(host: Host, symbol: ptr) -> ptr { return host.sym(library = "imm32.dll", symbol = symbol) }
-positional unsafe fn kernel(host: Host, symbol: ptr) -> ptr { return host.sym(library = "kernel32.dll", symbol = symbol) }
+positional unsafe fn kernel(host: Host, symbol: ptr) -> ptr {
+  return host.sym(library = "kernel32.dll", symbol = symbol)
+}
 positional unsafe fn hid(host: Host, symbol: ptr) -> ptr { return host.sym(library = "hid.dll", symbol = symbol) }
-positional unsafe fn xinput(host: Host, symbol: ptr) -> ptr { return host.sym(library = "xinput1_4.dll", symbol = symbol) }
+positional unsafe fn xinput(host: Host, symbol: ptr) -> ptr {
+  return host.sym(library = "xinput1_4.dll", symbol = symbol)
+}
 
 positional fn entries_of(host: Host) -> WinGamepads.Entries {
   // The function 100 of XInput has the button of the maker too.
   let hidden = unsafe { xinput(host, ptr(u64(xinput_get_state_ex))) }
-  return unsafe { WinGamepads.Entries(
-    list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
-    list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
-    create = kernel(host, "CreateFileW"),
-    close = kernel(host, "CloseHandle"),
-    read = kernel(host, "ReadFile"),
-    write = kernel(host, "WriteFile"),
-    result = kernel(host, "GetOverlappedResult"),
-    error = kernel(host, "GetLastError"),
-    ids = hid(host, "HidD_GetAttributes"),
-    data = hid(host, "HidD_GetPreparsedData"),
-    free = hid(host, "HidD_FreePreparsedData"),
-    sizes = hid(host, "HidP_GetCaps"),
-    buffers = hid(host, "HidD_SetNumInputBuffers"),
-    text = hid(host, "HidD_GetSerialNumberString"),
-    set = hid(host, "HidD_SetFeature"),
-    get = hid(host, "HidD_GetFeature"),
-    gamepad = if hidden != null then hidden else xinput(host, "XInputGetState"),
-    battery = xinput(host, "XInputGetBatteryInformation"),
-    shake = xinput(host, "XInputSetState"),
-    event = kernel(host, "CreateEventW"),
-    variable = kernel(host, "GetEnvironmentVariableA"),
-    open_file = kernel(host, "CreateFileA"),
-    make_input = host.sym(library = "gameinput.dll", symbol = "GameInputCreate"),
-  ) }
+  return unsafe {
+    WinGamepads.Entries(
+      list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
+      list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
+      create = kernel(host, "CreateFileW"),
+      close = kernel(host, "CloseHandle"),
+      read = kernel(host, "ReadFile"),
+      write = kernel(host, "WriteFile"),
+      result = kernel(host, "GetOverlappedResult"),
+      error = kernel(host, "GetLastError"),
+      ids = hid(host, "HidD_GetAttributes"),
+      data = hid(host, "HidD_GetPreparsedData"),
+      free = hid(host, "HidD_FreePreparsedData"),
+      sizes = hid(host, "HidP_GetCaps"),
+      buffers = hid(host, "HidD_SetNumInputBuffers"),
+      text = hid(host, "HidD_GetSerialNumberString"),
+      set = hid(host, "HidD_SetFeature"),
+      get = hid(host, "HidD_GetFeature"),
+      gamepad = if hidden != null then hidden else xinput(host, "XInputGetState"),
+      battery = xinput(host, "XInputGetBatteryInformation"),
+      shake = xinput(host, "XInputSetState"),
+      event = kernel(host, "CreateEventW"),
+      variable = kernel(host, "GetEnvironmentVariableA"),
+      open_file = kernel(host, "CreateFileA"),
+      make_input = host.sym(library = "gameinput.dll", symbol = "GameInputCreate"),
+    )
+  }
 }
 
-export unsafe fn vulkan(host: Host) -> ptr { return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr") }
+export unsafe fn vulkan(host: Host) -> ptr {
+  return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr")
+}
 
 export unsafe fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
 
@@ -359,19 +372,23 @@ fn acquire_class(host: Host) -> bool {
     let set = unsafe { process_dpi(at = user(host, "SetProcessDpiAwarenessContext"), context = ptr(per_monitor)) }
     if set == 0 {
       let current = unsafe { thread_dpi(at = user(host, "GetThreadDpiAwarenessContext")) }
-      let same = unsafe { equal_dpi(at = user(host, "AreDpiAwarenessContextsEqual"), a = current, b = ptr(per_monitor)) }
+      let same = unsafe {
+        equal_dpi(at = user(host, "AreDpiAwarenessContextsEqual"), a = current, b = ptr(per_monitor))
+      }
       if same == 0 { return false }
     }
     unsafe { c.otherwise = user(host, "DefWindowProcW") }
     unsafe { c.get_data = user(host, "GetWindowLongPtrW") }
     unsafe { c.set_data = user(host, "SetWindowLongPtrW") }
     let class = stack(Class)
-    unsafe { class.procedure = host.gate(
-      index = window_gate,
-      class = window_gate_class,
-      target = address(window_proc),
-      closed = 0,
-    ) }
+    unsafe {
+      class.procedure = host.gate(
+        index = window_gate,
+        class = window_gate_class,
+        target = address(window_proc),
+        closed = 0,
+      )
+    }
     if unsafe { class.procedure == null } { return false }
     unsafe { class.instance = program(host = host) }
     let arrow = unsafe { ptr(u64(idc_arrow)) }
@@ -612,14 +629,9 @@ fn time_now(s: &Block) -> u32 {
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if unsafe { s.ring == null } { return false }
   let time = s.time_now()
-  return unsafe { Devices.put(
-    ring = &Devices.Ring(s.ring),
-    kind = kind,
-    code = code,
-    device = device,
-    value = value,
-    time = time,
-  ) }
+  return unsafe {
+    Devices.put(ring = &Devices.Ring(s.ring), kind = kind, code = code, device = device, value = value, time = time)
+  }
 }
 
 // Window, keyboard, or pointer event helper (device 0).
@@ -676,12 +688,14 @@ positional fn hold(host: Host, s: &Block, on: bool) {
   mouse.usage = hid_usage_generic_mouse
   mouse.flags = if on then 0 else ridev_remove
   unsafe { mouse.target = if on then s.window else null }
-  let _ = unsafe { register_raw(
-    at = user(host, "RegisterRawInputDevices"),
-    devices = address(mouse),
-    count = 1,
-    bytes = size(RawDevice),
-  ) }
+  let _ = unsafe {
+    register_raw(
+      at = user(host, "RegisterRawInputDevices"),
+      devices = address(mouse),
+      count = 1,
+      bytes = size(RawDevice),
+    )
+  }
   if not on { let _ = unsafe { clip_cursor(at = user(host, "ClipCursor"), rect = null) } }
   let _ = unsafe { show_cursor(at = user(host, "ShowCursor"), show = if on then 0 else 1) }
 }
@@ -896,7 +910,9 @@ unsafe fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -
 
 // Windows makes the messages of a mouse of those of a finger or a pen that nobody has answered, so [contact] answers
 // them. Those that it makes anyway are signed (MI_WP_SIGNATURE), and dropped.
-fn is_touch(s: &Block) -> bool { return unsafe { extra_info(at = s.fn_extra) & mi_wp_signature_mask == mi_wp_signature } }
+fn is_touch(s: &Block) -> bool {
+  return unsafe { extra_info(at = s.fn_extra) & mi_wp_signature_mask == mi_wp_signature }
+}
 
 // Tells of a finger or a pen, and returns false for anything else that points.
 positional unsafe fn contact(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> bool {
@@ -1042,11 +1058,15 @@ fn follow_display(host: Host, s: &Block) {
   forget_display(host = host, s = &s)
   let info = stack(MonitorInfo)
   info.size = size(MonitorInfo)
-  if unsafe { on == null or monitor_info(at = user(host, "GetMonitorInfoW"), monitor = on, out = address(info)) == 0 } { return }
+  if unsafe { on == null or monitor_info(at = user(host, "GetMonitorInfoW"), monitor = on, out = address(info)) == 0 } {
+    return
+  }
   let cycle = read_cycle(host = host, s = &s, device = info.device) else { return }
   let opened = stack(Adapter)
   opened.device = info.device
-  if unsafe { adapter(at = graphics(host, "D3DKMTOpenAdapterFromGdiDisplayName"), packet = address(opened)) != 0 } { return }
+  if unsafe { adapter(at = graphics(host, "D3DKMTOpenAdapterFromGdiDisplayName"), packet = address(opened)) != 0 } {
+    return
+  }
   s.adapter = opened.handle
   s.source = opened.source
   find_driver(host = host, s = &s, device = info.device)
@@ -1060,15 +1080,17 @@ fn read_cycle(host: Host, s: &Block, device: [u16; cchdevicename]) -> u64? {
   let paths = stack([Path; paths_most])
   let modes = stack([Mode; modes_most])
   let counts = stack([u32(paths_most), modes_most])
-  if unsafe { query_displays(
-    at = user(host, "QueryDisplayConfig"),
-    flags = qdc_only_active_paths | qdc_virtual_mode_aware,
-    path_count = address(counts),
-    paths = address(paths),
-    mode_count = address(counts) + size(u32),
-    modes = address(modes),
-    topology = null,
-  ) != 0 } {
+  if unsafe {
+    query_displays(
+      at = user(host, "QueryDisplayConfig"),
+      flags = qdc_only_active_paths | qdc_virtual_mode_aware,
+      path_count = address(counts),
+      paths = address(paths),
+      mode_count = address(counts) + size(u32),
+      modes = address(modes),
+      topology = null,
+    ) != 0
+  } {
     return none
   }
   let ask = unsafe { user(host, "DisplayConfigGetDeviceInfo") }

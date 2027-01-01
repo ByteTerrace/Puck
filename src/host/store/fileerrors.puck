@@ -1,7 +1,6 @@
 /// What the system said when it last refused something that was asked of a file, with the path of that file, for
 /// whoever tells the player or the author.
 ///
-/// This module is `raw` because it takes the paths of OS calls and has the text in an OS-reserved page.
 module FileErrors
 import Bytes
 import Os

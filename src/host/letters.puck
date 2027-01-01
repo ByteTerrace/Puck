@@ -1,5 +1,5 @@
 /// What one thread has to say to another: it puts letters into a [Box], so whoever does long work can look meanwhile
-/// whether something came. The module is raw because threads share the box by its address.
+/// whether something came.
 module Letters
 import Arenas
 import Os
@@ -38,7 +38,9 @@ positional fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
 /// [put], or gives it back with [drop]. A thread that must still say something once memory has run out takes the letter
 /// for it ahead of time.
 export positional fn draft(box: &Box, sort: Sort, bytes: u64) -> u64 {
-  let at = unsafe { u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter))) }
+  let at = unsafe {
+    u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter)))
+  }
   if at == 0 { return 0 }
   let one = &letter_at(at)[0]
   one.sort = sort

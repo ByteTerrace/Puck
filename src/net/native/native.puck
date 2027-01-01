@@ -4,7 +4,6 @@
 ///     Native.begin()
 ///
 /// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
-/// The module is raw because the table has addresses.
 module Native
 import Bytes
 import Console

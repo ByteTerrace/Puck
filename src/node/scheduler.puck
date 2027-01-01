@@ -1,5 +1,4 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §5, `spec/input.md` §6). It is
-/// raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §5, `spec/input.md` §6).
 ///
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;

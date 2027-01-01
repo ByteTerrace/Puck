@@ -1,6 +1,5 @@
 /// Handles first installation and pre-launch release updates (`spec/release.md` §3 to §5). A refused channel head
-/// leaves the install record unchanged so the installed release keeps running. This module is raw because install
-/// records are copied verbatim to and from disk.
+/// leaves the install record unchanged so the installed release keeps running.
 module Updates
 import Bytes
 import ChannelDownloads
@@ -369,9 +368,11 @@ export fn install(channel: [u8], own: [u8; 32], pinned: bool) -> bool {
   }
   // Allow retrying an interrupted first install of the same manifest without resetting an active record.
   // The slice covers channel, server, and the five digests, which lie behind each other.
-  if unsafe { current.sequence == r.sequence
-      and current.attempts == 0
-      and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) } {
+  if unsafe {
+    current.sequence == r.sequence
+        and current.attempts == 0
+        and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes)
+  } {
     return true
   }
   Terminal.refuse(

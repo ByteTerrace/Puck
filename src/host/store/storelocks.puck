@@ -2,7 +2,6 @@
 /// holds as long as it lives, one for each world that it plays, and `trial`. The system lets go of them with the
 /// process that has them.
 ///
-/// This module is `raw` because it passes paths to OS calls.
 module StoreLocks
 import Boots
 import Bytes
@@ -74,8 +73,10 @@ fn hold_open() -> bool {
   let path = unsafe { StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room])) }
   let made = stack([bool; 1])
   let alone = unsafe { Os.first_lock(path = path, made = made) }
-  let unsupported = unsafe { if alone == 0 then Os.no_locks()
-      else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path)) }
+  let unsupported = unsafe {
+    if alone == 0 then Os.no_locks()
+        else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path))
+  }
   if alone != 0 {
     if not unsupported {
       let tmp = unsafe { StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; Os.path_room])) }
@@ -180,5 +181,7 @@ fn lock_world(id: [u8; 32], until: Timers.Reading) -> Taken {
 /// Attempts to lock `<root>/trial` without waiting; returns the handle or `0` if held or failed. Held by the launcher
 /// while running a trial host and by updates while replacing a waiting trial.
 export fn take_trial() -> u64 {
-  return unsafe { Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; Os.path_room]))) }
+  return unsafe {
+    Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; Os.path_room])))
+  }
 }

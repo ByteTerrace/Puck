@@ -25,8 +25,8 @@ export positional fn over(of: &Shortage, arena: &Arenas.Arena, refused: u64) {
   unsafe { of = Shortage(source = source, arena = address(arena), asked = 0, refused = refused, tight = false) }
 }
 
-/// Returns a copy of [arena]'s source with the given [keeps], [secret] and [stays_from], for tests in modules that are
-/// not `raw`. An arena keeps moved blocks, so either value of [keeps] is true of it.
+/// Returns a copy of [arena]'s source with the given [keeps], [secret] and [stays_from], for tests. An arena keeps
+/// moved blocks, so either value of [keeps] is true of it.
 export fn source_of(arena: &Arenas.Arena, keeps: bool, secret: u64, stays_from: u64) -> Memory.Source {
   var made = arena.source
   unsafe { made.keeps = keeps }

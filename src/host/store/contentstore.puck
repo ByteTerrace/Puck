@@ -3,7 +3,6 @@
 /// waiting/ has what no head names yet, each named by its lowercase hex SHA-256 content digest, which every read
 /// verifies. [DurableFiles] writes them, so readers never observe partial bytes.
 ///
-/// This module is `raw` because it passes paths to OS calls and has a list in OS-reserved pages.
 module ContentStore
 import DurableFiles
 import FileAccess
@@ -265,7 +264,9 @@ export fn publish(name: [u8; 32]) -> bool {
 export fn settle_published() -> bool {
   let objects = unsafe { StorePaths.path_of(after = "/objects", name = "", out = stack([u8; Os.path_room])) }
   let waiting = unsafe { StorePaths.path_of(after = "/waiting", name = "", out = stack([u8; Os.path_room])) }
-  return unsafe { DurableFiles.sync_dir(path = objects, flush = .now) and DurableFiles.sync_dir(path = waiting, flush = .now) }
+  return unsafe {
+    DurableFiles.sync_dir(path = objects, flush = .now) and DurableFiles.sync_dir(path = waiting, flush = .now)
+  }
 }
 
 /// Writes machine-local [bytes], which begin with [head], into saves/ under their SHA-256 digest, written to [name].
@@ -287,5 +288,7 @@ export fn put_save(head: [u8], bytes: [u8], name: &[u8; 32], flush: DurableFiles
 
 /// Deletes [name] from saves/; returns `true` if the file is gone (including when it was already absent).
 export fn remove_save(name: [u8; 32]) -> bool {
-  return unsafe { Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; Os.path_room]))) or Os.absent() }
+  return unsafe {
+    Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; Os.path_room]))) or Os.absent()
+  }
 }

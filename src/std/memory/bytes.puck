@@ -1,9 +1,9 @@
-/// These byte operations take unchecked pointers in `raw` code: the caller answers for every byte that a count reaches,
-/// and for the memory being there. Prefer [Views] or [Texts] when lengths are available. Counts are in bytes. Each
-/// takes time by its count and nothing waits. A loop that exceeds 2^32 - 1 turns ([Views.most]) faults, with what came
-/// before it already written: [copy] goes by 16 bytes and takes up to 64 GiB, [fill] goes by 32 and takes up to 128
-/// GiB, [equals] goes by the longest view and takes any count, and [c_string_length] goes by one and takes less than 4
-/// GiB.
+/// These byte operations take pointers in `unsafe fn` declarations: the caller answers for every byte that a count
+/// reaches, and for the memory being there. Prefer [Views] or [Texts] when lengths are available. Counts are in bytes.
+/// Each takes time by its count and nothing waits. A loop that exceeds 2^32 - 1 turns ([Views.most]) faults, with what
+/// came before it already written: [copy] goes by 16 bytes and takes up to 64 GiB, [fill] goes by 32 and takes up to
+/// 128 GiB, [equals] goes by the longest view and takes any count, and [c_string_length] goes by one and takes less
+/// than 4 GiB.
 module Bytes
 import Views
 

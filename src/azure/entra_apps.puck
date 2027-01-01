@@ -7,7 +7,6 @@
 /// [Entra.client_credentials] gets tokens for the application itself, and [Entra.on_behalf_of] for its caller. Make an
 /// application once, at the start of the program: it lies in the memory of the base, and so does what is given here.
 ///
-/// The module is raw because the source of a proof has the address of its function.
 module EntraApps
 import Admissions
 import Credentials
@@ -61,13 +60,15 @@ export positional fn of_workload(j: &Jobs.Job, to: &App) -> bool {
   }
   let room = &j.base_of()[0].room
   let own = room.copy(stack([TokenFile(path = room.copy(path))]))
-  let source = unsafe { stack(Credentials.Credential(
-    name = "workload identity",
-    gives = u64(address(give_file)),
-    own = u64(address(own)),
-    key = room.copy(path),
-    is_kept = false,
-  )) }
+  let source = unsafe {
+    stack(Credentials.Credential(
+      name = "workload identity",
+      gives = u64(address(give_file)),
+      own = u64(address(own)),
+      key = room.copy(path),
+      is_kept = false,
+    ))
+  }
   return with_federated_credential(&j, &to, tenant, client, &source, "")
 }
 

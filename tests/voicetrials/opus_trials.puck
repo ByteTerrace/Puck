@@ -84,7 +84,9 @@ positional fn rounds(packets: u32) -> u32 {
   var other: u64 = 0
   for one in all_rounds {
     let count = if packets == 0 then 25 else packets
-    let bytes = unsafe { OpusRounds.there_and_back(&OpusRounds.Pair(place), one.how, one.use, one.channels, one.count, count) }
+    let bytes = unsafe {
+      OpusRounds.there_and_back(&OpusRounds.Pair(place), one.how, one.use, one.channels, one.count, count)
+    }
     told(one.what, bytes)
     if bytes == 0 or (count == 25 and bytes != one.bytes) { wrap(other += 1) }
   }

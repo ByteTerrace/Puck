@@ -4,8 +4,7 @@
 ///     PageSide.begin()
 ///
 /// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
-/// What a page must not have is missing here: a private key, a program of the visitor and a door for others. The module
-/// is raw because the table has addresses.
+/// What a page must not have is missing here: a private key, a program of the visitor and a door for others.
 module PageSide
 import Bytes
 import Console
@@ -16,36 +15,38 @@ import Services
 import Surroundings
 import SystemErrors
 
-unsafe { foreign sysv "net" {
-  fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
-  fn answer_of(number: u64, to: ptr, room: u64) -> i64
-  fn more_of(number: u64, to: ptr, room: u64) -> i64
-  fn end_fetch(number: u64)
-  fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
-  fn link_open(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
-  fn link_send(link: u64, bytes: ptr, count: u64) -> u32
-  fn link_take(link: u64, to: ptr, room: u64, until: u64) -> i64
-  fn link_held(link: u64) -> u32
-  fn link_wait(list: ptr, count: u32, until: u64)
-  fn link_end(link: u64)
-  fn aes_gcm(
-    opens: u32,
-    key: ptr,
-    key_count: u32,
-    nonce: ptr,
-    more: ptr,
-    more_count: u64,
-    bytes: ptr,
-    count: u64,
-    to: ptr,
-  ) -> i64
-  fn p256_public(private: ptr, to: ptr) -> u32
-  fn p256_agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
-  fn p256_sign(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
-  fn p256_check(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
-  fn keep_sealed(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
-  fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
-} }
+unsafe {
+  foreign sysv "net" {
+    fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
+    fn answer_of(number: u64, to: ptr, room: u64) -> i64
+    fn more_of(number: u64, to: ptr, room: u64) -> i64
+    fn end_fetch(number: u64)
+    fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
+    fn link_open(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
+    fn link_send(link: u64, bytes: ptr, count: u64) -> u32
+    fn link_take(link: u64, to: ptr, room: u64, until: u64) -> i64
+    fn link_held(link: u64) -> u32
+    fn link_wait(list: ptr, count: u32, until: u64)
+    fn link_end(link: u64)
+    fn aes_gcm(
+      opens: u32,
+      key: ptr,
+      key_count: u32,
+      nonce: ptr,
+      more: ptr,
+      more_count: u64,
+      bytes: ptr,
+      count: u64,
+      to: ptr,
+    ) -> i64
+    fn p256_public(private: ptr, to: ptr) -> u32
+    fn p256_agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
+    fn p256_sign(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
+    fn p256_check(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
+    fn keep_sealed(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
+    fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
+  }
+}
 
 unsafe { foreign sysv "page" { fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32 } }
 

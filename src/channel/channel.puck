@@ -37,7 +37,9 @@ import Views
 // Stack bytes of the thread that runs a command.
 const command_stack = 1 << 28
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = command_stack) } }
+entry(start: ptr) -> u32 {
+  return unsafe { Program.run(work = address(command), start = start, stack = command_stack) }
+}
 
 const usage: [[u8]] = [
   "puck-channel serve <store> <root-public-key> [<ip:port>]",

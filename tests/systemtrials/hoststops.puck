@@ -85,7 +85,9 @@ positional fn stopped(role: [u8], wheel: u32) -> u32 {
   unsafe { Faults.begin(memory = memory) }
   if unsafe { not Os.protect(at = memory, bytes = Faults.code_room, executable = true) } { return 9 }
   let ended = stack(Faults.Call)
-  if unsafe { Faults.run_tick(thread = Os.thread_id(), target = address(turn), context = address(given), out = &ended) } {
+  if unsafe {
+    Faults.run_tick(thread = Os.thread_id(), target = address(turn), context = address(given), out = &ended)
+  } {
     return 4
   }
   // As the host does with a fault that is in no code of a world.

@@ -53,10 +53,12 @@ fn next(d: &Draw) -> u64 {
   return z ^ (z >> 31)
 }
 
-unsafe { foreign puck {
-  fn operation(context: ptr) -> u64
-  fn digested(context: ptr, last: u64) -> u64
-} }
+unsafe {
+  foreign puck {
+    fn operation(context: ptr) -> u64
+    fn digested(context: ptr, last: u64) -> u64
+  }
+}
 
 // One row. [restore] is null where the operation leaves its input as it was.
 struct Row {
@@ -412,18 +414,20 @@ positional fn big_row(
     unsafe { run = address(run_from_text) }
     unsafe { digest = address(digest_from_text) }
   }
-  unsafe { offer(
-    &h,
-    &stack(Row(
-      name = name,
-      size = size,
-      operations = count,
-      context = address(cs[0]),
-      run = run,
-      restore = null,
-      digest = digest,
-    )),
-  ) }
+  unsafe {
+    offer(
+      &h,
+      &stack(Row(
+        name = name,
+        size = size,
+        operations = count,
+        context = address(cs[0]),
+        run = run,
+        restore = null,
+        digest = digest,
+      )),
+    )
+  }
   scratch.reset(before)
 }
 
@@ -519,18 +523,20 @@ positional fn sort_rows32(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
       let drawn: u64 = if kind == 0 then x >> 32 else if kind == 1 then wrap(i * step) + (x % step) else x % 16
       c[0].input[i] = wrap(drawn) else { return }
     }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = kind_names32[kind],
-        size = size_names[s],
-        operations = n,
-        context = address(c[0]),
-        run = address(run_sort32),
-        restore = address(restore_keys32),
-        digest = address(digest_keys32),
-      )),
-    ) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = kind_names32[kind],
+          size = size_names[s],
+          operations = n,
+          context = address(c[0]),
+          run = address(run_sort32),
+          restore = address(restore_keys32),
+          digest = address(digest_keys32),
+        )),
+      )
+    }
     scratch.reset(before)
   }
 }
@@ -551,18 +557,20 @@ positional fn sort_rows64(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
       let drawn: u64 = if kind == 0 then x else if kind == 1 then wrap(wrap(i * step) + (x % step)) else x % 16
       c[0].input[i] = drawn else { return }
     }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = kind_names64[kind],
-        size = size_names[s],
-        operations = n,
-        context = address(c[0]),
-        run = address(run_sort64),
-        restore = address(restore_keys64),
-        digest = address(digest_keys64),
-      )),
-    ) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = kind_names64[kind],
+          size = size_names[s],
+          operations = n,
+          context = address(c[0]),
+          run = address(run_sort64),
+          restore = address(restore_keys64),
+          digest = address(digest_keys64),
+        )),
+      )
+    }
     scratch.reset(before)
   }
 }
@@ -632,44 +640,50 @@ positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sour
     let d = stack(Draw(state = 500))
     for i in 0..n { c.values[i] = d.next() else { return } }
     let context = unsafe { address(cs[0]) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "list_append",
-        size = size_names[s],
-        operations = n,
-        context = context,
-        run = address(run_append),
-        restore = null,
-        digest = address(digest_append),
-      )),
-    ) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "list_append",
+          size = size_names[s],
+          operations = n,
+          context = context,
+          run = address(run_append),
+          restore = null,
+          digest = address(digest_append),
+        )),
+      )
+    }
     // The other two begin with a full list, also where the row above was left out.
     let _ = unsafe { run_append(given = context) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "list_sum",
-        size = size_names[s],
-        operations = n,
-        context = context,
-        run = address(run_sum),
-        restore = null,
-        digest = address(digest_last),
-      )),
-    ) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "list_pop",
-        size = size_names[s],
-        operations = n,
-        context = context,
-        run = address(run_pop),
-        restore = address(restore_list),
-        digest = address(digest_pop),
-      )),
-    ) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "list_sum",
+          size = size_names[s],
+          operations = n,
+          context = context,
+          run = address(run_sum),
+          restore = null,
+          digest = address(digest_last),
+        )),
+      )
+    }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "list_pop",
+          size = size_names[s],
+          operations = n,
+          context = context,
+          run = address(run_pop),
+          restore = address(restore_list),
+          digest = address(digest_pop),
+        )),
+      )
+    }
     let first = &c.source
     Growable.free(of = &c.list, from = &first)
     scratch.reset(before)
@@ -784,56 +798,64 @@ positional fn map_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sourc
     shuffle(shuffled, 604)
     c.victims = shuffled[0..n / 2] else { return }
     let context = unsafe { address(cs[0]) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "map_insert",
-        size = map_names[s],
-        operations = n,
-        context = context,
-        run = address(run_insert),
-        restore = null,
-        digest = address(digest_table),
-      )),
-    ) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_insert",
+          size = map_names[s],
+          operations = n,
+          context = context,
+          run = address(run_insert),
+          restore = null,
+          digest = address(digest_table),
+        )),
+      )
+    }
     // The other rows begin with a full map, also where the row above was left out.
     let _ = unsafe { run_insert(given = context) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "map_find",
-        size = map_names[s],
-        operations = n,
-        context = context,
-        run = address(run_find_key),
-        restore = null,
-        digest = address(digest_last),
-      )),
-    ) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "map_miss",
-        size = map_names[s],
-        operations = n,
-        context = context,
-        run = address(run_miss),
-        restore = null,
-        digest = address(digest_last),
-      )),
-    ) }
-    unsafe { offer(
-      &h,
-      &stack(Row(
-        name = "map_remove",
-        size = map_names[s],
-        operations = n / 2,
-        context = context,
-        run = address(run_remove),
-        restore = address(restore_map),
-        digest = address(digest_table),
-      )),
-    ) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_find",
+          size = map_names[s],
+          operations = n,
+          context = context,
+          run = address(run_find_key),
+          restore = null,
+          digest = address(digest_last),
+        )),
+      )
+    }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_miss",
+          size = map_names[s],
+          operations = n,
+          context = context,
+          run = address(run_miss),
+          restore = null,
+          digest = address(digest_last),
+        )),
+      )
+    }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_remove",
+          size = map_names[s],
+          operations = n / 2,
+          context = context,
+          run = address(run_remove),
+          restore = address(restore_map),
+          digest = address(digest_table),
+        )),
+      )
+    }
     let first = &c.source
     Growable.free_map(of = &c.map, from = &first)
     scratch.reset(before)

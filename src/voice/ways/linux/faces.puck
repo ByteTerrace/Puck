@@ -2,7 +2,6 @@
 /// needs. A desktop with Wayland shows it by XWayland. The calls are those of the module for Windows. Words of every
 /// script come from Pango, which draws into a mask by Cairo, and pads from [LinuxGamepads].
 ///
-/// The module is raw because it calls functions by their addresses and reads what they fill.
 module Faces
 import Devices
 import Durations
@@ -18,79 +17,81 @@ import Timers
 import Utf8
 
 // Numbers of X.h, Xlib.h and XI2.h. An `unsigned long` is a u64, and an `XID` is one.
-unsafe { foreign c {
-  fn p1(a: ptr) -> ptr
-  fn i1(a: ptr) -> i32
-  fn v1(a: ptr)
-  fn root_of(d: ptr, screen: i32) -> u64
-  fn whole(d: ptr, screen: i32) -> i32
-  fn known(d: ptr, name: ptr, only_if_there: i32) -> u64
-  fn make(d: ptr, parent: u64, x: i32, y: i32, w: u32, h: u32, edge: u32, edge_color: u64, ground: u64) -> u64
-  fn listen(d: ptr, w: u64, mask: i64) -> i32
-  fn change(d: ptr, w: u64, property: u64, type: u64, format: i32, mode: i32, data: ptr, count: i32) -> i32
-  fn protocols(d: ptr, w: u64, all: ptr, count: i32) -> i32
-  fn on_window(d: ptr, w: u64) -> i32
-  fn next_event(d: ptr, to: ptr) -> i32
-  fn typed_event(d: ptr, w: u64, type: i32, to: ptr) -> i32
-  fn filtered(event: ptr, w: u64) -> i32
-  fn paper_for(d: ptr, w: u64, mask: u64, values: ptr) -> ptr
-  fn image(
-    d: ptr,
-    visual: ptr,
-    depth: u32,
-    format: i32,
-    offset: i32,
-    data: ptr,
-    w: u32,
-    h: u32,
-    pad: i32,
-    row: i32,
-  ) -> ptr
-  fn put(d: ptr, w: u64, gc: ptr, of: ptr, from_x: i32, from_y: i32, x: i32, y: i32, wide: u32, high: u32) -> i32
-  fn attributes(d: ptr, w: u64, mask: u64, all: ptr) -> i32
-  fn place(d: ptr, w: u64, x: i32, y: i32, wide: u32, high: u32) -> i32
-  fn setting(d: ptr, program: ptr, option: ptr) -> ptr
-  fn repeats(d: ptr, on: i32, supported: ptr) -> i32
-  fn keymap(d: ptr, to: ptr) -> i32
-  fn set_locale(sort: i32, name: ptr) -> ptr
-  fn open_method(d: ptr, base: ptr, name: ptr, class: ptr) -> ptr
-  fn make_context(method: ptr, a: ptr, style: u64, b: ptr, w: u64, c: ptr, focus: u64, end: ptr) -> ptr
-  fn look_up(context: ptr, event: ptr, to: ptr, room: i32, key: ptr, status: ptr) -> i32
-  fn own_selection(d: ptr, what: u64, w: u64, time: u64) -> i32
-  fn owner_of(d: ptr, what: u64) -> u64
-  fn convert(d: ptr, what: u64, target: u64, property: u64, w: u64, time: u64) -> i32
-  fn property(
-    d: ptr,
-    w: u64,
-    what: u64,
-    first: i64,
-    count: i64,
-    deletes: i32,
-    type: u64,
-    to_type: ptr,
-    to_format: ptr,
-    to_count: ptr,
-    to_rest: ptr,
-    to: ptr,
-  ) -> i32
-  fn answer(d: ptr, w: u64, spreads: i32, mask: i64, event: ptr) -> i32
-  fn cookie(d: ptr, event: ptr) -> i32
-  fn free_cookie(d: ptr, event: ptr)
-  fn extension(d: ptr, name: ptr, code: ptr, event: ptr, error: ptr) -> i32
-  fn touch_version(d: ptr, major: ptr, minor: ptr) -> i32
-  fn touches(d: ptr, w: u64, masks: ptr, count: i32) -> i32
-  // Pango and Cairo.
-  fn sheet_for(data: ptr, format: i32, w: i32, h: i32, row: i32) -> ptr
-  fn face_from(name: ptr) -> ptr
-  fn p2(a: ptr, b: ptr)
-  fn set_text(of: ptr, text: ptr, count: i32)
-  fn set_flag(of: ptr, on: i32)
-  fn pixel_size(of: ptr, w: ptr, h: ptr)
-  fn at_index(of: ptr, index: i32, to: ptr)
-  fn index_at(of: ptr, x: i32, y: i32, index: ptr, behind: ptr) -> i32
-  // libc.
-  fn local_time(seconds: ptr, to: ptr) -> ptr
-} }
+unsafe {
+  foreign c {
+    fn p1(a: ptr) -> ptr
+    fn i1(a: ptr) -> i32
+    fn v1(a: ptr)
+    fn root_of(d: ptr, screen: i32) -> u64
+    fn whole(d: ptr, screen: i32) -> i32
+    fn known(d: ptr, name: ptr, only_if_there: i32) -> u64
+    fn make(d: ptr, parent: u64, x: i32, y: i32, w: u32, h: u32, edge: u32, edge_color: u64, ground: u64) -> u64
+    fn listen(d: ptr, w: u64, mask: i64) -> i32
+    fn change(d: ptr, w: u64, property: u64, type: u64, format: i32, mode: i32, data: ptr, count: i32) -> i32
+    fn protocols(d: ptr, w: u64, all: ptr, count: i32) -> i32
+    fn on_window(d: ptr, w: u64) -> i32
+    fn next_event(d: ptr, to: ptr) -> i32
+    fn typed_event(d: ptr, w: u64, type: i32, to: ptr) -> i32
+    fn filtered(event: ptr, w: u64) -> i32
+    fn paper_for(d: ptr, w: u64, mask: u64, values: ptr) -> ptr
+    fn image(
+      d: ptr,
+      visual: ptr,
+      depth: u32,
+      format: i32,
+      offset: i32,
+      data: ptr,
+      w: u32,
+      h: u32,
+      pad: i32,
+      row: i32,
+    ) -> ptr
+    fn put(d: ptr, w: u64, gc: ptr, of: ptr, from_x: i32, from_y: i32, x: i32, y: i32, wide: u32, high: u32) -> i32
+    fn attributes(d: ptr, w: u64, mask: u64, all: ptr) -> i32
+    fn place(d: ptr, w: u64, x: i32, y: i32, wide: u32, high: u32) -> i32
+    fn setting(d: ptr, program: ptr, option: ptr) -> ptr
+    fn repeats(d: ptr, on: i32, supported: ptr) -> i32
+    fn keymap(d: ptr, to: ptr) -> i32
+    fn set_locale(sort: i32, name: ptr) -> ptr
+    fn open_method(d: ptr, base: ptr, name: ptr, class: ptr) -> ptr
+    fn make_context(method: ptr, a: ptr, style: u64, b: ptr, w: u64, c: ptr, focus: u64, end: ptr) -> ptr
+    fn look_up(context: ptr, event: ptr, to: ptr, room: i32, key: ptr, status: ptr) -> i32
+    fn own_selection(d: ptr, what: u64, w: u64, time: u64) -> i32
+    fn owner_of(d: ptr, what: u64) -> u64
+    fn convert(d: ptr, what: u64, target: u64, property: u64, w: u64, time: u64) -> i32
+    fn property(
+      d: ptr,
+      w: u64,
+      what: u64,
+      first: i64,
+      count: i64,
+      deletes: i32,
+      type: u64,
+      to_type: ptr,
+      to_format: ptr,
+      to_count: ptr,
+      to_rest: ptr,
+      to: ptr,
+    ) -> i32
+    fn answer(d: ptr, w: u64, spreads: i32, mask: i64, event: ptr) -> i32
+    fn cookie(d: ptr, event: ptr) -> i32
+    fn free_cookie(d: ptr, event: ptr)
+    fn extension(d: ptr, name: ptr, code: ptr, event: ptr, error: ptr) -> i32
+    fn touch_version(d: ptr, major: ptr, minor: ptr) -> i32
+    fn touches(d: ptr, w: u64, masks: ptr, count: i32) -> i32
+    // Pango and Cairo.
+    fn sheet_for(data: ptr, format: i32, w: i32, h: i32, row: i32) -> ptr
+    fn face_from(name: ptr) -> ptr
+    fn p2(a: ptr, b: ptr)
+    fn set_text(of: ptr, text: ptr, count: i32)
+    fn set_flag(of: ptr, on: i32)
+    fn pixel_size(of: ptr, w: ptr, h: ptr)
+    fn at_index(of: ptr, index: i32, to: ptr)
+    fn index_at(of: ptr, x: i32, y: i32, index: ptr, behind: ptr) -> i32
+    // libc.
+    fn local_time(seconds: ptr, to: ptr) -> ptr
+  }
+}
 
 positional unsafe fn x11(name: ptr) -> ptr { return Os.symbol(library = "libX11.so.6", name = name) }
 positional unsafe fn xi(name: ptr) -> ptr { return Os.symbol(library = "libXi.so.6", name = name) }
@@ -184,18 +185,20 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   }
   f.wide = max(scaled(f, wide), 1)
   f.high = max(scaled(f, high), 1)
-  unsafe { f.own = make(
-    at = x11("XCreateSimpleWindow"),
-    d = d,
-    parent = root,
-    x = 0,
-    y = 0,
-    w = u32(max(f.wide, 1)),
-    h = u32(max(f.high, 1)),
-    edge = 0,
-    edge_color = 0,
-    ground = 0x10151C,
-  ) }
+  unsafe {
+    f.own = make(
+      at = x11("XCreateSimpleWindow"),
+      d = d,
+      parent = root,
+      x = 0,
+      y = 0,
+      w = u32(max(f.wide, 1)),
+      h = u32(max(f.high, 1)),
+      edge = 0,
+      edge_color = 0,
+      ground = 0x10151C,
+    )
+  }
   if f.own == 0 { return false }
   unsafe { f.window = address(f) }
   unsafe { f.visual = visual_of(at = x11("XDefaultVisual"), d = d, screen = f.screen) }
@@ -205,30 +208,34 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   unsafe { f.targets = name_of(d, "TARGETS") }
   unsafe { f.clipboard = name_of(d, "CLIPBOARD") }
   unsafe { f.held = name_of(d, "PUCK_VOICE") }
-  let _ = unsafe { change(
-    at = x11("XChangeProperty"),
-    d = d,
-    w = f.own,
-    property = name_of(d, "_NET_WM_NAME"),
-    type = f.utf8,
-    format = 8,
-    mode = 0,
-    data = address(title),
-    count = i32(min(length(title), 200)),
-  ) }
+  let _ = unsafe {
+    change(
+      at = x11("XChangeProperty"),
+      d = d,
+      w = f.own,
+      property = name_of(d, "_NET_WM_NAME"),
+      type = f.utf8,
+      format = 8,
+      mode = 0,
+      data = address(title),
+      count = i32(min(length(title), 200)),
+    )
+  }
   // WM_CLASS, by which a desktop knows whose window it is: two names, each with its end.
   let class = "puck-voice\0puck-voice\0"
-  let _ = unsafe { change(
-    at = x11("XChangeProperty"),
-    d = d,
-    w = f.own,
-    property = 67,
-    type = 31,
-    format = 8,
-    mode = 0,
-    data = address(class),
-    count = i32(length(class)),
-  ) }
+  let _ = unsafe {
+    change(
+      at = x11("XChangeProperty"),
+      d = d,
+      w = f.own,
+      property = 67,
+      type = 31,
+      format = 8,
+      mode = 0,
+      data = address(class),
+      count = i32(length(class)),
+    )
+  }
   let all = stack([u64; 1])
   unsafe { f.ends = name_of(d, "WM_DELETE_WINDOW") }
   all[0] = f.ends
@@ -238,17 +245,19 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   let _ = unsafe { repeats(at = x11("XkbSetDetectableAutoRepeat"), d = d, on = 1, supported = null) }
   unsafe { f.method = open_method(at = x11("XOpenIM"), d = d, base = null, name = null, class = null) }
   if unsafe { f.method != null } {
-    unsafe { f.context = make_context(
-      at = x11("XCreateIC"),
-      method = f.method,
-      a = "inputStyle",
-      style = 0x408,
-      b = "clientWindow",
-      w = f.own,
-      c = "focusWindow",
-      focus = f.own,
-      end = null,
-    ) }
+    unsafe {
+      f.context = make_context(
+        at = x11("XCreateIC"),
+        method = f.method,
+        a = "inputStyle",
+        style = 0x408,
+        b = "clientWindow",
+        w = f.own,
+        c = "focusWindow",
+        focus = f.own,
+        end = null,
+      )
+    }
   }
   open_touch(&f)
   unsafe { f.poll = u64(max(i1(at = x11("XConnectionNumber"), a = d), 0)) + 1 }
@@ -267,17 +276,21 @@ positional fn open_touch(f: &Face) {
   let all = stack([i32; 4])
   let asks = unsafe { xi("XIQueryVersion") }
   if unsafe { asks == null } { return }
-  let is_there = unsafe { extension(
-    at = x11("XQueryExtension"),
-    d = f.display,
-    name = "XInputExtension",
-    code = address(all),
-    event = address(all) + 4,
-    error = address(all) + 8,
-  ) }
+  let is_there = unsafe {
+    extension(
+      at = x11("XQueryExtension"),
+      d = f.display,
+      name = "XInputExtension",
+      code = address(all),
+      event = address(all) + 4,
+      error = address(all) + 8,
+    )
+  }
   let version = stack([2i32, 2])
-  if unsafe { is_there == 0
-      or touch_version(at = asks, d = f.display, major = address(version), minor = address(version) + 4) != 0 } {
+  if unsafe {
+    is_there == 0
+        or touch_version(at = asks, d = f.display, major = address(version), minor = address(version) + 4) != 0
+  } {
     return
   }
   // XIAllMasterDevices, with XI_TouchBegin, XI_TouchUpdate and XI_TouchEnd (18 to 20).
@@ -295,24 +308,26 @@ positional fn open_pads(f: &Face) {
   let wishes = unsafe { Os.reserve(bytes = size(InputRequests.Requests)) }
   if unsafe { at_place == null or wishes == null } { return }
   let pads = unsafe { &LinuxGamepads.State(at_place) }
-  unsafe { pads.entries = LinuxGamepads.Entries(
-    open = libc("open"),
-    read = libc("read"),
-    write = libc("write"),
-    close = libc("close"),
-    ioctl = libc("ioctl"),
-    realpath = libc("realpath"),
-    opendir = libc("opendir"),
-    readdir = libc("readdir"),
-    closedir = libc("closedir"),
-    access = libc("access"),
-    inotify_init1 = libc("inotify_init1"),
-    inotify_add_watch = libc("inotify_add_watch"),
-    getenv = libc("getenv"),
-    lseek = libc("lseek"),
-    mmap = libc("mmap"),
-    munmap = libc("munmap"),
-  ) }
+  unsafe {
+    pads.entries = LinuxGamepads.Entries(
+      open = libc("open"),
+      read = libc("read"),
+      write = libc("write"),
+      close = libc("close"),
+      ioctl = libc("ioctl"),
+      realpath = libc("realpath"),
+      opendir = libc("opendir"),
+      readdir = libc("readdir"),
+      closedir = libc("closedir"),
+      access = libc("access"),
+      inotify_init1 = libc("inotify_init1"),
+      inotify_add_watch = libc("inotify_add_watch"),
+      getenv = libc("getenv"),
+      lseek = libc("lseek"),
+      mmap = libc("mmap"),
+      munmap = libc("munmap"),
+    )
+  }
   LinuxGamepads.open(s = &pads, now = Os.timer().nanoseconds, source = &stack(GamepadSources.Source))
   unsafe { f.pads = at_place }
   unsafe { f.wishes = wishes }
@@ -390,12 +405,14 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: Timers.Reading) 
     unsafe { heard(&f, &ring, e) }
   }
   if unsafe { f.pads != null } {
-    unsafe { LinuxGamepads.pump(
-      s = &LinuxGamepads.State(f.pads),
-      ring = address(ring),
-      requests = f.wishes,
-      now = Os.timer().nanoseconds,
-    ) }
+    unsafe {
+      LinuxGamepads.pump(
+        s = &LinuxGamepads.State(f.pads),
+        ring = address(ring),
+        requests = f.wishes,
+        now = Os.timer().nanoseconds,
+      )
+    }
   }
 }
 
@@ -575,33 +592,37 @@ positional fn blit(f: Face, to: u64, pixels: [u32], step: i32, x: i32, y: i32, w
   let rows = min(u32(max(h, 0)), length(from) / u32(step))
   if rows == 0 { return }
   // ZPixmap, with 32 bits for each pixel.
-  let own = unsafe { image(
-    at = x11("XCreateImage"),
-    d = f.display,
-    visual = f.visual,
-    depth = f.depth,
-    format = 2,
-    offset = 0,
-    data = address(from),
-    w = u32(step),
-    h = u32(rows),
-    pad = 32,
-    row = sat(step * 4),
-  ) }
+  let own = unsafe {
+    image(
+      at = x11("XCreateImage"),
+      d = f.display,
+      visual = f.visual,
+      depth = f.depth,
+      format = 2,
+      offset = 0,
+      data = address(from),
+      w = u32(step),
+      h = u32(rows),
+      pad = 32,
+      row = sat(step * 4),
+    )
+  }
   if unsafe { own == null } { return }
-  let _ = unsafe { put(
-    at = x11("XPutImage"),
-    d = f.display,
-    w = to,
-    gc = f.gc,
-    of = own,
-    from_x = x,
-    from_y = 0,
-    x = x,
-    y = y,
-    wide = u32(max(w, 0)),
-    high = u32(rows),
-  ) }
+  let _ = unsafe {
+    put(
+      at = x11("XPutImage"),
+      d = f.display,
+      w = to,
+      gc = f.gc,
+      of = own,
+      from_x = x,
+      from_y = 0,
+      x = x,
+      y = y,
+      wide = u32(max(w, 0)),
+      high = u32(rows),
+    )
+  }
   // The pixels are ours, so only what describes them goes.
   let _ = unsafe { i1(at = x11("XFree"), a = own) }
   let _ = unsafe { i1(at = x11("XFlush"), a = f.display) }
@@ -612,41 +633,41 @@ export positional fn present_strip(f: &Face, pixels: [u32], step: i32, x: i32, y
   let d = unsafe { f.display }
   if unsafe { d == null or w <= 0 or h <= 0 } { return }
   if f.strip == 0 {
-    unsafe { f.strip = make(
-      at = x11("XCreateSimpleWindow"),
-      d = d,
-      parent = root_of(at = x11("XRootWindow"), d = d, screen = f.screen),
-      x = x,
-      y = y,
-      w = u32(max(w, 1)),
-      h = u32(max(h, 1)),
-      edge = 0,
-      edge_color = 0,
-      ground = 0x10151C,
-    ) }
+    unsafe {
+      f.strip = make(
+        at = x11("XCreateSimpleWindow"),
+        d = d,
+        parent = root_of(at = x11("XRootWindow"), d = d, screen = f.screen),
+        x = x,
+        y = y,
+        w = u32(max(w, 1)),
+        h = u32(max(h, 1)),
+        edge = 0,
+        edge_color = 0,
+        ground = 0x10151C,
+      )
+    }
     if f.strip == 0 { return }
     // XSetWindowAttributes with `override_redirect`: no desktop puts a frame around it or gives it the keyboard.
     let more = stack([u64; 14])
     more[11] = 1
-    let _ = unsafe { attributes(at = x11("XChangeWindowAttributes"), d = d, w = f.strip, mask = 0x200, all = address(more)) }
+    let _ = unsafe {
+      attributes(at = x11("XChangeWindowAttributes"), d = d, w = f.strip, mask = 0x200, all = address(more))
+    }
     let _ = unsafe { listen(at = x11("XSelectInput"), d = d, w = f.strip, mask = 0x8004) }
   }
-  let _ = unsafe { place(
-    at = x11("XMoveResizeWindow"),
-    d = d,
-    w = f.strip,
-    x = x,
-    y = y,
-    wide = u32(max(w, 1)),
-    high = u32(max(h, 1)),
-  ) }
+  let _ = unsafe {
+    place(at = x11("XMoveResizeWindow"), d = d, w = f.strip, x = x, y = y, wide = u32(max(w, 1)), high = u32(max(h, 1)))
+  }
   let _ = unsafe { on_window(at = x11("XMapRaised"), d = d, w = f.strip) }
   blit(f, f.strip, pixels, step, 0, 0, w, h)
   f.strip_painted = true
 }
 
 export positional fn hide_strip(f: &Face) {
-  if unsafe { f.strip != 0 and f.display != null } { let _ = unsafe { on_window(at = x11("XUnmapWindow"), d = f.display, w = f.strip) } }
+  if unsafe { f.strip != 0 and f.display != null } {
+    let _ = unsafe { on_window(at = x11("XUnmapWindow"), d = f.display, w = f.strip) }
+  }
 }
 
 /// The size of the screen in pixels.
@@ -655,10 +676,12 @@ export positional fn screen_size() -> Two {
   if unsafe { at_face == null } { return Two() }
   let f = unsafe { &Face(at_face) }
   if unsafe { f.display == null } { return Two() }
-  return unsafe { Two(
-    x = whole(at = x11("XDisplayWidth"), d = f.display, screen = f.screen),
-    y = whole(at = x11("XDisplayHeight"), d = f.display, screen = f.screen),
-  ) }
+  return unsafe {
+    Two(
+      x = whole(at = x11("XDisplayWidth"), d = f.display, screen = f.screen),
+      y = whole(at = x11("XDisplayHeight"), d = f.display, screen = f.screen),
+    )
+  }
 }
 
 // ---- Words
@@ -685,12 +708,14 @@ positional unsafe fn font_of(f: &Face, size: u32, bold: bool) -> ptr {
 
 positional fn lay(f: &Face, text: [u8], size: u32, bold: bool) {
   unsafe { p2(at = pango("pango_layout_set_font_description"), a = f.layout, b = font_of(&f, size, bold)) }
-  unsafe { set_text(
-    at = pango("pango_layout_set_text"),
-    of = f.layout,
-    text = address(text),
-    count = i32(min(length(text), 8192)),
-  ) }
+  unsafe {
+    set_text(
+      at = pango("pango_layout_set_text"),
+      of = f.layout,
+      text = address(text),
+      count = i32(min(length(text), 8192)),
+    )
+  }
 }
 
 /// How wide [text] is in one line, and how high, with letters of [size] pixels.
@@ -711,7 +736,9 @@ export positional fn draw(f: &Face, text: [u8], size: u32, bold: bool, to: &[u8]
   for y in 0..h { for x in 0..w { ink[y * u32(paper_wide) + x] = 0 else { return false } } }
   unsafe { v1(at = cairo("cairo_surface_mark_dirty"), a = f.sheet) }
   lay(&f, text, size, bold)
-  unsafe { p2(at = Os.symbol(library = "libpangocairo-1.0.so.0", name = "pango_cairo_show_layout"), a = f.paper, b = f.layout) }
+  unsafe {
+    p2(at = Os.symbol(library = "libpangocairo-1.0.so.0", name = "pango_cairo_show_layout"), a = f.paper, b = f.layout)
+  }
   unsafe { v1(at = cairo("cairo_surface_flush"), a = f.sheet) }
   for y in 0..h { for x in 0..w { to[y * wide + x] = ink[y * u32(paper_wide) + x] else { return false } } }
   return true
@@ -723,12 +750,14 @@ export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: 
   lay(&f, text, size, bold)
   // A rectangle in 1/1024 pixel, whose width is below zero for a letter that goes to the left.
   let to = stack([i32; 4])
-  unsafe { at_index(
-    at = pango("pango_layout_index_to_pos"),
-    of = f.layout,
-    index = i32(min(at_byte, length(text), 8192)),
-    to = address(to),
-  ) }
+  unsafe {
+    at_index(
+      at = pango("pango_layout_index_to_pos"),
+      of = f.layout,
+      index = i32(min(at_byte, length(text), 8192)),
+      to = address(to),
+    )
+  }
   return to[0] / 1024
 }
 
@@ -737,14 +766,16 @@ export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool
   if length(text) == 0 { return 0 }
   lay(&f, text, size, bold)
   let to = stack([i32; 2])
-  let _ = unsafe { index_at(
-    at = pango("pango_layout_xy_to_index"),
-    of = f.layout,
-    x = clamp(x, -32768, 32767) * 1024,
-    y = 0,
-    index = address(to),
-    behind = address(to) + 4,
-  ) }
+  let _ = unsafe {
+    index_at(
+      at = pango("pango_layout_xy_to_index"),
+      of = f.layout,
+      x = clamp(x, -32768, 32767) * 1024,
+      y = 0,
+      index = address(to),
+      behind = address(to) + 4,
+    )
+  }
   // Behind a letter means so many letters further on.
   var at = u32(max(to[0], 0))
   for turn in 0..u32(clamp(to[1], 0, 16)) {
@@ -777,7 +808,9 @@ export positional fn copy(f: &Face, text: [u8]) {
   for i in 0..count { f.copied[i] = text[i] }
   f.copied_count = count
   if unsafe { f.display != null } {
-    let _ = unsafe { own_selection(at = x11("XSetSelectionOwner"), d = f.display, what = f.clipboard, w = f.own, time = 0) }
+    let _ = unsafe {
+      own_selection(at = x11("XSetSelectionOwner"), d = f.display, what = f.clipboard, w = f.own, time = 0)
+    }
   }
 }
 
@@ -843,18 +876,22 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
     for i in 0..count { to[i] = f.copied[i] }
     return count
   }
-  let _ = unsafe { convert(
-    at = x11("XConvertSelection"),
-    d = d,
-    what = f.clipboard,
-    target = f.utf8,
-    property = f.held,
-    w = f.own,
-    time = 0,
-  ) }
+  let _ = unsafe {
+    convert(
+      at = x11("XConvertSelection"),
+      d = d,
+      what = f.clipboard,
+      target = f.utf8,
+      property = f.held,
+      w = f.own,
+      time = 0,
+    )
+  }
   let e = unsafe { stack(192) }
   let until = Os.timer().plus(Durations.milliseconds(300))
-  while unsafe { typed_event(at = x11("XCheckTypedWindowEvent"), d = d, w = f.own, type = 31, to = e) == 0 } bound 400 else {
+  while unsafe {
+    typed_event(at = x11("XCheckTypedWindowEvent"), d = d, w = f.own, type = 31, to = e) == 0
+  } bound 400 else {
     return 0
   } {
     if not Os.timer().is_before(until) { return 0 }
@@ -864,21 +901,23 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   if unsafe { load(u64, e + 56) == 0 } { return 0 }
   let told = stack([u64; 5])
   let at_told = unsafe { address(told) }
-  let status = unsafe { property(
-    at = x11("XGetWindowProperty"),
-    d = d,
-    w = f.own,
-    what = f.held,
-    first = 0,
-    count = 4096,
-    deletes = 1,
-    type = f.utf8,
-    to_type = at_told,
-    to_format = at_told + 8,
-    to_count = at_told + 16,
-    to_rest = at_told + 24,
-    to = at_told + 32,
-  ) }
+  let status = unsafe {
+    property(
+      at = x11("XGetWindowProperty"),
+      d = d,
+      w = f.own,
+      what = f.held,
+      first = 0,
+      count = 4096,
+      deletes = 1,
+      type = f.utf8,
+      to_type = at_told,
+      to_format = at_told + 8,
+      to_count = at_told + 16,
+      to_rest = at_told + 24,
+      to = at_told + 32,
+    )
+  }
   let from = unsafe { ptr(told[4]) }
   if unsafe { status != 0 or from == null } { return 0 }
   let count = min(if told[1] & 0xFFFFFFFF == 8 then told[2] else 0, length(to), 16384)
@@ -889,11 +928,13 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
 
 // ---- Files
 
-unsafe { foreign c {
-  fn picture_from(path: ptr, w: i32, h: i32, keeps: i32, error: ptr) -> ptr
-  fn picture_info(path: ptr, w: ptr, h: ptr) -> ptr
-  fn unref(a: ptr)
-} }
+unsafe {
+  foreign c {
+    fn picture_from(path: ptr, w: i32, h: i32, keeps: i32, error: ptr) -> ptr
+    fn picture_info(path: ptr, w: ptr, h: ptr) -> ptr
+    fn unref(a: ptr)
+  }
+}
 positional unsafe fn pixbuf(name: ptr) -> ptr { return Os.symbol(library = "libgdk_pixbuf-2.0.so.0", name = name) }
 
 /// Lets the user choose a file, by the window that the desktop has for that (`zenity`, or `kdialog` under KDE). The own
@@ -966,34 +1007,42 @@ export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size 
   for i in 0..length(path) { own[i] = path[i] }
   let asks = unsafe { pixbuf("gdk_pixbuf_get_file_info") }
   let sizes = stack([i32; 2])
-  if unsafe { asks == null or picture_info(at = asks, path = address(own), w = address(sizes), h = address(sizes) + 4) == null } {
+  if unsafe {
+    asks == null or picture_info(at = asks, path = address(own), w = address(sizes), h = address(sizes) + 4) == null
+  } {
     return Previews.Size()
   }
   let size = Previews.size_for(u32(max(sizes[0], 0)), u32(max(sizes[1], 0)))
   if size.wide == 0 { return size }
-  let image = unsafe { picture_from(
-    at = pixbuf("gdk_pixbuf_new_from_file_at_scale"),
-    path = address(own),
-    w = i32(size.wide),
-    h = i32(size.high),
-    keeps = 0,
-    error = null,
-  ) }
+  let image = unsafe {
+    picture_from(
+      at = pixbuf("gdk_pixbuf_new_from_file_at_scale"),
+      path = address(own),
+      w = i32(size.wide),
+      h = i32(size.high),
+      keeps = 0,
+      error = null,
+    )
+  }
   if unsafe { image == null } { return Previews.Size() }
   let from = unsafe { p1(at = pixbuf("gdk_pixbuf_get_pixels"), a = image) }
   let step = unsafe { u32(max(i1(at = pixbuf("gdk_pixbuf_get_rowstride"), a = image), 0)) }
   let parts = unsafe { u32(max(i1(at = pixbuf("gdk_pixbuf_get_n_channels"), a = image), 0)) }
-  let is_good = unsafe { from != null
-      and (parts == 3 or parts == 4)
-      and i1(at = pixbuf("gdk_pixbuf_get_width"), a = image) == i32(size.wide)
-      and i1(at = pixbuf("gdk_pixbuf_get_height"), a = image) == i32(size.high) }
+  let is_good = unsafe {
+    from != null
+        and (parts == 3 or parts == 4)
+        and i1(at = pixbuf("gdk_pixbuf_get_width"), a = image) == i32(size.wide)
+        and i1(at = pixbuf("gdk_pixbuf_get_height"), a = image) == i32(size.high)
+  }
   if is_good {
     let each: u32 in 3..=4 = if parts == 4 then 4 else 3
     for y in 0..size.high {
       for x in 0..size.wide {
         let p = unsafe { from + u64(y) * step + u64(x * each) }
         let a = unsafe { if parts == 4 then u32(load(u8, p + 3)) else 255 }
-        unsafe { to[y * size.wide + x] = (a << 24) | (u32(load(u8, p)) << 16) | (u32(load(u8, p + 1)) << 8) | load(u8, p + 2) }
+        unsafe {
+          to[y * size.wide + x] = (a << 24) | (u32(load(u8, p)) << 16) | (u32(load(u8, p + 1)) << 8) | load(u8, p + 2)
+        }
       }
     }
   }

@@ -14,7 +14,6 @@
 /// A reason is made of words that the program itself has, of names, and of what a service said about itself. Before
 /// that last part is kept, whatever in it looks like a token or a key is taken out ([add_foreign]).
 ///
-/// The module is raw because threads share a base by its address.
 module Jobs
 import Arenas
 import Admissions
@@ -167,7 +166,9 @@ positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
 
 /// Takes the lock of [b], for a few steps in memory and never for a request.
 export positional fn lock(b: &Base) {
-  if unsafe { atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked } { return }
+  if unsafe { atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked } {
+    return
+  }
   while unsafe { atomic_exchange(u32, address(b.word), awaited) != unlocked } unbounded {
     unsafe { Surroundings.wait(address(b.word), awaited, Durations.seconds(1)) }
   }
@@ -175,7 +176,9 @@ export positional fn lock(b: &Base) {
 
 /// Lets go of the lock.
 export positional fn unlock(b: &Base) {
-  if unsafe { atomic_exchange(u32, address(b.word), unlocked) == awaited } { unsafe { Surroundings.wake(address(b.word)) } }
+  if unsafe { atomic_exchange(u32, address(b.word), unlocked) == awaited } {
+    unsafe { Surroundings.wake(address(b.word)) }
+  }
 }
 
 /// Lets go of the lock, waits until another thread calls [tell], for [milliseconds] at most, and takes the lock again.
@@ -222,7 +225,9 @@ export positional fn unshelve(b: &Base, grant: Admissions.Grant) {
 // ---- A job
 
 /// The job at [at], for a function that a credential or a service has by its address.
-export positional unsafe fn at_address(at: ptr) -> &[Job] where length(result) == 1 { return view_from_pointer(&[Job], at, 1) }
+export positional unsafe fn at_address(at: ptr) -> &[Job] where length(result) == 1 {
+  return view_from_pointer(&[Job], at, 1)
+}
 
 /// Returns a job for the work of [b], as a view of one, or an empty one if the system gives no memory. Any thread can
 /// ask for one.

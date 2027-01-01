@@ -301,8 +301,9 @@ fn place_self() -> bool {
     return false
   }
   let program = stack(Texts.Cursor)
-  if unsafe { FileAccess.read_file(path = address(own), most = program_most, to = &program) != .good
-      or length(program.rest) == 0 } {
+  if unsafe {
+    FileAccess.read_file(path = address(own), most = program_most, to = &program) != .good or length(program.rest) == 0
+  } {
     Terminal.say(text = "refused: cannot read the launcher within 256 MiB\n")
     return false
   }
@@ -447,7 +448,9 @@ fn install(channel: [u8], name: [u8; 32]) -> u32 {
   if not StoredHosts.may_follow(name = name) {
     return refused(text = "refused REL27: the host's signature is not as good as the launcher's")
   }
-  let path = unsafe { StorePaths.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; path_room])) }
+  let path = unsafe {
+    StorePaths.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; path_room]))
+  }
   if unsafe { not DurableFiles.write_file(path = path, bytes = program.rest, runs = true) } {
     return refused(text = "refused: the host could not be written")
   }

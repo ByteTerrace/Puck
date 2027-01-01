@@ -199,7 +199,6 @@ positional fn marked(tree: &Grammar.Tree, goal: Goal) -> Goal {
   if is_part {
     token = tree.own_token_of(id = goal.node, kind = .Name, nth = 0) else first
   } else if is_top {
-    // `raw` is a node of its own.
     let nth: u32 = if kind == .Instance then 0 else 1
     token = tree.own_token_of(id = goal.node, kind = .Name, nth = nth) else first
   } else {

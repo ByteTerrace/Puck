@@ -1,5 +1,4 @@
 /// The sound of Linux for this program: the devices are those of the whole engine ([SoundWays]).
-// Raw: has the addresses of functions of the system.
 module OwnSounds
 import LinuxSounds
 import Os

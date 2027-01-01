@@ -620,11 +620,13 @@ positional fn chains(r: &TrialRuns.Run) {
   let is_told = Texts.find(text = told, part = "managed identity") != none
       and Texts.find(text = told, part = "device code") == none
   TrialRuns.hold(&r, "the reason names each and what it said", is_told, told)
-  let options = unsafe { stack(AzureChains.Options(
-    device_client = EntraStand.public_client,
-    device_tenant = tenant,
-    entra = Entra.Options(shows_code = u64(address(show_code))),
-  )) }
+  let options = unsafe {
+    stack(AzureChains.Options(
+      device_client = EntraStand.public_client,
+      device_tenant = tenant,
+      entra = Entra.Options(shows_code = u64(address(show_code))),
+    ))
+  }
   let is_shown = AzureChains.usual(&j, &who, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(
     &r,

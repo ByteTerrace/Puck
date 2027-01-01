@@ -1,20 +1,21 @@
 /// Worlds beside the circle in a page (`spec/presenter.md`): the page of worlds that `puckc page` writes, in a frame of
 /// its own that lies over the canvas. The calls are those of the module for Windows. A world begins when it comes in,
 /// for none runs outside of the page.
-// Raw: the page takes addresses.
 module Guests
 import Faces
 
-unsafe { foreign sysv "voice" {
-  fn guest_name(nth: u32, to: ptr, room: u64) -> i64
-  fn guest_in(nth: u32) -> u32
-  fn guest_out()
-  fn guest_place(x: i32, y: i32, w: i32, h: i32)
-  fn guest_fits(w: i32, h: i32) -> u32
-  fn guest_hands(to_world: u32)
-  fn guest_has_hands() -> u32
-  fn guest_key(command: u32, key: u32, on: u32)
-} }
+unsafe {
+  foreign sysv "voice" {
+    fn guest_name(nth: u32, to: ptr, room: u64) -> i64
+    fn guest_in(nth: u32) -> u32
+    fn guest_out()
+    fn guest_place(x: i32, y: i32, w: i32, h: i32)
+    fn guest_fits(w: i32, h: i32) -> u32
+    fn guest_hands(to_world: u32)
+    fn guest_has_hands() -> u32
+    fn guest_key(command: u32, key: u32, on: u32)
+  }
+}
 
 export const name_most: u32 = 96
 export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
@@ -63,7 +64,9 @@ export positional fn has_size(g: &Guests, f: Faces.Face) -> bool {
 export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
   unsafe { guest_hands(to_world = if to_world then 1 else 0) }
 }
-export positional fn has_hands(g: Guests, f: Faces.Face) -> bool { return unsafe { g.window != null and guest_has_hands() == 1 } }
+export positional fn has_hands(g: Guests, f: Faces.Face) -> bool {
+  return unsafe { g.window != null and guest_has_hands() == 1 }
+}
 /// A page hears these keys while it has the keyboard itself or the world in it has.
 export positional fn take_key(g: &Guests, f: &Faces.Face, command: u32 in 0..32, key: u32 in 0..248, on: bool) {
   unsafe { guest_key(command = command, key = key, on = if on then 1 else 0) }

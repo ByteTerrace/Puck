@@ -1,6 +1,5 @@
 /// Updates the install record as a host on trial is promoted, and the index of worlds for their checkpoints
-/// (`spec/release.md` §4 and §5). This module is raw because save state and atomic handshake words are shared across
-/// threads.
+/// (`spec/release.md` §4 and §5).
 module Saves
 import ContentStore
 import FileAccess

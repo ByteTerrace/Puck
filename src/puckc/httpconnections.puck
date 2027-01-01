@@ -1,7 +1,6 @@
 /// One HTTP/1.1 connection (RFC 9112), for a server and for a client: a head at a time, and bodies by their
 /// `Content-Length` (`spec/channel.md` §1). The server of a channel and that of a page respond over it. Every call
-/// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread. The module
-/// is raw because sockets take addresses.
+/// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread.
 module HttpConnections
 import Durations
 import HttpMessages

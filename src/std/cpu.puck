@@ -1,5 +1,5 @@
 /// What the processor and the system can run: whether all that every program needs is there, the instruction set whose
-/// code runs here, and optional extensions. Raw because it asks the processor once and keeps the answer in a cell.
+/// code runs here, and optional extensions.
 module Cpu
 
 /// Optional extensions of the processor beyond the instruction sets of [isa_level].

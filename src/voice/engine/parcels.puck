@@ -3,7 +3,7 @@
 /// has neither. Previews of pictures come by themselves, and a file only when somebody wants it.
 ///
 /// What touches the disk or a cipher is in [work], which nobody waits for, and what touches the circle is in [step],
-/// under the lock of the engine. The module is raw because pixels lie at addresses.
+/// under the lock of the engine.
 module Parcels
 import Circles
 import CircleWire
