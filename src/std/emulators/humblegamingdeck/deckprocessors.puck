@@ -277,7 +277,10 @@ export struct Processor {
   address: u16 = 0                       // where the operand is, or the pointer to it
   page: u8 = 0                           // the high byte of [address] before an index was added
   low: u8 = 0                            // a byte that waits for the next one
-  feedback: u8 = feedback_most           // what `ANE` and `LXA` see of the bus beside the accumulator
+  /// The bits that `ANE` and `LXA` find high where nobody drives the bus. This hangs on the console and its warmth.
+  /// That of blargg's tests has all of them, and the vectors for one step want 0xEE.
+  floats: u8 = 0xFF
+  feedback: u8 = 0xFF                    // what `ANE` and `LXA` see of that beside the accumulator
   was_held: bool = false                 // whether a stop kept the page from cutting an unstable store
   blocks_nmi: bool = false               // whether this cycle keeps the processor from seeing an NMI
   irq: bool = false                      // the lines, as the last cycle ended
@@ -287,9 +290,6 @@ export struct Processor {
   answers_irq: bool = false              // what the last instruction found at its poll
   answers_nmi: bool = false
 }
-
-/// A 2A03G keeps these bits of the bus high where an opcode reads what nobody drives.
-export const feedback_most: u8 = 0xEE
 
 /// What the processor does with the bus in a cycle.
 export struct Access { address: u16 value: u8 = 0 writes: bool = false }
@@ -380,7 +380,7 @@ export fn take(of: &Processor, value: u8) {
   match now {
     opcode {
       of.was_held = false
-      of.feedback = feedback_most
+      of.feedback = of.floats
       if of.answers_irq or of.answers_nmi {
         of.answers_irq = false
         of.answers_nmi = false

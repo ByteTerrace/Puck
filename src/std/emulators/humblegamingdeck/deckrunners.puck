@@ -1811,6 +1811,6 @@ positional fn burst(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, most: 
   p.flags = flags_of(rest, c, v, nz)
   p.blocks_nmi = false
   p.was_held = false
-  p.feedback = DeckProcessors.feedback_most
+  p.feedback = p.floats
   wrap(deck.now += u64(spent) * DeckMachines.cycle_ticks)
 }
