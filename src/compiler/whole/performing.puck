@@ -548,7 +548,8 @@ positional fn prepared(
   // The seed of a new world is chance.
   let o = stack(Stores.Options(
     out = out,
-    portable = system != .web,
+    // The firmware starts the host itself from the boot folder ([Booting.lay_out]), so no launcher looks for one.
+    portable = system != .web and system != .uefi,
     fresh = system == .web,
     headless = system == .web,
     system = system,
@@ -568,10 +569,10 @@ positional fn prepared(
   Narrowing.close(&m, &n)
   if not are_made { return false }
   let home = Checkouts.home(&m)
-  if o.portable { Shell.say("Building the runtime node\n") }
+  if system != .web { Shell.say("Building the runtime node\n") }
   let plan = node(&m, &s, home, false, system, &p)
   if plan == "" { return false }
-  if o.portable { Shell.say("Building the native host\n") }
+  if system != .web { Shell.say("Building the native host\n") }
   let program = host(&m, &s, home, system, o.arch)
   return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
