@@ -12,7 +12,7 @@
 // puckc link --platform windows --subsystem consol fails "Try `console`"
 // puckc link --platform linux --subsystem console fails "only Windows accepts"
 // puckc run --frseh fails "Try `--fresh`"
-// puckc check --root --fix fails "missing value"
+// puckc check --root --fix fails "unknown option"
 // puckc page --serve-existing fails "extra folders require a build"
 // puckc run a --cache-verify --unknown fails "unknown option"
 // puckc why --tick 1 fails "a field or comparison is required"

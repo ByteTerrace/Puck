@@ -7,9 +7,9 @@
 ///     for one in b.open_places.used() { .. }              // and what nobody can say of
 ///     NameBook.close(&b, &m)
 ///
-/// A program is all sources of some paths, or a root file and the folders in which its modules are looked up, with what
-/// they need of the library. An [Edition] is the programs with one text for each source: [Book.now] with those of the
-/// files, and another one with those that a refactoring wants to write ([edited]).
+/// A program has the sources of the given paths and what they need of the library. An [Edition] is the programs with
+/// one text for each source: [Book.now] with those of the files, and another one with those that a refactoring wants to
+/// write ([edited]).
 ///
 /// Only the sources that have the word are looked into. What their names stand for the reader says ([NameTable]), which
 /// proves nothing for that, and it stays in the store of the next command by a stamp: the compiler, the text of the
@@ -43,7 +43,6 @@ import Paths
 import Pens
 import ResultCaches
 import ResultFiles
-import Rooting
 import Shell
 import SourceFacts
 import Sourcing
@@ -60,9 +59,8 @@ const nowhere: u32 = Grammar.nowhere
 const file: [u8] = "/names"
 const form: u32 = 1
 
-/// The programs that the words of a command name. With [root], [paths] are the folders for its modules. Without, they
-/// are the program, with `--and` between several.
-export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
+/// The programs that the words of a command name. [paths] has `--and` between programs.
+export struct Scope { paths: Lists.List(Shell.Path) }
 
 /// What is known of the names of a source in one program.
 export struct Known {
@@ -124,8 +122,8 @@ export struct Book {
 
 // ---- The words of a command
 
-/// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands behind
-/// the first [skip], with `--and` between programs.
+/// Puts the programs that the words of a command name into [to] with the operands behind the first [skip], with `--and`
+/// between programs.
 export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, skip: u64, to: &Scope) {
   let one = stack(CommandLines.items(&typed))
   var seen: u64 = 0
@@ -135,8 +133,6 @@ export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, sk
       seen += 1
     } else if one.name == CommandLine.opt_and.name {
       m.room.push(&to.paths, Shell.Path(text = CommandLine.opt_and.name))
-    } else if one.name == CommandLine.opt_root.name {
-      to.root = one.value
     }
   }
 }
@@ -303,21 +299,12 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
   if not begin(&b, &m) { return no_memory() }
   // By their numbers in the store of files, those that each program was asked for.
   let first = stack(Lists.List([u32]))
-  if scope.root != "" {
-    // Which files a program has that begins in one, and with them which implementer of an interface, [Rooting] alone
-    // says, so that `check --root` and this cannot differ.
-    let files = Rooting.files(&m, scope.root, scope.paths.used(), none) else { return false }
+  let all = stack(Lists.List(Listed))
+  if not programs(&m, scope.paths.used(), &all) { return false }
+  for one in all.used() {
     let own = stack(Lists.List(u32))
-    if not list_files(&b, &m, files, &own) { return false }
+    if not list_files(&b, &m, one.files, &own) { return false }
     m.room.push(&first, m.room.copy(own.used()))
-  } else {
-    let all = stack(Lists.List(Listed))
-    if not programs(&m, scope.paths.used(), &all) { return false }
-    for one in all.used() {
-      let own = stack(Lists.List(u32))
-      if not list_files(&b, &m, one.files, &own) { return false }
-      m.room.push(&first, m.room.copy(own.used()))
-    }
   }
   let std = stack(Lists.List(u32))
   let home = Checkouts.home(&m)

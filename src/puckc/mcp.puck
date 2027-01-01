@@ -390,12 +390,10 @@ const parameters: [Parameter] = [
     0
   ),
   (.rename, "to", .text, true, "The new name, without its module.", "", 0),
-  (.rename, "root", .option, false, "", "", 0),
   (.rename, "paths", .texts, false, paths_says, "", 0),
   (.rename, "wait_ms", .number, false, wait_says, "", 0),
   (.ask, "folder", .text, true, folder_says, "", 0),
   (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language.", "", 0),
-  (.ask, "root", .option, false, "", "", 0),
   (.ask, "paths", .texts, false, paths_says, "", 0),
   (.ask, "alike", .option, false, "", "", 0),
   (.ask, "source", .option, false, "", "", 0),
@@ -403,7 +401,6 @@ const parameters: [Parameter] = [
   (.ask, "isa", .option, false, "", "", 0),
   (.ask, "wait_ms", .number, false, wait_says, "", 0),
   (.check, "folder", .text, true, folder_says, "", 0),
-  (.check, "root", .option, false, "", "", 0),
   (
     .check,
     "paths",
@@ -430,7 +427,6 @@ const parameters: [Parameter] = [
     "",
     0
   ),
-  (.edit, "root", .option, false, "", "", 0),
   (.edit, "paths", .texts, false, paths_says, "", 0),
   (.edit, "wait_ms", .number, false, wait_says, "", 0),
   (.puckc, "folder", .text, true, folder_says, "", 0),
@@ -734,8 +730,6 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
       }
     }
   }
-  let root = text_given(&r, m, "root")
-  if root != "" { for one in stack([CommandLine.opt_root.name, root]) { r.push(&words, one) } }
   r.push_all(&words, texts_given(&r, m, "paths"))
   return words.used()
 }
@@ -888,8 +882,8 @@ example {
     &r,
     .rename,
     "rename",
-    "{\"folder\":\"a\",\"name\":\"Shop.price\",\"to\":\"fee\",\"root\":\"m.puck\",\"paths\":[\"lib\",\"my own\"]}",
-  ) == "rename|Shop.price|fee|--root|m.puck|lib|my own|"
+    "{\"folder\":\"a\",\"name\":\"Shop.price\",\"to\":\"fee\",\"paths\":[\"m.puck\",\"lib\",\"my own\"]}",
+  ) == "rename|Shop.price|fee|m.puck|lib|my own|"
   words_said(
     &r,
     .ask,

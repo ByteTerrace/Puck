@@ -62,7 +62,7 @@ import Vetting
 const nowhere: u32 = Core.nowhere
 
 // The words of what only the whole of a program can find.
-const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the program one of the two. `--platform` of `link` and `--program` of `check` say which folder of a system is meant.\nname: {a}"
+const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the modules distinct names and bind the one the program uses.\nname: {a}"
 /// What is told of the second of a name.
 export const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."

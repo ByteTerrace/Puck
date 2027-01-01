@@ -1,7 +1,7 @@
 /// `puckc check` on the new compiler: says what is wrong with the sources of some paths, runs their `example`,
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
-///     puckc check <file or folder>.. [--root <file>] [--each] [--fix] [--update-cases] [--json] [--unjudged] [--one-way]
+///     puckc check <file or folder>.. [--each] [--fix] [--update-cases] [--json] [--unjudged] [--one-way]
 ///                 [--passes] [--isa upper|both] [--scribble] [--platform web] [--arm64 [<program>]]
 ///
 /// With one of the last five all blocks run once more ([Examining.Tries]).
@@ -29,7 +29,6 @@ import Lists
 import Making
 import Polishing
 import ReaderHosting
-import Rooting
 import Shell
 import Sourcing
 import Supplies
@@ -79,7 +78,6 @@ struct Asked {
   unjudged: bool = false
   one_way: bool = false
   update: bool = false
-  root: [u8] = ""
   worker: [u8] = ""
   tries: Examining.Tries = Examining.Tries()
 }
@@ -109,7 +107,6 @@ positional fn put_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, asked: &As
   asked.unjudged = CommandLines.given(&typed, CommandLine.opt_unjudged)
   asked.one_way = CommandLines.given(&typed, CommandLine.opt_one_way)
   asked.update = CommandLines.given(&typed, CommandLine.opt_update_cases)
-  asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
   asked.worker = CommandLines.value(&typed, CommandLine.opt_worker) else ""
   asked.tries.passes = CommandLines.given(&typed, CommandLine.opt_passes)
   asked.tries.scribbles = CommandLines.given(&typed, CommandLine.opt_scribble)
@@ -123,7 +120,7 @@ positional fn put_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, asked: &As
   asked.tries.least = m.lessens
 }
 
-// Makes of the operands in [paths] the files to check, with what `--worker`, `--root` and `--program` say. Returns the
+// Makes of the operands in [paths] the files to check, with what `--worker` and `--program` say. Returns the
 // exit code where the command ends here, since it was refused or judged one case as a worker.
 positional fn put_files(
   m: &Shell.Shell,
@@ -139,11 +136,6 @@ positional fn put_files(
     if Casing.takes(&m, asked.worker) { return Casing.judge_file(&m, asked.worker, asked.json, asked.tries) }
     m.room.push(&paths, Shell.Path(text = asked.worker))
     asked.each = false
-  }
-  if asked.root != "" {
-    let files = Rooting.files(&m, asked.root, paths.used(), none) else { return wrong }
-    paths.count = 0
-    m.room.push_all(&paths, files)
   }
   if CommandLines.given(&typed, CommandLine.opt_program) {
     let word = CommandLines.value(&typed, CommandLine.opt_program) else ""

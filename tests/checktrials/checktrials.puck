@@ -1805,7 +1805,6 @@ positional fn words_of(r: &Run, kept: [u8], paths: [[u8]]) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   let room = &r.program.room
   room.push_all(&all, ["--passes", "--cache-report", "--cache-at", path(&r, kept)])
-  if length(paths) > 1 { room.push(&all, "--root") }
   for one in paths { room.push(&all, path(&r, one)) }
   return all.used()
 }
@@ -1845,8 +1844,8 @@ positional fn try_names(r: &Run) {
     let which = r.program.room.joined(["  and both folders, with `", first, "` in front, are refused with both paths"])
     hold(&r, which, is_twice(both.code, both.said, "names/twos", "names/threes"), both.said)
   }
-  let asked = stack(["ask", "Same.many", "--root", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)])
-  says(&r, "  and `ask --root` refuses them too", asked, false, "` is declared in ")
+  let asked = stack(["ask", "Same.many", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)])
+  says(&r, "  and `ask` refuses them too", asked, false, "` is declared in ")
   // Two files of one name among those that are checked, when the verdict on each is kept.
   write(&r, "names/pair/a/same.puck", same_of(&r, 2))
   write(&r, "names/pair/b/same.puck", same_of(&r, 3))
@@ -2109,118 +2108,30 @@ positional fn try_faces(r: &Run) {
   )
 }
 
-// Two modules that implement one interface: nothing but a `takes` says which of them a program has.
+// The provider's name decides. A folder name has no bearing on a binding or a duplicate declaration.
 positional fn try_choices(r: &Run) {
-  // Each step has a folder of its own, so that one that writes what it should not fails alone. What a program leaves
-  // out has a mistake, which only a command that takes it in tells.
-  let right: [u8] = "module A implements I\nexport fn one() -> u32 { return 1 }\n"
-  let wrong: [u8] = "module A implements I\nexport fn one() -> u32 { return nothing }\n"
-  let other: [u8] = "module B implements I\nexport fn one() -> u32 { return 2 }\n"
-  let open: [u8] = "module Main\nimport I\nfn two() -> u32 { return I.one() }\n"
-  let said: [u8] = "module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
-
-  write_choices(&r, "choices/check", wrong, other, open)
-  let checked = said_of(&r, rooted(&r, ["check"], "choices/check"))
-  hold(&r, "`check --root` refuses two implementers of which none is named", is_open(checked), checked.text)
-
-  write_choices(&r, "choices/rename", right, other, open)
-  let renamed = said_of(&r, rooted(&r, ["rename", "I.one", "uno"], "choices/rename"))
-  let is_kept = text_of(&r, "choices/rename/all/a.puck") == right and text_of(&r, "choices/rename/all/b.puck") == other
-  hold(&r, "  and so does `rename`, which writes nothing", is_open(renamed) and is_kept, renamed.text)
-
-  write_choices(&r, "choices/said", wrong, other, said)
-  let named = rooted(&r, ["check"], "choices/said")
-  says(&r, "  and `check --root` takes the one that a `takes` names", named, true, "passed")
-
-  write_choices(&r, "choices/written", wrong, other, said)
-  let written = rooted(&r, ["rename", "I.one", "uno"], "choices/written")
-  says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
-  let left = text_of(&r, "choices/written/all/a.puck")
-  hold(&r, "  and leaves the one that the program does not have", left == wrong, left)
-  try_named(&r)
-}
-
-// A world with an instance of one of two implementers.
-const choosing: [u8] = """
-module Counts
-import I
-export state { x: u32 = 0 }
-tick { x = I.one() }
-world counting {
-  rate 60
-  A()
-  Counts()
-  budget { cpu 64 KiB, gpu 0 }
-}
-
-"""
-
-// An interface with the implementers [a] and [b], and the program [main], in the folder [at] of the run.
-positional fn write_choices(r: &Run, at: [u8], a: [u8], b: [u8], main: [u8]) {
+  let main: [u8] = "module Main\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
   let room = &r.program.room
-  write(&r, room.joined([at, "/all/i.puck"]), "interface I {\n  fn one() -> u32\n}\n")
-  write(&r, room.joined([at, "/all/a.puck"]), a)
-  write(&r, room.joined([at, "/all/b.puck"]), b)
-  write(&r, room.joined([at, "/main.puck"]), main)
-}
-
-// The words of a command [first] on the program that [write_choices] wrote to the folder [at].
-positional fn rooted(r: &Run, first: [[u8]], at: [u8]) -> [[u8]] {
-  let room = &r.program.room
-  let words = stack(Lists.List([u8]))
-  room.push_all(&words, first)
-  let main = path(&r, room.joined([at, "/main.puck"]))
-  room.push_all(&words, ["--root", main, path(&r, room.joined([at, "/all"]))])
-  return words.used()
-}
-
-// The other ways in which a program names an implementer, or has only one to name.
-positional fn try_named(r: &Run) {
-  write(&r, "named/all/i.puck", "interface I {\n  fn one() -> u32 pure\n}\n")
-  write(&r, "named/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
-  write(&r, "named/all/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
-  let all = path(&r, "named/all")
-  write(&r, "named/itself.puck", "module Main takes I\nimport I\nfn two() -> u32 { return I.one() }\n")
-  let itself = said_of(&r, stack(["check", "--root", path(&r, "named/itself.puck"), all]))
-  hold(&r, "a `takes` of the interface itself names no implementer", is_open(itself), itself.text)
-  let linked = stack([
-    "link",
-    "--root",
-    path(&r, "named/itself.puck"),
-    all,
-    "--platform",
-    "windows",
-    "--out-file",
-    path(&r, "named/out/main")
-  ])
-  let refused = said_of(&r, linked)
-  hold(&r, "  and `link --root` refuses it too", is_open(refused), refused.text)
-  write(&r, "named/world.puck", choosing)
-  let played = stack(["check", "--root", path(&r, "named/world.puck"), all])
-  says(&r, "  and an instance in a world names one", played, true, "passed")
-  // The one of Linux has a mistake, which only a command that takes it in tells.
-  write(&r, "named/systems/i.puck", "interface I {\n  fn one() -> u32\n}\n")
-  write(&r, "named/systems/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
-  write(&r, "named/systems/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
-  write(&r, "named/only.puck", "module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
-  let only = stack([
-    "link",
-    "--root",
-    path(&r, "named/only.puck"),
-    path(&r, "named/systems"),
-    "--platform",
-    "windows",
-    "--out-file",
-    path(&r, "named/out/only")
-  ])
-  says(&r, "  and `--platform` leaves those of other systems out of the choice", only, true, "")
-}
-
-positional fn is_open(one: Result) -> bool {
-  return one.code != 0
-      and has(one.text, "`I` is implemented by `A` (")
-      and has(one.text, "a.puck) and by `B` (")
-      and has(one.text, "b.puck): say which")
+  let folder = path(&r, "choices")
+  write(&r, "choices/i.puck", "interface I { fn one() -> u32 pure }\n")
+  write(&r, "choices/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  write(&r, "choices/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
+  let checked = stack(["check", folder])
+  write(&r, "choices/main.puck", room.joined(["program Test { entry Main }\n", main]))
+  says(&r, "a program must bind the contract it reaches", checked, false, "I has no binding")
+  write(&r, "choices/main.puck", room.joined(["program Test { entry Main bind I = B }\n", main]))
+  says(&r, "a program selects its provider by name", checked, true, "passed")
+  let linked = stack(["link", folder, "--platform", "windows", "--out-file", path(&r, "choice.exe")])
+  says(&r, "a Windows program can bind a module in a folder called linux", linked, true, "")
+  write(&r, "choices/win/b.puck", "module B implements I\nexport fn one() -> u32 { return 3 }\n")
+  says(&r, "the system cannot hide a duplicate", linked, false, "is declared in")
+  write(&r, "choices/win/b.puck", "module Extra\n")
+  let renamed = stack(["rename", "I.one", "uno", folder])
+  says(&r, "rename follows the slot across implementations", renamed, true, "I.one -> uno")
+  for one in stack(["choices/win/a.puck", "choices/linux/b.puck"]) {
+    let text = text_of(&r, one)
+    hold(&r, "the implementation has the new name", has(text, "fn uno()"), text)
+  }
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }

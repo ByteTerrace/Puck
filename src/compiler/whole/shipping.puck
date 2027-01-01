@@ -1,6 +1,6 @@
 /// `puckc link` on the new compiler: makes the program of some paths for a system and writes it to a file.
 ///
-///     puckc link <path>.. [--root <file>] --platform windows|linux|web|uefi [--arch x86-64|arm64]
+///     puckc link <path>.. --platform windows|linux|web|uefi [--arch x86-64|arm64]
 ///                [--out-file <file>] [--subsystem gui|console] [--isa upper]
 ///                [--reveals]
 ///                [--product <text>] [--company <text>] [--description <text>] [--version <text>]
@@ -24,7 +24,6 @@ import Making
 import Narrowing
 import Packs
 import Paths
-import Rooting
 import Shell
 import Systems
 import Targets
@@ -38,7 +37,6 @@ const too_narrow: u32 = greatest(u32)
 // What the words of the command ask.
 struct Asked {
   platform: [u8] = ""
-  root: [u8] = ""
   out: [u8] = ""
   window: bool = false
   upper: bool = false
@@ -81,7 +79,6 @@ positional fn linked(
   Checkouts.put_operands(&m, &typed, 0, &paths)
   let asked = stack(Asked(platform = "", out = ""))
   asked.platform = CommandLines.value(&typed, CommandLine.opt_platform) else ""
-  asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
   asked.out = CommandLines.value(&typed, CommandLine.opt_out_file) else ""
   asked.upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
   asked.arm64 = (CommandLines.value(&typed, CommandLine.opt_arch) else "") == "arm64"
@@ -94,11 +91,6 @@ positional fn linked(
   h.who.text = CommandLines.value(&typed, CommandLine.opt_version_text) else h.who.text
   let system = Systems.named(asked.platform) else {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
-  }
-  if asked.root != "" {
-    let files = Rooting.files(&m, asked.root, paths.used(), system) else { return wrong }
-    paths.count = 0
-    m.room.push_all(&paths, files)
   }
   if paths.count == 0 {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
