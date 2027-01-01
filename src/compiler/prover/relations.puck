@@ -893,6 +893,12 @@ export positional fn is_one_sum(a: [Term], b: [Term]) -> bool {
   if length(a) != length(b) { return false }
   return all(for one in a { any(for it in b { it.atom == one.atom and it.times == one.times }) })
 }
+example {
+  let one = Term(atom = 1, times = 2)
+  let other = Term(atom = 2, times = -1)
+  is_one_sum([one, other], [other, one]) and is_one_sum([], [])
+  not is_one_sum([one], []) and not is_one_sum([], [one]) and not is_one_sum([one], [one, other])
+}
 
 /// Whether the sum in the row [at] of [Relations.unlike] stands in a later row too. Who takes these over can leave such
 /// a row out: a question looks at the last few alone, and without it those are as many different ones or more.
@@ -904,23 +910,26 @@ export positional fn comes_again(r: &Relations, at: u32) -> bool {
   })
 }
 
-// The first of two rows with one sum, and neither the last one nor one that differs in its number or in a factor.
+// Of three rows with one sum the first, and the second, which stands right in front of the last. Neither the last one,
+// nor one that differs in its number or in a factor, nor one whose terms are not there.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1 << 16]))
   let r = stack(Relations)
   r.room.open(&arena.source)
-  let times = stack([-1i256, -1, -2, -1])
-  let plus = stack([0i256, 3, 0, 0])
-  for n in 0..4 {
+  let times = stack([-1i256, -1, -2, -1, -1])
+  let plus = stack([0i256, 3, 0, 0, 0])
+  for n in 0..5 {
     let s = stack(Sum)
     s.more(plus[n])
     s.put(1, 1)
     s.put(2, times[n])
     r.learn_unlike(&s)
   }
-  r.unlike.count == 4 and r.comes_again(0)
-  not r.comes_again(1) and not r.comes_again(2) and not r.comes_again(3) and not r.comes_again(4)
+  r.room.push(&r.unlike, Fact(terms = Spans.Span(at = nowhere, count = 1)))
+  r.unlike.count == 6 and r.comes_again(0) and r.comes_again(3)
+  not r.comes_again(1) and not r.comes_again(2) and not r.comes_again(4) and not r.comes_again(5)
+  not r.comes_again(6)
 }
 
 // Whether [s], or what it is turned around, is known not to be 0.
