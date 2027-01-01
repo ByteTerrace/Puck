@@ -1,0 +1,10 @@
+// The longest call has a bound. The usual number of levels is still unknown.
+// puckc ask PricedRecursion.count --code prints "depth not known, longest "
+module PricedRecursion
+
+export fn count(n: u32 in 0..=10) -> u32 depth 12 bound 2048 {
+  if n < 2 { return 1 }
+  return wrap(count(n = n - 1) + count(n = n - 2))
+}
+
+example { count(n = 10) == 89 }

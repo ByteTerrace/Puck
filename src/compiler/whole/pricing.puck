@@ -161,14 +161,17 @@ export struct Price { usual: u64 = 0 longest: u64 = 0 mark: Mark = .counted }
 // Asks [c] both times of the function at [place].
 positional fn asked(c: &Costs.Cost, place: u32, few: u64, turns: u64, asks: Costs.Asks) -> Price {
   let times = stack([u64; 2])
+  var mark: Mark = .counted
   for k in 0..2 {
     c.renew(elements = few, turns = turns)
     c.asks = asks
     c.patience = patience
     times[k] = c.time(place, k == 1)
     if c.is_tired or c.is_wrong { return Price(mark = .no_time) }
+    // The next question forgets these marks. Only the usual time asks how deep a cycle goes.
+    if c.is_deep { mark = .depth }
+    if c.is_unknown and mark == .counted { mark = .guess }
   }
-  let mark: Mark = if c.is_deep then .depth else if c.is_unknown then .guess else .counted
   return Price(usual = times[0], longest = max(times[0], times[1]), mark = mark)
 }
 
@@ -184,7 +187,7 @@ export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core:
     made = asked(&c, place, 0, 0, .counted)
     if made.mark != .no_time and made.usual == greatest(u64) {
       made = asked(&c, place, Costs.few, some_turns, .time)
-      if made.mark != .no_time { made.mark = .elements }
+      if made.mark != .no_time and made.mark != .depth { made.mark = .elements }
     }
   }
   c.close()
