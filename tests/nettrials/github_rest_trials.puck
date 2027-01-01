@@ -2,10 +2,12 @@
 /// with the same names on both sides, nothing of anybody else is lost, and a token that may not do something, a limit,
 /// a lost answer and a commit that the API does not tell whole each end in words and not in a broken repository.
 module GitHubRestTrials
+import Credentials
 import FileSystem
 import Git
 import GitCommits
 import GitHistory
+import GitHub
 import GitHubClones
 import GitHubFetches
 import GitHubPushes
@@ -160,6 +162,7 @@ positional fn rights(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.works(&r, &j, "nobody can be asked too", opens(&r, &j, &g, ""))
   refused(&r, "but is no user", GitHubRepositories.user_of(&g, &j, &user, &why), .no_rights, "authentication", &why)
   TrialRuns.fails(&r, &j, "a token with a line in it", opens(&r, &j, &g, "a\r\nHost: b"), .wrong, "cannot be a token")
+  elsewhere(&r, &j)
   let _ = others(&r, "somebody/private", "main", "a", "plain", ada, "a\n")
   refused(
     &r,
@@ -201,6 +204,19 @@ positional fn rights(r: &TrialRuns.Run, j: &Jobs.Job) {
   )
   TrialRuns.teach(&r, "github limit", "")
   why = GitTroubles.Trouble()
+}
+
+// The token of GitHub goes to no other server, whoever asks for it there.
+positional fn elsewhere(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let token = stack(Credentials.Credential)
+  let is_made = GitHub.token(&j, &token, GitHubRestStand.writes, TrialRuns.origin(&r, .github))
+  let origin = TrialRuns.origin(&r, .page)
+  let url = j.room.joined([origin, "/stand/count?name=elsewhere"])
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(origin = origin))
+  let is_sent = Credentials.send(&j, &token, &want, &request, &response)
+  TrialRuns.fails(&r, &j, "a token for another server", is_sent or not is_made, .unavailable, "and not for")
 }
 
 // ---- A world that goes up, changes on both sides and comes back
