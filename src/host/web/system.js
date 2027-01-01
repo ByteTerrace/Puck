@@ -3,6 +3,9 @@
 // function means. Addresses are BigInts, as all numbers of 64 bits are between WebAssembly and JavaScript.
 
 const unit = 65536;
+// Growing a large memory for each small arena can replace the buffer thousands of times.
+// Take at most another 1/64 of it ahead, up to 8 MiB. A browser may give just what was asked.
+const growth_limit = 8 * 2 ** 20 / unit;
 // The time of a wait that has no end. JavaScript gets an `i64` with its sign, so the greatest number comes as this.
 const never = -1n;
 // The bytes of a `Datagrams.Batch`.
@@ -702,9 +705,22 @@ export class Program {
   }
 
   grow(end) {
-    const more = Math.ceil((end - this.memory.buffer.byteLength) / unit);
+    const held = this.memory.buffer.byteLength;
+    const more = Math.ceil((end - held) / unit);
     if (more <= 0) return 1;
-    try { this.memory.grow(BigInt(more)); return 1; } catch { return 0; }
+    const ahead = Math.min(growth_limit, Math.floor(held / unit / 64));
+    if (ahead > more) {
+      try { this.memory.grow(BigInt(ahead)); return 1; } catch { /* Try the exact request below. */ }
+    }
+    try { this.memory.grow(BigInt(more)); return 1; } catch {
+      // A failed allocation can look like a missing file or bad code to the caller. Say what failed once.
+      // A smaller request may still succeed, so this says nothing about the outcome of the program.
+      if (!this.refused_growth) {
+        this.refused_growth = true;
+        this.say(2, `The browser had too little memory to grow the program from ${held} to ${end} bytes.\n`);
+      }
+      return 0;
+    }
   }
 
   say(kind, text) { this.more.say?.(kind, text); }
