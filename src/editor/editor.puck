@@ -263,7 +263,7 @@ export enum Command: u8 {
   save = 24 format = 25 comment = 26 tab = 27 untab = 28 move_up = 29 move_down = 30 copy_up = 31 copy_down = 32
   delete_lines = 33 open_below = 34 open_above = 35 select_lines = 36 partner = 37 fold = 38 unfold = 39
   fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
-  page_up = 45 page_down = 46 select_up = 47 select_down = 48
+  page_up = 45 page_down = 46 select_up = 47 select_down = 48 tries = 49
 }
 
 
@@ -299,6 +299,7 @@ const ways: [Way] = [
   (.last_problem, "Go to the problem before", "Shift+F8", .f8, 0, .shift),
   (.try_here, "Run the test at the caret", "Ctrl+Alt+Enter", .enter, 0, .command | .alt),
   (.try_all, "Run all tests of this file", "", .none, 0, .none),
+  (.tries, "Run the tests at each save, or stop that", "", .none, 0, .none),
   (.save, "Save", "Ctrl+S", .none, 's', .command),
   (.format, "Bring the text into form", "Shift+Alt+F", .none, 'f', .alt | .shift),
   (.find, "Find", "Ctrl+F", .none, 'f', .command),
@@ -391,6 +392,7 @@ export struct Model {
   starts: bool = false
   saves: bool = false
   shows_file: bool = false
+  sets: bool = false
   wants: Parts.Written(EditorDesks.most_path)
   tells: u32 = 0                       // a bit for each text that was edited
 }
@@ -415,8 +417,9 @@ export enum Event {
 /// - `edited`: `file` has the text `text` now.
 /// - `saved`: the user saved the `file`.
 /// - `wants`: the editor needs the `file` beside the one that it shows. The page tells `file`, or `missing`.
+/// - `sets`: the user changed the settings, which are `text` now. [hear_settings] takes them back another day.
 /// - `shows`: the editor shows this `file` now, since the user went there.
-export enum Saying { starts server edited saved wants shows }
+export enum Saying { starts server edited saved wants shows sets }
 export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
 
 // ---- What the page tells
@@ -429,6 +432,7 @@ positional fn open_event(model: &Model) {
   model.starts = false
   model.saves = false
   model.shows_file = false
+  model.sets = false
   model.wants.set("")
   model.tells = 0
 }
@@ -512,11 +516,38 @@ export fn hear_server(model: &Model, piece: [u8], do: &Requests.Wants(Event)) {
   go_on(&model, &do)
 }
 
-/// Sets what the user chose: whether saving a file runs its tests, and the programs that the files belong to, one on a
-/// line, as `puckc check` takes them. The next server hears of it.
-export fn hear_settings(model: &Model, tries: bool, programs: [u8]) {
-  model.desk.tries_on_save = tries
-  model.desk.programs.set(programs)
+/// Says that a file changed which the editor may not have open, so that the language server reads it again.
+export fn hear_changed(model: &Model, file: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  if model.desk.server != .ready { return }
+  model.desk.flush()
+  model.desk.wire.tell("workspace/didChangeWatchedFiles", (w) {
+    EditorWires.raw(&w, "{\"changes\":[{\"uri\":")
+    EditorWires.uri(&w, file)
+    EditorWires.raw(&w, ",\"type\":2}]}")
+  })
+  go_on(&model, &do)
+}
+
+/// Takes the settings as lines with a name, a blank and a value, as [Saying.sets] tells them:
+///
+/// - `tries yes` or `tries no`: whether saving a file runs its tests.
+/// - `program <path>`: a folder or file of the program that the files belong to, as `puckc check` takes it. May repeat.
+///   The next server hears of it.
+///
+/// A name that this editor does not know is left alone, so older and newer pages understand each other.
+export fn hear_settings(model: &Model, all: [u8]) {
+  model.desk.programs.set("")
+  let programs = stack(Texts.Writer(to = stack([u8; 4096])))
+  let lines = stack(Texts.Cursor(rest = all))
+  while lines.rest != "" bound 1024 {
+    let line = lines.read_part('\n')
+    let name = line[0..Texts.end_of_part(line, ' ')]
+    let value = line[length(name) + 1..] else ""
+    if name == "tries" { model.desk.tries_on_save = value != "no" }
+    if name == "program" { programs.write(value) programs.write("\n") }
+  }
+  model.desk.programs.set(programs.shortened())
 }
 
 /// Goes to a line and a column of a file, both from 1, such as those of a message of the compiler.
@@ -875,6 +906,12 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     aids.pick = .files
     return
   }
+  if what == .tries {
+    desk.tries_on_save = not desk.tries_on_save
+    model.sets = true
+    aids.say(if desk.tries_on_save then "Saving runs the tests" else "Saving runs no tests")
+    return
+  }
   if what == .restart {
     desk.server = .starts
     model.starts = true
@@ -988,10 +1025,10 @@ positional fn save(model: &Model) {
   model.aids.say("Saved")
   if model.desk.server != .ready or not model.desk.documents[n].is_told { return }
   model.desk.flush()
-  if model.desk.tries_on_save {
-    for k in 0..model.desk.block_count { model.desk.blocks[k].trial = .runs }
-  }
   model.desk.wire.tell("textDocument/didSave", (w) { EditorDesks.document_of(&w, &model.desk, n, "}") })
+  if model.desk.tries_on_save and model.desk.block_count > 0 {
+    EditorAids.ask_trial(&model.desk, &model.aids, EditorDesks.nowhere)
+  }
 }
 
 positional fn go_to_problem(model: &Model, is_next: bool) {
@@ -1068,7 +1105,7 @@ positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   match pick {
-    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.restart))) else .commands, &do) }
+    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.tries))) else .commands, &do) }
     symbols {
       let one = &shown(&model)[0] else { return }
       EditorAids.go_to(&aids, one.path.shown(), row.line, row.unit)
@@ -1199,6 +1236,13 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   let path = model.desk.documents[now].path.shown()
   if model.saves { say(said = Said(what = .saved, file = path)) }
   if model.shows_file { say(said = Said(what = .shows, file = path)) }
+  if model.sets {
+    let w = stack(Texts.Writer(to = stack([u8; 8192])))
+    w.write(if model.desk.tries_on_save then "tries yes\n" else "tries no\n")
+    let lines = stack(Texts.Cursor(rest = model.desk.programs.shown()))
+    while lines.rest != "" bound 1024 { w.write("program ") w.write(lines.read_part('\n')) w.write("\n") }
+    say(said = Said(what = .sets, text = w.shortened()))
+  }
   if model.wants.count > 0 { say(said = Said(what = .wants, file = model.wants.shown())) }
 }
 

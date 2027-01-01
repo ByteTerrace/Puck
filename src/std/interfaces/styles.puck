@@ -194,6 +194,7 @@ export struct Change {
   gap: Length? = none
   padding: Edges? = none
   width: Length? = none
+  height: Length? = none
   columns_wide: u8? = none
   size: Length? = none
   align: Align? = none

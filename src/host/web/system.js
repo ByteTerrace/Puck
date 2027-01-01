@@ -689,6 +689,7 @@ export class Program {
     this.table = new WebAssembly.Table({ element: 'anyfunc', address: 'i64', initial: 1n });
     this.stack = new WebAssembly.Global({ value: 'i64', mutable: true }, 0n);
     this.text = new TextDecoder();
+    this.written = {};
     this.bytes = new TextEncoder();
     this.waits = new Map();
     this.threads = [];
@@ -1021,7 +1022,11 @@ export class Program {
     const f = this.files, waits = work => new WebAssembly.Suspending(work);
     return {
       ...disk(this),
-      say: (kind, at, count) => this.say(kind, this.decode(at, count)),
+      // What a program writes in pieces can be cut inside a character, which then waits for its rest.
+      say: (kind, at, count) => {
+        const text = this.written[kind] ??= new TextDecoder();
+        this.say(kind, text.decode(this.view(at, count).slice(), { stream: true }));
+      },
       read_input: waits(async (to, count) => {
         const some = await this.more.input?.read(Number(count));
         if (some) this.view(to, some.length).set(some);
@@ -1209,20 +1214,22 @@ function help({ module, memory, base, places, start, given, end, id }) {
   own.table.get(start)(given);
 }
 
-// Runs a command of `puckc` over the files that come along. What it changes goes back as it changes.
+// Runs a command of `puckc` over the files that come along. What it changes goes back as it changes. With [hears] it
+// reads what the page sends it, as a language server does.
 let here;
-async function command({ module, args, files: given, variables }) {
+async function command({ module, args, files: given, variables, hears }) {
   const files = new Files();
   files.take(given);
   const goes_back = ([path]) => path.startsWith('/out/') || path.startsWith('/worlds/');
   files.listeners.push(all => postMessage({ files: all.filter(goes_back) }));
+  const input = hears ? new Input() : undefined;
   const program = new Program(files, args, {
-    variables,
+    variables, input,
     say: (kind, text) => postMessage({ kind, text }),
     run: (path, words) => new Promise(done => { here.ended = done; files.tell(); postMessage({ run: words }); }),
     end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),
   });
-  here = { files, program };
+  here = { files, program, input };
   let code = 1;
   try { code = await program.run(module); } catch (error) { program.say(2, `${error?.stack ?? error}\n`); }
   files.tell();
@@ -1234,6 +1241,7 @@ if (typeof WorkerGlobalScope !== 'undefined') {
   onmessage = ({ data }) => {
     if (data.helps) help(data.helps);
     else if (data.command) command(data.command);
+    else if (data.input !== undefined) here?.input?.give(data.input);
     else if (data.files) here?.files.take(data.files);
     else if ('ended' in data) here.ended(data.ended);
   };

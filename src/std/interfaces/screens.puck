@@ -211,6 +211,7 @@ positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -
   to.gap = c.gap else s.gap
   to.padding = c.padding else s.padding
   to.width = c.width else s.width
+  to.height = c.height else s.height
   if let n = c.columns_wide { to.columns_wide = clamp(n) }
   if let n = c.size { to.size = n }
   to.align = c.align else s.align

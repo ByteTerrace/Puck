@@ -154,9 +154,15 @@ hr {
 
 .page {
   display: flex;
+  flex-direction: column;
   height: 100dvh;
   font-size: 13px;
   line-height: 1.45;
+
+  @media (width >= 42rem) {
+    display: flex;
+    flex-direction: row;
+  }
 }
 
 .alone {
@@ -164,6 +170,7 @@ hr {
   height: 100dvh;
   font-size: 13px;
   line-height: 1.45;
+  position: relative;
 
   > * {
     grid-area: 1 / 1;
@@ -173,15 +180,25 @@ hr {
 .shown {
   flex-grow: 1;
   min-width: 0;
+  height: 35%;
+
+  @media (width >= 42rem) {
+    height: auto;
+  }
 }
 
 .side {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: 45%;
   max-width: 42rem;
+  height: 65%;
   border: 1px solid var(--line);
+
+  @media (width >= 42rem) {
+    width: 45%;
+    height: auto;
+  }
 }
 
 .bar {
@@ -209,10 +226,7 @@ hr {
 .source {
   flex-grow: 1;
   height: 0;
-  padding: 0.5rem;
   border: 1px solid var(--line);
-  background-color: var(--raised);
-  white-space: pre;
 }
 
 .foot {
@@ -298,4 +312,27 @@ hr {
   border: 1px solid var(--line);
   border-radius: 3px;
   background-color: var(--raised);
+}
+
+.shown-small {
+  flex-grow: 1;
+  min-width: 0;
+  height: 15%;
+
+  @media (width >= 42rem) {
+    height: auto;
+  }
+}
+
+.side-wide {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  height: 85%;
+  border: 1px solid var(--line);
+
+  @media (width >= 42rem) {
+    width: 70%;
+    height: auto;
+  }
 }

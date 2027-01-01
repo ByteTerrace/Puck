@@ -134,9 +134,7 @@ export positional fn begin(desk: &EditorDesks.Desk) {
       is_first = false
       EditorWires.quoted(&w, Texts.trimmed(line))
     }
-    EditorWires.raw(&w, "],\"triesOnSave\":")
-    EditorWires.raw(&w, if desk.tries_on_save then "true" else "false")
-    EditorWires.raw(&w, ",\"lenses\":false}}")
+    EditorWires.raw(&w, "],\"triesOnSave\":false,\"lenses\":false}}")
   })
 }
 

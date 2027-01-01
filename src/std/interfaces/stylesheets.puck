@@ -575,6 +575,7 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
   if let gap = c.gap { says(&w, 2, "gap", () { length_of(&w, gap) }) }
   if let n = c.columns_wide { says(&w, 2, "grid-column", () { w.write("span ") w.write_number(n) }) }
   if let width = c.width { says(&w, 2, "width", () { length_of(&w, width) }) }
+  if let height = c.height { says(&w, 2, "height", () { length_of(&w, height) }) }
   if let padding = c.padding { edges(&w, 2, padding) }
   if let size = c.size { says(&w, 2, "font-size", () { length_of(&w, size) }) }
   w.write("  }\n")

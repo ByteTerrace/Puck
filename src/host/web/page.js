@@ -737,14 +737,36 @@ async function start() {
     let picked = first, file;
     for (const [path, bytes] of edits) files.put(path, bytes);
     page.tell('worlds', [...worlds.keys()].join('\n'));
-    const read = () => page.tell('source', file, decode(files.get(file) ?? new Uint8Array()));
-    const show = () => {
+    // The editor comes with what an author needs, and not for a page that only plays.
+    await import('./editor.js');
+    const editor = document.createElement('puck-editor');
+    editor.style.cssText = 'display:block;height:100%';
+    document.getElementById('editor').append(editor);
+    const on = (name, does) => editor.addEventListener(name, event => { event.stopPropagation(); does(event.detail); });
+
+    // The files that the editor has, each with the bytes that it knows. It works with line feeds alone, so a file that has
+    // other line breaks gets them back.
+    const open = new Map();
+    const bytes_of = async path => files.get(path) ?? (await author_parts()).files.get(path);
+    const give_editor = (how, path, bytes) => {
+      open.set(path, { has_returns: bytes.includes(13) });
+      // Only the worlds are the author's own.
+      editor.tell(how, path, decode(bytes), !path.startsWith('/worlds/'));
+    };
+    const own_sources = () => {
       const front = `/worlds/${worlds.get(picked).folder}/`;
-      const own = [...files.all.keys()].filter(path => path.startsWith(front) && path.endsWith('.puck')).sort();
-      const declares = new RegExp(`^(export )?world ${picked}\\b`, 'm');
+      return [...files.all.keys()].filter(path => path.startsWith(front) && path.endsWith('.puck')).sort();
+    };
+    // The editor can go to a file of the library, which the choice then has beside those of the world.
+    const list = () => {
+      page.tell('files', [...new Set([...own_sources(), file])].join('\n'));
+      page.tell('file', file);
+    };
+    const show = () => {
+      const declares = new RegExp(`^(export )?world ${picked}\\b`, 'm'), own = own_sources();
       file = own.find(path => declares.test(decode(files.get(path)))) ?? own[0] ?? '';
-      page.tell('files', own.join('\n'));
-      read();
+      list();
+      if (file) give_editor('show', file, files.get(file));
     };
 
     // An edit goes on to the world that plays, a moment after the last key.
@@ -754,8 +776,49 @@ async function start() {
       files.put(path, bytes);
       edits.set(path, bytes);
       kept.write([[path, bytes]]);
+      server?.postMessage({ files: [[path, bytes]] });
       if (session) session.worker.postMessage({ files: [[path, bytes]] }); else soon(() => author().catch(say_error));
     };
+    // The same for what somebody else wrote, which the editor has to hear of.
+    const edit_outside = (path, bytes) => {
+      edit(path, bytes);
+      if (open.has(path)) give_editor('file', path, bytes); else editor.tell('changed', path);
+    };
+
+    // The language server is `puckc` too, in a worker that goes on. It starts when somebody begins to write.
+    let server;
+    const serve = async () => {
+      server?.terminate();
+      const mine = server = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
+      const over = why => {
+        if (server !== mine) return;
+        mine.terminate();
+        server = undefined;
+        editor.tell('down', why);
+      };
+      mine.onmessage = ({ data }) => {
+        if (data.kind === report) editor.tell('server', data.text);
+        else if (data.text !== undefined) say(data.kind, data.text);
+        else if ('code' in data) over(data.code ? `The language server ended with ${data.code}` : '');
+      };
+      mine.onerror = event => over(event.message);
+      const { module, files: all } = await author_parts(), names = [...all.list(), ...edits];
+      if (server !== mine) return;
+      const args = ['puckc', 'language', '--out', '/out/editor'];
+      mine.postMessage({ command: { module, args, files: names, hears: true } });
+      editor.tell('up');
+      editor.tell('files', [...new Set(names.map(([path]) => path))].filter(path => path.endsWith('.puck')).sort().join('\n'));
+    };
+    on('starts', () => serve().catch(error => { say_error(error); editor.tell('down', 'The language server did not start'); }));
+    on('server', ({ text }) => server?.postMessage({ input: text }));
+    on('edited', ({ file, text }) => edit(file, encode(open.get(file)?.has_returns ? text.replaceAll('\n', '\r\n') : text)));
+    on('wants', ({ file }) => bytes_of(file).then(bytes => {
+      if (bytes) give_editor('file', file, bytes); else editor.tell('missing', file);
+    }).catch(say_error));
+    on('shows', shown => { file = shown.file; list(); });
+    on('sets', ({ text }) => kept.write([['/settings/editor', encode(text)]]));
+    editor.tell('settings', decode((await kept.read('/settings/editor'))[0]?.[1] ?? new Uint8Array()));
+    editor.tell('files', [...files.all.keys()].filter(path => path.endsWith('.puck')).sort().join('\n'));
 
     // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
     // the next one. A run plays without a picture.
@@ -784,9 +847,8 @@ async function start() {
         own.files.take(changed.filter(([path]) => path.startsWith('/out/')));
         for (const [path, bytes] of changed) {
           const is_source = path.startsWith('/worlds/') && bytes;
-          if (is_source && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit(path, bytes);
+          if (is_source && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit_outside(path, bytes);
         }
-        read();
       });
       own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
       const code = await made.done;
@@ -795,8 +857,7 @@ async function start() {
     };
 
     hear('plays', ({ text }) => { picked = text; show(); play(picked).catch(say_error); });
-    hear('shows', shown => { file = shown.file; read(); });
-    hear('edited', ({ file, text }) => edit(file, encode(text)));
+    hear('shows', shown => { file = shown.file; bytes_of(file).then(bytes => give_editor('show', file, bytes)).catch(say_error); });
     hear('fresh', () => play(picked, true).catch(say_error));
     hear('data', () => play(picked, false, true).catch(say_error));
     hear('fix', () => command(`check --fix /worlds/${worlds.get(picked).folder}`).catch(say_error));
