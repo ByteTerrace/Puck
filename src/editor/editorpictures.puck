@@ -77,10 +77,10 @@ positional fn pieces(all: [u8], look: fn(i: u32) -> u8, piece: fn(text: [u8], lo
     while end < size and (look(i = end) == now or Utf8.is_tail(all[end])) bound most { end += 1 }
     if end == size and length(all) > most {
       // The rest of a long line is part of the last piece that began on whole characters.
-      piece(text = all[from..] else "", look = now)
+      piece(text = all[from..], look = now)
       return
     }
-    piece(text = all[from..end] else "", look = now)
+    piece(text = all[from..end], look = now)
     from = end
   }
 }

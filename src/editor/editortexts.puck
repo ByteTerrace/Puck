@@ -247,7 +247,7 @@ positional fn keep(of: &Text, change: Change, with: [u8], by: By) -> bool {
   if by == .typing and gone == 0 and h.now > 0 {
     // Goes on with the word that was typed before.
     let last = &h.edits[h.now - 1]
-    let before = h.kept[sat(h.used - 1)] else 0
+    let before = h.kept[sat(h.used - 1)]
     let next = with[0] else ' '
     let is_next = last.change.now_end == change.start and last.change.start < last.change.now_end
     let is_word = not (Texts.is_blank(c = before) and not Texts.is_blank(c = next)) and next != '\n'

@@ -334,7 +334,7 @@ property(cut: u32 in 1..=60) {
   let seen = stack(Texts.Writer(to = stack([u8; 32])))
   var at: u32 = 0
   while at < length(all) bound 100 {
-    let from = stack(Texts.Cursor(rest = all[at..min(at + cut, length(all))] else ""))
+    let from = stack(Texts.Cursor(rest = all[at..min(at + cut, length(all))]))
     while wire.receive(&from) bound 8 {
       seen.write(wire.body())
       seen.write(";")

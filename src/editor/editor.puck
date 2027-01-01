@@ -1112,7 +1112,7 @@ positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   match pick {
-    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.tries))) else .commands, &do) }
+    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.tries))), &do) }
     symbols {
       let one = &shown(&model)[0] else { return }
       EditorAids.go_to(&aids, one.path.shown(), row.line, row.unit)
@@ -1161,7 +1161,7 @@ positional fn seek(model: &Model, goes: bool) {
   let large = Texts.uppercase(c = query[0] else 0)
   var at: u64 = 0
   while at + length(query) <= length(all) bound EditorTexts.most_bytes + 1 {
-    let rest = all[at..] else ""
+    let rest = all[at..]
     let here: u64? = if of.is_exact then (if let k = Texts.find(text = rest, part = query) then u64(k) else none)
         else first_position(for c in rest where c == small or c == large)
     at += here else { break }
@@ -1699,12 +1699,12 @@ positional fn show_says(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
   var is_code = false
   while rest != "" bound 4096 {
     let end = Texts.find(text = rest, part = "```") else u32(min(length(rest), greatest(u32)))
-    let piece = Texts.trimmed(rest[0..end] else "")
+    let piece = Texts.trimmed(rest[0..end])
     rest = rest[u64(end) + 3..] else ""
     if is_code {
       // The first line names the language.
       let line = Texts.end_of_part(piece, '\n')
-      let code = piece[line..] else ""
+      let code = piece[line..]
       ui.paragraph(.card_code, Texts.trimmed(if code == "" then piece else code))
     } else if piece != "" {
       show_words(&ui, piece)

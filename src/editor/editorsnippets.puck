@@ -61,7 +61,7 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
       continue
     }
     if c != '$' { w.write([c]) continue }
-    let rest = code[k..] else ""
+    let rest = code[k..]
     if Texts.starts_with(text = rest, front = "NAME") { write_name(&w, one.path.shown()) k += 4 continue }
     let is_long = (rest[0] else 0) == '{'
     var at: u64 = if is_long then 1 else 0
