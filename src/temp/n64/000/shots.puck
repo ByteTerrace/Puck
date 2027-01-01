@@ -118,7 +118,8 @@ export struct Shot without == {
   met: u16 = no_one                         // What it has met, and where.
   where: Frames.Point
   normal: Frames.Point                      // The way out of what it has met,
-  room: Singles.Single                      // and how much space that takes.
+  room: Singles.Single                      // how much space that takes,
+  part: u8 = Hulls.no_part                  // and the part of its model.
 }
 
 /// What a shot begins with.
@@ -303,6 +304,7 @@ positional fn fall(s: &Shot, time: Singles.Single) {
 positional fn nearest(
   s: Shot,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   ids: [u16],
   skips_owner: bool,
@@ -315,7 +317,7 @@ positional fn nearest(
     if skips_owner and s.owner != no_one and ids[i] == s.owner { continue }
     let k = which[i]
     if k >= length(bodies) { break }
-    Hulls.keep_ball(&bodies[k])
+    Hulls.keep_ball(&bodies[k], &balls)
     if not Hulls.meets(bodies[k], s.on.at, by, &hit) { continue }
     if hit.part.less(part) {
       part = hit.part
@@ -328,6 +330,7 @@ positional fn nearest(
 positional fn first(
   s: Shot,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   ids: [u16],
   skips_owner: bool,
@@ -338,13 +341,21 @@ positional fn first(
     if ids[i] == s.id or (skips_owner and s.owner != no_one and ids[i] == s.owner) { continue }
     let k = which[i]
     if k >= length(bodies) { break }
-    Hulls.keep_ball(&bodies[k])
+    Hulls.keep_ball(&bodies[k], &balls)
     if Hulls.meets(bodies[k], s.on.at, by, &hit) { return ids[i] }
   }
   return no_one
 }
 
-positional fn meet_laser(s: &Shot, bodies: &[Hulls.Body], which: [u8], ids: [u16], tick: u32, time: Singles.Single) {
+positional fn meet_laser(
+  s: &Shot,
+  bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
+  which: [u8],
+  ids: [u16],
+  tick: u32,
+  time: Singles.Single,
+) {
   if s.age.at_least(s.life) {
     if s.goes_off { return }
     s.is_lit = false
@@ -359,7 +370,7 @@ positional fn meet_laser(s: &Shot, bodies: &[Hulls.Body], which: [u8], ids: [u16
   if u32(s.turn) != tick % 3 { return }
   let hit = stack(Hulls.Hit)
   let by = s.way.scaled(time.times(n3_5))
-  let who = nearest(s, &bodies, which, ids, s.age.less(one), by, &hit)
+  let who = nearest(s, &bodies, &balls, which, ids, s.age.less(one), by, &hit)
   if who == no_one { return }
   if not hit.part.at_most(n0_34) {
     // It gets there in one of the next two ticks.
@@ -370,22 +381,31 @@ positional fn meet_laser(s: &Shot, bodies: &[Hulls.Body], which: [u8], ids: [u16
   s.where = hit.at
   s.normal = hit.normal
   s.room = hit.size
+  s.part = hit.of
   s.did = .meets
 }
 
-positional fn meet_bomb(s: &Shot, bodies: &[Hulls.Body], which: [u8], ids: [u16], time: Singles.Single) {
+positional fn meet_bomb(
+  s: &Shot,
+  bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
+  which: [u8],
+  ids: [u16],
+  time: Singles.Single,
+) {
   s.on.at = Frames.reached(s.on.at, time, s.way)
   s.tails[0] = Frames.reached(s.on.at, tenth, s.tails[0].difference(s.on.at))
   s.tails[1] = Frames.reached(s.tails[0], tenth, s.tails[1].difference(s.tails[0]))
   s.way.y = s.way.y.plus(time.times(n12))
   let hit = stack(Hulls.Hit)
   // It never gets older, so it cannot hit the craft that dropped it.
-  let who = nearest(s, &bodies, which, ids, true, s.way.scaled(time), &hit)
+  let who = nearest(s, &bodies, &balls, which, ids, true, s.way.scaled(time), &hit)
   if who == no_one { return }
   s.met = who
   s.where = hit.at
   s.normal = hit.normal
   s.room = hit.size
+  s.part = hit.of
   s.did = .meets
 }
 
@@ -394,6 +414,7 @@ positional fn meet_missile(
   m: Grounds.Map,
   to: Frames.Point?,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   ids: [u16],
   time: Singles.Single,
@@ -416,12 +437,13 @@ positional fn meet_missile(
   if to == none { s.state = s.state & ~.homes }
   if not homes or to == none { s.on.at = Frames.reached(s.on.at, time, s.way) }
   let hit = stack(Hulls.Hit)
-  let who = first(s, &bodies, which, ids, s.age.less(one), s.way.scaled(time), &hit)
+  let who = first(s, &bodies, &balls, which, ids, s.age.less(one), s.way.scaled(time), &hit)
   if who == no_one { return }
   s.met = who
   s.where = hit.at
   s.normal = hit.normal
   s.room = hit.size
+  s.part = hit.of
   s.did = .meets
 }
 
@@ -440,6 +462,7 @@ export positional fn meet(
   m: Grounds.Map,
   to: Frames.Point?,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   ids: [u16],
   tick: u32,
@@ -448,14 +471,14 @@ export positional fn meet(
   s.did = .none
   s.met = no_one
   if is_bomb(s.kind) {
-    meet_bomb(&s, &bodies, which, ids, time)
+    meet_bomb(&s, &bodies, &balls, which, ids, time)
     return
   }
   s.age = s.age.plus(time)
   if is_missile(s.kind) {
-    meet_missile(&s, m, to, &bodies, which, ids, time)
+    meet_missile(&s, m, to, &bodies, &balls, which, ids, time)
   } else {
-    meet_laser(&s, &bodies, which, ids, tick, time)
+    meet_laser(&s, &bodies, &balls, which, ids, tick, time)
   }
 }
 

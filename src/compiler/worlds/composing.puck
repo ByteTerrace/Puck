@@ -20,6 +20,7 @@ module Composing
 import Arenas
 import Blueprints
 import CodeTables
+import Depths
 import Derivation
 import Drafts
 import Fingerprints
@@ -28,7 +29,6 @@ import Integers
 import Interfaces
 import LayoutWriter
 import Layouts
-import Linked
 import Lists
 import Measures
 import Modimage
@@ -54,6 +54,7 @@ export enum Stop: u32 {
 export struct Composed {
   stop: Stop
   plan: [u8]
+  figures: [u8]        /// Stack bytes by form, for the author.
   table: [u8]          /// what was made of it for one processor
   frame: [u8]          /// the program of the frame, if anything is drawn,
   staged: [u8]         /// and the one whose stages are machine code, if the order has such
@@ -96,6 +97,34 @@ export struct Stages {
   flat: u32 = 0
 }
 
+/// One stack to hold to the limit, in a fixed order independent of the machine composing the plan.
+export positional struct Form { name: [u8] processor: Processors.Processor }
+export const forms: [Form] = [
+  ("x64", .x86_64), ("x64 wide", .x86_64), ("arm64", .arm64), ("web base linear", .web),
+  ("web base browser model", .web), ("web wide linear", .web), ("web wide browser model", .web)
+]
+/// The positions in [forms] of the two native targets, ARM, and the first stack of each web form.
+export const x64: u32 = 0
+
+export const x64_wide: u32 = 1
+
+export const arm: u32 = 2
+export const web: u32 = 3
+export const wide: u32 = 5
+
+/// An import before its binding is known.
+export struct Import { module: [u8] name: [u8] }
+
+/// Each root names a row. Each external call names an import by [Depths.Call.symbol].
+export struct Image {
+  ready: bool
+  frames: [Depths.Frame]
+  calls: [Depths.Call]
+  roots: [u32]
+  names: [[u8]]
+  imports: [Import]
+}
+
 /// What was made of a module.
 export struct Sheet {
   name: [u8]
@@ -114,9 +143,8 @@ export struct Sheet {
   passes: [Pass]
   shown: [Shown]       /// What the passes read,
   shown_bytes: u32     /// which is so many bytes.
-  functions: [Modimage.Counted]   /// Those in the image for every processor.
-  more: [Modimage.Counted]        /// Those in the other one, if that has code of its own.
-  counted: [Modimage.Counted]     /// All of them, as they are counted for every processor.
+  entries: u32         /// The number of roots before the passes. A module with state alone can have none.
+  forms: &[Image]      /// The frames and calls of each form, in the order of [forms].
   kept: u32                       /// For whoever keeps its steps, one more than their number there.
 }
 
@@ -141,14 +169,6 @@ export struct Order {
   before_before: [u8]  /// and of the one that this names as the table before it.
   layouts: [[u8]]
   kinds: [[u8]]
-}
-
-positional fn functions(p: &Pens.Pen, items: [Modimage.Counted]) -> [Modimage.Counted] {
-  return p.list(items = items, each = (f) {
-    Modimage.Counted(name = p.string(f.name), stack = p.long(f.stack), calls = p.list(items = f.calls, each = (c) {
-        Modimage.Call(module = p.string(c.module), name = p.string(c.name), stack = p.long(c.stack))
-      }))
-  })
 }
 
 // What has a name in the world, and where in the arena it lies.
@@ -407,6 +427,10 @@ positional fn enter(w: &Work, number: u32) -> u32 {
     }
     next[at] = i
     if to != Blueprints.none {
+      if any(for k in way.used() where k == to) {
+        w.halt(.order, "cycle in the module imports")
+        break
+      }
       w.supply.push(&way, to)
       if w.is_stopped() { break }
       continue
@@ -414,51 +438,115 @@ positional fn enter(w: &Work, number: u32) -> u32 {
     let _ = way.pop()
     if (w.code[at] else 0) == Blueprints.none { w.link(at) }
   }
-  return w.code[number] else 0
-}
-
-// The functions of a sheet in the image for every processor, or if [high] in the one for those that can more.
-positional fn functions_of(w: &Work, sheet: u32, high: bool) -> [Modimage.Counted] {
-  let one = w.sheets[sheet] else { return [] }
-  return if high and length(one.more) != 0 then one.more else one.functions
-}
-
-// The most stack that a function of an instance takes with all that it calls, in the images for every processor or, if
-// [high], in the others.
-positional fn deepest(w: &Work, high: bool) -> u64 {
-  // Beside how deep each function is, where those of each sheet begin.
-  let first: &[u32] = w.supply.zeros(length(w.sheets) + 1)
-  for i in 0..length(w.sheets) {
-    first[i + 1] = wrap(first[i] + length(w.functions_of(i, high))) else { break }
+  if way.count != 0 or (w.code[number] else Blueprints.none) == Blueprints.none {
+    w.halt(.order, "incomplete walk of module imports")
   }
-  let deep: &[u64] = w.supply.zeros(first[length(w.sheets)] else 0)
-  var most: u64 = 0
+  return w.code[number] else Blueprints.none
+}
+
+// Bind each external to the selected instance before measuring. A web call can then add only like stacks.
+positional fn deepest(w: &Work, which: u32, trace: &Lists.List(u8)) -> u64? {
+  let first: &[u32] = w.supply.zeros(length(w.sheets))
+  let frames = stack(Lists.List(Depths.Frame))
+  let calls = stack(Lists.List(Depths.Call))
+  let names = stack(Lists.List([u8]))
+  let roots = stack(Lists.List(u32))
   for number in w.entered.used() {
-    let functions = w.functions_of(number, high)
-    let placed = any(for i in w.chosen where i == number)
-    for f in 0..length(functions) {
-      var all = functions[f].stack
-      for call in functions[f].calls { all = max(all, sat(call.stack + w.called(call, number, high, first, deep))) }
-      let at: u32 = wrap((first[number] else 0) + f)
-      if at < length(deep) { deep[at] = all }
-      if placed { most = max(most, all) }
+    let sheet = w.sheets[number] else { return none }
+    let image = sheet.forms[which] else { return none }
+    if not image.ready or length(image.names) != length(image.frames) or length(image.roots) != sheet.entries {
+      return none
     }
+    let base = frames.count
+    first[number] = base else { return none }
+    w.supply.push_all(&frames, image.frames)
+    w.supply.push_all(&names, image.names)
+    if any(for i in w.chosen where i == number) {
+      for row in image.roots {
+        if row >= length(image.frames) { return none }
+        w.supply.push(&roots, base + row)
+      }
+    }
+  }
+  if w.supply.short { return none }
+  if roots.count == 0 {
+    // State alone has no call to make. The code table must still have every requested image.
+    for number in w.chosen {
+      if (w.sheets[number].entries else Depths.nowhere) != 0
+          or (w.code[number] else Blueprints.none) == Blueprints.none {
+        return none
+      }
+    }
+    return 0
+  }
+  for number in w.entered.used() {
+    let image = w.sheets[number].forms[which] else { return none }
+    let base = first[number] else { return none }
+    for edge in image.calls {
+      if edge.from >= length(image.frames) { return none }
+      var call = edge
+      call.from = sat(base + edge.from)
+      if edge.to == Depths.nowhere {
+        let other = image.imports[edge.symbol] else { return none }
+        let modules = w.sheets[0..w.modules] else { return none }
+        let named = first(for m in modules where m.name == other.module
+            or (m.implements != "" and m.implements == other.module) { m.binding }) else { return none }
+        let to = w.target(named, number)
+        let target = w.sheets[to].forms[which] else { return none }
+        if not target.ready or (w.code[to] else Blueprints.none) == Blueprints.none { return none }
+        let row = first(for r in target.roots where (target.names[r] else "") == other.name { r }) else { return none }
+        call.to = sat((first[to] else Depths.nowhere) + row)
+      } else {
+        if edge.to >= length(image.frames) { return none }
+        call.to = sat(base + edge.to)
+      }
+      if call.to == Depths.nowhere { return none }
+      w.supply.push(&calls, call)
+    }
+  }
+  let d = stack(Depths.Work)
+  if w.supply.short or not d.begin(&w.supply.from, frames.used(), calls.used()) { return none }
+  d.measure(frames.used())
+  if d.room.short { return none }
+  var most: u64 = 0
+  var at = Depths.nowhere
+  for root in roots.used() {
+    let size = d.stacks[root] else { return none }
+    if size == greatest(u64) {
+      let form = forms[which] else { return none }
+      w.halt(.order, w.supply.joined([w.plan.family, " ", form.name, " stack byte count overflowed"]))
+      return none
+    }
+    if size > most {
+      most = size
+      at = root
+    }
+  }
+  if most > Processors.stack_most and w.plan.kind == .world {
+    let chain = d.chain(names.used(), at) else { return none }
+    w.supply.push_all(&trace, chain)
   }
   return most
 }
 
-// What a call takes once the module that it goes to is known, and [Linked.foreign_stack] of the system
-// (`spec/budget.md` §2).
-positional fn called(w: &Work, call: Modimage.Call, by: u32, high: bool, first: [u32], deep: [u64]) -> u64 {
-  let modules = w.sheets[0..w.modules] else { return 0 }
-  let named = first_position(for m in modules where m.name == call.module
-      or (m.implements != "" and m.implements == call.module)) else { return Linked.foreign_stack }
-  let to = w.target(modules[named].binding, by)
-  let at = first_position(for f in w.functions_of(to, high) where f.name == call.name) else {
-    w.halt(.order, w.supply.joined(["`", call.module, "` has no code for `", call.name, "`"]))
-    return 0
-  }
-  return deep[wrap((first[to] else 0) + at)] else 0
+// No CPU entry is needed for state alone. Lose even one requested entry and the same image is incomplete.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let w = stack(Work)
+  w.supply.open(&arena.source)
+  let sheets = stack([Sheet; 1])
+  let entries = stack([Image; 1])
+  entries[0].ready = true
+  sheets[0].forms = entries
+  w.sheets = sheets
+  w.chosen = [0]
+  w.code = stack([0u32])
+  w.supply.push(&w.entered, 0)
+  let trace = stack(Lists.List(u8))
+  (w.deepest(0, &trace) else 1) == 0
+  sheets[0].entries = 1
+  w.deepest(0, &trace) == none
 }
 
 // ---- The arena
@@ -935,7 +1023,10 @@ positional fn place(w: &Work) {
   for i in 0..length(instances) {
     let one = instances[i]
     let number = w.chosen[i] else Blueprints.none
-    let sheet = w.sheets[number] else { continue }
+    let sheet = w.sheets[number] else {
+      w.halt(.order, "missing sheet for a world instance")
+      return
+    }
     w.placed = i
     let offset = Integers.align_up(x = end, to = line) else 0
     let state = w.keep(sheet.state)
@@ -967,8 +1058,7 @@ positional fn place(w: &Work) {
   w.plan.carries = carries.used()
   w.table.codes = w.codes.used()
   w.table.blocks = w.of_block.used()
-  w.table.stack = w.deepest(false)
-  if any(for i in w.sheets where length(i.more) != 0) { w.table.stack = max(w.table.stack, w.deepest(true)) }
+  if w.plan.kind == .node { w.stand() }
 }
 
 // ---- What the world shows
@@ -1471,65 +1561,163 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
   to = w.to
 }
 
-// The most stack that a function takes with all that it calls, as it is counted for every processor.
-positional fn counted(w: &Work) -> u64 {
-  let sheets = w.sheets
-  let first: &[u32] = w.supply.zeros(length(sheets) + 1)
-  for i in 0..length(sheets) { first[i + 1] = wrap(first[i] + length(sheets[i].counted)) else { break } }
-  let deep: &[u64] = w.supply.zeros(first[length(sheets)] else 0)
-  let modules = w.sheets[0..w.modules] else { return 0 }
-  var most: u64 = 0
-  // No calls between modules go in a circle, so each turn has the functions right that lead one call further.
-  for _ in 0..=length(sheets) {
-    var changed = false
-    for number in 0..length(sheets) {
-      let functions = sheets[number].counted
-      for f in 0..length(functions) {
-        var all = functions[f].stack
-        for call in functions[f].calls {
-          let named = first_position(for m in modules where m.name == call.module
-              or (m.implements != "" and m.implements == call.module)) else { continue }
-          let to = w.target(modules[named].binding, number)
-          let theirs = (sheets[to] else modules[named]).counted
-          let at = first_position(for one in theirs where one.name == call.name) else { continue }
-          all = max(all, sat(call.stack + (deep[wrap((first[to] else 0) + at)] else 0)))
-        }
-        let place: u32 = wrap((first[number] else 0) + f)
-        if place >= length(deep) { continue }
-        if deep[place] != all { changed = true }
-        deep[place] = all
-        most = max(most, all)
-      }
-    }
-    if not changed { break }
-  }
-  return most
-}
+struct Excess { form: [u8] bytes: u64 chain: [u8] }
 
-// Tells that a world takes more stack than any thread has for it. What is counted is the same for each processor, so a
-// world is refused for all of them or for none.
+// A node needs its own processor's figure. A world must fit every form, including each stack of a page.
 positional fn stand(w: &Work) {
-  let counted = w.counted()
-  let taken = w.table.stack
-  w.table.counted = counted
-  if counted <= Processors.counted_most and taken <= Processors.stack_most { return }
+  if w.is_stopped() { return }
+  let excess = w.examine() else { return }
   let c = &w.world
-  let is_ours = counted <= Processors.counted_most
-  c.book.number = clamp(if is_ours then taken else counted)
-  let say = if is_ours
-      then "`{a}` stack use {number} exceeds {b}\nnote: puckc bug in estimate {c}.\nhelp: Report a minimal program."
-      else "`{a}` needs {number} stack bytes but allows {d}\nhelp: Move large buffers into state."
+  let say = "`{a}` {b} needs {c} stack bytes but allows {d}.\nhelp: Reduce open calls or move buffers into state."
   let _ = w.refuse(
     .BUD07,
     c.own_name(),
     say,
     [
       w.plan.family,
-      c.number_text(Processors.stack_most),
-      c.number_text(counted),
-      c.number_text(Processors.counted_most)
+      excess.form,
+      c.number_text(excess.bytes),
+      w.supply.joined([c.number_text(Processors.stack_most), "\nnote: ", excess.chain])
     ],
   )
+}
+
+positional fn examine(w: &Work) -> Excess? {
+  let report = stack(Lists.List(u8))
+  let world = w.plan.kind == .world
+  var measured = false
+  for k in 0..length(forms) {
+    let form = forms[k]
+    let local = form.processor == w.order.processor
+    if not world and not local { continue }
+    let witness = stack(Lists.List(u8))
+    let size = w.deepest(wrap(u32(k)), &witness) else {
+      w.halt(
+        .order,
+        w.supply.joined([
+          w.plan.family, " cannot measure ", form.name,
+          ": missing frame, root or callee, invalid cycle or incomplete walk"
+        ]),
+      )
+      return none
+    }
+    if local {
+      measured = true
+      w.table.stack = max(w.table.stack, size)
+    }
+    if world and size > Processors.stack_most {
+      return Excess(form = form.name, bytes = size, chain = witness.used())
+    }
+    w.supply.push_all(&report, ", ")
+    w.supply.push_all(&report, form.name)
+    w.supply.push_all(&report, " ")
+    w.supply.push_number(&report, size)
+  }
+  if not measured { w.halt(.order, "no processor forms to measure") }
+  if world { w.to.figures = report.used() }
+  return none
+}
+
+// Put one form exactly at the limit and then one byte over. The choice of code to write changes only the table.
+positional fn one_over(processor: Processors.Processor, which: u32, name: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let w = stack(Work)
+  w.supply.open(&arena.source)
+  w.plan.kind = .world
+  w.order.processor = processor
+  let pictures: &[Image] = w.supply.zeros(length(forms))
+  let row = stack([Depths.Frame(bytes = 524288)])
+  let small = stack([Depths.Frame(bytes = 1)])
+  for k in 0..length(pictures) {
+    pictures[k] = Image(
+      ready = true,
+      frames = if k == which then row else small,
+      calls = [],
+      roots = [0],
+      names = ["tick"],
+      imports = [],
+    )
+  }
+  let sheets = stack([Sheet; 1])
+  sheets[0].entries = 1
+  sheets[0].forms = pictures
+  w.sheets = sheets
+  w.chosen = [0]
+  w.supply.push(&w.entered, 0)
+  if w.examine() != none or w.is_stopped() { return false }
+  let own = forms[which] else { return false }
+  if w.table.stack != (if own.processor == processor then 524288 else 1) { return false }
+  row[0].bytes = 524289
+  let excess = w.examine() else { return false }
+  if excess.form != name or excess.bytes != 524289 or excess.chain != "tick 524289 x 1" { return false }
+  pictures[which].ready = false else { return false }
+  return w.examine() == none and w.to.stop == .order
+}
+
+example {
+  for processor in stack([Processors.Processor.x86_64, .arm64, .web]) {
+    one_over(processor, x64_wide, "x64 wide")
+    one_over(processor, arm, "arm64")
+    one_over(processor, web + 1, "web base browser model")
+    one_over(processor, wide + 1, "web wide browser model")
+  }
+  let w = stack(Work)
+  w.order.processor = .none
+  w.examine() == none and w.to.stop == .order
+}
+
+// Opposite peaks in the two images. The two stacks each fit exactly, even though the two larger frames do not.
+positional fn across(linear: bool, extra: u64, symbol: [u8]) -> u64? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let w = stack(Work)
+  w.supply.open(&arena.source)
+  let caller = stack([
+    Image(
+      ready = true,
+      frames = [Depths.Frame(bytes = if linear then 400000 else 124288)],
+      calls = [Depths.Call(from = 0, symbol = 0)],
+      roots = [0],
+      names = ["tick"],
+      imports = [Import(module = "Sea", name = symbol)],
+    )
+  ])
+  let callee = stack([
+    Image(
+      ready = true,
+      frames = [Depths.Frame(bytes = sat((if linear then 124288 else 400000) + extra))],
+      calls = [],
+      roots = [0],
+      names = ["read"],
+      imports = [],
+    )
+  ])
+  let sheets = stack([Sheet; 2])
+  sheets[0].name = "Boat"
+  sheets[0].entries = 1
+  sheets[0].binding = "a"
+  sheets[0].forms = caller
+  sheets[1].name = "Sea"
+  sheets[1].entries = 1
+  sheets[1].binding = "b"
+  sheets[1].forms = callee
+  w.sheets = sheets
+  w.code = stack([1u32, 0])
+  w.chosen = [0]
+  w.modules = 2
+  w.supply.push(&w.entered, 1)
+  w.supply.push(&w.entered, 0)
+  let trace = stack(Lists.List(u8))
+  return w.deepest(0, &trace)
+}
+
+example {
+  for linear in stack([true, false]) {
+    (across(linear, 0, "read") else 0) == 524288
+    (across(linear, 1, "read") else 0) == 524289
+    across(linear, 0, "missing") == none
+  }
 }
 
 positional fn compose_all(w: &Work, order: &Order) {

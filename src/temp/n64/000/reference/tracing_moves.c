@@ -89,8 +89,15 @@ static void chase_state(Chasing *c) {
 static void state(AiRec *ai, int mode) {
     if (mode == 1) path_state((OnPath *)ai->moveRaw); else if (mode == 4) chase_state((Chasing *)ai->moveRaw); else roam_state((Roam *)ai->moveRaw);
 }
+static void census(void) {
+    LevelActors *l = F5_PTR_GET(g_TrigGrid, LevelActors); int n[256] = {0}, i;
+    for (i = 0; i < l->numActors; i++) { LevelActor *a = F5_PTR_IDX_LOAD(F5_PTR_GET(l->actors, F5Ptr32), i, LevelActor); n[a->baseType & 255]++; }
+    fprintf(stderr, "[census] paths %d events %d:", l->numPaths, l->numEvents);
+    for (i = 0; i < 256; i++) if (n[i]) fprintf(stderr, " %x=%d", i, n[i]);
+    fprintf(stderr, "\n");
+}
 void __wrap_AiMove_Update(AiRec *ai, f32 dt) {
-    static int count[5], written;
+    static int count[5], written, counted; if (!counted && getenv("RS_TRACE")) { counted = 1; census(); }
     int mode = ai->moveMode, i;
     ObjFrame *me;
     if (getenv("RS_TRACE") == NULL || mode < 1 || mode > 4 || count[mode] >= (mode == 1 ? 12000 : 6000)) { __real_AiMove_Update(ai, dt); return; }

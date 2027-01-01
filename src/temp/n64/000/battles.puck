@@ -3,41 +3,58 @@
 /// `level_objects.c` and in what sends messages to actors.
 module Battles
 import Actors
+import Anchors
 import Blasts
-import Blueprints
 import Boats
 import Bolts
 import Buildings
-import Cameras
+import Cables
 import Cartridges
 import Clouds
+import CraftCameras
+import CraftFlights
 import Crafts
+import Devastators
 import Dishes
 import Droids
-import Flights
+import FlightPaths
 import Frames
+import Freighters
 import Generators
-import Grids
 import Grounds
 import Lenses
+import Items
+import Hulls
 import Levels
 import Lights
 import Minds
+import ModelFiles
 import Moves
-import Paths
 import Pilots
+import PlayerWalkers
 import Poses
+import Reactors
 import Rosters
 import Shadows
+import Shuttles
 import Singles
+import Soldiers
+import Shields
 import Skies
 import Sprays
+import Scraps
 import Stages
+import Striders
 import Tanks
+import ThingGrids
 import Ties
+import Towing
+import Trains
 import Turrets
 import Vehicles
+import Walkers
 import Waters
+import Wingmen
 import Yachts
 import Zones
 
@@ -55,12 +72,12 @@ const most = Actors.actors_most
 const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
 
 // What is updated in a tick, one list after another,
-const updated: [Actors.List; 13] = [
+const updated: [Actors.List; 14] = [
   .shots, .enemy_shots, .player, .others, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings,
-  .enemies_on_ground, .friends_on_ground, .lamps, .engines, .places
+  .enemies_on_ground, .friends_on_ground, .fixed_to_others, .lamps, .engines, .places
 ]
-// and what is drawn.
-const drawn: [Actors.List; 12] = [
+/// What is drawn, one list after another.
+export const drawn: [Actors.List; 12] = [
   .shots, .enemy_shots, .player, .enemies_in_air, .friends_in_air, .enemy_buildings, .friendly_buildings,
   .enemies_on_ground, .friends_on_ground, .others, .drawn_only, .signs
 ]
@@ -68,6 +85,7 @@ const drawn: [Actors.List; 12] = [
 export struct Battle without == {
   stage: Stages.Stage
   pilot: Pilots.Pilot
+  walker: PlayerWalkers.Walker              // The player in the level where one walks.
   town: Buildings.Town
   council: Minds.Council                    // The minds of all that act by themselves,
   battery: Turrets.Battery                  // and what else those of a kind have.
@@ -79,6 +97,19 @@ export struct Battle without == {
   convoy: Vehicles.Convoy
   fleet: Boats.Fleet
   harbour: Yachts.Harbour
+  herd: Walkers.Herd
+  parade: Striders.Parade
+  dock: Shuttles.Dock
+  domes: Shields.Domes
+  hoard: Items.Hoard
+  plant: Reactors.Plant
+  giants: Devastators.Fleet
+  railway: Trains.Railway
+  freight: Freighters.Yard
+  wing: Wingmen.Wing
+  troop: Soldiers.Troop
+  march: Soldiers.March
+  yard: Scraps.Yard                         // What has come off somebody.
   light: Levels.Light
   clouds: Clouds.Sky
   sky_off: Singles.Single                   // Where the dome of the sky stands over the camera,
@@ -103,11 +134,12 @@ export flags Asks: u32 {
 // Reads what all levels need: shots, sparks, debris, and the craft of the player.
 positional fn read_models(rom: [u8], b: &Battle, w: &Rosters.Works) -> bool {
   let s = &b.stage
-  let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one)))
+  let finish = stack(ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one)))
   var is_good = Rosters.read_pair(rom, "weapons", finish, &w, &s.library)
   is_good = Rosters.read_pair(rom, "gnrc_stuff/sfx", finish, &w, &s.library) and is_good
   is_good = Rosters.read_pair(rom, "gnrc_stuff/wtrspray", finish, &w, &s.library) and is_good
-  return Rosters.read_pair(rom, Pilots.file_of(s.make), finish, &w, &s.library) and is_good
+  let own = if Pilots.is_on_foot(s) then "imp_stuff/atst_hi" else Pilots.file_of(s.make)
+  return Rosters.read_pair(rom, own, finish, &w, &s.library) and is_good
 }
 positional fn read_tables(rom: [u8], s: &Stages.Stage, w: &Rosters.Works) {
   let info = Levels.open(rom, "weapon_info", &w.desk, &w.room[..])
@@ -148,6 +180,13 @@ positional fn clear(s: &Stages.Stage) {
   s.mark_time = zero
   s.wake_time = zero
   s.strike_time = zero
+  s.turns = Crafts.Turns(even = 0, odd = 0)
+  s.balls.left = Hulls.balls_most
+  for i in 0..most {
+    Crafts.forget(&s.crafts[i])
+    s.shown_at[i] = 0xFFFFFFFF
+    s.bodies[i].keeps = false
+  }
   for of in 0..2 {
     s.buzz_left[of] = 4
     for i in 0..4u32 { s.buzz_free[of][i] = u8(i) }
@@ -160,7 +199,7 @@ positional fn clear(s: &Stages.Stage) {
 
 // Has all that stands in the level wait for its time.
 positional fn lay_out(s: &Stages.Stage) {
-  Grids.begin(
+  ThingGrids.begin(
     &s.grid,
     s.things[..],
     Frames.Point(x = s.ground.least_x, y = zero, z = s.ground.least_z),
@@ -175,7 +214,7 @@ positional fn lay_out(s: &Stages.Stage) {
       if not is_known(Cartridges.half_at(s.things[..], at)) { continue }
       let begins = if of == .actor then Zones.begins(s.things[..], at) else .near
       if begins == .near {
-        Grids.put(&s.grid, at, Cartridges.point_at(s.things[..], wrap(at + place_at)))
+        ThingGrids.put(&s.grid, at, Cartridges.point_at(s.things[..], wrap(at + place_at)))
       } else if begins == .at_once and s.grid.other_count < 512 {
         s.grid.others[s.grid.other_count] = at
         s.grid.other_count += 1
@@ -187,8 +226,9 @@ const place_at: u32 = 0x10
 // The kinds of records that somebody here answers for.
 positional fn is_known(kind: u32) -> bool {
   return match kind {
-    0x00, 0x0C, 0x0D, 0x0E, 0x12, 0x13, 0x14, 0x19, 0x1E, 0x21, 0x25, 0x28, 0x29, 0x2A, 0x33, 0x36, 0x3E, 0x40, 0x41,
-        0x42, 0x43, 0x44, 0x46, 0x4B, 0x4F, 0x52 { true }
+    0x00, 0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x14, 0x19, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B,
+        0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41,
+        0x42, 0x43, 0x44, 0x46, 0x47, 0x48, 0x4A, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x52 { true }
     else { false }
   }
 }
@@ -218,6 +258,8 @@ export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilot
   b.since = zero
   b.asks = .none
   b.lives = 3
+  // Whoever walks has what an X-wing has.
+  if Pilots.is_on_foot(s) { s.make = .xwing }
   let _ = Levels.load(rom, s.level, &w.desk, &w.room, &s.things, &s.ground, &s.night, &b.light, &s.sea)
   var is_good = Rosters.stock(rom, s.level, s.things[..], b.light, &w, &s.library) == 0
   is_good = read_models(rom, &b, &w) and is_good
@@ -231,16 +273,27 @@ export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilot
   Minds.begin(rom, s.things[..], &b.council, s.difficulty)
   Turrets.read(rom, &b.battery)
   Boats.read(rom, &b.fleet)
+  Vehicles.read(rom, &b.convoy)
+  Walkers.read(rom, &w, &s.library, &b.herd)
+  Wingmen.read(rom, &b.wing)
+  Freighters.read(rom, &s.library, &b.freight)
+  Trains.read(rom, &s.library, &b.railway)
+  Shields.read(rom, &b.domes)
+  Devastators.read(rom, &b.giants)
+  Shuttles.read(rom, &s.library, &b.dock)
+  Striders.read(rom, &s.library, &b.parade)
+  Soldiers.read(rom, &w, &b.march)
   make_places(&s)
   let world = Stages.make(&s, .world, .own, 100) else { return false }
   let _ = world
   let weather = Stages.make(&s, .weather, .own, 100) else { return false }
   let _ = weather
-  b.pilot.cams.view = Cameras.View(width = 400, height = 448, degrees = n65, near = n0_1171875)
+  b.pilot.cams.view = CraftCameras.View(width = 400, height = 448, degrees = n65, near = n0_1171875)
   s.lens.near = n0_1171875
   s.lens.far = n93_75
   s.lens.wide = n1_3809524
   is_good = Pilots.begin(rom, &s, &b.pilot, w.scene, &pad, arms) and is_good
+  if b.pilot.walks { PlayerWalkers.begin(&s, &b.pilot, &b.walker, b.herd.films) }
   Pilots.begin_sights(&s, &b.pilot)
   see(&b)
   return is_good
@@ -252,7 +305,8 @@ export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilot
 export positional fn health_of(b: Battle, slot: u32 in 0..most) -> u32 {
   return match b.stage.pool.actors[slot].kind {
     building { wrap(Buildings.health_of(b.stage, slot)) }
-    turret, tie, tank, probe, dish, vehicle, boat, yacht { wrap(Minds.health_of(b.stage, b.council, slot)) }
+    turret, tie, tank, probe, dish, vehicle, boat, yacht, walker, strider, person, shuttle, wingman, convoy, train,
+        power, giant, gun, dynamo { wrap(Minds.health_of(b.stage, b.council, slot)) }
     else { 0 }
   }
 }
@@ -265,7 +319,16 @@ positional fn tell_hit(b: &Battle, id: u16, blow: Stages.Blow, pad: Pilots.Pad) 
   if a.marks & .ends != .none { return false }
   a.busy = wrap(a.busy + 1)
   let answer = match a.kind {
-    player { Pilots.hit(&s, &b.pilot, blow, pad) }
+    player {
+      if b.pilot.walks {
+        if PlayerWalkers.hit(&s, &b.walker, &b.yard, slot, blow) { b.asks = b.asks | .lost_craft }
+        false
+      } else {
+        let answer = Pilots.hit(&s, &b.pilot, blow, pad)
+        hand_on(&b)
+        answer
+      }
+    }
     missile {
       Bolts.hit_missile(&s, slot, blow)
       false
@@ -303,6 +366,62 @@ positional fn tell_hit(b: &Battle, id: u16, blow: Stages.Blow, pad: Pilots.Pad) 
       Yachts.hit(&s, &b.harbour, &b.council, slot, blow)
       false
     }
+    walker {
+      Walkers.hit(&s, &b.herd, &b.council, slot, blow)
+      false
+    }
+    shuttle {
+      Shuttles.hit(&s, &b.dock, &b.council, slot, blow)
+      false
+    }
+    convoy {
+      Freighters.hit(&s, &b.freight, &b.council, slot, blow)
+      false
+    }
+    train {
+      Trains.hit(&s, &b.railway, &b.council, slot, blow)
+      false
+    }
+    giant {
+      Devastators.hit(&s, &b.giants, &b.yard, slot, blow)
+      false
+    }
+    gun {
+      Devastators.hit_gun(&s, &b.giants, &b.council, slot, blow)
+      false
+    }
+    dynamo {
+      Devastators.hit_dynamo(&s, &b.giants, &b.council, slot, blow)
+      false
+    }
+    vortex {
+      Devastators.hit_vortex(&s, slot, blow)
+      false
+    }
+    panel {
+      Devastators.hit_panel(&s, &b.giants, Shields.glow_of(b.domes), slot, blow)
+      false
+    }
+    power {
+      Reactors.hit(&s, &b.plant, &b.yard, b.council, slot, blow)
+      false
+    }
+    shield {
+      Shields.hit(&s, &b.domes, slot, blow)
+      false
+    }
+    wingman {
+      Wingmen.hit(&s, &b.wing, &b.council, slot, blow)
+      false
+    }
+    person {
+      Soldiers.hit(&s, &b.troop, &b.council, slot, blow)
+      false
+    }
+    strider {
+      Striders.hit(&s, &b.parade, &b.yard, &b.council, slot, blow)
+      false
+    }
     else { false }
   }
   leave(&b, slot, id)
@@ -313,7 +432,15 @@ positional fn tell_hit(b: &Battle, id: u16, blow: Stages.Blow, pad: Pilots.Pad) 
 positional fn leave(b: &Battle, slot: u32 in 0..most, id: u16) {
   let a = &b.stage.pool.actors[slot]
   a.busy = wrap(a.busy - 1)
-  if a.busy == 0 and a.marks & .ends != .none { Stages.destroy(&b.stage, id) }
+  if a.busy == 0 and a.marks & .ends != .none {
+    // A bomb bursts as it goes, and others may have to go for that.
+    if Bolts.has_burst(b.stage, slot) {
+      a.busy = 1
+      Bolts.end_bomb(&b.stage, slot)
+      a.busy = 0
+    }
+    Stages.destroy(&b.stage, id)
+  }
   bury(&b)
 }
 // Takes away those whose own modules have to know of it.
@@ -324,20 +451,35 @@ positional fn bury(b: &Battle) {
     let id = s.fallen[min(s.fallen_count, 31)]
     let slot = Stages.slot_of(s, id) else { continue }
     match s.pool.actors[slot].kind {
-      building, scenery { Buildings.bury(&s, &b.town, slot) }
       turret { Turrets.bury(&s, &b.council, slot) }
-      tie, tank, dish, vehicle, boat, yacht { Commons.bury(&s, &b.council, slot, false) }
+      tie, tank, dish, vehicle, boat, yacht, person, shuttle, convoy, train {
+        Commons.bury(&s, &b.council, slot, false)
+      }
+      giant { Devastators.bury(&s, &b.giants, &b.council, slot) }
+      gun, dynamo { Minds.let_go(&s, &b.council, slot) }
+      power { Reactors.bury(&s, b.plant, &b.council, slot) }
+      wingman { Wingmen.bury(&s, &b.council, slot) }
       probe { Droids.bury(&s, b.swarm, &b.council, slot) }
-      generator { Generators.bury(&s, slot) }
+      walker { Walkers.bury(&s, &b.herd, &b.council, slot) }
+      strider { Striders.bury(&s, &b.parade, &b.council, slot) }
       else { }
-    }
-    // Of those that a generator sends out, more than one has the same record.
-    let place = wrap(s.records[slot] + 6)
-    if s.records[slot] != 0 and Cartridges.half_at(s.things[..], place) == u32(id) {
-      Cartridges.put_half(&s.things[..], place, nothing)
     }
     Stages.remove(&s, slot)
   }
+}
+
+// A piece is at the end of its way. Some of those that it can come from still need it.
+positional fn come_down(b: &Battle, slot: u32 in 0..most) {
+  let s = &b.stage
+  let id = s.pool.actors[slot].id
+  let at = s.pool.actors[slot].on.at.sum(b.yard.all[slot].order.offset)
+  var is_kept = false
+  if let of = Stages.slot_of(s, Stages.followed(s, slot)) {
+    if s.pool.actors[of].kind == .player { is_kept = true }
+    if s.pool.actors[of].kind == .power { is_kept = Reactors.land(&b.plant, of, id, at) }
+    if s.pool.actors[of].kind == .giant { Devastators.land(&s, &b.giants, of, id, at) }
+  }
+  if is_kept { s.pool.actors[slot].has_pose = false } else { Stages.destroy(&s, id) }
 }
 
 // ---- A tick of everybody
@@ -352,6 +494,10 @@ positional fn update_one(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
   match kind {
     laser, missile, bomb { pass_shot(&b, slot, pad) }
     player {
+      if b.pilot.walks {
+        PlayerWalkers.update(&s, &b.pilot, &b.walker, pad)
+        return
+      }
       let struck = stack(Pilots.Struck)
       Pilots.begin_flight(&s, &b.pilot, pad, &struck)
       if struck.who != nothing and not tell_push(&b, struck.who, s.player, pad) {
@@ -365,25 +511,67 @@ positional fn update_one(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
       Pilots.end_flight(&s, &b.pilot, pad)
       if b.pilot.f.did & .is_over != .none and b.mode == .plays { b.asks = b.asks | .lost_craft }
       Pilots.arm(&s, &b.pilot, pad)
+      if s.make == .speeder { Towing.update(&s, &b.pilot, pad) }
+      hand_on(&b)
+      Pilots.arm_second(&s, &b.pilot, pad)
     }
-    engine { Pilots.hum(&s, b.pilot, slot) }
+    engine {
+      if s.pool.actors[slot].id == b.pilot.engine {
+        Pilots.hum(&s, b.pilot, slot)
+      } else {
+        Wingmen.hum(&s, b.wing, slot)
+      }
+    }
     cockpit { Pilots.sway(s, &b.pilot, pad) }
     building, scenery { Buildings.update(&s, &b.town, slot) }
     turret { Turrets.update(&s, &b.battery, &b.council, slot) }
     tank { Tanks.update(&s, &b.column, &b.council, slot) }
     dish { Dishes.update(&s, &b.array, &b.council, slot) }
+    convoy { Freighters.update(&s, &b.freight, &b.council, slot) }
+    train { Trains.update(&s, &b.railway, &b.council, slot) }
+    shield { Shields.update(&s, &b.domes, slot) }
+    giant { if let by = Devastators.update(&s, &b.giants, &b.council, slot) { b.pilot.f.knock = by } }
+    gun { Devastators.update_gun(&s, &b.giants, &b.council, slot) }
+    dynamo { Devastators.update_dynamo(&s, &b.giants, b.council, slot) }
+    vortex { Devastators.update_vortex(&s, &b.giants, slot) }
+    panel { Devastators.update_panel(&s, &b.giants, slot) }
+    power { Reactors.update(&s, &b.plant, &b.council, slot) }
+    item { Items.update(&s, &b.hoard, slot) }
     vehicle { Vehicles.update(&s, &b.convoy, &b.council, slot) }
     boat { Boats.update(&s, &b.fleet, &b.council, slot) }
     yacht { Yachts.update(&s, &b.harbour, &b.council, slot) }
+    walker { Walkers.update(&s, &b.herd, &b.council, slot) }
+    strider {
+      let goes_on = stack(Striders.Flag)
+      if let foot = Striders.begin_tick(&s, &b.parade, b.herd.films, &b.council, slot, &goes_on) { trample(&b, foot) }
+      if goes_on.is { Striders.end_tick(&s, &b.parade, &b.council, slot) }
+      if s.loose_cable != 0 { Cables.come_loose(&b.pilot.tow.cable, s.loose_cable) }
+      s.loose_cable = 0
+    }
+    person { Soldiers.update(&s, &b.troop, b.march, &b.council, slot) }
+    part { if Scraps.update(&s, &b.yard, slot) { come_down(&b, slot) } }
+    fixed { Anchors.update(&s, slot) }
     probe {
       Droids.update(&s, &b.swarm, &b.council, slot)
       send_struck(&b, pad)
     }
     tie {
-      let heard = stack(Moves.Heard(wait = Paths.Wait(left = zero), said = Paths.Said()))
+      let heard = stack(Moves.Heard(wait = FlightPaths.Wait(left = zero), said = FlightPaths.Said()))
       Ties.begin_tick(&s, &b.squadron, &b.council, slot, &heard)
       send_struck(&b, pad)
       Ties.end_tick(&s, &b.squadron, &b.council, slot, &heard)
+    }
+    shuttle {
+      let heard = stack(Moves.Heard(wait = FlightPaths.Wait(left = zero), said = FlightPaths.Said()))
+      Shuttles.begin_tick(&s, &b.dock, &b.council, slot, &heard)
+      send_struck(&b, pad)
+      Shuttles.end_tick(&s, &b.dock, &b.council, slot, &heard)
+    }
+    wingman {
+      if Wingmen.begin_tick(&s, &b.wing, &b.council, slot) {
+        send_struck(&b, pad)
+        Wingmen.end_tick(&s, &b.wing, &b.council, slot)
+      }
     }
     generator {
       let born = stack(Minds.Born)
@@ -393,6 +581,22 @@ positional fn update_one(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
       if goes_on.is { Generators.end_tick(&s, &b.works, slot) }
     }
     else { }
+  }
+}
+// Steps on whoever is under a foot.
+positional fn trample(b: &Battle, foot: Striders.Foot) {
+  let s = &b.stage
+  let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+  var id = Actors.first_of(s.pool, u16(Actors.List.troopers), &w)
+  while id != nothing bound most else { } {
+    if let of = Stages.slot_of(s, id) {
+      if s.pool.actors[of].marks & .ends == .none and Striders.is_under(foot, s.pool.actors[of].on.at) {
+        s.pool.actors[of].busy = wrap(s.pool.actors[of].busy + 1)
+        Soldiers.trample(&s, b.troop, of)
+        leave(&b, of, id)
+      }
+    }
+    id = Actors.next_of(s.pool, &w)
   }
 }
 positional fn pass_shot(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
@@ -411,7 +615,7 @@ positional fn pass_shot(b: &Battle, slot: u32 in 0..most, pad: Pilots.Pad) {
     }
     id = Actors.next_of(s.pool, &w)
   }
-  Bolts.end_bomb(&s, slot)
+  Stages.destroy(&s, s.pool.actors[slot].id)
 }
 positional fn draw_one(b: &Battle, slot: u32 in 0..most) {
   let s = &b.stage
@@ -421,8 +625,14 @@ positional fn draw_one(b: &Battle, slot: u32 in 0..most) {
     return
   }
   match kind {
-    missile { Bolts.draw(&s, slot) }
-    player, glass { Pilots.draw(&s, &b.pilot, slot) }
+    laser, missile { Bolts.draw(&s, slot) }
+    player, glass {
+      if b.pilot.walks {
+        PlayerWalkers.draw(&s, &b.pilot, b.walker, b.yard, b.herd.films, slot)
+      } else {
+        Pilots.draw(&s, &b.pilot, slot)
+      }
+    }
     building, scenery { Buildings.draw(&s, &b.town, slot) }
     turret { Turrets.draw(&s, &b.battery, slot) }
     tie { Ties.draw(&s, b.squadron, slot) }
@@ -432,6 +642,21 @@ positional fn draw_one(b: &Battle, slot: u32 in 0..most) {
     vehicle { Vehicles.draw(&s, b.convoy, slot) }
     boat { Boats.draw(&s, b.fleet, slot) }
     yacht { Yachts.draw(&s, b.harbour, slot) }
+    walker { Walkers.draw(&s, &b.herd, slot) }
+    shuttle { Shuttles.draw(&s, b.dock, slot) }
+    convoy { Freighters.draw(&s, b.freight, slot) }
+    train { Trains.draw(&s, b.railway, slot) }
+    shield { Shields.draw(&s, b.domes, slot) }
+    giant { Devastators.draw(&s, b.giants, b.yard, slot) }
+    gun { Devastators.draw_gun(&s, &b.giants, slot) }
+    dynamo { Devastators.draw_dynamo(&s, b.giants, slot) }
+    vortex { Devastators.draw_vortex(&s, b.giants, slot) }
+    panel { Devastators.draw_panel(&s, b.giants, slot) }
+    power { Reactors.draw(&s, &b.plant, b.yard, slot) }
+    item { Items.draw(&s, b.hoard, slot) }
+    wingman { Wingmen.draw(&s, b.wing, slot) }
+    person { Soldiers.draw(&s, b.troop, slot) }
+    strider { Striders.draw(&s, &b.parade, b.herd.films, slot) }
     else { }
   }
 }
@@ -484,7 +709,7 @@ positional fn answer(b: &Battle) {
     }
   }
 }
-/// The song that is played when a craft is lost has ended, so that a new one begins.
+// The song that is played when a craft is lost has ended, so that a new one begins.
 positional fn go_on(b: &Battle) {
   b.asks = b.asks & ~.song_ends
   if b.mode == .loses_craft { b.step = sat(b.step + 1) }
@@ -511,11 +736,13 @@ export positional fn update(b: &Battle, pad: &Pilots.Pad, time: Singles.Single) 
   let s = &b.stage
   s.time = time
   s.sound_count = 0
+  s.jumps = false
   answer(&b)
   if b.asks & .song_ends != .none { go_on(&b) }
   if b.mode == .loses_craft { lose_craft(&b, &pad, time) }
   s.is_played = b.mode == .plays
   if s.is_still { return }
+  if b.pilot.walks { PlayerWalkers.take_pad(&pad) }
   s.clock = s.clock.plus(time)
   for list in updated { tell_all(&b, list, pad, false) }
   Waters.pass(&s.sea, time)
@@ -540,6 +767,7 @@ export positional fn draw(b: &Battle, pad: Pilots.Pad) {
     let middle = Frames.Point(x = at.x, y = at.y.over(b.sky_by).plus(b.sky_off), z = at.z)
     Clouds.pass(&b.clouds, middle, s.lens, &s.dice)
   }
+  if not s.is_still { Soldiers.pass(&b.march, s.time) }
   wrap(b.stage.ticks += 1)
 }
 // Who answers for a record, and how early.
@@ -550,6 +778,17 @@ positional fn role_of(things: [u8], record: u32, kind: u32) -> Role {
     0x0C, 0x12, 0x13, 0x29, 0x43 { Role(kind = .tie, marks = .large, first = 0x55) }
     0x0E { Role(kind = .probe, marks = .own, first = 0x55) }
     0x25 { Role(kind = .tank, marks = .large, first = 0x55) }
+    0x3B, 0x3C, 0x3D, 0x50 { Role(kind = .person, marks = .large, first = 0x55) }
+    0x0F { Role(kind = .strider, marks = .large, first = 0x55) }
+    0x1F, 0x47 { Role(kind = .walker, marks = .large, first = 0x55) }
+    0x24, 0x2C, 0x48, 0x4D { Role(kind = .shuttle, marks = .large, first = 0x55) }
+    0x2B, 0x2D, 0x2E { Role(kind = .convoy, marks = .large, first = 0x5A) }
+    0x2F, 0x30, 0x31, 0x34, 0x35 { Role(kind = .train, marks = .large, first = 0x64) }
+    0x32 { Role(kind = .shield, marks = .own, first = 0x64) }
+    0x4C { Role(kind = .item, marks = .small, first = 0x64) }
+    0x37 { Role(kind = .giant, marks = .own, first = 0x55) }
+    0x4A { Role(kind = .power, marks = .own, first = 0x64) }
+    0x27 { Role(kind = .wingman, marks = .large, first = 0x5A) }
     0x21 { Role(kind = .yacht, marks = .own, first = 0x55) }
     0x2A { Role(kind = .dish, marks = .large, first = 0x5A) }
     0x3E { Role(kind = .boat, marks = .own, first = 0x55) }
@@ -558,6 +797,21 @@ positional fn role_of(things: [u8], record: u32, kind: u32) -> Role {
     0x19 { Role(kind = .generator, marks = .small, first = 0x64) }
     0x0D, 0x1E, 0x28, 0x41, 0x42 { Role(kind = .turret, marks = .large, first = 0x50) }
     else { Role(kind = .scenery, marks = .small, first = 0x28) }
+  }
+}
+// Tells whoever is on the cable of the player what that does to it.
+positional fn hand_on(b: &Battle) {
+  let t = &b.pilot.tow
+  let word = t.word
+  t.word = .nothing
+  if word == .nothing { return }
+  let slot = Stages.slot_of(b.stage, t.who) else { return }
+  if b.stage.pool.actors[slot].kind != .strider { return }
+  match word {
+    nothing { }
+    halts { Striders.halt(&b.parade, &b.council, slot) }
+    goes_on { Striders.go_on(&b.parade, &b.council, slot) }
+    falls { Striders.trip(&b.stage, &b.parade, &b.council, slot, b.stage.player, t.cable.serial) }
   }
 }
 // Hands on what somebody who has flown into another does to that one.
@@ -576,6 +830,8 @@ positional fn tell_push(b: &Battle, id: u16, by: u16, pad: Pilots.Pad) -> bool {
   match s.pool.actors[slot].kind {
     tie { Ties.push(s, &b.council, slot, by) }
     yacht { Yachts.push(s, &b.council, slot, by) }
+    shuttle { Shuttles.push(s, &b.council, slot, by) }
+    wingman { Wingmen.push(&s, &b.wing, &b.council, slot, by) }
     probe {
       Droids.push(&s, &b.swarm, &b.council, slot, by)
       let k = s.struck
@@ -591,10 +847,58 @@ positional fn blow_of(harm: u16) -> Stages.Blow {
   return Stages.Blow(kind = .nothing, harm = harm, at = nowhere, normal = nowhere, room = one)
 }
 
+/// Hits somebody from nowhere, for a test.
+export positional fn strike(b: &Battle, id: u16, blow: Stages.Blow, pad: Pilots.Pad) {
+  let _ = tell_hit(&b, id, blow, pad)
+  send_struck(&b, pad)
+}
+
+/// Has somebody stop for so long, as an event of its path would, for a test.
+export positional fn have_wait(b: &Battle, id: u16, time: Singles.Single) {
+  let slot = Stages.slot_of(b.stage, id) else { return }
+  let wait = FlightPaths.Wait(left = time)
+  match b.stage.pool.actors[slot].kind {
+    walker { Walkers.take_wait(&b.herd, slot, wait) }
+    tank, vehicle, boat, yacht, person, shuttle, wingman, convoy, train, giant {
+      Moves.take_wait(&b.council, slot, Moves.Heard(has_wait = true, wait = wait, said = FlightPaths.Said()))
+    }
+    else { }
+  }
+}
+/// The part of somebody's model with this name, for a test.
+export positional fn part_of(b: Battle, id: u16, name: [u8]) -> u8 {
+  if length(name) == 0 { return Hulls.no_part }
+  let slot = Stages.slot_of(b.stage, id) else { return Hulls.no_part }
+  let part = u8(Stages.part_of(b.stage, slot, name))
+  return if Stages.is_part(b.stage, slot, part, name) then part else Hulls.no_part
+}
+/// Has a large walker fall, for a test.
+export positional fn trip(b: &Battle, id: u16) {
+  let slot = Stages.slot_of(b.stage, id) else { return }
+  if b.stage.pool.actors[slot].kind == .strider { Striders.trip(&b.stage, &b.parade, &b.council, slot, nothing, 0) }
+}
+/// Has the generator of a dome fall, for a test.
+export positional fn fail_shield(b: &Battle, id: u16) {
+  let slot = Stages.slot_of(b.stage, id) else { return }
+  if b.stage.pool.actors[slot].kind == .shield { Shields.fail(&b.stage, slot) }
+}
+/// Puts the player somewhere else, for a test.
+export positional fn move_player(b: &Battle, at: Frames.Point) {
+  b.pilot.f.on.at = at
+  if let slot = Stages.slot_of(b.stage, b.stage.player) { b.stage.pool.actors[slot].on.at = at }
+}
+
 // Has one begin that a generator sends out.
 positional fn send_out(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pad) {
   let kind = Cartridges.half_at(b.stage.things[..], record)
-  if is_known(kind) and (kind == 0x21 or Ties.make_of(kind) != none) { begin_as(&b, record, born, pad) }
+  if is_known(kind)
+      and (kind == 0x21
+          or kind == 0x1F
+          or Shuttles.make_of(kind) != none
+          or Soldiers.make_of(kind) != none
+          or Ties.make_of(kind) != none) {
+    begin_as(&b, record, born, pad)
+  }
 }
 // Has one begin that has waited.
 positional fn begin_one(b: &Battle, record: u32, pad: Pilots.Pad) { begin_as(&b, record, stack(Minds.Born), pad) }
@@ -622,6 +926,19 @@ positional fn begin_as(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pa
     vehicle { Vehicles.begin(&s, &b.convoy, &b.council, slot) }
     boat { if let make = Boats.make_of(kind) { Boats.begin(&s, &b.fleet, &b.council, slot, make) } }
     yacht { Yachts.begin(&s, &b.harbour, &b.council, slot, born) }
+    walker { if let make = Walkers.make_of(kind) { Walkers.begin(&s, &b.herd, &b.council, slot, make, born) } }
+    shuttle { if let make = Shuttles.make_of(kind) { Shuttles.begin(&s, &b.dock, &b.council, slot, make, born) } }
+    convoy { if let make = Freighters.make_of(kind) { Freighters.begin(&s, &b.freight, &b.council, slot, make) } }
+    train { if let make = Trains.make_of(kind) { Trains.begin(&s, &b.railway, &b.council, slot, make) } }
+    shield { Shields.begin(&s, &b.domes, slot) }
+    giant { Devastators.begin(&s, &b.giants, &b.council, slot) }
+    power { Reactors.begin(&s, &b.plant, &b.council, slot) }
+    item { Items.begin(&s, &b.hoard, slot) }
+    wingman { Wingmen.begin(&s, &b.wing, &b.council, slot) }
+    person {
+      if let make = Soldiers.make_of(kind) { Soldiers.begin(&s, &b.troop, &b.march, &b.council, slot, make, born) }
+    }
+    strider { Striders.begin(&s, &b.parade, b.herd.films, &b.yard, &b.council, slot, born) }
     generator { Generators.begin(&s, &b.works, slot) }
     else { }
   }
@@ -640,17 +957,17 @@ positional fn begin_as(b: &Battle, record: u32, born: Minds.Born, pad: Pilots.Pa
 export positional fn come_near(b: &Battle, pad: Pilots.Pad) {
   let s = &b.stage
   let at = if let slot = Stages.slot_of(s, s.player) then s.pool.actors[slot].on.at else Stages.eye_at(s)
-  let around = Grids.around(s.grid, at)
+  let around = ThingGrids.around(s.grid, at)
   for z in around.z0..max(around.z1, around.z0) {
     for x in around.x0..max(around.x1, around.x0) {
       let cell = (x + z * s.grid.wide) & 0xFFFF
-      var node = if cell < Grids.cells_most then s.grid.cells[cell] else Grids.nothing
-      while node < Grids.nodes_most bound 2048 else { } {
+      var node = if cell < ThingGrids.cells_most then s.grid.cells[cell] else ThingGrids.nothing
+      while node < ThingGrids.nodes_most bound 2048 else { } {
         let behind = s.grid.nodes[node].behind
         let record = s.grid.nodes[node].record
         if Stages.is_near(s, Cartridges.point_at(s.things[..], wrap(record + place_at)))
-            and Zones.may_begin(s.things[..], record, s.mission) {
-          Grids.take(&s.grid, node, cell)
+            and (s.begins_all or Zones.may_begin(s.things[..], record, s.mission)) {
+          ThingGrids.take(&s.grid, node, cell)
           begin_one(&b, record, pad)
         }
         node = behind
@@ -659,7 +976,7 @@ export positional fn come_near(b: &Battle, pad: Pilots.Pad) {
   }
   for i in 0..s.grid.other_count {
     let record = s.grid.others[i]
-    if record == 0 or not Zones.may_begin(s.things[..], record, s.mission) { continue }
+    if record == 0 or not (s.begins_all or Zones.may_begin(s.things[..], record, s.mission)) { continue }
     begin_one(&b, record, pad)
     s.grid.others[i] = 0
   }

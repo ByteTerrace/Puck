@@ -4,8 +4,8 @@
 /// Everything here takes the bytes of a cartridge or of a file. Whatever would lie outside of them is 0.
 module Cartridges
 import Frames
-import Inflates
 import Singles
+import Unzips
 
 // Where the archive begins in the only version that this can read, the American one of revision A.
 const archive: u32 = 0x131EE0
@@ -105,9 +105,9 @@ positional fn part_end(path: [u8], from: u64) -> u64 {
 }
 
 /// Writes a file to [to], and says whether all of it came out right.
-export positional fn read(d: &Inflates.Desk, all: [u8], f: File, to: &[u8]) -> bool {
+export positional fn read(d: &Unzips.Desk, all: [u8], f: File, to: &[u8]) -> bool {
   if f.packed != 0 {
-    let made = Inflates.zlib(&d, all[f.at..] else "", &to)
+    let made = Unzips.zlib(&d, all[f.at..] else "", &to)
     return made.end == .whole and made.count == f.long
   }
   let from = all[f.at..][0..f.long] else { return false }

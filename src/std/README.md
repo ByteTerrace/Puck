@@ -288,6 +288,9 @@ Which of two neighbours to take:
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. [Inflates](pictures/inflates.puck) unpacks what anybody packed so, a stranger too, and
   stays within the room that it gets. [Adler32](hashing/adler32.puck) is the checksum of both.
+- [Decks](emulators/humblegamingdeck/decks.puck) for a machine that plays the cartridges of the Nintendo Entertainment
+  System, cycle by cycle: a `Deck` is a value without an address, so a copy of it is a save. [Its page](emulators/humblegamingdeck/README.md)
+  says how to play one and what it is made of.
 - [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole

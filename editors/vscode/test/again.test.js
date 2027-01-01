@@ -1,4 +1,5 @@
-// Sessions of drawn.js that went wrong once, by their seeds.
+// Sessions of drawn.js that went wrong once, by their seeds. In each the editor shows what `puckc check` says, but where
+// the syntax of a test is wrong: the rule for that stands at `checked` in drawn.js.
 const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { test } = require('node:test');

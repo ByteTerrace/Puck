@@ -24,13 +24,13 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Sprays](sprays.puck) | `particles.c`: smoke, sparks and dust |
 | [Shines](shines.puck) | `craft_thruster_fx.c`, `shockwave_fx.c`: mirror shine, flames, lights seen from in front, trails and rings |
 | [Shadows](shadows.puck) | `craft_shadow.c`: shadows that lie on the ground |
-| [Flights](flights.puck), [Helms](helms.puck) | `craft_common.c`, `craft_collide.c` and the nine crafts' own files: how a craft flies, what its stick does, and what it hits |
+| [CraftFlights](craftflights.puck), [Helms](helms.puck) | `craft_common.c`, `craft_collide.c` and the nine crafts' own files: how a craft flies, what its stick does, and what it hits |
 | [Guns](guns.puck), [Launchers](launchers.puck), [Shots](shots.puck) | `weapons*.c`, `hud_target.c`: how a craft aims and fires, its second weapon, and how lasers, bombs and missiles fly |
-| [Cameras](cameras.puck) | `camera_core.c`: the views of the player, and what they show when a craft is lost |
+| [CraftCameras](craftcameras.puck) | `camera_core.c`: the views of the player, and what they show when a craft is lost |
 | [Aims](aims.puck) | `ai_targeting.c`: whom the others go after, and when their guns fire |
-| [Paths](paths.puck), [Strolls](strolls.puck), [Chases](chases.puck) | `ai_flight_path.c`: following a path, staying about a place, and going after the player past what is in the way |
-| [Inflates](inflates.puck), [Cartridges](cartridges.puck) | the archives of the cartridge: finding a file by its name and unpacking it |
-| [Blueprints](blueprints.puck) | `hob_model.c`, `coldtbl_tex.c`: the files of models and of their materials |
+| [FlightPaths](flightpaths.puck), [Strolls](strolls.puck), [Chases](chases.puck) | `ai_flight_path.c`: following a path, staying about a place, and going after the player past what is in the way |
+| [Unzips](unzips.puck), [Cartridges](cartridges.puck) | the archives of the cartridge: finding a file by its name and unpacking it |
+| [ModelFiles](modelfiles.puck) | `hob_model.c`, `coldtbl_tex.c`: the files of models and of their materials |
 | [Levels](levels.puck), [Waters](waters.puck) | `world_load.c`, `world_water.c`, `level_config.c`: the ground of a level with its lamps, water and pictures, its haze, and how far one sees |
 | [Rosters](rosters.puck) | what `worldobjects.c` and the files of the things load: which model each kind of thing has, and where each stands at first |
 | [Skies](skies.puck) | `sky_weather.c`: the sky, suns and moons |
@@ -42,7 +42,7 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Studios](studios.puck), [Halls](halls.puck) | `stream_core.c`, `sound_bank.c`: all of these together, and what one level needs of them |
 | [Speeches](speeches.puck), [Radios](radios.puck) | `gsm_audio_decode.c`, `speech_player.c`, `speech_mgr.c`: what is said, how it is unpacked, and in which order it comes |
 | [Jukeboxes](jukeboxes.puck) | `songmgr.c`: which song a level plays, and when another one comes |
-| [Tours](tours.puck) | a real level, drawn with its own ground, sky, water and models, with its own song |
+| [Tours](tours.puck) | a real level, drawn with its own ground, sky, water, models, song and sounds, to look at or to fly |
 | [Hangars](hangars.puck), [Squadrons](squadrons.puck) | nothing: a made-up craft with its textures, and four of them in flight |
 | [Flyover](flyover.puck) | a flight over made-up hills. The card draws the tiles as the console's graphics chip did, in the light of Lights |
 | [Replay](replay.puck) | what the original has flown in its real levels, flown again and compared. A recording is not here, since it holds parts of the game's data |
@@ -51,8 +51,15 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Probes](probes.puck), [Trial](trial.puck) | the questions that the port and the [reference](reference/README.md) both answer |
 | [Actors](actors.puck), [Stages](stages.puck), [Blasts](blasts.puck), [Bolts](bolts.puck), [Zones](zones.puck) | who is in a level, in which order each has its turn, and explosions, debris, shots and places that begin something |
 | [Pilots](pilots.puck), [Minds](minds.puck), [Moves](moves.puck), [Commons](commons.puck), [Heads](heads.puck) | the player's craft, and what all others share: whom they go after, how they move, and what turns on them |
-| [Ties](ties.puck), [Turrets](turrets.puck), [Buildings](buildings.puck), [Generators](generators.puck), [Tanks](tanks.puck), [Droids](droids.puck), [Dishes](dishes.puck), [Vehicles](vehicles.puck), [Boats](boats.puck), [Yachts](yachts.puck) | the things of the levels that are ported. Walkers, soldiers, shuttles, trains, wingmen and shields are not yet |
-| [Battles](battles.puck), [Sorties](sorties.puck) | a whole level in play, and the world that flies a recording of the original again and compares everybody in it |
+| [Ties](ties.puck), [Turrets](turrets.puck), [Buildings](buildings.puck), [Generators](generators.puck), [Reactors](reactors.puck), [Shields](shields.puck), [Items](items.puck) | TIE fighters, guns, buildings with what feeds shields and what makes power, the domes, and the bonuses that hide in the levels |
+| [Tanks](tanks.puck), [Droids](droids.puck), [Dishes](dishes.puck), [Vehicles](vehicles.puck), [Boats](boats.puck), [Yachts](yachts.puck), [Shuttles](shuttles.puck), [Freighters](freighters.puck), [Trains](trains.puck), [Devastators](devastators.puck) | all that drives, hovers, floats, flies along a path, or eats a planet |
+| [Walkers](walkers.puck), [Striders](striders.puck), [Soldiers](soldiers.puck), [Gaits](gaits.puck), [Scraps](scraps.puck), [Anchors](anchors.puck) | those with two legs and with four, those on foot, how they walk, what comes off them, and where a missile hits something large |
+| [Wingmen](wingmen.puck), [Cables](cables.puck), [Towing](towing.puck), [PlayerWalkers](playerwalkers.puck) | the player's wingmen, the cable that ties an AT-AT up, and the level in which the player walks |
+| [PathFiles](pathfiles.puck), [ThingGrids](thinggrids.puck) | the paths of a level with what is set off on them, and who comes into being once the player is near |
+| [Battles](battles.puck) | a whole level in play |
+| [Displays](displays.puck), [Clouds](clouds.puck), [Beacons](beacons.puck), [Flipbooks](flipbooks.puck), [Engines](engines.puck) | what is seen and heard of it: who is there, what flashes, burns and blinks, pictures that move, and how high an engine sounds |
+| [Grips](grips.puck) | `demo_controls.c`: the controller, as a keyboard or a gamepad |
+| [Sorties](sorties.puck) | flies a recording of the original again, and compares everybody in it, the dice, the camera and each sound that begins, moves, bends or ends |
 
     puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties')
     puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --text "words=detail"
@@ -62,8 +69,32 @@ shows the flight. `detail` colours the tiles by how fine they are, `night` has t
 
     puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|flyover\|concerts\|playbacks\|recitals\|sorties') --data rom=rogue.z64 --text "words=0"
 
-flies over a real level, here the one of Mos Eisley. The number goes from 0 to 20 in the game's own order. 10 has no
-ground, and 19 is for the menus. It plays the level's song. Nothing else sounds yet, since ships and shots aren't there.
+flies over a real level, here the one of Mos Eisley, and plays its song. The number goes from 0 to 20 in the game's
+own order. 10 has no ground, 19 is for the menus, and in 20 the player walks. More words after the number say more:
+
+| Words | |
+|---|---|
+| `play` | The level is flown. Missions, instruments and menus aren't ported yet, so nothing says what to do, the screens in the cockpits stay blank, and a level never ends well. |
+| `xwing`, `ywing`, `awing`, `vwing`, `speeder`, `falcon`, `tie`, `t16`, `naboo` | the craft |
+| `inside`, `wide` | It begins in the cockpit. The picture is as wide as the window, and otherwise 4:3 as on the console. |
+| `all` | Everybody is there from the beginning, even whoever a mission sends later. |
+| `show` | The craft flies and fires by itself. |
+| `beside 15`, `skip 1`, `high 3` | It begins near the second thing of kind 15, 3 units above it. |
+| `watch 15`, `away 4` | The camera looks at such a thing from 4 units away. |
+
+| Keyboard | Gamepad | |
+|---|---|---|
+| Arrows, or W, A, S, D | left stick | steers |
+| Space | south | fires |
+| Alt, F | east | the second weapon |
+| Shift | west, right trigger | faster |
+| Control | left trigger | slower |
+| R | right shoulder | rolls, and turns more sharply |
+| Tab, or 1 to 4 | left shoulder, the cross | the next view, or one of the four |
+| C | north | how the guns fire, one after another or together |
+| V | right stick | keeps the craft as it lies |
+| G | left stick | what only this craft has: the wings of an X-wing, the ion cannon of a Y-wing |
+| Enter | start | rests |
 
 The made-up flight has made-up values where the original has tables in the cartridge: the distances at which a model
 gets coarser, and the sizes and colours of the effects. The levels have the real ones, as far as they need them.

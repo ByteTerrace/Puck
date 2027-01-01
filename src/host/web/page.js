@@ -410,6 +410,14 @@ const author_parts = later(async () => {
   files.put('/web/host.wasm', await host_bytes());
   return { module, files };
 });
+// The sources of the compiler come only for the one who has it build the page, itself in it. A page has them only if
+// `puckc page` was asked for them: without them this is null.
+const tree_parts = later(async () => {
+  const got = await fetch('tree');
+  if (got.status === 404) return null;
+  if (!got.ok) throw new Error(`the server has no tree: ${got.status}`);
+  return unpack(new Uint8Array(await got.arrayBuffer()));
+});
 
 // ---- Playing
 
@@ -565,7 +573,10 @@ async function puckc(args, files, player, changed) {
 async function start() {
   kept = await Kept.open();
   const [plays, version] = (await Promise.all([load('plays'), load('version')])).map(decode);
-  const worlds = new Map(plays.trim().split('\n').map(line => line.split(' ')));
+  // Each world by its name, with the folder that it lies in and the store in which the worlds of that folder play
+  // together.
+  const worlds = new Map(plays.trim().split('\n').map(line => line.split(' '))
+    .flatMap(([folder, store, ...names]) => names.map(name => [name, { folder, store }])));
   if (only) page.tell('alone');
   poll();
 
@@ -577,7 +588,7 @@ async function start() {
   }
   // Edits of the sources that the browser kept.
   const edits = new Map(await kept.read('/worlds/'));
-  let session, turn = 0, folder;
+  let session, turn = 0, world, folder;
 
   const open_card = async () => {
     try { card = await Card.open(canvas, say); } catch (error) {
@@ -590,7 +601,7 @@ async function start() {
       say(report, 'The card is lost. The world begins again from its save.\n');
       await player?.stop();
       await open_card();
-      if (folder) await play(folder);
+      if (world) await play(world);
     };
   };
 
@@ -621,8 +632,9 @@ async function start() {
     session = undefined;
     await player?.stop();
     if (mine !== turn) return;
-    folder = next;
-    const name = worlds.get(folder), root = `/out/run/${name}/`;
+    world = next;
+    folder = worlds.get(world).folder;
+    const name = worlds.get(world).store, root = `/out/run/${name}/`;
     const files = unpack(await load(`play/${folder}`)), was_there = await kept.read(root);
     let saved = fresh ? [] : was_there;
     if (fresh) kept.clear(root);
@@ -708,9 +720,13 @@ async function start() {
   });
   addEventListener('pagehide', leave);
 
+  // The page begins with the world that stands first, unless the link names one.
+  const wanted = only ?? asks.get('world'), first = wanted ?? [...worlds.keys()][0];
+  if (!worlds.has(first)) {
+    say(wrong, `This page has no world ${JSON.stringify(first)}. It has ${[...worlds.keys()].join(', ')}.\n`);
+    return;
+  }
   await open_card();
-  // The page begins with the world that stands first.
-  const wanted = only ?? asks.get('world'), first = worlds.has(wanted) ? wanted : [...worlds.keys()][0];
   if (!only) await open_editor();
   await play(first);
 
@@ -718,14 +734,15 @@ async function start() {
 
   async function open_editor() {
     const files = unpack(await load('worlds')), made_there = new Files();
-    let world = first, file;
+    let picked = first, file;
     for (const [path, bytes] of edits) files.put(path, bytes);
     page.tell('worlds', [...worlds.keys()].join('\n'));
     const read = () => page.tell('source', file, decode(files.get(file) ?? new Uint8Array()));
     const show = () => {
-      const front = `/worlds/${world}/`;
+      const front = `/worlds/${worlds.get(picked).folder}/`;
       const own = [...files.all.keys()].filter(path => path.startsWith(front) && path.endsWith('.puck')).sort();
-      file = own.find(path => /^world /m.test(decode(files.get(path)))) ?? own[0] ?? '';
+      const declares = new RegExp(`^(export )?world ${picked}\\b`, 'm');
+      file = own.find(path => declares.test(decode(files.get(path)))) ?? own[0] ?? '';
       page.tell('files', own.join('\n'));
       read();
     };
@@ -751,9 +768,19 @@ async function start() {
         say(bytes ? report : wrong, bytes ? decode(bytes) : 'there is no such file\n');
         return;
       }
+      const tree = words[0] === 'page' ? await tree_parts() : new Files();
+      if (!tree) {
+        say(wrong, 'This page was made without the sources of the compiler, which `page` needs: make it with `puckc page --compiler-sources`.\n');
+        return;
+      }
+      if (words[0] === 'page' && decode(tree.get('/web/tree-of') ?? new Uint8Array()) !== version) {
+        say(wrong, 'The server has the sources of another build of this page: reload it.\n');
+        return;
+      }
       const all = await author_parts(), own = new Player('', new Files(), false);
       own.files.take(made_there.list());
-      const made = await puckc(words, [...all.files.list(), ...edits, ...made_there.list()], own, changed => {
+      const given = [...all.files.list(), ...tree.list(), ...edits, ...made_there.list()];
+      const made = await puckc(words, given, own, changed => {
         own.files.take(changed.filter(([path]) => path.startsWith('/out/')));
         for (const [path, bytes] of changed) {
           const is_source = path.startsWith('/worlds/') && bytes;
@@ -767,14 +794,14 @@ async function start() {
       if (code !== 0) say(own_word, `ended with ${code}\n`);
     };
 
-    hear('plays', ({ text }) => { world = text; show(); play(world).catch(say_error); });
+    hear('plays', ({ text }) => { picked = text; show(); play(picked).catch(say_error); });
     hear('shows', shown => { file = shown.file; read(); });
     hear('edited', ({ file, text }) => edit(file, encode(text)));
-    hear('fresh', () => play(world, true).catch(say_error));
-    hear('data', () => play(world, false, true).catch(say_error));
-    hear('fix', () => command(`check --fix /worlds/${world}`).catch(say_error));
+    hear('fresh', () => play(picked, true).catch(say_error));
+    hear('data', () => play(picked, false, true).catch(say_error));
+    hear('fix', () => command(`check --fix /worlds/${worlds.get(picked).folder}`).catch(say_error));
     hear('command', ({ text }) => command(text.replace(/^puckc /, '')).catch(say_error));
-    page.tell('world', world);
+    page.tell('world', picked);
     show();
   }
 }

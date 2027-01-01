@@ -506,7 +506,7 @@ positional fn write(
   if asked.is_store { return true }
   if not lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
   to.drops = length(w.made.dropped) != 0
-  put_plan(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules), folder, &said)
+  put_plan(&m, w.made.plan, w.made.table, w.made.figures, w.made.dropped, one, plan, m.room.hex(rules), folder, &said)
   return true
 }
 
@@ -537,6 +537,7 @@ positional fn put_plan(
   m: &Shell.Shell,
   bytes: [u8],
   table_bytes: [u8],
+  figures: [u8],
   dropped: [u8],
   one: Named,
   digest: [u8],
@@ -555,7 +556,7 @@ positional fn put_plan(
   let table = stack(CodeTables.Table)
   let pen = stack(Pens.Pen)
   pen.read(table_bytes, &m.room.from)
-  let is_counted = CodeTables.pass(&pen, &table)
+  let has_table = CodeTables.pass(&pen, &table)
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(bytes, &m.room.from)
@@ -565,13 +566,9 @@ positional fn put_plan(
     m.room.push_all(&to, " of ")
     m.room.push_number(&to, plan.cpu)
     m.room.push_all(&to, " bytes, stack ")
-    m.room.push_number(&to, if is_counted then table.stack else 0)
+    m.room.push_number(&to, if has_table then table.stack else 0)
     m.room.push_all(&to, " bytes")
-    if not one.is_node {
-      m.room.push_all(&to, " against ")
-      m.room.push_number(&to, if is_counted then table.counted else 0)
-      m.room.push_all(&to, " estimated")
-    }
+    if not one.is_node { m.room.push_all(&to, figures) }
   }
   m.room.push_all(&to, "\n")
   // Each name has its length before it.

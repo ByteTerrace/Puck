@@ -328,7 +328,7 @@ export positional fn is_left_out(w: &Worktree, r: &Git.Repository, path: [u8], i
 positional fn enter_ignores(w: &Worktree, r: &Git.Repository, folder: [u8], is_there: bool) {
   let path = w.room.joined(stack([folder, ".gitignore"]))
   if is_there {
-    w.add_rules(w.path_of(path), false, folder, .ignores)
+    if not w.is_written_link(path) { w.add_rules(w.path_of(path), false, folder, .ignores) }
     return
   }
   let own = w.index.find(path) else GitIndexes.Entry()
@@ -382,6 +382,14 @@ positional fn read_rules(w: &Worktree, path: [u8], follows: bool, to: &Lists.Lis
   return false
 }
 
+// Whether [path] is a link of which the disk has only a file with its target in it, for want of links
+// (`core.symlinks`). That says nothing either, though it lies there as a file of rules would.
+positional fn is_written_link(w: &Worktree, path: [u8]) -> bool {
+  if w.has_links { return false }
+  let own = w.index.find(w.known_as(path)) else { return false }
+  return own.mode == .link
+}
+
 // Adds the rules of the file at [path], if it is there.
 positional fn add_rules(w: &Worktree, path: [u8], follows: bool, folder: [u8], says: GitRules.Says) {
   let text = stack(Lists.List(u8))
@@ -410,28 +418,35 @@ positional fn enter_folder(w: &Worktree, r: &Git.Repository, folder: [u8]) {
   w.room.push(&w.levels, Level(folder = own, before = w.treats.rules.count))
   let text = stack(Lists.List(u8))
   let given = w.given.used()
-  let place = Views.partition_point(items = given, before = (it) { Views.is_less(a = it.folder, b = own) })
+  let folds = w.places.folds
+  let place = Views.partition_point(items = given, before = (it) { is_ahead(it.folder, own, folds) })
   let coming = given[place] else Given()
   let path = w.room.joined(stack([own, ".gitattributes"]))
   let trouble = stack(GitTroubles.Trouble)
-  if place < length(given) and coming.folder == own {
+  if place < length(given) and not is_ahead(own, coming.folder, folds) {
     if GitIds.is_nothing(coming.id) { return }
-    if r.store.read_as(coming.id, .blob, &text, &w.room, &trouble) { w.treats.add(text.used(), own, .treats) }
+    if r.store.read_as(coming.id, .blob, &text, &w.room, &trouble) { w.treats.add_stored(text.used(), own) }
     w.miss(path, &trouble)
     return
   }
+  if w.is_written_link(path) { return }
   if w.read_rules(w.room.copy(w.path_of(path)), false, &text) {
     w.treats.add(text.used(), own, .treats)
     return
   }
   let entry = w.index.find(path) else { return }
   if entry.mode != .file and entry.mode != .runnable { return }
-  if r.store.read_as(entry.id, .blob, &text, &w.room, &trouble) { w.treats.add(text.used(), own, .treats) }
+  if r.store.read_as(entry.id, .blob, &text, &w.room, &trouble) { w.treats.add_stored(text.used(), own) }
   w.miss(path, &trouble)
 }
 
+/// Returns whether the folder [a] stands ahead of [b] in what [give] takes. On a disk that [folds], `A` is `a`.
+export positional fn is_ahead(a: [u8], b: [u8], folds: bool) -> bool {
+  return if folds then Texts.is_word_before(a = a, b = b) else Views.is_less(a = a, b = b)
+}
+
 /// Has the files `.gitattributes` of [files] hold before those on the disk, for a commit that is to come there, or no
-/// longer, if there are none. They stand in the order of their folders.
+/// longer, if there are none. They stand in the order of their folders, by [is_ahead].
 export positional fn give(w: &Worktree, files: [Given]) {
   w.given.clear()
   w.room.push_all(&w.given, files)

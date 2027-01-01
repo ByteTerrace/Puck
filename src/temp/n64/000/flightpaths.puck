@@ -1,0 +1,748 @@
+/// How whoever flies or walks by itself follows a path of its level: the way along the curve, what is set off on it,
+/// where it goes on at its end, the pauses, and the small swings that keep a flight from looking like one on a rail.
+module FlightPaths
+import Aims
+import Curves
+import Frames
+import Grounds
+import Poses
+import Singles
+import Sprays
+import Waves
+import Zones
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n45: Singles.Single = Singles.of("45")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n100000: Singles.Single = Singles.of("100000")
+const n120: Singles.Single = Singles.of("120")
+const n160: Singles.Single = Singles.of("160")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_3764706: Singles.Single = Singles.of("0.3764706")
+const n0_022: Singles.Single = Singles.of("0.022")
+const n0_00001: Singles.Single = Singles.of("0.00001")
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n30: Singles.Single = Singles.of("30")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const quarter: Singles.Single = Singles.of("0.25")
+const pi: Singles.Single = Singles.of("3.1415927")
+const hundredth: Singles.Single = Singles.of("0.01")
+const to_radians: Singles.Single = Singles.of("0.017453292")
+const never: Singles.Single = Singles.of("10")
+const radian = Frames.radian
+const origin: Frames.Point = Frames.Point(x = zero, y = zero, z = zero)
+
+positional fn flag_of(s: Zones.Memory, n: u32) -> u8 { return (if n == 0 then 0 else s.marks[n - 1]) else 0 }
+positional fn is_set(s: Zones.Memory, n: u32) -> bool { return flag_of(s, n) != 0 }
+positional fn count_of(s: Zones.Memory, n: u32) -> i32 { return (if n == 0 then 0 else s.counters[n - 1]) else 0 }
+positional fn set_flag(s: &Zones.Memory, n: u32, to: u8) { if n != 0 and n <= 128 { s.marks[n - 1] = to } }
+positional fn add(s: &Zones.Memory, n: u32, by: i32) { if n != 0 and n <= 128 { wrap(s.counters[n - 1] += by) } }
+
+/// What must be so before someone goes on: a time that is over, a flag and a counter. Those that are 0 do not count.
+export struct Wait without == { left: Singles.Single flag: u8 = 0 to: u8 = 0 counter: u8 = 0 count: i32 = 0 }
+const no_wait: Wait = Wait(left = zero)
+
+/// What a path can set off.
+export enum What: u8 { note = 0 speed = 1 swing = 2 leave = 3 target = 4 wait = 5 nose = 6 tell = 7 }
+
+/// Something that happens on a path at [when]. The notes are for whoever follows it to read.
+export struct Event without == {
+  when: Singles.Single
+  what: What = .note
+  need_flag: u8 = 0                         // Without this flag or this count it does not happen.
+  need_counter: u8 = 0
+  need_count: i32 = 0
+  flag: u8 = 0                              // It sets these.
+  to: u8 = 0
+  counter: u8 = 0
+  by: i32 = 0
+  value: Singles.Single                     // The new speed or swing, or how hard the guns hit.
+  is_part: bool = false                     // The value is a part of the one from before.
+  time: Singles.Single                      // How long the change takes.
+  is_up: bool = false
+  is_done: bool = false                     // Who leaves here has done what it was there for.
+  wait: Wait = no_wait
+  first: Aims.Goal = .nothing
+  second: Aims.Goal = .nothing
+}
+
+/// How to choose what comes after the end. The first choice that fits counts.
+export enum Choice: u8 { again = 0 laps = 1 flag = 2 counter = 3 any = 4 always = 5 end = 6 turn = 7 }
+export const ways_most: u32 = 8
+export struct Branch without == {
+  choice: Choice = .again
+  a: i32 = 0                                // The laps, or the number of the flag or the counter.
+  b: i32 = 0                                // What it must be.
+  time: Singles.Single                      // How long a turn takes.
+  to: [u16; ways_most]
+  count: u32 in 1..=ways_most = 1
+}
+export const branches_most: u32 = 8
+
+export struct Path without == {
+  curve: Curves.Curve
+  at: Frames.Point
+  long: Singles.Single
+  is_backward: bool = false
+  end_flag: u8 = 0                          // Whoever comes to the end sets these.
+  end_to: u8 = 0
+  end_counter: u8 = 0
+  end_by: i32 = 0
+  events: u32 = 0                           // The first of its events, and how many there are.
+  events_count: u32 = 0
+  branches: [Branch; branches_most]
+}
+
+/// How someone moves by itself.
+export flags Ways: u16 {
+  none = 0
+  tells_speed = 0x1
+  tells_start = 0x2
+  on_ground = 0x4
+  is_level = 0x8
+  leans_with_ground = 0x10
+  keeps = 0x20                              // No event changes its speed, its swing or lets it wait.
+  over_ground = 0x40                        // Whoever chases does not look for the ground,
+  over_things = 0x80                        // or for things in its way.
+}
+
+/// What happened while someone went on.
+export flags Did: u16 {
+  none = 0
+  went_on = 0x1                             // After a pause.
+  changed_speed = 0x2
+  is_over = 0x4                             // It has come to the end of its last path.
+  is_done = 0x8                             // And that was what it was there for.
+  leaves = 0x10
+  has_event = 0x20
+  hits_ground = 0x40                        // A shot has thrown it down.
+}
+export struct Said without == {
+  did: Did = .none
+  event: u32 = 0
+  wait: Wait = no_wait
+  holds: bool = false                       // It waits, and so does not swing.
+}
+
+/// Something that goes slowly from one value to the next.
+export struct Swing without == {
+  now: Singles.Single
+  goal: Singles.Single
+  left: Singles.Single
+  part: Singles.Single
+  change: Singles.Single
+  from: Singles.Single
+}
+
+export struct Follower without == {
+  path: u32
+  angles: Frames.Point
+  under: Frames.Point                       // What is up for the ground, where it leans with it.
+  rate: Singles.Single                      // How much of the path is over, and how much more each second.
+  part: Singles.Single
+  laps: i32 = 0
+  high: Singles.Single
+  event: u32 = 0
+  event_at: Singles.Single
+  leaning: Singles.Single
+  speed: Singles.Single
+  speed_goal: Singles.Single
+  speed_from: Singles.Single
+  speed_change: Singles.Single
+  speed_part: Singles.Single
+  speed_rate: Singles.Single
+  swing_goal: Singles.Single
+  swing: Singles.Single
+  swing_rate: Singles.Single
+  swing_time: Singles.Single
+  bank: Singles.Single
+  bob: Swing
+  roll: Swing
+  last_way: Frames.Point
+  turn: Frames.Quat
+  turn_most: Singles.Single
+  on_curve: Frames.Point
+  lift: Singles.Single                      // How far beside the curve it goes, and to which side.
+  lift_roll: Singles.Single
+  push: Singles.Single                      // A shot pushes it away, and it comes back.
+  push_angle: Singles.Single
+  push_part: Singles.Single
+  push_rate: Singles.Single
+  nose: Singles.Single
+  nose_rate: Singles.Single
+  wait: Wait = no_wait
+}
+
+/// Where someone begins: the path, how fast, after how many seconds of it, and how far beside it.
+export struct Start without == {
+  path: u32
+  speed: Singles.Single
+  after: Singles.Single
+  lift: Singles.Single
+  lift_roll: Singles.Single
+  leaning: Singles.Single
+}
+
+positional fn next_event(f: &Follower, p: Path, events: [Event]) {
+  f.event_at = never
+  let n: u32 = sat(p.events + f.event)
+  if f.event < p.events_count and n < length(events) { f.event_at = events[n].when }
+}
+
+/// Puts [f] at the beginning of a path, and [on] with it. With [keeps] its swings go on as they are.
+export positional fn begin(f: &Follower, s: Start, paths: [Path], events: [Event], on: &Poses.Pose, keeps: bool) {
+  let n = s.path
+  if n >= length(paths) { return }
+  begin_on(&f, s, paths[n], events, &on, keeps)
+}
+positional fn begin_on(f: &Follower, s: Start, p: Path, events: [Event], on: &Poses.Pose, keeps: bool) {
+  f.path = s.path
+  f.laps = 0
+  f.under = Frames.Point(x = zero, y = one, z = zero)
+  f.speed = s.speed
+  f.speed_goal = s.speed
+  f.rate = s.speed.over(p.long)
+  f.wait = no_wait
+  f.part = s.after.times(f.rate)
+  if f.part.above(one) { f.part = zero }
+  f.event = 0
+  next_event(&f, p, events)
+  f.leaning = s.leaning
+  f.high = zero
+  let look = Curves.look_along(p.curve, p.at, f.part, one, origin)
+  on.at = look.at
+  f.angles = Frames.Point(x = look.angles.x, y = look.angles.y, z = zero)
+  f.nose = zero
+  f.nose_rate = zero
+  if keeps { return }
+  f.swing_goal = zero
+  f.swing = zero
+  f.swing_rate = zero
+  f.swing_time = n2
+  f.bank = zero
+  f.bob = Swing(now = half, goal = half, left = zero, part = f.bob.part, change = zero, from = f.bob.from)
+  f.roll = Swing(now = zero, goal = zero, left = zero, part = f.roll.part, change = zero, from = f.roll.from)
+  f.turn.q[0] = one
+  for i in 1..4 { f.turn.q[i] = zero }
+  f.turn_most = Frames.turn
+  f.last_way = origin
+  f.lift = s.lift
+  f.lift_roll = s.lift_roll
+  f.on_curve = look.at
+  f.push = zero
+}
+
+/// How much it swings, how far it leans while it does, and how fast it can turn to where it swings.
+export positional fn set_swing(f: &Follower, most: Singles.Single, bank: Singles.Single, turn_most: Singles.Single) {
+  f.bank = bank
+  f.turn_most = turn_most
+  f.swing_goal = most.times(quarter)
+}
+
+/// Goes over to another speed in [time] seconds. With [is_part], [speed] is a part of the one now.
+export positional fn set_speed(
+  f: &Follower,
+  paths: [Path],
+  speed: Singles.Single,
+  least: Singles.Single,
+  time: Singles.Single,
+  is_part: bool,
+) {
+  f.speed_goal = if is_part then f.speed.times(speed) else speed
+  if f.speed_goal.less(least) { f.speed_goal = least }
+  change_speed(&f, paths, time)
+}
+positional fn change_speed(f: &Follower, paths: [Path], time: Singles.Single) {
+  f.speed_from = f.speed
+  f.speed_change = f.speed_goal.minus(f.speed)
+  if f.speed_change.same(zero) { return }
+  f.speed_part = zero
+  if time.above(zero) {
+    f.speed_rate = one.over(time)
+  } else {
+    f.speed = f.speed_goal
+    let n = f.path
+    if n < length(paths) { f.rate = f.speed.over(paths[n].long) }
+  }
+}
+
+/// Holds the nose straight up, as a craft stands that has yet to start.
+export positional fn stand_up(f: &Follower) {
+  f.nose_rate = zero
+  f.nose = one
+}
+
+/// A blow pushes it out of its way, if it is not still coming back from the last one.
+export positional fn push_away(f: &Follower, on: Poses.Pose, by: Frames.Point) {
+  if not f.push.same(zero) { return }
+  let there = stack(Frames.Frame)
+  Poses.write_frame(on, Frames.Point(x = one, y = one, z = one), &there)
+  let back = stack(Frames.Frame)
+  Frames.inverse(there, &back)
+  let v = Frames.turned(back, by)
+  if v.x.same(zero) and v.y.same(zero) { return }
+  let way = Frames.unit(v)
+  let angle = Frames.bearing(way.x, way.y)
+  f.push_angle = angle.times(radian)
+  f.push = Frames.length_of(by)
+  f.push_part = zero
+  f.push_rate = half
+  f.angles.z = f.angles.z.plus(Waves.sine(angle.plus(angle)).times(n45))
+}
+
+// Finds what comes after the end, or nothing if that is all.
+positional fn choose(f: &Follower, p: Path, paths: [Path], s: Zones.Memory, d: &Sprays.Dice, said: &Said) -> u32? {
+  for i in 0..branches_most {
+    var fits = true
+    match p.branches[i].choice {
+      again { return f.path }
+      laps {
+        if f.laps <= p.branches[i].a { return f.path }
+        fits = false
+      }
+      flag {
+        fits = (if p.branches[i].a == 0 or is_set(s, u32(max(p.branches[i].a, 0))) then 1 else 0) == p.branches[i].b
+      }
+      counter { fits = p.branches[i].a > 0 and count_of(s, u32(max(p.branches[i].a, 0))) >= p.branches[i].b }
+      end {
+        if p.branches[i].a == 1 { said.did = said.did | .is_done }
+        return none
+      }
+      any, always, turn { }
+    }
+    if fits {
+      let pick = if p.branches[i].choice == .any then u32(Sprays.next(&d)) % p.branches[i].count else 0
+      let to = u32(p.branches[i].to[pick])
+      f.laps = 0
+      if p.branches[i].choice == .turn {
+        f.wait.left = p.branches[i].time
+        if to < length(paths) and paths[to].is_backward { f.angles.z = f.angles.z.plus(Frames.half_turn) }
+      }
+      return to
+    }
+  }
+  return f.path
+}
+
+// Lets an event happen, if it is to.
+positional fn happen(
+  f: &Follower,
+  e: Event,
+  number: u32,
+  paths: [Path],
+  ways: Ways,
+  s: &Zones.Memory,
+  t: &Aims.Target,
+  g: &Aims.Gun,
+  said: &Said,
+) {
+  if e.need_flag != 0 and not is_set(s, u32(e.need_flag)) { return }
+  if e.need_counter != 0 and count_of(s, u32(e.need_counter)) < e.need_count { return }
+  set_flag(&s, u32(e.flag), e.to)
+  add(&s, u32(e.counter), e.by)
+  said.event = number
+  let keeps = (ways & .keeps) != .none
+  match e.what {
+    note, tell { said.did = said.did | .has_event }
+    speed {
+      if keeps { return }
+      f.speed_goal = if e.is_part then f.speed.times(e.value) else e.value
+      if f.speed_goal.at_most(zero) { f.speed_goal = n0_1 }
+      change_speed(&f, paths, e.time)
+    }
+    swing {
+      if keeps { return }
+      let by = e.value.times(quarter)
+      f.swing_goal = if e.is_part then f.swing_goal.times(by) else by
+      f.swing_time = e.time
+    }
+    leave { said.did = said.did | .leaves | (if e.is_done then .is_done else .none) }
+    target {
+      t.first = e.first
+      t.second = e.second
+      t.left = zero
+      g.strength = e.value
+      said.did = said.did | .has_event
+    }
+    wait {
+      if keeps { return }
+      var w = e.wait
+      if w.flag != 0 and flag_of(s, u32(w.flag)) == w.to {
+        w.flag = 0
+        w.to = 0
+      }
+      if w.counter != 0 and count_of(s, u32(w.counter)) >= w.count {
+        w.counter = 0
+        w.count = 0
+      }
+      if w.left.same(zero) and w.counter == 0 and w.flag == 0 { return }
+      said.wait = w
+      said.did = said.did | .has_event
+    }
+    nose {
+      f.nose_rate = (if e.is_up then one else one.negated()).over(e.time)
+      f.nose = if e.is_up then zero else one
+    }
+  }
+}
+
+// From one value to the next like half a wave, which is slow at both ends.
+positional fn go_on(s: &Swing) {
+  if s.part.at_least(one) {
+    s.now = s.goal
+    s.left = zero
+  } else {
+    s.now = s.from.plus(one.minus(Waves.cosine(s.part.times(pi))).times(half).times(s.change))
+  }
+}
+// A random step, which is at least [least] long.
+positional fn step(d: &Sprays.Dice, by: Singles.Single, least: Singles.Single) -> Singles.Single {
+  return Singles.whole((Sprays.next(&d) & 127) - 64).over(by).size_of().plus(least)
+}
+
+positional fn swing(f: &Follower, on: &Poses.Pose, way: Frames.Point, d: &Sprays.Dice, time: Singles.Single) {
+  if f.swing_goal.same(zero) and f.swing.same(zero) {
+    f.turn.q[0] = one
+    for i in 1..4 { f.turn.q[i] = zero }
+    f.last_way = origin
+    return
+  }
+  if not f.swing.same(f.swing_goal) {
+    let goal = f.swing_goal
+    if f.swing_rate.same(zero) {
+      f.swing_rate = if f.swing_time.same(zero) then n100000 else goal.minus(f.swing).size_of().over(f.swing_time)
+    }
+    let by = f.swing_rate.times(time)
+    let is_there = if f.swing.less(goal) then sway_up(&f, by, goal) else sway_down(&f, by, goal)
+    if is_there {
+      f.swing = goal
+      f.swing_rate = zero
+    }
+  }
+  let slow = f.speed.times(quarter)
+
+  f.bob.left = f.bob.left.minus(time)
+  if f.bob.left.at_most(zero) {
+    f.bob.left = n120
+    let by = step(&d, n160, n0_1)
+    if f.bob.change.above(zero) {
+      f.bob.goal = f.bob.goal.minus(by)
+      if f.bob.goal.less(zero) { f.bob.goal = zero }
+    } else {
+      f.bob.goal = f.bob.goal.plus(by)
+      if f.bob.goal.above(one) { f.bob.goal = one }
+    }
+    f.bob.part = zero
+    f.bob.from = f.bob.now
+    f.bob.change = f.bob.goal.minus(f.bob.from)
+  }
+  if f.bob.now.same(f.bob.goal) {
+    f.bob.left = zero
+  } else {
+    f.bob.part = f.bob.part.plus(n0_05.times(slow))
+    go_on(&f.bob)
+  }
+
+  f.roll.left = f.roll.left.minus(time)
+  if f.roll.left.at_most(zero) {
+    f.roll.left = n120
+    var change = step(&d, n0_3764706, never)
+    if not f.roll.change.less(zero) { change = change.negated() }
+    change = change.times(slow)
+    f.roll.goal = Frames.rest_of(f.roll.now.plus(change).plus(Frames.turn), Frames.turn)
+    f.roll.part = zero
+    f.roll.from = f.roll.now
+    // The shorter way round.
+    change = f.roll.goal.minus(f.roll.from).size_of()
+    if change.above(Frames.half_turn) { change = Frames.turn.minus(change) }
+    let end = Frames.rest_of(f.roll.from.plus(change), Frames.turn)
+    if end.less(f.roll.goal.minus(one)) or end.above(f.roll.goal.plus(one)) { change = change.negated() }
+    f.roll.change = change
+  }
+  if f.roll.now.same(f.roll.goal) {
+    f.roll.left = zero
+  } else {
+    f.roll.part = f.roll.part.plus(n0_022)
+    go_on(&f.roll)
+  }
+  f.roll.now = Frames.rest_of(f.roll.now, Frames.turn)
+
+  var high = Waves.cosine(f.bob.now.times(pi)).times(f.swing).times(quarter)
+  let bank = f.angles.z.times(f.bank.times(slow))
+  high = if bank.less(Frames.ninety) then high.times(Waves.cosine(bank.times(to_radians))) else zero
+  high = high.times(slow)
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(on.ahead, f.roll.now.negated(), &q)
+  let by = Frames.quat_turned(q, Frames.Point(x = zero, y = high, z = zero))
+  on.at = on.at.sum(by)
+
+  let to = way.sum(by)
+  let bend = to.difference(f.last_way)
+  f.last_way = to
+  let least = n0_00001
+  if not (to.length_of().above(least) and bend.length_of().above(least)) { return }
+  let axis = Frames.cross(Frames.unit(bend), on.ahead)
+  let angle = Frames.arc_cosine(Frames.dot(Frames.unit(to), on.ahead)).times(radian).times(slow)
+  let t = stack(Frames.Quat)
+  Frames.quat_around_unit(axis, angle.negated(), &t)
+  if angle.above(f.turn_most) {
+    Frames.quat_mixed(f.turn, t, f.turn_most.over(angle), &q)
+    for i in 0..4 { t.q[i] = q.q[i] }
+  }
+  for i in 0..4 { f.turn.q[i] = t.q[i] }
+  turn_both(&on, t)
+  Poses.straighten(&on)
+}
+positional fn sway_up(f: &Follower, by: Singles.Single, goal: Singles.Single) -> bool {
+  f.swing = f.swing.plus(by)
+  return f.swing.above(goal.minus(hundredth))
+}
+positional fn sway_down(f: &Follower, by: Singles.Single, goal: Singles.Single) -> bool {
+  f.swing = f.swing.minus(by)
+  return f.swing.less(goal.plus(hundredth))
+}
+positional fn turn_both(on: &Poses.Pose, by: Frames.Quat) {
+  on.ahead = Frames.quat_turned(by, on.ahead)
+  on.up = Frames.quat_turned(by, on.up)
+}
+
+// Turns [on] with the ground, whose slope comes in slowly.
+positional fn lean(f: &Follower, on: &Poses.Pose, normal: Frames.Point, time: Singles.Single) {
+  let least = n0_0001
+  let q = stack(Frames.Quat)
+  var angle = Frames.arc_cosine(Frames.dot(f.under, normal)).times(radian)
+  if angle.above(least) {
+    let most = time.times(n30)
+    if angle.above(most) { angle = most }
+    Frames.quat_around(Frames.cross(f.under, normal), angle, &q)
+    f.under = Frames.quat_turned(q, f.under)
+  } else {
+    f.under = normal
+  }
+  angle = Frames.arc_cosine(Frames.dot(f.under, on.up)).times(radian)
+  if angle.above(least) {
+    Frames.quat_around(Frames.cross(on.up, f.under), angle, &q)
+    turn_both(&on, q)
+  }
+}
+
+// Whether it still has to stay where it is.
+positional fn stays(f: &Follower, s: Zones.Memory, ways: Ways, time: Singles.Single, said: &Said) -> bool {
+  let w = f.wait
+  if w.left.same(zero) and w.flag == 0 and w.counter == 0 { return false }
+  if w.left.above(zero) {
+    f.wait.left = w.left.minus(time)
+    if f.wait.left.above(zero) { return true }
+    f.wait.left = zero
+  }
+  if w.flag != 0 and flag_of(s, u32(w.flag)) != w.to { return true }
+  if w.counter != 0 and count_of(s, u32(w.counter)) < w.count { return true }
+  if (ways & .tells_start) != .none {
+    f.wait.counter = 0
+    f.wait.flag = 0
+    said.did = said.did | .went_on
+  }
+  return false
+}
+
+/// The first part of a step of [time] seconds: it goes on along the path, and what is set off there happens. Whoever it
+/// is about hears of that before the other two parts. It gives whether there are any, and in [said] whether it waits.
+export positional fn begin_step(
+  f: &Follower,
+  on: &Poses.Pose,
+  way: &Frames.Point,
+  paths: [Path],
+  events: [Event],
+  ways: Ways,
+  s: &Zones.Memory,
+  t: &Aims.Target,
+  g: &Aims.Gun,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+  said: &Said,
+) -> bool {
+  said.did = .none
+  let before = f.on_curve
+  said.holds = stays(&f, s, ways, time, &said)
+  if not said.holds {
+    if not go_ahead(&f, paths, events, ways, &s, &d, time, &said) { return false }
+  }
+  let i = f.path
+  if i >= length(paths) { return false }
+  let look = Curves.look_along(paths[i].curve, paths[i].at, f.part, f.leaning, f.angles)
+  f.on_curve = look.at
+  f.angles = look.angles
+  let by = look.at.difference(before)
+  way = Frames.shared(by, time)
+  stand(&on, f.angles, (ways & .is_level) != .none)
+
+  if f.part.at_least(f.event_at) {
+    let n: u32 = sat(paths[i].events + f.event)
+    if f.event < paths[i].events_count and n < length(events) {
+      happen(&f, events[n], n, paths, ways, &s, &t, &g, &said)
+    }
+    sat(f.event += 1)
+    next_event(&f, paths[i], events)
+  }
+  return true
+}
+/// The second one: it goes beside the curve, and comes back from a push. That can end on the ground, which it hears of
+/// before the last part.
+export positional fn push_step(f: &Follower, on: &Poses.Pose, m: Grounds.Map, time: Singles.Single, said: &Said) {
+  on.at = f.on_curve
+  let q = stack(Frames.Quat)
+  if f.lift.above(zero) {
+    Frames.quat_around_unit(on.ahead, f.lift_roll.negated(), &q)
+    on.at = on.at.sum(Frames.quat_turned(q, Frames.Point(x = zero, y = f.lift.times(quarter), z = zero)))
+  }
+  if f.push.above(zero) { come_back(&f, &on, m, time, &said) }
+}
+/// The last one: it swings, and stands on the ground if it is to.
+export positional fn end_step(
+  f: &Follower,
+  on: &Poses.Pose,
+  way: Frames.Point,
+  paths: [Path],
+  events: [Event],
+  m: Grounds.Map,
+  ways: Ways,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+  said: Said,
+) {
+  let i = f.path
+  if i >= length(paths) { return }
+  if not said.holds { swing(&f, &on, way, &d, time) }
+  if not (f.nose.same(zero) and f.nose_rate.same(zero)) { raise(&f, &on, paths[i].is_backward, time) }
+
+  // What tells someone to do as it was recorded ends the step here.
+  let n = said.event
+  if (said.did & .has_event) != .none and n < length(events) and events[n].what == .tell { return }
+  let hit = stack(Grounds.Hit)
+  let leans = (ways & .leans_with_ground) != .none
+  if (ways & .on_ground) != .none {
+    let ground = if leans then Grounds.smooth_at(m, on.at.x, on.at.z, &hit)
+        else Grounds.height_at(m, on.at.x, on.at.z, &hit)
+    on.at.y = ground.minus(f.high.times(quarter))
+  } else if leans {
+    let _ = Grounds.smooth_at(m, on.at.x, on.at.z, &hit)
+  }
+  if leans { lean(&f, &on, hit.normal, time) }
+}
+
+/// All three, for whoever does not care for what is set off. It goes on for [time] seconds, and gives where [on] is
+/// then and in [way] how it moves.
+export positional fn go(
+  f: &Follower,
+  on: &Poses.Pose,
+  way: &Frames.Point,
+  paths: [Path],
+  events: [Event],
+  m: Grounds.Map,
+  ways: Ways,
+  s: &Zones.Memory,
+  t: &Aims.Target,
+  g: &Aims.Gun,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+  said: &Said,
+) {
+  if not begin_step(&f, &on, &way, paths, events, ways, &s, &t, &g, &d, time, &said) { return }
+  push_step(&f, &on, m, time, &said)
+  end_step(&f, &on, way, paths, events, m, ways, &d, time, said)
+}
+
+// Moves along the path, and at its end to the next one. Without a next one it says so.
+positional fn go_ahead(
+  f: &Follower,
+  paths: [Path],
+  events: [Event],
+  ways: Ways,
+  s: &Zones.Memory,
+  d: &Sprays.Dice,
+  time: Singles.Single,
+  said: &Said,
+) -> bool {
+  let i = f.path
+  if i >= length(paths) { return false }
+  if not f.speed.same(f.speed_goal) {
+    f.speed_part = f.speed_part.plus(f.speed_rate.times(time))
+    f.speed = if f.speed_part.at_least(one) then f.speed_goal
+        else f.speed_from.plus(Waves.sine(f.speed_part.times(pi).times(half)).times(f.speed_change))
+    f.rate = f.speed.over(paths[i].long)
+    if (ways & .tells_speed) != .none { said.did = said.did | .changed_speed }
+  }
+  f.part = f.part.plus(f.rate.times(time))
+  if not f.part.above(one) { return true }
+  wrap(f.laps += 1)
+  add(&s, u32(paths[i].end_counter), paths[i].end_by)
+  set_flag(&s, u32(paths[i].end_flag), paths[i].end_to)
+  let to: u32? = choose(&f, paths[i], paths, s, &d, &said)
+  let next = to else {
+    said.did = said.did | .is_over
+    return false
+  }
+  if next >= length(paths) { return false }
+  f.part = f.part.minus(one).over(f.rate).times(f.speed.over(paths[next].long))
+  f.rate = f.speed.over(paths[next].long)
+  f.path = next
+  let look = Curves.look_along(paths[next].curve, paths[next].at, f.part, one, f.angles)
+  f.on_curve = look.at
+  f.angles.x = look.angles.x
+  f.angles.y = look.angles.y
+  f.event = 0
+  next_event(&f, paths[next], events)
+  return true
+}
+
+// Turns [on] to [angles], and makes it level if it is to be.
+positional fn stand(on: &Poses.Pose, angles: Frames.Point, is_level: bool) {
+  let m = stack(Frames.Frame)
+  Frames.set_turn(&m, .z, angles.z)
+  Frames.turn_by(&m, .x, angles.x)
+  Frames.turn_by(&m, .y, angles.y)
+  on.up = Frames.Point(x = m.m[1], y = m.m[4], z = m.m[7])
+  on.ahead = Frames.Point(x = m.m[2], y = m.m[5], z = m.m[8])
+  if not is_level { return }
+  let side = Frames.cross(on.up, on.ahead)
+  let level = Frames.unit(Frames.cross(Frames.Point(x = zero, y = one, z = zero), side))
+  let up = Frames.unit(Frames.cross(side, level))
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(side, Frames.arc_sine(Frames.dot(on.ahead, up)).times(radian), &q)
+  turn_both(&on, q)
+}
+
+// The way out and back that a blow sets off. Whoever comes to the ground on it is lost.
+positional fn come_back(f: &Follower, on: &Poses.Pose, m: Grounds.Map, time: Singles.Single, said: &Said) {
+  f.push_part = f.push_part.plus(time.times(f.push_rate))
+  if not f.push_part.less(one) {
+    f.push = zero
+    return
+  }
+  let wave = Waves.cosine(n2.times(f.push_part).times(pi))
+  let far = f.push.negated().times(one.minus(wave.plus(one).times(half)))
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(on.ahead, f.push_angle, &q)
+  on.at = on.at.sum(Frames.quat_turned(q, Frames.Point(x = zero, y = far, z = zero)))
+  if Grounds.height_at(m, on.at.x, on.at.z, &stack(Grounds.Hit)).less(on.at.y) { said.did = said.did | .hits_ground }
+}
+
+positional fn raise(f: &Follower, on: &Poses.Pose, is_backward: bool, time: Singles.Single) {
+  if not f.nose_rate.same(zero) {
+    f.nose = f.nose.plus(f.nose_rate.times(time))
+    let is_up = f.nose_rate.above(zero)
+    if (if is_up then f.nose.above(one) else f.nose.less(zero)) {
+      f.nose = if is_up then one else zero
+      f.nose_rate = zero
+    }
+  }
+  let turned = Frames.arc_cosine(Waves.cosine(f.nose.times(pi)))
+  let q = stack(Frames.Quat)
+  let angle = (if is_backward then turned.negated() else turned).times(radian).times(half)
+  Frames.quat_around_unit(Frames.cross(on.up, on.ahead), angle, &q)
+  turn_both(&on, q)
+}

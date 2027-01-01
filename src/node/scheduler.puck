@@ -1030,6 +1030,16 @@ positional fn release(host: Host, node: &State, g: &Generation) {
   Bytes.fill(to = address(g), value = 0, count = size(Generation))
 }
 
+positional fn fits_stack(plan: &Plans.Plan) -> bool { return plan.deepest <= Processors.stack_most }
+
+example {
+  let plan = stack(Plans.Plan)
+  plan.deepest = 512 << 10
+  fits_stack(&plan)
+  plan.deepest = (512 << 10) + 1
+  not fits_stack(&plan)
+}
+
 positional fn assemble(
   host: Host,
   node: &State,
@@ -1047,7 +1057,7 @@ positional fn assemble(
   if why != .none { return why }
   let first = &view_from_pointer(&[Kit], kit(&g), 1)[0]
   if first.plan.kind != .world or first.plan.family != Identities.family(of = &w.identity) { return .family }
-  if first.plan.deepest > Processors.stack_most { return .deep }
+  if not fits_stack(&first.plan) { return .deep }
   first.plan.digests(rules = g.rules, present = g.schema, arena = g.shape)
   if let i = before {
     // An arena of the same shape is copied as it is. Another one needs the plan's migration from it.

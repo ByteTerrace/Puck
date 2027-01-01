@@ -766,7 +766,7 @@ tick and the line.
 | `puckc run <path> --fresh --replay <file>` | the worlds of an author, with a window or with `--headless`. The states stay in the store, so a run without `--replay` goes on from there, played by somebody. |
 | `puck run <store> --replay <file>` | an installed world, for a player. It plays apart from the worlds of that player and leaves no save of its own in the index. |
 | `launcher <file>.replay` | the same with the [launcher](release.md#selection-and-trial), also for a file that is dropped on it |
-| `?play=<folder>&replay=<name>` | [a page](web.md#1-what-is-served), for a replay that lies beside the world |
+| `?play=<world>&replay=<name>` | [a page](web.md#1-what-is-served), for a replay that lies beside the world |
 | `--record` | makes the bytes of each world, for an author or for a player of his own worlds |
 
 ### What a watched replay may leave

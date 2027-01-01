@@ -178,13 +178,14 @@ export enum Program: u8 {
   interfaces = 20
   system_uefi = 21
   host_uefi = 22
+  humble_gaming_deck = 23
 }
 
 /// All of them, by their numbers.
 export const programs: [Program] = [
   .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
   .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials,
-  .interfaces, .system_uefi, .host_uefi
+  .interfaces, .system_uefi, .host_uefi, .humble_gaming_deck
 ]
 
 // What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
@@ -262,7 +263,9 @@ const wholes: [Whole; Program] = [
     "src/host/web/panel examples/guide/interface examples/guide/page/upload_form.puck src/std"
   ),
   system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
-  host_uefi = ("host-uefi", "src/std")
+  host_uefi = ("host-uefi", "src/std"),
+  // A console with its trials, which are a program for a terminal.
+  humble_gaming_deck = ("humble-gaming-deck", "tests/decktrials src/std")
 ]
 
 /// What `--program` calls it.
@@ -287,7 +290,9 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     host_linux { hosted(&m, root, .linux, &to) }
     host_web { hosted(&m, root, .web, &to) }
     host_uefi { host(&m, root, .uefi, &to) }
-    launcher, net, tools, trials, voice_windows, voice_host, voice_trials { services(&m, root, .windows, &to) }
+    launcher, net, tools, trials, voice_windows, voice_host, voice_trials, humble_gaming_deck {
+      services(&m, root, .windows, &to)
+    }
     voice_linux { services(&m, root, .linux, &to) }
     net_page, voice_web { services(&m, root, .web, &to) }
     system_uefi { services(&m, root, .uefi, &to) }

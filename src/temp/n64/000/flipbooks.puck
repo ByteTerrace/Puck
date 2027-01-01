@@ -1,0 +1,125 @@
+/// Pictures on models that move: the legs of soldiers, spray, the open hatch of a train, and what goes round in the
+/// funnel of a World Devastator. The original has this in `tex_anim.c`.
+module Flipbooks
+import Actors
+import Battles
+import Cartridges
+import Levels
+import ModelFiles
+import Rosters
+import Singles
+import Soldiers
+import Stages
+import Textures
+
+const pages_most: u32 = 16
+export const books: u32 = 7
+/// The picture on a model that others take the place of.
+export struct Book { texture: u16 = Textures.nothing count: u32 in 0..=pages_most = 0 pages: [u16; pages_most] }
+export struct Shelf {
+  books: [Book; books]
+  spray: u32 = 0                              // How far that is, in 256 parts of a picture.
+  funnel: u16 = Textures.nothing
+  turns: [Textures.Turning; 4]
+  has_turned: bool = false                    // The funnel looks another way than before.
+  is_open: bool = false                       // The hatch.
+}
+
+const files: [[u8]; books] = [
+  "imp_stuff/trp_anm_run",
+  "imp_stuff/trp_anm_sht",
+  "reb_stuff/r_pilot_anm",
+  "gnrc_stuff/civ_anm_run",
+  "imp_stuff/blk_anm_run",
+  "gnrc_stuff/wtrspray_ANM",
+  "imp_stuff/trainhatch",
+]
+const names: [[u8]; books] = ["st_run", "st_sht", "rp_run", "civ_run", "ibu_run", "waterwhite_1", "trn_eng_topmain"]
+const spray_book: u32 = 5
+const hatch_book: u32 = 6
+const n12: Singles.Single = Singles.of("12")
+const n256: Singles.Single = Singles.of("256")
+const funnel_speeds: [Singles.Single; 4] = [Singles.of("10"), Singles.of("25"), Singles.of("25"), Singles.of("25")]
+
+positional fn named(t: Textures.Store, name: [u8]) -> u16 {
+  let long = stack([u8; 16])
+  for i in 0..16 { long[i] = name[i] else 0 }
+  return Textures.find(t, long)
+}
+/// Reads the pictures for all models that a level has.
+export positional fn begin(rom: [u8], f: &Shelf, w: &Rosters.Works) {
+  for i in 0..books {
+    let b = &f.books[i]
+    b.count = 0
+    b.texture = named(w.store, names[i])
+    if b.texture == Textures.nothing { continue }
+    let materials = stack([u16; pages_most])
+    let file = Levels.open(rom, files[i], &w.desk, &w.room)
+    let n = min(ModelFiles.read_pictures(file, .none, &w.scene, &w.store, &w.shelf, &materials), pages_most)
+    for k in 0..n { b.pages[k] = w.scene.materials[materials[k]].texture else Textures.nothing }
+    b.count = n
+    share_inks(&w.store, b, file)
+  }
+  f.spray = 0
+  f.is_open = false
+  f.has_turned = false
+  f.funnel = named(w.store, "vacuum")
+  if f.funnel == Textures.nothing { return }
+  let first = w.store.textures[f.funnel].inks else 0
+  for i in 0..4 {
+    f.turns[i] = Textures.Turning(
+      first = wrap(first + 0x80 + u32(i) * 16),
+      count = 16,
+      goes_up = true,
+      speed = 0,
+      place = 0,
+    )
+    Textures.set_speed(&f.turns[i], funnel_speeds[i])
+  }
+}
+
+// All pages have the palette of the last one, for the game writes each over the one before it. The colour that isn't
+// there is the one that the model says.
+positional fn share_inks(t: &Textures.Store, b: Book, file: [u8]) {
+  let own = &t.textures[b.texture] else { return }
+  if own.form != .index4 { return }
+  let marks = own.marks
+  let first = own.inks
+  var at: u32 = 0
+  var last: u32 = 0
+  while u64(at) + 16 < length(file) bound pages_most else { } {
+    last = at
+    at = wrap(at + Cartridges.word_at(file, at) + 7) & ~u32(3)
+  }
+  let key = stack([u8; 3])
+  key = own.key
+  let from = wrap(last + 4 + Cartridges.word_at(file, wrap(last + 0x24)))
+  if first < Textures.inks_most { Textures.read_inks(file, from, marks, key, &t.inks[first..], 16) }
+  for i in 0..b.count { if let page = &t.textures[b.pages[i]] { page.inks = first } }
+}
+
+/// Lets a tick pass.
+export positional fn go_on(f: &Shelf, t: &Textures.Store, b: Battles.Battle, time: Singles.Single) {
+  let speed = Singles.whole(n12.times(n256).cut())
+  f.spray = wrap(u32(Singles.whole(wrap(i32(f.spray))).plus(speed.times(time)).cut()))
+  if f.funnel != Textures.nothing {
+    for i in 0..4 { Textures.turn(&f.turns[i], &t, time) }
+    f.has_turned = true
+  }
+  if f.books[hatch_book].count != 0 and not f.is_open {
+    for slot in 0..Actors.actors_most {
+      if b.stage.pool.actors[slot].kind == .train and b.railway.all[slot].has_opened { f.is_open = true }
+    }
+  }
+}
+/// Which texture stands now where the model has its own: the one of a book, and the one that is shown.
+export struct Shown { texture: u16 page: u16 }
+export positional fn shown(f: Shelf, b: Battles.Battle, i: u32 in 0..books) -> Shown? {
+  if f.books[i].count == 0 or (i == hatch_book and not f.is_open) { return none }
+  let n = if i < 5 then Soldiers.picture_of(b.march, Soldiers.Step(u8(i)))
+      else if i == spray_book then f.spray >> 8
+      else 0
+  let page = f.books[i].pages[n % f.books[i].count] else { return none }
+  if page == Textures.nothing { return none }
+  return Shown(texture = f.books[i].texture, page = page)
+}

@@ -82,7 +82,7 @@ positional fn add(to: &[u16], zone: u16) {
     if to[i] != nothing { continue }
     if i + 1 >= length(to) { return }
     to[i] = zone
-    if let last = &to[i + 1] { last = nothing }
+    to[i + 1] = nothing
     return
   }
 }
@@ -128,7 +128,7 @@ export positional fn link(things: &[u8], ours: &[u16; zones_most]) {
     while Cartridges.byte_at(things, from) != 0 bound 64 else { } {
       var long: u32 = 0
       while Cartridges.byte_at(things, wrap(from + long)) != 0
-          and Cartridges.byte_at(things, wrap(from + long)) != u32('|') bound 256 else { } { long = sat(long + 1) }
+          and Cartridges.byte_at(things, wrap(from + long)) != u32('|') bound 256 else { } { long = long + 1 }
       let name = stack([u8; 64])
       let count = min(long, 64)
       for k in 0..count { name[k] = things[wrap(from + k)] else 0 }
