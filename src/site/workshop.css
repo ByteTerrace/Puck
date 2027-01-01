@@ -451,7 +451,7 @@ dialog.export-sheet::backdrop { background: #080710aa; }
 }
 .export-sheet .export-build { padding: 1.25rem var(--gutter) 1.5rem; gap: .875rem; }
 .export-sheet h3.headline { font-size: .9375rem; }
-.export-sheet .export-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .625rem; }
+.export-sheet .export-targets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .625rem; }
 .export-sheet .export-targets button {
   position: relative;
   display: flex;
@@ -491,6 +491,9 @@ dialog.export-sheet::backdrop { background: #080710aa; }
 }
 .export-sheet .for-linux {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><rect x='1.8' y='3' width='20.4' height='18' rx='3'/><path d='m6 8 4 4-4 4m6 0h5'/></svg>");
+}
+.export-sheet .for-uefi {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><rect x='5' y='5' width='14' height='14' rx='2.5'/><rect x='9.5' y='9.5' width='5' height='5' rx='.8'/><path d='M9 5V2m6 3V2M9 22v-3m6 3v-3M5 9H2m3 6H2M22 9h-3m3 6h-3'/></svg>");
 }
 .export-sheet .for-web {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><circle cx='12' cy='12' r='10'/><ellipse cx='12' cy='12' rx='4.4' ry='10'/><path d='M2 12h20'/></svg>");
