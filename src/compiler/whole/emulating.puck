@@ -111,7 +111,9 @@ positional fn run(
     crew = crew,
   )
   if not Making.make(&h, order) {
-    let why = m.room.copy(h.program.messages.used())
+    // Nothing wrong passes without a word.
+    let told = h.program.messages.used()
+    let why = m.room.copy(if told == "" then "puckc: bug: no program came of the blocks, and nothing says why\n" else told)
     too_deep(&m, &h, other, &deep)
     let blocks = stack(Lists.List(Trying.Block))
     Trying.blocks(&m.room, &h.program, &h.versions, &blocks)
