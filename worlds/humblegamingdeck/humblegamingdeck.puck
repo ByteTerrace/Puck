@@ -34,6 +34,7 @@ export state {
   shelves: [Shelf; 8]
   picture: [u32; DeckPictures.pixels]  // the colors of its last picture
   sound: [i16x2; heard]
+  kept_export_bytes: u32 = 0
   kept: [u8; Decks.kept_most]
 }
 
@@ -172,36 +173,68 @@ example {
 
 // ---- The tick
 
+// The game sees a whole save on reset. A mismatched file must leave both the battery and the processor alone.
+positional fn give_save(d: &Decks.Deck, bytes: [u8]) -> bool {
+  let to = Decks.kept(&d)
+  if length(to) == 0 or length(bytes) != length(to) { return false }
+  Views.copy(to = &to, from = bytes)
+  Decks.reset(&d)
+  return true
+}
+
+example {
+  let d = stack(Decks.Deck)
+  let bytes = stack([u8; 8193])
+  d.is_on = true
+  d.cartridge.kept = 8192
+  d.machine.now = 1
+  d.memory[0] = 31
+  d.memory[8191] = 17
+  not give_save(&d, bytes)
+  not give_save(&d, bytes[0..8191])
+  not d.resets and d.memory[0] == 31 and d.memory[8191] == 17
+  give_save(&d, bytes[0..8192])
+  d.resets and Views.is_zero(of = Decks.kept(&d))
+  d.cartridge.kept = 0
+  not give_save(&d, bytes)
+}
+
 tick {
   wrap(turn += 1)
   let own = digest_of(cartridge)
-  if own != playing { change_cartridge(&state, cartridge, own) }
+  if own != playing {
+    change_cartridge(&state, cartridge, own)
+    Views.fill(to = &kept, value = 0)
+  }
+  if length(battery) == 0 { given = 0 }
   let is_given = length(battery) != 0 and digest_of(battery) != given
-  if is_given and deck.is_on {
-    // It counts once, so what is saved after it stays. The game has to look for it anew.
-    given = digest_of(battery)
-    let to = Decks.kept(&deck)
-    for i in 0..length(to) { to[i] = battery[i] else 0 }
-    Decks.reset(&deck)
-  }
-  for port in 0..2u32 {
-    if let d = players[port] {
-      Decks.press(&deck, port, buttons_of(d))
-      if PlayerDevices.is_struck(devices = d, key = key_r) { Decks.reset(&deck) }
-    } else {
-      Decks.press(&deck, port, .none)
+  let wrong_size = is_given and deck.is_on and not give_save(&deck, battery)
+  if is_given and deck.is_on and not wrong_size { given = digest_of(battery) }
+  if not wrong_size {
+    for port in 0..2u32 {
+      if let d = players[port] {
+        Decks.press(&deck, port, buttons_of(d))
+        if PlayerDevices.is_struck(devices = d, key = key_r) { Decks.reset(&deck) }
+      } else {
+        Decks.press(&deck, port, .none)
+      }
     }
+    if even { Decks.run_picture(&deck, cartridge) } else { Decks.run_tick(&deck, cartridge, rate) }
   }
-  if even { Decks.run_picture(&deck, cartridge) } else { Decks.run_tick(&deck, cartridge, rate) }
   let samples = stack([i16; heard])
-  if deck.is_on and not Decks.hear(&deck, &samples) {
+  if wrong_size {
+    Views.fill(to = &deck.picture, value = paper)
+    write(&deck.picture, 6, "Wrong save size.")
+    write(&deck.picture, 8, "Check --data battery")
+  } else if deck.is_on and not Decks.hear(&deck, &samples) {
     Views.fill(to = &deck.picture, value = paper)
     write(&deck.picture, 6, "Sound buffer full.")
   }
   for i in 0..DeckPictures.pixels { picture[i] = DeckColors.colors[deck.picture[i] & 511] }
   for i in 0..heard { sound[i] = (samples[i], samples[i]) }
   let own_kept = Decks.kept(&deck)
-  for i in 0..Decks.kept_most { kept[i] = own_kept[i] else 0 }
+  kept_export_bytes = if deck.is_on then deck.cartridge.kept + deck.cartridge.drawn_kept else 0
+  if length(own_kept) <= Decks.kept_most { Views.copy(to = &kept, from = own_kept) }
 }
 
 // Take the sound of the last cycle in each tick. No sample can be -32768, so an unwritten one shows.
@@ -284,5 +317,6 @@ world humblegamingdeck {
   )
   export sound = HumbleGamingDeck.sound
   export kept = HumbleGamingDeck.kept
+  export kept_export_bytes = HumbleGamingDeck.kept_export_bytes
   budget { cpu 16 MiB, gpu 4 MiB }
 }
