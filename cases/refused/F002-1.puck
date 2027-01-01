@@ -2,4 +2,4 @@
 module Main
 // says F002 placeholder
 enum Phase { idle busy from working retired gone }
-module Kinds
+raw module Kinds

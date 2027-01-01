@@ -4,7 +4,7 @@
 // puckc ask OptionalWithoutFlag.is_missing --code prints "test "
 // puckc ask OptionalWithoutFlag.filled --code prints "], -1"
 // puckc ask OptionalWithoutFlag.left_zero --code lacks "], -1"
-module OptionalWithoutFlag
+raw module OptionalWithoutFlag
 import Arenas
 import Memory
 
@@ -109,8 +109,8 @@ fn bytes_of_words() -> u32 {
   let zeroth = stack([u32 in 0..=9?; 2])
   let first = stack([u32 in 1..=9?; 1])
   zeroth[1] = 7
-  let words = unsafe { view_from_pointer([u32], address(zeroth), 2) }
-  let other = unsafe { view_from_pointer([u32], address(first), 1) }
+  let words = view_from_pointer([u32], address(zeroth), 2)
+  let other = view_from_pointer([u32], address(first), 1)
   if words[0] != 0xFFFFFFFF { return 1 }
   if words[1] != 7 { return 2 }
   return other[0]
@@ -121,8 +121,8 @@ fn bytes_of_bytes() -> u32 {
   let truth = stack([bool?; 2])
   signed[1] = -5
   truth[1] = true
-  let numbers = unsafe { view_from_pointer([u8], address(signed), 2) }
-  let truths = unsafe { view_from_pointer([u8], address(truth), 2) }
+  let numbers = view_from_pointer([u8], address(signed), 2)
+  let truths = view_from_pointer([u8], address(truth), 2)
   if numbers[0] != 0x80 { return 1 }
   if numbers[1] != 251 { return 2 }
   if truths[0] != 0xFF { return 3 }
@@ -134,8 +134,8 @@ fn bytes_of_enums() -> u32 {
   let steps = stack([Step?; 2])
   ways[1] = .north
   steps[1] = .down
-  let way_bytes = unsafe { view_from_pointer([u8], address(ways), 2) }
-  let step_bytes = unsafe { view_from_pointer([u8], address(steps), 2) }
+  let way_bytes = view_from_pointer([u8], address(ways), 2)
+  let step_bytes = view_from_pointer([u8], address(steps), 2)
   if way_bytes[0] != 0xFF { return 1 }
   if way_bytes[1] != 0 { return 2 }
   if step_bytes[0] != 0 { return 3 }

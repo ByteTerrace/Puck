@@ -1,30 +1,28 @@
 /// Threads of a page of the web ([Services.Threads]), which take turns: one goes on until it waits.
-module Threads
+raw module Threads
 import Services
 import Startup
 
-unsafe {
-  foreign sysv "page" {
-    fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32
-    // Returns 2 if the time is over.
-    fn wait_of_page(at: ptr, expected: u32, time: u64) -> u32 as "wait"
-    fn wake_up(at: ptr, count: u32)
-  }
+foreign sysv "page" {
+  fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32
+  // Returns 2 if the time is over.
+  fn wait_of_page(at: ptr, expected: u32, time: u64) -> u32 as "wait"
+  fn wake_up(at: ptr, count: u32)
 }
 
 const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
 /// The stack stays where it is when the thread has ended: a page does not say when that is.
-export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
+export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let some = max(stack, 1 << 16) & ~15u64
   let at = Startup.reserve(bytes = some)
   if at == null { return 12 }
   return if begin_thread(start = work, given = given, stack = at + some) != 0 then 0 else 11
 }
 
-export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
+export fn wait(at: ptr, expected: u32, time: u64) -> bool {
   if load(u32, at) != expected { return true }
   return wait_of_page(at = at, expected = expected, time = time) != 2
 }
 
-export unsafe fn wake(at: ptr, count: u32) { wake_up(at = at, count = count) }
+export fn wake(at: ptr, count: u32) { wake_up(at = at, count = count) }

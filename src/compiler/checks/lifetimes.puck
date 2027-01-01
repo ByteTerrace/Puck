@@ -5916,12 +5916,7 @@ positional fn ends(
     if from != nowhere {
       mark = marked(&l, from)
       if value_of(&l, from).is == .param { since = value_of(&l, from).of + 1 }
-      if step.flags & .answered != .none
-          and mark == nowhere
-          and since == 0
-          and (Nosmaller.number(&l.body, from) else 1) != 0 {
-        return empty
-      }
+      if step.flags & .answered != .none and mark == nowhere and since == 0 and (Nosmaller.number(&l.body, from) else 1) != 0 { return empty }
     }
   }
   let taken = if own == empty then empty else give_back(&l, &types, &facts, own, at, mark, 0, false)

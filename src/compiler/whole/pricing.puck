@@ -11,7 +11,7 @@
 /// Only who asks a price runs this. A build runs no `workload`. What is counted hangs on the sources, the build of the
 /// compiler and the seed alone: the cases are drawn by the name of the block, run in the interpreter, and no clock is
 /// read. The code is that of the baseline target for Windows, whatever asks, so that a price is the same everywhere.
-module Pricing
+raw module Pricing
 import Arenas
 import Assembling
 import Binaries

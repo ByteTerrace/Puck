@@ -11,7 +11,7 @@
 ///
 /// To see that it notices, each of these makes it fail: take `h.way.reset()` out of [Making.end_way], or have
 /// [Making.program] copy the steps into the memory of the versions.
-module WayTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+raw module WayTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
 import Arenas
 import Commands
 import Crews
@@ -30,9 +30,9 @@ const sample: [u8] = "module Sample\nexport positional fn half(n: u32) -> u32 { 
 // How often all ways run again behind the first time.
 const rounds: u32 = 3
 
-entry(start: ptr) -> u32 { return unsafe { Shell.run(work = address(command), start = start) } }
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start) { return 1 }
   let h = stack(Making.Making)
@@ -53,7 +53,7 @@ unsafe fn command(start: ptr) -> u32 {
 // Runs the ways of a check as written, with what the passes make and as WebAssembly, and returns what did not hold, or
 // nothing. They run as those of a check do, through [Examining].
 positional fn tried(m: &Shell.Shell, h: &Making.Making) -> [u8] {
-  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   if not Trapping.open(&host) { return "no code runs here" }
   let tries = Examining.Tries(passes = true, web = true)
   h.program.effort = tries.effort

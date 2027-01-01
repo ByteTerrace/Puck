@@ -7,7 +7,7 @@
 /// without any policy: who waits, tries again or makes folders on the way stands above, in `FileSystem`, `Environment`,
 /// `Console` and `Program`. A system that cannot do something says so (`not_supported` of [SystemErrors.Kind]) and
 /// never yes. Nothing here is for the programs of authors.
-module Services
+raw module Services
 import Pages
 import Paths
 

@@ -8,7 +8,7 @@
 /// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `again`, `late`, `looks`, `sessions`, `channels`,
 /// `replay`, `loss`, `ends` and `memory`. Without a part it tries all of them. With folders of their own, some can run
 /// beside others, but not `channels` beside `loss`.
-module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
 import Consoles
@@ -24,7 +24,7 @@ import SystemErrors
 import Texts
 import Time
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
 struct Bench {
   folder: [u8]
@@ -53,7 +53,7 @@ const parts: [[u8]] = [
   "memory",
 ]
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let b = stack(Bench)
   if not m.open(start, &b.why) { return m.end(2) }

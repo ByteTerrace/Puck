@@ -62,11 +62,21 @@ to all modules in it. From the lowest:
 | what the module says | its constants and cells |
 | the rest | what the program reserves, in [pieces](../src/system/web/spaces.puck) of 65536 bytes. The memory grows by it. |
 
-Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
-most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
-160 MiB, of which 96 MiB are the pools. To build one the compiler takes from 160 MiB to 1.2 GiB, and more than 1 GiB for
-`nightshift`, `pinball` and `slice`. To build a page with itself in it (the command `page`) takes nearly all of the 4 GiB.
+Every reserved address takes memory. An [arena](../src/std/memory/arenas.puck) normally begins with 64 KiB. Its ranges
+double up to 1 MiB. A larger block gets just the space for the block and the header, rounded up. A long list in a
+[reserve](../src/std/memory/reserves.puck) can leave readable copies behind each time it moves. For that reason its
+range grows to three times the last one, or more if the block needs it. When the space runs short the arena tries
+what the block needs. A block needs one continuous piece.
+
+To avoid replacing the buffer for every small request, the page can grow the memory by up to 1/64 of its size
+or 8 MiB, whichever is smaller, in place of a shorter increase. If refused, it asks for just what it needs.
+The browser can give less than the limit. The page reports the first refusal of an exact request, even if the
+program can go on with less.
+
+The node has [smaller pools](../src/os/web/node.puck). A host gets at most 256 MiB and a compiler at most 4 GiB.
+The [self-build](../tests/pagevisits/builds.mjs) of the checkout must fit in 2,560 MiB, including the stacks, unused
+space in ranges and gaps between them. The size at the end counts all of that since a WebAssembly memory never shrinks.
+More worlds can take more space as the command keeps what it reads and builds for them.
 
 Each form has two [stack limits](budget.md#who-is-admitted) of 512 KiB per thread. Calls across modules add the
 linear frames together and the browser frames together. For the latter `puckc` models each call as

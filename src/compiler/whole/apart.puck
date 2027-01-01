@@ -1,7 +1,7 @@
 /// Runs commands of `puckc` in processes of their own: one that is waited for ([run_puckc], [play]), or many side by
 /// side ([Pool]). What a world took of the system is given back with the process that played it, whatever it was: on
 /// Linux all worlds in one process met the limit on how many parts its memory can have (`vm.max_map_count`).
-module Apart
+raw module Apart
 import Arenas
 import CommandLine
 import Commands
@@ -27,11 +27,10 @@ export positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], 
   for word in words { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
   Shell.make_folders(said)
   Shell.remove(said)
-  let log = unsafe { Os.open_append(path = address(m.room.joined([said, "\0"]))) }
+  let log = Os.open_append(path = address(m.room.joined([said, "\0"])))
   if log == 0 { return 1 }
-  let code = unsafe {
-    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log) else 1
-  }
+  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log)
+      else 1
   Os.close(file = log)
   return code
 }
@@ -280,7 +279,7 @@ example {
 }
 
 // Waits for one job's process, and rings.
-unsafe fn follow(given: ptr) -> u32 {
+fn follow(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Job], given, 1)[0]
   if let code = Os.run_program_costed(
     path = address(one.program),
@@ -304,15 +303,15 @@ unsafe fn follow(given: ptr) -> u32 {
 positional fn launch(p: &Pool, k: u32) {
   p.take_cores(k)
   let one = &p.jobs.used()[k] else { return }
-  unsafe { one.bell = u64(address(p.rung)) }
+  one.bell = u64(address(p.rung))
   wrap(p.started += 1)
-  unsafe { one.file = Os.open_append(path = address(one.log)) }
+  one.file = Os.open_append(path = address(one.log))
   if one.file != 0 {
-    if unsafe { Os.thread(start = address(follow), given = address(one), stack = 1 << 20) } { return }
+    if Os.thread(start = address(follow), given = address(one), stack = 1 << 20) { return }
     Os.close(file = one.file)
   }
   one.done = 1
-  let _ = unsafe { atomic_add(u32, address(p.rung), 1) }
+  let _ = atomic_add(u32, address(p.rung), 1)
 }
 
 // The name of [one]'s log, without the NUL behind it.
@@ -330,7 +329,7 @@ example {
 positional fn collect(p: &Pool, m: &Shell.Shell) {
   for k in 0..p.jobs.count {
     let one = &p.jobs.used()[k] else { break }
-    if unsafe { one.state != .running or atomic_add(u32, address(one.done), 0) == 0 } { continue }
+    if one.state != .running or atomic_add(u32, address(one.done), 0) == 0 { continue }
     if not one.is_ran {
       Shell.warn(m.room.joined(["puckc: cannot start the run whose lines go to `", log_of(one), "`\n"]))
     }
@@ -342,7 +341,7 @@ positional fn collect(p: &Pool, m: &Shell.Shell) {
 /// end, after which nothing more starts, or the job is none that can start, which is said.
 export positional fn until_over(p: &Pool, m: &Shell.Shell, k: u32) -> bool {
   while true unbounded {
-    let rung = unsafe { atomic_add(u32, address(p.rung), 0) }
+    let rung = atomic_add(u32, address(p.rung), 0)
     p.collect(&m)
     if p.is_over(k) { break }
     if Os.times_asked() == 0 {
@@ -357,7 +356,7 @@ export positional fn until_over(p: &Pool, m: &Shell.Shell, k: u32) -> bool {
       }
       return false
     }
-    let _ = unsafe { Os.wait_u32(at = address(p.rung), expected = rung, timeout = greatest(u64)) }
+    let _ = Os.wait_u32(at = address(p.rung), expected = rung, timeout = greatest(u64))
   }
   let one = &p.jobs.used()[k] else { return false }
   if not one.is_read {
@@ -385,9 +384,9 @@ export positional fn hear_job(p: &Pool, m: &Shell.Shell, k: u32, told: &Lists.Li
 /// Waits for the jobs that run, and starts no more. Whoever ends early does this instead of [finish].
 export positional fn stop(p: &Pool) {
   while true unbounded {
-    let rung = unsafe { atomic_add(u32, address(p.rung), 0) }
+    let rung = atomic_add(u32, address(p.rung), 0)
     if rung >= p.started { break }
-    let _ = unsafe { Os.wait_u32(at = address(p.rung), expected = rung, timeout = greatest(u64)) }
+    let _ = Os.wait_u32(at = address(p.rung), expected = rung, timeout = greatest(u64))
   }
 }
 

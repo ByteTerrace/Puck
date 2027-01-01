@@ -1,9 +1,9 @@
 // Code outside of the language is held to nothing, so a declaration of it says no `secret`: what it gives was public to
 // the reader of that line, who took it for a secret, and no check knew of one.
-module Clock
+raw module Clock
 const table: [u8; 4] = [1, 2, 3, 4]
-unsafe { foreign win64 "kernel32.dll" {
+foreign win64 "kernel32.dll" {
   fn GetTickCount() -> secret u32  // says SEC05
   fn Sleep(time: u32)
-} }
+}
 fn looked_up() -> u8 { return table[GetTickCount() & 3] }

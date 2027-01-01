@@ -1,6 +1,6 @@
 /// `puck-agents`: runs Claude Code, Codex and Antigravity without a terminal, and writes down what they do in a store
 /// that all worktrees of a repository share. See the [README](README.md).
-module Agents takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Letters, Memory, Os, Pages, Processes, Program, Services, Startup, Stores, Streams, Supervising, Threads, Time
+raw module Agents takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Letters, Memory, Os, Pages, Processes, Program, Services, Startup, Stores, Streams, Supervising, Threads, Time
 import Children
 import Clis
 import Console
@@ -20,7 +20,7 @@ import SystemErrors
 import Texts
 import Time
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
 const usage: [u8] = """
 puck-agents start --cli <claude|codex|agy> (--prompt <text> | --brief <file or ->) [--worktree <folder>] [--name <id>]
@@ -44,7 +44,7 @@ Exit codes: 0 the run succeeded, or what you asked for was done. 1 the run faile
 long or was lost. 2 nothing was done, and the message says why. 3 the run still goes on. 6 the run was stopped.
 """
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let w = stack(Wish)
   if not m.open(start, &w.why) { return m.end(Records.refused) }

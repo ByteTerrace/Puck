@@ -4,8 +4,9 @@
 /// in, and all of them add and remove a few that they share. Numbers of all kinds lie in the same words. In each round
 /// the threads first do so in any order, and then all do the same last thing to each shared number. So the numbers in
 /// the set are known at the end of a round. Each thread also counts how often it was told that it added or removed a
-/// number. Together that is once more added than removed for each that is in, and as often for any other.
-module SetTrials
+/// number. Together that is once more added than removed for each that is in, and as often for any other. The module is
+/// `raw` because the set lies in memory that threads share.
+raw module SetTrials
 import AtomicBitSets
 import BitSets
 import Crews
@@ -40,15 +41,13 @@ export struct Trial {
 
 /// Starts the threads that change the set, and [walkers] that walk over it. The trial begins as zeros.
 export fn begin(t: &Trial, walkers: u32 in 1..=Crews.most - changers, milliseconds: u32) -> bool {
-  return unsafe {
-    Crews.begin(
-      crew = &t.crew,
-      size = changers + walkers,
-      shared = address(t),
-      work = address(work),
-      milliseconds = milliseconds,
-    )
-  }
+  return Crews.begin(
+    crew = &t.crew,
+    size = changers + walkers,
+    shared = address(t),
+    work = address(work),
+    milliseconds = milliseconds,
+  )
 }
 
 /// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.
@@ -77,7 +76,7 @@ fn kind_of(number: u32 in 0..most) -> Kind {
 // Whether the shared [number] is in at the end of a round.
 fn ends_in(number: u32, round: u64) -> bool { return hash(number, round) & 1 != 0 }
 
-unsafe fn work(given: ptr) -> u32 {
+fn work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
   let crew = &t.crew

@@ -1,6 +1,6 @@
 // The ways on which a view can come to where its memory is gone: by a struct, a list or an optional, by a block, a
 // loop or one arm, and by functions that say what they give back or call one that does.
-module Ways
+raw module Ways
 import Arenas
 import Growable
 import Lists
@@ -147,7 +147,7 @@ fn since_a_mark(arena: &Arenas.Arena) -> u32 {
 }
 
 // Who gives memory back says so, and those between need not.
-fn drop(from: &Memory.Source) ends from { unsafe { Arenas.Arena(from.of).close() } }
+fn drop(from: &Memory.Source) ends from { Arenas.Arena(from.of).close() }
 fn between(supply: &Supplies.Supply) { drop(from = &supply.from) }
 fn by_a_source(arena: &Arenas.Arena) -> u32 {
   let own = alloc([u32; 4], &arena.source) else { return 0 }

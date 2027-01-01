@@ -1,6 +1,6 @@
 /// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan/vulkan.puck` from Khronos's registry and `engine.txt` beside this
 /// file. Without a path it takes the registry of an installed SDK that has the version of the list.
-module VulkanBindings takes Arenas, Bytes, Console, Disk, Environment, Files, Memory, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
+raw module VulkanBindings takes Arenas, Bytes, Console, Disk, Environment, Files, Memory, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
 import Console
 import Environment
 import FileSystem
@@ -13,7 +13,7 @@ import SystemErrors
 import Texts
 import Wrappers
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 28) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 28) }
 
 const inside: [u8] = "/share/vulkan/registry/vk.xml"
 
@@ -26,7 +26,7 @@ positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return 1
 }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(1) }
@@ -79,9 +79,9 @@ positional fn generated(m: &Program.Program, why: &SystemErrors.Failure) -> u32 
 
 // Formats [text] and writes it to [path].
 positional fn written(m: &Program.Program, path: [u8], text: [u8], from: [u8]) -> u32 {
-  let at = unsafe { Files.read(source = text, asked = .text, by = &m.system) }
-  if unsafe { at == null } { return refuse("the system gives no memory", "", "") }
-  let file = unsafe { &view_from_pointer(&[Files.File], at, 1)[0] }
+  let at = Files.read(source = text, asked = .text, by = &m.system)
+  if at == null { return refuse("the system gives no memory", "", "") }
+  let file = &view_from_pointer(&[Files.File], at, 1)[0]
   if let said = file.mistakes[0] {
     return refuse("wrote no Puck: ", m.room.joined(["line ", m.room.decimal(Texts.line_of(text, said.start))]), "")
   }

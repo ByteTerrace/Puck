@@ -2,7 +2,7 @@
 /// [README](README.md).
 ///
 ///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
-module Fuzz takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Verdicts
+raw module Fuzz takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Verdicts
 import Arenas
 import BeliefPrograms
 import Binomial
@@ -32,7 +32,7 @@ import Verdicts
 import WholePrograms
 import Xxh128
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 28) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 28) }
 
 const usage: [u8] = """
 fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
@@ -110,7 +110,7 @@ struct Wish {
 
 const nowhere: u32 = greatest(u32)
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let wish = stack(Wish)
   if not m.open(start, &wish.why) { return m.end(2) }

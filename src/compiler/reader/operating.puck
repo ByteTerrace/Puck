@@ -340,9 +340,8 @@ export positional fn wants_borrowed(c: &Writing.Writer, want: u32) -> u32 {
   return if c.s.row(want).is.form == .view then want else 0
 }
 
-/// Whether [node] is a field or an input that `tick` and `begin` name, or a member of one, of which there is no
-/// reference: only what holds arrays is always in its place.
-export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
+// Whether a non-struct is part of a field or input read by value in `tick` or `begin`.
+positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
   if not c.plays { return false }
   let what = root_of(&c, node)
   let type = if what.means == .field then (c.s.parts(c.s.m.state)[what.at] else Types.Part()).type
@@ -351,18 +350,12 @@ export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
   return type != 0 and c.s.row(type).traits & .in_place == .none
 }
 
-/// What the name means from which [node] takes members, where it is none that the code declares.
-export positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
+// What the name means from which [node] takes members, where it is none that the code declares.
+positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
   var at = node
   while c.s.kind(at) == .Select or (c.s.kind(at) == .Group and c.s.count(at) == 1) bound nowhere { at = c.s.first(at) }
   if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { return Modules.Meaning() }
   return c.s.meaning(c.s.name(at, 0))
-}
-
-/// Tells that no reference leads to what [node] takes or stands before.
-export positional fn no_reference(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(.T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", "")
-  return c.broken()
 }
 
 /// `&x`: where something lies, so that whoever gets it writes there. [given] is what `x` gave.
@@ -376,15 +369,18 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     found = Settling.load(&c, found, x)
     if found.is == .broken { return found }
   }
-  if is_value_field(&c, x) { return no_reference(&c, node) }
+  // A struct in state has a place even when reading it by value would copy it.
+  if c.s.row(found.type).is.form != .record and is_value_field(&c, x) { return no_struct(&c, node, found, want) }
   // A number is no struct, so where one of those is due nothing is referred to.
   let is_number = c.s.row(found.type).is.form == .plain or c.s.row(found.type).is.form == .choice
-  if found.is == .place and is_number and c.s.row(want).is.form == .reference { return no_struct(&c, node) }
+  if found.is == .place and is_number and c.s.row(want).is.form == .reference {
+    return no_struct(&c, node, found, want)
+  }
   if found.is == .place {
     if not found.writes {
       // There is no `&` of what another module has.
-      if is_of_input(&c, found.value) { return no_struct(&c, node) }
-      Naming.cannot_borrow(&c.s, x, node)
+      if is_of_input(&c, found.value) { return no_struct(&c, node, found, want) }
+      Naming.cannot_borrow(&c, found, x, node)
       return c.broken()
     }
     var own = found
@@ -405,12 +401,39 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     }
     return found
   }
-  return no_struct(&c, node)
+  return no_struct(&c, node, found, want)
 }
 
-// Tells that the `&` at [node] shows no struct that lies in memory.
-positional fn no_struct(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(.T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", "")
+// Tells why the operand of `&` cannot give the reference wanted here.
+positional fn no_struct(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> Writing.Found {
+  let due = c.s.row(want).is
+  if found.is == .value
+      and c.s.row(found.type).is.form == .record
+      and (want == 0 or (due.form == .reference and c.s.row(due.of).same == c.s.row(found.type).same)) {
+    c.s.tell(
+      .T026,
+      node,
+      "A reference needs a struct in memory\nhelp: Use `&` on the original writable struct, or use `stack({a})` to change a copy.\nplaceholder: stack({a})",
+      c.s.tree.text_of(c.s.first(node)),
+      "",
+    )
+  } else if due.form == .reference {
+    c.s.tell(
+      .T026,
+      node,
+      "A reference needs a struct in memory\nhelp: Use `&` on a writable `{a}` field or array element.\nplaceholder: &field",
+      Typing.told(&c.s, due.of),
+      "",
+    )
+  } else {
+    c.s.tell(
+      .T026,
+      node,
+      "A reference needs a struct in memory\nhelp: Use `&` on a writable struct field or array element.\nplaceholder: {a}",
+      c.s.tree.text_of(c.s.first(node)),
+      "",
+    )
+  }
   return c.broken()
 }
 

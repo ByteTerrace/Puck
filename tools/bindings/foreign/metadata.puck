@@ -1,7 +1,7 @@
 /// Reads Microsoft's win32metadata (https://github.com/microsoft/win32metadata), one or more `.winmd` files that refer
 /// to each other, as x64 sees them. Such a file is a program without code whose tables ECMA-335 describes in part II,
-/// chapters 22 to 25.
-module Metadata
+/// chapters 22 to 25. The module is raw because Program is.
+raw module Metadata
 import Lists
 import Models
 import Ours

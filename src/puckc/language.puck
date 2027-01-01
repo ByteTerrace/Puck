@@ -3,8 +3,9 @@
 /// own.
 ///
 /// A thread of its own reads the messages and puts them into a [Letters.Box], and the thread that answers them never
-/// checks: [OpenTexts] does that on another one, so whatever comes during a check is answered at once.
-module Language
+/// checks: [OpenTexts] does that on another one, so whatever comes during a check is answered at once. The module is
+/// raw because the threads share the box by its address.
+raw module Language
 import Checkouts
 import CommandLine
 import CommandLines
@@ -46,11 +47,11 @@ export positional fn language(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u
   if not d.open(&m) { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
   if let out = CommandLines.value(&typed, CommandLine.opt_out) { d.out = m.whole(out) }
   let office = stack(Errands.Office)
-  unsafe { d.office = u64(address(office)) }
+  d.office = u64(address(office))
   let ear = stack(Ear)
-  unsafe { ear.box = address(d.box) }
+  ear.box = address(d.box)
   ear.closing = Letters.draft(&d.box, .closed, 0)
-  if unsafe { ear.closing == 0 or not Os.thread(start = address(listen), given = address(ear), stack = 1 << 20) } {
+  if ear.closing == 0 or not Os.thread(start = address(listen), given = address(ear), stack = 1 << 20) {
     return Checkouts.refuse(first = "the system gives no memory or no thread for the input", second = "", third = "")
   }
   let code = serve(&d)
@@ -125,7 +126,7 @@ positional fn take_in(box: &Letters.Box, s: &Source) -> bool {
     Shell.warn("puckc: no memory for a message of the editor\n")
     return false
   }
-  let to = unsafe { Letters.read(at)[0].body }
+  let to = Letters.read(at)[0].body
   var done = min(sat(s.count - s.start), length(to))
   Views.copy(to = to[0..done], from = s.bytes[s.start..sat(s.start + done)]) else { done = 0 }
   s.start = min(sat(s.start + done), s.count)
@@ -134,21 +135,21 @@ positional fn take_in(box: &Letters.Box, s: &Source) -> bool {
     let got = Os.read(file = s.file, to = &to[done..]) else 0
     if got == 0 {
       Shell.warn("puckc: the input ends inside a message\n")
-      unsafe { Letters.drop(at) }
+      Letters.drop(at)
       return false
     }
     done = min(sat(done + got), length(to))
   }
-  unsafe { Letters.put(&box, at) }
+  Letters.put(&box, at)
   return true
 }
 
-unsafe fn listen(given: ptr) -> u32 {
+fn listen(given: ptr) -> u32 {
   let ear = &view_from_pointer(&[Ear], given, 1)[0]
   let box = &view_from_pointer(&[Letters.Box], ear.box, 1)[0]
   let s = stack(Source(file = Os.input(), bytes = stack([u8; read_room])))
   while true unbounded { if not take_in(&box, &s) { break } }
-  unsafe { Letters.put(&box, ear.closing) }
+  Letters.put(&box, ear.closing)
   return 0
 }
 
@@ -168,9 +169,10 @@ positional fn serve(d: &OpenTexts.Desk) -> u32 {
       continue
     }
     let mark = m.arena.mark()
-    let code = answer(&d, unsafe { Letters.read(at)[0].sort }, unsafe { Letters.read(at)[0].body })
+    let code = answer(&d, Letters.read(at)[0].sort, Letters.read(at)[0].body)
     m.arena.reset(mark)
-    unsafe { Letters.drop(at) }
+    Letters.drop(at)
+    if d.lost_text { return 1 }
     if code != nowhere { return code }
   }
   return 0
@@ -236,13 +238,15 @@ positional fn is_early(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) -> b
   if not own.is_open or not (d.is_unknown(own.program) or d.is_behind()) { return false }
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte_of(&d, &j, at, given), &goal)
+  // A reading can already answer for a known name while the check looks for uses in other files.
+  if goal.is_there and length(d.held(own.program)) != 0 { return false }
   return not goal.is_local
 }
 
 // Has another thread answer the request [method], if it is one that takes long. Returns `false` for all others, and
 // where that thread is not needed.
 positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u8], given: u32?) -> bool {
-  let office = unsafe { &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0] }
+  let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
   let r = &d.shell()[0].room
   if method == "puck/try" {
     let at = document_of(&d, &j, given)
@@ -265,9 +269,9 @@ positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte, &goal)
   if not goal.is_there or Hovers.is_part(&goal) or Hovers.is_quick(&d, &goal, name) { return false }
-  let place = Texts.position(unsafe { OpenTexts.text_at(own.file) }, Goals.name_start(&d, at, byte))
+  let place = Texts.position(OpenTexts.text_at(own.file), Goals.name_start(&d, at, byte))
   let asked = r.joined([":", r.decimal(place.line), ":", r.decimal(place.column)])
-  let is_seen = not goal.is_local and unsafe { OpenTexts.file_at(goal.file)[0].tree.is_exported(goal.node) }
+  let is_seen = not goal.is_local and OpenTexts.file_at(goal.file)[0].tree.is_exported(goal.node)
   let is_wide = d.home != ""
       and (is_seen or goal.member != "" or goal.name == "")
       and Texts.starts_with(text = own.path, front = r.joined([d.home, "/src/"]))
@@ -278,7 +282,7 @@ positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u
 positional fn blocks_at(d: &OpenTexts.Desk, at: u32, line: u32?, j: &JsonTrees.Tree) -> Grammar.Span {
   let own = &d.document(at)[0] else { return Grammar.Span(0, 0) }
   if line == none { return Grammar.Span(0, 0) }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   let byte = Replies.byte_at(tree.tokens.source, number(&j, line), 0)
   let item = Goals.item_at(&tree, byte)
   return if item == 0 then Grammar.Span(0, 0) else tree.span(item)
@@ -313,7 +317,7 @@ positional fn request(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], give
   if method == "textDocument/codeAction" {
     let range: u32? = j.member(given, "range")
     let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
-    let text = unsafe { OpenTexts.text_at(own.file) }
+    let text = OpenTexts.text_at(own.file)
     let kind = j.text(j.first_of(j.at(given, ["context", "only"]))) else ""
     return Fixes.actions(
       &d,
@@ -349,7 +353,7 @@ fn traces(value: [u8]) -> bool { return value == "messages" or value == "verbose
 // The byte of the document [at] where the author asks.
 positional fn byte_of(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, given: u32?) -> u32 {
   let own = &d.document(at)[0] else { return 0 }
-  return place(&j, unsafe { OpenTexts.text_at(own.file) }, j.member(given, "position"))
+  return place(&j, OpenTexts.text_at(own.file), j.member(given, "position"))
 }
 
 positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) {
@@ -417,10 +421,10 @@ positional fn refuse_parked(d: &OpenTexts.Desk) {
     let at = Letters.take(&d.parked)
     if at == 0 { break }
     let j = stack(JsonTrees.Tree)
-    if read(&j, unsafe { Letters.read(at)[0].body }, &r) {
+    if read(&j, Letters.read(at)[0].body, &r) {
       answer_error(&d, j.written(j.member(0, "id")), "{\"code\":-32801,\"message\":\"The text changed meanwhile.\"}")
     }
-    unsafe { Letters.drop(at) }
+    Letters.drop(at)
   }
 }
 
@@ -434,12 +438,14 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
     var path = FileNames.path_of(uri, &d.shell()[0].room)
     // A text that no file has yet is a program by itself.
     if path == "" { path = r.joined([m.here, "/", "untitled.puck"]) }
-    let _ = d.open_document(uri, path, version, j.text(j.at(given, ["textDocument", "text"])) else "")
+    if d.open_document(uri, path, version, j.text(j.at(given, ["textDocument", "text"])) else "") == nowhere {
+      d.unread()
+    }
   } else if method == "textDocument/didChange" {
     changed(&d, &j, d.find(uri), version, j.member(given, "contentChanges"))
   } else if method == "textDocument/didSave" {
     if d.tries_saved {
-      let office = unsafe { &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0] }
+      let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
       let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), "", "", false)
     }
   } else if method == "$/setTrace" {
@@ -452,7 +458,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
     while one != none bound greatest(u32) {
       let path = FileNames.path_of(j.text(j.member(one, "uri")) else "", &d.shell()[0].room)
       // What an editor has open counts, whatever the disk says.
-      let is_known = d.newest(path) != 0 and unsafe { OpenTexts.text_at(d.newest(path)) } == (m.read(path) else "")
+      let is_known = d.newest(path) != 0 and OpenTexts.text_at(d.newest(path)) == (m.read(path) else "")
       if path != "" and d.find_path(path) == nowhere and not is_known {
         d.forget_text(path)
         d.stale(path)
@@ -466,7 +472,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
 positional fn changed(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, version: [u8], all: u32?) {
   let own = &d.document(at)[0] else { return }
   let r = &d.shell()[0].room
-  var text = unsafe { OpenTexts.text_at(own.file) }
+  var text = OpenTexts.text_at(own.file)
   var one: u32? = j.first_of(all)
   while one != none bound greatest(u32) {
     let now = j.text(j.member(one, "text")) else ""
@@ -482,7 +488,7 @@ positional fn changed(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, version: 
     }
     one = j.next(all, one)
   }
-  if not d.change(at, version, text) { Shell.warn("puckc: the system gives no memory for this text\n") }
+  if not d.change(at, version, text) { d.unread() }
 }
 
 // The byte of [text] at the place [at].

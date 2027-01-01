@@ -9,7 +9,7 @@ export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
   return Kinds.grow(s = &p) & Kinds.sizes[1]
 }
-module Kinds
+raw module Kinds
 export struct Shape { side: u32 }
 export flags Use: u32 { read = 1 write = 2 }
 export const sizes: [u32; 2] = [3, 7]

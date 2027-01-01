@@ -1,7 +1,9 @@
 /// Which scene the frame thread draws, and which frame program the swapchain thread makes for the next one. Data is
 /// written before the word that hands it over (`spec/pir.md` §3.4). In a page the threads take turns, and there it is
-/// as good.
-module Scenes
+/// as good. The module is raw because of the region and those words.
+raw module Scenes
+import FramePrograms
+import Plans
 
 /// What stands in [Scene.drawing] before the first program.
 export const none: u32 = greatest(u32)
@@ -23,6 +25,7 @@ export struct Scene {
   digest: [u8; 32]     /// Of the frame program that is asked for,
   schema: [u8; 32]     /// of what the world shows,
   present: u32         /// and how many bytes that has.
+  kept: u32         /// The bytes that a program keeps across frames.
   // What the swapchain thread answers, before it writes [ready] or [refused].
   ready: u64
   ready_slot: u32
@@ -41,7 +44,7 @@ export struct Scene {
 /// Has [s] draw nothing yet.
 export fn begin(s: &Scene) {
   s.drawing = none
-  unsafe { atomic_exchange(u32, address(s.spare_free), 1) }
+  atomic_exchange(u32, address(s.spare_free), 1)
 }
 
 // ---- The swapchain thread
@@ -49,7 +52,7 @@ export fn begin(s: &Scene) {
 /// The scene whose program is to be made now, or 0.
 export fn wanted(s: &Scene) -> u64 {
   // What the frame thread wrote before it asked is seen behind this.
-  let want = unsafe { load_acquire(u64, address(s.asked)) }
+  let want = load_acquire(u64, address(s.asked))
   return if want == s.ready or want == s.refused or s.spare_free != 1 then 0 else want
 }
 
@@ -58,21 +61,21 @@ export fn is_empty(s: &Scene) -> bool { return s.digest == stack([u8; 32]) }
 
 /// Takes the spare place for the next program, and returns which one that is.
 export fn take_spare(s: &Scene) -> u32 in 0..2 {
-  unsafe { atomic_exchange(u32, address(s.spare_free), 0) }
+  atomic_exchange(u32, address(s.spare_free), 0)
   return if s.drawing == 0 then 1 else 0
 }
 
 /// Says that the program of the scene [want] lies in the place [into].
 export fn give(s: &Scene, want: u64, into: u32) {
   s.schemas[into & 1] = s.schema
-  unsafe { atomic_exchange(u32, address(s.ready_slot), into) }
-  unsafe { atomic_exchange(u64, address(s.ready), want) }
+  atomic_exchange(u32, address(s.ready_slot), into)
+  atomic_exchange(u64, address(s.ready), want)
 }
 
 /// Says that the scene [want] has no program that can be drawn. The spare place is free then.
 export fn refuse(s: &Scene, want: u64) {
-  unsafe { atomic_exchange(u64, address(s.refused), want) }
-  unsafe { atomic_exchange(u32, address(s.spare_free), 1) }
+  atomic_exchange(u64, address(s.refused), want)
+  atomic_exchange(u32, address(s.spare_free), 1)
 }
 
 // ---- The frame thread
@@ -84,20 +87,78 @@ export flags Did: u32 {
   switched = 2         /// The frames from now on are of another program.
 }
 
+/// Checks the pass offsets in their two parts. The frame reader checks the program before we read any pass.
+export fn check(
+  program: ptr,
+  count: u64,
+  kept: u32,
+  target: FramePrograms.Target,
+  fields: u32,
+  to: &FramePrograms.Needs,
+) -> FramePrograms.Fault {
+  let fault = FramePrograms.check(program = program, length = count, target = target, fields = greatest(u32), to = &to)
+  if fault != .none { return fault }
+  for i in 0..FramePrograms.Program(program).passes {
+    let at = FramePrograms.Pass(FramePrograms.pass_at(program = program, i = i)).shown
+    if not fits(at = at, fields = fields, kept = kept) { return .not_a_program }
+  }
+  return .none
+}
+
+fn fits(at: u32, fields: u32, kept: u32) -> bool {
+  if at == FramePrograms.nothing { return true }
+  if at % 4 != 0 { return false }
+  return if at & Plans.once_bit == 0 then at < fields else (at ^ Plans.once_bit) < kept
+}
+
+example {
+  fits(at = Plans.once_bit, fields = 0, kept = 4)
+  not fits(at = Plans.once_bit | 16, fields = 32, kept = 16)
+  not fits(at = 16, fields = 16, kept = 32)
+  not fits(at = 1, fields = 16, kept = 32)
+  fits(at = FramePrograms.nothing, fields = 0, kept = 0)
+}
+
+/// The words a pass sees. Both ticks of a fixed block begin in the same place, outside the changing halves.
+export fn words(shown: u32, now: u64, half: u64, fixed: u64) -> u32x2 {
+  if shown == FramePrograms.nothing { return (0, 0) }
+  if shown & Plans.once_bit != 0 {
+    let word: u32 = wrap((fixed + (shown ^ Plans.once_bit)) / 4)
+    return (word, word)
+  }
+  let at = wrap(now + shown)
+  return (wrap(at / 4), wrap(wrap(at - half) / 4))
+}
+
+example {
+  words(shown = Plans.once_bit | 16, now = 80, half = 16, fixed = 128) == (36, 36)
+  words(shown = 16, now = 80, half = 16, fixed = 128) == (24, 20)
+  words(shown = 16, now = 80, half = 0, fixed = 128) == (24, 24)
+}
+
 /// Goes on to the scene [number], which shows [present] bytes as [schema] says in [region] and is drawn by [program].
 /// If its fields are those of the program that is drawn, that one draws it at once. Else it asks for the new one, and
 /// the scene before stays until that is there.
-export unsafe fn follow(s: &Scene, number: u64, region: ptr, schema: [u8; 32], program: [u8; 32], present: u32) -> Did {
+export fn follow(
+  s: &Scene,
+  number: u64,
+  region: ptr,
+  schema: [u8; 32],
+  program: [u8; 32],
+  present: u32,
+  kept: u32,
+) -> Did {
   var did: Did = .none
   // The place and its schema were written before this, and are seen behind it.
   let prepared = load_acquire(u64, address(s.ready))
-  let same = s.drawing != none and s.schemas[s.drawing & 1] == schema
+  let same = s.drawing != none and (if kept == 0 then s.schemas[s.drawing & 1] == schema else s.made_for == number)
   if number != s.asked and not same and (s.asked == prepared or s.asked == s.refused) {
     // A scene can come before any frame showed the program of the last one.
     if s.asked == prepared and prepared != s.made_for { atomic_exchange(u32, address(s.spare_free), 1) }
     s.digest = program
     s.schema = schema
     s.present = present
+    s.kept = kept
     atomic_exchange(u64, address(s.asked), number)
     did = did | .asked
   }
@@ -128,7 +189,7 @@ export fn hold(s: &Scene) -> bool {
   if s.shown < frames_in_flight { return false }
   s.held = s.number
   s.shown = 0
-  unsafe { atomic_exchange(u32, address(s.spare_free), 1) }
+  atomic_exchange(u32, address(s.spare_free), 1)
   return true
 }
 
@@ -155,18 +216,36 @@ example {
   one[0] = 1
   two[0] = 2
   wanted(s = &s) == 0
-  unsafe { follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16) == .asked }
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16, kept = 0) == .asked
   wanted(s = &s) == 1 and s.drawing == none and not is_empty(s = &s)
   let first = take_spare(s = &s)
   give(s = &s, want = 1, into = first)
   wanted(s = &s) == 0
-  unsafe { follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16) == .switched }
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16, kept = 0) == .switched
   s.drawing == first and s.number == 1 and s.held == 0
   not hold(s = &s) and not hold(s = &s) and hold(s = &s) and s.held == 1
-  unsafe { follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16) == .asked }
+  follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16, kept = 0) == .asked
   let second = take_spare(s = &s)
   second != first and s.number == 1
   refuse(s = &s, want = 2)
-  unsafe { follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16) == .none }
-  unsafe { s.number == 0 and s.region == null and s.drawing == first }
+  follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16, kept = 0) == .none
+  s.number == 0 and s.region == null and s.drawing == first
+}
+
+// The same program and schema can now have different pictures. Leave the first program alone.
+example {
+  let s = stack(Scene)
+  begin(s = &s)
+  let one = stack([u8; 32])
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 0, kept = 64) == .asked
+  let first = take_spare(s = &s)
+  give(s = &s, want = 1, into = first)
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 0, kept = 64) == .switched
+  follow(s = &s, number = 2, region = ptr(128), schema = one, program = one, present = 0, kept = 64) == .asked
+  s.number == 1 and s.drawing == first
+  let _ = take_spare(s = &s)
+  refuse(s = &s, want = 2)
+  follow(s = &s, number = 2, region = ptr(128), schema = one, program = one, present = 0, kept = 64) == .none
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 0, kept = 64) == .none
+  s.number == 1 and s.drawing == first and s.region == ptr(64)
 }

@@ -1,5 +1,5 @@
 /// A UEFI application starts no child processes ([Services.Processes]), and says so each time.
-module Processes
+raw module Processes
 import Services
 
 const holds: Services.Processes = Services.Processes(

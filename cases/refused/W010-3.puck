@@ -1,4 +1,4 @@
-module sched
+raw module sched
 module os
 // says W010 placeholder
 node Windows {

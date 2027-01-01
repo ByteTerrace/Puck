@@ -1097,16 +1097,13 @@ positional fn write_property(p: &Program, uses: [Uses]) {
   put_type(&p, &p.sheet)
   p.room.push_all(&to, ", d: u32 in 0..=40) {\n")
   for k in 0..2 {
-    p.room.push_all(
-      &to,
-      if k == 0 then "  let x = unsafe { view_from_pointer(&[" else "  let y = unsafe { view_from_pointer([",
-    )
+    p.room.push_all(&to, if k == 0 then "  let x = view_from_pointer(&[" else "  let y = view_from_pointer([")
     put_type(&p, &p.sheet)
     p.room.push_all(&to, if k == 0 then "], address(a) + (if ends then " else "], address(b) + (if ends then ")
     p.room.push_number(&to, p.longest)
     p.room.push_all(&to, if k == 0 then " - n else 0) * size(" else " - m else 0) * size(")
     put_type(&p, &p.sheet)
-    p.room.push_all(&to, if k == 0 then "), n) }\n" else "), m) }\n")
+    p.room.push_all(&to, if k == 0 then "), n)\n" else "), m)\n")
     p.room.push_all(&to, if k == 0 then "  let one = stack([" else "  let two = stack([")
     put_type(&p, &p.sheet)
     p.room.push_all(&to, "; ")
@@ -1893,8 +1890,13 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let written = p.sheet.used()
   p.sheet = whole
   p.sheet = Lists.List(memory = [])
-  let tests_ends = p.drawn.is_so(50) and not is_long
-  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
+  // Only a raw module may take views by an address, for [write_property]. Other threads may see what one does, so a
+  // compiler leaves much there as it is written: half of the programs are none.
+  let is_raw = p.drawn.is_so(50) and not is_long
+  p.room.push_all(
+    &p.sheet,
+    if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
+  )
   if p.uses_bits { p.room.push_all(&p.sheet, "import Bits\n") }
   if p.uses_sets { p.room.push_all(&p.sheet, "import BitWords\n") }
   if p.uses_lists { p.room.push_all(&p.sheet, "import Lists\n") }
@@ -1928,5 +1930,5 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.room.push_all(&p.sheet, "\n")
   }
   p.room.push_all(&p.sheet, "}\n\n")
-  if tests_ends { write_property(&p, uses[0..count]) }
+  if is_raw { write_property(&p, uses[0..count]) }
 }

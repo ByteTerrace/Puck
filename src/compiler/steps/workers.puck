@@ -6,7 +6,7 @@
 /// A version costs what its function costs. One of a function on a cycle of calls with a tail call costs what the
 /// functions of the cycle cost, since it looks through them for those of its loop (`spec/pir.md` §3.11). The function
 /// with their loop has them all, and each other version of one of them finds them to say where its values go.
-module Workers
+raw module Workers
 import Claiming
 import Core
 import Edited
@@ -154,7 +154,7 @@ export positional fn close(t: &Worker) {
 
 // The text of the symbol [symbol] of the program.
 positional fn program_name(k: &Known, symbol: u32) -> [u8] {
-  let m = unsafe { &view_from_pointer(&[Pir.Module], ptr(k.module), 1)[0] }
+  let m = &view_from_pointer(&[Pir.Module], ptr(k.module), 1)[0]
   return Pir.text(of = &m, symbol = symbol)
 }
 
@@ -534,7 +534,7 @@ positional fn lowers_as(
   }
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
-  Prover.walk(&t.proof, body, f, heads, t.o.types, one.given, &facts)
+  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, one.given, &facts)
   t.w.l.facts = facts
   // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
   for short in facts.fails {
@@ -720,7 +720,7 @@ positional fn puts(t: &Worker, one: Version, name: u32, region: u32, says: Limit
   // One that a system or a driver calls, by its own rules.
   if region == 0 and f.library == 0 { made.inbound = f.convention }
   // A block of one is no function that a header names.
-  if region == 0 { made.discrete = f.marks & (.discrete | .stays) != .none }
+  if region == 0 { made.discrete = f.marks & .discrete != .none }
   // Folding an address into a number must not give a system function to a world.
   if f.effect == .node { made.effect = .node }
   let types = stack(Lists.List(Pir.Type))
@@ -1298,7 +1298,7 @@ positional fn prepares(
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
   if is_proved {
-    Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, one.given, &facts)
+    Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, m.is_raw, one.given, &facts)
   }
   t.w.l.facts = facts
   for short in facts.fails {

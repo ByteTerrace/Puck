@@ -36,13 +36,14 @@ The digest of a body covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
 name appears in fault messages.
 
-A body containing `unsafe` code or referring to a cell stays in its image.
-A call to such a function can travel with its caller.
+Bodies travel into callers unless the module is raw, implements an interface, has a
+cell or calls code whose body cannot travel. Those of a raw module that exports a function which
+[leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
 [PUCKIFC v25](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
-Flags mark implementation (2), numbers (8), lane parameters
+Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
 (16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
 
 A start value is the bits of one number: a byte that says which of its four words of 64 bits are not 0, and these words,
@@ -120,7 +121,7 @@ a part of the world all the same: the state holds how far it is, and a state fro
   composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
   `write_json` of the types and to all functions of `Json` and `JsonSupplies`, which the language calls.
-- A constant counts with all that its code names, also in a module that
+- A constant counts with all that its code names, also in a `raw` module that
   [only the compiler runs](lang.md#what-makes-a-constant). An edit there makes another world, whether or not it changes
   the value.
 - A constant from a [file](lang.md#data) counts with what the file has.
@@ -403,8 +404,32 @@ Servers continue. A fixed-tick run continues while any world can tick.
 
 ## 6. Present fields
 
-Each field copies `length` bytes from arena offset `from` to present
-offset `to`. Both ranges must fit (`PLN08`).
+The compiler follows state members through indices and projections in ticks,
+scripts and exported state operations. A store or a possible escape keeps
+the member in both halves of each slot, even for a single later write. If
+the compiler cannot identify the member, it keeps all possible targets there.
+Initialization in `begin` and migration precede first publication. A field
+proved fixed thereafter is uploaded from that generation's state once, after
+publication and before its first draw. Both ticks then use those same words.
+A replacement gets its own upload even when the schema matches.
+
+Each positive `length` copies that many bytes from arena offset `from`.
+Bit 31 of `to` selects the fixed block. The other bits give the byte offset
+within that block or, with the bit clear, within each changing half of size
+`P`. Both ranges must fit and destinations cannot overlap (`PLN08`). Fixed
+destinations start on a word boundary. The last ends the block, rounded up
+to a word. A pass with only fixed fields tags its base the same way.
+
+Readers of the same arena field share its fixed copy. A mixed instance
+starts each changing half with one address word per fixed field. An
+instance showing only fixed fields reads them directly unless it needs
+several fields including another instance's. In that case the addresses
+also live in the fixed block and the pass starts there.
+
+A row of length zero writes one such word at `to`. Both offsets are word
+aligned and `from` names the field in the fixed block. This block begins
+after the first two halves on the card, so the word holds
+`(2 × roundUp(P, 8) + from) / 4`.
 
 ## 7. Migration programs
 

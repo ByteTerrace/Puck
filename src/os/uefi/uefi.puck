@@ -2,7 +2,7 @@
 /// buffer of the Graphics Output Protocol, which the card that draws on the processors writes. Keyboards, mice and
 /// gamepads of USB are read by [UefiUsb], and what is typed at a keyboard that is none of those comes from the console
 /// of the firmware (`spec/uefi.md` §3.6). It has no sound.
-module Uefi implements Os
+raw module Uefi implements Os
 import Devices
 import GamepadSources
 import InputRequests
@@ -11,28 +11,26 @@ import Texts
 import UefiUsb
 import UsLayout
 
-unsafe {
-  foreign c {
-    // `EFI_GRAPHICS_OUTPUT_PROTOCOL.Blt` (UEFI §12.9.2.3).
-    fn blt(
-      display: ptr,
-      pixels: ptr,
-      operation: u32,
-      from_x: u64,
-      from_y: u64,
-      x: u64,
-      y: u64,
-      width: u64,
-      height: u64,
-      delta: u64,
-    ) -> u64
-    // `LocateProtocol` of the boot services (UEFI §7.3.16).
-    fn locate_protocol(protocol: ptr, registration: ptr, interface: ptr) -> u64
-    // `HandleProtocol` of the boot services (UEFI §7.3.7).
-    fn handle_protocol(handle: ptr, protocol: ptr, interface: ptr) -> u64
-    // `ReadKeyStroke` and `ReadKeyStrokeEx` of the console (UEFI §12.3.3, §12.2.3).
-    fn read_key_stroke(console: ptr, key: ptr) -> u64
-  }
+foreign c {
+  // `EFI_GRAPHICS_OUTPUT_PROTOCOL.Blt` (UEFI §12.9.2.3).
+  fn blt(
+    display: ptr,
+    pixels: ptr,
+    operation: u32,
+    from_x: u64,
+    from_y: u64,
+    x: u64,
+    y: u64,
+    width: u64,
+    height: u64,
+    delta: u64,
+  ) -> u64
+  // `LocateProtocol` of the boot services (UEFI §7.3.16).
+  fn locate_protocol(protocol: ptr, registration: ptr, interface: ptr) -> u64
+  // `HandleProtocol` of the boot services (UEFI §7.3.7).
+  fn handle_protocol(handle: ptr, protocol: ptr, interface: ptr) -> u64
+  // `ReadKeyStroke` and `ReadKeyStrokeEx` of the console (UEFI §12.3.3, §12.2.3).
+  fn read_key_stroke(console: ptr, key: ptr) -> u64
 }
 
 // `EFI_GRAPHICS_OUTPUT_PROTOCOL` (UEFI §12.9).
@@ -105,9 +103,9 @@ struct Block {
   is_pointing: bool      // and whether that was told, which the first thing that a mouse does has it be.
 }
 
-export unsafe fn vulkan(host: Host) -> ptr { return null }
+export fn vulkan(host: Host) -> ptr { return null }
 
-export unsafe fn surface_extension() -> ptr { return "" }
+export fn surface_extension() -> ptr { return "" }
 
 export fn headless() -> bool { return false }
 
@@ -127,7 +125,7 @@ example {
 
 // The frame thread takes its turn on the boot processor after every band has been drawn. A zero stride says
 // the source has exactly the width of the rectangle. Operation 2 is EfiBltBufferToVideo.
-unsafe fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
+fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
   return blt(
     at = load(ptr, display + 16),
     display = display,
@@ -146,7 +144,7 @@ unsafe fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
 /// Takes the mode that the firmware has set: the size that is asked for is not the screen's to give. Returns 0 on
 /// success, [Refusals.Why.no_display] where the firmware has no Graphics Output Protocol, or [Refusals.Why.no_window]
 /// where it can neither take a picture nor give us screen memory. From here on the launcher keeps text off the screen.
-export unsafe fn open(
+export fn open(
   host: Host,
   window: &[u8; 65536],
   width: u32,
@@ -215,9 +213,9 @@ export unsafe fn open(
   return 0
 }
 
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let before = Devices.Ring(ring).written
   let now = host.now_ns()
@@ -304,15 +302,13 @@ positional fn type(w: &Block, place: u32) -> bool {
     with_shift = with_shift != (w.capitals and UsLayout.is_letter(place = place)),
   )
   if scalar == 0 { return false }
-  let _ = unsafe { Devices.put_scalar(ring = &Devices.Ring(w.ring), kind = .text, scalar = scalar, time = w.time) }
+  let _ = Devices.put_scalar(ring = &Devices.Ring(w.ring), kind = .text, scalar = scalar, time = w.time)
   return true
 }
 
 // Appends one event of the keyboard, the mouse or the screen to the ring; returns false when the ring is full.
 fn put(w: &Block, kind: Devices.Kind, code: u16, value: i32) -> bool {
-  return unsafe {
-    Devices.put(ring = &Devices.Ring(w.ring), kind = kind, code = code, device = 0, value = value, time = w.time)
-  }
+  return Devices.put(ring = &Devices.Ring(w.ring), kind = kind, code = code, device = 0, value = value, time = w.time)
 }
 
 // Tells the size of the picture, and what each key writes: the layout is that of the US, since the firmware has the
@@ -341,7 +337,7 @@ positional fn key(w: &Block, place: u32, down: bool) -> bool {
 
 // Finds the protocol that tells what is typed at the console: the one that also says which keys are held, on the
 // handle of the console, or the older one of the system table.
-positional unsafe fn open_console(table: ptr, boot: ptr, w: &Block) {
+positional fn open_console(table: ptr, boot: ptr, w: &Block) {
   let found = stack(8)
   let handle = load(ptr, table + console_in_handle_at)
   let status = if handle == null then 1
@@ -363,9 +359,11 @@ fn hear_console(w: &Block) {
   for turn in 0..16 {
     stroke[1] = 0
     stroke[2] = 0
-    let status = unsafe {
-      read_key_stroke(at = load(ptr, w.console + read_key_stroke_at), console = w.console, key = address(stroke))
-    }
+    let status = read_key_stroke(
+      at = load(ptr, w.console + read_key_stroke_at),
+      console = w.console,
+      key = address(stroke),
+    )
     if status != 0 { return }
     let capitals = w.tells_held and stroke[2] & toggle_state_valid != 0 and stroke[2] & caps_lock_active != 0
     w.strike(stroke[0] & 0xFFFF, stroke[0] >> 16, if w.tells_held then stroke[1] else 0, capitals)
@@ -405,9 +403,7 @@ positional fn strike(w: &Block, scan: u32, sign: u32, state: u32, capitals: bool
   let struck = w.key(place, true)
   let writes = sign >= ' ' and sign != 0x7F and (sign < 0xD800 or sign > 0xDFFF) and scan == 0
   if writes and held & (held_control | held_alt) == 0 {
-    let _ = unsafe {
-      Devices.put_scalar(ring = &Devices.Ring(w.ring), kind = .text, scalar = sign & 0xFFFF, time = w.time)
-    }
+    let _ = Devices.put_scalar(ring = &Devices.Ring(w.ring), kind = .text, scalar = sign & 0xFFFF, time = w.time)
   }
   if struck { let _ = w.key(place, false) }
   for k in 0u32..8 { if (went >> k) & 1 != 0 { let _ = w.key(held_places[k], false) } }
@@ -415,31 +411,31 @@ positional fn strike(w: &Block, scan: u32, sign: u32, state: u32, capitals: bool
 
 // Nothing here says that something happened, so it is asked again after some milliseconds.
 export fn wait_events(host: Host, window: &[u8; 65536]) {
-  let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000) }
+  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
 
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
 export fn client_size(window: [u8; 65536]) -> u32x2 {
-  let w = unsafe { &Block(address(window)) }
+  let w = &Block(address(window))
   return (u32(min(w.width, greatest(u32))), u32(min(w.height, greatest(u32))))
 }
 
 /// Gives the screen back to the firmware's text.
 export fn close(host: Host, window: &[u8; 65536]) {
-  unsafe { UefiUsb.close(s = &UefiUsb.State(address(window) + usb_at)) }
+  UefiUsb.close(s = &UefiUsb.State(address(window) + usb_at))
   let shows = host.sym(library = "uefi", symbol = "WindowOpen")
-  if unsafe { shows != null } { unsafe { store(u32, shows, 0) } }
+  if shows != null { store(u32, shows, 0) }
 }
 
 export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool {
-  let w = unsafe { &Block(address(window)) }
+  let w = &Block(address(window))
   to[0] = w.base
   to[1] = w.line
   to[2] = w.width
   to[3] = w.height
   to[4] = w.format
-  unsafe { to[5] = if w.format == without_memory then u64(address(present)) else w.red }
+  to[5] = if w.format == without_memory then u64(address(present)) else w.red
   to[6] = w.green
   to[7] = w.blue
   return w.base != 0
@@ -447,4 +443,4 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
-export unsafe fn sounds(host: Host, ways: ptr) -> bool { return false }
+export fn sounds(host: Host, ways: ptr) -> bool { return false }

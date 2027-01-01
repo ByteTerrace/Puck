@@ -1,5 +1,5 @@
 // Where a struct has its supply opened by one function, the others know over what it is.
-module Opened
+raw module Opened
 import Arenas
 import Heaps
 import Lists

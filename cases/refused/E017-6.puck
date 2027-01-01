@@ -1,5 +1,5 @@
 // edits mend it
-module Wrong
+raw module Wrong
 fn f(n: u32) -> u32 depth 9 bound 99 { return if n == 0 then 0 else wrap(1 + g(n = n / 2)) }
 // says E017 placeholder
 fn g(n: u32) -> u32 depth 9 { return wrap(1 + f(n = n)) }

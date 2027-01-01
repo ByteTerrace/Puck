@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Named { view: [u8] name: [u8; 64] }
 fn keep(box: &Named) { box.view = box.name }
 // says E011 placeholder

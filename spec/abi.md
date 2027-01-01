@@ -47,7 +47,7 @@ makes no copy for it. No block address outlives the frame. Signature hashes neve
 ([blocks](../src/compiler/blocks.puck)), and both sides of such a call are always of one image.
 
 Views, references and tick state use implicit pointers. See
-[memory contracts](lang.md#5-node-and-host-code) for source restrictions and
+[raw modules](lang.md#5-node-and-host-code) for source restrictions and
 [mapping](image.md#5-the-two-phase-map-hostmap) for enforcement.
 
 ### Below the stack pointer

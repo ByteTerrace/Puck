@@ -20,7 +20,7 @@
 ///     PUCK_LIVE_MIB         how large the large thing is, or 256
 ///
 /// What is not set is left out, and the run says so.
-module LiveTrials
+raw module LiveTrials
 import Admissions
 import AzureBlobs
 import AzureChains
@@ -562,14 +562,14 @@ positional fn by_file(r: &TrialRuns.Run, j: &Jobs.Job, want: &Credentials.Want) 
   return is_in
 }
 
-unsafe fn hold_code(prompt: ptr) -> u32 { return if EntraDevice.prompt_at(prompt).code != "" then 1 else 0 }
+fn hold_code(prompt: ptr) -> u32 { return if EntraDevice.prompt_at(prompt).code != "" then 1 else 0 }
 
 positional fn code(r: &TrialRuns.Run, j: &Jobs.Job) {
   if not is_set(&r, &j, "PUCK_LIVE_PUBLIC") { return }
   TrialRuns.begin(&r, "a device code that nobody types")
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
-  let options = unsafe { stack(Entra.Options(patience = 14, shows_code = u64(address(hold_code)))) }
+  let options = stack(Entra.Options(patience = 14, shows_code = u64(address(hold_code))))
   let want = stack(Credentials.Want(scope = AzureBlobs.scope))
   let is_in = Entra.device_code(&j, &who, j.variable("PUCK_LIVE_TENANT"), j.variable("PUCK_LIVE_PUBLIC"), &options)
       and Credentials.get(&j, &who, &want, &grant)

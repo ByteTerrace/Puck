@@ -2,7 +2,7 @@
 /// comes, at each of eight places in a buffer, and lengths around those from which on numbers of 8 and 16 bits go that
 /// way. What the loops say is held against the same worked out one number after the other in an order that no lanes
 /// have ([beside]). Some of the numbers end where memory does or begin there, as in `LoopsWhereMemoryEnds`.
-module LoopsWithSeveralBlocks
+raw module LoopsWithSeveralBlocks
 import Views
 
 // ---- What the lanes gather and find
@@ -207,7 +207,7 @@ const most: u32 = 2200
 fn part_of(v: [T], n: u32, ends: bool) -> &[T] where T in u8, u16, u32, u64, i8, i16, i32, i64 where n <= length(v)
     and length(result) == n {
   let from = if ends then sat(length(v) - n) else 0
-  return unsafe { view_from_pointer(&[T], address(v) + from * size(T), n) }
+  return view_from_pointer(&[T], address(v) + from * size(T), n)
 }
 
 // Bytes and numbers of 16 bits go in several blocks only from some more on: [n] of them at an end of [v].
@@ -217,7 +217,7 @@ fn holds_at(
   ends: bool,
   x: T,
 ) -> bool where T in u8, u16, u32, u64, i8, i16, i32, i64 where length(v) >= most {
-  let all = unsafe { view_from_pointer([T], address(v) + length(v) % size(T), length(v) / size(T)) }
+  let all = view_from_pointer([T], address(v) + length(v) % size(T), length(v) / size(T))
   let count = min(n, length(all), most)
   let own = part_of(v = all, n = count, ends = ends)
   let a = stack([T; most])
@@ -374,11 +374,11 @@ fn raise_into(a: [u32], b: &[u32]) { for i in 0..min(length(a), length(b)) { b[i
 property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32, turned: bool) {
   let a = stack([u32; 1400])
   for i: u32 in 0..1400 { a[i] = wrap(seed * (i + 1)) }
-  let p = unsafe { address(a[0]) }
+  let p = address(a[0])
   // Each from a drawn place of a table, so that nobody sees that both lie in one buffer.
-  let places = unsafe { stack([p, p + back * 4, p, p + back * 4]) }
+  let places = stack([p, p + back * 4, p, p + back * 4])
   let which: u32 = if turned then 2 else 0
-  unsafe { raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n)) }
+  raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n))
   all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
 }
 
@@ -406,12 +406,12 @@ fn copies_within(
     let i = if down then n - 1 - k else k
     want[to + i] = want[from + i]
   }
-  let first = unsafe { address(a[0]) + (if up then past else 0) * size(T) }
-  let second = unsafe { address(a[0]) + (if up then 0 else past) * size(T) }
-  let places = unsafe { stack([first, second, first]) }
+  let first = address(a[0]) + (if up then past else 0) * size(T)
+  let second = address(a[0]) + (if up then 0 else past) * size(T)
+  let places = stack([first, second, first])
   let which: u32 = if turned then 1 else 0
-  let x = unsafe { view_from_pointer(&[T], places[which], n) }
-  let y = unsafe { view_from_pointer([T], places[which + 1], n) }
+  let x = view_from_pointer(&[T], places[which], n)
+  let y = view_from_pointer([T], places[which + 1], n)
   if down { for k in 0..n { x[n - 1 - k] = y[n - 1 - k] } } else { Views.copy_items(to = x, from = y) }
   return all(for i in 0..60 { a[i] == want[i] })
 }

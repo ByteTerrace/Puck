@@ -16,7 +16,7 @@
 /// 1 and not 0 to the mark that a pixel is kept. Then it says `WRONG: a pixel that was discarded is kept`.
 ///
 /// It says how large each image is, which is what a world pays for each build.
-module StageTrials takes Arenas, ContentStore, Console, Environment, FramePrograms, Map, Pool, Program, StorePaths, Worldmaking, Bytes, Memory, Pages, DurableFiles, FileAccess, FileErrors, Os, StoreLocks, Services, Startup, Streams, Disk, Floats, Cpu, Team, Terminal, Threads, CodeMaps, Crews, Files, Inspecting, Polishing, SourceDigests, Sourcing, Swaps, Upholding, Versions, Faults, Gates, Boots, Shortages, Derivation, PresentBuffers, Holders, Types, Reserves, Clocks, CodeKeys, Waves, Comments, Spreading, Vetting, Workers, Dividing, Establishing, TickEnvs
+raw module StageTrials takes Arenas, ContentStore, Console, Environment, FramePrograms, Map, Pool, Program, StorePaths, Worldmaking, Bytes, Memory, Pages, DurableFiles, FileAccess, FileErrors, Os, StoreLocks, Services, Startup, Streams, Disk, Floats, Cpu, Team, Terminal, Threads, CodeMaps, Crews, Files, Inspecting, Polishing, SourceDigests, Sourcing, Swaps, Upholding, Versions, Faults, Gates, Boots, Shortages, Derivation, PresentBuffers, Holders, Types, Reserves, Clocks, CodeKeys, Waves, Comments, Spreading, Vetting, Workers, Dividing, Establishing, TickEnvs
 import Arenas
 import ContentStore
 import Console
@@ -36,12 +36,10 @@ import Texts
 import Worldmaking
 
 // The stages, by the addresses that the loader gives for them.
-unsafe {
-  foreign puck {
-    fn run_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
-    fn run_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
-    fn run_kernel(frame: ptr, first: u32, count: u32, out: ptr)
-  }
+foreign puck {
+  fn run_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
+  fn run_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
+  fn run_kernel(frame: ptr, first: u32, count: u32, out: ptr)
 }
 
 // A kernel that calls what rounds and what takes the part above, and a pass with a vector of `shade` steps, a discard
@@ -101,9 +99,9 @@ const kernel_row: u32 = 0
 const vertex_row: u32 = 1
 const pixel_row: u32 = 2
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 27) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 27) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(1) }
@@ -157,19 +155,19 @@ positional fn composed(m: &Program.Program, w: &Worldmaking.Maker, checkout: [u8
 
 // Keeps the images in the store, maps them as the launcher does, and draws.
 positional fn tried(m: &Program.Program, w: &Worldmaking.Maker, store: [u8]) -> bool {
-  unsafe { StorePaths.set_root(at = address(m.room.joined([store, "\0"]))) }
+  StorePaths.set_root(at = address(m.room.joined([store, "\0"])))
   if ContentStore.enter(create = true) == .unlocked { return wrong("the store cannot be joined") }
   for image in w.images.used() {
     let name = image.digest[0..32] else { return wrong("an image has no digest") }
     if ContentStore.put(name = name, bytes = image.bytes) != .good { return wrong("an image cannot be kept") }
   }
   let program = w.made.staged
-  let at = unsafe { address(program) }
-  if unsafe { FramePrograms.stage_of(program = at, i = 2) != 3 or w.lowered.count != 3 } {
+  let at = address(program)
+  if FramePrograms.stage_of(program = at, i = 2) != 3 or w.lowered.count != 3 {
     return wrong("the program has not the three stages of the world")
   }
-  let rows = unsafe { FramePrograms.rows_at(program = at) }
-  let count = unsafe { load(u32, at + (rows - 4)) }
+  let rows = FramePrograms.rows_at(program = at)
+  let count = load(u32, at + (rows - 4))
   let bytes = program[rows..] else { return wrong("the program is cut") }
   let plan = stack(Plan.Plan)
   if not Plan.of_stages(program = program, count = count, rows = bytes, plan = &plan) {
@@ -177,26 +175,26 @@ positional fn tried(m: &Program.Program, w: &Worldmaking.Maker, store: [u8]) -> 
   }
   if not Pool.init(bytes = 1 << 24) { return wrong("there is no room for code") }
   let handle = stack([u64; 1])
-  if unsafe { Map.map(plan = &plan, out = address(handle)) != .none } { return wrong("the images are not mapped") }
-  let mapping = unsafe { ptr(handle[0]) }
+  if Map.map(plan = &plan, out = address(handle)) != .none { return wrong("the images are not mapped") }
+  let mapping = ptr(handle[0])
   let stages = stack([ptr; 3])
   for row in 0u32..3 {
-    unsafe { stages[row] = Map.export_address(mapping = mapping, code = row, ordinal = 0) }
-    if unsafe { stages[row] == null } { return wrong("an image of a stage exports no function") }
+    stages[row] = Map.export_address(mapping = mapping, code = row, ordinal = 0)
+    if stages[row] == null { return wrong("an image of a stage exports no function") }
   }
   say_sizes(&w, program)
   // The interpreter takes its room from here, anew for each stage.
   let from = stack(Arenas.Arena)
   if not from.open(by = &m.system, first = 1 << 22) { return wrong("the system gives no memory") }
-  return unsafe { drawn(&w, &from, stages[kernel_row], stages[vertex_row], stages[pixel_row]) }
+  return drawn(&w, &from, stages[kernel_row], stages[vertex_row], stages[pixel_row])
 }
 
 // Says how large each image is that a row of [program] names.
 positional fn say_sizes(w: &Worldmaking.Maker, program: [u8]) {
   for nth in 0u32..64 {
-    let at = unsafe { FramePrograms.image_at(program = address(program), length = length(program), nth = nth) }
-    if unsafe { at == null } { return }
-    let digest = unsafe { view_from_pointer([u8], at, 32) }
+    let at = FramePrograms.image_at(program = address(program), length = length(program), nth = nth)
+    if at == null { return }
+    let digest = view_from_pointer([u8], at, 32)
     for image in w.images.used() {
       if image.digest != digest { continue }
       Console.write("an image of a stage: ")
@@ -274,7 +272,7 @@ positional fn same(made: &[u8; memory_bytes], meant: &[u8; memory_bytes]) -> boo
 
 // Draws with the machine code and with the interpreter, one stage after the other, and holds them against each other
 // and against what a few words have to be.
-positional unsafe fn drawn(w: &Worldmaking.Maker, from: &Arenas.Arena, kernel: ptr, vertex: ptr, pixels: ptr) -> bool {
+positional fn drawn(w: &Worldmaking.Maker, from: &Arenas.Arena, kernel: ptr, vertex: ptr, pixels: ptr) -> bool {
   let made = stack([u8; memory_bytes])
   let meant = stack([u8; memory_bytes])
   set_frame(made, u64(address(made)))

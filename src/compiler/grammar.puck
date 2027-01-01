@@ -14,7 +14,7 @@ import Words
 
 /// The kinds of nodes.
 export enum SyntaxKind {
-  File Module Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
+  File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
   Kernel
   World Rate Seat Port Data Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction
@@ -506,13 +506,14 @@ positional fn closed(p: &Parser, back: u32) -> Made {
 
 // ---- what can begin here
 
-positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) }
+positional fn starts_raw(p: &Parser) -> bool { return p.word == "raw" and p.text(wrap(p.at + 1)) == "module" }
+positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) or p.starts_raw() }
 
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if p.kind_at(i) != .Name or not p.begins_line(i) or p.column_of(i) != 0 { return false }
   let word = p.text(i)
   // `id` begins an item only in front of one: it is a name everywhere else, so it is none of [items].
-  if not is_item(word) and word != "id" and not Texts.has_word(tops, word) { return false }
+  if not is_item(word) and word != "raw" and word != "id" and not Texts.has_word(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
   return next == .Name
       or (next == .OpenBrace and Texts.has_word("state begin tick migrate example", word))
@@ -615,6 +616,31 @@ positional fn cuts_step(p: &Parser) -> bool {
   return false
 }
 
+// Whether the statement that begins here is `wrap(..)` or `sat(..)` around an assignment with `=` alone, as in
+// `wrap(s.low = x - 1)`. One name and `=` would be an argument by its name, whose value nothing takes in a statement.
+positional fn cuts_place(p: &Parser) -> bool {
+  if p.next != .OpenParen or not Texts.has_word("wrap sat", p.word) { return false }
+  var level: i32 = 0
+  var assigns = false
+  for i in wrap(p.at + 1)..p.count {
+    let kind = p.kind_at(i)
+    wrap(level += opens(kind))
+    if level == 0 {
+      let next = wrap(i + 1)
+      let after = p.kind_at(next)
+      return assigns and (after == .End or after == .CloseBrace or p.begins_line(next) or p.text(next) == "else")
+    }
+    if kind == .OpenBrace or kind == .CloseBrace or (level == 1 and kind == .Comma) { return false }
+    if level == 1 and kind == .Assign {
+      // A second `=`, or one behind a sign, as in `<<=`, is another mistake.
+      let last = wrap(i - 1)
+      if assigns or precedence(kind = p.kind_at(last), word = p.text(last)) > 0 { return false }
+      assigns = i > wrap(p.at + 2)
+    }
+  }
+  return false
+}
+
 // Whether `++` or `--` stands here with nothing after it that they could be signs of.
 positional fn at_step(p: &Parser) -> bool {
   if (p.kind != .Plus and p.kind != .Minus) or p.next != p.kind or not p.joined(wrap(p.at + 1)) { return false }
@@ -709,6 +735,13 @@ positional fn missing(p: &Parser, say: [u8], what: [u8], insert: [u8]) {
   let sure = Texts.has_word(") ] , : > . ( [ { } = -> ;", insert)
       and not (insert == ")" and p.is_unsure())
       and not (p.word == "else" and Texts.has_word(") ] }", insert))
+  // A bracket that closes further on is not missing: one more here would leave a text that does not parse, as a `)` in
+  // front of the `=` of `wrap(s.low = x)` does. What follows an `else` is only proposed, and judged above.
+  if p.word != "else"
+      and ((insert == ")" and p.is_closed_later(.OpenParen, .CloseParen))
+          or (insert == "]" and p.is_closed_later(.OpenBracket, .CloseBracket))) {
+    return
+  }
   p.book.more(
     p.before,
     p.before,
@@ -725,6 +758,22 @@ positional fn is_unsure(p: &Parser) -> bool {
     let first = wrap(p.at - back)
     wrap(level += opens(p.kind_at(first)))
     if level > 0 { return any(for i in first..p.at where precedence(kind = p.kind_at(i), word = p.text(i)) > 0) }
+  }
+  return false
+}
+
+// Whether the bracket of the kind [open] that stands open here is closed by a [close] further on, before a line that
+// begins no deeper than this statement.
+positional fn is_closed_later(p: &Parser, open: Words.TokenKind, close: Words.TokenKind) -> bool {
+  var level: i32 = 0
+  for i in p.at..p.count {
+    let kind = p.kind_at(i)
+    if kind != close and p.begins_line(i) and p.column_of(i) <= p.column { break }
+    if kind == open { wrap(level += 1) }
+    if kind == close {
+      if level == 0 { return true }
+      wrap(level -= 1)
+    }
   }
   return false
 }
@@ -1327,7 +1376,7 @@ positional fn postfix(p: &Parser) {
     p.match_statement()
     return
   } else {
-    p.wants("a value", "0")
+    if precedence(kind = p.kind, word = p.word) > 0 { p.operator_for_value() } else { p.wants("a value", "0") }
     p.close(from, .Missing)
     return
   }
@@ -1354,6 +1403,28 @@ positional fn postfix(p: &Parser) {
       return
     }
   }
+}
+
+// Reports an operator where a value is read. No edit is written: a value put in front of it would make another
+// expression than was meant, as `a + 0| b` does of `a +| b`. Where the operator is the second half of a sign that other
+// languages have for a sum that is cut, the message names what Puck writes for it.
+positional fn operator_for_value(p: &Parser) {
+  let before = wrap(p.at - 1)
+  let sign = p.kind_at(before)
+  let cuts = p.kind == .Pipe or p.kind == .Percent
+  if cuts and p.joined(p.at) and (sign == .Plus or sign == .Minus or sign == .Star) {
+    p.book.c = if p.next == .Assign and p.joined(wrap(p.at + 1)) then "=" else ""
+    p.report(
+      .S002,
+      p.token(before).start,
+      p.end,
+      "There is no operator `{}`\nhelp: Write `{a}(a {b}{c} b)`.",
+      if p.kind == .Pipe then "sat" else "wrap",
+      p.text(before),
+    )
+    return
+  }
+  p.report(.S001, p.start, p.end, "Expected {a}, found `{}`", "a value", "")
 }
 
 // Whether an argument begins here, also on a new line.
@@ -1776,6 +1847,10 @@ positional fn expression_statement(p: &Parser, from: Mark) {
     p.cut_step(from)
     return
   }
+  if p.cuts_place() {
+    p.cut_around_place(from)
+    return
+  }
   if not p.starts_expr() {
     p.stray_for("a statement")
     return
@@ -2003,10 +2078,42 @@ positional fn at_alternative(p: &Parser) -> bool {
 positional fn alternatives(p: &Parser, from: Mark) {
   while p.at_alternative() bound Views.most {
     if p.closed(0).kind == .Conditional { p.behind_if(from) }
+    let end = p.before
     p.take()
+    let second = p.at
     p.expression()
+    if p.closed(0).kind == .Binary { p.joined_behind_else(from, end, second) }
     p.close(from, .Instead)
   }
+}
+
+// Tells that an operator behind an `else` has `0` or `false` in front of it, as in `x else 0 / b`, where the value
+// since [from] ends at the byte [end] and the tokens from [second] on stand behind the `else`. That reads as if the
+// operator were for either value. Any other value there begins a computation, as in `else 1 << 16`: nobody computes
+// from the one that is written where there is nothing.
+positional fn joined_behind_else(p: &Parser, from: Mark, end: u32, second: u32) {
+  let at = wrap(second + 1)
+  if not p.is_nothing(second) or precedence(kind = p.kind_at(at), word = p.text(at)) == 0 { return }
+  let start = p.token(from.at).start
+  let value = p.token(second).start
+  p.book.c = p.slice(p.token(at).start, p.before)
+  p.tell(
+    .S010,
+    start,
+    p.before,
+    "`{}` can be read in two ways\nhelp: Write `{a} else ({b} {c})` for `{b} {c}` where `{a}` gives none, or `({a} else {b}) {c}` for `{c}` behind either value.",
+    p.slice(start, end),
+    p.text(second),
+  )
+  p.book.more(value, value, "\nfix: (")
+  p.book.more(p.before, p.before, "\nfix: )")
+}
+
+// Whether the token [i] writes nothing: `0`, in any of its forms, or `false`.
+positional fn is_nothing(p: &Parser, i: u32) -> bool {
+  let text = p.text(i)
+  if p.kind_at(i) == .Name { return text == "false" }
+  return p.kind_at(i) == .Number and all(for c in text { c == '0' or c == '.' or c == '_' or c == 'x' or c == 'b' })
 }
 
 // Tells that an `else` follows an `if` that is a value and has its own already: it is for both ways of that, and reads
@@ -2101,6 +2208,29 @@ positional fn cut_step(p: &Parser, from: Mark) {
   p.close(from, .Invoke)
   p.failing()
   p.close(from, .Assign)
+}
+
+// Reports `wrap(place = value)`, which [cuts_place] found here, and writes what it means: the value is cut, and the
+// assignment stands outside.
+positional fn cut_around_place(p: &Parser, from: Mark) {
+  let start = p.start
+  let name = p.word
+  p.take()
+  p.take()
+  let first = p.start
+  p.expression()
+  let place = p.slice(first, p.before)
+  p.need(.Assign)
+  let second = p.start
+  p.given()
+  let value = p.slice(second, p.before)
+  p.need(.CloseParen)
+  p.book.c = place
+  p.book.d = value
+  p.tell(.S002, start, p.before, "An assignment cannot stand inside `{a}`\nhelp: Write `{c} = {a}({d})`.", name, "")
+  p.book.more(start, p.before, "\nfix: {c} = {a}({d})")
+  p.failing()
+  p.close(from, .Error)
 }
 
 // Parses the sign and the value of a compound assignment, and closes the sum, which has the sign and the `=` of its own.
@@ -2996,12 +3126,13 @@ positional fn module_items(p: &Parser) {
 
 positional fn module_block(p: &Parser) {
   let from = p.mark()
+  if p.accept_word("raw") { p.close(from, .Raw) }
   p.take()
   p.name("the module", "Main")
   if p.accept_word("implements") { p.name("the interface", "Os") }
   let takes = p.mark()
   if p.accept_word("takes") {
-    p.names("a module", false, false)
+    p.names("a raw module", false, false)
     p.close(takes, .Takes)
   }
   p.module_items()
@@ -3044,7 +3175,8 @@ positional fn parse_all(p: &Parser) {
   while p.kind != .End bound Views.most {
     p.resume(0)
     if not p.starts_top() and not is_item(p.word) and p.next == .Name and not p.next_fresh {
-      p.mean(Spellings.nearest(p.word, tops), places[in_file].wants)
+      let words: [u8] = if p.text(wrap(p.at + 1)) == "module" then "module interface world node raw" else tops
+      p.mean(Spellings.nearest(p.word, words), places[in_file].wants)
     }
     p.once()
     if p.word == "world" or p.word == "node" {
@@ -3241,7 +3373,7 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; Words.tried]))
   let made = stack(Parsed)
-  let source = "module Shed\nexport positional struct Tool { size: u32 }\nconst most: u32 = 4\nexport state { }\ntick { }\n"
+  let source = "raw module Shed\nexport positional struct Tool { size: u32 }\nconst most: u32 = 4\nexport state { }\ntick { }\n"
   read(source = source, to = &made, from = &arena.source) and made.book.mistakes.count == 0
   let tree = &made.tree
   let module = tree.child(0, .Module)
@@ -3300,13 +3432,14 @@ example {
 }
 
 const all_items: [SyntaxKind] = [
-  .Takes, .Struct, .Where, .Enum, .Id, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World, .Node
+  .Raw, .Takes, .Struct, .Where, .Enum, .Id, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World,
+  .Node
 ]
 const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .BehaviourType, .Bits]
 
 example {
   holds(
-    "module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
     all_items,
   )
   holds(
@@ -3340,6 +3473,10 @@ example {
     93,
   )
   d1("module M\nfn f(a: u32) -> u32 { return a }\nfn g(x: u32) -> u32 { return f(a = f(a = x) }\n", .S001, 86)
+  d1("module M\nfn f(x: u32?) -> u32 {\n  return x else 0 / 2\n}\n", .S010, 41)
+  holds("module M\nfn f(x: u32?, a: u32) -> u32 { x else 1 << a else 8 * a else (0 / a) }\n", [.Instead])
+  d1("module M\nfn f(a: u32) -> u32 {\n  return a +| 1\n}\n", .S002, 42)
+  d1("module M\nfn f(a: u32) {\n  var x = a\n  wrap(x = a - 1)\n}\n", .S002, 38)
   d1("module M\nbench walk() { }\n", .S004, 9)
   d1("module M\nfn f() -> u32 {\n  retrun 1\n}\n", .S004, 27)
   d1("module M\nfn f(a: bool, b: bool) -> bool {\n  return a an b\n}\n", .S004, 53)

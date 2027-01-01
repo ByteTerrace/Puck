@@ -1,0 +1,11 @@
+// One write through a reference, however rare, needs all four frames.
+// puckc compose --out out/own fails "needs 33554432 bytes for `gpu`"
+module Chart
+state { texels: [u32; 1048576] turns: u32 = 0 }
+fn mark(pixels: &[u32; 1048576]) { pixels[0] = 1 }
+tick {
+  wrap(turns += 1)
+  if turns == 100 { mark(pixels = &texels) }
+}
+pass draw_map: compute(1) { kernel(i: element_index) -> u32 { latest(texels[i]) } }
+world minimap { rate 60 Chart() budget { cpu 33 MiB, gpu 4 MiB } }

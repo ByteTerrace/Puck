@@ -33,7 +33,7 @@ const digest_bytes: u64 = Sha256.digest_bytes
 
 /// The flag of an image of a module without the guards (`spec/image.md` §2). Those of a processor are in its row
 /// ([Binaries.Machine]).
-export const flag_node: u32 = 1
+export const flag_raw: u32 = 1
 
 /// The kinds of a slot (`spec/image.md` §2).
 export const of_function: u32 = 1
@@ -48,7 +48,7 @@ export struct Other { library: [u8] symbol: [u8] binding: [u8] ordinal: u32 }
 /// What an image takes from others and shows of itself beside its code.
 export struct Face {
   binding: [u8]                 /// The digest of the interface by which others know its module.
-  needs_node: bool
+  is_raw: bool
   others: [Other]
 }
 
@@ -247,7 +247,7 @@ positional fn encode(
   room.push_all(&out, magic)
   // The image format holds two levels of a processor, 1 and 2, and nothing else in the compiler does.
   let isa: u32 = if Targets.is_above(linked.which) then 2 else 1
-  let flags: u32 = (if face.needs_node then flag_node else 0) | Binaries.machine(target.chip).image
+  let flags: u32 = (if face.is_raw then flag_raw else 0) | Binaries.machine(target.chip).image
   for n in stack([header_bytes, flags, isa, page]) { Supplies.push_bytes(&room, &out, n) }
   room.push_all(&out, face.binding)
   for n in stack([

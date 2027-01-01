@@ -1,32 +1,30 @@
 /// Implements [DatagramSockets] on Windows with a nonblocking IPv4 UDP socket from Winsock (`ws2_32.dll`).
-module WinDatagramSockets implements DatagramSockets
+raw module WinDatagramSockets implements DatagramSockets
 import Datagrams
 import Udp
 
-unsafe {
-  foreign win64 {
-    fn begin_sockets(version: u16, data: ptr) -> i32
-    fn end_sockets() -> i32
-    fn open_socket(family: i32, kind: i32, protocol: i32) -> u64
-    fn close_socket(s: u64) -> i32
-    fn set_mode(s: u64, command: u32, value: ptr) -> i32
-    fn set_option(s: u64, level: i32, name: i32, value: ptr, length: i32) -> i32
-    fn control(
-      s: u64,
-      code: u32,
-      given: ptr,
-      given_length: u32,
-      out: ptr,
-      out_length: u32,
-      written: ptr,
-      overlapped: ptr,
-      routine: ptr,
-    ) -> i32
-    fn bind_socket(s: u64, place: ptr, length: i32) -> i32
-    fn send_datagram(s: u64, bytes: ptr, count: i32, flags: i32, place: ptr, length: i32) -> i32
-    fn receive_datagram(s: u64, bytes: ptr, count: i32, flags: i32, place: ptr, length: ptr) -> i32
-    fn last_error() -> i32
-  }
+foreign win64 {
+  fn begin_sockets(version: u16, data: ptr) -> i32
+  fn end_sockets() -> i32
+  fn open_socket(family: i32, kind: i32, protocol: i32) -> u64
+  fn close_socket(s: u64) -> i32
+  fn set_mode(s: u64, command: u32, value: ptr) -> i32
+  fn set_option(s: u64, level: i32, name: i32, value: ptr, length: i32) -> i32
+  fn control(
+    s: u64,
+    code: u32,
+    given: ptr,
+    given_length: u32,
+    out: ptr,
+    out_length: u32,
+    written: ptr,
+    overlapped: ptr,
+    routine: ptr,
+  ) -> i32
+  fn bind_socket(s: u64, place: ptr, length: i32) -> i32
+  fn send_datagram(s: u64, bytes: ptr, count: i32, flags: i32, place: ptr, length: i32) -> i32
+  fn receive_datagram(s: u64, bytes: ptr, count: i32, flags: i32, place: ptr, length: ptr) -> i32
+  fn last_error() -> i32
 }
 
 // The numbers of Winsock (winsock2.h, ws2def.h, mswsock.h).
@@ -53,9 +51,7 @@ const wsasysnotready = 10091
 const wsanotinitialised = 10093
 const address_bytes = size(Udp.SocketAddress)
 
-positional unsafe fn sockets(host: Host, symbol: ptr) -> ptr {
-  return host.sym(library = "ws2_32.dll", symbol = symbol)
-}
+positional fn sockets(host: Host, symbol: ptr) -> ptr { return host.sym(library = "ws2_32.dll", symbol = symbol) }
 
 // Cache the calls used after the bind. Winsock counts successful starts, so each needs a matching cleanup.
 struct Socket { socket: u64 sendto: ptr recvfrom: ptr last_error: ptr close: ptr cleanup: ptr is_open: bool }
@@ -78,72 +74,66 @@ example { size(Socket) <= 64 }
 /// next read into WSAECONNRESET.
 export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
   close(host = host, socket = &socket)
-  let s = unsafe { &Socket(address(socket)) }
-  let startup = unsafe { sockets(host, "WSAStartup") }
-  let make = unsafe { sockets(host, "socket") }
-  let mode = unsafe { sockets(host, "ioctlsocket") }
-  let option = unsafe { sockets(host, "setsockopt") }
-  let io = unsafe { sockets(host, "WSAIoctl") }
-  let bind = unsafe { sockets(host, "bind") }
-  unsafe { s.sendto = sockets(host, "sendto") }
-  unsafe { s.recvfrom = sockets(host, "recvfrom") }
-  unsafe { s.last_error = sockets(host, "WSAGetLastError") }
-  unsafe { s.close = sockets(host, "closesocket") }
-  unsafe { s.cleanup = sockets(host, "WSACleanup") }
-  let is_there = unsafe {
-    startup != null and make != null and mode != null and option != null and io != null and bind != null
-  }
-  if unsafe {
-    not is_there
-        or s.sendto == null
-        or s.recvfrom == null
-        or s.last_error == null
-        or s.close == null
-        or s.cleanup == null
-  } {
+  let s = &Socket(address(socket))
+  let startup = sockets(host, "WSAStartup")
+  let make = sockets(host, "socket")
+  let mode = sockets(host, "ioctlsocket")
+  let option = sockets(host, "setsockopt")
+  let io = sockets(host, "WSAIoctl")
+  let bind = sockets(host, "bind")
+  s.sendto = sockets(host, "sendto")
+  s.recvfrom = sockets(host, "recvfrom")
+  s.last_error = sockets(host, "WSAGetLastError")
+  s.close = sockets(host, "closesocket")
+  s.cleanup = sockets(host, "WSACleanup")
+  let is_there = startup != null and make != null and mode != null and option != null and io != null and bind != null
+  if not is_there
+      or s.sendto == null
+      or s.recvfrom == null
+      or s.last_error == null
+      or s.close == null
+      or s.cleanup == null {
     return u32(Udp.Failure.unavailable)
   }
-  if unsafe { begin_sockets(at = startup, version = winsock_version, data = stack(wsadata_room)) != 0 } {
+  if begin_sockets(at = startup, version = winsock_version, data = stack(wsadata_room)) != 0 {
     return u32(Udp.Failure.unavailable)
   }
-  let handle = unsafe { open_socket(at = make, family = af_inet, kind = sock_dgram, protocol = ipproto_udp) }
+  let handle = open_socket(at = make, family = af_inet, kind = sock_dgram, protocol = ipproto_udp)
   if handle == greatest(u64) {
-    if unsafe { end_sockets(at = s.cleanup) != 0 } { report(host, "datagrams: WSACleanup failed") }
+    if end_sockets(at = s.cleanup) != 0 { report(host, "datagrams: WSACleanup failed") }
     return u32(Udp.Failure.unavailable)
   }
   let yes = stack([1u32])
   let no = stack([0u32])
   let written = stack([0u32])
   let place = stack(Udp.local(port, loopback))
-  let is_set = unsafe {
-    set_mode(at = mode, s = handle, command = fionbio, value = address(yes)) == 0
-        and set_option(
-          at = option,
-          s = handle,
-          level = sol_socket,
-          name = so_exclusiveaddruse,
-          value = address(yes),
-          length = size(u32),
-        ) == 0
-        and control(
-          at = io,
-          s = handle,
-          code = sio_udp_connreset,
-          given = address(no),
-          given_length = size(u32),
-          out = null,
-          out_length = 0,
-          written = address(written),
-          overlapped = null,
-          routine = null,
-        ) == 0
-  }
-  if unsafe { not is_set or bind_socket(at = bind, s = handle, place = address(place), length = address_bytes) != 0 } {
-    let code = unsafe { last_error(at = s.last_error) }
+  let is_set = set_mode(at = mode, s = handle, command = fionbio, value = address(yes)) == 0
+      and set_option(
+        at = option,
+        s = handle,
+        level = sol_socket,
+        name = so_exclusiveaddruse,
+        value = address(yes),
+        length = size(u32),
+      ) == 0
+      and control(
+        at = io,
+        s = handle,
+        code = sio_udp_connreset,
+        given = address(no),
+        given_length = size(u32),
+        out = null,
+        out_length = 0,
+        written = address(written),
+        overlapped = null,
+        routine = null,
+      ) == 0
+  if not is_set or bind_socket(at = bind, s = handle, place = address(place), length = address_bytes) != 0 {
+    let code = last_error(at = s.last_error)
     // A bind can give WSAEACCES for either an exclusive socket or a system reservation.
     let failure = if is_set and code == wsaeacces then Udp.Failure.taken else failure_of(code)
-    if unsafe { close_socket(at = s.close, s = handle) != 0 } { report(host, "datagrams: closesocket failed") }
-    if unsafe { end_sockets(at = s.cleanup) != 0 } { report(host, "datagrams: WSACleanup failed") }
+    if close_socket(at = s.close, s = handle) != 0 { report(host, "datagrams: closesocket failed") }
+    if end_sockets(at = s.cleanup) != 0 { report(host, "datagrams: WSACleanup failed") }
     return u32(failure)
   }
   s.socket = handle
@@ -152,7 +142,7 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
 }
 
 /// Sends from the bound port, in batch order.
-export unsafe fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let s = &Socket(address(socket))
   if not s.is_open { return u32(Udp.Failure.closed) }
   let datagrams = &Datagrams.Batch(batch)
@@ -173,7 +163,7 @@ export unsafe fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 }
 
 /// WSAEMSGSIZE consumes an oversized datagram. Discard its prefix and keep reading.
-export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let came = &Datagrams.Batch(batch)
   let s = &Socket(address(socket))
   came = Datagrams.Batch()
@@ -206,11 +196,11 @@ export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 
 /// Closes the socket and balances WSAStartup.
 export fn close(host: Host, socket: &[u8; 64]) {
-  let s = unsafe { &Socket(address(socket)) }
+  let s = &Socket(address(socket))
   if not s.is_open { return }
-  if unsafe { close_socket(at = s.close, s = s.socket) != 0 } { report(host, "datagrams: closesocket failed") }
-  if unsafe { end_sockets(at = s.cleanup) != 0 } { report(host, "datagrams: WSACleanup failed") }
+  if close_socket(at = s.close, s = s.socket) != 0 { report(host, "datagrams: closesocket failed") }
+  if end_sockets(at = s.cleanup) != 0 { report(host, "datagrams: WSACleanup failed") }
   s.is_open = false
 }
 
-positional fn report(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
+positional fn report(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }

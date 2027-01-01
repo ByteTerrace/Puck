@@ -1,5 +1,5 @@
 // edits mend it
-module Main
+raw module Main
 const table: [u32; 4] = [1, 2, 3, 4]
 // says A007
 entry(start: ptr) -> u32 {

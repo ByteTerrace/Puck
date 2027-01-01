@@ -1,0 +1,42 @@
+/// The two ends can differ. One index falls by a block until only the low elements remain.
+// puckc check --passes
+// puckc ask FallingAddresses.slide --code --isa baseline prints "sub {..}, 32"
+// puckc ask FallingAddresses.slide --code --isa upper prints "sub {..}, 32"
+// puckc ask FallingAddresses.count_down --code --isa baseline prints "sub {..}, 32"
+// puckc ask FallingAddresses.count_down --code --isa upper prints "sub {..}, 32"
+// puckc ask FallingAddresses.count_down --code --isa baseline lacks "vpshufb"
+module FallingAddresses
+import Views
+
+export fn count_down(row: &[u8; 160], end: u64 in 0..160) {
+  var i = end
+  while i > 0 bound 160 {
+    row[i] = row[i - 1]
+    wrap(i -= 1)
+  }
+}
+
+property(was: [u8; 160], end: u32 in 0..160) {
+  let row = stack([u8; 160])
+  Views.copy_items(to = &row, from = was)
+  count_down(row = &row, end = end)
+  for i in 0..160 { row[i] == (if i > 0 and i <= end then was[i - 1] else was[i]) }
+}
+
+export fn slide(row: &[u8], top: u64, end: u64, first: u64) where top <= length(row)
+    and end <= length(row)
+    and end <= top
+    and first <= end {
+  for i in first..end { row[top - 1 - i] = row[end - 1 - i] }
+}
+
+property(was: [u8; 160], end: u32 in 0..=128, skip: u32 in 0..=7, gap: u32 in 0..=32) {
+  let row = stack([u8; 160])
+  Views.copy_items(to = &row, from = was)
+  let first = min(end, skip)
+  slide(row = &row, top = end + gap, end = end, first = first)
+  for i in 0..160 {
+    let at = if i >= gap and i < gap + end - first then i - gap else i
+    row[i] == was[at]
+  }
+}

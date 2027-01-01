@@ -1,5 +1,5 @@
 /// `puckc format`: writes sources as they should be written.
-module Formats
+raw module Formats
 import Checkouts
 import CommandLine
 import CommandLines
@@ -33,13 +33,13 @@ export positional fn format(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
       let _ = Checkouts.cannot(&m, "read", shown)
       continue
     }
-    let at = unsafe { Files.read(source = text, asked = .text, by = &m.system) }
-    if unsafe { u64(at) == 0 } {
+    let at = Files.read(source = text, asked = .text, by = &m.system)
+    if u64(at) == 0 {
       is_wrong = true
       let _ = Checkouts.refuse(first = "the system gives no memory to read `", second = shown, third = "`")
       continue
     }
-    let file = unsafe { &view_from_pointer(&[Files.File], at, 1)[0] }
+    let file = &view_from_pointer(&[Files.File], at, 1)[0]
     if length(file.mistakes) > 0 {
       is_wrong = true
       let p = stack(Excerpts.Page)

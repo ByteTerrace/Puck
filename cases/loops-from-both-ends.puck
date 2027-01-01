@@ -2,7 +2,7 @@
 /// elements that stay together into a row of their own. Each is held against one turn after the other. The rows lie in
 /// one buffer up to some elements apart, and their addresses come from a drawn place of a table, so that nobody but the
 /// question in front of the loop sees that.
-module LoopsFromBothEnds
+raw module LoopsFromBothEnds
 import Views
 
 const most: u32 = 140
@@ -113,12 +113,12 @@ fn is_same(
   let to = if up != turned then past else 0
   let from = if up != turned then 0 else past
   let want = by_turns(how = how, all = &a, to = to, from = from, n = n, x = x)
-  let first = unsafe { address(b[0]) + (if up then past else 0) * size(T) }
-  let second = unsafe { address(b[0]) + (if up then 0 else past) * size(T) }
-  let places = unsafe { stack([first, second, first]) }
+  let first = address(b[0]) + (if up then past else 0) * size(T)
+  let second = address(b[0]) + (if up then 0 else past) * size(T)
+  let places = stack([first, second, first])
   let which: u32 = if turned then 1 else 0
-  let y = unsafe { view_from_pointer(&[T], places[which], n) }
-  let z = unsafe { view_from_pointer(&[T], places[which + 1], n) }
+  let y = view_from_pointer(&[T], places[which], n)
+  let z = view_from_pointer(&[T], places[which + 1], n)
   let made = match how {
     0 {
       mirror(to = y, a = z)

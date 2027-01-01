@@ -1,6 +1,6 @@
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
-unsafe fn use(p: ptr) { }
-// says E012, T011 "A value of type `Seat` cannot be copied"
+fn use(p: ptr) { }
+// says T011 "A value of type `Seat` cannot be copied"
 fn f(s: &Seat) { use(p = &s) }
 fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

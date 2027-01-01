@@ -1,15 +1,13 @@
 /// Finds other machines by their names for a run: a world can only send datagrams to addresses, since what a name
-/// stands for differs from day to day and is no input.
-module MachineNames
+/// stands for differs from day to day and is no input. The module is raw because the system takes addresses.
+raw module MachineNames
 import Os
 import Shell
 import Texts
 
-unsafe {
-  foreign c {
-    fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
-    fn give_back(first: ptr)
-  }
+foreign c {
+  fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
+  fn give_back(first: ptr)
 }
 
 /// The first IPv4 address of [name], as `a.b.c.d`, or an empty text if there is none.
@@ -17,28 +15,26 @@ export positional fn address_of(m: &Shell.Shell, name: [u8]) -> [u8] {
   // Winsock starts with the first socket of [Os].
   let first = Os.open_socket()
   if first != 0 { Os.close_socket(s = first) }
-  let library: ptr = unsafe { if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
-  let looks = unsafe { Os.symbol(library = library, name = "getaddrinfo") }
-  let gives = unsafe { Os.symbol(library = library, name = "freeaddrinfo") }
-  if unsafe { looks == null or gives == null } { return "" }
-  let wants = unsafe { stack(48) }       // addrinfo: AF_INET and SOCK_DGRAM.
-  unsafe { store(i32, wants + 4, 2) }
-  unsafe { store(i32, wants + 8, 2) }
-  let found = unsafe { stack(8) }
-  if unsafe {
-    look_up(at = looks, name = address(m.room.joined([name, "\0"])), service = null, wants = wants, to = found) != 0
-  } {
+  let library: ptr = if Os.system == "win" then "ws2_32.dll" else "libc.so.6"
+  let looks = Os.symbol(library = library, name = "getaddrinfo")
+  let gives = Os.symbol(library = library, name = "freeaddrinfo")
+  if looks == null or gives == null { return "" }
+  let wants = stack(48)       // addrinfo: AF_INET and SOCK_DGRAM.
+  store(i32, wants + 4, 2)
+  store(i32, wants + 8, 2)
+  let found = stack(8)
+  if look_up(at = looks, name = address(m.room.joined([name, "\0"])), service = null, wants = wants, to = found) != 0 {
     return ""
   }
-  let one = unsafe { load(ptr, found) }
+  let one = load(ptr, found)
   // The two systems have the name and the address in another order. The address itself is behind the family and the port.
-  let own = unsafe { load(ptr, one + (if Os.system == "win" then 32 else 24)) }
+  let own = load(ptr, one + (if Os.system == "win" then 32 else 24))
   let w = stack(Texts.Writer(to = stack([u8; 16])))
   for i in 0..4 {
     if i != 0 { w.write(".") }
-    unsafe { w.write_number(load(u8, own + 4 + i)) }
+    w.write_number(load(u8, own + 4 + i))
   }
-  unsafe { give_back(at = gives, first = one) }
+  give_back(at = gives, first = one)
   return m.room.copy(w.shortened())
 }
 

@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Span { low: u32 = 0 high: u32 = 1 } where low < high
 enum Met { full(Span) never }
 // says R021 placeholder

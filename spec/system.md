@@ -18,7 +18,7 @@ call them (`E002`): what a world needs of outside comes as an [input](input.md).
 This one puts the lines of a file in reverse order. Save it as `out/turned/turned.puck`:
 
 ```
-module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
+raw module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
 import Console
 import Environment
 import FileSystem
@@ -30,7 +30,7 @@ import Texts
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if unsafe { not p.open(start, &why) } { return p.end(1) }
+  if not p.open(start, &why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count != 2 {
     Console.write_error("turned <from> <to>\n")
@@ -60,7 +60,7 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
     puckc link out/turned/turned.puck --platform linux --out-file out/turned/turned
 
 `check` has to be given them: `src/system/*.puck` and one of `src/system/win`, `linux`, `web` and `memory`. The program
-names in `takes` each other module whose `node` functions it reaches, and the names are the same for every system.
+names in `takes` each raw module whose code it runs, and the names are the same for every system.
 
 ## When something fails
 

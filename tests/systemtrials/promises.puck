@@ -1,7 +1,7 @@
 /// What `src/system` promises on every system, tried on the one that this runs on: files and folders below
 /// [Run.folder], two threads, a clock and chance. `SystemTrials` tries what needs another program for it, and
 /// `PageOfSystem` runs these in a page of the web.
-module Promises
+raw module Promises
 import Console
 import Disk
 import Durations
@@ -365,7 +365,7 @@ struct Shared {
 
 struct Writer { shared: ptr letter: u8 }
 
-unsafe fn write_often(given: ptr) -> u32 {
+fn write_often(given: ptr) -> u32 {
   let w = &Writer(given)
   let s = &view_from_pointer(&[Shared], w.shared, 1)[0]
   let text = stack([u8; text_bytes])
@@ -410,16 +410,14 @@ positional fn try_threads(r: &Run) {
   let _ = FileSystem.create_folder(at(&r, "once"), &r.why)
   let _ = write(&r, "shared", "", .visible)
   s.going = 2
-  let writers = unsafe { stack([Writer(shared = address(s), letter = 'a'), Writer(shared = address(s), letter = 'b')]) }
+  let writers = stack([Writer(shared = address(s), letter = 'a'), Writer(shared = address(s), letter = 'b')])
   for k in 0..2 {
-    let code = unsafe {
-      Threads.start(work = address(write_often), given = address(writers) + k * size(Writer), stack = 1 << 20)
-    }
+    let code = Threads.start(work = address(write_often), given = address(writers) + k * size(Writer), stack = 1 << 20)
     if code != 0 { s.failed = 1000 }
   }
   let missed = stack(SystemErrors.Failure)
   let mark = r.program.arena.mark()
-  while unsafe { load_acquire(u32, address(s.going)) != 0 and s.failed < 1000 } unbounded {
+  while load_acquire(u32, address(s.going)) != 0 and s.failed < 1000 unbounded {
     if let text = FileSystem.read(s.shared_path, text_bytes + 1, &r.program.room, &r.why) {
       let first = text[0] else 'a'
       if (length(text) != 0 and length(text) != text_bytes) or any(for c in text { c != first }) { sat(s.torn += 1) }
@@ -441,21 +439,21 @@ positional fn try_threads(r: &Run) {
   for i in 0..length(log) { if log[i] != log[i / 100 * 100] { is_whole = false } }
   hold(&r, "what two append stays together", is_whole)
   // A wait without an end is not over, and one with an end is. Each can come back early.
-  let never = unsafe { Threads.wait(at = address(s.bell), expected = 1, time = greatest(u64)) }
+  let never = Threads.wait(at = address(s.bell), expected = 1, time = greatest(u64))
   let from = Time.timer()
-  while unsafe { Threads.wait(at = address(s.bell), expected = 0, time = 30000000) } bound 1000 { }
+  while Threads.wait(at = address(s.bell), expected = 0, time = 30000000) bound 1000 { }
   hold(&r, "a wait ends in time", never and Time.timer().since(from).whole_milliseconds() >= 20)
   s.going = 1
-  let _ = unsafe { Threads.start(work = address(ring), given = address(s), stack = 1 << 17) }
+  let _ = Threads.start(work = address(ring), given = address(s), stack = 1 << 17)
   var returns: u32 = 0
-  while unsafe { load_acquire(u32, address(s.going)) != 0 } unbounded {
-    let _ = unsafe { Threads.wait(at = address(s.going), expected = 1, time = greatest(u64)) }
+  while load_acquire(u32, address(s.going)) != 0 unbounded {
+    let _ = Threads.wait(at = address(s.going), expected = 1, time = greatest(u64))
     sat(returns += 1)
   }
   hold(&r, "a wait without an end waits", returns < 10)
 }
 
-unsafe fn ring(given: ptr) -> u32 {
+fn ring(given: ptr) -> u32 {
   let s = &view_from_pointer(&[Shared], given, 1)[0]
   Time.pause(Durations.milliseconds(100))
   store_release(u32, address(s.going), 0)

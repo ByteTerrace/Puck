@@ -8,7 +8,13 @@
 /// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`. A
 /// `drip` is answered at once, but one byte at a time. The answer to `wire` is the body of the request, from its status
 /// line on, to see what a client makes of one that no server should give.
-module Stands
+///
+/// Other programs of the machine knock at ports as they like. So every request has to show that it belongs to this run:
+/// its `User-Agent` is the [Stand.mark], which the jobs of the trials are given as their agent. Any other request is
+/// turned down before it is answered, counted, failed or cut. A page cannot say its agent, and what opens a window of
+/// it has an address alone. So stand-ins for a page take what has the words of a browser instead ([open]), which keeps
+/// out a program that knocks, but not a page of another run.
+raw module Stands
 import Base64
 import Durations
 import Http
@@ -79,6 +85,8 @@ export struct Stand {
   folder: [u8]                   /// Where the files lie that a host leaves for its programs.
   origins: &[[u8]]
   secret: [u8; 32]
+  mark: [u8]                     /// What each request of this run has as its agent, drawn when the doors open.
+  is_for_page: bool              /// Whether a browser knocks, which cannot be given the [mark].
   serial: u64
   revoked: u64                   /// Tokens up to this number are turned down with a challenge for claims.
   pendings: Lists.List(Pending)
@@ -109,16 +117,14 @@ struct Visitor { stand: ptr door: Door link: u64 }
 
 /// The stand of [t].
 export positional fn stand_of(t: &Talk) -> &[Stand] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Stand], t.stand, 1) }
+  return view_from_pointer(&[Stand], t.stand, 1)
 }
 
 /// The job of [t], whose memory holds until its answer is out.
-export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 {
-  return unsafe { Jobs.at_address(t.job) }
-}
+export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 { return Jobs.at_address(t.job) }
 
 positional fn base_of(s: &Stand) -> &[Jobs.Base] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Jobs.Base], s.base, 1) }
+  return view_from_pointer(&[Jobs.Base], s.base, 1)
 }
 
 /// Copies [text] to where the stand keeps it.
@@ -127,7 +133,7 @@ export positional fn keep(s: &Stand, text: [u8]) -> [u8] { return base_of(&s)[0]
 /// The memory of the stand, for what its lists hold.
 export positional fn room_of(s: &Stand) -> &[Supplies.Supply] where length(result) == 1 {
   let b = &base_of(&s)[0]
-  return unsafe { view_from_pointer(&[Supplies.Supply], address(b.room), 1) }
+  return view_from_pointer(&[Supplies.Supply], address(b.room), 1)
 }
 
 // ---- What a request has
@@ -357,8 +363,15 @@ export positional fn digest(t: &Talk, bytes: [u8]) -> [u8] {
 // ---- The server
 
 /// Opens the doors, from the port [first] on, or at any ports if that is 0, and has [serve], a `fn(talk: ptr)`, answer.
-/// The files of the hosts go to [folder]. Returns an empty view if a door does not open.
-export positional unsafe fn open(folder: [u8], first: u32 in 0..=65000, serve: ptr, is_loud: bool) -> &[Stand] {
+/// The files of the hosts go to [folder]. With [is_for_page] the requests are those of a browser. Returns an empty view
+/// if a door does not open.
+export positional fn open(
+  folder: [u8],
+  first: u32 in 0..=65000,
+  serve: ptr,
+  is_loud: bool,
+  is_for_page: bool,
+) -> &[Stand] {
   let base = &Jobs.open_base()
   if length(base) == 0 { return [] }
   let b = &base[0]
@@ -370,6 +383,10 @@ export positional unsafe fn open(folder: [u8], first: u32 in 0..=65000, serve: p
   s.base = address(b)
   s.folder = b.room.copy(folder)
   s.is_loud = is_loud
+  s.is_for_page = is_for_page
+  let drawn = stack([u8; 16])
+  if not Surroundings.random(drawn) { return [] }
+  s.mark = b.room.joined(["puck-trials/", b.room.hex(drawn)])
   s.origins = b.room.zeros(doors)
   if length(s.origins) < doors { return [] }
   if not Surroundings.random(&s.secret) { return [] }
@@ -389,7 +406,7 @@ export positional unsafe fn open(folder: [u8], first: u32 in 0..=65000, serve: p
 }
 
 // A visitor in the memory of the stand, as its thread takes it.
-positional unsafe fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) -> ptr {
+positional fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) -> ptr {
   let place: &[u64] = b.room.zeros(size(Visitor) / 8 + 1)
   if length(place) == 0 { return null }
   let one = &view_from_pointer(&[Visitor], address(place), 1)[0]
@@ -399,11 +416,11 @@ positional unsafe fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) ->
   return address(place)
 }
 
-unsafe { cell serving }
+cell serving
 
-unsafe { foreign puck { fn serve(talk: ptr) } }
+foreign puck { fn serve(talk: ptr) }
 
-unsafe fn keep_door(given: ptr) -> u32 {
+fn keep_door(given: ptr) -> u32 {
   let way = &view_from_pointer(&[Visitor], given, 1)[0]
   let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
   while true unbounded {
@@ -420,7 +437,7 @@ unsafe fn keep_door(given: ptr) -> u32 {
   return 0
 }
 
-unsafe fn attend(given: ptr) -> u32 {
+fn attend(given: ptr) -> u32 {
   let way = &view_from_pointer(&[Visitor], given, 1)[0]
   let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
   let b = &base_of(&s)[0]
@@ -438,6 +455,15 @@ positional fn reason_of(status: u32) -> [u8] {
   return if status < 300 then "Fine" else if status < 400 then "Elsewhere" else "Refused"
 }
 
+// Whether [t] is a request of this run. A browser says from which site a request comes, and asks ahead of one to
+// another origin with its own origin.
+positional fn is_of_run(s: &Stand, t: &Talk) -> bool {
+  if not s.is_for_page { return header(&t, "User-Agent") == s.mark }
+  return header(&t, "Sec-Fetch-Site") != "" or (t.method == "OPTIONS" and header(&t, "Origin") != "")
+}
+
+const turned_down: [u8] = "HTTP/1.1 403 Refused\r\nConnection: close\r\nContent-Length: 20\r\n\r\nno mark of this run\n"
+
 // Reads one request and answers it. Returns `false` once the connection is over.
 positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool {
   let head: &[u8] = j.room.zeros(65536)
@@ -453,22 +479,20 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   let text: [u8] = head[0..end]
   let lines = stack(Texts.Cursor(rest = text))
   let first = lines.read_part('\n')
-  let t = unsafe {
-    stack(Talk(
-      stand = address(s),
-      job = address(j),
-      door = door,
-      method = Texts.nth_part(first, ' ', 0),
-      target = Texts.nth_part(first, ' ', 1),
-      path = "",
-      query = "",
-      headers = [],
-      body = "",
-      status = 0,
-      out = Lists.List(memory = []),
-      heads = Lists.List(memory = []),
-    ))
-  }
+  let t = stack(Talk(
+    stand = address(s),
+    job = address(j),
+    door = door,
+    method = Texts.nth_part(first, ' ', 0),
+    target = Texts.nth_part(first, ' ', 1),
+    path = "",
+    query = "",
+    headers = [],
+    body = "",
+    status = 0,
+    out = Lists.List(memory = []),
+    heads = Lists.List(memory = []),
+  ))
   t.path = Texts.nth_part(t.target, '?', 0)
   t.query = t.target[length(t.path) + 1..] else ""
   let headers = stack(Lists.List(Http.Header))
@@ -479,6 +503,12 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
     j.room.push(&headers, Http.Header(name = name, value = Texts.trimmed(line[length(name)..][1..] else "")))
   }
   t.headers = headers.used()
+  // Nothing of a stranger is read further, answered or counted.
+  if not is_of_run(&s, &t) {
+    note(&t, "turned down, since it has no mark of this run")
+    let _ = Surroundings.send(link, turned_down, Surroundings.timer().plus(patience))
+    return false
+  }
   let size = Texts.parse_u64(text = header(&t, "Content-Length")) else 0
   if size > 1 << 28 { return false }
   let body: &[u8] = j.room.zeros(size)
@@ -564,8 +594,8 @@ positional fn respond(s: &Stand, t: &Talk) -> bool {
       let _ = answer(&t, status, "text/plain", "made to fail")
       tally(&t, "failed")
     } else {
-      let f = unsafe { load(ptr, address(serving)) }
-      unsafe { serve(at = f, talk = address(t)) }
+      let f = load(ptr, address(serving))
+      serve(at = f, talk = address(t))
       if t.status == 0 {
         note(&t, "no stand-in knows this address")
         let _ = answer(&t, 404, "text/plain", "no such thing")

@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 // A query runs where a loop does, and no constant asks one.
 // says E002 placeholder

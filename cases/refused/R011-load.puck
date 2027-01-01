@@ -1,4 +1,4 @@
 // edits mend it
-module Main
+raw module Main
 // says R011 placeholder
 fn f(v: [u8; 31]) -> u256 { return load(u256, v) }

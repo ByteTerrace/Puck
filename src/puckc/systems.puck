@@ -1,7 +1,8 @@
 /// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are
 /// its compiler, its host and its node. A page of the web is one of them. And which files each program of the checkout
-/// is made of, those that are no system's too.
-module Systems
+/// is made of, those that are no system's too. The module is raw because [Os] is, which says the system that puckc
+/// itself runs on.
+raw module Systems
 import Lists
 import Os
 import Shell
@@ -274,6 +275,19 @@ export positional fn program_word(which: Program) -> [u8] { return wholes[which]
 export positional fn program_named(word: [u8]) -> Program? {
   for which in programs { if wholes[which].word == word { return which } }
   return none
+}
+
+// What stands between two names of a list, and before its last.
+const between: [u8] = ", "
+const before_last: [u8] = " or "
+
+/// Writes the names of all programs into [to], as a sentence lists them.
+export positional fn list_programs(to: &Texts.Writer) {
+  for i in 0..length(programs) {
+    if i != 0 { to.write(if i == length(programs) - 1 then before_last else between) }
+    let which = programs[i] else { return }
+    to.write(program_word(which))
+  }
 }
 
 /// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with

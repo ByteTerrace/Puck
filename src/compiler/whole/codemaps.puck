@@ -3,7 +3,7 @@
 ///
 /// The code has to be made of steps that say where they come from ([Edited.place_of]). So nobody makes it for a run,
 /// and what was met there is made once more behind it. It comes out the same.
-module CodeMaps
+raw module CodeMaps
 import Arm64Instructions
 import Arm64Listing
 import Columns
@@ -113,7 +113,7 @@ export positional fn answer(a: &Asked, map: Map, p: &Sourcing.Program, name: [u8
   }
   let one = &questions[q] else { return }
   one.is_answered = true
-  let room = unsafe { &view_from_pointer(&[Supplies.Supply], a.room, 1)[0] }
+  let room = &view_from_pointer(&[Supplies.Supply], a.room, 1)[0]
   for placed in map.functions {
     let past = sat(placed.offset + placed.bytes)
     let from = Views.partition_point(items = one.offsets, before = (it) { it < placed.offset })

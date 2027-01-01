@@ -4,7 +4,8 @@
 /// driver, has the firmware ask the device for its reports again and again, and gives it back at the end. It holds an
 /// interface as a driver of the firmware does (UEFI §11.1), so that the firmware can take one away whose device is
 /// unplugged.
-module UefiUsb
+// Raw: calls the firmware and reads what it fills.
+raw module UefiUsb
 import BootReports
 import Bytes
 import Descriptors
@@ -18,39 +19,37 @@ import InputRequests
 import Texts
 import Timers
 
-unsafe {
-  foreign c {
-    // Of the boot services: `LocateHandleBuffer`, `FreePool`, `OpenProtocol`, `CloseProtocol` and `ConnectController`
-    // (UEFI §7.3.15, §7.2.5, §7.3.9, §7.3.10, §7.3.12).
-    fn locate_handle_buffer(search: u64, protocol: ptr, key: ptr, count: ptr, buffer: ptr) -> u64
-    fn free_pool(buffer: ptr) -> u64
-    fn open_protocol(handle: ptr, protocol: ptr, interface: ptr, agent: ptr, controller: ptr, attributes: u32) -> u64
-    fn close_protocol(handle: ptr, protocol: ptr, agent: ptr, controller: ptr) -> u64
-    fn connect_controller(controller: ptr, driver: ptr, remaining: ptr, recursive: u8) -> u64
-    // `InstallProtocolInterface` and `UninstallProtocolInterface` (UEFI §7.3.2, §7.3.3).
-    fn install_protocol_interface(handle: ptr, protocol: ptr, type: u32, interface: ptr) -> u64
-    fn uninstall_protocol_interface(handle: ptr, protocol: ptr, interface: ptr) -> u64
-    // Of `EFI_USB_IO_PROTOCOL`: `UsbControlTransfer`, `UsbAsyncInterruptTransfer`, `UsbSyncInterruptTransfer`,
-    // `UsbGetDeviceDescriptor`, `UsbGetConfigDescriptor` and `UsbGetInterfaceDescriptor`, and
-    // `UsbGetEndpointDescriptor` (UEFI §17.2.6 to §17.2.15).
-    fn control_transfer(io: ptr, request: ptr, direction: u32, timeout: u32, data: ptr, length: u64, status: ptr) -> u64
-    fn async_interrupt_transfer(
-      io: ptr,
-      endpoint: u8,
-      is_new: u8,
-      interval: u64,
-      length: u64,
-      callback: ptr,
-      context: ptr,
-    ) -> u64
-    fn sync_interrupt_transfer(io: ptr, endpoint: u8, data: ptr, length: ptr, timeout: u64, status: ptr) -> u64
-    fn get_descriptor(io: ptr, to: ptr) -> u64
-    fn get_endpoint_descriptor(io: ptr, index: u8, to: ptr) -> u64
-    // `Pci.Read` of `EFI_PCI_IO_PROTOCOL` (UEFI §14.4).
-    fn read_configuration(io: ptr, width: u32, offset: u32, count: u64, to: ptr) -> u64
-    // The counter of the processor, as the launcher reads it.
-    fn read_counter() -> u64
-  }
+foreign c {
+  // Of the boot services: `LocateHandleBuffer`, `FreePool`, `OpenProtocol`, `CloseProtocol` and `ConnectController`
+  // (UEFI §7.3.15, §7.2.5, §7.3.9, §7.3.10, §7.3.12).
+  fn locate_handle_buffer(search: u64, protocol: ptr, key: ptr, count: ptr, buffer: ptr) -> u64
+  fn free_pool(buffer: ptr) -> u64
+  fn open_protocol(handle: ptr, protocol: ptr, interface: ptr, agent: ptr, controller: ptr, attributes: u32) -> u64
+  fn close_protocol(handle: ptr, protocol: ptr, agent: ptr, controller: ptr) -> u64
+  fn connect_controller(controller: ptr, driver: ptr, remaining: ptr, recursive: u8) -> u64
+  // `InstallProtocolInterface` and `UninstallProtocolInterface` (UEFI §7.3.2, §7.3.3).
+  fn install_protocol_interface(handle: ptr, protocol: ptr, type: u32, interface: ptr) -> u64
+  fn uninstall_protocol_interface(handle: ptr, protocol: ptr, interface: ptr) -> u64
+  // Of `EFI_USB_IO_PROTOCOL`: `UsbControlTransfer`, `UsbAsyncInterruptTransfer`, `UsbSyncInterruptTransfer`,
+  // `UsbGetDeviceDescriptor`, `UsbGetConfigDescriptor` and `UsbGetInterfaceDescriptor`, and
+  // `UsbGetEndpointDescriptor` (UEFI §17.2.6 to §17.2.15).
+  fn control_transfer(io: ptr, request: ptr, direction: u32, timeout: u32, data: ptr, length: u64, status: ptr) -> u64
+  fn async_interrupt_transfer(
+    io: ptr,
+    endpoint: u8,
+    is_new: u8,
+    interval: u64,
+    length: u64,
+    callback: ptr,
+    context: ptr,
+  ) -> u64
+  fn sync_interrupt_transfer(io: ptr, endpoint: u8, data: ptr, length: ptr, timeout: u64, status: ptr) -> u64
+  fn get_descriptor(io: ptr, to: ptr) -> u64
+  fn get_endpoint_descriptor(io: ptr, index: u8, to: ptr) -> u64
+  // `Pci.Read` of `EFI_PCI_IO_PROTOCOL` (UEFI §14.4).
+  fn read_configuration(io: ptr, width: u32, offset: u32, count: u64, to: ptr) -> u64
+  // The counter of the processor, as the launcher reads it.
+  fn read_counter() -> u64
 }
 
 // `EFI_USB_IO_PROTOCOL` (UEFI §17.2.4) and `EFI_PCI_IO_PROTOCOL` (UEFI §14.4).
@@ -198,16 +197,7 @@ example { room() <= 61440 }
 /// the firmware calls with a report, and [counter] the one that reads the counter of the processor. Without these no
 /// device is taken. [stop] and [unsupported] are the functions of a driver binding, or null. The devices themselves are
 /// found by the first [pump].
-export unsafe fn open(
-  s: &State,
-  table: ptr,
-  image: ptr,
-  callback: ptr,
-  counter: ptr,
-  stop: ptr,
-  unsupported: ptr,
-  now: u64,
-) {
+export fn open(s: &State, table: ptr, image: ptr, callback: ptr, counter: ptr, stop: ptr, unsupported: ptr, now: u64) {
   if table == null or image == null or callback == null or counter == null { return }
   s.boot = load(ptr, table + boot_services_at)
   s.image = image
@@ -259,28 +249,26 @@ example {
 // The handles that have the protocol [name], which the caller frees with [free]. Returns how many.
 positional fn handles_with(s: &State, name: [u8; 16], to: &[ptr; 1]) -> u64 in 0..=handles_most? {
   let count = stack([0u64])
-  unsafe { to[0] = null }
-  let status = unsafe {
-    locate_handle_buffer(
-      at = load(ptr, s.boot + locate_handle_buffer_at),
-      search = by_protocol,
-      protocol = address(name),
-      key = null,
-      count = address(count),
-      buffer = address(to),
-    )
-  }
-  if status != 0 { unsafe { to[0] = null } }
-  let total = unsafe { complete_count(status, to[0] != null, count[0]) } else {
-    unsafe { s.free(to[0]) }
-    unsafe { to[0] = null }
+  to[0] = null
+  let status = locate_handle_buffer(
+    at = load(ptr, s.boot + locate_handle_buffer_at),
+    search = by_protocol,
+    protocol = address(name),
+    key = null,
+    count = address(count),
+    buffer = address(to),
+  )
+  if status != 0 { to[0] = null }
+  let total = complete_count(status, to[0] != null, count[0]) else {
+    s.free(to[0])
+    to[0] = null
     s.say("could not read the complete list of controllers or USB interfaces", .none, "")
     return none
   }
   return total
 }
 
-positional unsafe fn free(s: &State, handles: ptr) {
+positional fn free(s: &State, handles: ptr) {
   if handles != null { let _ = free_pool(at = load(ptr, s.boot + free_pool_at), buffer = handles) }
 }
 
@@ -288,44 +276,40 @@ positional unsafe fn free(s: &State, handles: ptr) {
 // of those devices alone that it boots from (UEFI §3.1.2), and a keyboard need not be one. A controller is a device
 // of PCI whose configuration has the class 12, a serial bus, and the subclass 3, USB.
 fn connect_controllers(s: &State) {
-  let found = unsafe { stack([null]) }
+  let found = stack([null])
   let some = s.handles_with(usb_io, &found) else { return }
-  unsafe { s.free(found[0]) }
+  s.free(found[0])
   if some != 0 { return }
   let count = s.handles_with(pci_io, &found) else { return }
   for k in 0..count {
-    let handle = unsafe { load(ptr, found[0] + 8 * k) }
-    let io = unsafe { s.protocol_of(handle, pci_io, get_protocol) }
-    if unsafe { io == null } { continue }
+    let handle = load(ptr, found[0] + 8 * k)
+    let io = s.protocol_of(handle, pci_io, get_protocol)
+    if io == null { continue }
     // The class lies in three bytes from 9 on: how it is programmed, the subclass and the class.
     let class = stack([0u8, 0, 0, 0])
-    let status = unsafe {
-      read_configuration(
-        at = load(ptr, io + read_configuration_at),
-        io = io,
-        width = 0,
-        offset = 9,
-        count = 3,
-        to = address(class),
-      )
-    }
+    let status = read_configuration(
+      at = load(ptr, io + read_configuration_at),
+      io = io,
+      width = 0,
+      offset = 9,
+      count = 3,
+      to = address(class),
+    )
     if status != 0 or class[2] != 12 or class[1] != 3 { continue }
-    let _ = unsafe {
-      connect_controller(
-        at = load(ptr, s.boot + connect_controller_at),
-        controller = handle,
-        driver = null,
-        remaining = null,
-        recursive = 1,
-      )
-    }
+    let _ = connect_controller(
+      at = load(ptr, s.boot + connect_controller_at),
+      controller = handle,
+      driver = null,
+      remaining = null,
+      recursive = 1,
+    )
   }
-  unsafe { s.free(found[0]) }
+  s.free(found[0])
 }
 
 // Opens the protocol [name] on [handle] as [how] says, and returns its interface or null. A driver says the
 // controller that it opens it for, which is the handle itself.
-positional unsafe fn protocol_of(s: &State, handle: ptr, name: [u8; 16], how: u32) -> ptr {
+positional fn protocol_of(s: &State, handle: ptr, name: [u8; 16], how: u32) -> ptr {
   let found = stack([null])
   let status = open_protocol(
     at = load(ptr, s.boot + open_protocol_at),
@@ -342,20 +326,12 @@ positional unsafe fn protocol_of(s: &State, handle: ptr, name: [u8; 16], how: u3
 // Sends the request [kind] with [value] to the interface of [one], and moves [count] bytes at [data] as [direction]
 // says. Returns whether the device took it. The firmware fails a request that moved fewer bytes than were asked for
 // (EDK2 `MdeModulePkg/Bus/Usb/UsbBusDxe`, `UsbIoControlTransfer`), so [count] is what the device has, exactly.
-positional unsafe fn ask(
-  one: &Opened,
-  kind: u16,
-  value: u16,
-  direction: u32,
-  data: ptr,
-  count: u16,
-  patience: u32,
-) -> bool {
+positional fn ask(one: &Opened, kind: u16, value: u16, direction: u32, data: ptr, count: u16, patience: u32) -> bool {
   return one.request(kind, value, one.interface, direction, data, count, patience)
 }
 
 // The same, for the interface [index] or with 0 for the device.
-positional unsafe fn request(
+positional fn request(
   one: &Opened,
   kind: u16,
   value: u16,
@@ -382,7 +358,7 @@ positional unsafe fn request(
 }
 
 // Notes that [handle] is not for us, until it is gone.
-positional unsafe fn refuse(s: &State, handle: ptr) {
+positional fn refuse(s: &State, handle: ptr) {
   if let free = first_position(for it in s.refused where it == null) { s.refused[free] = handle else { return } }
 }
 
@@ -404,24 +380,20 @@ positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
   // That one says its whole length in its bytes 2 and 3 (USB 2.0, section 9.6.3), and each descriptor in it begins
   // with its length and its kind, which is 4 for an interface, with its number behind.
   let head = stack([u8; 16])
-  if unsafe {
-    get_descriptor(at = load(ptr, one.io + get_config_descriptor_at), io = one.io, to = address(head)) != 0
-  } {
+  if get_descriptor(at = load(ptr, one.io + get_config_descriptor_at), io = one.io, to = address(head)) != 0 {
     return false
   }
   let all = stack([u8; 4096])
   let total = clamp(u16(head[2]) | (u16(head[3]) << 8), 9, 4096)
-  if unsafe {
-    not one.request(
-      get_descriptor_device,
-      descriptor_configuration << 8,
-      0,
-      data_in,
-      address(all),
-      total,
-      patience_opening,
-    )
-  } {
+  if not one.request(
+    get_descriptor_device,
+    descriptor_configuration << 8,
+    0,
+    data_in,
+    address(all),
+    total,
+    patience_opening,
+  ) {
     return false
   }
   var count: u16 in 0..=4096 = 0
@@ -438,9 +410,8 @@ positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
     }
     at = at + length
   }
-  if unsafe {
-    count == 0 or not one.ask(get_descriptor_of, descriptor_report << 8, data_in, address(all), count, patience_opening)
-  } {
+  if count == 0
+      or not one.ask(get_descriptor_of, descriptor_report << 8, data_in, address(all), count, patience_opening) {
     return false
   }
   let said = stack(Descriptors.Descriptor)
@@ -455,7 +426,7 @@ positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
 
 // Looks at the interface [handle], which is new, and takes it if it is a keyboard, a mouse or a gamepad that is read
 // here.
-positional unsafe fn take(s: &State, handle: ptr, now: u64) {
+positional fn take(s: &State, handle: ptr, now: u64) {
   let free: u32 in 0..most = first(for k in 0..most where s.opened[k].sort == .none) else { return }
   let one = &s.opened[free]
   Bytes.fill(to = address(one), value = 0, count = size(Opened))
@@ -549,38 +520,32 @@ positional unsafe fn take(s: &State, handle: ptr, now: u64) {
 // the firmware's own driver gets it again (UEFI §7.3.12).
 positional fn leave(s: &State, one: &Opened, is_there: bool) {
   if one.listens and is_there {
-    let _ = unsafe {
-      async_interrupt_transfer(
-        at = load(ptr, one.io + async_interrupt_transfer_at),
-        io = one.io,
-        endpoint = one.endpoint,
-        is_new = 0,
-        interval = 0,
-        length = 0,
-        callback = null,
-        context = null,
-      )
-    }
-  }
-  let _ = unsafe {
-    close_protocol(
-      at = load(ptr, s.boot + close_protocol_at),
-      handle = one.handle,
-      protocol = address(usb_io),
-      agent = s.image,
-      controller = if s.is_bound then one.handle else null,
+    let _ = async_interrupt_transfer(
+      at = load(ptr, one.io + async_interrupt_transfer_at),
+      io = one.io,
+      endpoint = one.endpoint,
+      is_new = 0,
+      interval = 0,
+      length = 0,
+      callback = null,
+      context = null,
     )
   }
+  let _ = close_protocol(
+    at = load(ptr, s.boot + close_protocol_at),
+    handle = one.handle,
+    protocol = address(usb_io),
+    agent = s.image,
+    controller = if s.is_bound then one.handle else null,
+  )
   if is_there {
-    let _ = unsafe {
-      connect_controller(
-        at = load(ptr, s.boot + connect_controller_at),
-        controller = one.handle,
-        driver = null,
-        remaining = null,
-        recursive = 1,
-      )
-    }
+    let _ = connect_controller(
+      at = load(ptr, s.boot + connect_controller_at),
+      controller = one.handle,
+      driver = null,
+      remaining = null,
+      recursive = 1,
+    )
   }
   one.listens = false
   one.sort = .none
@@ -631,37 +596,37 @@ positional fn drop(s: &State, one: &Opened, ring: &Devices.Ring, time: u32, is_t
 }
 
 // Whether [handle] is one of the [count] handles at [all].
-positional unsafe fn is_among(all: ptr, count: u64 in 0..=handles_most, handle: ptr) -> bool {
+positional fn is_among(all: ptr, count: u64 in 0..=handles_most, handle: ptr) -> bool {
   return any(for i in 0..count { load(ptr, all + 8 * i) == handle })
 }
 
 // Asks the firmware which interfaces there are: one that is gone is let go, and one that is new is looked at.
 positional fn look(s: &State, ring: &Devices.Ring, now: u64, time: u32) {
-  let found = unsafe { stack([null]) }
+  let found = stack([null])
   let count = s.handles_with(usb_io, &found) else {
     s.uncertain = true
     return
   }
   s.uncertain = false
-  let all = unsafe { found[0] }
+  let all = found[0]
   for k in 0..most {
     let one = &s.opened[k]
-    if unsafe { one.sort == .none or is_among(all, count, one.handle) } { continue }
+    if one.sort == .none or is_among(all, count, one.handle) { continue }
     s.drop(&one, &ring, time, false)
   }
   for k in 0..refused_most {
-    let was = unsafe { s.refused[k] }
-    if unsafe { was != null and not is_among(all, count, was) } { unsafe { s.refused[k] = null } }
+    let was = s.refused[k]
+    if was != null and not is_among(all, count, was) { s.refused[k] = null }
   }
   for i in 0..count {
-    let handle = unsafe { load(ptr, all + 8 * i) }
-    if any(for k in 0..most { unsafe { s.opened[k].sort != .none and s.opened[k].handle == handle } })
-        or any(for it in s.refused { unsafe { it == handle } }) {
+    let handle = load(ptr, all + 8 * i)
+    if any(for k in 0..most { s.opened[k].sort != .none and s.opened[k].handle == handle })
+        or any(for it in s.refused { it == handle }) {
       continue
     }
-    unsafe { s.take(handle, now) }
+    s.take(handle, now)
   }
-  unsafe { s.free(all) }
+  s.free(all)
 }
 
 // When the counter of the processor said [counter], as a time of the stream: [time] is now, when it says [counts].
@@ -674,7 +639,7 @@ positional fn time_of(s: &State, counter: u64, counts: u64, time: u32) -> u32 {
 /// Puts into the ring at [ring] what the gamepads did, notes in [State.told] what the keyboards and the mice did, and
 /// tells the gamepads what they are to do, by the requests at [requests] or null. Once a second it asks which devices
 /// there are.
-export unsafe fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
+export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
   if s.boot == null { return }
   let to = &Devices.Ring(ring)
   let time = to.time_at(now)
@@ -706,7 +671,7 @@ export unsafe fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
 
 // Takes the reports that came from [one] since the last time.
 positional fn hear(s: &State, one: &Opened, ring: &Devices.Ring, now: u64, time: u32, counts: u64) {
-  let written = unsafe { atomic_add(u64, address(one.ring.written), 0) }
+  let written = atomic_add(u64, address(one.ring.written), 0)
   // More came than the ring holds: the oldest are lost.
   if wrap(written - one.read) > reports_most { one.read = wrap(written - reports_most) }
   for turn in 0..reports_most {
@@ -720,7 +685,7 @@ positional fn hear(s: &State, one: &Opened, ring: &Devices.Ring, now: u64, time:
     let nth = one.read
     one.read = wrap(one.read + 1)
     // The firmware's timer may have written over it meanwhile.
-    if unsafe { wrap(atomic_add(u64, address(one.ring.written), 0) - nth) > reports_most } { continue }
+    if wrap(atomic_add(u64, address(one.ring.written), 0) - nth) > reports_most { continue }
     match one.sort {
       keyboard {
         let changes = stack([BootReports.Change; BootReports.changes_most])
@@ -749,7 +714,7 @@ positional fn hear(s: &State, one: &Opened, ring: &Devices.Ring, now: u64, time:
 }
 
 // Has the gamepad of [one] do what a world says, and writes what its driver wants written.
-positional unsafe fn answer(one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
+positional fn answer(one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
   let d = &one.device
   if d.has_left or d.is_lost or Drivers.is_silent(&d, now) {
     if not Drivers.leave(&d, &ring, time) { return }
@@ -779,58 +744,54 @@ positional fn send(one: &Opened, want: GamepadReports.Want, out: [u8; 128], now:
   let bytes = stack([u8; 128])
   for i in 0..128 { bytes[i] = out[i] }
   let skip: u16 = if one.is_numbered then 0 else 1
-  let data = unsafe { address(bytes) + skip }
+  let data = address(bytes) + skip
   let number: u16 = bytes[0]
   match want {
     nothing { }
     ask(n) {
       let count = u16(max(n, skip)) - skip
-      let got = unsafe { one.ask(get_report, (report_feature << 8) | number, data_in, data, count, patience_playing) }
+      let got = one.ask(get_report, (report_feature << 8) | number, data_in, data, count, patience_playing)
       Drivers.answer(&one.device, bytes[0..if got then n else 0], now)
     }
     set(n) {
       let count = u16(max(n, skip)) - skip
-      let _ = unsafe { one.ask(set_report, (report_feature << 8) | number, data_out, data, count, patience_playing) }
+      let _ = one.ask(set_report, (report_feature << 8) | number, data_out, data, count, patience_playing)
     }
     write(n) {
       let count = u16(max(n, skip)) - skip
       // A device without an endpoint for what goes out takes it as a request (HID 1.11, section 7.2.2).
       if one.endpoint_out == 0 {
-        let _ = unsafe { one.ask(set_report, (report_out << 8) | number, data_out, data, count, patience_playing) }
+        let _ = one.ask(set_report, (report_out << 8) | number, data_out, data, count, patience_playing)
         return
       }
       let length = stack([u64(count)])
       let result = stack([0u32])
-      let _ = unsafe {
-        sync_interrupt_transfer(
-          at = load(ptr, one.io + sync_interrupt_transfer_at),
-          io = one.io,
-          endpoint = one.endpoint_out,
-          data = data,
-          length = address(length),
-          timeout = patience_playing,
-          status = address(result),
-        )
-      }
+      let _ = sync_interrupt_transfer(
+        at = load(ptr, one.io + sync_interrupt_transfer_at),
+        io = one.io,
+        endpoint = one.endpoint_out,
+        data = data,
+        length = address(length),
+        timeout = patience_playing,
+        status = address(result),
+      )
     }
   }
 }
 
 /// Gives every device back to the firmware, so that each is what it was before.
 export fn close(s: &State) {
-  if unsafe { s.boot == null } { return }
+  if s.boot == null { return }
   let nowhere = stack(Devices.Ring)
   for k in 0..most { if s.opened[k].sort != .none { s.drop(&s.opened[k], &nowhere, 0, true) } }
   if s.is_bound {
-    let _ = unsafe {
-      uninstall_protocol_interface(
-        at = load(ptr, s.boot + uninstall_protocol_interface_at),
-        handle = s.image,
-        protocol = address(driver_binding),
-        interface = address(s.binding),
-      )
-    }
+    let _ = uninstall_protocol_interface(
+      at = load(ptr, s.boot + uninstall_protocol_interface_at),
+      handle = s.image,
+      protocol = address(driver_binding),
+      interface = address(s.binding),
+    )
   }
   s.is_bound = false
-  unsafe { s.boot = null }
+  s.boot = null
 }

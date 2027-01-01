@@ -1,4 +1,4 @@
 // edits mend it
-module Wrong
+raw module Wrong
 // says R001 placeholder "`if a > 30 then max(a, 300) else 0` may fall outside the range of `i8`"
 fn f(a: T) -> T where T in integer { return if a > 30 then max(a, 300) else 0 }

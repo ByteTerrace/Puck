@@ -1,5 +1,5 @@
 // edits mend it
 module Main
-module Kinds
+raw module Kinds
 // says X001 placeholder
 example { true }

@@ -1,5 +1,5 @@
-// A world keeps the table of a pattern, made of its text, as a constant and matches by it in a tick. Only the compiler
-// runs `Patterns` here.
+// A world keeps the table of a pattern, made of its text, as a constant and matches by it in a tick. `Patterns` runs
+// raw modules, which here only the compiler does.
 // puckc compose --out out/own
 module Numbers
 import PatternTables

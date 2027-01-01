@@ -1,7 +1,7 @@
-module Main
-unsafe { foreign win64 "kernel32.dll" {
-} }
-unsafe { foreign c {
+raw module Main
+foreign win64 "kernel32.dll" {
+}
+foreign c {
   fn window(handle: ptr, ...) -> i64 { return 0 }  // says E008
-} }
+}
 module Math

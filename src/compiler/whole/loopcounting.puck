@@ -16,7 +16,7 @@
 /// line.
 ///
 /// Costs what `ask --code` costs in front of the choosing of instructions, and one more walk over each loop.
-module LoopCounting
+raw module LoopCounting
 import Arenas
 import Assembling
 import Checkouts

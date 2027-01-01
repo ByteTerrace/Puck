@@ -5,7 +5,7 @@
 ///
 /// What comes out has to be, byte for byte, what went in, and no picture may come behind one that is missing unless it
 /// can be seen without that. It ends with 0 if all held.
-module PictureTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Pictures, Shares, Sockets, Surroundings, Tls
+raw module PictureTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Pictures, Shares, Sockets, Surroundings, Tls
 import Arenas
 import Durations
 import Native
@@ -28,10 +28,10 @@ struct Room {
   late: [Late; late_most]
 }
 
-unsafe { cell seed }
+cell seed
 positional fn chance() -> u32 {
-  let n = unsafe { wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407) }
-  unsafe { store(u64, address(seed), n) }
+  let n = wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407)
+  store(u64, address(seed), n)
   return u32(n >> 33)
 }
 
@@ -114,12 +114,12 @@ entry(start: ptr) -> u32 {
   let words = stack([[u8; 1024]; 3])
   let numbers = stack([2000u64, 20, 1])
   for i in 0..3 {
-    if let word = unsafe { Os.argument(start = start, index = i + 1, to = &words[i]) } {
+    if let word = Os.argument(start = start, index = i + 1, to = &words[i]) {
       numbers[i] = Texts.parse_u64(text = word) else 0
     }
   }
   let loss = u32(min(numbers[1], 1000))
-  unsafe { store(u64, address(seed), numbers[2]) }
+  store(u64, address(seed), numbers[2])
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)

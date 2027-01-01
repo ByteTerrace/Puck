@@ -156,7 +156,7 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
 export fn meant(word: [u8], unary: bool) -> Term? {
   let first = word[0] else { return none }
   var term = Term(is = .number, op = .nothing, kind = .none, parts = 0, wraps = false, size = 1, number = 0)
-  if let number = Texts.parse_u64(text = word) {
+  if let number = Texts.parse_grouped(text = word) {
     if number > greatest(i64) { return none }
     term.number = i64(number)
     return term

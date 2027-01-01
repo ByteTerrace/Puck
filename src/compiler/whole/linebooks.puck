@@ -5,7 +5,7 @@
 ///     LineBooks.give(&m)                           // and once what was proved can go to the file.
 ///
 /// The file is read when somebody asks first, so a command that makes no program pays nothing for it.
-module LineBooks
+raw module LineBooks
 import CachedLines
 import Checkouts
 import OwnCode
@@ -25,11 +25,11 @@ const shipped: [u8] = "/bootstrap/seed"
 /// work ([Shell.Shell.arena]) asks for it once before its first mark, or the second piece would read a book that is
 /// gone.
 export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
-  if unsafe { m.lines == null } {
+  if m.lines == null {
     let held: &[u64] = m.room.zeros(size(CachedLines.Book) / 8 + 1)
     if length(held) == 0 { return [] }
-    unsafe { m.lines = address(held) }
-    let b = unsafe { &view_from_pointer(&[CachedLines.Book], m.lines, 1)[0] }
+    m.lines = address(held)
+    let b = &view_from_pointer(&[CachedLines.Book], m.lines, 1)[0]
     let prover: [u8] = OwnCode.prover() else ""
     let price: [u8] = OwnCode.price() else ""
     b.by = CachedLines.Compiler(
@@ -50,15 +50,15 @@ export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
       b.results.injects_fault = b.injects
     }
   }
-  let all = unsafe { view_from_pointer(&[CachedLines.Book], m.lines, 1) }
+  let all = view_from_pointer(&[CachedLines.Book], m.lines, 1)
   return if all[0].results.is_open then all else []
 }
 
 /// Writes the lines that this command proved and the prices that it came to, for the next one, and notes whether one
 /// that was held against what was kept differed. It does nothing where there is nothing new.
 export positional fn give(m: &Shell.Shell) {
-  if unsafe { m.lines == null } { return }
-  let b = unsafe { &view_from_pointer(&[CachedLines.Book], m.lines, 1)[0] }
+  if m.lines == null { return }
+  let b = &view_from_pointer(&[CachedLines.Book], m.lines, 1)[0]
   if not b.results.is_open { return }
   if b.fault_found or b.differed {
     m.cache_differs(b.fault_found)

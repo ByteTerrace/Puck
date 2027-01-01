@@ -8,7 +8,8 @@
 ///
 /// What comes is taken as from a stranger. A head has at most [most_head] bytes, and [HttpMessages] reads it, which
 /// refuses all that others could read differently. A redirect is a response like any other, and nobody follows it here.
-module Http
+/// The module is raw because it moves what has come within its room.
+raw module Http
 import Bytes
 import Durations
 import HttpMessages
@@ -146,7 +147,7 @@ export positional fn close(c: &Connection) {
   c.at = 0
   c.filled = 0
   c.is_persistent = false
-  unsafe { Bytes.fill(to = address(c.buffer), value = 0, count = length(c.buffer)) }
+  Bytes.fill(to = address(c.buffer), value = 0, count = length(c.buffer))
 }
 
 // Returns when [milliseconds] are over, or all the time of the request if that is sooner.
@@ -173,7 +174,7 @@ positional fn come(c: &Connection) -> [u8] { return c.buffer[c.at..c.filled] els
 positional fn more(c: &Connection) -> u64? {
   if c.at > 0 {
     let rest = come(&c)
-    unsafe { Bytes.copy(to = address(c.buffer), from = address(rest), count = length(rest)) }
+    Bytes.copy(to = address(c.buffer), from = address(rest), count = length(rest))
     c.at = 0
     c.filled = length(rest)
   }
@@ -476,7 +477,7 @@ export positional fn read_body(c: &Connection, to: &[u8]) -> u64? {
   }
   let there = come(&c)
   let some = min(min(length(there), length(to)), if c.ends_with_connection then length(there) else c.left)
-  unsafe { Bytes.copy(to = address(to), from = address(there), count = some) }
+  Bytes.copy(to = address(to), from = address(there), count = some)
   c.at = min(sat(c.at + some), c.filled)
   if not c.ends_with_connection {
     c.left = sat(c.left - some)

@@ -98,7 +98,7 @@ export struct Subject {
 /// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in a
 /// body for several types.
 export struct Noted {
-  type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false
+  type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false needs_scope: bool = false
 }
 
 /// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what
@@ -157,7 +157,7 @@ export positional fn kind(s: &Subject, node: u32) -> Grammar.SyntaxKind { return
 
 /// Whether the writer answers for the memory operations at [node].
 export positional fn permits(s: &Subject, node: u32) -> bool {
-  return s.tree.kinds[node].permits else false
+  return s.m.is_raw or (s.tree.kinds[node].permits else false)
 }
 
 /// Whether a callback's signature itself tells the caller of a memory contract.
@@ -168,23 +168,11 @@ export positional fn takes_pointer(s: &Subject, parts: [Types.Part], gives: u32)
 
 /// Tells where [what] needs a memory contract. Keep a binding outside the braces so its uses still see it.
 export positional fn needs_unsafe(s: &Subject, node: u32, what: [u8]) {
+  if s.m.is_raw {
+    if let one = &s.notes[node] { one.needs_scope = true }
+    return
+  }
   if s.permits(node) { return }
-  // A signature edit already covers the body. Do not offer an overlapping edit for each pointer read.
-  // Signatures and bodies can be read on different cores, with separate books.
-  if s.kind(node) != .Function and any(for f in s.m.functions.used() {
-        f.role == .plain
-            and f.marks & (.imported | .unsafe_call) == .unsafe_call
-            and f.node < node
-            and node < s.tree.node(f.node).next
-      }) {
-    return
-  }
-  let here = s.tree.span(node)
-  if any(for one in s.book.mistakes.used() {
-    one.code == .E012 and one.start <= here.start and one.end >= here.end
-  }) {
-    return
-  }
   s.tell(.E012, node, "{a} needs `unsafe`\nhelp: Check the memory contract before accepting this edit.", what, "")
   if not s.book.told { return }
   if s.kind(node) == .Function or s.kind(node) == .InterfaceFunction {

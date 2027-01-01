@@ -1,7 +1,8 @@
 # Trials of the sign-ins and the storage clients
 
 A program with stand-ins for the services, which check what they get with [arithmetic of their own](judges.puck). All keys
-and tokens in it are made up.
+and tokens in it are made up. A stand-in takes only [requests of its own run](stands.puck), since other programs of the
+machine knock at ports too.
 
 ```
 puckc link src/azure src/git src/github tools/git/gitcommands.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe

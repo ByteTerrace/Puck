@@ -1,4 +1,4 @@
-module Peek
+raw module Peek
 export fn one() -> u32 { return 1 }
 module Tank
 import Peek

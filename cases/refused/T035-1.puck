@@ -1,3 +1,3 @@
-module Wrong
+raw module Wrong
 // says T035 placeholder
 fn f(x: u32, n: u64) -> u32 in 0..n { return 0 }

@@ -1,3 +1,3 @@
-module Wrong
+raw module Wrong
 // says T020
 export fn f(n: u32) -> u64 { return length(n[1..3]) }

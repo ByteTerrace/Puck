@@ -1,4 +1,4 @@
-module Units
+raw module Units
 struct Unit { n: u32 }
 fn f(v: &[Unit?; 2]) {
   if let u = &v[0] {

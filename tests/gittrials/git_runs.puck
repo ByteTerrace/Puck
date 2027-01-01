@@ -1,6 +1,6 @@
 /// What the trials of the client of Git have in common: the repository they work in, a few things that a user does
 /// there, and the count of what held.
-module GitRuns
+raw module GitRuns
 import FileSystem
 import Git
 import GitCommits
@@ -31,7 +31,7 @@ export struct Run without == {
   said: Lists.List(u8)
   /// What a command wrote.
   text: [u8] = ""
-  system: ptr = unsafe { null }
+  system: ptr = null
 }
 
 /// What goes into a log.

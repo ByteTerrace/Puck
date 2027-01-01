@@ -160,6 +160,7 @@ positional fn leaves(c: &Writing.Writer, open: &Lists.List(Open), in_loop: bool)
 
 positional fn enter(c: &Writing.Writer, node: u32) {
   match c.s.kind(node) {
+    Raw { c.s.m.is_raw = true }
     Import { imported(&c, node) }
     Struct, Enum {
       if Families.is_one(&c.s, node) {
@@ -307,9 +308,9 @@ positional fn foreign_block(c: &Writing.Writer, node: u32) {
     }
   }
   if (convention == "win64" or convention == "sysv") and not reaches_system(&c) {
-    c.s.tell_at(
+    c.s.tell(
       .E009,
-      sat(c.s.tree.node(node).first + 1),
+      node,
       "This module cannot use the `{a}` convention\nhelp: Use the portable `c` convention.\nplaceholder: c",
       convention,
       "",

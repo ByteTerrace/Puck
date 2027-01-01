@@ -1,6 +1,6 @@
 // Nobody knows what a function does with memory while a part of its code is missing. What would rest on that in another
 // module is not told, and one line names who was not judged.
-module Wiping
+raw module Wiping
 import Arenas
 export struct Desk { arena: Arenas.Arena }
 export fn clear(d: &Desk) {
@@ -8,7 +8,7 @@ export fn clear(d: &Desk) {
   missing()  // says N001
 }
 
-module Late
+raw module Late
 import Arenas
 import Wiping
 fn read_late(d: &Wiping.Desk) -> u8 {

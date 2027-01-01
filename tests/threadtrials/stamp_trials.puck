@@ -1,6 +1,7 @@
 /// A thread that changes rows and tells of it by [ImageStamps], and others that look as the threads of a page do: they
-/// read the count, and where it is a new one the stamp of the row that it stands for.
-module StampTrials
+/// read the count, and where it is a new one the stamp of the row that it stands for. The module is `raw` because the
+/// rows lie in memory that threads share.
+raw module StampTrials
 import Crews
 import ImageStamps
 
@@ -22,15 +23,13 @@ export struct Trial {
 
 /// Starts the thread that changes rows and [readers] that look. The trial begins as zeros.
 export fn begin(t: &Trial, readers: u32 in 1..=2, milliseconds: u32) -> bool {
-  return unsafe {
-    Crews.begin(
-      crew = &t.crew,
-      size = 1 + readers,
-      shared = address(t),
-      work = address(work),
-      milliseconds = milliseconds,
-    )
-  }
+  return Crews.begin(
+    crew = &t.crew,
+    size = 1 + readers,
+    shared = address(t),
+    work = address(work),
+    milliseconds = milliseconds,
+  )
 }
 
 /// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.
@@ -44,7 +43,7 @@ export fn end(t: &Trial, all: &Counts) -> [u8] {
   return wrong
 }
 
-unsafe fn work(given: ptr) -> u32 {
+fn work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
   let mine = &t.counts[seat.place % Crews.most]
@@ -58,7 +57,7 @@ unsafe fn work(given: ptr) -> u32 {
 fn change(t: &Trial, mine: &Counts) {
   while not Crews.is_over(crew = &t.crew) unbounded {
     let next = wrap(mine.changes + 1)
-    unsafe { ImageStamps.place(stamp = address(t.stamps[next % rows]), last = address(t.last)) }
+    ImageStamps.place(stamp = address(t.stamps[next % rows]), last = address(t.last))
     mine.changes = next
     if next % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
   }
@@ -67,12 +66,12 @@ fn change(t: &Trial, mine: &Counts) {
 fn look(t: &Trial, mine: &Counts) {
   var seen: u64 = 0
   while not Crews.is_over(crew = &t.crew) unbounded {
-    let last = unsafe { load_acquire(u64, address(t.last)) }
+    let last = load_acquire(u64, address(t.last))
     if last == seen { continue }
     seen = last
     wrap(mine.looks += 1)
     // The row may have changed again since.
-    if unsafe { load_acquire(u64, address(t.stamps[last % rows])) < last } {
+    if load_acquire(u64, address(t.stamps[last % rows])) < last {
       Crews.wrong(&t.crew, "a thread finds a new count, and not the stamp of the row that changed")
     }
   }
