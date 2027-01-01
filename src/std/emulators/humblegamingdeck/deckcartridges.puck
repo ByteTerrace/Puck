@@ -11,10 +11,11 @@ export enum Board: u8 {
   uxrom = 3            /// One latch for a bank of 16 KiB of programs. The last bank stays.
   cnrom = 4            /// One latch for a bank of 8 KiB of patterns.
   axrom = 5            /// One latch for a bank of 32 KiB of programs and the page of picture memory.
-  dreams = 6    /// Color Dreams, with separate program and pattern fields in one latch.
-  bnrom = 7     /// A whole 32 KiB program bank with fixed mirroring.
-  vrc2a = 8     /// Konami VRC2 with swapped register address lines.
-  action53 = 9    /// A multicart with an outer bank and a programmable inner mapper.
+  dreams = 6           /// Color Dreams, with separate program and pattern fields in one latch.
+  bnrom = 7            /// A whole 32 KiB program bank with fixed mirroring.
+  vrc2a = 8            /// Konami VRC2 with swapped register address lines.
+  action53 = 9         /// A multicart with an outer bank and a programmable inner mapper.
+  mmc5 = 10            /// ExROM, with independent pattern banks and a kilobyte of extended memory.
 }
 
 /// Chips sharing mapper 4. The numbers are their NES 2.0 submappers. Legacy headers have no such number.
@@ -82,8 +83,10 @@ export struct Cartridge {
 }
 
 /// Returns how many bytes of memory the board of [cartridge] has. Its work memory comes first, then what a battery
-/// keeps of that and of the patterns, then the other patterns.
-export fn memory_of(cartridge: Cartridge) -> u64 { return u64(cartridge.work) + cartridge.kept + cartridge.drawn }
+/// keeps of that and of the patterns, then the other patterns. MMC5 ExRAM follows its processor RAM.
+export fn memory_of(cartridge: Cartridge) -> u64 {
+  return u64(cartridge.work) + cartridge.kept + cartridge.drawn + (if cartridge.board == .mmc5 then 1024 else 0)
+}
 
 /// Returns the bytes of [memory] that a battery keeps. They are the save, and a file of just them is what other
 /// machines read too.
@@ -130,6 +133,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     2 { .uxrom }
     3 { .cnrom }
     4 { .mmc3 }
+    5 { .mmc5 }
     7 { .axrom }
     11 { .dreams }
     22 { .vrc2a }
@@ -137,8 +141,8 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     34 { .bnrom }
     else { return .board }
   }
-  // What a submapper says hangs on the board. Of those with a latch, 1 has no conflicts and 2 has them. A file that does
-  // not say gets none: a game that was made for them writes what the chip has there.
+  // On UxROM, CNROM and AxROM, submapper 1 has no conflicts and 2 has them. Unspecified
+  // files for those boards get none. BNROM and Color Dreams always have bus conflicts.
   let has_latch = to.board == .uxrom or to.board == .cnrom or to.board == .axrom
   to.chip = .standard
   if to.board == .mmc3 {
@@ -156,7 +160,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
   // The numbers 1, 2 and 4 of an MMC1 only said what the sizes of its chips say.
   to.is_whole = to.board == .mmc1 and submapper == 5
   let is_known = match to.board {
-    plain, dreams, vrc2a, action53 { submapper == 0 }
+    plain, dreams, vrc2a, action53, mmc5 { submapper == 0 }
     bnrom { submapper == 0 or submapper == 2 }
     mmc1 { submapper != 3 and submapper <= 5 }
     mmc3 { true }
@@ -267,7 +271,7 @@ example {
 
 // An MMC3 can address 256 KiB of patterns, all of which may be battery backed.
 export const drawn_kept_most: u32 = 1 << 18
-// The largest program chips that a board can choose from. Only the eight bits of a UxROM reach more.
+// The common ceiling for MMC1, MMC3 and AxROM.
 const programs_most: u32 = 1 << 19
 const programs_of_uxrom: u32 = 1 << 22
 
@@ -304,6 +308,14 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
     mmc3 { c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 18 and ram <= 8192 }
     uxrom { c.programs % 16384 == 0 and c.programs <= programs_of_uxrom and patterns == 8192 and ram <= 8192 }
     cnrom { (c.programs == 16384 or c.programs == 32768) and patterns <= 1 << 17 and ram <= 8192 }
+    mmc5 {
+      c.programs >= 16384
+          and c.programs <= 1 << 20
+          and c.patterns != 0
+          and patterns <= 1 << 20
+          and (ram == 0 or (ram >= 8192 and ram <= 65536))
+          and c.wiring != .four
+    }
     action53 {
       is_power(c.programs)
           and c.programs >= 32768

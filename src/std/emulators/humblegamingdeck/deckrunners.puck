@@ -38,7 +38,8 @@ export positional fn run(
 ) {
   let span = deck.cycle_length()
   let before = u32((span - deck.now % span) % span)
-  if before >= ticks {
+  // MMC5 follows individual nametable fetches and can map writable memory over program code.
+  if before >= ticks or deck.board.kind == .mmc5 {
     deck.step(chips, &to, &tones, ticks)
     return
   }

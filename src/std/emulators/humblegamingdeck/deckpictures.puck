@@ -310,12 +310,20 @@ export positional fn step(
   if reads {
     if p.spoils { spoil(&p) }
     if line < tall { look(&p) }
+    if board.kind == .mmc5 and dot != 0 and dot & 1 == 0 {
+      let at = (address_of(p, dot) & 0x3F00) | p.low
+      board.fetched(at)
+      if dot & 7 == 2 and (dot <= wide or dot > 320) and board.five.extra_mode == 1 {
+        board.five.attribute = chips.memory[board.ram + (at & 1023)] else 0
+      }
+    }
     fetch(&p, board, chips)
     move(&p)
     if dot == 63 or dot == 255 { p.restarts = true }
     if loads { load_tile(&p) }
     p.loads = dot != 0 and dot & 7 == 0 and (dot <= wide or dot > 320)
   } else if takes(p.reads) {
+    if board.kind == .mmc5 { board.fetched((p.v & 0x3F00) | p.low) }
     p.data = memory_at(p, board, chips, (p.v & 0x3F00) | p.low)
     p.buffer = p.data
   } else if puts(p.reads) or puts(p.writes) {
@@ -407,8 +415,76 @@ positional fn spoil(p: &Picture) {
 
 // The byte at an address of the picture unit. The colors lie inside the chip and are not reached here.
 positional fn memory_at(p: Picture, board: DeckBoards.Board, chips: DeckBoards.Chips, address: u16) -> u8 {
+  if board.kind == .mmc5 {
+    let rendering = is_read_line(p) and draws(p)
+    let background = rendering and (p.dot <= wide or p.dot > 320)
+    let extended = background and board.five.extra_mode == 1
+    if address & 0x2000 == 0 {
+      if extended {
+        let bank = (u32(board.five.upper & 3) << 6) | (board.five.attribute & 63)
+        let at = (bank * 4096 + (address & 4095)) % max(board.patterns, 1)
+        return chips.image[u64(board.patterns_at) + at] else 0
+      }
+      if p.control & 0x20 != 0 and (if rendering then background else board.five.last_background) {
+        let at = board.five.background[(address >> 10) & 7]
+        return chips.image[u64(at) + (address & 1023)] else 0
+      }
+      return board.read_pattern(chips, address)
+    }
+    if extended and p.dot & 7 == 4 and p.dot <= 336 { return (board.five.attribute >> 6) * 0x55 }
+    let page = board.pages[(address >> 10) & 3]
+    if page == 3 { return if address & 1023 >= 960 then board.five.fill_attribute else board.five.fill_name }
+    if page == 2 {
+      if board.five.extra_mode >= 2 { return 0 }
+      return chips.memory[board.ram + (address & 1023)] else 0
+    }
+  }
   if address & 0x2000 == 0 { return board.read_pattern(chips, address & 0x1FFF) }
   return p.memory[board.pages[(address >> 10) & 3] * 1024 + (address & 0x3FF)]
+}
+
+// mmc5test selects fill for two pages while the other pages still use internal nametable RAM.
+example {
+  let b = stack(DeckBoards.Board(kind = .mmc5))
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let p = stack(Picture)
+  p.memory[0] = 7
+  b.write(chips, 0x5105, 0xDC, 0)
+  b.write(chips, 0x5106, 0x29, 0)
+  b.write(chips, 0x5107, 2, 0)
+  memory_at(p, b, chips, 0x2000) == 7 and memory_at(p, b, chips, 0x2400) == 0x29
+  memory_at(p, b, chips, 0x2FC0) == 0xAA
+  p.v = 0x2400
+  p.given = 43
+  store(&p, b, chips)
+  memory_at(p, b, chips, 0x2400) == 0x29
+}
+
+// mmc5test_v2 changes the sprite size and the order of the two sets of CHR registers.
+example {
+  let b = stack(DeckBoards.Board(kind = .mmc5, patterns = 16384))
+  let image = stack([u8; 16384])
+  let chips = DeckBoards.Chips(image = image, memory = stack([u8; 1024]))
+  let p = stack(Picture)
+  image[1024] = 11
+  image[2048] = 22
+  image[12288] = 33
+  b.write(chips, 0x5101, 3, 0)
+  b.write(chips, 0x5120, 1, 0)
+  b.write(chips, 0x5128, 2, 0)
+  b.read_pattern(chips, 0) == 11 and memory_at(p, b, chips, 0) == 11
+  p.control = 0x20
+  memory_at(p, b, chips, 0) == 22
+  p.mask = 0x18
+  p.dot = 262
+  memory_at(p, b, chips, 0) == 11
+  p.dot = 6
+  memory_at(p, b, chips, 0) == 22
+  b.write(chips, 0x5104, 1, 0)
+  b.five.attribute = 0xC3
+  memory_at(p, b, chips, 0) == 33
+  p.dot = 4
+  memory_at(p, b, chips, 0x23C0) == 255
 }
 
 // Ends a write to $2007.
@@ -419,7 +495,14 @@ positional fn store(p: &Picture, board: DeckBoards.Board, chips: DeckBoards.Chip
     return
   }
   if address >= 0x2000 {
-    p.memory[board.pages[(address >> 10) & 3] * 1024 + (address & 0x3FF)] = p.given
+    let page = board.pages[(address >> 10) & 3]
+    if board.kind == .mmc5 and page >= 2 {
+      if page == 2 and board.five.extra_mode < 2 {
+        chips.memory[board.ram + (address & 1023)] = p.given else { return }
+      }
+      return
+    }
+    p.memory[page * 1024 + (address & 0x3FF)] = p.given
   } else {
     board.write_pattern(chips, address, p.given)
   }

@@ -147,6 +147,10 @@ export positional fn step(
     if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
     // What the board asks for later than here is too late for this cycle.
     if at == opens {
+      if deck.board.kind == .mmc5 {
+        let f = &deck.board.five
+        if f.idle < 3 { f.idle += 1 } else { f.in_frame = false f.repeated = 0 }
+      }
       open(&deck)
       deck.board_asks = deck.board.irq
     }
@@ -289,6 +293,7 @@ positional fn read(deck: &Machine, chips: DeckBoards.Chips, address: u16) -> u8 
       else if address < 0x4000 then deck.picture.close_read(address)
       else if address < 0x4020 then deck.bus
       else deck.board.read(chips, address, deck.bus)
+  if deck.board.kind == .mmc5 { deck.board.acknowledge(address) }
   // The registers inside the chip answer by the low bits of any address, but only while the processor itself, stopped
   // or not, stands at one of theirs.
   let stands_at = deck.processor.access().address
