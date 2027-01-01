@@ -229,6 +229,18 @@ positional fn district(w: &Work, name: [u8]) -> u32 {
 
 const linker: [u8] = "made by the linker"
 
+// What stands in a source ahead of its first text of several lines. All imports do, and such a text can hold a source
+// of its own, whose imports are not those of this one.
+positional fn head_of(text: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = "\"\"\"") else { return text }
+  return text[0..at]
+}
+
+example {
+  head_of("module A\nimport B\n") == "module A\nimport B\n"
+  head_of("import B\nconst own: [u8] = \"\"\"\nimport C\n\"\"\"\n") == "import B\nconst own: [u8] = "
+}
+
 positional fn read_sources(w: &Work, home: [u8]) -> bool {
   for one in w.pieces.used() {
     if one.kind != .file { continue }
@@ -236,13 +248,11 @@ positional fn read_sources(w: &Work, home: [u8]) -> bool {
     let text = file(&w, w.p.room.joined([home, "/", one.name])) else { return false }
     let own = stack(Module(district = 0))
     own.read = one.ended
-    let lines = stack(Texts.Cursor(rest = text))
+    let lines = stack(Texts.Cursor(rest = head_of(text)))
     while lines.rest != "" bound Views.most {
-      let line = lines.read_part('\n')
-      let is_raw = Texts.starts_with(text = line, front = "raw ")
-      let bare: [u8] = if is_raw then (line[4..] else "") else line
-      let kind = Texts.nth_part(bare, ' ', 0)
-      let name = Texts.nth_part(bare, ' ', 1)
+      let line = Texts.trimmed(lines.read_part('\n'))
+      let kind = Texts.nth_part(line, ' ', 0)
+      let name = Texts.nth_part(line, ' ', 1)
       if own.name == "" and (kind == "module" or kind == "interface") { own.name = name }
       if kind == "import" { w.p.room.push(&own.uses, name) }
     }
@@ -865,7 +875,7 @@ positional fn write_words(w: &Work, bytes: u64) {
   for k in 0..kinds {
     let kind = Kind(u8(k)) else { break }
     if kind == .wait or kind == .phase { continue }
-    if let sum = &sums[stage_of[kind]] { sum = sat(sum + w.busy[k]) }
+    sums[stage_of[kind]] = sat(sums[stage_of[kind]] + w.busy[k])
     told = sat(told + w.busy[k])
   }
   let lanes = stack([i64; Reels.threads])
