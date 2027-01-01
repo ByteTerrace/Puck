@@ -31,7 +31,7 @@ struct Place {
 
 // Both sides of an effect are relative to the arguments. An allocation at the
 // callee is a different site at every call, even for a recursive result.
-export enum Does { returns reads puts ends frees grows borrows after runs }
+export enum Does { returns reads puts fills ends frees grows borrows after runs }
 export struct Role { parameter: u32 inside: bool = false taken: bool = false member: u32? = none deep: bool = false }
 export struct Effect { does: Does from: Role to: Role = Role(parameter = 0) }
 export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
@@ -54,6 +54,7 @@ struct Graph {
   repeats: &[bool]
   later: &[bool]
   arguments: Lists.List(Origin)
+  exposed: Lists.List(Origin)
   ends: Lists.List(End)
   effects: Lists.List(Effect)
   changed: bool
@@ -197,12 +198,14 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
     effect(&g, Effect(does = does, from = from, to = to))
     return
   }
-  if name.is == .frame and (does == .returns or does == .puts or does == .borrows) {
+  let leaves = does == .returns or does == .puts or does == .fills
+  if name.is == .frame and (leaves or does == .borrows) {
     fail(&g, at, "E011", "copy the local buffer to memory of the caller", g.body.value(name.v).of)
   }
   // Reads of a block born in this function have already been checked here.
   // Its source is an argument but the caller never supplied the block.
   if name.is != .block or does == .reads or does == .after { return }
+  if leaves { add(&g, &g.exposed, name) }
   let p = &g.places[name.v] else { return }
   for source in p.sources.used() {
     if let from = role(&g, source) {
@@ -210,7 +213,7 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
       taken.taken = true
       effect(&g, Effect(does = does, from = taken, to = to))
     }
-    if source.is == .frame and (does == .returns or does == .puts) {
+    if source.is == .frame and leaves {
       fail(&g, at, "E011", "take the returned block from a caller source", g.body.value(source.v).of)
     }
   }
@@ -394,6 +397,7 @@ positional fn apply(g: &Graph, at: u32, answer: Answer) {
       let name = if one.from.taken then take(&g, site, origin) else origin
       match one.does {
         returns { give(&g, step.value, name) }
+        fills { put(&g, Origin(is = .block, v = site), name, at) }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
         puts {
           for target in targets {
@@ -871,6 +875,16 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
     }
     if not g.changed {
       losses(&t, &m, &g, book, own)
+      // A block that leaves the function takes its stored views with it.
+      // Publish the reachable contents only, including cycles of blocks.
+      var k: u32 = 0
+      while k < g.exposed.count bound greatest(u32) {
+        let block = g.exposed.get(k) else { g.room.mark_short() return }
+        wrap(k += 1)
+        for item in contents(&g, block) {
+          relate(&g, .fills, item, Role(parameter = 0), born(&g, block.v))
+        }
+      }
       return
     }
   }

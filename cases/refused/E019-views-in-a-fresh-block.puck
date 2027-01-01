@@ -1,0 +1,18 @@
+// A new block can still contain an older view held by another arena.
+module ViewsInAFreshBlock
+import Arenas
+import Memory
+
+fn keep(from: &Memory.Source, text: [u8]) -> [[u8]] {
+  let rows = alloc([[u8]; 1], &from) else { return [] }
+  rows[0] = text
+  return rows
+}
+
+fn read(a: &Arenas.Arena, from: &Memory.Source) -> u8 {
+  let text = alloc([u8; 4], &a.source) else { return 0 }
+  let rows = keep(from = &from, text = text)
+  a.reset(0)
+  let first = rows[0] else { return 0 }
+  return first[0] else 0  // says E019
+}
