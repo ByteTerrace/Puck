@@ -191,18 +191,6 @@ export positional fn ec_enc_icdf(this: &Coder, s_: i32, icdf: [u8], ftb: u32) {
   ec_enc_normalize(&this)
 }
 
-/// See `ec_enc_icdf16` of the reference.
-export positional fn ec_enc_icdf16(this: &Coder, s_: i32, icdf: [u16], ftb: u32) {
-  let r: u32 = this.rng >> (ftb & 31)
-  if s_ > 0 {
-    this.val = wrap(this.val + (this.rng - r * icdf[s_ - 1])) else 0
-    this.rng = wrap(r * wrap(u32(i32(icdf[s_ - 1]) - icdf[s_]))) else 0
-  } else {
-    this.rng = wrap(this.rng - r * icdf[s_]) else 0
-  }
-  ec_enc_normalize(&this)
-}
-
 /// See `ec_enc_uint` of the reference.
 export positional fn ec_enc_uint(this: &Coder, fl: u32, given_ft: u32) {
   var ft = given_ft
@@ -448,25 +436,6 @@ export positional fn ec_dec_bit_logp(this: &Coder, logp: u32) -> i32 {
 
 /// See `ec_dec_icdf` of the reference.
 export positional fn ec_dec_icdf(this: &Coder, icdf: [u8], ftb: u32) -> i32 {
-  var s_: u32 = this.rng
-  let d: u32 = this.val
-  let r: u32 = s_ >> (ftb & 31)
-  var ret: i32 = -1
-  var t: u32 = 0
-  while true bound 65536 else { return 0 } {
-    t = s_
-    s_ = wrap(r * icdf[ret + 1]) else 0
-    wrap(ret += 1)
-    if d >= s_ { break }
-  }
-  this.val = wrap(d - s_)
-  this.rng = wrap(t - s_)
-  ec_dec_normalize(&this)
-  return ret
-}
-
-/// See `ec_dec_icdf16` of the reference.
-export positional fn ec_dec_icdf16(this: &Coder, icdf: [u16], ftb: u32) -> i32 {
   var s_: u32 = this.rng
   let d: u32 = this.val
   let r: u32 = s_ >> (ftb & 31)

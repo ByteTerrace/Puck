@@ -1,0 +1,9 @@
+// puckc ask Offsets.choose --code prints "jne 0x17"
+// puckc ask Offsets.choose --code prints "0x17  mov"
+// puckc ask Offsets.choose --code --arm64 prints "b.ne 0x28"
+// puckc ask Offsets.choose --code --arm64 prints "0x28  mul"
+module Offsets
+export fn choose(x: u32, y: u32) -> u32 {
+  if x == 0 { return y / 7 }
+  return wrap(y * x)
+}

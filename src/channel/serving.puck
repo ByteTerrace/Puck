@@ -1,9 +1,8 @@
 /// The server of a channel (`spec/channel.md`): it keeps objects, heads, builds and reports in a store on this machine
 /// and gives them over HTTP/1.1. It checks a new head as a node does, though a node checks again. Anybody can put an
 /// object, and it waits in waiting/ until a signed head or build that names it is accepted: only what lies in objects/
-/// is given. Each connection has a thread, and one lock orders what changes records. The module is raw because the
-/// store and the threads are.
-raw module Serving
+/// is given. Each connection has a thread, and one lock orders what changes records.
+module Serving
 import Bytes
 import ChannelDownloads
 import Console
@@ -29,9 +28,9 @@ import Texts
 import Timers
 
 /// The most bytes of a manifest, an association or a report.
-export const most_text: u64 = 1 << 20
+const most_text: u64 = 1 << 20
 /// The most seconds that a request can wait for news.
-export const most_wait: u64 = 25
+const most_wait: u64 = 25
 // Stack bytes of the thread that answers a connection.
 const connection_stack = 1 << 21
 // How long a thread waits for the lock of the records before it looks again.
@@ -54,11 +53,11 @@ struct Server {
   door: u64            // The socket that listens.
   root: ptr            // The key of the owner.
 }
-cell server
+unsafe { cell server }
 
 /// Opens the door of the store, which is entered already, at [ipv4] and [port] with [root]. Returns the port that it
 /// got, or `none` if it cannot listen there. [serve] then answers. [root] stays as long as the server.
-export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=greatest(u16)) -> u32? {
+export unsafe fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=greatest(u16)) -> u32? {
   let own = &Server(address(server))
   own.start = start
   own.root = address(root)
@@ -69,31 +68,31 @@ export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0
 
 /// Answers all who come to the door that [open] made. It does not return.
 export fn serve() {
-  HttpConnections.serve_connections((&Server(address(server))).door, address(converse), connection_stack)
+  unsafe { HttpConnections.serve_connections((&Server(address(server))).door, address(converse), connection_stack) }
 }
 
 fn lock() {
-  let at = address(server)
-  while atomic_exchange(u32, at, 1) != 0 unbounded {
-    let _ = Os.wait_u32(at = at, expected = 1, timeout = lock_wait.nanoseconds)
+  let at = unsafe { address(server) }
+  while unsafe { atomic_exchange(u32, at, 1) != 0 } unbounded {
+    let _ = unsafe { Os.wait_u32(at = at, expected = 1, timeout = lock_wait.nanoseconds) }
   }
 }
 
 fn unlock() {
-  atomic_exchange(u32, address(server), 0)
-  Os.wake(at = address(server), count = 1)
+  unsafe { atomic_exchange(u32, address(server), 0) }
+  unsafe { Os.wake(at = address(server), count = 1) }
 }
 
-fn news() -> ptr { return address(server) + 4 }
+unsafe fn news() -> ptr { return address(server) + 4 }
 example { size(Server) <= 64 }      // A cell has no more.
 
 fn tell_news() {
-  atomic_add(u32, news(), 1)
-  Os.wake(at = news(), count = greatest(u32))
+  unsafe { atomic_add(u32, news(), 1) }
+  unsafe { Os.wake(at = news(), count = greatest(u32)) }
 }
 
 // Answers what comes over the socket [given] until the other end or this one is done.
-fn converse(given: ptr) -> u32 {
+unsafe fn converse(given: ptr) -> u32 {
   let c = stack(HttpConnections.Connection)
   c.use_socket(u64(given))
   var stays = true
@@ -121,17 +120,17 @@ const closing: [u8] = "Connection: close\r\n"
 struct Work { c: ptr m: ptr headers: Lists.List(u8) }
 
 positional fn put(w: &Work, text: [u8]) {
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   m.room.push_all(&w.headers, text)
 }
 
 positional fn put_number(w: &Work, number: u64) {
-  view_from_pointer(&[Program.Program], w.m, 1)[0].room.push_number(&w.headers, number)
+  unsafe { view_from_pointer(&[Program.Program], w.m, 1)[0].room.push_number(&w.headers, number) }
 }
 
 positional fn put_tag(w: &Work, name: [u8; 32]) {
   w.put("ETag: ")
-  w.put(quoted(&view_from_pointer(&[Program.Program], w.m, 1)[0], name))
+  unsafe { w.put(quoted(&view_from_pointer(&[Program.Program], w.m, 1)[0], name)) }
   w.put("\r\n")
 }
 
@@ -141,19 +140,21 @@ positional fn quoted(m: &Program.Program, name: [u8; 32]) -> [u8] {
 
 // Sends the first line, the headers that wait, and the length of the body unless that is none.
 positional fn send_head(w: &Work, status: u32, bytes: u64?) -> bool {
-  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
-  return c.send_response_head(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, status, w.headers.used(), bytes)
+  let c = unsafe { &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0] }
+  return unsafe {
+    c.send_response_head(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, status, w.headers.used(), bytes)
+  }
 }
 
 positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
-  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
+  let c = unsafe { &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0] }
   return w.send_head(status, length(body)) and c.send(body)
 }
 
 // Answers with what [first], [second] and [third] say, in one line.
 positional fn say(w: &Work, status: u32, first: [u8], second: [u8], third: [u8]) -> bool {
   w.put(plain)
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   return w.reply(status, m.room.joined([first, second, third, "\n"]))
 }
 
@@ -210,8 +211,8 @@ positional fn is_among(words: [u8], word: [u8]) -> bool {
 // Reads a request and answers it. Returns whether the connection stays open.
 positional fn answer(c: &HttpConnections.Connection, m: &Program.Program) -> bool {
   let w = stack(Work)
-  w.c = address(c)
-  w.m = address(m)
+  unsafe { w.c = address(c) }
+  unsafe { w.m = address(m) }
   let h = stack(HttpConnections.Head)
   let fault = c.read_head(&m.room, &h)
   if fault == .closed or fault == .incomplete {
@@ -269,7 +270,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Program.Program) -> boo
 }
 
 positional fn give(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   return match a.route {
     nothing { false }
     head { w.give_head(a.key, &h) }
@@ -298,8 +299,8 @@ positional fn record(m: &Program.Program, path: [u8], found: &[Found; 1]) -> [u8
 }
 
 positional fn read_record(path: [u8], to: &Texts.Cursor) -> Found {
-  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; path_room]))
-  return match FileAccess.read_file(path = at, most = most_text, to = &to) {
+  let at = unsafe { StorePaths.path_of(after = path, name = "", out = stack([u8; path_room])) }
+  return match unsafe { FileAccess.read_file(path = at, most = most_text, to = &to) } {
     good { .there }
     absent { .absent }
     wrong { not_whole(path, "it has more than 1048576 bytes") }
@@ -309,13 +310,13 @@ positional fn read_record(path: [u8], to: &Texts.Cursor) -> Found {
 
 // Notes for [fail] why what lies at [path] in the store is of no use.
 positional fn not_whole(path: [u8], why: [u8]) -> Found {
-  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; path_room]))
-  let _ = FileErrors.note_why(what = "read", path = at, why = ": ", more = why)
+  let at = unsafe { StorePaths.path_of(after = path, name = "", out = stack([u8; path_room])) }
+  let _ = unsafe { FileErrors.note_why(what = "read", path = at, why = ": ", more = why) }
   return .unread
 }
 
 positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bool {
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   let found = stack([Found; 1])
   let text = record(&m, m.room.joined([folder, name]), found)
   match found[0] {
@@ -328,8 +329,12 @@ positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bo
 }
 
 positional fn write_record(m: &Program.Program, folder: [u8], name: [u8], bytes: [u8]) -> bool {
-  let path = StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; path_room]))
-  return StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false)
+  let path = unsafe {
+    StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; path_room]))
+  }
+  return unsafe {
+    StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false)
+  }
 }
 
 // A head that the store has.
@@ -378,7 +383,7 @@ positional fn wait_of(h: &HttpConnections.Head) -> u64 in 0..=most_wait {
 positional fn wait_news(seen: u32, until: Timers.Reading) -> bool {
   let now = Os.timer()
   if not now.is_before(until) { return false }
-  let _ = Os.wait_u32(at = news(), expected = seen, timeout = until.since(now).nanoseconds)
+  let _ = unsafe { Os.wait_u32(at = news(), expected = seen, timeout = until.since(now).nanoseconds) }
   return true
 }
 
@@ -393,9 +398,9 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
   let seconds = wait_of(&h)
   let until = Os.timer().plus(Durations.seconds(seconds))
   let known = h.header("If-None-Match") else ""
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   while true unbounded {
-    let seen = atomic_add(u32, news(), 0)
+    let seen = unsafe { atomic_add(u32, news(), 0) }
     let k = stack(Kept)
     match head_of(&m, channel, &k) {
       there { }
@@ -420,11 +425,11 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
 
 // Opens the object [name] in [folder] to [file].
 positional fn open_object(folder: ContentStore.Folder, name: [u8; 32], file: &[u64; 1]) -> Found {
-  let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; path_room]))
-  file[0] = FileAccess.open_read(path = path)
+  let path = unsafe { ContentStore.path_of(folder = folder, name = name, out = stack([u8; path_room])) }
+  unsafe { file[0] = FileAccess.open_read(path = path) }
   if file[0] != 0 { return .there }
   if Os.absent() { return .absent }
-  let _ = FileErrors.note(what = "open", path = path)
+  let _ = unsafe { FileErrors.note(what = "open", path = path) }
   return .unread
 }
 
@@ -436,8 +441,8 @@ positional fn size_of(name: [u8; 32], bytes: &[u64; 1]) -> Found {
     if found == .absent { continue }
     if found == .unread { return found }
     let count = Os.file_size(file = file[0]) else {
-      let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; path_room]))
-      let _ = FileErrors.note(what = "size", path = path)
+      let path = unsafe { ContentStore.path_of(folder = folder, name = name, out = stack([u8; path_room])) }
+      let _ = unsafe { FileErrors.note(what = "size", path = path) }
       Os.close(file = file[0])
       return .unread
     }
@@ -478,12 +483,14 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) ->
     there { }
     absent {
       if h.method == "HEAD" { return w.reply(u32(HttpMessages.Status.not_found), "") }
-      return w.say(
-        u32(HttpMessages.Status.not_found),
-        "no head names the object `",
-        view_from_pointer(&[Program.Program], w.m, 1)[0].room.hex(name),
-        "`",
-      )
+      return unsafe {
+        w.say(
+          u32(HttpMessages.Status.not_found),
+          "no head names the object `",
+          view_from_pointer(&[Program.Program], w.m, 1)[0].room.hex(name),
+          "`",
+        )
+      }
     }
     unread { return if h.method == "HEAD" then w.fail_bare() else w.fail() }
   }
@@ -523,7 +530,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
   w.put_tag(name)
   w.put(lasting)
   if not w.send_head(status, left) { return false }
-  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
+  let c = unsafe { &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0] }
   let buffer = stack([u8; read_bytes])
   while left > 0 unbounded {
     let to = &buffer[0..min(left, length(buffer))]
@@ -535,7 +542,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
 }
 
 positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
-  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
+  let c = unsafe { &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0] }
   if count > Papers.most_object {
     w.put(closing)
     let _ = w.say(u32(HttpMessages.Status.content_too_large), "the object has more than 4294967295 bytes", "", "")
@@ -586,7 +593,7 @@ positional fn fail_bare(w: &Work) -> bool {
 fn tell_failure() {
   Console.write_error("puck-channel: ")
   // What was noted is never `null` and never as long as a view can be, so nothing noted is an empty text.
-  Console.write_error(Bytes.borrow_c_string(p = FileErrors.last()) else "")
+  unsafe { Console.write_error(Bytes.borrow_c_string(p = FileErrors.last()) else "") }
   Console.write_error("\n")
 }
 
@@ -598,8 +605,8 @@ positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u6
     let _ = w.say(u32(HttpMessages.Status.content_too_large), "the text has more than 1048576 bytes", "", "")
     return false
   }
-  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
-  let body = c.read_body(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, count) else { return false }
+  let c = unsafe { &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0] }
+  let body = unsafe { c.read_body(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, count) } else { return false }
   lock()
   let goes_on = match a.route {
     head { w.take_head(a.key, &h, body) }
@@ -681,7 +688,7 @@ positional fn turned_down(
   signed: [u8],
   signature: [u8; P384.signature_bytes],
 ) -> bool? {
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   let certificate = certificate_of(&m, signer) else { return w.fail() }
   if certificate == "" {
     w.put(plain)
@@ -713,18 +720,20 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
   let c = stack(Release.Certificate)
   let parsed = Release.certificate(text = certificate, c = &c)
   if parsed != .none { return parsed }
-  return Papers.check(
-    c = &c,
-    root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
-    channel = channel,
-    now = Os.now(),
-    signed = signed,
-    signature = signature,
-  )
+  return unsafe {
+    Papers.check(
+      c = &c,
+      root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
+      channel = channel,
+      now = Os.now(),
+      signed = signed,
+      signature = signature,
+    )
+  }
 }
 
 positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body: [u8]) -> bool {
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   let next = stack(Release.Manifest)
   let parsed = Release.manifest(text = body, m = &next)
   if parsed != .none { return w.say(u32(HttpMessages.Status.unprocessable_content), Papers.told(parsed), "", "") }
@@ -784,7 +793,7 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
 }
 
 positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body: [u8]) -> bool {
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   if (h.header("If-None-Match") else "") != "*" {
     return w.say(u32(HttpMessages.Status.precondition_required), "a build needs `If-None-Match: *`", "", "")
   }
@@ -818,12 +827,9 @@ positional fn last_report(m: &Program.Program, channel: [u8]) -> u64? {
   let why = stack(SystemErrors.Failure)
   let all = stack(Lists.List(FileSystem.Entry))
   if not FileSystem.list(path, &m.room, &all, &why) and why.kind != .absent {
-    let _ = FileErrors.note_why(
-      what = "list",
-      path = address(m.room.joined([path, "\0"])),
-      why = ": ",
-      more = m.reason(&why),
-    )
+    let _ = unsafe {
+      FileErrors.note_why(what = "list", path = address(m.room.joined([path, "\0"])), why = ": ", more = m.reason(&why))
+    }
     return none
   }
   var last: u64 = 0
@@ -835,7 +841,7 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   let read = stack(Papers.Report)
   let wrong = Papers.report(body, false, &read)
   if wrong != "" { return w.say(u32(HttpMessages.Status.unprocessable_content), wrong, "", "") }
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   let last = last_report(&m, channel) else { return w.fail() }
   let number = stack(Lists.List(u8))
   m.room.push_number(&number, sat(last + 1))
@@ -855,9 +861,9 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
 positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
   let until = Os.timer().plus(Durations.seconds(seconds))
-  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
+  let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   while true unbounded {
-    let seen = atomic_add(u32, news(), 0)
+    let seen = unsafe { atomic_add(u32, news(), 0) }
     let last = last_report(&m, a.key) else { return w.fail() }
     if last > a.after {
       let to = stack(Lists.List(u8))

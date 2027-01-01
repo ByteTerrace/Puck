@@ -13,7 +13,7 @@ import Supplies
 // How often one goes over the numbers of one that is drawn, and how many steps may be
 // taken to count what the facts allow.
 const most_turns: u32 = 24
-export const most_counted: u64 = 1 << 23
+const most_counted: u64 = 1 << 23
 const most_looks: u64 = 1 << 18
 
 // The numbers from [low] to [high], or none where [high] is less.
@@ -314,7 +314,7 @@ export positional fn walk_to(i: &Domains.Inputs, place: u64) {
 
 // How many inputs the facts allow of the items that they name, or 0 if that is more than [most_counted] or it takes too
 // many steps to count them.
-export positional fn count_allowed(i: &Domains.Inputs) -> u64 {
+positional fn count_allowed(i: &Domains.Inputs) -> u64 {
   if i.is_counted { return i.allowed }
   i.is_counted = true
   i.allowed = 0

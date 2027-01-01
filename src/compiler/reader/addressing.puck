@@ -23,7 +23,7 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
   let row = c.s.row(type)
   if own.does == .claim {
     if row.is.form == .view { return type }
-    c.s.tell(.T018, node, "`view_from_pointer` needs the type of a view first, as in `[u8]`", "", "")
+    c.s.tell(.T018, node, "`{a}` needs the type of a view first, as in `[u8]`", c.s.word(around, 0), "")
     return c.s.desk.unknown
   }
   if own.does == .share or own.does == .swap_if {
@@ -43,7 +43,7 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
     return c.s.desk.unknown
   }
   let is_flags = row.is.form == .choice and row.is.marks & .set != .none
-  let is_number = row.is.form == .plain and (row.is.kind.is_integer() or c.s.m.is_raw)
+  let is_number = row.is.form == .plain and (row.is.kind.is_integer() or c.s.permits(node))
   if (is_number and row.is.low == 0) or is_flags { return type }
   if is_number {
     c.s.tell(
@@ -129,7 +129,7 @@ export positional fn made(
     c.s.tell(
       .T001,
       x,
-      if c.s.m.is_raw then "`{a}` needs an address or a view here\nplaceholder: null"
+      if c.s.permits(node) then "`{a}` needs an address or a view here\nplaceholder: null"
           else "`{a}` needs a view of numbers here\nplaceholder: \"\"",
       c.s.word(node, 0),
       "",
@@ -187,6 +187,7 @@ export positional fn made(
     let due = d.number(long, c.s.row(type).bytes)
     let _ = d.check(.long_enough, stack([due, bytes]), type, x, c.fails)
   } else {
+    c.s.needs_unsafe(node, "Access through an address")
     Writing.reaches_node(&c)
     if in_cell(&c, place.address, i64(c.s.row(type).bytes), type, x) { return c.broken() }
   }
@@ -265,6 +266,55 @@ export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32,
   return false
 }
 
+// Reinterpreting a bounded or secret integer would expose its bits or let a write break its contract.
+positional fn plain_word(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  return is.form == .plain and is.kind.is_integer() and type == c.s.plain(is.kind)
+}
+
+/// Changes a whole view of integers to bytes or back. The original place proves alignment on the way back. A slice or
+/// parameter that lost that proof needs a checked load instead.
+export positional fn view_as(c: &Writing.Writer, node: u32, type: u32, taken: [Writing.Taken]) -> Writing.Found {
+  let d = &c.draft
+  let place = there(&c, (taken[1] else Writing.Taken()).found)
+  let to = c.s.row(type).is
+  let byte = c.s.plain(.u8)
+  if not place.is_there
+      or not plain_word(&c, place.of)
+      or not plain_word(&c, to.of)
+      or (place.of != byte and to.of != byte)
+      or to.marks & .sized != .none {
+    c.s.tell(.T031, node, "`view_as` needs a byte view and an unrestricted integer view", "", "")
+    return c.broken()
+  }
+  if to.marks & .writes != .none and not place.writes {
+    c.s.tell(.N011, node, "A read-only view cannot give a writable view", "", "")
+    return c.broken()
+  }
+  let long = c.s.plain(.u64)
+  var count = place.count
+  if to.of == byte {
+    let each = d.number(long, c.s.row(place.of).bytes)
+    count = d.pure(Core.Step(op = .multiply, type = long), stack([count, each]))
+  } else {
+    // Use the actual count that gave the extent. Dividing and rounding down would lose trailing bytes.
+    let origin = c.s.row(d.type_of(place.address)).is.of
+    let width = d.number(long, c.s.row(to.of).bytes)
+    if c.s.row(origin).align < c.s.row(to.of).align or d.maker(count).op != .multiply or d.read_of(count, 1) != width {
+      c.s.tell(
+        .T031,
+        node,
+        "The bytes do not show whole aligned elements\nhelp: Use `load` for unaligned data.",
+        "",
+        "",
+      )
+      return c.broken()
+    }
+    count = d.read_of(count, 0)
+  }
+  return Operators.value(&c, d.make(type, stack([place.address, count])), type)
+}
+
 /// `view_from_pointer([T], p, n)`: a view of the type [type] of so many elements at an address, as [taken] says them.
 export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writing.Taken]) -> Writing.Found {
   let d = &c.draft
@@ -311,6 +361,10 @@ export positional fn address(c: &Writing.Writer, node: u32, x: u32, found: Writi
   let type = c.s.plain(.ptr)
   if found.is == .broken { return found }
   if found.is == .function {
+    if found.is_entry {
+      c.s.tell(.T001, x, "A function entry can only be called or handed to the system", "", "")
+      return c.broken()
+    }
     return Operators.value(&c, d.pure(Core.Step(op = .address, type = type, number = sat(found.at + 1)), []), type)
   }
   let place = there(&c, found)

@@ -31,7 +31,7 @@ import Rules
 import Spans
 import Supplies
 
-export const nowhere: u32 = Pir.nowhere
+const nowhere: u32 = Pir.nowhere
 
 /// Between which numbers a value of one lane lies, in its steps, if that [is_known].
 export struct Range { is_known: bool = false low: i128 = 0 high: i128 = 0 }
@@ -215,7 +215,7 @@ export positional fn kid(p: &Pool, n: u32, nth: u32) -> u32 { return p.listed(p.
 export positional fn is_seen(p: &Pool, n: u32) -> bool { return p.region(p.node(n).early).is_open }
 
 /// The outermost region in which what [kids] decide alone can stand.
-export positional fn early_of(p: &Pool, kids: [u32]) -> u32 {
+positional fn early_of(p: &Pool, kids: [u32]) -> u32 {
   var found: u32 = 0
   var deep: u32 = 0
   for n in kids {

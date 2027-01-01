@@ -2,7 +2,7 @@
 /// the interface and prove what that says, so whatever the module asks beyond it nobody would prove.
 ///
 ///     interface Os platform { fn windows() -> bool }
-///     raw module Headless implements Os
+///     module Headless implements Os
 ///     export fn windows() -> bool { return false }
 ///
 /// One look for each function of the interface.
@@ -17,8 +17,7 @@ import Typing
 
 const nowhere: u32 = Core.nowhere
 
-/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name,
-/// or if that is one for a system and the module is not raw.
+/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name.
 export positional fn begin(s: &Subjects.Subject, node: u32) {
   if s.m.is_interface {
     s.m.is_platform = s.word(node, 2) == "platform"
@@ -26,22 +25,7 @@ export positional fn begin(s: &Subjects.Subject, node: u32) {
   }
   if s.tree.tokens.text(header(&s, node, 2)) != "implements" { return }
   s.m.implements = s.run(s.tree.tokens.text(header(&s, node, 3)))
-  let at = interface_at(&s)
-  if at == nowhere {
-    missing(&s, node)
-    return
-  }
-  let m = &s.home_of(at)[0] else { return }
-  if not m.is_platform or s.tree.tokens.text(s.tree.node(node).first) == "raw" { return }
-  s.tell_at(
-    .E012,
-    header(&s, node, 3),
-    "Only a `raw` module can implement a platform interface\nhelp: Import the interface if you only need to call it.",
-    "",
-    "",
-  )
-  let start = s.tree.span(node).start
-  s.book.more(start, start, "\nplaceholder: raw ")
+  if interface_at(&s) == nowhere { missing(&s, node) }
 }
 
 // The interface that the module implements among [Subjects.Subject.others], or [nowhere].
@@ -50,11 +34,10 @@ positional fn interface_at(s: &Subjects.Subject) -> u32 {
   return first_position(for one in s.others where one.is_interface and one.name == name) else nowhere
 }
 
-// The token [nth] of the head of the module [node], behind the word `raw` if it has that.
+// The token [nth] of the head of the module [node].
 positional fn header(s: &Subjects.Subject, node: u32, nth: u32 in 0..=3) -> u32 {
   let first = s.tree.node(node).first
-  let behind = if s.tree.tokens.text(first) == "raw" then nth + 1 else nth
-  return sat(first + behind)
+  return sat(first + nth)
 }
 
 positional fn missing(s: &Subjects.Subject, node: u32) {
@@ -195,6 +178,7 @@ positional fn put_names(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8],
 
 // Whether the function [f] takes and gives the same as [want], which the interface [m] declares.
 positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {
+  if f.marks & .unsafe_call != want.marks & .unsafe_call { return false }
   let one = f.params.view(s.m.params.used()) else []
   let two = want.params.view(m.params.used()) else []
   if length(one) != length(two) or f.gives != want.gives { return false }

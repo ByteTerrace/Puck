@@ -77,7 +77,7 @@ export enum Op: u16 {
 
 /// The first and the last byte that stand before a number of their own, and are no instruction by themselves.
 export const first_prefix = 0xFC
-export const last_prefix = 0xFE
+const last_prefix = 0xFE
 
 /// What stands behind the bytes of an instruction.
 export enum Form: u8 {

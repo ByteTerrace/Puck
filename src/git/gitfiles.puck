@@ -189,7 +189,7 @@ export positional fn kind_at(path: [u8], why: &GitTroubles.Trouble) -> Services.
 }
 
 /// Says that the system refused [path], and `absent` if that is why.
-export positional fn refused(why: &GitTroubles.Trouble, disk: &SystemErrors.Failure, path: [u8]) -> bool {
+positional fn refused(why: &GitTroubles.Trouble, disk: &SystemErrors.Failure, path: [u8]) -> bool {
   if disk.kind == .absent or disk.kind == .is_no_folder {
     return GitTroubles.refuse(&why, .absent, "there is no such file", path)
   }

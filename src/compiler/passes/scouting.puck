@@ -105,7 +105,7 @@ export const most_noted: u32 = 64
 const most_known = 1 << 40
 
 /// Whether the function [one] may keep its parameter [nth].
-export positional fn is_kept(one: Callee, nth: u64) -> bool {
+positional fn is_kept(one: Callee, nth: u64) -> bool {
   return not one.is_done or nth >= most_noted or (one.keeps >> (nth & (most_noted - 1))) & 1 != 0
 }
 

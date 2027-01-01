@@ -111,10 +111,10 @@ export fn price() -> [u8]? { return filled(price_mark) }
 export fn trier() -> [u8]? { return filled(trier_mark) }
 
 /// of what makes machine code,
-export fn maker() -> [u8]? { return filled(maker_mark) }
+fn maker() -> [u8]? { return filled(maker_mark) }
 
 /// and of what makes WebAssembly.
-export fn web() -> [u8]? { return filled(web_mark) }
+fn web() -> [u8]? { return filled(web_mark) }
 
 // The digest that stands in [of], which is the place of a part, or `none` where the mark is still there.
 positional fn filled(of: [u8]) -> [u8]? {

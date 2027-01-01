@@ -112,6 +112,7 @@ export positional fn stamp(
   read.room.open(&c.s.work.from)
   for f in c.s.m.functions.used() {
     put(&room, &said, u64(u8(f.effect)))
+    put(&room, &said, u64(u32(f.marks & (.unsafe_call | .stays))))
     put(&room, &said, f.compares)
     put(&room, &said, f.ranks)
     put_converts(&c, &room, &said, f.converts)
@@ -286,7 +287,6 @@ export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at:
   // What is needless is not told of a function that leaves types open or that is wrong, so it can be silent of one and
   // not of another.
   put(&k.read.room, &k.said, if f.opens != 0 or f.whole != nowhere or f.is_wrong then 1u64 else 0u64)
-  put(&k.read.room, &k.said, if c.s.m.is_raw then 1u64 else 0u64)
   put_head(&c, &k.read, &k.said, f, f.cycle)
   put_body(&c, &k.read, &k.said, f)
   // A key of a store is a digest, and one that is longer would keep the whole pack from being written.

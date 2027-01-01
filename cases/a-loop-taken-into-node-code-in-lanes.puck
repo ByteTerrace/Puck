@@ -2,23 +2,23 @@
 // other thread has to do with what it reads and writes. `store_release` makes the code of `through` that of a node,
 // and the loop of `doubled` stands in it. The example has it at work, over more than a register holds and some more.
 // puckc ask ALoopTakenIntoNodeCodeInLanes.through --code prints "vpaddd ymm"
-raw module ALoopTakenIntoNodeCodeInLanes
+module ALoopTakenIntoNodeCodeInLanes
 
 fn doubled(row: &[u32]) {
   for i in 0..length(row) { row[i] = wrap(row[i] + row[i]) }
 }
 
-fn through(row: &[u32], done: ptr) {
+unsafe fn through(row: &[u32], done: ptr) {
   doubled(row = row)
   store_release(u32, done, 1)
 }
 
 example {
   let row = stack([u32; 35])
-  let done = stack(4)
+  let done = unsafe { stack(4) }
   row[0] = 3
   row[34] = 5
-  through(row = row, done = done)
+  unsafe { through(row = row, done = done) }
   row[0] == 6
   row[34] == 10
 }

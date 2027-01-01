@@ -15,7 +15,7 @@
 /// Nothing is written either if a name stands for nothing or for several, or if a text cannot be read. What the checker
 /// finds wrong afterwards is said, and the files are written all the same, as [Changing] does: the next edit mends it,
 /// and nobody has to send the whole text again.
-raw module Editing
+module Editing
 import CommandLines
 import Alterations
 import Arenas
@@ -300,13 +300,13 @@ positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
   t.room.push_all(&source, one.text)
   one.end = source.count
   t.room.push_all(&source, back)
-  one.file = u64(Files.read(source = source.used(), asked = .tree, by = &m.system))
+  unsafe { one.file = u64(Files.read(source = source.used(), asked = .tree, by = &m.system)) }
   if one.file == 0 {
     refuse(&e, &one, "The system gives no memory to read the text")
     return
   }
   t.owns(one.file)
-  let file = &KeptFiles.tree_at(one.file)[0]
+  let file = unsafe { &KeptFiles.tree_at(one.file)[0] }
   if length(file.mistakes) != 0 {
     say_mistakes(&e, &m, source.used())
     refuse(&e, &one, "The text cannot be read")
@@ -388,7 +388,7 @@ positional fn tree_title(tree: &Grammar.Tree, page: u32) -> [u8] {
 
 positional fn say_mistakes(e: &Work, m: &Shell.Shell, text: [u8]) {
   let p = stack(Sourcing.Program)
-  let by = &Pages.System(address(m.system))
+  let by = unsafe { &Pages.System(address(m.system)) }
   if not Sourcing.open(&p, &by) { return }
   Sourcing.add(&p, e.path, text, true, &by)
   Sourcing.settle(&p)
@@ -399,7 +399,7 @@ positional fn say_mistakes(e: &Work, m: &Shell.Shell, text: [u8]) {
 // The text of [one] with the parts of the declaration before that it leaves out.
 positional fn whole_text(e: &Work, one: &Edit) -> [u8] {
   let t = &e.own.names.now.table
-  let now = &KeptFiles.tree_at(one.file)[0].tree
+  let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
   let source = now.tokens.source
   let had = page(&e, one.at.page)
   if one.verb != .replace or is_plan(had.kind) or one.is_whole { return Passages.part(source, one.from, one.end) }
@@ -444,7 +444,7 @@ positional fn put(e: &Work, one: &Edit) {
   }
   let text = Texts.trimmed(whole_text(&e, &one))
   if one.verb == .replace {
-    let now = &KeptFiles.tree_at(one.file)[0].tree
+    let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
     let is_same = not is_plan(had.kind)
         and is_same_head(&tree, one.at.item, &now, item_in(&now, one.page, tree.titled(one.at.item)))
     one.reaches = is_seen and not is_same
@@ -509,10 +509,12 @@ positional fn settle_imports(e: &Work, m: &Shell.Shell) -> bool {
   for one in t.pages.used() { if not is_plan(one.kind) { known.add(one.name, &t.room) } }
   for source in 0..t.sources.count {
     if not e.own.is_edited(source) { continue }
-    let file = u64(Files.read(source = Alterations.applied(&t, &e.own.edits, source), asked = .tree, by = &m.system))
+    let file = unsafe {
+      u64(Files.read(source = Alterations.applied(&t, &e.own.edits, source), asked = .tree, by = &m.system))
+    }
     if file == 0 { return false }
     t.owns(file)
-    let now = &KeptFiles.tree_at(file)[0].tree
+    let now = unsafe { &KeptFiles.tree_at(file)[0].tree }
     let was = &t.tree(source)[0].tree
     let pages = (t.sources.get(source) else Symbols.Source()).pages
     var node: u32 = 1
@@ -768,7 +770,7 @@ positional fn put_codes(e: &Work, m: &Shell.Shell, one: &Edit, to: &Lists.List(u
       else if one.keeps_comment then ", with the comment that it had"
       else if one.keeps_tests then ", with the tests that it had"
       else ""
-  let now = &KeptFiles.tree_at(one.file)[0].tree
+  let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
   let tree = &after.tree(own.source)[0].tree
   var item = Symbols.next_item(&tree, page_node(&after, one.at.page), nowhere)
   while item != nowhere bound nowhere {

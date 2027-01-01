@@ -51,7 +51,7 @@ export fn of(r: &Room, value: Edges.End) -> Number {
 }
 
 /// [top] over [bottom], which is not zero, in lowest terms.
-export positional fn over(r: &Room, top: BigIntegers.Integer, bottom: BigIntegers.Integer) -> Number {
+positional fn over(r: &Room, top: BigIntegers.Integer, bottom: BigIntegers.Integer) -> Number {
   let is_below = bottom.size < 0
   let x = if is_below then top.negated() else top
   let y = if is_below then bottom.negated() else bottom
@@ -138,7 +138,7 @@ export positional fn compare(r: &Room, a: Number, b: Number) -> i32 in -1..=1 {
 }
 
 /// The greatest whole number that is no greater than [a].
-export positional fn floor(r: &Room, a: Number) -> Number {
+positional fn floor(r: &Room, a: Number) -> Number {
   return Number(top = r.pool.divide(a.top, a.bottom), bottom = r.pool.number(1))
 }
 

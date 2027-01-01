@@ -164,7 +164,7 @@ export positional fn scratch(w: &Work) -> u8 {
 }
 
 /// A vector register of that kind, or [other], xmm14 or xmm15, if none is free.
-export positional fn vector_scratch(w: &Work, other: u8) -> u8 {
+positional fn vector_scratch(w: &Work, other: u8) -> u8 {
   let r = w.stays.pick(w.vectors)
   return if r != Stays.nowhere then r else other
 }

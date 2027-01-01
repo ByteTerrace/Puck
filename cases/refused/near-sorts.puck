@@ -1,4 +1,4 @@
-// Values that do not go into their place. Each module is a program of its own, and has to be refused.
+// Values that do not go into their place. Sorts6 and Sorts7 export valid versions beside the refusals.
 module Sorts1
 // says T040
 fn f(a: u32) -> u32 where N in 2..=4 { return a }
@@ -14,11 +14,9 @@ fn f(a: u32 in 0..=bits(T)) -> u32 where T in unsigned { return a }
 module Sorts5
 // says T040
 fn f(a: u32) -> u32 where T in unsigned { let b: T = 1 return a }
-raw module Sorts6
-// says T040
+module Sorts6
 export fn f(a: T) -> T where T in unsigned { return a }
-raw module Sorts7
-// says T040
+module Sorts7
 export fn f(a: u32xN) -> u32 where N in 2..=4 { return 1 }
 module Sorts8
 // says T040

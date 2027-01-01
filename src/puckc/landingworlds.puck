@@ -6,7 +6,7 @@
 /// of which the least counts, since what the node does by the clock only adds: at landing 140, runs of one build with 7
 /// to 74 billion instructions lay within 0.03 percent of each other, but one of `shoal` was 0.28 percent above the
 /// others and some of `moon` 0.13.
-raw module LandingWorlds
+module LandingWorlds
 import Arenas
 import LandingRuns
 import Landings

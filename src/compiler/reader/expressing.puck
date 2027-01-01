@@ -66,14 +66,14 @@ export positional fn no_value_form(c: &Writing.Writer, node: u32) -> Writing.Fou
 }
 
 /// Whether the call [node] is a conversion.
-export positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
+positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
   let means = if c.s.kind(c.s.first(node)) == .Name then c.s.called(c.s.name(c.s.first(node), 0)).means else .nothing
   return means == .kind or means == .given
 }
 
 /// Whether a `wrap` around the call [node] reaches what stands in the brackets of that too: a conversion, or what the
 /// language has that gives a number of the same width.
-export positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
+positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
   let callee = c.s.first(node)
   if c.s.kind(callee) != .Name { return false }
   let what = c.s.called(c.s.name(callee, 0))

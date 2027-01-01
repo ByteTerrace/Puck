@@ -31,7 +31,7 @@ export positional fn is_named_argument(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// The name that the argument [node] says, or nothing.
-export positional fn name_of(c: &Writing.Writer, node: u32) -> [u8] {
+positional fn name_of(c: &Writing.Writer, node: u32) -> [u8] {
   return if is_named_argument(&c, node) then c.s.word(node, 0) else ""
 }
 
@@ -354,7 +354,7 @@ positional fn crosses(c: &Writing.Writer, args: u32, places: [u32]) -> bool {
 
 /// Whether something in [node] calls a function or changes something. A block that is handed over runs where the call
 /// does.
-export positional fn acts(c: &Writing.Writer, node: u32) -> bool {
+positional fn acts(c: &Writing.Writer, node: u32) -> bool {
   let end = c.s.tree.node(node).next
   var at = node
   while at < end bound nowhere {
@@ -532,7 +532,12 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
 /// Tells that the call [node] of what [own] is has too many arguments or too few.
 export positional fn wrong_count(c: &Writing.Writer, node: u32, args: u32, own: Builtins.BuiltIn) {
   let name = c.s.tree.text_of(c.s.first(node))
-  if own.does == .swap_if and c.s.kind(c.s.tree.parent(node)) == .Call {
+  let parent = c.s.tree.parent(node)
+  let grand = c.s.tree.parent(parent)
+  let statement = c.s.kind(parent) == .Call
+      or (c.s.kind(parent) == .Value and c.s.kind(grand) == .Block and c.s.kind(c.s.tree.parent(grand)) == .Unsafe)
+      or (c.s.kind(parent) == .Unsafe and c.s.kind(c.s.tree.parent(parent)) == .Value)
+  if own.does == .swap_if and statement {
     c.s.tell(.T018, node, "`{a}` needs the type, address, expected value and new value\nplaceholder: ", name, "")
     return
   }
@@ -670,7 +675,7 @@ export positional fn unnamed_members(c: &Writing.Writer, node: u32, type: u32) {
 
 /// What is known of an argument where a version is chosen: its type, if it has one, or how many lanes a number without
 /// one has.
-export struct Heard {
+struct Heard {
   type: u32 = 0
   lanes: u32 = 0
   has_point: bool = false
@@ -680,7 +685,7 @@ export struct Heard {
 }
 
 /// What [found] says of the version.
-export positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
+positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
   if found.is == .value or found.is == .place {
     let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
     return Heard(type = found.type, is_sum = is_whole and c.draft.is_loose(found.value))
@@ -892,7 +897,7 @@ positional fn opened(c: &Writing.Writer, type: u32) -> u32 {
 }
 
 /// Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
-export positional fn is_exact_here(c: &Writing.Writer) -> bool {
+positional fn is_exact_here(c: &Writing.Writer) -> bool {
   if c.shades { return false }
   let f = c.s.m.functions.get(c.function) else { return true }
   return match f.role {
@@ -1138,15 +1143,7 @@ export positional fn decided(c: &Writing.Writer, node: u32, at: u32, t: &Opens.T
     }
     if not fits_open(&c, opens[k], given, node) { return false }
   }
-  if c.s.m.is_raw or f.marks & .stays == .none { return true }
-  c.s.tell(
-    .T040,
-    node,
-    "`{a}` needs a `raw` caller\nnote: Its types are open.\nhelp: Export a wrapper with fixed types.\nplaceholder: 0",
-    c.s.text(f.name),
-    "",
-  )
-  return false
+  return true
 }
 
 positional fn disagree(c: &Writing.Writer, node: u32, f: Modules.Function, t: &Opens.Taking, taken: [Writing.Taken]) {
@@ -1170,7 +1167,7 @@ positional fn disagree(c: &Writing.Writer, node: u32, f: Modules.Function, t: &O
 }
 
 /// Whether the type [given] can stand for [open], as the `where` of that says. What is wrong is told at [node].
-export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: u32) -> bool {
+positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: u32) -> bool {
   let is = c.s.row(open).is
   let name = c.s.text(is.name)
   if Amounts.is_one(&c.s.desk, open) {
@@ -1429,6 +1426,10 @@ export positional fn version_by(c: &Writing.Writer, at: u32, type: u32, node: u3
   }
   // A version can leave numbers and types open too.
   let own = c.s.m.functions.get(of) else { return Core.Handed() }
+  if own.role == .foreign or (own.marks & .unsafe_call != .none and not c.s.takes_pointer(parts, is.of)) {
+    c.s.tell(.E012, node, "An unsafe function cannot stand for a safe callback", "", "")
+    return Core.Handed()
+  }
   if own.opens != 0 {
     let t = stack(Opens.Taking)
     t.begin(&c.s.desk, length(c.s.types_in(own.opens)))
@@ -2043,7 +2044,8 @@ positional fn of_built_in(
     }
     length, size, hash, rank, stamp, cycles { return c.s.plain(.u64) }
     ones, draw, draw_at, checksum { return c.s.plain(.u32) }
-    address { return c.s.plain(.ptr) }
+    address { return if own.needs_scope then c.s.plain(.ptr) else 0 }
+    claim { return Typing.type_in(&c.s, one) }
     load, share, swap_if, end { return Typing.type_in(&c.s, one) }
     // What was shown has the type of the place that it is read of.
     snapshot { return nested_hint(&c, one) else 0 }

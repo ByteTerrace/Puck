@@ -1,0 +1,11 @@
+module PrivateState
+
+state { lo: u32 = 0 hi: u32 = 1 } where lo <= hi
+unsafe { cell counter }
+
+// The address belongs to the cell. The state and the view have no concurrent writer.
+fn read(s: &State, words: [u32]) -> u32 {
+  let _ = unsafe { load_acquire(u32, address(counter)) }
+  if length(words) == 0 { return 0 }
+  return words[0]
+}

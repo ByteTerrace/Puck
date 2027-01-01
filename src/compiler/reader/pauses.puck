@@ -102,12 +102,18 @@ export positional fn time_over(c: &Writing.Writer, node: u32) -> u32 {
 // Each `for` that stands around is asked again, with [counts_again] or with [reads_again], before the `until`s that stand
 // in it.
 
+/// One field of the saved state, in order. A constant loop end can have a field and no local.
+export struct Saved { local: u32 value: u32 }
+
 /// What stands between the halves of a `wait`.
 export struct Rest {
   node: u32 = nowhere
   nth: u32 = 0              /// The number of the place where the script stands.
   asks: bool = false        /// Whether it is a `wait until`, which says no time.
   is_inside: bool = false   /// Whether an `until` stands around.
+  saved: Lists.List(Saved)
+  log: u32 = 0              /// Assignments before the conditions are asked again.
+  due: u32 = nowhere        /// The tick that the mark of this run took the place of.
 }
 
 /// Begins the `wait` [node]. Returns whether something can go on there.
@@ -122,6 +128,11 @@ export positional fn begins_wait(c: &Writing.Writer, state: &Rest, node: u32) ->
   state.asks = Waiting.asks(&c, node)
   state.is_inside = c.untils.count > 0
   return true
+}
+
+// A wait is one variant. Even a struct among its locals goes into it one atom at a time.
+positional fn keep_atoms(d: &Draft.Draft, values: &Lists.List(u32), value: u32) {
+  for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&values, d.atom(value, sat(u32(k)))) }
 }
 
 /// Keeps what is read behind, has the script stand there for [lasts] ticks, and goes on. A `wait until` says no time
@@ -141,7 +152,7 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
   for keep in (stand.kept.view(c.stays.used()) else []) {
     let value = kept_value(&c, keep, node, over)
     if value == nowhere { return false }
-    for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&values, d.atom(value, sat(u32(k)))) }
+    keep_atoms(&d, &values, value)
   }
   let when = if state.is_inside then Scripting.in_ticks(&c, one_tick) else over
   Launches.stands(&c, when, nth, values.used(), nowhere)
@@ -155,8 +166,9 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
   for keep in (stand.kept.view(c.stays.used()) else []) {
     let one = c.scopes.get(keep.scoped) else { break }
     let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
+    let value = d.part(held, part, one.type)
+    if state.asks or state.is_inside { d.room.push(&state.saved, Saved(local = local, value = value)) }
     if local != nowhere {
-      let value = d.part(held, part, one.type)
       d.assign(local, value)
       d.call_value(value, one.name)
       d.room.push(&kept, local)
@@ -165,6 +177,12 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
   }
   drops(&c, kept.used())
   Chances.rests(&c)
+  state.log = d.log.count
+  // A condition can itself replace the script. Mark this run before it asks anything, as at script entry.
+  if c.can_restart {
+    if state.asks { state.due = Stirring.due(&c, there) }
+    Scripting.mark(&c, there)
+  }
   return true
 }
 
@@ -181,21 +199,53 @@ positional fn drops(c: &Writing.Writer, kept: [u32]) {
 }
 
 /// Behind a `wait`: goes on behind the `until` [one] if that is over, as [asked] says, in the tick in which the script
-/// was asked. It runs from there on, and its mark says so before the next `wait`. The `until`s are asked from the
-/// outermost one in.
+/// was asked. The `until`s are asked from the outermost one in.
 export positional fn leaves_until(c: &Writing.Writer, one: Writing.Until, asked: u32) {
   let d = &c.draft
   if asked == nowhere { return }
   if let known = d.constant(asked) { if known == Edges.End() { return } }
   let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = one.node), stack([asked]))
   let _ = d.enter(way)
-  if c.can_restart { Scripting.mark(&c, standing(&c)) }
   d.leave(one.over, [])
   d.end()
   let _ = d.enter(way)
   d.leave(way, [])
   d.end()
   let _ = d.close(way, [])
+}
+
+// Only the saved locals can change the wait. A loop can also have read its element again.
+positional fn changed_values(d: &Draft.Draft, saved: [Saved], values: &Lists.List(u32)) -> bool {
+  if not any(for it in saved where it.local != nowhere { d.standing(it.local) != it.value }) { return true }
+  for it in saved {
+    let value = if it.local == nowhere then it.value else d.standing(it.local)
+    if value == nowhere { return false }
+    keep_atoms(&d, &values, value)
+  }
+  return true
+}
+
+// A condition can assign to a variable even when the script stays at the same wait. The deadline stays as it was.
+positional fn waits_again(c: &Writing.Writer, state: &Rest, when: u32) {
+  let d = &c.draft
+  let there = standing(&c)
+  let values = stack(Lists.List(u32))
+  if d.log.count != state.log and not changed_values(&d, state.saved.used(), &values) { c.s.missed(state.node) return }
+  if values.count != 0 {
+    let next = if when == nowhere then Stirring.due(&c, there) else when
+    Launches.stands(&c, next, state.nth, values.used(), nowhere)
+  } else if when != nowhere {
+    let at = Stirring.member_of(&c, there, Waiting.due).value
+    if c.can_restart {
+      let mark = d.number(c.s.plain(.u64), Stirring.goes_now)
+      let way = Stirring.when(&c, Stirring.ask(&c, .equal, Stirring.due(&c, there), mark))
+      Stirring.store(&c, at, when)
+      Stirring.over(&c, way)
+    } else {
+      Stirring.store(&c, at, when)
+    }
+  }
+  d.give_back([])
 }
 
 /// Behind the `until`s around: one that is inside of one is asked in each tick, and stands there until its own time
@@ -213,8 +263,7 @@ export positional fn wakes(c: &Writing.Writer, state: &Rest) {
   d.end()
   let _ = d.enter(way)
   let next = Scripting.in_ticks(&c, d.number(c.s.plain(.u64), 1))
-  Stirring.store(&c, Stirring.member_of(&c, standing(&c), Waiting.due).value, next)
-  d.give_back([])
+  waits_again(&c, &state, next)
   d.end()
   let _ = d.close(way, [])
 }
@@ -223,18 +272,16 @@ export positional fn wakes(c: &Writing.Writer, state: &Rest) {
 export positional fn ends_wait(c: &Writing.Writer, state: &Rest, asked: u32) {
   let d = &c.draft
   if state.asks {
-    // Who asks in vain writes nothing.
     if asked == nowhere { return }
     let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = state.node), stack([asked]))
     let _ = d.enter(way)
     d.leave(way, [])
     d.end()
     let _ = d.enter(way)
-    d.give_back([])
+    waits_again(&c, &state, state.due)
     d.end()
     let _ = d.close(way, [])
   }
-  if c.can_restart { Scripting.mark(&c, standing(&c)) }
 }
 
 // The place of what the state has for the script that is written.
@@ -613,20 +660,20 @@ export positional fn counts_again(c: &Writing.Writer, walk: Writing.Walk) {
   let now = d.standing(walk.position)
   let last = if walk.end == nowhere then walk.said else d.standing(walk.end)
   let ends: Core.Op = if walk.is_reached then .at_most else .less
-  leaves_walk(&c, walk, d.pure(Core.Step(op = ends, type = c.s.plain(.bool)), stack([now, last])))
+  Settling.leave_unless(
+    &c,
+    walk.at,
+    d.pure(Core.Step(op = ends, type = c.s.plain(.bool)), stack([now, last])),
+    walk.node,
+  )
   if walk.least != nowhere {
-    leaves_walk(&c, walk, d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), stack([walk.least, now])))
+    let holds = d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), stack([walk.least, now]))
+    Settling.leave_unless(&c, walk.at, holds, walk.node)
   }
   if walk.most != nowhere {
-    leaves_walk(&c, walk, d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), stack([now, walk.most])))
+    let holds = d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), stack([now, walk.most]))
+    Settling.leave_unless(&c, walk.at, holds, walk.node)
   }
-}
-
-// Leaves the loop [walk] behind a `wait` unless [holds]. A script that may end behind the loop is then marked as running
-// first, as [leaves_until] does.
-positional fn leaves_walk(c: &Writing.Writer, walk: Writing.Walk, holds: u32) {
-  let marks = if c.can_restart then standing(&c) else Writing.Found(is = .nothing)
-  Settling.leave_marked(&c, walk.at, holds, walk.node, marks)
 }
 
 /// Behind a `wait` in the loop [walk] over elements, which goes over [over] as that is asked for now: the end is asked
@@ -636,7 +683,7 @@ export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: 
   if d.is_dead or not over.is_right { return }
   let now = d.standing(walk.position)
   let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, over.until]))
-  leaves_walk(&c, walk, asked)
+  Settling.leave_unless(&c, walk.at, asked, walk.node)
   let own = d.locals.get(walk.element) else { return }
   if own.stands != .value { return }
   let made = copy_of(&c, over, parts, now)

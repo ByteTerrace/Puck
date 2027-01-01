@@ -524,7 +524,7 @@ export positional fn widened(w: &WebDesk.Work, step: Pir.Step) {
 }
 
 /// The low bits of each lane side by side, in 16, 8 or 4 bytes: a shuffle takes them from the two halves.
-export positional fn shortened(w: &WebDesk.Work, step: Pir.Step) {
+positional fn shortened(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let v = step.results.at
   let to = w.value_type(v)

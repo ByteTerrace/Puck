@@ -1,7 +1,6 @@
 /// Handles first installation and pre-launch release updates (`spec/release.md` §3 to §5). A refused channel head
-/// leaves the install record unchanged so the installed release keeps running. This module is raw because install
-/// records are copied verbatim to and from disk.
-raw module Updates
+/// leaves the install record unchanged so the installed release keeps running.
+module Updates
 import Bytes
 import ChannelDownloads
 import ContentStore
@@ -64,7 +63,7 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
 
 // Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
 fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, name: &[u8; 32]) -> bool {
-  let channel = Bytes.borrow_c_string(p = address(r.channel)) else {
+  let channel = unsafe { Bytes.borrow_c_string(p = address(r.channel)) } else {
     Terminal.say(text = "the channel's name in the install record has no end; running the installed release\n")
     return false
   }
@@ -105,9 +104,9 @@ fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, 
 
 // Reserves a dedicated 1 MiB buffer for the head text because Release.Manifest holds views pointing into it.
 fn get_head(channel: [u8], known: [u8], head: &Texts.Cursor) -> ChannelDownloads.Outcome {
-  let pages = Os.reserve(bytes = ChannelDownloads.text_most)
-  if pages == null { return .store_failed }
-  let room = view_from_pointer(&[u8], pages, ChannelDownloads.text_most)
+  let pages = unsafe { Os.reserve(bytes = ChannelDownloads.text_most) }
+  if unsafe { pages == null } { return .store_failed }
+  let room = unsafe { view_from_pointer(&[u8], pages, ChannelDownloads.text_most) }
   return ChannelDownloads.download_channel_head(channel = channel, known = known, to = &room, head = &head)
 }
 
@@ -369,9 +368,11 @@ export fn install(channel: [u8], own: [u8; 32], pinned: bool) -> bool {
   }
   // Allow retrying an interrupted first install of the same manifest without resetting an active record.
   // The slice covers channel, server, and the five digests, which lie behind each other.
-  if current.sequence == r.sequence
-      and current.attempts == 0
-      and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) {
+  if unsafe {
+    current.sequence == r.sequence
+        and current.attempts == 0
+        and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes)
+  } {
     return true
   }
   Terminal.refuse(

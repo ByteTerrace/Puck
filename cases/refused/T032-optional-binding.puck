@@ -1,0 +1,35 @@
+module OptionalBinding
+fn nobody() -> u32? { return none }
+fn generic(x: T, y: u32?) -> bool where T in any {
+  // says T032 "accepts `none`"
+  if let found: u32? = y { return true }
+  return false
+}
+fn use_it() -> bool { return generic(x = true, y = none) }
+fn taken() -> bool {
+  // says T032 "if let found = nobody()" "drop the `if`"
+  if let found: u32? = nobody() { return true }
+  return false
+}
+fn choice(x: u32?) -> bool {
+  // says T032 "accepts `none`"
+  return if let found: u32? = x then true else false
+}
+fn leaving(x: u32?) -> u32? {
+  // says T032 "drop the `else`"
+  let found: u32? = x else { return 0 }
+  return found
+}
+fn variable(x: u32?) -> u32? {
+  // says T032 "drop the `else`"
+  var found: u32? = x else { return 0 }
+  return found
+}
+fn read(xs: [u32?], i: u32) -> u32? {
+  let found: u32? = xs[i] else { return 0 }
+  return found
+}
+fn nested(x: u32??) -> bool {
+  if let found: u32? = x { return found == none }
+  return false
+}

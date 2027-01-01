@@ -359,7 +359,7 @@ export positional fn path_from(c: &Config, value: [u8], folder: [u8]) -> [u8] {
 }
 
 /// Returns the last setting [name], or `none`.
-export positional fn find(c: &Config, name: [u8]) -> Setting? {
+positional fn find(c: &Config, name: [u8]) -> Setting? {
   for i in 0..c.settings.count {
     let own = c.settings.used()[c.settings.count - 1 - i] else { break }
     if own.name == name { return own }

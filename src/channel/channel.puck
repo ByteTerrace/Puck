@@ -1,5 +1,5 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Children, CodeSigning, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Processes, Program, Publishing, ReachableSaves, Release, Services, Serving, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
+module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Children, CodeSigning, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Processes, Program, Publishing, ReachableSaves, Release, Services, Serving, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
 import Arenas
 import Blueprints
 import ChannelDownloads
@@ -37,7 +37,9 @@ import Views
 // Stack bytes of the thread that runs a command.
 const command_stack = 1 << 28
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = command_stack) }
+entry(start: ptr) -> u32 {
+  return unsafe { Program.run(work = address(command), start = start, stack = command_stack) }
+}
 
 const usage: [[u8]] = [
   "puck-channel serve <store> <root-public-key> [<ip:port>]",
@@ -79,7 +81,7 @@ positional fn tell_usage() {
   }
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(1) }
@@ -88,7 +90,7 @@ fn command(start: ptr) -> u32 {
   return m.end(done(&m, start, all.used()))
 }
 
-positional fn done(m: &Program.Program, start: ptr, all: [Environment.Argument]) -> u32 {
+positional unsafe fn done(m: &Program.Program, start: ptr, all: [Environment.Argument]) -> u32 {
   let word = at(all, 0)
   let count = length(all)
   let rest = all[1..] else all[0..0]
@@ -141,7 +143,7 @@ positional fn give(m: &Program.Program, bytes: [u8]) -> u32 {
 
 // ---- Serving
 
-positional fn serve(m: &Program.Program, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
+positional unsafe fn serve(m: &Program.Program, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
   let key = stack([u8; P384.key_bytes])
   if not Texts.read_hex(text = root, to = key) or not P384.on_curve(key = key) {
     return refuse("the root key has to be the 194 lowercase hex digits that `puck-channel root` prints", "", "")
@@ -495,7 +497,7 @@ positional fn collect_for(
   let p = stack(Plans.Plan)
   let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
   let targets = targets_of(who)
-  if not opens(&p, name, bytes, table, address(memory), who, targets[0] else .vulkan) { return false }
+  if unsafe { not opens(&p, name, bytes, table, address(memory), who, targets[0] else .vulkan) } { return false }
   let programs = stack(Readers.Reader)
   programs.open(p.programs)
   for _ in 0..p.program_count {
@@ -521,7 +523,7 @@ positional fn collect_for(
     need(&m.room, &to, for_all, one.answer.name)
   }
   for target in targets {
-    if not opens(&p, name, bytes, table, address(memory), who, target) { return false }
+    if unsafe { not opens(&p, name, bytes, table, address(memory), who, target) } { return false }
     if not collect_frame(&m, folder, p.family, who, p.frame, &to) { return false }
   }
   return true
@@ -529,7 +531,7 @@ positional fn collect_for(
 
 // Opens the plan [bytes] with its code table [table] for [who] as [p], with the frame program for [target]. Returns
 // false once it said why the plan cannot be released.
-positional fn opens(
+positional unsafe fn opens(
   p: &Plans.Plan,
   name: [u8],
   bytes: [u8],
@@ -545,7 +547,7 @@ positional fn opens(
 }
 
 // The same, writing why not to [w].
-positional fn opened(
+positional unsafe fn opened(
   p: &Plans.Plan,
   name: [u8],
   bytes: [u8],
@@ -605,8 +607,8 @@ example {
   let open = stack(Plans.Plan)
   let memory = stack([u64; 1024])
   let why = stack(Texts.Writer(to = stack([u8; why_room])))
-  opened(&open, digest, p.text.used(), q.text.used(), address(memory), "x86-64", .vulkan, &why)
-  not opened(&open, digest, p.text.used(), q.text.used(), address(memory), "x86-64", .processor, &why)
+  unsafe { opened(&open, digest, p.text.used(), q.text.used(), address(memory), "x86-64", .vulkan, &why) }
+  unsafe { not opened(&open, digest, p.text.used(), q.text.used(), address(memory), "x86-64", .processor, &why) }
   Texts.find(text = why.shortened(), part = "(the frame program for the processors)") != none
 }
 
@@ -643,9 +645,9 @@ positional fn need_frame(room: &Supplies.Supply, frame: [u8], who: [u8], to: &Li
   }
   // Each of two rows for a pass has at most an image for each of two levels.
   for nth in 0..4 * FramePrograms.most_passes {
-    let image = FramePrograms.image_at(program = address(frame), length = length(frame), nth = nth)
-    if image == null { break }
-    need(&room, &to, who, view_from_pointer([u8], image, 32))
+    let image = unsafe { FramePrograms.image_at(program = address(frame), length = length(frame), nth = nth) }
+    if unsafe { image == null } { break }
+    unsafe { need(&room, &to, who, view_from_pointer([u8], image, 32)) }
   }
 }
 
@@ -657,15 +659,15 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let bytes = stack([u8; 256])
-  let at = address(bytes)
-  store(u32, at + frame_passes, 1)
-  store(u32, at + 8, u32(FramePrograms.Target.processor))
+  let at = unsafe { address(bytes) }
+  unsafe { store(u32, at + frame_passes, 1) }
+  unsafe { store(u32, at + 8, u32(FramePrograms.Target.processor)) }
   bytes[frame_head] = 1
   // Behind the pass: the processor, its outputs, one row, one image of one level, and no imports.
   let rows = frame_head + frame_pass + 12
-  store(u32, at + rows, 1)
-  store(u32, at + rows + 4, 1)
-  store(u32, at + rows + 8, 1)
+  unsafe { store(u32, at + rows, 1) }
+  unsafe { store(u32, at + rows + 4, 1) }
+  unsafe { store(u32, at + rows + 8, 1) }
   bytes[rows + 12] = 2
   let to = stack(Lists.List(Needed))
   need_frame(&room, bytes[0..rows + 48], "x86-64", &to)

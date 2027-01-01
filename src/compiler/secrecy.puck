@@ -532,13 +532,3 @@ positional fn takes(f: &Flow, c: &Edited.Code, m: &Pir.Module, to: Info, from: i
   if root.shape == 0 { return root.holds or c.step(c.maker(to.root)).op == .stack }
   return f.much(&c, &m, root, from, sat(from + size), to.exact) == .all
 }
-
-/// The buffers of [c] that a secret may go into though no type says so, by the steps that make them: these are erased
-/// before the function returns, as those with a shape are.
-export positional fn held(f: &Flow, c: &Edited.Code, to: &Lists.List(u32)) {
-  for at in 0..c.steps.count {
-    let step = c.step(at)
-    if step.op != .stack or step.shape != 0 { continue }
-    if f.known(&c, c.result(at)).holds { c.room.push(&to, at) }
-  }
-}

@@ -16,7 +16,7 @@
 ///     end <code>     end with <code>
 ///
 /// It takes about two and a half minutes, since a run is lost only after two.
-raw module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
 import Durations
@@ -31,7 +31,7 @@ import SystemErrors
 import Texts
 import Time
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
 // ---- Files
 
@@ -51,7 +51,7 @@ positional fn own_path(m: &Program.Program) -> [u8] {
   return m.environment.own_path(&m.room, stack(SystemErrors.Failure)) else ""
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(2) }
@@ -451,7 +451,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   )
 
   // For this program and all that it starts there is no other CLI than the stand-ins.
-  if not Os.set_variable(name = "PATH", value = address(m.room.joined([folder, "/bin\0"]))) {
+  if unsafe { not Os.set_variable(name = "PATH", value = address(m.room.joined([folder, "/bin\0"]))) } {
     Console.write_error("the system does not take the folder of the stand-ins into `PATH`\n")
     return 2
   }

@@ -1,0 +1,52 @@
+// puckc ask Branches.pick --code prints "jmp r{..}; through the table at "
+// puckc ask Branches.pick --code prints "40 distances of 2 bytes"
+// puckc ask Branches.pick --code prints 40 times " -> "
+// puckc ask Branches.pick --code prints "39 -> "
+// puckc ask Branches.pick --code lacks "int3"
+module Branches
+
+export fn pick(k: u32, x: u32) -> u32 {
+  match k {
+    0 { return wrap(x * 11) }
+    1 { return wrap(x * 44) }
+    2 { return wrap(x * 77) }
+    3 { return wrap(x * 110) }
+    4 { return wrap(x * 143) }
+    5 { return wrap(x * 176) }
+    6 { return wrap(x * 209) }
+    7 { return wrap(x * 242) }
+    8 { return wrap(x * 275) }
+    9 { return wrap(x * 308) }
+    10 { return wrap(x * 341) }
+    11 { return wrap(x * 374) }
+    12 { return wrap(x * 407) }
+    13 { return wrap(x * 440) }
+    14 { return wrap(x * 473) }
+    15 { return wrap(x * 506) }
+    16 { return wrap(x * 539) }
+    17 { return wrap(x * 572) }
+    18 { return wrap(x * 605) }
+    19 { return wrap(x * 638) }
+    20 { return wrap(x * 671) }
+    21 { return wrap(x * 704) }
+    22 { return wrap(x * 737) }
+    23 { return wrap(x * 770) }
+    24 { return wrap(x * 803) }
+    25 { return wrap(x * 836) }
+    26 { return wrap(x * 869) }
+    27 { return wrap(x * 902) }
+    28 { return wrap(x * 935) }
+    29 { return wrap(x * 968) }
+    30 { return wrap(x * 1001) }
+    31 { return wrap(x * 1034) }
+    32 { return wrap(x * 1067) }
+    33 { return wrap(x * 1100) }
+    34 { return wrap(x * 1133) }
+    35 { return wrap(x * 1166) }
+    36 { return wrap(x * 1199) }
+    37 { return wrap(x * 1232) }
+    38 { return wrap(x * 1265) }
+    39 { return wrap(x * 1298) }
+    else { return x }
+  }
+}

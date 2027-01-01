@@ -26,7 +26,7 @@
 ///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
-raw module Upholding
+module Upholding
 import Traces
 import Arenas
 import BitProofs
@@ -83,7 +83,7 @@ const frame_at: u64 = 4096
 const unsaid: u8 = 2
 
 /// What came of a line in one version.
-export enum Verdict: u8 {
+enum Verdict: u8 {
   open = 0      /// Nobody knows.
   proved = 1
   tried = 2     /// It holds for every input, and there are no others.
@@ -93,7 +93,7 @@ export enum Verdict: u8 {
 }
 
 /// A line with `=>` in one version of its function.
-export struct Claim {
+struct Claim {
   home: u32                     /// The unit that it stands in.
   test: Modules.Test
   symbol: u32                   /// Its function in the versions,
@@ -114,7 +114,7 @@ export struct Claim {
 }
 
 /// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
-export struct Bounded { param: u32 low: u64 high: u64 }
+struct Bounded { param: u32 low: u64 high: u64 }
 
 // ---- What there is to decide
 
@@ -880,22 +880,22 @@ positional fn decide(
   let words: &[u64] = room.zeros(size(Shared) / 8 + 1)
   let held: &[u64] = room.zeros(u64(many) * (size(Worker) / 8 + 1))
   if room.short or length(words) == 0 or many == 0 or u64(length(held)) * 8 < u64(many) * size(Worker) { return false }
-  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
-  s.module = address(m)
-  s.rows = address(rows)
+  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
+  unsafe { s.module = address(m) }
+  unsafe { s.rows = address(rows) }
   s.symbols = m.symbols.count
-  s.claims = address(claims)
+  unsafe { s.claims = address(claims) }
   s.count = count
-  s.by = address(by)
+  unsafe { s.by = address(by) }
   s.trace = crew.trace
-  let workers = view_from_pointer(&[Worker], address(held), many)
+  let workers = unsafe { view_from_pointer(&[Worker], address(held), many) }
   let cores = stack(Lists.List(u64))
   for k in 0..many {
     let one = &workers[k] else { break }
-    one.shared = address(s)
-    room.push(&cores, u64(address(one)))
+    unsafe { one.shared = address(s) }
+    unsafe { room.push(&cores, u64(address(one))) }
   }
-  Crews.try_run(crew, address(work_on), cores.used())
+  unsafe { Crews.try_run(crew, address(work_on), cores.used()) }
   let is_whole = s.is_short == 0 and s.next >= count and not room.short
   if is_whole { tell() }
   for k in 0..length(workers) {
@@ -907,7 +907,7 @@ positional fn decide(
   return is_whole
 }
 
-fn work_on(given: ptr) -> u32 {
+unsafe fn work_on(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Worker], given, 1)[0]
   let s = &view_from_pointer(&[Shared], own.shared, 1)[0]
   let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]

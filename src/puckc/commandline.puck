@@ -13,10 +13,10 @@ import Texts
 export const variable_front: [u8] = "PUCK_"
 
 /// Those that are read, each by its whole name, by the push hook of this repository.
-export const read_variables: [[u8]] = ["PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
+const read_variables: [[u8]] = ["PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
 
 /// What the names of the credentials and places of the live trials begin with, which stay in the environment.
-export const live_front: [u8] = "PUCK_LIVE_"
+const live_front: [u8] = "PUCK_LIVE_"
 
 /// Whether something reads the variable [name]. [any_case] says that the system takes a name in any case.
 export positional fn reads_variable(name: [u8], any_case: bool) -> bool {
@@ -43,13 +43,13 @@ export const profile_world_seconds: u32 = 10
 export const judge_least_runs: u32 = 2
 export const judge_most_runs: u32 = 64
 export const usual_random_seed: u32 = 1
-export const usual_hand_ticks: u32 = 900
-export const usual_pads: u32 = 1
+const usual_hand_ticks: u32 = 900
+const usual_pads: u32 = 1
 export const usual_seeds: u32 = 1
-export const usual_port: u32 = 8080
-export const usual_share: u32 = 5
-export const usual_layouts: u32 = 8
-export const usual_budget: u32 = 2
+const usual_port: u32 = 8080
+const usual_share: u32 = 5
+const usual_layouts: u32 = 8
+const usual_budget: u32 = 2
 /// A child can use any exit code. In particular its 2 says nothing about the arguments to puckc.
 export positional fn child_result(code: u32) -> u32 {
   return if code == success then success else failed
@@ -113,7 +113,7 @@ export const opt_out: CommandLines.Option = CommandLines.Option(
   kind = .text,
   says = "Use this directory for outputs and saves.",
 )
-export const opt_stdio: CommandLines.Option = CommandLines.Option(
+const opt_stdio: CommandLines.Option = CommandLines.Option(
   name = "--stdio",
   says = "Speak over standard input and output, which is what `language` does anyway.",
 )
@@ -168,7 +168,7 @@ export const opt_platform: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the target system.",
 )
-export const opt_platform_link: CommandLines.Option = CommandLines.Option(
+const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "windows|linux|web|uefi",
   kind = .choice,
@@ -180,7 +180,7 @@ export const opt_arch: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the processor of a program for UEFI. Without it that is x86-64.",
 )
-export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
+const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "web",
   kind = .choice,
@@ -282,7 +282,7 @@ export const opt_card: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Draw on the processors into memory, with no window, in place of the graphics card.",
 )
-export const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
+const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "web",
   kind = .choice,
@@ -439,6 +439,10 @@ export const opt_self: CommandLines.Option = CommandLines.Option(
   says = "Profile this compiler, built from the checkout. Its own arguments follow --.",
 )
 export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
+export const opt_called: CommandLines.Option = CommandLines.Option(
+  name = "--called",
+  says = "Show code as a caller has it, with large structs passed by address.",
+)
 export const opt_steps: CommandLines.Option = CommandLines.Option(
   name = "--steps",
   says = "Show the steps of the function behind the passes, as the text of PIR.",
@@ -509,6 +513,10 @@ export const opt_root: CommandLines.Option = CommandLines.Option(
 export const opt_links: CommandLines.Option = CommandLines.Option(
   name = "--links",
   says = "Check local links and headings in documents and source comments. Omit paths for the checkout. No network access. Accepts only paths and shared options.",
+)
+export const opt_unreached: CommandLines.Option = CommandLines.Option(
+  name = "--unreached",
+  says = "List declarations no program reaches. Omit paths for all checkout programs and worlds. Tests and library are marked separately.",
 )
 export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
@@ -857,23 +865,23 @@ export const opt_processor: CommandLines.Option = CommandLines.Option(
 
 export const verb_help: [u8] = "help"
 export const verb_run: [u8] = "run"
-export const verb_hand: [u8] = "hand"
-export const verb_replay: [u8] = "replay"
-export const verb_profile: [u8] = "profile"
-export const verb_why: [u8] = "why"
+const verb_hand: [u8] = "hand"
+const verb_replay: [u8] = "replay"
+const verb_profile: [u8] = "profile"
+const verb_why: [u8] = "why"
 export const verb_check: [u8] = "check"
-export const verb_explain: [u8] = "explain"
+const verb_explain: [u8] = "explain"
 export const verb_format: [u8] = "format"
 
 /// What `format --check` says in front of the path of a file that is not written as the formatter writes it.
 export const needs_formatting: [u8] = "needs formatting: "
 
-export const verb_build: [u8] = "build"
-export const verb_compose: [u8] = "compose"
-export const verb_page: [u8] = "page"
-export const verb_link: [u8] = "link"
-export const verb_cache: [u8] = "cache"
-export const verb_states: [u8] = "states"
+const verb_build: [u8] = "build"
+const verb_compose: [u8] = "compose"
+const verb_page: [u8] = "page"
+const verb_link: [u8] = "link"
+const verb_cache: [u8] = "cache"
+const verb_states: [u8] = "states"
 export const verb_ask: [u8] = "ask"
 export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
@@ -884,10 +892,10 @@ export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
 export const verb_language: [u8] = "language"
-export const verb_measure: [u8] = "measure"
+const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_proofs: [u8] = "proofs"
-export const verb_loops: [u8] = "loops"
+const verb_loops: [u8] = "loops"
 export const verb_emulate: [u8] = "emulate"
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -1033,11 +1041,11 @@ export positional fn with_command(
     let command = stack(CommandLines.Command(
       name = verb_check,
       operands = "[<path>...]",
-      summary = "Check sources and run their tests, or check links with --links.",
+      summary = "Check sources and run their tests, check links or find unreached code.",
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
-        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_links, opt_unreached, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check,
+        opt_unjudged, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1198,11 +1206,14 @@ export positional fn with_command(
       name = verb_ask,
       operands = "<name> [<path>...]",
       summary = "Show a declaration, its uses, similar functions or its machine code.",
-      details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
+      details = "Use --code for Module.function, the exports of Module, or std. Add --called to see the internal calling convention.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
+      options = [
+        opt_root, opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code
+      ],
       rules = [
         wants(opt_isa, opt_code),
+        wants(opt_called, opt_code),
         wants(arm64_code, opt_code),
         wants(opt_ran, opt_code),
         CommandLines.Rule(option = opt_ran.name, other = opt_steps.name, relation = .excludes),
@@ -1375,7 +1386,7 @@ export positional fn nearest_verb(word: [u8]) -> [u8] {
 }
 
 /// Returns whether [word] is a version of Windows: four numbers from 0 to 65535 with dots between them.
-export positional fn is_version(word: [u8]) -> bool {
+positional fn is_version(word: [u8]) -> bool {
   let parts = stack(Texts.Cursor(rest = word))
   for i in 0..4 {
     var part = parts.rest
@@ -1449,8 +1460,7 @@ positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Pro
   for o in stack([opt_code, opt_steps]) {
     if not CommandLines.given(&parsed, o) { continue }
     if CommandLines.given(&parsed, opt_source) { return conflict(opt_source, o) }
-    // Code is that of one program, which the paths name.
-    if CommandLines.given(&parsed, opt_root) { return conflict(o, opt_root) }
+    // A listing has one program, possibly narrowed to what its root needs.
     if CommandLines.given(&parsed, opt_and) { return conflict(o, opt_and) }
   }
   return CommandLines.Problem()
@@ -1541,11 +1551,14 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   if CommandLines.given(&parsed, opt_root) and CommandLines.given(&parsed, opt_and) {
     return conflict(opt_root, opt_and)
   }
-  if name == verb_check and CommandLines.given(&parsed, opt_links) {
-    for o in command.options {
-      if o.name != opt_links.name and CommandLines.given(&parsed, o) { return conflict(opt_links, o) }
+  if name == verb_check {
+    for alone in stack([opt_links, opt_unreached]) {
+      if not CommandLines.given(&parsed, alone) { continue }
+      for o in command.options {
+        if o.name != alone.name and CommandLines.given(&parsed, o) { return conflict(alone, o) }
+      }
+      return CommandLines.Problem()
     }
-    return CommandLines.Problem()
   }
   if name == verb_help and n == 1 {
     let topic = CommandLines.operand(&parsed, 0) else ""
@@ -1824,6 +1837,10 @@ example {
   accepts("format", ["a", "--check"])
   accepts("build", ["a"])
   accepts("check", ["--links"])
+  accepts("check", ["--unreached"])
+  accepts("check", ["--unreached", "src", "--cores", "2"])
+  not accepts("check", ["--unreached", "--links"])
+  not accepts("check", ["--unreached", "--each"])
   accepts("check", ["--links", "README.md", "spec", "--cores", "2"])
   not accepts("check-links", [])
   not accepts("check", ["--links", "--fix", "src"])
@@ -1977,7 +1994,9 @@ example {
   accepts("ask", ["A.f", "--root", "a", "--alike"])
   not accepts("ask", ["A.f", "--alike", "--source"])
   not accepts("ask", ["A.f", "--alike", "--steps"]) and not accepts("ask", ["A.f", "--code", "--alike"])
-  not accepts("ask", ["A", "--code", "--root", "a"])
+  accepts("ask", ["A", "--code", "--root", "a"])
+  accepts("ask", ["A.f", "--code", "--called"])
+  not accepts("ask", ["A.f", "--called"])
   not accepts("check", ["a", "--platform", "linux"])
   not accepts("measure", ["--compare-runs", "a", "--judge", "b"])
   accepts("measure", ["--judge", "a", "b", "--compare-runs", "c", "d"])

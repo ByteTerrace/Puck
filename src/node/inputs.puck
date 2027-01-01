@@ -41,7 +41,7 @@ export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
 
 /// Validates the TickInput for tick [t] at [r] against [p]'s seats and ports (`spec/input.md`). When [alone] is `true`
 /// (a replay), rejects any plan-switch flag ([Refusals.Why.not_recorded]) and accepts a tick that failed.
-export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
+fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = r.long()
   let flags = r.byte()
   // Only the last record of a replay can have failed. [replayed] checks its place.

@@ -1,7 +1,6 @@
 /// From the input of the players ([Devices.Connected]) to what a tick of a world gets of it, and from what a world
 /// exports to what the machine does for it (`spec/input.md` §7 and §8).
-// Raw: a record goes into the input as it lies in memory, and a table of bindings is read where it lies in a state.
-raw module Seats
+module Seats
 import Bindings
 import PlayerDevices
 import Devices
@@ -54,7 +53,7 @@ export struct Meaning {
 // elsewhere is not true any more.
 fn follow(b: &Meaning, world: u32, turn: u32, binds: [Bindings.Bind], time: u32) {
   if b.turn != turn {
-    Views.clear(of = view_from_pointer(&[u8], address(b.reader), size(Bindings.Reader)))
+    unsafe { Views.clear(of = view_from_pointer(&[u8], address(b.reader), size(Bindings.Reader))) }
     b.turn = turn
     b.world = 0
     b.count = 0
@@ -102,7 +101,7 @@ export fn says(p: &Plans.Plan, state: [u8], what: Plans.Offer) -> bool {
 // Whether somebody writes in the world.
 fn is_writing(p: &Plans.Plan, state: [u8]) -> bool {
   let writing = Plans.offered(p = &p, state = state, what = .writing)
-  return length(writing) == size(TextInput.Writing) and TextInput.Writing(address(writing)).on
+  return unsafe { length(writing) == size(TextInput.Writing) and TextInput.Writing(address(writing)).on }
 }
 
 // The table by which the world gets the commands of its players.
@@ -110,7 +109,7 @@ fn binds_of(p: &Plans.Plan, state: [u8]) -> [Bindings.Bind] {
   let table = Plans.offered(p = &p, state = state, what = .commands)
   let rows = length(table) / size(Bindings.Bind)
   let count = if rows * size(Bindings.Bind) == length(table) then rows else 0
-  return view_from_pointer([Bindings.Bind], address(table), count)
+  return unsafe { view_from_pointer([Bindings.Bind], address(table), count) }
 }
 
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
@@ -148,14 +147,16 @@ export fn commands(
       if length(datagrams) == bytes { Views.copy(to = to, from = datagrams) }
       is_told = length(datagrams) == bytes
     } else if seat.record == words[..] {
-      write_for(
-        devices = &devices,
-        players = &players,
-        world = world,
-        held = held,
-        writing = is_writing(p = &p, state = state),
-        to = &TextInput.Text(address(to)),
-      )
+      unsafe {
+        write_for(
+          devices = &devices,
+          players = &players,
+          world = world,
+          held = held,
+          writing = is_writing(p = &p, state = state),
+          to = &TextInput.Text(address(to)),
+        )
+      }
       is_told = not Views.is_zero(of = to)
     } else {
       let of = if seat.record == gamepad[..] then size(Gamepads.Gamepad)
@@ -180,12 +181,14 @@ export fn commands(
           let binds = binds_of(p = &p, state = state)
           follow(b = &heard, world = world, turn = devices.focus.turn_of(person), binds = binds, time = now)
           let now_given = heard.hear(devices = &devices, person = person, now = now)
-          if is_told_of { Bindings.Given(address(record)) = now_given }
+          if is_told_of { unsafe { Bindings.Given(address(record)) = now_given } }
         } else if is_told_of and seat.record == gamepad[..] {
-          Gamepads.Gamepad(address(record)) = devices.gamepad_of(player = person, now = now, all = true)
+          unsafe { Gamepads.Gamepad(address(record)) = devices.gamepad_of(player = person, now = now, all = true) }
         } else if is_told_of {
           let moves = says(p = &p, state = state, what = .motion)
-          PlayerDevices.State(address(record)) = devices.devices_of(player = person, now = now, moves = moves)
+          unsafe {
+            PlayerDevices.State(address(record)) = devices.devices_of(player = person, now = now, moves = moves)
+          }
         }
         end_turn(devices = &devices, person = person, is_there = is_told_of, now = now)
       }
@@ -261,7 +264,7 @@ export fn request(
   if says(p = &p, state = state, what = .motion) { some[0] = some[0] | InputRequests.motion }
   let writing = Plans.offered(p = &p, state = state, what = .writing)
   if length(writing) == size(TextInput.Writing) {
-    requests.writing = TextInput.Writing(address(writing))
+    unsafe { requests.writing = TextInput.Writing(address(writing)) }
     if requests.writing.on { some[0] = some[0] | InputRequests.text }
   }
   requests.request(some[0])
@@ -288,7 +291,9 @@ fn shake(
     let place = place_in(devices = &devices, players = &players, person = k, world = world) else { continue }
     has_player = true
     let one = effects[place.place * size(Haptics.Effects)..][0..size(Haptics.Effects)] else ""
-    haptics[k] = if length(one) == size(Haptics.Effects) then Haptics.Effects(address(one)) else Haptics.at_rest(k)
+    unsafe {
+      haptics[k] = if length(one) == size(Haptics.Effects) then Haptics.Effects(address(one)) else Haptics.at_rest(k)
+    }
   }
   if has_player { InputRequests.set_haptics(r = &requests, devices = numbers, haptics = &haptics, now = now) }
 }
@@ -299,7 +304,7 @@ struct Trial { requests: InputRequests.Requests devices: Devices.Connected playe
 // The world [world] has ticked at [now], and the large motor of its player is to turn with [low].
 fn ticks(t: &Trial, world: u32, low: u8, now: u64) {
   let own = stack(Haptics.Effects(low = low))
-  let effects = view_from_pointer([u8], address(own), size(Haptics.Effects))
+  let effects = unsafe { view_from_pointer([u8], address(own), size(Haptics.Effects)) }
   shake(requests = &t.requests, devices = &t.devices, players = &t.players, world = world, effects = effects, now = now)
 }
 

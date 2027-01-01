@@ -1,19 +1,21 @@
 /// Standard input and output of Windows ([Services.Streams]). A console takes text as UTF-16, whatever code page it
 /// has, so what goes there is made of UTF-8 here. What goes into a file or a pipe stays as it is.
-raw module Streams
+module Streams
 import Services
 import Utf16
 import Utf8
 
-foreign win64 "kernel32.dll" {
-  fn GetStdHandle(which: u32) -> ptr
-  fn SetStdHandle(which: u32, handle: ptr) -> i32
-  fn GetConsoleMode(console: ptr, mode: ptr) -> i32
-  fn WriteConsoleW(console: ptr, units: ptr, count: u32, written: ptr, reserved: ptr) -> i32
-  fn ReadConsoleW(console: ptr, units: ptr, count: u32, read: ptr, control: ptr) -> i32
-  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
-  fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
-  fn GetLastError() -> u32
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn GetStdHandle(which: u32) -> ptr
+    fn SetStdHandle(which: u32, handle: ptr) -> i32
+    fn GetConsoleMode(console: ptr, mode: ptr) -> i32
+    fn WriteConsoleW(console: ptr, units: ptr, count: u32, written: ptr, reserved: ptr) -> i32
+    fn ReadConsoleW(console: ptr, units: ptr, count: u32, read: ptr, control: ptr) -> i32
+    fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+    fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
+    fn GetLastError() -> u32
+  }
 }
 
 const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
@@ -36,22 +38,24 @@ fn name_of(which: Services.Standard) -> u32 {
 }
 
 export fn standard(which: Services.Standard) -> u64 {
-  let stream = u64(GetStdHandle(which = name_of(which = which)))
+  let stream = unsafe { u64(GetStdHandle(which = name_of(which = which))) }
   return if stream == greatest(u64) then 0 else stream
 }
 
 fn said() -> u32 {
-  let code = GetLastError()
+  let code = unsafe { GetLastError() }
   return if code == 0 then gen_failure else code
 }
 
 export fn read(stream: u64, to: &[u8]) -> Services.Answer {
-  if length(to) >= utf8_per_unit and GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 {
-    return typed(console = ptr(stream), to = &to)
+  if unsafe { length(to) >= utf8_per_unit and GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 } {
+    return unsafe { typed(console = ptr(stream), to = &to) }
   }
   let got = stack([0u32])
   let count = u32(min(length(to), bytes_most))
-  if ReadFile(file = ptr(stream), bytes = address(to), count = count, read = address(got), overlapped = null) != 0 {
+  if unsafe {
+    ReadFile(file = ptr(stream), bytes = address(to), count = count, read = address(got), overlapped = null) != 0
+  } {
     return Services.Answer(value = got[0])
   }
   let code = said()
@@ -60,7 +64,7 @@ export fn read(stream: u64, to: &[u8]) -> Services.Answer {
 }
 
 // What somebody types, as UTF-8. Ctrl+Z at the beginning of a line is the end.
-fn typed(console: ptr, to: &[u8]) -> Services.Answer {
+unsafe fn typed(console: ptr, to: &[u8]) -> Services.Answer {
   let units = stack([u16; at_once])
   let got = stack([0u32])
   let count = min(length(to) / utf8_per_unit, at_once)
@@ -75,18 +79,20 @@ fn typed(console: ptr, to: &[u8]) -> Services.Answer {
 }
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
-  if GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 {
-    return shown(console = ptr(stream), text = bytes)
+  if unsafe { GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 } {
+    return unsafe { shown(console = ptr(stream), text = bytes) }
   }
   let done = stack([0u32])
   let count = u32(min(length(bytes), bytes_most))
-  if WriteFile(
-    file = ptr(stream),
-    bytes = address(bytes),
-    count = count,
-    written = address(done),
-    overlapped = null,
-  ) == 0 {
+  if unsafe {
+    WriteFile(
+      file = ptr(stream),
+      bytes = address(bytes),
+      count = count,
+      written = address(done),
+      overlapped = null,
+    ) == 0
+  } {
     return Services.Answer(code = said())
   }
   return Services.Answer(value = done[0])
@@ -94,7 +100,7 @@ export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
 
 const at_once: u32 = 2048
 
-fn shown(console: ptr, text: [u8]) -> Services.Answer {
+unsafe fn shown(console: ptr, text: [u8]) -> Services.Answer {
   let units = stack([u16; at_once])
   let part = readable(text = text, to = units)
   let done = stack([0u32])
@@ -144,5 +150,5 @@ example {
 }
 
 export fn replace(which: Services.Standard, stream: u64) -> u32 {
-  return if SetStdHandle(which = name_of(which = which), handle = ptr(stream)) == 0 then said() else 0
+  return unsafe { if SetStdHandle(which = name_of(which = which), handle = ptr(stream)) == 0 then said() else 0 }
 }
