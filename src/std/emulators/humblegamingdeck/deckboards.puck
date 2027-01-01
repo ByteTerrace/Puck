@@ -91,7 +91,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
     draws = cartridge.patterns == 0,
   )
   match of.kind {
-    plain, uxrom, cnrom, axrom { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom { }
     mmc1 { of.registers[control] = 0x0C }
     mmc3 {
       if of.chip == .mmc6 { of.protects = 0 }
@@ -158,11 +158,12 @@ positional fn map(of: &Board) {
       for i in 0..4 { of.program_windows[i] = program_at(of, i, program_window) }
       set_patterns(&of, 0, 8, u32(of.registers[0] & 0x0F) * 8192)
     }
-    axrom {
-      let bank: u32 = of.registers[0] & 0x0F
+    axrom, dreams, bnrom {
+      let value = of.registers[0]
+      let bank: u32 = if of.kind == .dreams then value & 3 else if of.kind == .axrom then value & 15 else value
       for i in 0..4 { of.program_windows[i] = program_at(of, bank * 4 + i, program_window) }
-      of.wiring = if of.registers[0] & 0x10 != 0 then .high else .low
-      set_patterns(&of, 0, 8, 0)
+      if of.kind == .axrom { of.wiring = if value & 0x10 != 0 then .high else .low }
+      set_patterns(&of, 0, 8, if of.kind == .dreams then u32(value >> 4) * 8192 else 0)
     }
   }
   for i in 0..4 {
@@ -173,6 +174,44 @@ positional fn map(of: &Board) {
       horizontal { i >> 1 }
       four { i }
     }
+  }
+}
+
+// 240pee-bnrom switches the whole program without switching the nametable.
+example {
+  let image = stack([u8; 16 + 65536])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 4, 0, 0x21, 0x20])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.board == .bnrom
+  let b = stack(Board)
+  b.begin(c)
+  let chips = Chips(image = image, memory = [])
+  image[16] = 0xFF
+  b.write(chips, 0x8000, 0x11, 1)
+  b.program_windows[0] == 32784 and b.program_windows[3] == 57360 and b.wiring == .vertical
+  b.write(chips, 0x8000, 1, 2)
+  b.program_windows[0] == 16
+  image[7] = 0x28
+  image[8] = 0x10
+  DeckCartridges.read(image, &c, none) == DeckCartridges.Refusal.board
+}
+
+// The four Color Dreams images use the same sixteen latch values, one per program and pattern pair.
+example {
+  let image = stack([u8; 16 + 131072])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 4, 8, 0xB1])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.board == .dreams and c.work == 0
+  let b = stack(Board)
+  b.begin(c)
+  let chips = Chips(image = image, memory = [])
+  for i in 0..16u16 {
+    let value = u8((i >> 3) | ((i & 7) << 4))
+    image[16 + 32746 + i] = value
+    image[16 + 65514 + i] = value
+    b.write(chips, 0xFFEA + i, 0xFF, i)
+    b.program_windows[0] == 16 + (u32(i) >> 3) * 32768
+    b.pattern_windows[0] == 65552 + (u32(i) & 7) * 8192 and b.wiring == .vertical
   }
 }
 
@@ -213,7 +252,7 @@ positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
   if address < 0x6000 or of.ram == 0 { return none }
   let inside: u32 = address & 0x1FFF
   match of.kind {
-    plain, uxrom, cnrom, axrom { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom { }
     mmc1 {
       if of.registers[program] & 0x10 != 0 or (of.guards and outer(of) & 0x10 != 0) { return none }
       let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1
@@ -253,8 +292,8 @@ export positional fn shows(of: Board, address: u16, value: u8) -> bool {
       if address & 1 == 0 { return address >= 0xA000 or (of.select ^ value) & 0x80 != 0 }
       return address < 0xA000 and of.select & 7 < 6
     }
-    uxrom { return false }
-    cnrom { return of.conflicts or value != of.registers[0] }
+    uxrom, bnrom { return false }
+    cnrom, dreams { return of.conflicts or value != of.registers[0] }
     axrom { return of.conflicts or (value ^ of.registers[0]) & 0x10 != 0 }
   }
 }
@@ -311,7 +350,7 @@ export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cy
     plain { }
     mmc1 { write_serial(&of, address, value, cycle) }
     mmc3 { write_lines(&of, address, value) }
-    uxrom, cnrom, axrom {
+    uxrom, cnrom, axrom, dreams, bnrom {
       of.registers[0] = if of.conflicts then value & read(of, chips, address, 0xFF) else value
       map(&of)
     }
@@ -446,7 +485,7 @@ export positional fn see(of: &Board, address: u16, now: u64) {
   of.line = line
   of.low_since = if line then 0 else now
   match of.kind {
-    plain, uxrom, cnrom, axrom { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom { }
     mmc1 { if of.programs > 1 << 18 { map_serial_programs(&of) } }
     mmc3 { if line and falls_between(since, now, of.is_pal) >= falls_least { count_line(&of) } }
   }

@@ -11,6 +11,8 @@ export enum Board: u8 {
   uxrom = 3            /// One latch for a bank of 16 KiB of programs. The last bank stays.
   cnrom = 4            /// One latch for a bank of 8 KiB of patterns.
   axrom = 5            /// One latch for a bank of 32 KiB of programs and the page of picture memory.
+  dreams = 6    /// Color Dreams, with separate program and pattern fields in one latch.
+  bnrom = 7     /// A whole 32 KiB program bank with fixed mirroring.
 }
 
 /// Chips sharing mapper 4. The numbers are their NES 2.0 submappers. Legacy headers have no such number.
@@ -127,6 +129,8 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     3 { .cnrom }
     4 { .mmc3 }
     7 { .axrom }
+    11 { .dreams }
+    34 { .bnrom }
     else { return .board }
   }
   // What a submapper says hangs on the board. Of those with a latch, 1 has no conflicts and 2 has them. A file that does
@@ -144,11 +148,12 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
   } else if chosen != none {
     return .board
   }
-  to.conflicts = has_latch and submapper == 2
+  to.conflicts = (has_latch and submapper == 2) or to.board == .dreams or to.board == .bnrom
   // The numbers 1, 2 and 4 of an MMC1 only said what the sizes of its chips say.
   to.is_whole = to.board == .mmc1 and submapper == 5
   let is_known = match to.board {
-    plain { submapper == 0 }
+    plain, dreams { submapper == 0 }
+    bnrom { submapper == 0 or submapper == 2 }
     mmc1 { submapper != 3 and submapper <= 5 }
     mmc3 { true }
     uxrom, cnrom, axrom { submapper <= 2 }
@@ -156,7 +161,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
   if not is_known { return .board }
   // In an older file this bit says the same.
   if not is_second and h[10] & 0x20 != 0 {
-    if not has_latch { return .board }
+    if not has_latch and not to.conflicts { return .board }
     to.conflicts = true
   }
   let programs = size_of(h[4], if is_second then h[9] & 15 else 0, 16384) else { return .memory }
@@ -173,7 +178,9 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     let size: u32 = if h[10] & 0x10 != 0 then 0 else max(u32(h[8]), 1) * 8192
     // iNES cannot express the 1 KiB on the chip. Its unspecified size must not turn into external RAM.
     if to.chip == .mmc6 and (h[8] != 0 or h[10] & 0x10 != 0) { return .memory }
-    let ram = if to.board == .plain and programs == nrom368 and h[8] == 0 and not has_battery then 0
+    let ram = if ((to.board == .plain and programs == nrom368) or to.board == .bnrom or to.board == .dreams)
+        and h[8] == 0
+        and not has_battery then 0
         else if to.chip == .mmc6 then mmc6_ram
         else size
     to.work = if has_battery then 0 else ram
@@ -289,6 +296,17 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
     mmc3 { c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 18 and ram <= 8192 }
     uxrom { c.programs % 16384 == 0 and c.programs <= programs_of_uxrom and patterns == 8192 and ram <= 8192 }
     cnrom { (c.programs == 16384 or c.programs == 32768) and patterns <= 1 << 17 and ram <= 8192 }
+    dreams {
+      c.programs % 32768 == 0
+          and c.programs <= 1 << 17
+          and c.patterns != 0
+          and patterns <= 1 << 17
+          and ram == 0
+          and c.wiring != .four
+    }
+    bnrom {
+      c.programs % 32768 == 0 and c.programs <= 1 << 23 and patterns == 8192 and ram == 0 and c.wiring != .four
+    }
     axrom {
       c.programs % 16384 == 0 and c.programs <= programs_most and patterns <= 8192 and ram <= 8192 and c.wiring != .four
     }
@@ -412,7 +430,7 @@ example {
   c.board == .mmc1 and not c.guards
   plain[11] = 0
   plain[5] = 1
-  plain[6] = 0xB0
+  plain[6] = 0xC0
   read(plain, &c, none) == Refusal.board
   plain[7] = 9
   read(plain, &c, none) == Refusal.console
