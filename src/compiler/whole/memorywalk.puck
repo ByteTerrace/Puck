@@ -203,6 +203,8 @@ struct Walk {
   laid: Lists.List(Laid)
   wrote: Lists.List(Wrote)
   at: u32
+  // Which operand of a call each parameter is, by its number.
+  positions: &[u32]
   // Which of the blocks of the function each parameter is, by its number.
   ordinals: &[u32]
   starts: &[u32]
@@ -741,12 +743,14 @@ positional fn touch(t: &Types.Table, w: &Walk, at: u32, f: Fact) {
     if one.does != .leaves and one.does != .frees {
       let home = w.contents.get(i64(sat(one.holder - first_inside))) else Content(version = nowhere, slot = 0)
       if not w.came_in(home.version) { continue }
+      // What came in was there before a mark that this function made.
+      if one.mark != nowhere and w.is(one.mark).sort == .mark { continue }
     }
     // The struct that a holder lies in is not what the holder gave.
     if one.holder != nowhere and one.does != .leaves {
       let lies = w.contents.get(i64(sat(one.holder - first_inside))) else Content(version = nowhere, slot = 0)
       if lies.version == of { continue }
-      if related(&t, &w, of, one.holder) {
+      if one.mark == nowhere and related(&t, &w, of, one.holder) {
         w.fail(at, "E019", "use the view before releasing its memory", none)
         continue
       }
@@ -907,8 +911,15 @@ positional fn mark_of(t: &Types.Table, w: &Walk, v: u32, o: u32) -> u32? {
   if Nosmaller.number(&w.body, v) == 0 { return none }
   let marks = stack(Lists.List(Fact))
   show(&t, &w, v, 0, &marks)
+  if marks.count == 0 {
+    // A number that was handed in is a mark that the caller knows.
+    let one = w.body.value(v)
+    if one.is != .param { return none }
+    return w.version(Version(sort = .given, a = w.positions[one.of] else 0, b = 0))
+  }
   if marks.count != 1 { return none }
   let one = marks.get(0) else { return none }
+  if w.is(one.version).sort == .given { return one.version }
   if w.is(one.version).sort != .mark or w.is(one.version).opening != o { return none }
   return one.version
 }
@@ -2230,6 +2241,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   let operands: &[u32] = w.room.zeros(length(params))
   w.kinds = w.room.zeros(length(params))
   w.ordinals = w.room.zeros(length(params))
+  w.positions = w.room.zeros(length(params))
   for k in 0..length(params) {
     w.ordinals[k] = u32(count(for j in 0..k where t.row((params[j] else Modules.Param()).type).is.form == .behaviour)) else {
       break
@@ -2239,6 +2251,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     let v = w.body.value(u32(i))
     if v.is != .param { continue }
     let position = u32(count(for k in 0..v.of where t.row((params[k] else Modules.Param()).type).is.form != .behaviour))
+    w.positions[v.of] = position else { continue }
     if t.row(v.type).is.form != .behaviour {
       operands[position] = w.place(u32(i), 0) else { continue }
       w.kinds[position] = v.type else { continue }
