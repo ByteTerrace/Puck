@@ -2,11 +2,9 @@
 /// or the text of WGSL for the web. It has the shape of the door of WebAssembly, so `Targets` only forwards to it.
 ///
 /// A step that a card has no instruction for is done by a function of ShaderMath ([Cards.home]), whose code has to
-/// stand in the module: [link] puts it beside a program. A step that no card has is refused, and [Made.mark] says
-/// where.
+/// stand in the module. A step that no card has is refused, and [Made.mark] says where.
 module CardTarget
 import Cards
-import Merged
 import Pages
 import Pir
 import Supplies
@@ -22,14 +20,6 @@ export struct Made {
   words: [u32] = []         /// The module of SPIR-V,
   text: [u8] = ""           /// or that of WGSL.
   mark: u32 = 0             /// The mark of the step that was refused, or 0.
-}
-
-/// Puts the functions of [math], which is ShaderMath as PIR, beside what [g] holds, under the name that [Cards] looks
-/// for. Returns `false` if there is no memory.
-export positional fn link(math: &Pir.Module, g: &Merged.Merge) -> bool {
-  Merged.link(&g, Cards.home)
-  Merged.add(&g, &math, false, Pir.nowhere, [])
-  return not g.room.short
 }
 
 /// Writes the stage [stage] of [m], which the verifier has passed. Returns `false` and lets [told] say why if there is
