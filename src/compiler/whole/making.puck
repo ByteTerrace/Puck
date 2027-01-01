@@ -295,6 +295,8 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   Traces.phase(order.crew.trace, "steps")
   h.versions.make()
+  // Ahead of what a version lacks, which a shortage can be the reason of.
+  if h.versions.o.room.short { return refuse(&h, no_memory) }
   if not tells_difference(&h) { return false }
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
@@ -308,6 +310,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   // [Replacing] takes no side that can end the program.
   Traces.phase(order.crew.trace, "steps of the lines")
   if p.lines { h.aside = Upholding.ask_lines(&h.room, &h.program, &h.versions) }
+  if h.versions.o.room.short or h.room.short { return refuse(&h, no_memory) }
   Traces.phase(order.crew.trace, "verify")
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)

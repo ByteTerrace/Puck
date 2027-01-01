@@ -707,6 +707,8 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
   let starts = stack(Lists.List(u32))
   for at in entries_of(&w, &read.writer.s) { w.room.push(&starts, v.asked(k, at, 0)) }
   v.make()
+  // Else a function that is missing here would be one that nobody runs.
+  if v.o.room.short { w.room.mark_short() }
   let order = stack(Lists.List(u32))
   let came = reached_by(&w, &v, starts.used(), &order)
   // Of each symbol one more than the version that has it.
@@ -1757,6 +1759,8 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   v.make()
   s.m.shown = original
+  // Ahead of what a version lacks, which a shortage can be the reason of.
+  if v.o.room.short { return refuse(&w, sheet.name, no_memory) }
   if mixed and not relocate(&w, &v.o.m, &v.o.room, sheet.offsets) {
     return refuse(&w, sheet.name, "cannot place the fixed fields of a pass")
   }
@@ -1769,6 +1773,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   note_called(&w, &v, starts.used())
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.
   let aside = Upholding.ask_lines(&w.room, &w.program, &v)
+  if v.o.room.short or w.room.short { return refuse(&w, sheet.name, no_memory) }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
     let line = w.room.joined(["puckc bug checking code. Report with a minimal program. ", Texts.shortened(w = &told)])

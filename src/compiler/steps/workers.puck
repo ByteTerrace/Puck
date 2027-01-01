@@ -229,6 +229,8 @@ positional fn begins(t: &Worker, nth: u32) {
 }
 
 positional fn ends(t: &Worker) {
+  t.o.note_short()
+  if Edited.is_short(&t.w.l.c) { t.o.room.mark_short() }
   let unit = &t.units.used()[t.current] else { return }
   unit.functions = Spans.between(at = unit.functions.at, end = t.o.m.functions.count)
   unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)

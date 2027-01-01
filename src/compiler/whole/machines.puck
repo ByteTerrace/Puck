@@ -100,6 +100,7 @@ export positional fn text(m: &Machine, run: u32) -> u32 { return m.made.text_tab
 export positional fn readies(m: &Machine) -> bool {
   m.handed = Lists.List(memory = [])
   m.room.open(&m.arena.source)
+  if m.made.o.room.short { return false }
   let own = &m.made.o.m
   if m.functions == own.functions.count and m.tables == own.tables.count { return true }
   m.arena.reset(0)
