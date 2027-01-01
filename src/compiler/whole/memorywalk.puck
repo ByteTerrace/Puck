@@ -211,6 +211,8 @@ struct Walk {
   outed: &[bool]
   befores: &[State]
   ran: &[bool]
+  // One more than the number of the block that the step runs, or hands on to a function that runs it.
+  ran_which: &[u32]
   truths: &[u8]
   under: u32
   under_value: bool
@@ -2237,7 +2239,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
     call {
       let f = m.functions.get(step.number) else { return next }
       let entered = stack(State)
-      if step.region != 0 { copy_state(&w, &w.now, &entered) }
+      if step.region != 0 or Callorder.handed_by(&t, &m, step) != 0 { copy_state(&w, &w.now, &entered) }
       // Where an operand can be one of a few things, the call is done for each by itself: what it does to the one
       // it does not do to the others.
       var split = nowhere
@@ -2274,10 +2276,32 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         }
         copy_state(&w, &all, &w.now)
       }
-      // A block that this function was handed and hands on may run in the call.
+      // A block that this function was handed and hands on may run in the call: with what the called function did
+      // ahead of running it.
       for n in 0..Callorder.handed_by(&t, &m, step) {
         let handed = w.body.handed[sat(step.extra + n)] else { continue }
-        if handed.is == .param { let _ = w.happened(Event(does = .leaves, holder = w.ordinals[handed.number] else 0)) }
+        if handed.is != .param { continue }
+        let mine = w.ordinals[handed.number] else 0
+        if Meanings.of(t.run(f.home), t.run(f.name)) == none {
+          if let called = answer_of(&m, book, own, step.number) {
+            let behind = stack(State)
+            copy_state(&w, &w.now, &behind)
+            copy_state(&w, &entered, &w.now)
+            if apply_kind(&t, &w, at, called.said, none, sat(n + 1)) {
+              w.ran_which[at] = sat(mine + 1) else { return none }
+              if let ahead = &w.befores[at] {
+                if (w.ran[at] else true) {
+                  let _ = w.meet(&ahead)
+                } else {
+                  w.ran[at] = true else { return none }
+                  copy_state(&w, &w.now, &ahead)
+                }
+              }
+            }
+            copy_state(&w, &behind, &w.now)
+          }
+        }
+        let _ = w.happened(Event(does = .leaves, holder = mine))
       }
       if step.region == 0 { return next }
       // Its blocks can run any number of times before it returns, each with what the one before left in the
@@ -2329,6 +2353,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         nth = sat(nth + u32(length(t.atoms(type))))
       }
       // What holds now is what the block begins with.
+      w.ran_which[at] = sat(ordinal + 1) else { return none }
       if let ahead = &w.befores[at] {
         if (w.ran[at] else true) {
           let _ = w.meet(&ahead)
@@ -2660,6 +2685,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   w.outed = w.room.zeros(count)
   w.befores = w.room.zeros(count)
   w.ran = w.room.zeros(count)
+  w.ran_which = w.room.zeros(count)
   w.truths = w.room.zeros(count)
   if w.room.short { return Said() }
   var places: u32 = 1
@@ -2797,9 +2823,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if not (w.ran[k] else false) { continue }
     let ahead = &w.befores[k] else { continue }
     let way = truths.count
-    let ordinal = w.ordinals[w.body.step(u32(k)).number] else 0
     w.room.push(&truths, 0)
-    w.room.push(&runs, sat(ordinal + 1))
+    w.room.push(&runs, w.ran_which[k] else 1)
     for one in ahead.facts.used() {
       var held = one
       held.way = way
