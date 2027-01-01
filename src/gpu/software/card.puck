@@ -25,12 +25,14 @@ import Sorts
 import Texts
 
 // The stages, by the addresses that the launcher gives for them.
-unsafe { foreign puck {
-  fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool
-  fn shade_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
-  fn shade_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
-  fn work_out(frame: ptr, first: u32, count: u32, out: ptr)
-} }
+unsafe {
+  foreign puck {
+    fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool
+    fn shade_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
+    fn shade_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
+    fn work_out(frame: ptr, first: u32, count: u32, out: ptr)
+  }
+}
 
 // The most pixels of a picture, those of 1280 by 720. On a larger screen each covers a square of pixels.
 const most_pixels: u32 = 921600
@@ -336,7 +338,15 @@ export unsafe fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
 
 // Has the launcher map the stages of the program at [program], and lays out its part of the pool. Returns why it
 // cannot be drawn, or nothing.
-positional unsafe fn take(p: &Program, host: Host, b: &Block, which: u32, program: ptr, count: u64, digest: [u8; 32]) -> [u8] {
+positional unsafe fn take(
+  p: &Program,
+  host: Host,
+  b: &Block,
+  which: u32,
+  program: ptr,
+  count: u64,
+  digest: [u8; 32],
+) -> [u8] {
   let needs = stack(FramePrograms.Needs)
   let fault = Scenes.check(
     program = program,
@@ -411,7 +421,9 @@ positional fn keep(b: &Block, host: Host) {
     unsafe { to = to + 3 }
   }
   let name = stack([u8; 32])
-  if unsafe { host.store(bytes = b.picture, length = wrap(length(text) + pixels * 3), digest = address(name)) != 0 } { return }
+  if unsafe { host.store(bytes = b.picture, length = wrap(length(text) + pixels * 3), digest = address(name)) != 0 } {
+    return
+  }
   let line = stack(Texts.Writer(to = stack([u8; 160])))
   line.write("picture: ")
   line.write_hex(name)
@@ -504,31 +516,35 @@ positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.C
         half = if copy.previous then half else 0,
         fixed = 2 * half,
       )
-      let record = unsafe { Record(
-        pushed = FramePrograms.Pushed(
-          now = offsets.x,
-          before = offsets.y,
-          between = float32(alpha) / 65536.0,
-          width = float32(b.width),
-          height = float32(b.height),
-          work = own,
-        ),
-        shown = p.shown,
-        work = p.words,
-      ) }
+      let record = unsafe {
+        Record(
+          pushed = FramePrograms.Pushed(
+            now = offsets.x,
+            before = offsets.y,
+            between = float32(alpha) / 65536.0,
+            width = float32(b.width),
+            height = float32(b.height),
+            work = own,
+          ),
+          shown = p.shown,
+          work = p.words,
+        )
+      }
       // Where the threads of a program take turns, one that is due goes first now: the pass computes for long.
       let _ = unsafe { host.wait(word = address(b.quit), expected = 0, timeout = 0) }
       let began = host.now_ns()
       if is_kernel {
         let frame = stack(Record)
         frame = record
-        unsafe { work_out(
-          at = p.stages[i][0],
-          frame = address(frame),
-          first = 0,
-          count = pass.vertices,
-          out = p.words + u64(own) * 4,
-        ) }
+        unsafe {
+          work_out(
+            at = p.stages[i][0],
+            frame = address(frame),
+            first = 0,
+            count = pass.vertices,
+            out = p.words + u64(own) * 4,
+          )
+        }
       } else {
         let d = &b.drawn[b.count] else { break }
         let outputs = unsafe { &FramePrograms.Outputs(FramePrograms.outputs_at(program = p.program, i = i)) }
@@ -554,13 +570,15 @@ positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.C
   }
   let bands = bands_of(b.height)
   let began = host.now_ns()
-  unsafe { host.each(
-    count = bands,
-    rest = sat(b.bands_took - b.bands_took / max(bands, 1)),
-    target = address(band),
-    host = host,
-    own = address(b),
-  ) }
+  unsafe {
+    host.each(
+      count = bands,
+      rest = sat(b.bands_took - b.bands_took / max(bands, 1)),
+      target = address(band),
+      host = host,
+      own = address(b),
+    )
+  }
   // What they took on one processor, about: the first frame knows nothing of it.
   var took: u64 = 0
   for i in 0..most_passes { took = sat(took + b.spent[i + 1]) }
@@ -870,9 +888,11 @@ positional fn band(host: Host, b: &Block, i: u32) {
   for k in 0..min(b.count, most_passes) {
     let d = &b.drawn[k]
     let began = host.now_ns()
-    unsafe { b.paint(&d, first, end, rows, (given, out, count) {
-      shade_pixels(at = d.fragment, frame = address(d.record), given = given, out = out, count = count)
-    }) }
+    unsafe {
+      b.paint(&d, first, end, rows, (given, out, count) {
+        shade_pixels(at = d.fragment, frame = address(d.record), given = given, out = out, count = count)
+      })
+    }
     let _ = unsafe { atomic_add(u64, address(b.spent[d.number % most_passes + 1]), sat(host.now_ns() - began)) }
   }
   if unsafe { b.screen.base != null and not b.is_still } { b.put(first, end) }
@@ -1172,7 +1192,9 @@ example {
   for y in 0..8u32 {
     for x in 0..8u32 {
       let is_green = x + y < 7
-      unsafe { has_lanes(b.colour + u64(y * 8 + x) * 8, if is_green then 0 else 65535, if is_green then 65535 else 0, 0) }
+      unsafe {
+        has_lanes(b.colour + u64(y * 8 + x) * 8, if is_green then 0 else 65535, if is_green then 65535 else 0, 0)
+      }
     }
   }
 
@@ -1183,7 +1205,9 @@ example {
   // And on a screen whose pixels have blue first, each pixel of the picture as a square of 2 by 2.
   let screen = stack([u32; 256])
   b.square = 2
-  unsafe { b.screen = Screen(base = address(screen), line = 16, width = 16, height = 16, left = [16, 8, 0], less = [0, 0, 0]) }
+  unsafe {
+    b.screen = Screen(base = address(screen), line = 16, width = 16, height = 16, left = [16, 8, 0], less = [0, 0, 0])
+  }
   b.put(0, 8)
   screen[0] == 0x0000FF00 and screen[17] == 0x0000FF00 and screen[255] == 0x00FF0000
 }

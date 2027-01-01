@@ -52,13 +52,15 @@ export fn begin_round(s: &Store) {
   s.read = 0
 }
 
-/// The [Files.File] at an address that is not 0.
-export positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
+/// Keep the file at [at] alive while the view is in use. Zero is no file.
+export positional unsafe fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-/// The text that the [Files.File] at the address [at] was read from.
-export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else tree_at(at)[0].tree.tokens.source }
+/// Keep the file alive until the text is no longer in use. Zero gives empty text.
+export positional unsafe fn text_at(at: u64) -> [u8] {
+  return if at == 0 then "" else tree_at(at)[0].tree.tokens.source
+}
 
 /// The number of the file at [path], from the root on, in [Store.files].
 export positional fn number(s: &Store, path: [u8]) -> u32 {
