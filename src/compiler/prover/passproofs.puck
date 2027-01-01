@@ -61,6 +61,11 @@ struct Turn {
   valid: u32
   start: u32
   end: u32
+  children_end: u32
+  memory: [Spans.Span]
+  during: [Spans.Span]
+  stored: [Spans.Span]
+  after: [Spans.Span]
 }
 
 struct Walk {
@@ -80,6 +85,7 @@ struct Walk {
   valid: u32
   left: u32
   buffers: Lists.List(&[Spans.Span])
+  allocations: Lists.List(&[Spans.Span])
   bytes: u32
   why: [u8]
 }
@@ -233,6 +239,7 @@ positional fn slice(w: &Walk, s: Pir.Step, base: Spans.Span, by: Spans.Span, pat
     }
   }
   if offset == 0 { return base }
+  if w.in_turn { w.why = "new stack slice in an inductive turn" return none }
   let number = w.buffers.count
   c.room.push(&w.buffers, &rest)
   return Circuits.number(&c, number, local_bits)
@@ -257,6 +264,7 @@ positional fn buffer(w: &Walk, s: Pir.Step, count: Spans.Span, path: u32) -> Spa
   }
   let id = w.buffers.count
   c.room.push(&w.buffers, bytes)
+  c.room.push(&w.allocations, bytes)
   return Circuits.number(&c, id, local_bits)
 }
 
@@ -477,6 +485,24 @@ positional fn assign(f: &Frame, results: Spans.Span, words: [Spans.Span]) -> boo
   return true
 }
 
+positional fn receive(
+  f: &Frame,
+  c: &Circuits.Circuit,
+  results: Spans.Span,
+  words: [Spans.Span],
+  test: u32,
+  previous: bool,
+) -> bool {
+  for k in 0..results.count {
+    let at = u64(results.at) + k
+    let word = words[k] else { return false }
+    let had = f.words[at] else { return false }
+    if previous and had.count != word.count { return false }
+    f.words[at] = (if previous then Circuits.chosen(&c, test, word, had) else word) else { return false }
+  }
+  return true
+}
+
 positional fn switch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Span, path: u32, depth: u32) -> bool {
   let c = &w.proof.c
   let table = s.extra.view(f.body.numbers) else { return false }
@@ -500,13 +526,7 @@ positional fn switch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Spa
     let on = Circuits.both(&c, path, test)
     if on != no {
       let result = region(&w, &side, &f, arm, on, depth) else { return false }
-      for k in 0..s.results.count {
-        let at_result = u64(s.results.at) + k
-        let word = result[k] else { return false }
-        let had = f.words[at_result] else { return false }
-        if any_arm and had.count != word.count { return false }
-        f.words[at_result] = (if any_arm then Circuits.chosen(&c, test, word, had) else word) else { return false }
-      }
+      if not receive(&f, &c, s.results, result, test, any_arm) { return false }
       any_arm = true
     }
     arm = (f.body.regions[arm] else Pir.Region()).beside
@@ -544,11 +564,34 @@ positional fn equal_words(c: &Circuits.Circuit, a: [Spans.Span], b: [Spans.Span]
   return holds
 }
 
+// Save the bytes once per allocation. Installing a state in place keeps every slice
+// pointing at its own bytes, including two slices that overlap.
+positional fn saved(w: &Walk) -> [Spans.Span] {
+  let words = stack(Lists.List(Spans.Span))
+  for bytes in w.allocations.used() { w.proof.c.room.push_all(&words, bytes) }
+  return words.used()
+}
+
+positional fn install(w: &Walk, words: [Spans.Span]) -> bool {
+  var at: u64 = 0
+  for bytes in w.allocations.used() {
+    for k in 0..length(bytes) {
+      bytes[k] = words[at] else { return false }
+      at += 1
+    }
+  }
+  return at == length(words)
+}
+
 // Equal initial states and equal next states (including the decision to continue) keep
 // the loops together for every turn. A shared arbitrary exit forgets what the loop did.
 // A countermodel involving such an exit is not a concrete input.
 positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
-  if w.in_turn or w.buffers.count != 0 { return fail(&w, "nested induction or live stack") }
+  // Reserve the parent's position before its children. The end checks prevent a
+  // nested turn from matching a sibling with the same bound and no memory effects.
+  let slot = w.turns.count
+  let entry = saved(&w)
+  let enclosing = w.in_turn
   let c = &w.proof.c
   let initial = values(&w, &f, args) else { return false }
   let t = stack(Turn)
@@ -562,8 +605,15 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
     w.done += 1 else { return false }
     require(&w, path, t.path)
     require(&w, t.path, path)
+    if length(t.first) != length(initial) { return fail(&w, "changed loop state") }
     require(&w, path, equal_words(&c, t.first, initial))
+    if length(t.memory) != w.bytes { return fail(&w, "different stack at loop entry") }
+    require(&w, path, equal_words(&c, t.memory, entry))
   } else {
+    c.room.push(&w.turns, t)
+    t.memory = entry
+    t.during = arbitrary(&c, t.memory)
+    t.after = arbitrary(&c, t.memory)
     t.start = w.touches.count
     t.bound_ = s.number
     t.traits = s.traits
@@ -584,43 +634,61 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
     }
   }
   if not assign(&f, Spans.Span(at = first, count = s.results.count), t.state) { return false }
+  if not install(&w, t.during) { return false }
   w.in_turn = true
   let next = region(&w, &side, &f, s.region, yes, depth) else { return false }
-  w.in_turn = false
+  w.in_turn = enclosing
   if w.behind {
     if t.end != w.seen { return fail(&w, "changed loop memory accesses") }
+    if t.children_end != w.done { return fail(&w, "changed loop nesting") }
+    require(&w, yes, equal_words(&c, t.stored, saved(&w)))
     let holds = Circuits.both(&c, w.valid, equal_words(&c, t.next, next))
     w.owed = Circuits.both(&c, w.owed, Circuits.either(&c, t.valid ^ 1, holds))
   } else {
     t.valid = w.valid
     t.end = w.touches.count
     t.next = next
-    c.room.push(&w.turns, t)
+    t.stored = saved(&w)
+    t.children_end = w.turns.count
+    if not w.turns.set(index = slot, item = t) { return false }
   }
   w.valid = outer
+  let exited = carried_on(&c, entry, t.after, path) else { return false }
+  if not install(&w, exited) { return false }
   return assign(&f, s.results, t.exit_)
 }
 
 positional fn loop(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
-  let c = &w.proof.c
   if s.number <= 0 or s.number > most_steps { return induct(&w, &side, &f, s, args, path, depth) }
+  return unroll(&w, &side, &f, s, args, path, depth)
+}
+
+positional fn continues(c: &Circuits.Circuit, active: u32, next: [Spans.Span], at: u64, last: bool) -> u32 {
+  if let test = next[at] { return Circuits.both(&c, active, Circuits.at(&c, test, 0)) }
+  return if last then no else active
+}
+
+positional fn start_turn(c: &Circuits.Circuit, f: &Frame, s: Pir.Step, now: [Spans.Span], turn: u32) -> bool {
   let params = (f.body.regions[s.region] else Pir.Region()).params
-  let indexed = s.traits & .indexed != .none
-  let first = if indexed then sat(params.at + 1) else params.at
-  let carried = Spans.Span(at = first, count = s.results.count)
+  var first = params.at
+  if s.traits & .indexed != .none {
+    f.words[first] = Circuits.number(&c, turn, kind(&f, first).width()) else { return false }
+    first += 1 else { return false }
+  }
+  return assign(&f, Spans.Span(at = first, count = s.results.count), now)
+}
+
+positional fn unroll(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  let c = &w.proof.c
   var now = values(&w, &f, args) else { return false }
   var active = path
-  for turn in 0..u32(s.number) {
+  let bound_: u32 = s.number else { return false }
+  for turn in 0..bound_ {
     if active == no { break }
-    if indexed { f.words[params.at] = Circuits.number(&c, turn, kind(&f, params.at).width()) else { return false } }
-    if not assign(&f, carried, now) { return false }
+    if not start_turn(&c, &f, s, now, turn) { return false }
     let next = region(&w, &side, &f, s.region, active, depth) else { return false }
     now = carried_on(&c, now, next, active) else { return false }
-    if let more = next[length(now)] {
-      active = Circuits.both(&c, active, Circuits.at(&c, more, 0))
-    } else {
-      active = if turn + 1 == s.number then no else active
-    }
+    active = continues(&c, active, next, length(now), turn + 1 == bound_)
   }
   if s.traits & .ends != .none { require(&w, path, active ^ 1) }
   if not assign(&f, s.results, now) { return false }
@@ -940,6 +1008,7 @@ positional fn walked(
   w.valid = yes
   w.behind = true
   w.buffers.clear()
+  w.allocations.clear()
   w.bytes = 0
   let last = run(&w, &after, symbol, p.params.used(), yes, 0) else { return refused(&w) }
   if w.done != w.turns.count { return Answer(why = "fewer loops") }
