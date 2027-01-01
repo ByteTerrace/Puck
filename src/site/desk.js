@@ -52,7 +52,7 @@ export function popover(host, label, title) {
   return { menu, trigger };
 }
 
-export function settings(apply) {
+export function settings(at) {
   const storage = 'puck.workshop.defaults';
   const { menu } = popover(document.getElementById('settings'), 'Settings', 'Workshop settings');
   menu.setAttribute('role', 'group');
@@ -72,19 +72,25 @@ export function settings(apply) {
     toggle.onchange = save;
     return toggle;
   };
-  const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
+  make(menu, 'h3', 'Editor');
   const expand = option('expand', 'Expand hover cards', 'Show full declarations when you hover over code.');
+  const map = option('map', 'Show minimap', 'Show a code overview when the editor has room.');
+  make(menu, 'h3', 'Preview');
+  const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
+  make(menu, 'h3', 'Files');
+  const native = option('native', 'Use browser context menu', 'Keep right-click for Inspect. The ⋯ button still opens file actions.');
   const foot = make(menu, 'div');
   const status = make(foot, 'small', 'Saved in this browser');
   status.setAttribute('role', 'status');
   const reset = make(foot, 'button', 'Restore defaults');
   reset.onclick = () => {
-    pause.checked = expand.checked = true;
+    pause.checked = expand.checked = map.checked = true;
+    native.checked = false;
     save();
   };
   function save() {
-    const values = { pauseOnLoad: pause.checked, expandHovers: expand.checked };
-    apply(values);
+    const values = { pauseOnLoad: pause.checked, expandHovers: expand.checked, browserMenu: native.checked };
+    at.defaults({ ...values, minimap: map.checked });
     try {
       localStorage.setItem(storage, JSON.stringify(values));
       status.textContent = 'Saved in this browser';
@@ -95,7 +101,11 @@ export function settings(apply) {
   catch { status.textContent = 'Using defaults'; }
   pause.checked = saved?.pauseOnLoad !== false;
   expand.checked = saved?.expandHovers !== false;
-  apply({ pauseOnLoad: pause.checked, expandHovers: expand.checked });
+  native.checked = saved?.browserMenu === true;
+  map.checked = at.has_map();
+  at.editor.addEventListener('sets', () => { map.checked = at.has_map(); });
+  at.defaults({ pauseOnLoad: pause.checked, expandHovers: expand.checked, minimap: map.checked });
+  return native;
 }
 
 export function desk() {
@@ -274,6 +284,8 @@ export function desk() {
     if (index < 0 && (!strip || event.target.closest('button:not(.dock-grip), input, select, a'))) return;
     const from = Object.keys(panes).find(id => panes[id].contains(strip));
     if (index < 0 && !from) return;
+    const wasOpen = from && grips[from].popoverTargetElement.matches(':popover-open');
+    if (wasOpen) grips[from].popoverTargetElement.hidePopover();
     event.preventDefault();
     const before = [...state];
     let drop, moved = false;
@@ -329,7 +341,7 @@ export function desk() {
         if (index >= 0) { state = before; draw(); }
       } else if (index >= 0) choose(state);
       else if (drop) choose(drop);
-      else if (!moved) clicked = grips[from];
+      else if (!moved && !wasOpen) clicked = grips[from];
     };
     const stop = () => finish();
     cancel = stop;

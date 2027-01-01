@@ -50,6 +50,7 @@ export enum Class: u8 {
   bar_wrong = 78 bar_warning = 79 bar_found = 80
   info = 81 info_top = 82 info_body = 83 info_actions = 84 info_action = 85 info_origin = 86
   info_code = 87 info_word = 88 info_error = 89 info_warning = 90 info_small = 91 info_short_body = 92
+  status_action = 93 palette = 94 prompt = 95 choice = 96 shortcut = 97 pick_head = 98 guidance = 99 ready = 100
 }
 
 // A card with words that is at most so high.
@@ -172,10 +173,11 @@ export const styles: [Styles.Style; Class] = [
     flow = .row,
     wraps = true,
     align = .center,
-    gap = .rem(0.375),
+    gap = .rem(0.125),
     is_rigid = true,
     padding = Styles.sides(.rem(0.1875), .rem(0.375)),
-    background = .page,
+    size = .rem(0.8125),
+    background = .surface,
   ),
   touch = Styles.Style(
     flow = .row,
@@ -209,7 +211,7 @@ export const styles: [Styles.Style; Class] = [
     round = .px(4),
     wide = Styles.Change(with_mouse = true, size = small_size),
   ),
-  news = Styles.Style(grows = 1, width = .rem(8), overflow = .cut, blanks = .whole, color = .quiet),
+  news = Styles.Style(grows = 1, width = .px(0), overflow = .cut, blanks = .whole, color = .quiet),
   dialog = Styles.Style(
     width = .rem(40),
     padding = Styles.all(.rem(0.75)),
@@ -222,7 +224,7 @@ export const styles: [Styles.Style; Class] = [
     shadow = .high,
   ),
   form = Styles.Style(flow = .column, gap = .rem(0.5)),
-  rows = Styles.Style(flow = .column, height = .rem(20), overflow = .scrolled),
+  rows = Styles.Style(flow = .column, height = .rem(22.5), most_height = .window(48), overflow = .scrolled),
   note = Styles.Style(color = .quiet),
   wrong_button = Styles.Style(
     is_rigid = true,
@@ -341,7 +343,61 @@ export const styles: [Styles.Style; Class] = [
     hover = plain_button,
   ),
   info_error = Styles.Style(grows = 1, weight = .semibold, color = .danger),
-  info_warning = Styles.Style(grows = 1, weight = .semibold, color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C)))
+  info_warning = Styles.Style(grows = 1, weight = .semibold, color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
+  status_action = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    color = .quiet,
+    round = .px(4),
+    hover = Styles.Look(color = .text, background = .raised),
+  ),
+  palette = Styles.Style(
+    width = .rem(39),
+    most_width = .percent(96),
+    padding = Styles.all(.rem(0.75)),
+    size = .rem(0.875),
+    color = .text,
+    background = .surface,
+    border = .line,
+    border_width = 1,
+    round = .px(12),
+    shadow = .high,
+  ),
+  pick_head = Styles.Style(flow = .row, align = .center, gap = .rem(0.5)),
+  prompt = Styles.Style(
+    width = .percent(100),
+    padding = Styles.sides(.rem(0.625), .rem(0.75)),
+    size = .rem(1),
+    background = .page,
+    border = .line,
+    border_width = 1,
+    round = .px(6),
+    wide = Styles.Change(with_mouse = true, size = .rem(0.875)),
+  ),
+  choice = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.5),
+    is_rigid = true,
+    least_height = .rem(2.5),
+    padding = Styles.sides(.rem(0.375), .rem(0.625)),
+    round = .px(6),
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(color = .accent, background = .soft),
+  ),
+  shortcut = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.125), .rem(0.375)),
+    size = .rem(0.75),
+    face = .code,
+    color = .quiet,
+    background = .page,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+  ),
+  guidance = Styles.Style(size = .rem(0.8125), color = .quiet),
+  ready = Styles.Style(is_rigid = true, padding = Styles.sides(.rem(0.125), .rem(0.375)), color = .good)
 ]
 
 // The class of each tint.
@@ -420,25 +476,25 @@ positional struct Way {
 const ways: [Way] = [
   (.commands, "Show all commands", "F1", .f1, 0, .none),
   (.commands, "", "", .none, 'p', .command | .shift),
-  (.files, "Go to a file", "Ctrl+P", .none, 'p', .command),
-  (.symbols, "Go to a name in this file", "Ctrl+Shift+O", .none, 'o', .command | .shift),
-  (.all_symbols, "Go to a name in any file", "Ctrl+J", .none, 'j', .command),
-  (.line, "Go to a line", "Ctrl+G", .none, 'g', .command),
-  (.definition, "Go to where the name is declared", "F12", .f12, 0, .none),
-  (.references, "Show where the name is used", "Shift+F12", .f12, 0, .shift),
-  (.rename, "Rename everywhere", "F2", .f2, 0, .none),
-  (.explain, "Explain the name at the caret", "Ctrl+K", .none, 'k', .command),
+  (.files, "Go to file", "Ctrl+P", .none, 'p', .command),
+  (.symbols, "Go to symbol in file", "Ctrl+Shift+O", .none, 'o', .command | .shift),
+  (.all_symbols, "Go to symbol in workspace", "Ctrl+J", .none, 'j', .command),
+  (.line, "Go to line", "Ctrl+G", .none, 'g', .command),
+  (.definition, "Go to definition", "F12", .f12, 0, .none),
+  (.references, "Find all references", "Shift+F12", .f12, 0, .shift),
+  (.rename, "Rename symbol", "F2", .f2, 0, .none),
+  (.explain, "Show hover information", "Ctrl+K", .none, 'k', .command),
   (.offers, "Complete the word", "Ctrl+Space", .none, ' ', .command),
   (.offers, "", "", .none, ' ', .control),
-  (.signature, "Show what the call takes", "Ctrl+Shift+Space", .none, ' ', .command | .shift),
-  (.fix, "Show fixes for this place", "Ctrl+.", .none, '.', .command),
-  (.fix_all, "Make all sure fixes", "", .none, 0, .none),
+  (.signature, "Show signature help", "Ctrl+Shift+Space", .none, ' ', .command | .shift),
+  (.fix, "Quick fix", "Ctrl+.", .none, '.', .command),
+  (.fix_all, "Apply all safe fixes", "", .none, 0, .none),
   (.problems, "Show all problems", "Ctrl+Shift+M", .none, 'm', .command | .shift),
   (.next_problem, "Go to the next problem", "F8", .f8, 0, .none),
-  (.last_problem, "Go to the problem before", "Shift+F8", .f8, 0, .shift),
+  (.last_problem, "Go to previous problem", "Shift+F8", .f8, 0, .shift),
   (.try_here, "Run the test at the caret", "Ctrl+Alt+Enter", .enter, 0, .command | .alt),
   (.try_all, "Run all tests of this file", "", .none, 0, .none),
-  (.tries, "Run the tests at each save, or stop that", "", .none, 0, .none),
+  (.tries, "Toggle tests on save", "", .none, 0, .none),
   (.save, "Save", "Ctrl+S", .none, 's', .command),
   (.format, "Format Document", "Shift+Alt+F", .none, 'f', .alt | .shift),
   (.find, "Find", "Ctrl+F", .none, 'f', .command),
@@ -450,7 +506,7 @@ const ways: [Way] = [
   (.undo, "Undo", "Ctrl+Z", .none, 'z', .command),
   (.redo, "Redo", "Ctrl+Y", .none, 'y', .command),
   (.redo, "", "", .none, 'z', .command | .shift),
-  (.comment, "Make a comment of the lines, or undo that", "Ctrl+/", .none, '/', .command),
+  (.comment, "Toggle line comment", "Ctrl+/", .none, '/', .command),
   (.tab, "Indent the lines", "Ctrl+]", .none, ']', .command),
   (.untab, "Take an indent away", "Shift+Tab", .tab, 0, .shift),
   (.untab, "", "", .none, '[', .command),
@@ -472,7 +528,7 @@ const ways: [Way] = [
   (.unfold, "Unfold here", "Ctrl+Alt+Right", .right, 0, .command | .alt),
   (.fold_all, "Fold everything", "", .none, 0, .none),
   (.unfold_all, "Unfold everything", "", .none, 0, .none),
-  (.map, "Show the whole text at the side, or stop that", "", .none, 0, .none),
+  (.map, "Toggle minimap", "", .none, 0, .none),
   (.restart, "Restart the language server", "", .none, 0, .none),
   (.home, "", "", .home, 0, .none),
   (.select_home, "", "", .home, 0, .shift),
@@ -821,6 +877,27 @@ export fn hear_go(model: &Model, file: [u8], line: u32, column: u32, do: &Reques
 
 /// Gives the text the focus.
 export fn hear_focus(model: &Model) { model.focuses = wrap(model.focuses + 1) }
+
+/// Open the same lists from the page as from the editor's own keys.
+export fn hear_picker(model: &Model, list: [u8], do: &Requests.Wants(Event)) {
+  if list == "commands" { act(&model, .commands, &do) }
+  if list == "files" { act(&model, .files, &do) }
+}
+
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_picker(model = &model, list = "commands", do = &do)
+  model.aids.pick == .commands and model.aids.rows.shown_count > 0
+  let row = model.aids.rows.chosen_row() else EditorLists.Row()
+  row.sort == u8(Command.files)
+  does(&model, .query, "minimap")
+  model.aids.rows.shown_count == 1
+  does(&model, .pick_take, "")
+  not model.has_map and model.aids.pick == .none and is_said(model, .sets, "map no")
+  hear_settings(model = &model, all = "map yes\n")
+  model.has_map
+}
 
 // ---- Events
 
@@ -1340,7 +1417,7 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     aids.rows.clear()
     aids.query.set("")
     for way in ways {
-      if way.title == "" { continue }
+      if way.title == "" or way.command == .commands { continue }
       aids.rows.add(way.title, way.shown, "", EditorLists.Row(sort = u8(way.command)))
     }
     aids.rows.filter("")
@@ -2873,19 +2950,19 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       let was = model.desk.documents[n].text.selection
       let line = model.desk.documents[n].text.line_at(was.caret)
       let front = model.desk.documents[n].text.shown()[model.desk.documents[n].text.line(line).from..was.caret] else ""
-      w.write("Line ")
+      w.write("Ln ")
       w.write_number(u64(line) + 1)
-      w.write(", column ")
+      w.write(", Col ")
       w.write_number(sat(Utf16.units_of(front) + 1))
       if model.desk.other_count > 0 {
         w.write(", ")
         w.write_number(model.desk.other_count + 1)
         w.write(" carets")
       }
-      ui.press_button(.button, w.shortened(), .act(.line), Parts.Press(tip = "Go to a line"))
+      ui.press_button(.status_action, w.shortened(), .act(.line), Parts.Press(tip = "Go to a line"))
       if not model.desk.documents[n].is_fixed {
         ui.press_button(
-          .button,
+          .status_action,
           "Format",
           .act(.format),
           Parts.Press(label = "Format Document", tip = "Format Document with Puck (Shift+Alt+F)"),
@@ -2903,14 +2980,20 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
     if wrong > 0 and others > 0 { w.write(", ") }
     if others > 0 { w.write_number(others) w.write(if others == 1 then " note" else " notes") }
     if wrong > 0 or others > 0 {
-      let class: Class = if wrong > 0 then .wrong_button else .button
+      let class: Class = if wrong > 0 then .wrong_button else .status_action
       ui.press_button(class, w.shortened(), .act(.problems), Parts.Press(tip = "Show all problems"))
     }
     ui.status(.news, model.aids.note.shown())
     match model.desk.server {
       none { }
       starts { ui.status(.note, "The language server starts") }
-      ready { ui.status(.note, if model.aids.work.count > 0 then model.aids.work.shown() else "Ready") }
+      ready {
+        if model.aids.work.count > 0 {
+          ui.status(.note, model.aids.work.shown())
+        } else {
+          ui.status(.ready, "\u{2713} Ready")
+        }
+      }
       ended { ui.button(.wrong_button, "Start the language server", .act(.restart)) }
     }
   })
@@ -2918,7 +3001,7 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
 
 const pick_titles: [[u8]; EditorAids.Pick] = [
   none = "",
-  commands = "All commands",
+  commands = "Command palette",
   symbols = "Names in this file",
   places = "Where the name is used",
   all_symbols = "Names in all files",
@@ -2930,15 +3013,27 @@ const pick_titles: [[u8]; EditorAids.Pick] = [
 
 positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
   let title = pick_titles[model.aids.pick]
-  ui.dialog(.dialog, title, .close, () {
+  ui.dialog(.palette, title, .close, () {
     ui.group(.form, () {
-      ui.text(.title, title)
+      let commands = model.aids.pick == .commands
+      ui.group(.pick_head, () {
+        ui.text(.title, title)
+        let count = stack(Texts.Writer(to = stack([u8; 32])))
+        if commands {
+          count.write_number(model.aids.rows.matches)
+          count.write(if model.aids.rows.matches == 1 then " result" else " results")
+        }
+        ui.text(.news, count.shortened())
+        ui.press_button(.status_action, "Close", .close, Parts.Press(tip = "Close (Esc)"))
+      })
       ui.field(
-        .input,
+        .prompt,
         .query,
         Parts.Field(
           value = model.aids.query.shown(),
-          hint = if model.aids.pick == .found then "Find" else "Type to choose",
+          hint = if model.aids.pick == .found then "Find"
+              else if commands then "Search commands…"
+              else "Type to filter…",
           label = title,
           is_first = true,
         ),
@@ -2948,13 +3043,15 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       ui.on_key(.enter, .pick_take)
       if model.aids.pick == .found { show_gatherer(&ui, model) }
       if model.aids.rows.shown_count == 0 {
-        if model.aids.pick != .found { ui.paragraph(.note, "Nothing matches") }
+        if model.aids.pick != .found {
+          ui.group(.rows, () { ui.paragraph(.note, "No matches. Try a shorter search.") })
+        }
       } else {
         ui.offers(.rows, title, () {
           for k in 0..model.aids.rows.shown_count {
             let row = model.aids.rows.shown_row(k) else { break }
             ui.offer(
-              .offer,
+              .choice,
               model.aids.rows.shown[k] % EditorAids.most_rows + 1,
               .pick(k),
               k == model.aids.rows.chosen,
@@ -2964,7 +3061,12 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
                 } else {
                   ui.text(none, model.aids.rows.text(row.label))
                 }
-                ui.text(.offer_detail, model.aids.rows.text(row.detail))
+                let detail = model.aids.rows.text(row.detail)
+                if commands {
+                  if detail != "" { ui.text(.news, "") ui.text(.shortcut, detail) }
+                } else {
+                  ui.text(.offer_detail, detail)
+                }
               },
             )
           }
@@ -2974,7 +3076,16 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       if model.aids.rows.matches > model.aids.rows.shown_count or model.aids.rows.is_short {
         ui.paragraph(.note, "There are more. Type to find them")
       }
-      if model.aids.pick == .commands { ui.paragraph(.note, "On a Mac, use the \u{2318} key for Ctrl.") }
+      if commands or model.aids.pick == .files {
+        ui.group(.pick_head, () {
+          ui.text(.shortcut, "\u{2191}\u{2193}")
+          ui.text(.guidance, "Move")
+          ui.text(.shortcut, "Enter")
+          ui.text(.guidance, "Select")
+          ui.text(.shortcut, "Esc")
+          ui.text(.guidance, "Close")
+        })
+      }
     })
   })
 }

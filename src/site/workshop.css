@@ -1,6 +1,72 @@
 /* Browser decorations for the workshop. Keep each button's name in the interface for assistive technology. */
-.bar:has(.world-button) { border-bottom: 1px solid var(--line); }
+.page .bar:has(.world-button) { border-bottom: 1px solid var(--line); gap: .5rem; }
 .bar .headline-side { padding-right: 1rem; border-right: 1px solid var(--line); }
+.bar .kept:empty { display: none; }
+.bar .world-button { text-overflow: ellipsis; }
+.bar .world-button[aria-expanded=true], .desk .current[aria-expanded=true] { color: var(--accent); background: var(--soft); }
+.bar #commands { flex: 0 1 22rem; min-width: 2.25rem; margin-right: auto; }
+.bar #commands button {
+  display: flex; gap: .625rem; align-items: center; justify-content: center; width: 100%; height: 2.25rem;
+  padding-inline: .625rem; color: var(--quiet); border: 1px solid var(--line); border-radius: .5rem;
+  background: var(--page); font-size: .875rem;
+}
+.bar #commands button::before {
+  content: ""; width: 1rem; height: 1rem; flex: none; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='m3 4 6 6-6 6m7 0h7'/%3E%3C/svg%3E") center / contain;
+}
+.bar #commands kbd {
+  padding: .0625rem .375rem; margin-left: auto; font: .75rem "JetBrains Mono", monospace;
+  background: var(--surface); border: 1px solid var(--line); border-radius: .25rem;
+}
+.bar #commands button:hover { color: var(--text); border-color: var(--quiet); }
+.bar :is(#settings, #layout, #build) > button { height: 2.25rem; border-color: transparent; }
+.bar #layout { padding-left: .5rem; border-left: 1px solid var(--line); }
+.bar .plain { padding-inline: .5rem; }
+@media (min-width: 72rem) {
+  .bar #commands { position: absolute; left: 50%; transform: translateX(-50%); width: min(25vw, 24rem); }
+  .bar .title { max-width: calc(37.5vw - 14rem); margin-right: auto; }
+}
+@media (width < 72rem) {
+  .bar #commands { flex-basis: auto; margin-inline: .25rem; }
+  .bar #commands kbd, .bar .kept { display: none; }
+}
+@media (width < 56rem) {
+  .bar #commands span, .bar > .plain { display: none; }
+  .bar #commands button { width: 2.25rem; padding: 0; }
+  .page .bar:has(.world-button) { gap: .25rem; }
+}
+@media (width < 25rem) {
+  .bar .first { padding-inline: .625rem; }
+  .bar #commands { margin: 0; }
+}
+.page .switch-menu {
+  position: fixed; inset: auto; margin: 0; width: min(18rem, 100vw - 1rem); max-height: min(32rem, 78dvh);
+  overflow: auto; overscroll-behavior: contain; padding: .375rem; color: var(--text); background: var(--raised);
+  border: 1px solid var(--line); border-radius: .75rem; box-shadow: var(--shadow-high); font-size: .875rem;
+}
+.switch-menu button, .switch-menu strong, .switch-menu small {
+  display: block; width: 100%; text-align: left; padding: .5rem .625rem;
+}
+.switch-menu [hidden] { display: none; }
+.switch-menu input {
+  width: 100%; position: sticky; top: 0; background: var(--page); border: 1px solid var(--line);
+  padding: .625rem; font-size: 1rem; border-radius: .375rem; margin-bottom: .375rem;
+}
+.switch-menu button { scroll-margin-top: 3rem; }
+.switch-menu .world { font-family: "JetBrains Mono", monospace; font-size: .8125rem; }
+.switch-menu strong, #settings h3 {
+  font: 600 .75rem/1.4 system-ui, sans-serif; letter-spacing: .055em; color: var(--quiet);
+  text-transform: uppercase; overflow-wrap: anywhere;
+}
+.switch-menu strong:not(:first-child) { border-top: 1px solid var(--line); margin-top: .375rem; padding-top: .75rem; }
+.switch-menu button { border-radius: .375rem; min-height: 2.25rem; overflow-wrap: anywhere; }
+.switch-menu button[aria-current] { color: var(--accent); }
+.switch-menu button[aria-current]::after { content: "✓"; float: right; }
+.switch-menu button.remove { color: var(--danger); }
+.switch-menu button:is(:hover, :focus-visible):enabled { background: var(--soft); outline-offset: -2px; }
+.switch-menu button:disabled { opacity: .55; }
+.switch-menu small { color: var(--quiet); line-height: 1.45; font-size: .8125rem; }
+@media (pointer: coarse), (width < 56rem) { .switch-menu button { min-height: 2.75rem; } }
 .desk :is(.strip, .strip-game) { box-shadow: inset 0 -1px var(--line); }
 .desk :is(.current, .source, .source-wrong, .folder, .state) { text-overflow: ellipsis; }
 .desk button.current::after { content: "  ▾"; color: var(--quiet); }
@@ -119,7 +185,16 @@
   pointer-events: none;
 }
 .desk .files details:focus-within::before { background: color-mix(in srgb, var(--quiet) 46%, transparent); }
-.desk .files details button { display: block; width: 100%; height: var(--row-height); padding-left: 2.25rem; }
+.desk .files .file-row { border-radius: .375rem; min-width: 0; }
+.desk .files .file-row:has([aria-pressed=true]) { background: var(--soft); }
+.desk .files .file-row:hover { background: var(--raised); }
+.desk .files .file-row button:first-child {
+  display: block; min-width: 0; flex: 1; height: var(--row-height); padding-inline: 2.25rem .125rem; background: transparent;
+}
+.desk .file-row button.more { width: var(--row-height); height: var(--row-height); font-size: 1.125rem; }
+@media (hover: hover) and (pointer: fine) and (min-width: 56rem) {
+  .desk .file-row:not(:hover, :focus-within, :has([aria-expanded=true], [aria-pressed=true])) .more { opacity: 0; }
+}
 .desk .files .folder {
   display: flex;
   align-items: center;
@@ -199,11 +274,12 @@
 #settings > button span { display: none; }
 #settings [popover] { --width: 22rem; padding: 0; }
 #settings [popover] > strong { display: block; padding: 1rem 1.125rem; font-size: 1rem; }
+#settings h3 { margin: 0; padding: .875rem 1.125rem 0; border-top: 1px solid var(--line); color: var(--accent); }
 #settings label, #settings [popover] > div {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: .875rem 1.125rem; border-top: 1px solid var(--line);
 }
-#settings label { cursor: pointer; }
+#settings label { cursor: pointer; border-top: none; padding-block: .75rem; }
 #settings label:hover { background: var(--surface); }
 #settings label strong { display: block; margin-bottom: .25rem; font-weight: 500; }
 #settings small { display: block; font-size: .8rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }

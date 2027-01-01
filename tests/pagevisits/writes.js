@@ -245,11 +245,11 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   key('F', { ...command, shiftKey: true });
   await sleep(20);
   put(one('dialog input'), 'example {');
-  await comes('files come, this one among them', () => every('dialog .offer').some(row => row.textContent.endsWith('trial.puck:8')));
+  await comes('files come, this one among them', () => every('dialog [role=option]').some(row => row.textContent.endsWith('trial.puck:8')));
   await comes('and the library too', () => /^\d+ places in \d\d+ files$/.test(one('dialog .note').textContent));
   put(one('dialog input'), 'positional fn other() -> u64');
   await comes('a longer query finds less', () => one('dialog .note').textContent === '1 place in 1 file');
-  holds('each row shows what it found', one('dialog .offer strong').textContent, 'positional fn other() -> u64');
+  holds('each row shows what it found', one('dialog [role=option] strong').textContent, 'positional fn other() -> u64');
   key('Enter', {}, one('dialog input'));
   await comes('and leads there', () => chosen() === 'positional fn other() -> u64');
   key('F', { ...command, shiftKey: true });
@@ -277,8 +277,11 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   // ---- Going somewhere
   await choose(0);
   key('F1');
-  holds('a key shows all commands', every('dialog .offer').length, count => count > 35);
-  put(one('dialog input'), 'go to a line');
+  holds('a key shows all commands', every('dialog [role=option]').length, count => count > 35);
+  holds('the first command opens files', one('dialog [aria-selected=true]').textContent, 'Go to fileCtrl+P');
+  put(one('dialog input'), 'minimap');
+  holds('the minimap is searchable', every('dialog [role=option]').map(row => row.textContent), ['Toggle minimap']);
+  put(one('dialog input'), 'go to line');
   key('Enter', {}, one('dialog input'));
   holds('one of them asks for a line', one('dialog .title')?.textContent, 'Go to a line');
   put(one('dialog input'), '5');
@@ -290,9 +293,9 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   key('k', command);
   await comes('and says what it is', () => one('.card, .small-card')?.textContent.includes('Adds.'));
   key('j', command);
-  await comes('names of all files are listed', () => one('dialog .offer'));
+  await comes('names of all files are listed', () => one('dialog [role=option]'));
   put(one('dialog input'), 'write_number');
-  await comes('and found', () => one('dialog .offer')?.textContent.startsWith('write_number'));
+  await comes('and found', () => one('dialog [role=option]')?.textContent.startsWith('write_number'));
   await sleep(200);
   key('Enter', {}, one('dialog input'));
   await comes('a file of the library opens', () => area().getAttribute('aria-label').endsWith('can only be read'));
