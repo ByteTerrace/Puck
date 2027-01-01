@@ -1,0 +1,241 @@
+/// The cable with which a snow speeder ties the legs of an AT-AT together: it runs out link by link behind the speeder,
+/// lies down around the four legs, and falls to the ground when it is let go. The original has it in `towcable.c`.
+module Cables
+import Frames
+import Grounds
+import Poses
+import Singles
+
+// Numbers that the original writes out.
+const n0_00065: Singles.Single = Singles.of("0.00065")
+const n0_33: Singles.Single = Singles.of("0.33")
+const n0_42: Singles.Single = Singles.of("0.42")
+const n1000: Singles.Single = Singles.of("1000")
+const n0_17: Singles.Single = Singles.of("0.17")
+const n0_22: Singles.Single = Singles.of("0.22")
+
+const zero = Singles.zero
+const one = Singles.one
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+export const links_most: u32 = 60
+
+export enum State: u8 {
+  rests = 0
+  begins = 1
+  runs_out = 2
+  is_tied = 3
+  falls = 4
+}
+export struct Link without == {
+  at: Frames.Point
+  fall: Singles.Single                        // How fast it falls.
+  frame: Frames.Frame                         // From where it is to the next one, as long as that is far.
+  is_on: bool = false
+  has_landed: bool = false
+}
+export struct Cable without == {
+  state: State = .rests
+  head: u32 in 0..links_most = 0              // The link that still hangs on the speeder.
+  count: u32 in 0..=links_most = 0
+  hook: Frames.Point                          // Where the speeder was when it began.
+  end: Frames.Point                           // The end of the head once that has come off,
+  end_fall: Singles.Single                    // and how fast that falls.
+  serial: u32 = 0                             // Which cable of this flight it is.
+  links: [Link; links_most]
+}
+
+/// The link so many behind the head.
+export positional fn behind(c: Cable, i: u32) -> u32 in 0..links_most {
+  return (c.head + links_most - i % links_most) % links_most
+}
+/// Whether another one can begin.
+export positional fn is_free(c: Cable) -> bool { return c.state == .rests or c.state == .falls }
+
+positional fn find_end(c: &Cable) {
+  let l = &c.links[c.head]
+  c.end = if l.is_on then l.at.sum(Frames.Point(x = l.frame.m[2], y = l.frame.m[5], z = l.frame.m[8])) else nowhere
+}
+/// Begins another one at [hook].
+export positional fn begin(c: &Cable, hook: Frames.Point) {
+  c.state = .begins
+  c.hook = hook
+  c.head = 0
+  c.count = 0
+  wrap(c.serial += 1)
+}
+/// The speeder lets go of it.
+export positional fn let_go(c: &Cable) {
+  c.state = .falls
+  find_end(&c)
+  c.end_fall = zero
+}
+/// It is tied around the legs, and stays there.
+export positional fn tie(c: &Cable) {
+  c.state = .is_tied
+  find_end(&c)
+  c.end_fall = zero
+}
+/// The legs that this one was tied around are giving way.
+export positional fn come_loose(c: &Cable, serial: u32) {
+  if c.state == .is_tied and c.serial == serial { c.state = .falls }
+}
+
+// Lays a link along [way], which is one long.
+positional fn lay(l: &Link, at: Frames.Point, way: Frames.Point, long: Singles.Single) {
+  let m = stack(Frames.Frame)
+  let right = Frames.cross(Frames.Point(x = zero, y = one, z = zero), way).unit()
+  let up = Frames.cross(way, right)
+  m.m = [right.x, up.x, way.x, right.y, up.y, way.y, right.z, up.z, way.z, at.x, at.y, at.z]
+  let size = stack(Frames.Frame)
+  Frames.set_scale(&size, n0_00065, n0_00065, long)
+  Frames.product(m, size, &l.frame)
+}
+positional fn hang(l: &Link, hook: Frames.Point, is_on: bool) {
+  l.at = hook
+  l.fall = zero
+  l.has_landed = false
+  l.is_on = is_on
+}
+
+positional fn run_out(c: &Cable, hook: Frames.Point) {
+  let l = &c.links[c.head]
+  let way = l.at.difference(hook)
+  let long = way.length_of()
+  if not long.same(zero) { l.is_on = true }
+  if not l.is_on { return }
+  lay(&l, hook, if long.same(zero) then way else way.shared(long), long)
+  if long.less(n0_33) { return }
+  c.head = (c.head + 1) % links_most
+  c.count = min(c.count + 1, links_most)
+  hang(&c.links[c.head], hook, false)
+}
+// Draws what already lies there to the legs.
+positional fn close_in(c: &Cable, legs: [Poses.Pose; 4], time: Singles.Single) {
+  let step = time.times(n0_42)
+  for i in 2..c.count {
+    let l = &c.links[behind(c, i)]
+    if not l.is_on { continue }
+    var best: Singles.Single = n1000
+    var way = nowhere
+    for leg in legs {
+      let to = leg.at.difference(l.at)
+      let far = to.length_of()
+      if far.less(best) {
+        best = far
+        way = to
+      }
+    }
+    if best.above(n0_17) { l.at = l.at.sum(way.scaled(step.over(best))) }
+  }
+}
+positional fn fall(c: &Cable, m: Grounds.Map, time: Singles.Single) {
+  for i in 0..c.count {
+    let l = &c.links[behind(c, i)]
+    if not l.is_on { continue }
+    l.at.y = l.at.y.plus(l.fall.times(time))
+    l.fall = l.fall.plus(time.times(n0_22))
+    let ground = Grounds.height_at(m, l.at.x, l.at.z, &stack(Grounds.Hit))
+    if ground.less(l.at.y) {
+      l.at.y = ground
+      l.has_landed = true
+    }
+  }
+  c.end.y = c.end.y.plus(c.end_fall.times(time))
+  c.end_fall = c.end_fall.plus(time.times(n0_22))
+  let ground = Grounds.height_at(m, c.end.x, c.end.z, &stack(Grounds.Hit))
+  if ground.less(c.end.y) { c.end.y = ground }
+}
+
+/// Lets a tick pass for it, with the hook of the speeder and the four legs where they are.
+export positional fn update(
+  c: &Cable,
+  hook: Frames.Point,
+  legs: [Poses.Pose; 4],
+  m: Grounds.Map,
+  time: Singles.Single,
+) {
+  let falls = c.state == .falls
+  match c.state {
+    rests { return }
+    begins {
+      let way = c.hook.difference(hook)
+      let long = way.length_of()
+      if long.same(zero) { return }
+      lay(&c.links[0], hook, way.shared(long), long)
+      hang(&c.links[0], hook, true)
+      c.count = 1
+      c.state = .runs_out
+      return
+    }
+    runs_out {
+      run_out(&c, hook)
+      close_in(&c, legs, time)
+      find_end(&c)
+    }
+    is_tied {
+      close_in(&c, legs, time)
+      find_end(&c)
+    }
+    falls { fall(&c, m, time) }
+  }
+  var has_landed = true
+  for i in (if falls then 0u32 else 1u32)..c.count {
+    let l = &c.links[behind(c, i)]
+    if not l.is_on { continue }
+    let to = if i == 0 then c.end else c.links[behind(c, wrap(i - 1))].at
+    let way = to.difference(l.at)
+    if not l.has_landed { has_landed = false }
+    lay(&l, l.at, way.unit(), way.length_of())
+  }
+  if falls and has_landed { c.state = .rests }
+}
+
+// ---- Around the legs
+
+export enum Way: u8 { none = 0 up = 1 down = 2 }
+/// What the speeder has to tell the one whose legs it has: to stand still, to go on, or to fall.
+export enum Word: u8 { nothing = 0 halts = 1 goes_on = 2 falls = 3 }
+/// How a speeder stands with its cable.
+export struct Tow without == {
+  cable: Cable
+  is_on: bool = false
+  who: u16 = 0xFFFF                           // Whose legs these are,
+  legs: [Poses.Pose; 4]                       // from the one nearest to the speeder on.
+  laps: Laps
+  from: Frames.Point                          // Where the speeder was when it began.
+  time: Singles.Single                        // How long there have been enough laps.
+  has_told: bool = false
+  is_held: bool = false                       // The key, so that it counts once.
+  word: Word = .nothing
+  watches: u16 = 0xFFFF                       // The list with whom the camera watches,
+  place: Frames.Frame                         // and what that camera hangs on.
+}
+
+/// How far a speeder is around the legs, which are counted from the one that it began at.
+export struct Laps { way: Way = .none leg: u32 in 0..4 = 0 count: u8 = 0 }
+
+/// Goes on with the laps of whoever is at [at]. False if that is too far from the legs, or the wrong way around.
+export positional fn go_around(l: &Laps, at: Frames.Point, legs: [Poses.Pose; 4], most: Singles.Single) -> bool {
+  var far: Singles.Single = n1000
+  var best: u32 in 0..4 = 0
+  for i in 0..4 {
+    let to = legs[i].at.difference(at).length_of()
+    if to.less(far) {
+      far = to
+      best = i
+    }
+  }
+  if far.above(most) { return false }
+  if best == l.leg { return true }
+  let is_next = best == (l.leg + 1) % 4
+  let is_last = best == (l.leg + 3) % 4
+  if l.way == .none {
+    if not is_next and not is_last { return false }
+    l.way = if is_next then .up else .down
+  } else {
+    if not (if l.way == .up then is_next else is_last) { return false }
+    if best == (if l.way == .up then 0u32 else 3u32) { wrap(l.count += 1) }
+  }
+  l.leg = best
+  return true
+}

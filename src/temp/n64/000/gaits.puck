@@ -1,0 +1,261 @@
+/// How those walk that have legs: a film of the parts of their model, which goes on as fast as they do, and the steps
+/// that are heard in it. The original has this in `asys.c` and in each of the walkers.
+module Gaits
+import Actors
+import Cartridges
+import Crafts
+import FlightPaths
+import Frames
+import Levels
+import Rosters
+import Singles
+import Stages
+
+const n4096: Singles.Single = Singles.of("4096")
+const part_256: Singles.Single = Singles.of("0.00390625")
+const part_4096: Singles.Single = Singles.of("0.00024414062")
+
+const zero = Singles.zero
+const one = Singles.one
+const most = Actors.actors_most
+
+// ---- The films
+
+/// The films that there are.
+export enum Film: u8 {
+  scout_walks = 0 scout_starts = 1 scout_stops = 2 light_walks = 3 light_starts = 4 light_stops = 5 giant_walks = 6
+  giant_dies = 7
+}
+const films_most: u32 = 8
+const room_most: u32 = 12800
+const paths: [[u8]; 8] = [
+  "imp_stuff/atst_walk",
+  "imp_stuff/atst_start",
+  "imp_stuff/atst_stop",
+  "reb_stuff/atpt_walk",
+  "reb_stuff/atpt_start",
+  "reb_stuff/atpt_stop",
+  "imp_stuff/atat_walk",
+  "imp_stuff/atat_die",
+]
+// Where the program has the times of the steps, and which foot each is of.
+const times_at: [u32; 8] = [0x800FC294, 0x800FC2AC, 0x800FC2B8, 0x800FCD74, 0x800FCD8C, 0x800FCDA0, 0x800FC220, 0]
+const feet_at: [u32; 8] = [0x800FC2A8, 0x800FC2B4, 0x800FC2C8, 0x800FCD88, 0x800FCD9C, 0x800FCDA8, 0x800FC244, 0]
+const steps_most: u32 = 9
+
+/// All films, as the cartridge has them, and their steps.
+export struct Store {
+  bytes: [[u8; room_most]; films_most]
+  times: [[Singles.Single; steps_most]; films_most]
+  is_second: [[bool; steps_most]; films_most]
+}
+/// Reads all of it.
+export positional fn read(rom: [u8], w: &Rosters.Works, to: &Store) {
+  for i in 0..films_most {
+    let from = Levels.open(rom, paths[i], &w.desk, &w.room[..])
+    for k in 0..room_most { to.bytes[i][k] = from[k] else 0 }
+    for k in 0..steps_most {
+      to.times[i][k] = zero
+      to.is_second[i][k] = false
+      if times_at[i] == 0 { continue }
+      to.times[i][k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(times_at[i]) + k * 4))
+      to.is_second[i][k] = Cartridges.byte_at(rom, wrap(Cartridges.table_at(feet_at[i]) + k)) != 0
+    }
+  }
+}
+
+// Between which two pictures of a part a film is, and how far.
+struct Between without == { first: u32 second: u32 part: Singles.Single }
+positional fn time_at(b: [u8], times: u32, n: i32) -> i32 {
+  return Cartridges.signed_half_at(b, wrap(times + wrap(u32(n)) * 2))
+}
+positional fn between(b: [u8], node: u32, now: Singles.Single) -> Between {
+  let count: i32 = wrap(Cartridges.word_at(b, node))
+  if count == 0 { return Between(first = 0, second = 0, part = zero) }
+  let at: i32 = wrap(i16(now.times(n4096).cut()))
+  let times = Cartridges.word_at(b, wrap(node + 8))
+  var low: i32 = 1
+  var high = count
+  var on: i32 = 0
+  var is_found = false
+  var goes_on = true
+  while goes_on bound 32 else { } {
+    on = wrap(low + high) >> 1
+    let when = time_at(b, times, wrap(on - 1))
+    if when == at {
+      is_found = true
+      break
+    }
+    if at < when { high = wrap(on - 1) } else { low = wrap(on + 1) }
+    goes_on = low < high
+  }
+  if not is_found { on = if at < time_at(b, times, wrap(low - 1)) then wrap(low - 1) else low }
+  on = wrap(on - 1)
+  let first: u32 = wrap(on)
+  if on == wrap(count - 1) { return Between(first = first, second = first, part = zero) }
+  let from = time_at(b, times, on)
+  let to = time_at(b, times, wrap(on + 1))
+  return Between(
+    first = first,
+    second = wrap(first + 1),
+    part = Singles.whole(wrap(at - from)).over(Singles.whole(wrap(to - from))),
+  )
+}
+positional fn number(b: [u8], at: u32, n: u32, by: Singles.Single) -> Singles.Single {
+  return Singles.whole(Cartridges.signed_half_at(b, wrap(at + n * 2))).times(by)
+}
+// Three numbers of a part, which may change with the time.
+positional fn three(b: [u8], at: u32, changes: bool, i: Between, by: Singles.Single) -> Frames.Point {
+  if not changes { return Frames.Point(x = number(b, at, 0, by), y = number(b, at, 1, by), z = number(b, at, 2, by)) }
+  let rest = one.minus(i.part)
+  let n = stack([zero, zero, zero])
+  for k in 0..3u32 {
+    let from = Singles.whole(Cartridges.signed_half_at(b, wrap(at + (wrap(i.first * 3) + k) * 2)))
+    let to = Singles.whole(Cartridges.signed_half_at(b, wrap(at + (wrap(i.second * 3) + k) * 2)))
+    n[k] = rest.times(from).plus(i.part.times(to)).times(by)
+  }
+  return Frames.Point(x = n[0], y = n[1], z = n[2])
+}
+positional fn turn_at(b: [u8], at: u32, n: u32, to: &Frames.Quat) {
+  let from = wrap(at + n * 8)
+  for k in 0..3u32 { to.q[k + 1] = number(b, from, k, part_4096) }
+  to.q[0] = number(b, from, 3, part_4096)
+}
+
+/// The frame that the part [n] of a film has at [now], from 0 to 1.
+export positional fn frame_of(b: [u8], n: u32, now: Singles.Single, m: &Frames.Frame) {
+  let node = wrap(Cartridges.word_at(b, Cartridges.word_at(b, 4)) + n * 28)
+  let has = Cartridges.word_at(b, wrap(node + 4))
+  let i = stack(between(b, node, now))
+  let around = three(b, Cartridges.word_at(b, wrap(node + 12)), has & 1 != 0, i, part_256)
+  let size = three(b, Cartridges.word_at(b, wrap(node + 16)), has & 2 != 0, i, part_4096)
+  let turns = Cartridges.word_at(b, wrap(node + 20))
+  let q = stack(Frames.Quat)
+  if has & 4 != 0 {
+    let from = stack(Frames.Quat)
+    let to = stack(Frames.Quat)
+    turn_at(b, turns, i.first, &from)
+    turn_at(b, turns, i.second, &to)
+    Frames.quat_mixed(from, to, i.part, &q)
+  } else {
+    turn_at(b, turns, 0, &q)
+  }
+  let place = three(b, Cartridges.word_at(b, wrap(node + 24)), has & 8 != 0, i, part_256)
+  Frames.set_quat(&m, q)
+  let middle = stack([around.x, around.y, around.z])
+  let way = stack([place.x, place.y, place.z])
+  for r in 0..3u32 {
+    let x = m.m[r * 3].times(size.x)
+    let y = m.m[r * 3 + 1].times(size.y)
+    let z = m.m[r * 3 + 2].times(size.z)
+    m.m[r * 3] = x
+    m.m[r * 3 + 1] = y
+    m.m[r * 3 + 2] = z
+    m.m[r + 9] = middle[r].plus(way[r]).minus(around.x.times(x)).minus(around.y.times(y)).minus(around.z.times(z))
+  }
+}
+
+/// Puts the parts of an actor's model as a film has them at [now]. The first one stands in the world, and the film has
+/// what hangs on it.
+export positional fn show(s: &Stages.Stage, store: Store, slot: u32 in 0..most, film: Film, now: Singles.Single) {
+  let b = store.bytes[u8(film) % 8][..]
+  let count = Cartridges.half_at(b, wrap(Cartridges.word_at(b, 4) + 14))
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  // The film counts the parts in this order: first those that hang on one, and then those beside it.
+  let waits = stack([u8; Crafts.parts_most])
+  var waiting: u32 = 0
+  var part = s.library.models[model].parts[0].child
+  for n in 0..count bound Crafts.parts_most {
+    if part >= Crafts.parts_most {
+      if waiting == 0 { return }
+      wrap(waiting -= 1)
+      part = waits[waiting]
+    }
+    let own = min(part, u8(Crafts.parts_most - 1))
+    let m = stack(Frames.Frame)
+    frame_of(b, n, now, &m)
+    Stages.set_part(&s, slot, own, m)
+    let beside = s.library.models[model].parts[own].next
+    part = s.library.models[model].parts[own].child
+    if beside < Crafts.parts_most {
+      waits[waiting] = beside
+      waiting += 1
+    }
+  }
+}
+
+// ---- A walk
+
+/// What comes next, once the film that runs is over.
+export enum Next: u8 { nothing = 0 stops = 1 starts = 2 walks = 3 }
+export struct Gait without == {
+  film: Film = .scout_walks
+  now: Singles.Single                         // How far the film is, from 0 to 1,
+  shown: Singles.Single                       // and where its parts stand.
+  long: Singles.Single                        // How long all of it takes,
+  often: Singles.Single                       // and how often it runs on a way of 1.
+  heard: Singles.Single                       // How far the steps are,
+  step: Singles.Single                        // when the next one is heard,
+  steps: u8 = 0                               // and which one that is.
+  next: Next = .nothing
+  wait: FlightPaths.Wait                      // How long it waits, once it stands.
+}
+
+/// Begins with a film that runs so often on a way of 1, at a speed.
+export positional fn begin(
+  g: &Gait,
+  store: Store,
+  film: Film,
+  now: Singles.Single,
+  often: Singles.Single,
+  speed: Singles.Single,
+) {
+  g = Gait(
+    film = film,
+    now = now,
+    shown = zero,
+    long = one.over(speed.times(often)),
+    often = often,
+    heard = zero,
+    step = store.times[u8(film) % 8][0],
+    wait = FlightPaths.Wait(left = zero),
+  )
+}
+/// Says how fast it goes.
+export positional fn set_speed(g: &Gait, speed: Singles.Single) { g.long = one.over(speed.times(g.often)) }
+/// Has the parts stand where the film is now.
+export positional fn stand(g: &Gait) { stand_at(&g, g.now.times(g.long)) }
+/// Has them stand where the film is after so much time.
+export positional fn stand_at(g: &Gait, at: Singles.Single) {
+  let cut = if at.less(zero) then zero else if at.above(g.long) then g.long else at
+  g.shown = cut.over(g.long)
+}
+/// Begins another film at the same speed.
+export positional fn turn_to(g: &Gait, store: Store, film: Film, often: Singles.Single) {
+  let speed = one.over(g.long.times(g.often))
+  g.film = film
+  g.often = often
+  g.long = one.over(speed.times(often))
+  let _ = pass_steps(&g, store, ten, false, true)
+  g.next = .nothing
+}
+const ten: Singles.Single = Singles.of("10")
+
+/// Which foot is heard.
+export enum Foot: u8 { neither = 0 first = 1 second = 2 }
+/// Lets the time pass for its steps. With [rests] no step is heard in the tick in which the film begins again.
+export positional fn pass_steps(g: &Gait, store: Store, time: Singles.Single, rests: bool, is_silent: bool) -> Foot {
+  let film = u8(g.film) % 8
+  g.heard = g.heard.plus(time.over(g.long))
+  if g.heard.above(one) {
+    g.steps = 0
+    g.heard = g.now
+    g.step = store.times[film][0]
+    if rests { return .neither }
+  }
+  if is_silent or not g.heard.at_least(g.step) { return .neither }
+  let is_second = store.is_second[film][g.steps] else false
+  g.steps = wrap(g.steps + 1)
+  g.step = store.times[film][g.steps] else ten
+  return if is_second then .second else .first
+}

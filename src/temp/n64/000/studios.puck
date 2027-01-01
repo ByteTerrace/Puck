@@ -3,11 +3,11 @@
 module Studios
 import Banks
 import Emitters
-import Inflates
 import Instruments
 import Mixers
 import Singles
 import Songs
+import Unzips
 
 // Numbers that the original writes out.
 const n4096: Singles.Single = Singles.of("4096")
@@ -28,7 +28,7 @@ export struct Studio without == {
 export struct Size { voices: u32 = 20 music: u32 = 16 effects: u32 = 7 }
 
 /// Reads what the cartridge has, and is silent. False if it isn't there.
-export positional fn begin(s: &Studio, d: &Inflates.Desk, rom: [u8], size: Size) -> bool {
+export positional fn begin(s: &Studio, d: &Unzips.Desk, rom: [u8], size: Size) -> bool {
   let is_there = Banks.begin(&s.bank, &d, rom)
   restart(&s, rom, size)
   return is_there

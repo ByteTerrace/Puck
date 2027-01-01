@@ -4,7 +4,7 @@
 module Sorties
 import Actors
 import Battles
-import Flights
+import CraftFlights
 import Frames
 import Levels
 import Pilots
@@ -30,9 +30,18 @@ export state {
   words_wrong: u32 = 0
   told: u32 = 0
   is_over: bool = false
+  heard: [Heard; heard_most]                  // What the original has asked its sound for in this tick.
+  heard_count: u32 in 0..=heard_most = 0
+  heard_at: u32 in 0..=heard_most = 0
+  struck: bool = false
+  buffers: [u32; Stages.places_most]          // Where the original keeps the sound that goes on in one of the port's places.
+  all_heard: bool = false                     // The recording tells of moves and of pitches too.
   lines: [u8; 262144]
   used: u32 in 0..=262144 = 0
 }
+
+const heard_most: u32 = 512
+export struct Heard { kind: u32 words: [u32; 16] }
 
 struct Reader { from: [u8] at: u32 }
 positional fn next(r: &Reader) -> u32 {
@@ -140,8 +149,11 @@ positional fn compare_things(own: &State, to: &Texts.Writer, r: &Reader, phase: 
 positional fn begin(rom: [u8], own: &State, r: &Reader) -> bool {
   let s = &own.battle.stage
   s.level = min(next(&r), Levels.levels_most - 1)
-  s.make = Flights.Make(u8(next(&r) % 9))
-  s.difficulty = next(&r) & 3
+  s.make = CraftFlights.Make(u8(next(&r) % 9))
+  let how = next(&r)
+  s.difficulty = how & 3
+  s.is_frail = how & 0x100 != 0
+  s.begins_all = how & 0x200 != 0
   let here = r.at
   let count = next(&r)
   r.at = wrap(r.at + min(count, 4096) * 64)
@@ -171,7 +183,7 @@ positional fn begin(rom: [u8], own: &State, r: &Reader) -> bool {
   return is_good
 }
 
-positional fn step(rom: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: u32) {
+positional fn step(rom: [u8], words_of_line: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: u32, long: u32) {
   let s = &own.battle.stage
   match kind {
     10 {
@@ -179,6 +191,12 @@ positional fn step(rom: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: 
       compare_things(&own, &to, &r, 0)
     }
     11 {
+      // What began with the level.
+      if own.tick_count == 0 {
+        if Texts.has_word(words_of_line, "sounds") { compare_sounds(&own, &to, true) }
+        own.heard_count = 0
+        own.heard_at = 0
+      }
       own.tick_count = sat(own.tick_count + 1)
       s.time = number(&r)
       compare(&own, &to, 0, 0, "dice", s.dice.word, next(&r))
@@ -201,10 +219,42 @@ positional fn step(rom: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: 
       // A film is shown, or the level is over.
       if asks & 0xCD != 0 { own.is_over = true }
     }
+    14 { hear(&own, &r, long) }
+    18 { Battles.move_player(&own.battle, point(&r)) }
+    19 {
+      let id = u16(next(&r) & 0xFFFF)
+      Battles.have_wait(&own.battle, id, number(&r))
+    }
+    22 { Battles.fail_shield(&own.battle, u16(next(&r) & 0xFFFF)) }
+    21 { Battles.trip(&own.battle, u16(next(&r) & 0xFFFF)) }
+    17 {
+      // Somebody was hit from nowhere.
+      if not own.struck { s.sound_count = 0 }
+      own.struck = true
+      let id = u16(next(&r) & 0xFFFF)
+      let shot = Shots.Kind(u8(next(&r) & 0xFF)) else .nothing
+      let harm = u16(next(&r) & 0xFFFF)
+      let at = point(&r)
+      let normal = point(&r)
+      let room = number(&r)
+      let part = Battles.part_of(own.battle, id, name_of_part(next(&r)))
+      Battles.strike(
+        &own.battle,
+        id,
+        Stages.Blow(kind = shot, harm = harm, has_place = true, at = at, normal = normal, room = room, part = part),
+        own.pad,
+      )
+    }
     12 {
       let phase = next(&r)
       match phase {
-        1 { Battles.update(&own.battle, &own.pad, s.time) }
+        1 {
+          if s.sound_count != 0 and own.struck and Texts.has_word(words_of_line, "sounds") {
+            compare_sounds(&own, &to, false)
+          }
+          own.struck = false
+          Battles.update(&own.battle, &own.pad, s.time)
+        }
         2 { Battles.look(&own.battle, own.pad) }
         3 { Battles.come_near(&own.battle, own.pad) }
         else { Battles.draw(&own.battle, own.pad) }
@@ -223,6 +273,11 @@ positional fn step(rom: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: 
         for _ in 0..4 { let _ = next(&r) }
         compare(&own, &to, phase, 0, "free grains", Sprays.count_free(s.grains), next(&r))
       }
+      if phase >= 4 {
+        if Texts.has_word(words_of_line, "sounds") { compare_sounds(&own, &to, true) }
+        own.heard_count = 0
+        own.heard_at = 0
+      }
       // A wrong throw would spoil all that comes after it.
       s.dice.word = s.dice.word
     }
@@ -230,11 +285,163 @@ positional fn step(rom: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: 
   }
 }
 
+// ---- What is heard
+
+// The numbers of the notes that the original writes of its sound.
+const starts: u32 = 60
+const bends: u32 = 65
+const begins: u32 = 70
+const ends: u32 = 71
+const moves: u32 = 72
+const says: u32 = 123
+positional fn hear(own: &State, r: &Reader, long: u32) {
+  let kind = next(&r)
+  if kind == bends or kind == moves { own.all_heard = true }
+  if own.heard_count >= heard_most { return }
+  let to = &own.heard[own.heard_count]
+  to.kind = kind
+  for i in 0..16u32 { to.words[i] = if i + 3 < long then next(&r) else 0 }
+  own.heard_count = min(own.heard_count + 1, heard_most)
+}
+positional fn kind_of(does: Stages.Does) -> u32 {
+  return match does { begins { begins } moves { moves } stops { ends } rings { starts } says { says } bends { bends } }
+}
+
+const heard_names: [[u8]; 13] = [
+  "sound place",
+  "sound x",
+  "sound y",
+  "sound z",
+  "sound way x",
+  "sound way y",
+  "sound way z",
+  "reach",
+  "bow",
+  "flags",
+  "effect",
+  "loudest",
+  "softest",
+]
+// Holds what the port asks for in a tick against what the original did, one after the other.
+positional fn compare_sounds(own: &State, to: &Texts.Writer, is_all: bool) {
+  let s = &own.battle.stage
+  // Whoever is hit from nowhere has asked for something before the tick begins.
+  var n: u32 in 0..=heard_most = own.heard_at
+  own.heard_at = heard_most
+  for i in 0..s.sound_count {
+    let o = &s.sounds[i]
+    let kind = kind_of(o.does)
+    if (kind == bends or kind == moves) and not own.all_heard { continue }
+    if n >= own.heard_count {
+      tell(&own, &to, 4, kind, "a sound too many", o.effect, 0)
+      return
+    }
+    let right = &own.heard[n]
+    n += 1
+    compare(&own, &to, 4, n, "what the sound does", kind, right.kind)
+    if kind != right.kind { return }
+    let w = &right.words
+    match o.does {
+      begins {
+        compare(
+          &own,
+          &to,
+          4,
+          n,
+          heard_names[0],
+          if o.place == Stages.no_place then 0 else 1,
+          if w[0] == 0 then 0 else 1,
+        )
+        if o.place < Stages.places_most { own.buffers[o.place] = w[0] }
+        let mine = stack([u32; 13])
+        mine[1] = o.at.x.bits
+        mine[2] = o.at.y.bits
+        mine[3] = o.at.z.bits
+        mine[4] = o.way.x.bits
+        mine[5] = o.way.y.bits
+        mine[6] = o.way.z.bits
+        mine[7] = o.reach.bits
+        mine[8] = o.bow.bits
+        mine[9] = o.flags
+        mine[10] = o.effect
+        mine[11] = o.loudest
+        mine[12] = o.softest
+        // The original never sets how the hook of a cable goes that gets hold of a leg.
+        if o.effect == 0x69 { for k in 4..7 { mine[k] = w[k] } }
+        for k in 1..13u32 { compare(&own, &to, 4, o.effect, heard_names[k], mine[k], w[if k >= 11 then k + 1 else k]) }
+        if w[11] & 0x80000000 == 0 { compare(&own, &to, 4, o.effect, "group", o.group, w[11]) }
+      }
+      moves {
+        if o.place < Stages.places_most {
+          compare(&own, &to, 4, o.place, "place that moves", own.buffers[o.place], w[0])
+        }
+        compare(&own, &to, 4, o.place, "moves x", o.at.x.bits, w[1])
+        compare(&own, &to, 4, o.place, "moves z", o.at.z.bits, w[3])
+        compare(&own, &to, 4, o.place, "moves way x", o.way.x.bits, w[4])
+        compare(&own, &to, 4, o.place, "moves loudest", o.loudest, w[7])
+      }
+      stops {
+        if o.place < Stages.places_most {
+          compare(&own, &to, 4, o.place, "place that ends", own.buffers[o.place], w[0])
+        }
+      }
+      rings {
+        compare(&own, &to, 4, n, "effect that starts", o.effect, w[0])
+        compare(&own, &to, 4, n, "how loud it starts", o.loudest, w[1])
+      }
+      says {
+        compare(&own, &to, 4, n, "message", o.effect, w[0])
+        compare(&own, &to, 4, n, "how loud it is said", o.loudest, w[1])
+        compare(&own, &to, 4, n, "how it is said", o.flags, w[3])
+      }
+      bends { compare(&own, &to, 4, o.place, "pitch", o.effect, w[1]) }
+    }
+  }
+  own.heard_at = n
+  if is_all and n < own.heard_count {
+    tell(
+      &own,
+      &to,
+      4,
+      own.heard[n].kind,
+      "a sound too few",
+      0,
+      own.heard[n].words[if own.heard[n].kind == begins then 10 else 0],
+    )
+  }
+}
+
+// The parts that somebody can be hit at from nowhere.
+const parts: [[u8]; 16] = [
+  "",
+  "body",
+  "head",
+  "neck",
+  "cb_trns1",
+  "cb_trns2",
+  "cb_trns3",
+  "cb_trns4",
+  "cb_trns5",
+  "cb_trns6",
+  "cb_trns7",
+  "cb_trns8",
+  "f_01",
+  "f_02",
+  "f_03",
+  "f_04",
+]
+positional fn name_of_part(n: u32) -> [u8] { return parts[n & 15] }
+positional fn point(r: &Reader) -> Frames.Point {
+  let x = number(&r)
+  let y = number(&r)
+  return Frames.Point(x = x, y = y, z = number(&r))
+}
+
 tick {
   if not is_over {
     let to = stack(Texts.Writer(to = &lines[used..]))
     let r = stack(Reader(from = things, at = at))
-    for _ in 0..16 {
+    for _ in 0..160 {
       let from = r.at
       let long = next(&r)
       if long == 0 or u64(from) + u64(long) * 4 > length(things) {
@@ -242,7 +449,7 @@ tick {
         break
       }
       let kind = next(&r)
-      step(rom, &state, &r, &to, kind)
+      step(rom, words, &state, &r, &to, kind, long)
       if is_over { break }
       r.at = wrap(from + min(long, 262144) * 4)
     }

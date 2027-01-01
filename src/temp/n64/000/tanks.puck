@@ -13,8 +13,8 @@ import Heads
 import Levels
 import Minds
 import Moves
+import PathFiles
 import Poses
-import Routes
 import Singles
 import Stages
 
@@ -126,7 +126,7 @@ export positional fn begin(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot
   Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
   let name = Levels.text_of(s.things[..], s.records[slot], path_at)
   if (name[0] else 0) == '-' { return }
-  if let n = Routes.named(s.things[..], name) {
+  if let n = PathFiles.named(s.things[..], name) {
     Moves.attach(&s, &c, slot, n, Moves.Start(speed = Commons.single_of(s, slot, speed_at + d), leaning = zero), false)
     Moves.set_ways(&c, slot, .tells_speed | .tells_start | .on_ground)
   }
@@ -213,7 +213,7 @@ positional fn aim(s: Stages.Stage, slot: u32 in 0..most, name: [u8]) -> Poses.Po
 }
 positional fn fire_cannon(s: &Stages.Stage, t: &Tank, c: &Minds.Council, slot: u32 in 0..most) {
   let on = stack(aim(s, slot, "a"))
-  if not Minds.is_free(s, &c, slot, 0, on) { return }
+  if not Minds.is_free(&s, &c, slot, 0, on) { return }
   let far = Commons.single_of(s, slot, player_far_at + s.difficulty * 4).plus(ten).times(n0_25)
   let farthest: Singles.Single = n50
   t.recoil.fired = zero
@@ -237,7 +237,7 @@ positional fn fire_gun(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most
   let on = stack(aim(s, slot, "b"))
   let turn = Commons.single_of(s, slot, lead_at + s.difficulty * 4)
   if not turn.same(zero) { Minds.lead(&s, &c, slot, &on, ten, turn) }
-  if not Minds.is_free(s, &c, slot, 1, on) { return }
+  if not Minds.is_free(&s, &c, slot, 1, on) { return }
   let half: Singles.Single = n0_5
   let _ = Minds.fire(
     &s,

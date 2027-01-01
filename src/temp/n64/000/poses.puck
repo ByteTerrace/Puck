@@ -81,3 +81,12 @@ export positional fn is_in_box(at: Frames.Point, corner: Frames.Point, size: Fra
   if at.z.less(corner.z) or at.z.above(corner.z.plus(size.z)) { return false }
   return is_flat or not (at.y.less(corner.y) or at.y.above(corner.y.plus(size.y)))
 }
+
+/// Where a place is as whoever stands there sees it.
+export positional fn seen_from(of: Pose, at: Frames.Point) -> Frames.Point {
+  let m = stack(Frames.Frame)
+  let back = stack(Frames.Frame)
+  write_frame(of, Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one), &m)
+  Frames.inverse(m, &back)
+  return Frames.moved(back, at)
+}

@@ -1,0 +1,16 @@
+// Without the write in the arm that resets the arena, the read finds the old text.
+module ResetOfAnotherArena
+import Arenas
+
+struct Desk { a: Arenas.Arena text: [u8] }
+
+positional fn show(d: &Desk, reset: bool) -> u8 {
+  Arenas.reset(of = stack(Arenas.Arena), to = 0)
+  if reset { d.a.reset(0) }
+  return d.text[0] else 0  // says E019
+}
+
+export positional fn call(d: &Desk) -> u8 {
+  d.text = alloc([u8; 1], &d.a.source) else ""
+  return show(&d, true)  // says E019 "reads through"
+}

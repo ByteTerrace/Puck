@@ -50,6 +50,7 @@ export struct Texture {
   grey: Level                                 // The second picture, if it has one.
   grey_down: u32 in 0..=15                    // So many times half as large as the first one.
   inks: u32                                   // Where its palette begins.
+  key: [u8; 3]                                // The colour that isn't there, if it has one.
   name: [u8; 16]
 }
 
@@ -126,6 +127,7 @@ export positional fn add(s: &Store, d: Data, bytes: [u8]) -> u16 {
   t.count = d.count
   t.grey_down = d.grey_down
   t.inks = s.inked
+  t.key = d.key
   if is_index { read_inks(bytes, d.palette, d.marks, d.key, &s.inks[s.inked..], inks) }
   var pitch = pitch_of(d.form, d.marks, d.wide)
   for i in 0..d.count {

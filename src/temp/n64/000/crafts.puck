@@ -63,6 +63,7 @@ export struct Craft without == {
   level: u32 in 0..levels_most
   turn: Turn = .none
   is_seen: bool
+  cut: u64 = 0                                // The parts that have come off, one bit each.
 }
 
 /// Makes a craft of [m].
@@ -71,7 +72,9 @@ export positional fn begin(c: &Craft, m: Model) {
   c.level = 0
   c.turn = .none
   c.is_seen = false
+  c.cut = 0
 }
+positional fn has_cut(c: Craft, part: u8) -> bool { return part < parts_most and (c.cut >> part) & 1 != 0 }
 
 // Takes the level for something so far away. One for which it has no room leaves it as it is. The game would go on into
 // what stands behind the fourth level, had it one beyond.
@@ -85,6 +88,12 @@ positional fn take_level(c: &Craft, m: Model, far: Singles.Single) {
   if level != c.level and m.levels[level].count <= m.room { c.level = level }
 }
 
+/// Takes a craft that goes out of those that are looked for.
+export positional fn take_away(c: &Craft, t: &Turns) {
+  if c.turn == .even { wrap(t.even -= 1) }
+  if c.turn == .odd { wrap(t.odd -= 1) }
+  forget(&c)
+}
 /// Has it looked for as if it had never been drawn.
 export positional fn forget(c: &Craft) {
   c.turn = .none
@@ -152,8 +161,8 @@ export positional fn put(s: &Scenes.Scene, u: &Used, c: Craft, m: Model) -> bool
     let own = first + i
     if own >= Scenes.nodes_most { return false }
     s.nodes[own].frame = c.frames[i]
-    s.nodes[own].child = beside(first, m.parts[i].child)
-    s.nodes[own].next = beside(first, m.parts[i].next)
+    s.nodes[own].child = beside(first, stays(c, m, m.parts[i].child))
+    s.nodes[own].next = beside(first, stays(c, m, m.parts[i].next))
     s.nodes[own].things = Scenes.nothing
     var last = Scenes.nothing
     while at < lists_most bound lists_most {
@@ -173,21 +182,34 @@ export positional fn put(s: &Scenes.Scene, u: &Used, c: Craft, m: Model) -> bool
   u.nodes = min(first + m.part_count, Scenes.nodes_most)
   return true
 }
+// The first part from [part] on that is still there.
+positional fn stays(c: Craft, m: Model, part: u8) -> u8 {
+  if c.cut == 0 { return part }
+  var on = part
+  while has_cut(c, on) bound parts_most else { } { on = m.parts[min(on, u8(parts_most - 1))].next }
+  return on
+}
 positional fn beside(first: u32 in 0..Scenes.nodes_most, part: u8) -> u16 {
   return if part == nothing then Scenes.nothing else u16(first + part)
+}
+
+/// Where a part of a craft is in the world. One that has come off stands there by itself.
+export positional fn place_of(c: Craft, m: Model, part: u32 in 0..parts_most, to: &Frames.Frame) {
+  to.m = c.frames[part].m
+  if has_cut(c, u8(part)) { return }
+  var over = m.parts[part].under
+  for _ in 0..parts_most {
+    if over >= parts_most { break }
+    Frames.product(c.frames[over], to, &to)
+    if has_cut(c, over) { break }
+    over = m.parts[over].under
+  }
 }
 
 /// Where a mount of a craft is now.
 export positional fn mounted(c: Craft, m: Model, mount: u32 in 0..mounts_most) -> Poses.Pose {
   let at = stack(Frames.Frame)
-  let part = min(m.mounts[mount].part, u8(parts_most - 1))
-  at = c.frames[part]
-  var over = m.parts[part].under
-  for _ in 0..parts_most {
-    if over >= parts_most { break }
-    Frames.product(c.frames[over], at, &at)
-    over = m.parts[over].under
-  }
+  place_of(c, m, min(m.mounts[mount].part, u8(parts_most - 1)), &at)
   return Poses.Pose(
     at = Frames.moved(at, m.mounts[mount].at),
     ahead = Frames.unit(Frames.turned(at, m.mounts[mount].ahead)),
@@ -231,7 +253,7 @@ export struct Joint without == {
   place: Frames.Point
 }
 
-positional fn move_by(m: &Frames.Frame, by: Frames.Point) {
+export positional fn move_by(m: &Frames.Frame, by: Frames.Point) {
   m.m[9] = m.m[9].plus(by.x)
   m.m[10] = m.m[10].plus(by.y)
   m.m[11] = m.m[11].plus(by.z)
@@ -252,17 +274,38 @@ export positional fn bend(
   by: Frames.Point?,
   is_first: bool,
 ) {
-  Frames.set_scale(&m, one, one, one)
-  if j.has & .pivot != .none {
-    move_by(&m, Frames.Point(x = j.pivot.x.negated(), y = j.pivot.y.negated(), z = j.pivot.z.negated()))
-  }
-  if j.has & .size != .none { Frames.scale_by(&m, j.size.x, j.size.y, j.size.z) }
+  begin_bend(&m, j)
   let has_turn = j.has & .turn != .none
   if has_turn and not is_first { turn_by_quat(&m, j.turn) }
   if let angle = x { Frames.turn_by(&m, .x, angle) }
   if let angle = y { Frames.turn_by(&m, .y, angle) }
   if let way = by { move_by(&m, way) }
   if has_turn and is_first { turn_by_quat(&m, j.turn) }
+  end_bend(&m, j)
+}
+/// The same for a part that is turned around its `z`, as a wing is.
+export positional fn swing(m: &Frames.Frame, j: Joint, z: Singles.Single) {
+  begin_bend(&m, j)
+  if j.has & .turn != .none { turn_by_quat(&m, j.turn) }
+  Frames.turn_by(&m, .z, z)
+  end_bend(&m, j)
+}
+/// The same for a barrel that goes back by [back] along its `z`, and then turns around its `x`.
+export positional fn kick(m: &Frames.Frame, j: Joint, back: Singles.Single, x: Singles.Single) {
+  begin_bend(&m, j)
+  if j.has & .turn != .none { turn_by_quat(&m, j.turn) }
+  move_by(&m, Frames.Point(x = Singles.zero, y = Singles.zero, z = back))
+  Frames.turn_by(&m, .x, x)
+  end_bend(&m, j)
+}
+positional fn begin_bend(m: &Frames.Frame, j: Joint) {
+  Frames.set_scale(&m, one, one, one)
+  if j.has & .pivot != .none {
+    move_by(&m, Frames.Point(x = j.pivot.x.negated(), y = j.pivot.y.negated(), z = j.pivot.z.negated()))
+  }
+  if j.has & .size != .none { Frames.scale_by(&m, j.size.x, j.size.y, j.size.z) }
+}
+positional fn end_bend(m: &Frames.Frame, j: Joint) {
   let back = j.has & (.pivot | .place)
   if back == .pivot | .place {
     move_by(&m, j.place.sum(j.pivot))

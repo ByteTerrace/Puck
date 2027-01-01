@@ -7,12 +7,12 @@
 module Replay
 import Aims
 import Chases
+import CraftFlights
 import Curves
-import Flights
+import FlightPaths
 import Frames
 import Grounds
 import Hulls
-import Paths
 import Poses
 import Singles
 import Sprays
@@ -33,8 +33,8 @@ export state {
   tick_count: u32 = 0
   agreed: u32 = 0
   is_over: bool = false
-  paths: [Paths.Path; paths_most]
-  events: [Paths.Event; events_most]
+  paths: [FlightPaths.Path; paths_most]
+  events: [FlightPaths.Event; events_most]
   events_used: u32 in 0..=events_most = 0
   things: [Chases.Thing; bodies_most]
   moves_at: u32 = 0
@@ -127,7 +127,7 @@ positional fn read_body(r: &Reader, b: &Hulls.Body) {
   }
 }
 
-positional fn read_flyer(r: &Reader, f: &Flights.Flyer) {
+positional fn read_flyer(r: &Reader, f: &CraftFlights.Flyer) {
   f.on.at = point(&r)
   f.on.ahead = point(&r)
   f.on.up = point(&r)
@@ -149,7 +149,7 @@ positional fn read_flyer(r: &Reader, f: &Flights.Flyer) {
   f.spin = number(&r)
   f.pitch_kick = number(&r)
   f.knock = point(&r)
-  f.state = Flights.State(wrap(next(&r)))
+  f.state = CraftFlights.State(wrap(next(&r)))
   f.left = number(&r)
   f.falls_left = number(&r)
   f.high = number(&r)
@@ -166,7 +166,7 @@ positional fn read_flyer(r: &Reader, f: &Flights.Flyer) {
 
 // The words of the state, as the recording has them.
 const words_most: u32 = 59
-positional fn words_of(f: Flights.Flyer, to: &[u32; words_most]) {
+positional fn words_of(f: CraftFlights.Flyer, to: &[u32; words_most]) {
   let points = stack([
     f.on.at,
     f.on.ahead,
@@ -204,8 +204,8 @@ positional fn words_of(f: Flights.Flyer, to: &[u32; words_most]) {
   to[58] = f.warned
 }
 
-positional fn wishes_of(marks: u32) -> Flights.Wishes {
-  var is: Flights.Wishes = .none
+positional fn wishes_of(marks: u32) -> CraftFlights.Wishes {
+  var is: CraftFlights.Wishes = .none
   if marks & 1 != 0 { is = is | .levels_pitch }
   if marks & 2 != 0 { is = is | .levels_roll }
   if marks & 4 != 0 { is = is | .inverted }
@@ -232,7 +232,7 @@ positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n
   let view = next(&r)
   let is_inside = next(&r) == 3
   let waits = next(&r) != 0
-  let s = Flights.Stick(
+  let s = CraftFlights.Stick(
     x = x,
     y = y,
     rolls = rolls,
@@ -241,7 +241,7 @@ positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n
     is_close = view == 2 or view == 3,
     is_inside = is_inside,
   )
-  let b = stack(Flights.Bounds)
+  let b = stack(CraftFlights.Bounds)
   b.least_x = number(&r)
   b.greatest_x = number(&r)
   b.least_z = number(&r)
@@ -251,8 +251,8 @@ positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n
   b.bottom = number(&r)
   b.is_space = next(&r) == 10
   b.heals = next(&r) != 3
-  let f = stack(Flights.Flyer)
-  f.traits.make = Flights.Make(u8(next(&r) % 9))
+  let f = stack(CraftFlights.Flyer)
+  f.traits.make = CraftFlights.Make(u8(next(&r) % 9))
   f.traits.health = number(&r)
   f.traits.faster = number(&r)
   f.traits.slower = number(&r)
@@ -283,8 +283,8 @@ positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n
   if mode != 7 and not waits {
     let which = stack([u8; bodies_most])
     for i in 0..bodies_most { which[i] = u8(i) }
-    Flights.fly(&f, s, spots, m, &own, which[0..count], b, time)
-    if f.did & .begins_to_fall != .none { Flights.lean_over(&f, &dice) }
+    CraftFlights.fly(&f, s, spots, m, &own, &stack(Hulls.Balls(left = Hulls.balls_most)), which[0..count], b, time)
+    if f.did & .begins_to_fall != .none { CraftFlights.lean_over(&f, &dice) }
   }
 
   let mine = stack([u32; words_most])
@@ -308,12 +308,12 @@ positional fn fly(r: &Reader, m: Grounds.Map, own: &[Hulls.Body; bodies_most], n
 
 // ---- Whoever moves by itself
 
-const kinds: [Paths.Choice; 9] = [.again, .laps, .flag, .counter, .any, .always, .end, .turn, .again]
+const kinds: [FlightPaths.Choice; 9] = [.again, .laps, .flag, .counter, .any, .always, .end, .turn, .again]
 
 positional fn read_path(
   r: &Reader,
-  all: &[Paths.Path; paths_most],
-  events: &[Paths.Event; events_most],
+  all: &[FlightPaths.Path; paths_most],
+  events: &[FlightPaths.Event; events_most],
   used_before: u32 in 0..=events_most,
 ) -> u32 in 0..=events_most {
   let p = &all[min(next(&r), paths_most - 1)]
@@ -334,12 +334,12 @@ positional fn read_path(
   p.end_to = u8(next(&r) & 255)
   p.end_counter = u8(next(&r) & 255)
   p.end_by = wrap(next(&r))
-  for i in 0..Paths.branches_most {
+  for i in 0..FlightPaths.branches_most {
     p.branches[i].choice = kinds[min(next(&r), 8)]
     p.branches[i].a = wrap(next(&r))
     p.branches[i].b = wrap(next(&r))
     p.branches[i].time = number(&r)
-    let ways = min(next(&r), Paths.ways_most)
+    let ways = min(next(&r), FlightPaths.ways_most)
     p.branches[i].count = max(ways, 1)
     for k in 0..ways { p.branches[i].to[k] = u16(next(&r) & 0xFFFF) }
   }
@@ -356,9 +356,9 @@ positional fn read_path(
   }
   return last
 }
-positional fn read_event(r: &Reader) -> Paths.Event {
+positional fn read_event(r: &Reader) -> FlightPaths.Event {
   let when = number(&r)
-  let what: Paths.What = match next(&r) {
+  let what: FlightPaths.What = match next(&r) {
     0x1B { .speed }
     0x1C { .swing }
     0x1D { .leave }
@@ -378,7 +378,7 @@ positional fn read_event(r: &Reader) -> Paths.Event {
   let rest = stack([u32; 5])
   for i in 0..5 { rest[i] = next(&r) }
   let first = Singles.Single(bits = rest[0])
-  return Paths.Event(
+  return FlightPaths.Event(
     when = when,
     what = what,
     need_flag = need_flag,
@@ -393,7 +393,7 @@ positional fn read_event(r: &Reader) -> Paths.Event {
     time = Singles.Single(bits = if what == .nose then rest[1] else rest[2]),
     is_up = rest[0] != 0,
     is_done = rest[0] != 0,
-    wait = Paths.Wait(
+    wait = FlightPaths.Wait(
       left = first,
       flag = u8(rest[1] & 255),
       to = u8(rest[2] & 255),
@@ -405,15 +405,15 @@ positional fn read_event(r: &Reader) -> Paths.Event {
   )
 }
 
-positional fn read_swing(r: &Reader) -> Paths.Swing {
+positional fn read_swing(r: &Reader) -> FlightPaths.Swing {
   let now = number(&r)
   let goal = number(&r)
   let left = number(&r)
   let part = number(&r)
   let change = number(&r)
-  return Paths.Swing(now = now, goal = goal, left = left, part = part, change = change, from = number(&r))
+  return FlightPaths.Swing(now = now, goal = goal, left = left, part = part, change = change, from = number(&r))
 }
-positional fn read_follower(r: &Reader, f: &Paths.Follower) {
+positional fn read_follower(r: &Reader, f: &FlightPaths.Follower) {
   f.path = next(&r)
   f.angles = point(&r)
   f.under = point(&r)
@@ -451,12 +451,12 @@ positional fn read_follower(r: &Reader, f: &Paths.Follower) {
   f.nose = number(&r)
   f.wait = read_wait(&r)
 }
-positional fn read_wait(r: &Reader) -> Paths.Wait {
+positional fn read_wait(r: &Reader) -> FlightPaths.Wait {
   let left = number(&r)
   let flag = u8(next(&r) & 255)
   let to = u8(next(&r) & 255)
   let counter = u8(next(&r) & 255)
-  return Paths.Wait(left = left, flag = flag, to = to, counter = counter, count = wrap(next(&r)))
+  return FlightPaths.Wait(left = left, flag = flag, to = to, counter = counter, count = wrap(next(&r)))
 }
 positional fn read_signs(r: &Reader, s: &Zones.Memory) {
   for i in 0..128 {
@@ -466,14 +466,14 @@ positional fn read_signs(r: &Reader, s: &Zones.Memory) {
     s.counters[i] = count >> 8
   }
 }
-positional fn same_way(a: Paths.Wait, b: Paths.Wait) -> bool {
+positional fn same_way(a: FlightPaths.Wait, b: FlightPaths.Wait) -> bool {
   return a.left.bits == b.left.bits
       and a.flag == b.flag
       and a.to == b.to
       and a.counter == b.counter
       and a.count == b.count
 }
-positional fn same_swing(a: Paths.Swing, b: Paths.Swing) -> bool {
+positional fn same_swing(a: FlightPaths.Swing, b: FlightPaths.Swing) -> bool {
   return a.now.bits == b.now.bits
       and a.goal.bits == b.goal.bits
       and a.left.bits == b.left.bits
@@ -486,7 +486,7 @@ positional fn same_point(a: Frames.Point, b: Frames.Point) -> bool {
 }
 
 // Where the port and the original part: 0 for nowhere, or the part of the state that differs.
-positional fn follower_differs(a: Paths.Follower, b: Paths.Follower) -> u32 {
+positional fn follower_differs(a: FlightPaths.Follower, b: FlightPaths.Follower) -> u32 {
   if a.path != b.path or a.laps != b.laps or a.event != b.event { return 10 }
   if not (a.rate.bits == b.rate.bits and a.part.bits == b.part.bits and a.event_at.bits == b.event_at.bits) {
     return 11
@@ -609,32 +609,32 @@ positional fn move(
   r: &Reader,
   mode: u32 in 1..=4,
   m: Grounds.Map,
-  paths: [Paths.Path],
-  events: [Paths.Event],
+  paths: [FlightPaths.Path],
+  events: [FlightPaths.Event],
   own: &[Hulls.Body; bodies_most],
   things: &[Chases.Thing; bodies_most],
 ) -> u32 {
   let time = number(&r)
   let dice = stack(Sprays.Dice(word = next(&r)))
-  let ways = Paths.Ways(u16(next(&r) & 0xFF))
+  let ways = FlightPaths.Ways(u16(next(&r) & 0xFF))
   let self = u16(next(&r) & 0xFFFF)
   let on = stack(Poses.Pose)
   let way = stack(read_stand(&r, &on))
   let right = stack(Poses.Pose)
   var differs: u32 = 0
   if mode == 1 {
-    let f = stack(Paths.Follower)
+    let f = stack(FlightPaths.Follower)
     read_follower(&r, &f)
     let signs = stack(Zones.Memory)
     read_signs(&r, &signs)
-    let said = stack(Paths.Said)
+    let said = stack(FlightPaths.Said)
     let t = stack(Aims.Target)
     let g = stack(Aims.Gun)
-    Paths.go(&f, &on, &way, paths, events, m, ways, &signs, &t, &g, &dice, time, &said)
+    FlightPaths.go(&f, &on, &way, paths, events, m, ways, &signs, &t, &g, &dice, time, &said)
     let end = next(&r)
     let dice_end = next(&r)
     let right_way = read_stand(&r, &right)
-    let f_end = stack(Paths.Follower)
+    let f_end = stack(FlightPaths.Follower)
     read_follower(&r, &f_end)
     let signs_end = stack(Zones.Memory)
     read_signs(&r, &signs_end)

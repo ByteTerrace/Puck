@@ -1,113 +1,16 @@
---- a/decomp/src/math/math_lib.c
-+++ b/decomp/src/math/math_lib.c
-@@ -241,2 +241,3 @@
-             right = ((f32)cam->width / (f32)cam->height) * ((f32)(u32)coldtbl_ptr.modeHeight / (f32)(u32)coldtbl_ptr.width) * coldtbl_ptr.aspect;
-+            { extern f32 viewed_wide; viewed_wide = right; }
-             bottom = -1.0f;
---- a/decomp/src/world/world_load.c
-+++ b/decomp/src/world/world_load.c
-@@ -763,2 +763,4 @@
+--- a/decomp/include/ultralib/PR/mbi.h
++++ b/decomp/include/ultralib/PR/mbi.h
+@@ -7,3 +7,3 @@
  
-+#include "tracing_digest.h"
-+#include "tracing_draw.h"
- void *World_Draw(Vec3f *centre, F5_PTR_CELL(void) *nearList, f32 fovDeg) {
-@@ -812,2 +814,3 @@
-     World_LinkPatches(list, (F5_PTR_CELL(DrawPatch) *)nearList);
-+    view_draw(list, centre, F5_PTR_GET(*(F5_PTR_CELL(DrawPatch) *)nearList, DrawPatch), fovDeg);
-     return &F5_PTR_GET(list->tile, TerrainTile)->patch;
-@@ -1100,2 +1103,3 @@
-         } else {
-+            viewed_through = F5_PTR_GET(data->view, HalView);
-             patches = World_Draw(&centre, &wv->nearObj.prims, F5_PTR_GET(data->view, HalView)->fovDeg);
-@@ -1309,2 +1313,3 @@
+-typedef long Mtx_t[4][4];
++typedef int Mtx_t[4][4];
  
-+#include "tracing_level.h"
- void World_Init(s32 maxTiles) {
-@@ -1340,2 +1345,3 @@
-     }
-+    stock_level();
-     g_HalRenderDisableMask = 0;
---- a/decomp/src/world/world_water.c
-+++ b/decomp/src/world/world_water.c
-@@ -177,2 +177,4 @@
- 
-+#include "tracing_digest.h"
-+#include "tracing_views.h"
- void Water_Update(f32 dt) {
-@@ -189,2 +191,3 @@
-     }
-+    if (view_begin(1)) { view_float(dt); view_end(); }
- 
-@@ -195,3 +198,3 @@
-     g_WaterPhaseZ += (g_WaterRateZ * 3.1415927f) * dt;
--#ifdef PC_PORT
-+#if 0
-     /* PC_PORT: Wrap water sine phases across large frame deltas or long sessions
---- a/decomp/src/gfx/hob_model.c
-+++ b/decomp/src/gfx/hob_model.c
-@@ -178,2 +178,5 @@
- 
-+#include "tracing_files.h"
-+#include "tracing_views.h"
-+static void view_model(HobInst *inst, void *pos, f32 radius);
- extern u16 g_hob_hash_tail_next;
-@@ -319,2 +322,3 @@
- 
-+    stock_materials(file, omat, table);
-     if (omat->numMaterials == 0) {
-@@ -340,2 +344,7 @@
-     }
-+    if (stock_out() != NULL) {
-+        f32 *c = colorScale; uint32_t w[3] = { 0, 0, 0 };
-+        if (c != NULL) memcpy(w, c, 12);
-+        fprintf(stock_out(), "load %s %x %x %x %x %x %x\n", file, flags, nodeFlags, c != NULL, w[0], w[1], w[2]);
-+    }
-     size = drive_entry_stored_size(g_data_drive, file);
-@@ -424,2 +433,3 @@
- 
-+        stock_model(file, i, &opkg->model[i], mat_list);
-         if (compile) {
-@@ -973,2 +983,3 @@
-         }
-+        view_model(inst, pos, radius);
-         return 1;
-@@ -1079,2 +1090,3 @@
-         }
-+        view_model(inst, pose, -1.0f);
-         return 1;
-@@ -1700 +1712,12 @@
- }
-+
-+static void view_model(HobInst *inst, void *pos, f32 radius) {
-+    struct ViewedModel *m; ModelDef *def = F5_PTR_GET(inst->def, ModelDef); int i, parts;
-+    if (viewed_count >= 512 || g_InFrontend) return;
-+    m = &viewed_models[viewed_count++]; parts = def->flags & 1 ? 1 : F5_PTR_GET(def->skeleton, ModelSkeleton)->numNodes;
-+    stock_digest = 2166136261u; stock_name(def->name, 16); m->name = stock_digest;
-+    m->how = inst->lod | parts << 8 | (u32)inst->flags << 16;
-+    memcpy(m->frame, inst->nodes[0].local.m, 48); memcpy(m->at, pos, 12); m->radius = radius;
-+    stock_digest = 2166136261u; for (i = 1; i < parts; i++) stock_floats(inst->nodes[i].local.m, 12);
-+    m->digest = stock_digest;
-+}
---- a/pc_port/CMakeLists.txt
-+++ b/pc_port/CMakeLists.txt
-@@ -176,3 +176,3 @@
-   set(_COMPAT_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/src/matched_compat")
--  set(_DECOMP_PATCH_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/patches/decomp")
-+  set(_DECOMP_PATCH_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/patches/none")
-   set(_PATCHED_DECOMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/patched_decomp")
-@@ -328,2 +328,3 @@
-     src/loader/pc_asset_endian.c
-+    src/trace.c src/tracing_moves.c src/game_sinf.c src/game_cosf.c
-   )
-@@ -337,3 +338,8 @@
-   endif()
-+  target_compile_definitions(pc_port_boot PRIVATE PC_PORT=1 F5_HOST_PORT=1 F5_HOST_LP64=1 _LANGUAGE_C)
-+  set(_D ${CMAKE_CURRENT_SOURCE_DIR}/../decomp)
-+  set_source_files_properties(src/trace.c src/tracing_moves.c src/game_sinf.c src/game_cosf.c PROPERTIES COMPILE_OPTIONS
-+    "-std=gnu99;-O2;-fno-strict-aliasing;-fwrapv;-w;-fno-pie;-mcmodel=large;-include;${CMAKE_CURRENT_SOURCE_DIR}/include/pc_compat_prefix.h;-I${_D}/include;-I${_D}/include/ultralib;-I${_D}/include/ultralib/PR;-I${_D}/include/ultralib/PRinternal;-I${_D}/include/ultralib/internal;-I${_D}/src/libultra/gu")
-   target_link_options(pc_port_boot PRIVATE
-+    -Wl,--wrap=Craft_Fly -Wl,--wrap=AiMove_Update
-     -Wl,--wrap=overlay_load_by_id
+--- a/decomp/src/ai/ai_targeting.c
++++ b/decomp/src/ai/ai_targeting.c
+@@ -969,2 +969,3 @@
+     HealthActor *actor = (HealthActor *)actorArg;
++    { extern int things_frail(void); if (things_frail() && hpTable[g_Difficulty] > 1) hpTable[g_Difficulty] = 1; }
+     if (ai->healthIsValue == 0) {
 --- a/decomp/src/audio/songmgr.c
 +++ b/decomp/src/audio/songmgr.c
 @@ -1,2 +1,3 @@
@@ -460,6 +363,109 @@
 +    speech_let(); }
 +
  
+--- a/decomp/src/craft/speeder.c
++++ b/decomp/src/craft/speeder.c
+@@ -360 +360,3 @@
+ }
++
++int things_tows(void) { return Player_GetCraftType(0) == 4 && F5_PTR_GET(g_SpeederVars, SpeederVars) != NULL ? F5_PTR_GET(g_SpeederVars, SpeederVars)->towing : 0; }
+--- a/decomp/src/fx/particles.c
++++ b/decomp/src/fx/particles.c
+@@ -840 +840,3 @@
+ }
++
++int particles_free(void) { int n = 0; u16 i; for (i = g_particleFreeHead; i != 0xFFFF && n < 1000; i = F5_PTR_GET(particle_pool, Particle)[i].next) n++; return n; }
+--- a/decomp/src/gfx/hob_model.c
++++ b/decomp/src/gfx/hob_model.c
+@@ -178,2 +178,5 @@
+ 
++#include "tracing_files.h"
++#include "tracing_views.h"
++static void view_model(HobInst *inst, void *pos, f32 radius);
+ extern u16 g_hob_hash_tail_next;
+@@ -319,2 +322,3 @@
+ 
++    stock_materials(file, omat, table);
+     if (omat->numMaterials == 0) {
+@@ -340,2 +344,7 @@
+     }
++    if (stock_out() != NULL) {
++        f32 *c = colorScale; uint32_t w[3] = { 0, 0, 0 };
++        if (c != NULL) memcpy(w, c, 12);
++        fprintf(stock_out(), "load %s %x %x %x %x %x %x\n", file, flags, nodeFlags, c != NULL, w[0], w[1], w[2]);
++    }
+     size = drive_entry_stored_size(g_data_drive, file);
+@@ -424,2 +433,3 @@
+ 
++        stock_model(file, i, &opkg->model[i], mat_list);
+         if (compile) {
+@@ -973,2 +983,3 @@
+         }
++        view_model(inst, pos, radius);
+         return 1;
+@@ -1079,2 +1090,3 @@
+         }
++        view_model(inst, pose, -1.0f);
+         return 1;
+@@ -1700 +1712,12 @@
+ }
++
++static void view_model(HobInst *inst, void *pos, f32 radius) {
++    struct ViewedModel *m; ModelDef *def = F5_PTR_GET(inst->def, ModelDef); int i, parts;
++    if (viewed_count >= 512 || g_InFrontend) return;
++    m = &viewed_models[viewed_count++]; parts = def->flags & 1 ? 1 : F5_PTR_GET(def->skeleton, ModelSkeleton)->numNodes;
++    stock_digest = 2166136261u; stock_name(def->name, 16); m->name = stock_digest;
++    m->how = inst->lod | parts << 8 | (u32)inst->flags << 16;
++    memcpy(m->frame, inst->nodes[0].local.m, 48); memcpy(m->at, pos, 12); m->radius = radius;
++    stock_digest = 2166136261u; for (i = 1; i < parts; i++) stock_floats(inst->nodes[i].local.m, 12);
++    m->digest = stock_digest;
++}
+--- a/decomp/src/gfx/tex_anim.c
++++ b/decomp/src/gfx/tex_anim.c
+@@ -48,13 +48,3 @@
+             }
+-            {
+-                f32 nextPos = (f32)a->framePos + (f32)a->speed * dt;
+-                f32 period = (f32)((u32)a->numFrames << 8);
+-                while (nextPos >= period) {
+-                    nextPos -= period;
+-                }
+-                while (nextPos < 0.0f) {
+-                    nextPos += period;
+-                }
+-                a->framePos = (u32)nextPos;
+-            }
++            a->framePos = (u32)((f32)a->framePos + (f32)a->speed * dt); /* as the cartridge does it */
+ #else
+--- a/decomp/src/levels/mission_script.c
++++ b/decomp/src/levels/mission_script.c
+@@ -62,2 +62,3 @@
+ void Level_CallInit(void) {
++    { extern int things_no_mission(void); if (things_no_mission()) return; }
+     F5_FPTR_GET(g_LevelFuncs[g_CurrentLevelId].init, LevelVoidFn)();
+@@ -66,2 +67,3 @@
+ void Level_CallStart(void) {
++    { extern int things_no_mission(void); if (things_no_mission()) return; }
+     F5_FPTR_GET(g_LevelFuncs[g_CurrentLevelId].start, LevelVoidFn)();
+@@ -70,2 +72,3 @@
+ void Level_CallEnd(void) {
++    { extern int things_no_mission(void); if (things_no_mission()) return; }
+     F5_FPTR_GET(g_LevelFuncs[g_CurrentLevelId].end, LevelVoidFn)();
+@@ -74,2 +77,3 @@
+ void Level_CallUpdate(f32 dt) {
++    { extern int things_no_mission(void); if (things_no_mission()) return; }
+     F5_FPTR_GET(g_LevelFuncs[g_CurrentLevelId].update, LevelUpdateFn)(dt);
+--- a/decomp/src/math/math_lib.c
++++ b/decomp/src/math/math_lib.c
+@@ -1 +1,3 @@
++#include <stdio.h>
++#include <stdlib.h>
+ /* Merged Pure-C TU: math/math_lib (32 TUs, profile=gcc281_o2_nofix4300_asn64) */
+@@ -241,2 +243,4 @@
+             right = ((f32)cam->width / (f32)cam->height) * ((f32)(u32)coldtbl_ptr.modeHeight / (f32)(u32)coldtbl_ptr.width) * coldtbl_ptr.aspect;
++            { extern f32 viewed_wide; viewed_wide = right; }
++            ;
+             bottom = -1.0f;
 --- a/decomp/src/musyx/hw_init.c
 +++ b/decomp/src/musyx/hw_init.c
 @@ -1,2 +1,3 @@
@@ -882,6 +888,172 @@
 -        hwDisableIrq();
 +        hwDisableIrq(); if (!sound_inside) sound_note(91,5,(u32)voiceId,(u32)vol,(u32)pan,(u32)span,(u32)fx);
          hwSetVolume(voiceId, vol << 16, pan << 16, span << 16, fx << 16);
+--- a/decomp/src/objects/actor_mgr.c
++++ b/decomp/src/objects/actor_mgr.c
+@@ -205,3 +205,4 @@
+                 next = F5_PTR_GET(nodes_pool, PoolNode)[node].next;
+-                if (F5_FPTR_GET(obj->handler, MsgHandlerFn)(obj, msg, data) == 0) {
++                int goes; extern void things_message(void *, u32, void *, int); things_message(obj, msg, data, 0); goes = F5_FPTR_GET(obj->handler, MsgHandlerFn)(obj, msg, data); things_message(obj, msg, data, 1);
++                if (goes == 0) {
+                     next = 0xFFFF;
+@@ -350,2 +351,3 @@
+         }
++        { extern void things_gone(void *); things_gone(obj); }
+         F5_PTR_SET(obj->frame, ObjFrame, NULL);
+--- a/decomp/src/objects/level_objects.c
++++ b/decomp/src/objects/level_objects.c
+@@ -124,2 +124,3 @@
+ extern s32 level_obj_check_spawn_cond(ActorRec *);
++extern int things_all(void);
+ extern s32 Model_Draw(void *, void *, void *, f32);
+@@ -419,2 +420,3 @@
+ 
++    { extern int things_keeps(int); if (g_InFrontend == 0) for (i = 0; (u32)i < f->numActors; i++) { ObjectActor *a = F5_PTR_IDX_LOAD(F5_PTR_GET(f->actors, F5Ptr32), i, ObjectActor); if (!things_keeps(a->rec.baseType)) a->rec.baseType = 0xFFFF; } }
+     F5_PTR_SET(g_TrigGrid.grid, u16, (u16 *)gsys_malloc((u32)(g_TrigGrid.w * g_TrigGrid.h) * 2, 0));
+@@ -453,3 +455,3 @@
+         for (i = 0; (u32)i < f->numZones; i++) {
+-            if ((F5_PTR_IDX_LOAD(F5_PTR_GET(f->zones, F5Ptr32), i, ZoneRec)->flags & 4) == 0) {
++            if ((F5_PTR_IDX_LOAD(F5_PTR_GET(f->zones, F5Ptr32), i, ZoneRec)->flags & 4) == 0 && (things_keeps(0x19) || F5_PTR_IDX_LOAD(F5_PTR_GET(f->zones, F5Ptr32), i, ZoneRec)->rec.baseType != 0x19)) {
+                 Map_AllocNode(F5_PTR_IDX_LOAD(F5_PTR_GET(f->zones, F5Ptr32), i, ZoneRec), &F5_PTR_IDX_LOAD(F5_PTR_GET(f->zones, F5Ptr32), i, ZoneRec)->rec.pos);
+@@ -538,3 +540,3 @@
+                     if (F5_PTR_GET(map_nodes_pool, TriggerMapNode)[idx].kind == 3 && L3d_InRange2D(pos, &def->pos) != 0) {
+-                        fire = level_obj_check_spawn_cond(F5_PTR_GET(F5_PTR_GET(map_nodes_pool, TriggerMapNode)[idx].def, ActorRec)) != 0;
++                        fire = things_all() || level_obj_check_spawn_cond(F5_PTR_GET(F5_PTR_GET(map_nodes_pool, TriggerMapNode)[idx].def, ActorRec)) != 0;
+                     }
+@@ -579,3 +581,3 @@
+     for (i = 0; i < g_PendingCount; i++) {
+-        if (F5_PTR_IDX_LOAD(F5_PTR_GET(NonGridObjects, F5Ptr32), i, ActorRec) != NULL && level_obj_check_spawn_cond(F5_PTR_IDX_LOAD(F5_PTR_GET(NonGridObjects, F5Ptr32), i, ActorRec)) != 0) {
++        if (F5_PTR_IDX_LOAD(F5_PTR_GET(NonGridObjects, F5Ptr32), i, ActorRec) != NULL && (things_all() || level_obj_check_spawn_cond(F5_PTR_IDX_LOAD(F5_PTR_GET(NonGridObjects, F5Ptr32), i, ActorRec)) != 0)) {
+             Actor_Spawn(F5_PTR_IDX_LOAD(F5_PTR_GET(NonGridObjects, F5Ptr32), i, ActorRec));
+@@ -802 +804,11 @@
+ }
++
++/* Where the [nth] actor of a kind stands in the level, for a test. */
++int things_place_of(int kind, int nth, f32 *to) {
++    u32 i; LevelFile *f = F5_PTR_GET(g_TrigGrid.actors, LevelFile);
++    for (i = 0; i < f->numActors; i++) {
++        ObjectActor *a = F5_PTR_IDX_LOAD(F5_PTR_GET(f->actors, F5Ptr32), i, ObjectActor);
++        if (a->rec.baseType == kind && nth-- == 0) { to[0] = a->rec.pos.x; to[1] = a->rec.pos.y; to[2] = a->rec.pos.z; return 1; }
++    }
++    return 0;
++}
+--- a/decomp/src/objects/probedroid.c
++++ b/decomp/src/objects/probedroid.c
+@@ -346,3 +346,3 @@
+         droid->targetNode = actor_list_add(g_ObjListIds[a->side == 1 ? 25 : 24], obj);
+-        droid->bobStep = 0.0f;
++        droid->bobStep = 0.0f; droid->blast = 0; /* the cartridge leaves here what stood in memory before */
+         droid->farTicks = 0;
+--- a/decomp/src/objects/shield.c
++++ b/decomp/src/objects/shield.c
+@@ -624 +624,6 @@
+ }
++/* Has a dome's generator fall, for a test of the port. */
++void things_fail_shield(GameObj *obj) {
++    s32 *rec = (s32 *)F5_PTR_GET(((ShieldVars *)F5_PTR_GET(obj->data, void))->actor, ShieldActor);
++    rec[0x7C / 4] = 1; rec[0x80 / 4] = g_ScriptFlags[0];
++}
+--- a/decomp/src/sys/level_load.c
++++ b/decomp/src/sys/level_load.c
+@@ -276,2 +276,3 @@
+         Ctrl_Update(dt);
++        { extern void things_begin(f32); things_begin(dt); }
+         for (i = 0; g_LoopEventTable[i].id != 0xFF; i++) {
+@@ -327,2 +328,3 @@
+             GameEvents_Update(dt);
++            { extern void things_phase(int); things_phase(1); }
+         } else {
+@@ -335,2 +337,3 @@
+         Camera_Frame(dt);
++        { extern void things_phase(int); things_phase(2); }
+         sound_listener_update(dt);
+@@ -338,2 +341,3 @@
+         L3d_UpdateTriggers();
++        { extern void things_phase(int); things_phase(3); }
+         g_FrameCount++;
+@@ -398,2 +402,3 @@
+         if (!(g_LoopFlags & 1)) {
++            { extern void things_phase(int); things_phase(4); }
+             TexAnim_Tick(dt);
+--- a/decomp/src/sys/level_load_2.c
++++ b/decomp/src/sys/level_load_2.c
+@@ -146,2 +146,4 @@
+ 
++#include <stdio.h>
++#include <stdlib.h>
+ void GameLoop_ModeDeath(f32 dt) {
+--- a/decomp/src/world/world_load.c
++++ b/decomp/src/world/world_load.c
+@@ -763,2 +763,4 @@
+ 
++#include "tracing_digest.h"
++#include "tracing_draw.h"
+ void *World_Draw(Vec3f *centre, F5_PTR_CELL(void) *nearList, f32 fovDeg) {
+@@ -812,2 +814,3 @@
+     World_LinkPatches(list, (F5_PTR_CELL(DrawPatch) *)nearList);
++    view_draw(list, centre, F5_PTR_GET(*(F5_PTR_CELL(DrawPatch) *)nearList, DrawPatch), fovDeg);
+     return &F5_PTR_GET(list->tile, TerrainTile)->patch;
+@@ -1100,2 +1103,3 @@
+         } else {
++            viewed_through = F5_PTR_GET(data->view, HalView);
+             patches = World_Draw(&centre, &wv->nearObj.prims, F5_PTR_GET(data->view, HalView)->fovDeg);
+@@ -1309,2 +1313,3 @@
+ 
++#include "tracing_level.h"
+ void World_Init(s32 maxTiles) {
+@@ -1340,2 +1345,3 @@
+     }
++    stock_level();
+     g_HalRenderDisableMask = 0;
+--- a/decomp/src/world/world_water.c
++++ b/decomp/src/world/world_water.c
+@@ -177,2 +177,4 @@
+ 
++#include "tracing_digest.h"
++#include "tracing_views.h"
+ void Water_Update(f32 dt) {
+@@ -189,2 +191,3 @@
+     }
++    if (view_begin(1)) { view_float(dt); view_end(); }
+ 
+@@ -195,3 +198,3 @@
+     g_WaterPhaseZ += (g_WaterRateZ * 3.1415927f) * dt;
+-#ifdef PC_PORT
++#if 0
+     /* PC_PORT: Wrap water sine phases across large frame deltas or long sessions
+--- a/pc_port/CMakeLists.txt
++++ b/pc_port/CMakeLists.txt
+@@ -176,3 +176,3 @@
+   set(_COMPAT_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/src/matched_compat")
+-  set(_DECOMP_PATCH_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/patches/decomp")
++  set(_DECOMP_PATCH_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/patches/none")
+   set(_PATCHED_DECOMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/patched_decomp")
+@@ -328,2 +328,3 @@
+     src/loader/pc_asset_endian.c
++    src/trace.c src/tracing_moves.c src/tracing_things.c src/game_sinf.c src/game_cosf.c
+   )
+@@ -337,3 +338,8 @@
+   endif()
++  target_compile_definitions(pc_port_boot PRIVATE PC_PORT=1 F5_HOST_PORT=1 F5_HOST_LP64=1 _LANGUAGE_C)
++  set(_D ${CMAKE_CURRENT_SOURCE_DIR}/../decomp)
++  set_source_files_properties(src/trace.c src/tracing_moves.c src/tracing_things.c src/game_sinf.c src/game_cosf.c PROPERTIES COMPILE_OPTIONS
++    "-std=gnu99;-O2;-fno-strict-aliasing;-fwrapv;-w;-fno-pie;-mcmodel=large;-include;${CMAKE_CURRENT_SOURCE_DIR}/include/pc_compat_prefix.h;-I${_D}/include;-I${_D}/include/ultralib;-I${_D}/include/ultralib/PR;-I${_D}/include/ultralib/PRinternal;-I${_D}/include/ultralib/internal;-I${_D}/src/libultra/gu")
+   target_link_options(pc_port_boot PRIVATE
++    -Wl,--wrap=Craft_Fly -Wl,--wrap=AiMove_Update
+     -Wl,--wrap=overlay_load_by_id
+--- a/pc_port/src/boot_main.c
++++ b/pc_port/src/boot_main.c
+@@ -385,2 +385,3 @@
+ #endif
++    { extern void things_aim(uint16_t *, int8_t *, int8_t *, unsigned); things_aim(&btn, &sx, &sy, vi); }
+     if (btn != s_last_btn && (g_pad_script_n > 0 || g_csv_pad_n > 0)) {
+--- a/pc_port/src/hle/pc_hle_rs_asm.c
++++ b/pc_port/src/hle/pc_hle_rs_asm.c
+@@ -99,3 +99,3 @@
+ /* 0x80003b60 / 0x80003b90: Rand_Next / Rand_Seed (LCG multiplier 0xA8351D63) */
+-static uint32_t s_rand_seed = 0;
++uint32_t s_rand_seed = 0;
+ 
 --- a/pc_port/src/hle/pc_hle_spdma.c
 +++ b/pc_port/src/hle/pc_hle_spdma.c
 @@ -119,2 +119,3 @@
@@ -904,3 +1076,25 @@
      uint32_t output_ptr = 0;
 +    spoken_first = voices;
      for (unsigned i = 0; i < MSX_SUBS_MAX; ++i) {
+--- a/pc_port/src/hle/pc_libm_alias.c
++++ b/pc_port/src/hle/pc_libm_alias.c
+@@ -27,13 +27,15 @@
+ 
++extern float game_cosf(float);
+ float __cosf(float x) {
+-    return cosf(x);
++    return game_cosf(x);
+ }
++extern float game_sinf(float);
+ float __sinf(float x) {
+-    return sinf(x);
++    return game_sinf(x);
+ }
+ float math_cos(float x) {
+-    return cosf(x);
++    return game_cosf(x);
+ }
+ float math_sin(float x) {
+-    return sinf(x);
++    return game_sinf(x);
+ }

@@ -1,0 +1,46 @@
+/// How the engine of a craft sounds: higher when it is fast and when it climbs. The original has this in
+/// `engine_sound.c`.
+module Engines
+import Cartridges
+import Frames
+import Singles
+
+const n8192: Singles.Single = Singles.of("8192")
+const half: Singles.Single = Singles.of("0.5")
+
+export struct Engine without == {
+  effect: u16 = 0
+  softest: u8 = 0
+  loudest: u8 = 0
+  bow: Singles.Single
+  reach: Singles.Single
+  least: Singles.Single                       // The speeds between which it changes.
+  greatest: Singles.Single
+  by_speed: u16 = 0
+  by_climb: u16 = 0
+}
+
+const engines_at: u32 = 0x800FB6F0
+/// Reads the engine [n] of the cartridge: those that the player flies come first, and then those of the wingmen.
+export positional fn read(rom: [u8], n: u32) -> Engine {
+  let e = wrap(Cartridges.table_at(engines_at) + n * 24)
+  let sound = Cartridges.word_at(rom, e)
+  let bends = Cartridges.word_at(rom, wrap(e + 20))
+  return Engine(
+    effect = u16(sound >> 16),
+    softest = u8((sound >> 8) & 255),
+    loudest = u8(sound & 255),
+    bow = Cartridges.single_at(rom, wrap(e + 4)),
+    reach = Cartridges.single_at(rom, wrap(e + 8)),
+    least = Cartridges.single_at(rom, wrap(e + 12)),
+    greatest = Cartridges.single_at(rom, wrap(e + 16)),
+    by_speed = u16(bends >> 16),
+    by_climb = u16(bends & 0xFFFF),
+  )
+}
+/// How high it sounds, from 0 to 0x3FFF, with 0x2000 in the middle. [ahead] is where its craft points.
+export positional fn pitch_of(e: Engine, ahead: Frames.Point, way: Frames.Point) -> u16 {
+  let climb = ahead.y.negated().times(Singles.whole(e.by_climb)).plus(n8192).cut()
+  let part = way.length_of().plus(half).minus(e.least).over(e.greatest.minus(e.least))
+  return u16(clamp(Singles.whole(climb).plus(part.times(Singles.whole(e.by_speed))).cut(), 0, 0x3FFF))
+}

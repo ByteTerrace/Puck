@@ -1,7 +1,6 @@
 /// Makes a text long again that DEFLATE (RFC 1951) has made short, in the form of zlib (RFC 1950). `Deflates` writes
 /// what this reads. The game packs most of its files like that.
-module Inflates
-import Adler32
+module Unzips
 
 const longest: u32 = 15                       // The bits of the longest code.
 const quick_bits: u32 = 9
@@ -175,6 +174,17 @@ positional fn fixed_codes(d: &Desk) {
   let _ = build(&d.places, d.sizes[0..30])
 }
 
+// The sum of RFC 1950 over the first [count] bytes.
+positional fn adler(bytes: &[u8], count: u32) -> u32 {
+  var low: u32 in 0..65521 = 1
+  var high: u32 in 0..65521 = 0
+  for i in 0..count {
+    low = (low + (bytes[i] else 0)) % 65521
+    high = (high + low) % 65521
+  }
+  return (high << 16) | low
+}
+
 /// Writes to [to] what [from] was, and says how much that is. [to] can be shorter: then its beginning comes out, and
 /// the end is `full`.
 export positional fn zlib(d: &Desk, from: [u8], to: &[u8]) -> Made {
@@ -189,7 +199,7 @@ export positional fn zlib(d: &Desk, from: [u8], to: &[u8]) -> Made {
   for _ in 0..4 { sum = wrap(sum << 8) | take(&s, 8) }
   let read = read_of(s)
   if read > length(from) { return Made(end = .cut, count = made.count, read = read) }
-  let is_right = sum == Adler32.of(to[0..made.count] else "")
+  let is_right = sum == adler(to, made.count)
   return Made(end = if is_right then .whole else .wrong, count = made.count, read = read)
 }
 

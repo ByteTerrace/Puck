@@ -1,0 +1,946 @@
+/// Puts a level that is flown into a scene to draw: whoever is there with its model, and all that flashes, burns,
+/// smokes, splashes and lies on the ground around them. The original does this where each kind is drawn, in
+/// `explosions.c`, `ground_fx.c`, `particles.c`, `shockwave_fx.c`, `water_spray.c`, `craft_shadow.c` and others.
+module Displays
+import Actors
+import Battles
+import Beacons
+import Blasts
+import Cables
+import Cartridges
+import Clouds
+import Commons
+import CraftFlights
+import Crafts
+import Devastators
+import Flipbooks
+import Frames
+import Lenses
+import Levels
+import Looks
+import ModelFiles
+import Pilots
+import Poses
+import Rosters
+import Scenes
+import Shields
+import Shadows
+import Shines
+import Singles
+import Sprays
+import Stages
+import Textures
+import Waves
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const across: Singles.Single = Singles.of("256")
+const plain: Frames.Point = Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one)
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+const films: u32 = 14                         // The pictures of shadows,
+const cast_points: u32 = 9                    // and the points of each.
+const rings: u32 = 4
+const dome_most: u32 = 1024
+const flame_most: u32 = 64
+
+/// What does not change while a level goes on, and how much of the scene each picture may use.
+export struct Display without == {
+  shelf: ModelFiles.Shelf                     // From here on the scene belongs to the picture.
+  now: ModelFiles.Shelf
+  used: Crafts.Used
+  grains: [u16; 64]                           // The materials of the pictures that fly about,
+  blast: [u16; 32]                            // of a blast and of what is between two of those,
+  between: [u16; 32]
+  flash: [u16; 8]                             // of the two kinds of flashes,
+  second: [u16; 8]
+  puff: [u16; 1]                              // of smoke, of a bomb, of shadows,
+  bomb: [u16; 1]
+  casts: [u16; films]
+  mirror: [u16; 1]                            // and of what glass shows.
+  cast: [Scenes.Face; 4]                      // The faces of a shadow, as the cartridge has them.
+  ring_models: [u16; rings]
+  spray_model: u16
+  wake_model: u16
+  cockpit_model: u16
+  cockpit: Crafts.Craft
+  flames: [[Frames.Point; flame_most]; 2]     // How the flames of the craft are made.
+  beacons: Beacons.Lights
+  books: Flipbooks.Shelf
+  veils: [u8; 64]                             // The colours that go over the domes of shields,
+  dome: [u32; dome_most]          // and those of the points of one of them.
+  clouds: u32                                 // The first of their meshes, one for each picture in both colours.
+  tilts: [Singles.Single; 4]                  // How far each layer of them leans with the camera.
+  beam_model: u16
+  cable_model: u16
+  dice: Sprays.Dice = Sprays.Dice(word = 1)
+  front: u32 in 0..=Scenes.sprites_most       // From here on the sprites stand before the camera, the last one first.
+  behind: u32 in 0..=Scenes.sprites_most      // Below it are those of sprays.
+  flocks: u32 in 0..=Scenes.flocks_most
+}
+
+// ---- The beginning
+
+const ring_names_at: u32 = 0x80093C90
+const cockpit_names_at: u32 = 0x800FBCEC
+const cast_at: u32 = 0x80093BC0
+const front_flock: u32 = 0
+
+positional fn read_all(rom: [u8], path: [u8], more: Textures.Marks, w: &Rosters.Works, to: &[u16]) -> bool {
+  return ModelFiles.read_pictures(
+    Levels.open(rom, path, &w.desk, &w.room),
+    more,
+    &w.scene,
+    &w.store,
+    &w.shelf,
+    &to,
+  ) != 0
+}
+// The name that a table of the cartridge has at a place.
+positional fn name_at(rom: [u8], table: u32, n: u32) -> [u8] {
+  return Cartridges.name_at(
+    rom,
+    Cartridges.table_at(Cartridges.word_at(rom, wrap(Cartridges.table_at(table) + n * 4))),
+    16,
+  )
+}
+
+/// Reads what a level that has begun is drawn with, and gives its own library what the cockpit needs. False if
+/// something is missing.
+export positional fn begin(rom: [u8], d: &Display, b: &Battles.Battle, w: &Rosters.Works) -> bool {
+  let s = &b.stage
+  var is_good = read_all(rom, "part_spr", .none, &w, &d.grains)
+  is_good = read_all(rom, "explo2_IMGS", .none, &w, &d.blast) and is_good
+  is_good = read_all(rom, "explo2hi_IMGS", .none, &w, &d.between) and is_good
+  is_good = read_all(rom, "ionexp_IMGS", .none, &w, &d.flash) and is_good
+  is_good = read_all(rom, "ionex2_IMGS", .none, &w, &d.second) and is_good
+  is_good = read_all(rom, "smkexp_IMGS", .none, &w, &d.puff) and is_good
+  is_good = read_all(rom, "weapon_spr/tie_bomb", .none, &w, &d.bomb) and is_good
+  is_good = read_all(rom, "pl_crafts/shadows_TM", Textures.Marks(0x2000), &w, &d.casts) and is_good
+  let path = stack([u8; 17])
+  let form: [u8] = "level/lv_0/ref_TM"
+  for i in 0..17 { path[i] = form[i] }
+  path[9] = Levels.letter_of(s.level)
+  is_good = read_all(rom, path[..], Textures.Marks(0x300), &w, &d.mirror) and is_good
+  for i in 0..64 { s.grains.pictures[Blasts.picture_grains + i] = d.grains[i] }
+  for i in 0..32 {
+    s.grains.pictures[Blasts.picture_blast + i] = d.blast[i]
+    s.grains.pictures[Blasts.picture_between + i] = d.between[i]
+  }
+  for i in 0..8 {
+    s.grains.pictures[Blasts.picture_flash + i] = d.flash[i]
+    s.grains.pictures[Blasts.picture_spark + i] = d.second[i]
+  }
+  s.grains.pictures[Blasts.picture_puff] = d.puff[0]
+  s.grains.pictures[Blasts.picture_bomb] = d.bomb[0]
+  for i in 0..4 { read_cast(rom, i, &d.cast[i]) }
+  for i in 0..rings {
+    d.ring_models[i] = Rosters.find(s.library, name_at(rom, ring_names_at, i))
+    is_good = d.ring_models[i] != Rosters.nothing and is_good
+  }
+  d.spray_model = Rosters.find(s.library, "wtrspray")
+  d.wake_model = Rosters.find(s.library, "wake")
+  is_good = d.spray_model != Rosters.nothing and d.wake_model != Rosters.nothing and is_good
+  if not b.pilot.walks {
+    is_good = read_cockpit(rom, &d, &s, &w) and is_good
+  } else {
+    d.cockpit_model = Rosters.nothing
+  }
+  let slot = Stages.slot_of(s, b.pilot.id) else { return false }
+  if s.pool.actors[slot].model < Rosters.models_most {
+    put_in_glass(&w.scene, s.library.models[s.pool.actors[slot].model], d.mirror[0])
+  }
+  for k in 0..2 {
+    let of = b.pilot.flames[k]
+    if of.mesh >= Scenes.meshes_most { continue }
+    for i in 0..flame_most { d.flames[k][i] = w.scene.points[w.scene.meshes[of.mesh].points + i] else nowhere }
+  }
+  Beacons.begin(rom, &d.beacons, s.library)
+  Flipbooks.begin(rom, &d.books, &w)
+  let veils = Levels.open(rom, "shield_PAL", &w.desk, &w.room)
+  for i in 0..64 { d.veils[i] = veils[i] else 0 }
+  d.beam_model = Rosters.find(s.library, "engybeam")
+  d.cable_model = Rosters.nothing
+  if s.make == .speeder and not b.pilot.walks {
+    let finish = stack(ModelFiles.Finish(tint = plain))
+    is_good = Rosters.read_pair(rom, "gnrc_stuff/tow_cable", finish, &w, &s.library) and is_good
+    d.cable_model = Rosters.find(s.library, "cable")
+  }
+  d.clouds = Scenes.meshes_most
+  if s.level == taloraan { is_good = read_clouds(rom, &d, &w) and is_good }
+  d.shelf = w.shelf
+  return is_good
+}
+/// Lets what only the picture has go on by a tick of the world.
+export positional fn go_on(d: &Display, t: &Textures.Store, b: Battles.Battle, time: Singles.Single) {
+  Beacons.blink(&d.beacons, b.stage, time)
+  Flipbooks.go_on(&d.books, &t, b, time)
+}
+const taloraan: u32 = 10
+const cloud_points_at: u32 = 0x80092D90
+const cloud_tilts_at: u32 = 0x80092DB0
+const cloud_inks: [u32; 2] = [0xFF77A3C3, 0xFF578CB6]
+// A square for each picture of a cloud, in the colour of the upper three layers and of the lowest one.
+positional fn read_clouds(rom: [u8], d: &Display, w: &Rosters.Works) -> bool {
+  let pictures = stack([u16; 7])
+  if not read_all(rom, "gnrc_stuff/tl_clouds", .none, &w, &pictures) { return false }
+  let s = &w.scene
+  let points = w.shelf.points
+  let first = w.shelf.meshes
+  let faces = w.shelf.faces
+  if points + 4 > Scenes.points_most or first + 14 > Scenes.meshes_most or faces + 14 > Scenes.faces_most {
+    return false
+  }
+  for i in 0..4u32 {
+    let at = wrap(Cartridges.table_at(cloud_points_at) + i * 8)
+    let to = &s.points[points + i] else { return false }
+    to = Frames.Point(x = part_of(rom, at), y = part_of(rom, wrap(at + 2)), z = part_of(rom, wrap(at + 4)))
+    d.tilts[i] = Cartridges.single_at(rom, wrap(Cartridges.table_at(cloud_tilts_at) + i * 4))
+  }
+  for i in 0..14u32 {
+    let m = &s.meshes[first + i] else { return false }
+    m.rules = Looks.Rules(0x02970008)
+    m.far = zero
+    m.faces = faces + i
+    m.face_count = 1
+    m.points = points
+    m.normals = 0
+    m.lamps = 0
+    m.lamp_count = 0
+    let f = &s.faces[faces + i] else { return false }
+    f.side = .see_through | .textured | .square | .two_sided
+    f.material = pictures[i % 7]
+    for k in 0..4u32 {
+      f.corners[k] = Scenes.Corner(
+        point = u16((4 - k) % 4),
+        normal = 0,
+        ink = cloud_inks[i / 7],
+        across = if k >= 2 then 0x1000 else 0,
+        down = if k == 1 or k == 2 then 0x1000 else 0,
+      )
+    }
+  }
+  d.clouds = first
+  w.shelf.points = min(points + 4, Scenes.points_most)
+  w.shelf.meshes = min(first + 14, Scenes.meshes_most)
+  w.shelf.faces = min(faces + 14, Scenes.faces_most)
+  return true
+}
+// A place in a mesh of the cartridge, in 256 parts.
+positional fn part_of(rom: [u8], at: u32) -> Singles.Single {
+  let n: i16 = wrap(Cartridges.half_at(rom, at))
+  return Singles.whole(n).times(Singles.of("0.00390625"))
+}
+
+positional fn read_cockpit(rom: [u8], d: &Display, s: &Stages.Stage, w: &Rosters.Works) -> bool {
+  let name = name_at(rom, cockpit_names_at, u8(s.make))
+  let path = stack([u8; 32])
+  let form: [u8] = "pl_crafts/"
+  for i in 0..10 { path[i] = form[i] }
+  var long: u32 in 0..=32 = 10
+  for i in 0..16u32 {
+    let c = name[i] else 0
+    if c == 0 or long >= 32 { break }
+    path[long] = c
+    long += 1
+  }
+  let finish = stack(ModelFiles.Finish(tint = plain, rules = .clear_air))
+  let first = s.library.count
+  d.cockpit_model = Rosters.nothing
+  if not Rosters.read_pair(rom, path[0..long], finish, &w, &s.library) or first >= Rosters.models_most { return false }
+  d.cockpit_model = u16(first)
+  Crafts.begin(&d.cockpit, s.library.models[first])
+  return true
+}
+positional fn read_cast(rom: [u8], n: u32 in 0..4, to: &Scenes.Face) {
+  let at = wrap(Cartridges.table_at(cast_at) + n * 0x28)
+  to.side = Scenes.Side(u16(Cartridges.word_at(rom, at) & 0x1FF))
+  to.material = Scenes.nothing
+  for k in 0..4u32 {
+    let point = u16(Cartridges.half_at(rom, wrap(at + 12 + k * 2)))
+    let on = wrap(at + 20 + k * 4)
+    to.corners[k] = Scenes.Corner(
+      point = point,
+      normal = 0,
+      ink = 0,
+      across = i16(Cartridges.half_at(rom, on) & 0x7FFF),
+      down = i16(Cartridges.half_at(rom, wrap(on + 2)) & 0x7FFF),
+    )
+  }
+}
+// The mesh of a model with this name.
+positional fn tagged(m: Crafts.Model, name: [u8]) -> u32 in 0..Scenes.meshes_most? {
+  for i in 0..m.tag_count {
+    var is = true
+    for k in 0..8u32 {
+      let c = name[k] else 0
+      if m.tags[i].name[k] != c { is = false }
+      if c == 0 { break }
+    }
+    let mesh = u32(m.tags[i].mesh)
+    if is and mesh < Scenes.meshes_most { return mesh }
+  }
+  return none
+}
+positional fn put_in_glass(s: &Scenes.Scene, m: Crafts.Model, material: u16) {
+  let mesh = tagged(m, "wnd_a") else { return }
+  for i in 0..s.meshes[mesh].face_count {
+    let f = &s.faces[s.meshes[mesh].faces + i] else { return }
+    f.material = material
+  }
+}
+
+// ---- What a picture is made of
+
+positional fn in_16(x: Singles.Single) -> i16 { return wrap(x.times(across).cut()) }
+
+// A node that stands before all others. Its frame is left to the caller.
+positional fn add_node(d: &Display, s: &Scenes.Scene, what: Scenes.What, of: u32) -> u32 in 0..Scenes.nodes_most? {
+  let node = d.used.nodes
+  let thing = d.used.things
+  if node >= Scenes.nodes_most or thing >= Scenes.things_most { return none }
+  s.nodes[node].child = Scenes.nothing
+  s.nodes[node].next = s.root
+  s.nodes[node].things = u16(thing)
+  s.things[thing] = Scenes.Thing(what = what, of = u16(min(of, 0xFFFF)), next = Scenes.nothing)
+  s.root = u16(node)
+  d.used.nodes = node + 1
+  d.used.things = thing + 1
+  return node
+}
+positional fn add_at(d: &Display, s: &Scenes.Scene, what: Scenes.What, of: u32, at: Frames.Point) {
+  let node = add_node(&d, &s, what, of) else { return }
+  Frames.set_scale(&s.nodes[node].frame, one, one, one)
+  Frames.set_place(&s.nodes[node].frame, at)
+}
+
+// A picture that hangs in the air.
+struct Look without == {
+  at: Frames.Point
+  turn: Scenes.Turn = .see_through
+  material: u16
+  degrees: Singles.Single
+  wide: Singles.Single
+  high: Singles.Single
+  ink: u32 = 0xFFFFFFFF
+}
+positional fn hang(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, l: Look) {
+  if d.front <= d.behind or not Lenses.sees_ball(stage.lens, l.at, one).is { return }
+  let n = max(d.front, 1) - 1
+  let to = &s.sprites[n]
+  let way = l.at.difference(Stages.eye_at(stage))
+  to.at = [in_16(way.x), in_16(way.y), in_16(way.z)]
+  to.ahead = [0, 0, 0]
+  to.turn = l.turn
+  to.material = l.material
+  to.degrees = l.degrees
+  to.wide = l.wide
+  to.high = l.high
+  to.middle_x = 0
+  to.middle_y = 0
+  to.ink = l.ink
+  d.front = n
+}
+
+// A mesh of this picture alone, with so many faces and points. What stands there is left to the caller.
+positional fn add_mesh(
+  d: &Display,
+  s: &Scenes.Scene,
+  faces: u32,
+  points: u32,
+  rules: Looks.Rules,
+) -> u32 in 0..Scenes.meshes_most? {
+  let n = d.now.meshes
+  let first = d.now.faces
+  let point = d.now.points
+  if n >= Scenes.meshes_most or first >= Scenes.faces_most or point >= Scenes.points_most { return none }
+  if first + faces > Scenes.faces_most or point + points > Scenes.points_most { return none }
+  let m = &s.meshes[n]
+  m.rules = rules
+  m.far = zero
+  m.faces = first
+  m.face_count = min(faces, Scenes.faces_most)
+  m.points = point
+  m.normals = 0
+  m.lamps = 0
+  m.lamp_count = 0
+  d.now.meshes = n + 1
+  d.now.faces = min(first + faces, Scenes.faces_most)
+  d.now.points = min(point + points, Scenes.points_most)
+  return n
+}
+
+// The mesh of a model of a single one, under a tint and with a material of its own if there is one.
+positional fn add_tinted(
+  d: &Display,
+  s: &Scenes.Scene,
+  l: Rosters.Library,
+  model: u16,
+  tint: u32,
+  material: u16,
+  keeps: u32,
+  more: u32,
+  on: Frames.Frame,
+) {
+  if model >= Rosters.models_most { return }
+  let from = u32(l.models[model].levels[0].meshes[0])
+  if from >= Scenes.meshes_most { return }
+  let rules = Looks.Rules((u32(s.meshes[from].rules) & keeps) | more)
+  let own = add_mesh(&d, &s, s.meshes[from].face_count, 0, rules) else { return }
+  s.meshes[own].points = s.meshes[from].points
+  s.meshes[own].normals = s.meshes[from].normals
+  for i in 0..s.meshes[from].face_count {
+    let source = stack(Scenes.Face)
+    source = s.faces[s.meshes[from].faces + i] else { return }
+    let to = &s.faces[s.meshes[own].faces + i] else { return }
+    to = source
+    if material != Scenes.nothing { to.material = material }
+    Crafts.tint_face(&to, source, tint)
+  }
+  let node = add_node(&d, &s, .mesh, own) else { return }
+  s.nodes[node].frame = on
+}
+
+// ---- The kinds
+
+const see_far: u32 = 0x09010000               // What water and dust are drawn with,
+const ring_keeps: u32 = 0xF03FFFFF            // and rings.
+const ring_more: u32 = 0x09000000
+
+positional fn put_spark(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most, kind: Actors.Kind) {
+  let k = &stage.sparks[slot]
+  hang(
+    &d,
+    &s,
+    &stage,
+    Look(
+      at = k.at,
+      turn = Scenes.Turn(k.look & 0x1F03) | .see_through | (if kind == .blast then .none else .tinted),
+      material = stage.grains.pictures[min(Blasts.picture_of(k, kind), Sprays.sheets_most - 1)],
+      degrees = zero,
+      wide = k.size,
+      high = if kind == .puff and k.high.above(zero) then k.high else k.size,
+      ink = k.ink,
+    ),
+  )
+}
+positional fn put_ember(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let e = &stage.embers[slot]
+  hang(
+    &d,
+    &s,
+    &stage,
+    Look(
+      at = e.on.at,
+      turn = .tinted | .turned,
+      material = d.grains[min(u32(max(e.age.cut(), 0)) + 6, 63)],
+      degrees = e.angle,
+      wide = e.size,
+      high = e.size,
+      ink = e.ink,
+    ),
+  )
+}
+positional fn put_arc(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let k = &stage.arcs[slot]
+  let ink = 0xFFFFFF | (u32(k.clear.cut() & 255) << 24)
+  let n = u32(max(k.phase.times(sixteen).cut(), 0)) % 8
+  hang(
+    &d,
+    &s,
+    &stage,
+    Look(
+      at = k.at,
+      turn = .tinted | .see_through,
+      material = d.second[n],
+      degrees = zero,
+      wide = k.base,
+      high = k.base,
+      ink = ink,
+    ),
+  )
+}
+const sixteen: Singles.Single = Singles.of("16")
+positional fn put_pulse(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let p = &stage.pulses[slot]
+  let ink = 0xFFFFFF | (Blasts.pulse_clear(p) << 24)
+  hang(
+    &d,
+    &s,
+    &stage,
+    Look(
+      at = p.at,
+      turn = .tinted | .see_through | .turned,
+      material = d.grains[16],
+      degrees = zero,
+      wide = p.wide,
+      high = p.high,
+      ink = ink,
+    ),
+  )
+}
+const tail_sizes: [Singles.Single; 2] = [Singles.of("1.1"), Singles.of("1.2")]
+const tail_inks: [u32; 2] = [0xC0FFFFFF, 0x60FFFFFF]
+positional fn put_bomb(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let k = &stage.shots[slot]
+  let look = stack(Look(
+    at = k.on.at,
+    turn = .tinted | .see_through,
+    material = d.bomb[0],
+    degrees = zero,
+    wide = k.size.x,
+    high = k.size.x,
+  ))
+  hang(&d, &s, &stage, look)
+  for i in 0..2 {
+    look.at = k.tails[i]
+    look.wide = k.size.x.times(tail_sizes[i])
+    look.high = look.wide
+    look.ink = tail_inks[i]
+    hang(&d, &s, &stage, look)
+  }
+}
+
+positional fn put_spray(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let p = &stage.sprays[slot]
+  if p.ways & .shards != .none or not Sprays.is_seen(p, stage.lens) { return }
+  let first = d.behind
+  let own = d.flocks
+  if first >= Scenes.sprites_most or own >= Scenes.flocks_most { return }
+  var n: u32 in 0..=Scenes.sprites_most = first
+  var g = p.first
+  for _ in 0..Sprays.grains_most {
+    if g >= Sprays.grains_most or n >= d.front or n >= Scenes.sprites_most { break }
+    let from = &stage.grains.grains[g]
+    let to = &s.sprites[n]
+    to.at = from.place
+    to.ahead = [0, 0, 0]
+    to.turn = Scenes.Turn(from.look & 0x1F03)
+    to.material = from.material
+    to.degrees = zero
+    to.wide = from.size
+    to.high = from.size
+    to.middle_x = 0
+    to.middle_y = 0
+    to.ink = from.ink
+    n += 1
+    g = from.behind
+  }
+  s.flocks[own] = Scenes.Flock(rules = Looks.Rules(ring_more), first = first, count = max(n, first) - first)
+  d.flocks = own + 1
+  d.behind = n
+  if n != first { add_at(&d, &s, .flock, own, p.at) }
+}
+
+const band_picture: u32 = 17
+positional fn put_trail(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let t = stack(Shines.Trail)
+  t = stage.trails[slot]
+  let tie = &stage.ties[slot]
+  // The camera in the craft sees nothing of its own ones.
+  if tie.of == stage.player and (stage.sight == .inside or stage.player_state & .hidden != .none) { return }
+  if not Shines.is_trail_seen(&t, stage.lens) { return }
+  let own = add_mesh(&d, &s, 7, 16, .unlit) else { return }
+  for i in 0..7 {
+    let f = &s.faces[s.meshes[own].faces + i] else { return }
+    f.side = .see_through | .textured | .square | .corner_inks | .two_sided
+    f.material = d.grains[band_picture]
+    for k in 0..4u32 {
+      f.corners[k] = Scenes.Corner(
+        point = 0,
+        normal = 0,
+        ink = tie.ink,
+        across = if k == 1 or k == 2 then 0x1000 else 0,
+        down = 0,
+      )
+    }
+  }
+  let inks: [u32] = if tie.inks < Sprays.sheets_most - 8 then stage.grains.inks[u32(tie.inks)..][0..8]
+      else stage.grains.inks[0..0]
+  Shines.write_trail(t, &s, own, inks)
+  add_at(&d, &s, .mesh, own, t.origin)
+}
+
+positional fn put_ring(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let r = &stage.rings[slot]
+  let kind = stage.ring_kinds[slot] % 4
+  let on = stack(Frames.Frame)
+  let size = Shines.write_ring(r, &on)
+  if not Lenses.sees_ball(stage.lens, r.on.at, size.plus(size)).is { return }
+  let material = if kind == 2 then d.blast[min(Shines.film_at(r, twenty), 31)]
+      else if kind == 3 then d.flash[min(Shines.film_at(r, six), 7)]
+      else Scenes.nothing
+  let ink = (stage.ring_inks[slot] & 0xFFFFFF) | (Shines.ring_clear(r) << 24)
+  add_tinted(&d, &s, &stage.library, d.ring_models[kind], ink, material, ring_keeps, ring_more, on)
+}
+const twenty: Singles.Single = Singles.of("20")
+const six: Singles.Single = Singles.of("6")
+
+positional fn put_splash(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let w = &stage.splashes[slot]
+  var size = w.size
+  if w.shape == .hangs {
+    if not w.strength.above(zero) { return }
+    size.y = size.y.times(w.strength)
+  }
+  let on = stack(Frames.Frame)
+  Poses.write_frame(w.on, size, &on)
+  add_tinted(&d, &s, &stage.library, d.spray_model, w.ink, Scenes.nothing, 0xFFFFFFFF, see_far, on)
+}
+positional fn put_wake(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let w = &stage.wakes[slot]
+  let on = stack(Frames.Frame)
+  for i in 0..2 {
+    Poses.write_frame(if i == 0 then w.left else w.right, w.scale, &on)
+    add_tinted(&d, &s, &stage.library, d.wake_model, w.ink, Scenes.nothing, 0xFFFFFFFF, see_far, on)
+  }
+}
+
+positional fn put_shadow(d: &Display, s: &Scenes.Scene, k: Shadows.Shadow, is_mark: bool) {
+  let own = add_mesh(&d, &s, 4, cast_points, Looks.Rules(if is_mark then 0x08960001 else 0x02960001)) else { return }
+  for i in 0..cast_points { if let to = &s.points[s.meshes[own].points + i] { to = k.spots[i] } }
+  // Two of the pictures aren't the half of something that looks the same on both sides.
+  let is_whole = k.film == 5 or k.film == Shadows.mark_film
+  for i in 0..4u32 {
+    let f = &s.faces[s.meshes[own].faces + i] else { return }
+    f = d.cast[i]
+    f.material = d.casts[min(k.film, films - 1)]
+    for c in 0..4u32 {
+      f.corners[c].ink = u32(k.clear) << 24
+      if is_whole {
+        // From one side of the four squares to the other.
+        let is_later = c >= 2
+        f.corners[c].across = if i & 1 == 0 then (if is_later then 0x800 else f.corners[c].across)
+            else if is_later then 0x1000
+            else 0x800
+      }
+    }
+  }
+  add_at(&d, &s, .mesh, own, k.at)
+}
+
+// ---- What one sees through
+
+const n256: Singles.Single = Singles.of("256")
+const n65536: Singles.Single = Singles.of("65536")
+const n255: Singles.Single = Singles.of("255")
+positional fn byte_of(x: Singles.Single) -> u32 {
+  return u32((if x.less(zero) then zero else if x.above(n255) then n255 else x).cut() & 255)
+}
+// The colour of a point of a dome under all that goes over it.
+positional fn veil_at(d: Display, r: [Shields.Ripple; Shields.ripples_most], p: Frames.Point) -> u32 {
+  let x = i32(in_16(p.x))
+  let y = i32(in_16(p.y))
+  let z = i32(in_16(p.z))
+  let c = stack([Singles.Single; 4])
+  for k in 0..4 { c[k] = zero }
+  for i in 0..Shields.ripples_most {
+    if r[i].ways == .none { continue }
+    var near = zero
+    if r[i].ways & .is_flat != .none {
+      near = Singles.whole(wrap(x * x + z * z)).root()
+      if near.above(zero) { near = Singles.whole(wrap(r[i].way[0] * x + r[i].way[2] * z)).times(n256).over(near) }
+    } else if r[i].ways & .is_level != .none {
+      near = n256.minus(Singles.whole(wrap(if y < r[i].way[1] then r[i].way[1] - y else y - r[i].way[1]))).times(n256)
+    } else {
+      near = Singles.whole(wrap(r[i].way[0] * x + r[i].way[1] * y + r[i].way[2] * z))
+    }
+    near = near.minus(r[i].least)
+    if not near.above(zero) { continue }
+    near = near.over(n65536.minus(r[i].least))
+    for k in 0..3u32 {
+      let from = i32(d.veils[wrap(r[i].from + k)] else 0)
+      let to = i32(d.veils[wrap(r[i].from + k + 4)] else 0)
+      c[k] = c[k].plus(Singles.whole(from).plus(Singles.whole(to - from).times(near)))
+    }
+    c[3] = c[3].plus(r[i].clear.times(near))
+  }
+  return byte_of(c[0]) | (byte_of(c[1]) << 8) | (byte_of(c[2]) << 16) | (byte_of(c[3]) << 24)
+}
+positional fn put_dome(
+  d: &Display,
+  s: &Scenes.Scene,
+  stage: Stages.Stage,
+  slot: u32 in 0..most,
+  r: [Shields.Ripple; Shields.ripples_most],
+) {
+  let model = stage.pool.actors[slot].model
+  if model >= Rosters.models_most { return }
+  let from = u32(stage.library.models[model].levels[0].meshes[0])
+  if from >= Scenes.meshes_most { return }
+  let count = s.meshes[from].face_count
+  let own = add_mesh(&d, &s, count, 0, Looks.Rules(u32(s.meshes[from].rules) | 0x09010008)) else { return }
+  s.meshes[own].points = s.meshes[from].points
+  s.meshes[own].normals = s.meshes[from].normals
+  // How many points it has is said nowhere but in its faces.
+  var points: u32 = 0
+  for i in 0..count {
+    let f = &s.faces[s.meshes[from].faces + i] else { return }
+    for k in 0..4 { if f.side & .square != .none or k < 3 { points = max(points, u32(f.corners[k].point) + 1) } }
+  }
+  for i in 0..min(points, dome_most) { d.dome[i] = veil_at(d, r, s.points[s.meshes[from].points + i] else nowhere) }
+  for i in 0..count {
+    let source = stack(Scenes.Face)
+    source = s.faces[s.meshes[from].faces + i] else { return }
+    let to = &s.faces[s.meshes[own].faces + i] else { return }
+    to = source
+    if to.side & (.square | .corner_inks) != (.square | .corner_inks) { continue }
+    for k in 0..4 { to.corners[k].ink = d.dome[to.corners[k].point] else 0 }
+  }
+  let node = add_node(&d, &s, .mesh, own) else { return }
+  s.nodes[node].frame = stage.crafts[slot].frames[0]
+}
+
+const n30: Singles.Single = Singles.of("30")
+const n0_999: Singles.Single = Singles.of("0.999")
+const by_quarter: Singles.Single = Singles.of("0.63661975")
+const pi: Singles.Single = Singles.of("3.1415927")
+positional fn put_clouds(d: &Display, s: &Scenes.Scene, b: &Battles.Battle) {
+  let eye = Stages.eye_at(b.stage)
+  let ahead = Stages.eye_ahead(b.stage)
+  let high = ahead.y.size_of()
+  let leans = high.less(n0_999)
+  var much = zero
+  let axis = if leans then Frames.unit(Frames.Point(x = ahead.z, y = zero, z = ahead.x.negated())) else nowhere
+  if leans {
+    let t = one.minus(Frames.arc_sine(high).times(by_quarter))
+    much = one.minus(Waves.sine(half.minus(t).times(pi))).times(half)
+  }
+  for i in 0..b.clouds.count {
+    let c = &b.clouds.seen[i]
+    let node = add_node(&d, &s, .mesh, wrap(d.clouds + u32(c.which))) else { return }
+    let on = &s.nodes[node].frame
+    Frames.set_scale(&on, n30, one, n30)
+    if not leans or much.same(zero) {
+      Frames.set_place(&on, c.at)
+      continue
+    }
+    let flat = stack(Frames.Frame)
+    Frames.set_scale(&flat, n30, one, n30)
+    Frames.set_place(&flat, c.at.difference(eye))
+    let q = stack(Frames.Quat)
+    Frames.quat_around_unit(axis, d.tilts[min(c.layer, 3)].times(much), &q)
+    let lean = stack(Frames.Frame)
+    Frames.set_quat(&lean, q)
+    Frames.set_place(&lean, eye)
+    Frames.product(lean, flat, &on)
+  }
+}
+
+const n1_8: Singles.Single = Singles.of("1.8")
+const n1_5: Singles.Single = Singles.of("1.5")
+// The beam between the halves of a power generator, which gets thinner as its top rises.
+positional fn put_beam(d: &Display, s: &Scenes.Scene, b: &Battles.Battle, slot: u32 in 0..most) {
+  let left = one.minus(b.plant.all[slot].lift)
+  if not left.above(zero) { return }
+  let mount = Stages.mount_of(b.stage, slot, "03", 0) else { return }
+  let on = stack(Stages.mounted(b.stage, slot, mount))
+  on.up = Frames.scaled(on.up, one.negated())
+  let wide = b.plant.all[slot].size.scale.times(n1_8).times(left)
+  let m = stack(Frames.Frame)
+  Poses.write_frame(on, Frames.Point(x = wide, y = n1_5.times(left), z = wide), &m)
+  add_tinted(&d, &s, &b.stage.library, d.beam_model, 0xFFFFFFFF, Scenes.nothing, 0xFFFFFFFF, 0x10000, m)
+}
+
+const n1_2: Singles.Single = Singles.of("1.2")
+const n6_2: Singles.Single = Singles.of("6.2")
+const n15: Singles.Single = Singles.of("15")
+const n0_33: Singles.Single = Singles.of("0.33")
+// The cable of a snow speeder. Far away its links are thicker, so that one still sees them.
+positional fn put_cable(d: &Display, s: &Scenes.Scene, b: &Battles.Battle) {
+  let c = &b.pilot.tow.cable
+  if c.state == .rests { return }
+  for i in 0..c.count {
+    let l = &c.links[Cables.behind(c, i)]
+    if not l.is_on or not Lenses.sees_ball(b.stage.lens, l.at, n0_33).is { continue }
+    var wide = l.at.difference(Stages.eye_at(b.stage)).length_of().minus(n1_2).times(n6_2)
+    if wide.less(one) { wide = one } else if wide.above(n15) { wide = n15 }
+    let thick = stack(Frames.Frame)
+    Frames.set_scale(&thick, wide, wide, one)
+    let m = stack(Frames.Frame)
+    Frames.product(l.frame, thick, &m)
+    add_tinted(&d, &s, &b.stage.library, d.cable_model, 0xFFFFFFFF, Scenes.nothing, 0xFFFFFFFF, 0, m)
+  }
+}
+
+// ---- The player's craft
+
+positional fn put_player(d: &Display, s: &Scenes.Scene, b: &Battles.Battle, slot: u32 in 0..most) {
+  let stage = &b.stage
+  let n = stage.pool.actors[slot].model
+  if n >= Rosters.models_most { return }
+  let eye = Stages.eye_at(stage)
+  let m = &stage.library.models[n]
+  if not b.pilot.walks {
+    if let mesh = tagged(m, "wnd_a") { Shines.map_canopy(&s, mesh, stage.crafts[slot].frames[0], eye) }
+    if stage.make == .naboo {
+      if let mesh = tagged(m, "crm_a") { Shines.map_chrome(&s, mesh, stage.crafts[slot].frames[0], eye) }
+      if let mesh = tagged(m, "crm_b") { Shines.map_chrome(&s, mesh, stage.crafts[slot].frames[0], eye) }
+    }
+    let speed = stage.pool.actors[slot].way.length_of()
+    let reach = Shines.flame_at(
+      speed,
+      Singles.of(least_speeds[u8(stage.make)]),
+      Singles.of(greatest_speeds[u8(stage.make)]),
+    )
+    let which: u32 = if stage.ticks & 1 != 0 then 1 else 0
+    let flame = b.pilot.flames[which]
+    if flame.mesh < Scenes.meshes_most {
+      let count = min(flame.count, flame_most)
+      if let points = &s.points[s.meshes[flame.mesh].points..][0..count] {
+        Shines.flicker(&points, d.flames[which][0..count], reach, &d.dice)
+      }
+    }
+  }
+  let _ = Crafts.put(&s, &d.used, stage.crafts[slot], m)
+}
+
+// The small lights on a model.
+const beacon_picture: u32 = 18
+positional fn put_beacons(d: &Display, s: &Scenes.Scene, stage: &Stages.Stage, slot: u32 in 0..most) {
+  let n = stage.pool.actors[slot].model
+  let list = stack([Beacons.Beacon; Beacons.beacons_most])
+  let count = Beacons.list(d.beacons, stage.library, n, &list)
+  let eye = Stages.eye_at(stage)
+  for i in 0..count {
+    let b = list[i]
+    let blink = d.beacons.blinks[slot][b.kind]
+    let flare = Shines.Flare(
+      ink = d.beacons.inks[b.kind],
+      is_wide = b.is_wide,
+      before = d.beacons.before[b.kind],
+      phase = blink.phase,
+      steps = blink.steps,
+    )
+    if d.front <= d.behind { return }
+    let own = max(d.front, 1) - 1
+    let to = &s.sprites[own]
+    if not Shines.look_at(flare, Stages.mounted(stage, slot, b.mount), eye, Stages.eye_ahead(stage), &to) { continue }
+    to.ahead = [0, 0, 0]
+    to.turn = .turned | .see_through | .tinted
+    to.material = d.grains[beacon_picture]
+    to.wide = d.beacons.sizes[b.kind]
+    to.high = d.beacons.sizes[b.kind]
+    to.middle_x = 0
+    to.middle_y = 0
+    d.front = own
+  }
+}
+
+const least_speeds: [[u8]; 9] = ["1.875", "2.25", "3", "3", "2.625", "2.25", "2.625", "2.25", "2.25"]
+const greatest_speeds: [[u8]; 9] = ["3.75", "3.375", "5.625", "4.5", "3.5625", "5.625", "4.5", "6", "6"]
+
+positional fn put_cockpit(d: &Display, s: &Scenes.Scene, b: &Battles.Battle, pad: Pilots.Pad) {
+  if b.stage.sight != .inside or pad.marks & .shows_cockpit == .none or b.stage.player_state & .hidden != .none {
+    return
+  }
+  if d.cockpit_model >= Rosters.models_most or b.pilot.looks_down_for.above(zero) { return }
+  d.cockpit.frames[0] = b.pilot.cockpit_on
+  let _ = Crafts.put(&s, &d.used, d.cockpit, b.stage.library.models[d.cockpit_model])
+}
+
+// ---- All of it
+
+// The light that falls on whatever moves: that of the sun and half as much from everywhere.
+positional fn light_up(s: &Scenes.Scene, b: Battles.Battle) {
+  s.first_lamp = 0
+  var n: u32 in 0..2 = 0
+  if b.light.has_sun {
+    s.lamps[0] = Scenes.Lamp(
+      kind = .way,
+      at = nowhere,
+      ahead = b.stage.night.sun_from,
+      colour = b.light.shine,
+      wide = zero,
+    )
+    n = 1
+  }
+  s.lamps[n] = Scenes.Lamp(
+    kind = .all,
+    at = nowhere,
+    ahead = nowhere,
+    colour = Frames.Point(x = half, y = half, z = half),
+    wide = zero,
+  )
+  s.lamp_count = n + 1
+}
+const half: Singles.Single = Singles.of("0.5")
+
+positional fn put_one(
+  d: &Display,
+  s: &Scenes.Scene,
+  b: &Battles.Battle,
+  slot: u32 in 0..most,
+  tick: u32,
+  pad: Pilots.Pad,
+) {
+  let stage = &b.stage
+  let kind = stage.pool.actors[slot].kind
+  match kind {
+    blast, flash, puff { put_spark(&d, &s, &stage, slot, kind) }
+    spray { put_spray(&d, &s, &stage, slot) }
+    trail { put_trail(&d, &s, &stage, slot) }
+    ring { put_ring(&d, &s, &stage, slot) }
+    splash { put_splash(&d, &s, &stage, slot) }
+    wake { put_wake(&d, &s, &stage, slot) }
+    ember { put_ember(&d, &s, &stage, slot) }
+    arc { put_arc(&d, &s, &stage, slot) }
+    pulse { put_pulse(&d, &s, &stage, slot) }
+    bomb { put_bomb(&d, &s, &stage, slot) }
+    cockpit { put_cockpit(&d, &s, &b, pad) }
+    player { if stage.shown_at[slot] == tick { put_player(&d, &s, &b, slot) } }
+    shield { if stage.shown_at[slot] == tick { put_dome(&d, &s, stage, slot, b.domes.all[slot].ripples) } }
+    panel { if stage.shown_at[slot] == tick { put_dome(&d, &s, stage, slot, b.giants.lights[slot]) } }
+    else {
+      let n = stage.pool.actors[slot].model
+      if stage.shown_at[slot] == tick and n < Rosters.models_most {
+        let _ = Crafts.put(&s, &d.used, stage.crafts[slot], stage.library.models[n])
+        match kind {
+          boat, convoy, building, scenery, power, probe, dish, shuttle, giant, yacht {
+            put_beacons(&d, &s, &stage, slot)
+          }
+          else { }
+        }
+        if kind == .power { put_beam(&d, &s, &b, slot) }
+      }
+    }
+  }
+  if kind == .player {
+    if b.pilot.shadow.shown_at == tick { put_shadow(&d, &s, b.pilot.shadow, false) }
+  } else if stage.shadows[slot].shown_at == tick {
+    put_shadow(&d, &s, &stage.shadows[slot], kind == .mark or kind == .scorch)
+  }
+}
+
+/// Puts all that the last tick has drawn into the scene, which has nothing yet but what [begin] and the level gave it.
+/// [d.used] says then how much of it is taken.
+export positional fn put(d: &Display, s: &Scenes.Scene, b: &Battles.Battle, pad: Pilots.Pad) {
+  d.now = d.shelf
+  d.used = Crafts.Used(nodes = 0, things = 0)
+  d.front = Scenes.sprites_most
+  d.behind = 0
+  d.flocks = front_flock + 1
+  s.root = Scenes.nothing
+  light_up(&s, b)
+  let tick = wrap(b.stage.ticks - 1)
+  for list in Battles.drawn {
+    let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+    var id = Actors.first_of(b.stage.pool, u16(list), &w)
+    while id != nothing bound most else { } {
+      if let slot = Stages.slot_of(b.stage, id) { put_one(&d, &s, &b, slot, tick, pad) }
+      id = Actors.next_of(b.stage.pool, &w)
+    }
+  }
+  if b.stage.level == taloraan { put_clouds(&d, &s, &b) }
+  if d.cable_model != Rosters.nothing { put_cable(&d, &s, &b) }
+  if d.front < Scenes.sprites_most {
+    s.flocks[front_flock] = Scenes.Flock(
+      rules = Looks.Rules(ring_more),
+      first = d.front,
+      count = Scenes.sprites_most - d.front,
+    )
+    add_at(&d, &s, .flock, front_flock, Stages.eye_at(b.stage))
+  }
+}
