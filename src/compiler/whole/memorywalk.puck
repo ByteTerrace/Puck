@@ -126,7 +126,12 @@ export struct Answer { verdict: Verdict returns: bool incomplete: bool known: bo
 
 /// In a struct of [type] the slot [shown] can show a block that the holder at the slot [holder] of the same struct
 /// gave: some function was seen to put one there.
-export struct Relation { type: u32 shown: u32 holder: u32 }
+export struct Relation {
+  type: u32 shown: u32 holder: u32
+  /// If given, it is not the slot itself that shows the block but this slot of what the slot shows: an element of a
+  /// list or of a row that lies there.
+  deeper: u32 = nowhere
+}
 
 /// The answers of the functions of one module, and the relations that its functions make.
 export struct Unit { name: u32 own: u32 answers: &[Answer] = [] relations: [Relation] = [] }
@@ -312,7 +317,7 @@ positional fn lain(w: &Walk, place: u32) -> u32? {
     deep += 1
     of = up.a
   }
-  if deep >= 3 { return one.version }
+  if deep >= 5 { return one.version }
   return w.version(Version(sort = .lay, a = one.version, b = one.slot))
 }
 
@@ -335,13 +340,12 @@ positional fn begin_with(w: &Walk, s: &State, place: u32) {
   let lies = w.contents.get(place - first_inside) else { return }
   if not is_row(lies.slot) or index_of(lies.slot) == any_index { return }
   let any = w.inside(lies.version, row(any_index, outer_of(lies.slot), inner_of(lies.slot)))
-  if not any(for f in s.facts.used() where f.place == any) {
-    if let had = w.lain(any) { w.room.push(&s.facts, Fact(place = any, version = had)) }
-  }
+  // What lay at an element that nobody knew is not what lay at this one.
+  let apart = w.lain(any) else nowhere
   let count = s.facts.count
   for k in 0..count {
     var f = s.facts.get(k) else { break }
-    if f.place != any { continue }
+    if f.place != any or f.version == apart { continue }
     f.place = place
     if not any(for x in s.facts.used() where x == f) { w.room.push(&s.facts, f) }
   }
@@ -586,10 +590,21 @@ positional fn related(t: &Types.Table, w: &Walk, used: u32, holder: u32) -> bool
   let one = w.is(w.whole_of(used))
   if one.sort != .lay { return false }
   let lies = w.contents.get(i64(sat(holder - first_inside))) else { return false }
-  if lies.version != one.a { return false }
-  let type = kind_of(&t, &w, one.a)
+  var home = one.a
+  var shown = one.b
+  var deeper = nowhere
+  if lies.version != home {
+    // What lay in what a slot of the struct showed.
+    let up = w.is(w.whole_of(one.a))
+    if up.sort != .lay or up.a != lies.version { return false }
+    home = up.a
+    shown = up.b
+    deeper = one.b
+  }
+  let type = kind_of(&t, &w, home)
   if type == 0 { return false }
-  let asked = innermost(&t, type, one.b, lies.slot)
+  var asked = innermost(&t, type, shown, lies.slot)
+  asked.deeper = deeper
   return any(for r in w.relations.used() where r == asked)
 }
 
@@ -1277,7 +1292,7 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
               let given = t.types(step.other)[one.opening] else 0
               if given != 0 and not carries(&t, given) { continue }
             }
-            w.read(w.inside(up.version, one.b), &w.tied)
+            w.read_slot(up.version, one.b, &w.tied)
           }
         }
       }
@@ -2397,10 +2412,20 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     let by = w.openings.get(block.opening) else { continue }
     if by.site != nowhere { continue }
     let holder = w.contents.get(i64(sat(by.holder - first_inside))) else { continue }
-    if holder.version != lies.version { continue }
-    let type = kind_of(&t, &w, lies.version)
+    var home = lies.version
+    var shown = lies.slot
+    var deeper = nowhere
+    if holder.version != home {
+      let up = w.is(w.whole_of(lies.version))
+      if up.sort != .lay or up.a != holder.version { continue }
+      home = up.a
+      shown = up.b
+      deeper = lies.slot
+    }
+    let type = kind_of(&t, &w, home)
     if type == 0 { continue }
-    let made = innermost(&t, type, lies.slot, holder.slot)
+    var made = innermost(&t, type, shown, holder.slot)
+    made.deeper = deeper
     if not any(for r in w.relations.used() where r == made) { w.room.push(&w.relations, made) }
   }
   let events = stack(Lists.List(Event))
