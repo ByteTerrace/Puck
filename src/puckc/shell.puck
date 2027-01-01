@@ -882,13 +882,19 @@ positional fn holds_nothing(m: &Shell, folder: [u8]) -> bool? {
   return there.count == 0
 }
 
+/// Whether [folder] is there, holds something and no [made_file], so that no command takes a file away in it ([claim]).
+export positional fn is_unmarked(m: &Shell, folder: [u8]) -> bool {
+  if is_file(m.room.joined([folder, "/", made_file])) or not is_folder(folder) { return false }
+  return not (m.holds_nothing(folder) else false)
+}
+
 /// Marks the folder at [folder] as one that `puckc` made, and makes it, if it is not there or nothing lies in it. A
 /// command calls this before it first writes into a folder that it takes away later. One that holds files and no marker
 /// stays unmarked. Returns whether it is marked.
 export positional fn mark_made(m: &Shell, folder: [u8]) -> bool {
   let marker = m.room.joined([folder, "/", made_file])
   if is_file(marker) { return true }
-  if is_folder(folder) and not (m.holds_nothing(folder) else false) { return false }
+  if m.is_unmarked(folder) { return false }
   make_folders(m.room.joined([folder, "/"]))
   return m.write(
     marker,

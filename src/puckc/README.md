@@ -1048,6 +1048,9 @@ where it is one of those that are played so, and for `stroll` and `harbor` the e
 what it did not compare, and runs neither a watched replay nor saves into a world that runs. So it is no substitute for
 the whole before a push.
 
+Before anything is composed or played it looks at the folders under `out/` that it will take files away in, and names
+every one that holds files and no `puck-made`, as one that an older `puckc` left does. With UEFI it does not look.
+
 ## Asking why
 
 Trace the sources that ran. A write counts even if it repeats a value.
