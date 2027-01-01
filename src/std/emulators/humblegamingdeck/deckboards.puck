@@ -8,6 +8,7 @@
 /// for its registers. All else reads the windows, which are the same for every board.
 module DeckBoards
 import DeckCartridges
+import Views
 
 /// The bytes that a machine works on and does not hold itself.
 export struct Chips {
@@ -117,7 +118,8 @@ positional fn set_patterns(of: &Board, first: u32 in 0..8, count: u32 in 1..=8, 
 positional fn map(of: &Board) {
   match of.kind {
     plain {
-      for i in 0..4 { of.program_windows[i] = program_at(of, i, program_window) }
+      let first: u32 = if of.programs == DeckCartridges.nrom368 then 2 else 0
+      for i in 0..4 { of.program_windows[i] = program_at(of, first + i, program_window) }
       set_patterns(&of, 0, 8, 0)
     }
     mmc1 {
@@ -262,12 +264,36 @@ export positional fn read(of: Board, chips: Chips, address: u16, open: u8) -> u8
   if address >= 0x8000 {
     return chips.image[u64(of.program_windows[(address >> 13) & 3]) + (address & 0x1FFF)] else open
   }
+  if of.kind == .plain and of.programs == DeckCartridges.nrom368 and address >= 0x4800 {
+    return chips.image[u64(of.programs_at) + (address - 0x4000)] else open
+  }
   let at = ram_at(of, address, false) else {
     // If either half drives the bus, the other one reads as zero when disabled.
     if of.chip == .mmc6 and address >= 0x7000 and of.protects & 0xA0 != 0 { return 0 }
     return open
   }
   return chips.memory[at] else open
+}
+
+// nrom368/test1 starts at $4800, with no RAM over the second program window.
+example {
+  let image = stack([u8; 16 + 49152 + 8192])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 3, 1])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.work == 0
+  let b = stack(Board)
+  b.begin(c)
+  image[16 + 2048] = 1
+  image[16 + 8192] = 2
+  image[16 + 16384] = 3
+  image[16 + 49151] = 4
+  let chips = Chips(image = image, memory = [])
+  b.read(chips, 0x47FF, 5) == 5
+  b.read(chips, 0x4800, 0) == 1
+  b.write(chips, 0x6000, 42, 1)
+  b.read(chips, 0x6000, 0) == 2 and b.read(chips, 0x8000, 0) == 3 and b.read(chips, 0xFFFF, 0) == 4
+  image[6] = 2
+  DeckCartridges.read(image, &c, none) == DeckCartridges.Refusal.memory
 }
 
 /// Writes [value] at [address] from $4020 on. The number of the [cycle] is for a port that takes one write of two in a

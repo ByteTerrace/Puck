@@ -173,7 +173,9 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     let size: u32 = if h[10] & 0x10 != 0 then 0 else max(u32(h[8]), 1) * 8192
     // iNES cannot express the 1 KiB on the chip. Its unspecified size must not turn into external RAM.
     if to.chip == .mmc6 and (h[8] != 0 or h[10] & 0x10 != 0) { return .memory }
-    let ram = if to.chip == .mmc6 then mmc6_ram else size
+    let ram = if to.board == .plain and programs == nrom368 and h[8] == 0 and not has_battery then 0
+        else if to.chip == .mmc6 then mmc6_ram
+        else size
     to.work = if has_battery then 0 else ram
     to.kept = if has_battery then ram else 0
     to.drawn_kept = 0
@@ -254,6 +256,9 @@ export const drawn_kept_most: u32 = 1 << 18
 const programs_most: u32 = 1 << 19
 const programs_of_uxrom: u32 = 1 << 22
 
+/// Padded 48 KiB image. The first 2 KiB overlap the console's registers.
+export const nrom368: u32 = 3 * 16384
+
 // Whether the board of [c] can have memories of its sizes.
 positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   // Every program window needs a bank, including the fixed last bank of a UxROM.
@@ -266,7 +271,11 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   let patterns = if c.patterns != 0 then c.patterns else c.drawn
   if patterns < 8192 or patterns % 8192 != 0 or (c.drawn != 0 and not is_power(c.drawn)) { return false }
   return match c.board {
-    plain { (c.programs == 16384 or c.programs == 32768) and patterns == 8192 and ram <= 8192 }
+    plain {
+      (c.programs == 16384 or c.programs == 32768 or (c.programs == nrom368 and ram == 0))
+          and patterns == 8192
+          and ram <= 8192
+    }
     mmc1 {
       c.programs % 16384 == 0
           and c.programs <= (if c.is_whole then 32768 else programs_most)
