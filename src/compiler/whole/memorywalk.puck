@@ -2340,6 +2340,36 @@ positional fn called_does(
   declared(&t, &m, &w, at, f)
 }
 
+// A source of memory that can resize a block has to say what becomes of the old place of one that moves: it keeps
+// it, or gives it to whoever asks next. The struct that it lies in says so where the member begins, or the value
+// that is put there does. One that says neither is refused, as nobody could say whether a view of the block is
+// still good behind a growth.
+positional fn silent_source(t: &Types.Table, w: &Walk, at: u32) {
+  let step = w.body.step(at)
+  let to = w.body.maker(w.body.read(step, 0))
+  let value = w.body.read(step, 1)
+  if to.op != .member { return }
+  let into = Givers.within(&t, w.body.value(w.body.read(to, 0)).type)
+  if Givers.is_source(&t, w.body.value(value).type) {
+    // The whole source is put at a member of a struct.
+    let made = w.body.maker(value)
+    if made.op != .make or Givers.says(&t, w.body.value(w.body.read(to, 0)).type, sat(to.number + 1)) != .nothing { return }
+    let resizes = Nosmaller.number(&w.body, w.body.read(made, 1)) != 0
+    // That it frees is read from the struct alone, where the member begins.
+    let says = Nosmaller.number(&w.body, w.body.read(made, 4)) != 0
+    if resizes and not says {
+      w.fail(at, "E019", "say in the source whether it keeps or frees the old place of a block that moves", none)
+    }
+  } else if Givers.is_source(&t, into) and to.number == 1 {
+    // Its function that resizes is put in by itself.
+    let source = w.body.maker(w.body.read(to, 0))
+    if source.op != .member or Nosmaller.number(&w.body, value) == 0 { return }
+    if Givers.says(&t, w.body.value(w.body.read(source, 0)).type, sat(source.number + 1)) == .nothing {
+      w.fail(at, "E019", "say in the source whether it keeps or frees the old place of a block that moves", none)
+    }
+  }
+}
+
 // Does the step [at] and returns the step that follows it here, or none if the ways go on elsewhere.
 positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], own: u32, at: u32) -> u32? {
   let step = w.body.step(at)
@@ -2400,6 +2430,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       if carries(&t, type) { load(&t, &w, at, address(&t, &w, first), result, type) } else { use(&t, &w, at, first, 0) }
     }
     store {
+      silent_source(&t, &w, at)
       let type = w.body.value(second).type
       if carries(&t, type) { store(&t, &w, at, address(&t, &w, first), second, type) } else { use(&t, &w, at, first, 0) }
     }
