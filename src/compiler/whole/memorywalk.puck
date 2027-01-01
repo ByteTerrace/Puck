@@ -675,17 +675,25 @@ positional fn address(t: &Types.Table, w: &Walk, v: u32) -> Address {
       whole { at = from }
       element {
         // The elements of an array that lies in a struct or in the frame are one single value of that. Those that
-        // a view or a reference shows lie in what that shows.
-        let below = w.body.maker(from).op
-        let lies_in = t.row(t.row(w.body.value(from).type).is.of).is.form == .array
+        // a view or a reference shows lie in what that shows. An element counted from the first element of such an
+        // array is an element of the array.
+        var array = from
+        var index = any_index
+        if let number = Nosmaller.number(&w.body, w.body.read(made, 1)) {
+          if number >= 0 and number < 2047 { index = u32(number) }
+        }
+        let low = w.body.maker(from)
+        if low.op == .element and t.row(t.row(w.body.value(w.body.read(low, 0)).type).is.of).is.form == .array {
+          array = w.body.read(low, 0)
+          let first = Nosmaller.number(&w.body, w.body.read(low, 1)) else -1
+          index = if index != any_index and first >= 0 and first + index < 2047 then u32(first + index) else any_index
+        }
+        let below = w.body.maker(array).op
+        let lies_in = t.row(t.row(w.body.value(array).type).is.of).is.form == .array
         if lies_in and (finds(below) or below == .stack or below == .stack_many) {
-          var index = any_index
-          if let number = Nosmaller.number(&w.body, w.body.read(made, 1)) {
-            if number >= 0 and number < 2047 { index = u32(number) }
-          }
           if index == any_index or is_row(slot) { many = true }
           slot = if is_row(slot) then row(any_index, 0, inner_of(slot)) else row(index, 0, slot)
-          at = from
+          at = array
         } else {
           many = true
           return Address(root = w.place(from, 0), slot = slot, many = true, held = held, through = through)
@@ -1535,7 +1543,10 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     w.under = 0
   }
   }
-  // What lies in the slots of what it was handed, and what its result shows.
+  // What lies in the slots of what it was handed, and what its result shows. Where it was handed one place by two
+  // names, what it says lay at the one can be what it put there by the other: a second round adds that.
+  let written = stack(Lists.List(u32))
+  for round in 0..2 {
   var from_fact: u32 = 0
   for _ in 0..length(said.facts) {
     let first = said.facts[from_fact] else { break }
@@ -1588,6 +1599,25 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
       }
     }
     for q in targets.used() {
+      if round == 1 {
+        for f in group {
+          let one = said.versions[f.version] else Version()
+          if one.sort != .lay or (one.a == own.version and one.b == own.slot) or w.told(at, f.choice, f.value).skip {
+            continue
+          }
+          for j in (w.starts[one.a] else 0)..(w.stops[one.a] else 0) {
+            let up = after.get(j) else { break }
+            if up.version == 0 or up.over { continue }
+            let there = w.inside(up.version, one.b)
+            if there == q or not any(for x in written.used() where x == there) { continue }
+            let put_there = stack(Lists.List(Fact))
+            for x in w.now.facts.used() { if x.place == there { w.room.push(&put_there, x) } }
+            w.put(q, put_there.used(), false)
+          }
+        }
+        continue
+      }
+      if q >= first_inside and not any(for x in written.used() where x == q) { w.room.push(&written, q) }
       let had = stack(Lists.List(Fact))
       if not any(for x in mid.facts.used() where x.place == q) { w.begin_with(&mid, q) }
       for x in mid.facts.used() { if x.place == q { w.room.push(&had, x) } }
@@ -1619,6 +1649,8 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
       }
       w.put(q, new.used(), sure)
     }
+  }
+  if written.count == 0 { break }
   }
 }
 
