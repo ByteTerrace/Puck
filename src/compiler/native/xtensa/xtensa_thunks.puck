@@ -129,7 +129,7 @@ export positional fn make_leave(from: &Memory.Source, out: &Emitted.Code) {
 }
 
 /// Makes the routine with which a thread lays itself down and another one goes on, into [out]: `(kept: ptr, next: ptr)`.
-/// What a call has to leave as it was lies on the stack of the thread from then on, and where that is goes to [kept]:
+/// What a call has to leave as it was lies on the stack of the thread from then on, and where that is goes to `kept`:
 /// where to go on, and the registers from 12 to 15. Whoever begins a thread puts the same five numbers on its stack.
 /// The first function of a thread takes what register 12 had.
 export positional fn make_switch(from: &Memory.Source, out: &Emitted.Code) {

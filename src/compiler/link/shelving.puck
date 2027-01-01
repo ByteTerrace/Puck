@@ -276,12 +276,21 @@ positional fn fill_slots(w: &Work, first: u32, nth: u32, slots: [CodeTables.Slot
   return true
 }
 
+positional fn is_same(a: Placed, b: Placed) -> bool { return a.of == b.of and a.text == b.text }
+
+example {
+  not is_same(Placed(of = 2, text = 4096), Placed(of = 0, text = 4096))
+  is_same(Placed(of = 2, text = 4096), Placed(of = 2, text = 4096))
+  // Two that are bound to different cells.
+  not is_same(Placed(of = 2, text = 4096), Placed(of = 2, text = 8192))
+}
+
 // Makes the addresses in the code of each image those of the places that they say.
 positional fn bind(w: &Work, told: &Texts.Writer) -> bool {
   for nth in 0..w.placed.count {
     let one = w.placed.get(nth) else { break }
-    // One that several codes share stands there once.
-    if any(for k in 0..nth { (w.placed.get(k) else Placed()).text == one.text }) { continue }
+    // One that several codes share stands there once. Another one that has no code begins where the next one does.
+    if any(for k in 0..nth { is_same(w.placed.get(k) else Placed(), one) }) { continue }
     let image = &w.known.used()[one.of].image else { break }
     if image.unwind == 0 { continue }
     let splits = stack(Lists.List(u32))

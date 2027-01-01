@@ -422,6 +422,9 @@ example {
   taken(blt, "st", [2, 3], 128) == 3 and taken(blt, "st", [2, 3], 130) == 6
 }
 
+// A read or a write that is tried.
+struct Tried { name: [u8] base: u32 = 3 at: u32 = 0 }
+
 // A read behind a write gets a `memw` in front where the chip could mix them up, and only there.
 positional fn waits(n: &Notes, room: &Memory.Source, write: Tried, between: [u8], read: Tried) -> bool {
   n.all.count = 0
@@ -436,7 +439,7 @@ positional fn waits(n: &Notes, room: &Memory.Source, write: Tried, between: [u8]
   put(&n, row(read.name), "tsi", [4, read.base, read.at])
   return n.all.count - before == 2
 }
-struct Tried { name: [u8] base: u32 = 3 at: u32 = 0 }
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
