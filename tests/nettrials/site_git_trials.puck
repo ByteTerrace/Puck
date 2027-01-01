@@ -259,7 +259,13 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
   let has_both = Texts.find(text = text, part = "let a = 3\n") != none
       and Texts.find(text = text, part = "let a = 4\n") != none
   TrialRuns.hold(&r, "stand in the world", has_both, text)
-  refuses(&r, "and have to be put right", does(&r, "two", key, ["finish", "pool"], &from), "o", "There is still a place")
+  refuses(
+    &r,
+    "and have to be put right",
+    does(&r, "two", key, ["finish", "pool"], &from),
+    "o",
+    "There is still a place",
+  )
   puts(&r, "two/worlds/pool/pond.puck", "module Pond\nlet a = 34\n")
   let over = does(&r, "two", key, ["finish", "pool"], &from)
   tells(&r, "then it is over", over, ["a\t2\t"])
