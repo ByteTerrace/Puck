@@ -40,7 +40,7 @@ import Views
 /// and the cells. The program's own memory lies below all of these.
 export const buffers_at: u64 = 1 << 30
 export const tables_at: u64 = 3 << 29
-const cells_at: u64 = 13 << 27
+export const cells_at: u64 = 13 << 27
 /// One address for each function, by its row.
 export const functions_at: u64 = 7 << 28
 const cell_bytes: u32 = 64
