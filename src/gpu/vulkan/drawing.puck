@@ -8,6 +8,7 @@ import FramePrograms
 import Integers
 import PassTimes
 import PresentBuffers
+import Scenes
 import Texts
 import Vk
 
@@ -63,6 +64,7 @@ export struct Prepared {
   program: ptr                       // Program bytes pointer, or null when the slot is empty.
   passes: u32
   depth: bool                        // True if any pass enables depth testing.
+  kept: u32
   fields: u32                        // Presentation-field byte size for this plan.
   schema: [u8; 32]                   // Present-field schema digest.
   uses: Pipelines                    // Pipelines bound per pass (handle 0 means unused).
@@ -200,19 +202,27 @@ const most_storage = 128 * 1024 * 1024
 
 // Makes the buffer of a binding of set. Binding zero is written by the host at the address put at mapped, binding one
 // only by the card, and mapped is null.
-fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, to: &Buffer, mapped: ptr) -> bool {
+fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, to: &Buffer, mapped: ptr, fixed: bool) -> bool {
   if bytes > most_storage { return false }
   let info = Vk.BufferCreateInfo(size = bytes, usage = .storage_buffer | .transfer_src)
   if not Device.created(d.vk.createBuffer(info, address(to.handle)), address(to.handle)) { return false }
   let needs = stack(Vk.MemoryRequirements)
   d.vk.getBufferMemoryRequirements(to.handle, &needs)
-  // Prefer non-device-local host-coherent memory; Vulkan guarantees at least one host-visible coherent type.
-  if not d.allocate(
-    needs = &needs,
-    wants = if mapped == null then .device_local else .host_visible | .host_coherent,
-    rather_not = if mapped == null then .host_visible else .device_local,
-    out = address(to.memory),
-  )
+  // Keep the picture near the shaders if the card exposes coherent local memory and the buffer fits there.
+  let local = fixed
+      and d.allocate(
+        needs = &needs,
+        wants = .device_local | .host_visible | .host_coherent,
+        rather_not = .none,
+        out = address(to.memory),
+      )
+  if (not local
+      and not d.allocate(
+        needs = &needs,
+        wants = if mapped == null then .device_local else .host_visible | .host_coherent,
+        rather_not = if mapped == null then .host_visible else .device_local,
+        out = address(to.memory),
+      ))
       or d.vk.bindBufferMemory(to.handle, to.memory, 0) != .success
       or (mapped != null and d.vk.mapMemory(to.memory, 0, greatest(u64), 0, mapped) != .success) {
     return false
@@ -497,11 +507,13 @@ export fn prepare(
   program: ptr,
   length: u64,
   present: u32,
+  kept: u32,
   schema: ptr,
 ) -> Outcome {
   let s = &w.programs[which & 1]
   free_buffers(d = &d, s = &s)
   s.fields = present
+  s.kept = kept
   Bytes.copy(to = address(s.schema), from = schema, count = 32)
   let made = if program == null then Outcome.absent
       else prepare_into(host = host, d = &d, w = &w, s = &s, which = which, program = program, length = length)
@@ -550,7 +562,14 @@ fn prepare_into(
   length: u64,
 ) -> Outcome {
   let needs = stack(FramePrograms.Needs)
-  match FramePrograms.check(program = program, length = length, target = .vulkan, fields = s.fields, to = &needs) {
+  match Scenes.check(
+    program = program,
+    count = length,
+    kept = s.kept,
+    target = .vulkan,
+    fields = s.fields,
+    to = &needs,
+  ) {
     none { }
     truncated { return .truncated }
     not_a_program { return .not_a_program }
@@ -561,14 +580,23 @@ fn prepare_into(
   let n = min(FramePrograms.Program(program).passes, FramePrograms.most_passes)
   if not make_layout(d = &d, w = &w) { return .refused }
   let set = w.sets[which & 1]
-  let shown = wrap(shown_room(fields = s.fields) * frames)
-  if s.fields != 0
-      and not make_buffer(d = &d, set = set, binding = 0, bytes = shown, to = &s.shown, mapped = address(s.bytes)) {
+  let shown = wrap(shown_room(fields = s.fields) * frames + s.kept)
+  if shown != 0
+      and not make_buffer(
+        d = &d,
+        set = set,
+        binding = 0,
+        bytes = shown,
+        to = &s.shown,
+        mapped = address(s.bytes),
+        fixed = s.kept != 0,
+      ) {
     return .refused
   }
   let work = s.words * 4 * frames
   if work > most_storage { return .too_much }
-  if work != 0 and not make_buffer(d = &d, set = set, binding = 1, bytes = work, to = &s.work, mapped = null) {
+  if work != 0
+      and not make_buffer(d = &d, set = set, binding = 1, bytes = work, to = &s.work, mapped = null, fixed = false) {
     return .refused
   }
   for i in 0..n {
@@ -590,7 +618,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   let s = &w.programs[which & 1]
   if s.program == null { return 0 }
   let copy = stack(PresentBuffers.Copied)
-  let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
+  let room = wrap((shown_room(fields = s.fields) + s.kept) * (v.frame & 1))
   let into = if s.bytes == null then null else s.bytes + room
   if v.slot == null {
     PresentBuffers.copy_for_time(
@@ -636,12 +664,13 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     height = float32(v.height),
     work = first,
   )
+  a.fixed = 2 * PresentBuffers.half_bytes(count = s.fields)
   a.base = wrap(room + PresentBuffers.half_bytes(count = s.fields))
   a.half = if copy.previous then PresentBuffers.half_bytes(count = s.fields) else 0
   a.layout = w.layout
   // Kernels never depend on draws. Dispatch them in declaration order outside dynamic rendering.
   // If any input is missing, skip the chain so no consumer sees another frame's elements.
-  let ready = s.words == 0 or s.fields == 0 or copy.read == .whole
+  let ready = s.words == 0 or (s.fields == 0 and s.kept == 0) or copy.read == .whole
   let set = address(w.sets[which & 1])
   if ready and s.words != 0 {
     d.vk.cmdBindDescriptorSets(v.commands, .compute, w.layout, 0, 1, set, 0, null)
@@ -732,7 +761,7 @@ export fn tell_results(
 
 // What the passes of a frame share: their push constants, and the byte offsets that those of one with present fields
 // are counted from.
-struct Call { pushed: FramePrograms.Pushed base: u64 half: u64 layout: u64 }
+struct Call { pushed: FramePrograms.Pushed base: u64 half: u64 fixed: u64 layout: u64 }
 
 // Binds the pipeline of a pass and pushes its constants.
 fn take_up(
@@ -744,9 +773,9 @@ fn take_up(
   a: &Call,
 ) {
   if pass.shown != FramePrograms.nothing {
-    let now = wrap(a.base + pass.shown)
-    a.pushed.now = wrap(now / 4)
-    a.pushed.before = wrap(wrap(now - a.half) / 4)
+    let words = Scenes.words(shown = pass.shown, now = a.base, half = a.half, fixed = a.fixed)
+    a.pushed.now = words.x
+    a.pushed.before = words.y
   }
   d.vk.cmdBindPipeline(commands, point, pipeline)
   d.vk.cmdPushConstants(commands, a.layout, stages(), 0, size(FramePrograms.Pushed), address(a.pushed))

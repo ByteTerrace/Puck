@@ -25,11 +25,13 @@ import Derivation
 import Drafts
 import Fingerprints
 import Grammar
+import Growable
 import Integers
 import Interfaces
 import LayoutWriter
 import Layouts
 import Lists
+import Maps
 import Measures
 import Modimage
 import Memory
@@ -70,7 +72,7 @@ export struct Laid { name: [u8] text: [u8] bytes: u32 }
 
 /// A part of the state that the passes of a module show: the member [member] of the module's own state, or of the
 /// module that the input [input] names. It lies at [offset] in what they read.
-export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
+export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 fixed: bool }
 /// A pass: its shaders and how often they run. Where the stages are made as machine code too, [stages] has their
 /// images.
 export struct Pass {
@@ -142,7 +144,8 @@ export struct Sheet {
   imports: [Modimage.Import]
   passes: [Pass]
   shown: [Shown]       /// What the passes read,
-  shown_bytes: u32     /// which is so many bytes.
+  shown_bytes: u32     /// which is so many bytes per half,
+  offsets: [u32]       /// and the fixed fields by offset when each needs its own address.
   entries: u32         /// The number of roots before the passes. A module with state alone can have none.
   forms: &[Image]      /// The frames and calls of each form, in the order of [forms].
   kept: u32                       /// For whoever keeps its steps, one more than their number there.
@@ -1104,41 +1107,35 @@ positional fn stage(w: &Work, low: [u8], upper: [u8]) -> CodeTables.Code {
   return CodeTables.Code(images = images, slots = [])
 }
 
+/// In a copy or a pass, the destination is in the part kept across frames.
+export const once_bit: u32 = 1 << 31
+
+// The last field ends the block. The card reads whole words.
+positional fn fixed_bytes(plan: &Blueprints.Plan) -> u64 in 0..=2 * greatest(u32) + 3 {
+  let n = length(plan.shown)
+  if n == 0 { return 0 }
+  let last = plan.shown[n - 1]
+  if last.to & once_bit == 0 { return 0 }
+  return Integers.align_down(x = u64(last.to ^ once_bit) + max(4, last.bytes) + 3, to = 4)
+}
+
 // Makes the frame program of all passes, in the order of the instances, and says what is copied for them. Where the order
 // has the stages as machine code too, it makes a second program of the same passes with these, and the code table names
 // both.
 positional fn show(w: &Work) {
   let plan = &w.plan
-  let copies = stack(Lists.List(Blueprints.Copy))
+  let placed = stack(Fields)
   let passes = stack(Lists.List(Blueprints.Pass))
   let outputs = stack(Lists.List(Blueprints.Outputs))
   let stages = stack(Lists.List(CodeTables.Code))
   let staged = stack(Lists.List(Blueprints.Pass))
   let frame = stack(Blueprints.Frame)
-  var end: u64 = 0
   let instances = w.instances()
   for i in 0..length(instances) {
     let sheet = w.sheet_at(i)
     let block = plan.blocks[i + 1] else { continue }
     if length(sheet.passes) == 0 { continue }
-    // All passes of an instance read one copy of what they show.
-    let from = Integers.align_up(x = end, to = 16) else 0
-    for one in sheet.shown {
-      // A pass shows its own state, or that of another instance which is an input of its module.
-      var state = sheet.state
-      var from_block = block.offset
-      if one.input != Blueprints.none {
-        let owner = w.instance_of(instances[i].given[one.input] else "")
-        state = w.sheet_at(owner).state
-        from_block = block.inputs[one.input] else 0
-      }
-      let at = w.member_at(state, one.member)
-      w.supply.push(
-        &copies,
-        Blueprints.Copy(from = sat(from_block + at), to = clamp(sat(from + one.offset)), bytes = one.bytes),
-      )
-    }
-    if sheet.shown_bytes != 0 { end = sat(from + sheet.shown_bytes) }
+    let start = w.fields(&placed, sheet, instances[i], block)
     for pass in sheet.passes {
       // All later ones draw over the first colour.
       if length(frame.clear) == 0 { frame.clear = pass.clear }
@@ -1147,7 +1144,7 @@ positional fn show(w: &Work) {
         fragment = pass.fragment,
         vertices = pass.vertices,
         instances = pass.instances,
-        shown = if sheet.shown_bytes != 0 then clamp(from) else Blueprints.none,
+        shown = start,
         mode = pass.mode,
         blend = pass.blend,
       )
@@ -1165,8 +1162,9 @@ positional fn show(w: &Work) {
       w.supply.push(&staged, one)
     }
   }
-  plan.present = clamp(end)
-  plan.shown = copies.used()
+  plan.present = clamp(placed.end)
+  w.supply.push_all(&placed.copies, placed.once.used())
+  plan.shown = placed.copies.used()
   plan.frame_operations = pass_operations * passes.count
   if passes.count == 0 { return }
   // Black, if no pass says a colour.
@@ -1205,6 +1203,72 @@ positional fn show(w: &Work) {
   let q = stack(w.pen())
   if not Blueprints.pass_frame(&q, 0, &frame) { w.supply.mark_short() }
   plan.picture = w.digest(w.written(&q))
+}
+
+// One entry per arena address, even when different readers ask for different subsets of an owner's fields.
+struct Fields {
+  copies: Lists.List(Blueprints.Copy)
+  once: Lists.List(Blueprints.Copy)
+  known: Maps.Map(u32, u32)
+  end: u64
+  kept: u64
+}
+
+positional fn fields(w: &Work, rows: &Fields, sheet: Sheet, instance: Worlds.Instance, block: Blueprints.Block) -> u32 {
+  if length(sheet.shown) == 0 { return Blueprints.none }
+  let moving = sheet.shown_bytes != 0
+  let start = Integers.align_up(x = if moving then rows.end else rows.kept, to = 16) else greatest(u64)
+  let table = u64(length(sheet.offsets)) * 4
+  if moving { rows.end = sat(start + sheet.shown_bytes) } else if table != 0 { rows.kept = sat(start + table) }
+  if max(rows.end, rows.kept) > once_bit - 4 {
+    w.halt(.order, "present fields exceed their offset range")
+    return Blueprints.none
+  }
+  let list = if moving then &rows.copies else &rows.once
+  let first = list.count
+  var pointer = first
+  for offset in sheet.offsets { w.supply.push(&list, Blueprints.Copy(from = offset, to = 0, bytes = 0)) }
+  var result: u32 = clamp(start)
+  for one in sheet.shown {
+    var state = sheet.state
+    var source = block.offset
+    if one.input != Blueprints.none {
+      let owner = w.instance_of(instance.given[one.input] else "")
+      state = w.sheet_at(owner).state
+      source = block.inputs[one.input] else 0
+    }
+    let from = sat(source + w.member_at(state, one.member))
+    if not one.fixed {
+      w.supply.push(&rows.copies, Blueprints.Copy(from = from, to = clamp(sat(start + one.offset)), bytes = one.bytes))
+      continue
+    }
+    let next = if table == 0 then sat(start + one.offset)
+        else (Integers.align_up(x = rows.kept, to = 4) else greatest(u64))
+    let kept = w.keep_field(&rows, from, next, one.bytes) else { return Blueprints.none }
+    if table != 0 {
+      let slot = &list.used()[pointer] else { w.supply.mark_short() return Blueprints.none }
+      let word: u32 = clamp(sat(start + 4 * u64(pointer - first)))
+      slot.from = kept
+      slot.to = if moving then word else word | once_bit
+      pointer += 1
+    } else if one.offset == 0 {
+      result = kept
+    }
+  }
+  return if moving then result else result | once_bit
+}
+
+positional fn keep_field(w: &Work, rows: &Fields, from: u32, next: u64, bytes: u32) -> u32? {
+  if let had = rows.known.get(key = from) { return had }
+  rows.kept = sat(next + bytes)
+  if rows.kept > once_bit - 4 { w.halt(.order, "fixed fields exceed their offset range") return none }
+  let place: u32 = clamp(next)
+  if not Growable.put(into = &rows.known, key = from, value = place, from = &w.supply.from) {
+    w.supply.mark_short()
+    return none
+  }
+  w.supply.push(&rows.once, Blueprints.Copy(from = from, to = once_bit | place, bytes = bytes))
+  return place
 }
 
 // ---- How a state begins, and what it takes over
@@ -1483,7 +1547,8 @@ positional fn need(w: &Work) -> bool {
   if switches { sat(plan.cpu_need += w.beside()) }
   // Two frames of each of two programs, each with both halves of what is shown.
   let halves = PresentBuffers.half_bytes(count = plan.present) + plan.present
-  plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
+  plan.gpu_need = 4 * Integers.align_down(x = halves + 63, to = 64) + fixed_bytes(&plan)
+  if switches { sat(plan.gpu_need += fixed_bytes(&w.before)) }
   return switches
 }
 
@@ -1516,7 +1581,15 @@ positional fn afford(w: &Work, switches: bool) {
     let need = if is_gpu then plan.gpu_need else plan.cpu_need
     if (not is_gpu and what != "cpu") or need <= (if is_gpu then plan.gpu else plan.cpu) { continue }
     let terms = if is_gpu
-        then c.text(["Each of four frames stores two copies of ", c.number_text(plan.present), " bytes"])
+        then c.text([
+          "Each of four frames stores two copies of ",
+          c.number_text(plan.present),
+          " bytes. Fixed fields take ",
+          c.number_text(fixed_bytes(&plan)),
+          " bytes once",
+          if switches then c.text([" and the running plan keeps ", c.number_text(fixed_bytes(&w.before)), " bytes"])
+              else ""
+        ])
         else c.text([
           "The arena uses ",
           c.number_text(plan.arena),
