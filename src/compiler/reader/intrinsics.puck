@@ -1812,5 +1812,6 @@ example {
   c.work.open(&arena.source)
   let state = stack(Invoked())
   takes_parts(&c, &state, 4)
-  c.work.short and next(&c, &state) == nowhere and ends(&c, &state).is == .broken
+  // The arguments here are none, so that [next] has nothing to give: what counts is that it is not asked.
+  c.work.short and state.is_done and ends(&c, &state).is == .broken
 }
