@@ -145,7 +145,7 @@ positional fn firmware(p: &Program.Program, words: [Environment.Argument]) -> bo
 }
 
 // Tries what a list names, a case on each line: the word for the way in which the cartridge says how it went, the
-// number of the machine, for how many pictures it may run, what has to come out, and the file in [folder], with tabs in
+// number of the machine, for how many pictures it may run, what has to come out, and the file in that folder, with tabs in
 // between. Prints the verdict in front of each.
 positional fn verdicts(p: &Program.Program, words: [Environment.Argument]) -> bool {
   let folder = words[0].text else { return false }
