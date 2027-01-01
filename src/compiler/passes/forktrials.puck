@@ -826,3 +826,77 @@ example {
   for k in 0..4 { RunTrials.held(shared_convert, [k, 7], 0, Polishing.Order(), only) == .same }
   RunTrials.left_of(float_select_between, .switch, Polishing.Order(), only) == 0
 }
+
+// Two arms each ask the bits counted behind the first question which of three numbers they are, by questions that stand
+// there too. No step of an arm reads the count then, and only the fork in it does.
+const shared_index: [u8] = """
+module m
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %three = const u32 3
+  %a = eq %k, %zero
+  %r = if %a -> (u32) {
+    yield %zero
+  } else {
+    %b = eq %k, %one
+    %n = popcount %x
+    %p = eq %n, %zero
+    %q = eq %n, %one
+    %s = eq %n, %two
+    %y = if %b -> (u32) {
+      %e = if %p -> (u32) {
+        yield %three
+      } else {
+        %f = if %q -> (u32) {
+          yield %x
+        } else {
+          %g = if %s -> (u32) {
+            yield %k
+          } else {
+            %h = add.wrap %x, %k
+            yield %h
+          }
+          yield %g
+        }
+        yield %f
+      }
+      yield %e
+    } else {
+      %c = eq %k, %two
+      %z = if %c -> (u32) {
+        %i = if %p -> (u32) {
+          yield %x
+        } else {
+          %j = if %q -> (u32) {
+            yield %three
+          } else {
+            %l = if %s -> (u32) {
+              yield %two
+            } else {
+              %m = xor %x, %k
+              yield %m
+            }
+            yield %l
+          }
+          yield %j
+        }
+        yield %i
+      } else {
+        yield %x
+      }
+      yield %z
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+example {
+  let only = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(shared_index, .switch, Polishing.Order(), only) == 3
+  RunTrials.left_of(shared_index, .count_ones, Polishing.Order(), only) == 2
+  for k in 1..3 { RunTrials.held(shared_index, [k, 3], 0, Polishing.Order(), only) == .same }
+}
