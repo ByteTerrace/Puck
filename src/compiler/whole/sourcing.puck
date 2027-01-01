@@ -710,8 +710,8 @@ positional fn bindings(p: &Program, names: &Names, c: &Composition, defaults: bo
       continue
     }
     let shown = &p.shown.used()[at] else { continue }
-    if defaults and shown.provider != none { continue }
-    if image == none { shown.provider = provider }
+    if defaults and (shown.provider != none or shown.image != "") { continue }
+    if image == none { shown.provider = provider } else { shown.image = choice }
   }
 }
 

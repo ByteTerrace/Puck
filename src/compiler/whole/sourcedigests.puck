@@ -45,6 +45,7 @@ export struct Neighbour { name: [u8] = "" text: [u8] = "" }
 export struct Module {
   name: [u8] = ""
   implements: [u8] = ""
+  provider: [u8] = ""  /// The concrete provider of this contract, including one that has no state or instance.
   tree: u64 = 0
   node: u32 = 0
   files: [Neighbour] = []
@@ -565,18 +566,27 @@ positional fn put_beyond(
     w.put_text(.word, text)
     let _ = w.meet(module, w.intern("state"), .whole)
   }
-  let own = w.module_at(module).name
+  let face = w.module_at(module)
+  if face.provider != "" {
+    w.put_provider(w.module_of(face.provider), text, extent, item)
+    return wrap(last + 1)
+  }
+  let own = face.name
   for one in w.instances.used() {
     let other: Interners.Name? = w.module_of(one.module)
     if other == none or w.module_at(other).implements != own { continue }
-    let _ = w.meet(other, w.intern("state"), .whole)
-    let there = w.meet_text(other, text, extent)
-    if there == 0 { continue }
-    w.put_with(.named, (w.items.get(there - 1) else Item()).number)
-    // The two take the same by its name.
-    for by in stack([there, item]) { if let both = &w.items.used()[wrap(by - 1)] { both.is_asked = true } }
+    w.put_provider(other, text, extent, item)
   }
   return wrap(last + 1)
+}
+
+positional fn put_provider(w: &Walk, other: Interners.Name?, text: [u8], extent: Extent, item: u32) {
+  let _ = w.meet(other, w.intern("state"), .whole)
+  let there = w.meet_text(other, text, extent)
+  if there == 0 { return }
+  w.put_with(.named, (w.items.get(there - 1) else Item()).number)
+  // The two take the same by its name.
+  for by in stack([there, item]) { if let both = &w.items.used()[wrap(by - 1)] { both.is_asked = true } }
 }
 
 // Writes the word [text], such as `TxN` or `u32xN`, if a `where` leaves one of its halves open. Returns whether it does.

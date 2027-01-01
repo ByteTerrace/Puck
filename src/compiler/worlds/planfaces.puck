@@ -289,14 +289,15 @@ positional fn or_zeros(s: &Subjects.Subject, said: [u256], wanted: u32) -> [u256
 
 // ---- What the plan has by its place
 
-/// The numbers among the functions of the module of those that others call, in the order of [write], the `tick` first,
-/// and behind them those that answer ([Modules.answers]).
+/// The numbers among the functions of the module of those that others call, in the order of [write], and behind them
+/// those that answer ([Modules.answers]).
 export positional fn exports(s: &Subjects.Subject) -> [u32] {
   let all = stack(Lists.List(u32))
+  if s.m.implements != 0 { s.kept.push_all(&all, shown(&s)) }
   for k in 0..s.m.functions.count {
     if (s.m.functions.get(k) else Modules.Function()).role == .tick { s.kept.push(&all, k) }
   }
-  s.kept.push_all(&all, shown(&s))
+  if s.m.implements == 0 { s.kept.push_all(&all, shown(&s)) }
   // Those that answer other worlds stand behind what a module shows, in the order in which they were added.
   for k in 0..s.m.functions.count {
     if Modules.answers(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
@@ -571,7 +572,7 @@ positional fn behind_tick(s: &Subjects.Subject) -> u32 in 0..=1 {
 
 /// The ordinal under which others call the function [name] of the module, or `none` if it shows none of that name.
 export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
-  var at: u32 = behind_tick(&s)
+  var at: u32 = if s.m.implements == 0 then behind_tick(&s) else 0
   for index in shown(&s) {
     let one = s.m.functions.get(index) else { return none }
     if s.text(one.name) == name { return at }
@@ -580,14 +581,17 @@ export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
   return none
 }
 
-// The functions by their ordinals: the `tick` first.
+// A provider's private tick cannot move the ordinals that callers got from its contract.
 positional fn functions(s: &Subjects.Subject, f: &Face) {
   let ticks = behind_tick(&s)
   let rows = shown(&s)
   let count = length(rows)
   let all: &[Interfaces.Function] = s.kept.zeros((count + ticks))
-  if ticks > 0 { if let first = &all[0] { ticking(&s, &f, &first) } }
-  var at = ticks
+  if ticks > 0 {
+    let tick = if s.m.implements == 0 then 0 else count
+    if let row = &all[tick] { ticking(&s, &f, &row) }
+  }
+  var at = if s.m.implements == 0 then ticks else 0
   for index in rows {
     let one = s.m.functions.get(index) else { break }
     let row = &all[at] else { break }

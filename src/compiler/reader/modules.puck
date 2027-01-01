@@ -466,6 +466,7 @@ export struct Shown {
   name: u32                 /// Its name. One that implements an interface is called by that ([Module.implements]),
   own: u32 = 0              /// and this is the same.
   module: &[Module] = []
+  image: [u8] = ""        /// The instance supplying this contract across an image boundary.
   provider: u32? = none    /// The unit supplying this contract inside the same image.
   is_interface: bool = false
   is_raw: bool = false

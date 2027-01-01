@@ -128,6 +128,7 @@ export struct Image {
 /// What was made of a module.
 export struct Sheet {
   name: [u8]
+  image_key: [u8] = ""  /// Which instance supplies that interface when the binding is explicit.
   implements: [u8]     /// The interface that it implements, if it does.
   binding: [u8]        /// The digest by which others import it.
   raw: bool            /// Whether it works with raw memory.
@@ -318,8 +319,19 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
     let one = modules[i]
     if one.binding != binding { continue }
     if one.implements == "" { return i }
+    if one.image_key != "" {
+      let at = w.instance_of(one.image_key)
+      return w.chosen[at] else Blueprints.none
+    }
     let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else Blueprints.none
     if has_one == Blueprints.none { continue }
+    let instance = w.instances()[has_one] else { continue }
+    if w.world.tree.child(instance.at, .Image) != Grammar.nowhere {
+      let importer = w.sheets[by].name else ""
+      let say = "{a} -> {b} has no binding\nhelp: Write `bind {b} = {c}`."
+      let _ = w.refuse(.W012, w.world.tree.span(instance.at), say, [importer, one.implements, instance.key])
+      return Blueprints.none
+    }
     if found != Blueprints.none {
       let first = w.sheets[found].name else ""
       let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
