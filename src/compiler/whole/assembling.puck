@@ -122,11 +122,16 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   if not Worldmaking.open(&w, &m.system) { return refuse("the system gives no memory", "", 1) }
   add_all(&m, &w, sources.used())
   let order = stack(Worldmaking.Order(target = asked.target, windows = asked.is_windows, crew = Commands.deep_crew(&m)))
+  order.prices = not CommandLines.given(&typed, CommandLine.opt_no_prices)
+  order.tells_prices = CommandLines.given(&typed, CommandLine.opt_decisions)
   let system: [u8] = if asked.is_windows then "windows" else "linux"
   Packs.open(&m, &w.cache, m.cache_in(asked.out), stack(["modules", processor(&asked), system]))
   var is_made = Worldmaking.modules(&w, order)
   Shell.say(w.program.messages.used())
   if is_made {
+    if order.tells_prices {
+      Shell.say(if w.decisions.count == 0 then "No calls tried by price.\n" else w.decisions.used())
+    }
     Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
     Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
     Shell.warn(Polishing.untaken_words(&w.room, w.untaken))

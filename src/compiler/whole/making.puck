@@ -495,7 +495,7 @@ export positional fn takes_whole(h: &Making, order: Order) -> bool {
 // what this build of the compiler wrote. A `migrate` reads a state that no file here holds.
 positional fn whole_key(h: &Making, order: Order) -> [u8] {
   // The counted rows are not kept, so who asks for them has the passes run.
-  if not h.cache.is_open or h.counts_rows or h.program.befores.count != 0 { return "" }
+  if not h.cache.is_open or h.counts_rows or h.tells_prices or h.program.befores.count != 0 { return "" }
   // A file that was noted only in part would give the key of another one.
   if h.notes.short { return "" }
   let all = stack(Lists.List(u8))
@@ -508,7 +508,7 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push(&all, u8(order.system))
   for one in stack([
     order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers, order.runs_here,
-    order.workloads, order.tells, order.lines, order.checks_trials
+    order.workloads, order.tells, order.lines, order.checks_trials, h.prices
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -620,7 +620,14 @@ positional fn made(h: &Making, order: Order) -> bool {
   roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
   // The page calls what a module exports too.
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-  let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
+  let how = Polishing.Order(
+    roots = asked_for,
+    apart = h.own.reach.apart.used(),
+    writes_over = true,
+    crew = order.crew,
+    prices = h.prices,
+    tells_prices = h.tells_prices,
+  )
   let before = census(&h.steps)
   if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks

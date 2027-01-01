@@ -355,6 +355,8 @@ export positional fn measure(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  h.prices = not CommandLines.given(&typed, CommandLine.opt_no_prices)
+  h.tells_prices = CommandLines.given(&typed, CommandLine.opt_decisions)
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let code = timed_all(&w, &m, &h, asks.used(), is_named, against, plain_time)
   Making.close(&h)
@@ -648,6 +650,8 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     Shell.say(h.program.messages.used())
     return false
   }
+  // Keep the decisions off the stream that carries a table or JSON, and outside the timed loop.
+  if h.tells_prices { Shell.warn(if h.decisions == "" then "No calls tried by price.\n" else h.decisions) }
   // The counts of the one block go into the code that is timed and priced.
   var is_modelled_row = false
   if length(rows) == 1 and is_modelled(amd(), w.is_upper) {

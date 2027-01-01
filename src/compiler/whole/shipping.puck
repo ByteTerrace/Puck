@@ -58,6 +58,8 @@ positional fn link_of(m: &Shell.Shell, typed: &CommandLines.Parsed, is_wide: boo
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   h.program.lines_known = LineBooks.of(&m)
+  h.prices = not CommandLines.given(&typed, CommandLine.opt_no_prices)
+  h.tells_prices = CommandLines.given(&typed, CommandLine.opt_decisions)
   let n = stack(Narrowing.Narrowed)
   let code = linked(&m, &h, &n, &typed, is_wide)
   Narrowing.close(&m, &n)
@@ -143,6 +145,7 @@ positional fn linked(
     return m.cache_judged(wrong)
   }
   Shell.warn(h.warned)
+  if h.tells_prices { Shell.say(if h.decisions == "" then "No calls tried by price.\n" else h.decisions) }
   if asked.reveals {
     // Each call that makes a secret public, so that whoever answers for the program can read them all.
     let all = Making.reveals(&h)
