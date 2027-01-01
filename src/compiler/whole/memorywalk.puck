@@ -63,7 +63,10 @@ export struct Content { version: u32 slot: u32 }
 
 // The place [place] can show [version], which is over then if [over] says so. With a [choice] that is so only on the
 // ways where the truth value of that number came out as [value].
-export struct Fact { place: u32 version: u32 over: bool = false choice: u32 = 0 value: bool = false }
+export struct Fact {
+  place: u32 version: u32 over: bool = false choice: u32 = 0 value: bool = false
+  way: u32 = 0  /// In what a function says, on which of its ways out this holds.
+}
 
 struct Standing { holder: u32 opening: u32 }
 
@@ -85,6 +88,7 @@ export struct Event {
   choice: u32 = 0
   value: bool = false
   at: u32 = 0  /// The step at which it happens.
+  way: u32 = 0  /// In what a function says, on which of its ways out it happened.
 }
 
 // The version [version], which was handed in, is used behind the event [event].
@@ -111,6 +115,10 @@ export struct Said {
   events: [Event] = []
   needs: [Need] = []
   uses: [u32] = []
+  /// How many ways out it has, each with what holds there by itself, and for each whether what it gives is known
+  /// there to hold (1) or not to hold (2), or to be there or not for what may be none.
+  ways: u32 = 0
+  truths: [u8] = []
 }
 
 /// The verdict of a function, and what it says.
@@ -179,8 +187,9 @@ struct Walk {
   ins: &[State]
   has: &[bool]
   dirty: &[bool]
-  out: State
-  has_out: bool
+  outs: &[State]
+  outed: &[bool]
+  truths: &[u8]
   under: u32
   under_value: bool
   verdict: Verdict
@@ -1143,6 +1152,14 @@ positional fn assume(w: &Walk, v: u32, holds: bool) -> bool {
   let value = holds != by.turned
   let choice = by.choice
   let _ = w.now.facts.remove_where(predicate = (it) { it.choice == choice and it.value != value })
+  // What happened only where it came out the other way did not happen on these ways.
+  let kept = stack(Lists.List(u32))
+  for e in w.now.ended.used() {
+    let one = w.events.get(e) else Event()
+    if one.choice != choice or one.value == value { w.room.push(&kept, e) }
+  }
+  w.now.ended.clear()
+  w.room.push_all(&w.now.ended, kept.used())
   if w.now.path == 0 and w.body.value(v).is == .param {
     w.now.path = choice
     w.now.path_value = value
@@ -1300,12 +1317,43 @@ positional fn told(w: &Walk, at: u32, choice: u32, value: bool) -> Told {
 }
 
 // Does at the call [at] what the called function says.
+// Does at the call [at] what the called function says: on each of its ways out by itself, and then what holds is
+// what holds behind any of them.
 positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32?) {
   let step = w.body.step(at)
   if length(said.versions) >= most_sites / 2 {
     w.fail(at, "refuse", "simplify the called function", none)
     return
   }
+  if said.ways <= 1 {
+    apply_way(&t, &w, at, said, answered, 0)
+    return
+  }
+  let saved = stack(State)
+  copy_state(&w, &w.now, &saved)
+  let all = stack(State)
+  for way in 0..said.ways {
+    copy_state(&w, &saved, &w.now)
+    apply_way(&t, &w, at, said, answered, way)
+    // What holds behind a way out that gives a known answer holds where the call gives that answer.
+    let truth = said.truths[way] else 0
+    if truth != 0 and step.count != 0 {
+      let choice = sat(w.place(step.value, 0) + 1)
+      for k in 0..w.now.facts.count {
+        var f = w.now.facts.get(k) else { break }
+        if f.choice != 0 { continue }
+        f.choice = choice
+        f.value = truth == 1
+        let _ = w.now.facts.set(index = k, item = f)
+      }
+    }
+    if way == 0 { copy_state(&w, &w.now, &all) } else { let _ = w.meet(&all) }
+  }
+  copy_state(&w, &all, &w.now)
+}
+
+positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32?, way: u32) {
+  let step = w.body.step(at)
   w.age(w.site(at, 0), w.site(at, most_sites))
   bind(&t, &w, at, said, answered)
   let before = stack(Lists.List(Fact))
@@ -1366,10 +1414,20 @@ positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u3
       }
     }
   }
-  // What it ends is ended here, and what it uses behind that must not be among it.
+  // What it ends is ended here, and what it uses behind that must not be among it. The holders come first. Of a
+  // block that it frees the function says itself where that is still shown, so what holds before the frees is what
+  // its slots are read from.
+  let after = stack(Lists.List(Fact))
+  let mid = stack(State)
+  for pass in 0..2 {
+  if pass == 1 {
+    bind(&t, &w, at, said, answered)
+    w.room.push_all(&after, w.tied.used())
+    copy_state(&w, &w.now, &mid)
+  }
   for i in 0..length(said.events) {
     let one = said.events[i]
-    if one.does == .leaves { continue }
+    if one.does == .leaves or one.way != way or (one.does == .frees) != (pass == 1) { continue }
     let how = w.told(at, one.choice, one.value)
     if how.skip { continue }
     w.under = how.choice
@@ -1450,20 +1508,20 @@ positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u3
     }
     w.under = 0
   }
+  }
   // What lies in the slots of what it was handed, and what its result shows.
-  bind(&t, &w, at, said, answered)
-  let after = stack(Lists.List(Fact))
-  w.room.push_all(&after, w.tied.used())
   var from_fact: u32 = 0
   for _ in 0..length(said.facts) {
     let first = said.facts[from_fact] else { break }
     var upto_fact = from_fact
     for k in from_fact..u32(length(said.facts)) {
-      if (said.facts[k] else first).place != first.place { break }
+      let next = said.facts[k] else first
+      if next.place != first.place or next.way != first.way { break }
       upto_fact = sat(k + 1)
     }
     let group = said.facts[from_fact..upto_fact] else { break }
     from_fact = upto_fact
+    if first.way != way { continue }
     let targets = stack(Lists.List(u32))
     var sure = true
     var own = Content(version = nowhere, slot = 0)
@@ -1505,7 +1563,8 @@ positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u3
     }
     for q in targets.used() {
       let had = stack(Lists.List(Fact))
-      w.read(q, &had)
+      if not any(for x in mid.facts.used() where x.place == q) { w.begin_with(&mid, q) }
+      for x in mid.facts.used() { if x.place == q { w.room.push(&had, x) } }
       let new = stack(Lists.List(Fact))
       for f in group {
         let how = w.told(at, f.choice, f.value)
@@ -1535,6 +1594,43 @@ positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u3
       w.put(q, new.used(), sure)
     }
   }
+}
+
+// Whether the block that the step [at] resizes gets no shorter: what is asked is known to be at least what it had,
+// by the tests that lead there. A test whose other way never comes here counts too.
+positional fn grows(t: &Types.Table, w: &Walk, at: u32, asked: u32, had: u32) -> bool {
+  let facts = stack(Lists.List(Nosmaller.Known))
+  for k in 0..length(w.body.regions) {
+    let region = w.body.regions[k] else { continue }
+    let test = w.body.step(region.owner)
+    if test.op != .branch or region.owner >= at { continue }
+    let fact = Nosmaller.said(&w.body, w.body.read(test, 0), k == test.region) else { continue }
+    if at < region.first or at >= region.end {
+      let parent = w.body.regions[region.parent] else { continue }
+      if at >= parent.end or at < parent.first { continue }
+      let yes = w.body.regions[test.region] else { continue }
+      let other = w.body.regions[if k == test.region then yes.beside else test.region] else { continue }
+      var comes = false
+      for i in other.first..other.end {
+        let one = w.body.step(i)
+        if one.op == .leave and one.to == region.owner { comes = true }
+      }
+      if comes { continue }
+    }
+    w.room.push(&facts, fact)
+  }
+  let of = stack(Nosmaller.Asked(body = w.body, known = facts.used()))
+  return Nosmaller.at_least(&t, &of, asked, had)
+}
+
+// Whether the source at the place [v] keeps the old place of a block that moves as it grows: an arena does.
+positional fn keeps_old(t: &Types.Table, w: &Walk, v: u32) -> bool {
+  let source = w.body.maker(v)
+  if source.op != .member { return false }
+  let owner = w.body.value(w.body.read(source, 0)).type
+  let type = t.row(Givers.within(&t, owner)).is
+  if let known = Meanings.kind(t.run(type.home), t.run(type.name)) { if known.before == .kept { return true } }
+  return Givers.says(&t, owner, sat(source.number + 1)) == .keeps
 }
 
 // The call [at] returns: room of the frame of the called function is gone, and nothing that stays may show it.
@@ -1741,11 +1837,14 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       if step.operands.count > 3 {
         let prior = stack(Lists.List(Fact))
         show(&t, &w, w.body.read(step, 2), 0, &prior)
+        // A block that grows in a holder that keeps old places can still be read where it was.
+        let stays = keeps_old(&t, &w, first) and grows(&t, &w, at, second, w.body.read(step, 3))
         w.under = given
         w.under_value = true
         for f in prior.used() {
           if f.version == 0 { continue }
           touch(&t, &w, at, f)
+          if stays { continue }
           let _ = w.free(f.version)
         }
         w.under = 0
@@ -1822,7 +1921,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
           if w.assume(first, false) {
             let tried = w.body.regions[w.body.step(step.to).region] else { return none }
             let failed = w.body.regions[tried.beside] else { return none }
-            let values = w.body.reads(step)[step.extra..step.operands.count] else []
+            let values = w.body.reads(step)[step.extra..sat(step.extra + failed.params.count)] else []
             go(&t, &w, failed.first, failed.params.at, values)
           }
           copy_state(&w, &saved, &w.now)
@@ -1831,7 +1930,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       } else if step.to != nowhere {
         let tried = w.body.regions[w.body.step(step.to).region] else { return none }
         let failed = w.body.regions[tried.beside] else { return none }
-        let values = w.body.reads(step)[step.extra..step.operands.count] else []
+        let values = w.body.reads(step)[step.extra..sat(step.extra + failed.params.count)] else []
         go(&t, &w, failed.first, failed.params.at, values)
       }
     }
@@ -1925,13 +2024,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       // What holds here holds where the result is what it is here.
       if tells {
         if told.known {
-          for k in 0..w.now.facts.count {
-            var f = w.now.facts.get(k) else { break }
-            if f.choice != 0 { continue }
-            f.choice = 1
-            f.value = told.holds
-            let _ = w.now.facts.set(index = k, item = f)
-          }
+          w.truths[at] = if told.holds then 1 else 2 else { return none }
         } else {
           for k in 0..w.now.facts.count {
             var f = w.now.facts.get(k) else { break }
@@ -1943,11 +2036,21 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         }
         w.now.path = 0
       }
-      if not w.has_out {
-        w.has_out = true
-        copy_state(&w, &w.now, &w.out)
+      if w.trace {
+        w.tell(["  leaves at ", w.room.decimal(at), "\n"])
+        for f in w.now.facts.used() {
+          w.tell([
+            "    place ", w.room.decimal(f.place), " shows ", w.room.decimal(f.version), if f.over then " over" else "",
+            " choice ", w.room.decimal(f.choice), if f.value then " true\n" else " false\n"
+          ])
+        }
+      }
+      let out = &w.outs[at] else { return none }
+      if not (w.outed[at] else true) {
+        w.outed[at] = true else { return none }
+        copy_state(&w, &w.now, &out)
       } else {
-        let _ = w.meet(&w.out)
+        let _ = w.meet(&out)
       }
       return none
     }
@@ -2074,7 +2177,7 @@ positional fn dump_said(w: &Walk, said: Said) {
   }
   for f in said.facts {
     w.tell([
-      "  fact ", if f.place >= first_inside then "slot " else "result ",
+      "  way ", w.room.decimal(f.way), " fact ", if f.place >= first_inside then "slot " else "result ",
       w.room.decimal(if f.place >= first_inside then sat(f.place - first_inside) else sat(f.place - result_at)), " shows ",
       w.room.decimal(f.version), if f.over then " over" else "", " choice ", w.room.decimal(f.choice),
       if f.value then " true\n" else " false\n"
@@ -2106,6 +2209,9 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   w.ins = w.room.zeros(count)
   w.has = w.room.zeros(count)
   w.dirty = w.room.zeros(count)
+  w.outs = w.room.zeros(count)
+  w.outed = w.room.zeros(count)
+  w.truths = w.room.zeros(count)
   if w.room.short { return Said() }
   var places: u32 = 1
   for i in 0..length(w.body.values) {
@@ -2180,11 +2286,64 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     }
   }
   // What it says: what holds where it returns, of what was handed in and of what it gives.
+  // Each return is a way out with what holds there. Where there are many, those that give the same are one.
+  var exits: u32 = 0
+  for k in 0..count { if (w.outed[k] else false) { exits += 1 } }
+  if exits > 6 and count >= 3 {
+    let classed: &[State] = w.room.zeros(3)
+    let has: &[bool] = w.room.zeros(3)
+    for k in 0..count {
+      if not (w.outed[k] else false) { continue }
+      let out = &w.outs[k] else { continue }
+      let truth = w.truths[k] else 0
+      let into = &classed[truth] else { continue }
+      copy_state(&w, &out, &w.now)
+      if (has[truth] else true) { let _ = w.meet(&into) } else { copy_state(&w, &w.now, &into) }
+      has[truth] = true else { continue }
+      w.outed[k] = false else { continue }
+    }
+    for c in 0..3 {
+      if not (has[c] else false) { continue }
+      let from = &classed[c] else { continue }
+      let to = &w.outs[c] else { continue }
+      copy_state(&w, &from, &to)
+      w.outed[c] = true else { continue }
+      w.truths[c] = u8(c) else { continue }
+    }
+    exits = 3
+  }
+  let everything = stack(Lists.List(Fact))
+  let happenings = stack(Lists.List(Event))
+  let origin = stack(Lists.List(u32))
+  let truths = stack(Lists.List(u8))
+  for k in 0..count {
+    if not (w.outed[k] else false) { continue }
+    let out = &w.outs[k] else { continue }
+    let truth = w.truths[k] else 0
+    let way = truths.count
+    w.room.push(&truths, truth)
+    for one in out.facts.used() {
+      var held = one
+      held.way = way
+      if not any(for x in everything.used() where x == held) { w.room.push(&everything, held) }
+    }
+    for e in out.ended.used() {
+      var one = w.events.get(e) else { continue }
+      one.way = if one.does == .leaves then 0 else way
+      var known = false
+      for j in 0..happenings.count {
+        if (happenings.get(j) else Event()) == one and (origin.get(j) else nowhere) == e { known = true }
+      }
+      if known { continue }
+      w.room.push(&happenings, one)
+      w.room.push(&origin, e)
+    }
+  }
   // A caller can get to what was handed in, to what the result and the blocks are handed, and to what those show.
   let reached: &[bool] = w.room.zeros(w.versions.count)
   for _ in 0..w.versions.count {
     var grew = false
-    for one in w.out.facts.used() {
+    for one in everything.used() {
       if one.place < handed_at { continue }
       if one.place >= first_inside {
         let lies = w.contents.get(one.place - first_inside) else { continue }
@@ -2199,14 +2358,14 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if not grew { break }
   }
   let facts = stack(Lists.List(Fact))
-  for one in w.out.facts.used() {
+  for one in everything.used() {
     if one.place < handed_at { continue }
     var fact = one
     if fact.place >= first_inside {
       let lies = w.contents.get(fact.place - first_inside) else { continue }
       if w.is(lies.version).sort == .frame { continue }
       if not w.came_in(lies.version) and not (reached[lies.version] else false) { continue }
-      let alone = count(for x in w.out.facts.used() where x.place == fact.place) == 1
+      let alone = count(for x in everything.used() where x.place == fact.place and x.way == fact.way) == 1
       let same = w.is(fact.version)
       if alone and fact.choice == 0 and not fact.over and same.sort == .lay and same.a == lies.version and same.b == lies.slot {
         continue
@@ -2217,7 +2376,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if not any(for x in facts.used() where x == fact) { w.room.push(&facts, fact) }
   }
   // A block that a holder handed in gave, put into a slot of the struct that the holder lies in, is a relation.
-  for one in w.out.facts.used() {
+  for one in everything.used() {
     if one.place < first_inside { continue }
     let lies = w.contents.get(one.place - first_inside) else { continue }
     let block = w.is(w.whole_of(one.version))
@@ -2232,17 +2391,17 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if not any(for r in w.relations.used() where r == made) { w.room.push(&w.relations, made) }
   }
   let events = stack(Lists.List(Event))
-  let to_event: &[u32] = w.room.zeros(w.events.count)
-  for k in 0..w.events.count {
-    var e = w.events.get(k) else { break }
-    to_event[k] = nowhere else { break }
+  let of_event = stack(Lists.List(u32))
+  for k in 0..happenings.count {
+    var e = happenings.get(k) else { break }
     if e.does != .leaves and e.does != .frees {
       let home = w.contents.get(i64(sat(e.holder - first_inside))) else { continue }
       if not w.came_in(home.version) { continue }
     }
     e.choice = w.said_choice(e.choice, operands)
     if e.choice == 0 { e.value = false }
-    to_event[k] = w.room.put(&events, e) else { break }
+    w.room.push(&events, e)
+    w.room.push(&of_event, origin.get(k) else nowhere)
   }
   // Only what these speak of is said: the versions, with what they are a part of or lay in, their openings and slots.
   let keep: &[bool] = w.room.zeros(w.versions.count)
@@ -2259,7 +2418,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if one.mark != nowhere { keep[one.mark] = true else { continue } }
   }
   for one in w.needs.used() {
-    if (to_event[one.event] else nowhere) != nowhere { keep[one.version] = true else { continue } }
+    if any(for e in of_event.used() where e == one.event) { keep[one.version] = true else { continue } }
   }
   for one in w.uses.used() { keep[one] = true else { continue } }
   for _ in 0..16 {
@@ -2342,11 +2501,14 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     let _ = events.set(index = k, item = one)
   }
   let sorted = facts.used()
-  w.room.sort(items = &sorted, less = (a, b) { a.place < b.place })
+  w.room.sort(items = &sorted, less = (a, b) { a.way < b.way or (a.way == b.way and a.place < b.place) })
   let needs = stack(Lists.List(Need))
   for one in w.needs.used() {
-    let event = to_event[one.event] else nowhere
-    if event != nowhere { w.room.push(&needs, Need(version = to_version[one.version] else 0, event = event)) }
+    for k in 0..of_event.count {
+      if (of_event.get(k) else nowhere) == one.event {
+        w.room.push(&needs, Need(version = to_version[one.version] else 0, event = k))
+      }
+    }
   }
   let uses = stack(Lists.List(u32))
   for one in w.uses.used() { w.room.push(&uses, to_version[one] else 0) }
@@ -2358,11 +2520,13 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     events = room.copy(events.used()),
     needs = room.copy(needs.used()),
     uses = room.copy(uses.used()),
+    ways = truths.count,
+    truths = room.copy(truths.used()),
   )
 }
 
 positional fn same_said(a: Said, b: Said) -> bool {
-  if length(a.facts) != length(b.facts) or length(a.events) != length(b.events) or length(a.needs) != length(b.needs)
+  if a.ways != b.ways or length(a.facts) != length(b.facts) or length(a.events) != length(b.events) or length(a.needs) != length(b.needs)
       or length(a.uses) != length(b.uses)
       or length(a.versions) != length(b.versions) {
     return false
@@ -2417,7 +2581,7 @@ export positional fn solve(
         if not Core.show(&m.core, f.code, &w.body) { ok = false break }
         w.room.push_all(&w.relations, relations.used())
         w.tell(["walk ", t.run(m.name), ".", t.run(f.name), " steps ", w.room.decimal(length(w.body.steps)), "\n"])
-        w.trace = sweep == 0 and turn == 0 and ((t.run(m.name)[0..5] else "") == "Probe" or t.run(m.name) == "Sorts")
+        w.trace = sweep == 0 and turn == 0 and ((t.run(m.name)[0..5] else "") == "Probe" or (t.run(m.name) == "Growable" and (t.run(f.name) == "push" or t.run(f.name) == "reserve" or t.run(f.name) == "push_grown")))
         if w.trace {
           w.tell(["core ", t.run(m.name), ".", t.run(f.name), "\n"])
           dump(&t, &w)
