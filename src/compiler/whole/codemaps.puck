@@ -255,7 +255,8 @@ export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, pla
     p.write("\n            Offset  Instruction\n")
     return instructions(&p, map, &s, placed, [], [], 0, false, none)
   }
-  p.write("Lat and uops are per instruction. Line counts cycles through this row from the start of the source line.\n")
+  p.write("Lat is the latency in cycles. Each instruction also shows its uops.\n")
+  p.write("Line counts cycles through this row from the start of the source line.\n")
   p.write("One straight run, without callees, repeated turns or jump prediction. A jump starts a new run.\n")
   p.write("\n  Lat  uops    Line    Offset  Instruction\n")
   return instructions(&p, map, &s, placed, [], [], 0, false, upper)

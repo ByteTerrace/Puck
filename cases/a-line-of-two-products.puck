@@ -1,3 +1,4 @@
+// puckc ask ByLine.chain --code lacks "and "
 // puckc ask ByLine.chain --code prints "Lat  uops    Line    Offset  Instruction"
 // puckc ask ByLine.chain --code prints "3     1       6{..}  imul "
 // puckc ask ByLine.chain --code --isa upper prints "3     1       6{..}  imul "
