@@ -8,8 +8,10 @@
 raw module WebCard implements Cards
 import FramePrograms
 import Integers
+import Plans
 import PresentBuffers
 import Refusals
+import Scenes
 import Texts
 
 // Functions of the page, whose addresses [open] asks for.
@@ -32,7 +34,7 @@ foreign c {
 struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr release: ptr }
 
 // A program that the page has.
-struct Prepared { program: ptr passes: u32 depth: bool fields: u32 schema: [u8; 32] }
+struct Prepared { program: ptr passes: u32 depth: bool fields: u32 kept: u32 fresh: bool schema: [u8; 32] }
 
 // What the display says of the next frame.
 struct Wanted { now: u64 width: u32 height: u32 }
@@ -141,6 +143,7 @@ export fn make(
   program: ptr,
   count: u64,
   fields: u32,
+  kept: u32,
   schema: [u8; 32],
   digest: [u8; 32],
 ) -> bool {
@@ -148,6 +151,8 @@ export fn make(
   let p = &b.programs[which & 1]
   p.program = null
   p.fields = fields
+  p.kept = kept
+  p.fresh = false
   p.schema = schema
   if program != null
       and p.take(host, b.page, which, program, count)
@@ -162,17 +167,31 @@ export fn make(
   return false
 }
 
+export fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  Plans.upload(state = state, fixed = fixed, to = shown_at(&b), fields = p.fields)
+  p.fresh = true
+}
+
 // Has the page make the pipelines of the program at [program].
 positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
   let needs = stack(FramePrograms.Needs)
-  let fault = FramePrograms.check(program = program, length = count, target = .web, fields = p.fields, to = &needs)
-  if fault != .none or p.fields > most_shown / 2 - 64 { return false }
+  let fault = Scenes.check(
+    program = program,
+    count = count,
+    kept = p.kept,
+    target = .web,
+    fields = p.fields,
+    to = &needs,
+  )
+  if fault != .none or PresentBuffers.half_bytes(count = p.fields) * 2 + p.kept > most_shown { return false }
   p.passes = FramePrograms.Program(program).passes
   p.depth = needs.depth
   begin_program(
     at = page.program,
     which = which,
-    shown = PresentBuffers.half_bytes(count = p.fields) + p.fields,
+    shown = PresentBuffers.half_bytes(count = p.fields) * 2 + p.kept,
     work = u64(needs.words) * 4,
   )
   for i in 0..p.passes {
@@ -246,15 +265,20 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
       if is_kernel { wrap(work += pass.vertices * pass.instances) }
       if is_kernel != kernels or (shows and not is_whole) { continue }
       let to = &b.commands[count] else { break }
-      let now: u32 = if shows then wrap((half + pass.shown) / 4) else 0
+      let offsets = Scenes.words(
+        shown = pass.shown,
+        now = half,
+        half = if copy.previous then half else 0,
+        fixed = 2 * half,
+      )
       to.pipeline = i
       to.count = if is_kernel then Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size)
           else pass.vertices
       to.instances = pass.instances
       to.is_kernel = if is_kernel then 1 else 0
       to.pushed = FramePrograms.Pushed(
-        now = now,
-        before = if not shows then 0 else if copy.previous then pass.shown / 4 else now,
+        now = offsets.x,
+        before = offsets.y,
         between = float32(alpha) / 65536.0,
         width = float32(b.wanted.width & 0xFFFFFF),
         height = float32(b.wanted.height & 0xFFFFFF),
@@ -269,10 +293,11 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
     count = count,
     zero = 0,
     shown = shown_at(&b),
-    bytes = if is_whole then half + p.fields else 0,
+    bytes = if p.fresh then 2 * half + p.kept else if is_whole then half + p.fields else 0,
     commands = address(b.commands),
     clear = FramePrograms.Program(p.program).clear,
   )
+  p.fresh = false
   return if is_whole then wrap(from + alpha) else 0
 }
 

@@ -326,7 +326,7 @@ export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.B
 }
 
 /// Writes the SHA-256 of the file [path] to [to], and returns how many bytes it has.
-export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64 {
+positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64 {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   let h = stack(Sha256.Hasher(u8))
   Sha256.begin(h = &h)

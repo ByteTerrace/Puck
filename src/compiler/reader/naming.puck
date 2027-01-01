@@ -1,6 +1,7 @@
 /// What is told where a name stands for nothing, or for something that its place cannot use: names, members, variants,
 /// functions and modules, each with the one that it is most like.
 module Naming
+import Builtins
 import Core
 import Draft
 import Lists
@@ -106,7 +107,7 @@ positional fn line_of(s: &Subjects.Subject, node: u32) -> u32 {
 }
 
 /// The name that everything in [node] hangs on: `a` in `a.b[2]`.
-export positional fn root_of(s: &Subjects.Subject, node: u32) -> u32 {
+positional fn root_of(s: &Subjects.Subject, node: u32) -> u32 {
   var at = node
   while s.kind(at) == .Select or s.kind(at) == .Element or s.kind(at) == .Part or s.kind(at) == .Unary bound nowhere {
     at = s.first(at)
@@ -148,7 +149,7 @@ positional fn near_type(s: &Subjects.Subject, word: [u8]) -> [u8] {
 }
 
 /// The module that [word] is most like, but for this one.
-export positional fn near_module(s: &Subjects.Subject, word: [u8]) -> [u8] {
+positional fn near_module(s: &Subjects.Subject, word: [u8]) -> [u8] {
   let best = stack(Spellings.Closest(word = word))
   for one in s.others { if one.name != s.m.name and one.name != 0 { best.offer(s.text(one.name)) } }
   return best.name
@@ -165,7 +166,7 @@ export positional fn near_shown(s: &Subjects.Subject, m: &Modules.Module, means:
 }
 
 /// The member of the struct [type], or the variant, that [word] is most like.
-export positional fn near_part(s: &Subjects.Subject, type: u32, word: [u8]) -> [u8] {
+positional fn near_part(s: &Subjects.Subject, type: u32, word: [u8]) -> [u8] {
   let best = stack(Spellings.Closest(word = word))
   for one in s.parts(type) { if not is_hidden(s.text(one.name)) { best.offer(s.text(one.name)) } }
   return best.name
@@ -175,7 +176,7 @@ export positional fn near_part(s: &Subjects.Subject, type: u32, word: [u8]) -> [
 positional fn is_hidden(name: [u8]) -> bool { return length(name) == 0 or name[0] == '\'' }
 
 /// The members of the struct [type] as a message lists them, up to 16.
-export positional fn members_of(s: &Subjects.Subject, type: u32) -> [u8] {
+positional fn members_of(s: &Subjects.Subject, type: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   var written: u32 = 0
   for one in s.parts(type) {
@@ -201,7 +202,7 @@ export positional fn interface_of(s: &Subjects.Subject, name: [u8]) -> [u8] {
 }
 
 /// The name of the enum of this module, if it is the only one, that has a variant [name].
-export positional fn enum_with(s: &Subjects.Subject, name: [u8]) -> u32 {
+positional fn enum_with(s: &Subjects.Subject, name: [u8]) -> u32 {
   let run = s.run(name)
   var found: u32 = 0
   for one in s.m.declared.used() {
@@ -486,8 +487,24 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
     )
     return
   }
-  let own = state_param(&c)
   let parent = c.s.tree.parent(node)
+  var at = parent
+  while at != 0 and at != nowhere and c.s.kind(at) != .Block bound nowhere {
+    let call = c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name
+    let name = if call then c.s.meaning(c.s.name(at, 0)) else Modules.Meaning()
+    if name.means == .built_in and Builtins.row(name.at).does == .snapshot {
+      c.s.tell(
+        .N009,
+        node,
+        "Only a shader stage can read a snapshot of `{a}`\nhelp: Pass a block from each stage. For a field `inks: [u32; 16]`, take `m: fn(at: u32) -> u32`, call `m(at = n)` and pass `(at) { latest(inks[min(at, 15)]) }`.",
+        text,
+        "",
+      )
+      return
+    }
+    at = c.s.tree.parent(at)
+  }
+  let own = state_param(&c)
   if c.s.kind(parent) == .Assign and c.s.first(parent) == node {
     unassignable_field(&c.s, node, text, own)
     return
@@ -745,13 +762,37 @@ positional fn local_type(c: &Writing.Writer, node: u32) -> u32 {
   return (c.draft.locals.get(c.draft.find(c.s.name(node, 0))) else Draft.Local()).type
 }
 
-/// Tells that `&` in [around] stands before the place [node], which is only read.
-export positional fn cannot_borrow(s: &Subjects.Subject, node: u32, around: u32) {
-  s.tell(
+// Whether the place [at] is a constant table, or lies in one.
+positional fn is_of_constant(c: &Writing.Writer, at: u32) -> bool {
+  let d = &c.draft
+  var step = d.maker(at)
+  while step.op == .element or step.op == .member or step.op == .holding or step.op == .whole bound nowhere {
+    step = d.maker(d.reads(step)[0] else nowhere)
+  }
+  return step.op == .table
+}
+
+/// Tells that `&` in [around] stands before the place [node], which [found] is and which is only read.
+export positional fn cannot_borrow(c: &Writing.Writer, found: Writing.Found, node: u32, around: u32) {
+  // A constant has no writable view to ask for.
+  if is_of_constant(&c, found.value) {
+    let is_array = c.s.row(found.type).is.form == .array
+    c.s.tell(
+      .N011,
+      around,
+      if is_array
+          then "A constant is only read, so `&` gives no view of `{a}`\nhelp: Take its view without `&`, as in `{a}[0..]`.\nplaceholder: {a}[0..]"
+          else "A constant is only read, so `&` gives no reference to `{a}`\nhelp: Read it without `&`.\nplaceholder: {a}",
+      c.s.tree.text_of(node),
+      "",
+    )
+    return
+  }
+  c.s.tell(
     .N011,
     around,
     "This view gives read-only access to `{a}`\nhelp: Use a writable view (`&[T]`).\nplaceholder: {a}",
-    s.tree.text_of(node),
+    c.s.tree.text_of(node),
     "",
   )
 }
@@ -803,7 +844,7 @@ positional fn member_help(s: &Subjects.Subject, token: u32, node: u32, type: u32
 }
 
 /// The first member of the struct [type] that a source can name.
-export positional fn first_member(s: &Subjects.Subject, type: u32) -> [u8] {
+positional fn first_member(s: &Subjects.Subject, type: u32) -> [u8] {
   for one in s.parts(type) { if not is_hidden(s.text(one.name)) { return s.text(one.name) } }
   return ""
 }

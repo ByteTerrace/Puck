@@ -48,7 +48,7 @@ export positional fn most_turns(k: &Proof.Knowledge, at: u32) -> u32? {
   return turns
 }
 
-export const from_moving: u32 = 1 << 31
+const from_moving: u32 = 1 << 31
 
 // How many trials there are at most, and from which one on a guess that does not hold is given up at once.
 export const most_trials: u32 = 12

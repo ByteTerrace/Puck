@@ -63,8 +63,11 @@ positional fn put_modules(
   let from = &d.held(program)[0] else { return }
   let parts = from.parts
   for k in 0..length(parts) {
-    let part = parts[k]
-    if not part.is_read or part.file == 0 or (path != "" and part.path != path) { continue }
+    let original = parts[k]
+    if path != "" and original.path != path { continue }
+    let answer = &d.reading_of(program, original.path)[0] else { continue }
+    let part = answer.parts[k] else { continue }
+    if part.path != original.path or part.name != original.name or not part.is_read or part.file == 0 { continue }
     let newest = d.newest(part.path)
     room.push(
       &to,
@@ -72,7 +75,7 @@ positional fn put_modules(
         program = program,
         part = part.name,
         path = part.path,
-        lines = Looks.names(&from.looks, sat(u32(k))),
+        lines = Looks.names(&answer.looks, sat(u32(k))),
         was = part.file,
         file = if newest == 0 then part.file else newest,
       ),

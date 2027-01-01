@@ -3,5 +3,9 @@ struct Visit { at: u32 = 0 }
 struct Day { last: Visit }
 state { day: Day }
 fn mark(visit: &Visit) { visit.at = 1 }
-// says T026 placeholder
 tick { day.last.mark() }
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.day.last.at == 1
+}

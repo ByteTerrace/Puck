@@ -1,0 +1,20 @@
+module Rows
+
+struct Row { a: u32 b: u32 c: u32 d: u32 }
+
+positional struct Pair { left: u32 right: u32 }
+
+fn one() -> u32 {
+  let row = Row(c = 1)  // says T021 placeholder "`Row` needs initial values for `a`, `b` and `d`"
+  return row.c
+}
+
+fn two() -> u32 {
+  let row = Row(b = 1, d = 2)  // says T021 placeholder "initial values for `a` and `c`"
+  return row.b
+}
+
+fn three() -> u32 {
+  let pair = Pair()  // says T021 placeholder "`Pair` needs initial values for `left` and `right`"
+  return pair.left
+}

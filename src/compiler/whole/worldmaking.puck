@@ -33,6 +33,7 @@ import BuildCaches
 import CodeMaps
 import CardTarget
 import Composing
+import Core
 import Crews
 import Depths
 import Edited
@@ -41,6 +42,7 @@ import Edges
 import Grains
 import Grammar
 import Inspecting
+import Integers
 import Interfaces
 import Linked
 import Lists
@@ -1503,19 +1505,110 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   return true
 }
 
+// A tick or script starts with the state itself. A question can start at an exported function taking &State.
+// Follow the places into each member, including indices and variants. Any other use of a place may hand it to
+// a writer, even when that writer is in another module. An escape of the whole state rules out every member.
+positional fn changes(w: &Maker, s: &Subjects.Subject, m: &Modules.Module) -> [bool] {
+  if m.is_raw or m.state == 0 { return [] }
+  let marked: &[bool] = w.room.zeros(length(s.parts(m.state)))
+  for script in m.scripts.used() {
+    // A script of a struct also gets the address of its enclosing element.
+    if script.of != 0 { return [] }
+    marked[script.field] = true else { return [] }
+  }
+  for f in m.functions.used() {
+    if f.marks & .imported != .none { continue }
+    let answer = f.role == .plain and f.marks & .exported != .none
+    if f.role != .tick and f.role != .script and not answer { continue }
+    if answer {
+      let param = f.params.view(m.params.used()) else { return [] }
+      let first = param[0] else { continue }
+      let type = s.row(first.type).is
+      if type.form != .reference or type.of != m.state { continue }
+    }
+    let b = stack(Core.Body)
+    if not Core.show(&m.core, f.code, &b) or length(b.regions) == 0 { return [] }
+    let member: &[u32?] = w.room.zeros(length(b.values))
+    if length(member) != length(b.values) { return [] }
+    for step in b.steps {
+      if step.op == .load or step.op == .note or step.op == .trust { continue }
+      let args = b.reads(step)
+      for k in 0..length(args) {
+        if k == 1 and (step.op == .copy or step.op == .move_elements) { continue }
+        let at = args[k]
+        let value = b.value(at)
+        if b.maker(at).op == .state or (answer and value.is == .param and value.of == 0) {
+          if step.op != .member { return [] }
+          member[step.value] = step.number else { return [] }
+        } else {
+          if at >= length(member) { return [] }
+          let n = member[at] else { continue }
+          if k == 0 and (step.op == .member or step.op == .element or step.op == .holding or step.op == .whole) {
+            member[step.value] = n else { return [] }
+          } else {
+            marked[n] = true else { return [] }
+          }
+        }
+      }
+    }
+  }
+  return marked
+}
+
 // What the passes of the module read, laid out once for all of them, as their shaders have it.
 positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
   let all: &[Composing.Shown] = w.room.zeros(s.m.shown.count)
+  var input_of = nowhere
+  var writes: [bool] = []
+  if length(all) != 0 { writes = changes(&w, &s, &s.m) }
   for k in 0..length(all) {
     let one = s.m.shown.get(k) else { break }
     let bytes = s.row(one.type).bytes
     // A plan counts the inputs without the numbers.
     var input = Blueprints.none
     if one.input != nowhere { if let of = s.m.inputs.get(one.input) { input = of.place } }
-    let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = u32(bytes))
+    if one.input != input_of {
+      input_of = one.input
+      writes = []
+      if let of = s.m.inputs.get(input_of) {
+        let home = s.module_named(s.type_home(of.type))
+        if home != nowhere {
+          if let owner = &s.home_of(home)[0] {
+            if owner.state == of.type { writes = changes(&w, &s, &owner) }
+          }
+        }
+      }
+    }
+    let own = Composing.Shown(
+      input = input,
+      member = one.member,
+      offset = one.offset,
+      bytes = u32(bytes),
+      fixed = not (writes[one.member] else true),
+    )
     all[k] = own
     sheet.shown_bytes = sat(one.offset + u32(bytes))
   }
+  let count = sum(for it in all { if it.fixed then 1u64 else 0 })
+  let moving = count < length(all)
+  // An owner can have many readers with different selections. Only their addresses need agree.
+  if count != 0 and (moving or (count > 1 and any(for it in all { it.input != Blueprints.none }))) {
+    let offsets = stack(Lists.List(u32))
+    var next: u64 = count * 4
+    for k in 0..length(all) {
+      if all[k].fixed {
+        w.room.push(&offsets, all[k].offset)
+        continue
+      }
+      let one = s.m.shown.get(k) else { break }
+      let at = Integers.align_up(x = next, to = u64(max(4, s.row(one.type).align))) else greatest(u64)
+      all[k].offset = clamp(at)
+      next = sat(at + all[k].bytes)
+    }
+    sheet.offsets = offsets.used()
+    sheet.shown_bytes = clamp(next)
+  }
+  if not moving { sheet.shown_bytes = 0 }
   sheet.shown = all
 }
 
@@ -1531,6 +1624,85 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let is_right = imaged(&w, &versions, k, order, &sheet)
   versions.close()
   return is_right
+}
+
+// Before the passes, Sampled.address adds the pushed word to a constant word offset or to (index bytes + offset) >> 2.
+// Each tagged field has a word naming its actual position. Only those loads need the indirection.
+// Refuse any other form, since leaving a tagged address would read beyond the buffer.
+positional fn relocate(w: &Maker, m: &Pir.Module, room: &Supplies.Supply, offsets: [u32]) -> bool {
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { return false }
+    if f.stage == .none { continue }
+    let b = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &b) { return false }
+    if not any(for step in b.steps { step.op == .shown }) { continue }
+    let c = stack(Edited.Code)
+    c.room.open(&w.kept.source)
+    c.read(&b)
+    let seen: &[bool] = c.room.zeros(c.steps.count)
+    for at in 0..c.steps.count {
+      if c.step(at).op != .shown { continue }
+      var add = c.maker(c.read_at(at, 0))
+      // The high word of a pair is one past the low one.
+      if c.step(c.maker(c.read_at(add, 0))).op == .add { add = c.maker(c.read_at(add, 0)) }
+      if c.step(add).op != .add { return false }
+      let done = seen[add] else { return false }
+      if done { continue }
+      seen[add] = true else { return false }
+      if not fixed_address(&c, offsets, add, at) { return false }
+    }
+    let made = stack(Edited.Written)
+    let rows = stack(Pir.begin(of = &m))
+    if c.is_short() or not c.write(0, &made) { return false }
+    Edited.put_into(&made, &m, &c, &room)
+    Pir.finish(of = &m, function = &rows)
+    let own = &m.functions.used()[k] else { return false }
+    Pir.take_code(function = &own, rows = rows)
+    if room.short { return false }
+  }
+  return true
+}
+
+positional fn fixed_address(c: &Edited.Code, offsets: [u32], add: u32, at: u32) -> bool {
+  let base = c.read_at(add, 0)
+  let pushed = c.step(c.maker(base))
+  if pushed.op != .push { return false }
+  let offset = c.read_at(add, 1)
+  var number = c.maker(offset)
+  var bit = Composing.once_bit / 4
+  if c.step(number).op == .shift_right {
+    let sum = c.maker(c.read_at(number, 0))
+    if c.step(sum).op != .add { return false }
+    number = c.maker(c.read_at(sum, 1))
+    bit = Composing.once_bit
+  }
+  let value = c.step(number)
+  if value.op != .constant { return false }
+  let bits = c.numbers.get(value.extra.at) else { return false }
+  if bits & u128(bit) == 0 { return true }
+  let bytes = (if bit == Composing.once_bit then wrap(u32(bits)) else wrap(u32(bits) * 4)) ^ Composing.once_bit
+  let through = Views.partition_point(items = offsets, before = (it) { it <= bytes })
+  if through == 0 { return false }
+  let index = through - 1
+  let field = offsets[index]
+  let type = Pir.single(kind = .u32)
+  var pointer = base
+  if index != 0 {
+    let nth = c.fresh(type, nowhere, "'slot", at)
+    let value_of = c.lanes_of(index, type)
+    let _ = c.add(Pir.Step(op = .constant, extra = value_of), [], [nth], add)
+    pointer = c.fresh(type, nowhere, "'pointer", at)
+    let _ = c.add(Pir.Step(op = .add, mode = .wrap), [base, nth], [pointer], add)
+  }
+  let word = c.fresh(type, nowhere, "'fixed", at)
+  let _ = c.add(Pir.Step(op = .shown), [pointer], [word], add)
+  let bias = c.fresh(type, nowhere, "'bias", at)
+  let delta = c.lanes_of((field | Composing.once_bit) / 4, type)
+  let _ = c.add(Pir.Step(op = .constant, extra = delta), [], [bias], add)
+  let relative = c.fresh(type, nowhere, "'relative", at)
+  let _ = c.add(Pir.Step(op = .subtract, mode = .wrap), [offset, bias], [relative], add)
+  c.set_reads(add, [word, relative])
+  return true
 }
 
 positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, sheet: &Composing.Sheet) -> bool {
@@ -1572,7 +1744,22 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   let stages = stages_of(&w, &v, &s, k)
   if length(stages) > 0 { asks_math(&w, &v) }
   if length(stages) > 0 and order.stages { asks_floats(&w, &v) }
+  let mixed = length(sheet.offsets) != 0
+  let original = s.m.shown
+  if mixed {
+    let fields = stack(Lists.List(Modules.Snapped))
+    for one in sheet.shown {
+      var row = s.m.shown.get(fields.count) else { return refuse(&w, sheet.name, no_memory) }
+      row.offset = if one.fixed then one.offset | Composing.once_bit else one.offset
+      w.room.push(&fields, row)
+    }
+    s.m.shown = fields
+  }
   v.make()
+  s.m.shown = original
+  if mixed and not relocate(&w, &v.o.m, &v.o.room, sheet.offsets) {
+    return refuse(&w, sheet.name, "cannot place the fixed fields of a pass")
+  }
   for one in v.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &v.o.m, symbol = one.symbol)

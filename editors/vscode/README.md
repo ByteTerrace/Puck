@@ -51,7 +51,9 @@ example {
 ## What it does
 
 - **Errors** appear while you type, with their note, their help and, where the compiler has one, a fix (`Ctrl+.`).
-  Errors that only a check of the whole program finds appear a moment after you stop typing. You do not have to save.
+  Syntax and name errors can appear first. While the status bar says **Puck checking program**, an unmarked text
+  still awaits the whole check, including its worlds. Hover over **Puck check incomplete** to see why a text could
+  not be judged. You do not have to save.
 - **Hover** shows how something is declared, its comment, and the range of a value at that place.
 - **Completion** and **signature help** list what you can write and the parameters of the call you are writing.
 - **Go to definition** and **find references** lead to where a name is declared and used. `Ctrl+T` finds a declaration

@@ -33,13 +33,13 @@ const digest_bytes: u64 = Sha256.digest_bytes
 
 /// The flag of an image of a module without the guards (`spec/image.md` §2). Those of a processor are in its row
 /// ([Binaries.Machine]).
-export const flag_raw: u32 = 1
+const flag_raw: u32 = 1
 
 /// The kinds of a slot (`spec/image.md` §2).
 export const of_function: u32 = 1
 export const of_cell: u32 = 2
 export const of_platform: u32 = 3
-export const of_split: u32 = 4
+const of_split: u32 = 4
 
 /// A function of another image that the code can call: its library, its name, the digest of its interface, and its
 /// number there.
@@ -97,7 +97,7 @@ export positional fn make(
 positional fn pages(bytes: u32) -> u32 { return Integers.align_up(x = bytes, to = page) else greatest(u32) }
 
 /// Writes the digest of [text] to a text of its own in [room].
-export positional fn digest(room: &Supplies.Supply, text: [u8]) -> [u8] {
+positional fn digest(room: &Supplies.Supply, text: [u8]) -> [u8] {
   let made: &[u8] = room.zeros(digest_bytes)
   if let out = &made[0..digest_bytes] { Sha256.hash(data = text, out = out) }
   return made

@@ -28,7 +28,7 @@ const nowhere: u32 = Core.nowhere
 /// The numbers of the first variants: a script that does not run, one that is started, and the first `wait`.
 export const idle: u32 = 0
 export const begins: u32 = 1
-export const first_wait: u32 = 2
+const first_wait: u32 = 2
 
 /// Where in the field of a script the tick lies at which it goes on, where it stands, and what it returned last.
 export const due: u32 = 0
@@ -36,7 +36,7 @@ export const stands: u32 = 1
 export const answer: u32 = 2
 
 /// How the name of the type of a script's field ends.
-export const suffix: [u8] = "'script"
+const suffix: [u8] = "'script"
 
 /// What the member with the answer is called.
 export const answer_name: [u8] = "answer"
@@ -192,7 +192,7 @@ positional fn counter(c: &Writing.Writer, node: u32) {
 }
 
 /// Whether the `for` [node] goes over what holds elements or members, and not over numbers.
-export positional fn goes_over(c: &Writing.Writer, node: u32) -> bool { return ends_of(&c, node).b == nowhere }
+positional fn goes_over(c: &Writing.Writer, node: u32) -> bool { return ends_of(&c, node).b == nowhere }
 
 /// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`,
 /// and the position in a loop over elements, whose name is that of the element, get a name of their own that no source
@@ -209,10 +209,10 @@ positional fn is_number(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// Where a loop begins to count, and where it ends.
-export positional struct Two { a: u32 b: u32 }
+positional struct Two { a: u32 b: u32 }
 
 /// The two nodes of the `for` [node], or [Core.nowhere] for one that goes over something else.
-export positional fn ends_of(c: &Writing.Writer, node: u32) -> Two {
+positional fn ends_of(c: &Writing.Writer, node: u32) -> Two {
   let first = c.s.first(node)
   let low = if Typing.is_type(c.s.kind(first)) then c.s.after(node, first) else first
   let high = c.s.after(node, low)
@@ -221,7 +221,7 @@ export positional fn ends_of(c: &Writing.Writer, node: u32) -> Two {
 }
 
 /// Whether the `for` [node] reaches the end that it says.
-export positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
+positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
   let ends = ends_of(&c, node)
   return ends.b != nowhere and c.s.tree.tokens.text(sat(c.s.tree.node(ends.b).first - 1)) == "..="
 }
@@ -278,7 +278,7 @@ export positional fn counts_seconds(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// What the time of the `wait` or `until` [node] counts, which stands behind it, or nothing if that says none.
-export positional fn unit(c: &Writing.Writer, node: u32) -> [u8] {
+positional fn unit(c: &Writing.Writer, node: u32) -> [u8] {
   let token = c.s.tree.node(c.s.first(node)).end
   let word = if token < c.s.tree.node(node).end then c.s.tree.tokens.text(token) else ""
   return if is_unit(word = word) then word else ""
@@ -509,7 +509,7 @@ positional fn holding(c: &Writing.Writer, name: u32, number: u32, parts: [Types.
 
 /// Whether a script can keep a value of [type] across a `wait`: what the state holds as a member of the struct that the
 /// script keeps there. A `T?` is kept where `T` is.
-export positional fn can_keep(c: &Writing.Writer, type: u32) -> bool {
+positional fn can_keep(c: &Writing.Writer, type: u32) -> bool {
   return c.s.row(type).traits & .kept == .kept
 }
 

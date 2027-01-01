@@ -68,13 +68,7 @@ example {
   unwritten(.too_long) != unwritten(.no_room)
 }
 
-/// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
-export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
-  if let refused = write_placed(&s, &to) { return refused.why }
-  return none
-}
-
-/// As [write], but says also the declaration that does not fit, which a check tells as a mistake of its own.
+/// Writes the interface of [s] to [to], giving the declaration and the reason where it does not fit.
 export positional fn write_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> Refused? {
   let f = stack(Face)
   f.it.module = s.text(s.m.name)
@@ -289,8 +283,8 @@ positional fn or_zeros(s: &Subjects.Subject, said: [u256], wanted: u32) -> [u256
 
 // ---- What the plan has by its place
 
-/// The numbers among the functions of the module of those that others call, in the order of [write], the `tick` first,
-/// and behind them those that answer ([Modules.answers]).
+/// The numbers of the functions that others call, in the order of [write_placed], the `tick` first, and behind them
+/// those that answer ([Modules.answers]).
 export positional fn exports(s: &Subjects.Subject) -> [u32] {
   let all = stack(Lists.List(u32))
   for k in 0..s.m.functions.count {

@@ -15,7 +15,7 @@ import Interners
 import Lists
 import Supplies
 
-export const nowhere: u32 = Grammar.nowhere
+const nowhere: u32 = Grammar.nowhere
 
 /// What a name is.
 export enum Role: u8 {

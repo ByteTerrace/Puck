@@ -136,7 +136,7 @@ positional fn proved(
 }
 
 /// Whether the function [at] is one whose body gets proved.
-export positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
+positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
   let f = c.s.m.functions.get(at) else { return false }
   return f.role != .test and f.marks & .imported == .none and f.state == .known
 }

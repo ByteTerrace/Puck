@@ -55,7 +55,7 @@ export positional fn parameters(s: &Leaves.Work) {
 }
 
 /// Writes zeros over the buffers that held a secret.
-export positional fn erase_buffers(s: &Leaves.Work) {
+positional fn erase_buffers(s: &Leaves.Work) {
   for k in 0..s.erased.count {
     let number = s.erased.get(k) else { break }
     let bytes = s.code.buffers.get(number) else { break }

@@ -185,7 +185,7 @@ positional fn count_homes(
 }
 
 /// The struct whose script [own] is, or 0 for one of the module.
-export positional fn struct_of(c: &Writing.Writer, own: Modules.Script) -> u32 {
+positional fn struct_of(c: &Writing.Writer, own: Modules.Script) -> u32 {
   let what = if own.of == 0 then Modules.Meaning() else c.s.declared(own.of)
   return if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
 }
@@ -305,7 +305,7 @@ positional fn members_of(
 // ---- What code does with one
 
 /// The number of the tick that is played, or of the last one in a test.
-export positional fn clock(c: &Writing.Writer) -> u32 {
+positional fn clock(c: &Writing.Writer) -> u32 {
   let d = &c.draft
   let long = c.s.plain(.u64)
   if not c.is_test { return d.pure(Core.Step(op = .clock, type = long), []) }
@@ -331,7 +331,7 @@ export positional fn is_running(c: &Writing.Writer, script: Writing.Found) -> u3
 }
 
 /// Whether the script at [script] is due in this tick.
-export positional fn is_due(c: &Writing.Writer, script: Writing.Found) -> u32 {
+positional fn is_due(c: &Writing.Writer, script: Writing.Found) -> u32 {
   let came = has_come(&c, Stirring.due(&c, script))
   return c.draft.pure(Core.Step(op = .bits_and, type = c.s.plain(.bool)), stack([came, is_running(&c, script)]))
 }
@@ -977,7 +977,7 @@ positional fn element_reached(c: &Writing.Writer, value: u32) -> u32 {
 }
 
 /// Tells that what [node] names cannot be kept at the `wait` [pause]: nothing says its type, or the type that it says
-/// is none that a script keeps ([Waiting.can_keep]).
+/// is none that a script keeps (`Waiting.can_keep`).
 export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
   let name = c.s.word(node, 1)
   let value = c.s.part(node, sat(c.s.count(node) - 1))

@@ -339,6 +339,9 @@ export positional fn hold(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache
 /// asked of a [Held] can be asked of it then, with the same numbers for the modules. [close] has to follow, before that
 /// of [of].
 ///
+/// With [Sourcing.Program.skims] set on the receiving program, only read for names. Leave tests and proofs for a later
+/// look. Such a reading cannot say that the file is right.
+///
 /// It reads the modules of this file and those that lead to it from its tests, and nothing else. So it says nothing of
 /// worlds and nodes, for which [is_right] is `false`, nor of the modules that name the file. A text without a mistake
 /// here can have one that only [hold] finds: what other modules learned of where views lie is taken as it was with the
@@ -366,11 +369,11 @@ export positional fn look(
   if lending == .no_memory { return ends(&to, .failed, "out of memory looking at a text\n") }
   let tree = &file_at(used)[0].tree
   let has_plan = any(for node in 0..u32(length(tree.nodes)) { tree.kind(node) == .World or tree.kind(node) == .Node })
-  to.room.push(&to.lent, Lent(path = to.room.copy(path), file = used, is_asked = true, has_plan = has_plan))
+  to.room.push(&to.lent, Lent(path = to.room.copy(path), file = used, is_asked = not p.skims, has_plan = has_plan))
   var own = crew
   own.watch = u64(address(watch))
   p.cache = cache
-  let is_read = Sourcing.read(&p, true, own, &by)
+  let is_read = Sourcing.read(&p, not p.skims, own, &by)
   if not is_read and not Crews.goes_on(own) { return ends(&to, .gave_way, "") }
   // Both are said of no place, so without this the text would look right.
   if p.goes_round or p.lacks_file { return ends(&to, .needs_whole, "") }
@@ -378,6 +381,19 @@ export positional fn look(
   take_messages(&to, path)
   to.unplaced = unplaced_of(&p)
   return settled(&to)
+}
+
+/// What the memory check of [path] left unjudged, to tell beside its messages in the editor.
+export positional fn unjudged(h: &Held, path: [u8], room: &Supplies.Supply) -> [u8] {
+  let p = &h.program
+  var count: u32 = 0
+  let names = stack(Lists.List(u8))
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    if one.path == path { count = sat(count + Sourcing.halves_of(&p, k, &room, &names)) }
+  }
+  if count == 0 { return "" }
+  return Sourcing.unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
 }
 
 // Takes what the program of [h] says of the file [path], or of all files for nothing.

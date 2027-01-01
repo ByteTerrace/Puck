@@ -34,7 +34,7 @@ import Words
 const nowhere: u32 = Grammar.nowhere
 
 /// What a digest begins with. Another way to make it gets another number.
-export const tag = "puck.source.v6\0"
+const tag = "puck.source.v6\0"
 
 /// A file that constants of a module name as [name], with what it has.
 export struct Neighbour { name: [u8] = "" text: [u8] = "" }

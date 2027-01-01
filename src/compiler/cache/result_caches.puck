@@ -39,7 +39,7 @@ import Views
 /// How many results a file has room for. The lines with `=>` of the library and the compiler take two thousand and all
 /// their modules five hundred for each compiler that proves, prices or tries them in another way, so this is enough for
 /// some ten of these and for as many worlds besides.
-export const most: u32 = 32768
+const most: u32 = 32768
 
 /// A result: its key, its words in [Cache.words], and what became of it here.
 export struct Entry {

@@ -75,7 +75,7 @@ export positional fn text_in(of: &Setup, m: &Shell.Shell, name: [u8]) -> [u8] {
 }
 
 /// Whether the landing before has to have the file [name] ([Landings.must_have]).
-export positional fn baseline_must_have(of: &Setup, m: &Shell.Shell, name: [u8]) -> bool {
+positional fn baseline_must_have(of: &Setup, m: &Shell.Shell, name: [u8]) -> bool {
   let landed = m.room.joined([of.baseline, "/landed"])
   // A folder with `by-land` says that all was kept there, without naming it.
   let is_whole = Shell.is_file(m.room.joined([of.baseline, "/by-land"]))

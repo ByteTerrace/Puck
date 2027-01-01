@@ -11,6 +11,7 @@ import Layouts
 import Migrations
 import Origins
 import PlanDigests
+import PresentBuffers
 import Processors
 import Readers
 import Refusals
@@ -36,6 +37,8 @@ export struct Plan {
   codes: &[Code] blocks: &[Block] steps: &[Step] seats: &[Seat] ports: &[Port] exports: &[Export]
   asks: &[Ask] answers: &[Answer] data: &[Data]
   shown: [u8]          /// copy descriptor list populating the presentation block
+  fixed: [u8]          /// The remaining descriptors, copied once when this scene first draws.
+  kept: u32             /// Their extent on the card, in whole words.
   frame: [u8]          /// 32-byte frame program digest, or empty when no pass exists
   deepest: u64         /// maximum proved stack depth across entry points in bytes (`spec/budget.md` §2)
   worlds: u32 retiring: u32
@@ -169,7 +172,7 @@ export struct Data {
 // What a module reads of data: a view as it lies in memory.
 struct Shown { at: ptr count: u64 }
 /// Offset of an ask's first record after the id of its world.
-export const record_at: u64 = 32
+const record_at: u64 = 32
 /// Offset in an ask's record of the number of the last question that got its answer. The number of the last question
 /// comes first. A question's number is the tick that asked it.
 export const answered_at: u64 = 8
@@ -184,9 +187,9 @@ export const place_at: u64 = 40
 /// Size of what every row begins with: the id, the number and the place.
 export const row_head: u64 = 44
 /// Offset in a row of a script of whether it runs for the question decided last.
-export const runs_at: u64 = 44
+const runs_at: u64 = 44
 /// Size of what a port begins with: the id of the world and the tick of the last sample.
-export const sample_head: u64 = 40
+const sample_head: u64 = 40
 // Where the record's tag stands if the record is aligned to 16 bytes.
 const wide_sample_head: u64 = 48
 
@@ -736,6 +739,9 @@ fn ordered(p: &Plan) -> Refusals.Why {
   return .none
 }
 
+/// In the plan's copy and pass destinations the top bit selects the words kept for all frames.
+export const once_bit: u32 = 1 << 31
+
 fn placed(p: &Plan) -> Refusals.Why {
   let first = &p.blocks[0] else { return .block }
   let world = first.bytes
@@ -745,14 +751,50 @@ fn placed(p: &Plan) -> Refusals.Why {
     if max(u64(seats[i].offset), seats[i].players + 8 * u64(seats[i].count())) > world { return .outside }
     if i > 0 and not Views.is_less(a = seats[i - 1].key, b = seats[i].key) { return .unsorted }
   }
+  p.fixed = ""
+  p.kept = 0
+  if p.present >= once_bit { return .outside }
   r.open(p.shown)
   var last: u32 = 0
+  var needs: u64 = 0
+  var end_of_copy: u64 = 0
   while length(r.rest) > 0 bound greatest(u32) {
     let to = load(u32, r.rest[4..]) else { break }
     if length(r.rest) != length(p.shown) and to <= last { return .unsorted }
-    if not inside(r = &r, source = p.arena, to = p.present) { return .outside }
+    if to & once_bit == 0 {
+      let from = r.word()
+      let place = r.word()
+      let count = r.word()
+      if place < end_of_copy { return .outside }
+      end_of_copy = u64(place) + (if count == 0 then 4 else count)
+      if end_of_copy > p.present { return .outside }
+      if count == 0 {
+        if from % 4 != 0 or place % 4 != 0 { return .outside }
+        needs = max(needs, u64(from) + 4)
+      } else if u64(from) + count > p.arena {
+        return .outside
+      }
+    } else {
+      if length(p.fixed) == 0 { p.fixed = r.rest }
+      let from = r.word()
+      let at = r.word() ^ once_bit
+      let count = r.word()
+      let end = u64(at) + max(4, count)
+      if count == 0 {
+        if from % 4 != 0 { return .outside }
+        needs = max(needs, u64(from) + 4)
+      } else if u64(from) + count > p.arena {
+        return .outside
+      }
+      if at < p.kept or at % 4 != 0 or end > once_bit - 4 {
+        return .outside
+      }
+      p.kept = clamp(Integers.align_down(x = end + 3, to = 4))
+    }
     last = to
   }
+  if needs > p.kept { return .outside }
+  if length(p.fixed) != 0 { p.shown = p.shown[0..sat(length(p.shown) - length(p.fixed))] else { return .outside } }
   let ports = p.ports
   for i in 0..length(ports) {
     // A record that is one number has no tag, so this much lies in the state in either form.
@@ -791,14 +833,6 @@ fn placed(p: &Plan) -> Refusals.Why {
   if max(places, askers) > listed_most { return .port }      // A tick's input counts its lists in 16 bits.
   if p.kind == .world and (p.worlds != 0 or p.retiring != 0 or p.pool_count != 0) { return .budget }
   return .none
-}
-
-// Returns true if the next (source_offset, dest_offset, byte_count) copy triple fits both bounds.
-fn inside(r: &Readers.Reader, source: u32, to: u32) -> bool {
-  let reads = u64(r.word())
-  let writes = u64(r.word())
-  let count = u64(r.word())
-  return reads + count <= u64(source) and writes + count <= u64(to)
 }
 
 // Plan query helpers.
@@ -1113,7 +1147,7 @@ export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
 }
 
 /// Returns whether row [row] of [state] is the one of this place of [world].
-export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], place: u32) -> bool {
+fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], place: u32) -> bool {
   if row >= answer.askers { return false }
   let rest = state[answer.row_at(row)..] else { return false }
   let head = rest[0..row_head] else { return false }
@@ -1578,6 +1612,23 @@ example {
   load(u64, state[record_at + 24..]) == 7
 }
 
+/// Copies the checked fixed rows of a generation from its state to the inactive program, before the first submission.
+export fn upload(state: ptr, fixed: [u8], to: ptr, fields: u32) {
+  let base = 2 * PresentBuffers.half_bytes(count = fields)
+  var rest = fixed
+  while length(rest) >= copy_bytes bound greatest(u32) {
+    let at = load(u32, rest[4..]) ^ once_bit
+    let from = load(u32, rest)
+    let count = load(u32, rest[8..])
+    if count == 0 {
+      store(u32, to + base + at, wrap(u32((base + from) / 4)))
+    } else {
+      Bytes.copy(to = to + base + at, from = state + from, count = count)
+    }
+    rest = rest[copy_bytes..]
+  }
+}
+
 /// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from [source] to
 /// [to].
 ///
@@ -1587,12 +1638,44 @@ example {
 export fn copies(list: [u8], source: [u8], to: &[u8]) {
   var rest = list
   while length(rest) >= copy_bytes bound greatest(u32) {
-    let reads = source[load(u32, rest)..] else { return }
+    let from = load(u32, rest)
     let writes = to[load(u32, rest[4..])..] else { return }
-    let part = reads[0..load(u32, rest[8..])] else { return }
-    Views.copy(to = writes, from = part) else { return }
+    let count = load(u32, rest[8..])
+    if count == 0 {
+      // The first two halves precede the fixed block on every card.
+      let base = 2 * PresentBuffers.half_bytes(count = u32(length(to))) + from
+      let word = &writes[0..4] else { return }
+      store(u32, word, wrap(u32(base / 4)))
+    } else {
+      let part = source[from..u64(from) + count] else { return }
+      Views.copy(to = writes, from = part) else { return }
+    }
     rest = rest[copy_bytes..]
   }
+}
+
+example {
+  let p = stack(Plan)
+  let blocks = stack([Block; 1])
+  p.blocks = blocks
+  p.arena = 8
+  p.present = 8
+  let rows = stack([0u32, 0, 0, 4, 4, 4, 0, once_bit, 4, 0, once_bit | 4, 0])
+  p.shown = view_from_pointer([u8], address(rows), size([u32; 12]))
+  rows[6] = 5
+  placed(p = &p) == .outside
+  rows[6] = 0
+  rows[0] = 16
+  placed(p = &p) == .outside
+  rows[0] = 0
+  placed(p = &p) == .none
+  p.kept == 8 and length(p.fixed) == 2 * copy_bytes and length(p.shown) == 2 * copy_bytes
+  let state = stack([11u8, 0, 0, 0, 13, 0, 0, 0])
+  let to = stack([u8; 8])
+  let picture = stack([u8; 24])
+  upload(state = address(state), fixed = p.fixed, to = address(picture), fields = 8)
+  copies(list = p.shown, source = state, to = to)
+  load(u32, to) == 4 and to[4] == 13 and picture[16] == 11 and load(u32, picture[20..]) == 4
 }
 
 // The state of a world with two ports: `port_fleet`, whose record is a `u32 in 0..=256?` and so one number, at 0, and

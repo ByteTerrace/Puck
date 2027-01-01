@@ -80,7 +80,7 @@ positional fn has_lanes(text: [u8], word: [u8]) -> bool {
 
 /// The number that [node] is, if it is a whole constant: digits of any base, the name of a constant, also of another
 /// module, and what operators make of these. One below 0 counts as 0, and one above a `u32` as its greatest.
-export positional fn number(s: &Subjects.Subject, node: u32) -> u32? {
+positional fn number(s: &Subjects.Subject, node: u32) -> u32? {
   let known = Typing.quiet_constant_of_all(&s, node) else { return none }
   if not known.is_there or not Exacts.is_whole(&s.m.exacts, known.number) { return none }
   return u32(clamp(s.m.exacts.end(known.number).near(), 0, greatest(u32)))

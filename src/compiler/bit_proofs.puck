@@ -38,7 +38,7 @@ import Ways
 
 const nowhere: u32 = Pir.nowhere
 /// The [Walk.line_at] of a line that no input comes to.
-export const never: u32 = nowhere
+const never: u32 = nowhere
 
 /// How much [judge] may take.
 export struct Most {
@@ -391,7 +391,7 @@ const nothing: Asked = Asked(answer = .unknown, steps = 0, size = 0)
 
 /// Whether [bit] can be set where all holds that does here. A proof that it cannot was read. What the parameters are
 /// then, or the word [also] alone, comes behind [Walk.numbers].
-export positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Asked {
+positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Asked {
   let roots = stack(Lists.List(u32))
   let room = &w.c.room
   room.push(&roots, bit)

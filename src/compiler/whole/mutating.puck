@@ -429,7 +429,7 @@ positional fn put_given_up(s: &Examining.Session, room: &Supplies.Supply, left: 
   }
 }
 
-// Runs the blocks of [h] in the interpreter as [Examining.check] does, and puts behind [left] those that it gave up,
+// Runs the blocks of [h] in the interpreter as [Examining.check_coded] does, and puts behind [left] those it gave up,
 // which that tells as wrong too. Returns `false` if some block was not run at all, for want of memory.
 positional fn tried(
   h: &Making.Making,

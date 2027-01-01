@@ -136,8 +136,6 @@ fn said() -> u32 {
   return if code == 0 then eio else code
 }
 
-positional fn told(done: i32) -> u32 { return if done == 0 then 0 else said() }
-
 fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 
 fn number_of(descriptor: i32) -> u64 { return u64(max(descriptor, 0)) + 1 }

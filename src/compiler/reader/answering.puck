@@ -31,7 +31,7 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 /// How the name of the function that answers for another one ends.
-export const suffix: [u8] = "'asked"
+const suffix: [u8] = "'asked"
 
 /// Adds the rows of the functions that answer. All signatures of the module are known.
 export positional fn place(c: &Writing.Writer) {

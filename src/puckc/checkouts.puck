@@ -57,7 +57,7 @@ export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      is_whole = m.list_all(path, ".puck", &all) and is_whole
+      is_whole = m.list_kept(path, ".puck", &all) and is_whole
     } else if Shell.is_file(path) {
       m.room.push(&all, Shell.Path(text = path))
     } else {
@@ -92,7 +92,7 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
 }
 
 /// What says that the environment has the variables [names], each in backticks, which nothing reads. It shows no value.
-export positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
+positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
   return room.joined([
     "puckc: nothing reads ", names,
     ", which the environment has. Of the names that begin with `PUCK_` these are read: `PUCK_LIVE_*`, ",

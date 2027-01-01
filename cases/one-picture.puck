@@ -1,0 +1,11 @@
+// The tick cannot change these words. All frames read the same four MiB.
+// puckc compose --out out/own prints "GPU memory 4194304 of 4194304"
+module Picture
+state { texels: [u32; 1048576] }
+begin { texels[0] = 1 }
+pass paint: graphics(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (float32(latest(texels[0])), 0, 0, 1) }
+  draw 3
+}
+world picture { rate 60 Picture() budget { cpu 9 MiB, gpu 4 MiB } }

@@ -390,6 +390,7 @@ fn prepare(host: Host, a: &Area) {
     program = bytes,
     count = count[0],
     fields = scene.present,
+    kept = scene.kept,
     schema = scene.schema,
     digest = scene.digest,
   )
@@ -421,12 +422,18 @@ export fn frame(
   schema: [u8; 32],
   program: [u8; 32],
   present: u32,
+  kept: u32,
+  fixed: [u8],
+  state: ptr,
   rate: u32,
   origin: u64,
 ) -> u64 {
   let scene = &a.scene
   let is_seen = Cards.draws(card = card(&a))
-  if number == 0 or not is_seen {
+  // The first publication follows begin, migration or restore. Until then even a fixed field may be changing.
+  if number == 0
+      or not is_seen
+      or (kept != 0 and load_acquire(u64, address(PresentBuffers.Region(region).latest)) == 0) {
     let _ = host.wait(word = address(a.quit), expected = 0, timeout = unseen_look)
     return if is_seen then scene.held else number
   }
@@ -437,11 +444,15 @@ export fn frame(
     schema = schema,
     program = program,
     present = present,
+    kept = kept,
   )
   if did & .asked != .none { a.ask(host) }
   if scene.drawing == Scenes.none {
     let _ = host.wait(word = address(a.quit), expected = 0, timeout = still_look)
     return scene.held
+  }
+  if did & .switched != .none and kept != 0 {
+    Cards.upload(card = card(&a), which = scene.drawing, state = state, fixed = fixed)
   }
   draw_still(host = host, a = &a)
   let start = Cards.next(host = host, card = card(&a))

@@ -29,9 +29,9 @@ import Texts
 import Timers
 
 /// The most bytes of a manifest, an association or a report.
-export const most_text: u64 = 1 << 20
+const most_text: u64 = 1 << 20
 /// The most seconds that a request can wait for news.
-export const most_wait: u64 = 25
+const most_wait: u64 = 25
 // Stack bytes of the thread that answers a connection.
 const connection_stack = 1 << 21
 // How long a thread waits for the lock of the records before it looks again.

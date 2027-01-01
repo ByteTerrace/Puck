@@ -77,7 +77,7 @@ export positional fn question_of(s: &Subjects.Subject, type: u32) -> u32 {
 }
 
 /// Whether a value of [type] can go from one world to another. What names a member of a population names nobody there.
-export positional fn crosses(s: &Subjects.Subject, type: u32) -> bool {
+positional fn crosses(s: &Subjects.Subject, type: u32) -> bool {
   return s.row(type).traits & (.kept | .holds_name) == .kept
 }
 

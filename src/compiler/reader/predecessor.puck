@@ -11,9 +11,6 @@ import Readers
 import Subjects
 import Types
 
-// How many bytes of a descriptor stand before its types.
-const types_at: u64 = 32
-
 /// The type of the state before, or 0 if [text] is no descriptor of one. It costs one walk over the types of it.
 export positional fn read(s: &Subjects.Subject, text: [u8]) -> u32 {
   let l = stack(Layouts.Layout)
@@ -22,13 +19,6 @@ export positional fn read(s: &Subjects.Subject, text: [u8]) -> u32 {
   // A type stands behind all that are in it.
   for k in 0..min(length(known), length(l.types)) { known[k] = type(&s, l, wrap(u32(k)), known) }
   return known[l.root] else 0
-}
-
-// The types that the descriptor [text] says, or nothing if it is none.
-positional fn said(s: &Subjects.Subject, text: [u8]) -> [u8] {
-  let l = stack(Layouts.Layout)
-  if not opened(&s, &l, text) { return "" }
-  return text[types_at..wrap(length(text) - length(l.image))] else ""
 }
 
 positional fn opened(s: &Subjects.Subject, l: &Layouts.Layout, text: [u8]) -> bool {

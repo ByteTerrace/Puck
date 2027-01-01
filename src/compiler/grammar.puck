@@ -2030,18 +2030,25 @@ positional fn alternatives(p: &Parser, from: Mark) {
     p.take()
     let second = p.at
     p.expression()
-    if p.closed(0).kind == .Binary { p.joined_behind_else(from, end, second) }
+    if p.joins_behind_else(second) { p.joined_behind_else(from, end, second) }
     p.close(from, .Instead)
   }
 }
 
-// Tells that an operator behind an `else` has `0` or `false` in front of it, as in `x else 0 / b`, where the value
+// A fallback that writes nothing followed by an operator, also in a misplaced fallback in a condition.
+positional fn joins_behind_else(p: &Parser, second: u32) -> bool {
+  let at = wrap(second + 1)
+  return p.closed(0).kind == .Binary
+      and p.is_nothing(second)
+      and precedence(kind = p.kind_at(at), word = p.text(at)) != 0
+}
+
+// Tells that an operator behind an `else` has `0`, `false` or `""` in front of it, as in `x else 0 / b`, where the value
 // since [from] ends at the byte [end] and the tokens from [second] on stand behind the `else`. That reads as if the
 // operator were for either value. Any other value there begins a computation, as in `else 1 << 16`: nobody computes
 // from the one that is written where there is nothing.
 positional fn joined_behind_else(p: &Parser, from: Mark, end: u32, second: u32) {
   let at = wrap(second + 1)
-  if not p.is_nothing(second) or precedence(kind = p.kind_at(at), word = p.text(at)) == 0 { return }
   let start = p.token(from.at).start
   let value = p.token(second).start
   p.book.c = p.slice(p.token(at).start, p.before)
@@ -2053,14 +2060,19 @@ positional fn joined_behind_else(p: &Parser, from: Mark, end: u32, second: u32) 
     p.slice(start, end),
     p.text(second),
   )
-  p.book.more(value, value, "\nfix: (")
-  p.book.more(p.before, p.before, "\nfix: )")
+  // A comparison with a number or text gives a bool, which cannot replace that number or text.
+  let compares_both = precedence(kind = p.kind_at(at), word = p.text(at)) == compares and p.text(second) != "false"
+  let left = if compares_both then start else value
+  let right = if compares_both then p.token(second).end else p.before
+  p.book.more(left, left, "\nfix: (")
+  p.book.more(right, right, "\nfix: )")
 }
 
-// Whether the token [i] writes nothing: `0`, in any of its forms, or `false`.
+// Whether the token [i] writes nothing: `0` in any of its forms, `false` or empty text.
 positional fn is_nothing(p: &Parser, i: u32) -> bool {
   let text = p.text(i)
   if p.kind_at(i) == .Name { return text == "false" }
+  if p.kind_at(i) == .String { return text == "\"\"" }
   return p.kind_at(i) == .Number and all(for c in text { c == '0' or c == '.' or c == '_' or c == 'x' or c == 'b' })
 }
 
@@ -2249,6 +2261,7 @@ positional fn if_statement(p: &Parser) {
   while true bound Views.most {
     p.take()
     let start = p.start
+    let test = p.mark()
     if p.word == "let" { p.local(false) } else { p.expression() }
     if p.word == "then" {
       p.then_else(from)
@@ -2261,16 +2274,26 @@ positional fn if_statement(p: &Parser) {
       let rest = p.mark()
       let word = p.start
       p.take()
+      let second = p.at
       p.expression()
+      let joins = p.joins_behind_else(second)
+      let end = if joins then p.token(second).end else p.before
       p.report(
         .S001,
         word,
         wrap(word + 4),
-        "`else` cannot stand between the condition of an `if` and its block\nnote: A value that may be missing is no condition.\nhelp: Bind it first, as in `let on = {a}`, and then write `if on {`.",
-        p.slice(start, p.before),
-        "",
+        if joins
+            then "An `else` in a condition needs parentheses\nhelp: Write `if ({a}) {b} {` to test the result with its fallback."
+            else "`else` cannot stand between the condition of an `if` and its block\nnote: A value that may be missing is no condition.\nhelp: Bind it first, as in `let on = {a}`, and then write `if on {`.",
+        p.slice(start, end),
+        p.slice(p.token(wrap(second + 1)).start, p.before),
       )
-      p.close(rest, .Error)
+      if joins {
+        p.book.more(start, start, "\nfix: (")
+        p.book.more(end, end, "\nfix: )")
+      }
+      // A second edit of the condition on its own would replace the value inside the new brackets.
+      p.close(if joins then test else rest, .Error)
     }
     p.block()
     let goes_on = p.accept_word("else")
@@ -2997,6 +3020,28 @@ positional fn module_items(p: &Parser) {
     p.once()
     let from = p.mark()
     let word = p.word
+    let head = if word == "export" then wrap(p.at + 1) else p.at
+    if p.text(head) == "type" and p.kind_at(wrap(head + 1)) == .Name and p.kind_at(wrap(head + 2)) == .Assign {
+      p.enter_item()
+      let _ = p.accept_word("export")
+      let start = p.start
+      p.take()
+      let name = p.word
+      p.take()
+      p.take()
+      let type = p.start
+      p.type_of(false)
+      p.tell(
+        .S004,
+        start,
+        p.before,
+        "Puck has no second name for a type\nhelp: Write `{b}` wherever you need that type, or define a distinct type with one member, as in `struct {a} { value: {b} }`.",
+        name,
+        p.slice(type, p.before),
+      )
+      p.close(from, .Error)
+      continue
+    }
     if not is_item(word) and not (word == "id" and p.next == .Name) {
       let start = p.start
       let goes = p.astray == none and not p.fresh and p.kind_at(wrap(p.at - 1)) != .CloseBrace

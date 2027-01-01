@@ -4,7 +4,6 @@
 // puckc check --update-cases --fix fails "incompatible options"
 // puckc check --update-cases --each fails "incompatible options"
 // puckc check --each --unjudged fails "incompatible options"
-// puckc ask Shop.price --code --root shop.puck fails "incompatible options"
 // puckc run --joins fails "only the host of a page takes `--joins`"
 // puckc check --links --fix fails "incompatible options"
 // puckc check --links --json fails "incompatible options"
