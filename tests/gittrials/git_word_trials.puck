@@ -2,7 +2,7 @@
 /// too many and one that is misspelled. None of those may do anything, and what loses something has to say what it was.
 ///
 /// The server that they name takes no connection, so a word that is judged only behind that shows by another refusal.
-raw module GitWordTrials
+module GitWordTrials
 import Environment
 import Git
 import GitCommands

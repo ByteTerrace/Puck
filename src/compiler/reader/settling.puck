@@ -12,7 +12,6 @@ import Successors
 import Kinds
 import Lists
 import Operators
-import Rooms
 import Scripting
 import Shading
 import Types
@@ -26,11 +25,14 @@ const nowhere: u32 = Writing.nowhere
 // those takes a few.
 const most_deep: u32 = 1600
 
-/// [found], which [node] reads. Only a raw module works with an address: any other could reach what nobody proved with
-/// it.
+/// Checks the scope of a pointer read at [node].
 export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
   let is_read = found.is == .value or found.is == .place
-  if c.s.m.is_raw or not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
+  if not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
+  if c.s.permits(node) {
+    c.s.needs_unsafe(node, "Using a pointer")
+    return found
+  }
   if c.plays and c.s.kind(node) == .Name and c.s.word(node, 0) == "null" {
     c.s.tell(
       .E002,
@@ -40,7 +42,7 @@ export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Fo
       "",
     )
   } else {
-    Rooms.needs_raw(&c.s, node, "Using a pointer")
+    c.s.needs_unsafe(node, "Using a pointer")
   }
   return c.broken()
 }
@@ -739,14 +741,18 @@ export positional fn stored(
   }
   if found.is == .constant { return stored(&c, Constants.value_of(&c, found, node), type, node) }
   if is.form == .view { return view_in(&c, found, type, node) }
-  if is.form == .plain and is.kind == .ptr and c.s.kind(Typing.ungrouped(&c.s, node)) == .Text and c.s.m.is_raw {
-    return text_at(&c, Typing.ungrouped(&c.s, node), type)
+  if is.form == .plain and is.kind == .ptr {
+    let inner = Typing.ungrouped(&c.s, c.s.inside_scope(node))
+    if c.s.kind(inner) == .Text {
+      c.s.needs_unsafe(inner, "Taking the address of text")
+      return text_at(&c, inner, type)
+    }
   }
   if found.is == .place and is.form == .reference and Operators.kind_of(&c, found.type) != .ptr {
     return place_in(&c, found, type, node)
   }
-  // In a `raw` module a reference and the address of what it leads to are one another.
-  let is_address = is.form == .plain and is.kind == .ptr and c.s.m.is_raw
+  // Only the scope that takes the address may turn a reference into a pointer.
+  let is_address = is.form == .plain and is.kind == .ptr and c.s.permits(node)
   if is_address and found.is == .place and found.is_lent and Operators.kind_of(&c, found.type) == .none {
     return c.draft.pure(Core.Step(op = .address, type = type), stack([found.value]))
   }
@@ -780,7 +786,7 @@ export positional fn stored(
     let from = c.s.row(own.type).is
     // The table of the host lies at an address too.
     if is_address and (from.form == .reference or from.form == .special) { return c.draft.atom(own.value, 0) }
-    if is.form == .reference and from.form == .plain and from.kind == .ptr and c.s.m.is_raw {
+    if is.form == .reference and from.form == .plain and from.kind == .ptr and c.s.permits(node) {
       return retyped(&c, own.value, type)
     }
   }

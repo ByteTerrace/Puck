@@ -2,66 +2,68 @@
 /// The screen comes from GDI, smaller already, and a camera from a source reader. The pages of the calls and their
 /// numbers are in mftransform.h, mfobjects.h, mfreadwrite.h and codecapi.h.
 ///
-/// All of it is for one thread. The module is raw because it calls objects of COM by their tables.
-raw module Pictures
+/// All of it is for one thread.
+module Pictures
 import Durations
 import Os
 import Timers
 
-foreign c {
-  fn begin_com(none_: ptr, how: u32) -> i32
-  fn make_object(class: ptr, outer: ptr, how: u32, is_: ptr, to: ptr) -> i32
-  fn start(version: u32, how: u32) -> i32
-  fn make(to: ptr) -> i32
-  fn make_with(count: u32, to: ptr) -> i32
-  fn release(of: ptr) -> u32
-  fn ask(of: ptr, is_: ptr, to: ptr) -> i32
-  fn set_u32(of: ptr, key_: ptr, value: u32) -> i32
-  fn set_u64(of: ptr, key_: ptr, value: u64) -> i32
-  fn set_id(of: ptr, key_: ptr, value: ptr) -> i32
-  fn get_u64(of: ptr, key_: ptr, to: ptr) -> i32
-  fn get_id(of: ptr, key_: ptr, to: ptr) -> i32
-  fn get_u32(of: ptr, key_: ptr, to: ptr) -> i32
-  fn set_type(of: ptr, id: u32, type: ptr, flags: u32) -> i32
-  fn get_type(of: ptr, id: u32, nth: u32, to: ptr) -> i32
-  fn now_type(of: ptr, id: u32, to: ptr) -> i32
-  fn get_attributes(of: ptr, to: ptr) -> i32
-  fn tell(of: ptr, message: u32, more: u64) -> i32
-  fn give(of: ptr, id: u32, sample: ptr, flags: u32) -> i32
-  fn take_out(of: ptr, flags: u32, count: u32, all: ptr, status: ptr) -> i32
-  fn set_time(of: ptr, time: i64) -> i32
-  fn add_buffer(of: ptr, buffer: ptr) -> i32
-  fn whole_buffer(of: ptr, to: ptr) -> i32
-  fn lock(of: ptr, to: ptr, most: ptr, now: ptr) -> i32
-  fn unlock(of: ptr) -> i32
-  fn set_length(of: ptr, count: u32) -> i32
-  fn set_value(of: ptr, key_: ptr, value: ptr) -> i32
-  fn devices(how: ptr, to: ptr, count: ptr) -> i32
-  fn wake(of: ptr, is_: ptr, to: ptr) -> i32
-  fn make_reader(of: ptr, how: ptr, to: ptr) -> i32
-  fn reader_type(of: ptr, stream: u32, none_: ptr, type: ptr) -> i32
-  fn reader_now(of: ptr, stream: u32, to: ptr) -> i32
-  fn read_one(of: ptr, stream: u32, flags: u32, which: ptr, told: ptr, time: ptr, sample: ptr) -> i32
-  fn free(of: ptr)
-  // GDI.
-  fn dc_of(window: ptr) -> ptr
-  fn undc(window: ptr, dc: ptr) -> i32
-  fn paper(dc: ptr) -> ptr
-  fn section(dc: ptr, info: ptr, use: u32, to: ptr, none_: ptr, at_place: u32) -> ptr
-  fn choose(dc: ptr, object: ptr) -> ptr
-  fn mode(dc: ptr, how: i32) -> i32
-  fn stretch(to: ptr, x: i32, y: i32, w: i32, h: i32, from: ptr, fx: i32, fy: i32, fw: i32, fh: i32, how: u32) -> i32
-  fn metric(which: i32) -> i32
-  fn drop(object: ptr) -> i32
+unsafe {
+  foreign c {
+    fn begin_com(none_: ptr, how: u32) -> i32
+    fn make_object(class: ptr, outer: ptr, how: u32, is_: ptr, to: ptr) -> i32
+    fn start(version: u32, how: u32) -> i32
+    fn make(to: ptr) -> i32
+    fn make_with(count: u32, to: ptr) -> i32
+    fn release(of: ptr) -> u32
+    fn ask(of: ptr, is_: ptr, to: ptr) -> i32
+    fn set_u32(of: ptr, key_: ptr, value: u32) -> i32
+    fn set_u64(of: ptr, key_: ptr, value: u64) -> i32
+    fn set_id(of: ptr, key_: ptr, value: ptr) -> i32
+    fn get_u64(of: ptr, key_: ptr, to: ptr) -> i32
+    fn get_id(of: ptr, key_: ptr, to: ptr) -> i32
+    fn get_u32(of: ptr, key_: ptr, to: ptr) -> i32
+    fn set_type(of: ptr, id: u32, type: ptr, flags: u32) -> i32
+    fn get_type(of: ptr, id: u32, nth: u32, to: ptr) -> i32
+    fn now_type(of: ptr, id: u32, to: ptr) -> i32
+    fn get_attributes(of: ptr, to: ptr) -> i32
+    fn tell(of: ptr, message: u32, more: u64) -> i32
+    fn give(of: ptr, id: u32, sample: ptr, flags: u32) -> i32
+    fn take_out(of: ptr, flags: u32, count: u32, all: ptr, status: ptr) -> i32
+    fn set_time(of: ptr, time: i64) -> i32
+    fn add_buffer(of: ptr, buffer: ptr) -> i32
+    fn whole_buffer(of: ptr, to: ptr) -> i32
+    fn lock(of: ptr, to: ptr, most: ptr, now: ptr) -> i32
+    fn unlock(of: ptr) -> i32
+    fn set_length(of: ptr, count: u32) -> i32
+    fn set_value(of: ptr, key_: ptr, value: ptr) -> i32
+    fn devices(how: ptr, to: ptr, count: ptr) -> i32
+    fn wake(of: ptr, is_: ptr, to: ptr) -> i32
+    fn make_reader(of: ptr, how: ptr, to: ptr) -> i32
+    fn reader_type(of: ptr, stream: u32, none_: ptr, type: ptr) -> i32
+    fn reader_now(of: ptr, stream: u32, to: ptr) -> i32
+    fn read_one(of: ptr, stream: u32, flags: u32, which: ptr, told: ptr, time: ptr, sample: ptr) -> i32
+    fn free(of: ptr)
+    // GDI.
+    fn dc_of(window: ptr) -> ptr
+    fn undc(window: ptr, dc: ptr) -> i32
+    fn paper(dc: ptr) -> ptr
+    fn section(dc: ptr, info: ptr, use: u32, to: ptr, none_: ptr, at_place: u32) -> ptr
+    fn choose(dc: ptr, object: ptr) -> ptr
+    fn mode(dc: ptr, how: i32) -> i32
+    fn stretch(to: ptr, x: i32, y: i32, w: i32, h: i32, from: ptr, fx: i32, fy: i32, fw: i32, fh: i32, how: u32) -> i32
+    fn metric(which: i32) -> i32
+    fn drop(object: ptr) -> i32
+  }
 }
 
-positional fn ole(name: ptr) -> ptr { return Os.symbol(library = "ole32.dll", name = name) }
-positional fn plat(name: ptr) -> ptr { return Os.symbol(library = "mfplat.dll", name = name) }
-positional fn gdi(name: ptr) -> ptr { return Os.symbol(library = "gdi32.dll", name = name) }
-positional fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
+positional unsafe fn ole(name: ptr) -> ptr { return Os.symbol(library = "ole32.dll", name = name) }
+positional unsafe fn plat(name: ptr) -> ptr { return Os.symbol(library = "mfplat.dll", name = name) }
+positional unsafe fn gdi(name: ptr) -> ptr { return Os.symbol(library = "gdi32.dll", name = name) }
+positional unsafe fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
 // The [nth] function of an object.
-positional fn method(of: ptr, nth: u32) -> ptr { return load(ptr, load(ptr, of) + u64(nth) * 8) }
-positional fn let_go(of: ptr) { if of != null { let _ = release(at = method(of, 2), of = of) } }
+positional unsafe fn method(of: ptr, nth: u32) -> ptr { return load(ptr, load(ptr, of) + u64(nth) * 8) }
+positional unsafe fn let_go(of: ptr) { if of != null { let _ = release(at = method(of, 2), of = of) } }
 
 // GUIDs as they lie in memory, in two numbers.
 const id_encoder: [u64] = [0x4DED051A6CA50344, 0x355E160533A47997]
@@ -95,33 +97,33 @@ export struct Pictures {
   source: Source = .none
   is_ready: bool = false               // Whether COM and Media Foundation have begun, for this thread.
   has_failed: bool = false
-  encoder: ptr = null
-  codec: ptr = null
+  encoder: ptr = unsafe { null }
+  codec: ptr = unsafe { null }
   wide: u32 = 0
   high: u32 = 0
   rate: u32 = 15
   last: Timers.Reading? = none         // When the last picture was taken.
   whole: bool = true
-  bits: ptr = null                     // The pixels of the screen, made smaller by GDI.
-  sheet: ptr = null
-  bitmap: ptr = null
-  reader: ptr = null
+  bits: ptr = unsafe { null }                     // The pixels of the screen, made smaller by GDI.
+  sheet: ptr = unsafe { null }
+  bitmap: ptr = unsafe { null }
+  reader: ptr = unsafe { null }
   camera_wide: u32 = 0
   camera_high: u32 = 0
-  decoder: ptr = null
+  decoder: ptr = unsafe { null }
   time: i64 = 0
   seen_wide: u32 = 0
   seen_high: u32 = 0
 }
 
-export positional fn can() -> bool { return plat("MFStartup") != null }
+export positional fn can() -> bool { return unsafe { plat("MFStartup") != null } }
 
 positional fn ready(p: &Pictures) -> bool {
   if p.is_ready { return true }
-  let begins = plat("MFStartup")
-  if begins == null { return false }
-  let _ = begin_com(at = ole("CoInitializeEx"), none_ = null, how = 0)
-  p.is_ready = start(at = begins, version = 0x20070, how = 1) >= 0
+  let begins = unsafe { plat("MFStartup") }
+  if unsafe { begins == null } { return false }
+  let _ = unsafe { begin_com(at = ole("CoInitializeEx"), none_ = null, how = 0) }
+  unsafe { p.is_ready = start(at = begins, version = 0x20070, how = 1) >= 0 }
   return p.is_ready
 }
 
@@ -131,23 +133,25 @@ export positional fn warm(p: &Pictures) {
   if not ready(&p) { return }
   let to = stack([u64; 1])
   for i in 0..2 {
-    let class = if i == 0 then address(id_encoder) else address(id_decoder)
-    let is_made = make_object(
-      at = ole("CoCreateInstance"),
-      class = class,
-      outer = null,
-      how = 1,
-      is_ = address(id_transform),
-      to = address(to),
-    ) >= 0
-    if is_made { let_go(ptr(to[0])) }
+    let class = unsafe { if i == 0 then address(id_encoder) else address(id_decoder) }
+    let is_made = unsafe {
+      make_object(
+        at = ole("CoCreateInstance"),
+        class = class,
+        outer = null,
+        how = 1,
+        is_ = address(id_transform),
+        to = address(to),
+      ) >= 0
+    }
+    if is_made { unsafe { let_go(ptr(to[0])) } }
   }
-  let _ = Os.symbol(library = "mf.dll", name = "MFEnumDeviceSources")
-  let _ = Os.symbol(library = "mfreadwrite.dll", name = "MFCreateSourceReaderFromMediaSource")
+  let _ = unsafe { Os.symbol(library = "mf.dll", name = "MFEnumDeviceSources") }
+  let _ = unsafe { Os.symbol(library = "mfreadwrite.dll", name = "MFCreateSourceReaderFromMediaSource") }
 }
 
 // A type of pictures: how they are packed, their size and how many come in a second.
-positional fn type_of(sort: ptr, wide: u32, high: u32, rate: u32) -> ptr {
+positional unsafe fn type_of(sort: ptr, wide: u32, high: u32, rate: u32) -> ptr {
   let to = stack([u64; 1])
   if make(at = plat("MFCreateMediaType"), to = address(to)) < 0 { return null }
   let t = ptr(to[0])
@@ -164,40 +168,44 @@ positional fn type_of(sort: ptr, wide: u32, high: u32, rate: u32) -> ptr {
 
 positional fn open_encoder(p: &Pictures, bits: u32) -> bool {
   let to = stack([u64; 1])
-  if make_object(
-    at = ole("CoCreateInstance"),
-    class = address(id_encoder),
-    outer = null,
-    how = 1,
-    is_ = address(id_transform),
-    to = address(to),
-  ) < 0 {
+  if unsafe {
+    make_object(
+      at = ole("CoCreateInstance"),
+      class = address(id_encoder),
+      outer = null,
+      how = 1,
+      is_ = address(id_transform),
+      to = address(to),
+    ) < 0
+  } {
     return false
   }
-  p.encoder = ptr(to[0])
-  let e = p.encoder
-  if ask(at = method(e, 0), of = e, is_ = address(id_codec), to = address(to)) >= 0 { p.codec = ptr(to[0]) }
+  unsafe { p.encoder = ptr(to[0]) }
+  let e = unsafe { p.encoder }
+  if unsafe { ask(at = method(e, 0), of = e, is_ = address(id_codec), to = address(to)) >= 0 } {
+    unsafe { p.codec = ptr(to[0]) }
+  }
   // Each picture comes out before the next one goes in.
-  set_codec(p, address(key_hurry), 11, 0xFFFF)
-  let out = type_of(address(h264), p.wide, p.high, p.rate)
-  if out == null { return false }
-  let _ = set_u32(at = method(out, 21), of = out, key_ = address(key_bits), value = bits)
-  let _ = set_u32(at = method(out, 21), of = out, key_ = address(key_profile), value = 66)
-  let is_out = set_type(at = method(e, 16), of = e, id = 0, type = out, flags = 0) >= 0
-  let_go(out)
-  let given = type_of(address(nv12), p.wide, p.high, p.rate)
-  if given == null { return false }
-  let is_in = set_type(at = method(e, 15), of = e, id = 0, type = given, flags = 0) >= 0
-  let_go(given)
+  unsafe { set_codec(p, address(key_hurry), 11, 0xFFFF) }
+  let out = unsafe { type_of(address(h264), p.wide, p.high, p.rate) }
+  if unsafe { out == null } { return false }
+  let _ = unsafe { set_u32(at = method(out, 21), of = out, key_ = address(key_bits), value = bits) }
+  let _ = unsafe { set_u32(at = method(out, 21), of = out, key_ = address(key_profile), value = 66) }
+  let is_out = unsafe { set_type(at = method(e, 16), of = e, id = 0, type = out, flags = 0) >= 0 }
+  unsafe { let_go(out) }
+  let given = unsafe { type_of(address(nv12), p.wide, p.high, p.rate) }
+  if unsafe { given == null } { return false }
+  let is_in = unsafe { set_type(at = method(e, 15), of = e, id = 0, type = given, flags = 0) >= 0 }
+  unsafe { let_go(given) }
   if not is_out or not is_in { return false }
   // MFT_MESSAGE_NOTIFY_BEGIN_STREAMING and MFT_MESSAGE_NOTIFY_START_OF_STREAM.
-  let _ = tell(at = method(e, 23), of = e, message = 0x10000000, more = 0)
-  let _ = tell(at = method(e, 23), of = e, message = 0x10000003, more = 0)
+  let _ = unsafe { tell(at = method(e, 23), of = e, message = 0x10000000, more = 0) }
+  let _ = unsafe { tell(at = method(e, 23), of = e, message = 0x10000003, more = 0) }
   return true
 }
 
 // Sets something of the encoder by a VARIANT of the sort [sort].
-positional fn set_codec(p: Pictures, key_: ptr, sort: u16, value: u32) {
+positional unsafe fn set_codec(p: Pictures, key_: ptr, sort: u16, value: u32) {
   if p.codec == null { return }
   let v = stack([u64; 3])
   v[0] = sort
@@ -220,8 +228,8 @@ export positional fn begin(p: &Pictures, source: Source, wide: u32, high: u32, r
     from_wide = 1920
     from_high = 1080
   } else if source == .screen {
-    from_wide = u32(max(metric(at = user("GetSystemMetrics"), which = 0), 0))
-    from_high = u32(max(metric(at = user("GetSystemMetrics"), which = 1), 0))
+    unsafe { from_wide = u32(max(metric(at = user("GetSystemMetrics"), which = 0), 0)) }
+    unsafe { from_high = u32(max(metric(at = user("GetSystemMetrics"), which = 1), 0)) }
   } else {
     if not open_camera(&p) {
       end(&p)
@@ -248,53 +256,59 @@ export positional fn begin(p: &Pictures, source: Source, wide: u32, high: u32, r
 }
 
 positional fn open_sheet(p: &Pictures) -> bool {
-  p.sheet = paper(at = gdi("CreateCompatibleDC"), dc = null)
+  unsafe { p.sheet = paper(at = gdi("CreateCompatibleDC"), dc = null) }
   let info = stack(Head(wide = i32(min(p.wide, 16384)), high = -i32(min(p.high, 16384))))
   let to = stack([u64; 1])
-  p.bitmap = section(
-    at = gdi("CreateDIBSection"),
-    dc = p.sheet,
-    info = address(info),
-    use = 0,
-    to = address(to),
-    none_ = null,
-    at_place = 0,
-  )
-  if p.bitmap == null { return false }
-  p.bits = ptr(to[0])
-  let _ = choose(at = gdi("SelectObject"), dc = p.sheet, object = p.bitmap)
+  unsafe {
+    p.bitmap = section(
+      at = gdi("CreateDIBSection"),
+      dc = p.sheet,
+      info = address(info),
+      use = 0,
+      to = address(to),
+      none_ = null,
+      at_place = 0,
+    )
+  }
+  if unsafe { p.bitmap == null } { return false }
+  unsafe { p.bits = ptr(to[0]) }
+  let _ = unsafe { choose(at = gdi("SelectObject"), dc = p.sheet, object = p.bitmap) }
   // HALFTONE takes the middle of the pixels that become one, so small letters stay readable.
-  let _ = mode(at = gdi("SetStretchBltMode"), dc = p.sheet, how = 4)
+  let _ = unsafe { mode(at = gdi("SetStretchBltMode"), dc = p.sheet, how = 4) }
   return true
 }
 
 // Opens the first camera, as NV12.
 positional fn open_camera(p: &Pictures) -> bool {
   let to = stack([u64; 2])
-  if make_with(at = plat("MFCreateAttributes"), count = 1, to = address(to)) >= 0 {
-    let how = ptr(to[0])
-    let _ = set_id(at = method(how, 24), of = how, key_ = address(key_source), value = address(id_cameras))
+  if unsafe { make_with(at = plat("MFCreateAttributes"), count = 1, to = address(to)) >= 0 } {
+    let how = unsafe { ptr(to[0]) }
+    let _ = unsafe { set_id(at = method(how, 24), of = how, key_ = address(key_source), value = address(id_cameras)) }
     let found = stack([u64; 2])
-    let is_found = devices(
-      at = Os.symbol(library = "mf.dll", name = "MFEnumDeviceSources"),
-      how = how,
-      to = address(found),
-      count = address(found) + 8,
-    ) >= 0
-    let_go(how)
-    let list = ptr(found[0])
-    let count = min(load(u32, address(found) + 8), 64)
-    if not is_found or list == null { return false }
+    let is_found = unsafe {
+      devices(
+        at = Os.symbol(library = "mf.dll", name = "MFEnumDeviceSources"),
+        how = how,
+        to = address(found),
+        count = address(found) + 8,
+      ) >= 0
+    }
+    unsafe { let_go(how) }
+    let list = unsafe { ptr(found[0]) }
+    let count = unsafe { min(load(u32, address(found) + 8), 64) }
+    if unsafe { not is_found or list == null } { return false }
     var is_open = false
     for i in 0..count {
-      let one = load(ptr, list + u64(i) * 8)
-      if not is_open and wake(at = method(one, 33), of = one, is_ = address(id_source), to = address(to)) >= 0 {
-        is_open = read_camera(&p, ptr(to[0]))
-        let_go(ptr(to[0]))
+      let one = unsafe { load(ptr, list + u64(i) * 8) }
+      if unsafe {
+        not is_open and wake(at = method(one, 33), of = one, is_ = address(id_source), to = address(to)) >= 0
+      } {
+        unsafe { is_open = read_camera(&p, ptr(to[0])) }
+        unsafe { let_go(ptr(to[0])) }
       }
-      let_go(one)
+      unsafe { let_go(one) }
     }
-    free(at = ole("CoTaskMemFree"), of = list)
+    unsafe { free(at = ole("CoTaskMemFree"), of = list) }
     return is_open
   }
   return false
@@ -302,7 +316,7 @@ positional fn open_camera(p: &Pictures) -> bool {
 
 const first_video: u32 = 0xFFFFFFFC
 
-positional fn read_camera(p: &Pictures, camera: ptr) -> bool {
+positional unsafe fn read_camera(p: &Pictures, camera: ptr) -> bool {
   let to = stack([u64; 1])
   if make_with(at = plat("MFCreateAttributes"), count = 1, to = address(to)) < 0 { return false }
   let how = ptr(to[0])
@@ -342,17 +356,17 @@ positional fn read_camera(p: &Pictures, camera: ptr) -> bool {
 export positional fn is_on(p: &Pictures) -> bool { return p.source != .none and not p.has_failed }
 
 export positional fn end(p: &Pictures) {
-  let_go(p.codec)
-  let_go(p.encoder)
-  let_go(p.reader)
-  p.codec = null
-  p.encoder = null
-  p.reader = null
-  if p.sheet != null { let _ = drop(at = gdi("DeleteDC"), object = p.sheet) }
-  if p.bitmap != null { let _ = drop(at = gdi("DeleteObject"), object = p.bitmap) }
-  p.sheet = null
-  p.bitmap = null
-  p.bits = null
+  unsafe { let_go(p.codec) }
+  unsafe { let_go(p.encoder) }
+  unsafe { let_go(p.reader) }
+  unsafe { p.codec = null }
+  unsafe { p.encoder = null }
+  unsafe { p.reader = null }
+  if unsafe { p.sheet != null } { let _ = unsafe { drop(at = gdi("DeleteDC"), object = p.sheet) } }
+  if unsafe { p.bitmap != null } { let _ = unsafe { drop(at = gdi("DeleteObject"), object = p.bitmap) } }
+  unsafe { p.sheet = null }
+  unsafe { p.bitmap = null }
+  unsafe { p.bits = null }
   p.source = .none
 }
 
@@ -362,23 +376,23 @@ export positional fn want_whole(p: &Pictures) { p.whole = true }
 /// Takes the next picture once it is time and somebody watches, and writes it packed to [to] and its size to [size].
 export positional fn take(p: &Pictures, watched: bool, to: &[u8], size: &[u32; 2]) -> u64 {
   let now = Os.timer()
-  if p.encoder == null { return 0 }
+  if unsafe { p.encoder == null } { return 0 }
   if not watched {
     p.whole = true
     return 0
   }
   if not now.has_passed(p.last, Durations.seconds(1).divided(max(p.rate, 1))) { return 0 }
   p.last = now
-  let made = if p.source == .camera then of_camera(&p) else of_screen(&p)
-  if made == null { return 0 }
-  let _ = set_time(at = method(made, 36), of = made, time = i64(min(now.nanoseconds / 100, 1 << 60)))
-  let _ = set_time(at = method(made, 38), of = made, time = i64(10000000 / max(p.rate, 1)))
+  let made = unsafe { if p.source == .camera then of_camera(&p) else of_screen(&p) }
+  if unsafe { made == null } { return 0 }
+  let _ = unsafe { set_time(at = method(made, 36), of = made, time = i64(min(now.nanoseconds / 100, 1 << 60))) }
+  let _ = unsafe { set_time(at = method(made, 38), of = made, time = i64(10000000 / max(p.rate, 1))) }
   if p.whole {
-    set_codec(p, address(key_whole), 19, 1)
+    unsafe { set_codec(p, address(key_whole), 19, 1) }
     p.whole = false
   }
-  let is_in = give(at = method(p.encoder, 24), of = p.encoder, id = 0, sample = made, flags = 0) >= 0
-  let_go(made)
+  let is_in = unsafe { give(at = method(p.encoder, 24), of = p.encoder, id = 0, sample = made, flags = 0) >= 0 }
+  unsafe { let_go(made) }
   if not is_in {
     p.has_failed = true
     return 0
@@ -386,16 +400,18 @@ export positional fn take(p: &Pictures, watched: bool, to: &[u8], size: &[u32; 2
   size[0] = p.wide
   size[1] = p.high
   // The encoder wants room for the worst picture that there could be, and then takes little of it.
-  return pull(p.encoder, 1 << 22, (from, count) {
-    let bytes = view_from_pointer([u8], from, min(count, 1 << 24))
-    for i in 0..min(length(bytes), length(to)) { to[i] = bytes[i] else { break } }
-    min(length(bytes), length(to))
-  })
+  return unsafe {
+    pull(p.encoder, 1 << 22, (from, count) {
+      let bytes = view_from_pointer([u8], from, min(count, 1 << 24))
+      for i in 0..min(length(bytes), length(to)) { to[i] = bytes[i] else { break } }
+      min(length(bytes), length(to))
+    })
+  }
 }
 
 // Gets what the transform [of] has ready and gives its bytes to [does]. 0 says that it wants more first, and the
 // greatest number that what comes has another form now.
-positional fn pull(of: ptr, room: u32, does: fn(from: ptr, count: u32) -> u64) -> u64 {
+positional unsafe fn pull(of: ptr, room: u32, does: fn(from: ptr, count: u32) -> u64) -> u64 {
   let made = stack([u64; 2])
   if make(at = plat("MFCreateSample"), to = address(made)) < 0 { return 0 }
   let sample = ptr(made[0])
@@ -431,7 +447,7 @@ positional fn pull(of: ptr, room: u32, does: fn(from: ptr, count: u32) -> u64) -
 }
 
 // A sample with room for [count] bytes that [fills] writes.
-positional fn sample_with(count: u32, fills: fn(to: ptr)) -> ptr {
+positional unsafe fn sample_with(count: u32, fills: fn(to: ptr)) -> ptr {
   let made = stack([u64; 2])
   if make(at = plat("MFCreateSample"), to = address(made)) < 0 { return null }
   let sample = ptr(made[0])
@@ -454,7 +470,7 @@ positional fn sample_with(count: u32, fills: fn(to: ptr)) -> ptr {
 // A slope of colors that a white bar goes over.
 positional fn make_up(p: Pictures) {
   let w = min(p.wide, 4096)
-  let to = view_from_pointer(&[u32], p.bits, u64(w) * min(p.high, 4096))
+  let to = unsafe { view_from_pointer(&[u32], p.bits, u64(w) * min(p.high, 4096)) }
   let time = if let last = p.last then last.nanoseconds else 0
   let bar = u32(time / 10000000 % max(w, 1))
   for y in 0..min(p.high, 4096) {
@@ -466,7 +482,7 @@ positional fn make_up(p: Pictures) {
   }
 }
 
-positional fn of_screen(p: &Pictures) -> ptr {
+positional unsafe fn of_screen(p: &Pictures) -> ptr {
   if p.bits == null { return null }
   if p.source == .made { make_up(p) } else if not copy_screen(p) { return null }
   let w: u32 in 0..=4096 = min(p.wide, 4096)
@@ -479,24 +495,26 @@ positional fn of_screen(p: &Pictures) -> ptr {
 }
 
 positional fn copy_screen(p: Pictures) -> bool {
-  let screen = dc_of(at = user("GetDC"), window = null)
-  if screen == null { return false }
+  let screen = unsafe { dc_of(at = user("GetDC"), window = null) }
+  if unsafe { screen == null } { return false }
   // SRCCOPY.
-  let is_taken = stretch(
-    at = gdi("StretchBlt"),
-    to = p.sheet,
-    x = 0,
-    y = 0,
-    w = i32(min(p.wide, 16384)),
-    h = i32(min(p.high, 16384)),
-    from = screen,
-    fx = 0,
-    fy = 0,
-    fw = metric(at = user("GetSystemMetrics"), which = 0),
-    fh = metric(at = user("GetSystemMetrics"), which = 1),
-    how = 0xCC0020,
-  ) != 0
-  let _ = undc(at = user("ReleaseDC"), window = null, dc = screen)
+  let is_taken = unsafe {
+    stretch(
+      at = gdi("StretchBlt"),
+      to = p.sheet,
+      x = 0,
+      y = 0,
+      w = i32(min(p.wide, 16384)),
+      h = i32(min(p.high, 16384)),
+      from = screen,
+      fx = 0,
+      fy = 0,
+      fw = metric(at = user("GetSystemMetrics"), which = 0),
+      fh = metric(at = user("GetSystemMetrics"), which = 1),
+      how = 0xCC0020,
+    ) != 0
+  }
+  let _ = unsafe { undc(at = user("ReleaseDC"), window = null, dc = screen) }
   return is_taken
 }
 
@@ -523,7 +541,7 @@ positional fn turn_in(from: [u32], w: u32 in 0..=4096, h: u32 in 0..=4096, to: &
   }
 }
 
-positional fn of_camera(p: &Pictures) -> ptr {
+positional unsafe fn of_camera(p: &Pictures) -> ptr {
   let out = stack([u64; 3])
   let told = read_one(
     at = method(p.reader, 9),
@@ -542,39 +560,41 @@ positional fn of_camera(p: &Pictures) -> ptr {
 // ---- Seeing what somebody else shows
 
 positional fn open_decoder(p: &Pictures) -> bool {
-  if p.decoder != null { return true }
+  if unsafe { p.decoder != null } { return true }
   if not ready(&p) { return false }
   let to = stack([u64; 1])
-  if make_object(
-    at = ole("CoCreateInstance"),
-    class = address(id_decoder),
-    outer = null,
-    how = 1,
-    is_ = address(id_transform),
-    to = address(to),
-  ) < 0 {
+  if unsafe {
+    make_object(
+      at = ole("CoCreateInstance"),
+      class = address(id_decoder),
+      outer = null,
+      how = 1,
+      is_ = address(id_transform),
+      to = address(to),
+    ) < 0
+  } {
     return false
   }
-  let d = ptr(to[0])
-  if get_attributes(at = method(d, 8), of = d, to = address(to)) >= 0 {
-    let all = ptr(to[0])
-    let _ = set_u32(at = method(all, 21), of = all, key_ = address(key_hurry), value = 1)
-    let_go(all)
+  let d = unsafe { ptr(to[0]) }
+  if unsafe { get_attributes(at = method(d, 8), of = d, to = address(to)) >= 0 } {
+    let all = unsafe { ptr(to[0]) }
+    let _ = unsafe { set_u32(at = method(all, 21), of = all, key_ = address(key_hurry), value = 1) }
+    unsafe { let_go(all) }
   }
-  let given = type_of(address(h264), 0, 0, 0)
-  let is_in = given != null and set_type(at = method(d, 15), of = d, id = 0, type = given, flags = 0) >= 0
-  let_go(given)
-  if not is_in or not choose_out(&p, d) {
-    let_go(d)
+  let given = unsafe { type_of(address(h264), 0, 0, 0) }
+  let is_in = unsafe { given != null and set_type(at = method(d, 15), of = d, id = 0, type = given, flags = 0) >= 0 }
+  unsafe { let_go(given) }
+  if unsafe { not is_in or not choose_out(&p, d) } {
+    unsafe { let_go(d) }
     return false
   }
-  p.decoder = d
-  let _ = tell(at = method(d, 23), of = d, message = 0x10000000, more = 0)
+  unsafe { p.decoder = d }
+  let _ = unsafe { tell(at = method(d, 23), of = d, message = 0x10000000, more = 0) }
   return true
 }
 
 // Takes NV12 among the forms that the decoder can give, and notes the size.
-positional fn choose_out(p: &Pictures, d: ptr) -> bool {
+positional unsafe fn choose_out(p: &Pictures, d: ptr) -> bool {
   for i in 0..16u32 {
     let to = stack([u64; 1])
     if get_type(at = method(d, 14), of = d, id = 0, nth = i, to = address(to)) < 0 { return false }
@@ -600,30 +620,34 @@ positional fn choose_out(p: &Pictures, d: ptr) -> bool {
 export positional fn put(p: &Pictures, bytes: [u8], is_whole: bool) -> bool {
   if not open_decoder(&p) { return false }
   let count = u32(min(length(bytes), 1 << 22))
-  let sample = sample_with(count, (to) {
-    let out = view_from_pointer(&[u8], to, count)
-    for i in 0..length(out) { out[i] = bytes[i] }
-  })
-  if sample == null { return false }
+  let sample = unsafe {
+    sample_with(count, (to) {
+      let out = view_from_pointer(&[u8], to, count)
+      for i in 0..length(out) { out[i] = bytes[i] }
+    })
+  }
+  if unsafe { sample == null } { return false }
   p.time = wrap(p.time + 333333)
-  let _ = set_time(at = method(sample, 36), of = sample, time = p.time)
-  let _ = set_time(at = method(sample, 38), of = sample, time = 333333)
-  let told = give(at = method(p.decoder, 24), of = p.decoder, id = 0, sample = sample, flags = 0)
-  let_go(sample)
+  let _ = unsafe { set_time(at = method(sample, 36), of = sample, time = p.time) }
+  let _ = unsafe { set_time(at = method(sample, 38), of = sample, time = 333333) }
+  let told = unsafe { give(at = method(p.decoder, 24), of = p.decoder, id = 0, sample = sample, flags = 0) }
+  unsafe { let_go(sample) }
   return told >= 0
 }
 
 /// Writes the newest picture that is ready to [to], with [step] pixels in each row and [rows] of them at most, and its
 /// size to [size]. Returns whether there was one.
 export positional fn picture(p: &Pictures, to: &[u32], step: u32, rows: u32, size: &[u32; 2]) -> bool {
-  if p.decoder == null { return false }
+  if unsafe { p.decoder == null } { return false }
   var is_new = false
   for _ in 0..8 {
-    let told = pull(p.decoder, 1 << 22, (from, count) {
-      turn_out(view_from_pointer([u8], from, min(count, 1 << 22)), p.seen_wide, p.seen_high, &to, step, rows)
-    })
+    let told = unsafe {
+      pull(p.decoder, 1 << 22, (from, count) {
+        turn_out(view_from_pointer([u8], from, min(count, 1 << 22)), p.seen_wide, p.seen_high, &to, step, rows)
+      })
+    }
     if told == greatest(u64) {
-      if not choose_out(&p, p.decoder) { return false }
+      if unsafe { not choose_out(&p, p.decoder) } { return false }
       continue
     }
     if told == 0 { break }
@@ -660,6 +684,6 @@ positional fn turn_out(from: [u8], wide: u32, high: u32, to: &[u32], step: u32, 
 
 /// Lets go of the decoder.
 export positional fn close(p: &Pictures) {
-  let_go(p.decoder)
-  p.decoder = null
+  unsafe { let_go(p.decoder) }
+  unsafe { p.decoder = null }
 }

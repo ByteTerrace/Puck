@@ -8,7 +8,7 @@
 /// Any number of commands can use one folder at once. A pack takes the place of the one before in one step, and says
 /// itself whether it is whole, so who reads it has one of them or nothing. Where two build one thing at once, the pack
 /// is that of the one that ended last, and what only the other had is made again.
-raw module Packs
+module Packs
 import BuildCaches
 import CacheDigests
 import OwnCode

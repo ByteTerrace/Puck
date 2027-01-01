@@ -4,7 +4,7 @@
 ///     let known = stack(Lists.List(Known))
 ///     know(&m, passes, plan, &known)
 ///     say(&m, log, known.used())
-raw module CardTimes
+module CardTimes
 import Blueprints
 import Columns
 import Lists

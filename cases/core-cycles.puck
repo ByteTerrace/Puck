@@ -1,7 +1,7 @@
 /// `core_cycles` reads the counter of the cycles of the core each time it is called: the later read is not the lesser,
 /// and work between two reads is counted. Only a processor of AMD from Zen 2 on has the counter, so a second module
 /// asks the processor first, which a function beside a test cannot do. The interpreter and a page of the web give 0.
-raw module CycleCounters
+module CycleCounters
 
 /// Whether the processor reads the cycles of its core for a program: `rdpru`, CPUID 8000_0008h, EBX bit 4.
 export fn has_cycles() -> bool {
@@ -11,7 +11,7 @@ export fn has_cycles() -> bool {
   return cpuid(leaf = 0x80000008, subleaf = 0).y & 0x10 != 0
 }
 
-raw module CoreCycles
+module CoreCycles
 import CycleCounters
 
 // The cycles that [turns] rounds of a little work took.

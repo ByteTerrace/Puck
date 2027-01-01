@@ -235,6 +235,8 @@ export positional fn of_address(
   let is_one = a.is == .value and Operators.kind_of(&c, a.type) == .ptr
   let is_other = b.is == .value and Operators.kind_of(&c, b.type) == .ptr
   if not is_one and not is_other { return none }
+  c.s.needs_unsafe(node, "Moving an address")
+  Writing.reaches_node(&c)
   let is_moved = is_one and not is_other and (op == .add or op == .subtract)
   let long = c.s.plain(.u64)
   var by = nowhere

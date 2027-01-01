@@ -1,6 +1,6 @@
 /// What people found who tried to break the client: small states of a repository in which it would have taken the work
 /// of somebody, or said something else than what is so. Each is a line or two here, and held against what Git does.
-raw module GitFindingTrials
+module GitFindingTrials
 import FileSystem
 import Git
 import GitCheckouts
@@ -101,7 +101,7 @@ positional fn packs(t: &GitRuns.Run, two: GitIds.Id, from: &Memory.Source) {
   let _ = sender.add(id, .blob, GitIds.Id())
   t.goes("a pack", sender.write(&t.r.store, true, &pack, &why), &why)
   t.drop(name_of(&t, id))
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
   let v = stack(GitReceives.Receiver)
   let limits = GitReceives.Limits(is_kept = true)
   let is_fed = v.begin(&t.r.store, &system, 1, [], limits, &from, &why) and v.feed(pack.used(), &why)

@@ -12,7 +12,7 @@
 /// Each number is taken by [Table.busy], a lock that threads wait for only to enter a row. Who has a number reads its
 /// row without it. Which number a type gets depends on what was entered before, and so on the threads: numbers are
 /// compared, and never ordered or shown.
-raw module Types
+module Types
 import Arenas
 import Bounds
 import Edges
@@ -271,7 +271,7 @@ const most_kinds: u32 = 64
 const first_bytes: u64 = 1 << 24
 
 /// Makes a table without types. Returns its address, or null if the system gives no memory.
-export fn open(by: &Pages.System) -> ptr {
+export unsafe fn open(by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, first = first_bytes, bytes = size(Table))
   if u64(place) == 0 { return null }
   let t = &view_from_pointer(&[Table], place, 1)[0]
@@ -329,10 +329,12 @@ export positional fn plain(t: &Table, kind: Kinds.Kind) -> u32 {
 positional fn hold(t: &Table) {
   // Who gave up and went on would write beside the one that holds it, so whoever comes to the end of these turns stops
   // the program. They have an end at all so that a test may call this.
-  while atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0 bound greatest(u32) { }
+  while unsafe {
+    atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0
+  } bound greatest(u32) { }
 }
 
-positional fn let_go(t: &Table) { let _ = atomic_exchange(u32, address(t.busy), 0) }
+positional fn let_go(t: &Table) { let _ = unsafe { atomic_exchange(u32, address(t.busy), 0) } }
 
 // The rows and the runs are read while other threads enter more, without the lock. A number is handed over only once
 // what it stands for is written, and each list grows where it lies, so the memory is read and not the count beside it,
@@ -457,19 +459,19 @@ export positional fn number_of(kind: Kinds.Kind, bytes: [u8]) -> Edges.End {
 /// The parts that the run [number] lists.
 export positional fn parts(t: &Table, number: u32) -> [Part] {
   let bytes = t.run(number)
-  return view_from_pointer([Part], address(bytes), length(bytes) / size(Part))
+  return unsafe { view_from_pointer([Part], address(bytes), length(bytes) / size(Part)) }
 }
 
 /// The numbers and vectors that the run [number] lists.
 export positional fn leaves(t: &Table, number: u32) -> [Pir.Type] {
   let bytes = t.run(number)
-  return view_from_pointer([Pir.Type], address(bytes), length(bytes) / size(Pir.Type))
+  return unsafe { view_from_pointer([Pir.Type], address(bytes), length(bytes) / size(Pir.Type)) }
 }
 
 /// The types that the run [number] lists, or the names or offsets.
 export positional fn types(t: &Table, number: u32) -> [u32] {
   let bytes = t.run(number)
-  return view_from_pointer([u32], address(bytes), length(bytes) / 4)
+  return unsafe { view_from_pointer([u32], address(bytes), length(bytes) / 4) }
 }
 
 /// Returns the number of the run with these [bytes], or 0 if the system gives no memory.
@@ -483,12 +485,12 @@ export positional fn enter_run(t: &Table, bytes: [u8]) -> u32 {
 
 /// The same for the run that lists [parts].
 export positional fn enter_parts(t: &Table, parts: [Part]) -> u32 {
-  return t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
+  return unsafe { t.enter_run(view_from_pointer([u8], address(parts), size(parts))) }
 }
 
 /// The same for the run that lists the [types].
 export positional fn enter_types(t: &Table, types: [u32]) -> u32 {
-  return t.enter_run(view_from_pointer([u8], address(types), size(types)))
+  return unsafe { t.enter_run(view_from_pointer([u8], address(types), size(types))) }
 }
 
 /// Returns the number of the type [it], whose parts are entered, or 0 if the system gives no memory.
@@ -549,7 +551,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
       own[i] = parts[i]
       own[i].type = t.row(parts[i].type).same
     }
-    plain.parts = t.placed_run(view_from_pointer([u8], address(own), size(own)))
+    unsafe { plain.parts = t.placed_run(view_from_pointer([u8], address(own), size(own))) }
   }
   let given = t.types(it.given)
   if any(for g in given where t.row(g).same != g) {
@@ -558,7 +560,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
       return it
     }
     for i in 0..length(given) { own[i] = t.row(given[i]).same }
-    plain.given = t.placed_run(view_from_pointer([u8], address(own), size(own)))
+    unsafe { plain.given = t.placed_run(view_from_pointer([u8], address(own), size(own))) }
   }
   return plain
 }
@@ -638,7 +640,7 @@ positional fn put(t: &Table, to: &Lists.List(u32), at: u32) {
 }
 
 positional fn enter_offsets(t: &Table, of: [u32]) -> u32 {
-  return t.placed_run(view_from_pointer([u8], address(of), size(of)))
+  return unsafe { t.placed_run(view_from_pointer([u8], address(of), size(of))) }
 }
 
 positional fn take_leaves(t: &Table, of: Row) {
@@ -769,7 +771,7 @@ positional fn know(t: &Table, row: &Row) {
   t.know_parts(&row, of)
   for one in t.types(it.by) { row.traits = row.traits | (t.row(one).traits & .open) }
   let leaves = t.found.used()
-  row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves)))
+  unsafe { row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves))) }
   if it.form != .record {
     // The words of an enum that holds something lie behind each other, and so do the two of a view.
     let is_several = it.form == .choice or (it.form == .view and not row.says(.sized))
@@ -1158,8 +1160,8 @@ positional fn note_atoms(t: &Table, type: u32, own: [u32], others: [u32]) -> [u3
   let beginnings = t.enter_offsets(firsts.used())
   let run = t.enter_offsets(all.used())
   // Whoever sees the number sees the run, and whoever has the atoms has where those of each part begin.
-  if let to = &t.firsts_of.memory[type..][0..1] { let _ = atomic_exchange(u32, address(to), beginnings) }
-  if let to = &t.atoms_of.memory[type..][0..1] { let _ = atomic_exchange(u32, address(to), run) }
+  if let to = &t.firsts_of.memory[type..][0..1] { let _ = unsafe { atomic_exchange(u32, address(to), beginnings) } }
+  if let to = &t.atoms_of.memory[type..][0..1] { let _ = unsafe { atomic_exchange(u32, address(to), run) } }
   if not fits { t.full = true }
   t.let_go()
   return t.types(run)
@@ -1328,7 +1330,7 @@ example {
   let parts = alloc([Part; 2], &t.work.source) else { return }
   parts[0] = Part(type = byte, start = t.enter_run(lane_of_one))
   parts[1] = Part(type = word)
-  let list = t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
+  let list = unsafe { t.enter_run(view_from_pointer([u8], address(parts), size(parts))) }
   let made = t.row(t.enter(Type(form = .record, parts = list)))
   made.bytes == 8
   let leaves = t.leaves(made.leaves)

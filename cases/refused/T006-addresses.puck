@@ -1,5 +1,5 @@
-raw module Steps
-fn a(x: ptr, y: ptr) -> bool { return x < y }  // says T007 placeholder "Addresses have no order"
-fn b(x: ptr, y: ptr) -> ptr { return x + y }  // says T006 placeholder "An address moves by whole bytes"
-fn c(x: ptr) -> u64 { return x * 2 }  // says T006 placeholder "An address moves by whole bytes"
-fn d() -> ptr { return 0 }  // says T001 "This value must have type `ptr` but has type `integer`"
+module Steps
+unsafe fn a(x: ptr, y: ptr) -> bool { return x < y }  // says T007 placeholder "Addresses have no order"
+unsafe fn b(x: ptr, y: ptr) -> ptr { return x + y }  // says T006 placeholder "An address moves by whole bytes"
+unsafe fn c(x: ptr) -> u64 { return x * 2 }  // says T006 placeholder "An address moves by whole bytes"
+unsafe fn d() -> ptr { return 0 }  // says T001 "This value must have type `ptr` but has type `integer`"

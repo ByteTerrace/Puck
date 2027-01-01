@@ -7,8 +7,8 @@
 /// removed or renamed over while somebody has it open keeps its bytes until it is closed. The threads of the launcher
 /// take turns and only the first processor calls this, so nothing here is locked. Who begins it says where its memory
 /// comes from, so [`tests/memoryfiletrials`](../../../tests/memoryfiletrials/memoryfiletrials.puck) tries it under a
-/// system. The module is raw because all of it is addresses.
-raw module MemoryFiles
+/// system.
+module MemoryFiles
 import Bytes
 import Paths
 
@@ -18,10 +18,12 @@ export const most_open: u64 = 256
 /// The most bytes of a path.
 export const longest_path: u64 = 1023
 
-foreign puck {
-  fn take(bytes: u64) -> ptr
-  fn give(memory: ptr)
-  fn visit_file(given: ptr, name: ptr)
+unsafe {
+  foreign puck {
+    fn take(bytes: u64) -> ptr
+    fn give(memory: ptr)
+    fn visit_file(given: ptr, name: ptr)
+  }
 }
 
 /// Why the last call failed.
@@ -66,22 +68,22 @@ struct Files {
   open: [Open; 256]
   folders: [FolderCursor; 32]
 }
-cell files
+unsafe { cell files }
 
-fn at() -> ptr { return load(ptr, address(files)) }
+unsafe fn at() -> ptr { return load(ptr, address(files)) }
 
 // Memory for [bytes] bytes, or null.
-positional fn taken(f: &Files, bytes: u64) -> ptr {
+positional unsafe fn taken(f: &Files, bytes: u64) -> ptr {
   let memory = take(at = f.take, bytes = max(bytes, 1))
   if memory == null { f.failed = .full }
   return memory
 }
 
-positional fn given_back(f: &Files, memory: ptr) { if memory != null { give(at = f.give, memory = memory) } }
+positional unsafe fn given_back(f: &Files, memory: ptr) { if memory != null { give(at = f.give, memory = memory) } }
 
 /// Makes the table for at most [most] files and folders. [take] is a function that returns memory for so many bytes, or
 /// null, and [give] one that takes such memory back. Returns `false` if there is no memory for the table.
-export fn begin(take: ptr, give: ptr, most: u64 in 1..=1048576) -> bool {
+export unsafe fn begin(take: ptr, give: ptr, most: u64 in 1..=1048576) -> bool {
   let bytes = size(Files) + most * size(Entry)
   let memory = take(at = take, bytes = bytes)
   if memory == null { return false }
@@ -96,14 +98,14 @@ export fn begin(take: ptr, give: ptr, most: u64 in 1..=1048576) -> bool {
 }
 
 /// Whether [begin] has been called.
-export fn is_begun() -> bool { return at() != null }
+export fn is_begun() -> bool { return unsafe { at() != null } }
 
 /// What lies at a path in memory.
 export enum Kind: u32 { absent = 0 file = 1 folder = 2 }
 
 /// Returns what lies at [path]: a folder (the root `/` is always one), a file, or `absent`.
 export fn kind_of(path: [u8]) -> Kind {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let name = plain(path)
   if length(name) == 0 { return .folder }
   let k = f.found(name) else { return .absent }
@@ -112,9 +114,9 @@ export fn kind_of(path: [u8]) -> Kind {
 }
 
 /// Why the last call failed.
-export fn failure() -> Failure { return Files(at()).failed }
+export fn failure() -> Failure { return unsafe { Files(at()).failed } }
 
-positional fn rows(f: &Files) -> &[Entry] { return view_from_pointer(&[Entry], f.entries, f.most) }
+positional fn rows(f: &Files) -> &[Entry] { return unsafe { view_from_pointer(&[Entry], f.entries, f.most) } }
 
 // [path] without the `/` at its end: the first folder is the empty path.
 positional fn plain(path: [u8]) -> [u8] {
@@ -137,7 +139,7 @@ positional fn found(f: &Files, path: [u8]) -> u64? {
     let e = &rows[k]
     if e.told != told { continue }
     // A path that is not there, or that no view holds whole, is the path of nothing that is asked for.
-    let own = Bytes.borrow_c_string(p = e.path) else { continue }
+    let own = unsafe { Bytes.borrow_c_string(p = e.path) } else { continue }
     if own == path { return k }
   }
   return none
@@ -164,7 +166,7 @@ positional fn made(f: &Files, path: [u8], is_folder: bool) -> u64? {
   let rows = f.rows()
   var place: u64 = min(f.used, f.most)
   for k in 0..min(f.used, length(rows)) {
-    if rows[k].path == null and rows[k].holders == 0 {
+    if unsafe { rows[k].path == null and rows[k].holders == 0 } {
       place = k
       break
     }
@@ -173,14 +175,14 @@ positional fn made(f: &Files, path: [u8], is_folder: bool) -> u64? {
     f.failed = .full
     return none
   }
-  let name = f.taken(length(path) + 1)
-  if name == null { return none }
-  Bytes.copy(to = name, from = address(path), count = length(path))
-  store(u8, name + length(path), 0)
+  let name = unsafe { f.taken(length(path) + 1) }
+  if unsafe { name == null } { return none }
+  unsafe { Bytes.copy(to = name, from = address(path), count = length(path)) }
+  unsafe { store(u8, name + length(path), 0) }
   let e = &rows[place] else { return none }
-  e.path = name
+  unsafe { e.path = name }
   e.told = told_of(path)
-  e.bytes = null
+  unsafe { e.bytes = null }
   e.size = 0
   e.room = 0
   e.holders = 0
@@ -192,11 +194,11 @@ positional fn made(f: &Files, path: [u8], is_folder: bool) -> u64? {
 // Takes the row at [place] out of its path. Its bytes go when nobody has it open any more.
 positional fn dropped(f: &Files, place: u64) {
   let e = &f.rows()[place] else { return }
-  f.given_back(e.path)
-  e.path = null
+  unsafe { f.given_back(e.path) }
+  unsafe { e.path = null }
   if e.holders == 0 {
-    f.given_back(e.bytes)
-    e.bytes = null
+    unsafe { f.given_back(e.bytes) }
+    unsafe { e.bytes = null }
     e.size = 0
     e.room = 0
   }
@@ -204,7 +206,7 @@ positional fn dropped(f: &Files, place: u64) {
 
 /// Opens the file at [path] as [mode] says. Returns what stands for it, or 0 on failure.
 export fn open(path: [u8], mode: Mode) -> u64 {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let name = plain(path)
   // The place among the open files comes first: a call that fails for the want of one makes no file.
   let free = first_position(for one in f.open where one.entry == 0) else {
@@ -231,12 +233,12 @@ export fn open(path: [u8], mode: Mode) -> u64 {
   o.at = 0
   o.appends = mode == .append
   e.holders = wrap(e.holders + 1)
-  return u64(address(o))
+  return unsafe { u64(address(o)) }
 }
 
 // The open file that [file] stands for, if it is one.
 positional fn opened(f: &Files, file: u64) -> u64? {
-  let first = u64(address(f.open))
+  let first = unsafe { u64(address(f.open)) }
   if file < first or (file - first) % size(Open) != 0 { return none }
   let k = (file - first) / size(Open)
   if k >= most_open or f.open[k].entry == 0 { return none }
@@ -245,7 +247,7 @@ positional fn opened(f: &Files, file: u64) -> u64? {
 
 /// The bytes that [file] holds. The next read begins at its first byte.
 export fn size_of(file: u64) -> u64? {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return none }
   let o = &f.open[k] else { return none }
   o.at = 0
@@ -255,7 +257,7 @@ export fn size_of(file: u64) -> u64? {
 
 /// The bytes that [file] holds, without changing where it stands.
 export fn length_of(file: u64) -> u64? {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return none }
   let o = &f.open[k] else { return none }
   let e = &f.rows()[o.entry - 1] else { return none }
@@ -264,7 +266,7 @@ export fn length_of(file: u64) -> u64? {
 
 /// Empties [file] to zero bytes and rewinds it to the start. Returns `false` if [file] is not open.
 export fn truncate(file: u64) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return false }
   let o = &f.open[k] else { return false }
   let e = &f.rows()[o.entry - 1] else { return false }
@@ -275,13 +277,13 @@ export fn truncate(file: u64) -> bool {
 
 /// Reads into [to] from byte [at] of [file] without changing where it stands.
 export fn read_at(file: u64, at: u64, to: &[u8]) -> u64? {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return none }
   let o = &f.open[k] else { return none }
   let e = &f.rows()[o.entry - 1] else { return none }
   let count = min(length(to), sat(e.size - min(at, e.size)))
   if count == 0 { return 0 }
-  Bytes.copy(to = address(to), from = e.bytes + at, count = count)
+  unsafe { Bytes.copy(to = address(to), from = e.bytes + at, count = count) }
   return count
 }
 
@@ -295,23 +297,23 @@ positional fn put_bytes(f: &Files, e: &Entry, pos: u64, bytes: [u8]) -> bool {
   if end > e.room {
     // Twice as much each time, so that a log which grows line by line is copied seldom.
     let room = max(sat(e.room * 2), max(end, 4096))
-    let larger = f.taken(room)
-    if larger == null { return false }
-    Bytes.copy(to = larger, from = e.bytes, count = e.size)
-    f.given_back(e.bytes)
-    e.bytes = larger
+    let larger = unsafe { f.taken(room) }
+    if unsafe { larger == null } { return false }
+    unsafe { Bytes.copy(to = larger, from = e.bytes, count = e.size) }
+    unsafe { f.given_back(e.bytes) }
+    unsafe { e.bytes = larger }
     e.room = room
   }
   // A place beyond the end leaves zeros between.
-  if pos > e.size { Bytes.fill(to = e.bytes + e.size, value = 0, count = sat(pos - e.size)) }
-  Bytes.copy(to = e.bytes + pos, from = address(bytes), count = length(bytes))
+  if pos > e.size { unsafe { Bytes.fill(to = e.bytes + e.size, value = 0, count = sat(pos - e.size)) } }
+  unsafe { Bytes.copy(to = e.bytes + pos, from = address(bytes), count = length(bytes)) }
   e.size = max(e.size, end)
   return true
 }
 
 /// Writes [bytes] at byte [at] of [file] without changing where it stands.
 export fn write_at(file: u64, at: u64, bytes: [u8]) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return false }
   let o = &f.open[k] else { return false }
   let e = &f.rows()[o.entry - 1] else { return false }
@@ -320,20 +322,20 @@ export fn write_at(file: u64, at: u64, bytes: [u8]) -> bool {
 
 /// Reads into [to] from where [file] stands. Returns how many bytes, 0 at the end, or `none` for no file.
 export fn read(file: u64, to: &[u8]) -> u64? {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return none }
   let o = &f.open[k] else { return none }
   let e = &f.rows()[o.entry - 1] else { return none }
   let count = min(length(to), sat(e.size - o.at))
   if count == 0 { return 0 }
-  Bytes.copy(to = address(to), from = e.bytes + o.at, count = count)
+  unsafe { Bytes.copy(to = address(to), from = e.bytes + o.at, count = count) }
   o.at = wrap(o.at + count)
   return count
 }
 
 /// Writes [bytes] where [file] stands, or at its end if it was opened to be added to. Returns `false` on failure.
 export fn write(file: u64, bytes: [u8]) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return false }
   let o = &f.open[k] else { return false }
   let e = &f.rows()[o.entry - 1] else { return false }
@@ -346,7 +348,7 @@ export fn write(file: u64, bytes: [u8]) -> bool {
 
 /// Has [file] stand at the byte [at].
 export fn seek(file: u64, at: u64) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return false }
   f.open[k].at = at else { return false }
   return true
@@ -354,15 +356,15 @@ export fn seek(file: u64, at: u64) -> bool {
 
 /// Closes [file].
 export fn close(file: u64) {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let k = f.opened(file) else { return }
   let o = &f.open[k] else { return }
   let e = &f.rows()[o.entry - 1] else { return }
   o.entry = 0
   e.holders = sat(e.holders - 1)
-  if e.holders == 0 and e.path == null {
-    f.given_back(e.bytes)
-    e.bytes = null
+  if unsafe { e.holders == 0 and e.path == null } {
+    unsafe { f.given_back(e.bytes) }
+    unsafe { e.bytes = null }
     e.size = 0
     e.room = 0
   }
@@ -370,7 +372,7 @@ export fn close(file: u64) {
 
 /// Removes the file or the empty folder at [path]. Returns `false` if there is none, or if the folder has files.
 export fn remove(path: [u8]) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let name = plain(path)
   let place = f.found(name) else {
     f.failed = .absent
@@ -379,7 +381,7 @@ export fn remove(path: [u8]) -> bool {
   let rows = f.rows()
   if f.is_folder(name) {
     for k in 0..min(f.used, length(rows)) {
-      let inside = Bytes.borrow_c_string(p = rows[k].path) else { continue }
+      let inside = unsafe { Bytes.borrow_c_string(p = rows[k].path) } else { continue }
       if lies_in(inside, name) != none {
         f.failed = .taken
         return false
@@ -401,7 +403,7 @@ positional fn lies_in(path: [u8], folder: [u8]) -> u64? {
 /// Has the file or the folder at [from] be at [to], replacing a file there if [replaces], and what lies in a folder go
 /// with it. A folder does not go into itself. Returns `false` on failure, and then every path is as it was.
 export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let before = plain(from)
   let name = plain(to)
   let place = f.found(before) else {
@@ -422,13 +424,13 @@ export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
   let rows = f.rows()
   for k in 0..min(f.used, length(rows)) {
     let e = &rows[k]
-    let path = Bytes.borrow_c_string(p = e.path) else { continue }
+    let path = unsafe { Bytes.borrow_c_string(p = e.path) } else { continue }
     if k != place and not lies_under(path, before) { continue }
-    e.moved = f.joined(name, path[min(length(before), length(path))..])
-    if e.moved == null {
+    unsafe { e.moved = f.joined(name, path[min(length(before), length(path))..]) }
+    if unsafe { e.moved == null } {
       for j in 0..min(f.used, length(rows)) {
-        f.given_back(rows[j].moved)
-        rows[j].moved = null
+        unsafe { f.given_back(rows[j].moved) }
+        unsafe { rows[j].moved = null }
       }
       return false
     }
@@ -436,12 +438,12 @@ export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
   if let replaced = there { f.dropped(replaced) }
   for k in 0..min(f.used, length(rows)) {
     let e = &rows[k]
-    if e.moved == null { continue }
-    f.given_back(e.path)
-    e.path = e.moved
-    e.moved = null
+    if unsafe { e.moved == null } { continue }
+    unsafe { f.given_back(e.path) }
+    unsafe { e.path = e.moved }
+    unsafe { e.moved = null }
     // What [joined] made fits and has its end.
-    let now = Bytes.borrow_c_string(p = e.path) else { continue }
+    let now = unsafe { Bytes.borrow_c_string(p = e.path) } else { continue }
     e.told = told_of(now)
   }
   return true
@@ -458,7 +460,7 @@ positional fn lies_under(path: [u8], folder: [u8]) -> bool {
 }
 
 // A path of [folder] with [rest] behind it, in memory of its own, or null: then [Files.failed] says why.
-positional fn joined(f: &Files, folder: [u8], rest: [u8]) -> ptr {
+positional unsafe fn joined(f: &Files, folder: [u8], rest: [u8]) -> ptr {
   let count = length(folder) + length(rest)
   if count > longest_path {
     f.failed = .too_long
@@ -473,11 +475,11 @@ positional fn joined(f: &Files, folder: [u8], rest: [u8]) -> ptr {
 }
 
 /// Whether a folder is at [path].
-export fn is_directory(path: [u8]) -> bool { return (&Files(at())).is_folder(plain(path)) }
+export fn is_directory(path: [u8]) -> bool { return unsafe { (&Files(at())).is_folder(plain(path)) } }
 
 /// Makes the folder [path] in a folder that is there. Returns `false` if something is at the path, or on failure.
 export fn create_directory(path: [u8]) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let name = plain(path)
   if length(name) == 0 or f.found(name) != none {
     f.failed = .taken
@@ -492,7 +494,7 @@ export struct Next { count: u64 = 0 is_folder: bool = false found: bool = false 
 
 /// Opens a folder cursor for [path]. Returns a non-zero handle, or 0 on failure.
 export fn open_folder(path: [u8]) -> u64 {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let folder = plain(path)
   if not f.is_folder(folder) {
     f.failed = .absent
@@ -502,19 +504,19 @@ export fn open_folder(path: [u8]) -> u64 {
     f.failed = .full
     return 0
   }
-  let copy = f.taken(length(folder) + 1)
-  if copy == null { return 0 }
-  Bytes.copy(to = copy, from = address(folder), count = length(folder))
-  store(u8, copy + length(folder), 0)
+  let copy = unsafe { f.taken(length(folder) + 1) }
+  if unsafe { copy == null } { return 0 }
+  unsafe { Bytes.copy(to = copy, from = address(folder), count = length(folder)) }
+  unsafe { store(u8, copy + length(folder), 0) }
   let c = &f.folders[slot] else { return 0 }
   c.active = true
   c.next = 0
-  c.path = copy
-  return u64(address(c))
+  unsafe { c.path = copy }
+  return unsafe { u64(address(c)) }
 }
 
 positional fn folder_cursor(f: &Files, folder: u64) -> u64? {
-  let first = u64(address(f.folders))
+  let first = unsafe { u64(address(f.folders)) }
   if folder < first or (folder - first) % size(FolderCursor) != 0 { return none }
   let k = (folder - first) / size(FolderCursor)
   if k >= length(f.folders) or not f.folders[k].active { return none }
@@ -524,24 +526,24 @@ positional fn folder_cursor(f: &Files, folder: u64) -> u64? {
 /// Writes the next direct child name of [folder] into [to]. Returns `found = false` at the end and `none` for a closed
 /// cursor.
 export fn next_in(folder: u64, to: &[u8]) -> Next? {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let slot = f.folder_cursor(folder) else {
     f.failed = .absent
     return none
   }
   let c = &f.folders[slot] else { return none }
-  let dir = Bytes.borrow_c_string(p = c.path) else { return none }
+  let dir = unsafe { Bytes.borrow_c_string(p = c.path) } else { return none }
   let rows = f.rows()
   let limit = min(f.used, length(rows))
   for k in c.next..limit {
-    let one = Bytes.borrow_c_string(p = rows[k].path) else { continue }
+    let one = unsafe { Bytes.borrow_c_string(p = rows[k].path) } else { continue }
     let start = lies_in(one, dir) else { continue }
     let count = sat(length(one) - start)
     if count > length(to) {
       f.failed = .too_long
       return Next(count = count, too_long = true)
     }
-    Bytes.copy(to = address(to), from = address(one) + start, count = count)
+    unsafe { Bytes.copy(to = address(to), from = address(one) + start, count = count) }
     c.next = k + 1
     return Next(count = count, is_folder = rows[k].is_folder, found = true)
   }
@@ -551,22 +553,22 @@ export fn next_in(folder: u64, to: &[u8]) -> Next? {
 
 /// Closes a folder cursor returned by [open_folder]. Returns `false` if invalid.
 export fn close_folder(folder: u64) -> bool {
-  let f = &Files(at())
+  let f = unsafe { &Files(at()) }
   let slot = f.folder_cursor(folder) else { return false }
   let c = &f.folders[slot] else { return false }
-  f.given_back(c.path)
-  c.path = null
+  unsafe { f.given_back(c.path) }
+  unsafe { c.path = null }
   c.next = 0
   c.active = false
   return true
 }
 
 /// Whether [file] is an open file handle.
-export fn is_open(file: u64) -> bool { return (&Files(at())).opened(file) != none }
+export fn is_open(file: u64) -> bool { return unsafe { (&Files(at())).opened(file) != none } }
 
 /// Calls `visit(given, name)` with the name of each file that lies in the folder [path], or of each folder there if
 /// [folders]. [visit] may remove what it is called with. Returns `false` if there is no such folder.
-export fn each(path: [u8], folders: bool, given: ptr, visit: ptr) -> bool {
+export unsafe fn each(path: [u8], folders: bool, given: ptr, visit: ptr) -> bool {
   let f = &Files(at())
   let folder = plain(path)
   if not f.is_folder(folder) {

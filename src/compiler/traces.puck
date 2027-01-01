@@ -18,7 +18,7 @@
 /// when the room is full, when some of it is older than [most_age], and when the thread ends. It is JSON as viewers of
 /// traces read it, one piece in a line, and every line but the first begins with a comma. So the file can be read while
 /// it grows and after a crash, and several processes can write behind each other.
-raw module Traces
+module Traces
 import Pages
 import Texts
 import Views
@@ -199,11 +199,13 @@ export struct Phases {
   stayed: u32 = 0  /// and how many there are.
 }
 
-foreign puck {
-  fn time() -> u64
-  fn thread() -> u64
-  fn write(given: ptr, text: ptr, count: u64) -> bool
-  fn closed(given: ptr, name: ptr, count: u64)
+unsafe {
+  foreign puck {
+    fn time() -> u64
+    fn thread() -> u64
+    fn write(given: ptr, text: ptr, count: u64) -> bool
+    fn closed(given: ptr, name: ptr, count: u64)
+  }
 }
 
 /// The bytes that [open] needs for the lanes.
@@ -211,33 +213,37 @@ export const lane_bytes: u64 = u64(most_lanes) * size(Lane)
 
 /// Opens [b], whose functions are there, with [lanes] for [lane_bytes] of zeros. The rooms come from [by]. Returns
 /// `false` if the system gives no memory.
-export positional fn open(b: &Book, lanes: ptr, by: &Pages.System) -> bool {
+export positional unsafe fn open(b: &Book, lanes: ptr, by: &Pages.System) -> bool {
   b.lanes = u64(lanes)
   b.by = u64(address(by))
   b.rooms = u64(by.reserve(bytes = u64(most_lanes) * room_bytes))
   return b.rooms != 0
 }
 
-positional fn book(t: Trace) -> &[Book] where length(result) == 1 { return view_from_pointer(&[Book], ptr(t.book), 1) }
+positional fn book(t: Trace) -> &[Book] where length(result) == 1 {
+  return unsafe { view_from_pointer(&[Book], ptr(t.book), 1) }
+}
 
 positional fn lanes(b: &Book) -> &[Lane] where length(result) == most_lanes {
-  return view_from_pointer(&[Lane], ptr(b.lanes), most_lanes)
+  return unsafe { view_from_pointer(&[Lane], ptr(b.lanes), most_lanes) }
 }
 
 // The lane of the thread that asks, which gets one if it has none, or `none` where all are taken.
 positional fn own_lane(b: &Book) -> u32 in 0..most_lanes? {
-  let me = thread(at = ptr(b.thread))
+  let me = unsafe { thread(at = ptr(b.thread)) }
   let all = lanes(&b)
   // Only this thread writes its number, so a lane that has it is found without an atomic.
   for k in 0..most_lanes { if all[k].thread == me { return k } }
   for k in 0..most_lanes {
-    if all[k].thread != 0 or atomic_compare_exchange(u64, at = address(all[k].thread), expected = 0, value = me) != 0 {
+    if unsafe {
+      all[k].thread != 0 or atomic_compare_exchange(u64, at = address(all[k].thread), expected = 0, value = me) != 0
+    } {
       continue
     }
-    let by = &view_from_pointer(&[Pages.System], ptr(b.by), 1)[0]
-    if not all[k].is_known and not by.commit(at = room_of(&b, k), bytes = room_bytes) {
+    let by = unsafe { &view_from_pointer(&[Pages.System], ptr(b.by), 1)[0] }
+    if unsafe { not all[k].is_known and not by.commit(at = room_of(&b, k), bytes = room_bytes) } {
       // Without a room it is nobody's lane, or the next piece of this thread would find it and write where nothing is.
-      let _ = atomic_exchange(u64, address(all[k].thread), 0)
+      let _ = unsafe { atomic_exchange(u64, address(all[k].thread), 0) }
       return none
     }
     return k
@@ -245,18 +251,20 @@ positional fn own_lane(b: &Book) -> u32 in 0..most_lanes? {
   return none
 }
 
-positional fn room_of(b: &Book, lane: u32) -> ptr { return ptr(b.rooms) + u64(lane) * room_bytes }
+positional unsafe fn room_of(b: &Book, lane: u32) -> ptr { return ptr(b.rooms) + u64(lane) * room_bytes }
 
 /// The time for [end], or 0 where nobody asks.
-export positional fn begin(t: Trace) -> u64 { return if t.book == 0 then 0 else time(at = ptr(book(t)[0].time)) }
+export positional fn begin(t: Trace) -> u64 {
+  return unsafe { if t.book == 0 then 0 else time(at = ptr(book(t)[0].time)) }
+}
 
 /// Tells that this thread did [what] since [begun].
 export positional fn end(t: Trace, begun: u64, what: Piece) {
   if t.book == 0 { return }
   let b = &book(t)[0]
-  let now = time(at = ptr(b.time))
+  let now = unsafe { time(at = ptr(b.time)) }
   let lane = own_lane(&b) else {
-    let _ = atomic_add(u32, address(b.lost), 1)
+    let _ = unsafe { atomic_add(u32, address(b.lost), 1) }
     return
   }
   tell(&b, lane, begun, now, what)
@@ -266,7 +274,7 @@ export positional fn end(t: Trace, begun: u64, what: Piece) {
 positional fn tell(b: &Book, lane: u32 in 0..most_lanes, begun: u64, now: u64, what: Piece) {
   let own = &lanes(&b)[lane] else { return }
   if own.used + longest_line > room_bytes { send(&b, lane, now) }
-  let room = view_from_pointer(&[u8], room_of(&b, lane), room_bytes)
+  let room = unsafe { view_from_pointer(&[u8], room_of(&b, lane), room_bytes) }
   let w = stack(Texts.Writer(to = room))
   w.used = min(own.used, room_bytes)
   if not own.is_known {
@@ -381,8 +389,8 @@ positional fn send(b: &Book, lane: u32, now: u64) {
   let own = &lanes(&b)[lane] else { return }
   own.sent = now
   if own.used == 0 { return }
-  if not write(at = ptr(b.write), given = ptr(b.given), text = room_of(&b, lane), count = own.used) {
-    let _ = atomic_add(u32, address(b.failed), 1)
+  if unsafe { not write(at = ptr(b.write), given = ptr(b.given), text = room_of(&b, lane), count = own.used) } {
+    let _ = unsafe { atomic_add(u32, address(b.failed), 1) }
   }
   own.used = 0
 }
@@ -399,7 +407,7 @@ export positional fn phase(t: Trace, name: [u8]) {
 }
 
 positional fn phases(t: Trace) -> &[Phases] where length(result) == 1 {
-  return view_from_pointer(&[Phases], ptr(t.phases), 1)
+  return unsafe { view_from_pointer(&[Phases], ptr(t.phases), 1) }
 }
 
 /// Tells that the memory in which [module] was read stays, since the word [word] of its state may still lead there.
@@ -425,7 +433,7 @@ example {
 }
 
 positional fn tell_closed(p: &Phases, name: [u8]) {
-  closed(at = ptr(p.closed), given = ptr(p.given), name = address(name), count = length(name))
+  unsafe { closed(at = ptr(p.closed), given = ptr(p.given), name = address(name), count = length(name)) }
 }
 
 // What [phase] does in the book.
@@ -438,7 +446,7 @@ positional fn turn(t: Trace, name: [u8]) {
 }
 
 positional fn starts(b: &Book) {
-  b.phase_begun = time(at = ptr(b.time))
+  unsafe { b.phase_begun = time(at = ptr(b.time)) }
   b.helped_before = b.helped
   b.waited_before = waited(&b)
   b.told_before = told_time(&b)
@@ -510,7 +518,7 @@ positional fn lap(t: Trace, begun: u64, name: [u8]) {
   if t.book == 0 { return }
   let b = &book(t)[0]
   end(t, begun, Piece(stage = .phase, name = name))
-  let time = sat(time(at = ptr(b.time)) - begun)
+  let time = unsafe { sat(time(at = ptr(b.time)) - begun) }
   let more = sat(b.helped - b.helped_before)
   let worked = sat(sat(time + more) - sat(waited(&b) - b.waited_before))
   var at: u32 = 0
@@ -545,10 +553,10 @@ export positional fn left(t: Trace, crew: u64) {
   let own = &lanes(&b)[lane] else { return }
   // A thread that found no lane when it began has one from its first piece, which no crew is written on yet.
   own.crew = crew
-  own.left = time(at = ptr(b.time))
+  unsafe { own.left = time(at = ptr(b.time)) }
   send(&b, lane, own.left)
   // Last, so whoever reads [held] reads all that stands above.
-  let _ = atomic_exchange(u64, address(own.thread), held)
+  let _ = unsafe { atomic_exchange(u64, address(own.thread), held) }
 }
 
 /// How many pieces were told, but for waits.
@@ -572,15 +580,15 @@ export positional fn told(t: Trace) -> u64 {
 export positional fn rejoined(t: Trace, begun: u64, before: u64, threads: u32, crew: u64) {
   if t.book == 0 { return }
   let b = &book(t)[0]
-  let now = time(at = ptr(b.time))
+  let now = unsafe { time(at = ptr(b.time)) }
   let all = lanes(&b)
   for k in 0..most_lanes {
-    if atomic_add(u64, address(all[k].thread), 0) != held or all[k].crew != crew { continue }
+    if unsafe { atomic_add(u64, address(all[k].thread), 0) != held or all[k].crew != crew } { continue }
     let since = all[k].left
     all[k].left = 0
     tell(&b, k, since, now, Piece(stage = .wait, name = "for the others"))
     all[k].crew = 0
-    let _ = atomic_exchange(u64, address(all[k].thread), 0)
+    let _ = unsafe { atomic_exchange(u64, address(all[k].thread), 0) }
   }
   sat(b.helped += sat(sat(now - begun) * sat(threads - 1)))
   // Threads that were done in no time found nothing to do, as in a module that has no code to check.

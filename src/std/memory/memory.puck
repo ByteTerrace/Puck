@@ -36,8 +36,8 @@
 ///
 ///     export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
 ///
-/// Only a `raw` module can fill in a source, but any module can copy one and `alloc` and `resize` accept the copy. A
-/// zeroed source has no functions to call, so passing it to `alloc` or `resize` is a fault rather than `none`.
+/// Making or changing a source requires `unsafe`, but any module can copy one and `alloc` and `resize` accept the copy.
+/// A zeroed source has no functions to call, so passing it to `alloc` or `resize` is a fault rather than `none`.
 ///
 /// What `alloc` and `resize` cost is the allocator's to say. Either can ask the system for memory, and that can take
 /// long; neither waits for another thread.
@@ -45,8 +45,8 @@
 /// Only one thread at a time may use a source. Its allocator must stay at a fixed address. Freeing an allocation,
 /// resetting past it or closing the allocator invalidates its views. The function that does so says `ends` in its
 /// header, and the checker then refuses each use of such a view that it can trace. Allocation is a node operation.
-/// Worlds run no code of a `raw` module (`W013`) and store no view in `state`.
-raw module Memory
+/// Worlds run no `node` function (`W013`) and store no view in `state`.
+module Memory
 
 /// The alignment of every allocation in bytes. No Puck type needs more.
 export const aligned: u64 = 16

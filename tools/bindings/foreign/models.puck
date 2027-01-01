@@ -1,6 +1,6 @@
 /// What a source says of the functions, structures and constants of an operating system. Every reader fills a [Model],
-/// and nothing behind it knows which one that was. The module is raw because Program is.
-raw module Models
+/// and nothing behind it knows which one that was.
+module Models
 import Console
 import Lists
 import Phrases

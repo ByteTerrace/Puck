@@ -107,6 +107,7 @@ export positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bo
     Call { call_line(&c, node) }
     Value { value_line(&c, node) }
     Block { block(&c, node) }
+    Unsafe { block(&c, c.s.first(node)) }
     Discard { Standalones.discards(&c, node) }
     Wait { if c.script == nowhere { Rooms.no_script(&c, node) } else { wait(&c, node) } }
     Until { if c.script == nowhere { Rooms.no_script(&c, node) } else { until(&c, node) } }
@@ -143,7 +144,8 @@ positional fn as_stored(c: &Writing.Writer, found: Writing.Found, type: u32, nod
 // may be there stays in memory and has no value.
 positional fn is_referred(c: &Writing.Writer, tried: Writing.Found, part: u32) -> bool {
   if tried.is != .place { return false }
-  if c.s.kind(part) == .Unary and c.s.own(part) == "&" { return true }
+  let inner = c.s.inside_scope(part)
+  if c.s.kind(inner) == .Unary and c.s.own(inner) == "&" { return true }
   let row = c.s.row(tried.type)
   return row.is.form == .maybe and c.s.row(row.is.of).traits & .in_place != .none
 }
@@ -178,7 +180,7 @@ positional fn given_to(
   is_dropped: bool,
 ) -> Writing.Found {
   if other == nowhere {
-    c.is_discarded = is_dropped and c.s.kind(part) == .Invoke
+    c.is_discarded = is_dropped and c.s.kind(c.s.inside_scope(part)) == .Invoke
     let found = whole(&c, part, type)
     c.is_discarded = false
     // There is nothing to drop where a call gives nothing.
@@ -767,8 +769,9 @@ positional fn lone(c: &Writing.Writer, node: u32, part: u32) -> Writing.Found {
 // A value alone on its line: in a test a condition that has to hold, and in a stage of a pass what that gives.
 positional fn value_line(c: &Writing.Writer, node: u32) {
   let part = c.s.first(node)
-  let is_call = c.s.kind(part) == .Invoke
-  if is_answer(&c, part, is_call) {
+  let inner = c.s.inside_scope(part)
+  let is_call = c.s.kind(inner) == .Invoke
+  if is_answer(&c, inner, is_call) {
     give_back(&c, node)
     return
   }
@@ -1360,18 +1363,20 @@ positional fn followers(c: &Writing.Writer, state: &Applications.Call, args: u32
   state.extra = all.used()
 }
 
-// Reads the argument for the parameter [nth] of the call.
-positional fn argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) {
+// Read and, where needed, load the argument before another can change the place that it names.
+positional fn read_argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) -> Writing.Found {
   let how = Applications.wants(&c, &state, nth)
-  var found = Writing.Found()
-  if how.is_read {
-    let due = Settling.wants_whole(&c, how.node, how.want)
-    // Which version a vector in brackets is for follows from its lanes, so it is made when that is chosen.
-    found = expression(&c, how.node, unmade(&c, how.node, due))
-    if found.is == .place and Applications.loads(&c, &state, nth, found) {
-      found = Settling.load(&c, found, how.node)
-    }
-  }
+  if not how.is_read { return Writing.Found() }
+  let due = Settling.wants_whole(&c, how.node, how.want)
+  // Which version a vector in brackets is for follows from its lanes, so it is made when that is chosen.
+  let found = expression(&c, how.node, unmade(&c, how.node, due))
+  if found.is == .place and Applications.loads(&c, &state, nth, found) { return Settling.load(&c, found, how.node) }
+  return found
+}
+
+// Settles the argument for the parameter [nth] as far as the types known so far allow.
+positional fn argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) {
+  let found = read_argument(&c, &state, nth)
   let type = Applications.takes(&c, &state, nth, found)
   // Lanes that nobody says a type to say it themselves, before the version is chosen by them.
   if type == 0 { if let one = &state.taken[nth] { one.found = rested(&c, one.found, 0) } }
@@ -1502,6 +1507,7 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
   }
   match c.s.kind(node) {
     Number { return Written.number(&c, node) }
+    Unsafe { return expression(&c, c.s.first(node), want) }
     Text { return Written.text(&c, node) }
     Name {
       if Calling.says_none(&c, node, want) { return Settling.waiting(&c, node) }

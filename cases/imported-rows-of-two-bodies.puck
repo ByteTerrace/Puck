@@ -15,14 +15,14 @@ export const TABLE: [Pair; 4] = [
 
 export fn twice(x: u32) -> u32 { return wrap(x * 2) }
 
-raw module ImportedRows
+module ImportedRows
 import Other
 
 fn first(i: u32 in 0..=1) -> u32 { return wrap(Other.PAIRS[i].left + Other.twice(x = 1)) }
 
 fn second(i: u32 in 0..=3) -> u32 {
-  let at = address(Other.twice)
-  if u64(at) == 0 { return 0 }
+  let at = unsafe { address(Other.twice) }
+  if unsafe { u64(at) == 0 } { return 0 }
   return Other.TABLE[i].right
 }
 

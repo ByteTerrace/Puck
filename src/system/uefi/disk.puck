@@ -2,7 +2,7 @@
 /// (`/`) and Linux `errno` numbers. Files live only in RAM and do not outlast a loss of power, so [flush], [flush_at],
 /// and durable [move] (`lasts = true`) refuse with `not_supported` (`ENOTSUP`). There are no links, permissions, file
 /// locks or times of files.
-raw module Disk
+module Disk
 import MemoryFiles
 import Services
 import Startup
@@ -55,7 +55,9 @@ const default_entries: u64 = 16384
 // Initializes [MemoryFiles] from the UEFI pool on first use if the caller (or a trial) has not begun it already.
 positional fn ready() -> bool {
   if MemoryFiles.is_begun() { return true }
-  return MemoryFiles.begin(take = address(Startup.pool_take), give = address(Startup.pool_give), most = default_entries)
+  return unsafe {
+    MemoryFiles.begin(take = address(Startup.pool_take), give = address(Startup.pool_give), most = default_entries)
+  }
 }
 
 positional fn bad_path(path: [u8]) -> bool {

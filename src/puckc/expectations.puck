@@ -1,6 +1,6 @@
 /// What a case says of itself (`cases/README.md`) and how what a check said is held against it. Of the compiler it
 /// knows only the lexer, which says what a comment is.
-raw module Expectations
+module Expectations
 import Arenas
 import Memory
 import Paths

@@ -532,7 +532,12 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
 /// Tells that the call [node] of what [own] is has too many arguments or too few.
 export positional fn wrong_count(c: &Writing.Writer, node: u32, args: u32, own: Builtins.BuiltIn) {
   let name = c.s.tree.text_of(c.s.first(node))
-  if own.does == .swap_if and c.s.kind(c.s.tree.parent(node)) == .Call {
+  let parent = c.s.tree.parent(node)
+  let grand = c.s.tree.parent(parent)
+  let statement = c.s.kind(parent) == .Call
+      or (c.s.kind(parent) == .Value and c.s.kind(grand) == .Block and c.s.kind(c.s.tree.parent(grand)) == .Unsafe)
+      or (c.s.kind(parent) == .Unsafe and c.s.kind(c.s.tree.parent(parent)) == .Value)
+  if own.does == .swap_if and statement {
     c.s.tell(.T018, node, "`{a}` needs the type, address, expected value and new value\nplaceholder: ", name, "")
     return
   }
@@ -1138,15 +1143,7 @@ export positional fn decided(c: &Writing.Writer, node: u32, at: u32, t: &Opens.T
     }
     if not fits_open(&c, opens[k], given, node) { return false }
   }
-  if c.s.m.is_raw or f.marks & .stays == .none { return true }
-  c.s.tell(
-    .T040,
-    node,
-    "`{a}` needs a `raw` caller\nnote: Its types are open.\nhelp: Export a wrapper with fixed types.\nplaceholder: 0",
-    c.s.text(f.name),
-    "",
-  )
-  return false
+  return true
 }
 
 positional fn disagree(c: &Writing.Writer, node: u32, f: Modules.Function, t: &Opens.Taking, taken: [Writing.Taken]) {
@@ -1429,6 +1426,10 @@ export positional fn version_by(c: &Writing.Writer, at: u32, type: u32, node: u3
   }
   // A version can leave numbers and types open too.
   let own = c.s.m.functions.get(of) else { return Core.Handed() }
+  if own.role == .foreign or (own.marks & .unsafe_call != .none and not c.s.takes_pointer(parts, is.of)) {
+    c.s.tell(.E012, node, "An unsafe function cannot stand for a safe callback", "", "")
+    return Core.Handed()
+  }
   if own.opens != 0 {
     let t = stack(Opens.Taking)
     t.begin(&c.s.desk, length(c.s.types_in(own.opens)))
@@ -2043,7 +2044,8 @@ positional fn of_built_in(
     }
     length, size, hash, rank, stamp, cycles { return c.s.plain(.u64) }
     ones, draw, draw_at, checksum { return c.s.plain(.u32) }
-    address { return c.s.plain(.ptr) }
+    address { return if own.needs_scope then c.s.plain(.ptr) else 0 }
+    claim { return Typing.type_in(&c.s, one) }
     load, share, swap_if, end { return Typing.type_in(&c.s, one) }
     // What was shown has the type of the place that it is read of.
     snapshot { return nested_hint(&c, one) else 0 }

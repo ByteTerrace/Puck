@@ -1,6 +1,6 @@
 /// The trials of `src/git` against the [GitStand]: what a hostile server sends has to be found on the whole way, from
 /// its first line to the files on the disk, and leave nothing behind.
-raw module GitServerTrials
+module GitServerTrials
 import Credentials
 import FileSystem
 import Git

@@ -1,5 +1,5 @@
 /// The trials of `src/github` against the [GitHubStand].
-raw module GitHubTrials
+module GitHubTrials
 import Credentials
 import Durations
 import GitHub
@@ -22,16 +22,18 @@ export positional fn all(r: &TrialRuns.Run) {
   if r.folder != "" { kept(&r) }
 }
 
-fn show_code(prompt: ptr) -> u32 {
+unsafe fn show_code(prompt: ptr) -> u32 {
   let own = GitHub.prompt_at(prompt)
   let is_place = Texts.ends_with(text = own.address, end = "/login/device")
   return if is_place and own.code == "MADE-UP00" and own.seconds == 899 then 1 else 0
 }
 
-fn show_nothing(prompt: ptr) -> u32 { return 0 }
+unsafe fn show_nothing(prompt: ptr) -> u32 { return 0 }
 
 positional fn options_for(r: &TrialRuns.Run) -> GitHub.Options {
-  return GitHub.Options(host = TrialRuns.origin(&r, .github), patience = 60, shows_code = u64(address(show_code)))
+  return unsafe {
+    GitHub.Options(host = TrialRuns.origin(&r, .github), patience = 60, shows_code = u64(address(show_code)))
+  }
 }
 
 // Whether [who] gets [path], and what is there is [expected].
@@ -121,7 +123,7 @@ positional fn mistakes(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.fails(&r, &j, "nobody types the code in time", uses_git(&r, &j, &who), .late, "nobody typed")
   j.limit(none)
   let hidden = stack(options_for(&r))
-  hidden.shows_code = u64(address(show_nothing))
+  unsafe { hidden.shows_code = u64(address(show_nothing)) }
   let is_shown = GitHub.device_code(&j, &who, GitHubStand.client, &hidden) and uses_git(&r, &j, &who)
   TrialRuns.fails(&r, &j, "a program that does not show the code", is_shown, .signed_out, "did not show")
   let bare = stack(options_for(&r))

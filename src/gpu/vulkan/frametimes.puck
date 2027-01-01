@@ -1,6 +1,6 @@
 /// Tells how the frames of a display came, and where the time of the longest one went, by the records of the [Pacer].
 /// Only the frame thread calls this.
-raw module FrameTimes
+module FrameTimes
 import Pacer
 import Texts
 

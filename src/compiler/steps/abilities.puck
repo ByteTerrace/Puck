@@ -70,9 +70,10 @@ export positional fn settle(o: &Output.Output) {
             }
           }
           convert {
-            // Only a node makes an address of a number.
             let to = body.values[step.results.at] else Pir.Value()
-            if to.type.kind == .ptr { made = .node }
+            let first = body.reads(step)[0] else greatest(u32)
+            let from = body.values[first] else Pir.Value()
+            if to.type.kind == .ptr or from.type.kind == .ptr { made = .node }
           }
           call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
               store_release { made = .node }
