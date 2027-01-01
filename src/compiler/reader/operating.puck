@@ -872,5 +872,10 @@ export positional fn is_missing(
     return c.broken()
   }
   let is_there = c.draft.atom(found.value, 0)
-  return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  let made = truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  if c.is_test {
+    let nobody = Settling.nothing_of(&c, found.type, node)
+    c.test.pair = Writing.Pair(made = made.value, op = op, a = found, b = nobody)
+  }
+  return made
 }

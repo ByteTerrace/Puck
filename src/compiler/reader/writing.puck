@@ -173,6 +173,10 @@ export struct Loose { function: u32 = nowhere step: u32 = nowhere cuts: Proven.C
 /// address of a tick ([Stirring]).
 export struct Home { value: u32 = nowhere row: u32 = nowhere }
 
+/// Both sides of the comparison [op] that gave [made], or [nowhere] where there is none. A side that nothing can be
+/// said of is broken.
+export struct Pair { made: u32 = nowhere op: Core.Op = .nothing a: Found = Found() b: Found = Found() }
+
 /// The test that is written.
 export struct Test {
   sort: Modules.Trial = .none
@@ -181,7 +185,8 @@ export struct Test {
   line: u32 = nowhere       /// The one line that it is for, if it is for one.
   report: u32 = nowhere     /// The address of its report, as a value.
   failed: u32 = nowhere     /// Stack place holding the first failing line inside a block argument, or [nowhere].
-  names: u32 in 0..=7 = 0   /// How many names are written into that.
+  pair: Pair = Pair()       /// The comparison that was read last in the line that is read,
+  writes: u32 = 0           /// and how many of those before it write both sides into the report.
   last: u32 = nowhere       /// The line with which a `workload` ends, the call that it times.
 }
 

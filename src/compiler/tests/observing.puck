@@ -1,0 +1,148 @@
+/// What a comparison of a test saw that did not hold, such as `Observed 2 is not 6.`. The test wrote both sides into
+/// its report as they lie in memory, and which of its comparisons it is ([Testing]). Their types are in the steps of
+/// the test, at the place that writes them.
+module Observing
+import Core
+import Domains
+import Edges
+import Enrolling
+import Framing
+import Lists
+import Modules
+import Spans
+import Spelling
+import Supplies
+import Testing
+import Types
+import Views
+
+/// Where in the report the step [step] writes, in bytes from its beginning, if it is one that writes a number there.
+export positional fn reported_at(body: &Core.Body, step: Core.Step) -> u32? {
+  if step.op != .write { return none }
+  return offset_of(&body, body.read(step, 0))
+}
+
+// How many bytes behind the beginning of the report the address [at] lies, which a test works out from a constant.
+positional fn offset_of(body: &Core.Body, at: u32) -> u32? {
+  let place = body.maker(at)
+  if place.op != .offset { return none }
+  return number_of(&body, body.read(place, 1))
+}
+
+positional fn number_of(body: &Core.Body, at: u32) -> u32? {
+  let value = body.value(at)
+  if value.is != .constant { return none }
+  return clamp((body.numbers[value.of] else Edges.End()).near())
+}
+
+// The step of [body] that writes the number [which] at [at] of the report.
+positional fn writer_of(body: &Core.Body, at: u32, which: u32) -> u32? {
+  for k in 0..wrap(u32(length(body.steps))) {
+    let step = body.step(k)
+    let there = reported_at(&body, step) else { continue }
+    if there != at { continue }
+    let number = number_of(&body, body.read(step, 1)) else { continue }
+    if number == which { return k }
+  }
+  return none
+}
+
+// What lies at one side of the report: a value of [type], or the elements of a view that are of this type.
+struct Side { type: u32 is_run: bool }
+
+// The side at [at] of the report that the steps of [body] behind the step [from] write.
+positional fn side_of(body: &Core.Body, from: u32, at: u32) -> Side? {
+  for k in from..wrap(u32(length(body.steps))) {
+    let step = body.step(k)
+    let is_run = step.op == .move_elements
+    if step.op != .store and step.op != .copy and not is_run { continue }
+    let place = body.maker(body.read(step, 0))
+    if place.op != .place_at { continue }
+    let there = offset_of(&body, body.read(place, 0)) else { continue }
+    if there == (if is_run then at + Testing.elements_at else at) { return Side(type = step.type, is_run = is_run) }
+  }
+  return none
+}
+
+// Where the words of a side stand, and whether there is more of it than they say.
+struct Said { at: Spans.Span is_cut: bool }
+
+// Puts behind [to] what lies at [at] of [report], and returns how many bytes that are. A view that is longer than what
+// the report has of it says so behind these.
+positional fn put_side(
+  room: &Supplies.Supply,
+  t: &Types.Table,
+  report: [u8],
+  side: Side,
+  at: u32 in Testing.left_at..=Testing.right_at,
+  to: &Lists.List(u8),
+) -> Said {
+  let i = stack(Domains.Inputs)
+  let now = stack(Domains.Input)
+  let most = (Testing.side_bytes - Testing.elements_at) / max(t.row(side.type).bytes, 1)
+  if side.is_run {
+    Enrolling.lay_run(&i, &room, &t, side.type, at + Testing.elements_at, at + Testing.length_at, most)
+  } else {
+    Enrolling.lay(&i, &room, &t, side.type, at)
+  }
+  Framing.read_back(&i, &room, report, &now)
+  let from = to.count
+  Spelling.write_seen(&t, &room, &to, &now, side.type, side.is_run)
+  let end = to.count
+  let all: u64 = if side.is_run then Views.read_number(report, at + Testing.length_at, 8, 0u64) else 0
+  if all > most {
+    room.push_all(&to, room.joined([" (the first ", room.decimal(most), " of ", room.decimal(all), ")"]))
+  }
+  return Said(at = Spans.between(at = from, end = end), is_cut = all > most)
+}
+
+/// Puts behind [to] what the comparison saw that ended the test [function] of [m], as its [report] has it. Nothing
+/// where the line that does not hold is no comparison, or one of which a test writes nothing.
+export positional fn put(
+  room: &Supplies.Supply,
+  t: &Types.Table,
+  m: &Modules.Module,
+  function: u32,
+  report: [u8],
+  to: &Lists.List(u8),
+) {
+  let which: u32 = Views.read_number(report, Testing.which_at, 4, 0u32)
+  if which == 0 { return }
+  let body = stack(Core.Body)
+  let own = m.functions.get(function) else { return }
+  if not Core.show(&m.core, own.code, &body) { return }
+  // What a line called wrote is of the steps of that.
+  let call: u32 = Views.read_number(report, Testing.call_at, 4, 0u32)
+  if call != 0 {
+    let behind = writer_of(&body, Testing.call_at, call) else { return }
+    let of = called_before(&m, &body, behind) else { return }
+    if not Core.show(&m.core, of.code, &body) { return }
+  }
+  let from = writer_of(&body, Testing.which_at, which) else { return }
+  let left = side_of(&body, from, Testing.left_at) else { return }
+  let right = side_of(&body, from, Testing.right_at) else { return }
+  let sign = Testing.signs_said[which % Testing.signs] else { return }
+  room.push_all(&to, "Observed ")
+  let one = put_side(&room, &t, report, left, Testing.left_at, &to)
+  if sign == "!=" {
+    room.push_all(&to, " on both sides.")
+    return
+  }
+  room.push_all(&to, if sign == "==" then " is not " else room.joined([" is not ", sign, " "]))
+  let other = put_side(&room, &t, report, right, Testing.right_at, &to)
+  room.push(&to, '.')
+  // What reads the same and is not says where the difference lies.
+  if sign != "==" or (one.at.view(to.used()) else "") != (other.at.view(to.used()) else "") { return }
+  if one.is_cut or other.is_cut { room.push_all(&to, " They differ behind these.") }
+}
+
+// The test that the last call in front of the step [behind] calls.
+positional fn called_before(m: &Modules.Module, body: &Core.Body, behind: u32) -> Modules.Function? {
+  for back in 0..behind {
+    let step = body.step(sat(behind - (back + 1)))
+    if step.op != .call { continue }
+    let own = m.functions.get(step.number) else { continue }
+    if own.role == .test { return own }
+  }
+  return none
+}
