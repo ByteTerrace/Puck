@@ -786,7 +786,7 @@ Segments.closest_to_box * 41999 205485 counted src/std/physics/segments.puck
 Segments.closest_to_cylinder * 264685 3764913 counted src/std/physics/segments.puck
 Segments.shortest_exit_from_box * 26513 317828 counted src/std/physics/segments.puck
 Sequences.golden - 1199 1199 counted src/std/procedural/sequences.puck
-Sequences.halton * 45942 108913 counted src/std/procedural/sequences.puck
+Sequences.halton * 26171 73885 counted src/std/procedural/sequences.puck
 Sequences.plastic - 1599 1599 counted src/std/procedural/sequences.puck
 Sequences.plastic3 - 1942 1942 counted src/std/procedural/sequences.puck
 Sequences.scrambled - 11656 11656 counted src/std/procedural/sequences.puck
