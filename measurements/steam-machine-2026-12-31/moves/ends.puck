@@ -1,0 +1,35 @@
+/// Moves within one row whose ends lie so many bytes behind a line of the cache.
+raw module Ends
+import Views
+
+/// Moves [count] bytes to [to] from [from], both counted from the first line in [row].
+export fn move(row: &[u8], to: u64, from: u64, count: u64) where length(row) == 4352
+    and count <= 4096
+    and to <= 128
+    and from <= 128 {
+  let skip = (64 - (u64(address(row)) & 63)) & 63
+  Views.copy_within(items = &row, to = skip + to, from = skip + from, count = count)
+}
+workload down_to0_from64(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 0, from = 64, count = count) }
+workload down_to0_from1(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 0, from = 1, count = count) }
+workload down_to0_from32(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 0, from = 32, count = count) }
+workload down_to0_from100(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4352]), to = 0, from = 100, count = count)
+}
+workload down_to1_from65(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 1, from = 65, count = count) }
+workload down_to1_from64(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 1, from = 64, count = count) }
+workload down_to32_from64(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4352]), to = 32, from = 64, count = count)
+}
+workload down_to32_from96(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4352]), to = 32, from = 96, count = count)
+}
+workload down_to16_from64(count: u64 in 4096..=4096) {
+  move(row = stack([u8; 4352]), to = 16, from = 64, count = count)
+}
+workload up_to64_from0(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 64, from = 0, count = count) }
+workload up_to1_from0(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 1, from = 0, count = count) }
+workload up_to65_from1(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 65, from = 1, count = count) }
+workload up_to64_from1(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 64, from = 1, count = count) }
+workload up_to32_from0(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 32, from = 0, count = count) }
+workload up_to96_from64(count: u64 in 4096..=4096) { move(row = stack([u8; 4352]), to = 96, from = 64, count = count) }

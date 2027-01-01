@@ -1,0 +1,129 @@
+Overlaps.move for the baseline target (Zen 2): 348 bytes
+
+            Offset  Instruction
+                 0  mov rsi, rdx
+                 3  mov r9, r8
+                 6  mov r8, rdi
+                 9  mov rdi, rcx
+
+src/std/memory/views.puck:267  if to < from or to - from >= count {
+                12  cmp rsi, rdi
+                15  jae 0x18
+                17  mov ecx, 1
+                22  jmp 0x27
+                24  mov rcx, rsi
+                27  sub rcx, rdi
+                30  cmp rcx, r9
+                33  setae cl
+                36  movzx ecx, cl
+
+src/std/memory/views.puck:263  let source = items[from..from + count]
+                39  lea rdx, [r8 + rdi]
+
+src/std/memory/views.puck:264  let target = &items[to..to + count]
+                43  lea r8, [r8 + rsi]
+
+src/std/memory/views.puck:267  if to < from or to - from >= count {
+                47  test ecx, ecx
+                49  je 0xa7
+
+src/std/memory/views.puck:268  for i in 0..count { target[i] = source[i] }
+                51  test r9, r9
+                54  je 0x15b
+                60  xor r10d, r10d
+                63  cmp r10, r9
+                66  mov edi, 1
+                71  cmovb rdi, r9
+                75  mov rsi, rdi
+                78  and rsi, -32
+                82  mov rcx, r8
+                85  sub rcx, rdx
+                88  sub rcx, 1
+                92  cmp rdi, 32
+                96  jb 0x89
+                98  cmp rcx, 31
+               102  jb 0x89
+               104  xor ecx, ecx
+               106  vmovupd ymm0, ymmword ptr [rdx + rcx]
+               111  vmovupd ymmword ptr [r8 + rcx], ymm0
+               117  add rcx, 32
+               121  cmp rcx, rsi
+               124  jb 0x6a
+               126  cmp rsi, rdi
+               129  sete cl
+               132  movzx ecx, cl
+               135  jmp 0x8d
+               137  xor esi, esi
+               139  jmp 0x95
+               141  test ecx, ecx
+               143  jne 0x15b
+               149  movzx ecx, byte ptr [rdx + rsi]
+               153  mov byte ptr [r8 + rsi], cl
+               157  add rsi, 1
+               161  cmp rsi, r9
+               164  jb 0x95
+               166  ret
+
+src/std/memory/views.puck:269  } else if to > from {
+               167  cmp rdi, rsi
+               170  jae 0x15b
+
+src/std/memory/views.puck:270  for i in 0..count { target[count - 1 - i] = source[count - 1 - i] }
+               176  test r9, r9
+               179  je 0x15b
+               185  xor r10d, r10d
+               188  cmp r10, r9
+               191  mov eax, 1
+               196  cmovb rax, r9
+               200  mov rdi, rax
+               203  and rdi, -32
+               207  mov rcx, rdx
+               210  sub rcx, r8
+               213  sub rcx, 1
+               217  cmp rax, 32
+               221  jb 0x12e
+               223  cmp rcx, 31
+               227  jb 0x12e
+               229  xor ecx, ecx
+               231  nop dword ptr [rax + rax]
+               239  nop dword ptr [rax + rax]
+               247  nop dword ptr [rax + rax]
+               255  nop
+               256  lea rsi, [rcx + 0x1f]
+               260  mov r10, r9
+               263  sub r10, rsi
+               266  mov rsi, r10
+               269  vmovupd ymm0, ymmword ptr [rdx + rsi - 0x1]
+               275  vmovupd ymmword ptr [r8 + rsi - 0x1], ymm0
+               282  add rcx, 32
+               286  cmp rcx, rdi
+               289  jb 0x100
+               291  cmp rdi, rax
+               294  sete cl
+               297  movzx ecx, cl
+               300  jmp 0x132
+               302  xor edi, edi
+               304  jmp 0x136
+               306  test ecx, ecx
+               308  jne 0x15b
+               310  nop dword ptr [rax + rax]
+               318  nop
+               320  mov rcx, r9
+               323  sub rcx, rdi
+               326  add rcx, -1
+               330  movzx esi, byte ptr [rdx + rcx]
+               334  mov byte ptr [r8 + rcx], sil
+               338  add rdi, 1
+               342  cmp rdi, r9
+               345  jb 0x140
+               347  ret
+
+Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):
+2756.34 ns, longest 2756.34 ns (for 100 elements), by its `workload up_4096_by_1`
+2756.34 ns, longest 2756.34 ns (for 100 elements), by its `workload up_4096_by_100`
+1510.91 ns, longest 1510.91 ns (for 100 elements), by its `workload down_4096_by_1`
+1510.91 ns, longest 1510.91 ns (for 100 elements), by its `workload down_4096_by_100`
+43972.00 ns, longest 43972.00 ns (for 100 elements), by its `workload up_65536_by_1`
+43972.00 ns, longest 43972.00 ns (for 100 elements), by its `workload up_65536_by_100`
+24052.74 ns, longest 24052.74 ns (for 100 elements), by its `workload down_65536_by_1`
+24052.74 ns, longest 24052.74 ns (for 100 elements), by its `workload down_65536_by_100`

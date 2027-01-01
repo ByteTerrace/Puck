@@ -1,0 +1,70 @@
+/// The parts of a move by themselves, from places that lie so far behind a line of the cache.
+raw module MoveParts
+import Views
+
+positional fn skip_of(row: [u8]) -> u64 in 0..64 { return (64 - (u64(address(row)) & 63)) & 63 }
+
+/// Moves [count] bytes of [row] as `move` of `Ends` does, but with room for more between the ends.
+export fn far(row: &[u8], to: u64, from: u64, count: u64) where length(row) == 12544
+    and count <= 4096
+    and to <= 128
+    and from <= 8192 {
+  let skip = skip_of(row)
+  Views.copy_within(items = &row, to = skip + to, from = skip + from, count = count)
+}
+workload near_to0_from1(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload near_to0_from8(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 8, count = count) }
+workload near_to0_from16(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 16, count = count) }
+workload near_to0_from31(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 31, count = count) }
+workload near_to0_from32(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 32, count = count) }
+workload near_to0_from33(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 33, count = count) }
+workload near_to0_from48(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 48, count = count) }
+workload near_to0_from63(count: u64 in 4096..=4096) { far(row = stack([u8; 12544]), to = 0, from = 63, count = count) }
+workload apart_to0_from6144(count: u64 in 4096..=4096) {
+  far(row = stack([u8; 12544]), to = 0, from = 6144, count = count)
+}
+workload apart_to0_from6145(count: u64 in 4096..=4096) {
+  far(row = stack([u8; 12544]), to = 0, from = 6145, count = count)
+}
+workload apart_to0_from6176(count: u64 in 4096..=4096) {
+  far(row = stack([u8; 12544]), to = 0, from = 6176, count = count)
+}
+workload apart_to1_from6144(count: u64 in 4096..=4096) {
+  far(row = stack([u8; 12544]), to = 1, from = 6144, count = count)
+}
+workload len64_to0_from1(count: u64 in 64..=64) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload len64_to0_from64(count: u64 in 64..=64) { far(row = stack([u8; 12544]), to = 0, from = 64, count = count) }
+workload len128_to0_from1(count: u64 in 128..=128) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload len128_to0_from64(count: u64 in 128..=128) { far(row = stack([u8; 12544]), to = 0, from = 64, count = count) }
+workload len256_to0_from1(count: u64 in 256..=256) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload len256_to0_from64(count: u64 in 256..=256) { far(row = stack([u8; 12544]), to = 0, from = 64, count = count) }
+workload len512_to0_from1(count: u64 in 512..=512) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload len512_to0_from64(count: u64 in 512..=512) { far(row = stack([u8; 12544]), to = 0, from = 64, count = count) }
+workload len1024_to0_from1(count: u64 in 1024..=1024) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload len1024_to0_from64(count: u64 in 1024..=1024) {
+  far(row = stack([u8; 12544]), to = 0, from = 64, count = count)
+}
+workload len2048_to0_from1(count: u64 in 2048..=2048) { far(row = stack([u8; 12544]), to = 0, from = 1, count = count) }
+workload len2048_to0_from64(count: u64 in 2048..=2048) {
+  far(row = stack([u8; 12544]), to = 0, from = 64, count = count)
+}
+
+/// Only stores.
+export fn fills(row: &[u8], to: u64, count: u64) where length(row) == 12544 and count <= 4096 and to <= 128 {
+  let skip = skip_of(row)
+  for i in 0..count { row[skip + to + i] = 7 }
+}
+workload fills_to0(count: u64 in 4096..=4096) { fills(row = stack([u8; 12544]), to = 0, count = count) }
+workload fills_to1(count: u64 in 4096..=4096) { fills(row = stack([u8; 12544]), to = 1, count = count) }
+workload fills_to32(count: u64 in 4096..=4096) { fills(row = stack([u8; 12544]), to = 32, count = count) }
+
+/// Only loads.
+export fn folds(row: [u8], from: u64, count: u64) -> u8 where length(row) == 12544 and count <= 4096 and from <= 128 {
+  let part = row[skip_of(row) + from..][0..count] else { return 0 }
+  var all: u8 = 0
+  for x in part { all = all ^ x }
+  return all
+}
+workload folds_from0(count: u64 in 4096..=4096) { folds(row = stack([u8; 12544]), from = 0, count = count) }
+workload folds_from1(count: u64 in 4096..=4096) { folds(row = stack([u8; 12544]), from = 1, count = count) }
+workload folds_from32(count: u64 in 4096..=4096) { folds(row = stack([u8; 12544]), from = 32, count = count) }

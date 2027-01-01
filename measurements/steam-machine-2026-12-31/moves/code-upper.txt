@@ -1,0 +1,151 @@
+Overlaps.move for the upper target (Zen 4): 477 bytes
+
+            Offset  Instruction
+                 0  mov rsi, rdx
+                 3  mov rdx, rdi
+                 6  mov rdi, rcx
+
+src/std/memory/views.puck:267  if to < from or to - from >= count {
+                 9  cmp rsi, rdi
+                12  jae 0x15
+                14  mov ecx, 1
+                19  jmp 0x24
+                21  mov rcx, rsi
+                24  sub rcx, rdi
+                27  cmp rcx, r8
+                30  setae cl
+                33  movzx ecx, cl
+
+src/std/memory/views.puck:263  let source = items[from..from + count]
+                36  lea r9, [rdx + rdi]
+
+src/std/memory/views.puck:264  let target = &items[to..to + count]
+                40  lea rdx, [rdx + rsi]
+
+src/std/memory/views.puck:267  if to < from or to - from >= count {
+                44  test ecx, ecx
+                46  je 0xf4
+
+src/std/memory/views.puck:268  for i in 0..count { target[i] = source[i] }
+                52  test r8, r8
+                55  je 0x1dc
+                61  xor r11d, r11d
+                64  cmp r11, r8
+                67  mov esi, 1
+                72  cmovb rsi, r8
+                76  mov rcx, rdx
+                79  sub rcx, r9
+                82  sub rcx, 1
+                86  mov rdi, rsi
+                89  and rdi, -64
+                93  cmp rcx, 63
+                97  jb 0xe0
+                99  cmp rsi, 64
+               103  jb 0x99
+               105  xor ecx, ecx
+               107  nop dword ptr [rax + rax]
+               115  nop dword ptr [rax + rax]
+               123  nop dword ptr [rax + rax]
+               128  vmovdqu64 zmm0, zmmword ptr [r9 + rcx]
+               135  vmovdqu64 zmmword ptr [rdx + rcx], zmm0
+               142  add rcx, 64
+               146  cmp rcx, rdi
+               149  jb 0x80
+               151  jmp 0x9b
+               153  xor ecx, ecx
+               155  mov rdi, rsi
+               158  and rdi, 63
+               162  je 0x1dc
+               168  mov edi, edi
+               170  mov r11, -1
+               177  bzhi r8, r11, rdi
+               182  cmp rdi, 64
+               186  mov rdi, r8
+               189  cmovae rdi, r11
+               193  lea r8, [r9 + rcx]
+               197  kmovq k1, rdi
+               202  vmovdqu8 zmm0 {k1} {z}, zmmword ptr [r8]
+               208  lea rcx, [rdx + rcx]
+               212  kmovq k1, rdi
+               217  vmovdqu8 zmmword ptr [rcx] {k1}, zmm0
+               223  ret
+               224  xor esi, esi
+               226  movzx ecx, byte ptr [r9 + rsi]
+               231  mov byte ptr [rdx + rsi], cl
+               234  add rsi, 1
+               238  cmp rsi, r8
+               241  jb 0xe2
+               243  ret
+
+src/std/memory/views.puck:269  } else if to > from {
+               244  cmp rdi, rsi
+               247  jae 0x1dc
+
+src/std/memory/views.puck:270  for i in 0..count { target[count - 1 - i] = source[count - 1 - i] }
+               253  test r8, r8
+               256  je 0x1dc
+               262  xor r11d, r11d
+               265  cmp r11, r8
+               268  mov edi, 1
+               273  cmovb rdi, r8
+               277  mov rcx, r9
+               280  sub rcx, rdx
+               283  sub rcx, 1
+               287  mov rax, rdi
+               290  and rax, -64
+               294  lea r10, [rdi - 0x1]
+               298  cmp rcx, 63
+               302  jb 0x1b8
+               308  cmp rdi, 64
+               312  jb 0x16c
+               314  xor ecx, ecx
+               316  nop dword ptr [rax]
+               320  lea rsi, [rcx + 0x3f]
+               324  mov r11, r8
+               327  sub r11, rsi
+               330  mov rsi, r11
+               333  vmovdqu64 zmm0, zmmword ptr [r9 + rsi - 0x1]
+               344  vmovdqu64 zmmword ptr [rdx + rsi - 0x1], zmm0
+               355  add rcx, 64
+               359  cmp rcx, rax
+               362  jb 0x140
+               364  mov rcx, rdi
+               367  and rcx, 63
+               371  je 0x1dc
+               373  mov ecx, ecx
+               375  mov rax, -1
+               382  bzhi rsi, rax, rcx
+               387  cmp rcx, 64
+               391  mov rcx, rsi
+               394  cmovae rcx, rax
+               398  sub r8, r10
+               401  lea rsi, [r9 + r8]
+               405  lea rsi, [rsi - 0x1]
+               409  kmovq k1, rcx
+               414  vmovdqu8 zmm0 {k1} {z}, zmmword ptr [rsi]
+               420  lea rsi, [rdx + r8]
+               424  lea rsi, [rsi - 0x1]
+               428  kmovq k1, rcx
+               433  vmovdqu8 zmmword ptr [rsi] {k1}, zmm0
+               439  ret
+               440  xor edi, edi
+               442  nop word ptr [rax + rax]
+               448  mov rcx, r8
+               451  sub rcx, rdi
+               454  add rcx, -1
+               458  movzx esi, byte ptr [r9 + rcx]
+               463  mov byte ptr [rdx + rcx], sil
+               467  add rdi, 1
+               471  cmp rdi, r8
+               474  jb 0x1c0
+               476  ret
+
+Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):
+2756.34 ns, longest 2756.34 ns (for 100 elements), by its `workload up_4096_by_1`
+2756.34 ns, longest 2756.34 ns (for 100 elements), by its `workload up_4096_by_100`
+1510.91 ns, longest 1510.91 ns (for 100 elements), by its `workload down_4096_by_1`
+1510.91 ns, longest 1510.91 ns (for 100 elements), by its `workload down_4096_by_100`
+43972.00 ns, longest 43972.00 ns (for 100 elements), by its `workload up_65536_by_1`
+43972.00 ns, longest 43972.00 ns (for 100 elements), by its `workload up_65536_by_100`
+24052.74 ns, longest 24052.74 ns (for 100 elements), by its `workload down_65536_by_1`
+24052.74 ns, longest 24052.74 ns (for 100 elements), by its `workload down_65536_by_100`
