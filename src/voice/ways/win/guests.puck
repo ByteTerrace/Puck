@@ -27,7 +27,7 @@ foreign c {
 }
 positional fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
 
-export const name_most: u32 = 96
+const name_most: u32 = 96
 export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 
 export struct Guests {

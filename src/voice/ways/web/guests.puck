@@ -15,7 +15,7 @@ foreign sysv "voice" {
   fn guest_key(command: u32, key: u32, on: u32)
 }
 
-export const name_most: u32 = 96
+const name_most: u32 = 96
 export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 export struct Guests {
   window: ptr = null
