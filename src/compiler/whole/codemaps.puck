@@ -244,7 +244,7 @@ export positional fn uses(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, roo
       }
       p.write(placed.name)
       p.write("  ")
-      p.write_number(sat(step.at - placed.offset))
+      p.write(offset(&p.room, sat(step.at - placed.offset)))
       p.write("  ")
       Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
       p.write("  ; ")
@@ -390,6 +390,12 @@ export positional fn show_ran(
   return instructions(&p, map, &s, placed, offsets, counts, 0, true)
 }
 
+// Match the spelling of branch destinations in both instruction printers.
+positional fn offset(r: &Supplies.Supply, at: u32) -> [u8] {
+  let digits = stack([u8; Texts.longest_number])
+  return r.joined(["0x", Texts.hexadecimal(value = u64(at), least = 1, capitals = false, to = digits)])
+}
+
 positional fn instructions(
   p: &Excerpts.Page,
   map: Map,
@@ -439,7 +445,7 @@ positional fn instructions(
         next = (next + 1)
       }
       write_met(&p, total, own, counted)
-      Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
+      Columns.put_right(&p.room, &p.text, offset(&p.room, sat(at - placed.offset)), 10)
       p.write("  ")
       let word = Views.read_number(map.code, at, 4, 0u32)
       Arm64Listing.write_word(
@@ -463,14 +469,14 @@ positional fn instructions(
       next = (next + 1)
     }
     write_met(&p, total, own, counted)
-    Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
+    Columns.put_right(&p.room, &p.text, offset(&p.room, sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
     put_note(&p, &s, &trail, mark, number_of(step))
     if let one = jumps.used()[jump] {
       if one.at == sat(at - placed.offset) {
         p.write("  ; through the table at ")
-        p.write_number(Notes.ways_at(one.number).at)
+        p.write(offset(&p.room, Notes.ways_at(one.number).at))
         jump += 1
       }
     }
@@ -482,7 +488,7 @@ positional fn instructions(
     let ways = Notes.ways_at(one.number)
     if ways.at < placed.code or u64(ways.at) + u64(ways.count) * ways.each > placed.bytes { return false }
     p.write("\nTable of the jump at ")
-    p.write_number(one.at)
+    p.write(offset(&p.room, one.at))
     p.write(", ")
     p.write_number(ways.count)
     p.write(" distances of ")
@@ -496,7 +502,7 @@ positional fn instructions(
       p.write("    ")
       p.write_number(nth)
       p.write(" -> ")
-      p.write_number(target)
+      p.write(offset(&p.room, target))
       p.write("\n")
     }
   }
