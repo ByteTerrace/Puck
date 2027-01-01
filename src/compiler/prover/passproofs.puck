@@ -74,6 +74,9 @@ struct Walk {
   last: u32?
   used_call: bool
   used_division: bool
+  expanded: bool
+  compact: bool
+  used_product: bool
   turns: Lists.List(Turn)
   done: u32
   in_turn: bool
@@ -176,6 +179,7 @@ positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> 
 positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spans.Span, wide: u32) -> Spans.Span? {
   let c = &w.proof.c
   let reads = s.op == .divide
+      or s.op == .multiply
       or s.op == .remainder
       or s.op == .load
       or s.op == .lookup
@@ -369,7 +373,8 @@ positional fn divided(w: &Walk, s: Pir.Step, path: u32, x: Spans.Span, y: Spans.
         return Circuits.paired(&c, .both, x, Circuits.number(&c, wrap(by - 1), wide))
       }
     }
-    if wide <= 32 {
+    if wide <= 32 and not w.compact {
+      w.expanded = true
       let parts = Circuits.divided(&c, x, y)
       return if s.op == .divide then parts.quotient else parts.left
     }
@@ -378,6 +383,35 @@ positional fn divided(w: &Walk, s: Pir.Step, path: u32, x: Spans.Span, y: Spans.
   let key = Circuits.joined(&c, Circuits.joined(&c, x, y), sign)
   w.used_division = true
   return touch(&w, s, path, key, Spans.Span(), wide)
+}
+
+// On the second attempt, avoid the quadratic circuit for two variable factors.
+// Matching the mode and sign preserves the overflow obligation as well.
+positional fn multiplied(
+  w: &Walk,
+  s: Pir.Step,
+  path: u32,
+  x: Spans.Span,
+  y: Spans.Span,
+  to: Kinds.Kind,
+) -> Spans.Span? {
+  let c = &w.proof.c
+  let wide = to.width()
+  if x.count != wide or y.count != wide { return none }
+  if wide >= bits(u32) and Circuits.known(&c, y) == none and Circuits.known(&c, x) == none {
+    w.expanded = true
+    if w.compact {
+      w.used_product = true
+      let tag = Circuits.joined(&c, Circuits.number(&c, u8(to), 8), Circuits.number(&c, u8(s.mode), 8))
+      let key = Circuits.joined(&c, Circuits.joined(&c, x, y), tag)
+      return touch(&w, s, path, key, Spans.Span(), wide)
+    }
+  }
+  let signed = to.has_sign()
+  let n = if s.mode == .proved then 2 * wide else wide
+  let full = Circuits.product(&c, Circuits.wide(&c, x, n, signed), Circuits.wide(&c, y, n, signed), n)
+  if s.mode == .proved { require(&w, path, fits(&c, full, to)) }
+  return Circuits.part(full, 0, wide)
 }
 
 positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, to: Kinds.Kind) -> Spans.Span? {
@@ -431,10 +465,7 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
     return divided(&w, s, path, x, y, signed)
   }
   if op == .multiply and s.mode != .saturate {
-    let n = if s.mode == .proved then 2 * wide else wide
-    let full = Circuits.product(&c, Circuits.wide(&c, x, n, signed), Circuits.wide(&c, y, n, signed), n)
-    if s.mode == .proved { require(&w, path, fits(&c, full, to)) }
-    return Circuits.part(full, 0, wide)
+    return multiplied(&w, s, path, x, y, to)
   }
   if op == .multiply or op == .multiply_wide or op == .whole_root { return none }
   if op == .shift_left or op == .shift_right {
@@ -594,6 +625,28 @@ positional fn install(w: &Walk, words: [Spans.Span]) -> bool {
   return at == length(words)
 }
 
+// A counter starting at zero and increased by one on every turn is below
+// the declared bound. Check the recurrence on the original gates before
+// restricting the arbitrary turn. The optimized body still owes that update.
+positional fn counters(w: &Walk, t: &Turn) {
+  let turns: u32 = t.bound_ else { return }
+  if turns == 0 { return }
+  let c = &w.proof.c
+  let state = t.state
+  for k in 0..length(state) {
+    let first = t.first[k] else { return }
+    let next = t.next[k] else { return }
+    let now = state[k]
+    if now.count < bits(u32) or now.count != next.count { continue }
+    if (Circuits.known(&c, first) else 1) != 0 { continue }
+    let one = Circuits.number(&c, 1, now.count)
+    if Circuits.same(&c, next, Circuits.sum(&c, now, one, no)) == yes {
+      let limit = Circuits.number(&c, turns, now.count)
+      require(&w, yes, Circuits.less(&c, now, limit, false))
+    }
+  }
+}
+
 // Equal initial states and equal next states (including the decision to continue) keep
 // the loops together for every turn. A shared arbitrary exit forgets what the loop did.
 // A countermodel involving such an exit is not a concrete input.
@@ -661,9 +714,10 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
     w.owed = Circuits.both(&c, w.owed, Circuits.either(&c, t.valid ^ 1, holds))
   } else {
     t.stopped = w.stopped
-    t.valid = w.valid
     t.end = w.touches.count
     t.next = next
+    if w.compact { counters(&w, &t) }
+    t.valid = w.valid
     t.stored = saved(&w)
     t.children_end = w.turns.count
     if not w.turns.set(index = slot, item = t) { return false }
@@ -676,7 +730,10 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
 }
 
 positional fn loop(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
-  if s.number <= 0 or s.number > most_steps { return induct(&w, &side, &f, s, args, path, depth) }
+  if s.number <= 0 or s.number > most_steps or (w.compact and s.number > 1) {
+    return induct(&w, &side, &f, s, args, path, depth)
+  }
+  if s.number > 1 { w.expanded = true }
   return unroll(&w, &side, &f, s, args, path, depth)
 }
 
@@ -973,6 +1030,25 @@ export positional fn compare(
   name: [u8],
 ) -> Answer {
   let w = stack(Walk)
+  let answer = attempt(&w, &before, &after, symbol, &room, desk, name)
+  if w.proof.c.is_full and w.expanded and not room.short {
+    let small = stack(Walk)
+    small.compact = true
+    let again = attempt(&small, &before, &after, symbol, &room, desk, name)
+    return again
+  }
+  return answer
+}
+
+positional fn attempt(
+  w: &Walk,
+  before: &Side,
+  after: &Side,
+  symbol: u32,
+  room: &Supplies.Supply,
+  desk: &[u8],
+  name: [u8],
+) -> Answer {
   w.tables = before.tables
   let answer = walked(&w, &before, &after, symbol, &room, desk, name)
   while true bound nowhere {
@@ -1065,6 +1141,7 @@ positional fn walked(
   let differs = if w.turns.count == 0 then w.valid ^ 1
       else Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
   let answer = settle(&p, &before.code, name, differs)
+  if answer.differs and w.used_product { return Answer(why = "unconfirmed difference with abstract product") }
   if answer.differs and w.used_division { return Answer(why = "unconfirmed difference with abstract division") }
   if answer.differs and w.used_call { return Answer(why = "unconfirmed difference with abstract call results") }
   if answer.differs and w.turns.count != 0 { return Answer(why = "loop induction did not hold") }

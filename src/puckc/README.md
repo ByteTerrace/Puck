@@ -885,17 +885,28 @@ that the passes leave uncleared may have any value until a store reaches it. A d
 in the module. For instance, asking about `cases/a-chosen-buffer-keeps-its-zeros.puck` checks both choices even
 without its property.
 
-Each comparison has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
+Each attempt has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
 1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
 truth values, direct calls, branches and local buffers with constant byte offsets. Overlapping slices
 of a buffer share the same bytes, including stores through either view. Passing one to a function
 checks its promised byte count, multiplied by the view length when the contract says so.
-Loops within the step budget run turn by turn. For larger declared bounds or no declared bound, the walks
-must agree on entry and on one arbitrary turn including the decision to continue. They share an arbitrary
-exit state. This proves agreement by induction even for a loop that never returns. A difference on a state
-that may be unreachable leaves the proof open. The command visits callees before callers. Where walking
-through calls left a function open it can use the proofs already in hand. Calls must then agree in
-order, function, arguments and guard, and both walks get the same arbitrary results.
+Loops within the step budget run turn by turn. For larger bounds or no declared bound, the walks
+must agree on entry and on one arbitrary turn including the decision to continue. Each nested loop
+has its own proof. Loop state includes the bytes of live stack allocations. A new stack allocation
+or slice during an inductive turn leaves the proof open. The walks share an arbitrary exit state.
+A difference on a state that may be unreachable leaves the proof open.
+
+Both walks must reach a fault under the same conditions with the same message address.
+The command visits callees before callers. Where walking through calls left a function open it can
+use the proofs already in hand. An indirect call treats the supplied function as part of the input.
+Calls must agree in order, target, convention, argument and result types, arguments and guard.
+Both walks get the same arbitrary results. A local pointer passed to an opaque call leaves the proof open.
+
+When expansion fills the gates, a second attempt uses induction for shorter loops too and can
+match variable products of 32 bits or more by operands, type, overflow mode and guard.
+Each operation matched this way gets a shared arbitrary result. A difference still needs a concrete input.
+For a bounded loop the prover can use the bound on a carried counter once the original gates
+show that it starts at zero and goes up by one on every turn.
 For unsigned division by a power of two a shift and mask give the quotient and remainder.
 For signed division or a width above 32 bits the walks can also match operations with the same
 operands, signs and guards. The prover checks the divisor and overflow claims and shares an arbitrary
