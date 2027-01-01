@@ -942,8 +942,9 @@ positional fn touch(t: &Types.Table, w: &Walk, at: u32, f: Fact) {
     if one.holder != nowhere and one.does != .leaves {
       let lies = w.contents.get(i64(sat(one.holder - first_inside))) else Content(version = nowhere, slot = 0)
       if lies.version == of { continue }
-
     }
+    // Whether the block that was freed is the one that is used, each place that shows it says itself.
+    if one.does == .frees and one.block == of { continue }
     let need = Need(version = of, event = e)
     if not any(for n in w.needs.used() where n == need) { w.room.push(&w.needs, need) }
   }
@@ -3247,6 +3248,94 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     w.room.push(&events, e)
     w.room.push(&of_event, origin.get(k) else nowhere)
   }
+  // A block that the function took is told to its callers by where it is shown, not by the step that took it: those
+  // that one place shows, on one way out, are one block to them, of which there may be many. So what a function says
+  // grows with the places that it fills and not with the calls that it makes.
+  let stands: &[u32] = w.room.zeros(sat(w.versions.count + 1))
+  for k in 0..length(stands) { stands[k] = u32(k) }
+  for _ in 0..64 {
+    var merged = false
+    for k in 0..facts.count {
+      let one = facts.get(k) else { break }
+      let a = w.is(one.version)
+      if a.sort != .block { continue }
+      for j in 0..k {
+        let other = facts.get(j) else { break }
+        if other.place != one.place or other.way != one.way { continue }
+        let b = w.is(other.version)
+        if b.sort != .block or b.opening != a.opening { continue }
+        var x = one.version
+        var y = other.version
+        for _ in 0..length(stands) {
+          let up = stands[x] else x
+          if up == x { break }
+          x = up
+        }
+        for _ in 0..length(stands) {
+          let up = stands[y] else y
+          if up == y { break }
+          y = up
+        }
+        if x == y { continue }
+        stands[max(x, y)] = min(x, y) else { continue }
+        merged = true
+      }
+    }
+    if not merged { break }
+    // What lies in blocks that are one lies in one.
+    for k in 0..facts.count {
+      var one = facts.get(k) else { break }
+      var v = one.version
+      for _ in 0..length(stands) {
+        let up = stands[v] else v
+        if up == v { break }
+        v = up
+      }
+      one.version = v
+      if one.place >= first_inside {
+        let lies = w.contents.get(one.place - first_inside) else { continue }
+        var home = lies.version
+        for _ in 0..length(stands) {
+          let up = stands[home] else home
+          if up == home { break }
+          home = up
+        }
+        if home != lies.version { one.place = w.inside(home, lies.slot) }
+      }
+      let _ = facts.set(index = k, item = one)
+    }
+  }
+  // One that stands for several is one of which there may be many.
+  for k in 0..facts.count {
+    var one = facts.get(k) else { break }
+    let is_many = any(for j in 0..length(stands) where j != one.version and (stands[j] else j) == one.version)
+    let row = w.is(one.version)
+    if is_many and row.sort == .block and not row.previous {
+      let many = w.version(Version(sort = .block, a = row.a, opening = row.opening, previous = true))
+      w.know(many, kind_of(&t, &w, one.version))
+      // Its slots are those of the many.
+      for j in 0..facts.count {
+        var other = facts.get(j) else { break }
+        if other.place < first_inside { continue }
+        let lies = w.contents.get(other.place - first_inside) else { continue }
+        if lies.version != one.version { continue }
+        other.place = w.inside(many, lies.slot)
+        let _ = facts.set(index = j, item = other)
+      }
+      let from = one.version
+      for j in 0..facts.count {
+        var other = facts.get(j) else { break }
+        if other.version != from { continue }
+        other.version = many
+        let _ = facts.set(index = j, item = other)
+      }
+    }
+  }
+  // What is said twice now is said once.
+  let once = stack(Lists.List(Fact))
+  for one in facts.used() { if not any(for x in once.used() where x == one) { w.room.push(&once, one) } }
+  facts.clear()
+  w.room.push_all(&facts, once.used())
   // What holds on every way out alike is said once, for all of them.
   var ways_out: u32 = 0
   for k in 0..runs.count { if (runs.get(k) else 1) == 0 { ways_out += 1 } }
@@ -3494,7 +3583,11 @@ export positional fn solve(
             w.tell([
               "walk ", t.run(m.name), ".", t.run(f.name), " steps ", w.room.decimal(length(w.body.steps)), " deep ",
               w.room.decimal(deep), " versions ", w.room.decimal(length(said.versions)), " slots ",
-              w.room.decimal(length(said.contents)), " facts ", w.room.decimal(length(said.facts)), " ", w.verdict.code, "\n"
+              w.room.decimal(length(said.contents)), " facts ", w.room.decimal(length(said.facts)), " ", w.verdict.code,
+              " blocks ", w.room.decimal(count(for v in said.versions where v.sort == .block)), " lay ",
+              w.room.decimal(count(for v in said.versions where v.sort == .lay)), " parts ",
+              w.room.decimal(count(for v in said.versions where v.sort == .part)), " ways ", w.room.decimal(said.ways),
+              " events ", w.room.decimal(length(said.events)), " needs ", w.room.decimal(length(said.needs)), "\n"
             ])
           }
           for r in w.relations.used() {
