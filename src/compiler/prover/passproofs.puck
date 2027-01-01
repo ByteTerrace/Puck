@@ -4,6 +4,7 @@
 module PassProofs
 import Arenas
 import BitProofs
+import Bits
 import Circuits
 import Kinds
 import Lists
@@ -66,6 +67,7 @@ struct Walk {
   tables: &[Table]
   last: u32?
   used_call: bool
+  used_division: bool
   turns: Lists.List(Turn)
   done: u32
   in_turn: bool
@@ -137,7 +139,11 @@ positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> 
 // only the match, never the program. Include the size of a claimed readable extent.
 positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spans.Span, wide: u32) -> Spans.Span? {
   let c = &w.proof.c
-  let reads = s.op == .load or s.op == .lookup or (s.op == .call and value.count == 0)
+  let reads = s.op == .divide
+      or s.op == .remainder
+      or s.op == .load
+      or s.op == .lookup
+      or (s.op == .call and value.count == 0)
   if not w.behind {
     let word = if reads then Circuits.inputs(&c, wide) else value
     c.room.push(&w.touches, Touch(path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap))
@@ -264,6 +270,35 @@ positional fn table_word(w: &Walk, s: Pir.Step, index: Spans.Span, path: u32, wi
   return entry.word
 }
 
+// Use shifts and masks for powers of two. Beyond a small divider, match the
+// operations on equal inputs. Their shared result can be any word of that width.
+positional fn divided(w: &Walk, s: Pir.Step, path: u32, x: Spans.Span, y: Spans.Span, signed: bool) -> Spans.Span? {
+  let c = &w.proof.c
+  let wide = x.count
+  if wide == 0 or wide != y.count { return none }
+  require(&w, path, Circuits.any_of(&c, y))
+  if signed {
+    let low = Circuits.number(&c, 1u256 << ((wide - 1) & 255), wide)
+    let minus_one = Circuits.number(&c, greatest(u256), wide)
+    require(&w, path, Circuits.both(&c, Circuits.same(&c, x, low), Circuits.same(&c, y, minus_one)) ^ 1)
+  } else {
+    if let by = Circuits.known(&c, y) {
+      if Bits.is_power_of_two(x = by) {
+        if s.op == .divide { return Circuits.shifted(&c, x, Circuits.number(&c, tzcnt(by), 8), .down) }
+        return Circuits.paired(&c, .both, x, Circuits.number(&c, wrap(by - 1), wide))
+      }
+    }
+    if wide <= 32 {
+      let parts = Circuits.divided(&c, x, y)
+      return if s.op == .divide then parts.quotient else parts.left
+    }
+  }
+  let sign = Circuits.number(&c, if signed then 1 else 0, 1)
+  let key = Circuits.joined(&c, Circuits.joined(&c, x, y), sign)
+  w.used_division = true
+  return touch(&w, s, path, key, Spans.Span(), wide)
+}
+
 positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, to: Kinds.Kind) -> Spans.Span? {
   let c = &w.proof.c
   let op = s.op
@@ -311,10 +346,7 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   }
   if op == .reveal { return x }
   if op == .divide or op == .remainder {
-    if signed or wide > 32 { return none }
-    require(&w, path, Circuits.any_of(&c, y))
-    let parts = Circuits.divided(&c, x, y)
-    return if op == .divide then parts.quotient else parts.left
+    return divided(&w, s, path, x, y, signed)
   }
   if op == .multiply and s.mode != .saturate {
     let n = if s.mode == .proved then 2 * wide else wide
@@ -848,6 +880,7 @@ positional fn walked(
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
   let differs = Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
   let answer = settle(&p, &before.code, name, differs)
+  if answer.differs and w.used_division { return Answer(why = "unconfirmed difference with abstract division") }
   if answer.differs and w.used_call { return Answer(why = "unconfirmed difference with abstract call results") }
   if answer.differs and w.turns.count != 0 { return Answer(why = "loop induction did not hold") }
   if answer.differs and w.outside { return Answer(why = "unconfirmed difference with symbolic memory") }

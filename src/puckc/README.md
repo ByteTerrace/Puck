@@ -866,6 +866,10 @@ exit state. This proves agreement by induction even for a loop that never return
 that may be unreachable leaves the proof open. The command visits callees before callers. Where walking
 through calls left a function open it can use the proofs already in hand. Calls must then agree in
 order, function, arguments and guard, and both walks get the same arbitrary results.
+For unsigned division by a power of two a shift and mask give the quotient and remainder.
+For signed division or a width above 32 bits the walks can also match operations with the same
+operands, signs and guards. The prover checks the divisor and overflow claims and shares an arbitrary
+result across the two operations. If that leaves room for a difference the proof stays open.
 
 For references and views the walks must touch the same addresses in the same order under the same conditions, store the same bits
 and agree on the claimed readable sizes. Each load gets arbitrary bits shared between the two walks.
