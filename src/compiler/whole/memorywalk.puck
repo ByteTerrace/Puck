@@ -84,6 +84,7 @@ export struct Event {
   mark: u32 = nowhere
   choice: u32 = 0
   value: bool = false
+  at: u32 = 0  /// The step at which it happens.
 }
 
 // The version [version], which was handed in, is used behind the event [event].
@@ -448,7 +449,9 @@ positional fn end(w: &Walk, gone: u32) {
 }
 
 // Notes that something handed in was ended, for what is used behind it.
-positional fn happened(w: &Walk, one: Event) -> u32 {
+positional fn happened(w: &Walk, what: Event) -> u32 {
+  var one = what
+  one.at = w.at
   var at = w.events.count
   for k in 0..w.events.count {
     if (w.events.get(k) else Event()) == one { at = k }
@@ -472,14 +475,15 @@ positional fn end_blocks(w: &Walk, opening: u32, mark: u32?, does: Meanings.Does
   }
   for v in gone.used() { w.end(v) }
   let by = w.openings.get(opening) else Opening()
-  if by.site != nowhere { return none }
-  return w.happened(Event(
+  let event = w.happened(Event(
     does = does,
     holder = by.holder,
     mark = mark else nowhere,
     choice = w.under,
     value = w.under_value,
   ))
+  if by.site != nowhere { return none }
+  return event
 }
 
 // Ends the block [gone]: a fault [at] if something that was handed in and is used behind needs it. Returns the event,
@@ -710,11 +714,25 @@ positional fn touch(t: &Types.Table, w: &Walk, at: u32, f: Fact) {
     }
     return
   }
-  if not w.came_in(f.version) { return }
   let of = w.whole_of(f.version)
+  if not w.came_in(f.version) {
+    // A block of a holder that was handed in is gone if a block that ran since it was taken gave the holder back.
+    let block = w.is(of)
+    if block.sort != .block or (w.openings.get(block.opening) else Opening()).site != nowhere { return }
+    for e in w.now.ended.used() {
+      if (w.events.get(e) else Event()).does != .leaves { continue }
+      let need = Need(version = of, event = e)
+      if not any(for n in w.needs.used() where n == need) { w.room.push(&w.needs, need) }
+    }
+    return
+  }
   if not any(for u in w.uses.used() where u == of) { w.room.push(&w.uses, of) }
   for e in w.now.ended.used() {
     let one = w.events.get(e) else Event()
+    if one.does != .leaves and one.does != .frees {
+      let home = w.contents.get(i64(sat(one.holder - first_inside))) else Content(version = nowhere, slot = 0)
+      if not w.came_in(home.version) { continue }
+    }
     // The struct that a holder lies in is not what the holder gave.
     if one.holder != nowhere and one.does != .leaves {
       let lies = w.contents.get(i64(sat(one.holder - first_inside))) else Content(version = nowhere, slot = 0)
@@ -1258,7 +1276,11 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
           }
         }
       }
-      frame, held { }
+      frame {
+        // Room of the frame of the called function: it is there while that runs its blocks, and gone behind it.
+        w.room.push(&w.tied, Fact(place = nowhere, version = w.version(Version(sort = .frame, a = w.site(at, u32(k))))))
+      }
+      held { }
     }
     w.stops[k] = w.tied.count else { return }
   }
@@ -1298,13 +1320,49 @@ positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u3
         if f.version != 0 { touch(&t, &w, at, f) }
       }
     }
+    // What it uses behind a run of a block that this function was handed itself and hands on, this function uses
+    // behind such a run too.
+    for need in said.needs {
+      let ran = said.events[need.event] else Event()
+      if ran.does != .leaves { continue }
+      let handed = w.body.handed[sat(step.extra + ran.holder)] else { continue }
+      if handed.is != .param { continue }
+      let mine = w.happened(Event(does = .leaves, holder = w.ordinals[handed.number] else 0))
+      for j in (starts[need.version] else 0)..(stops[need.version] else 0) {
+        let f = before.get(j) else { break }
+        if f.version == 0 or f.over { continue }
+        let of = w.whole_of(f.version)
+        let block = w.is(of)
+        let lent = block.sort == .block and (w.openings.get(block.opening) else Opening()).site == nowhere
+        if not w.came_in(of) and not lent { continue }
+        let new = Need(version = of, event = mine)
+        if not any(for x in w.needs.used() where x == new) { w.room.push(&w.needs, new) }
+      }
+    }
   } else {
     // What it uses behind a run of a block has to be there behind this one.
     for need in said.needs {
       if (said.events[need.event] else Event()).does != .leaves { continue }
       for j in (starts[need.version] else 0)..(stops[need.version] else 0) {
         let f = before.get(j) else { break }
-        if f.version != 0 { touch(&t, &w, at, f) }
+        if f.version == 0 { continue }
+        touch(&t, &w, at, f)
+        // What it took itself before the run is gone if the run gave its holder back.
+        let block = w.is(w.whole_of(f.version))
+        if block.sort != .block or f.over { continue }
+        let holder = (w.openings.get(block.opening) else Opening()).holder
+        for e in w.now.ended.used() {
+          let one = w.events.get(e) else Event()
+          if one.does == .leaves or one.does == .frees or one.holder != holder { continue }
+          var r = step.region
+          while r != 0 bound greatest(u32) {
+            let region = w.body.regions[r] else { break }
+            if one.at >= region.first and one.at < region.end {
+              w.fail(at, "E019", "read the argument before releasing its source", one.at)
+            }
+            r = region.beside
+          }
+        }
       }
     }
   }
@@ -1477,6 +1535,21 @@ positional fn apply(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u3
       w.put(q, new.used(), sure)
     }
   }
+}
+
+// The call [at] returns: room of the frame of the called function is gone, and nothing that stays may show it.
+positional fn returned(w: &Walk, at: u32) {
+  let step = w.body.step(at)
+  let gone = stack(Lists.List(u32))
+  for f in w.now.facts.used() {
+    let one = w.is(w.whole_of(f.version))
+    if one.sort != .frame or one.a < w.site(at, 0) or one.a >= w.site(at, most_sites) or f.over { continue }
+    if not any(for v in gone.used() where v == w.whole_of(f.version)) { w.room.push(&gone, w.whole_of(f.version)) }
+    let stays = f.place >= first_inside
+        or (f.place >= w.place(step.value, 0) and f.place < w.place(sat(step.value + step.count), 0))
+    if stays { w.fail(at, "E011", "copy the local buffer to memory of the caller", none) }
+  }
+  for v in gone.used() { w.end(v) }
 }
 
 // ---- Steps
@@ -1687,6 +1760,11 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       } else {
         for v in w.body.reads(step) { if carries(&t, w.body.value(v).type) { use(&t, &w, at, v, 0) } }
       }
+      // A block that this function was handed and hands on may run in the call.
+      for n in 0..Callorder.handed_by(&t, &m, step) {
+        let handed = w.body.handed[sat(step.extra + n)] else { continue }
+        if handed.is == .param { let _ = w.happened(Event(does = .leaves, holder = w.ordinals[handed.number] else 0)) }
+      }
       if step.region == 0 { return next }
       // Its blocks can run any number of times before it returns, each with what the one before left in the
       // variables that they change.
@@ -1702,6 +1780,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         r = region.beside
       }
       if step.count >= length(carried) { move(&t, &w, sat(step.value + (step.count - u32(length(carried)))), carried) }
+      w.returned(at)
       w.arrive(w.body.behind(at))
       return none
     }
@@ -1892,6 +1971,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         r = region.beside
       }
       move(&t, &w, sat(call.value + (call.count - locals)), carried)
+      w.returned(step.to)
       w.arrive(w.body.behind(step.to))
       return none
     }
@@ -2152,11 +2232,17 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if not any(for r in w.relations.used() where r == made) { w.room.push(&w.relations, made) }
   }
   let events = stack(Lists.List(Event))
-  for one in w.events.used() {
-    var e = one
+  let to_event: &[u32] = w.room.zeros(w.events.count)
+  for k in 0..w.events.count {
+    var e = w.events.get(k) else { break }
+    to_event[k] = nowhere else { break }
+    if e.does != .leaves and e.does != .frees {
+      let home = w.contents.get(i64(sat(e.holder - first_inside))) else { continue }
+      if not w.came_in(home.version) { continue }
+    }
     e.choice = w.said_choice(e.choice, operands)
     if e.choice == 0 { e.value = false }
-    w.room.push(&events, e)
+    to_event[k] = w.room.put(&events, e) else { break }
   }
   // Only what these speak of is said: the versions, with what they are a part of or lay in, their openings and slots.
   let keep: &[bool] = w.room.zeros(w.versions.count)
@@ -2172,7 +2258,9 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if one.block != nowhere { keep[one.block] = true else { continue } }
     if one.mark != nowhere { keep[one.mark] = true else { continue } }
   }
-  for one in w.needs.used() { keep[one.version] = true else { continue } }
+  for one in w.needs.used() {
+    if (to_event[one.event] else nowhere) != nowhere { keep[one.version] = true else { continue } }
+  }
   for one in w.uses.used() { keep[one] = true else { continue } }
   for _ in 0..16 {
     var grew = false
@@ -2256,7 +2344,10 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   let sorted = facts.used()
   w.room.sort(items = &sorted, less = (a, b) { a.place < b.place })
   let needs = stack(Lists.List(Need))
-  for one in w.needs.used() { w.room.push(&needs, Need(version = to_version[one.version] else 0, event = one.event)) }
+  for one in w.needs.used() {
+    let event = to_event[one.event] else nowhere
+    if event != nowhere { w.room.push(&needs, Need(version = to_version[one.version] else 0, event = event)) }
+  }
   let uses = stack(Lists.List(u32))
   for one in w.uses.used() { w.room.push(&uses, to_version[one] else 0) }
   return Said(
