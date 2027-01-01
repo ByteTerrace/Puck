@@ -33,7 +33,7 @@ export positional fn colors(
   let own = desk.documents[n].text.line(line)
   let all = desk.documents[n].text.bytes_of(own)
   let tints = stack([EditorTints.Tint; most])
-  let goes_on = EditorTints.tint(all, in_text, &tints)
+  let goes_on = EditorTints.tint_of_text(desk.documents[n].text, line, in_text, &tints)
   let end = sat(own.from + own.bytes)
   let names = desk.names[0..desk.name_count]
   var k = u32(partition(names, own.from))

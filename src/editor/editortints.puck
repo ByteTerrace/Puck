@@ -87,7 +87,7 @@ export positional fn tint(line: [u8], in_text: bool, to: &[Tint; most]) -> bool 
     if c == '/' and (line[at + 1] else 0) == '/' {
       let is_doc = (line[at + 2] else 0) == '/'
       for k in at..end { to[k] = if is_doc then .doc else .comment }
-      if is_doc { link(line[0..end], at, &to) }
+      if is_doc { link(line[0..end], at, false, false, &to) }
       return false
     }
     if Texts.is_blank(c = c) { at += 1 continue }
@@ -204,15 +204,66 @@ positional fn number(line: [u8], at: u32) -> u32 in 0..=most {
   return k
 }
 
-// Tints the links and the code of a doc comment.
-positional fn link(line: [u8], at: u32, to: &[Tint; most]) {
+/// Tints the [line] of a text as [tint] does, and besides the code in a doc comment that goes on over several lines.
+export positional fn tint_of_text(of: EditorTexts.Text, line: u32, in_text: bool, to: &[Tint; most]) -> bool {
+  let all = of.line_text(line)
+  let goes_on = tint(all, in_text, &to)
+  if in_text or doc_of(all) == "" { return goes_on }
+  // One comment has the lines up to an empty one. Its marks belong together in pairs, and one that is left is no mark.
+  var first = line
+  while first > 0 and line - first < most_together and doc_of(of.line_text(first - 1)) != "" bound most_together + 1 {
+    first -= 1
+  }
+  var before: u64 = 0
+  for k in first..line { before = sat(before + marks_in(of.line_text(k))) }
+  let here = sat(before + marks_in(all))
+  if before % 2 == 0 and here % 2 == 0 { return goes_on }
+  var is_closed = false
+  for k in 1..most_together {
+    let more = doc_of(of.line_text(sat(line + k)))
+    if more == "" { break }
+    if marks_in(of.line_text(sat(line + k))) > 0 { is_closed = true break }
+  }
+  let at = u32(Texts.find(text = all, part = "///") else 0)
+  for k in at..u32(min(length(all), most)) { to[k] = .doc }
+  link(
+    all[0..min(length(all), most)],
+    at,
+    before % 2 == 1 and (here > before or is_closed),
+    here % 2 == 1 and is_closed,
+    &to,
+  )
+  return goes_on
+}
+const most_together: u32 = 64
+
+// Returns what a line says as a doc comment, which is nothing for other lines.
+positional fn doc_of(line: [u8]) -> [u8] {
+  let all = Texts.trimmed(line)
+  return if Texts.starts_with(text = all, front = "///") then Texts.trimmed(all[3..] else "") else ""
+}
+positional fn marks_in(line: [u8]) -> u64 { return count(for c in doc_of(line) where c == '`') }
+
+// Tints the links and the code of a doc comment. With [starts_in] the line begins inside code, and with [ends_in] the
+// code that it leaves open goes on in the next one.
+positional fn link(line: [u8], at: u32, starts_in: bool, ends_in: bool, to: &[Tint; most]) {
   var k = at
+  if starts_in {
+    k = sat(u32(at + 3u64))
+    let size = Texts.end_of_part(line[k..] else "", '`')
+    for i in k..sat(u32(k + size)) { if i < most and not Texts.is_blank(c = line[i] else ' ') { to[i] = .link } }
+    k = sat(u32(k + size + 1))
+  }
   while k < length(line) and k < most bound most {
     let c = line[k]
     k += 1
     if c != '[' and c != '`' { continue }
     let rest = line[k..]
     let size = Texts.end_of_part(rest, if c == '[' then ']' else '`')
+    if c == '`' and ends_in and size >= length(rest) {
+      for i in k..u32(min(length(line), most)) { to[i] = .link }
+      return
+    }
     if size == 0 or size >= length(rest) { continue }
     if c == '[' and any(for b in rest[0..size] where not Texts.is_name_byte(c = b) and b != '.') { continue }
     for i in k..k + u32(size) { if i < most { to[i] = .link } }
@@ -326,4 +377,31 @@ example {
   text.set("fn a() {\n  // }\n  b(\"}\", [1, (2)])\n}\n")
   partner(text, 7) == 35 and partner(text, 35) == 7 and partner(text, 4) == 5 and partner(text, 1) == none
   partner(text, 12) == none
+}
+
+// Code in a doc comment that goes on over lines, and a mark without a partner. An empty line ends both.
+positional fn letters_of(text: EditorTexts.Text, line: u32, to: &[u8; 128]) -> [u8] {
+  let tints = stack([Tint; most])
+  let _ = tint_of_text(text, line, false, &tints)
+  let n = min(text.line(line).bytes, 128)
+  for k in 0..n { to[k] = ".cdsenkfbSTFvppml"[u8(tints[k])] }
+  return to[0..n]
+}
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("/// A `f(a,\n/// b)` c `d`: `e\n/// f\n///\n/// `x` y `z\nlet a = 1")
+  let to = stack([u8; 128])
+  letters_of(text, 0, &to) == "dddddddllll"
+  letters_of(text, 1, &to) == "ddddlldddddlddddd"
+  letters_of(text, 2, &to) == "ddddd"
+  letters_of(text, 4, &to) == "dddddldddddd"
+  letters_of(text, 5, &to) == "kkk.v...n"
+}
+// It can run over a whole line.
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("  /// A `b\n  /// c d\n  /// e` f")
+  let to = stack([u8; 128])
+  letters_of(text, 0, &to) == "..dddddddl"
+  letters_of(text, 1, &to) == "..ddddldl"
 }

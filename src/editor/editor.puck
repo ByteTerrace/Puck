@@ -392,6 +392,8 @@ export struct Model {
   goes_on: bool = false
   /// Whether the pointer is on the card that explains a word.
   is_on_card: bool = false
+  /// How often the language server ended in the last minutes. It starts again with an edit, but not for ever.
+  downs: u32 in 0..=most_downs = 0
   // What the page hears after this event.
   is_said: bool = false                // whether the messages in [EditorWires.Wire.out] went
   starts: bool = false
@@ -411,7 +413,7 @@ export enum Event {
   answer send
   seek seek_with seek_next seek_last seek_exact seek_word change_one change_all seek_close
   try_block(u32) fold_at(u32)
-  settle(u32) refresh(u32) moved(u32) save_late(u32)
+  settle(u32) refresh(u32) moved(u32) save_late(u32) forgive
   card_rested
 }
 
@@ -507,8 +509,15 @@ export fn hear_down(model: &Model, why: [u8]) {
   model.desk.server = .ended
   model.aids.work.set("")
   model.aids.close_cards()
-  model.aids.say(if why == "" then "The language server ended" else why)
+  model.downs = min(model.downs + 1, most_downs)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  w.write(if why == "" then "The language server ended" else why)
+  if model.downs < most_downs { w.write(". It starts again with your next edit") }
+  model.aids.say(w.shortened())
 }
+// How often it can end within [downs_last] until the user has to start it.
+const most_downs: u32 = 5
+const downs_last: u32 = 180000
 
 /// Takes bytes from the language server, cut anywhere.
 export fn hear_server(model: &Model, piece: [u8], do: &Requests.Wants(Event)) {
@@ -656,7 +665,17 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       EditorAids.ask_trial(&model.desk, &model.aids, block.span.from)
     }
     fold_at(line) { fold(&model, line) }
-    settle(nth) { if nth == model.edits { tell(&model, true) } }
+    settle(nth) {
+      if nth == model.edits {
+        tell(&model, true)
+        // What ended the server may be gone with the edit.
+        if model.desk.server == .ended and model.downs < most_downs {
+          starts_again(&model)
+          do.after(downs_last, .forgive)
+        }
+      }
+    }
+    forgive { model.downs = sat(model.downs - 1) }
     refresh(nth) {
       model.aids.is_asking = false
       if nth == model.edits { refresh(&model) } else { model.aids.is_stale = true }
@@ -676,6 +695,12 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
   }
   if at == model.desk.now and version_of(model) != was { edited(&model, &do) }
   close_event(&model, &do)
+}
+
+positional fn starts_again(model: &Model) {
+  model.desk.server = .starts
+  model.starts = true
+  model.aids.say("")
 }
 
 // Starts what follows an edit of the shown text.
@@ -927,9 +952,8 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     return
   }
   if what == .restart {
-    desk.server = .starts
-    model.starts = true
-    aids.say("")
+    model.downs = 0
+    starts_again(&model)
     return
   }
   let one = &shown(&model)[0] else { return }
@@ -2049,6 +2073,26 @@ example {
   hear_go(model = &model, file = "/c.puck", line = 1, column = 1, do = &do)
   hear_missing(model = &model, file = "/c.puck")
   model.aids.note.shown() == "There is no file /c.puck" and not model.aids.jump.is_on
+}
+
+// A server that ended starts again with the next edit, until it has ended too often. Then the user starts it.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a\n", fixed = false, do = &do)
+  for k in 1..=most_downs {
+    hear_up(model = &model, do = &do)
+    hear_down(model = &model, why = "Too deep")
+    model.downs == k and model.desk.server == .ended
+    does(&model, .typed, if k % 2 == 0 then "a\n" else "ab\n")
+    does(&model, .settle(model.edits), "")
+    model.starts == (k < most_downs)
+  }
+  model.aids.note.shown() == "Too deep"
+  does(&model, .forgive, "")
+  does(&model, .typed, "abc\n")
+  does(&model, .settle(model.edits), "")
+  model.starts and model.desk.server == .starts
 }
 
 // Every place that is found changes in one step, which one step takes back.

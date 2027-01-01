@@ -326,6 +326,7 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
         desk.foldable[desk.foldable_count] = EditorFolds.Fold(first = first + 1, last = last)
         desk.foldable_count += 1
       }
+      desk.knows_folds()
     }
     tokens { take_names(&desk, result) }
     format {

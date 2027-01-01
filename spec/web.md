@@ -345,7 +345,7 @@ The page calls `editor.tell(name, …)`:
 | `files` with paths, one on each line | the files that the user can open by name |
 | `up` | The server runs and has received nothing yet. |
 | `server` with bytes of its output | They may end anywhere, but not inside a character. |
-| `down` with a reason, or "" | The server ended. The user can start it again. |
+| `down` with a reason, or "" | The server ended. The editor asks for it again after the next edit, at most five times in three minutes, and the user can start it at any time. |
 | `go` with file, line and column from 1 | goes to the place of a message |
 | `settings` with the stored text | gives the settings back |
 | `focus` | moves the focus into the text |

@@ -800,6 +800,7 @@ async function start() {
       mine.onmessage = ({ data }) => {
         if (data.kind === report) editor.tell('server', data.text);
         else if (data.text !== undefined) say(data.kind, data.text);
+        else if (data.is_deep) over('The code is nested too deep for the language server in a browser');
         else if ('code' in data) over(data.code ? `The language server ended with ${data.code}` : '');
       };
       mine.onerror = event => over(event.message);
