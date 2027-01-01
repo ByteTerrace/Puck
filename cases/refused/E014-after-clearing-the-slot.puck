@@ -1,0 +1,22 @@
+// A call can replace what another argument shows even through a nested view.
+module AfterClearingTheSlot
+struct Unit { hp: u32 = 0 }
+state { units: [Unit; ..=8] }
+
+fn clear(own: &State, id: units.Id) {
+  let first = &own.units[id] else { return }
+  own.units.clear()
+  first.hp = 1  // says E014
+}
+
+struct Row { slots: &[Unit?] }
+struct Book { row: Row }
+fn replace(b: Book, first: &Unit) {
+  if length(b.row.slots) > 0 { b.row.slots[0] = none }
+  first.hp = 1
+}
+fn both(slots: &[Unit?; 1]) {
+  if let first = &slots[0] {
+    replace(b = Book(row = Row(slots = &slots)), first = &first)  // says E014
+  }
+}

@@ -12,6 +12,7 @@ import Meanings
 import Modules
 import Nosmaller
 import Pages
+import People
 import Supplies
 import Types
 
@@ -406,6 +407,12 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
   match step.op {
     stack, stack_many { give(&g, result, Origin(is = .frame, v = result)) }
     text, table, cell, state, input, look_up { give(&g, result, Origin(is = .outside, v = result)) }
+    element {
+      if population(&t, &g.body, step, .members) != none {
+        give(&g, result, Origin(is = .payload, v = result))
+      }
+      copy(&g, result, first)
+    }
     holding {
       give(&g, result, Origin(is = .payload, v = result))
       copy(&g, result, first)
@@ -535,6 +542,46 @@ positional fn use(g: &Graph, cut: End, name: Origin, at: u32) {
   }
 }
 
+// The compiler makes a population access an element of one of its parts.
+// A member lives until a call can free a slot of that population.
+positional fn population(t: &Types.Table, b: &Core.Body, step: Core.Step, part: People.Part) -> u32? {
+  if step.op != .element { return none }
+  let field = b.maker(b.read(step, 0))
+  if field.op != .member or field.number != u32(part) { return none }
+  let type = t.row(b.value(b.read(field, 0)).type).is.of
+  return if t.row(type).is.form == .population then type else none
+}
+
+// Follow writable views in a value argument as well as direct references.
+// Repeated types stand for all depths of a recursive record.
+positional fn can_replace(t: &Types.Table, g: &Graph, type: u32, wanted: u32) -> bool {
+  let todo = stack(Lists.List(u32))
+  g.room.push(&todo, type)
+  var k: u32 = 0
+  while k < todo.count bound greatest(u32) {
+    let at = todo.get(k) else { return true }
+    wrap(k += 1)
+    let row = t.row(at)
+    match row.is.form {
+      view, reference {
+        let writes = if row.is.form == .view then row.is.marks & .writes != .none else row.is.marks & .one == .none
+        if writes and Givers.contains(&t, row.is.of, wanted) { return true }
+        if not any(for v in todo.used() where v == row.is.of) { g.room.push(&todo, row.is.of) }
+      }
+      record, choice {
+        for part in t.parts(row.is.parts) {
+          if part.type != 0 and not any(for v in todo.used() where v == part.type) { g.room.push(&todo, part.type) }
+        }
+      }
+      array, maybe, population {
+        if not any(for v in todo.used() where v == row.is.of) { g.room.push(&todo, row.is.of) }
+      }
+      else { }
+    }
+  }
+  return false
+}
+
 positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
   for cut in g.ends.used() {
     reach(&g, &g.later, cut.at)
@@ -561,8 +608,9 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
   }
   for i in 0..length(g.body.steps) {
     let borrowed = g.body.step(u32(i))
-    if borrowed.op != .holding or not (g.reached[i] else false) { continue }
-    let type = t.row(g.body.value(g.body.read(borrowed, 0)).type).is.of
+    if not (g.reached[i] else false) { continue }
+    var type = t.row(g.body.value(g.body.read(borrowed, 0)).type).is.of
+    if borrowed.op != .holding { type = population(&t, &g.body, borrowed, .members) else { continue } }
     reach(&g, &g.later, u32(i))
     let writes = stack(Lists.List(u32))
     for j in 0..length(g.body.steps) {
@@ -572,12 +620,26 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
       match step.op {
         call_block { replaces = true }
         call {
-          replaces = Callorder.handed_by(&t, &m, step) != 0
-          for v in g.body.reads(step) {
-            let row = t.row(g.body.value(v).type)
-            if (row.is.form == .reference or (row.is.form == .view and row.is.marks & .writes != .none))
-                and Givers.contains(&t, row.is.of, type) {
-              replaces = true
+          let f = m.functions.get(step.number) else { continue }
+          if t.run(f.home) == "Populations" and (t.run(f.name) == "free" or t.run(f.name) == "clear") {
+            let occupancy = g.body.maker(g.body.read(step, 0))
+            let first = g.body.maker(g.body.read(occupancy, 0))
+            let of = population(&t, &g.body, first, .rows) else { continue }
+            replaces = Givers.contains(&t, of, type)
+          } else {
+            for n in 0..Callorder.handed_by(&t, &m, step) {
+              let handed = g.body.handed[sat(step.extra + n)] else { continue }
+              if handed.is == .param { replaces = true }
+            }
+            for v in g.body.reads(step) {
+              if can_replace(&t, &g, g.body.value(v).type, type) { replaces = true break }
+            }
+          }
+          if replaces and step.flags & .made == .none {
+            for v in g.body.reads(step) {
+              if any(for name in names(&g, v) where name.is == .payload and name.v == borrowed.value) {
+                fail(&g, u32(j), "E014", "finish using the reference before handing over its storage", u32(i))
+              }
             }
           }
         }
@@ -597,7 +659,9 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
         for v in g.body.reads(step) {
           for name in names(&g, v) {
             if name.is == .payload and name.v == borrowed.value {
-              fail(&g, u32(k), "E014", "borrow the payload again after replacing the variant", at)
+              let why: [u8] = if borrowed.op == .element then "look up the member again after removal"
+                  else "borrow the payload again after replacing the variant"
+              fail(&g, u32(k), "E014", why, at)
             }
           }
         }
