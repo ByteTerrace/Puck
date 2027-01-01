@@ -45,7 +45,7 @@ export struct Answer {
 struct Frame { body: Pir.Body words: &[Spans.Span] }
 // Each load can see arbitrary bytes. Sharing them between the walks is justified only once the
 // addresses, guards and every preceding store agree. This includes overlapping views.
-struct Touch { path: u32 address_bits: Spans.Span word: Spans.Span op: Pir.Op holds: u32 gap: u8 }
+struct Touch { reads: bool path: u32 address_bits: Spans.Span word: Spans.Span op: Pir.Op holds: u32 gap: u8 }
 
 // The entry, one arbitrary turn and the shared exit of a loop. Its claims belong to
 // the turn, never to code following it, where that particular turn need not have run.
@@ -179,15 +179,22 @@ positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spa
       or s.op == .remainder
       or s.op == .load
       or s.op == .lookup
-      or (s.op == .call and value.count == 0)
+      or ((s.op == .call or s.op == .call_pointer) and value.count == 0)
   if not w.behind {
     let word = if reads then Circuits.inputs(&c, wide) else value
-    c.room.push(&w.touches, Touch(path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap))
+    c.room.push(
+      &w.touches,
+      Touch(reads = reads, path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap),
+    )
     return word
   }
   let prior = w.touches.get(w.seen) else { w.why = "additional memory access" return none }
   w.seen += 1 else { return none }
-  if prior.op != s.op or prior.word.count != wide or prior.holds != s.holds or prior.gap != s.gap {
+  if prior.reads != reads
+      or prior.op != s.op
+      or prior.word.count != wide
+      or prior.holds != s.holds
+      or prior.gap != s.gap {
     w.why = "different memory operations"
     return none
   }
@@ -752,23 +759,30 @@ positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32
   return true
 }
 
-// The callee already has a proof. Equal arguments on equal paths then give equal
-// results and effects. Keep the call in order with memory accesses. Each result
-// gets fresh bits, so no property of the returned value is silently assumed.
+// A proved callee or the same opaque callback must agree on equal inputs. Match
+// the target, calling convention, argument and result types in effect order.
+// A local buffer number cannot stand for the address visible to a callback.
 positional fn reuse(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
   let c = &w.proof.c
   let symbol = Circuits.number(&c, s.symbol, 32)
-  if touch(&w, s, path, symbol, symbol, 32) == none { return false }
+  let counts = Circuits.joined(&c, Circuits.number(&c, length(args), 32), Circuits.number(&c, s.results.count, 32))
+  let abi = Circuits.joined(&c, Circuits.number(&c, u8(s.convention), 8), Circuits.number(&c, u8(s.traits), 8))
+  let signature = Circuits.joined(&c, counts, abi)
+  if touch(&w, s, path, signature, symbol, symbol.count) == none { return false }
   for a in args {
     let word = f.words[a] else { return false }
-    if kind(&f, a) == .ptr and (not w.outside or word.count == local_bits) { return false }
-    if touch(&w, s, path, symbol, word, word.count) == none { return false }
+    let v = f.body.values[a] else { return false }
+    if v.type.kind == .ptr and word.count == local_bits { return fail(&w, "stack argument to an opaque call") }
+    if v.type.lanes != 1 or word.count != v.type.kind.width() { return fail(&w, "call argument type") }
+    let tag = Circuits.number(&c, u8(v.type.kind), 8)
+    if touch(&w, s, path, tag, word, word.count) == none { return false }
   }
   for k in 0..s.results.count {
     let at = s.results.at + k else { return false }
     let v = f.body.values[at] else { return false }
     if v.type.lanes != 1 or (not w.outside and v.type.kind == .ptr) { return false }
-    let result = touch(&w, s, path, symbol, Spans.Span(), v.type.kind.width()) else { return false }
+    let tag = Circuits.number(&c, u8(v.type.kind), 8)
+    let result = touch(&w, s, path, tag, Spans.Span(), v.type.kind.width()) else { return false }
     f.words[at] = result else { return false }
   }
   w.used_call = true
@@ -783,6 +797,10 @@ positional fn step(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], p
     if not branch(&w, &side, &f, s, x, path, depth) { return false }
   } else if op == .switch {
     if not switch(&w, &side, &f, s, x, path, depth) { return false }
+  } else if op == .call_pointer and s.extra.count == 0 {
+    if length(args) == 0 or kind(&f, a) != .ptr { return fail(&w, "missing callback address") }
+    w.outside = true
+    return reuse(&w, &f, s, args, path)
   } else if op == .call and s.extra.count == 0 {
     let proved = side.known[s.symbol] else false
     if proved { return reuse(&w, &f, s, args, path) }
