@@ -34,6 +34,7 @@ struct Place {
   sent: Lists.List(Projection)
   sources: Lists.List(Origin)
   source: bool
+  allocated: bool
 }
 
 // Both sides of an effect are relative to the arguments. An allocation at the
@@ -279,6 +280,13 @@ positional fn put(t: &Types.Table, g: &Graph, to: Origin, name: Origin, at: u32)
     return
   }
   let p = &g.places[to.v] else { return }
+  if to.is == .block {
+    p.allocated = true
+    if name.is == .frame
+        and any(for backing in p.sources.used() where backing.is == .outside or role(&g, backing) != none) {
+      fail(&g, at, "E011", "copy the local view before storing it in caller-backed memory", g.body.value(name.v).of)
+    }
+  }
   if to.is == .contents {
     add(&g, &p.writes, name)
   } else {
@@ -572,7 +580,7 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
   g.bound_count = 0
   for one in all.used() {
     let dest = g.body.read(step, one.to.parameter)
-    let targets = names(&g, dest)
+    let targets = if one.to.taken then expanded(&g, at, one.to, false) else names(&g, dest)
     let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
         else expanded(&g, at, one.from, one.does == .grows or one.does == .frees)
     if not visit(&g, at, length(inputs)) { return }
@@ -584,7 +592,21 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
       }
       match one.does {
         returns { give(&g, step.value, name) }
-        fills { put(&t, &g, Origin(is = .block, v = site), name, at) }
+        fills {
+          // A hidden allocation also retains what was put into it. Its
+          // source may itself be a local arena over the caller's buffer.
+          if one.to.taken {
+            if not visit(&g, at, length(targets)) { return }
+            for target in targets {
+              let first = Growable.add(to = &g.taken, key = target, from = &g.room.from) else {
+                g.room.mark_short()
+                return
+              }
+              if first { let _ = take(&g, site, target) }
+            }
+          }
+          put(&t, &g, Origin(is = .block, v = site), name, at)
+        }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
         puts {
           // Several formal origins can bind to one block. The store is the
@@ -1086,6 +1108,20 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
     if not g.changed {
       losses(&t, &m, &g, book, own)
       if g.incomplete { return }
+      // Even without a result, the room the caller supplied can live
+      // beyond the call. Pair each retained input with that source.
+      for i in 0..length(g.places) {
+        let place = &g.places[i] else { g.room.mark_short() return }
+        if not place.allocated { continue }
+        for source in place.sources.used() {
+          var target = role(&g, source) else { continue }
+          target.taken = true
+          if not visit(&g, born(&g, u32(i)), place.holds.count) { return }
+          for item in place.holds.used() {
+            if let from = role(&g, item) { effect(&g, Effect(does = .fills, from = from, to = target)) }
+          }
+        }
+      }
       // A block that leaves the function takes its stored views with it.
       // Publish the reachable contents only, including cycles of blocks.
       var k: u32 = 0

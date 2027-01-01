@@ -1,0 +1,26 @@
+// Even if nobody returns the allocated array, it can outlive the local view.
+module LeftInAnAllocation
+import Arenas
+
+struct Job { owner: [u32] }
+struct Plan { arena: Arenas.Arena words: [u32; 4] jobs: &[Job] }
+
+fn begin(p: &Plan) {
+  p.jobs = alloc([Job; 1], &p.arena.source) else { return }
+  p.jobs[0].owner = p.words[..]
+}
+fn plans(memory: &[u8]) {
+  let p = stack(Plan)
+  p.arena.over(memory)
+  begin(p = &p)  // says E011
+}
+fn put(a: &Arenas.Arena, words: [u32]) {
+  let jobs = alloc([Job; 1], &a.source) else { return }
+  jobs[0].owner = words
+}
+fn stays() {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let words = stack([u32; 4])
+  put(a = &a, words = words)
+}
