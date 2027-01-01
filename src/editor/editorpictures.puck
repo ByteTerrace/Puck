@@ -70,6 +70,24 @@ export positional fn colors(
   return Start(in_text = goes_on, deep = deep)
 }
 
+/// Colors the lines of a declaration in a server reply, which has no semantic token positions of its own.
+export positional fn fragment(code: [u8], piece: fn(text: [u8], tint: EditorTints.Tint)) {
+  let lines = stack(Texts.Cursor(rest = code))
+  let tints = stack([EditorTints.Tint; most])
+  var start = Start()
+  while lines.rest != "" bound most {
+    let line = lines.read_part('\n')
+    start.in_text = EditorTints.tint(line, start.in_text, &tints)
+    start.deep = EditorTints.tint_brackets(line, start.deep, &tints)
+    pieces(
+      line,
+      (i) { u8(tints[i % most]) },
+      (text, look) { piece(text = text, tint = EditorTints.Tint(look) else .plain) },
+    )
+    if lines.rest != "" { piece(text = "\n", tint = .plain) }
+  }
+}
+
 positional fn partition(names: [EditorDesks.Name], from: u32) -> u64 where result <= length(names) {
   var low: u64 = 0
   var high = length(names)
@@ -140,6 +158,11 @@ export positional fn marks(
   )
 }
 
+/// The same severity marks a problem in the source and on its card.
+export positional fn wave_of(grade: EditorDesks.Grade) -> Wave {
+  return match grade { wrong { .wrong } warning { .warning } remark { .remark } }
+}
+
 /// Calls [piece] for the pieces of a line with what is wrong there. Returns without a call if nothing is.
 export positional fn waves(desk: EditorDesks.Desk, line: u32, piece: fn(text: [u8], wave: Wave)) {
   let n = desk.now % EditorDesks.most_documents
@@ -156,7 +179,7 @@ export positional fn waves(desk: EditorDesks.Desk, line: u32, piece: fn(text: [u
       if span.from >= end and span.from > own.from { span.from -= 1 }
       span.bytes = 1
     }
-    let wave: Wave = match it.grade { wrong { .wrong } warning { .warning } remark { .remark } }
+    let wave: Wave = wave_of(it.grade)
     if put(&looks, own, span, u8(wave)) { is_any = true }
   }
   if not is_any { return }
