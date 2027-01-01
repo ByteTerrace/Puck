@@ -73,6 +73,9 @@ struct Standing { holder: u32 opening: u32 }
 // The opening [opening] lies over the memory [over]: what it gives is gone when that is.
 struct Laid { opening: u32 over: u32 }
 
+// What the version [version] is, is of the type [type].
+struct Typed { version: u32 type: u32 }
+
 // The step [step] was the last to put something at the slot [place].
 struct Wrote { place: u32 step: u32 }
 
@@ -119,6 +122,11 @@ export struct Said {
   /// there to hold (1) or not to hold (2), or to be there or not for what may be none.
   ways: u32 = 0
   truths: [u8] = []
+  /// The type of what each version is, as the function has it, or 0; the types of its operands; and of what it gives.
+  /// A caller that put types in for what the function leaves open counts the single values of these anew.
+  types: [u32] = []
+  params: [u32] = []
+  gives: u32 = 0
 }
 
 /// The verdict of a function, and what it says.
@@ -206,6 +214,9 @@ struct Walk {
   relations: Lists.List(Relation)
   kinds: &[u32]
   laid: Lists.List(Laid)
+  typed: Lists.List(Typed)
+  // The caller's type of what each version of a called function is, or 0.
+  theirs: &[u32]
   wrote: Lists.List(Wrote)
   at: u32
   // Which operand of a call each parameter is, by its number.
@@ -542,6 +553,10 @@ positional fn kind_of(t: &Types.Table, w: &Walk, version: u32) -> u32 {
     of = one.a
   }
   let root = w.is(of)
+  if root.sort == .block and deep == 0 {
+    for one in w.typed.used() { if one.version == of { return one.type } }
+    return 0
+  }
   if root.sort != .given { return 0 }
   var type = Givers.within(&t, t.atoms(w.kinds[root.a] else 0)[root.b] else 0)
   while deep > 0 bound 8 {
@@ -606,6 +621,30 @@ positional fn related(t: &Types.Table, w: &Walk, used: u32, holder: u32) -> bool
   var asked = innermost(&t, type, shown, lies.slot)
   asked.deeper = deeper
   return any(for r in w.relations.used() where r == asked)
+}
+
+// The type of what the single value [slot] of a value of [type] leads to.
+positional fn type_of_slot(t: &Types.Table, type: u32, slot: u32) -> u32 {
+  if type == 0 { return 0 }
+  if is_row(slot) {
+    let array = t.atoms(type)[outer_of(slot)] else 0
+    return Givers.within(&t, t.atoms(t.row(array).is.of)[inner_of(slot)] else 0)
+  }
+  return Givers.within(&t, t.atoms(type)[slot] else 0)
+}
+
+// Where the single value [slot] of [from] stands in [to], which is [from] with types put in for what it leaves open.
+positional fn moved(t: &Types.Table, from: u32, to: u32, slot: u32) -> u32 {
+  if is_row(slot) or from == 0 or to == 0 or from == to { return slot }
+  return t.atom_in(from, to, slot)
+}
+
+// How many single values of [to] stand for the single value [slot] of [from]: more than one for a type left open.
+positional fn run_of(t: &Types.Table, from: u32, to: u32, slot: u32) -> u32 {
+  if is_row(slot) or from == 0 or to == 0 or from == to { return 1 }
+  let here = t.atom_in(from, to, slot)
+  let next = if slot + 1 < length(t.atoms(from)) then t.atom_in(from, to, sat(slot + 1)) else u32(length(t.atoms(to)))
+  return if next > here then next - here else 1
 }
 
 // ---- Addresses
@@ -908,15 +947,24 @@ positional fn age(w: &Walk, site: u32, upto: u32) {
 }
 
 // Takes a block at the step [at] from each opening of [from] and has [to] show it.
-positional fn take(w: &Walk, at: u32, from: [u32], to: u32, choice: u32) {
+positional fn take(w: &Walk, at: u32, from: [u32], to: u32, choice: u32, of: u32) {
   w.age(at, sat(at + 1))
   for holder in from {
     let by = stack(Lists.List(u32))
     open_by(&w, holder, &by)
     for o in by.used() {
-      w.give(to, w.version(Version(sort = .block, a = at, opening = o)), false, choice, true)
+      let made = w.version(Version(sort = .block, a = at, opening = o))
+      w.know(made, of)
+      w.know(w.version(Version(sort = .block, a = at, opening = o, previous = true)), of)
+      w.give(to, made, false, choice, true)
     }
   }
+}
+
+// Notes of what type the version [version] is.
+positional fn know(w: &Walk, version: u32, type: u32) {
+  if type == 0 or any(for one in w.typed.used() where one.version == version) { return }
+  w.room.push(&w.typed, Typed(version = version, type = type))
 }
 
 positional fn argument(t: &Types.Table, m: &Modules.Module, w: &Walk, step: Core.Step, role: Meanings.Named?) -> u32 {
@@ -1014,9 +1062,9 @@ positional fn library(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, ru
           }
         }
       }
-      takes { take(&w, at, all.used(), w.place(step.value, 0), 0) }
+      takes { take(&w, at, all.used(), w.place(step.value, 0), 0, 0) }
       resizes, frees {
-        if row.does == .resizes { take(&w, at, all.used(), w.place(step.value, 0), 0) }
+        if row.does == .resizes { take(&w, at, all.used(), w.place(step.value, 0), 0, 0) }
         let prior = stack(Lists.List(Fact))
         show(&t, &w, block, 0, &prior)
         for f in prior.used() {
@@ -1262,6 +1310,7 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
   w.tied.clear()
   w.starts = w.room.zeros(length(said.versions))
   w.stops = w.room.zeros(length(said.versions))
+  w.theirs = w.room.zeros(length(said.versions))
   for k in 0..length(said.versions) {
     w.starts[k] = w.tied.count else { return }
     let one = said.versions[k]
@@ -1269,7 +1318,11 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
       fixed { w.room.push(&w.tied, Fact(place = nowhere, version = 0)) }
       given {
         if one.a < answered_at {
-          show(&t, &w, w.body.read(step, one.a), one.b, &w.tied)
+          let operand = w.body.read(step, one.a)
+          let mine = w.body.value(operand).type
+          let slot = moved(&t, said.params[one.a] else 0, mine, one.b)
+          show(&t, &w, operand, slot, &w.tied)
+          w.theirs[k] = Givers.within(&t, t.atoms(mine)[slot] else 0) else { return }
         } else if let by = answered {
           // What a block gives is what the answer at hand gives.
           let gives = w.body.step(by)
@@ -1300,7 +1353,7 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
               let given = t.types(step.other)[one.opening] else 0
               if given != 0 and not carries(&t, given) { continue }
             }
-            w.read_slot(up.version, one.b, &w.tied)
+            w.read_slot(up.version, moved(&t, said.types[one.a] else 0, w.theirs[one.a] else 0, one.b), &w.tied)
           }
         }
       }
@@ -1332,6 +1385,10 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
         w.room.push(&w.tied, Fact(place = nowhere, version = w.version(Version(sort = .frame, a = w.site(at, u32(k))))))
       }
       held { }
+    }
+    if one.sort == .lay {
+      let home = w.theirs[one.a] else 0
+      w.theirs[k] = type_of_slot(&t, home, moved(&t, said.types[one.a] else 0, home, one.b)) else { return }
     }
     w.stops[k] = w.tied.count else { return }
   }
@@ -1543,10 +1600,34 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     w.under = 0
   }
   }
-  // What lies in the slots of what it was handed, and what its result shows. Where it was handed one place by two
-  // names, what it says lay at the one can be what it put there by the other: a second round adds that.
-  let written = stack(Lists.List(u32))
-  for round in 0..2 {
+  // The caller's type of each block that the function made: that of the place which shows it.
+  let result_type = w.body.value(step.value).type
+  for _ in 0..4 {
+    var grew = false
+    for f in said.facts {
+      if f.way != way or (w.theirs[f.version] else 1) != 0 { continue }
+      var type: u32 = 0
+      if f.place >= first_inside {
+        let lies = said.contents[f.place - first_inside] else { continue }
+        let home = w.theirs[lies.version] else 0
+        type = type_of_slot(&t, home, moved(&t, said.types[lies.version] else 0, home, lies.slot))
+      } else if f.place >= result_at and step.count != 0 {
+        let nth = moved(&t, said.gives, result_type, sat(f.place - result_at))
+        type = Givers.within(&t, t.atoms(result_type)[nth] else 0)
+      }
+      if type == 0 { continue }
+      w.theirs[f.version] = type else { continue }
+      grew = true
+    }
+    if not grew { break }
+  }
+  // What lies in the slots of what it was handed, and what its result shows: read as things were before the frees,
+  // and written behind them.
+  let behind = stack(State)
+  copy_state(&w, &w.now, &behind)
+  copy_state(&w, &mid, &w.now)
+  let pending = stack(Lists.List(Fact))
+  let spots = stack(Lists.List(Wrote))
   var from_fact: u32 = 0
   for _ in 0..length(said.facts) {
     let first = said.facts[from_fact] else { break }
@@ -1559,31 +1640,39 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     let group = said.facts[from_fact..upto_fact] else { break }
     from_fact = upto_fact
     if first.way != way { continue }
-    let targets = stack(Lists.List(u32))
-    var sure = true
+    // The places that this one of the function is here, each with whether it is that one for sure. A single value
+    // of a type left open is as many places as the caller's type for it has single values.
+    let targets = stack(Lists.List(Wrote))
     var own = Content(version = nowhere, slot = 0)
+    var run: u32 = 1
     if first.place >= first_inside {
       own = said.contents[first.place - first_inside] else { continue }
+      let theirs = said.types[own.version] else 0
+      let mine = w.theirs[own.version] else 0
+      let slot = moved(&t, theirs, mine, own.slot)
+      run = run_of(&t, theirs, mine, own.slot)
       let from = w.starts[own.version] else 0
       let upto = w.stops[own.version] else 0
-      sure = upto == from + 1
       for j in from..upto {
         let up = after.get(j) else { break }
         if up.version == 0 or up.over { continue }
-        if up.choice != 0 or w.is(w.whole_of(up.version)).previous { sure = false }
-        w.room.push(&targets, w.inside(up.version, own.slot))
+        let sure = upto == from + 1 and up.choice == 0 and not w.is(w.whole_of(up.version)).previous
+        for i in 0..run {
+          w.room.push(&targets, Wrote(place = w.inside(up.version, add_slot(slot, i)), step = sat((if sure then 1 else 0) + sat(2 * i))))
+        }
       }
     } else if first.place >= result_at {
-      w.room.push(&targets, w.place(step.value, sat(first.place - result_at)))
+      let slot = moved(&t, said.gives, result_type, sat(first.place - result_at))
+      run = run_of(&t, said.gives, result_type, sat(first.place - result_at))
+      for i in 0..run { w.room.push(&targets, Wrote(place = w.place(step.value, sat(slot + i)), step = sat(1 + sat(2 * i)))) }
     } else {
       // What it hands to a block is what the values that the block begins with show.
       let from = sat(first.place - handed_at)
       let nth = from % handed_each
       let handed = w.body.handed[sat(step.extra + from / handed_each)] else { continue }
       if handed.is == .param {
-        sure = false
         let ordinal = w.ordinals[handed.number] else { continue }
-        w.room.push(&targets, sat(handed_at + ordinal * handed_each + nth))
+        w.room.push(&targets, Wrote(place = sat(handed_at + ordinal * handed_each + nth), step = 0))
       } else if handed.is == .block {
         let region = w.body.regions[handed.number] else { continue }
         var left = nth
@@ -1591,66 +1680,108 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
           let v = sat(region.params.at + i)
           let atoms = u32(length(t.atoms(w.body.value(v).type)))
           if left < atoms {
-            w.room.push(&targets, w.place(v, left))
+            w.room.push(&targets, Wrote(place = w.place(v, left), step = 1))
             break
           }
           left -= atoms
         }
       }
     }
-    for q in targets.used() {
-      if round == 1 {
-        for f in group {
-          let one = said.versions[f.version] else Version()
-          if one.sort != .lay or (one.a == own.version and one.b == own.slot) or w.told(at, f.choice, f.value).skip {
-            continue
-          }
-          for j in (w.starts[one.a] else 0)..(w.stops[one.a] else 0) {
-            let up = after.get(j) else { break }
-            if up.version == 0 or up.over { continue }
-            let there = w.inside(up.version, one.b)
-            if there == q or not any(for x in written.used() where x == there) { continue }
-            let put_there = stack(Lists.List(Fact))
-            for x in w.now.facts.used() { if x.place == there { w.room.push(&put_there, x) } }
-            w.put(q, put_there.used(), false)
-          }
-        }
-        continue
-      }
-      if q >= first_inside and not any(for x in written.used() where x == q) { w.room.push(&written, q) }
+    for target in targets.used() {
+      let q = target.place
+      let i = target.step / 2
       let had = stack(Lists.List(Fact))
-      if not any(for x in mid.facts.used() where x.place == q) { w.begin_with(&mid, q) }
-      for x in mid.facts.used() { if x.place == q { w.room.push(&had, x) } }
-      let new = stack(Lists.List(Fact))
+      w.read(q, &had)
+      if not any(for x in spots.used() where x.place == q) { w.room.push(&spots, Wrote(place = q, step = target.step % 2)) }
       for f in group {
         let how = w.told(at, f.choice, f.value)
         if how.skip { continue }
         let one = said.versions[f.version] else Version()
+        let found = stack(Lists.List(Fact))
         if one.sort == .lay and one.a == own.version and one.b == own.slot {
-          for g in had.used() {
-            var kept = g
-            if how.choice != 0 {
-              kept.choice = how.choice
-              kept.value = how.value
+          w.room.push_all(&found, had.used())
+        } else if i > 0 and one.sort == .given and one.a < answered_at {
+          // The single value of the same number of what is of the open type.
+          let operand = w.body.read(step, one.a)
+          let mine = w.body.value(operand).type
+          let theirs = said.params[one.a] else 0
+          if run_of(&t, theirs, mine, one.b) > i {
+            show(&t, &w, operand, sat(moved(&t, theirs, mine, one.b) + i), &found)
+          } else {
+            for j in (w.starts[f.version] else 0)..(w.stops[f.version] else 0) {
+              let h = after.get(j) else { break }
+              w.room.push(&found, h)
             }
-            w.room.push(&new, kept)
           }
-          continue
+        } else if i > 0 and one.sort == .lay {
+          let theirs = said.types[one.a] else 0
+          let mine = w.theirs[one.a] else 0
+          if run_of(&t, theirs, mine, one.b) > i {
+            for j in (w.starts[one.a] else 0)..(w.stops[one.a] else 0) {
+              let up = after.get(j) else { break }
+              if up.version != 0 and not up.over { w.read_slot(up.version, add_slot(moved(&t, theirs, mine, one.b), i), &found) }
+            }
+          } else {
+            for j in (w.starts[f.version] else 0)..(w.stops[f.version] else 0) {
+              let h = after.get(j) else { break }
+              w.room.push(&found, h)
+            }
+          }
+        } else {
+          for j in (w.starts[f.version] else 0)..(w.stops[f.version] else 0) {
+              let h = after.get(j) else { break }
+              w.room.push(&found, h)
+            }
         }
-        for j in (w.starts[f.version] else 0)..(w.stops[f.version] else 0) {
-          let h = after.get(j) else { break }
-          var made = Fact(place = q, version = h.version, over = f.over or h.over, choice = h.choice, value = h.value)
+        let same = one.sort == .lay and one.a == own.version and one.b == own.slot
+        for h in found.used() {
+          var made = Fact(place = q, version = h.version, over = (f.over and not same) or h.over, choice = h.choice, value = h.value)
           if how.choice != 0 {
             made.choice = how.choice
             made.value = how.value
           }
-          w.room.push(&new, made)
+          w.room.push(&pending, made)
         }
       }
-      w.put(q, new.used(), sure)
     }
   }
-  if written.count == 0 { break }
+  copy_state(&w, &behind, &w.now)
+  let written = stack(Lists.List(u32))
+  for spot in spots.used() {
+    let new = stack(Lists.List(Fact))
+    for f in pending.used() { if f.place == spot.place { w.room.push(&new, f) } }
+    w.put(spot.place, new.used(), spot.step == 1)
+    if spot.place >= first_inside { w.room.push(&written, spot.place) }
+  }
+  // Where it was handed one place by two names, what it says lay at the one can be what it put there by the other.
+  if written.count == 0 { return }
+  for f in said.facts {
+    if f.way != way or f.place < result_at or w.told(at, f.choice, f.value).skip { continue }
+    let one = said.versions[f.version] else Version()
+    if one.sort != .lay { continue }
+    let theirs = said.types[one.a] else 0
+    let mine = w.theirs[one.a] else 0
+    for j in (w.starts[one.a] else 0)..(w.stops[one.a] else 0) {
+      let up = after.get(j) else { break }
+      if up.version == 0 or up.over { continue }
+      let there = w.inside(up.version, moved(&t, theirs, mine, one.b))
+      if not any(for x in written.used() where x == there) { continue }
+      let put_there = stack(Lists.List(Fact))
+      for x in w.now.facts.used() { if x.place == there { w.room.push(&put_there, x) } }
+      // The place that the fact is about.
+      if f.place >= first_inside {
+        let lies = said.contents[f.place - first_inside] else { continue }
+        if lies.version == one.a and lies.slot == one.b { continue }
+        let home = w.theirs[lies.version] else 0
+        for n in (w.starts[lies.version] else 0)..(w.stops[lies.version] else 0) {
+          let to = after.get(n) else { break }
+          if to.version == 0 or to.over { continue }
+          w.put(w.inside(to.version, moved(&t, said.types[lies.version] else 0, home, lies.slot)), put_there.used(), false)
+        }
+      } else {
+        w.put(w.place(step.value, moved(&t, said.gives, result_type, sat(f.place - result_at))), put_there.used(), false)
+      }
+    }
   }
 }
 
@@ -1891,7 +2022,8 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       givers(&t, &w, at, first, &from)
       let given = sat(w.place(result, 0) + 1)
       w.clear(w.place(result, 1))
-      take(&w, at, from.used(), w.place(result, 1), given)
+      let view = t.row(t.row(w.body.value(result).type).is.of).is
+      take(&w, at, from.used(), w.place(result, 1), given, if view.form == .view then view.of else 0)
       if step.operands.count > 3 {
         let prior = stack(Lists.List(Fact))
         show(&t, &w, w.body.read(step, 2), 0, &prior)
@@ -2532,9 +2664,11 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if by.holder != nowhere { by.holder = sat(first_inside + (to_slot[sat(by.holder - first_inside)] else 0)) }
     to_door[k] = w.room.put(&openings, by) else { break }
   }
+  let kinds = stack(Lists.List(u32))
   for k in 0..w.versions.count {
     if not (keep[k] else false) { continue }
     var one = w.is(k)
+    w.room.push(&kinds, kind_of(&t, &w, k))
     if one.sort == .lay {
       // Whether what lay there is of a type that the function leaves open, and of which.
       let home = kind_of(&t, &w, one.a)
@@ -2592,6 +2726,9 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     uses = room.copy(uses.used()),
     ways = truths.count,
     truths = room.copy(truths.used()),
+    types = room.copy(kinds.used()),
+    params = room.copy(w.kinds),
+    gives = f.gives,
   )
 }
 
