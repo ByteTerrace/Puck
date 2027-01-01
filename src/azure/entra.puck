@@ -19,7 +19,6 @@
 /// Make a credential once and use it for all requests, but [on_behalf_of] for each caller. The tokens are kept in the
 /// base and renewed ahead of their end. A credential of a user is for that one user.
 ///
-/// The module is raw because a credential has the addresses of its functions.
 module Entra
 import Admissions
 import Base64
@@ -218,14 +217,16 @@ positional fn make(
   )
   let own = unsafe { if way == .on_behalf_of then placed(setup, &j.room) else placed(setup, &j.base_of()[0].room) }
   if j.room.short or j.base_of()[0].room.short { return j.short() }
-  unsafe { to = Credentials.Credential(
-    name = name,
-    gives = u64(address(give)),
-    hears = u64(address(hear)),
-    own = u64(own),
-    key = setup_at(own)[0].key,
-    lasts = lasts,
-  ) }
+  unsafe {
+    to = Credentials.Credential(
+      name = name,
+      gives = u64(address(give)),
+      hears = u64(address(hear)),
+      own = u64(own),
+      key = setup_at(own)[0].key,
+      lasts = lasts,
+    )
+  }
   return true
 }
 

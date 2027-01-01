@@ -113,14 +113,16 @@ unsafe { foreign puck { fn played(turn: ptr) -> u32 } }
 fn go_on(w: &World, words: [[u8]], folder: [u8], heard: [u8]) {
   if not w.is_running { return }
   let rest = &w.said[min(w.count, most_said)..]
-  let turn = unsafe { stack(Turn(
-    words = words,
-    folder = folder,
-    heard = heard,
-    is_shut = w.is_shut,
-    says = Texts.Writer(to = &rest),
-    own = w.own,
-  )) }
+  let turn = unsafe {
+    stack(Turn(
+      words = words,
+      folder = folder,
+      heard = heard,
+      is_shut = w.is_shut,
+      says = Texts.Writer(to = &rest),
+      own = w.own,
+    ))
+  }
   let end = unsafe { played(at = w.plays, turn = address(turn)) }
   if w.is_heard { w.count = min(sat(w.count + turn.says.used), most_said) }
   if end == goes_on { return }

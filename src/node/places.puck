@@ -1,6 +1,5 @@
 /// Cross-thread handoffs for places in the scheduler's world table (`src/node/README.md`). Kept in a module of its own
-/// so `tests/threadtrials` exercises the same operations that `Scheduler` runs. It is `raw` because threads share the
-/// atomic state and handoff words here.
+/// so `tests/threadtrials` exercises the same operations that `Scheduler` runs.
 module Places
 import AtomicBitSets
 import Boots

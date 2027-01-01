@@ -1,7 +1,6 @@
 /// Copies the last completed state of a world for a save while its next ticks run (`spec/release.md` §4). A tick keeps
 /// each page that it is about to change and that the save thread has not copied yet, so the copy is of the instant at
-/// which it began. No tick waits for the save thread. This module is `raw` because the two threads share the pages and
-/// their marks.
+/// which it began. No tick waits for the save thread.
 module Snapshots
 
 const page: u64 = 4096

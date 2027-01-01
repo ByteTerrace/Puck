@@ -232,13 +232,13 @@ positional fn find_word(d: &OpenTexts.Desk, tree: &Grammar.Tree, token: u32, to:
   }
   if is_called and Vocabulary.find(text, .function, &to) { return }
   if Vocabulary.find(text, .statement, &to) or Vocabulary.find_type(text, &to) { return }
-  // What begins an item or a part of a world stands first in it, or behind `export`, `positional` and `raw`.
+  // What begins an item or a part of a world stands first in it, or behind `export`, `positional` and `unsafe`.
   let top = Goals.top_at(&tree, tree.tokens.token(token).start)
   let kind = tree.kind(top)
   let is_first = any(for node in top..max(top, tree.node(top).next) { tree.node(node).first == token })
       or before == "export"
       or before == "positional"
-      or before == "raw"
+      or before == "unsafe"
   let is_inside = (kind == .World or kind == .Node) and token != tree.node(top).first
   if is_first and is_inside and Vocabulary.find(text, .world, &to) { return }
   if is_first and Vocabulary.find(text, .item, &to) { return }

@@ -265,19 +265,21 @@ export fn unix_nanoseconds() -> u64 {
 // ---- Memory
 
 // Callbacks for [Pages.windows] with `flat = true`.
-unsafe { foreign c {
-  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then Firmware.reserve_pages(boot_services(), bytes) else at
-  }
-  fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & mem_release != 0 {
-      return if Firmware.release_pages(boot_services(), at) then 1 else 0
-    } else if at != null and bytes > 0 {
-      Bytes.fill(to = at, value = 0, count = bytes)
+unsafe {
+  foreign c {
+    fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+      return if kind & mem_reserve != 0 then Firmware.reserve_pages(boot_services(), bytes) else at
     }
-    return 1
+    fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
+      if kind & mem_release != 0 {
+        return if Firmware.release_pages(boot_services(), at) then 1 else 0
+      } else if at != null and bytes > 0 {
+        Bytes.fill(to = at, value = 0, count = bytes)
+      }
+      return 1
+    }
   }
-} }
+}
 
 export unsafe fn open_memory(start: ptr, to: &Pages.System) {
   if ensure(start) == null { return }

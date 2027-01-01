@@ -4,7 +4,6 @@
 /// The devices are those of [SoundWays], or in a trial those of [Stands]. What is heard is made in [Mixes], the voices
 /// and the sound of a world that is beside the circle.
 ///
-/// The module is raw because threads share an engine by its address.
 module Engines
 import Callers
 import CircleWire
@@ -404,7 +403,9 @@ positional fn read_device(e: &Engine, bytes: [u8]) -> bool {
   unsafe { take_raw(&r, address(c.package), size(c.package)) }
   let host = r.take_row()
   Callers.open(&e.caller, host, r.take32())
-  for g in 0..Circles.groups_most { if r.take8() == 1 { unsafe { take_raw(&r, address(c.groups[g]), size(c.groups[g])) } } }
+  for g in 0..Circles.groups_most {
+    if r.take8() == 1 { unsafe { take_raw(&r, address(c.groups[g]), size(c.groups[g])) } }
+  }
   unsafe { take_raw(&r, address(c.people), size(c.people)) }
   unsafe { take_raw(&r, address(c.rooms), size(c.rooms)) }
   unsafe { take_raw(&r, address(c.invited), size(c.invited)) }
@@ -480,9 +481,11 @@ export positional fn start(e: &Engine) -> bool {
   let _ = OwnSounds.begin(&e.ways)
   if e.stand.is_on { Stands.begin(&e.ways, &e.stand) }
   let _ = unsafe { atomic_add(u32, address(e.running), 3) }
-  return unsafe { Surroundings.thread(address(run_net), address(e), 4 << 20)
-      and Surroundings.thread(address(run_sound), address(e), 2 << 20)
-      and Surroundings.thread(address(run_shares), address(e), 2 << 20) }
+  return unsafe {
+    Surroundings.thread(address(run_net), address(e), 4 << 20)
+        and Surroundings.thread(address(run_sound), address(e), 2 << 20)
+        and Surroundings.thread(address(run_shares), address(e), 2 << 20)
+  }
 }
 
 /// Ends the threads and keeps everything.

@@ -9,29 +9,33 @@ import Bytes
 import Os
 import Utf16
 
-unsafe { foreign win64 "kernel32.dll" {
-  fn OpenProcess(access: u32, inherit: i32, process: u32) -> ptr
-  fn OpenThread(access: u32, inherit: i32, thread: u32) -> ptr
-  fn CloseHandle(handle: ptr)
-  fn SuspendThread(thread: ptr) -> u32
-  fn ResumeThread(thread: ptr) -> u32
-  fn GetThreadContext(thread: ptr, context: ptr) -> i32
-  fn QueryThreadCycleTime(thread: ptr, cycles: ptr) -> i32
-  fn GetThreadDescription(thread: ptr, name: ptr) -> i32
-  fn LocalFree(memory: ptr) -> ptr
-  fn GetThreadId(thread: ptr) -> u32
-  fn GetExitCodeThread(thread: ptr, code: ptr) -> i32
-  fn ReadProcessMemory(process: ptr, from: ptr, to: ptr, bytes: u64, read: ptr) -> i32
-  fn VirtualQueryEx(process: ptr, at: ptr, information: ptr, size: u64) -> u64
-  fn CreateWaitableTimerExW(security: ptr, name: ptr, flags: u32, access: u32) -> ptr
-  fn SetWaitableTimer(timer: ptr, due: ptr, period: i32, routine: ptr, argument: ptr, resume: i32) -> i32
-  fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
-  fn K32GetMappedFileNameW(process: ptr, at: ptr, name: ptr, size: u32) -> u32
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn OpenProcess(access: u32, inherit: i32, process: u32) -> ptr
+    fn OpenThread(access: u32, inherit: i32, thread: u32) -> ptr
+    fn CloseHandle(handle: ptr)
+    fn SuspendThread(thread: ptr) -> u32
+    fn ResumeThread(thread: ptr) -> u32
+    fn GetThreadContext(thread: ptr, context: ptr) -> i32
+    fn QueryThreadCycleTime(thread: ptr, cycles: ptr) -> i32
+    fn GetThreadDescription(thread: ptr, name: ptr) -> i32
+    fn LocalFree(memory: ptr) -> ptr
+    fn GetThreadId(thread: ptr) -> u32
+    fn GetExitCodeThread(thread: ptr, code: ptr) -> i32
+    fn ReadProcessMemory(process: ptr, from: ptr, to: ptr, bytes: u64, read: ptr) -> i32
+    fn VirtualQueryEx(process: ptr, at: ptr, information: ptr, size: u64) -> u64
+    fn CreateWaitableTimerExW(security: ptr, name: ptr, flags: u32, access: u32) -> ptr
+    fn SetWaitableTimer(timer: ptr, due: ptr, period: i32, routine: ptr, argument: ptr, resume: i32) -> i32
+    fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
+    fn K32GetMappedFileNameW(process: ptr, at: ptr, name: ptr, size: u32) -> u32
+  }
+}
 
-unsafe { foreign win64 "ntdll.dll" {
-  fn NtGetNextThread(process: ptr, thread: ptr, access: u32, attributes: u32, flags: u32, next: ptr) -> i32
-} }
+unsafe {
+  foreign win64 "ntdll.dll" {
+    fn NtGetNextThread(process: ptr, thread: ptr, access: u32, attributes: u32, flags: u32, next: ptr) -> i32
+  }
+}
 
 // Access rights of a process, a thread and a timer (winnt.h).
 const process_vm_read = 0x10
@@ -107,15 +111,19 @@ export struct Target {
 /// Opens [t] for the [process] with that number. Returns `false` where the system does not let it.
 export fn open(t: &Target, process: u32) -> bool {
   t.process = process
-  unsafe { t.handle = OpenProcess(access = process_vm_read | process_query_information, inherit = 0, process = process) }
+  unsafe {
+    t.handle = OpenProcess(access = process_vm_read | process_query_information, inherit = 0, process = process)
+  }
   if unsafe { t.handle == null } { return false }
   // Of high resolution: `Sleep` ends with a tick of the clock, and takes up to 2 ms for one.
-  unsafe { t.timer = CreateWaitableTimerExW(
-    security = null,
-    name = null,
-    flags = create_waitable_timer_high_resolution,
-    access = timer_modify_state | synchronize,
-  ) }
+  unsafe {
+    t.timer = CreateWaitableTimerExW(
+      security = null,
+      name = null,
+      flags = create_waitable_timer_high_resolution,
+      access = timer_modify_state | synchronize,
+    )
+  }
   Os.steady_waits()
   find_threads(t = &t)
   return true
@@ -143,14 +151,16 @@ export fn refusal(t: &Target) -> [u8] {
 fn find_threads(t: &Target) {
   let next = unsafe { stack(8) }
   var before = unsafe { null }
-  while unsafe { NtGetNextThread(
-    process = t.handle,
-    thread = before,
-    access = thread_access,
-    attributes = 0,
-    flags = 0,
-    next = next,
-  ) == 0 } unbounded {
+  while unsafe {
+    NtGetNextThread(
+      process = t.handle,
+      thread = before,
+      access = thread_access,
+      attributes = 0,
+      flags = 0,
+      next = next,
+    ) == 0
+  } unbounded {
     if unsafe { before != null } { unsafe { CloseHandle(handle = before) } }
     unsafe { before = load(ptr, next) }
     unsafe { note_thread(t = &t, id = GetThreadId(thread = before)) }
@@ -190,8 +200,10 @@ export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threa
   let due = unsafe { stack(8) }
   unsafe { store(i64, due, -least_wait - i64(t.draw & wait_spread)) }      // From now: 0.3 to 0.7 ms, to which Windows adds
   // some 0.4.
-  let is_set = unsafe { t.timer != null
-      and SetWaitableTimer(timer = t.timer, due = due, period = 0, routine = null, argument = null, resume = 0) != 0 }
+  let is_set = unsafe {
+    t.timer != null
+        and SetWaitableTimer(timer = t.timer, due = due, period = 0, routine = null, argument = null, resume = 0) != 0
+  }
   if is_set {
     let _ = unsafe { WaitForSingleObject(handle = t.timer, milliseconds = timer_patience) }
   } else {
@@ -234,13 +246,9 @@ export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threa
 export fn read(t: &Target, at: u64, to: &[u8]) -> bool {
   let count = unsafe { stack(8) }
   unsafe { store(u64, count, 0) }
-  let is_read = unsafe { ReadProcessMemory(
-    process = t.handle,
-    from = ptr(at),
-    to = address(to),
-    bytes = length(to),
-    read = count,
-  ) != 0 }
+  let is_read = unsafe {
+    ReadProcessMemory(process = t.handle, from = ptr(at), to = address(to), bytes = length(to), read = count) != 0
+  }
   return unsafe { is_read and load(u64, count) == length(to) }
 }
 
@@ -286,7 +294,9 @@ export unsafe fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
 export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; name_room]) -> [u8] {
   let place = unsafe { stack(8) }
   unsafe { store(ptr, place, null) }
-  if unsafe { t.threads[i].handle == null or GetThreadDescription(thread = t.threads[i].handle, name = place) < 0 } { return "" }
+  if unsafe { t.threads[i].handle == null or GetThreadDescription(thread = t.threads[i].handle, name = place) < 0 } {
+    return ""
+  }
   let units = unsafe { load(ptr, place) }
   if unsafe { units == null } { return "" }
   var used: u32 in 0..=name_room = 0

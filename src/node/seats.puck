@@ -1,6 +1,5 @@
 /// From the input of the players ([Devices.Connected]) to what a tick of a world gets of it, and from what a world
 /// exports to what the machine does for it (`spec/input.md` §7 and §8).
-// Raw: a record goes into the input as it lies in memory, and a table of bindings is read where it lies in a state.
 module Seats
 import Bindings
 import PlayerDevices
@@ -148,14 +147,16 @@ export fn commands(
       if length(datagrams) == bytes { Views.copy(to = to, from = datagrams) }
       is_told = length(datagrams) == bytes
     } else if seat.record == words[..] {
-      unsafe { write_for(
-        devices = &devices,
-        players = &players,
-        world = world,
-        held = held,
-        writing = is_writing(p = &p, state = state),
-        to = &TextInput.Text(address(to)),
-      ) }
+      unsafe {
+        write_for(
+          devices = &devices,
+          players = &players,
+          world = world,
+          held = held,
+          writing = is_writing(p = &p, state = state),
+          to = &TextInput.Text(address(to)),
+        )
+      }
       is_told = not Views.is_zero(of = to)
     } else {
       let of = if seat.record == gamepad[..] then size(Gamepads.Gamepad)
@@ -185,7 +186,9 @@ export fn commands(
           unsafe { Gamepads.Gamepad(address(record)) = devices.gamepad_of(player = person, now = now, all = true) }
         } else if is_told_of {
           let moves = says(p = &p, state = state, what = .motion)
-          unsafe { PlayerDevices.State(address(record)) = devices.devices_of(player = person, now = now, moves = moves) }
+          unsafe {
+            PlayerDevices.State(address(record)) = devices.devices_of(player = person, now = now, moves = moves)
+          }
         }
         end_turn(devices = &devices, person = person, is_there = is_told_of, now = now)
       }
@@ -288,7 +291,9 @@ fn shake(
     let place = place_in(devices = &devices, players = &players, person = k, world = world) else { continue }
     has_player = true
     let one = effects[place.place * size(Haptics.Effects)..][0..size(Haptics.Effects)] else ""
-    unsafe { haptics[k] = if length(one) == size(Haptics.Effects) then Haptics.Effects(address(one)) else Haptics.at_rest(k) }
+    unsafe {
+      haptics[k] = if length(one) == size(Haptics.Effects) then Haptics.Effects(address(one)) else Haptics.at_rest(k)
+    }
   }
   if has_player { InputRequests.set_haptics(r = &requests, devices = numbers, haptics = &haptics, now = now) }
 }

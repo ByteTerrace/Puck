@@ -2,7 +2,7 @@
 /// the room sees that somebody does.
 ///
 /// The thread of the sound only leaves blocks here ([hear]). Packing them and writing goes with the thread of the
-/// network ([work]), so no sound waits for a disk. The module is raw because files are.
+/// network ([work]), so no sound waits for a disk.
 module Recorders
 import MlsWires
 import OpusEncoder

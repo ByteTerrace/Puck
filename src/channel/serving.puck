@@ -1,8 +1,7 @@
 /// The server of a channel (`spec/channel.md`): it keeps objects, heads, builds and reports in a store on this machine
 /// and gives them over HTTP/1.1. It checks a new head as a node does, though a node checks again. Anybody can put an
 /// object, and it waits in waiting/ until a signed head or build that names it is accepted: only what lies in objects/
-/// is given. Each connection has a thread, and one lock orders what changes records. The module is raw because the
-/// store and the threads are.
+/// is given. Each connection has a thread, and one lock orders what changes records.
 module Serving
 import Bytes
 import ChannelDownloads
@@ -142,7 +141,9 @@ positional fn quoted(m: &Program.Program, name: [u8; 32]) -> [u8] {
 // Sends the first line, the headers that wait, and the length of the body unless that is none.
 positional fn send_head(w: &Work, status: u32, bytes: u64?) -> bool {
   let c = unsafe { &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0] }
-  return unsafe { c.send_response_head(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, status, w.headers.used(), bytes) }
+  return unsafe {
+    c.send_response_head(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, status, w.headers.used(), bytes)
+  }
 }
 
 positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
@@ -328,8 +329,12 @@ positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bo
 }
 
 positional fn write_record(m: &Program.Program, folder: [u8], name: [u8], bytes: [u8]) -> bool {
-  let path = unsafe { StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; path_room])) }
-  return unsafe { StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false) }
+  let path = unsafe {
+    StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; path_room]))
+  }
+  return unsafe {
+    StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false)
+  }
 }
 
 // A head that the store has.
@@ -478,12 +483,14 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) ->
     there { }
     absent {
       if h.method == "HEAD" { return w.reply(u32(HttpMessages.Status.not_found), "") }
-      return unsafe { w.say(
-        u32(HttpMessages.Status.not_found),
-        "no head names the object `",
-        view_from_pointer(&[Program.Program], w.m, 1)[0].room.hex(name),
-        "`",
-      ) }
+      return unsafe {
+        w.say(
+          u32(HttpMessages.Status.not_found),
+          "no head names the object `",
+          view_from_pointer(&[Program.Program], w.m, 1)[0].room.hex(name),
+          "`",
+        )
+      }
     }
     unread { return if h.method == "HEAD" then w.fail_bare() else w.fail() }
   }
@@ -713,14 +720,16 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
   let c = stack(Release.Certificate)
   let parsed = Release.certificate(text = certificate, c = &c)
   if parsed != .none { return parsed }
-  return unsafe { Papers.check(
-    c = &c,
-    root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
-    channel = channel,
-    now = Os.now(),
-    signed = signed,
-    signature = signature,
-  ) }
+  return unsafe {
+    Papers.check(
+      c = &c,
+      root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
+      channel = channel,
+      now = Os.now(),
+      signed = signed,
+      signature = signature,
+    )
+  }
 }
 
 positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body: [u8]) -> bool {
@@ -818,12 +827,9 @@ positional fn last_report(m: &Program.Program, channel: [u8]) -> u64? {
   let why = stack(SystemErrors.Failure)
   let all = stack(Lists.List(FileSystem.Entry))
   if not FileSystem.list(path, &m.room, &all, &why) and why.kind != .absent {
-    let _ = unsafe { FileErrors.note_why(
-      what = "list",
-      path = address(m.room.joined([path, "\0"])),
-      why = ": ",
-      more = m.reason(&why),
-    ) }
+    let _ = unsafe {
+      FileErrors.note_why(what = "list", path = address(m.room.joined([path, "\0"])), why = ": ", more = m.reason(&why))
+    }
     return none
   }
   var last: u64 = 0

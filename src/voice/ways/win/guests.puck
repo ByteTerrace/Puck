@@ -3,28 +3,29 @@
 /// world that hangs or ends takes nobody with it. It never becomes a child of the own window: Windows would join the
 /// two input queues then, and a world that hangs would hold up the talk.
 ///
-/// The module is raw because it calls functions by their addresses.
 module Guests
 import Faces
 import Os
 import Utf16
 
-unsafe { foreign c {
-  fn find(parent: ptr, behind: ptr, class: ptr, title: ptr) -> ptr
-  fn title(window: ptr, to: ptr, room: i32) -> i32
-  fn p1(a: ptr) -> i32
-  fn place_at(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
-  fn rect(window: ptr, to: ptr) -> i32
-  fn show(window: ptr, how: i32) -> i32
-  fn own_long(window: ptr, which: i32) -> u64
-  fn set_long(window: ptr, which: i32, value: u64) -> u64
-  fn next_to(window: ptr, which: u32) -> ptr
-  fn front() -> ptr
-  fn owner(window: ptr, process: ptr) -> u32
-  fn hot_key(window: ptr, id: i32, mods: u32, code: u32) -> i32
-  fn no_hot_key(window: ptr, id: i32) -> i32
-  fn map(code: u32, how: u32) -> u32
-} }
+unsafe {
+  foreign c {
+    fn find(parent: ptr, behind: ptr, class: ptr, title: ptr) -> ptr
+    fn title(window: ptr, to: ptr, room: i32) -> i32
+    fn p1(a: ptr) -> i32
+    fn place_at(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
+    fn rect(window: ptr, to: ptr) -> i32
+    fn show(window: ptr, how: i32) -> i32
+    fn own_long(window: ptr, which: i32) -> u64
+    fn set_long(window: ptr, which: i32, value: u64) -> u64
+    fn next_to(window: ptr, which: u32) -> ptr
+    fn front() -> ptr
+    fn owner(window: ptr, process: ptr) -> u32
+    fn hot_key(window: ptr, id: i32, mods: u32, code: u32) -> i32
+    fn no_hot_key(window: ptr, id: i32) -> i32
+    fn map(code: u32, how: u32) -> u32
+  }
+}
 positional unsafe fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
 
 export const name_most: u32 = 96
@@ -78,7 +79,9 @@ export positional fn list(f: Faces.Face, nth: u32, to: &Called) -> bool {
 export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
   let_out(&g, f)
   let window = unsafe { nth_window(nth) }
-  if unsafe { window == null or window == f.window or p1(at = user("IsHungAppWindow"), a = window) != 0 } { return false }
+  if unsafe { window == null or window == f.window or p1(at = user("IsHungAppWindow"), a = window) != 0 } {
+    return false
+  }
   let _ = list(f, nth, &g.called)
   unsafe { g.window = window }
   let process = stack([u32; 2])
@@ -116,16 +119,18 @@ export positional fn let_out(g: &Guests, f: Faces.Face) {
   let _ = unsafe { set_long(at = sets, window = window, which = -20, value = g.more) }
   let r = &g.before
   // SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, and SWP_ASYNCWINDOWPOS so that nobody waits for it.
-  let _ = unsafe { place_at(
-    at = user("SetWindowPos"),
-    window = window,
-    after = null,
-    x = r[0],
-    y = r[1],
-    w = clamp(sat(r[2] - r[0]), 100, 32000),
-    h = clamp(sat(r[3] - r[1]), 100, 32000),
-    flags = 0x4074,
-  ) }
+  let _ = unsafe {
+    place_at(
+      at = user("SetWindowPos"),
+      window = window,
+      after = null,
+      x = r[0],
+      y = r[1],
+      w = clamp(sat(r[2] - r[0]), 100, 32000),
+      h = clamp(sat(r[3] - r[1]), 100, 32000),
+      flags = 0x4074,
+    )
+  }
 }
 
 /// Puts the world into a rectangle of the own window, in its pixels, and right in front of it. A width of 0 hides it.
@@ -155,14 +160,18 @@ export positional fn place(g: &Guests, f: Faces.Face, x: i32, y: i32, w: i32, h:
   g.w = w
   g.h = h
   // SWP_NOACTIVATE, SWP_FRAMECHANGED, SWP_SHOWWINDOW and SWP_ASYNCWINDOWPOS, at the front (HWND_TOP).
-  let _ = unsafe { place_at(at = sets, window = g.window, after = null, x = g.x, y = g.y, w = w, h = h, flags = 0x4070) }
+  let _ = unsafe {
+    place_at(at = sets, window = g.window, after = null, x = g.x, y = g.y, w = w, h = h, flags = 0x4070)
+  }
   g.is_shown = true
 }
 
 /// Whether the world has the size that it was told, so its picture fills its place.
 export positional fn has_size(g: &Guests, f: Faces.Face) -> bool {
   let r = stack([i32; 4])
-  if unsafe { g.window == null or rect(at = user("GetClientRect"), window = g.window, to = address(r)) == 0 } { return false }
+  if unsafe { g.window == null or rect(at = user("GetClientRect"), window = g.window, to = address(r)) == 0 } {
+    return false
+  }
   return r[2] == g.w and r[3] == g.h
 }
 

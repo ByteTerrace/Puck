@@ -6,7 +6,6 @@
 /// which whoever holds the store alone clears of what a crash left, and one [settle] can wait for the disk for many
 /// files. The build cache of `puckc` needs none of this and writes in a way of its own.
 ///
-/// This module is `raw` because it passes paths to OS calls and has lists in OS-reserved pages.
 module DurableFiles
 import Bytes
 import FileAccess
@@ -98,8 +97,10 @@ export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
   }
   if not d.close(flush) { return false }
   name = d.name
-  return unsafe { not waits(flush = flush)
-      or sync_file(path = draft_path(name = name, out = stack([u8; Os.path_room])), flush = flush) }
+  return unsafe {
+    not waits(flush = flush)
+        or sync_file(path = draft_path(name = name, out = stack([u8; Os.path_room])), flush = flush)
+  }
 }
 
 /// Deletes the draft [name].

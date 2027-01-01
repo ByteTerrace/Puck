@@ -301,10 +301,12 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   Letters.open(&w.mouth.box, &m.system)
   w.ear.closing = Letters.draft(&w.ear.box, .closed, 0)
   w.mouth.closing = Letters.draft(&w.mouth.box, .closed, 0)
-  let is_heard = unsafe { w.ear.closing != 0
-      and w.mouth.closing != 0
-      and Threads.start(work = address(listen), given = address(w.ear), stack = 1 << 20) == 0
-      and Threads.start(work = address(speak), given = address(w.mouth), stack = 1 << 20) == 0 }
+  let is_heard = unsafe {
+    w.ear.closing != 0
+        and w.mouth.closing != 0
+        and Threads.start(work = address(listen), given = address(w.ear), stack = 1 << 20) == 0
+        and Threads.start(work = address(speak), given = address(w.mouth), stack = 1 << 20) == 0
+  }
   w.talk.more.open(&w.keep.source)
   w.talk.order = order
   let spare = stack(Supplies.Supply)
@@ -361,9 +363,9 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   if not w.is_shut { Letters.put(&w.mouth.box, w.mouth.closing) }
   // All of its processes are gone, so the pipes have an end and both threads come to theirs.
   let until = Time.timer().plus(Durations.seconds(5))
-  while unsafe { is_heard
-      and not (w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0)
-      and Time.timer().is_before(until) } unbounded {
+  while unsafe {
+    is_heard and not (w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0) and Time.timer().is_before(until)
+  } unbounded {
     hear(&w)
     Letters.wait(&w.ear.box, Durations.milliseconds(20).nanoseconds)
   }

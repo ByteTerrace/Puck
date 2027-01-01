@@ -228,12 +228,14 @@ export positional fn open(
     )
   ]))
   if room.short { return j.short() }
-  unsafe { to = Storage.Box(
-    name = own[0].container else "",
-    address = own[0].endpoint else "",
-    does = u64(address(act)),
-    own = u64(address(own)),
-  ) }
+  unsafe {
+    to = Storage.Box(
+      name = own[0].container else "",
+      address = own[0].endpoint else "",
+      does = u64(address(act)),
+      own = u64(address(own)),
+    )
+  }
   return true
 }
 

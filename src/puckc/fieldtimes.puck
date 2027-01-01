@@ -3,7 +3,7 @@
 /// that of any other run, which is much faster than what `Replays` can do, and the states and recordings are the same.
 ///
 /// The node ends with the last tick before anybody can read it. What the field holds then stands in the `state.txt` of
-/// the run. The module is raw because the run calls [begun] by its address.
+/// the run.
 module FieldTimes
 import Arenas
 import Consoles
@@ -54,14 +54,9 @@ export positional fn close(t: &Times) { t.arena.close() }
 
 /// What [Performing.play_watched] needs to look at [t]. The words of the run have to say `--paused`.
 export positional fn watcher(t: &Times) -> Stores.Watcher {
-  return unsafe { Stores.Watcher(
-    given = address(t),
-    begun = address(begun),
-    stopped = null,
-    ended = null,
-    most = none,
-    quiet = true,
-  ) }
+  return unsafe {
+    Stores.Watcher(given = address(t), begun = address(begun), stopped = null, ended = null, most = none, quiet = true)
+  }
 }
 
 unsafe fn begun(given: ptr, process: u32) {

@@ -1,7 +1,6 @@
 /// The canvas of a page for a program that paints itself, the words in it, and what else the voice program needs of a
 /// browser. The calls are those of the module for Windows, and [voice.js](voice.js) has what is behind them. Words come
 /// from the browser, which has every script.
-// Raw: the page takes addresses.
 module Faces
 import Devices
 import Instants
@@ -10,24 +9,26 @@ import Previews
 import Timers
 import Utf8
 
-unsafe { foreign sysv "voice" {
-  fn face_open()
-  fn face_size() -> u64
-  fn face_scale() -> u32
-  fn face_wait(until: u64)
-  fn face_take(to: ptr, room: u32) -> u32
-  fn face_shown() -> u32
-  fn face_show(pixels: ptr, step: u32, x: u32, y: u32, w: u32, h: u32)
-  fn text_measure(text: ptr, count: u64, size: u32, bold: u32) -> u64
-  fn text_draw(text: ptr, count: u64, size: u32, bold: u32, to: ptr, w: u32, h: u32) -> u32
-  fn text_caret(text: ptr, count: u64, at_byte: u64, size: u32, bold: u32) -> i32
-  fn text_byte(text: ptr, count: u64, x: i32, size: u32, bold: u32) -> u64
-  fn caret_put(x: i32, y: i32)
-  fn link_show(url: ptr, count: u64) -> u32
-  fn clip_put(text: ptr, count: u64)
-  fn clip_get(to: ptr, room: u64) -> i64
-  fn zone() -> i32
-} }
+unsafe {
+  foreign sysv "voice" {
+    fn face_open()
+    fn face_size() -> u64
+    fn face_scale() -> u32
+    fn face_wait(until: u64)
+    fn face_take(to: ptr, room: u32) -> u32
+    fn face_shown() -> u32
+    fn face_show(pixels: ptr, step: u32, x: u32, y: u32, w: u32, h: u32)
+    fn text_measure(text: ptr, count: u64, size: u32, bold: u32) -> u64
+    fn text_draw(text: ptr, count: u64, size: u32, bold: u32, to: ptr, w: u32, h: u32) -> u32
+    fn text_caret(text: ptr, count: u64, at_byte: u64, size: u32, bold: u32) -> i32
+    fn text_byte(text: ptr, count: u64, x: i32, size: u32, bold: u32) -> u64
+    fn caret_put(x: i32, y: i32)
+    fn link_show(url: ptr, count: u64) -> u32
+    fn clip_put(text: ptr, count: u64)
+    fn clip_get(to: ptr, room: u64) -> i64
+    fn zone() -> i32
+  }
+}
 
 export struct Two { x: i32 = 0 y: i32 = 0 }
 
@@ -64,10 +65,12 @@ positional fn read_size(f: &Face) {
 }
 
 export positional fn reveal(f: &Face, shown: bool) { }
-unsafe { foreign sysv "voice" {
-  fn face_hot() -> u32
-  fn face_whole(on: u32)
-} }
+unsafe {
+  foreign sysv "voice" {
+    fn face_hot() -> u32
+    fn face_whole(on: u32)
+  }
+}
 export positional fn fill_screen(f: &Face, on: bool) { unsafe { face_whole(on = if on then 1 else 0) } }
 export positional fn is_small(f: Face) -> bool { return unsafe { face_shown() == 0 } }
 export positional fn close(f: &Face) { }
@@ -121,32 +124,32 @@ export positional fn measure(f: &Face, text: [u8], size: u32, bold: bool) -> Two
 
 export positional fn draw(f: &Face, text: [u8], size: u32, bold: bool, to: &[u8], wide: u32, high: u32) -> bool {
   if u64(wide) * high > length(to) { return false }
-  return unsafe { text_draw(
-    text = address(text),
-    count = length(text),
-    size = size,
-    bold = if bold then 1 else 0,
-    to = address(to),
-    w = wide,
-    h = high,
-  ) == 1 }
+  return unsafe {
+    text_draw(
+      text = address(text),
+      count = length(text),
+      size = size,
+      bold = if bold then 1 else 0,
+      to = address(to),
+      w = wide,
+      h = high,
+    ) == 1
+  }
 }
 
 export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: bool) -> i32 {
-  return unsafe { text_caret(
-    text = address(text),
-    count = length(text),
-    at_byte = at_byte,
-    size = size,
-    bold = if bold then 1 else 0,
-  ) }
+  return unsafe {
+    text_caret(text = address(text), count = length(text), at_byte = at_byte, size = size, bold = if bold then 1 else 0)
+  }
 }
 
 export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool) -> u64 {
-  return unsafe { min(
-    text_byte(text = address(text), count = length(text), x = x, size = size, bold = if bold then 1 else 0),
-    length(text),
-  ) }
+  return unsafe {
+    min(
+      text_byte(text = address(text), count = length(text), x = x, size = size, bold = if bold then 1 else 0),
+      length(text),
+    )
+  }
 }
 
 export positional fn put_caret(f: &Face, x: i32, y: i32) { unsafe { caret_put(x = x, y = y) } }
@@ -159,12 +162,14 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   let count = unsafe { clip_get(to = address(to), room = length(to)) }
   return if count < 0 then 0 else min(u64(count), length(to))
 }
-unsafe { foreign sysv "voice" {
-  fn files_pick()
-  fn files_take(to: ptr, room: u64) -> u32
-  fn picture_look(path: ptr, count: u64, to: ptr, wide: u32, high: u32) -> u64
-  fn file_save(path: ptr, count: u64)
-} }
+unsafe {
+  foreign sysv "voice" {
+    fn files_pick()
+    fn files_take(to: ptr, room: u64) -> u32
+    fn picture_look(path: ptr, count: u64, to: ptr, wide: u32, high: u32) -> u64
+    fn file_save(path: ptr, count: u64)
+  }
+}
 
 /// Lets the user choose files. [take_files] has them once that is done, as it has those that are dropped or pasted: the
 /// page puts them among the files of the program.
@@ -177,13 +182,15 @@ export positional fn paste_files(f: &Face) -> bool { return false }
 /// Reads the picture at [path], which the user chose, in a small size into [to]. An empty size says that it is none.
 export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size {
   if length(to) < Previews.pixels_most { return Previews.Size() }
-  let size = unsafe { picture_look(
-    path = address(path),
-    count = length(path),
-    to = address(to),
-    wide = Previews.wide_most,
-    high = Previews.high_most,
-  ) }
+  let size = unsafe {
+    picture_look(
+      path = address(path),
+      count = length(path),
+      to = address(to),
+      wide = Previews.wide_most,
+      high = Previews.high_most,
+    )
+  }
   let wide = (size >> 32) & 0xFFFF
   let high = size & 0xFFFF
   if wide > Previews.wide_most or high > Previews.high_most { return Previews.Size() }
@@ -196,9 +203,13 @@ export positional fn downloads(to: &[u8]) -> [u8] {
   return to[0..length(own)] else ""
 }
 /// Hands a file that came to the browser, which puts it where its user has files from the web.
-export positional fn file_came(f: &Face, path: [u8]) { unsafe { file_save(path = address(path), count = length(path)) } }
+export positional fn file_came(f: &Face, path: [u8]) {
+  unsafe { file_save(path = address(path), count = length(path)) }
+}
 /// Hands a recording to the browser.
-export positional fn keep_recording(f: &Face, path: [u8]) { unsafe { file_save(path = address(path), count = length(path)) } }
+export positional fn keep_recording(f: &Face, path: [u8]) {
+  unsafe { file_save(path = address(path), count = length(path)) }
+}
 export positional fn show_file(path: [u8]) { unsafe { file_save(path = address(path), count = length(path)) } }
 export positional fn start_with_system(line: [u8], on: bool) -> bool { return false }
 export positional fn program_path(to: &[u8]) -> [u8] { return "" }

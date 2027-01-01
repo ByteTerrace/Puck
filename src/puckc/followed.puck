@@ -267,8 +267,10 @@ positional fn give(m: &Shell.Shell, root: [u8], to: &Lists.List(u8)) {
 }
 
 positional fn stopped(m: &Shell.Shell, c: &Child, root: [u8], when: [u8]) -> Store {
-  let why = unsafe { if atomic_add(u32, address(c.done), 0) == 0 then m.room.joined(["nothing more comes ", when])
-      else m.room.joined(["it ended with ", code_text(&m, c.code), " ", when]) }
+  let why = unsafe {
+    if atomic_add(u32, address(c.done), 0) == 0 then m.room.joined(["nothing more comes ", when])
+        else m.room.joined(["it ended with ", code_text(&m, c.code), " ", when])
+  }
   return Store(root = root, why = why)
 }
 

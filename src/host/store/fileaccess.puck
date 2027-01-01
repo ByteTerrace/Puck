@@ -1,7 +1,6 @@
 /// Opens, locks and reads files that another program can hold for a moment, such as a scanner or a backup: it asks
 /// again for half a second (`spec/release.md` §4). [FileErrors] has why something failed.
 ///
-/// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
 module FileAccess
 import Durations
 import FileErrors

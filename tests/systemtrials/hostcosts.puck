@@ -47,10 +47,12 @@ const filetime_ns: u64 = 100
 const second_ns: u64 = TimesOfDay.nanoseconds_of_second
 
 // The calls that tell a thread its processor time, of Windows and of Linux.
-unsafe { foreign win64 {
-  fn current_thread() -> ptr
-  fn thread_times(thread: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
-} }
+unsafe {
+  foreign win64 {
+    fn current_thread() -> ptr
+    fn thread_times(thread: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
+  }
+}
 unsafe { foreign sysv { fn thread_clock(clock: i32, time: ptr) -> i32 } }
 
 // The exit codes of the parts, each its own.
@@ -111,14 +113,16 @@ fn own_cpu_ns() -> u64? {
   if unsafe { times != null and current != null } {
     // The creation, the exit, and the time in the system and in the program.
     let told = stack([u64; 4])
-    if unsafe { thread_times(
-      at = times,
-      thread = current_thread(at = current),
-      creation = address(told[0]),
-      exit = address(told[1]),
-      kernel = address(told[2]),
-      user = address(told[3]),
-    ) == 0 } {
+    if unsafe {
+      thread_times(
+        at = times,
+        thread = current_thread(at = current),
+        creation = address(told[0]),
+        exit = address(told[1]),
+        kernel = address(told[2]),
+        user = address(told[3]),
+      ) == 0
+    } {
       return none
     }
     return sat(sat(told[2] + told[3]) * filetime_ns)
@@ -194,13 +198,9 @@ positional fn try_work(r: &Promises.Run) {
   let cost = stack(Os.Cost)
   let from = Os.timer()
   let arguments = r.program.room.joined(["--work\0", "200\0", "400\0"])
-  let code: u32? = unsafe { Os.run_program_costed(
-    path = address(own(&r)),
-    arguments = arguments,
-    to = 0,
-    started = null,
-    cost = &cost,
-  ) }
+  let code: u32? = unsafe {
+    Os.run_program_costed(path = address(own(&r)), arguments = arguments, to = 0, started = null, cost = &cost)
+  }
   Promises.hold(&r, "a program gives its code", code == worked)
   let is_right = is_within(cost = &cost, from = from, least_ms = much_ms, held = much_mib)
   Promises.hold(&r, "its time and its memory are counted", is_right)
@@ -209,13 +209,9 @@ positional fn try_work(r: &Promises.Run) {
 positional fn try_children(r: &Promises.Run) {
   let cost = stack(Os.Cost)
   let from = Os.timer()
-  let code: u32? = unsafe { Os.run_program_costed(
-    path = address(own(&r)),
-    arguments = "--parent\0",
-    to = 0,
-    started = null,
-    cost = &cost,
-  ) }
+  let code: u32? = unsafe {
+    Os.run_program_costed(path = address(own(&r)), arguments = "--parent\0", to = 0, started = null, cost = &cost)
+  }
   Promises.hold(&r, "a program that starts another gives its code", code == worked)
   // The peak of the two added up is above what `held` allows, and the time of the first alone below `least_ms`.
   let is_right = is_within(cost = &cost, from = from, least_ms = much_ms + little_ms, held = much_mib)
@@ -329,13 +325,9 @@ positional fn try_left(r: &Promises.Run) {
   let cost = stack(Os.Cost)
   let file = Promises.at(&r, "late")
   let arguments = r.program.room.joined(["--leave\0", file, "\0"])
-  let code: u32? = unsafe { Os.run_program_costed(
-    path = address(own(&r)),
-    arguments = arguments,
-    to = 0,
-    started = null,
-    cost = &cost,
-  ) }
+  let code: u32? = unsafe {
+    Os.run_program_costed(path = address(own(&r)), arguments = arguments, to = 0, started = null, cost = &cost)
+  }
   Promises.hold(&r, "a program that leaves another running gives its code", code == left)
   print(cost = &cost)
   // It writes its file 1.5 s after it started. A busy machine can take far longer.
@@ -351,7 +343,9 @@ positional fn try_absent(r: &Promises.Run) {
   cost.cpu_ns = 1
   cost.peak_bytes = 1
   let path = r.program.room.joined([Promises.at(&r, "no-such-program"), "\0"])
-  let code: u32? = unsafe { Os.run_program_costed(path = address(path), arguments = "", to = 0, started = null, cost = &cost) }
+  let code: u32? = unsafe {
+    Os.run_program_costed(path = address(path), arguments = "", to = 0, started = null, cost = &cost)
+  }
   Promises.hold(&r, "what did not start has no code", code == none)
   Promises.hold(&r, "and no cost, also none of an earlier one", cost.cpu_ns == none and cost.peak_bytes == none)
 }

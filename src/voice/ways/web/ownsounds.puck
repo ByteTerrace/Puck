@@ -1,5 +1,4 @@
 /// The sound of a page for this program: the devices are those of the whole engine ([SoundWays]).
-// Raw: has the addresses of functions of the page.
 module OwnSounds
 import Bytes
 import PageSounds

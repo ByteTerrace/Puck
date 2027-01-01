@@ -51,13 +51,15 @@ export fn over(of: &Buffer, memory: &[u8], next: &Memory.Source) -> bool extra {
   of.first.over(memory)
   of.next = next
   // Tables hash their keys from the same secret wherever they lie.
-  unsafe { of.source = Memory.Source(
-    take = address(take),
-    resize = address(resize),
-    of = address(of),
-    secret = next.secret,
-    frees = true,
-  ) }
+  unsafe {
+    of.source = Memory.Source(
+      take = address(take),
+      resize = address(resize),
+      of = address(of),
+      secret = next.secret,
+      frees = true,
+    )
+  }
   return true
 }
 
@@ -209,13 +211,15 @@ fn watch(of: &Watch, room: &[u8], buffer: &[u8]) {
   unsafe { of.buffer = address(buffer) }
   of.length = length(buffer)
   of.saw = false
-  unsafe { of.source = Memory.Source(
-    take = address(watched_take),
-    resize = address(watched_resize),
-    of = address(of),
-    secret = 7,
-    keeps = true,
-  ) }
+  unsafe {
+    of.source = Memory.Source(
+      take = address(watched_take),
+      resize = address(watched_resize),
+      of = address(of),
+      secret = 7,
+      keeps = true,
+    )
+  }
 }
 
 unsafe fn watched_take(of: &Watch, bytes: u64) -> ptr { return of.arena.take(bytes) }

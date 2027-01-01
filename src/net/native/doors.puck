@@ -1,23 +1,24 @@
 /// Sockets that other machines reach: a door for connections and a box for datagrams, both for IPv6 and IPv4 at once,
 /// or for IPv4 alone where the system has no IPv6. An address is 18 bytes, the 16 of IPv6 and the port with its high
-/// byte first. One of IPv4 stands there as RFC 4291 §2.5.5.2 maps it. The module is raw because sockets take addresses.
-/// A page has none of these.
+/// byte first. One of IPv4 stands there as RFC 4291 §2.5.5.2 maps it. A page has none of these.
 module Doors
 import Durations
 import Os
 import Timers
 
-unsafe { foreign c {
-  fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
-  fn control(s: u64, command: u32, value: ptr) -> i32
-  fn choose(s: u64, level: i32, name: i32, value: ptr, count: i32) -> i32
-  fn bind_to(s: u64, at_place: ptr, count: i32) -> i32
-  fn wait_at(s: u64, waiting: i32) -> i32
-  fn place_of_socket(s: u64, to: ptr, count: ptr) -> i32
-  fn send_there(s: u64, bytes: ptr, count: u64, flags: i32, to: ptr, length: i32) -> i64
-  fn wait_for(all: ptr, count: u64, milliseconds: i32) -> i32
-  fn take_there(s: u64, to: ptr, room: u64, flags: i32, from: ptr, length: ptr) -> i64
-} }
+unsafe {
+  foreign c {
+    fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
+    fn control(s: u64, command: u32, value: ptr) -> i32
+    fn choose(s: u64, level: i32, name: i32, value: ptr, count: i32) -> i32
+    fn bind_to(s: u64, at_place: ptr, count: i32) -> i32
+    fn wait_at(s: u64, waiting: i32) -> i32
+    fn place_of_socket(s: u64, to: ptr, count: ptr) -> i32
+    fn send_there(s: u64, bytes: ptr, count: u64, flags: i32, to: ptr, length: i32) -> i64
+    fn wait_for(all: ptr, count: u64, milliseconds: i32) -> i32
+    fn take_there(s: u64, to: ptr, room: u64, flags: i32, from: ptr, length: ptr) -> i64
+  }
+}
 
 const is_win: bool = Os.system == "win"
 
@@ -75,8 +76,9 @@ positional fn socket_for(family: u32, kind: i32, protocol: i32, code: &[u32; 1])
     return 0
   }
   // SOCK_NONBLOCK | SOCK_CLOEXEC, then IPV6_V6ONLY off and SO_REUSEADDR.
-  let s = unsafe { make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind | 0x80800, protocol = protocol)
-      & 0xFFFFFFFF }
+  let s = unsafe {
+    make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind | 0x80800, protocol = protocol) & 0xFFFFFFFF
+  }
   if s > 0x7FFFFFFF {
     code[0] = Os.last_error()
     return 0
@@ -120,12 +122,14 @@ positional fn open_for(family: u32, is_box: bool, port: u32, near: bool, got: &[
   }
   let count = unsafe { stack(8) }
   unsafe { store(u32, count, 28) }
-  if unsafe { binds == null
-      or waits == null
-      or asks == null
-      or bind_to(at = binds, s = own(s), at_place = address(place), count = if is_v4 then 16 else 28) != 0
-      or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0
-      or (not is_box and wait_at(at = waits, s = own(s), waiting = 64) != 0) } {
+  if unsafe {
+    binds == null
+        or waits == null
+        or asks == null
+        or bind_to(at = binds, s = own(s), at_place = address(place), count = if is_v4 then 16 else 28) != 0
+        or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0
+        or (not is_box and wait_at(at = waits, s = own(s), waiting = 64) != 0)
+  } {
     code[0] = Os.last_error()
     Os.close_socket(s = s)
     return 0
@@ -157,7 +161,9 @@ export positional fn address_of(s: u64, to: &[u8; 18]) -> bool {
   let place = stack(Place)
   let count = unsafe { stack(8) }
   unsafe { store(u32, count, 28) }
-  if unsafe { asks == null or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0 } { return false }
+  if unsafe { asks == null or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0 } {
+    return false
+  }
   write_address(place, &to)
   return true
 }
@@ -172,9 +178,11 @@ positional fn is_v4_alone(s: u64) -> bool {
   let place = stack(Place)
   let count = unsafe { stack(8) }
   unsafe { store(u32, count, 28) }
-  return unsafe { asks != null
-      and place_of_socket(at = asks, s = own(s), to = address(place), count = count) == 0
-      and place.family == family_v4 }
+  return unsafe {
+    asks != null
+        and place_of_socket(at = asks, s = own(s), to = address(place), count = count) == 0
+        and place.family == family_v4
+  }
 }
 
 /// Sends [bytes] from the box [s] to the address [to].
@@ -190,15 +198,17 @@ export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) -> Sent {
   } else {
     for i in 0..16 { place.bytes[i] = to[i] }
   }
-  let some = unsafe { send_there(
-    at = sends,
-    s = own(s),
-    bytes = address(bytes),
-    count = length(bytes),
-    flags = 0,
-    to = address(place),
-    length = if is_v4 then 16 else 28,
-  ) }
+  let some = unsafe {
+    send_there(
+      at = sends,
+      s = own(s),
+      bytes = address(bytes),
+      count = length(bytes),
+      flags = 0,
+      to = address(place),
+      length = if is_v4 then 16 else 28,
+    )
+  }
   // Winsock answers in 32 bits.
   return if (if is_win then i64(wrap(i32(some))) else some) < 0 then .lost else .gone
 }
@@ -213,15 +223,17 @@ export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
     let place = stack(Place)
     let count = unsafe { stack(8) }
     unsafe { store(u32, count, 28) }
-    let got = unsafe { take_there(
-      at = takes,
-      s = own(s),
-      to = address(to),
-      room = length(to),
-      flags = 0,
-      from = address(place),
-      length = count,
-    ) }
+    let got = unsafe {
+      take_there(
+        at = takes,
+        s = own(s),
+        to = address(to),
+        room = length(to),
+        flags = 0,
+        from = address(place),
+        length = count,
+      )
+    }
     // Winsock answers in 32 bits.
     let some: i64 = if is_win then i64(wrap(i32(got))) else got
     if some < 0 {
@@ -255,17 +267,18 @@ export positional fn wait(all: &[Watched], until: Timers.Reading) {
   let sends: u16 = if is_win then 0x10 else 4
   for i in 0..length(all) {
     let one = unsafe { list + i * step }
-    if is_win { unsafe { store(u64, one, all[i].socket) } } else { unsafe { store(u32, one, u32(own(all[i].socket) & 0x7FFFFFFF)) } }
+    if is_win {
+      unsafe { store(u64, one, all[i].socket) }
+    } else {
+      unsafe { store(u32, one, u32(own(all[i].socket) & 0x7FFFFFFF)) }
+    }
     unsafe { store(u16, one + at, if all[i].sends then reads | sends else reads) }
     unsafe { store(u16, one + at + 2, 0) }
   }
   let left = Durations.shorter(until.since(Os.timer()), Durations.minutes(1))
-  let got = unsafe { wait_for(
-    at = waits,
-    all = list,
-    count = length(all),
-    milliseconds = i32(min(left.started_milliseconds(), 60000)),
-  ) }
+  let got = unsafe {
+    wait_for(at = waits, all = list, count = length(all), milliseconds = i32(min(left.started_milliseconds(), 60000)))
+  }
   for i in 0..length(all) {
     let came: u16 = unsafe { if got > 0 then load(u16, list + i * step + at + 2) else 0 }
     // An error or an end shows when somebody reads.

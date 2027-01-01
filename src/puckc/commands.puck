@@ -1,5 +1,4 @@
-/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work. The
-/// module is raw because threads take and give addresses.
+/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work.
 module Commands
 import Traces
 import Crews
@@ -47,13 +46,17 @@ positional fn works_through(c: &Crew) {
 }
 
 positional fn leaves(c: &Crew) -> u32 {
-  if unsafe { atomic_add(u32, address(c.busy), greatest(u32)) == 1 } { unsafe { Os.wake(at = address(c.busy), count = 1) } }
+  if unsafe { atomic_add(u32, address(c.busy), greatest(u32)) == 1 } {
+    unsafe { Os.wake(at = address(c.busy), count = 1) }
+  }
   return 0
 }
 
 /// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
 /// time on a processor with several cores, and waits for all. What one works with no other may touch.
-export positional unsafe fn together(m: &Shell.Shell, task: ptr, given: [u64]) { together_on(&m, crew_stack, task, given) }
+export positional unsafe fn together(m: &Shell.Shell, task: ptr, given: [u64]) {
+  together_on(&m, crew_stack, task, given)
+}
 
 // The same on threads with [stack] bytes of stack.
 positional unsafe fn together_on(m: &Shell.Shell, stack: u64, task: ptr, given: [u64]) {

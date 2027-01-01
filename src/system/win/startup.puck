@@ -6,26 +6,28 @@ import Paths
 import Services
 import Utf16
 
-unsafe { foreign win64 "kernel32.dll" {
-  fn GetCommandLineW() -> ptr
-  fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
-  fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
-  fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
-  fn LoadLibraryExW(name: ptr, file: ptr, flags: u32) -> ptr
-  fn GetProcAddress(library: ptr, name: ptr) -> ptr
-  fn GetProcessHeap() -> ptr
-  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
-  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-  fn SetLastError(code: u32)
-  fn GetLastError() -> u32
-  fn QueryPerformanceCounter(count: ptr)
-  fn QueryPerformanceFrequency(frequency: ptr)
-  fn FileTimeToSystemTime(time: ptr, to: ptr) -> i32
-  fn SystemTimeToFileTime(time: ptr, to: ptr) -> i32
-  fn SystemTimeToTzSpecificLocalTime(zone: ptr, time: ptr, to: ptr) -> i32
-  fn GetSystemTimeAsFileTime(time: ptr)
-  fn Sleep(milliseconds: u32)
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn GetCommandLineW() -> ptr
+    fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
+    fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+    fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
+    fn LoadLibraryExW(name: ptr, file: ptr, flags: u32) -> ptr
+    fn GetProcAddress(library: ptr, name: ptr) -> ptr
+    fn GetProcessHeap() -> ptr
+    fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+    fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+    fn SetLastError(code: u32)
+    fn GetLastError() -> u32
+    fn QueryPerformanceCounter(count: ptr)
+    fn QueryPerformanceFrequency(frequency: ptr)
+    fn FileTimeToSystemTime(time: ptr, to: ptr) -> i32
+    fn SystemTimeToFileTime(time: ptr, to: ptr) -> i32
+    fn SystemTimeToTzSpecificLocalTime(zone: ptr, time: ptr, to: ptr) -> i32
+    fn GetSystemTimeAsFileTime(time: ptr)
+    fn Sleep(milliseconds: u32)
+  }
+}
 unsafe { foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 } }
 
 const holds: Services.Startup = Services.Startup(
@@ -254,14 +256,16 @@ export fn random(to: &[u8]) -> u32 {
   let gen = unsafe { found(library = "bcrypt.dll", name = "BCryptGenRandom") }
   if unsafe { gen == null } { return proc_not_found }
   let count = u32(length(to)) else { return invalid_parameter }
-  return unsafe { if gen_random(
-    at = gen,
-    algorithm = null,
-    bytes = address(to),
-    count = count,
-    flags = bcrypt_use_system_preferred_rng,
-  ) == 0 then 0
-      else gen_failure }
+  return unsafe {
+    if gen_random(
+      at = gen,
+      algorithm = null,
+      bytes = address(to),
+      count = count,
+      flags = bcrypt_use_system_preferred_rng,
+    ) == 0 then 0
+        else gen_failure
+  }
 }
 
 export fn pause(milliseconds: u32) { unsafe { Sleep(milliseconds = milliseconds) } }
@@ -311,9 +315,11 @@ export fn minutes_ahead(seconds: i64) -> i32 {
   let shown = stack([u64; system_time_words])
   let local = stack([u64; system_time_words])
   let own = stack([0u64])
-  if unsafe { FileTimeToSystemTime(time = address(time), to = address(shown)) == 0
-      or SystemTimeToTzSpecificLocalTime(zone = null, time = address(shown), to = address(local)) == 0
-      or SystemTimeToFileTime(time = address(local), to = address(own)) == 0 } {
+  if unsafe {
+    FileTimeToSystemTime(time = address(time), to = address(shown)) == 0
+        or SystemTimeToTzSpecificLocalTime(zone = null, time = address(shown), to = address(local)) == 0
+        or SystemTimeToFileTime(time = address(local), to = address(own)) == 0
+  } {
     return 0
   }
   // The parts of a second are the same in both.

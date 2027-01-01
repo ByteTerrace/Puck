@@ -6,7 +6,6 @@
 /// [open] says what is wrong and writes nothing, for with another key nothing of the old would ever open again. The
 /// same holds for each file: what could not be read is never written over (`spec/voice.md` §5).
 ///
-/// The module is raw because it writes structures as they lie in memory.
 module Vaults
 import MlsWires
 import Os

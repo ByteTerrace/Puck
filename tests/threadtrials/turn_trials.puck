@@ -1,6 +1,5 @@
 /// Two worlds that seal their inputs at once, each on a thread of its own: in one the first player is told of a letter,
 /// and in the other the input of the second player is held back. A letter counts once, whatever the other thread does.
-/// The module is `raw` because the threads share the devices.
 module TurnTrials
 import Crews
 import Devices
@@ -21,7 +20,9 @@ export struct Trial {
 
 /// Starts both threads. The trial begins as zeros.
 export fn begin(t: &Trial, milliseconds: u32) -> bool {
-  return unsafe { Crews.begin(crew = &t.crew, size = 2, shared = address(t), work = address(work), milliseconds = milliseconds) }
+  return unsafe {
+    Crews.begin(crew = &t.crew, size = 2, shared = address(t), work = address(work), milliseconds = milliseconds)
+  }
 }
 
 /// Waits for the end and returns what was wrong, or an empty text.

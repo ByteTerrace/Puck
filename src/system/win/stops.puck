@@ -6,12 +6,14 @@ module Stops
 import Bytes
 import StopWords
 
-unsafe { foreign win64 "kernel32.dll" {
-  fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
-  fn GetStdHandle(which: u32) -> ptr
-  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
-  fn ExitProcess(code: u32)
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
+    fn GetStdHandle(which: u32) -> ptr
+    fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+    fn ExitProcess(code: u32)
+  }
+}
 
 const illegal_instruction: u32 = 0xC000001D  // EXCEPTION_ILLEGAL_INSTRUCTION, which `ud1` raises
 const continue_search: i32 = 0               // EXCEPTION_CONTINUE_SEARCH
@@ -35,25 +37,29 @@ positional fn say(text: [u8]) {
   var rest = text
   while length(rest) > 0 bound greatest(u32) {
     let part = u32(min(length(rest), greatest(u32)))
-    if unsafe { WriteFile(file = to, bytes = address(rest), count = part, written = written, overlapped = null) == 0 } { return }
+    if unsafe { WriteFile(file = to, bytes = address(rest), count = part, written = written, overlapped = null) == 0 } {
+      return
+    }
     let done = unsafe { load(u32, written) }
     if done == 0 { return }
     rest = rest[done..] else { return }
   }
 }
 
-unsafe { foreign win64 {
-  fn stop_raised(given: ptr) -> i32 {
-    // EXCEPTION_POINTERS begins with the EXCEPTION_RECORD, which begins with the code.
-    let record = load(ptr, given)
-    if load(u32, record) != illegal_instruction { return continue_search }
-    let at = load(ptr, record + exception_address_at)
-    if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) { return continue_search }
-    // The distance counts from the end of the instruction.
-    let words = at + StopWords.stop_bytes + load(i32, at + StopWords.head_bytes)
-    let long = Bytes.c_string_length(text = words, limit = StopWords.text_most)
-    say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
-    ExitProcess(code = StopWords.exit_code)
-    return continue_search
+unsafe {
+  foreign win64 {
+    fn stop_raised(given: ptr) -> i32 {
+      // EXCEPTION_POINTERS begins with the EXCEPTION_RECORD, which begins with the code.
+      let record = load(ptr, given)
+      if load(u32, record) != illegal_instruction { return continue_search }
+      let at = load(ptr, record + exception_address_at)
+      if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) { return continue_search }
+      // The distance counts from the end of the instruction.
+      let words = at + StopWords.stop_bytes + load(i32, at + StopWords.head_bytes)
+      let long = Bytes.c_string_length(text = words, limit = StopWords.text_most)
+      say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
+      ExitProcess(code = StopWords.exit_code)
+      return continue_search
+    }
   }
-} }
+}

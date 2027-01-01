@@ -12,19 +12,21 @@ import Os
 import Texts
 import Timers
 
-unsafe { foreign sysv "libc.so.6" {
-  fn sampler_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
-  fn sampler_mmap(
-    address: ptr,
-    length: u64,
-    protection: i32,
-    flags: i32,
-    fd: i32,
-    offset: i64,
-  ) -> ptr as "mmap" version "GLIBC_2.2.5"
-  fn sampler_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
-  fn sampler_close(fd: i32) as "close" version "GLIBC_2.2.5"
-} }
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn sampler_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+    fn sampler_mmap(
+      address: ptr,
+      length: u64,
+      protection: i32,
+      flags: i32,
+      fd: i32,
+      offset: i64,
+    ) -> ptr as "mmap" version "GLIBC_2.2.5"
+    fn sampler_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
+    fn sampler_close(fd: i32) as "close" version "GLIBC_2.2.5"
+  }
+}
 
 /// The most threads of a process that are looked at.
 export const most_threads: u32 = 256
@@ -102,7 +104,9 @@ export fn open(t: &Target, process: u32) -> bool {
 /// Gives back what [open] took. The names and the counts of the threads stay.
 export fn close(t: &Target) {
   for i in 0..t.count {
-    if unsafe { t.threads[i].page != null } { unsafe { sampler_munmap(address = t.threads[i].page, length = page + notes) } }
+    if unsafe { t.threads[i].page != null } {
+      unsafe { sampler_munmap(address = t.threads[i].page, length = page + notes) }
+    }
     unsafe { t.threads[i].page = null }
   }
 }
@@ -250,8 +254,10 @@ export fn read(t: &Target, at: u64, to: &[u8]) -> bool {
   there[0] = at
   there[1] = length(to)
   // Linux lets a process read so of those that it started.
-  return unsafe { sampler_syscall(nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
-          & 0x7FFFFFFF) }
+  return unsafe {
+    sampler_syscall(nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
+            & 0x7FFFFFFF)
+  }
 }
 
 unsafe { foreign puck { fn visit_code(given: ptr, from: u64, bytes: u64, file: ptr) } }

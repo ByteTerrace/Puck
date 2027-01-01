@@ -123,7 +123,9 @@ fn connect(c: &Connection, to: Endpoint) -> bool {
   unsafe { store(u32, place + 4, bswap(to.ipv4)) }
   c.socket = Os.open_socket()
   if c.socket == 0 { return false }
-  if unsafe { Os.connect(s = c.socket, to = place) or (Os.unfinished() and c.ready(true) and Os.connected(s = c.socket)) } {
+  if unsafe {
+    Os.connect(s = c.socket, to = place) or (Os.unfinished() and c.ready(true) and Os.connected(s = c.socket))
+  } {
     return true
   }
   Os.close_socket(s = c.socket)

@@ -159,10 +159,12 @@ struct Test {
   fewer: u64 in 1..=64 = 1        // By how much fewer measurements a long function gets.
 }
 
-unsafe { foreign puck {
-  fn operate(record: ptr) -> u64
-  fn fills(record: ptr, draws: ptr, value: u32, own: u64)
-} }
+unsafe {
+  foreign puck {
+    fn operate(record: ptr) -> u64
+    fn fills(record: ptr, draws: ptr, value: u32, own: u64)
+  }
+}
 
 // ---- Instructions
 //
@@ -377,7 +379,9 @@ unsafe fn not_32(record: ptr) -> u64 { return chain_32(record = record, step = (
 unsafe fn neg_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(0 - a) }) }
 unsafe fn setcc_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a < b then 1 else 0 }) }
 unsafe fn cmov_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a < b then b else a }) }
-unsafe fn test_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a & b == 0 then 1 else 0 }) }
+unsafe fn test_32(record: ptr) -> u64 {
+  return chain_32(record = record, step = (a, b) { if a & b == 0 then 1 else 0 })
+}
 unsafe fn shl_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a << 13) }) }
 unsafe fn shr_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a >> 13 }) }
 unsafe fn sar_const_32(record: ptr) -> u64 {
@@ -432,7 +436,9 @@ unsafe fn psubd_x(record: ptr) -> u64 { return chain_x(record = record, step = (
 unsafe fn pslld_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a << 7 }) }
 unsafe fn psrld_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a >> 7 }) }
 unsafe fn pshufb_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { bswap(a) }) }
-unsafe fn aesenc_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_round(state = a, key = b) }) }
+unsafe fn aesenc_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { aes_round(state = a, key = b) })
+}
 unsafe fn aesenclast_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     aes_last_round(state = a, key = b)
@@ -449,7 +455,9 @@ unsafe fn aesdeclast_x(record: ptr) -> u64 {
   })
 }
 unsafe fn aesimc_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_inverse_mix(key = a) }) }
-unsafe fn aeskeygenassist_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_key_words(words = a) }) }
+unsafe fn aeskeygenassist_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { aes_key_words(words = a) })
+}
 unsafe fn sha256rnds2_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha256_rnds2(hgdc = a, feba = b, words = b)
@@ -490,8 +498,12 @@ unsafe fn sha1nexte_x(record: ptr) -> u64 {
     sha1_next_e(abcd = a, words = b)
   })
 }
-unsafe fn sha1msg1_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { sha1_msg1(words = a, next = b) }) }
-unsafe fn sha1msg2_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { sha1_msg2(words = a, last = b) }) }
+unsafe fn sha1msg1_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { sha1_msg1(words = a, next = b) })
+}
+unsafe fn sha1msg2_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { sha1_msg2(words = a, last = b) })
+}
 unsafe fn pxor_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a ^ b }) }
 unsafe fn pand_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a & b }) }
 unsafe fn por_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a | b }) }
@@ -503,7 +515,9 @@ unsafe fn pand_row(record: ptr) -> u64 { return chain_bytes(record = record, ste
 unsafe fn por_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a | b }) }
 unsafe fn paddb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a + b) }) }
 unsafe fn psubb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a - b) }) }
-unsafe fn pcmpeqb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { if a == b then 255 else 0 }) }
+unsafe fn pcmpeqb_row(record: ptr) -> u64 {
+  return chain_bytes(record = record, step = (a, b) { if a == b then 255 else 0 })
+}
 unsafe fn pminub_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { min(a, b) }) }
 unsafe fn pmaxub_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { max(a, b) }) }
 unsafe fn pshufb_row(record: ptr) -> u64 {
@@ -521,7 +535,9 @@ unsafe fn paddq_row(record: ptr) -> u64 { return chain_words(record = record, st
 unsafe fn psubq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a - b) }) }
 unsafe fn psllq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a << 7) }) }
 unsafe fn psrlq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { a >> 7 }) }
-unsafe fn reversed_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { Bits.reverse(x = a) }) }
+unsafe fn reversed_row(record: ptr) -> u64 {
+  return chain_words(record = record, step = (a, b) { Bits.reverse(x = a) })
+}
 // A product of two numbers of 256 bits, as a big number has it: `mulx`, `imul` and sums with carries.
 unsafe fn mul_256(record: ptr) -> u64 {
   let first = load(u256, record)
@@ -849,7 +865,9 @@ unsafe fn alike_rows(record: ptr, draws: ptr, value: u32, own: u64) {
 }
 
 // All words of [six_sums] are.
-unsafe fn sum_words(record: ptr, draws: ptr, value: u32, own: u64) { put(record, row_bytes, lane_of(own), draws, value) }
+unsafe fn sum_words(record: ptr, draws: ptr, value: u32, own: u64) {
+  put(record, row_bytes, lane_of(own), draws, value)
+}
 
 // The dividend is small or drawn, and the divisor is drawn for both classes: [div_64] takes a byte of it.
 unsafe fn dividend(record: ptr, draws: ptr, value: u32, own: u64) {
@@ -1062,12 +1080,16 @@ fn tests(t: &Table) {
   unsafe { t.words("ror32-const", "rorx r32, r32, 13", address(ror_const_32), address(first_word), 4) }
   unsafe { t.words("shl32-value", "shlx r32, r32, r32: the value", address(shl_32), address(first_word), 4) }
   unsafe { t.words("shr32-value", "shrx r32, r32, r32: the value", address(shr_32), address(first_word), 4) }
-  unsafe { t.words("sar32-value", "movsxd r64, r32; sarx r64, r64, r64: value", address(sar_32), address(first_word), 4) }
+  unsafe {
+    t.words("sar32-value", "movsxd r64, r32; sarx r64, r64, r64: value", address(sar_32), address(first_word), 4)
+  }
   unsafe { t.words("rol32-value", "rol r32, cl: the value", address(rol_32), address(first_word), 4) }
   unsafe { t.words("ror32-value", "ror r32, cl: the value", address(ror_32), address(first_word), 4) }
   unsafe { t.words("shl32-count", "shlx r32, r32, r32: the count", address(shl_count_32), address(count_word), 32) }
   unsafe { t.words("shr32-count", "shrx r32, r32, r32: the count", address(shr_count_32), address(count_word), 32) }
-  unsafe { t.words("sar32-count", "movsxd r64, r32; sarx r64, r64, r64: count", address(sar_count_32), address(count_word), 32) }
+  unsafe {
+    t.words("sar32-count", "movsxd r64, r32; sarx r64, r64, r64: count", address(sar_count_32), address(count_word), 32)
+  }
   unsafe { t.words("rol32-count", "rol r32, cl: the count", address(rol_count_32), address(count_word), 32) }
   unsafe { t.words("ror32-count", "ror r32, cl: the count", address(ror_count_32), address(count_word), 32) }
   unsafe { t.words("imul32", "imul r32, r32", address(imul_32), address(both_words), 4) }
@@ -1077,13 +1099,27 @@ fn tests(t: &Table) {
   unsafe { t.words("tzcnt32", "tzcnt r32, r32", address(tzcnt_32), address(first_word), 4) }
   // What else a register does. No instruction deposits or extracts bits as code for ISA 1: there a loop does.
   unsafe { t.words("crc32", "crc32 r64, r64", address(crc32_64), address(both_words), 8) }
-  unsafe { t.words("deposit-value", "loop of blsi, shrx, and, or: the value", address(deposit_value), address(first_word), 8) }
+  unsafe {
+    t.words("deposit-value", "loop of blsi, shrx, and, or: the value", address(deposit_value), address(first_word), 8)
+  }
   t.upper("pdep r64, r64, r64: the value")
-  unsafe { t.words("deposit-mask", "loop of blsi, shrx, and, or: the mask", address(deposit_mask), address(second_word), 8) }
+  unsafe {
+    t.words("deposit-mask", "loop of blsi, shrx, and, or: the mask", address(deposit_mask), address(second_word), 8)
+  }
   t.upper("pdep r64, r64, r64: the mask")
-  unsafe { t.words("extract-value", "loop of blsi, popcnt, shlx, or: the value", address(extract_value), address(first_word), 8) }
+  unsafe {
+    t.words(
+      "extract-value",
+      "loop of blsi, popcnt, shlx, or: the value",
+      address(extract_value),
+      address(first_word),
+      8,
+    )
+  }
   t.upper("pext r64, r64, r64: the value")
-  unsafe { t.words("extract-mask", "loop of blsi, popcnt, shlx, or: the mask", address(extract_mask), address(second_word), 8) }
+  unsafe {
+    t.words("extract-mask", "loop of blsi, popcnt, shlx, or: the mask", address(extract_mask), address(second_word), 8)
+  }
   t.upper("pext r64, r64, r64: the mask")
   unsafe { t.words("clmul", "vpclmulqdq xmm, xmm, xmm, 0", address(clmul_64), address(both_words), 8) }
   // Registers of 16 bytes.
@@ -1103,7 +1139,9 @@ fn tests(t: &Table) {
   unsafe { t.rows("aesdec", "vaesdec xmm, xmm, xmm", address(aesdec_x), address(both_rows), 16) }
   unsafe { t.rows("aesdeclast", "vaesdeclast xmm, xmm, xmm", address(aesdeclast_x), address(both_rows), 16) }
   unsafe { t.rows("aesimc", "vaesimc xmm, xmm", address(aesimc_x), address(first_row), 16) }
-  unsafe { t.rows("aeskeygenassist", "vaeskeygenassist xmm, xmm, 0", address(aeskeygenassist_x), address(first_row), 16) }
+  unsafe {
+    t.rows("aeskeygenassist", "vaeskeygenassist xmm, xmm, 0", address(aeskeygenassist_x), address(first_row), 16)
+  }
   // The steps of SHA, which not every processor has.
   unsafe { t.sha("sha256rnds2", "sha256rnds2 xmm, xmm, xmm0", address(sha256rnds2_x)) }
   unsafe { t.sha("sha256msg1", "sha256msg1 xmm, xmm", address(sha256msg1_x)) }
@@ -1164,7 +1202,9 @@ fn tests(t: &Table) {
   t.upper("vpsllq zmm, zmm, 7")
   unsafe { t.rows("psrlq-row", "vpsrlq ymm, ymm, 7", address(psrlq_row), address(first_row), 8) }
   t.upper("vpsrlq zmm, zmm, 7")
-  unsafe { t.rows("bits-reversed-row", "vpshufb ymm (two tables); vpsrlq; vpor", address(reversed_row), address(first_row), 8) }
+  unsafe {
+    t.rows("bits-reversed-row", "vpshufb ymm (two tables); vpsrlq; vpor", address(reversed_row), address(first_row), 8)
+  }
   t.upper("vgf2p8affineqb zmm, zmm, zmm, 0; vpshufb zmm")
   // Numbers of several words.
   unsafe { t.rows("mul256", "mulx; imul r64, r64; add; adc: u256 * u256", address(mul_256), address(both_rows), 32) }
@@ -1176,13 +1216,17 @@ fn tests(t: &Table) {
   t.one_class()
   unsafe { t.row(.control, "control-div32", "div r32", address(div_32), address(dividend), 4, words_record) }
   t.one_class()
-  unsafe { t.library("control-leaves", "a comparison of 256 bytes that leaves early", address(leaves), address(two_rows), 256) }
+  unsafe {
+    t.library("control-leaves", "a comparison of 256 bytes that leaves early", address(leaves), address(two_rows), 256)
+  }
   t.one_class()
   t.of(.control)
   unsafe { t.words("control-alike", "add r64, r64, both classes drawn", address(add_64), address(alike_words), 8) }
   t.one_class()
   t.of(.alike)
-  unsafe { t.rows("control-alike-row", "vpaddb ymm, ymm, m256, both classes drawn", address(paddb_row), address(alike_rows), 1) }
+  unsafe {
+    t.rows("control-alike-row", "vpaddb ymm, ymm, m256, both classes drawn", address(paddb_row), address(alike_rows), 1)
+  }
   t.upper("vpaddb zmm, zmm, zmm, both classes drawn")
   t.one_class()
   t.of(.alike)
@@ -1194,8 +1238,18 @@ fn tests(t: &Table) {
   unsafe { t.library("sha256-32", "Sha256.hash of 32 bytes", address(sha256), address(secret), 32) }
   unsafe { t.library("sha256-300", "Sha256.hash of 300 bytes", address(sha256), address(secret), 300) }
   t.fewer(4)
-  unsafe { t.library("sha256-software-32", "Sha256.hash_software of 32 bytes", address(sha256_software), address(secret), 32) }
-  unsafe { t.library("sha256-software-300", "Sha256.hash_software of 300 bytes", address(sha256_software), address(secret), 300) }
+  unsafe {
+    t.library("sha256-software-32", "Sha256.hash_software of 32 bytes", address(sha256_software), address(secret), 32)
+  }
+  unsafe {
+    t.library(
+      "sha256-software-300",
+      "Sha256.hash_software of 300 bytes",
+      address(sha256_software),
+      address(secret),
+      300,
+    )
+  }
   t.fewer(4)
   unsafe { t.library("sha384-32", "Sha384.hash of 32 bytes", address(sha384), address(secret), 32) }
   unsafe { t.library("sha384-300", "Sha384.hash of 300 bytes", address(sha384), address(secret), 300) }
@@ -1205,23 +1259,43 @@ fn tests(t: &Table) {
   t.fewer(4)
   unsafe { t.aes("aes128-key", "Aes.begin, a key of 16 bytes", address(aes_begin), address(aes_secret), 16) }
   unsafe { t.aes("aes256-key", "Aes.begin, a key of 32 bytes", address(aes_begin), address(aes_secret), 32) }
-  unsafe { t.aes("aes128-encrypt", "Aes.encrypt of a block, a key of 16 bytes", address(aes_encrypt), address(aes_key), 16) }
-  unsafe { t.aes("aes256-encrypt", "Aes.encrypt of a block, a key of 32 bytes", address(aes_encrypt), address(aes_key), 32) }
-  unsafe { t.aes("aes256-decrypt", "Aes.decrypt of a block, a key of 32 bytes", address(aes_decrypt), address(aes_key), 32) }
+  unsafe {
+    t.aes("aes128-encrypt", "Aes.encrypt of a block, a key of 16 bytes", address(aes_encrypt), address(aes_key), 16)
+  }
+  unsafe {
+    t.aes("aes256-encrypt", "Aes.encrypt of a block, a key of 32 bytes", address(aes_encrypt), address(aes_key), 32)
+  }
+  unsafe {
+    t.aes("aes256-decrypt", "Aes.decrypt of a block, a key of 32 bytes", address(aes_decrypt), address(aes_key), 32)
+  }
   unsafe { t.aes("aes256-seal", "Aes.seal of 256 bytes, a key of 32 bytes", address(aes_seal), address(aes_key), 32) }
-  unsafe { t.aes("aes256-open", "Aes.open of 256 bytes, a key of 32 bytes", address(aes_open), address(aes_sealed), 32) }
+  unsafe {
+    t.aes("aes256-open", "Aes.open of 256 bytes, a key of 32 bytes", address(aes_open), address(aes_sealed), 32)
+  }
   // A tag that is wrong in its first bit against one that is wrong in a drawn bit, which must take the same time, and
   // a right tag against a wrong one, which need not: the answer says which it was.
-  unsafe { t.aes("aes256-open-wrong", "Aes.open, a tag wrong in bit 0 or another", address(aes_open), address(aes_wrong), 32) }
+  unsafe {
+    t.aes("aes256-open-wrong", "Aes.open, a tag wrong in bit 0 or another", address(aes_open), address(aes_wrong), 32)
+  }
   t.one_class()
-  unsafe { t.aes("aes256-open-changed", "Aes.open, a right tag or a wrong one", address(aes_open), address(aes_changed), 32) }
+  unsafe {
+    t.aes("aes256-open-changed", "Aes.open, a right tag or a wrong one", address(aes_open), address(aes_changed), 32)
+  }
   t.one_class()
   t.of(.told)
   // Keys of 32 bytes as text, in the plain form and in that for addresses.
-  unsafe { t.base64("base64-encode", "Base64.encode of a key of 32 bytes", address(encode_plain), address(key_alone), 0) }
-  unsafe { t.base64("base64-encode-url", "Base64.encode, the form for addresses", address(encode_url), address(key_alone), 0) }
-  unsafe { t.base64("base64-decode", "Base64.decode of a key of 32 bytes", address(decode_plain), address(key_text), 0) }
-  unsafe { t.base64("base64-decode-url", "Base64.decode, the form for addresses", address(decode_url), address(key_text), 1) }
+  unsafe {
+    t.base64("base64-encode", "Base64.encode of a key of 32 bytes", address(encode_plain), address(key_alone), 0)
+  }
+  unsafe {
+    t.base64("base64-encode-url", "Base64.encode, the form for addresses", address(encode_url), address(key_alone), 0)
+  }
+  unsafe {
+    t.base64("base64-decode", "Base64.decode of a key of 32 bytes", address(decode_plain), address(key_text), 0)
+  }
+  unsafe {
+    t.base64("base64-decode-url", "Base64.decode, the form for addresses", address(decode_url), address(key_text), 1)
+  }
   unsafe { t.library("hmac-32", "Hmac.mac of 64 bytes, a key of 32 bytes", address(hmac), address(secret), 32) }
   unsafe { t.library("hmac-100", "Hmac.mac of 64 bytes, a key of 100 bytes", address(hmac), address(secret), 100) }
 }
@@ -1434,13 +1508,15 @@ positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tal
       classes[i] = if is_other then 1 else 0
       // A record is made aside and then copied to its place, so that the records of both classes are written there in
       // the same way, whatever made them.
-      unsafe { fills(
-        at = test.fill,
-        record = m.aside,
-        draws = m.draws,
-        value = if is_other then other else value,
-        own = test.own,
-      ) }
+      unsafe {
+        fills(
+          at = test.fill,
+          record = m.aside,
+          draws = m.draws,
+          value = if is_other then other else value,
+          own = test.own,
+        )
+      }
       unsafe { Bytes.copy(to = m.records + i * test.record, from = m.aside, count = test.record) }
     }
     if m.counts_cycles {

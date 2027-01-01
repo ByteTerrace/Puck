@@ -1,5 +1,5 @@
 /// `--trace`: the file in which the threads of a command tell what they did ([Traces]), and the lines at the end that
-/// sum it up. The module is raw because the book of a trace takes the addresses of a clock and of a file.
+/// sum it up.
 module Tracing
 import CommandLine
 import CommandLines

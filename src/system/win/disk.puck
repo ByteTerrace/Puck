@@ -11,62 +11,76 @@ import Services
 import Utf16
 import Views
 
-unsafe { foreign win64 "kernel32.dll" {
-  fn CreateFileW(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
-  fn CloseHandle(handle: ptr) -> i32
-  fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
-  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
-  fn FlushFileBuffers(handle: ptr) -> i32
-  fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
-  fn GetFileInformationByHandleEx(file: ptr, kind: i32, information: ptr, size: u32) -> i32
-  fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
-  fn GetVolumeInformationByHandleW(
-    file: ptr,
-    name: ptr,
-    name_size: u32,
-    serial: ptr,
-    longest: ptr,
-    flags: ptr,
-    kind: ptr,
-    kind_size: u32,
-  ) -> i32
-  fn GetSystemTimeAsFileTime(time: ptr)
-  fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
-  fn CreateSymbolicLinkW(path: ptr, target: ptr, flags: u32) -> u8
-  fn DeviceIoControl(
-    file: ptr,
-    control: u32,
-    input: ptr,
-    input_size: u32,
-    output: ptr,
-    output_size: u32,
-    got: ptr,
-    overlapped: ptr,
-  ) -> i32
-  fn GetFinalPathNameByHandleW(file: ptr, path: ptr, size: u32, flags: u32) -> u32
-  fn GetFileAttributesW(path: ptr) -> u32
-  fn SetFileAttributesW(path: ptr, attributes: u32) -> i32
-  fn GetFileInformationByHandle(file: ptr, information: ptr) -> i32
-  fn DeleteFileW(path: ptr) -> i32
-  fn CreateDirectoryW(path: ptr, security: ptr) -> i32
-  fn RemoveDirectoryW(path: ptr) -> i32
-  fn FindFirstFileExW(pattern: ptr, level: i32, found: ptr, search: i32, filter: ptr, flags: u32) -> ptr
-  fn FindNextFileW(search: ptr, found: ptr) -> i32
-  fn FindClose(search: ptr) -> i32
-  fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
-  fn GetLastError() -> u32
-  fn GetProcessHeap() -> ptr
-  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
-  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-  fn LocalFree(at: ptr) -> ptr
-} }
-unsafe { foreign win64 "ntdll.dll" {
-  fn RtlGetLastNtStatus() -> u32
-} }
-unsafe { foreign win64 "advapi32.dll" {
-  fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: ptr, revision: u32, to: ptr, bytes: ptr) -> i32
-  fn GetFileSecurityW(path: ptr, asked: u32, to: ptr, room: u32, needed: ptr) -> i32
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn CreateFileW(
+      path: ptr,
+      access: u32,
+      share: u32,
+      security: ptr,
+      disposition: u32,
+      flags: u32,
+      template: ptr,
+    ) -> ptr
+    fn CloseHandle(handle: ptr) -> i32
+    fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
+    fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+    fn FlushFileBuffers(handle: ptr) -> i32
+    fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
+    fn GetFileInformationByHandleEx(file: ptr, kind: i32, information: ptr, size: u32) -> i32
+    fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
+    fn GetVolumeInformationByHandleW(
+      file: ptr,
+      name: ptr,
+      name_size: u32,
+      serial: ptr,
+      longest: ptr,
+      flags: ptr,
+      kind: ptr,
+      kind_size: u32,
+    ) -> i32
+    fn GetSystemTimeAsFileTime(time: ptr)
+    fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
+    fn CreateSymbolicLinkW(path: ptr, target: ptr, flags: u32) -> u8
+    fn DeviceIoControl(
+      file: ptr,
+      control: u32,
+      input: ptr,
+      input_size: u32,
+      output: ptr,
+      output_size: u32,
+      got: ptr,
+      overlapped: ptr,
+    ) -> i32
+    fn GetFinalPathNameByHandleW(file: ptr, path: ptr, size: u32, flags: u32) -> u32
+    fn GetFileAttributesW(path: ptr) -> u32
+    fn SetFileAttributesW(path: ptr, attributes: u32) -> i32
+    fn GetFileInformationByHandle(file: ptr, information: ptr) -> i32
+    fn DeleteFileW(path: ptr) -> i32
+    fn CreateDirectoryW(path: ptr, security: ptr) -> i32
+    fn RemoveDirectoryW(path: ptr) -> i32
+    fn FindFirstFileExW(pattern: ptr, level: i32, found: ptr, search: i32, filter: ptr, flags: u32) -> ptr
+    fn FindNextFileW(search: ptr, found: ptr) -> i32
+    fn FindClose(search: ptr) -> i32
+    fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+    fn GetLastError() -> u32
+    fn GetProcessHeap() -> ptr
+    fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+    fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+    fn LocalFree(at: ptr) -> ptr
+  }
+}
+unsafe {
+  foreign win64 "ntdll.dll" {
+    fn RtlGetLastNtStatus() -> u32
+  }
+}
+unsafe {
+  foreign win64 "advapi32.dll" {
+    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: ptr, revision: u32, to: ptr, bytes: ptr) -> i32
+    fn GetFileSecurityW(path: ptr, asked: u32, to: ptr, room: u32, needed: ptr) -> i32
+  }
+}
 
 const holds: Services.Disk = Services.Disk(
   kind_of = kind_of,
@@ -319,14 +333,16 @@ export fn open(path: [u8], use: Services.Use) -> Services.Answer {
     appends { makes }
   }
   return at_path(path = path, does = (name, count) {
-    let own = unsafe { opened(
-      name = name,
-      access = access,
-      share = everybody,
-      disposition = disposition,
-      flags = as_usual,
-      security = null,
-    ) }
+    let own = unsafe {
+      opened(
+        name = name,
+        access = access,
+        share = everybody,
+        disposition = disposition,
+        flags = as_usual,
+        security = null,
+      )
+    }
     unsafe { if own.code == 0 then own else Services.Answer(code = meant(code = own.code, name = name, count = count)) }
   })
 }
@@ -342,12 +358,14 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
   if like == "" {
     let text = stack([u16; 64])
     let _ = Utf16.from_utf8(text = for_owner, to = text)
-    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(
-      text = address(text),
-      revision = sddl_revision_1,
-      to = security + security_descriptor,
-      bytes = null,
-    ) == 0 } {
+    if unsafe {
+      ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        text = address(text),
+        revision = sddl_revision_1,
+        to = security + security_descriptor,
+        bytes = null,
+      ) == 0
+    } {
       return Services.Answer(code = said())
     }
     let own = unsafe { created(path = path, security = security) }
@@ -355,16 +373,18 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
     if own.code != 0 { return own }
     // A disk without rights, as FAT, takes the list without a word and lets everybody in.
     let flags = stack([0u32])
-    let code = unsafe { told(GetVolumeInformationByHandleW(
-      file = ptr(own.value),
-      name = null,
-      name_size = 0,
-      serial = null,
-      longest = null,
-      flags = address(flags),
-      kind = null,
-      kind_size = 0,
-    )) }
+    let code = unsafe {
+      told(GetVolumeInformationByHandleW(
+        file = ptr(own.value),
+        name = null,
+        name_size = 0,
+        serial = null,
+        longest = null,
+        flags = address(flags),
+        kind = null,
+        kind_size = 0,
+      ))
+    }
     if code == 0 and flags[0] & file_persistent_acls != 0 { return own }
     let _ = close(file = own.value)
     let _ = remove(path = path)
@@ -375,15 +395,17 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
   if unsafe { list == null } { return Services.Answer(code = no_memory) }
   unsafe { store(ptr, security + security_descriptor, list) }
   var own = at_path(path = like, does = (name, count) {
-    unsafe { Services.Answer(
-      code = told(GetFileSecurityW(
-        path = name,
-        asked = dacl_security_information,
-        to = list,
-        room = rights_bytes,
-        needed = stack(8),
-      )),
-    ) }
+    unsafe {
+      Services.Answer(
+        code = told(GetFileSecurityW(
+          path = name,
+          asked = dacl_security_information,
+          to = list,
+          room = rights_bytes,
+          needed = stack(8),
+        )),
+      )
+    }
   })
   // Where a disk has no rights, as FAT, there are none to take over.
   let kind = own.code
@@ -440,7 +462,9 @@ export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
   return unsafe { written(file = file, bytes = bytes, place = place) }
 }
 
-export fn append(file: u64, bytes: [u8]) -> Services.Answer { return unsafe { written(file = file, bytes = bytes, place = null) } }
+export fn append(file: u64, bytes: [u8]) -> Services.Answer {
+  return unsafe { written(file = file, bytes = bytes, place = null) }
+}
 
 unsafe fn written(file: u64, bytes: [u8], place: ptr) -> Services.Answer {
   let done = stack([0u32])
@@ -464,14 +488,16 @@ export fn close(file: u64) -> u32 { return unsafe { told(CloseHandle(handle = pt
 /// [NtFlushBuffersFileEx](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex)).
 export fn flush_at(path: [u8]) -> u32 {
   let done = at_path(path = path, does = (name, count) {
-    let own = unsafe { opened(
-      name = name,
-      access = writing,
-      share = everybody,
-      disposition = is_there,
-      flags = folder_too,
-      security = null,
-    ) }
+    let own = unsafe {
+      opened(
+        name = name,
+        access = writing,
+        share = everybody,
+        disposition = is_there,
+        flags = folder_too,
+        security = null,
+      )
+    }
     if own.code == 0 {
       let code = flush(file = own.value)
       let _ = close(file = own.value)
@@ -566,10 +592,9 @@ const name_at: u32 = 20
 /// On any other one that is refused as held.
 export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
   return at_path(path = to, does = (there, count) {
-    at_path(
-      path = from,
-      does = (name, _) { unsafe { move_name(name = name, to = there, count = count, replaces = replaces, lasts = lasts) } },
-    )
+    at_path(path = from, does = (name, _) {
+      unsafe { move_name(name = name, to = there, count = count, replaces = replaces, lasts = lasts) }
+    })
   })
 }
 
@@ -649,11 +674,13 @@ export fn make_folder(path: [u8]) -> u32 {
     let code = unsafe { told(CreateDirectoryW(path = name, security = null)) }
     // Windows says of the root of a disk that the user may not make it, and of any other folder that it is there.
     let own = unsafe { if code == refuses then kind_at(name = name, follows = false) else Services.Answer(code = code) }
-    unsafe { Services.Answer(
-      code = if code == refuses and own.code == 0 then already_exists
-          else if code == no_name then meant(code = code, name = name, count = count)
-          else code,
-    ) }
+    unsafe {
+      Services.Answer(
+        code = if code == refuses and own.code == 0 then already_exists
+            else if code == no_name then meant(code = code, name = name, count = count)
+            else code,
+      )
+    }
   })
   return done.code
 }
@@ -678,11 +705,9 @@ struct Search { handle: ptr waits: u32 found: FoundFile }
 export fn open_folder(path: [u8]) -> Services.Answer {
   return at_path(path = path, does = (name, count) {
     let heap = unsafe { GetProcessHeap() }
-    let at = unsafe { HeapAlloc(
-      heap = heap,
-      flags = heap_zero_memory,
-      bytes = size(Search) + 2 * min(count, longest) + pattern_end,
-    ) }
+    let at = unsafe {
+      HeapAlloc(heap = heap, flags = heap_zero_memory, bytes = size(Search) + 2 * min(count, longest) + pattern_end)
+    }
     if unsafe { at == null } {
       Services.Answer(code = no_memory)
     } else {
@@ -761,14 +786,9 @@ export fn close_folder(folder: u64) -> u32 {
 /// [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)).
 export fn lock(path: [u8]) -> Services.Answer {
   return at_path(path = path, does = (name, count) {
-    let own = unsafe { opened(
-      name = name,
-      access = reading | writing,
-      share = 0,
-      disposition = makes,
-      flags = as_usual,
-      security = null,
-    ) }
+    let own = unsafe {
+      opened(name = name, access = reading | writing, share = 0, disposition = makes, flags = as_usual, security = null)
+    }
     unsafe { if own.code == 0 then own else Services.Answer(code = meant(code = own.code, name = name, count = count)) }
   })
 }
@@ -793,14 +813,16 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
   let kind = kind_of(path = path, follows = follows)
   if kind.code != 0 { return kind.code }
   let code = at_path(path = path, does = (name, count) {
-    let own = unsafe { opened(
-      name = name,
-      access = file_read_attributes,
-      share = everybody,
-      disposition = is_there,
-      flags = if follows then folder_too else itself,
-      security = null,
-    ) }
+    let own = unsafe {
+      opened(
+        name = name,
+        access = file_read_attributes,
+        share = everybody,
+        disposition = is_there,
+        flags = if follows then folder_too else itself,
+        security = null,
+      )
+    }
     var said_of = own.code
     if own.code == 0 {
       unsafe { said_of = told(GetFileInformationByHandle(file = ptr(own.value), information = address(words))) }
@@ -887,7 +909,10 @@ fn leads_to_folder(path: [u8], target: [u8]) -> bool {
   let name = unsafe { view_from_pointer(&[u8], all + units_bytes, name_bytes) }
   let room = unsafe { view_from_pointer(&[u8], all + units_bytes + name_bytes, room_bytes) }
   let folder = Paths.folder_by(path, .windows)
-  let done = at_path(path = if folder == "" then "." else folder, does = (at, _) { unsafe { real_path(name = at, to = &units) } })
+  let done = at_path(
+    path = if folder == "" then "." else folder,
+    does = (at, _) { unsafe { real_path(name = at, to = &units) } },
+  )
   var is_folder = false
   if done.code == 0 and done.value != 0 and done.value < longest {
     let real = Utf16.to_name(units = units[0..min(done.value, longest)], to = &name) else ""
@@ -1020,18 +1045,22 @@ export fn let_run(path: [u8], runs: bool) -> u32 { return 0 }
 /// Also a file that is only to be read can get another time.
 export fn renew(path: [u8]) -> u32 {
   let done = at_path(path = path, does = (name, count) {
-    let own = unsafe { opened(
-      name = name,
-      access = file_write_attributes,
-      share = everybody,
-      disposition = is_there,
-      flags = folder_too,
-      security = null,
-    ) }
+    let own = unsafe {
+      opened(
+        name = name,
+        access = file_write_attributes,
+        share = everybody,
+        disposition = is_there,
+        flags = folder_too,
+        security = null,
+      )
+    }
     if own.code == 0 {
       let time = stack([u32; 2])
       unsafe { GetSystemTimeAsFileTime(time = address(time)) }
-      let code = unsafe { told(SetFileTime(file = ptr(own.value), creation = null, access = null, write = address(time))) }
+      let code = unsafe {
+        told(SetFileTime(file = ptr(own.value), creation = null, access = null, write = address(time)))
+      }
       let _ = close(file = own.value)
       Services.Answer(code = code)
     } else {

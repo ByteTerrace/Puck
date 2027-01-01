@@ -11,7 +11,6 @@
 /// token without asking anybody. A token goes to GitHub alone: for a repository on another server the credential gives
 /// nothing.
 ///
-/// The module is raw because a credential has the addresses of its functions.
 module GitHub
 import Admissions
 import Base64
@@ -98,15 +97,17 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
     )
   ]))
   if length(own) != 1 or base.room.short { return j.short() }
-  unsafe { to = Credentials.Credential(
-    name = name,
-    gives = u64(address(give)),
-    applies = u64(address(put_on)),
-    hears = u64(address(hear)),
-    own = u64(address(own)),
-    key = own[0].key,
-    lasts = options.lasts,
-  ) }
+  unsafe {
+    to = Credentials.Credential(
+      name = name,
+      gives = u64(address(give)),
+      applies = u64(address(put_on)),
+      hears = u64(address(hear)),
+      own = u64(address(own)),
+      key = own[0].key,
+      lasts = options.lasts,
+    )
+  }
   return true
 }
 

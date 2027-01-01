@@ -1196,9 +1196,10 @@ example {
 
 // The world of a replay in bytes.
 export positional fn family_of(bytes: [u8]) -> [u8] {
-  return unsafe { if Identities.is_replay(bytes = bytes)
-      then Identities.family(of = &Identities.ReplayHead(address(bytes)).identity)
-      else "" }
+  return unsafe {
+    if Identities.is_replay(bytes = bytes) then Identities.family(of = &Identities.ReplayHead(address(bytes)).identity)
+        else ""
+  }
 }
 
 // The one of [names] that is [name], or none of them.

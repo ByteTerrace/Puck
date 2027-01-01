@@ -21,8 +21,8 @@
 /// sides ([the language](../../../spec/lang.md#memory-and-processors)).
 ///
 /// Neither waits, loops or takes memory: each is one load or one store, on x86-64 a plain `mov`. Two words side by side
-/// share a cache line, which the two threads then take from each other. These are for modules that are not `raw`: such
-/// a one has `load_acquire` and `store_release` by itself. Threads are of nodes, so nothing of this runs in a tick.
+/// share a cache line, which the two threads then take from each other. These functions keep the contracts of
+/// `load_acquire` and `store_release` for the caller. Threads are of nodes, so nothing of this runs in a tick.
 module SharedWords
 
 /// A word that one thread writes and others read. Zeros are a word of 0. It stays where it is: a copy is another word

@@ -1,7 +1,6 @@
 /// What the program in a window asks of the system for its players: which devices it wants to itself, what the gamepads
 /// are to do, and where somebody writes. One thread writes it, and the thread that has the window reads it, each time
 /// that it asks the system what happened (`Os.pump`).
-// Raw: two threads share the words.
 module InputRequests
 import Haptics
 import TextInput
