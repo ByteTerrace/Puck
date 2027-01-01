@@ -1,0 +1,163 @@
+/// Writes pieces of code with places to fill in, as the language server and editors write them: `f(n = ${1:n})$0`. Tab
+/// goes from one place to the next, and `$0` is where it ends.
+module EditorSnippets
+import EditorDesks
+import EditorTexts
+import Parts
+import Texts
+
+/// A piece of code with the word that stands for it.
+export positional struct Snippet { word: [u8] code: [u8] says: [u8] }
+
+/// The pieces that the editor knows itself. `$NAME` is the name of the file without its ending, with a capital letter.
+export const all: [Snippet] = [
+  ("module", "module ${1:$NAME}\n\n$0", "A module"),
+  (
+    "export fn",
+    "/// ${1:What it does.}\nexport fn ${2:name}(${3:n: u32}) -> ${4:u32} {\n  $0\n}",
+    "A function that others can call"
+  ),
+  ("fn", "fn ${1:name}(${2:n: u32}) -> ${3:u32} {\n  $0\n}", "A function"),
+  ("example", "example { ${1:name(n = 1)} == ${2:1} }", "A block that must hold"),
+  ("property", "property(${1:n: u32}) {\n  ${2:name(n = n) >= n}\n}", "A block that must hold for every input"),
+  ("struct", "struct ${1:Name} {\n  ${2:member}: ${3:u32}\n}", "A struct"),
+  ("enum", "enum ${1:Name}: u8 { ${2:first} = 0 ${3:second} = 1 }", "An enum"),
+  ("state", "state {\n  ${1:count}: ${2:u32} = ${3:0}\n}", "What a module of a world remembers"),
+  ("tick", "tick {\n  $0\n}", "What happens in each tick"),
+  ("for", "for ${1:k} in 0..${2:count} {\n  $0\n}", "A loop over a range"),
+  ("while", "while ${1:condition} bound ${2:1024} {\n  $0\n}", "A loop with a bound"),
+  ("if let", "if let ${1:one} = ${2:value} {\n  $0\n}", "A block for a value that may be missing"),
+]
+
+/// Replaces the bytes from [start] to [end] of the shown text by [code], and selects its first place. Each line behind
+/// the first one gets the indent of the line that it stands in.
+export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code: [u8]) -> bool {
+  let n = desk.now
+  if n >= EditorDesks.most_documents { return false }
+  let one = &desk.documents[n]
+  let text = &one.text
+  let indent = stack([u8; 64])
+  let line = text.shown()[text.line(text.line_at(start)).from..start] else ""
+  var many: u32 in 0..=64 = 0
+  while many < 64 and (line[many] else 0) == ' ' bound 64 { indent[many] = ' ' many += 1 }
+  let w = stack(Texts.Writer(to = desk.scratch))
+  // The places in the order of their numbers, with 0 behind all others.
+  let places = stack([Parts.Span; 16])
+  let orders = stack([u32; 16])
+  var count: u32 in 0..=16 = 0
+  var k: u64 = 0
+  while k < length(code) bound 65536 {
+    let c = code[k]
+    k += 1
+    if c == '\\' {
+      let next = code[k] else '\\'
+      w.write([next])
+      k += 1
+      continue
+    }
+    if c == '\n' {
+      w.write("\n")
+      w.write(indent[0..many])
+      continue
+    }
+    if c != '$' { w.write([c]) continue }
+    let rest = code[k..] else ""
+    if Texts.starts_with(text = rest, front = "NAME") { write_name(&w, one.path.shown()) k += 4 continue }
+    let is_long = (rest[0] else 0) == '{'
+    var at: u64 = if is_long then 1 else 0
+    var number: u32 = 0
+    var has_digit = false
+    while Texts.is_digit(c = rest[at] else 0) bound 4 {
+      number = sat(u32(number * 10 + (u32(rest[at] else '0') - '0')))
+      has_digit = true
+      at += 1
+    }
+    if not has_digit { w.write("$") continue }
+    let from = w.used
+    if is_long {
+      // What stands there until somebody writes something else.
+      if (rest[at] else 0) == ':' {
+        at += 1
+        while at < length(rest) and rest[at] != '}' bound 4096 {
+          if Texts.starts_with(text = rest[at..], front = "$NAME") { write_name(&w, one.path.shown()) at += 5 continue }
+          w.write([rest[at]])
+          at += 1
+        }
+      }
+      at += 1
+    }
+    k += at
+    if count < 16 {
+      places[count] = Parts.Span(from = sat(u32(start + from)), bytes = sat(u32(sat(w.used - from))))
+      orders[count] = if number == 0 then greatest(u32) else number
+      count += 1
+    }
+  }
+  let with = w.written() else { return false }
+  if not desk.put(n, start, end, with, .other) { return false }
+  desk.stop_count = 0
+  desk.stop_next = 0
+  for _ in 0..count {
+    var best: u32 in 0..16 = 0
+    for i in 0..count { if orders[i] != 0 and (orders[best] == 0 or orders[i] < orders[best]) { best = i } }
+    if desk.stop_count < 16 {
+      desk.stops[desk.stop_count] = places[best]
+      desk.stop_count += 1
+    }
+    orders[best] = 0
+  }
+  if count > 0 { next_stop(&desk, false) }
+  text.note_selection()
+  return true
+}
+
+positional fn write_name(w: &Texts.Writer, path: [u8]) {
+  let name = Texts.last_part(path, '/')
+  let base = name[0..Texts.end_of_part(name, '.')]
+  w.write([Texts.uppercase(c = base[0] else 'M')])
+  w.write(base[1..] else "")
+}
+
+/// Selects the next place of the snippet, or the one before with [is_back]. Returns `false` if there is none, and then
+/// the snippet is done.
+export positional fn next_stop(desk: &EditorDesks.Desk, is_back: bool) -> bool extra {
+  if desk.now >= EditorDesks.most_documents or desk.stop_count == 0 { return false }
+  if is_back {
+    if desk.stop_next < 2 { return false }
+    desk.stop_next -= 2
+  }
+  let nth = desk.stop_next
+  if nth >= desk.stop_count { desk.stop_count = 0 return false }
+  let one = desk.stops[nth % 16]
+  desk.documents[desk.now].text.select(one.from, sat(one.from + one.bytes))
+  desk.stop_next = nth + 1
+  if desk.stop_next >= desk.stop_count { desk.stop_count = 0 }
+  return true
+}
+
+/// Returns whether the caret is still in the place of the snippet that is filled in.
+export positional fn is_at_stop(desk: &EditorDesks.Desk) -> bool {
+  if desk.now >= EditorDesks.most_documents or desk.stop_count == 0 or desk.stop_next == 0 { return false }
+  let one = desk.stops[(desk.stop_next - 1) % 16]
+  let caret = desk.documents[desk.now].text.selection.caret
+  return caret >= one.from and caret <= one.from + one.bytes
+}
+
+example {
+  let desk = stack(EditorDesks.Desk)
+  desk.show(desk.open("/worlds/pond.puck", "  x", false))
+  insert(&desk, 2, 3, "f(a = ${1:one}, b = $2) {\n  $0\n}")
+  desk.documents[0].text.shown() == "  f(a = one, b = ) {\n    \n  }"
+  desk.documents[0].text.selection == Parts.Selection(anchor = 8, caret = 11) and is_at_stop(&desk)
+  // What is typed at a place moves the others.
+  desk.put(0, 8, 11, "1", .typing)
+  next_stop(&desk, false)
+  desk.documents[0].text.selection.caret == 15
+  next_stop(&desk, true)
+  desk.documents[0].text.selection == Parts.Selection(anchor = 8, caret = 9)
+  next_stop(&desk, false) and next_stop(&desk, false)
+  desk.documents[0].text.selection.caret == 23 and not next_stop(&desk, false)
+  desk.documents[0].text.select(0, 0)
+  insert(&desk, 0, 0, all[0].code)
+  Texts.starts_with(text = desk.documents[0].text.shown(), front = "module Pond\n\n")
+}
