@@ -1,6 +1,6 @@
 /// What `rename`, `change`, `move` and `edit` share: they read the programs, find what the names stand for that they
 /// are about, collect edits, read or check the files as they will be, and write them.
-module Refactors
+raw module Refactors
 import Alterations
 import Carrying
 import Checkouts
@@ -373,7 +373,7 @@ export positional fn why_not(w: &Work, at: u32) -> [u8] {
 // A text to be laid out as it should be written, and the address of the [Files.File] of that.
 struct Layout { at: u64 text: [u8] by: u64 file: u64 = 0 }
 
-unsafe fn lay_out(given: ptr) -> u32 {
+fn lay_out(given: ptr) -> u32 {
   let l = &view_from_pointer(&[Layout], given, 1)[0]
   let by = &Pages.System(ptr(l.by))
   let made = Files.read(source = l.text, asked = .text, by = &by)
@@ -396,17 +396,15 @@ export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
   for k in 0..length(is_one) {
     let at = wrap(u32(k))
     if not is_one[k] { continue }
-    unsafe {
-      m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system))))
-    }
+    m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system))))
   }
   let given = stack(Lists.List(u64))
-  for k in 0..layouts.count { if let one = &layouts.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
-  unsafe { Crews.run(Commands.crew(&m), address(lay_out), given.used()) }
+  for k in 0..layouts.count { if let one = &layouts.used()[k] { m.room.push(&given, u64(address(one))) } }
+  Crews.run(Commands.crew(&m), address(lay_out), given.used())
   w.next = t.room.zeros(t.sources.count)
   for one in layouts.used() {
     let to = &w.next[one.at] else { break }
-    to = Symbols.Source(text = unsafe { KeptFiles.text_at(one.file) }, file = one.file)
+    to = Symbols.Source(text = KeptFiles.text_at(one.file), file = one.file)
   }
   if any(for one in layouts.used() { one.file == 0 }) or t.room.short {
     let _ = no_memory()
@@ -521,9 +519,9 @@ positional fn what_of(said: [u8]) -> [u8] {
 // Says what the parser finds wrong with the new text of the source [at].
 positional fn say_mistakes(w: &Work, m: &Shell.Shell, at: u32) {
   let p = stack(Sourcing.Program)
-  if unsafe { not Sourcing.open(&p, &Pages.System(address(m.system))) } { return }
+  if not Sourcing.open(&p, &Pages.System(address(m.system))) { return }
   let one = w.after.table.sources.get(at) else Symbols.Source()
-  unsafe { Sourcing.add(&p, one.path, one.text, true, &Pages.System(address(m.system))) }
+  Sourcing.add(&p, one.path, one.text, true, &Pages.System(address(m.system)))
   Sourcing.settle(&p)
   Shell.say(p.messages.used())
   Sourcing.close(&p)
@@ -654,7 +652,7 @@ positional fn look_over(
   to: &Lists.List(Mistake),
 ) -> bool {
   let t = &e.table
-  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   let _ = Trapping.open(&host)
   // A source that needs the same ones in two programs is the same in both.
   let done = stack(Lists.List(Done))
@@ -797,7 +795,7 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
 
 /// Gives back the memory of [w], and keeps for the next command what was found out.
 export positional fn close(w: &Work, m: &Shell.Shell) {
-  for one in w.next { if one.file != 0 { unsafe { KeptFiles.tree_at(one.file)[0].arena.close() } } }
-  if unsafe { u64(w.after.table.by) != 0 } { NameBook.close_edition(&w.after) }
+  for one in w.next { if one.file != 0 { KeptFiles.tree_at(one.file)[0].arena.close() } }
+  if u64(w.after.table.by) != 0 { NameBook.close_edition(&w.after) }
   w.names.close(&m)
 }

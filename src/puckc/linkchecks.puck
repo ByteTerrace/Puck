@@ -1,6 +1,6 @@
 /// `puckc check --links`: whether each link of the documents leads somewhere, to a file or folder that is there and to
 /// a heading of it. It reads Markdown whole and of a source its comments, and looks at no address on the web.
-module LinkChecks
+raw module LinkChecks
 import Checkouts
 import CommandLine
 import Lists

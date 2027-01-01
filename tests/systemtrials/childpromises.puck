@@ -1,6 +1,6 @@
 /// What `Children` promises, and what other programs see of a lock, tried on the system that this runs on. The other
 /// program is this one again: [play] does what its first argument says.
-module ChildPromises
+raw module ChildPromises
 import Children
 import Console
 import Durations
@@ -51,7 +51,7 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
     return 0
   }
   if first == "--faults" {
-    unsafe { store(u32, null, 1) }
+    store(u32, null, 1)
     return 0
   }
   if first == "--stays" { return stay() }
@@ -454,7 +454,7 @@ struct Shared { path: [u8] failed: u32 going: u32 }
 const at_a_time: u32 = 24
 
 // Starts one program behind the other, each of which stays until so many others have come.
-unsafe fn start_often(given: ptr) -> u32 {
+fn start_often(given: ptr) -> u32 {
   let s = &view_from_pointer(&[Shared], given, 1)[0]
   let why = stack(SystemErrors.Failure)
   let all = stack([Children.Child; at_a_time])
@@ -475,9 +475,7 @@ unsafe fn start_often(given: ptr) -> u32 {
 
 positional fn try_threads(r: &Promises.Run) {
   let s = stack(Shared(path = own(&r), failed = 0, going = 1))
-  if unsafe { Threads.start(work = address(start_often), given = address(s), stack = 1 << 20) != 0 } {
-    s.failed = 0x80000001
-  }
+  if Threads.start(work = address(start_often), given = address(s), stack = 1 << 20) != 0 { s.failed = 0x80000001 }
   var late: u32 = 0
   var kept: u32 = 0
   let c = stack(Children.Child)
@@ -501,10 +499,8 @@ positional fn try_threads(r: &Promises.Run) {
       let _ = FileSystem.close(&f, &r.why)
     }
   }
-  unsafe { store_release(u32, address(s.going), 0) }
-  while unsafe { load_acquire(u32, address(s.failed)) & 0x80000000 == 0 } unbounded {
-    Time.pause(Durations.milliseconds(5))
-  }
+  store_release(u32, address(s.going), 0)
+  while load_acquire(u32, address(s.failed)) & 0x80000000 == 0 unbounded { Time.pause(Durations.milliseconds(5)) }
   Promises.hold(&r, "two threads start programs", s.failed == 0x80000000)
   Promises.hold(&r, "and none gets a pipe of the other", late == 0)
   Promises.hold(&r, "or keeps a lock that was given back", kept == 0)

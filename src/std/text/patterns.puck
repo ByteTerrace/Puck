@@ -1398,7 +1398,8 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
 //     }
 //
 // The compiler reads the pattern while it checks the program, with the room of an arena over a buffer of its own, and
-// [PatternTables.sealed] then checks the table. The compiler alone runs this code for a world constant.
+// [PatternTables.sealed] then checks the table. A world can have such constants: this module, which runs raw ones, is
+// then run by the compiler alone.
 
 // The room in which a pattern is read for a constant: the most that one buffer of `stack` has. A short pattern takes
 // about 860 KB of it at the limit of states that a pattern has unless it says another.

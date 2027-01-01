@@ -59,7 +59,6 @@ export struct Found {
   is_made: bool = false     /// Whether the place is room that was made for it, so that a name stands for it.
   can_drop: bool = false    /// Whether the call that gave it says that nobody has to take it.
   is_asked: bool = false    /// Whether a function gave it that says something of the result.
-  is_entry: bool = false    /// A function entry that can be handed to the system.
   /// Whether it is a formula of a `unit64` and a number that has no fixed-point type, which can be a `fixed64` as well.
   is_free: bool = false
   is_owned: bool = false    /// Whether it is the state of another module, which only the functions of that change.
@@ -335,11 +334,6 @@ export positional fn is_for_several(c: &Writer) -> bool {
 /// Stops where a construct of two ways got a third one: the reader began one of them twice, and what stands in it would
 /// be left out without a word.
 export positional fn asks_ways(c: &Writer) {
-  // An argument can take responsibility for a call without granting it to the call around it.
-  for i in 0..c.draft.steps.count {
-    let step = &c.draft.steps.used()[i] else { break }
-    if (step.op == .call or step.op == .alloc) and c.s.permits(step.node) { step.flags = step.flags | .answered }
-  }
   if let node = c.draft.third_way { Subjects.stop(&c.s, node, "a construct of two ways got a third one") }
 }
 

@@ -1,7 +1,7 @@
 /// The lines on standard input, read by a thread of its own and put into a [Letters.Box]: for the lines of `puckc run`
 /// and the messages of `puckc mcp`. A line that is too long is dropped as it comes, so nobody can fill the memory with
-/// one.
-module InputLines
+/// one. The module is raw because two threads share the box by its address.
+raw module InputLines
 import Letters
 import Os
 import Pages
@@ -20,15 +20,15 @@ export struct Lines {
 /// memory or no thread.
 export positional fn begin(to: &Lines, most: u32, by: &Pages.System) -> bool {
   to.most = most
-  unsafe { to.room = Os.reserve(bytes = u64(most) + 1) }
+  to.room = Os.reserve(bytes = u64(most) + 1)
   Letters.open(&to.box, &by)
   to.closing = Letters.draft(&to.box, .closed, 0)
-  return unsafe {
-    to.room != null and to.closing != 0 and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
-  }
+  return to.room != null
+      and to.closing != 0
+      and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
 }
 
-unsafe fn listen(given: ptr) -> u32 {
+fn listen(given: ptr) -> u32 {
   let l = &Lines(given)
   let line = view_from_pointer(&[u8], l.room, min(l.most, 1 << 30))
   let bytes = stack([u8; 65536])
@@ -57,6 +57,6 @@ unsafe fn listen(given: ptr) -> u32 {
   if not is_lost and used != 0 and not is_long { is_lost = not Letters.post(&l.box, .message, line[0..used] else "") }
   // A line that cannot be handed on ends the input: whoever waits for its answer must not wait for ever.
   if is_lost { let _ = Os.warn(text = "puckc: no memory for a line of the input, which ends here\n") }
-  unsafe { Letters.put(&l.box, l.closing) }
+  Letters.put(&l.box, l.closing)
   return 0
 }

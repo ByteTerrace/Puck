@@ -734,7 +734,7 @@ export positional fn unheld(s: &Subjects.Subject, node: u32, of: u32) {
     "{a} cannot be an enum payload\nhelp: {b}\nplaceholder: u32",
     what,
     if row.traits & .holds_view != .none then "Store an index into the data."
-        else if row.traits & .addressed != .none then "Store an index."
+        else if row.traits & .addressed != .none then "Store an index or, in a raw module, a `u64`."
         else if row.traits & .floating != .none then "Use `fixed64`."
         else "Store an index into the data.",
   )
@@ -1395,7 +1395,7 @@ export positional fn amount(s: &Subjects.Subject, node: u32) -> u32 {
 /// The expression in the brackets around it.
 export positional fn ungrouped(s: &Subjects.Subject, node: u32) -> u32 {
   var at = node
-  while (s.kind(at) == .Group or s.kind(at) == .Unsafe) and s.count(at) == 1 bound 4096 { at = s.first(at) }
+  while s.kind(at) == .Group and s.count(at) == 1 bound 4096 { at = s.first(at) }
   return at
 }
 

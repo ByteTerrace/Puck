@@ -1,7 +1,7 @@
 /// Publishes a release to a channel: it uploads the objects that the server lacks, signs a manifest that follows the
 /// head, and puts it in the place of that head (`spec/release.md`, `spec/channel.md`). If another release came first,
-/// it starts over from that one.
-module Publishing
+/// it starts over from that one. The module is raw because [CodeSigning] and the connection are.
+raw module Publishing
 import ChannelDownloads
 import Console
 import HttpConnections

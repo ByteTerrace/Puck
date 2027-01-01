@@ -1,4 +1,4 @@
-module Launch
+raw module Launch
 struct Shared { boot: ptr digests: [[u8; 32]; 2] }
-unsafe { cell shared }
-unsafe fn boot() -> ptr { return Shared(address(shared)).boot }  // says E020
+cell shared
+fn boot() -> ptr { return Shared(address(shared)).boot }  // says E020

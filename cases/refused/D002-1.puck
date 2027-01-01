@@ -1,6 +1,6 @@
 // edits mend it
 module Main
-module Kinds
+raw module Kinds
 export struct Shape { side: u32 }
 // says D002 suggestion "[shape]"
 /// The side of [shap].

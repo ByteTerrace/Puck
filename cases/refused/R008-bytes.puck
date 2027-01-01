@@ -1,4 +1,4 @@
 // edits mend it
-module Main
+raw module Main
 // says R008 placeholder
-unsafe fn f() -> ptr { return stack(2000000) }
+fn f() -> ptr { return stack(2000000) }

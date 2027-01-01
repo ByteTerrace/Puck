@@ -117,7 +117,7 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
   for id in 0..length(before) {
     before[id] = to.count
     let node = tree.node(id)
-    let kind = tree.kinds[id].kind else { break }
+    let kind = tree.kinds[id] else { break }
     let called = id != 0 and tree.kind(wrap(id - 1)) == .Invoke
     let said = kind == .Number or kind == .Unary or kind == .Binary or kind == .Conditional or kind == .Invoke
     if not said and (kind != .Name or called) { continue }

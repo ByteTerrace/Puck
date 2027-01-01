@@ -128,8 +128,8 @@ code does.
    is the same for all operands, and `tools/sametime` has not measured it.
 2. **Memory.** An access lands inside the object that its address was made
    from, and an access by an index lands in the array that it indexes. The
-   checker proves this of a source. Three shapes are known in which ordinary code
-   can still make up a view today, and until they are closed
+   checker proves this of a source. Three shapes are known in which a module
+   that is not `raw` can still make up a view today, and until they are closed
    the proof has these holes: an arena laid over bytes that the module still
    holds, of which a room then hands out memory of another type, while the
    bytes are written through the first name; a member with a declared range
@@ -138,7 +138,7 @@ code does.
    cannot be reached so, since a buffer of secrets is not a buffer of bytes
    for an arena (`SEC04`). Public memory that is made up so may be read as
    something that it is not.
-3. **An `unsafe` operation** says what lies behind an address. What it calls a secret
+3. **A `raw` module** says what lies behind an address. What it calls a secret
    is one, and what it calls public is public. A function that takes a view
    which it cannot write, or a struct by its place, only reads there: public
    bytes that it was handed as secret ones are public still when it returns,

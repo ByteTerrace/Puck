@@ -12,6 +12,7 @@ import Naming
 import Opens
 import Operators
 import StandIns
+import Subjects
 import Types
 import Typing
 import Writing
@@ -103,6 +104,18 @@ export positional fn type_to_make(c: &Writing.Writer, node: u32) -> u32 {
   if kind != .Invoke { return 0 }
   let own = Typing.declared_by(&c.s, node)
   return if own.type == 0 then 0 else Typing.given_in(&c.s, node, c.s.part(node, 1), own)
+}
+
+/// Tells that [what] needs a raw module, if this is none.
+export positional fn needs_raw(s: &Subjects.Subject, node: u32, what: [u8]) {
+  if s.m.is_raw { return }
+  s.tell(
+    .E012,
+    node,
+    "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
+    what,
+    "",
+  )
 }
 
 /// Whether the population [type] can live as long as the block that declares it at [node]. One whose members hold

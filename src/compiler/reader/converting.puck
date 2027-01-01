@@ -24,8 +24,6 @@ export positional fn made(c: &Writing.Writer, found: Writing.Found, type: u32, n
   if found.is == .exact {
     if to.kind == .bool or to.kind == .ptr {
       if to.kind == .ptr and c.s.m.exacts.is_whole(found.exact) {
-        c.s.needs_unsafe(node, "Making a pointer")
-        Writing.reaches_node(&c)
         return Operators.value(&c, d.number_in(type, c.s.m.exacts.end(found.exact), 0), type)
       }
       Operators.mismatch(&c, found, type, x)
@@ -91,8 +89,7 @@ export positional fn made(c: &Writing.Writer, found: Writing.Found, type: u32, n
   }
   if from.kind == .ptr or to.kind == .ptr {
     if from.kind == to.kind { return found }
-    c.s.needs_unsafe(node, "Converting an address")
-    Writing.reaches_node(&c)
+    if not c.s.m.is_raw { return of_address(&c, x) }
     if from.kind != .u64 and to.kind != .u64 and not (to.kind == .ptr and from.kind.is_integer()) {
       Operators.mismatch(&c, found, type, x)
       return c.broken()
@@ -167,6 +164,11 @@ positional fn single(c: &Writing.Writer, found: Writing.Found, type: u32, x: u32
     let _ = d.check(.fits, stack([found.value]), type, x, c.fails)
   }
   return Operators.rounded(&c, found.value, type, x)
+}
+
+positional fn of_address(c: &Writing.Writer, x: u32) -> Writing.Found {
+  c.s.tell(.E012, x, "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.", "", "")
+  return c.broken()
 }
 
 // The number of a numbered enum or of flags.

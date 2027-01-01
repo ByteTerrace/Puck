@@ -1,5 +1,5 @@
-// The push can move the list but leaves the index of its old element unchanged.
-module PutBack
+// A raw module answers for the numbers of the elements that it puts back.
+raw module PutBack
 import Arenas
 import Lists
 
@@ -12,7 +12,7 @@ positional fn with(s: &Session, at: u32, text: [u8]) {
   if let one = &s.all.used()[at] { one.text = text }
   s.turn = wrap(s.turn + 1)
   let _ = s.all.push(Source())
-  let _ = unsafe { s.all.set(index = at, item = was) }
+  let _ = s.all.set(index = at, item = was)
 }
 export positional fn put_back(s: &Session, b: &Arenas.Arena) -> u8 {
   let new = alloc([u8; 4], &b.source) else { return 0 }

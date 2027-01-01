@@ -1,7 +1,7 @@
 /// One thread publishes ticks in a region of [PresentBuffers] as fast as it can, and others read there meanwhile. Each
 /// byte of both halves follows from the number of the tick, so a copy that was changed under its reader shows in its
-/// bytes.
-module RegionTrials
+/// bytes. The module is `raw` because the region lies in memory that threads share.
+raw module RegionTrials
 import Crews
 import PresentBuffers
 
@@ -41,15 +41,13 @@ export struct Trial {
 /// Starts the writer and [readers] threads that read. The trial begins as zeros but for its region, its slots and its
 /// count.
 export fn begin(t: &Trial, readers: u32 in 1..Crews.most, milliseconds: u32) -> bool {
-  return unsafe {
-    Crews.begin(
-      crew = &t.crew,
-      size = readers + 1,
-      shared = address(t),
-      work = address(work),
-      milliseconds = milliseconds,
-    )
-  }
+  return Crews.begin(
+    crew = &t.crew,
+    size = readers + 1,
+    shared = address(t),
+    work = address(work),
+    milliseconds = milliseconds,
+  )
 }
 
 /// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.
@@ -68,24 +66,20 @@ export fn end(t: &Trial, all: &Counts) -> [u8] {
   }
   if wrong != "" { return wrong }
   // Nobody writes any more, so the newest slot is there at once, and has the last tick.
-  let slot = unsafe { PresentBuffers.pin_latest(region = t.region, count = t.count) }
-  if unsafe { slot == null } { return "at the end no slot is published" }
-  if unsafe { PresentBuffers.Slot(slot).tick != t.last } {
-    return "at the end the newest slot has another tick than the last"
-  }
-  if unsafe { PresentBuffers.Slot(slot).publication != all.published } {
-    return "at the end the publications are miscounted"
-  }
-  unsafe { PresentBuffers.unpin(slot = slot) }
+  let slot = PresentBuffers.pin_latest(region = t.region, count = t.count)
+  if slot == null { return "at the end no slot is published" }
+  if PresentBuffers.Slot(slot).tick != t.last { return "at the end the newest slot has another tick than the last" }
+  if PresentBuffers.Slot(slot).publication != all.published { return "at the end the publications are miscounted" }
+  PresentBuffers.unpin(slot = slot)
   let stride = sat(PresentBuffers.region_bytes(slots = 1, count = t.count) - size(PresentBuffers.Region))
   for k in 0..t.slots {
-    let one = unsafe { &PresentBuffers.Slot(t.region + size(PresentBuffers.Region) + wrap(stride * k)) }
+    let one = &PresentBuffers.Slot(t.region + size(PresentBuffers.Region) + wrap(stride * k))
     if one.pins != 0 { return "at the end a pin is left" }
   }
   return ""
 }
 
-unsafe fn work(given: ptr) -> u32 {
+fn work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
   let mine = &t.counts[seat.place % Crews.most]
@@ -102,13 +96,13 @@ unsafe fn work(given: ptr) -> u32 {
 // The eight bytes from `8 * i` on of the state after the tick t.
 fn word(t: u64, i: u64) -> u64 { return wrap((t + 1) * 0x9E3779B97F4A7C15 + i * 0xD6E8FEB86659FD93) }
 
-unsafe fn write_state(to: ptr, count: u32, t: u64) {
+fn write_state(to: ptr, count: u32, t: u64) {
   for i in 0..count / 8 { store(u64, to + u64(i) * 8, word(t = t, i = i)) }
   let last = word(t = t, i = count / 8)
   for i in 0..count % 8 { store(u8, to + (count / 8 * 8 + i), wrap(u8((last >> (i * 8)) & 255))) }
 }
 
-unsafe fn is_state(at: ptr, count: u32, t: u64) -> bool {
+fn is_state(at: ptr, count: u32, t: u64) -> bool {
   var different: u64 = 0
   for i in 0..count / 8 { different = different | (load(u64, at + u64(i) * 8) ^ word(t = t, i = i)) }
   let last = word(t = t, i = count / 8)
@@ -126,29 +120,23 @@ fn publish_all(t: &Trial, mine: &Counts) {
   for tick in 1u64..greatest(u32) {
     if tick % 64 == 0 { Crews.watch_clock(crew = &t.crew) }
     if Crews.is_over(crew = &t.crew) { return }
-    let slot = unsafe { PresentBuffers.try_acquire_write_slot(region = t.region, count = count) }
-    if unsafe { slot == null } {
+    let slot = PresentBuffers.try_acquire_write_slot(region = t.region, count = count)
+    if slot == null {
       wrap(mine.skipped += 1)
       continue
     }
-    unsafe {
-      write_state(to = address(PresentBuffers.previous_state(slot = slot, count = count)), count = count, t = tick - 1)
-    }
-    unsafe {
-      write_state(to = address(PresentBuffers.current_state(slot = slot, count = count)), count = count, t = tick)
-    }
+    write_state(to = address(PresentBuffers.previous_state(slot = slot, count = count)), count = count, t = tick - 1)
+    write_state(to = address(PresentBuffers.current_state(slot = slot, count = count)), count = count, t = tick)
     wrap(mine.published += 1)
     t.numbers[tick % known] = ((tick / known) << number_bits) | mine.published
-    unsafe {
-      PresentBuffers.publish(
-        region = t.region,
-        slot = slot,
-        count = count,
-        t = tick,
-        schema = schema_bytes,
-        flags = flags_of(t = tick),
-      )
-    }
+    PresentBuffers.publish(
+      region = t.region,
+      slot = slot,
+      count = count,
+      t = tick,
+      schema = schema_bytes,
+      flags = flags_of(t = tick),
+    )
     t.last = tick
   }
 }
@@ -164,20 +152,18 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
   for turn in 0u64..greatest(u32) {
     if Crews.is_over(crew = &crew) { break }
     if turn % 2 == 0 {
-      let slot = unsafe { PresentBuffers.pin_latest(region = t.region, count = count) }
-      if unsafe { slot == null } {
+      let slot = PresentBuffers.pin_latest(region = t.region, count = count)
+      if slot == null {
         if last != 0 { wrap(mine.nothing += 1) }
       } else {
-        let newest = unsafe { PresentBuffers.Slot(slot).tick }
-        let before = unsafe { address(PresentBuffers.previous_state(slot = slot, count = count)) }
-        let after = unsafe { address(PresentBuffers.current_state(slot = slot, count = count)) }
-        let is_whole = unsafe {
-          is_state(at = before, count = count, t = wrap(newest - 1))
-              and is_state(at = after, count = count, t = newest)
-              and PresentBuffers.Slot(slot).flags == flags_of(t = newest)
-              and PresentBuffers.Slot(slot).tick == newest
-        }
-        unsafe { PresentBuffers.unpin(slot = slot) }
+        let newest = PresentBuffers.Slot(slot).tick
+        let before = address(PresentBuffers.previous_state(slot = slot, count = count))
+        let after = address(PresentBuffers.current_state(slot = slot, count = count))
+        let is_whole = is_state(at = before, count = count, t = wrap(newest - 1))
+            and is_state(at = after, count = count, t = newest)
+            and PresentBuffers.Slot(slot).flags == flags_of(t = newest)
+            and PresentBuffers.Slot(slot).tick == newest
+        PresentBuffers.unpin(slot = slot)
         if not is_whole { return "a pinned slot changed under its reader" }
         if newest < last { return "the newest slot has an earlier tick than one that was seen before" }
         last = newest
@@ -188,25 +174,23 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
     // comes now and then, and takes the newest.
     let at = if turn % 4 == 3 then greatest(u64) else (last << 16) | (turn & 0xFFFF)
     let is_other = turn % 64 == 63
-    let number = unsafe { PresentBuffers.Region(t.region).latest >> 2 }
+    let number = PresentBuffers.Region(t.region).latest >> 2
     let found = stack(PresentBuffers.Copied)
-    unsafe {
-      PresentBuffers.copy_for_time(
-        region = t.region,
-        schema = if is_other then other_bytes else schema_bytes,
-        count = count,
-        at = at,
-        into = address(into),
-        found = &found,
-      )
-    }
+    PresentBuffers.copy_for_time(
+      region = t.region,
+      schema = if is_other then other_bytes else schema_bytes,
+      count = count,
+      at = at,
+      into = address(into),
+      found = &found,
+    )
     if found.read == .nothing {
       if last != 0 { wrap(mine.nothing += 1) }
       continue
     }
     if is_other {
       if found.read != .mismatched { return "a slot of another schema was copied" }
-      if unsafe { held != 0 and not is_state(at = address(into) + half, count = count, t = held) } {
+      if held != 0 and not is_state(at = address(into) + half, count = count, t = held) {
         return "a slot of another schema was refused, and yet wrote to the copy"
       }
       wrap(mine.refused += 1)
@@ -214,10 +198,10 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
     }
     if found.read != .whole { return "a slot was refused although its schema is the right one" }
     held = found.tick
-    if unsafe { not is_state(at = address(into), count = count, t = wrap(held - 1)) } {
+    if not is_state(at = address(into), count = count, t = wrap(held - 1)) {
       return "the half before the tick is not whole in a copy"
     }
-    if unsafe { not is_state(at = address(into) + half, count = count, t = held) } {
+    if not is_state(at = address(into) + half, count = count, t = held) {
       return "the half after the tick is not whole in a copy"
     }
     if found.previous != (flags_of(t = held) != 0) { return "a copy has the flags of another tick" }

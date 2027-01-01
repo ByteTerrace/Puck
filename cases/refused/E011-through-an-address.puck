@@ -1,11 +1,11 @@
 // A function that only hands an address on counts as keeping all views too, since the function behind it can write there.
-module Shelf
+raw module Shelf
 
 struct Slot { text: [u8] }
 
-unsafe fn put(at: ptr, text: [u8]) { store(ptr, at, address(text)) }
+fn put(at: ptr, text: [u8]) { store(ptr, at, address(text)) }
 
-unsafe fn hand(slot: &Slot, at: ptr, text: [u8]) {
+fn hand(slot: &Slot, at: ptr, text: [u8]) {
   slot.text = ""
   put(at = at, text = text)
 }
@@ -13,5 +13,5 @@ unsafe fn hand(slot: &Slot, at: ptr, text: [u8]) {
 fn fill(slot: &Slot) {
   let line = stack([u8; 8])
   // says E011 placeholder
-  unsafe { hand(slot = &slot, at = address(slot.text), text = line) }
+  hand(slot = &slot, at = address(slot.text), text = line)
 }

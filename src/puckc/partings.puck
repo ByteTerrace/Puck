@@ -3,7 +3,7 @@
 ///
 /// The bytes of the two arenas are compared by page, as a state is hashed by page ([Fingerprints]), and only in a page
 /// that differs is anything named. It says that two ways part here and never which of them is right.
-module Partings
+raw module Partings
 import Arenas
 import Supplies
 import Fingerprints

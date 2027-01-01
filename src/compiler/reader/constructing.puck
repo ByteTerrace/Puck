@@ -597,14 +597,13 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   if c.s.count(args) == 1 and not Calling.is_named_argument(&c, c.s.first(args)) {
     // One whose members go by their order is meant by a pointer alone, which none of them is in front.
     let by_order = is.marks & .positional != .none
-    if not by_order or (c.s.permits(node) and c.s.row(Calling.hint(&c, c.s.first(c.s.first(args)))).is.kind == .ptr) {
+    if not by_order or (c.s.m.is_raw and c.s.row(Calling.hint(&c, c.s.first(c.s.first(args)))).is.kind == .ptr) {
       return Call(what = .address, type = own.type)
     }
   }
-  if Naming.is_source_type(&c, own.type) {
-    c.s.needs_unsafe(node, "`Memory.Source(...)`")
-    if not c.s.permits(node) { return Call(made = c.broken()) }
-    Writing.reaches_node(&c)
+  if not c.s.m.is_raw and Naming.is_source_type(&c, own.type) {
+    Rooms.needs_raw(&c.s, node, "`Memory.Source(...)`")
+    return Call(made = c.broken())
   }
   var type = own.type
   // A struct that is made where one of it or `none` is due is the one that is due.
@@ -649,7 +648,7 @@ export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given:
     Calling.unnamed_members(&c, node, type)
     return c.broken()
   }
-  c.s.needs_unsafe(node, c.s.kept.joined(["`", Typing.told(&c.s, type), "(...)`"]))
+  Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", Typing.told(&c.s, type), "(...)`"]))
   if c.s.row(type).traits & .holds_view != .none {
     c.s.tell(
       .T031,

@@ -4,7 +4,7 @@
 /// the order of the source, so any number of cores says the same.
 ///
 /// One walk for each function, and a copy of the facts about views for each core.
-module Vetting
+raw module Vetting
 import Callorder
 import Traces
 import Auditing
@@ -54,7 +54,7 @@ struct Shared {
   next: u32
 }
 
-unsafe fn check_some(given: ptr) -> u32 {
+fn check_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Spreading.Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let asked = &s.asked
@@ -144,19 +144,19 @@ export positional fn all(
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = room.zeros(size(Shared) / 8 + 1)
   if many == 0 or length(words) == 0 or length(found) < count { return false }
-  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
   s.asked = asked
   s.crew = crew
-  unsafe { s.by = address(by) }
-  unsafe { s.found = address(found) }
+  s.by = address(by)
+  s.found = address(found)
   s.count = count
   let cores = stack(Lists.List(u64))
   for k in 0..many {
     let hand = &hands[k] else { break }
-    unsafe { hand.shared = address(s) }
-    unsafe { room.push(&cores, u64(address(hand))) }
+    hand.shared = address(s)
+    room.push(&cores, u64(address(hand)))
   }
-  unsafe { Crews.try_run(crew, address(check_some), cores.used()) }
+  Crews.try_run(crew, address(check_some), cores.used())
   for k in 0..count { if not found[k].is_done { return false } }
   return true
 }

@@ -1,5 +1,5 @@
 // edits mend it
-module Main
+raw module Main
 entry(start: ptr) -> u32 {
   var sum: u32 = 0
   // says T001 placeholder

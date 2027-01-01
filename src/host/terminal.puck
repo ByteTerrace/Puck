@@ -1,5 +1,6 @@
-/// Handles host and launcher arguments, logging, error messages, and exit reporting.
-module Terminal
+/// Handles host and launcher arguments, logging, error messages, and exit reporting. This module is raw because
+/// argument pointers and paths are passed directly to OS calls.
+raw module Terminal
 import Bytes
 import ContentStore
 import Durations
@@ -71,7 +72,7 @@ struct Ending {
   lost: u32        // 1 once a record could not be written.
   full: u32        // 1 once the log has said that it is full.
 }
-unsafe { cell ending }
+cell ending
 
 const ours = "An error occurred that Puck has no explanation for. Start the game again.\nIf it happens again, a newer release of the game may fix it.\n"
 const no_disk = "The game could not read or write its own files.\nCheck that the game folder can be written and has free space, and that no other program uses it. Then start the game again.\n"
@@ -82,7 +83,7 @@ export const no_files = "Some of the game's files are missing or damaged, and it
 /// What the player reads when memory runs out.
 export const no_memory = "The game could not get the memory that it needs. Close other programs and start the game again.\n"
 
-unsafe fn ending_at() -> ptr {
+fn ending_at() -> ptr {
   if load(ptr, address(ending)) == null { store(ptr, address(ending), Os.reserve(bytes = size(Ending))) }
   return load(ptr, address(ending))
 }
@@ -95,9 +96,9 @@ fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
 
 /// Stores player-facing text (up to 2,048 bytes) for the most recent refusal to display if the program exits with it.
 export fn explain(text: [u8]) {
-  let at = unsafe { ending_at() }
-  if unsafe { at == null } { return }
-  let e = unsafe { &Ending(at) }
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
   e.plain_used = append(to = &e.plain, used = 0, text = text)
 }
 
@@ -110,9 +111,9 @@ export fn refuse(text: [u8], plain: [u8]) {
 /// Records player-facing [plain] text (up to 2,048 bytes) and log detail [line] (up to 1,024 bytes) for the current
 /// refusal.
 export fn because(plain: [u8], line: [u8]) {
-  let at = unsafe { ending_at() }
-  if unsafe { at == null } { return }
-  let e = unsafe { &Ending(at) }
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
   e.line_used = append(to = &e.line, used = 0, text = line)
   e.unfinished = false
   e.plain_used = append(to = &e.plain, used = 0, text = plain)
@@ -120,8 +121,8 @@ export fn because(plain: [u8], line: [u8]) {
 
 /// Returns `true` if a refusal line has been recorded since the last [forget].
 export fn refused() -> bool {
-  let at = unsafe { ending_at() }
-  return unsafe { at != null and Ending(at).line_used > 0 }
+  let at = ending_at()
+  return at != null and Ending(at).line_used > 0
 }
 
 /// Clears the recorded refusal line and player-facing explanation.
@@ -134,9 +135,9 @@ export fn crashed(code: u32) -> bool { return code >= least_error_status and cod
 /// Displays a message box explaining exit [code] (player text, log path, and diagnostic detail), logs it, and clears
 /// the recorded refusal.
 export fn tell_end(code: u32) {
-  let at = unsafe { ending_at() }
-  if unsafe { at == null } { return }
-  let e = unsafe { &Ending(at) }
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
   let w = stack(Texts.Writer(to = stack([u8; end_room])))
   let line = e.line[0..min(e.line_used, length(e.line))]
   let plain: [u8] = e.plain[0..min(e.plain_used, length(e.plain))]
@@ -217,9 +218,9 @@ const log_most: u64 = 262144
 const full_line: [u8] = "the log is full: no more lines are written to it, but for why a run ends\n"
 
 fn open_log() {
-  let at = unsafe { ending_at() }
-  if unsafe { at == null } { return }
-  let e = unsafe { &Ending(at) }
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
   e.root_used = append(to = &e.root, used = 0, text = StorePaths.root())
   e.log = opened(after = "/log.txt", before = "/log-before.txt")
   e.records = opened(after = RunRecords.file, before = "/records-before.txt")
@@ -228,44 +229,42 @@ fn open_log() {
 // Opens the file of the store that ends in [after] to append to it, and puts a long one aside as [before] first.
 // Returns 0 if it cannot be opened.
 fn opened(after: [u8], before: [u8]) -> u64 {
-  let path = unsafe { StorePaths.path_of(after = after, name = "", out = stack([u8; Os.path_room])) }
-  let file = unsafe { Os.open_append(path = path) }
+  let path = StorePaths.path_of(after = after, name = "", out = stack([u8; Os.path_room]))
+  let file = Os.open_append(path = path)
   if file == 0 { return 0 }
   let there = Os.file_size(file = file) else { return file }
   if there <= log_aside { return file }
   Os.close(file = file)
-  let _ = unsafe {
-    Os.rename(from = path, to = StorePaths.path_of(after = before, name = "", out = stack([u8; Os.path_room])))
-  }
-  return unsafe { Os.open_append(path = path) }
+  let _ = Os.rename(from = path, to = StorePaths.path_of(after = before, name = "", out = stack([u8; Os.path_room])))
+  return Os.open_append(path = path)
 }
 
 /// Writes [text] to the store log file only, without printing to stdout.
 export fn note(text: [u8]) {
-  let at = unsafe { ending_at() }
-  if unsafe { at != null } { unsafe { Ending(at).log_line(text = text, ends = false) } }
+  let at = ending_at()
+  if at != null { Ending(at).log_line(text = text, ends = false) }
 }
 
 /// Appends the record [text], a line with its end, to the file of records of the store. Where that cannot be, the run
 /// says so once and fails ([records_lost]).
 export fn record(text: [u8]) {
-  let at = unsafe { ending_at() }
-  if unsafe { at == null } { return }
-  let e = unsafe { &Ending(at) }
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
   if e.records != 0 and length(text) <= log_line_most {
     let w = stack(Texts.Writer(to = stack([u8; log_room])))
     e.redact(line = text, w = &w)
     if Os.write(file = e.records, bytes = w.shortened()) { return }
   }
-  if unsafe { atomic_compare_exchange(u32, at = address(e.lost), expected = 0, value = 1) == 0 } {
+  if atomic_compare_exchange(u32, at = address(e.lost), expected = 0, value = 1) == 0 {
     say(text = "a record of this run cannot be written to records.txt in the game's folder, so the run fails\n")
   }
 }
 
 /// Returns `true` if a record could not be written.
 export fn records_lost() -> bool {
-  let at = unsafe { ending_at() }
-  return unsafe { at != null and load_acquire(u32, address(Ending(at).lost)) != 0 }
+  let at = ending_at()
+  return at != null and load_acquire(u32, address(Ending(at).lost)) != 0
 }
 
 // Appends text (capped at [log_line_most] bytes) in one write so processes do not interleave.
@@ -283,7 +282,7 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
   if ends { return }
   // The line that fills the log is the last one, and the log says that behind it.
   let there = Os.file_size(file = e.log) else { return }
-  if unsafe { there >= log_most and atomic_compare_exchange(u32, at = address(e.full), expected = 0, value = 1) == 0 } {
+  if there >= log_most and atomic_compare_exchange(u32, at = address(e.full), expected = 0, value = 1) == 0 {
     let _ = Os.write(file = e.log, bytes = full_line)
   }
 }
@@ -306,22 +305,20 @@ fn redact(e: &Ending, line: [u8], w: &Texts.Writer) {
 }
 
 // What the OS gave this program at its start.
-unsafe { cell started }
+cell started
 
 /// Takes [start], which the entry got from the OS and which leads to the arguments.
-export unsafe fn begin(start: ptr) { store(ptr, address(started), start) }
+export fn begin(start: ptr) { store(ptr, address(started), start) }
 
 /// Returns `true` if command-line argument [index] (0-based; `1` is the first argument) is present.
 export fn given(index: u32) -> bool {
-  return unsafe {
-    Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; argument_room])) != none
-  }
+  return Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; argument_room])) != none
 }
 
 /// Reads command-line argument [index] (0-based; `1` is the first argument) into [to], returning the slice before its
 /// NUL terminator. Returns `none` if absent, `>= 1,024` bytes, or invalid UTF-16 on Windows.
 export fn argument(index: u32, to: &[u8; argument_room]) -> [u8]? {
-  let text = unsafe { Os.argument(start = load(ptr, address(started)), index = index, to = &to) } else { return none }
+  let text = Os.argument(start = load(ptr, address(started)), index = index, to = &to) else { return none }
   if length(text) >= argument_room { return none }
   return text
 }
@@ -329,7 +326,7 @@ export fn argument(index: u32, to: &[u8; argument_room]) -> [u8]? {
 /// Makes the directory [root] (NUL-terminated) the store of this process ([StorePaths.set_root]). Logs a refusal and
 /// returns `false` unless it has 1..=512 bytes, so that the paths in it fit in 1,024-byte buffers.
 export fn take_store(root: [u8]) -> bool {
-  unsafe { StorePaths.set_root(at = address(root)) }
+  StorePaths.set_root(at = address(root))
   if length(root) > 0 and length(root) <= root_room { return true }
   say(
     text = if length(root) == 0 then "refused: the store's path is empty\n"
@@ -338,36 +335,36 @@ export fn take_store(root: [u8]) -> bool {
   return false
 }
 
-unsafe { cell writing }
-unsafe { cell aside }
+cell writing
+cell aside
 
 /// Has [write] write to stderr from now on: with a console the answers of a channel go to stdout, and nothing else may
 /// stand between them.
-export fn turn_aside() { unsafe { atomic_exchange(u32, address(aside), 1) } }
+export fn turn_aside() { atomic_exchange(u32, address(aside), 1) }
 
 /// Writes [text] to stdout ([turn_aside]) and the log file under a mutex, so lines from different threads do not mix.
 /// With [newline], the added newline is a second write.
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
-  let held = unsafe { address(writing) }
-  if unsafe { atomic_compare_exchange(u32, at = held, expected = 0, value = 1) != 0 } {
-    while unsafe { atomic_exchange(u32, held, waited_for) != 0 } unbounded {
-      let _ = unsafe { Os.wait_u32(at = held, expected = waited_for, timeout = turn_wait.nanoseconds) }
+  let held = address(writing)
+  if atomic_compare_exchange(u32, at = held, expected = 0, value = 1) != 0 {
+    while atomic_exchange(u32, held, waited_for) != 0 unbounded {
+      let _ = Os.wait_u32(at = held, expected = waited_for, timeout = turn_wait.nanoseconds)
     }
   }
-  let is_aside = unsafe { load(u32, address(aside)) != 0 }
+  let is_aside = load(u32, address(aside)) != 0
   for part in stack([text, if newline then "\n" else ""]) {
     let _ = if is_aside then Os.warn(text = part) else Os.out(text = part)
   }
   remember(text = text, newline = newline)
-  if unsafe { atomic_exchange(u32, held, 0) == waited_for } { unsafe { Os.wake(at = held, count = 1) } }
+  if atomic_exchange(u32, held, 0) == waited_for { Os.wake(at = held, count = 1) }
 }
 
 // Captures multi-part "refused" lines for exit dialogs and forwards every line to the log file.
 fn remember(text: [u8], newline: bool) {
-  let at = unsafe { ending_at() }
-  if unsafe { at == null } { return }
-  let e = unsafe { &Ending(at) }
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
   let n = length(text)
   if n >= length(refusal_word) and text[0..length(refusal_word)] == refusal_word {
     e.line_used = 0
@@ -413,7 +410,7 @@ export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; failure_room])))
   w.write(text)
   // Empty where no store failure was noted.
-  let why = unsafe { Bytes.borrow_c_string(p = FileErrors.last()) else "" }
+  let why = Bytes.borrow_c_string(p = FileErrors.last()) else ""
   if length(why) > 0 {
     w.write(" (")
     w.write(why)

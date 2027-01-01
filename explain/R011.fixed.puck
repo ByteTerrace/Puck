@@ -1,4 +1,4 @@
-module Bytes
+raw module Bytes
 export fn at(v: [u8], i: u64) -> u8 {
   if i >= length(v) { return 0 }
   return v[i]

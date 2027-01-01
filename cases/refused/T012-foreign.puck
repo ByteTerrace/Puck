@@ -1,13 +1,13 @@
-module Calls
-unsafe { foreign sysv "libc.so.6" { fn printf(text: ptr, ...) -> i32 } }
+raw module Calls
+foreign sysv "libc.so.6" { fn printf(text: ptr, ...) -> i32 }
 // says T012 "Foreign code may exceed this range"
-unsafe { foreign puck { fn call(n: u32) -> u32 in 0..4 } }
+foreign puck { fn call(n: u32) -> u32 in 0..4 }
 struct Pair { a: u32 = 0 b: u32 = 0 }
 // says T012 placeholder "can stand for `...`"
-fn a(p: Pair) -> i32 { return unsafe { printf("a\0", p) } }
+fn a(p: Pair) -> i32 { return printf("a\0", p) }
 // says T003 placeholder "`i32` needs an integer, but `1.5` has a fractional part"
-fn b() -> i32 { return unsafe { printf("a\0", 1.5) } }
-module Targets
-unsafe { foreign c { fn call(n: u32) -> u32 } }
+fn b() -> i32 { return printf("a\0", 1.5) }
+raw module Targets
+foreign c { fn call(n: u32) -> u32 }
 // says T018 placeholder "an argument for `at`"
-fn c() -> u32 { return unsafe { call(n = 3) } }
+fn c() -> u32 { return call(n = 3) }

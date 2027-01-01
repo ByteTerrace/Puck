@@ -6,7 +6,7 @@
 ///
 /// For Linux it is `src/host/linux` and `--platform linux`. It ends with 0 if all held, however busy the machine is: a
 /// program here works until the system has counted it the time, not until a time has passed.
-module HostCosts
+raw module HostCosts
 import Console
 import Durations
 import Environment
@@ -47,21 +47,19 @@ const filetime_ns: u64 = 100
 const second_ns: u64 = TimesOfDay.nanoseconds_of_second
 
 // The calls that tell a thread its processor time, of Windows and of Linux.
-unsafe {
-  foreign win64 {
-    fn current_thread() -> ptr
-    fn thread_times(thread: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
-  }
+foreign win64 {
+  fn current_thread() -> ptr
+  fn thread_times(thread: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
 }
-unsafe { foreign sysv { fn thread_clock(clock: i32, time: ptr) -> i32 } }
+foreign sysv { fn thread_clock(clock: i32, time: ptr) -> i32 }
 
 // The exit codes of the parts, each its own.
 const worked: u32 = 7
 const left: u32 = 8
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }
@@ -108,29 +106,27 @@ positional fn number(all: &Lists.List(Environment.Argument), at: u32) -> u64 {
 
 // The processor time that the calling thread has used, or `none` if neither system tells it.
 fn own_cpu_ns() -> u64? {
-  let times = unsafe { Os.symbol(library = "kernel32.dll", name = "GetThreadTimes") }
-  let current = unsafe { Os.symbol(library = "kernel32.dll", name = "GetCurrentThread") }
-  if unsafe { times != null and current != null } {
+  let times = Os.symbol(library = "kernel32.dll", name = "GetThreadTimes")
+  let current = Os.symbol(library = "kernel32.dll", name = "GetCurrentThread")
+  if times != null and current != null {
     // The creation, the exit, and the time in the system and in the program.
     let told = stack([u64; 4])
-    if unsafe {
-      thread_times(
-        at = times,
-        thread = current_thread(at = current),
-        creation = address(told[0]),
-        exit = address(told[1]),
-        kernel = address(told[2]),
-        user = address(told[3]),
-      ) == 0
-    } {
+    if thread_times(
+      at = times,
+      thread = current_thread(at = current),
+      creation = address(told[0]),
+      exit = address(told[1]),
+      kernel = address(told[2]),
+      user = address(told[3]),
+    ) == 0 {
       return none
     }
     return sat(sat(told[2] + told[3]) * filetime_ns)
   }
-  let clock = unsafe { Os.symbol(library = "libc.so.6", name = "clock_gettime") }
-  if unsafe { clock == null } { return none }
+  let clock = Os.symbol(library = "libc.so.6", name = "clock_gettime")
+  if clock == null { return none }
   let time = stack([u64; 2])
-  if unsafe { thread_clock(at = clock, clock = clock_thread_cputime, time = address(time)) != 0 } { return none }
+  if thread_clock(at = clock, clock = clock_thread_cputime, time = address(time)) != 0 { return none }
   return sat(sat(time[0] * second_ns) + time[1])
 }
 
@@ -146,9 +142,9 @@ positional fn spin(milliseconds: u64) -> bool {
 
 // Holds [held] MiB, each page of them written, and uses [milliseconds] of processor time.
 positional fn work(held: u64, milliseconds: u64) -> u32 {
-  let memory = unsafe { Os.reserve(bytes = sat(held * mib)) }
-  if unsafe { memory == null } { return 9 }
-  for i in 0..sat(held * mib) / page bound greatest(u32) { unsafe { store(u8, memory + i * page, 1) } }
+  let memory = Os.reserve(bytes = sat(held * mib))
+  if memory == null { return 9 }
+  for i in 0..sat(held * mib) / page bound greatest(u32) { store(u8, memory + i * page, 1) }
   return if spin(milliseconds) then worked else 9
 }
 
@@ -170,7 +166,7 @@ positional fn own(r: &Promises.Run) -> [u8] {
 positional fn parent(r: &Promises.Run) -> u32 {
   if work(little_mib, little_ms) != worked { return 9 }
   let arguments = r.program.room.joined(["--work\0", "200\0", "400\0"])
-  let code = unsafe { Os.run_program(path = address(own(&r)), arguments = arguments) } else { return 9 }
+  let code = Os.run_program(path = address(own(&r)), arguments = arguments) else { return 9 }
   return code
 }
 
@@ -198,9 +194,13 @@ positional fn try_work(r: &Promises.Run) {
   let cost = stack(Os.Cost)
   let from = Os.timer()
   let arguments = r.program.room.joined(["--work\0", "200\0", "400\0"])
-  let code: u32? = unsafe {
-    Os.run_program_costed(path = address(own(&r)), arguments = arguments, to = 0, started = null, cost = &cost)
-  }
+  let code: u32? = Os.run_program_costed(
+    path = address(own(&r)),
+    arguments = arguments,
+    to = 0,
+    started = null,
+    cost = &cost,
+  )
   Promises.hold(&r, "a program gives its code", code == worked)
   let is_right = is_within(cost = &cost, from = from, least_ms = much_ms, held = much_mib)
   Promises.hold(&r, "its time and its memory are counted", is_right)
@@ -209,9 +209,13 @@ positional fn try_work(r: &Promises.Run) {
 positional fn try_children(r: &Promises.Run) {
   let cost = stack(Os.Cost)
   let from = Os.timer()
-  let code: u32? = unsafe {
-    Os.run_program_costed(path = address(own(&r)), arguments = "--parent\0", to = 0, started = null, cost = &cost)
-  }
+  let code: u32? = Os.run_program_costed(
+    path = address(own(&r)),
+    arguments = "--parent\0",
+    to = 0,
+    started = null,
+    cost = &cost,
+  )
   Promises.hold(&r, "a program that starts another gives its code", code == worked)
   // The peak of the two added up is above what `held` allows, and the time of the first alone below `least_ms`.
   let is_right = is_within(cost = &cost, from = from, least_ms = much_ms + little_ms, held = much_mib)
@@ -221,7 +225,7 @@ positional fn try_children(r: &Promises.Run) {
 // The [code] is `none` if the program did not start.
 struct Child { path: ptr arguments: [u8] process: u32 code: u32? done: u32 cost: Os.Cost }
 
-unsafe fn follow(given: ptr) -> u32 {
+fn follow(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Child], given, 1)[0]
   c.code = Os.run_program_costed(
     path = c.path,
@@ -237,20 +241,20 @@ unsafe fn follow(given: ptr) -> u32 {
 // Ends a program that would work on, as a caller does at its limit.
 positional fn try_ended(r: &Promises.Run) {
   let c = stack(Child)
-  unsafe { c.path = address(own(&r)) }
+  c.path = address(own(&r))
   let file = Promises.at(&r, "ready")
   c.arguments = r.program.room.joined(["--forever\0", file, "\0"])
   let from = Os.timer()
-  if unsafe { not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) } {
+  if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) {
     Promises.hold(&r, "a thread starts", false)
     return
   }
   // It ends by itself if it cannot say that it has done the work.
-  while unsafe { not Promises.has(&r, "ready", "ready") and atomic_add(u32, address(c.done), 0) == 0 } unbounded {
+  while not Promises.has(&r, "ready", "ready") and atomic_add(u32, address(c.done), 0) == 0 unbounded {
     Os.sleep_ms(milliseconds = 1)
   }
-  unsafe { Os.end_process(process = atomic_add(u32, address(c.process), 0)) }
-  while unsafe { atomic_add(u32, address(c.done), 0) == 0 } unbounded { Os.sleep_ms(milliseconds = 1) }
+  Os.end_process(process = atomic_add(u32, address(c.process), 0))
+  while atomic_add(u32, address(c.done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = 1) }
   Promises.hold(&r, "a program that was ended did not end by itself", c.code != none and c.code != 3)
   let is_right = is_within(cost = &c.cost, from = from, least_ms = ended_ms, held = much_mib)
   Promises.hold(&r, "it is costed all the same", is_right)
@@ -262,36 +266,36 @@ positional fn has_ended(c: &Child, milliseconds: u32) -> bool {
   // would end by itself meanwhile.
   let from = Os.timer()
   let most = Durations.milliseconds(milliseconds)
-  while unsafe { atomic_add(u32, address(c.done), 0) == 0 and Os.timer().since(from).is_shorter(most) } unbounded {
+  while atomic_add(u32, address(c.done), 0) == 0 and Os.timer().since(from).is_shorter(most) unbounded {
     Os.sleep_ms(milliseconds = 1)
   }
-  return unsafe { atomic_add(u32, address(c.done), 0) != 0 }
+  return atomic_add(u32, address(c.done), 0) != 0
 }
 
 // Programs that are ended sooner and later after they were asked for: before there is a process, while it is made, and
 // once it runs. Each would work far longer than anybody waits here.
 positional fn try_early(r: &Promises.Run) {
   let before = stack(Child)
-  unsafe { before.path = address(own(&r)) }
+  before.path = address(own(&r))
   before.arguments = r.program.room.joined(["--work\0", "1\0", "20000\0"])
-  unsafe { Os.end_started(started = address(before.process)) }
-  let _ = unsafe { follow(given = address(before)) }
+  Os.end_started(started = address(before.process))
+  let _ = follow(given = address(before))
   let has_none = before.code == none and before.cost.cpu_ns == none
   Promises.hold(&r, "one that is ended before it is asked for does not start", has_none)
   var ended: u32 = 0
   var unborn: u32 = 0
   for round in 0..early_rounds {
     let c = stack(Child)
-    unsafe { c.path = before.path }
+    c.path = before.path
     c.arguments = before.arguments
-    if unsafe { not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) } { break }
+    if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) { break }
     let from = Os.timer()
     while Os.timer().since(from).nanoseconds < u64(round) * early_step_ns unbounded { }
-    if unsafe { atomic_add(u32, address(c.process), 0) == 0 } { sat(unborn += 1) }
-    unsafe { Os.end_started(started = address(c.process)) }
+    if atomic_add(u32, address(c.process), 0) == 0 { sat(unborn += 1) }
+    Os.end_started(started = address(c.process))
     let has_come = has_ended(&c, 5000)
     // Its thread writes into this `Child`, so nothing goes on before that is over.
-    while not has_ended(&c, 1) unbounded { unsafe { Os.end_started(started = address(c.process)) } }
+    while not has_ended(&c, 1) unbounded { Os.end_started(started = address(c.process)) }
     // One that did not end is enough, and each more would take as long.
     if not has_come { break }
     sat(ended += 1)
@@ -312,10 +316,10 @@ const early_step_ns: u64 = 20000
 // Starts a program that outlives this one, and ends.
 positional fn leave(r: &Promises.Run, file: [u8]) -> u32 {
   let c = stack(Child)
-  unsafe { c.path = address(own(&r)) }
+  c.path = address(own(&r))
   c.arguments = r.program.room.joined(["--late\0", file, "\0"])
-  if unsafe { not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) } { return 9 }
-  while unsafe { atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 } unbounded {
+  if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) { return 9 }
+  while atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 unbounded {
     Os.sleep_ms(milliseconds = 1)
   }
   return left
@@ -325,9 +329,13 @@ positional fn try_left(r: &Promises.Run) {
   let cost = stack(Os.Cost)
   let file = Promises.at(&r, "late")
   let arguments = r.program.room.joined(["--leave\0", file, "\0"])
-  let code: u32? = unsafe {
-    Os.run_program_costed(path = address(own(&r)), arguments = arguments, to = 0, started = null, cost = &cost)
-  }
+  let code: u32? = Os.run_program_costed(
+    path = address(own(&r)),
+    arguments = arguments,
+    to = 0,
+    started = null,
+    cost = &cost,
+  )
   Promises.hold(&r, "a program that leaves another running gives its code", code == left)
   print(cost = &cost)
   // It writes its file 1.5 s after it started. A busy machine can take far longer.
@@ -343,9 +351,7 @@ positional fn try_absent(r: &Promises.Run) {
   cost.cpu_ns = 1
   cost.peak_bytes = 1
   let path = r.program.room.joined([Promises.at(&r, "no-such-program"), "\0"])
-  let code: u32? = unsafe {
-    Os.run_program_costed(path = address(path), arguments = "", to = 0, started = null, cost = &cost)
-  }
+  let code: u32? = Os.run_program_costed(path = address(path), arguments = "", to = 0, started = null, cost = &cost)
   Promises.hold(&r, "what did not start has no code", code == none)
   Promises.hold(&r, "and no cost, also none of an earlier one", cost.cpu_ns == none and cost.peak_bytes == none)
 }

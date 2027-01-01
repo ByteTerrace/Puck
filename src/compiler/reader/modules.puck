@@ -127,8 +127,6 @@ export flags Marks: u32 {
   beyond = 65536
   /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
   discrete = 131072
-  /// Calling it requires an unsafe scope, even when the body happens to do nothing.
-  unsafe_call = 262144
 }
 
 /// A function.
@@ -415,13 +413,14 @@ export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere
 /// A module.
 export struct Module {
   name: u32
+  is_raw: bool
   is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show,
   lacks_text: bool          /// and whether its source could not be read whole, so that parts of it may be missing.
   stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
   stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,
   is_interface: bool        /// or whether it is one itself,
-  is_platform: bool         /// and whether it describes the system.
+  is_platform: bool         /// and one for a system, so that only a raw module implements it.
   state: u32                /// The type of its state, or 0.
   is_state_exported: bool
   meanings: Lists.List(Meaning)  /// What each of its names stands for,
@@ -440,6 +439,7 @@ export struct Module {
   passes: Lists.List(Pass)
   shown: Lists.List(Snapped)  /// What the passes read of the state and the inputs.
   cells: Lists.List(u32)    /// The names of its cells.
+  stays: bool               /// Whether its bodies stay with it, so that no other module can have them.
   tests: Lists.List(Test)
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
@@ -466,6 +466,7 @@ export struct Shown {
   own: u32 = 0              /// and this is the same.
   module: &[Module] = []
   is_interface: bool = false
+  is_raw: bool = false
 }
 
 /// What a proof asks of a module: what its functions say to those who call them, and its constants. The numbers of

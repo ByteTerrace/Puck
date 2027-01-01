@@ -27,9 +27,9 @@ fn read(h: &Heaps.Heap, flag: bool) -> u8 {
 }
 
 // A source that keeps what it moves leaves the old view good.
-module Retained
+raw module Retained
 import Memory
-struct Pool { s: Memory.Source = unsafe { Memory.Source(take = null, resize = null, of = null, keeps = true) } }
+struct Pool { s: Memory.Source = Memory.Source(take = null, resize = null, of = null, keeps = true) }
 fn read(p: &Pool, v: &[u8]) -> u8 {
   let _ = resize([u8; length(v)], &p.s, v) else { return 0 }
   return v[0] else 0

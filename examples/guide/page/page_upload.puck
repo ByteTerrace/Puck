@@ -1,6 +1,6 @@
 /// Signs the visitor of a page in and puts what they typed into a container, as them. [page.js](page.js) runs it, with
 /// the names of the account in its first lines.
-module PageUpload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Os, PageSide, Pages, Pkce, Secrets, Services, Startup, Storage, Streams, Surroundings
+raw module PageUpload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Os, PageSide, Pages, Pkce, Secrets, Services, Startup, Storage, Streams, Surroundings
 import AzureBlobs
 import Credentials
 import Entra
@@ -15,8 +15,8 @@ entry(start: ptr) -> u32 {
   let base = &Jobs.open_base()[0] else { return 2 }
   let j = &Jobs.open(&base)[0] else { return 2 }
   let one = stack([u8; 65536])
-  let name = unsafe { base.room.copy(Os.argument(start = start, index = 0, to = &one) else "") }
-  let text = unsafe { base.room.copy(Os.argument(start = start, index = 1, to = &one) else "") }
+  let name = base.room.copy(Os.argument(start = start, index = 0, to = &one) else "")
+  let text = base.room.copy(Os.argument(start = start, index = 1, to = &one) else "")
   let who = stack(Credentials.Credential)
   let box = stack(Storage.Box)
   let thing = stack(Storage.Thing)

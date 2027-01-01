@@ -2,7 +2,7 @@
 /// identical pipelines shared across slots) and a host-visible buffer sized for one presentation slot per frame in
 /// flight. Preparation targets the inactive slot and activates on a frame boundary so pipelines and buffers never
 /// mutate during recording.
-module Drawing
+raw module Drawing
 import Device
 import FramePrograms
 import Integers
@@ -91,7 +91,7 @@ export struct Block {
   times: PassTimes.Block             // What the passes cost the card; owned by the frame thread.
 }
 
-positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
+positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
 
 // Image layout transitions.
 
@@ -113,7 +113,7 @@ fn scope_of(a: Access) -> Scope {
 }
 
 /// Records a synchronization2 image barrier transitioning [image] from [before] to [after].
-export unsafe fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
+export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
   let from = before.scope_of()
   let to = after.scope_of()
   let barrier = stack(Vk.ImageMemoryBarrier2(
@@ -162,35 +162,33 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
         stageFlags = stages(),
       )
     }
-    let info = unsafe { Vk.DescriptorSetLayoutCreateInfo(bindingCount = 2, pBindings = address(bindings)) }
-    if unsafe { not Device.created(d.vk.createDescriptorSetLayout(info, address(w.shows)), address(w.shows)) } {
-      return false
-    }
+    let info = Vk.DescriptorSetLayoutCreateInfo(bindingCount = 2, pBindings = address(bindings))
+    if not Device.created(d.vk.createDescriptorSetLayout(info, address(w.shows)), address(w.shows)) { return false }
   }
   if w.pool == 0 {
     let room = stack(Vk.DescriptorPoolSize(.storage_buffer, 4))
-    let info = unsafe { Vk.DescriptorPoolCreateInfo(maxSets = 2, poolSizeCount = 1, pPoolSizes = address(room)) }
-    if unsafe { not Device.created(d.vk.createDescriptorPool(info, address(w.pool)), address(w.pool)) } { return false }
+    let info = Vk.DescriptorPoolCreateInfo(maxSets = 2, poolSizeCount = 1, pPoolSizes = address(room))
+    if not Device.created(d.vk.createDescriptorPool(info, address(w.pool)), address(w.pool)) { return false }
     let both = stack([w.shows, w.shows])
-    let wanted = unsafe {
-      Vk.DescriptorSetAllocateInfo(descriptorPool = w.pool, descriptorSetCount = 2, pSetLayouts = address(both))
-    }
-    if unsafe { d.vk.allocateDescriptorSets(wanted, address(w.sets)) != .success } {
+    let wanted = Vk.DescriptorSetAllocateInfo(
+      descriptorPool = w.pool,
+      descriptorSetCount = 2,
+      pSetLayouts = address(both),
+    )
+    if d.vk.allocateDescriptorSets(wanted, address(w.sets)) != .success {
       d.vk.destroyDescriptorPool(w.pool)
       w.pool = 0
       return false
     }
   }
   let range = stack(Vk.PushConstantRange(stages(), 0, size(FramePrograms.Pushed)))
-  let info = unsafe {
-    Vk.PipelineLayoutCreateInfo(
-      setLayoutCount = 1,
-      pSetLayouts = address(w.shows),
-      pushConstantRangeCount = 1,
-      pPushConstantRanges = address(range),
-    )
-  }
-  return unsafe { Device.created(d.vk.createPipelineLayout(info, address(w.layout)), address(w.layout)) }
+  let info = Vk.PipelineLayoutCreateInfo(
+    setLayoutCount = 1,
+    pSetLayouts = address(w.shows),
+    pushConstantRangeCount = 1,
+    pPushConstantRanges = address(range),
+  )
+  return Device.created(d.vk.createPipelineLayout(info, address(w.layout)), address(w.layout))
 }
 
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
@@ -204,15 +202,7 @@ const most_storage = 128 * 1024 * 1024
 
 // Makes the buffer of a binding of set. Binding zero is written by the host at the address put at mapped, binding one
 // only by the card, and mapped is null.
-unsafe fn make_buffer(
-  d: &Device.Block,
-  set: u64,
-  binding: u32,
-  bytes: u64,
-  to: &Buffer,
-  mapped: ptr,
-  fixed: bool,
-) -> bool {
+fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, to: &Buffer, mapped: ptr, fixed: bool) -> bool {
   if bytes > most_storage { return false }
   let info = Vk.BufferCreateInfo(size = bytes, usage = .storage_buffer | .transfer_src)
   if not Device.created(d.vk.createBuffer(info, address(to.handle)), address(to.handle)) { return false }
@@ -258,11 +248,11 @@ fn free_buffer(d: &Device.Block, b: &Buffer) {
 fn free_buffers(d: &Device.Block, s: &Prepared) {
   free_buffer(d = &d, b = &s.shown)
   free_buffer(d = &d, b = &s.work)
-  unsafe { s.bytes = null }
+  s.bytes = null
 }
 
 // Makes the shader module of an object of the store, or puts 0 at out.
-unsafe fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
+fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   let length = stack([u64; 1])
   let code = host.object(digest = digest, length = address(length))
   if code == null { return false }
@@ -299,9 +289,7 @@ fn pipeline_for(
       else w.programs[1].uses.find(pass = &pass, how = how)
       else 0
   if made[0] == 0 {
-    if unsafe {
-      not make_pipeline(host = host, d = &d, pass = &pass, deep = deep, layout = w.layout, out = address(made))
-    } {
+    if not make_pipeline(host = host, d = &d, pass = &pass, deep = deep, layout = w.layout, out = address(made)) {
       return .refused
     }
     if d.statistics and spilled(host = host, d = &d, pipeline = made[0], pass = number) {
@@ -339,17 +327,10 @@ fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
     for j in i..FramePrograms.most_passes { if uses.of[j].handle == handle { uses.of[j].handle = 0 } }
   }
   uses = w.made
-  unsafe { Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines)) }
+  Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines))
 }
 
-unsafe fn make_pipeline(
-  host: Host,
-  d: &Device.Block,
-  pass: &FramePrograms.Pass,
-  deep: bool,
-  layout: u64,
-  out: ptr,
-) -> bool {
+fn make_pipeline(host: Host, d: &Device.Block, pass: &FramePrograms.Pass, deep: bool, layout: u64, out: ptr) -> bool {
   let modules = stack([u64; 2])
   var made = shader(host = host, d = &d, digest = address(pass.vertex), out = address(modules[0]))
   if made and pass.mode == FramePrograms.is_kernel {
@@ -373,7 +354,7 @@ fn traits(d: &Device.Block) -> Vk.PipelineCreateFlags {
 }
 
 positional fn stage_of(stage: Vk.ShaderStageFlags, code: u64) -> Vk.PipelineShaderStageCreateInfo {
-  return unsafe { Vk.PipelineShaderStageCreateInfo(stage = stage, module = code, pName = "main") }
+  return Vk.PipelineShaderStageCreateInfo(stage = stage, module = code, pName = "main")
 }
 
 // What the description of a graphics pipeline points to.
@@ -394,7 +375,7 @@ struct States {
 }
 
 // A graphics pipeline: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, 1 sample.
-unsafe fn make_drawing(
+fn make_drawing(
   d: &Device.Block,
   pass: &FramePrograms.Pass,
   deep: bool,
@@ -466,18 +447,16 @@ struct Statistics { count: u32 of: [Vk.PipelineExecutableStatisticKHR; most_stat
 // Returns true if any driver statistic for pipeline reports register spilling or scratch usage (FRM02), and logs each.
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32) -> bool {
   let a = stack(Statistics)
-  let _ = unsafe {
-    d.vk.getPipelineExecutablePropertiesKHR(Vk.PipelineInfoKHR(pipeline = pipeline), address(a.count), null)
-  }
+  let _ = d.vk.getPipelineExecutablePropertiesKHR(Vk.PipelineInfoKHR(pipeline = pipeline), address(a.count), null)
   let executables = min(a.count, 4)
   var bad = false
   for x in 0..executables {
     let which = Vk.PipelineExecutableInfoKHR(pipeline = pipeline, executableIndex = x)
     a.count = 0
-    let _ = unsafe { d.vk.getPipelineExecutableStatisticsKHR(which, address(a.count), null) }
+    let _ = d.vk.getPipelineExecutableStatisticsKHR(which, address(a.count), null)
     a.count = min(a.count, most_statistics)
     for i in 0..most_statistics { a.of[i] = Vk.PipelineExecutableStatisticKHR() }
-    let _ = unsafe { d.vk.getPipelineExecutableStatisticsKHR(which, address(a.count), address(a.of)) }
+    let _ = d.vk.getPipelineExecutableStatisticsKHR(which, address(a.count), address(a.of))
     for i in 0..min(a.count, most_statistics) {
       if refused_statistic(host = host, d = &d, s = &a.of[i], pass = pass) { bad = true }
     }
@@ -490,26 +469,26 @@ fn refused_statistic(host: Host, d: &Device.Block, s: &Vk.PipelineExecutableStat
   let floats = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.float64)
   let bools = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32)
   let value = s.value.u64 & (if bools then greatest(u32) else if floats then greatest(i64) else greatest(u64))
-  if unsafe { value == 0 or not spill_statistic(name = address(s.name)) } { return false }
+  if value == 0 or not spill_statistic(name = address(s.name)) { return false }
   let line = stack(Texts.Writer(to = stack([u8; line_room])))
   line.write("FRM02: pipeline ")
   line.write_number(pass)
   line.write(" on ")
   // A driver ends its names. The line says so where one has no end, and the statistic is refused all the same.
-  unsafe { line.write(Bytes.borrow_c_string(p = address(d.name)) else "(a name with no end)") }
+  line.write(Bytes.borrow_c_string(p = address(d.name)) else "(a name with no end)")
   line.write(" reports ")
-  unsafe { line.write(Bytes.borrow_c_string(p = address(s.name)) else "(a name with no end)") }
+  line.write(Bytes.borrow_c_string(p = address(s.name)) else "(a name with no end)")
   line.write(" = ")
   line.write_number(value)
   if floats { line.write(" (float64 bits)") }
   line.write(": it spills, which ACO has miscompiled; simplify the pass or split it")
-  unsafe { host.log(text = address(line.to), length = line.used) }
+  host.log(text = address(line.to), length = line.used)
   return true
 }
 
 // Matches spill statistics refused by spec/frame.md §2 (RADV SGPR/VGPR/Scratch, NVIDIA Stack Size; ignores Local Memory
 // Size).
-unsafe fn spill_statistic(name: ptr) -> bool {
+fn spill_statistic(name: ptr) -> bool {
   return Device.same(name, "Spilled SGPRs")
       or Device.same(name, "Spilled VGPRs")
       or Device.same(name, "Scratch size")
@@ -520,7 +499,7 @@ unsafe fn spill_statistic(name: ptr) -> bool {
 
 /// Prepares frame program bytes at [program] ([length] bytes) into inactive slot [which] (`0` or `1`) for a
 /// presentation block of [present] bytes and 32-byte [schema] digest. Leaves the slot empty and logs FRM10 on failure.
-export unsafe fn prepare(
+export fn prepare(
   host: Host,
   d: &Device.Block,
   w: &Block,
@@ -570,10 +549,10 @@ fn say_refused(host: Host, why: Outcome, words: u32) {
     line.write_number(room)
   }
   line.write("; the one before it is drawn on")
-  unsafe { host.log(text = address(line.to), length = line.used) }
+  host.log(text = address(line.to), length = line.used)
 }
 
-unsafe fn prepare_into(
+fn prepare_into(
   host: Host,
   d: &Device.Block,
   w: &Block,
@@ -634,7 +613,7 @@ unsafe fn prepare_into(
 /// Records frame program slot [which] into [v], clearing the color image and sampling [region] at world time [at]
 /// (1/65,536-tick units). Skips passes that read present fields until a matching tick slot is published, and says so if
 /// the slot has another schema (FRM09). Returns the world time that is shown, or `0` without a matching slot.
-export unsafe fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> u64 {
+export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> u64 {
   if v.commands == null { return 0 }
   let s = &w.programs[which & 1]
   if s.program == null { return 0 }
@@ -740,7 +719,7 @@ export unsafe fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, whic
 /// Puts a `FramePrograms.Told` for each kernel of the program [which] behind [at] in the buffer [to], which lies at
 /// [bytes], and has what it gave for the frame [frame] be copied behind that, if it is small enough
 /// ([FramePrograms.is_told]) and [has_run]. Returns how many bytes that are. [execute] has recorded that frame before.
-export unsafe fn tell_results(
+export fn tell_results(
   d: &Device.Block,
   w: &Block,
   commands: ptr,
@@ -785,7 +764,7 @@ export unsafe fn tell_results(
 struct Call { pushed: FramePrograms.Pushed base: u64 half: u64 fixed: u64 layout: u64 }
 
 // Binds the pipeline of a pass and pushes its constants.
-unsafe fn take_up(
+fn take_up(
   d: &Device.Block,
   commands: ptr,
   point: Vk.PipelineBindPoint,
@@ -819,16 +798,14 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, clear: &[float32; 4])
     loadOp = .clear,
     storeOp = .dont_care,
   ))
-  let info = unsafe {
-    Vk.RenderingInfo(
-      renderArea = area,
-      layerCount = 1,
-      colorAttachmentCount = 1,
-      pColorAttachments = address(color),
-      pDepthAttachment = if deep then address(depth) else null,
-    )
-  }
-  unsafe { d.vk.cmdBeginRendering(v.commands, info) }
+  let info = Vk.RenderingInfo(
+    renderArea = area,
+    layerCount = 1,
+    colorAttachmentCount = 1,
+    pColorAttachments = address(color),
+    pDepthAttachment = if deep then address(depth) else null,
+  )
+  d.vk.cmdBeginRendering(v.commands, info)
   let whole = Vk.Viewport(
     x = 0,
     y = 0,
@@ -837,12 +814,12 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, clear: &[float32; 4])
     minDepth = 0,
     maxDepth = 1,
   )
-  unsafe { d.vk.cmdSetViewport(v.commands, 0, whole) }
-  unsafe { d.vk.cmdSetScissor(v.commands, 0, area) }
+  d.vk.cmdSetViewport(v.commands, 0, whole)
+  d.vk.cmdSetScissor(v.commands, 0, area)
 }
 
 /// Resets [commands] and begins recording for one-time submission. Returns `false` on failure.
-export unsafe fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
+export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   return d.vk.resetCommandBuffer(commands, 0) == .success
       and d.vk.beginCommandBuffer(commands, Vk.CommandBufferBeginInfo(flags = .one_time_submit)) == .success
 }

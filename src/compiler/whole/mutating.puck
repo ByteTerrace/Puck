@@ -10,7 +10,7 @@
 /// a struct with a view in it, leaves a surviving mutant of its function not judged.
 ///
 /// The workers check mutants independently. Each needs at least one check of the program.
-module Mutating
+raw module Mutating
 import Arenas
 import Assembling
 import Checkouts
@@ -252,34 +252,32 @@ positional fn mutate_module(
     m.room.push(&to.cases, Case(mutation = one, how = if is_open then .undecided else .unreached))
   }
   if to.cases.count == 0 { return not m.room.short }
-  let d = unsafe {
-    stack(Desk(
-      sources = sources,
-      beside = beside,
-      path = from.path,
-      text = from.text,
-      unit = unit,
-      tree = address(tree),
-      steps = address(h.steps),
-      given_up = given_up,
-      cases = address(to.cases.used()),
-      count = to.cases.count,
-      next = 0,
-      by = address(m.system),
-      is_short = 0,
-    ))
-  }
+  let d = stack(Desk(
+    sources = sources,
+    beside = beside,
+    path = from.path,
+    text = from.text,
+    unit = unit,
+    tree = address(tree),
+    steps = address(h.steps),
+    given_up = given_up,
+    cases = address(to.cases.used()),
+    count = to.cases.count,
+    next = 0,
+    by = address(m.system),
+    is_short = 0,
+  ))
   let crew = Commands.deep_crew(&m)
   let many = clamp(u64(crew.cores), 1, most_hands)
   let tasks = tasks_for(&m.room, &d, many) else { return false }
-  unsafe { Crews.run(crew, address(mutate_some), tasks) }
+  Crews.run(crew, address(mutate_some), tasks)
   // What a hand said of its cases lies in what it kept.
   for k in 0..to.cases.count {
     let one = &to.cases.used()[k] else { break }
     if one.shown != "" { one.shown = m.room.copy(one.shown) }
   }
   for at in tasks {
-    let hand = unsafe { &view_from_pointer(&[Hand], ptr(at), 1)[0] }
+    let hand = &view_from_pointer(&[Hand], ptr(at), 1)[0]
     hand.kept.close()
     hand.work.close()
   }
@@ -296,8 +294,8 @@ positional fn tasks_for(room: &Supplies.Supply, d: &Desk, many: u64 in 1..=most_
   }
   for k in 0..many {
     let hand = &hands[k] else { return none }
-    unsafe { hand.desk = address(d) }
-    unsafe { tasks[k] = u64(address(hand)) }
+    hand.desk = address(d)
+    tasks[k] = u64(address(hand))
   }
   return tasks
 }
@@ -320,7 +318,7 @@ example {
   let tasks = tasks_for(&room, &d, 2) else { return false }
   if length(tasks) != 2 { return false }
   tasks[0] != tasks[1] and not room.short
-  all(for at in tasks { unsafe { view_from_pointer(&[Hand], ptr(at), 1)[0].desk == address(d) } })
+  all(for at in tasks { view_from_pointer(&[Hand], ptr(at), 1)[0].desk == address(d) })
 }
 
 // By node, whether a block of the module [unit] reaches that function.
@@ -376,7 +374,7 @@ positional fn reached(room: &Supplies.Supply, h: &Making.Making, unit: u32, from
 // ---- One mutant
 
 // Each worker claims one mutation at a time.
-unsafe fn mutate_some(given: ptr) -> u32 {
+fn mutate_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let d = &view_from_pointer(&[Desk], hand.desk, 1)[0]
   let by = &view_from_pointer(&[Pages.System], d.by, 1)[0]
@@ -441,7 +439,7 @@ positional fn tried(
   left: &Lists.List(Trying.Block),
 ) -> bool {
   let s = stack(Examining.Session)
-  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   if Examining.begin(&s, &h, crew, &told, host, &by, Examining.Tries(), stack([Examining.Way.plain])) {
     let _ = Examining.go(&s, &h, crew, &told, host, &by, .plain)
   }
@@ -497,7 +495,7 @@ positional fn checked(room: &Supplies.Supply, d: &Desk, by: &Pages.System, text:
   came.is_taken = length(told.units) != 0 and Sourcing.is_sound(&h.program, d.unit)
   came.fails = h.program.wrong != left.count
   came.given_up = left.count
-  unsafe { came.is_same = came.is_taken and is_same(&h.steps, &view_from_pointer(&[Pir.Module], d.steps, 1)[0]) }
+  came.is_same = came.is_taken and is_same(&h.steps, &view_from_pointer(&[Pir.Module], d.steps, 1)[0])
   if came.is_taken {
     if let own = item {
       if let words = blind_to(&room, &h, d.unit, own, left.used()) {
@@ -547,7 +545,7 @@ positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: 
   // A surviving mutant may be equivalent. Look for an input that distinguishes it.
   one.how = .undecided
   one.hidden = true
-  let tree = unsafe { &view_from_pointer(&[Grammar.Tree], d.tree, 1)[0] }
+  let tree = &view_from_pointer(&[Grammar.Tree], d.tree, 1)[0]
   let own = Swap(start = mutation.start, end = mutation.end, now = mutation.now)
   if tree.kind(mutation.item) == .Function {
     asks(&room, &d, &by, &tree, mutation.item, own, "", &one)

@@ -3,7 +3,8 @@
 /// the build cache for the next. So a command that is stuck or stops holds nobody up, and one that outlasts its client
 /// goes on.
 ///
-module McpCommands
+/// The module is raw because threads and other programs take addresses.
+raw module McpCommands
 import CommandLine
 import Consoles
 import Consoling
@@ -35,7 +36,7 @@ export struct Command {
   id: [u8] = ""                  // The [Consoles.id_bytes] of the operation that it is.
   words: [u8] = ""               // What to do, each word with a NUL behind it.
   log: u64 = 0                   // The file where all goes that it says.
-  box: ptr = unsafe { null }                // The [Letters.Box] that hears of its end.
+  box: ptr = null                // The [Letters.Box] that hears of its end.
   done: u32 = 0                  // 1 once it has ended,
   code: u32? = none              // with this, or with `none` if the system did not start it.
   tool: Mcp.Tool = .puckc
@@ -107,10 +108,10 @@ export positional fn begin(
   c.nth = t.count
   c.tool = tool
   c.began = Os.timer()
-  unsafe { c.box = address(box) }
-  let memory = unsafe { Os.reserve(bytes = word_bytes) }
-  if unsafe { memory == null } { return "the system gives no memory" }
-  let room = unsafe { stack(Texts.Writer(to = view_from_pointer(&[u8], memory, word_bytes))) }
+  c.box = address(box)
+  let memory = Os.reserve(bytes = word_bytes)
+  if memory == null { return "the system gives no memory" }
+  let room = stack(Texts.Writer(to = view_from_pointer(&[u8], memory, word_bytes)))
   c.id = kept(&room, id)
   c.program = kept(&room, m.room.joined([m.own_path(), "\0"]))
   c.log_path = kept(&room, m.room.joined([logs, "/command", m.room.decimal(c.nth), ".txt"]))
@@ -122,17 +123,15 @@ export positional fn begin(
     given = m.room.joined([given, CommandLine.opt_edits.name, "\0", path, "\0"])
   }
   c.words = kept(&room, given)
-  unsafe {
-    c.is_there = room.missed == 0
-        and (edits == "" or m.write(c.edits_path, edits, false))
-        and open_log(&m, &c)
-        and Os.thread(start = address(live), given = address(c), stack = 1 << 20)
-  }
+  c.is_there = room.missed == 0
+      and (edits == "" or m.write(c.edits_path, edits, false))
+      and open_log(&m, &c)
+      and Os.thread(start = address(live), given = address(c), stack = 1 << 20)
   if c.is_there { return "" }
   let is_long = room.missed != 0
   if c.log != 0 { Os.close(file = c.log) }
   if c.edits_path != "" { Shell.remove(c.edits_path) }
-  unsafe { Os.release(at = memory) }
+  Os.release(at = memory)
   c = Command()
   return if is_long then "the words are longer than 32 KiB; name a folder, or a file with a list"
       else "the system does not let this start a program or write its log"
@@ -140,7 +139,7 @@ export positional fn begin(
 
 // Opens the log of [c], if it is not open yet. Returns whether it is.
 positional fn open_log(m: &Shell.Shell, c: &Command) -> bool {
-  if c.log == 0 { unsafe { c.log = Os.open_append(path = address(m.room.joined([c.log_path, "\0"]))) } }
+  if c.log == 0 { c.log = Os.open_append(path = address(m.room.joined([c.log_path, "\0"]))) }
   return c.log != 0
 }
 
@@ -172,7 +171,7 @@ positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
   return to.to[from..to.used] else ""
 }
 
-unsafe fn live(given: ptr) -> u32 {
+fn live(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Command], given, 1)[0]
   let code: u32? = Os.run_program_told(
     path = address(c.program),
@@ -190,7 +189,7 @@ unsafe fn live(given: ptr) -> u32 {
 }
 
 /// Whether [c] is over.
-export positional fn is_over(c: &Command) -> bool { return unsafe { atomic_add(u32, address(c.done), 0) != 0 } }
+export positional fn is_over(c: &Command) -> bool { return atomic_add(u32, address(c.done), 0) != 0 }
 
 /// The command with the operation [id], or `none`.
 export positional fn find(t: &Table, id: [u8; Consoles.id_bytes]) -> u32 in 0..most_commands? {
@@ -202,7 +201,7 @@ export positional fn end(c: &Command) -> [u8] {
   if is_over(&c) { return "" }
   if c.stays { return "this command is not cut off, as it may be writing files, all or none: it ends by itself" }
   c.is_cut = true
-  unsafe { Os.end_started(started = address(c.process)) }
+  Os.end_started(started = address(c.process))
   return ""
 }
 
@@ -211,7 +210,7 @@ export positional fn forget(c: &Command) {
   Os.close(file = c.log)
   Shell.remove(c.log_path)
   if c.edits_path != "" { Shell.remove(c.edits_path) }
-  unsafe { Os.release(at = address(c.program)) }
+  Os.release(at = address(c.program))
   c = Command()
 }
 
@@ -223,9 +222,7 @@ export positional fn end_all(t: &Table, until: Timers.Reading) {
     let c = &t.all[k]
     if not c.is_there { continue }
     while not is_over(&c) and Os.timer().is_before(until) unbounded {
-      let _ = unsafe {
-        Os.wait_u32(at = address(c.done), expected = 0, timeout = Durations.milliseconds(100).nanoseconds)
-      }
+      let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = Durations.milliseconds(100).nanoseconds)
     }
     if is_over(&c) { forget(&c) }
   }

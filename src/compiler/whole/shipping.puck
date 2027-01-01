@@ -10,7 +10,7 @@
 /// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line
 /// says of each part of the compiler that the program has which modules its digest is of, and lines for why each is
 /// one.
-module Shipping
+raw module Shipping
 import CommandLines
 import Assembling
 import Checkouts

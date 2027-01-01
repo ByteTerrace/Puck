@@ -1,5 +1,5 @@
 // edits mend it
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 fn put(box: &Box, text: [u8]) { box.view = text }
 // says E011 placeholder

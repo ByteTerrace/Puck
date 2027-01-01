@@ -97,13 +97,8 @@ positional fn is_lent_state(c: &Writing.Writer, node: u32) -> bool {
 // Whether the call [node] is all that its line works out, or all that it asks.
 positional fn is_alone(c: &Writing.Writer, node: u32) -> bool {
   var line = c.s.tree.parent(node)
-  var at = node
-  // A memory scope adds no other use of the result. Stop at the first actual expression around the call.
-  while c.s.kind(line) == .Unsafe bound nowhere {
-    at = line
-    line = c.s.tree.parent(at)
-  }
   // `if let x = f()` asks what the call gives.
+  var at = node
   if c.s.kind(line) == .Let and c.s.kind(c.s.tree.parent(line)) == .If and at == last_of(&c, line) {
     at = line
     line = c.s.tree.parent(line)

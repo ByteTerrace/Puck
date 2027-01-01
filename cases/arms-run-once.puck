@@ -1,7 +1,7 @@
 // Of a choice, only the way that is taken runs. Where neither way has to wait, both are worked out and one is picked, and
 // whether a way has to wait was asked of its value alone: a view that a call gave stands like a name, so
 // `if flag then &a else &f(...)[0]` called `f` whatever `flag` was.
-module ArmsRunOnce
+raw module ArmsRunOnce
 
 struct Counter { calls: u32 }
 
@@ -9,7 +9,7 @@ struct Thing { v: u32 w: u32 }
 
 fn one_of(c: &Counter, thing: &Thing) -> &[Thing] where length(result) == 1 {
   c.calls = wrap(c.calls + 1)
-  return unsafe { view_from_pointer(&[Thing], address(thing), 1) }
+  return view_from_pointer(&[Thing], address(thing), 1)
 }
 
 fn view_of(c: &Counter, things: &[Thing]) -> &[Thing] {

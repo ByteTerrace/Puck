@@ -36,10 +36,6 @@ export positional fn compared(
   let is_order = op != .equal and op != .unequal
   let from = c.s.row(a.type)
   let to = c.s.row(b.type)
-  if from.is.form == .plain and from.is.kind == .ptr {
-    c.s.needs_unsafe(node, "Comparing addresses")
-    Writing.reaches_node(&c)
-  }
   if not is_order {
     let barred: u32? = if from.without_equality != none then from.without_equality else to.without_equality
     if let name = barred {

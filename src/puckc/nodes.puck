@@ -1,6 +1,7 @@
 /// The way of a channel to the console of a node (`spec/console.md` §2 and §3): finds the file in the store that says
-/// where it is, proves itself there, and hands in operations or asks what they came to.
-module Nodes
+/// where it is, proves itself there, and hands in operations or asks what they came to. The module is raw because
+/// sockets take addresses.
+raw module Nodes
 import HttpConnections
 import Consoles
 import ConsoleWires

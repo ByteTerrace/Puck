@@ -1,19 +1,19 @@
 /// Threads for examples ([Services.Threads]): the work is done where it is started, before that goes on. So nobody has
 /// to wait.
-module Threads
+raw module Threads
 import Services
 
 const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
-unsafe { foreign puck { fn body(given: ptr) -> u32 } }
+foreign puck { fn body(given: ptr) -> u32 }
 
 /// With a stack of 0 bytes there is no thread.
-export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
+export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   if stack == 0 { return 11 }
   let _ = body(at = work, given = given)
   return 0
 }
 
-export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool { return false }
+export fn wait(at: ptr, expected: u32, time: u64) -> bool { return false }
 
-export unsafe fn wake(at: ptr, count: u32) { }
+export fn wake(at: ptr, count: u32) { }

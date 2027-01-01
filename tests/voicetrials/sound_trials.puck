@@ -10,7 +10,7 @@
 ///
 /// Says what is spoken over a made-up network to another device, whose clock runs faster by the number that is given,
 /// and writes what that hears. `raw` leaves out what is done against noise. With 0 minutes the file goes over it once.
-module SoundTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+raw module SoundTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
 import Arenas
 import Cleaners
 import Echoes
@@ -48,9 +48,9 @@ positional fn told(text: [u8], count: i64) {
 }
 
 positional fn read(path: [u8; 1024], to: &[i16; most]) -> u32 {
-  let file = unsafe { Os.open_read(path = address(path)) }
+  let file = Os.open_read(path = address(path))
   if file == 0 { return 0 }
-  let bytes = unsafe { view_from_pointer(&[u8], address(to), size(to)) }
+  let bytes = view_from_pointer(&[u8], address(to), size(to))
   var count: u64 = 0
   while count < length(bytes) bound 1 << 24 else { return 0 } {
     let got = Os.read(file = file, to = &bytes[count..]) else 0
@@ -80,16 +80,14 @@ positional fn decibels(power: float32) -> i64 {
 entry(start: ptr) -> u32 {
   Native.begin()
   let kept = stack([[u8; 1024]; 4])
-  for i in 0..4 { let _ = unsafe { Os.argument(start = start, index = i + 1, to = &kept[i]) else "" } }
+  for i in 0..4 { let _ = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
   let numbers = stack([u32 in 0..=1000000; 5])
   for i in 0..5 {
     let word = stack([u8; 1024])
-    unsafe {
-      numbers[i] = u32(min(
-        Texts.parse_u64(text = Os.argument(start = start, index = i + 5, to = &word) else "") else 0,
-        1000000,
-      ))
-    }
+    numbers[i] = u32(min(
+      Texts.parse_u64(text = Os.argument(start = start, index = i + 5, to = &word) else "") else 0,
+      1000000,
+    ))
   }
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
@@ -175,9 +173,9 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
   told("blocks taken for a voice while only the loudspeaker spoke ", spoken_blocks)
   told("of ", i64(half / block))
   told("ns a block ", i64(min(time / (count / block + 1), 1000000000)))
-  let _ = unsafe { Os.remove(path = address(path)) }
-  let file = unsafe { Os.open_over(path = address(path)) }
-  let _ = unsafe { Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(count) * 2)) }
+  let _ = Os.remove(path = address(path))
+  let file = Os.open_over(path = address(path))
+  let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(count) * 2))
   Os.close(file = file)
   return 0
 }
@@ -287,11 +285,9 @@ positional fn talk(
   told("ms that it waits ", i64(v.wants / 48))
   told("ns to speak 10 ms ", i64(min(speaks / max(rounds, 1), 1 << 40)))
   told("ns to hear 10 ms ", i64(min(hears / max(rounds, 1), 1 << 40)))
-  let _ = unsafe { Os.remove(path = address(path)) }
-  let file = unsafe { Os.open_over(path = address(path)) }
-  let _ = unsafe {
-    Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(min(count, rounds * block)) * 2))
-  }
+  let _ = Os.remove(path = address(path))
+  let file = Os.open_over(path = address(path))
+  let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(min(count, rounds * block)) * 2))
   Os.close(file = file)
   return 0
 }

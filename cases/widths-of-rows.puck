@@ -1,7 +1,7 @@
 /// Loops that read numbers of one width and write another: every pair of 8, 16, 32 and 64 bits with a sign and without,
 /// from the start on, from the end on and one against the other, for the lengths around a block, with what stands
 /// beside the view and at both ends of memory. The model does one number at a time where no loop is.
-module WidthsOfRows
+raw module WidthsOfRows
 
 const most: u32 = 140
 const longest: u32 = 1025

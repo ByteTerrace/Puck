@@ -38,7 +38,7 @@
 ///
 /// Growth can fail for lack of memory or because a view cannot exceed 4,294,967,295 bytes ([Views.most]). Failure
 /// preserves the contents, though an index may already have grown or acquired a seed. Use these functions in nodes and
-/// the compiler. A memory source cannot be part of state, and a world's tick cannot grow a list by allocating.
+/// the compiler. A memory source cannot be part of state, and a world's tick cannot grow: that runs `raw` modules.
 module Growable
 import Arenas
 import Bits

@@ -6,7 +6,7 @@
 /// registers of 64 bytes for each. It begins at any of eight places, and the rows may be one another: the second row
 /// lies apart from the first, or begins up to 70 elements in front of it or behind it, so that a turn reads what
 /// another one wrote.
-module TurnsAtOnce
+raw module TurnsAtOnce
 
 const most: u32 = 200
 const reach: u32 = 70
@@ -306,10 +306,10 @@ fn tries(
   let two = stack([other[0], other[1], other[2], other[3]])
   let at: u32 = wrap(u32(i64(reach) + behind))
   // The second row has none of its own to write, so it may be given beside the first.
-  let a = unsafe { view_from_pointer([T], if is_apart then address(other) else address(quick) + at * size(T), n) }
-  let b = unsafe { view_from_pointer([T], if is_apart then address(other) else address(slow) + at * size(T), n) }
-  let to = unsafe { view_from_pointer(&[T], address(quick) + reach * size(T), n) }
-  let own = unsafe { view_from_pointer(&[T], address(slow) + reach * size(T), n) }
+  let a = view_from_pointer([T], if is_apart then address(other) else address(quick) + at * size(T), n)
+  let b = view_from_pointer([T], if is_apart then address(other) else address(slow) + at * size(T), n)
+  let to = view_from_pointer(&[T], address(quick) + reach * size(T), n)
+  let own = view_from_pointer(&[T], address(slow) + reach * size(T), n)
   quickly(how = how, to = to, a = a, held = &one, x = x, from = from)
   slowly(how = how, to = own, a = b, held = &two, x = x, from = from, i = if how == 20 then 0 else from)
   return quick == slow and one == two

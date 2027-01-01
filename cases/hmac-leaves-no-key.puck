@@ -2,7 +2,7 @@
 /// and not the first digest. This looks below its own frame at what a call left there, as `keep-stores.puck` does. Only
 /// machine code has such a place: the interpreter ends a buffer with its call, and a page of the web has no processor
 /// to ask.
-module HmacLeavesNoKey
+raw module HmacLeavesNoKey
 import Cpu
 import Hmac
 import Sha256
@@ -24,7 +24,7 @@ const outer_pad: u64 = 0x5C5C5C5C5C5C5C5C
 const turned_digest: u64 = 0xE085A98FE994783B
 
 // How many places below [at] hold the opposite of [other], at any byte.
-positional unsafe fn seen(at: ptr, other: u64) -> u32 {
+positional fn seen(at: ptr, other: u64) -> u32 {
   var all: u32 = 0
   for i in 8..=looked { if ~load(u64, at - i) == other { wrap(all += 1) } }
   return all
@@ -34,9 +34,9 @@ positional unsafe fn seen(at: ptr, other: u64) -> u32 {
 // Each of the functions that is `discrete` has a frame of its own, below that of who calls it, where the next call
 // finds what it left.
 discrete fn painted() {
-  let all = unsafe { stack(looked) }
-  for i in 0..looked / 8 { unsafe { store(u64, all + 8 * i, 0x5555555555555555) } }
-  unsafe { keep_stores(all) }
+  let all = stack(looked)
+  for i in 0..looked / 8 { store(u64, all + 8 * i, 0x5555555555555555) }
+  keep_stores(all)
 }
 
 // What a MAC writes down of a key on the way to its first digest, without the zeros over it at the end: the key as a
@@ -53,9 +53,9 @@ discrete fn left(erases: bool) {
     for i in 0..28 { text[64 + i] = data[i] }
   }
   Sha256.hash_software(data = text, out = first)
-  unsafe { keep_stores(address(block)) }
-  unsafe { keep_stores(address(text)) }
-  unsafe { keep_stores(address(first)) }
+  keep_stores(address(block))
+  keep_stores(address(text))
+  keep_stores(address(first))
 }
 
 // A MAC under the first [count] bytes of the key: by the one call, in steps, and in steps that end with
@@ -81,43 +81,43 @@ discrete fn made(count: u64 in 0..=128, way: u32 in 0..3) -> u8 {
 const word: u64 = 0x0FEDCBA987654321
 
 // Reads the word at [at]. A call of it is a call, so that the word has to be written for it.
-discrete unsafe fn told(at: ptr) -> u64 {
+discrete fn told(at: ptr) -> u64 {
   return load(u64, at)
 }
 
 // Writes [value] into a buffer of its own that a call reads, so that the store is made without `keep_stores`.
 discrete fn marked(value: u64) -> u64 {
-  let own = unsafe { stack(16) }
-  unsafe { store(u64, own, value) }
-  return unsafe { told(at = own) }
+  let own = stack(16)
+  store(u64, own, value)
+  return told(at = own)
 }
 
 // How many places below [at] hold the word of the key, that word under a pad, or the beginning of the first digest.
-positional unsafe fn seen_of_key(at: ptr) -> u32 {
+positional fn seen_of_key(at: ptr) -> u32 {
   let of_key = sat(seen(at, turned) + seen(at, turned ^ inner_pad))
   return sat(sat(of_key + seen(at, turned ^ outer_pad)) + seen(at, turned_digest))
 }
 
 fn nothing_left() -> bool {
   if not Cpu.is_there() { return true }
-  let here = unsafe { stack(16) }
+  let here = stack(16)
   // Under `check --scribble` the memory below the stack is written over behind each instruction, so nothing that a
   // call left there can be looked at, and this case has nothing to say: a word that a call wrote is gone at once.
   let _ = marked(value = ~word)
-  if unsafe { seen(here, word) == 0 } { return true }
+  if seen(here, word) == 0 { return true }
   let _ = marked(value = 0)
   painted()
-  let before = unsafe { seen_of_key(here) }
+  let before = seen_of_key(here)
   // Where nobody erases, the word of the key is there four times, four times under the pad, and the digest once.
   left(erases = false)
-  let is_shown = unsafe { seen(here, turned) >= 4 and seen(here, turned ^ inner_pad) >= 4 and seen(here, turned_digest) >= 1 }
+  let is_shown = seen(here, turned) >= 4 and seen(here, turned ^ inner_pad) >= 4 and seen(here, turned_digest) >= 1
   left(erases = true)
-  let erased = unsafe { seen_of_key(here) }
+  let erased = seen_of_key(here)
   var after: u32 = 0
   for count in stack([0u64, 8, 32, 56, 64, 72, 128]) {
     for way in 0..3 {
       let _ = made(count = min(count, 128), way = way)
-      unsafe { after = sat(after + seen_of_key(here)) }
+      after = sat(after + seen_of_key(here))
     }
   }
   return before == 0 and is_shown and erased == 0 and after == 0

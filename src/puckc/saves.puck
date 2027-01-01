@@ -1,6 +1,6 @@
 /// Reads what a store has of a world, also while its host runs: the entry of the index, the checkpoint and the state
 /// (`spec/release.md` §4). Nothing here writes or takes a lock.
-module Saves
+raw module Saves
 import Holdings
 import Identities
 import Installs
@@ -53,7 +53,7 @@ export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], t
   for file in files.used() {
     let bytes = m.read(file.text) else { continue }
     if length(bytes) != each or not is_whole(&m, bytes) { continue }
-    let one = unsafe { &Installs.World(address(bytes)) }
+    let one = &Installs.World(address(bytes))
     if not is_meant(&m, &one, family, id) or (is_there and one.number <= to.number) { continue }
     to = one
     is_there = true
@@ -64,7 +64,7 @@ export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], t
   let all = round[16..sat(length(round) - 32)] else { return is_there }
   for k in 0..length(all) / each {
     let bytes = all[k * each..k * each + each] else { break }
-    let one = unsafe { &Installs.World(address(bytes)) }
+    let one = &Installs.World(address(bytes))
     if not is_meant(&m, &one, family, id) or (is_there and one.number <= to.number) { continue }
     to = one
     is_there = not Views.is_zero(of = one.newer)
@@ -84,7 +84,7 @@ positional fn take(m: &Shell.Shell, root: [u8], digest: [u8], to: &Identities.Ch
   if Views.is_zero(of = digest) { return false }
   let bytes = bytes_of(&m, root, digest) else { return false }
   if length(bytes) != size(Identities.Checkpoint) or bytes[0..18] != "puck.checkpoint.v5" { return false }
-  unsafe { to = &Identities.Checkpoint(address(bytes)) }
+  to = &Identities.Checkpoint(address(bytes))
   return true
 }
 

@@ -132,7 +132,7 @@ export struct Sheet {
   name: [u8]
   implements: [u8]     /// The interface that it implements, if it does.
   binding: [u8]        /// The digest by which others import it.
-  needs_node: bool     /// An entry has effect node.
+  raw: bool            /// Whether it works with raw memory.
   uses: [[u8]]         /// The modules that it imports.
   state: [u8]          /// The descriptor of its state.
   image: [u8]

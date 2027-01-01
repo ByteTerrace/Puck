@@ -9,7 +9,7 @@
 /// The formats are those of the System V gABI (ELF-64), the AMD64 psABI 1.0 (§3.7 for the registers of DWARF, §4.4 for
 /// the relocation), ELF and DWARF for the Arm 64-bit Architecture, DWARF 5 §6.4, and LSB Core 5.0 §10.6 and §10.7 for
 /// call frames and versions of symbols.
-module Elffile
+raw module Elffile
 import Binaries
 import Chips
 import Frametables
@@ -246,7 +246,7 @@ positional fn next_page(f: &File, part: Name) {
 }
 
 // Moves the tape on by the [bytes] of a record and returns where it belongs.
-positional unsafe fn place(f: &File, bytes: u32 in 0..=64) -> ptr {
+positional fn place(f: &File, bytes: u32 in 0..=64) -> ptr {
   let at = f.tape.used
   f.tape.skip(bytes)
   let room = &f.tape.to[at..at + bytes] else { return address(&f.nowhere) }
@@ -275,21 +275,17 @@ positional fn put_needs(f: &File, image: &Binaries.Image) -> u32 {
     let past = size(Need) + size(Version) * left
     let last = f.tape.used + past == f.end_of(.needs)
     let file = f.library_at[library] else 0
-    unsafe {
-      Need(f.place(size(Need))) = Need(count = clamp(left), file = file, next = if last then 0 else clamp(past))
-    }
+    Need(f.place(size(Need))) = Need(count = clamp(left), file = file, next = if last then 0 else clamp(past))
     for q in p..length(pairs) {
       let one = pairs[q]
       if one.library != library { continue }
       sat(left -= 1)
-      unsafe {
-        Version(f.place(size(Version))) = Version(
-          hash = hash_of(image.text(one.version)),
-          number = clamp(q + 2),
-          name = one.text,
-          next = if left == 0 then 0 else size(Version),
-        )
-      }
+      Version(f.place(size(Version))) = Version(
+        hash = hash_of(image.text(one.version)),
+        number = clamp(q + 2),
+        name = one.text,
+        next = if left == 0 then 0 else size(Version),
+      )
     }
   }
   return libraries
@@ -350,7 +346,7 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   f.next(.imports)
   t.skip(size(Symbol))
   // STB_GLOBAL and STT_FUNC.
-  for name in f.symbol_at { unsafe { Symbol(f.place(size(Symbol))) = Symbol(name = name, kind = 0x12) } }
+  for name in f.symbol_at { Symbol(f.place(size(Symbol))) = Symbol(name = name, kind = 0x12) }
 
   // The strings that the loader reads: a zero byte, the libraries, the functions, then the versions.
   f.next(.strings)
@@ -381,7 +377,7 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   for k in 0..length(places) {
     places[k] = f.at(.slots) + 8 * k
     let kind = ((k + 1) << 32) | Binaries.machine(f.chip).slot
-    unsafe { Relocation(f.place(size(Relocation))) = Relocation(place = places[k], kind = kind) }
+    Relocation(f.place(size(Relocation))) = Relocation(place = places[k], kind = kind)
   }
 
   // Call frames. Before the rows of their table stand its version and, in codes of DWARF, how it is written: the place
@@ -441,9 +437,7 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   for one in functions {
     // STB_LOCAL and STT_FUNC.
     let at = f.at(.code) + one.begin
-    unsafe {
-      Symbol(f.place(size(Symbol))) = Symbol(name = one.name, kind = 0x02, section = code, value = at, size = one.size)
-    }
+    Symbol(f.place(size(Symbol))) = Symbol(name = one.name, kind = 0x02, section = code, value = at, size = one.size)
   }
   f.next(.names)
   t.put(image.names)
@@ -460,23 +454,21 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
     let part = f.parts[i]
     let form = forms[i]
     if part.size == 0 { continue }
-    unsafe {
-      Section(f.place(size(Section))) = Section(
-        title = part.title,
-        kind = form.kind,
-        traits = form.traits,
-        address = if form.traits == .none then 0 else part.at,
-        offset = part.at,
-        size = part.size,
-        link = f.number(form.link),
-        information = if form.kind == .dynamic_symbols then 1
-            else if form.kind == .needs then needed
-            else if form.kind == .symbols then clamp(length(functions) + 1)
-            else 0,
-        align = form.align,
-        entry = form.entry,
-      )
-    }
+    Section(f.place(size(Section))) = Section(
+      title = part.title,
+      kind = form.kind,
+      traits = form.traits,
+      address = if form.traits == .none then 0 else part.at,
+      offset = part.at,
+      size = part.size,
+      link = f.number(form.link),
+      information = if form.kind == .dynamic_symbols then 1
+          else if form.kind == .needs then needed
+          else if form.kind == .symbols then clamp(length(functions) + 1)
+          else 0,
+      align = form.align,
+      entry = form.entry,
+    )
   }
 }
 
@@ -486,23 +478,21 @@ positional fn load_of(f: &File, kind: Load, access: Access, part: Name, align: u
 }
 
 positional fn load(f: &File, kind: Load, access: Access, at: u64, size: u64, memory: u64, align: u64) {
-  unsafe { Segment(f.place(size(Segment))) = Segment(kind, access, at, at, at, size, memory, align) }
+  Segment(f.place(size(Segment))) = Segment(kind, access, at, at, at, size, memory, align)
 }
 
 positional fn put_headers(f: &File, entry: u32) {
   f.tape.used = 0
   let titles = f.number(.titles)
-  unsafe {
-    Header(f.place(size(Header))) = Header(
-      machine = Binaries.machine(f.chip).elf,
-      entry = f.at(.code) + entry,
-      segments = size(Header),
-      sections = f.sections,
-      segment_count = segments,
-      section_count = titles + 1,
-      titles = titles,
-    )
-  }
+  Header(f.place(size(Header))) = Header(
+    machine = Binaries.machine(f.chip).elf,
+    entry = f.at(.code) + entry,
+    segments = size(Header),
+    sections = f.sections,
+    segment_count = segments,
+    section_count = titles + 1,
+    titles = titles,
+  )
   // The loader wants the headers and the interpreter first, and the rest in the order of the addresses.
   let rows = size(Segment) * segments
   let read = f.end_of(.constants)

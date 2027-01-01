@@ -2,11 +2,11 @@
 // to the interface that it implements, also where one alone implements it and `takes` names that one.
 // puckc link --platform windows --out-file out/own/program fails "`I.one` has no code: no module of this program is called `I`"
 // puckc link --platform linux --out-file out/own/program fails "help: Call a module that is declared without `implements I`."
-module Main takes A
+raw module Main takes A
 import I
 entry(start: ptr) -> u32 { return I.one() }
 
-module A implements I
+raw module A implements I
 export fn one() -> u32 { return 0 }
 
 interface I { fn one() -> u32 }

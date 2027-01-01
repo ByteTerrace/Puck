@@ -1,5 +1,5 @@
 // edits mend it
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 // says T031 placeholder
-export unsafe fn f(p: ptr) -> u64 { return length(Box(p).view) }
+export fn f(p: ptr) -> u64 { return length(Box(p).view) }

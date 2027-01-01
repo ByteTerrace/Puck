@@ -76,12 +76,15 @@ positional fn of_type(types: &Types.Table, type: u32) -> Pir.Effect {
   return made
 }
 
-// Only a node can observe the number of an address or choose an address by number.
-positional fn converts_address(types: &Types.Table, b: &Core.Body, step: Core.Step) -> bool {
+// Whether the step [step] makes an address of a number, which only a node may.
+positional fn makes_address(types: &Types.Table, b: &Core.Body, step: Core.Step) -> bool {
   if step.op != .raw and step.op != .wrap and step.op != .saturate { return false }
+  let to = types.row(step.type)
+  if to.is.form != .plain or to.is.kind != .ptr { return false }
   let v = b.read(step, 0)
   if v == nowhere { return false }
-  return is_bare(&types, step.type) != is_bare(&types, (b.values[v] else Core.Value()).type)
+  let from = types.row((b.values[v] else Core.Value()).type)
+  return from.is.form != .plain or from.is.kind != .ptr
 }
 
 // Whether a parameter or the result of the function [at] of [m] is a bare address.
@@ -100,11 +103,11 @@ positional fn is_bare(types: &Types.Table, type: u32) -> bool {
 positional fn of_step(step: Core.Step, in_table: bool) -> Pir.Effect {
   return match step.op {
     load, element, member, whole, holding, holder { if in_table then .pure else .sim }
-    stack, stack_many, store, copy, begin, fill, move_elements, is_same, pack, state, input, fault, offset, place_at,
-        read, write {
+    stack, stack_many, store, copy, begin, fill, move_elements, is_same, pack, cell, state, input, fault, offset,
+        place_at, read, write {
       .sim
     }
-    cell, alloc, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
+    alloc, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
     address { if step.number != 0 then .node else .sim }
     shade, sample, discard { .gpu }
     else { .pure }
@@ -230,7 +233,7 @@ positional fn walk_one(
       for n in 0..step.count { in_table[sat(step.value + n)] = true else { break } }
     }
     effect = joined(effect, of_step(step, is_there))
-    if converts_address(&types, &body, step) { effect = .node }
+    if makes_address(&types, &body, step) { effect = .node }
     if step.op == .shade or step.op == .sample or step.op == .discard { is_shaded = true }
     if step.op == .loop and step.node != 0 and tree.kind(step.node) == .While and is_unbounded(&tree, step.node) {
       is_endless = true
@@ -599,7 +602,7 @@ positional fn beyond_interface(
       // It is told at the header of the module, by its name, since the interface is what says the limit.
       // An interface can stand in the file in front of that header.
       let first = tree.node(tree.child(0, .Module)).first
-      let name = tree.tokens.token(sat(first + 1))
+      let name = tree.tokens.token(sat(first + (if tree.tokens.text(first) == "raw" then 2 else 1)))
       let say = "Function `{a}` {b}, which its interface does not allow"
       book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
       break

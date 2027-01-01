@@ -1,6 +1,0 @@
-module Entries
-fn one() -> u32 { return 1 }
-fn number() -> u64 {
-  // says N008
-  return u64(function_entry(one))
-}

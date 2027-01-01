@@ -1,9 +1,0 @@
-// edits mend it
-module Contracts
-
-fn read(x: u32) -> u32 {
-  let a = stack([x])
-  let p = unsafe { address(a) }
-  // says E012 fix
-  return load(u32, p)
-}

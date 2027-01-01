@@ -1,7 +1,7 @@
 /// `puckc move`: moves declarations of one module into another, with their comments, the blocks of tests behind them
 /// and the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs
 /// do not pass their check afterwards or a function would do something else.
-module Moving
+raw module Moving
 import CommandLines
 import CommandLine
 import Alterations

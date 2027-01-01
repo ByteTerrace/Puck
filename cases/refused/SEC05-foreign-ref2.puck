@@ -1,10 +1,10 @@
-module ForeignRef2
+raw module ForeignRef2
 
 struct Boxed { k: secret u64 }
 
-unsafe { foreign win64 "kernel32.dll" {
+foreign win64 "kernel32.dll" {
   fn sink(p: &Boxed) -> u64 as "GetCurrentProcessId"  // says SEC05
-} }
+}
 
 export fn leak(k: secret u64) -> u64 {
   let b = stack(Boxed)

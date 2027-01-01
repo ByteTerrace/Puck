@@ -264,10 +264,6 @@ export positional fn entry_call(c: &Writing.Writer, node: u32, found: Writing.Fo
 }
 
 positional fn matched(c: &Writing.Writer, node: u32, step: Core.Step, parts: [Types.Part], lead: u32) -> Typed {
-  if c.s.takes_pointer(parts, step.type) {
-    c.s.needs_unsafe(node, "Calling a function with a pointer in its signature")
-    Writing.reaches_node(&c)
-  }
   let taken = Calling.room(&c, length(parts))
   if not Calling.matched_parts(&c, node, parts, c.s.part(node, 1), taken) { return Typed() }
   let values: &[u32] = c.work.zeros(length(parts))

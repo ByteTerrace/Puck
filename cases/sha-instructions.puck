@@ -1,4 +1,4 @@
-module Extension
+raw module Extension
 const base: u32 = 0
 example {
   let words = u32x4(base)

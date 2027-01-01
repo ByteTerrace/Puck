@@ -1,6 +1,6 @@
 /// A stand-in for Blob Storage and for a key vault. It lets a request in by a token or by a signature in the address,
 /// which is worked out here a second time from what came over the wire.
-module BlobStand
+raw module BlobStand
 import EntraStand
 import Http
 import Durations

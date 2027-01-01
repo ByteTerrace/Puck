@@ -12,7 +12,7 @@
 /// call only async-signal-safe functions until such time as it calls execve"
 /// ([fork](https://man7.org/linux/man-pages/man2/fork.2.html)). So all memory is made before, and what follows only
 /// calls the system.
-module Processes
+raw module Processes
 import Durations
 import Services
 import Startup
@@ -20,38 +20,36 @@ import Texts
 import Time
 import Views
 
-unsafe {
-  foreign sysv "libc.so.6" {
-    fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
-    fn c_malloc(bytes: u64) -> ptr as "malloc" version "GLIBC_2.2.5"
-    fn c_free(at: ptr) as "free" version "GLIBC_2.2.5"
-    fn c_pipe2(ends: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
-    fn c_fork() -> i32 as "fork" version "GLIBC_2.2.5"
-    fn c_execv(path: ptr, words: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
-    fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
-    fn c_waitpid(process: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
-    fn c_kill(process: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
-    fn c_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
-    fn c_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
-    fn c_getcwd(to: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
-    fn c_chdir(path: ptr) -> i32 as "chdir" version "GLIBC_2.2.5"
-    fn c_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
-    fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
-    fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
-    fn c_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
-    fn c_poll(all: ptr, count: u64, milliseconds: i32) -> i32 as "poll" version "GLIBC_2.2.5"
-    fn c_setsid() -> i32 as "setsid" version "GLIBC_2.2.5"
-    fn c_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
-    fn c_getppid() -> i32 as "getppid" version "GLIBC_2.2.5"
-    fn c_prctl(option: i32, ...) -> i32 as "prctl" version "GLIBC_2.2.5"
-    fn c_sigaction(signal: i32, new: ptr, was: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
-    fn c_sigmask(how: i32, new: ptr, was: ptr) -> i32 as "pthread_sigmask" version "GLIBC_2.32"
-    fn c_sigpending(to: ptr) -> i32 as "sigpending" version "GLIBC_2.2.5"
-    fn c_sigtimedwait(set: ptr, told: ptr, time: ptr) -> i32 as "sigtimedwait" version "GLIBC_2.2.5"
-    fn c_signalfd(fd: i32, set: ptr, flags: i32) -> i32 as "signalfd" version "GLIBC_2.7"
-    fn c_getdents(fd: i32, to: ptr, count: u64) -> i64 as "getdents64" version "GLIBC_2.30"
-    fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
-  }
+foreign sysv "libc.so.6" {
+  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn c_malloc(bytes: u64) -> ptr as "malloc" version "GLIBC_2.2.5"
+  fn c_free(at: ptr) as "free" version "GLIBC_2.2.5"
+  fn c_pipe2(ends: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+  fn c_fork() -> i32 as "fork" version "GLIBC_2.2.5"
+  fn c_execv(path: ptr, words: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
+  fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+  fn c_waitpid(process: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+  fn c_kill(process: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
+  fn c_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
+  fn c_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+  fn c_getcwd(to: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+  fn c_chdir(path: ptr) -> i32 as "chdir" version "GLIBC_2.2.5"
+  fn c_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+  fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+  fn c_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
+  fn c_poll(all: ptr, count: u64, milliseconds: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+  fn c_setsid() -> i32 as "setsid" version "GLIBC_2.2.5"
+  fn c_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
+  fn c_getppid() -> i32 as "getppid" version "GLIBC_2.2.5"
+  fn c_prctl(option: i32, ...) -> i32 as "prctl" version "GLIBC_2.2.5"
+  fn c_sigaction(signal: i32, new: ptr, was: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+  fn c_sigmask(how: i32, new: ptr, was: ptr) -> i32 as "pthread_sigmask" version "GLIBC_2.32"
+  fn c_sigpending(to: ptr) -> i32 as "sigpending" version "GLIBC_2.2.5"
+  fn c_sigtimedwait(set: ptr, told: ptr, time: ptr) -> i32 as "sigtimedwait" version "GLIBC_2.2.5"
+  fn c_signalfd(fd: i32, set: ptr, flags: i32) -> i32 as "signalfd" version "GLIBC_2.7"
+  fn c_getdents(fd: i32, to: ptr, count: u64) -> i64 as "getdents64" version "GLIBC_2.30"
+  fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
 }
 
 const holds: Services.Processes = Services.Processes(
@@ -134,7 +132,7 @@ const of_child: i32 = 17       // SIGCHLD
 const ends_with_exec: i32 = 0x80000      // O_CLOEXEC, and the same for a pipe and a signalfd.
 
 fn said() -> u32 {
-  let code = unsafe { u32(load(i32, c_errno()) & int_max) }
+  let code = u32(load(i32, c_errno()) & int_max)
   return if code == 0 then eio else code
 }
 
@@ -144,7 +142,7 @@ fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 
 fn number_of(descriptor: i32) -> u64 { return u64(max(descriptor, 0)) + 1 }
 
-fn drop(descriptor: i32) { if descriptor >= 0 { let _ = unsafe { c_close(fd = descriptor) } } }
+fn drop(descriptor: i32) { if descriptor >= 0 { let _ = c_close(fd = descriptor) } }
 
 // Makes a pipe whose ends no program gets by itself and which lie behind the first three descriptors, since those are
 // what a program is given.
@@ -152,10 +150,10 @@ fn pipe_to(ends: &[i32; 2]) -> u32 {
   ends[0] = nothing
   ends[1] = nothing
   let made = stack([nothing, nothing])
-  if unsafe { c_pipe2(ends = address(made), flags = ends_with_exec) != 0 } { return said() }
+  if c_pipe2(ends = address(made), flags = ends_with_exec) != 0 { return said() }
   var code: u32 = 0
   for i in 0..2 {
-    unsafe { ends[i] = if made[i] > stderr_fileno then made[i] else c_fcntl(made[i], f_dupfd_cloexec, behind_standard) }
+    ends[i] = if made[i] > stderr_fileno then made[i] else c_fcntl(made[i], f_dupfd_cloexec, behind_standard)
     if ends[i] < 0 { code = said() }
     if made[i] <= stderr_fileno { drop(descriptor = made[i]) }
   }
@@ -171,10 +169,7 @@ fn drop_both(ends: &[i32; 2]) {
 // ---- What a program is started with
 
 // All of it lies behind the address [at], which [c_free] takes.
-struct Words {
-  code: u32 = 0 at: ptr = unsafe { null } path: ptr = unsafe { null } words: ptr = unsafe { null }
-  folder: ptr = unsafe { null }
-}
+struct Words { code: u32 = 0 at: ptr = null path: ptr = null words: ptr = null folder: ptr = null }
 
 const longest: u32 = 4096      // PATH_MAX
 
@@ -193,39 +188,37 @@ fn laid_out(what: &Services.Launch) -> Words {
   }
   // Linux takes no more anywhere near that.
   if bytes > bytes_most or count > words_most { return Words(code = e2big) }
-  let at = unsafe { c_malloc(bytes = pointer_bytes * (count + 2) + bytes) }
-  if unsafe { at == null } { return Words(code = no_memory) }
-  let words = unsafe { view_from_pointer(&[ptr], at, count + 2) }
-  let all = unsafe { view_from_pointer(&[u8], at + pointer_bytes * (count + 2), bytes) }
+  let at = c_malloc(bytes = pointer_bytes * (count + 2) + bytes)
+  if at == null { return Words(code = no_memory) }
+  let words = view_from_pointer(&[ptr], at, count + 2)
+  let all = view_from_pointer(&[u8], at + pointer_bytes * (count + 2), bytes)
   var from: u64 = 0
   // The path is meant from where this process stands, and not from [Services.Launch.folder].
   if what.folder != "" and (what.path[0] else '/') != '/' {
-    if unsafe { c_getcwd(to = address(all), size = longest) == null } {
+    if c_getcwd(to = address(all), size = longest) == null {
       let code = said()
-      unsafe { c_free(at = at) }
+      c_free(at = at)
       return Words(code = if code == erange then too_long else code)
     }
     from = first_position(for c in all where c == '\0') else 0
-    all[from] = '/' else { return unsafe { Words(code = too_long, at = at) } }
+    all[from] = '/' else { return Words(code = too_long, at = at) }
     sat(from += 1)
   }
   let folder = put(all = &all, from = from, text = what.path)
   var end = put(all = &all, from = folder, text = what.folder)
   // What a program is called is what it was started as.
-  unsafe { words[0] = address(all) }
+  words[0] = address(all)
   for i in 0..count {
-    unsafe { words[i + 1] = address(all) + end }
+    words[i + 1] = address(all) + end
     end = put(all = &all, from = end, text = what.words[i] else "")
   }
-  unsafe { words[count + 1] = null }
-  return unsafe {
-    Words(
-      at = at,
-      path = address(all),
-      words = address(words),
-      folder = if what.folder == "" then null else address(all) + folder,
-    )
-  }
+  words[count + 1] = null
+  return Words(
+    at = at,
+    path = address(all),
+    words = address(words),
+    folder = if what.folder == "" then null else address(all) + folder,
+  )
 }
 
 // Puts [text] and a NUL at [from], and gives the place behind that.
@@ -245,17 +238,17 @@ struct Mask { bits: [u64; mask_words] }      // `sigset_t`
 fn copied(was: &Mask) -> i32 {
   let all = stack(Mask)
   for i in 0..mask_words { all.bits[i] = greatest(u64) }
-  let _ = unsafe { c_sigmask(how = sig_setmask, new = address(all), was = address(was)) }
-  let process = unsafe { c_fork() }
+  let _ = c_sigmask(how = sig_setmask, new = address(all), was = address(was))
+  let process = c_fork()
   if process != 0 { restore(mask = &was) }
   return process
 }
 
 // Gives the thread its mask back, and keeps what the system said last.
 fn restore(mask: &Mask) {
-  let code = unsafe { load(i32, c_errno()) }
-  let _ = unsafe { c_sigmask(how = sig_setmask, new = address(mask), was = null) }
-  unsafe { store(i32, c_errno(), code) }
+  let code = load(i32, c_errno())
+  let _ = c_sigmask(how = sig_setmask, new = address(mask), was = null)
+  store(i32, c_errno(), code)
 }
 
 // What the copy does that becomes the program: it writes to [telling] why it does not, and ends. The [streams] are
@@ -266,36 +259,32 @@ fn become(it: Words, streams: &[i32; 3], was: &Mask, telling: i32) {
   for i in 0..3 {
     let from = streams[i]
     // Behind the first three, so that none of them is written over before it has its place.
-    unsafe {
-      own[i] = c_fcntl(if from < 0 then c_open("/dev/null", o_rdwr) else from, f_dupfd_cloexec, behind_standard)
-    }
+    own[i] = c_fcntl(if from < 0 then c_open("/dev/null", o_rdwr) else from, f_dupfd_cloexec, behind_standard)
     if own[i] < 0 { is_good = false }
   }
-  for i in 0..3 { if unsafe { is_good and c_dup2(from = own[i], to = i) < 0 } { is_good = false } }
-  if unsafe { is_good and (it.folder == null or c_chdir(path = it.folder) == 0) } {
+  for i in 0..3 { if is_good and c_dup2(from = own[i], to = i) < 0 { is_good = false } }
+  if is_good and (it.folder == null or c_chdir(path = it.folder) == 0) {
     // A signal for which this process has a handler does here what it does by itself, and so does the one of a pipe.
     // What is ignored stays so.
-    let as_usual = unsafe { stack(sigaction_bytes) }
-    let action = unsafe { stack(sigaction_bytes) }
+    let as_usual = stack(sigaction_bytes)
+    let action = stack(sigaction_bytes)
     for signal in 1..nsig {
-      let is_own = unsafe {
-        c_sigaction(signal = signal, new = null, was = action) == 0 and load(u64, action) > sig_ign
-      }
-      if is_own or signal == no_reader { let _ = unsafe { c_sigaction(signal = signal, new = as_usual, was = null) } }
+      let is_own = c_sigaction(signal = signal, new = null, was = action) == 0 and load(u64, action) > sig_ign
+      if is_own or signal == no_reader { let _ = c_sigaction(signal = signal, new = as_usual, was = null) }
     }
     // All other files close with what follows, whoever opened them.
-    let _ = unsafe { c_syscall(close_range, behind_standard, u64(greatest(u32)), close_range_cloexec) }
-    let _ = unsafe { c_sigmask(how = sig_setmask, new = address(was), was = null) }
-    let _ = unsafe { c_execv(path = it.path, words = it.words) }
+    let _ = c_syscall(close_range, behind_standard, u64(greatest(u32)), close_range_cloexec)
+    let _ = c_sigmask(how = sig_setmask, new = address(was), was = null)
+    let _ = c_execv(path = it.path, words = it.words)
   }
-  let _ = unsafe { c_write(fd = telling, bytes = c_errno(), count = word_bytes) }
-  unsafe { c_exit_now(code = exit_no_program) }
+  let _ = c_write(fd = telling, bytes = c_errno(), count = word_bytes)
+  c_exit_now(code = exit_no_program)
 }
 
 // Reads four bytes that come at once, or nothing. Gives how many.
 fn heard(from: i32, to: &[i32; 1]) -> i64 {
   while true unbounded {
-    let count = unsafe { c_read(fd = from, bytes = address(to), count = word_bytes) }
+    let count = c_read(fd = from, bytes = address(to), count = word_bytes)
     if count >= 0 or said() != broken_off { return count }
   }
   return 0
@@ -314,7 +303,7 @@ export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
   to = Services.Running()
   let it = laid_out(what = &what)
   if it.code != 0 {
-    if unsafe { it.at != null } { unsafe { c_free(at = it.at) } }
+    if it.at != null { c_free(at = it.at) }
     return it.code
   }
   let input = stack([nothing, nothing])
@@ -335,7 +324,7 @@ export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
     ])
     code = begun(what = &what, it = it, streams = own, control = control, status = status, telling = telling, to = &to)
   }
-  unsafe { c_free(at = it.at) }
+  c_free(at = it.at)
   drop(descriptor = input[0])
   drop(descriptor = output[1])
   drop(descriptor = control[0])
@@ -397,7 +386,7 @@ fn begun(
 }
 
 fn reap(process: u32) {
-  while unsafe { c_waitpid(process = wrap(i32(process)), status = null, options = 0) < 0 } unbounded {
+  while c_waitpid(process = wrap(i32(process)), status = null, options = 0) < 0 unbounded {
     if said() != broken_off { return }
   }
 }
@@ -418,41 +407,39 @@ fn keep(
   status: i32,
   telling: i32,
 ) {
-  let own = unsafe { c_getpid() }
-  let _ = unsafe { c_prctl(pr_set_child_subreaper, 1, 0, 0, 0) }
-  let _ = unsafe { c_prctl(pr_set_name, address(if is_loose then waits else keeps), 0, 0, 0) }
+  let own = c_getpid()
+  let _ = c_prctl(pr_set_child_subreaper, 1, 0, 0, 0)
+  let _ = c_prctl(pr_set_name, address(if is_loose then waits else keeps), 0, 0, 0)
   // If this process ignored it, nobody could wait for a child.
-  let as_usual = unsafe { stack(sigaction_bytes) }
-  let _ = unsafe { c_sigaction(signal = of_child, new = as_usual, was = null) }
+  let as_usual = stack(sigaction_bytes)
+  let _ = c_sigaction(signal = of_child, new = as_usual, was = null)
   let set = stack(Mask)
   set.bits[0] = 1 << (of_child - 1)
-  let bell = unsafe { c_signalfd(fd = nothing, set = address(set), flags = ends_with_exec) }
-  let program = unsafe { if bell < 0 then -1 else c_fork() }
+  let bell = c_signalfd(fd = nothing, set = address(set), flags = ends_with_exec)
+  let program = if bell < 0 then -1 else c_fork()
   if program == 0 {
     // A session of its own has no terminal, where it could ask somebody something.
-    if is_apart { let _ = unsafe { c_setsid() } }
+    if is_apart { let _ = c_setsid() }
     // It goes by the thread, and the keeper has one.
-    let _ = unsafe { c_prctl(pr_set_pdeathsig, kill, 0, 0, 0) }
-    if unsafe { c_getppid() != own } { unsafe { c_exit_now(code = exit_no_program) } }
+    let _ = c_prctl(pr_set_pdeathsig, kill, 0, 0, 0)
+    if c_getppid() != own { c_exit_now(code = exit_no_program) }
     become(it = it, streams = streams, was = &was, telling = telling)
   }
   let word = stack([if program < 0 then wrap(-i32(said() & int_max)) else program])
   close_all_but(kept = stack([control, status, bell]))
-  let _ = unsafe { c_write(fd = status, bytes = address(word), count = word_bytes) }
-  if program < 0 { unsafe { c_exit_now(code = 1) } }
+  let _ = c_write(fd = status, bytes = address(word), count = word_bytes)
+  if program < 0 { c_exit_now(code = 1) }
   let all = stack([Polled(fd = control), Polled(fd = bell)])
   while true unbounded {
     let _ = reap_all(program = program, status = status)
     all[0].got = 0
     all[1].got = 0
-    if unsafe { c_poll(all = address(all), count = 2, milliseconds = forever) < 0 } { continue }
-    if all[1].got != 0 { let _ = unsafe { c_read(fd = bell, bytes = stack(siginfo_bytes), count = siginfo_bytes) } }
+    if c_poll(all = address(all), count = 2, milliseconds = forever) < 0 { continue }
+    if all[1].got != 0 { let _ = c_read(fd = bell, bytes = stack(siginfo_bytes), count = siginfo_bytes) }
     if all[0].got == 0 { continue }
     let wish = stack([0u8])
-    if unsafe { c_read(fd = control, bytes = address(wish), count = 1) == 1 and wish[0] == wish_let_go } {
-      unsafe { c_exit_now(code = 0) }
-    }
-    unsafe { c_exit_now(code = if are_gone(own = own, program = program, status = status) then 0 else 1) }
+    if c_read(fd = control, bytes = address(wish), count = 1) == 1 and wish[0] == wish_let_go { c_exit_now(code = 0) }
+    c_exit_now(code = if are_gone(own = own, program = program, status = status) then 0 else 1)
   }
 }
 
@@ -463,18 +450,18 @@ fn close_all_but(kept: &[i32; 3]) {
   }
   var from: i64 = 0
   for one in kept {
-    if i64(one) > from { let _ = unsafe { c_syscall(close_range, from, i64(one) - 1, 0) } }
+    if i64(one) > from { let _ = c_syscall(close_range, from, i64(one) - 1, 0) }
     from = i64(one) + 1
   }
-  let _ = unsafe { c_syscall(close_range, from, u64(greatest(u32)), 0) }
+  let _ = c_syscall(close_range, from, u64(greatest(u32)), 0)
 }
 
 // Takes away all children that have ended, and tells [status] of the program. Returns whether others are left.
 fn reap_all(program: i32, status: i32) -> bool {
   while true unbounded {
     let how = stack([0i32])
-    let one = unsafe { c_waitpid(process = -1, status = address(how), options = wnohang) }
-    if one == program { let _ = unsafe { c_write(fd = status, bytes = address(how), count = word_bytes) } }
+    let one = c_waitpid(process = -1, status = address(how), options = wnohang)
+    if one == program { let _ = c_write(fd = status, bytes = address(how), count = word_bytes) }
     if one <= 0 { return one == 0 }
   }
   return false
@@ -488,15 +475,15 @@ const between: u32 = 2
 fn are_gone(own: i32, program: i32, status: i32) -> bool {
   let bytes = stack([u8; rows_bytes])
   for _ in 0..last_wait / between {
-    let all = unsafe { c_open("/proc", o_directory | ends_with_exec) }
+    let all = c_open("/proc", o_directory | ends_with_exec)
     while true unbounded {
-      let count = unsafe { c_getdents(fd = all, to = address(bytes), count = length(bytes)) }
+      let count = c_getdents(fd = all, to = address(bytes), count = length(bytes))
       if count <= 0 { break }
       end_those(rows = bytes[0..count] else "", parent = wrap(u32(own)))
     }
     drop(descriptor = all)
     if not reap_all(program = program, status = status) { return true }
-    let _ = unsafe { c_poll(all = null, count = 0, milliseconds = i32(between)) }
+    let _ = c_poll(all = null, count = 0, milliseconds = i32(between))
   }
   return false
 }
@@ -512,7 +499,7 @@ fn end_those(rows: [u8], parent: u32) {
     let process = u32(Texts.parse_u64(text = name[0..end]) else 0) else 0
     if process != 0 and process <= int_max and (name[end] else 'x') == '\0' {
       let one = stat(process = process)
-      if one.is_there and one.parent == parent { let _ = unsafe { c_kill(process = i32(process), signal = kill) } }
+      if one.is_there and one.parent == parent { let _ = c_kill(process = i32(process), signal = kill) }
     }
     sat(at += max(load(u16, size), 1))
   }
@@ -528,7 +515,7 @@ fn waited(all: &[Polled], milliseconds: u32) -> bool {
     let time: i32 = if milliseconds == greatest(u32) then forever
         else if milliseconds == 0 then 0
         else i32(min(left, int_max))
-    let count = unsafe { c_poll(all = address(all), count = length(all), milliseconds = time) }
+    let count = c_poll(all = address(all), count = length(all), milliseconds = time)
     if count > 0 { return true }
     if count < 0 and said() != broken_off { return false }
     if milliseconds != greatest(u32) and not Time.timer().is_before(until) { return false }
@@ -581,9 +568,9 @@ fn done(running: &Services.Running, wish: u8) -> u32 {
   close(pipe = running.group)
   running.group = 0
   let how = stack([0i32])
-  var got = unsafe { c_waitpid(process = wrap(i32(own)), status = address(how), options = 0) }
+  var got = c_waitpid(process = wrap(i32(own)), status = address(how), options = 0)
   while got < 0 and said() == broken_off unbounded {
-    unsafe { got = c_waitpid(process = wrap(i32(own)), status = address(how), options = 0) }
+    got = c_waitpid(process = wrap(i32(own)), status = address(how), options = 0)
   }
   return if how[0] == 0 then 0 else is_late
 }
@@ -594,7 +581,7 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
   to = Services.Running()
   let it = laid_out(what = &what)
   if it.code != 0 {
-    if unsafe { it.at != null } { unsafe { c_free(at = it.at) } }
+    if it.at != null { c_free(at = it.at) }
     return Services.Answer(code = it.code)
   }
   let telling = stack([nothing, nothing])
@@ -607,10 +594,10 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
     let was = stack(Mask)
     let first = copied(was = &was)
     if first == 0 {
-      let _ = unsafe { c_setsid() }
-      let second = unsafe { c_fork() }
-      if second != 0 { unsafe { c_exit_now(code = if second < 0 then 1 else 0) } }
-      let _ = unsafe { c_write(fd = telling[1], bytes = address(stack([c_getpid()])), count = word_bytes) }
+      let _ = c_setsid()
+      let second = c_fork()
+      if second != 0 { c_exit_now(code = if second < 0 then 1 else 0) }
+      let _ = c_write(fd = telling[1], bytes = address(stack([c_getpid()])), count = word_bytes)
       become(it = it, streams = own, was = &was, telling = telling[1])
     }
     if first < 0 { code = said() }
@@ -623,7 +610,7 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
     if code == 0 and heard(from = telling[0], to = word) == word_bytes { code = max(u32(word[0] & int_max), 1) }
   }
   drop_both(ends = telling)
-  unsafe { c_free(at = it.at) }
+  c_free(at = it.at)
   if code != 0 {
     to = Services.Running()
     return Services.Answer(code = code)
@@ -634,7 +621,7 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
 
 // Whether a keeper that ends all stands above this process.
 fn is_kept() -> bool {
-  var process = unsafe { wrap(u32(c_getppid())) }
+  var process = wrap(u32(c_getppid()))
   while process > 1 bound depth_most {
     let one = stat(process = process)
     if not one.is_there { return false }
@@ -655,11 +642,11 @@ fn stat(process: u32) -> Stat {
   path.write_number(process)
   path.write("/stat")
   let bytes = stack([u8; stat_bytes])
-  return unsafe { stat_of(text = text_at(path = address(path.to), to = bytes)) }
+  return stat_of(text = text_at(path = address(path.to), to = bytes))
 }
 
 // The first bytes of the small file at [path], which ends with a NUL.
-unsafe fn text_at(path: ptr, to: &[u8]) -> [u8] {
+fn text_at(path: ptr, to: &[u8]) -> [u8] {
   let file = c_open(path, ends_with_exec)
   if file < 0 { return "" }
   let count = c_read(fd = file, bytes = address(to), count = length(to))
@@ -690,7 +677,7 @@ example {
   not stat_of(text = "71 (a) Z 7 71").is_there and not stat_of(text = "").is_there
 }
 
-export fn own() -> u32 { return unsafe { wrap(u32(c_getpid())) } }
+export fn own() -> u32 { return wrap(u32(c_getpid())) }
 
 /// Linux counts from its start on, so the number of that start goes into it: a record can outlive that.
 export fn began(process: u32) -> Services.Answer { return when(process = process) }
@@ -700,21 +687,19 @@ fn when(process: u32) -> Services.Answer {
   let one = stat(process = process)
   if not one.is_there { return Services.Answer(code = no_process) }
   var all: u64 = 0
-  for c in unsafe { text_at(path = "/proc/sys/kernel/random/boot_id\0", to = stack([u8; boot_id_bytes])) } {
-    all = hash(all, c)
-  }
+  for c in text_at(path = "/proc/sys/kernel/random/boot_id\0", to = stack([u8; boot_id_bytes])) { all = hash(all, c) }
   return Services.Answer(value = hash(all, one.started))
 }
 
 /// While this holds the process, no other one can get its number.
 export fn end_one(process: u32, began: u64) -> u32 {
   if process == 0 or process > int_max { return no_process }
-  let held = unsafe { wrap(i32(c_syscall(pidfd_open, i64(process), 0))) }
+  let held = wrap(i32(c_syscall(pidfd_open, i64(process), 0)))
   if held < 0 { return said() }
   let now = when(process = process)
   var code = if now.code != 0 then now.code else if now.value != began then no_process else 0
   if code == 0 {
-    unsafe { code = if c_syscall(pidfd_send_signal, i64(held), i64(kill), null, 0) == 0 then 0 else said() }
+    code = if c_syscall(pidfd_send_signal, i64(held), i64(kill), null, 0) == 0 then 0 else said()
     if code == 0 and not waited(all = stack([Polled(fd = held)]), milliseconds = last_wait) { code = is_late }
   }
   drop(descriptor = held)
@@ -740,7 +725,7 @@ fn counted(count: i64) -> Services.Answer {
 }
 
 export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
-  return unsafe { counted(count = c_read(fd = fd(of = pipe), bytes = address(to), count = min(length(to), at_once))) }
+  return counted(count = c_read(fd = fd(of = pipe), bytes = address(to), count = min(length(to), at_once)))
 }
 
 /// Linux sends the thread SIGPIPE for a pipe that nobody reads, which ends the process. Only this call blocks and takes
@@ -750,13 +735,11 @@ export fn write(pipe: u64, bytes: [u8]) -> Services.Answer {
   set.bits[0] = 1 << (no_reader - 1)
   let was = stack(Mask)
   let before = stack(Mask)
-  let _ = unsafe { c_sigpending(to = address(before)) }
-  let _ = unsafe { c_sigmask(how = sig_block, new = address(set), was = address(was)) }
-  let own = unsafe {
-    counted(count = c_write(fd = fd(of = pipe), bytes = address(bytes), count = min(length(bytes), at_once)))
-  }
+  let _ = c_sigpending(to = address(before))
+  let _ = c_sigmask(how = sig_block, new = address(set), was = address(was))
+  let own = counted(count = c_write(fd = fd(of = pipe), bytes = address(bytes), count = min(length(bytes), at_once)))
   if own.code == not_there and before.bits[0] & set.bits[0] == 0 {
-    let _ = unsafe { c_sigtimedwait(set = address(set), told = null, time = address(stack([0u64, 0]))) }
+    let _ = c_sigtimedwait(set = address(set), told = null, time = address(stack([0u64, 0])))
   }
   restore(mask = &was)
   return own

@@ -53,7 +53,7 @@ positional fn after_head(tree: &Grammar.Tree, item: u32) -> u32 {
   if tree.kind(item) != .Module { return whole.end }
   var at = wrap(item + 1)
   while at < whole.next bound greatest(u32) {
-    if tree.kind(at) != .Takes { return tree.node(at).first }
+    if tree.kind(at) != .Raw and tree.kind(at) != .Takes { return tree.node(at).first }
     at = tree.node(at).next
   }
   return whole.end

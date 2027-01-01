@@ -1,4 +1,0 @@
-// edits mend it
-module Contract
-// says E012 fix
-fn ignored(p: ptr) { }

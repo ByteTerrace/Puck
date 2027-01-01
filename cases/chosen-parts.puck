@@ -1,5 +1,5 @@
 // A choice that is part of a formula runs behind what each of its ways reads, also what only a name brings into the way.
-module ChosenParts
+raw module ChosenParts
 struct Box { on: bool g: fixed64 h: fixed64 list: [fixed64; 4] }
 export fn a(s: &Box, k: u32) -> fixed64 {
   let on = s.on

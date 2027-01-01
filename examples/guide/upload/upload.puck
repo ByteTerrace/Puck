@@ -2,7 +2,7 @@
 /// secret in it and none to configure.
 ///
 ///     upload https://<account>.blob.core.windows.net <container> <file> [<name>]
-module Upload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Seals, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
+raw module Upload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Seals, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
 import AzureBlobs
 import AzureChains
 import Credentials
@@ -17,7 +17,7 @@ entry(start: ptr) -> u32 {
   let j = &Jobs.open(&base)[0] else { return 2 }
   let words = stack([[u8]; 4])
   let one = stack([u8; 4096])
-  for i in 0..4 { unsafe { words[i] = base.room.copy(Os.argument(start = start, index = i + 1, to = &one) else "") } }
+  for i in 0..4 { words[i] = base.room.copy(Os.argument(start = start, index = i + 1, to = &one) else "") }
   if words[2] == "" {
     let _ = Os.warn(text = "upload https://<account>.blob.core.windows.net <container> <file> [<name>]\n")
     return 2

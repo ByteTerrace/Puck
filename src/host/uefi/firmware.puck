@@ -1,7 +1,7 @@
 /// The records, numbers and functions of the firmware that the UEFI system services and launcher use, each with the
 /// section of the UEFI Specification 2.11 that says it. A function of the firmware is an address in a table, so each is
-/// called as `foreign c` with `at`.
-module Firmware
+/// called as `foreign c` with `at`. The module is raw because all of it is addresses.
+raw module Firmware
 import Bytes
 import Dates
 import Durations
@@ -15,16 +15,14 @@ import Utf16
 
 // The functions of the firmware by their arguments. Each returns an `EFI_STATUS`: 0, or a number with its highest bit
 // set for an error (UEFI Appendix D).
-unsafe {
-  foreign c {
-    fn call_1(a: ptr) -> u64
-    fn call_2(a: ptr, b: ptr) -> u64
-    fn call_3(a: ptr, b: ptr, c: ptr) -> u64
-    fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
-    fn call_5(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64
-    fn call_6(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr) -> u64
-    fn call_7(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64
-  }
+foreign c {
+  fn call_1(a: ptr) -> u64
+  fn call_2(a: ptr, b: ptr) -> u64
+  fn call_3(a: ptr, b: ptr, c: ptr) -> u64
+  fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
+  fn call_5(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64
+  fn call_6(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr) -> u64
+  fn call_7(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64
 }
 
 /// `EFI_NOT_FOUND`, `EFI_UNSUPPORTED`, `EFI_BUFFER_TOO_SMALL`, `EFI_ACCESS_DENIED` and `EFI_OUT_OF_RESOURCES` (UEFI
@@ -207,27 +205,25 @@ export const startup_this_ap_at: u64 = 24
 export const who_am_i_at: u64 = 48
 
 /// Calls the function whose address lies at [at] in the table [table].
-export positional unsafe fn do_1(table: ptr, at: u64, a: ptr) -> u64 {
-  return call_1(at = load(ptr, table + at), a = a)
-}
-export positional unsafe fn do_2(table: ptr, at: u64, a: ptr, b: ptr) -> u64 {
+export positional fn do_1(table: ptr, at: u64, a: ptr) -> u64 { return call_1(at = load(ptr, table + at), a = a) }
+export positional fn do_2(table: ptr, at: u64, a: ptr, b: ptr) -> u64 {
   return call_2(at = load(ptr, table + at), a = a, b = b)
 }
-export positional unsafe fn do_3(table: ptr, at: u64, a: ptr, b: ptr, c: ptr) -> u64 {
+export positional fn do_3(table: ptr, at: u64, a: ptr, b: ptr, c: ptr) -> u64 {
   return call_3(at = load(ptr, table + at), a = a, b = b, c = c)
 }
-export positional unsafe fn do_4(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr) -> u64 {
+export positional fn do_4(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr) -> u64 {
   return call_4(at = load(ptr, table + at), a = a, b = b, c = c, d = d)
 }
-export positional unsafe fn do_5(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64 {
+export positional fn do_5(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64 {
   return call_5(at = load(ptr, table + at), a = a, b = b, c = c, d = d, e = e)
 }
-export positional unsafe fn do_7(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64 {
+export positional fn do_7(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64 {
   return call_7(at = load(ptr, table + at), a = a, b = b, c = c, d = d, e = e, f = f, g = g)
 }
 
 // The first interface of the protocol [name], or null.
-export positional unsafe fn located(boot: ptr, name: [u8; 16]) -> ptr {
+export positional fn located(boot: ptr, name: [u8; 16]) -> ptr {
   let found = stack(8)
   let status = do_3(boot, locate_protocol_at, address(name), null, found)
   return if status == 0 then load(ptr, found) else null
@@ -235,7 +231,7 @@ export positional unsafe fn located(boot: ptr, name: [u8; 16]) -> ptr {
 
 // Has the firmware start the drivers of every device (`ConnectController` with all drivers, and the same for what
 // they make, UEFI §7.3.12): a boot manager starts those alone that it boots from (UEFI §3.1.2).
-export positional unsafe fn connect_all(boot: ptr) {
+export positional fn connect_all(boot: ptr) {
   let count = stack(8)
   let handles = stack(8)
   // `AllHandles` is the search of kind 0 (UEFI §7.3.15).
@@ -249,7 +245,7 @@ export positional unsafe fn connect_all(boot: ptr) {
 }
 
 // A machine that booted without using its random device can have the controller but no driver for it yet.
-export positional unsafe fn random_source(boot: ptr) -> ptr {
+export positional fn random_source(boot: ptr) -> ptr {
   let rng = located(boot, random_numbers)
   if rng != null { return rng }
   connect_all(boot)
@@ -258,7 +254,7 @@ export positional unsafe fn random_source(boot: ptr) -> ptr {
 
 /// Writes a complete UCS-2 name and its terminator, with firmware separators. Truncating it or replacing a scalar could
 /// open another file. Returns the number of units before the terminator, or `none` on failure.
-export unsafe fn widen(to: ptr, room: u64 in 2..=65536, text: [u8]) -> u64? {
+export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8]) -> u64? {
   let took = converted(to, room, text, true)
   if took.bytes != length(text) { return none }
   return took.units
@@ -266,11 +262,11 @@ export unsafe fn widen(to: ptr, room: u64 in 2..=65536, text: [u8]) -> u64? {
 
 example {
   let wide = stack([u16; 4])
-  unsafe { (widen(to = address(wide), room = 4, text = "a/é") else 0) == 3 and wide[1] == '\\' and wide[3] == 0 }
-  unsafe { widen(to = address(wide), room = 4, text = "a/éx") == none }
-  unsafe { widen(to = address(wide), room = 4, text = "a\0b") == none }
-  unsafe { widen(to = address(wide), room = 4, text = "😀") == none }
-  unsafe { widen(to = address(wide), room = 4, text = [255]) == none }
+  (widen(to = address(wide), room = 4, text = "a/é") else 0) == 3 and wide[1] == '\\' and wide[3] == 0
+  widen(to = address(wide), room = 4, text = "a/éx") == none
+  widen(to = address(wide), room = 4, text = "a\0b") == none
+  widen(to = address(wide), room = 4, text = "😀") == none
+  widen(to = address(wide), room = 4, text = [255]) == none
 }
 
 // Reads the date, time and offset in an `EFI_TIME` (UEFI §8.3).
@@ -308,9 +304,9 @@ positional fn unix_ns(when: Instants.Instant?) -> u64 {
   return u64(ns) else 0
 }
 
-export positional unsafe fn read_unix_ns(runtime: ptr) -> u64 { return unix_ns(clock(runtime)) }
+export positional fn read_unix_ns(runtime: ptr) -> u64 { return unix_ns(clock(runtime)) }
 
-export positional unsafe fn clock(runtime: ptr) -> Instants.Instant? {
+export positional fn clock(runtime: ptr) -> Instants.Instant? {
   if runtime == null { return none }
   let buf = stack([u8; 16])
   if do_2(runtime, get_time_at, address(buf), null) != 0 { return none }
@@ -373,7 +369,7 @@ example {
 
 // Reserves [bytes] aligned to [Pages.step] (64 KiB) via `BootServices->AllocatePages`. Stores the raw base and page
 // count in the 16 bytes immediately preceding the returned 64 KiB-aligned pointer.
-export positional unsafe fn reserve_pages(boot: ptr, bytes: u64) -> ptr {
+export positional fn reserve_pages(boot: ptr, bytes: u64) -> ptr {
   if bytes == 0 or bytes > Pages.most { return null }
   if boot == null { return null }
   let data_pages = (bytes + page_bytes - 1) / page_bytes
@@ -393,7 +389,7 @@ export positional unsafe fn reserve_pages(boot: ptr, bytes: u64) -> ptr {
   return ptr(aligned)
 }
 
-export positional unsafe fn release_pages(boot: ptr, at: ptr) -> bool {
+export positional fn release_pages(boot: ptr, at: ptr) -> bool {
   if boot == null or at == null { return false }
   let base = load(u64, at - 16)
   let total_pages = load(u64, at - 8)
@@ -406,7 +402,7 @@ export positional fn is_error(status: u64) -> bool { return status >> 63 != 0 }
 
 example { not is_error(1) and is_error(aborted) and wrap(u8(aborted)) == 21 }
 
-positional unsafe fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> Count {
+positional fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> Count {
   var used: u64 = 0
   var at: u32 = 0
   let total = min(length(text), greatest(u32))
@@ -431,15 +427,15 @@ positional unsafe fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_p
 
 example {
   let w = stack([u16; 4])
-  unsafe { converted(address(w), 3, "aé中", false) == Count(units = 2, bytes = 3) }
+  converted(address(w), 3, "aé中", false) == Count(units = 2, bytes = 3)
   w[0] == 'a' and w[1] == 0xE9 and w[2] == 0
-  unsafe { converted(address(w), 3, "a\n", false) == Count(units = 1, bytes = 1) }
-  unsafe { converted(address(w), 4, "\n\0", false) == Count(units = 3, bytes = 2) }
+  converted(address(w), 3, "a\n", false) == Count(units = 1, bytes = 1)
+  converted(address(w), 4, "\n\0", false) == Count(units = 3, bytes = 2)
   w[0] == '\r' and w[1] == '\n' and w[2] == '?' and w[3] == 0
 }
 
 /// Writes whole scalars to the firmware console. A failed OutputString stops the write and returns false.
-export positional unsafe fn print(out: ptr, text: [u8]) -> bool {
+export positional fn print(out: ptr, text: [u8]) -> bool {
   if out == null { return false }
   let wide = stack([u16; 512])
   var rest = text
@@ -453,7 +449,7 @@ export positional unsafe fn print(out: ptr, text: [u8]) -> bool {
 
 /// Writes the UCS-2 text at [from], which a zero or [most] units end, to [to] as UTF-8 with a NUL behind it. Returns
 /// the bytes without the NUL, or `none` for a partial name or a surrogate.
-export unsafe fn narrow(to: &[u8], from: ptr, most: u64) -> u64? {
+export fn narrow(to: &[u8], from: ptr, most: u64) -> u64? {
   if from == null or most > 1 << 20 { return none }
   let all = view_from_pointer([u16], from, most)
   let end = first_position(for unit in all where unit == 0) else length(all)
@@ -466,14 +462,14 @@ export unsafe fn narrow(to: &[u8], from: ptr, most: u64) -> u64? {
 
 example {
   let wide = stack([u16; 16])
-  let count = unsafe { converted(address(wide), 16, "a/b\n", false).units }
+  let count = converted(address(wide), 16, "a/b\n", false).units
   count == 5 and wide[1] == '/' and wide[3] == '\r' and wide[4] == '\n' and wide[5] == 0
-  unsafe { (widen(to = address(wide), room = 16, text = "a/b") else 0) == 3 and wide[1] == '\\' }
+  (widen(to = address(wide), room = 16, text = "a/b") else 0) == 3 and wide[1] == '\\'
   let back = stack([u8; 16])
-  unsafe { narrow(to = back, from = address(wide), most = 16) == 3 and back[0..3] == "a\\b" }
-  unsafe { narrow(to = &back[0..3], from = address(wide), most = 16) == none }
+  narrow(to = back, from = address(wide), most = 16) == 3 and back[0..3] == "a\\b"
+  narrow(to = &back[0..3], from = address(wide), most = 16) == none
   wide[0] = 0xD800
-  unsafe { narrow(to = back, from = address(wide), most = 16) == none }
+  narrow(to = back, from = address(wide), most = 16) == none
   // Non-BMP scalars map to `?` for the UCS-2 console.
-  unsafe { converted(address(wide), 16, "é😀", false).units == 2 and wide[0] == 0xE9 and wide[1] == '?' }
+  converted(address(wide), 16, "é😀", false).units == 2 and wide[0] == 0xE9 and wide[1] == '?'
 }

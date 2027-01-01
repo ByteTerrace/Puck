@@ -1,7 +1,8 @@
 /// Runs the steps of a loop on several threads (`spec/pir.md` §3.9, `spec/abi.md` §8), and the ticks of several worlds
 /// ([each]). The thread that comes to the loop works too, and one loop is worked on at a time: whoever comes to a loop
-/// meanwhile runs all of its steps alone, and so does a loop inside a loop.
-module Team
+/// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls
+/// mapped code and shares memory between threads.
+raw module Team
 import Durations
 import Os
 import Faults
@@ -68,72 +69,70 @@ const nothing: u64 = greatest(u64)
 
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
 struct Loop { body: ptr context: ptr grain: u64 to: u64 helpers: u32 taken: u32 limit: u32 }
-unsafe { cell loop }
+cell loop
 // [open] is odd while a loop can be worked on, and grows as it opens and shuts, and by two as calls can be taken ([each]).
 struct Round { open: u32 asleep: u32 }
-unsafe { cell round }
-unsafe { cell looking }                                // u32: helpers that look out for the next loop, and have a processor
-unsafe { cell next }                                   // u64: the first step that nobody has claimed
-unsafe { cell inside }                                 // u32: helpers that may be reading the loop or running steps
-unsafe { cell first }                                  // u64: what happened first
+cell round
+cell looking                                // u32: helpers that look out for the next loop, and have a processor
+cell next                                   // u64: the first step that nobody has claimed
+cell inside                                 // u32: helpers that may be reading the loop or running steps
+cell first                                  // u64: what happened first
 // The first hardware thread of the core of each, plus 1. Those from [told_threads] on count as cores of their own.
 struct Cores { of: [u8; told_threads] }
-unsafe { cell core_table }
+cell core_table
 // By place, that of the core on which the caller came to its last loop, and on which a helper is that does not sleep.
 struct Seats { cores: [u8; places] }
-unsafe { cell seats }
-unsafe { cell shut }                                   // u64: when the last loop ended, in nanoseconds
-unsafe { cell near }                                   // u32: loops in a row that came within [long_patience] of the one before
+cell seats
+cell shut                                   // u64: when the last loop ended, in nanoseconds
+cell near                                   // u32: loops in a row that came within [long_patience] of the one before
 
 // The calls of [each]. A loop in one of them finds the helpers that have no call left, so the largest world of an instant
 // still gets several cores.
 struct Calls { target: ptr host: ptr own: ptr count: u64 taken: u32 }
-unsafe { cell calls }
-unsafe { cell calls_open }                             // u32: odd while a call can be taken
-unsafe { cell calls_inside }                           // u32: helpers that may be reading [calls] or running a call
-unsafe { cell next_call }                              // u64: the first call that nobody has taken
+cell calls
+cell calls_open                             // u32: odd while a call can be taken
+cell calls_inside                           // u32: helpers that may be reading [calls] or running a call
+cell next_call                              // u64: the first call that nobody has taken
 
 // What the loops took that were opened, for [tell]: those that may wake helpers, and shorter ones. Whoever has a loop open
 // writes here. Times are in nanoseconds, and [waited] is what the caller waited for the ranges of others at the end.
 struct Spent { loops: u64 time: u64 waited: u64 longest: u64 woken: u64 }
-unsafe { cell long_ones }
-unsafe { cell short_ones }
-unsafe { cell alone }                                  // u64: short loops that nobody looked out for
+cell long_ones
+cell short_ones
+cell alone                                  // u64: short loops that nobody looked out for
 // The same of the calls of [each]. For each instant a node first seals the inputs of its worlds and then runs their ticks
 // (`run_instant` in `src/node/scheduler.puck`), so the first target that comes is that of the seals.
 struct Kinds { seal: ptr seals_alone: u64 ticks_alone: u64 }
-unsafe { cell kinds }
-unsafe { cell seals }
-unsafe { cell ticks }
+cell kinds
+cell seals
+cell ticks
 
-unsafe {
-  foreign puck {
-    fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
-    fn one(host: ptr, own: ptr, i: u32)
-  }
+foreign puck {
+  fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
+  fn one(host: ptr, own: ptr, i: u32)
 }
 
 // Reads a word that other threads write, once all that this thread has written can be seen by them.
-positional unsafe fn seen(at: ptr) -> u32 { return atomic_add(u32, at, 0) }
+positional fn seen(at: ptr) -> u32 { return atomic_add(u32, at, 0) }
 
 /// Sets the cores that a tick may use with the calling thread, 0 for as many as this machine gives. Call it before
 /// [begin].
-export fn limit(cores: u32) { unsafe { Loop(address(loop)).limit = cores } }
+export fn limit(cores: u32) { Loop(address(loop)).limit = cores }
 
 /// Starts up to [helpers] threads with a stack of [stack] bytes each, and returns how many help. A second call starts
 /// none. [Faults.begin] has to run first.
 export fn begin(helpers: u32, stack: u64) -> u32 {
-  let l = unsafe { &Loop(address(loop)) }
+  let l = &Loop(address(loop))
   if l.helpers != 0 { return l.helpers }
   let most = if l.limit != 0 then min(l.limit, Os.threads()) else min(Os.cores(), usual_cores)
   let wanted = min(min(helpers, sat(most - 1)), places - 1)
   if wanted == 0 { return 0 }
-  let table = unsafe { &Cores(address(core_table)) }
+  let table = &Cores(address(core_table))
   for thread in 0..told_threads { table.of[thread] = u8(min(Os.first_beside(thread = thread), last_core) + 1) }
-  unsafe { Faults.watch(event = address(first)) }
+  Faults.watch(event = address(first))
   var made: u32 = 0
   for place in 1..wanted + 1 {
-    if unsafe { not Os.helper(start = address(help), given = ptr(u64(place)), stack = stack) } { break }
+    if not Os.helper(start = address(help), given = ptr(u64(place)), stack = stack) { break }
     made = place
   }
   l.helpers = made
@@ -141,11 +140,11 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
 }
 
 /// Returns the address of the function that runs the steps of a loop.
-export unsafe fn split_steps() -> ptr { return address(split) }
+export fn split_steps() -> ptr { return address(split) }
 
 /// Returns the address of the function that runs the steps of a loop, for the slot of an image that asks for one with
 /// [signature], or null if this is another.
-export unsafe fn entry_point(signature: [u8]) -> ptr {
+export fn entry_point(signature: [u8]) -> ptr {
   return if signature == split_signature then address(split) else null
 }
 
@@ -164,7 +163,7 @@ positional fn note(of: &Spent, began: Timers.Reading, worked: Timers.Reading) ->
 
 // Runs the steps from..to of a loop with [body], about [grain] at a time. Returns the first step that left the loop, or [to].
 // All ranges have ended by then, so that nobody finds half a loop done: not a save, a hash, or the next world.
-unsafe fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
+fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let l = &Loop(address(loop))
   let r = &Round(address(round))
   let ranges = sat(to - from) / max(grain, 1)
@@ -215,18 +214,14 @@ unsafe fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 
 /// Writes a line for each kind of loop that several cores ran and for the calls of [each], and none for what there was
 /// not. No loop may be open.
 export fn tell(w: &Texts.Writer) {
-  unsafe { tell_of(&w, &Spent(address(long_ones)), " long loops on several cores took ", "range") }
-  unsafe { tell_of(&w, &Spent(address(short_ones)), " short loops on several cores took ", "range") }
-  let count = unsafe { load(u64, address(alone)) }
+  tell_of(&w, &Spent(address(long_ones)), " long loops on several cores took ", "range")
+  tell_of(&w, &Spent(address(short_ones)), " short loops on several cores took ", "range")
+  let count = load(u64, address(alone))
   tell_alone(&w, count, " short loops found no helper that looked out, and one core ran them\n")
-  let k = unsafe { &Kinds(address(kinds)) }
-  unsafe {
-    tell_of(&w, &Spent(address(seals)), " instants sealed the inputs of their worlds on several cores in ", "world")
-  }
+  let k = &Kinds(address(kinds))
+  tell_of(&w, &Spent(address(seals)), " instants sealed the inputs of their worlds on several cores in ", "world")
   tell_alone(&w, k.seals_alone, " instants sealed the inputs of their worlds on one core\n")
-  unsafe {
-    tell_of(&w, &Spent(address(ticks)), " instants ran the ticks of their worlds on several cores in ", "world")
-  }
+  tell_of(&w, &Spent(address(ticks)), " instants ran the ticks of their worlds on several cores in ", "world")
   tell_alone(&w, k.ticks_alone, " instants ran the ticks of their worlds on one core\n")
 }
 
@@ -257,7 +252,7 @@ positional fn tell_of(w: &Texts.Writer, of: &Spent, what: [u8], last: [u8]) {
 /// returns once all have returned. They run in no protected call of their own, and the threads take them from 0 on, so
 /// put the longest first. All others take [rest] nanoseconds together, about. As with a loop, that decides who runs
 /// them: this thread alone, it and those that look out, or also some that sleep.
-export unsafe fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
+export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
   let c = &Calls(address(calls))
   let is_short = rest < u64(worth_waking - 1) * range
   let lookers = if Loop(address(loop)).helpers == 0 then 0 else seen(address(looking))
@@ -302,7 +297,7 @@ export unsafe fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
 }
 
 // Waits until the count of helpers in [word] is 0. With [hurries] it stops the ranges behind a step that ended the loop.
-positional unsafe fn drain(word: ptr, hurries: bool) {
+positional fn drain(word: ptr, hurries: bool) {
   var turns: u32 = 0
   var until: Timers.Reading? = none
   while seen(word) != 0 unbounded {
@@ -315,38 +310,36 @@ positional unsafe fn drain(word: ptr, hurries: bool) {
 }
 
 fn take_calls() {
-  let c = unsafe { &Calls(address(calls)) }
+  let c = &Calls(address(calls))
   while true unbounded {
-    let i = unsafe { atomic_add(u64, address(next_call), 1) }
+    let i = atomic_add(u64, address(next_call), 1)
     if i >= c.count { return }
     Os.give_turn()
-    unsafe { one(at = c.target, host = c.host, own = c.own, i = wrap(u32(i))) }
+    one(at = c.target, host = c.host, own = c.own, i = wrap(u32(i)))
   }
 }
 
 // Claims ranges and runs them until none is left or something happened. Ranges are claimed in order, so every range that is
 // not claimed yet lies after the one in which it happened.
 fn work(place: u32 in 0..places, thread: u64) {
-  let l = unsafe { &Loop(address(loop)) }
-  while unsafe { load(u64, address(first)) == nothing } unbounded {
+  let l = &Loop(address(loop))
+  while load(u64, address(first)) == nothing unbounded {
     // Others may claim in between. Then this range is a whole one a little later than it should be, and still its own.
-    let left = unsafe { sat(l.to - load(u64, address(next))) }
+    let left = sat(l.to - load(u64, address(next)))
     let is_near = left <= (u64(l.helpers) + 1) * l.grain * last_ranges
     let size = if is_near then max(l.grain / last_part, 1) else l.grain
-    let from = unsafe { atomic_add(u64, address(next), size) }
+    let from = atomic_add(u64, address(next), size)
     if from >= l.to { return }
     let to = min(wrap(from + size), l.to)
-    let ended = unsafe {
-      Faults.run(
-        place = place,
-        thread = thread,
-        target = l.body,
-        context = l.context,
-        from = wrap(u32(from)),
-        to = wrap(u32(to)),
-      )
-    } else {
-      let by_fault = unsafe { Faults.Call(Faults.last(place = place)).cause != .thread }
+    let ended = Faults.run(
+      place = place,
+      thread = thread,
+      target = l.body,
+      context = l.context,
+      from = wrap(u32(from)),
+      to = wrap(u32(to)),
+    ) else {
+      let by_fault = Faults.Call(Faults.last(place = place)).cause != .thread
       if by_fault { happened(event = wrap(from * Faults.per_step + places + place)) }
       return
     }
@@ -361,24 +354,24 @@ fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: Timers.Reading?) 
   let due = until else { return now.plus(leave) }
   if now.is_before(due) { return due }
   for place in from..to {
-    let call = unsafe { Faults.behind(place = place) }
-    if unsafe { call != null } { unsafe { Os.stop(call = call) } }
+    let call = Faults.behind(place = place)
+    if call != null { Os.stop(call = call) }
   }
   return now.plus(leave)
 }
 
 // Keeps the least event.
 fn happened(event: u64) {
-  var was = unsafe { load(u64, address(first)) }
+  var was = load(u64, address(first))
   while event < was unbounded {
-    let now = unsafe { atomic_compare_exchange(u64, at = address(first), expected = was, value = event) }
+    let now = atomic_compare_exchange(u64, at = address(first), expected = was, value = event)
     if now == was { return }
     was = now
   }
 }
 
 // A helper's thread, for the life of the process. [given] is its place.
-unsafe fn help(given: ptr) -> u32 {
+fn help(given: ptr) -> u32 {
   let place: u32 in 0..places = u64(given) & (places - 1)
   let thread = Os.thread_id()
   let name = stack(Texts.Writer(to = stack([u8; 16])))
@@ -422,15 +415,15 @@ unsafe fn help(given: ptr) -> u32 {
 
 // Notes where the thread of [place] runs now, and returns whether another one of the team is on the same core.
 fn sits(place: u32 in 0..places) -> bool {
-  let all = unsafe { &Seats(address(seats)) }
+  let all = &Seats(address(seats))
   let here = Os.processor()
-  let core = unsafe { Cores(address(core_table)).of[here] } else { return false }
+  let core = Cores(address(core_table)).of[here] else { return false }
   if all.cores[place] != core { all.cores[place] = core }
   return any(for other in 0..places where other != place { all.cores[other] == core })
 }
 
 // Waits until the word is not [last] any more, and returns it. The one that waits has [place].
-unsafe fn opened(word: ptr, last: u32, place: u32 in 0..places) -> u32 {
+fn opened(word: ptr, last: u32, place: u32 in 0..places) -> u32 {
   let asleep = address(Round(address(round)).asleep)
   let looks = if not sits(place = place) and load(u32, address(near)) >= near_in_a_row then long_patience else patience
   let until = Os.timer().plus(looks)

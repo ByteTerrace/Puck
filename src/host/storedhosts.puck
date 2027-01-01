@@ -1,7 +1,8 @@
 /// Where the hosts of a store lie, each in a folder under `hosts/` that is named by its digest, how one gets there from
 /// the object that has it, and whether the system lets it follow the one that runs (`spec/release.md` §4).
 ///
-module StoredHosts
+/// This module is `raw` because it passes paths to OS calls.
+raw module StoredHosts
 import ContentStore
 import DurableFiles
 import FileErrors
@@ -10,29 +11,27 @@ import StorePaths
 import Texts
 
 /// Writes the path of the host with the digest [name] into [out] and returns `address(out)`.
-export unsafe fn path_of(name: [u8; 32], out: &[u8; Os.path_room]) -> ptr {
+export fn path_of(name: [u8; 32], out: &[u8; Os.path_room]) -> ptr {
   return StorePaths.program_path(after = "/hosts/", name = name, end = "/puck", out = &out)
 }
 
 /// Installs the host [program] under `hosts/<name>/` at [path_of].
 export fn place(name: [u8; 32], program: [u8]) -> bool {
-  let path = unsafe { path_of(name = name, out = stack([u8; Os.path_room])) }
-  return unsafe {
-    StorePaths.make_folder("/hosts", "")
-        and StorePaths.make_folder("/hosts/", name)
-        and DurableFiles.write_file(path = path, bytes = program, runs = true)
-  }
+  let path = path_of(name = name, out = stack([u8; Os.path_room]))
+  return StorePaths.make_folder("/hosts", "")
+      and StorePaths.make_folder("/hosts/", name)
+      and DurableFiles.write_file(path = path, bytes = program, runs = true)
 }
 
 /// Returns `true` if the OS allows the executable [name] in `objects/` to replace the running host. On `false`,
 /// [FileErrors.last] returns the recorded reason.
 export fn may_follow(name: [u8; 32]) -> bool {
-  let path = unsafe { ContentStore.path_of(folder = .objects, name = name, out = stack([u8; Os.path_room])) }
-  let status = unsafe { Os.unfit_to_follow(path = path) } else { return true }
+  let path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; Os.path_room]))
+  let status = Os.unfit_to_follow(path = path) else { return true }
   let code = stack([u8; 4])
   store(u32, code, bswap(status))
   let w = stack(Texts.Writer(to = stack([u8; 64])))
   w.write_hex(code)
   w.write(" of its signature")
-  return unsafe { FileErrors.note_why(what = "verify", path = path, why = ": Windows says 0x", more = w.shortened()) }
+  return FileErrors.note_why(what = "verify", path = path, why = ": Windows says 0x", more = w.shortened())
 }

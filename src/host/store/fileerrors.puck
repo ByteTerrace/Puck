@@ -1,7 +1,8 @@
 /// What the system said when it last refused something that was asked of a file, with the path of that file, for
 /// whoever tells the player or the author.
 ///
-module FileErrors
+/// This module is `raw` because it takes the paths of OS calls and has the text in an OS-reserved page.
+raw module FileErrors
 import Bytes
 import Os
 import SystemErrors
@@ -13,16 +14,16 @@ const text_bytes = 4096
 struct State {
   text: ptr            // "<operation> <path>: <why>" in a page of its own.
 }
-unsafe { cell state }
+cell state
 
 /// Records the OS error for [what] on [path] before subsequent calls overwrite it. Always returns `false`.
-export unsafe fn note(what: [u8], path: ptr) -> bool {
+export fn note(what: [u8], path: ptr) -> bool {
   let said = SystemErrors.why(Os.last_error(), Os.system == "win", stack([u8; SystemErrors.longest]))
   return note_why(what = what, path = path, why = ": ", more = said)
 }
 
 /// Does [note] with a reason that is no OS error: [why] and [more], one behind the other.
-export unsafe fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
+export fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
   let s = &State(address(state))
   if s.text == null { s.text = Os.reserve(bytes = text_bytes) }
   if s.text == null { return false }
@@ -37,7 +38,7 @@ export unsafe fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool 
 }
 
 /// Returns the NUL-terminated text of the last error recorded by [note] or [note_why], or an empty string.
-export unsafe fn last() -> ptr {
+export fn last() -> ptr {
   let text = State(address(state)).text
   return if text == null then "" else text
 }

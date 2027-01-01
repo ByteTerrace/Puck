@@ -6,8 +6,8 @@
 /// them wait for that, for each of them only says what is different from the one before. After 400 ms it goes on with
 /// the next one that can be seen by itself, or asks for one.
 ///
-/// All of it has a thread of its own.
-module Shares
+/// All of it has a thread of its own. The module is raw because pixels lie at addresses.
+raw module Shares
 import Durations
 import Pictures
 import Timers
@@ -68,7 +68,7 @@ export struct Shares {
   needs_key: bool = false
   asked_at: Timers.Reading? = none
   piece: VoiceTalks.Piece
-  pixels: ptr = unsafe { null }                   /// The picture that is watched, [wide_most] pixels in each row.
+  pixels: ptr = null                   /// The picture that is watched, [wide_most] pixels in each row.
   wide: u32 in 0..=wide_most = 0
   high: u32 in 0..=high_most = 0
   stamp: u32 = 0                       /// Rises with each picture.
@@ -310,8 +310,8 @@ export positional fn unpack(s: &Shares, is_new: bool) -> bool {
   let one = &s.coming[s.ready]
   if is_new and not Pictures.put(&s.pictures, one.bytes[0..one.size], one.is_key) { s.needs_key = true }
   let size = stack([u32; 2])
-  if unsafe { s.pixels == null } { return false }
-  let to = unsafe { view_from_pointer(&[u32], s.pixels, u64(wide_most) * high_most) }
+  if s.pixels == null { return false }
+  let to = view_from_pointer(&[u32], s.pixels, u64(wide_most) * high_most)
   if not Pictures.picture(&s.pictures, &to, wide_most, high_most, &size) { return false }
   let wide = size[0]
   let high = size[1]

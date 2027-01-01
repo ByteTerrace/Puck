@@ -1,8 +1,8 @@
 // edits mend it
 // A call through an address names its arguments as the declaration does.
-module Files
-unsafe { foreign c { fn munmap(address: ptr, length: u64) -> i32 } }
+raw module Files
+foreign c { fn munmap(address: ptr, length: u64) -> i32 }
 // says T033 suggestion "This call needs named arguments"
-unsafe fn nameless(at: ptr) -> i32 { return munmap(at = at, null, length = 3) }
+fn nameless(at: ptr) -> i32 { return munmap(at = at, null, length = 3) }
 // says T033 suggestion "This argument belongs to parameter `length`"
-unsafe fn other(at: ptr) -> i32 { return munmap(at = at, address = null, size = 3) }
+fn other(at: ptr) -> i32 { return munmap(at = at, address = null, size = 3) }

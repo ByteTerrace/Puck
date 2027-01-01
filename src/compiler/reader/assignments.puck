@@ -40,19 +40,15 @@ export positional fn variable(c: &Writing.Writer, node: u32) -> Target {
   return Target(local = at, type = own.type, is_there = true)
 }
 
-/// What the member or lane [name] of [base] at [node] is.
-export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8], node: u32) -> Target {
+/// What the member or lane [name] of [base] is.
+export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> Target {
   if not base.is_there or base.lane != nowhere { return Target() }
   let is = c.s.row(base.type).is
   var own = base
   // The number of an id and the parts of a population's are not written.
   if is.marks & (.id | .names) != .none { return Target() }
   if is.form == .record {
-    if Naming.is_source_type(&c, base.type) {
-      c.s.needs_unsafe(node, "Changing a memory source")
-      if not c.s.permits(node) { return Target() }
-      Writing.reaches_node(&c)
-    }
+    if not c.s.m.is_raw and Naming.is_source_type(&c, base.type) { return Target() }
     let run = c.s.run(name)
     let parts = c.s.parts(base.type)
     let nth = first_position(for one in parts where one.name == run) else { return Target() }
@@ -204,7 +200,7 @@ export positional fn target_of(c: &Writing.Writer, node: u32) -> Target depth 12
   if c.s.kind(node) != .Select { return Target() }
   let base = target_of(&c, c.s.first(node))
   if base.is_there { c.s.note(c.s.first(node), base.type) }
-  return member_of(&c, base, c.s.tree.tokens.text(Settling.last_token(&c, node)), node)
+  return member_of(&c, base, c.s.tree.tokens.text(Settling.last_token(&c, node)))
 }
 
 /// What stands between the halves of an assignment with an `else`.

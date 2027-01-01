@@ -8,6 +8,6 @@ export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   match m.row.phase
     // says S001 fix, A006
     idle { m.row.phase = .busy }
-module Kinds
+raw module Kinds
 export struct Shape { side: u32 }
 export flags Use: u32 { read = 1 write = 2 }

@@ -1,5 +1,5 @@
 // edits mend it
-module Wrong
+raw module Wrong
 struct Span { low: u32 high: u32 } where low < high
 // says T047 placeholder
 script kept(k: Span) {

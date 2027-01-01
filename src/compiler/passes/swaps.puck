@@ -32,7 +32,7 @@
 ///
 /// The answer hangs on the code alone, so it is the same on every machine: the functions are gone over in their order
 /// on one thread.
-module Swaps
+raw module Swaps
 import Arenas
 import Bounds
 import Edited
@@ -207,7 +207,7 @@ export positional fn swap_all(
   let room = stack(Supplies.Supply)
   room.open(&stays.source)
   let d = stack(Desk)
-  unsafe { d.by = view_from_pointer(&[Pages.System], address(by), 1) }
+  d.by = view_from_pointer(&[Pages.System], address(by), 1)
   var came: Came = .done
   if has_holds { came = all_functions(&d, &c, &room, &m, &rows, writes_over) }
   did.kept = sat(did.kept + d.kept)

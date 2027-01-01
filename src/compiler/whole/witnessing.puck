@@ -13,7 +13,7 @@
 /// It takes minutes and says much, so what was wrong stands once more at its end, with whether `spec/states.txt` was
 /// written. That all worlds can be composed together is asked first, since the rest would be played for nothing. `puckc
 /// states pinball` plays that world and its replays alone.
-module Witnessing
+raw module Witnessing
 import Apart
 import CommandLine
 import CommandLines
@@ -588,7 +588,7 @@ positional fn compare_on_uefi(
     m.room.push(&words, Shell.Path(text = out))
     for word in more { m.room.push(&words, Shell.Path(text = word)) }
     let told = stack(Lists.List(u8))
-    let code = unsafe { Performing.play_watched(&m, words.used(), &told, null) }
+    let code = Performing.play_watched(&m, words.used(), &told, null)
     if Os.times_asked() != 0 { return ended() }
     // The first boot that fails ends all of them: it can be the machine that fails, and then each further one is more
     // load on it.
@@ -731,7 +731,7 @@ positional fn held_uefi(
   for word in more { m.room.push(&all, Shell.Path(text = word)) }
   let told = stack(Lists.List(u8))
   let lines = stack(Lists.List(Shell.Path))
-  if unsafe { Performing.play_watched(&m, all.used(), &told, null) == 0 } {
+  if Performing.play_watched(&m, all.used(), &told, null) == 0 {
     keep_ends(&m, told.used(), &wrong, &lines)
     m.sort_paths(&lines.used())
   }

@@ -5,7 +5,7 @@
 ///                 [--passes] [--isa upper|both] [--scribble] [--platform web] [--arm64 [<program>]]
 ///
 /// With one of the last five all blocks run once more ([Examining.Tries]).
-module Reviewing
+raw module Reviewing
 import Arenas
 import CommandLines
 import Assembling
@@ -186,7 +186,7 @@ positional fn check_paths(m: &Shell.Shell, asked: Asked, paths: [Shell.Path]) ->
 
 // Checks [sources] as one program with what the cache knows of them, and says what came of it.
 positional fn check_program(m: &Shell.Shell, asked: Asked, sources: [Assembling.Source]) -> u32 {
-  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   // Where no code can run here the blocks run in the interpreter alone.
   let coded = Trapping.open_trials(&host)
   if asked.tries.scribbles and not (coded and not host.in_page and Trapping.can_scribble()) {

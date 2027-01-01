@@ -1,4 +1,4 @@
-module Launch
+raw module Launch
 struct Shared { boot: ptr digests: ptr }
-unsafe { cell shared }
-unsafe fn boot() -> ptr { return Shared(address(shared)).boot }
+cell shared
+fn boot() -> ptr { return Shared(address(shared)).boot }

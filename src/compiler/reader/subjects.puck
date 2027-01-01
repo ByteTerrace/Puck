@@ -97,9 +97,7 @@ export struct Subject {
 /// stands for, and of a call the function by its module and its name, and whether it can change its first parameter.
 /// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in a
 /// body for several types.
-export struct Noted {
-  type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false
-}
+export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false }
 
 /// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what
 /// knows no type leaves the one that was known.
@@ -154,81 +152,6 @@ export struct Beside { name: [u8] = "" text: [u8] = "" is_there: bool = false }
 // ---- The tree
 
 export positional fn kind(s: &Subject, node: u32) -> Grammar.SyntaxKind { return s.tree.kind(node) }
-
-/// Whether the writer answers for the memory operations at [node].
-export positional fn permits(s: &Subject, node: u32) -> bool {
-  return s.tree.kinds[node].permits else false
-}
-
-/// Whether a callback's signature itself tells the caller of a memory contract.
-export positional fn takes_pointer(s: &Subject, parts: [Types.Part], gives: u32) -> bool {
-  let pointer = s.plain(.ptr)
-  return gives == pointer or any(for one in parts { one.type == pointer })
-}
-
-/// Tells where [what] needs a memory contract. Keep a binding outside the braces so its uses still see it.
-export positional fn needs_unsafe(s: &Subject, node: u32, what: [u8]) {
-  if s.permits(node) { return }
-  // A signature edit already covers the body. Do not offer an overlapping edit for each pointer read.
-  // Signatures and bodies can be read on different cores, with separate books.
-  if s.kind(node) != .Function and any(for f in s.m.functions.used() {
-        f.role == .plain
-            and f.marks & (.imported | .unsafe_call) == .unsafe_call
-            and f.node < node
-            and node < s.tree.node(f.node).next
-      }) {
-    return
-  }
-  let here = s.tree.span(node)
-  if any(for one in s.book.mistakes.used() {
-    one.code == .E012 and one.start <= here.start and one.end >= here.end
-  }) {
-    return
-  }
-  s.tell(.E012, node, "{a} needs `unsafe`\nhelp: Check the memory contract before accepting this edit.", what, "")
-  if not s.book.told { return }
-  if s.kind(node) == .Function or s.kind(node) == .InterfaceFunction {
-    let name = s.tree.name_token(node) else { return }
-    let at = s.tree.tokens.token(sat(name - 1)).start
-    s.book.more(at, at, "\nfix: unsafe ")
-    return
-  }
-  let at = scope_of(&s.tree, node)
-  if at == nowhere { return }
-  let span = s.tree.span(at)
-  s.book.b = s.tree.text_of(at)
-  s.book.more(span.start, span.end, "\nfix: unsafe { {b} }")
-}
-
-/// The smallest complete operation around [node] that can carry its memory obligation.
-export positional fn scope_of(tree: &Grammar.Tree, node: u32) -> u32 {
-  var at = node
-  while at != nowhere bound nowhere {
-    let above = tree.parent(at)
-    let kind = tree.kind(above)
-    if kind == .Block
-        or kind == .Value
-        or kind == .Module
-        or kind == .Let
-        or kind == .Var
-        or kind == .Return
-        or kind == .Constant {
-      break
-    }
-    if kind == .Where { break }
-    if kind == .If or kind == .While or kind == .For or kind == .Match or kind == .Arm { break }
-    if kind == .Member or kind == .Field or kind == .Parameter or kind == .EnumValue { break }
-    at = above
-  }
-  return at
-}
-
-/// The expression under the memory scopes at [node]. Its spelling still decides whether a binding borrows.
-export positional fn inside_scope(s: &Subject, node: u32) -> u32 {
-  var at = node
-  while s.kind(at) == .Unsafe bound nowhere { at = s.first(at) }
-  return at
-}
 
 /// The part of [node] at [nth], or [nowhere].
 export positional fn part(s: &Subject, node: u32, nth: u32) -> u32 {
