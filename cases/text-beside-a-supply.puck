@@ -1,0 +1,20 @@
+// A stored view supplies no memory to a copy made in the next field.
+module TextBesideASupply
+import Arenas
+import Supplies
+
+struct Parsed { names: [u8] room: Supplies.Supply }
+
+fn keep(p: &Parsed, names: [u8]) -> [u8] {
+  p.names = names
+  return p.room.copy("abc")
+}
+
+fn read(a: &Arenas.Arena, s: &Supplies.Supply) -> u8 {
+  let p = stack(Parsed)
+  p.room = s
+  let names = alloc([u8; 4], &a.source) else { return 0 }
+  let text = keep(p = &p, names = names)
+  a.reset(0)
+  return text[0] else 0
+}

@@ -261,7 +261,7 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
   if out.local != none { fail(&g, at, "E011", "take the returned block from a caller source", out.local) }
 }
 
-positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
+positional fn put(t: &Types.Table, g: &Graph, to: Origin, name: Origin, at: u32) {
   if to.is == .callback {
     fail(&g, at, "refuse", "pass writable callback storage as a separate argument", none)
     return
@@ -279,7 +279,21 @@ positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
       add(&g, &p.whole, name)
     }
   }
-  if p.source { bind(&g, to.v, name) }
+  // Copying a source transfers its backing. A store beside the source
+  // does not make the stored view a provider of every future allocation.
+  if p.source {
+    var source = true
+    if let field = to.member {
+      let type = Givers.within(&t, g.body.value(to.v).type)
+      let row = t.row(type)
+      if row.is.form == .record and not Givers.is_source(&t, type) {
+        if let part = t.parts(row.is.parts)[field] {
+          if part.type != 0 { source = Givers.has_source(&t, Givers.within(&t, part.type)) }
+        }
+      }
+    }
+    if source { bind(&g, to.v, name) }
+  }
   if let out = role(&g, to) {
     relate(&g, .puts, name, out, at)
   } else if to.is == .outside and name.is == .frame {
@@ -343,7 +357,7 @@ positional fn resize(t: &Types.Table, g: &Graph, at: u32, prior: u32, asked: u32
   let result = g.body.step(at).value
   for name in names(&g, prior) {
     if not larger or not keeps { end(&g, at, if larger then .grows else .frees, name, Core.nowhere) }
-    for one in contents(&g, name) { put(&g, Origin(is = .block, v = result), one, at) }
+    for one in contents(&g, name) { put(&t, &g, Origin(is = .block, v = result), one, at) }
   }
 }
 
@@ -483,7 +497,7 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
       }
       match one.does {
         returns { give(&g, step.value, name) }
-        fills { put(&g, Origin(is = .block, v = site), name, at) }
+        fills { put(&t, &g, Origin(is = .block, v = site), name, at) }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
         puts {
           // Several formal origins can bind to one block. The store is the
@@ -496,9 +510,9 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
             // Writing an element through a view leaves the view itself
             // alone. The element can be in a block made by this very call.
             if one.to.inside {
-              for slot in contents(&g, to) { put(&g, slot, name, at) }
+              for slot in contents(&g, to) { put(&t, &g, slot, name, at) }
             } else {
-              put(&g, to, name, at)
+              put(&t, &g, to, name, at)
             }
           }
         }
@@ -665,9 +679,9 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
         let to = project(&g, first, target, none)
         for origin in names(&g, second) {
           if bulk {
-            for one in contents(&g, project(&g, second, origin, none)) { put(&g, to, one, at) }
+            for one in contents(&g, project(&g, second, origin, none)) { put(&t, &g, to, one, at) }
           } else {
-            put(&g, to, origin, at)
+            put(&t, &g, to, origin, at)
           }
         }
       }
