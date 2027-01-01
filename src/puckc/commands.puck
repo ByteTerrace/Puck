@@ -104,6 +104,8 @@ fn sleep(word: ptr, is: u32) { let _ = Os.wait_u32(at = word, expected = is, tim
 
 fn wake(word: ptr, count: u32) { Os.wake(at = word, count = count) }
 
+fn pause() { Os.step_aside() }
+
 /// The threads of this command, for [Crews.run]. [m] has to stay where it is.
 export positional fn crew(m: &Shell.Shell) -> Crews.Crew { return crew_of(&m, address(run_together)) }
 
@@ -119,6 +121,7 @@ positional fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
     cores = cores(&m),
     sleep = u64(address(sleep)),
     wake = u64(address(wake)),
+    pause = u64(address(pause)),
     trace = m.trace,
   )
 }

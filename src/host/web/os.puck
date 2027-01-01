@@ -18,6 +18,11 @@ import Timers
 
 foreign sysv "page" {
   fn say(kind: u32, text: ptr, count: u64)
+  // Waits for what the page gives the program to read, writes up to [count] bytes of it to [to] and returns how many,
+  // or 0 once no more comes, which is at once where the page gives nothing. Other threads go on meanwhile.
+  fn read_input(to: ptr, count: u64) -> i64
+  // Lets the page and the other threads go on, and then this one.
+  fn let_others()
   fn file_open(path: ptr, how: u32) -> u32
   fn file_size_of(file: u32) -> i64
   fn file_read(file: u32, to: ptr, count: u64) -> i64
@@ -172,12 +177,16 @@ export fn version(path: ptr) -> u128? {
 /// Notes that a file is taken.
 export fn mark(path: ptr) { }
 
-/// Nothing: a page has no standard input.
-export fn input() -> u64 { return 0 }
+// No file has this number, since those of the page have 32 bits.
+const standard_input: u64 = 1 << 32
 
-/// Reads into [to]. Returns how many bytes came, which is 0 at the end, and always for the [input] that a page lacks.
+/// What the page gives the program to read: the messages of an editor, or nothing.
+export fn input() -> u64 { return standard_input }
+
+/// Reads into [to]. Returns how many bytes came, which is 0 at the end. From [input] it waits until there are some.
 export fn read(file: u64, to: &[u8]) -> u64? {
   if file == 0 { return 0 }
+  if file == standard_input { return read_input(to = address(to), count = length(to)) else none }
   return file_read(file = clamp(file), to = address(to), count = length(to)) else none
 }
 
@@ -545,8 +554,21 @@ export fn sleep_ms(milliseconds: u32) {
   let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
 }
 
-/// Would let another thread run on this processor. A page has no way to say so.
-export fn step_aside() { }
+// For how long (ns) a thread works before [step_aside] lets others go on. Half a frame of a display with 60 pictures a
+// second is more than what an answer to an editor takes, and a turn of the page costs far less than that.
+const patience: u64 = 8000000
+
+// When somebody last let others go on.
+cell stepped
+
+/// Lets the page and the other threads go on, if this one has worked for 8 ms since the last time. Nothing else ends the
+/// turn of a thread that never waits.
+export fn step_aside() {
+  let now = now_of_page()
+  if sat(now - load(u64, address(stepped))) < patience { return }
+  let_others()
+  store(u64, address(stepped), now_of_page())
+}
 
 // ---- Threads
 

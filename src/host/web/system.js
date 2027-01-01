@@ -638,6 +638,36 @@ export class Sound {
   }
 }
 
+// ---- What a program reads
+
+// What a page gives a program to read, in the order in which it came ([Program], `input`).
+export class Input {
+  constructor() { Object.assign(this, { pieces: [], at: 0, is_over: false, rings: null }); }
+  // Puts [text], or bytes, behind what was not read yet.
+  give(text) {
+    this.pieces.push(typeof text === 'string' ? new TextEncoder().encode(text) : text);
+    this.rings?.();
+  }
+  // Says that nothing more comes.
+  end() { this.is_over = true; this.rings?.(); }
+  // Waits until there is something or nothing more comes, and returns up to [most] bytes, or none at the end.
+  async read(most) {
+    while (!this.pieces.length && !this.is_over) await new Promise(done => { this.rings = done; });
+    this.rings = null;
+    const [piece] = this.pieces;
+    if (!piece) return new Uint8Array();
+    const some = piece.subarray(this.at, this.at + most);
+    this.at += some.length;
+    if (this.at >= piece.length) { this.pieces.shift(); this.at = 0; }
+    return some;
+  }
+}
+
+// Resolves once everything else that waits for a turn of the page had one. A timer would wait for 4 ms and more.
+const turns = [], bell = new MessageChannel();
+bell.port1.onmessage = () => turns.shift()();
+const turn = () => new Promise(done => { turns.push(done); bell.port2.postMessage(0); });
+
 // ---- Programs
 
 // Where the members of a row lie (`Map.Image`), and how long one is.
@@ -645,7 +675,7 @@ const row = { stamp: 0, bytes: 8, count: 16, base: 24, first: 32, places: 40, ex
 const row_bytes = 64;
 
 // A program in memory of its own, of at most `most` pages of 64 KiB, else 4 GiB. [more] can have `say(kind, text)`,
-// `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `variables`,
+// `input` (an [Input]), `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `variables`,
 // `imports`, `sound` (a `Sound`), `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
 export class Program {
   constructor(files, args, more = {}) {
@@ -992,6 +1022,12 @@ export class Program {
     return {
       ...disk(this),
       say: (kind, at, count) => this.say(kind, this.decode(at, count)),
+      read_input: waits(async (to, count) => {
+        const some = await this.more.input?.read(Number(count));
+        if (some) this.view(to, some.length).set(some);
+        return BigInt(some?.length ?? 0);
+      }),
+      let_others: waits(turn),
       now: () => BigInt(Math.round(performance.now() * 1e6)),
       seconds: () => BigInt(Math.floor(Date.now() / 1000)),
       chance: (to, count) => {
@@ -1155,6 +1191,8 @@ function help({ module, memory, base, places, start, given, end, id }) {
       const late = time === never ? Infinity : Number(time) / 1e6;
       return Atomics.wait(own.words(), Number(at) / 4, expected | 0, late) === 'timed-out' ? 2 : 0;
     },
+    // It has a processor of its own.
+    let_others: () => {},
     // A helper that ended here would be waited for, for ever. One that lacks an image goes on, and a loop that needs it
     // stops with a fault.
     take_code: () => own.or_say(() => {

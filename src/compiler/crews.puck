@@ -23,7 +23,8 @@ export const most_hands: u32 = 256
 /// [wake] is that of a `fn(word: ptr, count: u32)`. In [trace] each thread tells what it does, if somebody asks.
 ///
 /// [watch] is the address of the [Watch] that says whether the work is still wanted, or 0 where nobody ends it. A crew
-/// without threads can have one too.
+/// without threads can have one too. [pause] is the address of a `fn()` that lets others go on, or 0: where the threads
+/// of a system take turns, one that works for long asks there between two parts of its work.
 export struct Crew {
   call: u64 = 0
   given: u64 = 0
@@ -33,6 +34,7 @@ export struct Crew {
   sleep: u64 = 0
   wake: u64 = 0
   watch: u64 = 0
+  pause: u64 = 0
   trace: Traces.Trace = Traces.Trace()
 }
 
@@ -52,9 +54,10 @@ export struct Watch {
 /// Ends the work that [w] watches.
 export positional fn end(w: &Watch) { let _ = atomic_exchange(u32, address(w.ended), 1) }
 
-/// Whether the work of [c] is still wanted.
+/// Whether the work of [c] is still wanted. Others go on before it answers, where [Crew.pause] is for that.
 export positional fn goes_on(c: Crew) -> bool {
   if c.watch == 0 { return true }
+  if c.pause != 0 { pause(at = ptr(c.pause)) }
   let w = &view_from_pointer(&[Watch], ptr(c.watch), 1)[0]
   let nth = atomic_add(u32, address(w.looks), 1)
   if let most = w.most { if nth >= most { end(&w) } }
@@ -79,14 +82,15 @@ example {
 }
 
 /// No threads, for work that is done one part after the other, with the [Crew.trace] of [c] and its [Crew.watch]: it
-/// still hears that somebody ended the work.
-export positional fn alone_of(c: Crew) -> Crew { return Crew(watch = c.watch, trace = c.trace) }
+/// still hears that somebody ended the work, and lets others go on.
+export positional fn alone_of(c: Crew) -> Crew { return Crew(watch = c.watch, pause = c.pause, trace = c.trace) }
 
 foreign puck {
   fn together(given: ptr, task: ptr, all: ptr, count: u32)
   fn alone(start: ptr) -> u32
   fn sleep(word: ptr, is: u32)
   fn wake(word: ptr, count: u32)
+  fn pause()
 }
 
 /// Runs the function at [task], a `foreign puck` one that takes an address and gives a number that nobody reads, once
