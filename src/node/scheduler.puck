@@ -329,7 +329,7 @@ state {
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
-  edit_waits: u32 = 0          // [Places.editing] until an edit settles, [Places.seating] while a question takes a place.
+  edit_waits: u32 = 0          // [Places.editing] until an edit settles, `Places.seating` while a question takes a place.
   code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
@@ -4804,7 +4804,7 @@ positional fn begin_world(
     }
     return none
   }
-  // [may_start] was only a hint. Even a counted run can follow edits. Hold [Places.seating] through
+  // [may_start] was only a hint. Even a counted run can follow edits. Hold `Places.seating` through
   // the summary writes in [seat] and [call_worker].
   let sync_edit = follows()
   if sync_edit and not Places.claim_seat(edit_waits = address(node.edit_waits)) { return none }
@@ -6530,7 +6530,7 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
 // edit is settled before the next is read. Logs when there is none to read, and when there is one again.
 //
 // While worlds come and go all the time there may never be a moment without one that is being prepared. So from the time an
-// edit claims [Places.editing] until it settles, no question can claim [Places.seating]. A start that claimed it first
+// edit claims [Places.editing] until it settles, no question can claim `Places.seating`. A start that claimed it first
 // completes before [offers] takes the edit, so its world gets the offer too.
 positional fn follow(host: Host, node: &State) {
   // Only this worker can prepare a new start. Once ready it is in switching until [activate]
@@ -6627,7 +6627,7 @@ positional fn offers(host: Host, node: &State) -> bool {
     return false
   }
   // A start since [follow] looked cannot be live in the walks above; this worker has yet to prepare it.
-  // Either a start still holds [Places.seating], or its completed addition is visible in `coming`.
+  // Either a start still holds `Places.seating`, or its completed addition is visible in `coming`.
   if not Places.claim_edit(edit_waits = address(node.edit_waits), coming = &node.coming) { return true }
   node.edit = hash
   node.edit_names = names

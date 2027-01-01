@@ -6,7 +6,7 @@ raw module Scenes
 /// What stands in [Scene.drawing] before the first program.
 export const none: u32 = greatest(u32)
 /// How many frames a card can still draw of a scene that was left.
-export const frames_in_flight: u64 = 3
+const frames_in_flight: u64 = 3
 // Grace (ns) after the time when a tick is due, for waits that end late and for the tick itself.
 const publish_slack: u64 = 3000000
 // The nanoseconds of a second.

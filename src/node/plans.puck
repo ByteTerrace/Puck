@@ -169,7 +169,7 @@ export struct Data {
 // What a module reads of data: a view as it lies in memory.
 struct Shown { at: ptr count: u64 }
 /// Offset of an ask's first record after the id of its world.
-export const record_at: u64 = 32
+const record_at: u64 = 32
 /// Offset in an ask's record of the number of the last question that got its answer. The number of the last question
 /// comes first. A question's number is the tick that asked it.
 export const answered_at: u64 = 8
@@ -184,9 +184,9 @@ export const place_at: u64 = 40
 /// Size of what every row begins with: the id, the number and the place.
 export const row_head: u64 = 44
 /// Offset in a row of a script of whether it runs for the question decided last.
-export const runs_at: u64 = 44
+const runs_at: u64 = 44
 /// Size of what a port begins with: the id of the world and the tick of the last sample.
-export const sample_head: u64 = 40
+const sample_head: u64 = 40
 // Where the record's tag stands if the record is aligned to 16 bytes.
 const wide_sample_head: u64 = 48
 
@@ -1113,7 +1113,7 @@ export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
 }
 
 /// Returns whether row [row] of [state] is the one of this place of [world].
-export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], place: u32) -> bool {
+fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], place: u32) -> bool {
   if row >= answer.askers { return false }
   let rest = state[answer.row_at(row)..] else { return false }
   let head = rest[0..row_head] else { return false }
