@@ -91,7 +91,7 @@ positional fn settled(
   for nth in 0..count { if let place = &words[nth * each..] { unsafe { room.push(&tasks, u64(address(place))) } } }
   let all = stack(Lists.List(u64))
   for nth in 0..tasks.count {
-    let one = &task_at(tasks.get(nth) else 0)[0]
+    let one = unsafe { &task_at(tasks.get(nth) else 0)[0] }
     unsafe { one.lemmas = address(lemmas) }
     unsafe { one.by = address(by) }
     one.trace = crew.trace
@@ -110,7 +110,7 @@ positional fn settled(
   node = wrap(node + 1)
   var proved: u32 = 0
   for nth in 0..tasks.count {
-    let one = &task_at(tasks.get(nth) else 0)[0]
+    let one = unsafe { &task_at(tasks.get(nth) else 0)[0] }
     let own = node
     if node < end { node = tree.node(node).next }
     if one.is_short {
@@ -125,13 +125,13 @@ positional fn settled(
     RuleDomains.say(&one.domain, &room, &told)
     Sourcing.failed(&p, k, own, 1, .X012, does_not_hold, told.used())
   }
-  for at in tasks.used() { task_at(at)[0].own.close() }
+  for at in tasks.used() { unsafe { task_at(at)[0].own.close() } }
   kept.close()
   return proved
 }
 
-positional fn task_at(at: u64) -> &[Task] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Task], ptr(at), 1) }
+positional unsafe fn task_at(at: u64) -> &[Task] where length(result) == 1 {
+  return view_from_pointer(&[Task], ptr(at), 1)
 }
 
 unsafe fn work_on(given: ptr) -> u32 {

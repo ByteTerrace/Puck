@@ -413,7 +413,7 @@ positional fn timed_all(
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return CommandLine.failed }
   for at in rows.used() {
-    let one = &planned_at(at)[0]
+    let one = unsafe { &planned_at(at)[0] }
     let mark = m.arena.mark()
     if one.row.why == "" {
       let told = stack(Texts.Writer(to = m.room.zeros(1024)))
@@ -430,8 +430,8 @@ positional fn timed_all(
   return if w.rows == 0 or not is_found then CommandLine.failed else CommandLine.success
 }
 
-positional fn planned_at(at: u64) -> &[Planned] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Planned], ptr(at), 1) }
+positional unsafe fn planned_at(at: u64) -> &[Planned] where length(result) == 1 {
+  return view_from_pointer(&[Planned], ptr(at), 1)
 }
 
 positional fn steps_at(w: &Work) -> &[Pir.Module] where length(result) == 1 {
@@ -635,7 +635,7 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   let data: [u8] = m.room.copy(h.steps.data.used())
   let keep = stack(Lists.List([u8]))
   for at in rows {
-    let one = &planned_at(at)[0]
+    let one = unsafe { &planned_at(at)[0] }
     if one.row.why != "" { continue }
     m.room.push_all(&keep, one.names)
     for name in one.cases.functions.used() { m.room.push(&keep, name) }
@@ -648,7 +648,7 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   // The counts of the one block go into the code that is timed and priced.
   var is_modelled_row = false
   if length(rows) == 1 and is_modelled(amd(), w.is_upper) {
-    let one = &planned_at(rows[0])[0]
+    let one = unsafe { &planned_at(rows[0])[0] }
     let seen = Pricing.counts(&m, &h)
     is_modelled_row = one.row.why == ""
     for name in one.names {
@@ -665,7 +665,7 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   for k in 0..Probing.most_events { w.numbers[k] = counter_at(w.pages[k]) }
   var is_first = true
   for nth in 0..length(rows) {
-    let one = &planned_at(rows[nth])[0]
+    let one = unsafe { &planned_at(rows[nth])[0] }
     if one.row.why != "" { continue }
     let b = &one.bench
     b.is_counted = w.counts
@@ -713,13 +713,13 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     return Checkouts.refuse(first = told.shortened(), second = "", third = "") == 0
   }
   if is_modelled_row {
-    let one = &planned_at(rows[0])[0]
+    let one = unsafe { &planned_at(rows[0])[0] }
     let core = if w.is_upper then Cores.high else Cores.low
     one.row.first.model = Pricing.price(&m, &h, one.names[0] else "", core)
     if length(one.names) > 1 { one.row.second.model = Pricing.price(&m, &h, one.names[1] else "", core) }
   }
   for at in rows {
-    let one = &planned_at(at)[0]
+    let one = unsafe { &planned_at(at)[0] }
     if one.row.why != "" { continue }
     for k in 0..one.bench.sides.count {
       let side = &one.bench.sides.used()[k] else { break }
@@ -857,7 +857,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     one.longest = sat(sat(begins + room) + 64 * part_of_page(w.seed, k, places.count, 2, 5))
     one.deep = part_of_page(w.seed, k, places.count, 3, 3)
   }
-  let usual = bytes_at(memory, bytes)
+  let usual = unsafe { bytes_at(memory, bytes) }
   let order: &[u32] = r.zeros(fits)
   let long_order: &[u32] = r.zeros(fits)
   // Each case once in each loop, in a call that a fault only ends.
@@ -935,8 +935,8 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     let laid = &laid_at(&w, k)[0] else { break }
     let _ = Probing.lead(&b, &laid, &steps)
     let here = codes[u64(k) * columns..((u64(k) + 1) * columns)] else []
-    let usual_here = bytes_at(place.usual, bytes)
-    let longest_here = bytes_at(place.longest, bytes)
+    let usual_here = unsafe { bytes_at(place.usual, bytes) }
+    let longest_here = unsafe { bytes_at(place.longest, bytes) }
     for count in 0..=most_rounds / max(parts, 1) {
       let since = Os.timer()
       for pass in 0..2u32 {
@@ -1040,10 +1040,10 @@ positional fn draw(w: &Work) -> u64 {
 // What follows takes and gives addresses as numbers alone. A function that handles an address counts as keeping all
 // that it is handed, so none of these is handed a view.
 
-positional fn frame_at(at: u64) -> &[u8] { return bytes_at(at, Probing.frame_bytes) }
+positional unsafe fn frame_at(at: u64) -> &[u8] { return bytes_at(at, Probing.frame_bytes) }
 
-positional fn bytes_at(at: u64, count: u64 in 0..=1 << 30) -> &[u8] {
-  return unsafe { view_from_pointer(&[u8], ptr(at), count) }
+positional unsafe fn bytes_at(at: u64, count: u64 in 0..=1 << 30) -> &[u8] {
+  return view_from_pointer(&[u8], ptr(at), count)
 }
 
 // The address of so many bytes of zeros from the system, or 0.
