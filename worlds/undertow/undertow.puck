@@ -13,16 +13,16 @@ random dice
 
 export const most: u32 = 288
 /// The sea at rest, and where she stands.
-export const shore: fixed64 = -58
-export const tallest: fixed64 = 46
+const shore: fixed64 = -58
+const tallest: fixed64 = 46
 const wide = 24
 const hang_for = 30
 const drain_for = 170
 /// When they have gathered under her, and when it is over.
 export const gathered = 130
-export const dark_for = 470
+const dark_for = 470
 /// How long her wings rest after a beat.
-export const beat_for = 80
+const beat_for = 80
 
 export enum Phase {
   rest        /// The sea lies far out.

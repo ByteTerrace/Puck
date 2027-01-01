@@ -519,7 +519,7 @@ export struct Two { a: fixed64x2 b: fixed64x2 }
 
 /// What two bodies do to each other that meet with these velocities. [normal] points from [b] to [a]. The sum of weight
 /// times velocity is the same behind it, to the last bit.
-export fn collide(
+fn collide(
   a: fixed64x2 in -fastest..=fastest,
   b: fixed64x2 in -fastest..=fastest,
   a_weight: i64 in 1..=9,
