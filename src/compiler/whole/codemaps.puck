@@ -370,6 +370,22 @@ positional fn list(
   }
 }
 
+/// Count only instructions, up to the same boundary as the listing.
+export positional fn instruction_count(map: Map, placed: Mapped) -> u32? {
+  let end = u64(placed.offset) + placed.code
+  let code = map.code[0..end] else { return none }
+  if map.arm64 { return placed.code / Arm64Instructions.instruction_bytes }
+  var at = placed.offset
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let step = Instructions.read(code, at) else { return none }
+    if step.next <= at or step.next > end { return none }
+    at = step.next
+    count += 1
+  }
+  return count
+}
+
 /// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
 export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) -> bool {
   p.write("\n            Offset  Instruction\n")

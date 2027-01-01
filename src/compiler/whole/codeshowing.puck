@@ -57,6 +57,7 @@ import Readers
 import Rooting
 import Purposes
 import Shell
+import Sha256
 import Sourcing
 import Spans
 import Supplies
@@ -354,6 +355,7 @@ positional fn shown(
     return CommandLine.failed
   }
   let map = CodeMaps.listing(&m.room, &h.linked, &h.press.linked)
+  let identity = digest(&m.room, map.code, h.press.linked.tables.used())
   // By the offset in the code how often the instruction there ran.
   var counts: &[u32] = []
   if ran {
@@ -402,8 +404,17 @@ positional fn shown(
           else if upper then " for the upper target (Zen 4)"
           else " for the baseline target (Zen 2)")
       p.write(if as_called then ", as a program has it that calls it: " else ", compiled standalone: ")
+      let count = CodeMaps.instruction_count(map, placed) else {
+        p.arena.close()
+        return Checkouts.refuse(first = "could not count the instructions of `", second = name, third = "`")
+      }
       p.write_number(placed.bytes)
-      p.write(" bytes\n")
+      p.write(" bytes, ")
+      p.write_number(count)
+      p.write(if count == 1 then " instruction" else " instructions")
+      p.write(if group then "; linked code digest " else "; its code with what it calls is ")
+      p.write(identity)
+      p.write("\n")
       var read = false
       if ran {
         let at = stack(Lists.List(u32))
@@ -429,6 +440,17 @@ positional fn shown(
   Shell.say(p.text.used())
   p.arena.close()
   return CommandLine.success
+}
+
+// A short identity of the bytes, including any tables, independent of the listing text.
+positional fn digest(r: &Supplies.Supply, code: [u8], tables: [u8]) -> [u8] {
+  let h = stack(Sha256.Hasher(u8))
+  h.begin()
+  h.update(data = code)
+  h.update(data = tables)
+  let bytes = stack([u8; Sha256.digest_bytes])
+  h.finish(out = bytes)
+  return r.hex(bytes[0..6])
 }
 
 // Count the union of what the exports reach, excluding the runner and counting shared code once.
@@ -529,8 +551,8 @@ positional fn show_web(m: &Shell.Shell, h: &Making.Making, names: [[u8]], plain:
   let trail = stack(CodeMaps.Trail)
   trail.modules = m.room.zeros(h.program.units.count)
   trail.home = Texts.nth_part(plain, '.', 0)
-  let out = stack(Lists.List(u8))
   for name in names {
+    let out = stack(Lists.List(u8))
     let row = first_position(for f in h.steps.functions.used() where Pir.text(
       of = &h.steps,
       symbol = f.name,
@@ -554,10 +576,12 @@ positional fn show_web(m: &Shell.Shell, h: &Making.Making, names: [[u8]], plain:
     let r = &m.room
     r.push_all(&out, r.joined(["(func $", name, "\n"]))
     var nth: u64 = 0
+    var instructions: u64 = 0
     while b.rest != "" bound greatest(u32) {
       let at = sat(length(code) - length(b.rest))
       let one = stack(WebRules.Next)
       WebRules.next(&b, &one)
+      instructions += 1
       if b.cut or not one.known {
         return Checkouts.refuse(first = "unreadable WebAssembly in ", second = name, third = "")
       }
@@ -620,8 +644,19 @@ positional fn show_web(m: &Shell.Shell, h: &Making.Making, names: [[u8]], plain:
       return Checkouts.refuse(first = "incomplete WebAssembly listing of ", second = name, third = "")
     }
     r.push_all(&out, ")\n")
+    Shell.say(r.joined([
+      ";; ",
+      name,
+      "  ",
+      r.decimal(length(part.code)),
+      " bytes, ",
+      r.decimal(instructions),
+      " instructions; body digest ",
+      digest(&r, part.code, ""),
+      "\n"
+    ]))
+    Shell.say(out.used())
   }
-  Shell.say(out.used())
   return CommandLine.success
 }
 
