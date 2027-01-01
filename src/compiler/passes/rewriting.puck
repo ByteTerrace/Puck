@@ -2483,6 +2483,49 @@ positional fn limits(w: &Walker, g: &Frame, r: u32, n: u32, start: u32, by: Coun
   p.learns(each, true)
 }
 
+// A traversal with early returns can have a branch at each test of an element.
+// Where one arm stops and the other asks for a second element, the first turn
+// is the last if the view has length one. Never discard a continuing arm.
+positional fn stops_after_one(
+  w: &Walker,
+  g: &Frame,
+  step: Pir.Step,
+  region: Pir.Region,
+  starts: [u32],
+  until: u32,
+) -> bool {
+  var test = until
+  for _ in 0..4 {
+    let branch = maker(&g, test)
+    if branch.op != .branch or branch.other == 0 { break }
+    let yes = g.body.regions[branch.region] else { return false }
+    let no = g.body.regions[branch.other] else { return false }
+    let a = Pir.reads(of = &g.body, step = g.body.steps[yes.end - 1] else Pir.Step())
+    let b = Pir.reads(of = &g.body, step = g.body.steps[no.end - 1] else Pir.Step())
+    let k = test - branch.results.at
+    let other = outside(&g, b[k] else nowhere, step.region)
+    if other == nowhere or not w.p.is_truth(other, false) { return false }
+    test = a[k] else { return false }
+  }
+  let compare = maker(&g, test)
+  if test == until or (compare.op != .less and compare.op != .unequal) { return false }
+  let sides = Pir.reads(of = &g.body, step = compare)
+  let end = outside(&g, sides[1] else nowhere, step.region)
+  if end == nowhere or w.p.value(w.p.bare(w.p.stand(end))) != 1 { return false }
+  let sum = maker(&g, sides[0] else nowhere)
+  if sum.op != .add { return false }
+  let terms = Pir.reads(of = &g.body, step = sum)
+  let one = outside(&g, terms[1] else nowhere, step.region)
+  if one == nowhere or w.p.value(one) != 1 { return false }
+  let counter = terms[0] else { return false }
+  let first = region.params.at
+  if counter < first or counter - first >= region.params.count { return false }
+  let indexed = step.traits & .indexed != .none
+  if indexed and counter == first { return true }
+  let start = starts[counter - first - (if indexed then 1 else 0)] else { return false }
+  return w.p.value(w.p.bare(w.p.stand(start))) == 0
+}
+
 // How many turns the loop takes, if that is known, else 0.
 positional fn turns_of(
   w: &Walker,
@@ -2499,6 +2542,7 @@ positional fn turns_of(
   if until == nowhere { return max(most, 0) }
   let asks = outside(&g, until, step.region)
   if asks != nowhere and p.is_truth(p.stand(asks), false) { return 1 }
+  if stops_after_one(&w, &g, step, region, starts, until) { return 1 }
   let skip: u32 = if step.traits & .indexed != .none then 1 else 0
   for k in 0..length(starts) {
     let v = wrap(u32(region.params.at + skip + k))
@@ -2612,6 +2656,22 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
     }
   }
   if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
+  // A loop over a single element may disappear altogether. A rare call in the
+  // callee (such as comparing two empty views) should not hide that opportunity.
+  if w.loops.count != 0
+      and one.has_loops
+      and one.size <= w.order.leaf
+      and one.buffers == 0
+      and w.p.nodes.count <= most_nodes
+      and sat(w.size + one.size) <= w.order.whole {
+    let body = w.bodies[one.row - 1] else { return false }
+    let reads = Pir.reads(of = &g.body, step = step)
+    for param in body.params {
+      if param.times == nowhere { continue }
+      let size = node_of(&g, reads[param.times] else nowhere)
+      if size != nowhere and w.p.value(w.p.bare(w.p.stand(size))) == 1 { return true }
+    }
+  }
   // On a side that seldom runs a function with calls of its own stays one, also where this is the only call of it:
   // written in, its registers and its length are the caller's on every way, to spare a call that is seldom made.
   if w.aside and one.has_calls { return false }

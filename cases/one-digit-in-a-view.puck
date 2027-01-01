@@ -1,0 +1,20 @@
+// The loop in the parser can leave early, but cannot take a second turn on a one-byte view.
+// puckc ask OneDigit.sum --code lacks "call Texts.parse_hexadecimal"
+// puckc ask OneDigit.sum --steps prints 1 times "loop bound"
+module OneDigit
+import Texts
+
+export fn sum(text: [u8]) -> u64 {
+  var total: u64 = 0
+  for k in 0..length(text) {
+    let digit = Texts.parse_hexadecimal(text = text[k..k + 1]) else { break }
+    total = wrap(total + u64(digit & 15))
+  }
+  return total
+}
+
+example {
+  sum(text = "aFg2") == 25
+  sum(text = "") == 0
+  Texts.parse_hexadecimal(text = "ff") == 255
+}
