@@ -2,8 +2,25 @@
 /// place of this one, which lies in the folder of its system (`src/system/odroid-go/sizes.puck`).
 module Sizes
 
-/// The most worlds that a node has at once. It is a power of two, 64 or more.
+/// The most worlds that a node has at once, a power of two.
 export const worlds_most: u32 = 4096
+
+/// The most plans whose code is mapped at once. As many fill the code pool of a node, with two pages each.
+export const maps_most: u32 = 2048
+
+/// The most plans and layouts that worlds share. Past that each world opens its own.
+export const objects_most: u32 = 4096
+
+/// How many events of the devices of the players can wait, and how many samples of sound, both a power of two.
+export const events_most: u32 = 4096
+export const samples_most: u32 = 16384
+
+/// The bytes that the module of a system has for what it knows of a window.
+export const window_room: u64 = 65536
+
+/// Whether a node has the kits of the plans in the pool of their worlds too. Where memory is small, no part of it is to
+/// lie idle for one of the two while the other one is short.
+export const one_pool: bool = false
 
 /// The bytes of stack that a thread has for the code of a world.
 export const world_stack: u64 = 512 << 10

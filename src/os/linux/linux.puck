@@ -8,6 +8,7 @@ import GamepadSources
 import LinuxGamepads
 import LinuxSounds
 import Refusals
+import Sizes
 import SoundWays
 import Texts
 import Utf8
@@ -397,7 +398,7 @@ export fn headless() -> bool { return false }
 // for the display on every frame and takes no frames from an unmapped window.
 export unsafe fn open(
   host: Host,
-  window: &[u8; 65536],
+  window: &[u8; Sizes.window_room],
   width: u32,
   height: u32,
   title: [u8],
@@ -590,7 +591,7 @@ positional fn atom(host: Host, w: &Block, name: [u8]) -> u32 {
   return given
 }
 
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+export unsafe fn surface(host: Host, window: &[u8; Sizes.window_room], instance: ptr, gipa: ptr) -> u64? {
   let create = vk_get_instance_proc_addr(at = gipa, instance = instance, name = "vkCreateXcbSurfaceKHR")
   if create == null { return none }
   let info = stack(XcbSurface)
@@ -632,7 +633,7 @@ positional fn text_focus(w: &Block, writes: bool, focused: bool) {
   }
 }
 
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export unsafe fn pump(host: Host, window: &[u8; Sizes.window_room], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let before = Devices.Ring(ring).written.value
   w.ring = ring
@@ -1142,22 +1143,22 @@ positional fn hear_touch(w: &Block, t: &Touched) {
 
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
-export fn wait_events(host: Host, window: &[u8; 65536]) {
+export fn wait_events(host: Host, window: &[u8; Sizes.window_room]) {
   let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every) }
 }
 
-export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
+export fn retitle(host: Host, window: &[u8; Sizes.window_room], title: [u8]) {
   let w = unsafe { &Block(address(window)) }
   set_title(host = host, w = &w, title = title)
   unsafe { xcb_flush(at = w.fn_flush, c = w.conn) }
 }
 
-export fn client_size(window: [u8; 65536]) -> u32x2 {
+export fn client_size(window: [u8; Sizes.window_room]) -> u32x2 {
   let w = unsafe { &Block(address(window)) }
   return (w.width, w.height)
 }
 
-export fn close(host: Host, window: &[u8; 65536]) {
+export fn close(host: Host, window: &[u8; Sizes.window_room]) {
   let w = unsafe { &Block(address(window)) }
   if unsafe { w.conn == null } { return }
   unsafe { LinuxGamepads.close(s = &LinuxGamepads.State(address(window) + gamepads_at)) }
@@ -1170,11 +1171,11 @@ export fn close(host: Host, window: &[u8; 65536]) {
 }
 
 // A window is drawn by a card of the system.
-export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+export fn frame_buffer(host: Host, window: &[u8; Sizes.window_room], to: &[u64; 8]) -> bool { return false }
 
 // Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as [host.now_ns] (1 us, and 30 us
 // at most on Steam Machine).
-export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
+export fn display_timing(host: Host, window: &[u8; Sizes.window_room], timing: &[u64; 3]) -> bool {
   let w = unsafe { &Block(address(window)) }
   let changes = unsafe { atomic_add(u32, address(w.changes), 0) }
   let cycle = unsafe { load_acquire(u64, address(w.cycle)) }

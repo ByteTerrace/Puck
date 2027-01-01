@@ -36,6 +36,7 @@ import Readers
 import Refusals
 import Seats
 import Sha256
+import Sizes
 import Snapshots
 import SoundRings
 import SoundWays
@@ -398,10 +399,8 @@ struct Pick {
 
 // Places in the table. A set of them has a bit for each block of 64.
 const worlds_most: u32 = Boots.worlds_most
-// Plans whose code can be mapped at once. As many fill the code pool, with two pages each.
-const maps_most: u32 = 2048
-// Plans and layouts that worlds share. Past that each world opens its own.
-const objects_most: u32 = 4096
+const maps_most: u32 = Sizes.maps_most
+const objects_most: u32 = Sizes.objects_most
 // Three generations, what two of them run with, a replay that is recorded, and the inputs of late ticks for each world.
 const spans_most: u32 = 7 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
@@ -491,7 +490,7 @@ const microsecond = 1000       // Nanoseconds.
 const passed_most: u64 = 1 << 60
 // The worlds of a block of a set, and the blocks.
 const block_worlds = 64
-const set_blocks = worlds_most / block_worlds
+const set_blocks = (worlds_most + (block_worlds - 1)) / block_worlds
 // The most instants of one [turn].
 const turn_instants = 8
 const percent = 100
@@ -659,10 +658,13 @@ positional fn input_of(r: &Around) -> &[u8] {
 
 // First-fit pool allocator (`spec/budget.md` §5). Only the worker thread takes and gives memory.
 
+// The pool that has what is asked of [pool].
+positional fn held_in(pool: Pool) -> Pool { return if Sizes.one_pool then .worlds else pool }
+
 // Gives room count bytes of a pool, at the lowest place where they fit that is aligned to 64 bytes, and commits their
 // pages as they are. Returns false if that fails.
 positional fn take(host: Host, node: &State, pool: Pool, room: &Piece, count: u64) -> bool {
-  let spans = &node.spans[u32(pool)]
+  let spans = &node.spans[u32(held_in(pool))]
   if spans.count >= spans_most { return false }
   var at = spans.from
   for i in 0..=spans.count {
@@ -701,7 +703,7 @@ positional fn vacate(host: Host, node: &State, pool: Pool, room: &Piece) {
   let was = room
   room = Piece(at = 0, bytes = 0)
   if was.bytes == 0 { return }
-  let spans = &node.spans[u32(pool)]
+  let spans = &node.spans[u32(held_in(pool))]
   var before = spans.from
   for i in 0..spans.count {
     let one = spans.all[i]
@@ -4504,7 +4506,7 @@ positional fn next_instant(node: &State) -> u64 {
     if rest == 0 or node.first[b] >= next { continue }
     var first = never
     while rest != 0 bound block_worlds {
-      let i = b * block_worlds + (tzcnt(rest) & (block_worlds - 1))
+      let i = (b * block_worlds + (tzcnt(rest) & (block_worlds - 1))) & (worlds_most - 1)
       rest = rest & (rest - 1)
       first = min(first, node.times[i])      // One that waits now can stop to wait at any time.
       next = min(next, node.next_due(i))
@@ -5053,7 +5055,7 @@ positional unsafe fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 
       if node.first[b] > next { continue }
       var rest = node.awake_of(b)
       while rest != 0 bound block_worlds {
-        let i = b * block_worlds + (tzcnt(rest) & (block_worlds - 1))
+        let i = (b * block_worlds + (tzcnt(rest) & (block_worlds - 1))) & (worlds_most - 1)
         rest = rest & (rest - 1)
         let w = &node.worlds[i]
         if node.next_due(i) != next or count == worlds_most { continue }

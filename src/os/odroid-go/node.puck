@@ -3,11 +3,11 @@
 node OdroidGo {
   os odroid_go
   rate 60
-  worlds 64
+  worlds 32
   retiring 1
   OdroidGo()
   OdroidGoDatagramSockets()
   SoftwareCard()
   entry Scheduler()
-  budget { code 64 KiB, gpu 576 KiB, scratch 448 KiB, saves 64 KiB, staging 64 KiB, worlds 1 MiB }
+  budget { code 64 KiB, gpu 576 KiB, scratch 96 KiB, saves 64 KiB, staging 64 KiB, worlds 2112 KiB }
 }

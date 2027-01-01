@@ -2,8 +2,8 @@
 /// create native windows. [Web] uses the page's canvas. [Headless] lets servers and tests run without a display, input
 /// devices or audio output.
 ///
-/// The platform thread opens the window, handles events and closes the window. Zero the caller-owned 65,536-byte
-/// `window` buffer before [open] and keep it at the same address through [close]. Use it for every call that takes
+/// The platform thread opens the window, handles events and closes the window. Zero the caller-owned
+/// `window` buffer of [Sizes.window_room] bytes before [open] and keep it at the same address through [close]. Use it for every call that takes
 /// `window`, including [surface] during setup and on the swapchain thread, and [display_timing] on the frame thread.
 /// Those calls can overlap [pump]. Keep the native handles valid and synchronize changes of display. Only the sound
 /// thread calls [sounds], and it alone uses what that gives it.
@@ -30,12 +30,12 @@ interface Os platform {
   ///
   /// Set [shown] to `false` to render to a hidden window. Linux still shows it under gamescope, which needs a visible
   /// window to present frames. The web implementation ignores the requested size, title and visibility.
-  fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool, gamepads: ptr) -> u32
+  fn open(host: Host, window: &[u8; Sizes.window_room], width: u32, height: u32, title: [u8], shown: bool, gamepads: ptr) -> u32
   /// Creates a Vulkan presentation surface for the open window, or returns `none` if creation fails or is unsupported.
   /// Pass a live Vulkan [instance] and the `vkGetInstanceProcAddr` pointer from [vulkan] as [gipa]. The caller owns the
   /// surface. Destroy its swapchains first, then call `vkDestroySurfaceKHR` before destroying the instance or closing
   /// the window.
-  fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64?
+  fn surface(host: Host, window: &[u8; Sizes.window_room], instance: ptr, gipa: ptr) -> u64?
   /// Processes pending window and device events, like SDL's `SDL_PumpEvents`. Append events to the [Devices.Ring] at
   /// [ring] as space permits. Initialize it with [Devices.open] before the first call. Pass the program's
   /// [InputRequests.Requests] at [requests] for mouse capture, text input and gamepad vibration, or `null` if there are
@@ -43,21 +43,21 @@ interface Os platform {
   ///
   /// Return `true` if an event was appended. The web implementation returns `true` if it took any events from the page,
   /// even if the ring was full. Use the result to decide whether to wake the reader.
-  fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool
+  fn pump(host: Host, window: &[u8; Sizes.window_room], ring: ptr, requests: ptr) -> bool
   /// Pauses the platform thread between calls to [pump] to avoid spinning. The platform can wake on an event, poll
   /// devices periodically or return immediately if more events may be ready. Windows and Linux wait 4 ms, and the web
   /// up to 20 ms or until the page has an event.
-  fn wait_events(host: Host, window: &[u8; 65536])
+  fn wait_events(host: Host, window: &[u8; Sizes.window_room])
   /// Replaces the window's [title], for example to show the player what the game is waiting for. Keep it within 255
   /// bytes, as in [open]. Call it only on the thread that calls [pump]. The web and headless implementations ignore it.
-  fn retitle(host: Host, window: &[u8; 65536], title: [u8])
+  fn retitle(host: Host, window: &[u8; Sizes.window_room], title: [u8])
   /// Returns the last known client size as `(width, height)` in pixels. Check after [pump] for resizes. The web uses
   /// CSS pixels and returns `(0, 0)` until the first canvas size event. Headless always returns `(0, 0)`.
-  fn client_size(window: [u8; 65536]) -> u32x2
+  fn client_size(window: [u8; Sizes.window_room]) -> u32x2
   /// Closes the native window and its input devices after rendering has stopped. Keep calling [pump] while waiting for
   /// the rendering threads to finish, since presenting a frame can depend on window messages. Release the graphics
   /// resources before calling [close]. The page keeps its canvas.
-  fn close(host: Host, window: &[u8; 65536])
+  fn close(host: Host, window: &[u8; Sizes.window_room])
   /// Says where a card that draws on the processors puts its picture, in the words of the Graphics Output Protocol of
   /// UEFI (UEFI §12.9). [to] gets the address of the frame buffer, the pixels of a line, the width, the height, the
   /// format (0 for red, green and blue from the lowest byte of a pixel on, 1 for blue, green and red, 2 for masks), and
@@ -67,7 +67,7 @@ interface Os platform {
   /// `(display: ptr, pixels: ptr, line: u32, count: u32)` that takes each line of the picture in the same form as soon
   /// as it is drawn, in any order and on any thread that draws, and the first function gets no pixels. Returns `false` where the system has no display: then the
   /// card keeps the picture to itself.
-  fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool
+  fn frame_buffer(host: Host, window: &[u8; Sizes.window_room], to: &[u64; 8]) -> bool
   /// Queries the window's display timing without waiting for the next refresh and returns `false` if unavailable. The
   /// frame thread can call this before each frame. On success, `timing[0]` is the last refresh time on the host clock
   /// and `timing[1]` is the nominal refresh period, both in nanoseconds. `timing[2]` is 1 if the system reports that
@@ -76,7 +76,7 @@ interface Os platform {
   /// Windows estimates the timestamp from the current scan line. Linux uses the kernel's timestamp for the last
   /// vertical blank, the interval between display scans. Ignore [timing] on failure, including on the web and in
   /// headless runs.
-  fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool
+  fn display_timing(host: Host, window: &[u8; Sizes.window_room], timing: &[u64; 3]) -> bool
   /// Has the [SoundWays.Ways] at [ways] use the loudspeakers of this system. Returns `false` if nothing is to be heard.
   /// The thread that calls it is the only one that uses them, until it calls [SoundWays.end].
   fn sounds(host: Host, ways: ptr) -> bool

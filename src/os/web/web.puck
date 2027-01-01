@@ -3,6 +3,7 @@
 module Web implements Os
 import Devices
 import Refusals
+import Sizes
 import SoundWays
 import Texts
 import TextInput
@@ -55,7 +56,7 @@ export fn headless() -> bool { return false }
 
 export unsafe fn open(
   host: Host,
-  window: &[u8; 65536],
+  window: &[u8; Sizes.window_room],
   width: u32,
   height: u32,
   title: [u8],
@@ -92,9 +93,9 @@ example {
   unsafe { u64(address(kept[1])) <= u64(address(kept)) + 65536 }
 }
 
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export unsafe fn surface(host: Host, window: &[u8; Sizes.window_room], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export unsafe fn pump(host: Host, window: &[u8; Sizes.window_room], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let to = &Devices.Ring(ring)
   if requests != null { w.follow(&InputRequests.Requests(requests)) }
@@ -138,23 +139,23 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
 /// so the next call can collect any remaining events.
 // The page signals device events, including gamepad input. The timeout lets us pick up changes to the
 // program's requests even when the player is idle.
-export fn wait_events(host: Host, window: &[u8; 65536]) {
+export fn wait_events(host: Host, window: &[u8; Sizes.window_room]) {
   let w = unsafe { &Block(address(window)) }
   if w.has_more { return }
   let _ = unsafe { host.wait(word = address(w.bell), expected = w.rung, timeout = poll_every) }
 }
 
 // The page owns its title. The node reports failures in the log.
-export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
+export fn retitle(host: Host, window: &[u8; Sizes.window_room], title: [u8]) { }
 
-export fn client_size(window: [u8; 65536]) -> u32x2 { return unsafe { Block(address(window)).size } }
+export fn client_size(window: [u8; Sizes.window_room]) -> u32x2 { return unsafe { Block(address(window)).size } }
 
-export fn close(host: Host, window: &[u8; 65536]) { }
+export fn close(host: Host, window: &[u8; Sizes.window_room]) { }
 
 // A window is drawn by a card of the system.
-export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+export fn frame_buffer(host: Host, window: &[u8; Sizes.window_room], to: &[u64; 8]) -> bool { return false }
 
-export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
+export fn display_timing(host: Host, window: &[u8; Sizes.window_room], timing: &[u64; 3]) -> bool { return false }
 
 export unsafe fn sounds(host: Host, ways: ptr) -> bool {
   let w = &SoundWays.Ways(ways)

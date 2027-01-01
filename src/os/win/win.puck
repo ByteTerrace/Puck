@@ -6,6 +6,7 @@ import GamepadSources
 import PlayerDevices
 import Refusals
 import Devices
+import Sizes
 import SoundWays
 import Texts
 import Utf16
@@ -415,7 +416,7 @@ fn release_class(host: Host) {
 /// 65,535 pixels per dimension. A [title] longer than 255 UTF-8 bytes makes the call fail.
 export unsafe fn open(
   host: Host,
-  window: &[u8; 65536],
+  window: &[u8; Sizes.window_room],
   width: u32,
   height: u32,
   title: [u8],
@@ -521,7 +522,7 @@ unsafe fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool
   ) != 0
 }
 
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+export unsafe fn surface(host: Host, window: &[u8; Sizes.window_room], instance: ptr, gipa: ptr) -> u64? {
   let create = proc(at = gipa, instance = instance, name = "vkCreateWin32SurfaceKHR")
   if create == null { return none }
   let info = stack(SurfaceInfo)
@@ -535,7 +536,7 @@ export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: 
   return out[0]
 }
 
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export unsafe fn pump(host: Host, window: &[u8; Sizes.window_room], ring: ptr, requests: ptr) -> bool {
   let s = &Block(address(window))
   let before = Devices.Ring(ring).written.value
   s.ring = ring
@@ -582,11 +583,11 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
 
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
-export fn wait_events(host: Host, window: &[u8; 65536]) {
+export fn wait_events(host: Host, window: &[u8; Sizes.window_room]) {
   let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every) }
 }
 
-export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
+export fn retitle(host: Host, window: &[u8; Sizes.window_room], title: [u8]) {
   let set = unsafe { user(host, "SetWindowTextW") }
   let text = stack([u16; title_most + 1])
   if unsafe { set == null or length(title) > title_most } { return }
@@ -594,13 +595,13 @@ export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
   unsafe { set_title(at = set, window = Block(address(window)).window, text = address(text)) }
 }
 
-export fn client_size(window: [u8; 65536]) -> u32x2 {
+export fn client_size(window: [u8; Sizes.window_room]) -> u32x2 {
   let s = unsafe { &Block(address(window)) }
   return (s.width, s.height)
 }
 
 // The surface has to be drained before.
-export fn close(host: Host, window: &[u8; 65536]) {
+export fn close(host: Host, window: &[u8; Sizes.window_room]) {
   let s = unsafe { &Block(address(window)) }
   if unsafe { s.window == null } { return }
   hold(host, &s, false)
@@ -1176,12 +1177,12 @@ fn forget_display(host: Host, s: &Block) {
 }
 
 // A window is drawn by a card of the system.
-export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+export fn frame_buffer(host: Host, window: &[u8; Sizes.window_room], to: &[u64; 8]) -> bool { return false }
 
 // Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
 // timing is unused: it is desktop-wide and can describe the wrong monitor, and on a 60 Hz display its count ran at
 // 63.75 Hz with times 9 ms off.
-export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
+export fn display_timing(host: Host, window: &[u8; Sizes.window_room], timing: &[u64; 3]) -> bool {
   let s = unsafe { &Block(address(window)) }
   let changes = unsafe { atomic_add(u32, address(s.changes), 0) }
   let cycle = unsafe { load_acquire(u64, address(s.cycle)) }

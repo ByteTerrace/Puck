@@ -12,6 +12,7 @@ import Plans
 import PresentBuffers
 import Refusals
 import Scenes
+import Sizes
 import Texts
 
 // Functions of the page, whose addresses [open] asks for.
@@ -72,7 +73,7 @@ struct Block {
 // The most bytes that two states of a world show in a page.
 const most_shown: u64 = 4 << 20
 // The bytes that the window of the OS keeps ([Os]).
-const os_room = 65536
+const os_room = Sizes.window_room
 // In nanoseconds: what [longest] says, and how long one [work] waits for a word.
 const pipelines_longest: u64 = 20000000000
 const work_wait: u64 = 1000000000

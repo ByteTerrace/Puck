@@ -8,8 +8,9 @@
 /// colour, and [close] stores the last one as a file.
 ///
 /// While a band is drawn it has four `u16` of linear colour for a pixel, and a `float32` of depth. Nothing needs these
-/// afterwards, so there is room for as many bands as processors draw at a time ([Band]), and not for a picture. This
-/// room, and what a program needs beside its code, lie in the `gpu` pool of the node ([lend]).
+/// afterwards, so there is room for as many bands as processors draw at a time ([Band]), and not for a picture. Where
+/// the triangles of a frame have no room together, the upper lines get theirs first and then the ones below. This room,
+/// and what a program needs beside its code, lie in the `gpu` pool of the node ([lend]).
 ///
 /// The launcher maps the stages of a program by its digest, as it maps a code table (`host.map`). Where it does not,
 /// [make] says so and refuses the program.
@@ -41,11 +42,14 @@ unsafe {
 const most_pixels: u32 = 921600
 // The lines of a band: few enough that a thread which is due waits for one band at most where threads take turns.
 const band_lines: u32 = 8
+const bands_most: u32 = 16384 / band_lines
 // The most pixels of a line that one call of a fragment shades.
 const run: u32 = 64
 // The bytes of an input of a fragment and of an output of a vertex, and those of the result of a fragment.
 const slot_bytes: u64 = 16
 const result: u64 = 32
+// The least that there is for triangles: some hundreds of them.
+const least_room: u64 = 1 << 16
 const most_passes: u32 = FramePrograms.most_passes
 const most_outputs: u32 = FramePrograms.most_outputs
 // The bytes of a corner of a triangle: its position, and the outputs.
@@ -63,8 +67,7 @@ const frame_time: u64 = 16666667
 // What a stage is given: what every pipeline is pushed, then the `shown` words and those of the kernels.
 struct Record { pushed: FramePrograms.Pushed shown: ptr work: ptr }
 
-// A program that can be drawn. Its part of the pool has what the world shows, the words of its kernels and the
-// triangles of a frame.
+// A program that can be drawn. Its part of the pool has what the world shows and the words of its kernels.
 struct Program {
   program: ptr
   handle: u64                  // What the launcher mapped of its stages, or 0.
@@ -77,7 +80,9 @@ struct Program {
   stages: [[ptr; 2]; most_passes]      // The vertex or the kernel of each pass, and its fragment.
   shown: ptr
   words: ptr
-  triangles: ptr
+  bytes: u64                   // How many the part has, and how many there are for the triangles of a frame.
+  triangle_bytes: u64
+  bands: u32 in 0..=bands_most     // So many bands of the picture get their triangles at a time.
 }
 
 // A pass of the frame that is drawn, with its triangles.
@@ -100,7 +105,7 @@ struct Screen { base: ptr line: u32 width: u32 height: u32 left: [u32; 3] less: 
 
 // The lines from [first] on that one thread draws: their colour, their depth, and the inputs and the results of one call
 // of a fragment.
-struct Band { colour: ptr deep: ptr rows: ptr first: u32 }
+struct Band { colour: ptr deep: ptr rows: ptr first: u32 place: u32 in 0..Sizes.drawing_most = 0 }
 
 struct Block {
   display: ptr         // For a screen that takes the picture only once all bands are ready,
@@ -109,8 +114,8 @@ struct Block {
   failed: bool         // whether sending it failed.
   memory: ptr          // The `gpu` pool,
   bytes: u64
-  rest: ptr            // and what the two programs share of it, half each.
-  rest_bytes: u64
+  rest: ptr            // and what the two programs share of it: one has its part at the beginning, the other at the end,
+  rest_bytes: u64      // and the triangles of the one that is drawn lie in between.
   free: bool
   quit: u32
   width: u32           // Of the picture that is drawn,
@@ -127,6 +132,15 @@ struct Block {
   programs: [Program; 2]
   drawn: [Drawn; most_passes]
   count: u32
+  first: u32           // The triangles are those of the lines from this one on, which begins a band,
+  until: u32           // up to this one.
+  begins: ptr          // Where the first of them lies,
+  room: ptr            // the next one goes,
+  room_end: ptr        // and the end of the room that there is for them.
+  is_full: bool        // Whether one had none.
+  is_one: bool         // Whether these lines are one band, [one], which is drawn whenever the room is full,
+  is_partly: bool      // and whether that came to pass.
+  one: Band
   has_depth: bool
   clear: [u16; 4]
   spent: [u64; entries]        // The time of the frame that is drawn, for each entry.
@@ -158,7 +172,7 @@ export unsafe fn lend(card: ptr, memory: ptr, bytes: u64) {
 }
 
 // How many bands a picture of [height] lines has.
-positional fn bands_of(height: u32) -> u32 { return (min(height, 16384) + band_lines - 1) / band_lines }
+positional fn bands_of(height: u32) -> u32 in 0..=bands_most { return (min(height, 16384) + band_lines - 1) / band_lines }
 
 positional fn pages(bytes: u64) -> u64 { return wrap(bytes + 4095) & 0xFFFFFFFFFFFFF000 }
 
@@ -203,7 +217,7 @@ example {
   picture_bytes(.screen, 921600, 1920, 1080) == 0
 }
 
-export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+export unsafe fn open(host: Host, card: ptr, os: &[u8; Sizes.window_room], free: bool) -> u32 {
   let b = &Block(card)
   b.send = null
   b.line = null
@@ -256,9 +270,9 @@ export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u3
       else .screen
   let picture = picture_bytes(to, pixels, width, height)
   let shown = sat(sat(b.band_bytes * Sizes.drawing_most) + picture)
-  // A machine with little memory has no stills.
+  // A machine with little memory has no stills, nor has a screen that takes the lines one by one as it has little.
   let still = pages(pixels * 4 + u64(FramePrograms.told_bytes))
-  let has_still = b.bytes >= sat(shown + still + (1 << 20))
+  let has_still = b.line == null and b.bytes >= sat(shown + still + (1 << 20))
   let fixed = if has_still then sat(shown + still) else shown
   if b.memory == null or b.bytes < sat(fixed + (1 << 16)) or host.commit(pages = b.memory, bytes = fixed) != 0 {
     say(
@@ -272,7 +286,7 @@ export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u3
   if b.send != null and b.line == null { s.base = b.picture }
   b.still = if has_still then b.picture + picture else null
   b.rest = b.memory + fixed
-  b.rest_bytes = (sat(b.bytes - fixed) / 2) & 0xFFFFFFFFFFFFF000
+  b.rest_bytes = sat(b.bytes - fixed) & 0xFFFFFFFFFFFFF000
   for i in 0..4096 { b.table[i] = encoded((float32(i) + 0.5) / 4096.0) }
   return 0
 }
@@ -325,6 +339,7 @@ export unsafe fn make(
   let b = &Block(card)
   let p = &b.programs[which & 1]
   p.program = null
+  p.bytes = 0
   if p.handle != 0 { host.unmap(handle = p.handle) }
   p.handle = 0
   p.fields = fields
@@ -337,6 +352,7 @@ export unsafe fn make(
   }
   if p.handle != 0 { host.unmap(handle = p.handle) }
   p.handle = 0
+  p.bytes = 0
   let line = stack(Texts.Writer(to = stack([u8; 256])))
   line.write("FRM10: this frame program is not drawn: ")
   line.write(why)
@@ -356,7 +372,7 @@ positional unsafe fn take(
   p: &Program,
   host: Host,
   b: &Block,
-  which: u32,
+  which: u32 in 0..2,
   program: ptr,
   count: u64,
   digest: [u8; 32],
@@ -405,15 +421,46 @@ positional unsafe fn take(
   }
   let shown = pages(PresentBuffers.half_bytes(count = p.fields) * 2 + p.kept + 64)
   let words = pages(u64(needs.words) * 4 + 64)
-  let all = sat(sat(shown + words) + pages(triangles))
-  let own = b.rest + wrap(u64(which) * b.rest_bytes)
-  if all > b.rest_bytes or host.commit(pages = own, bytes = all) != 0 {
-    return "the gpu pool of the node has no room for its triangles and the words of its kernels"
+  let own = sat(shown + words)
+  let taken = sat(own + b.programs[1 - which].bytes)
+  // The most that a frame can have, if there is so much. With less it is drawn a few lines at a time ([render]).
+  let room = min(max(pages(triangles), least_room), sat(b.rest_bytes - taken))
+  let from = if which == 0 then b.rest else b.rest + wrap(b.rest_bytes - own - room)
+  if sat(taken + least_room) > b.rest_bytes or host.commit(pages = from, bytes = own + room) != 0 {
+    return "the gpu pool of the node has no room for the words of its kernels"
   }
-  p.shown = own
-  p.words = own + shown
-  p.triangles = p.words + words
+  p.shown = if which == 0 then from else from + room
+  p.words = p.shown + shown
+  p.bytes = own
+  p.triangle_bytes = room
+  p.bands = bands_of(b.height)
   return ""
+}
+
+// Makes room for more triangles of the pass [d] of the lines that are one band, by drawing what there is. Returns `false`
+// if they are more, which are to be drawn a part at a time then ([render]).
+positional fn make_room(b: &Block, d: &Drawn) -> bool {
+  if not b.is_one {
+    b.is_full = true
+    return false
+  }
+  for k in 0..min(b.count, most_passes) {
+    b.paint_pass(&b.drawn[k], &b.one, b.until)
+    b.drawn[k].count = 0
+  }
+  b.paint_pass(&d, &b.one, b.until)
+  unsafe { d.first = b.begins }
+  d.count = 0
+  b.is_partly = true
+  return unsafe { u64(d.first) + u64(d.bytes) <= u64(b.room_end) }
+}
+
+// Gives the triangles of a frame of the program in place [which] what lies between the parts of the two.
+positional unsafe fn take_triangles(b: &Block, which: u32 in 0..2) {
+  let p = &b.programs[which]
+  let room = min(p.triangle_bytes, sat(b.rest_bytes - sat(p.bytes + b.programs[1 - which].bytes)))
+  b.begins = if which == 0 then b.rest + p.bytes else p.shown - room
+  b.room_end = b.begins + room
 }
 
 // Stores the last picture as a file of the kind PPM, which has the size as text and then red, green and blue of each
@@ -503,97 +550,148 @@ export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -
 // last one, of [tick_steps].
 positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.Copied, alpha: u32) {
   let is_whole = copy.read == .whole
-  let half = PresentBuffers.half_bytes(count = p.fields)
   // A kernel whose words are missing leaves those of an earlier frame, which nobody is to draw.
   let is_ready = not p.needs_words or (p.fields == 0 and p.kept == 0) or is_whole
   let head = unsafe { &FramePrograms.Program(p.program) }
   for i in 0..4 { b.clear[i] = wrap(u16(lane_of(head.clear[i]))) }
   b.has_depth = p.depth
-  var triangles = unsafe { p.triangles }
+  for i in 0..most_passes { b.spent[i + 1] = 0 }
   // The kernels first, since every pass can read what they give.
-  for kernels in stack([true, false]) {
-    var work: u32 = 0
-    for i in 0..min(p.passes, most_passes) {
-      let pass = unsafe { &FramePrograms.Pass(FramePrograms.pass_at(program = p.program, i = i)) }
-      let is_kernel = pass.mode == FramePrograms.is_kernel
-      let shows = pass.shown != FramePrograms.nothing
-      let own = work
-      if is_kernel { wrap(work += pass.vertices * pass.instances) }
-      if is_kernel != kernels or not is_ready or (shows and not is_whole) { continue }
-      let offsets = Scenes.words(
-        shown = pass.shown,
-        now = half,
-        half = if copy.previous then half else 0,
-        fixed = 2 * half,
+  if is_ready { b.run_passes(host, &p, &copy, alpha, true) }
+  unsafe { b.take_triangles(if address(p) == address(b.programs[0]) then 0 else 1) }
+  let began = host.now_ns()
+  var is_narrowed = false
+  var most_used: u64 = 0
+  b.is_partly = false
+  b.until = 0
+  while b.until < b.height bound 2 * bands_most {
+    // All passes for some lines and then all for the next ones, as far as their triangles have room together. That gives
+    // the picture that all lines at once give, for a band runs the passes in their order in any case.
+    b.first = b.until
+    b.until = min(sat(b.first + p.bands * band_lines), b.height)
+    b.count = 0
+    b.is_full = false
+    b.is_one = p.bands <= 1
+    unsafe { b.room = b.begins }
+    if b.is_one { b.begin_band(&b.one, b.first, b.until) }
+    if is_ready { b.run_passes(host, &p, &copy, alpha, false) }
+    if b.is_full {
+      p.bands = p.bands / 2
+      b.until = b.first
+      is_narrowed = true
+      continue
+    }
+    most_used = unsafe { max(most_used, wrap(u64(b.room) - u64(b.begins))) }
+    if b.is_one {
+      b.paint_passes(host, &b.one, b.until)
+      b.end_band(&b.one, b.until)
+      continue
+    }
+    let bands = bands_of(sat(b.until - b.first))
+    unsafe {
+      host.each(
+        count = bands,
+        rest = sat(b.bands_took - b.bands_took / max(bands, 1)),
+        target = address(band),
+        host = host,
+        own = address(b),
       )
-      let record = unsafe {
-        Record(
-          pushed = FramePrograms.Pushed(
-            now = offsets.x,
-            before = offsets.y,
-            between = float32(alpha) / 65536.0,
-            width = float32(b.width),
-            height = float32(b.height),
-            work = own,
-          ),
-          shown = p.shown,
-          work = p.words,
-        )
-      }
-      // Where the threads of a program take turns, one that is due goes first now: the pass computes for long.
-      let _ = unsafe { host.wait(word = address(b.quit), expected = 0, timeout = 0) }
-      let began = host.now_ns()
-      if is_kernel {
-        let frame = stack(Record)
-        frame = record
-        unsafe {
-          work_out(
-            at = p.stages[i][0],
-            frame = address(frame),
-            first = 0,
-            count = pass.vertices,
-            out = p.words + u64(own) * 4,
-          )
-        }
-      } else {
-        let d = &b.drawn[b.count] else { break }
-        let outputs = unsafe { &FramePrograms.Outputs(FramePrograms.outputs_at(program = p.program, i = i)) }
-        d.record = record
-        unsafe { d.fragment = p.stages[i][1] }
-        unsafe { d.first = triangles }
-        d.count = 0
-        d.outputs = min(outputs.count, most_outputs)
-        d.flat = outputs.flat
-        d.bytes = triangle_bytes(d.outputs)
-        d.blend = u32(pass.blend)
-        d.tests = pass.mode == FramePrograms.tests_depth
-        d.number = i
-        let vertex = unsafe { p.stages[i][0] }
-        b.set_up(&d, pass.vertices, pass.instances, (nth, instance, out) {
-          unsafe { shade_vertex(at = vertex, frame = address(d.record), vertex = nth, instance = instance, out = out) }
-        })
-        unsafe { triangles = triangles + u64(d.count) * u64(d.bytes) }
-        b.count = sat(b.count + 1)
-      }
-      b.spent[i % most_passes + 1] = sat(host.now_ns() - began)
     }
   }
-  let bands = bands_of(b.height)
-  let began = host.now_ns()
-  unsafe {
-    host.each(
-      count = bands,
-      rest = sat(b.bands_took - b.bands_took / max(bands, 1)),
-      target = address(band),
-      host = host,
-      own = address(b),
-    )
+  if not is_narrowed and not b.is_partly and unsafe { most_used <= wrap(u64(b.room_end) - u64(b.begins)) / 2 } {
+    p.bands = min(p.bands * 2, bands_of(b.height))
   }
   // What they took on one processor, about: the first frame knows nothing of it.
   var took: u64 = 0
   for i in 0..most_passes { took = sat(took + b.spent[i + 1]) }
   b.bands_took = took
   if b.bands_took == 0 { b.bands_took = sat(host.now_ns() - began) }
+}
+
+// Runs the [kernels] of the program [p], or works out the triangles of its other passes for the lines from [Block.first]
+// up to [Block.until].
+positional fn run_passes(
+  b: &Block,
+  host: Host,
+  p: &Program,
+  copy: &PresentBuffers.Copied,
+  alpha: u32,
+  kernels: bool,
+) {
+  let is_whole = copy.read == .whole
+  let half = PresentBuffers.half_bytes(count = p.fields)
+  var work: u32 = 0
+  for i in 0..min(p.passes, most_passes) {
+    let pass = unsafe { &FramePrograms.Pass(FramePrograms.pass_at(program = p.program, i = i)) }
+    let is_kernel = pass.mode == FramePrograms.is_kernel
+    let shows = pass.shown != FramePrograms.nothing
+    let own = work
+    if is_kernel { wrap(work += pass.vertices * pass.instances) }
+    if is_kernel != kernels or (shows and not is_whole) { continue }
+    let offsets = Scenes.words(
+      shown = pass.shown,
+      now = half,
+      half = if copy.previous then half else 0,
+      fixed = 2 * half,
+    )
+    let record = unsafe {
+      Record(
+        pushed = FramePrograms.Pushed(
+          now = offsets.x,
+          before = offsets.y,
+          between = float32(alpha) / 65536.0,
+          width = float32(b.width),
+          height = float32(b.height),
+          work = own,
+        ),
+        shown = p.shown,
+        work = p.words,
+      )
+    }
+    // Where the threads of a program take turns, one that is due goes first now: the pass computes for long.
+    let _ = unsafe { host.wait(word = address(b.quit), expected = 0, timeout = 0) }
+    let began = host.now_ns()
+    if is_kernel {
+      let frame = stack(Record)
+      frame = record
+      unsafe {
+        work_out(
+          at = p.stages[i][0],
+          frame = address(frame),
+          first = 0,
+          count = pass.vertices,
+          out = p.words + u64(own) * 4,
+        )
+      }
+    } else {
+      let d = &b.drawn[b.count] else { break }
+      let outputs = unsafe { &FramePrograms.Outputs(FramePrograms.outputs_at(program = p.program, i = i)) }
+      d.record = record
+      unsafe { d.fragment = p.stages[i][1] }
+      unsafe { d.first = b.room }
+      d.count = 0
+      d.outputs = min(outputs.count, most_outputs)
+      d.flat = outputs.flat
+      d.bytes = triangle_bytes(d.outputs)
+      d.blend = u32(pass.blend)
+      d.tests = pass.mode == FramePrograms.tests_depth
+      d.number = i
+      let vertex = unsafe { p.stages[i][0] }
+      b.set_up(
+        &d,
+        pass.vertices,
+        pass.instances,
+        (nth, instance, out) {
+          unsafe { shade_vertex(at = vertex, frame = address(d.record), vertex = nth, instance = instance, out = out) }
+        },
+        () { b.make_room(&d) },
+      )
+      unsafe { b.room = d.first + u64(d.count) * u64(d.bytes) }
+      b.count = sat(b.count + 1)
+    }
+    let spent = &b.spent[i % most_passes + 1]
+    sat(spent += host.now_ns() - began)
+  }
 }
 
 export unsafe fn show(host: Host, card: ptr) -> bool {
@@ -758,19 +856,22 @@ positional unsafe fn cut(from: ptr, count: u32, to: ptr, plane: u32, floats: u32
 }
 
 // Works out the triangles of the pass [d] behind those that the frame has. [placed_at] is its vertex stage: it writes
-// the position and the outputs of one vertex of one instance to [out].
+// the position and the outputs of one vertex of one instance to [out]. [make_room] is called when there is no room for
+// one more. It returns `false` if there is still none.
 positional fn set_up(
   b: &Block,
   d: &Drawn,
   vertices: u32,
   instances: u32,
   placed_at: fn(vertex: u32, instance: u32, out: ptr),
+  make_room: fn() -> bool,
 ) {
   let corners = stack([u8; 3 * corner])
   let first = stack([u8; 8 * corner])
   let second = stack([u8; 8 * corner])
   let floats = 4 + 4 * min(d.outputs, most_outputs)
   for instance in 0..instances {
+    if b.is_full { return }
     for nth in 0..vertices / 3 {
       unsafe { Bytes.fill(to = address(corners), value = 0, count = 3 * corner) }
       for k in 0..3 {
@@ -781,7 +882,7 @@ positional fn set_up(
       unsafe { count = cut(address(second), count, address(first), 2, floats) }
       for k in 2..count {
         let at = unsafe { address(first) }
-        unsafe { b.add(&d, at, at + u64(k - 1) * corner, at + u64(k) * corner, address(corners)) }
+        unsafe { b.add(&d, at, at + u64(k - 1) * corner, at + u64(k) * corner, address(corners), make_room) }
       }
     }
   }
@@ -795,8 +896,16 @@ positional fn placed(x: float32, w: float32, size: u32) -> i32 {
 
 // Adds the triangle of three corners to those of [d]. Whole numbers come from the corner [flat], the first of the
 // triangle before it was cut.
-positional unsafe fn add(b: &Block, d: &Drawn, first: ptr, second: ptr, third: ptr, flat: ptr) {
-  let t = d.first + u64(d.count) * u64(d.bytes)
+positional unsafe fn add(
+  b: &Block,
+  d: &Drawn,
+  first: ptr,
+  second: ptr,
+  third: ptr,
+  flat: ptr,
+  make_room: fn() -> bool,
+) {
+  var t = d.first + u64(d.count) * u64(d.bytes)
   var v1 = second
   var v2 = third
   let x0 = placed(real(first), real(first + 12), b.width)
@@ -830,6 +939,11 @@ positional unsafe fn add(b: &Block, d: &Drawn, first: ptr, second: ptr, third: p
   let to_x = min((right - parts / 2) / parts + 1, i32(b.width & 0xFFFF))
   let to_y = min((bottom - parts / 2) / parts + 1, i32(b.height & 0xFFFF))
   if from_x >= to_x or from_y >= to_y { return }
+  if from_y >= i32(b.until & 0xFFFF) or to_y <= i32(b.first & 0xFFFF) { return }
+  if u64(t) + u64(d.bytes) > u64(b.room_end) {
+    if not make_room() { return }
+    t = d.first + u64(d.count) * u64(d.bytes)
+  }
   store(i32, t, from_x)
   store(i32, t + 4, from_y)
   store(i32, t + 8, to_x)
@@ -888,28 +1002,47 @@ positional fn floor_of(n: i64, d: i64) -> i64 {
   return if n >= 0 then n / by else wrap(-(wrap(by - 1 - n) / by))
 }
 
-// Clears the lines of the band [i], draws all passes there, and puts it on the screen.
+// Draws all passes in the band [i] of those that have their triangles.
 positional fn band(host: Host, b: &Block, i: u32) {
-  let first = i * band_lines
-  let end = min(first + band_lines, b.height)
+  let first = b.first + i * band_lines
+  let end = min(first + band_lines, b.until)
   if first >= end { return }
-  let place = b.take_room()
   let part = stack(Band)
-  unsafe { part.colour = b.bands + b.band_bytes * place }
+  b.begin_band(&part, first, end)
+  b.paint_passes(host, &part, end)
+  b.end_band(&part, end)
+}
+
+// Finds room for the lines from [first] up to [end], and clears them.
+positional fn begin_band(b: &Block, part: &Band, first: u32, end: u32) {
+  part.place = b.take_room()
+  unsafe { part.colour = b.bands + b.band_bytes * part.place }
   unsafe { part.deep = part.colour + u64(b.width) * band_lines * 8 }
   unsafe { part.rows = part.deep + u64(b.width) * band_lines * 4 }
   part.first = first
   b.clear_lines(&part, end)
+}
+
+// Draws the triangles of all passes, and counts the time that each takes.
+positional fn paint_passes(b: &Block, host: Host, part: &Band, end: u32) {
   for k in 0..min(b.count, most_passes) {
     let d = &b.drawn[k]
     let began = host.now_ns()
-    unsafe {
-      b.paint(&d, &part, end, (given, out, count) {
-        shade_pixels(at = d.fragment, frame = address(d.record), given = given, out = out, count = count)
-      })
-    }
+    b.paint_pass(&d, &part, end)
     let _ = unsafe { atomic_add(u64, address(b.spent[d.number % most_passes + 1]), sat(host.now_ns() - began)) }
   }
+}
+
+positional fn paint_pass(b: &Block, d: &Drawn, part: &Band, end: u32) {
+  unsafe {
+    b.paint(&d, &part, end, (given, out, count) {
+      shade_pixels(at = d.fragment, frame = address(d.record), given = given, out = out, count = count)
+    })
+  }
+}
+
+// Puts the lines of [part], which are done, on the screen, and gives back their room.
+positional fn end_band(b: &Block, part: &Band, end: u32) {
   if b.is_still {
     unsafe { b.snap(&part, end, b.still) }
   } else if unsafe { b.line != null } {
@@ -919,7 +1052,7 @@ positional fn band(host: Host, b: &Block, i: u32) {
   } else {
     b.put_in_file(&part, end)
   }
-  unsafe { store_release(u32, address(b.in_use[place]), 0) }
+  unsafe { store_release(u32, address(b.in_use[part.place]), 0) }
 }
 
 // Takes the room of a band that no other thread draws in. No more threads draw than there are rooms, but for a moment
@@ -1225,13 +1358,15 @@ example {
   for i in 0..4096 { b.table[i] = encoded((float32(i) + 0.5) / 4096.0) }
   let d = &b.drawn[0]
   unsafe { d.first = address(triangles) }
+  unsafe { b.room_end = address(triangles) + size(triangles) }
+  b.until = 8
   d.outputs = 1
   d.bytes = triangle_bytes(1)
 
   // Additive, with no test of depth.
   d.blend = u32(FramePrograms.Blend.add)
   d.tests = false
-  b.set_up(&d, 6, 1, (vertex, instance, out) { unsafe { halves_vertex(0, vertex, out) } })
+  b.set_up(&d, 6, 1, (vertex, instance, out) { unsafe { halves_vertex(0, vertex, out) } }, () { false })
   d.count == 2
   b.clear_lines(&part, 8)
   unsafe { b.paint(&d, &part, 8, (given, out, count) { halves_pixels(0, given, out, count) }) }
@@ -1246,13 +1381,13 @@ example {
   d.blend = 0
   d.tests = true
   d.count = 0
-  b.set_up(&d, 3, 1, (vertex, instance, out) { unsafe { halves_vertex(1, vertex, out) } })
+  b.set_up(&d, 3, 1, (vertex, instance, out) { unsafe { halves_vertex(1, vertex, out) } }, () { false })
   d.count == 1
   b.clear_lines(&part, 8)
   unsafe { b.paint(&d, &part, 8, (given, out, count) { halves_pixels(1, given, out, count) }) }
   // And red over all of it, far.
   d.count = 0
-  b.set_up(&d, 6, 1, (vertex, instance, out) { unsafe { halves_vertex(2, vertex, out) } })
+  b.set_up(&d, 6, 1, (vertex, instance, out) { unsafe { halves_vertex(2, vertex, out) } }, () { false })
   unsafe { b.paint(&d, &part, 8, (given, out, count) { halves_pixels(2, given, out, count) }) }
   for y in 0..8u32 {
     for x in 0..8u32 {

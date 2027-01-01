@@ -22,7 +22,7 @@ interface Cards platform {
   fn lend(card: ptr, memory: ptr, bytes: u64)
   /// Has the card draw to the window [os] of [Os]. With [free], no frame waits for the display if the system lets it.
   /// Returns 0, or as a `Refusals.Why` what the machine lacks, and then nothing is left open.
-  fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32
+  fn open(host: Host, card: ptr, os: &[u8; Sizes.window_room], free: bool) -> u32
   /// Whether anybody is to see the frames. A page can play without a picture, and then no frame is asked for.
   fn draws(card: ptr) -> bool
   /// Whether the card is lost. Nothing brings it back but a new [open] by another run.

@@ -20,6 +20,7 @@ import HitTests
 import GamepadModels
 import Focus
 import SharedWords
+import Sizes
 import SplitMix64
 import TextInput
 import Utf8
@@ -61,7 +62,7 @@ export struct Event {
 }
 
 /// How many events can wait.
-export const events_most: u32 = 4096
+export const events_most: u32 = Sizes.events_most
 /// The events between two threads, of which one writes [written] and the other one [taken] and the rest. An event
 /// belongs to the one that writes until [written] counts it, and to the one that reads until [taken] does: both say so
 /// by [SharedWords].

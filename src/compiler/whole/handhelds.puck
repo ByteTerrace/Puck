@@ -4,13 +4,92 @@
 /// That file is "ODROIDGO_FIRMWARE_V00_01", a name of 40 bytes, a picture of 86 x 48 pixels, each part of the flash with
 /// its bytes, and a CRC-32 of all of it (OtherCrashOverride/odroid-go-firmware, `tools/mkfw`).
 module Handhelds
+import Arenas
+import Blueprints
 import Checkouts
+import CodeTables
 import Crcs
+import FramePrograms
 import Lists
 import Paths
+import Pens
+import PresentBuffers
 import Shell
 import Shelving
+import Stores
 import Texts
+
+// What the card on the processors takes of its pool for the lines that it draws, and what it is to have for triangles.
+// With less it draws a picture in more turns.
+const for_lines: u64 = 88 << 10
+const for_triangles: u64 = 256 << 10
+const kibibyte: u64 = 1024
+
+/// The bytes that the card on the processors needs in its pool to draw the world whose plan is [plan], with a code table
+/// of the digits [table] among [objects]: both halves of what the world shows, what stays for all frames, and the words
+/// that the kernels give.
+export positional fn card_room(m: &Shell.Shell, objects: [u8], plan: [u8], table: [u8]) -> u64 {
+  let made = stack(Blueprints.Plan)
+  let pen = stack(Pens.Pen)
+  pen.read(plan, &m.room.from)
+  if not Blueprints.pass(&pen, &made) { return 0 }
+  let codes = stack(CodeTables.Table)
+  let read = stack(Pens.Pen)
+  read.read(Stores.object(&m, objects, table) else "", &m.room.from)
+  if not CodeTables.pass(&read, &codes) { return 0 }
+  var words: u64 = 0
+  for one in codes.frames {
+    if one.target != Blueprints.processor { continue }
+    let frame = stack(Blueprints.Frame)
+    let from = stack(Pens.Pen)
+    from.read(Stores.object(&m, objects, m.room.hex(one.name)) else "", &m.room.from)
+    if not Blueprints.pass_frame(&from, Blueprints.processor, &frame) { continue }
+    for each in frame.passes {
+      if each.mode == FramePrograms.is_kernel { sat(words += u64(each.vertices) * u64(each.instances)) }
+    }
+  }
+  // A plan counts both halves four times, for two frames of two programs, and there is one of each here.
+  let halves = 2 * PresentBuffers.half_bytes(count = made.present)
+  return sat(sat(sat(made.gpu_need - 3 * halves) + sat(words * 4)) + for_lines + for_triangles)
+}
+
+// The place of the number behind [name] in the budget of [text], and the number, which counts KiB.
+positional fn pool_in(text: [u8], name: [u8], length_of: &[u64; 1]) -> u64? {
+  let at = Texts.find(text = text, part = name) else { return none }
+  let rest = text[at + length(name)..] else ""
+  let end = Texts.find(text = rest, part = " KiB") else { return none }
+  length_of[0] = at + length(name)
+  return Texts.parse_u64(text = rest[0..end] else "")
+}
+
+/// The declaration [text] of the node with a pool of [bytes] bytes for the card and with what that leaves for the worlds,
+/// as both are parts of the same memory. Returns `none` where the text does not have both pools in KiB, or where nothing
+/// is left.
+export positional fn with_card_room(m: &Shell.Shell, text: [u8], bytes: u64) -> [u8]? {
+  let card = stack([u64; 1])
+  let worlds = stack([u64; 1])
+  let had = pool_in(text, "gpu ", &card) else { return none }
+  let rest = pool_in(text, ", worlds ", &worlds) else { return none }
+  let new = sat(bytes + (kibibyte - 1)) / kibibyte
+  let all = sat(had + rest)
+  if card[0] >= worlds[0] or new >= all { return none }
+  let front = text[0..card[0]] else ""
+  let between = text[sat(card[0] + length(m.room.decimal(had)))..worlds[0]] else ""
+  let end = text[sat(worlds[0] + length(m.room.decimal(rest)))..] else ""
+  return m.room.joined([front, m.room.decimal(new), between, m.room.decimal(all - new), end])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let node: [u8] = "node OdroidGo {\n  budget { gpu 576 KiB, scratch 96 KiB, worlds 2112 KiB }\n}\n"
+  (with_card_room(&m, node, 1000 << 10) else "")
+      == "node OdroidGo {\n  budget { gpu 1000 KiB, scratch 96 KiB, worlds 1688 KiB }\n}\n"
+  with_card_room(&m, node, 2688 << 10) == none
+  with_card_room(&m, "node OdroidGo {\n  budget { gpu 576 KiB }\n}\n", 1) == none
+}
 
 // The store on the handheld.
 const store: [u8] = "/puck"

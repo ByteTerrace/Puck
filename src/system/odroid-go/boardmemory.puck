@@ -1,7 +1,6 @@
 /// Who has what of the memory beside the chip, 4 MiB less the stack where that lies there ([EspMemory]). It has no virtual
 /// addresses, so an address that somebody has takes memory. It is given in pieces of 512 bytes. What takes 4 KiB or more
-/// begins on a multiple of that, as a page does elsewhere, and what takes 64 KiB or more on a multiple of those, the unit
-/// in which `Arenas` ask.
+/// begins on a multiple of that, as a page does elsewhere.
 module BoardMemory
 import Bytes
 import EspMemory
@@ -41,12 +40,19 @@ fn open() {
 }
 
 /// Gives [bytes] bytes of zeros, or `null` where no so many lie side by side.
-export positional unsafe fn take(bytes: u64) -> ptr {
+export positional unsafe fn take(bytes: u64) -> ptr { return take_at(bytes, if bytes >= 4096 then 4096 / piece else 1) }
+
+/// The same on a multiple of 64 KiB for so many bytes and more, which is the unit in which `Arenas` ask.
+export positional unsafe fn take_wide(bytes: u64) -> ptr {
+  return if bytes >= 1 << 16 then take_at(bytes, (1 << 16) / piece) else take(bytes)
+}
+
+// The same on a multiple of [step] pieces.
+positional unsafe fn take_at(bytes: u64, step: u32 in 1..=(1 << 16) / piece) -> ptr {
   open()
   let count = pieces_of(bytes)
   let all = book()
   let most = free_pieces()
-  let step: u32 = if bytes >= 1 << 16 then (1 << 16) / piece else if bytes >= 4096 then 4096 / piece else 1
   var from: u32 = 0
   var at: u32 = 0
   while at < most bound pieces + 1 {

@@ -418,6 +418,7 @@ positional fn takes_again(
   to.digest = m.room.copy(digest)
   to.rules = m.room.copy(rules)
   to.plan = bytes
+  to.table = m.room.copy(table)
   return true
 }
 
@@ -503,6 +504,7 @@ positional fn worlds(
     if not planned(&m, &s, &n, one, &asked, p.objects, &o, &made) { return false }
     m.room.push(&to.worlds, Stores.Made(name = one.name, digest = made.digest, rules = made.rules, plan = made.plan))
     asked_data(&m, made.plan, &to.data)
+    if system == .odroid_go { p.card = max(p.card, Handhelds.card_room(&m, p.objects, made.plan, made.table)) }
   }
   return true
 }
@@ -515,6 +517,30 @@ positional fn asked_data(m: &Shell.Shell, bytes: [u8], to: &Lists.List([u8])) {
   if not Blueprints.pass(&pen, &plan) { return }
   let data = plan.data
   for one in data { if not any(for had in to.used() { had == one.key }) { m.room.push(&to, m.room.copy(one.key)) } }
+}
+
+// Gives the card on the processors [bytes] bytes of the memory that the node among [sources] has. Returns `false` once
+// it said that the worlds would have none then.
+positional fn takes_card_room(
+  m: &Shell.Shell,
+  home: [u8],
+  system: Systems.System,
+  bytes: u64,
+  sources: &Lists.List(Assembling.Source),
+) -> bool {
+  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(system)]))
+  for k in 0..sources.count {
+    let one = &sources.used()[k] else { break }
+    if one.path != declared { continue }
+    one.text = Handhelds.with_card_room(&m, one.text, bytes) else { break }
+    return true
+  }
+  let _ = Checkouts.refuse(
+    first = "the pictures of these worlds need more memory than the handheld has: ",
+    second = m.room.decimal(bytes),
+    third = " bytes",
+  )
+  return false
 }
 
 /// Makes the plan of the node for [system] into the store of [p], and returns its digest, or nothing once it said why
@@ -555,6 +581,7 @@ positional fn node_drawn(
   let sources = stack(Lists.List(Assembling.Source))
   if not node_sources(&m, home, o.headless, system, &sources) { return "" }
   if not takes_software_card(&m, home, system, &o, &sources) { return "" }
+  if p.card != 0 and not takes_card_room(&m, home, system, p.card, &sources) { return "" }
   let asked = stack(Assembling.Asked(
     out = p.root,
     target = Targets.for_processor(if system == .web then .web else o.arch, true),

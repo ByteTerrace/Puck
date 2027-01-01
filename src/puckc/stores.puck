@@ -533,6 +533,7 @@ export struct Play {
   from: u64      // How much of the records lies behind it, where the worlds played before.
   through: Through  // Whether the images of the worlds go through WebAssembly.
   said: u64      // The file that the host says things to, or 0 for where this program does.
+  card: u64      // The bytes that the card on the processors is to have for the worlds, on a machine with little memory.
   bond: Os.Bond  // By which the host hears that this program ends, or wants it to.
 }
 

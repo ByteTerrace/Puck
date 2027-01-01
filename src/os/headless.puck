@@ -2,6 +2,7 @@
 /// caller buffers untouched. A headless node can still use [DatagramSockets].
 module Headless implements Os
 import Refusals
+import Sizes
 
 /// Returns `null` without trying to load Vulkan, even if a driver is installed.
 export unsafe fn vulkan(host: Host) -> ptr { return null }
@@ -15,7 +16,7 @@ export fn headless() -> bool { return true }
 /// Returns `no_window` even for a hidden window because this backend cannot open one.
 export unsafe fn open(
   host: Host,
-  window: &[u8; 65536],
+  window: &[u8; Sizes.window_room],
   width: u32,
   height: u32,
   title: [u8],
@@ -26,28 +27,28 @@ export unsafe fn open(
 }
 
 /// Returns `none` without calling the Vulkan entry point in [gipa].
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export unsafe fn surface(host: Host, window: &[u8; Sizes.window_room], instance: ptr, gipa: ptr) -> u64? { return none }
 
 /// Returns `false` without adding events to [ring] or acting on [requests].
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
+export unsafe fn pump(host: Host, window: &[u8; Sizes.window_room], ring: ptr, requests: ptr) -> bool { return false }
 
 /// Returns immediately, so a loop that calls [pump] and [wait_events] needs its own way to wait.
-export fn wait_events(host: Host, window: &[u8; 65536]) { }
+export fn wait_events(host: Host, window: &[u8; Sizes.window_room]) { }
 
 /// Leaves reporting to the log.
-export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
+export fn retitle(host: Host, window: &[u8; Sizes.window_room], title: [u8]) { }
 
 /// Returns `(0, 0)` because there is no drawable area.
-export fn client_size(window: [u8; 65536]) -> u32x2 { return (0, 0) }
+export fn client_size(window: [u8; Sizes.window_room]) -> u32x2 { return (0, 0) }
 
 /// Leaves the unused window buffer untouched.
-export fn close(host: Host, window: &[u8; 65536]) { }
+export fn close(host: Host, window: &[u8; Sizes.window_room]) { }
 
 /// Returns `false` without writing to [to] because there is no frame buffer.
-export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+export fn frame_buffer(host: Host, window: &[u8; Sizes.window_room], to: &[u64; 8]) -> bool { return false }
 
 /// Returns `false` without writing to [timing] because there is no display clock.
-export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
+export fn display_timing(host: Host, window: &[u8; Sizes.window_room], timing: &[u64; 3]) -> bool { return false }
 
 /// Returns `false`: nothing is heard of a headless node.
 export unsafe fn sounds(host: Host, ways: ptr) -> bool { return false }

@@ -3,6 +3,7 @@
 /// for and no frame buffer, so the card keeps the picture, and it has no devices and no sound.
 module Offscreen implements Os
 import Refusals
+import Sizes
 
 // The size that [open] was asked for.
 struct Block { width: u32 height: u32 }
@@ -19,7 +20,7 @@ export fn headless() -> bool { return false }
 /// Keeps the size, which [client_size] gives from then on, and returns 0.
 export unsafe fn open(
   host: Host,
-  window: &[u8; 65536],
+  window: &[u8; Sizes.window_room],
   width: u32,
   height: u32,
   title: [u8],
@@ -33,33 +34,33 @@ export unsafe fn open(
 }
 
 /// Returns `none`: there is no window that a surface could show.
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export unsafe fn surface(host: Host, window: &[u8; Sizes.window_room], instance: ptr, gipa: ptr) -> u64? { return none }
 
 /// Returns `false`: nothing happens here.
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
+export unsafe fn pump(host: Host, window: &[u8; Sizes.window_room], ring: ptr, requests: ptr) -> bool { return false }
 
 /// Waits some milliseconds, since no event wakes the caller of [pump].
-export fn wait_events(host: Host, window: &[u8; 65536]) {
+export fn wait_events(host: Host, window: &[u8; Sizes.window_room]) {
   let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000) }
 }
 
 /// Leaves reporting to the log.
-export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
+export fn retitle(host: Host, window: &[u8; Sizes.window_room], title: [u8]) { }
 
 /// Returns the size that [open] was asked for.
-export fn client_size(window: [u8; 65536]) -> u32x2 {
+export fn client_size(window: [u8; Sizes.window_room]) -> u32x2 {
   let w = unsafe { &Block(address(window)) }
   return (w.width, w.height)
 }
 
 /// Has nothing to close.
-export fn close(host: Host, window: &[u8; 65536]) { }
+export fn close(host: Host, window: &[u8; Sizes.window_room]) { }
 
 /// Returns `false`: the card keeps the picture.
-export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+export fn frame_buffer(host: Host, window: &[u8; Sizes.window_room], to: &[u64; 8]) -> bool { return false }
 
 /// Returns `false` without writing to [timing] because there is no display clock.
-export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
+export fn display_timing(host: Host, window: &[u8; Sizes.window_room], timing: &[u64; 3]) -> bool { return false }
 
 /// Returns `false`: nothing is heard of a run that nobody sees.
 export unsafe fn sounds(host: Host, ways: ptr) -> bool { return false }

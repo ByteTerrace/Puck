@@ -5,6 +5,7 @@ module Device
 import Bytes
 import Os
 import Refusals
+import Sizes
 import Vk
 
 /// Logical device, queue, surface, and detected capabilities. Zero-fill before calling [open].
@@ -31,7 +32,7 @@ export enum Health: u32 { well = 0 lost = 1 }
 
 const most_extensions: u32 = 500
 /// The bytes that the window of the OS keeps ([Os]).
-export const os_room = 65536
+export const os_room = Sizes.window_room
 
 /// Returns [result] unchanged and records [Health.lost] if [result] is device-lost.
 export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {

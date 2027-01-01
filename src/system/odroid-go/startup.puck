@@ -47,7 +47,7 @@ export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer { return Ser
 unsafe {
   foreign c {
     fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-      return if kind & mem_reserve != 0 then BoardMemory.take(bytes) else at
+      return if kind & mem_reserve != 0 then BoardMemory.take_wide(bytes) else at
     }
     fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
       if kind & mem_release != 0 {

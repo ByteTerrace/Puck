@@ -14,12 +14,13 @@ import Os
 import PresentBuffers
 import Refusals
 import Scenes
+import Sizes
 import Texts
 import Udp
 
 const report_every: u64 = 300
 // The bytes that the window of the OS keeps ([Os]).
-const os_room = 65536
+const os_room = Sizes.window_room
 const page: u64 = 4096
 // Bytes for a line of the log.
 const line_room = 512

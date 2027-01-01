@@ -1,8 +1,25 @@
 /// How much room an ODROID-GO has for its worlds, in the place of `src/std/contracts/sizes.puck`. It has 4 MiB in all.
 module Sizes
 
-/// The most worlds that a node has at once. It is a power of two, 64 or more.
-export const worlds_most: u32 = 64
+/// The most worlds that a node has at once, a power of two.
+export const worlds_most: u32 = 32
+
+/// The most plans whose code is mapped at once: one for each world, and as many again while plans change.
+export const maps_most: u32 = 64
+
+/// The most plans and layouts that worlds share. Past that each world opens its own.
+export const objects_most: u32 = 512
+
+/// How many events of the devices of the players can wait, and how many samples of sound, both a power of two. The
+/// samples are 85 ms of sound.
+export const events_most: u32 = 256
+export const samples_most: u32 = 4096
+
+/// The bytes that the module of a system has for what it knows of a window.
+export const window_room: u64 = 1024
+
+/// Whether a node has the kits of the plans in the pool of their worlds too, as no part of this memory is to lie idle.
+export const one_pool: bool = true
 
 /// The bytes of stack that a thread has for the code of a world.
 export const world_stack: u64 = 64 << 10

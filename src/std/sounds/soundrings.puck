@@ -8,11 +8,12 @@
 module SoundRings
 import Angles
 import SharedWords
+import Sizes
 
 /// One sample for the left and the right loudspeaker, as a world gives them.
 export const sample_bytes: u32 = 4
 /// How many samples can lie here.
-export const samples_most: u32 = 16384
+export const samples_most: u32 = Sizes.samples_most
 /// How many a second [take] gives.
 export const heard: u32 = 48000
 /// Samples per second that a world can give.
