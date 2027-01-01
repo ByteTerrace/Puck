@@ -92,6 +92,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
   )
   match of.kind {
     plain, uxrom, cnrom, axrom, dreams, bnrom { }
+    vrc2a { of.protects = 1 }
     mmc1 { of.registers[control] = 0x0C }
     mmc3 {
       if of.chip == .mmc6 { of.protects = 0 }
@@ -121,6 +122,13 @@ positional fn map(of: &Board) {
       let first: u32 = if of.programs == DeckCartridges.nrom368 then 2 else 0
       for i in 0..4 { of.program_windows[i] = program_at(of, first + i, program_window) }
       set_patterns(&of, 0, 8, 0)
+    }
+    vrc2a {
+      let last = max(of.programs / program_window, 2)
+      of.program_windows[0] = program_at(of, of.select, program_window)
+      of.program_windows[1] = program_at(of, of.protects, program_window)
+      for i in 0..2 { of.program_windows[2 + i] = program_at(of, (last - 2 + i) & 31, program_window) }
+      for i in 0..8 { set_patterns(&of, i, 1, u32(of.registers[i] >> 1) * pattern_window) }
     }
     mmc1 {
       map_serial_programs(&of)
@@ -252,7 +260,7 @@ positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
   if address < 0x6000 or of.ram == 0 { return none }
   let inside: u32 = address & 0x1FFF
   match of.kind {
-    plain, uxrom, cnrom, axrom, dreams, bnrom { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a { }
     mmc1 {
       if of.registers[program] & 0x10 != 0 or (of.guards and outer(of) & 0x10 != 0) { return none }
       let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1
@@ -286,6 +294,7 @@ export positional fn plain_ram(of: Board) -> u32? {
 export positional fn shows(of: Board, address: u16, value: u8) -> bool {
   match of.kind {
     plain { return false }
+    vrc2a { return address >= 0x9000 and address < 0xF000 and address >> 12 != 10 }
     mmc1 { return (address >> 13) & 3 != program or follows_line(of = of) }
     mmc3 {
       if address >= 0xC000 { return true }
@@ -306,6 +315,7 @@ export positional fn read(of: Board, chips: Chips, address: u16, open: u8) -> u8
   if of.kind == .plain and of.programs == DeckCartridges.nrom368 and address >= 0x4800 {
     return chips.image[u64(of.programs_at) + (address - 0x4000)] else open
   }
+  if of.kind == .vrc2a and address >= 0x6000 and address < 0x7000 { return (open & 0xFE) | (of.latch & 1) }
   let at = ram_at(of, address, false) else {
     // If either half drives the bus, the other one reads as zero when disabled.
     if of.chip == .mmc6 and address >= 0x7000 and of.protects & 0xA0 != 0 { return 0 }
@@ -339,6 +349,7 @@ example {
 /// row.
 export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cycle: u64) {
   if address < 0x8000 {
+    if of.kind == .vrc2a and address >= 0x6000 and address < 0x7000 { of.latch = value & 1 return }
     let at = ram_at(of, address, true) else {
       if address >= 0x6000 { chips.unclaimed[address - 0x6000] = value else { return } }
       return
@@ -348,6 +359,24 @@ export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cy
   }
   match of.kind {
     plain { }
+    vrc2a {
+      let port = address >> 12
+      if port == 8 {
+        of.select = value & 31
+      } else if port == 9 {
+        of.wiring = if value & 1 == 0 then .vertical else .horizontal
+      } else if port == 10 {
+        of.protects = value & 31
+      } else if port >= 11 and port <= 14 {
+        // A0 chooses the bank of the pair. A1 chooses its nibble. CHR ignores bit zero of the assembled byte.
+        let i = ((port - 11) << 1) | (address & 1)
+        let previous = of.registers[i]
+        of.registers[i] = if address & 2 == 0 then (previous & 0xF0) | (value & 15) else (previous & 15) | (value << 4)
+      } else {
+        return
+      }
+      map(&of)
+    }
     mmc1 { write_serial(&of, address, value, cycle) }
     mmc3 { write_lines(&of, address, value) }
     uxrom, cnrom, axrom, dreams, bnrom {
@@ -355,6 +384,22 @@ export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cy
       map(&of)
     }
   }
+}
+
+// m22chrbankingtest/0-127 writes every nibble pair to the second CHR register.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = [])
+  b.begin(DeckCartridges.Cartridge(board = .vrc2a, programs = 16384, patterns = 131072))
+  for high in 0..16u8 {
+    b.write(chips, 0xB003, high, 0)
+    for low in 0..16u8 {
+      b.write(chips, 0xB001, low, 0)
+      b.pattern_windows[1] == (u32(high) * 8 + (low >> 1)) * 1024 and b.pattern_windows[0] == 0
+    }
+  }
+  b.write(chips, 0x6000, 1, 0)
+  b.read(chips, 0x6FFF, 0xAA) == 0xAB and b.read(chips, 0x7000, 0xAA) == 0xAA
 }
 
 positional fn write_serial(of: &Board, address: u16, value: u8, cycle: u64) {
@@ -485,7 +530,7 @@ export positional fn see(of: &Board, address: u16, now: u64) {
   of.line = line
   of.low_since = if line then 0 else now
   match of.kind {
-    plain, uxrom, cnrom, axrom, dreams, bnrom { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a { }
     mmc1 { if of.programs > 1 << 18 { map_serial_programs(&of) } }
     mmc3 { if line and falls_between(since, now, of.is_pal) >= falls_least { count_line(&of) } }
   }
