@@ -63,9 +63,9 @@ positional fn says(
   } else {
     // They stand in the order in which the function does that, so those of now come first.
     let index = stack(Indexes.Index)
-    for one in made { add(&own, &index, one, &room) }
+    for one in made { let _ = add(&own, &index, one, &room) }
     let before = own.count
-    for one in (f.keeps.view(m.kept.used()) else []) { add(&own, &index, one, &room) }
+    for one in (f.keeps.view(m.kept.used()) else []) { let _ = add(&own, &index, one, &room) }
     // All that it said before is among them, so it says more if there are more.
     if own.count == f.keeps.count or before == 0 { return false }
     keep.push_all(&m.kept, own.used())
@@ -74,9 +74,14 @@ positional fn says(
   return true
 }
 
-// Puts [one] behind the rows [to] if it is not among them.
-positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Modules.Kept, room: &Supplies.Supply) {
-  let next: u32 in 0..=Indexes.most = to.count else { return }
+// Puts [one] behind the rows [to] if it is not among them and gives its number.
+positional fn add(
+  to: &Lists.List(Modules.Kept),
+  index: &Indexes.Index,
+  one: Modules.Kept,
+  room: &Supplies.Supply,
+) -> u32? {
+  let next: u32 in 0..=Indexes.most = to.count else { room.mark_short() return none }
   let all: [Modules.Kept] = to.used()
   let found: u32? = Growable.find_or_insert(
     into = &index,
@@ -85,8 +90,10 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
     same = (n) { is_same(all[n] else Modules.Kept(), one) },
     from = &room.from,
   )
-  if found == none { room.mark_short() }
-  if (found else next) == next { room.push(&to, one) }
+  let at = found else { room.mark_short() return none }
+  if at == next { room.push(&to, one) }
+  if room.short { return none }
+  return at
 }
 
 positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
@@ -142,9 +149,10 @@ positional fn is_stale(facts: &Summaries.Shapes, asked: u64, since: u32) -> bool
 // Whether the rows [a] and [b] of [m] say the same, in the same order.
 positional fn is_same_said(m: &Modules.Module, a: Spans.Span, b: Spans.Span) -> bool {
   if a.count != b.count { return false }
-  let first: [Modules.Kept] = a.view(m.kept.used()) else []
-  let second: [Modules.Kept] = b.view(m.kept.used()) else []
-  return all(for k in 0..length(first) { is_same(first[k] else Modules.Kept(), second[k] else Modules.Kept()) })
+  let first: [Modules.Kept] = a.view(m.kept.used()) else { return false }
+  let second: [Modules.Kept] = b.view(m.kept.used()) else { return false }
+  if length(first) != a.count or length(second) != b.count { return false }
+  return all(for k in 0..length(first) { is_same(first[k], second[k]) })
 }
 
 // Whether a function of [group] calls one of it.
@@ -219,19 +227,164 @@ export positional fn summaries(
   let rows = stack(Supplies.Supply)
   rows.open(&apart.source)
   let is_done = worked_out(tables, &m, others, &tree, &keep, &rows, &facts, &book, &work, effort, crew, had)
-  var count: u64 = 0
-  for f in m.functions.used() { count = sat(count + f.keeps.count) }
-  let last = stack(Lists.List(Modules.Kept))
-  last = Lists.List(memory = keep.zeros(count))
-  for k in 0..m.functions.count {
-    let row = &m.functions.used()[k] else { break }
-    let at = last.count
-    let _ = keep.put_all(&last, row.keeps.view(m.kept.used()) else [])
-    row.keeps = Spans.between(at = at, end = last.count)
+  let done = is_done and not rows.short and share_rows(&m, &rows, &keep)
+  // A failed walk can still point into the arena about to close. No unfinished span can escape.
+  if not done {
+    m.kept = Lists.List(memory = [])
+    for k in 0..m.functions.count {
+      let f = &m.functions.used()[k] else { break }
+      if f.marks & .imported == .none { f.keeps = Spans.Span() }
+    }
   }
-  m.kept = last
   apart.close()
-  return is_done and not keep.short
+  return done
+}
+
+// The same effects pass through many functions, especially in a cycle. Share the complete rows, keeping
+// the order and every occurrence. The index and the growing table go with the walks.
+positional fn share_rows(m: &Modules.Module, room: &Supplies.Supply, keep: &Supplies.Supply) -> bool {
+  var count: u64 = 0
+  for f in m.functions.used() {
+    if f.marks & .imported == .none { count = sat(count + f.keeps.count) }
+  }
+  let order: &[u32] = keep.zeros(count)
+  if keep.short { return false }
+  let index = stack(Indexes.Index)
+  let table = stack(Lists.List(Modules.Kept))
+  var at: u32 = 0
+  for k in 0..m.functions.count {
+    let row = &m.functions.used()[k] else { return false }
+    if row.marks & .imported != .none { continue }
+    let own = row.keeps.view(m.kept.used()) else { return false }
+    row.keeps.at = at
+    for one in own {
+      let number = add(&table, &index, one, &room) else { return false }
+      order[at] = number else { return false }
+      at = at + 1 else { return false }
+    }
+  }
+  let kept = keep.copy(table.used())
+  if keep.short { return false }
+  m.kept = Lists.List(memory = kept, count = table.count) else { return false }
+  m.sentence_order = order
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Modules.Module)
+  let first = Modules.Kept(words = u64x4(1))
+  let second = Modules.Kept(words = u64x4(1), below = u64x2(2))
+  let third = Modules.Kept(words = u64x4(1), more = u64x2(3))
+  m.kept = Lists.List(memory = stack([first, second, first, third]), count = 4)
+  let a = Spans.Span(count = 3)
+  let b = Spans.Span(at = 1, count = 3)
+  let imported = Modules.Function(marks = .imported, keeps = Spans.Span(at = 7, count = 4), keeps_from = 1)
+  m.functions = Lists.List(
+    memory = stack([Modules.Function(keeps = a), Modules.Function(keeps = b), imported]),
+    count = 3,
+  )
+  share_rows(&m, &room, &room)
+  m.kept.count == 3
+  (m.functions.get(2) else Modules.Function()).keeps == imported.keeps
+  m.sentence_order == stack([0u32, 1, 0, 1, 0, 2])
+  let rows = Modules.sentences(&m, (m.functions.get(1) else Modules.Function()).keeps)
+  is_same(Modules.sentence(rows, 0), second)
+  is_same(Modules.sentence(rows, 1), first)
+  is_same(Modules.sentence(rows, 2), third)
+}
+
+// After the first round of a recursive group each member has had one turn. Keep spans, since the rows
+// are appended even on a restart. The backing storage can move before the next pass.
+struct Turn { said: Spans.Span asked: u64 = 0 }
+
+struct Cycle { group: u32? = none facts: u32 = 0 turns: &[Turn] = [] }
+
+// Compare the schedule at the actual turn, not at the start of the round. An earlier callee may
+// have grown in between. A turn due to new facts alone would be absent on a restart with those
+// facts known from the outset. Run it, but never reuse the rest of this cycle.
+positional fn due(c: &Cycle, g: u32, last: u32, more_facts: bool, callees: [u32], grown: [u32]) -> bool {
+  if last == 0 or any(for to in callees { (grown[to] else 0) > last }) { return true }
+  if not more_facts { return false }
+  if c.group == g { c.group = none }
+  return true
+}
+
+example {
+  let c = stack(Cycle(group = 1))
+  not due(&c, 1, 3, false, [0], [2])
+  due(&c, 1, 3, true, [0], [4]) and c.group == 1
+  due(&c, 1, 3, true, [0], [2]) and c.group == none
+}
+
+// Facts only grow. An equal count rules out any new fact during the saved rounds or since.
+// An earlier callee that changed rules out reuse in [worked_out]. Every member started empty
+// and grew in its first turn. With the same rows then, closed functions have the same inputs
+// for the remaining turns, in the same order ([due]).
+positional fn reuse_rounds(
+  c: &Cycle,
+  m: &Modules.Module,
+  order: &Callorder.Order,
+  g: u32,
+  facts: u32,
+  final_rows: [Spans.Span],
+  asked: &[u64],
+) -> bool? {
+  if c.group != g or c.facts != facts { return false }
+  let group = order.group(g)
+  if length(group) == 0 or length(group) != length(c.turns) { return false }
+  for k in 0..length(group) {
+    let at = group[k]
+    let f = m.functions.get(at) else { return false }
+    let turn = c.turns[k] else { return false }
+    if f.opens != 0 or turn.said.count == 0 or not is_same_said(&m, turn.said, f.keeps) { return false }
+  }
+  // Only after the last comparison can the old answers take the place of this round.
+  // Keep the questions of both this round and the reused ones for any facts still to come.
+  for k in 0..length(group) {
+    let at = group[k]
+    let f = &m.functions.used()[at] else { return none }
+    let turn = c.turns[k] else { return none }
+    f.keeps = final_rows[at] else { return none }
+    let bits = &asked[at] else { return none }
+    bits = bits | turn.asked
+  }
+  return true
+}
+
+example {
+  let m = stack(Modules.Module)
+  let one = Spans.Span(count = 1)
+  let two = Spans.Span(at = 1, count = 1)
+  let functions = stack([Modules.Function(keeps = one), Modules.Function(keeps = two)])
+  m.functions = Lists.List(memory = &functions, count = 2)
+  let rows = stack([Modules.Kept(), Modules.Kept(), Modules.Kept()])
+  m.kept = Lists.List(memory = &rows, count = 3)
+  let order = stack(Callorder.Order(
+    functions = stack([0, 1]),
+    ends = stack([2]),
+    count = 1,
+    firsts = stack([0, 1, 2]),
+    calls = stack([1, 0]),
+  ))
+  let turns = stack([Turn(said = one, asked = 2), Turn(said = Spans.Span(at = 2, count = 1), asked = 4)])
+  let c = stack(Cycle(group = 0, facts = 3, turns = &turns))
+  let final_rows = stack([Spans.Span(count = 2), Spans.Span(at = 1, count = 2)])
+  let asked = stack([1u64, 2u64])
+  reuse_rounds(&c, &m, &order, 0, 4, final_rows, &asked) == false
+  functions[1].opens = 1
+  reuse_rounds(&c, &m, &order, 0, 3, final_rows, &asked) == false
+  functions[1].opens = 0
+  rows[2].below = u64x2(1)
+  reuse_rounds(&c, &m, &order, 0, 3, final_rows, &asked) == false
+  functions[0].keeps.count == 1 and asked[0] == 1
+  rows[2].below = u64x2(0)
+  reuse_rounds(&c, &m, &order, 0, 3, final_rows, &asked) == true
+  functions[0].keeps.count == 2 and functions[1].keeps.count == 2
+  asked[0] == 3 and asked[1] == 6
 }
 
 // Does [summaries] with the rows of the functions in memory of [rows].
@@ -283,6 +436,7 @@ positional fn worked_out(
   let changed: &[u32] = room.zeros(m.functions.count)
   if room.short { return false }
   let mark = work.mark()
+  let cycle = stack(Cycle)
   var walks: u32 = 0
   var pass: u32 = 0
   var is_again = true
@@ -298,6 +452,7 @@ positional fn worked_out(
                 or any(for to in order.callees(at) { (changed[to] else 0) == pass })
           })
       if not is_due_anew { continue }
+      let began = facts.rows.count
       for at in group {
         if not Callorder.has_code(&m, at) { continue }
         said_before[at] = (m.functions.get(at) else Modules.Function()).keeps else { return false }
@@ -307,21 +462,20 @@ positional fn worked_out(
         asked_of[at] = 0 else { return false }
         since[at] = facts.rows.count else { return false }
       }
+      var first = true
       var is_new = true
       while is_new bound greatest(u32) {
         is_new = false
-        for at in group {
+        for nth in 0..length(group) {
+          let at = group[nth]
           if not Callorder.has_code(&m, at) { continue }
-          let last = walked[at] else 0
-          let is_due = last == 0
-              or (knew[at] else 0) != facts.rows.count
-              or any(for to in order.callees(at) { (grown[to] else 0) > last })
-          if not is_due { continue }
+          let more_facts = (knew[at] else 0) != facts.rows.count
+          if not due(&cycle, g, walked[at] else 0, more_facts, order.callees(at), grown) { continue }
           if not Crews.goes_on(crew) { return false }
           let f = m.functions.get(at) else { continue }
           let body = stack(Core.Body)
           if not Core.show(&m.core, f.code, &body) { return false }
-          walks = sat(walks + 1)
+          walks = walks + 1 else { return false }
           walked[at] = walks else { return false }
           let asked = Comparables.asked(&types, &m, at, &body)
           var instances = f.instances
@@ -341,6 +495,7 @@ positional fn worked_out(
               or asked.buries_view != f.buries_view
               or instances != f.instances
           if is_more {
+            if pass == 2 { cycle.group = none }
             if let row = &m.functions.used()[at] {
               row.compares = asked.compares
               row.ranks = asked.ranks
@@ -358,24 +513,53 @@ positional fn worked_out(
             says_more = keeps(&types, &m, others, at, &facts, &keep, &rows, &from, effort) else { return false }
           }
           work.reset(mark)
-          asked_of[at] = (asked_of[at] else 0) | facts.asked else { return false }
+          asked_of[at] = asked_of[at] | facts.asked else { return false }
+          if pass == 1 and cycle.group == g {
+            let turn = &cycle.turns[nth] else { return false }
+            turn.asked = turn.asked | facts.asked
+          }
           if says_more { is_more = true }
           // What is new of views is for all to look at, which is another matter than who calls whom.
           if facts.rows.count != known { is_new = true }
           knew[at] = facts.rows.count else { return false }
           if not is_more { continue }
           // One that calls itself is due again by this.
-          walks = sat(walks + 1)
+          walks = walks + 1 else { return false }
           grown[at] = walks else { return false }
           is_new = true
         }
+        if first and is_new and length(group) > 1 {
+          if pass == 1 and began != facts.rows.count {
+            // Only the last cycle to add facts can still have the same facts on the next pass.
+            cycle.group = g
+            cycle.facts = facts.rows.count
+            cycle.turns = rows.zeros(length(group))
+            if rows.short { return false }
+            for k in 0..length(group) {
+              let at = group[k]
+              let f = m.functions.get(at) else { return false }
+              let previous = said_before[at] else { return false }
+              if previous.count != 0 { cycle.group = none }
+              cycle.turns[k] = Turn(said = f.keeps) else { return false }
+            }
+          } else if pass == 2 {
+            let reused = reuse_rounds(&cycle, &m, &order, g, facts.rows.count, said_before, &asked_of) else {
+              return false
+            }
+            if reused { break }
+          }
+        }
+        first = false
         // A function that calls none of its group is done in one walk.
         if not is_round(&order, group) { break }
       }
       if pass == 1 { continue }
       for at in group {
         let now = (m.functions.get(at) else Modules.Function()).keeps
-        if not is_same_said(&m, said_before[at] else Spans.Span(), now) { changed[at] = pass else { return false } }
+        if not is_same_said(&m, said_before[at] else Spans.Span(), now) {
+          cycle.group = none
+          changed[at] = pass else { return false }
+        }
       }
     }
     is_again = any(for at in 0..m.functions.count { is_stale(&facts, asked_of[at] else 0, since[at] else 0) })
@@ -416,7 +600,7 @@ export positional fn halves(m: &Modules.Module, to: &Lists.List(u32), room: &Sup
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.marks & .imported != .none { continue }
-    if Summaries.gaps(f.keeps.view(m.kept.used()) else []) != .none { room.push(&to, k) }
+    if Summaries.gaps(Modules.sentences(&m, f.keeps)) != .none { room.push(&to, k) }
   }
 }
 

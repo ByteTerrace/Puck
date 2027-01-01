@@ -510,18 +510,19 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   let params = stack(Lists.List(Modules.Param))
   let _ = room.put_all(&params, m.params.used())
   // Of what the functions keep, only the rows that say what was not judged whole are asked from here on, and only of
-  // the module's own functions ([Auditing.halves]). That is few of them, and most rows are those of imported ones.
+  // the module's own functions ([Auditing.halves]). The short report no longer needs the shared table or any imported rows.
   let kept = stack(Lists.List(Modules.Kept))
   for k in 0..functions.count {
     let row = &functions.used()[k] else { break }
     let at = kept.count
     if row.marks & .imported == .none {
-      let own = row.keeps.view(m.kept.used()) else []
-      for n in 0..length(own) {
-        let one = own[n..n + 1] else { break }
-        if Summaries.gaps(one) != .none { let _ = room.put_all(&kept, one) }
+      let own = Modules.sentences(&m, row.keeps)
+      for n in 0..own.count {
+        let one = Modules.sentence(own, n)
+        if Summaries.row_gaps(one) != .none { room.push(&kept, one) }
       }
     }
+    row.keeps_from = Core.nowhere
     row.keeps = Spans.between(at = at, end = kept.count)
   }
   let sees = stack(Lists.List(Modules.Seen))
@@ -530,6 +531,7 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   m.functions = functions
   m.params = params
   m.kept = kept
+  m.sentence_order = []
   m.sees = sees
   let named = stack(Maps.Map(u32, u32))
   m.named = named

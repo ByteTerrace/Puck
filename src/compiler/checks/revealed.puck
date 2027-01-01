@@ -315,10 +315,10 @@ export positional fn sentence(of: Told) -> Summaries.Said {
 }
 
 // What the function that says [rows] shows of its parameter [nth].
-positional fn told_of(rows: [Modules.Kept], nth: u32) -> Told {
+positional fn told_of(rows: Modules.Sentences, nth: u32) -> Told {
   var made = Told(param = nth)
-  for row in rows {
-    let one = Summaries.said(row)
+  for row in 0..rows.count {
+    let one = Summaries.said(rows, row)
     if Summaries.verb(one.what) != u32(Summaries.Verb.reveals) or one.what.outer != u64(nth) { continue }
     made.itself = made.itself or one.by.rest & says_itself != 0
     made.beyond = made.beyond or one.by.rest & says_beyond != 0

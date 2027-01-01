@@ -193,8 +193,12 @@ export positional fn is_kept(of: Said) -> bool {
 }
 
 /// Which parameter [all] says two sides for, if it does for one.
-export positional fn sided(all: [Modules.Kept]) -> u32? {
-  for one in all { if verb(said(one).what) == u32(Verb.sides) { return param(said(one).what) } }
+export positional fn sided(all: Modules.Sentences) -> u32? {
+  for one in 0..all.count {
+    if verb(said(all, one).what) == u32(Verb.sides) {
+      return param(said(all, one).what)
+    }
+  }
   return none
 }
 
@@ -206,7 +210,8 @@ export positional fn row_of(of: Said) -> Modules.Kept {
   let more: u64x2 = (wrap(of.what.outer >> 64), wrap(of.by.outer >> 64))
   return Modules.Kept(words = words, more = more, below = (of.what.below, of.by.below))
 }
-export positional fn said(of: Modules.Kept) -> Said {
+export positional fn said(rows: Modules.Sentences, n: u32) -> Said {
+  let of = Modules.sentence(rows, n)
   let what = Entry(outer = Integers.u128_of(high = of.more.x, low = of.words.x), rest = of.words.y, below = of.below.x)
   let by = Entry(outer = Integers.u128_of(high = of.more.y, low = of.words.z), rest = of.words.w, below = of.below.y)
   return Said(what = what, by = by)
@@ -214,13 +219,13 @@ export positional fn said(of: Modules.Kept) -> Said {
 
 /// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
 /// module, among [others].
-export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
-  let f = m.functions.get(at) else { return [] }
-  if f.marks & .imported == .none { return f.keeps.view(m.kept.used()) else [] }
-  let nth = home(others, f) else { return [] }
-  let there = &others[nth].module[0] else { return [] }
-  let its = there.functions.get(f.there) else { return [] }
-  return its.keeps.view(there.kept.used()) else []
+export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> Modules.Sentences {
+  let f = m.functions.get(at) else { return Modules.Sentences() }
+  if f.marks & .imported == .none { return Modules.sentences(&m, f.keeps) }
+  let nth = home(others, f) else { return Modules.Sentences() }
+  let there = &others[nth].module[0] else { return Modules.Sentences() }
+  let its = there.functions.get(f.there) else { return Modules.Sentences() }
+  return Modules.declared_rows(&there, others, its)
 }
 
 /// Which of [others] the module is that declares the imported function [f].
@@ -277,10 +282,10 @@ export positional fn read_row(gaps: Gaps, runs_again: bool, runs_always: bool) -
 }
 
 /// Whether a block of the function that says [all] can run behind a run of one, or nobody knows.
-export positional fn runs_again(all: [Modules.Kept]) -> bool {
+export positional fn runs_again(all: Modules.Sentences) -> bool {
   var is_known = false
-  for one in all {
-    let row = said(one)
+  for one in 0..all.count {
+    let row = said(all, one)
     if verb(row.what) != u32(Verb.read) { continue }
     if row.by.rest
         & (reruns | u64(u8(Gaps.turns)) | u64(u8(Gaps.places)) | u64(u8(Gaps.unread)) | u64(u8(Gaps.work))) != 0 {
@@ -293,10 +298,10 @@ export positional fn runs_again(all: [Modules.Kept]) -> bool {
 
 /// Whether a block ran wherever the function that says [all] returns. Where a part of its code was not read nobody
 /// knows that.
-export positional fn runs_always(all: [Modules.Kept]) -> bool {
+export positional fn runs_always(all: Modules.Sentences) -> bool {
   var is_known = false
-  for one in all {
-    let row = said(one)
+  for one in 0..all.count {
+    let row = said(all, one)
     if verb(row.what) != u32(Verb.read) { continue }
     if row.by.rest & (always | u64(greatest(u8))) != always { return false }
     is_known = true
@@ -304,16 +309,25 @@ export positional fn runs_always(all: [Modules.Kept]) -> bool {
   return is_known
 }
 
+/// What a single sentence says was not judged. Only a read marker carries gaps.
+export positional fn row_gaps(row: Modules.Kept) -> Gaps {
+  let what = Entry(rest = row.words.y)
+  if verb(what) != u32(Verb.read) { return .none }
+  return Gaps(u8(row.words.w & 0xFF))
+}
+
 /// Why the function that says [all] was not judged whole, or `.none`.
-export positional fn gaps(all: [Modules.Kept]) -> Gaps {
+export positional fn gaps(all: Modules.Sentences) -> Gaps {
   var made: Gaps = .none
-  for one in all { if verb(said(one).what) == u32(Verb.read) { made = made | Gaps(u8(said(one).by.rest & 0xFF)) } }
+  for one in 0..all.count {
+    made = made | row_gaps(Modules.sentence(all, one))
+  }
   return made
 }
 
 /// Whether nobody can say what the function that says [all] does ([Gaps.unread]). Whoever rests something on that says
 /// nothing of it.
-export positional fn is_lost(all: [Modules.Kept]) -> bool { return gaps(all) & .unread != .none }
+export positional fn is_lost(all: Modules.Sentences) -> bool { return gaps(all) & .unread != .none }
 
 /// Whether the module of [f], one of [others], has mistakes, so that nobody worked out what its functions do.
 export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -> bool {
@@ -325,11 +339,11 @@ export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -
 
 /// Whether what [all] says of ends, and of blocks that move, that come only behind the last run of a block can be put
 /// off until then: none of the ends hangs on what the function gives, and none of the other ends comes behind them.
-export positional fn puts_off(all: [Modules.Kept]) -> bool {
+export positional fn puts_off(all: Modules.Sentences) -> bool {
   var is_any = false
   var is_moved = false
-  for one in all {
-    let of = said(one).what
+  for one in 0..all.count {
+    let of = said(all, one).what
     if verb(of) == u32(Verb.moves) and of.rest & behind_runs != 0 { is_moved = true }
     if verb(of) != u32(Verb.ends) { continue }
     if of.rest & (where_gives | where_fails) != 0 or (is_any and of.rest & behind_runs == 0) { return false }
@@ -339,8 +353,8 @@ export positional fn puts_off(all: [Modules.Kept]) -> bool {
 }
 
 /// Whether anybody read the code of what [all] says.
-export positional fn is_read(all: [Modules.Kept]) -> bool {
-  return any(for one in all { verb(said(one).what) == u32(Verb.read) })
+export positional fn is_read(all: Modules.Sentences) -> bool {
+  return any(for one in 0..all.count { verb(said(all, one).what) == u32(Verb.read) })
 }
 
 /// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source in

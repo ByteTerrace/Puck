@@ -1345,14 +1345,14 @@ export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
   if let known = c.brought.get(key) { return known }
   let m = &c.s.home_of(home)[0] else { return nowhere }
   let own = m.functions.get(at) else { return nowhere }
-  let made = brought(&c, &m, own, at, nowhere)
+  let made = brought(&c, &m, home, own, at, nowhere)
   if not Growable.put(into = &c.brought, key = key, value = made, from = &c.s.kept.from) { c.s.kept.mark_short() }
   // Its versions come along.
   var one = own.first
   var last = nowhere
   while one != nowhere bound most_versions {
     let row = m.functions.get(one) else { break }
-    let next = brought(&c, &m, row, one, made)
+    let next = brought(&c, &m, home, row, one, made)
     if last == nowhere {
       if let f = &c.s.m.functions.used()[made] { f.first = next }
     } else if let f = &c.s.m.functions.used()[last] {
@@ -1364,7 +1364,14 @@ export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
   return made
 }
 
-positional fn brought(c: &Writing.Writer, m: &Modules.Module, own: Modules.Function, at: u32, whole: u32) -> u32 {
+positional fn brought(
+  c: &Writing.Writer,
+  m: &Modules.Module,
+  home: u32,
+  own: Modules.Function,
+  at: u32,
+  whole: u32,
+) -> u32 {
   var row = own
   row.there = at
   row.home = m.name
@@ -1401,7 +1408,7 @@ positional fn brought(c: &Writing.Writer, m: &Modules.Module, own: Modules.Funct
   }
   row.falls = c.s.kept.put_all(&c.s.m.terms, own.falls.view(m.terms.used()) else [])
   row.ends = c.s.kept.put_all(&c.s.m.ends, own.ends.view(m.ends.used()) else [])
-  row.keeps = c.s.kept.put_all(&c.s.m.kept, own.keeps.view(m.kept.used()) else [])
+  if row.keeps_from == nowhere { row.keeps_from = home }
   return c.s.kept.put(&c.s.m.functions, row)
 }
 
