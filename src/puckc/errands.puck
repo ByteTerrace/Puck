@@ -174,7 +174,7 @@ export positional fn send(
   }
   if sort == .tries { put_blocks(&e, own.file, only) }
   if r.short or e.letter == 0 or not is_read or not Letters.post(&o.box, .tried, r.decimal(made)) {
-    if e.letter != 0 { Letters.drop(e.letter) }
+    if e.letter != 0 { unsafe { Letters.drop(e.letter) } }
     e.arena.close()
     refuse(&d, id, if is_read then "puckc has no memory for this." else "A file of the program cannot be read.")
   }
@@ -217,8 +217,8 @@ unsafe fn work(given: ptr) -> u32 {
       Letters.wait(&o.box, greatest(u64))
       continue
     }
-    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
-    Letters.drop(letter)
+    let at = Texts.parse_u64(text = unsafe { Letters.read(letter)[0].body }) else 0
+    unsafe { Letters.drop(letter) }
     if at == 0 { continue }
     let e = &errand_at(at)[0]
     if not is_open {
@@ -235,7 +235,7 @@ unsafe fn work(given: ptr) -> u32 {
 
 // Writes the address [at] into the letter [letter] and hands that to the thread that answers.
 positional fn finish(d: &OpenTexts.Desk, letter: u64, at: u64) {
-  let to = Letters.read(letter)[0].body
+  let to = unsafe { Letters.read(letter)[0].body }
   let digits = Texts.decimal(at, stack([u8; Texts.longest_number]))
   // [Texts.parse_u64] takes no zeros in front, so blanks fill the letter.
   for k in 0..length(to) { to[k] = ' ' }
@@ -243,7 +243,7 @@ positional fn finish(d: &OpenTexts.Desk, letter: u64, at: u64) {
   Views.copy(to = &to[from..], from = digits) else {
     Shell.warn("puckc: the letter of a finished errand is too short\n")
   }
-  Letters.put(&d.box, letter)
+  unsafe { Letters.put(&d.box, letter) }
 }
 
 positional fn is_trial_code(code: [u8]) -> bool { return code == "X004" or code == "X011" }

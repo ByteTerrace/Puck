@@ -128,7 +128,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     let mark = m.arena.mark()
     let letter = Letters.take(&w.lines.box)
     if letter != 0 {
-      let one = &Letters.read(letter)[0]
+      let one = unsafe { &Letters.read(letter)[0] }
       let is_closed = one.sort == .closed
       if one.sort == .tried {
         let why = "the message is longer than 1 MiB"
@@ -136,7 +136,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       } else if one.sort == .message {
         hear(&m, &w, one.body)
       }
-      Letters.drop(letter)
+      unsafe { Letters.drop(letter) }
       m.arena.reset(mark)
       if is_closed { break }
       continue

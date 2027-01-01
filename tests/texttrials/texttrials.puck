@@ -162,7 +162,7 @@ positional fn drain(d: &OpenTexts.Desk) {
   while true unbounded {
     let at = Letters.take(&d.box)
     if at == 0 { break }
-    Letters.drop(at)
+    unsafe { Letters.drop(at) }
   }
 }
 
@@ -274,8 +274,8 @@ positional fn tried(o: &Errands.Office, d: &OpenTexts.Desk, at: u32) -> u64 {
       Os.sleep_ms(milliseconds = 1)
       continue
     }
-    if Letters.read(letter)[0].sort == .tried { return letter }
-    Letters.drop(letter)
+    if unsafe { Letters.read(letter)[0].sort } == .tried { return letter }
+    unsafe { Letters.drop(letter) }
   }
   return 0
 }
@@ -283,8 +283,8 @@ positional fn tried(o: &Errands.Office, d: &OpenTexts.Desk, at: u32) -> u64 {
 // How many remarks of a trial the document [at] has behind the letter [letter].
 positional fn taken(d: &OpenTexts.Desk, at: u32, letter: u64) -> u32 {
   if letter == 0 { return 0 }
-  Errands.take(&d, Letters.read(letter)[0].body)
-  Letters.drop(letter)
+  Errands.take(&d, unsafe { Letters.read(letter)[0].body })
+  unsafe { Letters.drop(letter) }
   let own = &d.document(at)[0] else { return 0 }
   return own.trial.remarks.count
 }

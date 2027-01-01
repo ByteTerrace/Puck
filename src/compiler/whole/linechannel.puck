@@ -101,7 +101,7 @@ positional fn work(c: &Channel, w: &Work) {
     if w.count < asked_most {
       let letter = Letters.take(&c.lines.box)
       if letter != 0 {
-        let one = &Letters.read(letter)[0]
+        let one = unsafe { &Letters.read(letter)[0] }
         if one.sort == .closed {
           is_closed = true
         } else {
@@ -117,7 +117,7 @@ positional fn work(c: &Channel, w: &Work) {
           }
           w.m.arena.reset(mark)
         }
-        Letters.drop(letter)
+        unsafe { Letters.drop(letter) }
         continue
       }
     }

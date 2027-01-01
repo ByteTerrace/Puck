@@ -57,6 +57,6 @@ unsafe fn listen(given: ptr) -> u32 {
   if not is_lost and used != 0 and not is_long { is_lost = not Letters.post(&l.box, .message, line[0..used] else "") }
   // A line that cannot be handed on ends the input: whoever waits for its answer must not wait for ever.
   if is_lost { let _ = Os.warn(text = "puckc: no memory for a line of the input, which ends here\n") }
-  Letters.put(&l.box, l.closing)
+  unsafe { Letters.put(&l.box, l.closing) }
   return 0
 }
