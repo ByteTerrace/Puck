@@ -20,6 +20,7 @@ struct Place {
   names: Lists.List(Origin)
   holds: Lists.List(Origin)
   sources: Lists.List(Origin)
+  source: bool
 }
 
 // Both sides of an effect are relative to the arguments. An allocation at the
@@ -142,6 +143,7 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
 positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
   let p = &g.places[to.v] else { return }
   add(&g, &p.holds, name)
+  if p.source { bind(&g, to.v, name) }
   if let out = role(&g, to) {
     relate(&g, .puts, name, out, at)
   } else if to.is == .outside and name.is == .frame {
@@ -420,6 +422,9 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       }
     }
     load, read {
+      // A copy of a source keeps its holder. Looking up a view stored in
+      // another struct instead gives its contents, not the struct itself.
+      if Givers.is_source(&t, g.body.value(result).type) { copy(&g, result, first) }
       for from in names(&g, first) {
         load(&g, result, from)
         relate(&g, .reads, from, Role(parameter = 0), at)
@@ -607,6 +612,10 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
         or row.is.kind == .ptr
         or t.run(row.is.home) == "Secrets"
     g.holds[i] = carries else { g.room.mark_short() return }
+    if carries {
+      let place = &g.places[i] else { g.room.mark_short() return }
+      place.source = Givers.has_source(&t, Givers.within(&t, v.type))
+    }
     if carries and v.is == .param { give(&g, u32(i), Origin(is = .parameter, v = u32(i))) }
   }
   paths(&t, &m, &g, book, own)

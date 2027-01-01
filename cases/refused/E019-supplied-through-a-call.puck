@@ -1,0 +1,14 @@
+// A source copied into a supply still gives blocks of its original arena.
+module SuppliedThroughACall
+import Arenas
+import Supplies
+
+fn prepare(a: &Arenas.Arena, s: &Supplies.Supply) { s.open(&a.source) }
+
+export fn stale(a: &Arenas.Arena, text: [u8]) -> u8 {
+  let work = stack(Supplies.Supply)
+  prepare(a = &a, s = &work)
+  let made = work.copy(text)
+  a.reset(0)
+  return made[0] else 0  // says E019
+}
