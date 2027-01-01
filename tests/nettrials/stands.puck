@@ -145,7 +145,7 @@ export positional fn header(t: &Talk, name: [u8]) -> [u8] {
 }
 
 /// Returns the value of [name] in [pairs], decoded, or an empty text.
-export positional fn pair(t: &Talk, pairs: [u8], name: [u8]) -> [u8] {
+positional fn pair(t: &Talk, pairs: [u8], name: [u8]) -> [u8] {
   let j = &job_of(&t)[0]
   let text = Urls.value_of(pairs = pairs, name = name) else ""
   let to: &[u8] = j.room.zeros(length(text))
