@@ -16,27 +16,40 @@ const valid = ([side, order, ...sizes]) => ['left','right','top','bottom'].inclu
   && typeof order === 'string' && ['cg','cgo'].includes([...order].sort().join(''))
   && sizes.length === 2 && sizes.every(n => Number.isFinite(n) && n >= 0 && n <= 100);
 
+export function make(parent, tag, text = '') {
+  const part = document.createElement(tag);
+  part.textContent = text;
+  parent.append(part);
+  return part;
+}
+
+export function popover(host, label, title) {
+  const trigger = make(host, 'button');
+  make(trigger, 'span', label);
+  trigger.setAttribute('aria-label', label);
+  const menu = make(host, 'div');
+  menu.popover = 'auto';
+  trigger.popoverTargetElement = menu;
+  trigger.title = title;
+  const position = () => {
+    const box = trigger.getBoundingClientRect();
+    menu.style.top = box.bottom + 7 + 'px';
+    menu.style.setProperty('--right', innerWidth - box.right + 'px');
+  };
+  menu.addEventListener('beforetoggle', event => {
+    if (event.newState === 'open') {
+      position();
+      window.addEventListener('resize', position);
+    } else window.removeEventListener('resize', position);
+  });
+  return { menu, trigger };
+}
+
 export function desk() {
   const host = document.getElementById('layout'), layer = document.getElementById('dividers');
   const grid = layer.parentElement, names = { c: 'Code', g: 'Game', o: 'Output' };
   const panes = Object.fromEntries([...grid.querySelectorAll(':scope > section')].map((node, i) => ['cgo'[i], node]));
-  const make = (parent, tag, text = '') => {
-    const part = document.createElement(tag);
-    part.textContent = text;
-    parent.append(part);
-    return part;
-  };
-  const trigger = make(host, 'button', 'Layout');
-  const menu = make(host, 'div');
-  menu.popover = 'auto';
-  trigger.popoverTargetElement = menu;
-  trigger.title = 'Arrange panes';
-  menu.addEventListener('beforetoggle', event => {
-    if (event.newState !== 'open') return;
-    const box = trigger.getBoundingClientRect();
-    menu.style.top = box.bottom + 7 + 'px';
-    menu.style.right = Math.max(8, innerWidth - box.right) + 'px';
-  });
+  const { menu } = popover(host, 'Layout', 'Arrange panes');
   let state = presets[2].slice(1);
   try {
     const saved = JSON.parse(localStorage.getItem(key));

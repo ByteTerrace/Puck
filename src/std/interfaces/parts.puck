@@ -439,6 +439,36 @@ export positional fn put(
   ui.count = at + 1
 }
 
+/// The open part and the position to return to when it closes.
+export struct Branch { at: u32 parent: u32 }
+
+positional fn open_part(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  event: E?,
+  part: Part,
+) -> Branch? where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = ui.count
+  let depth = ui.depth
+  if depth >= deepest or at >= N { ui.short = true return none }
+  let branch = Branch(at = at, parent = ui.first_child)
+  ui.put(class, event, part)
+  ui.depth = depth + 1
+  ui.first_child = at + 1
+  return branch
+}
+
+positional fn close_part(
+  ui: &Ui(C, E, N, B),
+  branch: Branch,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = branch.at
+  if ui.depth == 0 or at >= ui.count or ui.first_child != at + 1 { ui.misplaced = true return }
+  ui.depth -= 1
+  ui.first_child = branch.parent
+  ui.parts[at].end = ui.count
+}
+
 // Appends a part and makes the parts that [inside] appends its children.
 positional fn wrap_in(
   ui: &Ui(C, E, N, B),
@@ -447,17 +477,9 @@ positional fn wrap_in(
   part: Part,
   inside: fn(),
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  let at = ui.count
-  let depth = ui.depth
-  if depth >= deepest or at >= N { ui.short = true return }
-  ui.put(class, event, part)
-  let first = ui.first_child
-  ui.depth = depth + 1
-  ui.first_child = at + 1
+  let parent = ui.open_part(class, event, part) else { return }
   inside()
-  ui.depth = depth
-  ui.first_child = first
-  ui.parts[at].end = ui.count
+  ui.close_part(parent)
 }
 
 // ---- Parts that contain others
@@ -595,6 +617,41 @@ export positional fn details(
   inside: fn(),
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, none, Part(kind = .details, is_chosen = is_open), inside)
+}
+
+/// Opens [details] for a tree whose depth is known only while walking it. Add the summary first and use [close_details]
+/// on the returned branch after the last child. A full tree returns none.
+export positional fn open_details(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  is_open: bool,
+) -> Branch? where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  return ui.open_part(class, none, Part(kind = .details, is_chosen = is_open))
+}
+
+/// Closes the innermost open section. Closing another section out of order marks the tree misplaced.
+export positional fn close_details(
+  ui: &Ui(C, E, N, B),
+  branch: Branch,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  if (ui.parts[branch.at].kind else .group) != .details { ui.misplaced = true return }
+  ui.close_part(branch)
+}
+
+example {
+  let ui = stack(Ui(Look, Act, 5, 64))
+  let outer: Branch? = ui.open_details(none, true)
+  ui.summary(.plain, "src")
+  let inner: Branch? = ui.open_details(none, false)
+  ui.summary(.plain, "std")
+  if let branch = inner { ui.close_details(branch) }
+  ui.button(.plain, "File", .go)
+  if let branch = outer { ui.close_details(branch) }
+  not ui.short and not ui.misplaced and ui.depth == 0
+  ui.parts[0].end == 5 and ui.parts[2].end == 4
+  ui.open_details(none, false) == none and ui.short
+  if let branch = outer { ui.close_details(branch) }
+  ui.misplaced
 }
 /// The markers that drawn targets show before a [summary]: the first for closed [details], the second for open ones.
 export const signs: [u8] = "+\u{2212}"

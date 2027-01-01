@@ -16,6 +16,7 @@ import Shell
 import Standing
 import Stores
 import Supplies
+import Systems
 import Texts
 import Workspace
 
@@ -77,6 +78,34 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   return if serves
       then PageServing.serve(&m, out, u32(clamp(port, CommandLine.opt_port.low, CommandLine.opt_port.high)), datagrams)
       else 0
+}
+
+/// Makes the portable store and its launcher in a new output directory. No host is started.
+export positional fn desktop(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let target = CommandLines.value(&typed, CommandLine.opt_platform) else { return CommandLine.invalid }
+  let system = Systems.named(target) else { return CommandLine.invalid }
+  let folder = m.whole(CommandLines.operand(&typed, 0) else "")
+  let out = m.whole(CommandLines.value(&typed, CommandLine.opt_out) else "")
+  if Shell.is_folder(out) or Shell.is_file(out) {
+    return Checkouts.refuse(first = "choose a new output folder, `", second = out, third = "` exists")
+  }
+  let home = Checkouts.home(&m)
+  if home == "" or not Shell.is_folder(folder) {
+    return Checkouts.refuse(first = "package needs a checkout and a world folder: ", second = folder, third = "")
+  }
+  Shell.say("Building the game\n")
+  let root = Performing.prepare(&m, folder, out, system) else { return 1 }
+  Shell.say("Building the launcher\n")
+  let paths = stack(Lists.List(Shell.Path))
+  Systems.sources(&m, home, "launcher/shared", &paths)
+  m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/src/host/", Systems.name_of(system)])))
+  Systems.runtime(&m, home, system, &paths)
+  let launcher = Seeding.linked(&m, paths.used(), system, &m.room)
+  if launcher == "" { return 1 }
+  let path = m.room.joined([root, "/launcher", Systems.suffix_of(system)])
+  if not m.write(path, launcher, true) { return Checkouts.cannot(&m, "write", path) }
+  Shell.say(m.room.joined([path, "\n"]))
+  return 0
 }
 
 // Makes the page in [out]. The folders of worlds [more] count as if they were beside the others. The page has `tree`, the

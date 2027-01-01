@@ -38,9 +38,26 @@ alone. Without a name the workshop goes on with the world that it had last. `?ne
 `workshop.html#world=<name>.<data>` carries a world: the data is a ZIP file of its sources in base64url. No server gets
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
 
+World edits build as you type. **Build** → **Rebuild world** also works without an edit.
+Compiler and standard library edits stay in **Source drafts**. **Build** → **Build from source** builds both
+with the bundled compiler. **Use build** switches this tab to the result and rebuilds the world.
+**Use bundled** switches back without discarding drafts.
+
 ## What a world that is taken out needs
 
-**Download as a web page** packs the built world with the page that only plays. It runs from any web host, and not from a
+In **Export**, select **Windows**, **Linux** or **Web**, then use the build button for that platform.
+**Copy link** shares an editable copy, and **Save ZIP** in the source row saves the files for importing later.
+
+**Windows** and **Linux** build an x86-64 game from the current world files with the active compiler and library.
+The workshop loads the extra runtime sources from `desktop` on demand. It compiles the game, node, host and launcher
+and packs them in the browser. Use **Download ZIP**, then extract the whole folder somewhere writable. Keep the game
+files beside the launcher. Start `launcher.exe` on Windows or `./launcher` on Linux. If an extractor dropped the
+execute bits on Linux, run `chmod +x launcher hosts/*/puck` in the extracted folder first.
+
+The ZIP contains a fresh local store. It excludes the preview's saves, build cache and source files. These are
+development builds using the test channel. They carry no publisher signature or update service.
+
+**Build web ZIP** packs the built world with the page that only plays. It runs from a web host. It cannot run from a
 folder on a disk, where browsers load no modules. A save goes over to another build of a world by its sources, which such a
 page does not have. So whoever played begins anew when the author puts up another version.
 
@@ -52,7 +69,7 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 - **Headers for threads.** With `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
   require-corp` on each file, a world plays on several threads. Without them it plays on one.
-- **The files as they are.** `sources`, `worlds`, `plays`, `version` and the files of `play` have names without an
+- **The files as they are.** `sources`, `desktop`, `worlds`, `plays`, `version` and the files of `play` have names without an
   ending. A server that answers such a name with the first page breaks the workshop. `tree` is the one that may be
   missing, and the answer then has to be 404.
 - **Types.** `.wasm` as `application/wasm`, and the scripts as JavaScript.

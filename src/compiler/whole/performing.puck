@@ -485,7 +485,7 @@ positional fn node_drawn(
     )
     return ""
   }
-  if system != .uefi {
+  if system == .web {
     if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
   }
   let sources = stack(Lists.List(Assembling.Source))
@@ -546,7 +546,13 @@ positional fn prepared(
   p: &Stores.Play,
 ) -> bool {
   // The seed of a new world is chance.
-  let o = stack(Stores.Options(out = out, fresh = true, headless = true))
+  let o = stack(Stores.Options(
+    out = out,
+    portable = system != .web,
+    fresh = system == .web,
+    headless = system == .web,
+    system = system,
+  ))
   let n = stack(Narrowing.Narrowed)
   let declares = stack(Lists.List(Assembling.Named))
   if not read_worlds(&m, &s, stack([Shell.Path(text = folder)]), &n, &declares) { return false }
@@ -562,8 +568,11 @@ positional fn prepared(
   Narrowing.close(&m, &n)
   if not are_made { return false }
   let home = Checkouts.home(&m)
+  if o.portable { Shell.say("Building the runtime node\n") }
   let plan = node(&m, &s, home, false, system, &p)
-  let program = if plan == "" then "" else host(&m, &s, home, system, o.arch)
+  if plan == "" { return false }
+  if o.portable { Shell.say("Building the native host\n") }
+  let program = host(&m, &s, home, system, o.arch)
   return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
 

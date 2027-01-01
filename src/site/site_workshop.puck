@@ -8,7 +8,6 @@ import HtmlTexts
 import Logs
 import Panel
 import Parts
-import Paths
 import SiteLooks
 import SiteNames
 import SiteProblems
@@ -121,6 +120,18 @@ export enum Class: u8 {
   fullscreen = 93
   add = 94
   dividers = 95
+  export_sheet = 96
+  export_close = 97
+  export_targets = 98
+  for_windows = 99
+  for_linux = 100
+  for_web = 101
+  export_link = 102
+  export_source = 103
+  export_ready = 104
+  export_running = 105
+  export_world = 106
+  export_build = 107
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -222,6 +233,18 @@ export const styles: [Styles.Style; Class] = [
   written_off = hidden_area(12),
   panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
   dividers = Styles.Style(),
+  export_sheet = SiteLooks.dialog,
+  export_close = tool,
+  export_targets = Styles.Style(flow = .row),
+  for_windows = SiteLooks.second,
+  for_linux = SiteLooks.second,
+  for_web = SiteLooks.second,
+  export_link = Styles.Style(flow = .row),
+  export_source = Styles.Style(flow = .row),
+  export_ready = Styles.Style(flow = .column),
+  export_running = Styles.Style(flow = .row),
+  export_world = Styles.Style(color = .quiet),
+  export_build = Styles.Style(flow = .column),
   strip = Styles.Style(
     flow = .row,
     align = .center,
@@ -510,8 +533,8 @@ positional fn browser_style(flow: Styles.Flow) -> Styles.Style {
     is_rigid = true,
     height = .percent(100),
     background = .page,
-    wide = Styles.Change(from = wide, flow = .column, width = .rem(11.5)),
-    wider = Styles.Change(from = .rem(76), width = .rem(12.5)),
+    wide = Styles.Change(from = wide, flow = .column, width = .rem(13)),
+    wider = Styles.Change(from = .rem(76), width = .rem(15)),
   )
 }
 
@@ -614,6 +637,9 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 /// Whether the browser has the last edit.
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
+/// The selected game build stays selected until the user chooses another.
+export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 }
+
 export struct Model {
   panel: Panel.Model
   own: Parts.Written(4096)             /// The worlds that the author made, one on a line.
@@ -647,6 +673,9 @@ export struct Model {
   wrong: SiteNames.Wrong? = none
   /// Whether the page is at work for a dialog, and why it could not do that.
   is_busy: bool = false
+  target: ExportTarget = .windows
+  download: Parts.Written(192)
+  exporting: Parts.Written(128)
   failed: Parts.Written(256)
   // What goes to the page with the event.
   from: Parts.Written(256)
@@ -664,7 +693,7 @@ export enum Event {
   hold step again fill
   problem(u32) fix
   ask(Dialog) name send close
-  game_out sources_out link_out
+  choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out
   undo dismiss play
 }
 
@@ -766,7 +795,8 @@ export fn hear_built(model: &Model, code: u32) {
 /// What was asked for in a dialog is over.
 export fn hear_done(model: &Model, name: [u8]) {
   model.is_busy = false
-  if model.failed.count == 0 {
+  model.exporting.set("")
+  if model.failed.count == 0 and model.download.count == 0 {
     if model.dialog == .add_file or model.dialog == .name_file or model.dialog == .delete_file {
       model.filter.set("")
       model.area = .code
@@ -774,6 +804,10 @@ export fn hear_done(model: &Model, name: [u8]) {
     model.dialog = .nothing
   }
 }
+
+export fn hear_exporting(model: &Model, step: [u8]) { model.exporting.set(step) }
+
+export fn hear_download(model: &Model, file: [u8]) { model.download.set(file) }
 export fn hear_failed(model: &Model, why: [u8]) { model.failed.set(why) }
 
 /// What a program says: 2 for what is wrong, and 3 for the page itself.
@@ -996,12 +1030,17 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       model.is_sent = not model.is_busy and can_send(&model)
       if model.is_sent { model.is_busy = true model.failed.set("") }
     }
+    save_export, cancel_export { }
+    back_export { model.download.set("") }
+    choose_target(target) {
+      if not model.is_busy { model.target = target model.failed.set("") }
+    }
     game_out, sources_out, link_out {
       model.is_sent = not model.is_busy
       model.is_busy = true
       model.failed.set("")
     }
-    close { if not model.is_busy { model.dialog = .nothing } }
+    close { if not model.is_busy { model.download.set("") model.dialog = .nothing } }
   }
 }
 
@@ -1029,12 +1068,62 @@ example {
   let tree = stack(Parts.Ui(Class, Event, 3000, 458752))
   files_of(&tree, model)
   not tree.short and not tree.misplaced
-  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 3) == 2
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].is_chosen) == 2
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and not tree.parts[i].is_chosen) == 1
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 5) == 1
   update(model = &model, event = .file(1), value = "")
   model.panel.file.shown() == "/src/puckc/two.puck"
   update(model = &model, event = .browse, value = "world")
   update(model = &model, event = .file(0), value = "")
   model.panel.file.shown() == "/worlds/ice/ice.puck"
+  update(model = &model, event = .choose_target(.linux), value = "")
+  model.target == .linux and not model.is_busy and not model.is_sent
+  update(model = &model, event = .game_out, value = "")
+  model.is_sent and model.is_busy
+  update(model = &model, event = .choose_target(.web), value = "")
+  model.target == .linux
+  update(model = &model, event = .game_out, value = "")
+  not model.is_sent
+  hear_exporting(model = &model, step = "Building")
+  hear_done(model = &model, name = "exports")
+  not model.is_busy and model.exporting.shown() == ""
+  update(model = &model, event = .ask(.export), value = "")
+  update(model = &model, event = .game_out, value = "")
+  hear_download(model = &model, file = "ice_linux_x86-64.zip")
+  hear_done(model = &model, name = "exports")
+  model.dialog == .export and not model.is_busy and model.download.count > 0
+  update(model = &model, event = .back_export, value = "")
+  model.dialog == .export and model.download.count == 0
+}
+
+example {
+  let model = stack(Model)
+  update(model = &model, event = .browse, value = "std")
+  let leaf = "/src/std/net/web/client.puck"
+  hear_catalog(
+    model = &model,
+    scope = "std",
+    files = "/src/std/net/web/client.puck\n/src/std/net/http.puck\n/src/std/cpu.puck",
+  )
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  files_of(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "net") == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "web") == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 9) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 6) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and not ui.parts[i].is_chosen) == 2
+  update(model = &model, event = .filter, value = "HTTP")
+  let filtered = stack(Parts.Ui(Class, Event, 3000, 458752))
+  files_of(&filtered, model)
+  not filtered.short and not filtered.misplaced
+  count(for i in 0..filtered.count where filtered.classes[i] == .source) == 1
+  for i in 0..filtered.count {
+    if filtered.classes[i] == .source { update(model = &model, event = filtered.events[i], value = "") }
+  }
+  model.panel.file.shown() == "/src/std/net/http.puck"
+  update(model = &model, event = .file(0), value = "")
+  model.panel.file.shown() == leaf
 }
 
 positional fn go_to(model: &Model, name: [u8]) {
@@ -1084,7 +1173,7 @@ export enum Saying {
   adds
   /// Gives the source `file` the path `text`, and its module `was` the name `name`.
   moves
-  drops exports packs
+  drops exports cancels_export downloads forgets_export packs
   /// Takes the chosen file in as the world `file`.
   takes
   /// Takes the world of the link in as the world `file`.
@@ -1143,7 +1232,16 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     fill { say(said = Said(what = .fills)) }
     fix { say(said = Said(what = .fix)) }
     problem { say(said = Said(what = .goes, file = model.from.shown(), line = model.line)) }
-    game_out { if model.is_sent { say(said = Said(what = .exports)) } }
+    choose_target { }
+    game_out {
+      if model.is_sent {
+        let target = match model.target { windows { "windows" } linux { "linux" } web { "" } }
+        say(said = Said(what = .exports, text = target))
+      }
+    }
+    save_export { if model.download.count > 0 { say(said = Said(what = .downloads)) } }
+    close, back_export { if not model.is_busy { say(said = Said(what = .forgets_export)) } }
+    cancel_export { if model.exporting.shown() != "" { say(said = Said(what = .cancels_export)) } }
     sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
     link_out { if model.is_sent { say(said = Said(what = .links)) } }
     undo { say(said = Said(what = .undoes)) }
@@ -1177,7 +1275,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         })
       }
     }
-    show, problems, log, toggle_files, filter, name, close, dismiss { }
+    show, problems, log, toggle_files, filter, name, dismiss { }
   }
 }
 
@@ -1284,13 +1382,14 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       })
     }
   })
+  ui.place(.build, "build")
   ui.place(.side, "layout")
   ui.group(.side, () { ui.press_button(.plain, "Help", .ask(.help), Parts.Press(tip = "Keys, and the language")) })
   ui.press_button(
     .first,
     "Export",
     .ask(.export),
-    Parts.Press(tip = "Take the world out: a link, a web page, its files"),
+    Parts.Press(tip = "Export for Windows, Linux or the web, copy a link or save source files"),
   )
   ui.place(.account, "account")
 }
@@ -1308,7 +1407,6 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       ui.press_button(.add, "+", .ask(.add_file), Parts.Press(label = "New file", tip = "New file"))
     }
   })
-  ui.place(.build, "build")
   ui.group(.search, () {
     ui.field(
       .filter,
@@ -1316,55 +1414,90 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       Parts.Field(value = model.filter.shown(), entry = .search, hint = "Filter files", label = "Filter files"),
     )
   })
+  ui.place(.build, "source-status")
   ui.controls(.files, "Files", () {
-    let r = stack(Texts.Cursor(rest = if scope == "" then model.panel.files.shown() else model.catalog.shown()))
-    // The page groups paths by directory. Keep a folder's place while filtering, even with no
-    // matching children, so the browser can keep its open state. File events index the full list.
-    var n: u32 = 0
-    var found = false
-    while r.rest != "" bound 1024 {
-      let parent = Paths.folder_of(nth_line(r.rest, 0))
-      let label = stack(Texts.Cursor(rest = parent))
-      let _ = label.consume_prefix("/worlds/") or label.consume_prefix("/")
-      let first = n
-      let files = stack(Texts.Cursor(rest = r.rest))
-      while r.rest != "" and Paths.folder_of(nth_line(r.rest, 0)) == parent bound 1024 {
-        let _ = r.read_part('\n')
-        n += 1
-      }
-      ui.details(none, true, () {
-        ui.summary(.folder, label.rest)
-        for index in first..n {
-          let path = files.read_part('\n')
-          let file = Paths.name_of(path)
-          if not matches_file(if scope == "" then file else path, model.filter.shown()) { continue }
-          found = true
-          let wrong = count(for k in 0..model.problem_count where model.problems[k].weight == .error
-              and model.problems[k].file.shown() == path)
-          let shows = path == model.panel.file.shown()
-          let name = stack(Texts.Writer(to = stack([u8; 272])))
-          name.write(file)
-          if wrong > 0 { name.write("  (") name.write_number(wrong) name.write(")") }
-          ui.press_button(
-            if wrong > 0 then Class.source_wrong else Class.source,
-            name.shortened(),
-            .file(index),
-            Parts.Press(is_chosen = shows, tip = path),
-          )
-          if shows { ui.show_by(1) }
-        }
-      })
-    }
-    if not found {
+    let all = if scope == "" then model.panel.files.shown() else model.catalog.shown()
+    let tree = stack(FileTree(lines = Texts.Cursor(rest = all)))
+    files_below(&ui, model, &tree, "/")
+    if not tree.found {
       ui.text(
         .none_wrong,
-        if scope != "" and n == 0 then ""
-            else if n > 0 then "No matching files"
+        if scope != "" and all == "" then ""
+            else if all != "" then "No matching files"
             else if model.is_building then "Loading files\u{2026}"
             else "No files",
       )
     }
   })
+}
+
+example {
+  let model = stack(Model)
+  update(model = &model, event = .browse, value = "std")
+  let bar = stack(Parts.Ui(Class, Event, 3000, 458752))
+  bar_of(&bar, model)
+  not bar.short and not bar.misplaced
+  count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 1
+  let files = stack(Parts.Ui(Class, Event, 3000, 458752))
+  files_of(&files, model)
+  not files.short and not files.misplaced
+  count(for i in 0..files.count where files.parts[i].kind == .place
+      and files.text_of(files.parts[i].name) == "build") == 0
+  count(for i in 0..files.count where files.parts[i].kind == .place
+      and files.text_of(files.parts[i].name) == "source-status") == 1
+}
+
+// The catalog is in directory order. Even a filtered file consumes its original event index.
+struct FileTree {
+  lines: Texts.Cursor
+  index: u32 = 0
+  found: bool = false
+}
+
+positional fn files_below(
+  ui: &Parts.Ui(Class, Event, 3000, 458752),
+  model: Model,
+  tree: &FileTree,
+  parent: [u8],
+) depth Parts.deepest bound 3000 {
+  let scope = model.scope.shown()
+  while tree.lines.rest != "" and not ui.short bound 3000 {
+    let path = nth_line(tree.lines.rest, 0)
+    let rest = stack(Texts.Cursor(rest = path))
+    if not rest.consume_prefix(parent) { break }
+    // Keep the virtual worlds directory out of the tree and combine the library's common root.
+    if parent == "/" and scope == "" { let _ = rest.consume_prefix("worlds/") }
+    let start = length(rest.rest)
+    if parent == "/" and scope == "std" { let _ = rest.consume_prefix("src/") }
+    let file = rest.read_part('/')
+    if rest.rest != "" {
+      let front = path[0..length(path) - length(rest.rest)] else { ui.short = true return }
+      let label = path[length(path) - start..length(front) - 1] else { ui.short = true return }
+      let branch = ui.open_details(none, parent == "/") else { return }
+      ui.summary(.folder, label)
+      files_below(&ui, model, &tree, front)
+      ui.close_details(branch)
+      continue
+    }
+    let index = tree.index
+    let _ = tree.lines.read_part('\n')
+    tree.index = sat(tree.index + 1)
+    if not matches_file(if scope == "" then file else path, model.filter.shown()) { continue }
+    tree.found = true
+    let wrong = count(for k in 0..model.problem_count where model.problems[k].weight == .error
+        and model.problems[k].file.shown() == path)
+    let shows = path == model.panel.file.shown()
+    let name = stack(Texts.Writer(to = stack([u8; 272])))
+    name.write(file)
+    if wrong > 0 { name.write("  (") name.write_number(wrong) name.write(")") }
+    ui.press_button(
+      if wrong > 0 then Class.source_wrong else Class.source,
+      name.shortened(),
+      .file(index),
+      Parts.Press(is_chosen = shows, tip = path),
+    )
+    if shows { ui.show_by(1) }
+  }
 }
 
 positional fn matches_file(file: [u8], filter: [u8]) -> bool {
@@ -1531,7 +1664,7 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
   match model.dialog {
     nothing { }
     worlds { ui.dialog(.dialog_wide, "Worlds", .close, () { worlds_of(&ui, model) }) }
-    export { ui.dialog(.dialog, "Export", .close, () { ways_out(&ui, model) }) }
+    export { ui.dialog(.export_sheet, "Export", .close, () { ways_out(&ui, model) }) }
     help { ui.dialog(.dialog, "Help", .close, () { help_of(&ui) }) }
     bring {
       name_form(
@@ -1665,29 +1798,109 @@ example {
 }
 
 positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  let has_error = error_count(model) > 0
   let how = Parts.Press(is_disabled = model.is_busy)
-  ui.group(.form, () {
-    head_of(&ui, "Export", model.is_busy)
-    ui.group(.ways, () {
-      ui.press_button(.first, "Copy a link", .link_out, how)
-      ui.paragraph(.quiet, "The link holds your code. Whoever opens it gets a copy to play and to change.")
+  let target = model.target
+  let has_error = error_count(model) > 0
+  ui.group(.row, () {
+    ui.heading(.headline, 2, "Export")
+    ui.text(.export_world, model.panel.world.shown())
+    ui.press_button(.export_close, "Close", .close, how)
+  })
+  if model.download.count > 0 {
+    ui.group(.export_ready, () {
+      ui.heading(.headline, 3, "Your build is ready")
+      ui.status(.quiet, model.download.shown())
+      ui.paragraph(.quiet, match target {
+        windows { "Extract the ZIP and open launcher.exe. Keep the game files in the same folder." }
+        linux { "Extract the ZIP and run ./launcher from the game folder." }
+        web { "Extract the ZIP and upload its contents to a web host. Open index.html through the host." }
+      })
+      ui.group(.row, () {
+        ui.press_button(.second, "Back", .back_export, how)
+        ui.press_button(.first, "Download ZIP", .save_export, Parts.Press(is_first = true))
+      })
     })
-    ui.group(.ways, () {
-      let can = Parts.Press(is_disabled = model.is_busy or has_error)
-      ui.press_button(.second, "Download as a web page", .game_out, can)
-      ui.paragraph(
-        .quiet,
-        if has_error then "Put the error right first."
-            else "A ZIP file with the game alone. Upload it to a web host. It does not run by opening the file.",
+    return
+  }
+  ui.group(.export_build, () {
+    ui.heading(.headline, 3, "Build a game")
+    ui.controls(.export_targets, "Platform", () {
+      ui.press_button(
+        .for_windows,
+        "Windows",
+        .choose_target(.windows),
+        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .windows),
+      )
+      ui.press_button(
+        .for_linux,
+        "Linux",
+        .choose_target(.linux),
+        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .linux),
+      )
+      ui.press_button(
+        .for_web,
+        "Web",
+        .choose_target(.web),
+        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .web),
       )
     })
-    ui.group(.ways, () {
-      ui.press_button(.second, "Download the source files", .sources_out, how)
-      ui.paragraph(.quiet, "A ZIP file to keep. To open it again, here or elsewhere, choose Worlds, then Import.")
-    })
-    news_of(&ui, model, "One moment\u{2026}")
+    if model.exporting.count > 0 {
+      ui.group(.export_running, () {
+        ui.status(.quiet, model.exporting.shown())
+        if target != .web { ui.button(.second, "Cancel build", .cancel_export) }
+      })
+    } else {
+      if has_error {
+        ui.status(.wrong, "Fix the errors in Problems before building a game.")
+      } else {
+        ui.paragraph(.quiet, match target {
+          windows {
+            "Build locally in your browser. The ZIP includes launcher.exe and the game files for Windows x86-64."
+          }
+          linux { "Build locally in your browser. The ZIP includes the launcher and game files for Linux x86-64." }
+          web { "A playable website with all game files. Upload the extracted ZIP to a web host." }
+        })
+      }
+      let action = match target {
+        windows { "Build Windows ZIP" }
+        linux { "Build Linux ZIP" }
+        web { "Build web ZIP" }
+      }
+      ui.press_button(.first, action, .game_out, Parts.Press(is_disabled = model.is_busy or has_error))
+    }
   })
+  ui.group(.export_link, () {
+    ui.group(.ways, () {
+      ui.heading(.headline, 3, "Share a link")
+      ui.paragraph(.quiet, "Anyone with the link can play and edit a copy.")
+    })
+    ui.press_button(.second, "Copy link", .link_out, how)
+  })
+  ui.group(.export_source, () {
+    ui.group(.ways, () {
+      ui.heading(.headline, 3, "Source files")
+      ui.paragraph(.quiet, "Save a copy you can import into the workshop.")
+    })
+    ui.press_button(.second, "Save ZIP", .sources_out, how)
+  })
+  if model.exporting.count == 0 { news_of(&ui, model, "Preparing export\u{2026}") }
+}
+
+example {
+  let model = stack(Model)
+  update(model = &model, event = .choose_target(.web), value = "")
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.classes[i] == .for_web and ui.parts[i].is_chosen) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .first and ui.events[i] == .game_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .sources_out) == 1
+  hear_exporting(model = &model, step = "Building")
+  let running = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&running, model)
+  not running.short and not running.misplaced
+  count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 0
 }
 
 // The keys that nobody finds by looking, and where the language is told.
