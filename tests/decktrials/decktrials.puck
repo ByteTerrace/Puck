@@ -243,6 +243,8 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
     let image = read(&p, file.text) else { return false }
     Console.write(Texts.last_part(file.text, '/'))
     Console.write(": ")
+    let report = DeckReports.identify(image)
+    stand.independent_picture = report.kind == .scroll_demo
     if stand.begin(image, u32(phase)) != none {
       Console.write("refused\n")
       are_right = false
@@ -258,7 +260,6 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
       stand.chips.unclaimed = &output
     }
     var status: u8? = none
-    let report = DeckReports.identify(image)
     if let right = DeckInteractions.run(&stand, report.kind, controls_only) {
       if not right { are_right = false }
       continue

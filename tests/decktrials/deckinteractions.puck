@@ -237,7 +237,7 @@ positional fn controls(s: &Stands.Stand, kind: DeckReports.Kind) -> bool? {
       // Set it before the first cycle so that PPU A12 can turn work RAM off during sprite fetches.
       s.deck.board.guards = true
     }
-    banks, scroll, objects, menu, television, dial, vaus, card, sound, volumes, copper, patterns { }
+    banks, scroll_demo, scroll, objects, menu, television, dial, vaus, card, sound, volumes, copper, patterns { }
     else { return none }
   }
   settle(&s)
@@ -251,6 +251,30 @@ positional fn controls(s: &Stands.Stand, kind: DeckReports.Kind) -> bool? {
     delay { return delay(&s) }
     banks { return banks(&s) }
     dial, vaus { return paddle(&s, kind == .vaus) }
+    scroll_demo {
+      // Cadaver's demo polls on five out of six NTSC frames, then changes speed every fourth poll.
+      let keys = stack([DeckMachines.Buttons.right, .down, .left, .up])
+      let x = stack([33u8, 78, 101, 115])
+      let y = stack([0u8, 30, 75, 99])
+      let dx = stack([3u8, 3, 1, 1])
+      let dy = stack([0u8, 3, 3, 1])
+      for i in 0..4 {
+        let nmi = s.deck.ram[0]
+        s.deck.press(0, keys[i])
+        for _ in 0..12 { s.go(s.frame_ticks()) }
+        s.deck.press(0, .none)
+        for _ in 0..6 { s.go(s.frame_ticks()) }
+        if s.deck.picture.mask & 0x18 != 0x18
+            or s.deck.ram[0] != wrap(nmi + 18)
+            or s.deck.ram[5] != x[i]
+            or s.deck.ram[6] != y[i]
+            or s.deck.ram[7] != dx[i]
+            or s.deck.ram[8] != dy[i] {
+          return false
+        }
+      }
+      return true
+    }
     scroll {
       // The first MMC5 program scrolls horizontally once per picture while held.
       let x = s.deck.ram[0x12]

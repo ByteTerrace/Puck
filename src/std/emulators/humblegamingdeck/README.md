@@ -20,6 +20,10 @@ A file marked PAL selects the PAL console. For a file with a missing or incorrec
 or `--text region=ntsc`. Use `--text region=` to follow the header again. Changing the region restarts the
 machine with the same battery. The processor, picture unit, sound and cartridge all follow the selected clock.
 
+Use `--text region=famicom` for NTSC with independent picture reset. The picture unit is ready when the
+processor starts and keeps running through reset. This models the register behavior, with no analog startup
+delay. In particular, `scrolltest/scroll.nes` enables NMI immediately and needs this setting to boot.
+
 The loader accepts the padded 48 KiB [NROM-368](https://www.nesdev.org/wiki/NROM-368) layout and mirrors
 small AxROM pattern RAM in whole 1 KiB windows. It accepts a damaged fourth signature byte of `$1B` only
 on a plain 32 KiB NROM with no extra header fields, exactly the declared length and all three vectors
@@ -77,7 +81,8 @@ returns `Refusal.board`.
 `DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses the clock alignment (0 to 3 on NTSC, 0 to 4 on PAL) and the
 byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
 Use `DeckMachines.PowerOn(pal = true)` for PAL or `false` for NTSC. Without a choice, a file marked for both
-regions or for the Dendy uses NTSC.
+regions or for the Dendy uses NTSC. For Famicom startup use
+`DeckMachines.PowerOn(pal = false, independent_picture = true)`.
 
 Give `Decks.run_tick` the rate of the world, a divisor of 50,400. The module takes it as an input alongside the world's
 `rate` declaration. Each tick divides the master frequency by the world rate, carrying the exact remainder to the

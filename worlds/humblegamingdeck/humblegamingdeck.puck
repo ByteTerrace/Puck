@@ -31,7 +31,7 @@ export const heard: u32 = 48000 / ticks_per_second
 /// What the battery of a cartridge kept that is not in the console now.
 export struct Shelf { of: u64 = 0 since: u64 = 0 bytes: [u8; Decks.kept_most] }
 
-export enum ConsoleTiming: u8 { automatic = 0 ntsc = 1 pal = 2 unknown = 3 }
+export enum ConsoleTiming: u8 { automatic = 0 ntsc = 1 pal = 2 famicom = 3 unknown = 4 }
 
 export state {
   deck: Decks.Deck
@@ -83,7 +83,7 @@ positional fn change_cartridge(s: &State, image: [u8], own: u64, chip: [u8]) {
   let pal: bool? = match s.timing {
     automatic { none }
     pal { true }
-    ntsc { false }
+    ntsc, famicom { false }
     unknown {
       s.deck = Decks.Deck()
       Views.fill(to = &s.deck.picture, value = paper)
@@ -92,7 +92,11 @@ positional fn change_cartridge(s: &State, image: [u8], own: u64, chip: [u8]) {
     }
   }
   s.deck.tones.is_on = true
-  if let why = Decks.insert(&s.deck, image, DeckMachines.PowerOn(pal = pal, mapper4 = chosen)) {
+  if let why = Decks.insert(
+    &s.deck,
+    image,
+    DeckMachines.PowerOn(pal = pal, mapper4 = chosen, independent_picture = s.timing == .famicom),
+  ) {
     say(&s.deck.picture, image, why)
     return
   }
@@ -118,6 +122,9 @@ example {
   s.timing = .pal
   change_cartridge(&s, image, 4, "")
   s.deck.is_on and s.deck.machine.sound.is_pal and s.deck.machine.picture.is_pal and s.deck.clock.is_pal
+  s.timing = .famicom
+  change_cartridge(&s, image, 4, "")
+  s.deck.is_on and not s.deck.clock.is_pal and not s.deck.machine.picture.is_warming
   s.timing = .unknown
   change_cartridge(&s, image, 4, "")
   not s.deck.is_on
@@ -259,6 +266,7 @@ tick {
   let wanted: ConsoleTiming = if length(region) == 0 then .automatic
       else if region == "pal" then .pal
       else if region == "ntsc" then .ntsc
+      else if region == "famicom" then .famicom
       else .unknown
   if own != playing or wanted != timing {
     timing = wanted

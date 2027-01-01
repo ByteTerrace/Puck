@@ -127,6 +127,7 @@ controller probe is separate from its scored tests.
 | `mmc5test/mmc5test.nes`, `mmc5test_v2/mmc5test.nes` | Scrolling and reversal in the first, bank order, pattern tables, sprite size, ExRAM and fill selection in the second |
 | `other/oam3.nes`, `other/TEST.NES` | Directional input changes the selection and returns it to its original value |
 | `PaddleTest3/PaddleTest.nes`, `vaus-test/vaus-test.nes` | Three dial positions, button input and on-screen indicators on ports 1 and 2 respectively |
+| `scrolltest/scroll.nes` | With independent picture reset, check interrupts, rendering, position and speed after Right, Down, Left and Up. Its first write to PPUCTRL comes during NES warmup and it then waits for an interrupt forever on a cold NES |
 | `soundtest/SNDTEST.NES`, `volume_tests/volumes.nes` | Register editing and channel selection in the first, the three DAC baselines and peaks after pressing A in the second |
 | `stress/NEStress.NES` | The I/O page shows A and Right pressed together and released |
 | `tvpassfail/tv.nes` | Start and A cycle through the display tests. The viewer still judges the display |
