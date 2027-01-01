@@ -771,7 +771,9 @@ positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
   let say = if is_node then "Node entry `{a}` does not take `{b}`"
       else "World reaches a function of effect `node` in `{b}`"
   var note: [u8] = ""
-  if found.to != "" and found.from != found.to {
+  if found.to != "" and found.from == found.to {
+    note = w.room.joined(["\nnote: The entry `", found.to, "` has this effect."])
+  } else if found.to != "" {
     let way: [u8] = if found.by == found.to then "" else w.room.joined([" by way of `", found.by, "`"])
     note = w.room.joined(["\nnote: `", found.from, "` calls `", found.to, "`", way, "."])
   }
