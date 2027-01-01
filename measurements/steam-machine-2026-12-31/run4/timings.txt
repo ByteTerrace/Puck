@@ -1,0 +1,8 @@
+2ffdf7faf5241c0bc88a4d257c58796b66249168
+make1 exit 0 |  Service runtime: 48.188s  Memory peak: 3.3G (swap: 0B)  |   all together, at most at one moment: 24.3 MiB, 3970.4 MiB
+make2 exit 0 |  Service runtime: 45.293s  Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 24.3 MiB, 1421.8 MiB
+make3 exit 0 |  Service runtime: 45.700s  Memory peak: 1.3G (swap: 0B)  |   all together, at most at one moment: 24.3 MiB, 1423.1 MiB
+puckc: 2 = 3
+puckc.exe: 2 = 3
+58bfcb1f4d52c1d3012bf46fcf9552bbe1a20f5897d1292ca457a0bba5ad2884  out/fourth1/n2/puckc
+066b02b76cce20047e5518d2cf3bcde584a6449ca05faefabf664e37e6592910  out/fourth1/n2/puckc.exe

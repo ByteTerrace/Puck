@@ -1,0 +1,86 @@
+own-web|out/third1/n2/puckc check --program puckc --platform web --passes --cache-at out/third1/k/own-web
+std-web|out/third1/n2/puckc check src/std --platform web --passes --isa both --cache-at out/third1/k/std-web
+motion-isa|out/third1/n2/puckc check src/std/motion tests/motiontrials --isa both --cache-at out/third1/k/motion-isa
+motion-web|out/third1/n2/puckc check src/std/motion tests/motiontrials --platform web --passes --cache-at out/third1/k/motion-web
+cases|out/third1/n2/puckc check --each cases --cache-at out/third1/k/cases
+link-checktrials|out/third1/n2/puckc link tests/checktrials tools/fuzz/verdicts.puck --platform linux --out-file out/third1/ct --cache-at out/third1/k/l1
+checktrials|out/third1/ct out/third1/n2/puckc out/third1/w-ct
+link-looktrials|out/third1/n2/puckc link --root tests/looktrials/looktrials.puck src/compiler src/puckc src/host/linux src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform linux --out-file out/third1/lt --cache-at out/third1/k/l2
+looktrials|out/third1/lt
+link-gittrials|out/third1/n2/puckc link src/git src/github tools/git/gitcommands.puck tests/gittrials src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/third1/gt --cache-at out/third1/k/l3
+gittrials|out/third1/gt out/third1/w-gt
+gitfaults|out/third1/n2/puckc check tests/gitfaults src/git src/system/children.puck src/system/console.puck src/system/environment.puck src/system/filesystem.puck src/system/program.puck src/system/services.puck src/system/time.puck  src/system/memory src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --cache-at out/third1/k/gitfaults
+link-nettrials|out/third1/n2/puckc link src/azure src/git src/github tools/git/gitcommands.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/third1/nt --cache-at out/third1/k/l4
+nettrials|out/third1/nt out/third1/w-nt
+link-systemtrials|out/third1/n2/puckc link tests/systemtrials/promises.puck tests/systemtrials/childpromises.puck tests/systemtrials/systemtrials.puck --platform linux --out-file out/third1/st --cache-at out/third1/k/l5
+systemtrials|out/third1/st out/third1/w-st
+link-hostcosts|out/third1/n2/puckc link tests/systemtrials/promises.puck tests/systemtrials/hostcosts.puck src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/third1/hostcosts --cache-at out/third1/k/l-hostcosts
+hostcosts|out/third1/hostcosts out/third1/w-hostcosts
+link-hoststops|out/third1/n2/puckc link tests/systemtrials/promises.puck tests/systemtrials/hoststops.puck src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/third1/hoststops --cache-at out/third1/k/l-hoststops
+hoststops|out/third1/hoststops out/third1/w-hoststops
+world-ambertide|out/third1/n2/puckc check worlds/ambertide --cache-at out/third1/k/w-ambertide
+world-cells|out/third1/n2/puckc check worlds/cells --cache-at out/third1/k/w-cells
+world-clearing|out/third1/n2/puckc check worlds/clearing --cache-at out/third1/k/w-clearing
+world-court|out/third1/n2/puckc check worlds/court --cache-at out/third1/k/w-court
+world-gloves|out/third1/n2/puckc check worlds/gloves --cache-at out/third1/k/w-gloves
+world-harbor|out/third1/n2/puckc check worlds/harbor --cache-at out/third1/k/w-harbor
+world-marks|out/third1/n2/puckc check worlds/marks --cache-at out/third1/k/w-marks
+world-meadow|out/third1/n2/puckc check worlds/meadow --cache-at out/third1/k/w-meadow
+world-millipede|out/third1/n2/puckc check worlds/millipede --cache-at out/third1/k/w-millipede
+world-moon|out/third1/n2/puckc check worlds/moon --cache-at out/third1/k/w-moon
+world-moonbreaker|out/third1/n2/puckc check worlds/moonbreaker --cache-at out/third1/k/w-moonbreaker
+world-nightshift|out/third1/n2/puckc check worlds/nightshift --cache-at out/third1/k/w-nightshift
+world-overland|out/third1/n2/puckc check worlds/overland --cache-at out/third1/k/w-overland
+world-pinball|out/third1/n2/puckc check worlds/pinball --cache-at out/third1/k/w-pinball
+world-shoal|out/third1/n2/puckc check worlds/shoal --cache-at out/third1/k/w-shoal
+world-slice|out/third1/n2/puckc check worlds/slice --cache-at out/third1/k/w-slice
+world-snowglobe|out/third1/n2/puckc check worlds/snowglobe --cache-at out/third1/k/w-snowglobe
+world-stroll|out/third1/n2/puckc check worlds/stroll --cache-at out/third1/k/w-stroll
+world-undermoon|out/third1/n2/puckc check worlds/undermoon --cache-at out/third1/k/w-undermoon
+world-undertow|out/third1/n2/puckc check worlds/undertow --cache-at out/third1/k/w-undertow
+world-wilds|out/third1/n2/puckc check worlds/wilds --cache-at out/third1/k/w-wilds
+world-wolf|out/third1/n2/puckc check worlds/wolf --cache-at out/third1/k/w-wolf
+program-channel|out/third1/n2/puckc check --program channel --cache-at out/third1/k/p-channel
+program-node|out/third1/n2/puckc check --program node --cache-at out/third1/k/p-node
+program-host-windows|out/third1/n2/puckc check --program host-windows --cache-at out/third1/k/p-host-windows
+program-host-linux|out/third1/n2/puckc check --program host-linux --cache-at out/third1/k/p-host-linux
+program-host-web|out/third1/n2/puckc check --program host-web --cache-at out/third1/k/p-host-web
+program-launcher|out/third1/n2/puckc check --program launcher --cache-at out/third1/k/p-launcher
+program-system-memory|out/third1/n2/puckc check --program system-memory --cache-at out/third1/k/p-system-memory
+program-net|out/third1/n2/puckc check --program net --cache-at out/third1/k/p-net
+program-net-page|out/third1/n2/puckc check --program net-page --cache-at out/third1/k/p-net-page
+program-tools|out/third1/n2/puckc check --program tools --cache-at out/third1/k/p-tools
+program-trials|out/third1/n2/puckc check --program trials --cache-at out/third1/k/p-trials
+program-worlds|out/third1/n2/puckc check --program worlds --cache-at out/third1/k/p-worlds
+program-worlds-fall|out/third1/n2/puckc check --program worlds-fall --cache-at out/third1/k/p-worlds-fall
+program-doom|out/third1/n2/puckc check --program doom --cache-at out/third1/k/p-doom
+program-voice-windows|out/third1/n2/puckc check --program voice-windows --cache-at out/third1/k/p-voice-windows
+program-voice-linux|out/third1/n2/puckc check --program voice-linux --cache-at out/third1/k/p-voice-linux
+program-voice-web|out/third1/n2/puckc check --program voice-web --cache-at out/third1/k/p-voice-web
+program-voice-host|out/third1/n2/puckc check --program voice-host --cache-at out/third1/k/p-voice-host
+program-voice-trials|out/third1/n2/puckc check --program voice-trials --cache-at out/third1/k/p-voice-trials
+program-interfaces|out/third1/n2/puckc check --program interfaces --cache-at out/third1/k/p-interfaces
+program-system-uefi|out/third1/n2/puckc check --program system-uefi --cache-at out/third1/k/p-system-uefi
+program-host-uefi|out/third1/n2/puckc check --program host-uefi --cache-at out/third1/k/p-host-uefi
+explain|out/third1/n2/puckc explain --check --cache-at out/third1/k/explain
+format|out/third1/n2/puckc format --check src worlds tests tools examples
+links|out/third1/n2/puckc check --links
+page|out/third1/n2/puckc page --out out/third1/page --cache-at out/third1/k/page
+plays|node tests/pagevisits/plays.mjs out/third1/page
+stores|node tests/pagevisits/stores.mjs out/third1/page
+faults|node tests/pagevisits/faults.mjs out/third1/page
+edits|node tests/pagevisits/edits.mjs out/third1/page
+inputs|node tests/pagevisits/inputs.mjs
+states|out/third1/n2/puckc states --cache-at out/third1/k/states
+link-edittrials|out/third1/n2/puckc link tests/edittrials --platform linux --out-file out/third1/et --cache-at out/third1/k/l6
+edittrials|out/third1/et out/third1/n2/puckc out/third1/edits 512 15 src/std
+overlap-upper|out/third1/n2/puckc check cases/overlapping-rows-in-lanes.puck --isa upper --cache-at out/third1/k/ov1
+overlap-web|out/third1/n2/puckc check cases/overlapping-rows-in-lanes.puck --isa both --platform web --passes --cache-at out/third1/k/ov2
+worlds-web|out/third1/n2/puckc check --program worlds --platform web --passes --cache-at out/third1/k/worlds-web
+doom-web|out/third1/n2/puckc check --program doom --platform web --passes --cache-at out/third1/k/doom-web
+n64|out/third1/n2/puckc check src/temp/n64/000 --cache-at out/third1/k/n64
+mutate|out/third1/n2/puckc mutate src/compiler/prover/relations.puck --program puckc --only comes_again --cache-at out/third1/k/mutate
+link-interfaces|out/third1/n2/puckc link tools/interfaces/interfaces.puck --platform linux --out-file out/third1/interfaces --cache-at out/third1/k/l7
+bedtime|out/third1/interfaces examples/guide/interface/bedtime.puck --puckc out/third1/n2/puckc --out out/third1/bedtime --letters worlds/gloves/JetBrainsMono-Regular.ttf --cache-at out/third1/k/bedtime
+link-pagegit|out/third1/n2/puckc link src/azure src/git src/github src/net/web src/voice/ways/web/native.puck tests/pagegittrials src/host/gates.puck src/host/faults.puck src/host/web/os.puck tests/nettrials/azure_trials.puck tests/nettrials/blob_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/github_stand.puck tests/nettrials/github_trials.puck tests/nettrials/git_server_trials.puck tests/nettrials/git_stand.puck tests/nettrials/judges.puck tests/nettrials/page_stand.puck tests/nettrials/stands.puck tests/nettrials/storage_trials.puck tests/nettrials/thing_stand.puck tests/nettrials/trial_runs.puck  --platform web --out-file out/third1/gitpage/site/page_git_trials.wasm --cache-at out/third1/k/pg2
+pagegit-check|out/third1/n2/puckc check src/azure src/git src/github src/net/web src/voice/ways/web/native.puck tests/pagegittrials src/host/gates.puck src/host/faults.puck src/host/web/os.puck tests/nettrials/azure_trials.puck tests/nettrials/blob_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/github_stand.puck tests/nettrials/github_trials.puck tests/nettrials/git_server_trials.puck tests/nettrials/git_stand.puck tests/nettrials/judges.puck tests/nettrials/page_stand.puck tests/nettrials/stands.puck tests/nettrials/storage_trials.puck tests/nettrials/thing_stand.puck tests/nettrials/trial_runs.puck  src/system/children.puck src/system/console.puck src/system/environment.puck src/system/filesystem.puck src/system/program.puck src/system/services.puck src/system/time.puck  src/system/web --cache-at out/third1/k/pg3

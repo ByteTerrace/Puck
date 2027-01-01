@@ -1,0 +1,77 @@
+compose-ambertide-linux|out/fourth1/n2/puckc compose worlds/ambertide --platform linux --out out/fourth1/co/linux/ambertide --cache-at out/fourth1/k/co-linux-ambertide
+compose-cells-linux|out/fourth1/n2/puckc compose worlds/cells --platform linux --out out/fourth1/co/linux/cells --cache-at out/fourth1/k/co-linux-cells
+compose-clearing-linux|out/fourth1/n2/puckc compose worlds/clearing --platform linux --out out/fourth1/co/linux/clearing --cache-at out/fourth1/k/co-linux-clearing
+compose-court-linux|out/fourth1/n2/puckc compose worlds/court --platform linux --out out/fourth1/co/linux/court --cache-at out/fourth1/k/co-linux-court
+compose-gloves-linux|out/fourth1/n2/puckc compose worlds/gloves --platform linux --out out/fourth1/co/linux/gloves --cache-at out/fourth1/k/co-linux-gloves
+compose-harbor-linux|out/fourth1/n2/puckc compose worlds/harbor --platform linux --out out/fourth1/co/linux/harbor --cache-at out/fourth1/k/co-linux-harbor
+compose-marks-linux|out/fourth1/n2/puckc compose worlds/marks --platform linux --out out/fourth1/co/linux/marks --cache-at out/fourth1/k/co-linux-marks
+compose-meadow-linux|out/fourth1/n2/puckc compose worlds/meadow --platform linux --out out/fourth1/co/linux/meadow --cache-at out/fourth1/k/co-linux-meadow
+compose-millipede-linux|out/fourth1/n2/puckc compose worlds/millipede --platform linux --out out/fourth1/co/linux/millipede --cache-at out/fourth1/k/co-linux-millipede
+compose-moon-linux|out/fourth1/n2/puckc compose worlds/moon --platform linux --out out/fourth1/co/linux/moon --cache-at out/fourth1/k/co-linux-moon
+compose-moonbreaker-linux|out/fourth1/n2/puckc compose worlds/moonbreaker --platform linux --out out/fourth1/co/linux/moonbreaker --cache-at out/fourth1/k/co-linux-moonbreaker
+compose-nightshift-linux|out/fourth1/n2/puckc compose worlds/nightshift --platform linux --out out/fourth1/co/linux/nightshift --cache-at out/fourth1/k/co-linux-nightshift
+compose-overland-linux|out/fourth1/n2/puckc compose worlds/overland --platform linux --out out/fourth1/co/linux/overland --cache-at out/fourth1/k/co-linux-overland
+compose-pinball-linux|out/fourth1/n2/puckc compose worlds/pinball --platform linux --out out/fourth1/co/linux/pinball --cache-at out/fourth1/k/co-linux-pinball
+compose-shoal-linux|out/fourth1/n2/puckc compose worlds/shoal --platform linux --out out/fourth1/co/linux/shoal --cache-at out/fourth1/k/co-linux-shoal
+compose-slice-linux|out/fourth1/n2/puckc compose worlds/slice --platform linux --out out/fourth1/co/linux/slice --cache-at out/fourth1/k/co-linux-slice
+compose-snowglobe-linux|out/fourth1/n2/puckc compose worlds/snowglobe --platform linux --out out/fourth1/co/linux/snowglobe --cache-at out/fourth1/k/co-linux-snowglobe
+compose-stroll-linux|out/fourth1/n2/puckc compose worlds/stroll --platform linux --out out/fourth1/co/linux/stroll --cache-at out/fourth1/k/co-linux-stroll
+compose-undermoon-linux|out/fourth1/n2/puckc compose worlds/undermoon --platform linux --out out/fourth1/co/linux/undermoon --cache-at out/fourth1/k/co-linux-undermoon
+compose-undertow-linux|out/fourth1/n2/puckc compose worlds/undertow --platform linux --out out/fourth1/co/linux/undertow --cache-at out/fourth1/k/co-linux-undertow
+compose-wilds-linux|out/fourth1/n2/puckc compose worlds/wilds --platform linux --out out/fourth1/co/linux/wilds --cache-at out/fourth1/k/co-linux-wilds
+compose-wolf-linux|out/fourth1/n2/puckc compose worlds/wolf --platform linux --out out/fourth1/co/linux/wolf --cache-at out/fourth1/k/co-linux-wolf
+compose-doom-linux|out/fourth1/n2/puckc compose src/temp/pc/000 --platform linux --out out/fourth1/co/linux/doom --cache-at out/fourth1/k/co-linux-doom
+compose-ambertide-windows|out/fourth1/n2/puckc compose worlds/ambertide --platform windows --out out/fourth1/co/windows/ambertide --cache-at out/fourth1/k/co-windows-ambertide
+compose-cells-windows|out/fourth1/n2/puckc compose worlds/cells --platform windows --out out/fourth1/co/windows/cells --cache-at out/fourth1/k/co-windows-cells
+compose-clearing-windows|out/fourth1/n2/puckc compose worlds/clearing --platform windows --out out/fourth1/co/windows/clearing --cache-at out/fourth1/k/co-windows-clearing
+compose-court-windows|out/fourth1/n2/puckc compose worlds/court --platform windows --out out/fourth1/co/windows/court --cache-at out/fourth1/k/co-windows-court
+compose-gloves-windows|out/fourth1/n2/puckc compose worlds/gloves --platform windows --out out/fourth1/co/windows/gloves --cache-at out/fourth1/k/co-windows-gloves
+compose-harbor-windows|out/fourth1/n2/puckc compose worlds/harbor --platform windows --out out/fourth1/co/windows/harbor --cache-at out/fourth1/k/co-windows-harbor
+compose-marks-windows|out/fourth1/n2/puckc compose worlds/marks --platform windows --out out/fourth1/co/windows/marks --cache-at out/fourth1/k/co-windows-marks
+compose-meadow-windows|out/fourth1/n2/puckc compose worlds/meadow --platform windows --out out/fourth1/co/windows/meadow --cache-at out/fourth1/k/co-windows-meadow
+compose-millipede-windows|out/fourth1/n2/puckc compose worlds/millipede --platform windows --out out/fourth1/co/windows/millipede --cache-at out/fourth1/k/co-windows-millipede
+compose-moon-windows|out/fourth1/n2/puckc compose worlds/moon --platform windows --out out/fourth1/co/windows/moon --cache-at out/fourth1/k/co-windows-moon
+compose-moonbreaker-windows|out/fourth1/n2/puckc compose worlds/moonbreaker --platform windows --out out/fourth1/co/windows/moonbreaker --cache-at out/fourth1/k/co-windows-moonbreaker
+compose-nightshift-windows|out/fourth1/n2/puckc compose worlds/nightshift --platform windows --out out/fourth1/co/windows/nightshift --cache-at out/fourth1/k/co-windows-nightshift
+compose-overland-windows|out/fourth1/n2/puckc compose worlds/overland --platform windows --out out/fourth1/co/windows/overland --cache-at out/fourth1/k/co-windows-overland
+compose-pinball-windows|out/fourth1/n2/puckc compose worlds/pinball --platform windows --out out/fourth1/co/windows/pinball --cache-at out/fourth1/k/co-windows-pinball
+compose-shoal-windows|out/fourth1/n2/puckc compose worlds/shoal --platform windows --out out/fourth1/co/windows/shoal --cache-at out/fourth1/k/co-windows-shoal
+compose-slice-windows|out/fourth1/n2/puckc compose worlds/slice --platform windows --out out/fourth1/co/windows/slice --cache-at out/fourth1/k/co-windows-slice
+compose-snowglobe-windows|out/fourth1/n2/puckc compose worlds/snowglobe --platform windows --out out/fourth1/co/windows/snowglobe --cache-at out/fourth1/k/co-windows-snowglobe
+compose-stroll-windows|out/fourth1/n2/puckc compose worlds/stroll --platform windows --out out/fourth1/co/windows/stroll --cache-at out/fourth1/k/co-windows-stroll
+compose-undermoon-windows|out/fourth1/n2/puckc compose worlds/undermoon --platform windows --out out/fourth1/co/windows/undermoon --cache-at out/fourth1/k/co-windows-undermoon
+compose-undertow-windows|out/fourth1/n2/puckc compose worlds/undertow --platform windows --out out/fourth1/co/windows/undertow --cache-at out/fourth1/k/co-windows-undertow
+compose-wilds-windows|out/fourth1/n2/puckc compose worlds/wilds --platform windows --out out/fourth1/co/windows/wilds --cache-at out/fourth1/k/co-windows-wilds
+compose-wolf-windows|out/fourth1/n2/puckc compose worlds/wolf --platform windows --out out/fourth1/co/windows/wolf --cache-at out/fourth1/k/co-windows-wolf
+compose-doom-windows|out/fourth1/n2/puckc compose src/temp/pc/000 --platform windows --out out/fourth1/co/windows/doom --cache-at out/fourth1/k/co-windows-doom
+compose-ambertide-web|out/fourth1/n2/puckc compose worlds/ambertide --platform web --out out/fourth1/co/web/ambertide --cache-at out/fourth1/k/co-web-ambertide
+compose-cells-web|out/fourth1/n2/puckc compose worlds/cells --platform web --out out/fourth1/co/web/cells --cache-at out/fourth1/k/co-web-cells
+compose-clearing-web|out/fourth1/n2/puckc compose worlds/clearing --platform web --out out/fourth1/co/web/clearing --cache-at out/fourth1/k/co-web-clearing
+compose-court-web|out/fourth1/n2/puckc compose worlds/court --platform web --out out/fourth1/co/web/court --cache-at out/fourth1/k/co-web-court
+compose-gloves-web|out/fourth1/n2/puckc compose worlds/gloves --platform web --out out/fourth1/co/web/gloves --cache-at out/fourth1/k/co-web-gloves
+compose-harbor-web|out/fourth1/n2/puckc compose worlds/harbor --platform web --out out/fourth1/co/web/harbor --cache-at out/fourth1/k/co-web-harbor
+compose-marks-web|out/fourth1/n2/puckc compose worlds/marks --platform web --out out/fourth1/co/web/marks --cache-at out/fourth1/k/co-web-marks
+compose-meadow-web|out/fourth1/n2/puckc compose worlds/meadow --platform web --out out/fourth1/co/web/meadow --cache-at out/fourth1/k/co-web-meadow
+compose-millipede-web|out/fourth1/n2/puckc compose worlds/millipede --platform web --out out/fourth1/co/web/millipede --cache-at out/fourth1/k/co-web-millipede
+compose-moon-web|out/fourth1/n2/puckc compose worlds/moon --platform web --out out/fourth1/co/web/moon --cache-at out/fourth1/k/co-web-moon
+compose-moonbreaker-web|out/fourth1/n2/puckc compose worlds/moonbreaker --platform web --out out/fourth1/co/web/moonbreaker --cache-at out/fourth1/k/co-web-moonbreaker
+compose-nightshift-web|out/fourth1/n2/puckc compose worlds/nightshift --platform web --out out/fourth1/co/web/nightshift --cache-at out/fourth1/k/co-web-nightshift
+compose-overland-web|out/fourth1/n2/puckc compose worlds/overland --platform web --out out/fourth1/co/web/overland --cache-at out/fourth1/k/co-web-overland
+compose-pinball-web|out/fourth1/n2/puckc compose worlds/pinball --platform web --out out/fourth1/co/web/pinball --cache-at out/fourth1/k/co-web-pinball
+compose-shoal-web|out/fourth1/n2/puckc compose worlds/shoal --platform web --out out/fourth1/co/web/shoal --cache-at out/fourth1/k/co-web-shoal
+compose-slice-web|out/fourth1/n2/puckc compose worlds/slice --platform web --out out/fourth1/co/web/slice --cache-at out/fourth1/k/co-web-slice
+compose-snowglobe-web|out/fourth1/n2/puckc compose worlds/snowglobe --platform web --out out/fourth1/co/web/snowglobe --cache-at out/fourth1/k/co-web-snowglobe
+compose-stroll-web|out/fourth1/n2/puckc compose worlds/stroll --platform web --out out/fourth1/co/web/stroll --cache-at out/fourth1/k/co-web-stroll
+compose-undermoon-web|out/fourth1/n2/puckc compose worlds/undermoon --platform web --out out/fourth1/co/web/undermoon --cache-at out/fourth1/k/co-web-undermoon
+compose-undertow-web|out/fourth1/n2/puckc compose worlds/undertow --platform web --out out/fourth1/co/web/undertow --cache-at out/fourth1/k/co-web-undertow
+compose-wilds-web|out/fourth1/n2/puckc compose worlds/wilds --platform web --out out/fourth1/co/web/wilds --cache-at out/fourth1/k/co-web-wilds
+compose-wolf-web|out/fourth1/n2/puckc compose worlds/wolf --platform web --out out/fourth1/co/web/wolf --cache-at out/fourth1/k/co-web-wolf
+compose-doom-web|out/fourth1/n2/puckc compose src/temp/pc/000 --platform web --out out/fourth1/co/web/doom --cache-at out/fourth1/k/co-web-doom
+doom-passes|out/fourth1/n2/puckc check src/temp/pc/000 --passes --cache-at out/fourth1/k/doom-passes
+doom-check|out/fourth1/n2/puckc check --program doom --cache-at out/fourth1/k/doom-check
+states|out/fourth1/n2/puckc states --cache-at out/fourth1/k/states
+doom-page|out/fourth1/n2/puckc page src/temp/pc/000 --out out/fourth1/doompage --cache-at out/fourth1/k/doompage
+doom-plays|node tests/pagevisits/plays.mjs out/fourth1/doompage
+page|out/fourth1/n2/puckc page --out out/fourth1/page --cache-at out/fourth1/k/page
+page-builds|node tests/pagevisits/builds.mjs out/fourth1/page
+links|out/fourth1/n2/puckc check --links

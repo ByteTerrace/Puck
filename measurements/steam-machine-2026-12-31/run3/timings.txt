@@ -1,0 +1,39 @@
+4488349068d9742b7a28a15d279172d2786bf175
+make1 exit 0 |  Service runtime: 47.897s  Memory peak: 3.3G (swap: 0B)  | moment: 1008.0 MiB, 3961.2 MiB;moment: 1020.4 MiB, 3974.1 MiB;moment: 24.2 MiB, 3974.1 MiB;
+make2 exit 0 |  Service runtime: 45.472s  Memory peak: 1.3G (swap: 0B)  | moment: 1003.5 MiB, 1402.0 MiB;moment: 1015.9 MiB, 1424.6 MiB;moment: 24.2 MiB, 1424.6 MiB;
+make3 exit 0 |  Service runtime: 46.073s  Memory peak: 1.3G (swap: 0B)  | moment: 1003.5 MiB, 1407.8 MiB;moment: 1015.9 MiB, 1413.6 MiB;moment: 24.2 MiB, 1413.6 MiB;
+puckc: 2 = 3
+puckc.exe: 2 = 3
+26bda728de54297565662d423ff17f23d9d7ee3b6be1a4626ed422aa9ef486dd  out/third1/n2/puckc
+742d4c2890040b8223b3e168a2fe063bcc3fdceed80988bb4cd5024c81a59882  out/third1/n2/puckc.exe
+overlaps-second1-upper-1 exit 0
+overlaps-second1-baseline-1 exit 0
+overlaps-third1-upper-1 exit 0
+overlaps-third1-baseline-1 exit 0
+overlaps-second1-upper-2 exit 0
+overlaps-second1-baseline-2 exit 0
+overlaps-third1-upper-2 exit 0
+overlaps-third1-baseline-2 exit 0
+overlaps-second1-upper-3 exit 0
+overlaps-second1-baseline-3 exit 0
+overlaps-third1-upper-3 exit 0
+overlaps-third1-baseline-3 exit 0
+make-one-1 exit 0 |  Service runtime: 1min 47.278s  CPU time consumed: 1min 46.494s  Memory peak: 1.2G (swap: 0B)  | moment: 1000.9 MiB, 1321.6 MiB;moment: 1013.4 MiB, 1332.8 MiB;moment: 24.2 MiB, 1332.8 MiB;
+check-one-1 exit 0 |  Service runtime: 2min 33.834s  CPU time consumed: 2min 32.915s  Memory peak: 2.8G (swap: 0B)  | moment: 173.3 MiB, 3186.1 MiB;
+make-six-1 exit 0 |  Service runtime: 45.674s  CPU time consumed: 2min 22.200s  Memory peak: 1.3G (swap: 0B)  | moment: 1003.5 MiB, 1406.9 MiB;moment: 1015.9 MiB, 1425.8 MiB;moment: 24.2 MiB, 1425.8 MiB;
+check-six-1 exit 0 |  Service runtime: 1min 1.489s  CPU time consumed: 3min 45.483s  Memory peak: 3.4G (swap: 0B)  | moment: 173.3 MiB, 3208.0 MiB;
+make-all-1 exit 0 |  Service runtime: 44.768s  CPU time consumed: 3min 18.802s  Memory peak: 1.4G (swap: 0B)  | moment: 1004.9 MiB, 1483.9 MiB;moment: 1017.4 MiB, 1486.7 MiB;moment: 24.2 MiB, 1486.7 MiB;
+check-all-1 exit 0 |  Service runtime: 1min 1.488s  CPU time consumed: 6min 7.964s  Memory peak: 4.1G (swap: 0B)  | moment: 173.3 MiB, 3868.6 MiB;
+make-one-2 exit 0 |  Service runtime: 1min 47.139s  CPU time consumed: 1min 46.532s  Memory peak: 1.2G (swap: 0B)  | moment: 1000.9 MiB, 1321.6 MiB;moment: 1013.4 MiB, 1332.8 MiB;moment: 24.2 MiB, 1332.8 MiB;
+check-one-2 exit 0 |  Service runtime: 2min 34.065s  CPU time consumed: 2min 33.223s  Memory peak: 2.9G (swap: 0B)  | moment: 173.3 MiB, 3186.1 MiB;
+make-six-2 exit 0 |  Service runtime: 45.415s  CPU time consumed: 2min 22.583s  Memory peak: 1.3G (swap: 0B)  | moment: 1003.5 MiB, 1405.3 MiB;moment: 1015.9 MiB, 1421.6 MiB;moment: 24.2 MiB, 1421.6 MiB;
+check-six-2 exit 0 |  Service runtime: 1min 1.801s  CPU time consumed: 3min 47.337s  Memory peak: 3.4G (swap: 0B)  | moment: 173.3 MiB, 3208.0 MiB;
+make-all-2 exit 0 |  Service runtime: 43.684s  CPU time consumed: 3min 20.292s  Memory peak: 1.4G (swap: 0B)  | moment: 1004.9 MiB, 1476.0 MiB;moment: 1017.4 MiB, 1492.1 MiB;moment: 24.2 MiB, 1492.1 MiB;
+check-all-2 exit 0 |  Service runtime: 1min 970ms  CPU time consumed: 6min 13.258s  Memory peak: 4.1G (swap: 0B)  | moment: 173.3 MiB, 3900.8 MiB;
+make-one-3 exit 0 |  Service runtime: 1min 46.953s  CPU time consumed: 1min 46.319s  Memory peak: 1.2G (swap: 0B)  | moment: 1000.9 MiB, 1321.6 MiB;moment: 1013.4 MiB, 1332.8 MiB;moment: 24.2 MiB, 1332.8 MiB;
+check-one-3 exit 0 |  Service runtime: 2min 33.404s  CPU time consumed: 2min 32.562s  Memory peak: 2.8G (swap: 0B)  | moment: 173.3 MiB, 3186.1 MiB;
+make-six-3 exit 0 |  Service runtime: 45.846s  CPU time consumed: 2min 22.859s  Memory peak: 1.3G (swap: 0B)  | moment: 1003.5 MiB, 1407.5 MiB;moment: 1015.9 MiB, 1426.3 MiB;moment: 24.2 MiB, 1426.3 MiB;
+check-six-3 exit 0 |  Service runtime: 1min 582ms  CPU time consumed: 3min 46.566s  Memory peak: 3.4G (swap: 0B)  | moment: 173.3 MiB, 3208.0 MiB;
+make-all-3 exit 0 |  Service runtime: 44.217s  CPU time consumed: 3min 19.964s  Memory peak: 1.4G (swap: 0B)  | moment: 1004.9 MiB, 1484.0 MiB;moment: 1017.4 MiB, 1485.6 MiB;moment: 24.2 MiB, 1485.6 MiB;
+check-all-3 exit 0 |  Service runtime: 1min 1.034s  CPU time consumed: 6min 11.835s  Memory peak: 4.1G (swap: 0B)  | moment: 173.3 MiB, 3942.0 MiB;
+timings done
