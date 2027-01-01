@@ -5,7 +5,7 @@ and tokens in it are made up. A stand-in takes only [requests of its own run](st
 machine knock at ports too.
 
 ```
-puckc link src/azure src/git src/github tools/git/gitcommands.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
+puckc link src/azure src/git src/github tools/git/gitcommands.puck src/site/site_git.puck src/site/site_git_lines.puck src/site/site_repositories.puck src/site/site_looks.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
 out/nettrials.exe out/trial
 ```
 
@@ -18,7 +18,8 @@ the next is in [`git_tool_trials.puck`](git_tool_trials.puck). On Linux take `sr
 
 For the REST API of GitHub the [stand-in](github_rest_stand.puck) keeps bare repositories of Git in `out/trial/github`,
 and the copies of them lie in `out/trial/rest`. Behind a run Git itself can judge both, with
-`git -C out/trial/github/somebody/garden.git fsck --strict`.
+`git -C out/trial/github/somebody/garden.git fsck --strict`. [`SiteGitTrials`](site_git_trials.puck) goes through all that
+the [workshop](../../src/site/README.md#worlds-on-github) does there, with two browsers in `out/trial/site`.
 
 `out/nettrials.exe live out/trial` goes to real accounts, by the variables that [`LiveTrials`](live_trials.puck) lists.
 

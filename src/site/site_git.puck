@@ -3,7 +3,7 @@
 ///
 /// | Words | What it does |
 /// |---|---|
-/// | `look <repository>` | Says who the key is of, what the repository is like and which branches it has. |
+/// | `look <repository> [folders]` | Says who the key is of, what the repository is like and which branches it has, and with `folders` also what its first branch has. |
 /// | `folders <repository> <branch>` | Says which of its folders have sources. |
 /// | `begin <world> <repository> <branch> <new branch> <message>` | Publishes a world for the first time. |
 /// | `open <world> <repository> <branch> <folder>` | Makes a world of a folder there. |
@@ -39,6 +39,8 @@ export struct Work {
   /// All that it has said, and whether nobody else hears it.
   said: Lists.List(u8)
   is_quiet: bool
+  /// Whether it has said why it does not go on.
+  has_failed: bool
 }
 
 const line_bytes: u32 = 4096
@@ -60,7 +62,7 @@ export positional fn run(
   w.source = from
   let is_open = w.d.open(&j, front, word(&w, 1), host, key, &from)
   let is_done = is_open and does(&w, &j)
-  if not is_done { tell_failure(&w, is_open) }
+  if not is_done and not w.has_failed { tell_failure(&w, is_open) }
   return is_done
 }
 
@@ -71,7 +73,7 @@ positional fn word(w: &Work, nth: u32) -> [u8] {
 positional fn does(w: &Work, j: &Jobs.Job) -> bool {
   let what = word(&w, 0)
   if what == "look" { return looks(&w, &j) }
-  if what == "folders" { return folders(&w, &j) }
+  if what == "folders" { return folders(&w, &j, word(&w, 1), word(&w, 2)) }
   if what == "begin" { return begins(&w, &j) }
   if what == "open" { return opens(&w, &j) }
   let d = &w.d
@@ -167,10 +169,16 @@ positional fn tell_failure(w: &Work, is_open: bool) {
     }
     if text == "" { text = d.room.copy(GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))) }
   }
-  say(&w, SiteGitLines.Line(what = .failed, a = SiteGitLines.word_of(reason), b = text))
+  // What a server says begins as it likes.
+  let first = d.room.copy(text[0..1] else "")
+  for i in 0..length(first) { first[i] = Texts.uppercase(c = first[i]) }
+  let rest = text[length(first)..] else ""
+  let whole = d.room.joined([first, rest])
+  say(&w, SiteGitLines.Line(what = .failed, a = SiteGitLines.word_of(reason), b = whole))
 }
 
 positional fn fails(w: &Work, reason: SiteGitLines.Reason, text: [u8]) -> bool {
+  w.has_failed = true
   say(&w, SiteGitLines.Line(what = .failed, a = SiteGitLines.word_of(reason), b = text))
   return false
 }
@@ -238,7 +246,7 @@ positional fn looks(w: &Work, j: &Jobs.Job) -> bool {
   ])
   say(&w, SiteGitLines.Line(what = .repository, a = there.name, b = traits, c = there.branch, d = there.page))
   for one in branches.used() { say(&w, SiteGitLines.Line(what = .branch, a = one)) }
-  return true
+  return word(&w, 2) != "folders" or branches.count == 0 or folders(&w, &j, there.name, there.branch)
 }
 
 positional fn lists(
@@ -252,10 +260,10 @@ positional fn lists(
   return GitHubRepositories.files(&w.d.g, &j, name, branch, &to, &w.d.why)
 }
 
-positional fn folders(w: &Work, j: &Jobs.Job) -> bool {
+positional fn folders(w: &Work, j: &Jobs.Job, name: [u8], branch: [u8]) -> bool {
   let d = &w.d
   let files = stack(Lists.List(GitHubRepositories.File))
-  if not lists(&w, &j, word(&w, 1), word(&w, 2), &files) { return false }
+  if not lists(&w, &j, name, branch, &files) { return false }
   let all = stack(Lists.List(SiteRepositories.Folder))
   SiteRepositories.folders_of(&d.room, files.used(), &all)
   for one in all.used() {

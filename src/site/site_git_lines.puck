@@ -1,5 +1,5 @@
 /// What the program that works with GitHub tells the page, one line each. `site_git.puck` writes the lines, and the
-/// element `<puck-github>` (`site_github.puck`) reads them.
+/// element `<puck-github>` (`site_hub.puck`) reads them.
 module SiteGitLines
 import Texts
 
@@ -50,12 +50,12 @@ export positional fn write(to: &Texts.Writer, line: Line) {
 }
 
 /// Returns the word for [reason] in a line.
-export positional fn word_of(reason: Reason) -> [u8] { return reasons[u8(reason)..][0..1] else "o" }
+export positional fn word_of(reason: Reason) -> [u8] { return reasons[u8(reason)..][0..1] }
 
 /// Returns the reason that [word] stands for.
 export positional fn reason_of(word: [u8]) -> Reason {
   let first = word[0] else 'o'
-  return Reason(u8(first_position(for c in reasons where c == first) else 0)) else .other
+  return Reason(u8(first_position(for c in reasons where c == first) else 0))
 }
 
 /// Reads a line, with or without its line break. Returns `none` for anything else.

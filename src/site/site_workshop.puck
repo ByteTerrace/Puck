@@ -697,7 +697,7 @@ export enum Event {
   hold step again fill
   problem(u32) fix
   ask(Dialog) name send close
-  choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out
+  choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
 }
 
@@ -1114,6 +1114,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       if model.is_sent { model.is_busy = true model.failed.set("") }
     }
     save_export, cancel_export { }
+    github_out { if not model.is_busy { model.dialog = .nothing } }
     back_export { model.download.set("") }
     choose_target(target) {
       if not model.is_busy { model.target = target model.failed.set("") }
@@ -1263,6 +1264,8 @@ export enum Saying {
   brings
   /// Copies a link that carries the world.
   links
+  /// Opens the dialog of `<puck-github>`.
+  github
   undoes
   /// Gives the keys to the game.
   focuses
@@ -1334,6 +1337,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     cancel_export { if model.exporting.shown() != "" { say(said = Said(what = .cancels_export)) } }
     sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
     link_out { if model.is_sent { say(said = Said(what = .links)) } }
+    github_out { if not model.is_busy { say(said = Said(what = .github)) } }
     undo { say(said = Said(what = .undoes)) }
     play { say(said = Said(what = .focuses)) }
     ask(what) {
@@ -2002,6 +2006,13 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   })
   ui.group(.export_source, () {
     ui.group(.ways, () {
+      ui.heading(.headline, 3, "GitHub")
+      ui.paragraph(.quiet, "Keep this world with all its versions in a repository of yours.")
+    })
+    ui.press_button(.second, "Publish\u{2026}", .github_out, how)
+  })
+  ui.group(.export_source, () {
+    ui.group(.ways, () {
       ui.heading(.headline, 3, "Source files")
       ui.paragraph(.quiet, "Save a copy you can import into the workshop.")
     })
@@ -2020,6 +2031,7 @@ example {
   count(for i in 0..ui.count where ui.classes[i] == .first and ui.events[i] == .game_out) == 1
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .sources_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .github_out) == 1
   hear_exporting(model = &model, step = "Building")
   let running = stack(Parts.Ui(Class, Event, 3000, 458752))
   ways_out(&running, model)

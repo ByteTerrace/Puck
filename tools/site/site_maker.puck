@@ -114,6 +114,14 @@ positional fn makes(w: &Work) -> bool {
       )
       and draws(&w, "site_game", ["--with", panel])
       and draws(&w, "site_account", ["--with", "src/site/site_lines.puck", "--tag", "puck-account"])
+      and draws(&w, "site_hub", [
+          "--with",
+          "src/site/site_git_lines.puck",
+          "--with",
+          "src/site/site_names.puck",
+          "--tag",
+          "puck-github",
+        ])
       and copies_from(&w, room.joined([w.made, "/site_home"]), ["index.html", "site_home.css"])
       and copies(&w, room.joined([w.made, "/site_workshop/index.html"]), "workshop.html")
       and copies_from(
@@ -139,6 +147,20 @@ positional fn makes(w: &Work) -> bool {
           "src/host/faults.puck",
           "src/host/web/os.puck",
         ])
+      and copies_from(&w, room.joined([w.made, "/site_hub"]), ["site_hub.css", "site_hub.js", "site_hub.wasm"])
+      and links(&w, "site_git", [
+          "src/site/site_git.puck",
+          "src/site/site_git_lines.puck",
+          "src/site/site_git_program.puck",
+          "src/site/site_repositories.puck",
+          "src/site/site_looks.puck",
+          "src/git",
+          "src/github",
+          "src/net/web",
+          "src/host/gates.puck",
+          "src/host/faults.puck",
+          "src/host/web/os.puck",
+        ])
       and links(&w, "site_files", [
           "src/site/site_files.puck",
           "src/site/site_home.puck",
@@ -147,7 +169,11 @@ positional fn makes(w: &Work) -> bool {
           "src/site/site_zips.puck",
         ])
       and copies_from(&w, "src/net/web", ["net.js"])
-      and copies_from(&w, "src/site", ["account.js", "workshop.js", "panel.js", "studio.js", "desk.js", "toolchain.js"])
+      and copies_from(
+        &w,
+        "src/site",
+        ["account.js", "workshop.js", "panel.js", "studio.js", "desk.js", "toolchain.js", "github.js", "git_worker.js"],
+      )
       and copies_all(&w, "src/site/pictures", "", [])
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")

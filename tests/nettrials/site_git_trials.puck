@@ -71,6 +71,7 @@ positional fn refuses(r: &TrialRuns.Run, what: [u8], came: Came, word: [u8], par
   let is_good = not came.is_done
       and has(came, TrialRuns.side(&r)[0].room.joined(["f\t", word, "\t"]))
       and has(came, part)
+      and count_lines(came, .failed) == 1
       and not has(came, GitHubRestStand.token_front)
   TrialRuns.hold(&r, what, is_good, came.said)
 }
@@ -78,12 +79,15 @@ positional fn refuses(r: &TrialRuns.Run, what: [u8], came: Came, word: [u8], par
 positional fn has(came: Came, part: [u8]) -> bool { return Texts.find(text = came.said, part = part) != none }
 
 // Whether a line tells of [what].
-positional fn has_line(came: Came, what: SiteGitLines.Told) -> bool {
+positional fn has_line(came: Came, what: SiteGitLines.Told) -> bool { return count_lines(came, what) != 0 }
+
+positional fn count_lines(came: Came, what: SiteGitLines.Told) -> u32 {
+  var count: u32 = 0
   let r = stack(Texts.Cursor(rest = came.said))
   while r.rest != "" bound greatest(u32) {
-    if (SiteGitLines.read(r.read_part('\n')) else SiteGitLines.Line(what = .step)).what == what { return true }
+    if (SiteGitLines.read(r.read_part('\n')) else SiteGitLines.Line(what = .step)).what == what { sat(count += 1) }
   }
-  return false
+  return count
 }
 
 positional fn puts(r: &TrialRuns.Run, path: [u8], text: [u8]) {
@@ -248,14 +252,14 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
   )
   is_text(&r, "the world keeps its own", "two/worlds/pool/pond.puck", "module Pond\nlet a = 4\n")
   refuses(&r, "nothing goes up by then", does(&r, "two", key, ["publish", "pool", ""], &from), "o", "settle")
-  refuses(&r, "nor ends it without a choice", does(&r, "two", key, ["finish", "pool"], &from), "o", "choose first")
+  refuses(&r, "nor ends it without a choice", does(&r, "two", key, ["finish", "pool"], &from), "o", "Choose first")
   let both = does(&r, "two", "", ["settle", "pool", "pond.puck", "both"], &from)
   tells(&r, "both of them one below the other", both, ["x\tpond.puck\tthere\tthere\tboth\n"])
   let text = text_of(&r, "two/worlds/pool/pond.puck")
   let has_both = Texts.find(text = text, part = "let a = 3\n") != none
       and Texts.find(text = text, part = "let a = 4\n") != none
   TrialRuns.hold(&r, "stand in the world", has_both, text)
-  refuses(&r, "and have to be put right", does(&r, "two", key, ["finish", "pool"], &from), "o", "still a place")
+  refuses(&r, "and have to be put right", does(&r, "two", key, ["finish", "pool"], &from), "o", "There is still a place")
   puts(&r, "two/worlds/pool/pond.puck", "module Pond\nlet a = 34\n")
   let over = does(&r, "two", key, ["finish", "pool"], &from)
   tells(&r, "then it is over", over, ["a\t2\t"])
@@ -292,6 +296,8 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
 positional fn branches(r: &TrialRuns.Run, from: &Memory.Source) {
   puts(&r, "one/worlds/lake/lake.puck", "module Lake\n")
   let begin = stack(["begin", "lake", repository, "main", "puck/lake", "Publish Lake"])
+  refuses(&r, "a key that only reads there", does(&r, "one", GitHubRestStand.reads, begin, &from), "r", "Contents")
+  is_text(&r, "leaves nothing behind", "one/repos/lake/.git/HEAD", "nothing")
   tells(
     &r,
     "a branch of its own",

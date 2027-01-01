@@ -4,6 +4,7 @@
 import { Files, Program, unpack } from './system.js';
 import { desk, make, menuKeys, settings } from './desk.js';
 import { toolchain } from './toolchain.js';
+import { github } from './github.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
@@ -102,7 +103,7 @@ function folders(hear) {
 
 // One transient menu for the two switchers and the file tree. A context click never
 // opens a different document just to set the target of a destructive operation.
-function menus(at, browserMenu, save_as, manageWorlds) {
+function menus(at, browserMenu, save_as, manageWorlds, hub) {
   const { page, editor, hear, worlds } = at;
   const tree = document.querySelector('.desk .files');
   const command = make(document.getElementById('commands'), 'button');
@@ -218,6 +219,8 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     search.setAttribute('aria-label', search.placeholder);
     item('New world…', () => page.tell('new'));
     item('Import…', () => manage('import'));
+    item('Open from GitHub…', hub.open);
+    item('Publish to GitHub…', hub.publish);
     item('Duplicate world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
     for (const own of [true, false]) {
@@ -407,6 +410,7 @@ export async function studio(at) {
     at.tell_worlds();
     at.go(name);
   };
+  const hub = github(at, take);
 
   // What the last step can be taken back with. A later step takes its place, and so does an edit unless [stays].
   let back = null;
@@ -448,15 +452,17 @@ export async function studio(at) {
     at.add_own(text);
     at.change([...own.map(([path]) => [path, null]), ...own.map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes])], true);
     kept.write([...saves.map(([path]) => [path, null]), ...saves.map(([path, bytes]) => [at.own_root(text) + path.slice(root.length), bytes])]);
+    await hub.moves(name, text);
     at.tell_worlds();
     at.go(text);
   });
   does('deletes', async () => {
     const name = at.picked(), undo = stand(true);
     await at.stop();
-    const saves = await kept.read(`/out/own/${name}/`);
+    const saves = [...await kept.read(`/out/own/${name}/`), ...await hub.files_of(name)];
     at.change(sources_of(name).map(([path]) => [path, null]), true);
     kept.clear(`/out/own/${name}/`);
+    hub.drops(name);
     at.drop_own(name);
     at.tell_worlds();
     at.go([...worlds.keys()][0]);
@@ -642,7 +648,7 @@ export async function studio(at) {
   };
   hear('lists', describe);
   const manageWorlds = () => { page.tell('all'); describe(); };
-  menus(at, native, save_as, manageWorlds);
+  menus(at, native, save_as, manageWorlds, hub);
   hear('forgets', () => page.files.clear());
   const fault = at.picture_fault();
   if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
