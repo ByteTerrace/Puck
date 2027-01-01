@@ -1,4 +1,4 @@
-raw module Headers
+module Headers
 
 fn down(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
   if n == 0 { return 0 }

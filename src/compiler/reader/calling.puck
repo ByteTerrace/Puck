@@ -31,7 +31,7 @@ export positional fn is_named_argument(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// The name that the argument [node] says, or nothing.
-export positional fn name_of(c: &Writing.Writer, node: u32) -> [u8] {
+positional fn name_of(c: &Writing.Writer, node: u32) -> [u8] {
   return if is_named_argument(&c, node) then c.s.word(node, 0) else ""
 }
 
@@ -318,16 +318,21 @@ export positional fn members_given(
     c.s.tell(.T049, node, "Array defaults depend on a type parameter\nhelp: Initialize the members separately.", "", "")
     return false
   }
-  for k in 0..length(parts) {
-    if (taken[k] else Writing.Taken()).node != nowhere or StandIns.begins(&c.s, parts[k]) { continue }
-    let row = c.s.row(parts[k].type)
-    if is_there and row.traits & .can_start != .none and (type == c.s.m.state or row.traits & .in_place != .none) {
-      continue
-    }
-    missing_member(&c, args, type, parts[k].name)
+  if any(for k in 0..length(parts) { is_lacking(&c, type, parts[k], taken[k] else Writing.Taken()) }) {
+    missing_member(&c, args, type, taken)
     return false
   }
   return true
+}
+
+// Whether the member [part] of the struct [type], for which [taken] stands, has no value and needs one.
+positional fn is_lacking(c: &Writing.Writer, type: u32, part: Types.Part, taken: Writing.Taken) -> bool {
+  if taken.node != nowhere or StandIns.begins(&c.s, part) { return false }
+  // The state, and what is built where it lies, can begin as the types of their members say.
+  let row = c.s.row(part.type)
+  if type == c.s.m.state { return row.traits & .can_start == .none }
+  let is_placed = c.s.row(type).traits & .in_place != .none
+  return not (is_placed and row.traits & .can_start != .none and row.traits & .in_place != .none)
 }
 
 // ---- Whether the order counts
@@ -349,7 +354,7 @@ positional fn crosses(c: &Writing.Writer, args: u32, places: [u32]) -> bool {
 
 /// Whether something in [node] calls a function or changes something. A block that is handed over runs where the call
 /// does.
-export positional fn acts(c: &Writing.Writer, node: u32) -> bool {
+positional fn acts(c: &Writing.Writer, node: u32) -> bool {
   let end = c.s.tree.node(node).next
   var at = node
   while at < end bound nowhere {
@@ -527,7 +532,12 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
 /// Tells that the call [node] of what [own] is has too many arguments or too few.
 export positional fn wrong_count(c: &Writing.Writer, node: u32, args: u32, own: Builtins.BuiltIn) {
   let name = c.s.tree.text_of(c.s.first(node))
-  if own.does == .swap_if and c.s.kind(c.s.tree.parent(node)) == .Call {
+  let parent = c.s.tree.parent(node)
+  let grand = c.s.tree.parent(parent)
+  let statement = c.s.kind(parent) == .Call
+      or (c.s.kind(parent) == .Value and c.s.kind(grand) == .Block and c.s.kind(c.s.tree.parent(grand)) == .Unsafe)
+      or (c.s.kind(parent) == .Unsafe and c.s.kind(c.s.tree.parent(parent)) == .Value)
+  if own.does == .swap_if and statement {
     c.s.tell(.T018, node, "`{a}` needs the type, address, expected value and new value\nplaceholder: ", name, "")
     return
   }
@@ -564,29 +574,45 @@ export positional fn one_argument(c: &Writing.Writer, node: u32, args: u32, type
 
 // ---- What is told of members
 
-positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, name: u32) {
+// Tells every member of [type] that has no value in [args] and needs one, of which [taken] has what is given.
+positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, taken: [Writing.Taken]) {
   // The member can have a default that could not be worked out, and why was said where the mistake is.
   if c.s.row(type).is.marks & .unsaid != .none { return }
   let end = sat(c.s.tree.span(args).end - 1)
-  c.s.tell(.T021, args, "`{a}` needs an initial value for `{b}`", Typing.told(&c.s, type), c.s.text(name))
-  if c.s.row(type).is.marks & .positional != .none {
-    let own = first(for one in c.s.parts(type) where one.name == name) else Types.Part()
-    c.s.book.c = StandIns.value(&c.s, own.type)
-    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , {c}")
-    return
+  let by_order = c.s.row(type).is.marks & .positional != .none
+  let parts = c.s.parts(type)
+  let lacking = count(for k in 0..length(parts) where is_lacking(&c, type, parts[k], taken[k] else Writing.Taken()))
+  let names = stack(Lists.List(u8))
+  let edit = stack(Lists.List(u8))
+  var told: u64 = 0
+  for k in 0..length(parts) {
+    let part = parts[k]
+    if not is_lacking(&c, type, part, taken[k] else Writing.Taken()) { continue }
+    if told != 0 { c.s.kept.push_all(&names, if told == lacking - 1 then " and " else ", ") }
+    c.s.kept.push_all(&names, "`")
+    c.s.kept.push_all(&names, c.s.text(part.name))
+    c.s.kept.push_all(&names, "`")
+    if told != 0 or c.s.count(args) != 0 { c.s.kept.push_all(&edit, ", ") }
+    if not by_order {
+      c.s.kept.push_all(&edit, c.s.text(part.name))
+      c.s.kept.push_all(&edit, " = ")
+    }
+    c.s.kept.push_all(&edit, StandIns.value(&c.s, part.type))
+    told = sat(told + 1)
   }
-  let to = stack(Lists.List(u8))
-  var comma = c.s.count(args) != 0
-  for one in c.s.parts(type) {
-    if StandIns.begins(&c.s, one) or is_said(&c, args, one.name) { continue }
-    if comma { c.s.kept.push_all(&to, ", ") }
-    c.s.kept.push_all(&to, c.s.text(one.name))
-    c.s.kept.push_all(&to, " = ")
-    c.s.kept.push_all(&to, StandIns.value(&c.s, one.type))
-    comma = true
-  }
-  c.s.book.c = to.used()
-  c.s.book.more(end, end, "\nplaceholder: {c}")
+  c.s.tell(
+    .T021,
+    args,
+    if lacking == 1 then "`{a}` needs an initial value for {b}" else "`{a}` needs initial values for {b}",
+    Typing.told(&c.s, type),
+    names.used(),
+  )
+  c.s.book.c = edit.used()
+  c.s.book.more(
+    end,
+    end,
+    if by_order then "\nhelp: List the remaining members in order.\nplaceholder: {c}" else "\nplaceholder: {c}",
+  )
 }
 
 positional fn extra_member(c: &Writing.Writer, args: u32, type: u32) {
@@ -649,7 +675,7 @@ export positional fn unnamed_members(c: &Writing.Writer, node: u32, type: u32) {
 
 /// What is known of an argument where a version is chosen: its type, if it has one, or how many lanes a number without
 /// one has.
-export struct Heard {
+struct Heard {
   type: u32 = 0
   lanes: u32 = 0
   has_point: bool = false
@@ -659,7 +685,7 @@ export struct Heard {
 }
 
 /// What [found] says of the version.
-export positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
+positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
   if found.is == .value or found.is == .place {
     let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
     return Heard(type = found.type, is_sum = is_whole and c.draft.is_loose(found.value))
@@ -871,7 +897,7 @@ positional fn opened(c: &Writing.Writer, type: u32) -> u32 {
 }
 
 /// Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
-export positional fn is_exact_here(c: &Writing.Writer) -> bool {
+positional fn is_exact_here(c: &Writing.Writer) -> bool {
   if c.shades { return false }
   let f = c.s.m.functions.get(c.function) else { return true }
   return match f.role {
@@ -1117,15 +1143,7 @@ export positional fn decided(c: &Writing.Writer, node: u32, at: u32, t: &Opens.T
     }
     if not fits_open(&c, opens[k], given, node) { return false }
   }
-  if c.s.m.is_raw or f.marks & .stays == .none { return true }
-  c.s.tell(
-    .T040,
-    node,
-    "`{a}` needs a `raw` caller\nnote: Its types are open.\nhelp: Export a wrapper with fixed types.\nplaceholder: 0",
-    c.s.text(f.name),
-    "",
-  )
-  return false
+  return true
 }
 
 positional fn disagree(c: &Writing.Writer, node: u32, f: Modules.Function, t: &Opens.Taking, taken: [Writing.Taken]) {
@@ -1149,7 +1167,7 @@ positional fn disagree(c: &Writing.Writer, node: u32, f: Modules.Function, t: &O
 }
 
 /// Whether the type [given] can stand for [open], as the `where` of that says. What is wrong is told at [node].
-export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: u32) -> bool {
+positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: u32) -> bool {
   let is = c.s.row(open).is
   let name = c.s.text(is.name)
   if Amounts.is_one(&c.s.desk, open) {
@@ -1423,6 +1441,10 @@ export positional fn version_by(c: &Writing.Writer, at: u32, type: u32, node: u3
   }
   // A version can leave numbers and types open too.
   let own = c.s.m.functions.get(of) else { return Core.Handed() }
+  if own.role == .foreign or (own.marks & .unsafe_call != .none and not c.s.takes_pointer(parts, is.of)) {
+    c.s.tell(.E012, node, "An unsafe function cannot stand for a safe callback", "", "")
+    return Core.Handed()
+  }
   if own.opens != 0 {
     let t = stack(Opens.Taking)
     t.begin(&c.s.desk, length(c.s.types_in(own.opens)))
@@ -2037,7 +2059,8 @@ positional fn of_built_in(
     }
     length, size, hash, rank, stamp, cycles { return c.s.plain(.u64) }
     ones, draw, draw_at, checksum { return c.s.plain(.u32) }
-    address { return c.s.plain(.ptr) }
+    address { return if own.needs_scope then c.s.plain(.ptr) else 0 }
+    claim { return Typing.type_in(&c.s, one) }
     load, share, swap_if, end { return Typing.type_in(&c.s, one) }
     // What was shown has the type of the place that it is read of.
     snapshot { return nested_hint(&c, one) else 0 }

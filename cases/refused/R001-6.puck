@@ -1,4 +1,4 @@
 // edits mend it
-raw module Wrong
+module Wrong
 // says R001 placeholder
 fn f(a: T) -> T where T in unsigned { return a + 1 }

@@ -1,6 +1,7 @@
 /// Shows [{Name}] as a world: the same view, styles and events as the page, drawn by the graphics card.
 module {Name}World
 import Drawings
+import FontInks
 import Requests
 import Gestures
 import Parts
@@ -164,9 +165,8 @@ pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 
     let mark = latest(drawing.marks[nth % marks])
     let covers = Drawings.cover(at = at, pixel = 1 / fit(screen_size), mark = mark, read = (k) {
 %bold_font:      let word = if k < reg_texels then latest(ink[(k >> 2) % texels]) else latest(bold_ink[((k - reg_texels) >> 2) % bold_texels])
-%bold_font:      let shift = (if k < reg_texels then k else k - reg_texels) & 3
-%bold_font:      ((word >> (shift * 8)) & 255) * 0x1010101
-%!bold_font:      ((latest(ink[(k >> 2) % texels]) >> ((k & 3) * 8)) & 255) * 0x1010101
+%bold_font:      FontInks.from_word(word, k)
+%!bold_font:      FontInks.from_word(latest(ink[(k >> 2) % texels]), k)
     })
 %pictures:    Drawings.ink_at(at = at, mark = mark, covers = covers, read_image = (k) { latest(images[k % picture_pixels]) })
 %!pictures:    Drawings.ink(mark = mark, covers = covers)

@@ -10,7 +10,7 @@ export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   }
   return Kinds.grow(s = &p) & Kinds.sizes[1]
 }
-raw module Kinds
+module Kinds
 export struct Shape { side: u32 }
 export flags Use: u32 { read = 1 write = 2 }
 export const sizes: [u32; 2] = [3, 7]

@@ -1,6 +1,6 @@
 /// What the trials have in common: where the stand-ins are, how a trial says what it found, and a job of its own for
 /// each.
-raw module TrialRuns
+module TrialRuns
 import Http
 import HttpRequests
 import Jobs
@@ -24,10 +24,13 @@ export struct Run {
   is_small: bool = false         /// Whether large things are smaller, as in a page.
   spoken: Lists.List([u8])       /// What must stand in no message.
   names: Lists.List([u8])        /// The names of a real account, which a run shows as `<account>`.
+  mark: [u8] = ""                /// The agent of each job, by which the stand-ins know the run ([Stands.Stand]).
 }
 
 /// The job of the run itself.
-export positional fn side(r: &Run) -> &[Jobs.Job] where length(result) == 1 { return Jobs.at_address(r.side) }
+export positional fn side(r: &Run) -> &[Jobs.Job] where length(result) == 1 {
+  return unsafe { Jobs.at_address(r.side) }
+}
 
 positional fn say(r: &Run, parts: [[u8]]) {
   let j = &side(&r)[0]
@@ -64,8 +67,8 @@ positional fn shown(r: &Run, text: [u8]) -> [u8] {
 }
 
 // Two sources of random numbers that are none: the system says that it has no such numbers, or gives zeros.
-fn gives_none(to: ptr, count: u64) -> u32 { return 0 }
-fn gives_zeros(to: ptr, count: u64) -> u32 {
+unsafe fn gives_none(to: ptr, count: u64) -> u32 { return 0 }
+unsafe fn gives_zeros(to: ptr, count: u64) -> u32 {
   let room = &view_from_pointer(&[u8], to, min(count, 1 << 20))
   for i in 0..length(room) { room[i] = 0 }
   return 1
@@ -73,10 +76,10 @@ fn gives_zeros(to: ptr, count: u64) -> u32 {
 
 /// Has the system have no random numbers from now on, or give [zeros] for them, until [give_random] gets what this
 /// returns.
-export positional fn take_random(zeros: bool) -> ptr {
+export positional unsafe fn take_random(zeros: bool) -> ptr {
   return Surroundings.swap(.random, if zeros then address(gives_zeros) else address(gives_none))
 }
-export positional fn give_random(before: ptr) { let _ = Surroundings.swap(.random, before) }
+export positional unsafe fn give_random(before: ptr) { let _ = Surroundings.swap(.random, before) }
 
 /// Says that a group of trials begins.
 export positional fn begin(r: &Run, name: [u8]) {
@@ -121,6 +124,8 @@ export positional fn new_job(r: &Run) -> &[Jobs.Job] {
   let b = &base[0]
   b.is_alone = true
   b.ahead = r.ahead
+  // A run without stand-ins of its own has none, and its jobs keep the agent that they have.
+  if r.mark != "" { b.agent = r.mark }
   Jobs.set(&b, "AZURE_AUTHORITY_HOST", origin(&r, .entra))
   // A port at which nobody waits, for a trial that has no machine.
   Jobs.set(&b, "AZURE_POD_IDENTITY_AUTHORITY_HOST", "http://127.0.0.1:9")
@@ -172,12 +177,6 @@ export positional fn count(r: &Run, name: [u8]) -> u64 {
   let j = &side(&r)[0]
   let text = tell(&r, .page, j.room.joined(["count?name=", encoded(&r, name)]))
   return Texts.parse_u64(text = text) else 0
-}
-
-/// Returns the text that the stand-ins keep under [name].
-export positional fn text_of(r: &Run, name: [u8]) -> [u8] {
-  let j = &side(&r)[0]
-  return tell(&r, .page, j.room.joined(["text?name=", encoded(&r, name)]))
 }
 
 /// Has the clocks of the stand-ins and of [j] go [seconds] ahead, and those of all jobs after it.

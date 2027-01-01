@@ -319,6 +319,13 @@ positional fn past(source: [u8], from: u32, class: Class) -> u32 {
   return at
 }
 
+// The first place from [from] on whose byte is neither of [class] nor the `_` that groups the digits of a number.
+positional fn past_grouped(source: [u8], from: u32, class: Class) -> u32 {
+  var at = from
+  while at < length(source) and (source[at] == '_' or is(source[at], class)) bound Views.most { at += 1 }
+  return at
+}
+
 // The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
   return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
@@ -397,9 +404,12 @@ const suffixes: [u8] = "u8 u16 u32 u64 u128 u256 i8 i16 i32 i64 i128 i256 fixed3
 export fn digits_of(number: [u8]) -> u32 where result <= length(number) {
   let n: u32 = length(number)
   let hex = Texts.starts_with(text = number, front = "0x")
+  let binary = Texts.starts_with(text = number, front = "0b")
   let class: Class = if hex then .hex else .digit
-  var digits = past(number, if hex then 2 else 0, class)
-  while not hex and digits < n and number[digits] == '.' bound Views.most { digits = past(number, digits + 1, .digit) }
+  var digits = past_grouped(number, if hex or binary then 2 else 0, class)
+  while not hex and not binary and digits < n and number[digits] == '.' bound Views.most {
+    digits = past_grouped(number, digits + 1, .digit)
+  }
   if digits >= n { return n }
   // The `f` of `fixed32` or `float32` is a hexadecimal digit too, so a whole suffix comes first.
   var at: u64 = 0
@@ -445,11 +455,12 @@ positional fn suffix_meant_by(text: [u8]) -> [u8] {
 positional fn number(s: &State) {
   let start = s.at
   let hex = s.byte(0) == '0' and s.byte(1) == 'x'
-  if hex {
-    s.at = past(s.source, wrap(start + 2), .hex)
+  let binary = s.byte(0) == '0' and s.byte(1) == 'b'
+  if hex or binary {
+    s.at = past_grouped(s.source, wrap(start + 2), if hex then .hex else .digit)
   } else {
-    s.at = past(s.source, start, .digit)
-    if s.byte(0) == '.' and is(s.byte(1), .digit) { s.at = past(s.source, wrap(s.at + 1), .digit) }
+    s.at = past_grouped(s.source, start, .digit)
+    if s.byte(0) == '.' and is(s.byte(1), .digit) { s.at = past_grouped(s.source, wrap(s.at + 1), .digit) }
   }
   s.at = past(s.source, s.at, .word)
   let text = s.source[start..s.at] else { return }
@@ -464,6 +475,20 @@ positional fn number(s: &State) {
       "",
     )
     return
+  }
+  if binary {
+    let places: [u8] = text[2..digits] else ""
+    if not any(for c in places { c != '_' }) or any(for c in places { c != '_' and c != '0' and c != '1' }) {
+      s.book.tell(
+        .L002,
+        start,
+        s.at,
+        "A binary integer has at least one digit behind `0b`, and no digit but 0 and 1\nhelp: Write its bits, as in `0b1010_0000`.\nplaceholder: 0b0",
+        "",
+        "",
+      )
+      return
+    }
   }
   if digits == length(text) or Texts.has_word(suffixes, text[digits..]) { return }
   // `f` is a hexadecimal digit too, so a misspelt `fixed64` or `float32` begins one byte earlier.
@@ -573,6 +598,14 @@ positional fn escape(s: &State, quote: u8) {
   var valid = c == quote or c == 'n' or c == 'r' or c == 't' or c == '0' or c == '\\'
   let size = max(Utf8.decode(bytes = s.source, at = s.at).length, 1)
   wrap(s.at += size)
+  if c == 'x' and quote == '"' {
+    let end = s.at + 2
+    if let byte = Texts.parse_hexadecimal(text = s.source[s.at..end]) {
+      s.push(wrap(u8(byte)))
+      wrap(s.at += 2)
+      return
+    }
+  }
   if c == 'u' and s.byte(0) == '{' {
     let digits = wrap(s.at + 1)
     s.at = past(s.source, digits, .hex)
@@ -607,6 +640,10 @@ positional fn escape(s: &State, quote: u8) {
       s.at,
       if c == 'u'
           then "Invalid Unicode escape sequence\nhelp: Write a hexadecimal Unicode scalar value, such as `\\u{1B}`."
+          else if c == 'x' and quote == '"'
+          then "Invalid byte escape\nhelp: Write exactly two hexadecimal digits after `\\x`, as in `\\x81`."
+          else if quote == '"'
+          then "Unknown escape sequence `{}`\nnote: Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\`, `\\xHH` and `\\u{...}`.\nhelp: Use a valid escape sequence or double the backslash (`\\\\`) for a literal backslash."
           else "Unknown escape sequence `{}`\nnote: Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\{a}`, `\\\\`, and `\\u{...}`.\nhelp: Use a valid escape sequence or double the backslash (`\\\\`) for a literal backslash.",
       if quote == '"' then "\"" else "'",
       "",
@@ -1195,6 +1232,9 @@ example {
   digits_of(number = "0x1f") == 4
   digits_of(number = "123u8") == 3
   digits_of(number = "123xyz") == 3
+  digits_of(number = "1_000") == 5 and digits_of(number = "0x00_FF") == 7
+  digits_of(number = "1_000.000_5fixed64") == 11
+  digits_of(number = "0b1010_0000u8") == 11
 }
 
 // Whether the token [index] of [made] is of the kind [kind].

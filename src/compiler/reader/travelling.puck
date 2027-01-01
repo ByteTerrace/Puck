@@ -1,60 +1,47 @@
-/// Whether the bodies of a module stay with it, and what it then cannot export: a function that leaves something open,
-/// or takes a block, has its code made by each caller, which needs the body.
-///
-/// Costs one look at each function of the module, and one at each parameter of those that it exports.
+/// The boundary for inlining is the body. An ordinary call can still name a function kept in its own image.
 module Travelling
-import Desks
-import Modules
-import Opens
+import Core
 import Subjects
 import Writing
 
-const nowhere: u32 = Writing.nowhere
-
-/// Notes in [Modules.Module.stays] whether the bodies of the module [node] stay, and tells the first export that needs
-/// a body which its callers cannot have. Said once all bodies are read, and behind the modules that this one uses.
+/// Marks the functions whose memory operations must stay together. A state fact holds between calls only when the state
+/// cannot be shared. A cell elsewhere in the module says nothing about the state.
 export positional fn all(c: &Writing.Writer, node: u32) {
-  let separate = c.s.m.implements != 0 and not (c.s.others[c.s.here].is_bound else false)
-  let is_cut_off = separate or c.s.m.cells.count > 0 or calls_one_that_stays(&c)
-  c.s.m.stays = is_cut_off
-  // Only a raw module calls a raw one that leaves something open, and it gets the body for that.
-  if not is_cut_off and not c.s.m.is_raw { return }
-  for k in 0..c.s.m.functions.count {
-    let f = c.s.m.functions.get(k) else { break }
-    if f.role != .plain or f.marks & .exported == .none or f.home != c.s.m.name { continue }
-    var is_open = f.gives != 0 and Opens.is_open(&c.s.desk, f.gives)
-    var takes_block = false
-    for at in 0..f.params.count {
-      let type = c.s.param_of(f, at).type
-      is_open = is_open or Opens.is_open(&c.s.desk, type)
-      takes_block = takes_block or c.s.row(type).is.form == .behaviour
+  let state = c.s.child(node, .State)
+  let fact = if state == Core.nowhere then Core.nowhere else c.s.child(state, .Fact)
+  var told = false
+  for i in 0..c.s.m.functions.count {
+    let f = c.s.m.functions.get(i) else { break }
+    if f.marks & .imported != .none or f.node == Core.nowhere { continue }
+    let body = stack(Core.Body)
+    if not Core.show(&c.s.m.core, f.code, &body) {
+      c.s.stop(f.node, "cannot read a function body")
+      return
     }
-    // A raw module that keeps nothing hands what is open to the raw modules that call it, and no block.
-    let is_right = if is_cut_off then not is_open and not takes_block else is_open or not takes_block
-    if is_right { continue }
-    let why: [u8] = if c.s.m.is_raw and not is_open then "this module is `raw`"
-        else if separate then "this module implements an interface"
-        else "this module or a dependency prevents inlining"
-    c.s.tell_at(
-      .T040,
-      c.s.tree.name_token(node) else c.s.tree.node(node).first,
-      "Callers of `{a}` need its body but {b}\nhelp: Export it from a module that allows inlining.",
-      c.s.text(f.name),
-      why,
-    )
-    return
+    let end = c.s.tree.node(f.node).next
+    let stays = f.marks & .unsafe_call != .none
+        or any(for at in f.node..max(f.node, end) { c.s.kind(at) == .Unsafe })
+        or any(for step in body.steps { step.op == .cell })
+    if stays {
+      if let one = &c.s.m.functions.used()[i] { one.marks = one.marks | .stays }
+    }
+    if fact == Core.nowhere or told { continue }
+    let reads = f.marks & .reads_state != .none or any(for step in body.steps { step.op == .state })
+    if not reads or not shared_state(&body) { continue }
+    c.s.tell(.T047, fact, "Another thread can write this state\nhelp: Check the condition at the read.", "", "")
+    told = true
   }
 }
 
-// Whether a function of another module that stands here is one of a module whose bodies this one cannot have: those of
-// a raw module are for raw ones.
-positional fn calls_one_that_stays(c: &Writing.Writer) -> bool {
-  for f in c.s.m.functions.used() {
-    if f.home == c.s.m.name or f.home == 0 { continue }
-    let at = c.s.module_named(f.home)
-    if at == nowhere { continue }
-    let other = &c.s.home_of(at)[0] else { continue }
-    if other.stays or (other.is_raw and not c.s.m.is_raw) { return true }
+// A reference to state can be passed on through a local view. Only a known separate root excludes it.
+positional fn shared_state(body: &Core.Body) -> bool {
+  for step in body.steps {
+    if step.op != .exchange and step.op != .read_acquire and step.op != .write_release and step.op != .address {
+      continue
+    }
+    if step.op == .address and step.number != 0 { continue }
+    let op = body.maker(body.base(body.read(step, 0))).op
+    if op != .stack and op != .stack_many and op != .table and op != .text and op != .cell { return true }
   }
   return false
 }

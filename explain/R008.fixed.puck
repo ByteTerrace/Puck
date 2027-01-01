@@ -1,5 +1,5 @@
-raw module Big
+module Big
 export fn f() -> u64 {
-  let b = stack(4096)
-  return u64(b)
+  let b = unsafe { stack(4096) }
+  return unsafe { u64(b) }
 }

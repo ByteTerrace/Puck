@@ -1,10 +1,10 @@
-/// These byte operations take unchecked pointers in `raw` code: the caller answers for every byte that a count reaches,
-/// and for the memory being there. Prefer [Views] or [Texts] when lengths are available. Counts are in bytes. Each
-/// takes time by its count and nothing waits. A loop that exceeds 2^32 - 1 turns ([Views.most]) faults, with what came
-/// before it already written: [copy] goes by 16 bytes and takes up to 64 GiB, [fill] goes by 32 and takes up to 128
-/// GiB, [equals] goes by the longest view and takes any count, and [c_string_length] goes by one and takes less than 4
-/// GiB.
-raw module Bytes
+/// These byte operations take pointers in `unsafe fn` declarations: the caller answers for every byte that a count
+/// reaches, and for the memory being there. Prefer [Views] or [Texts] when lengths are available. Counts are in bytes.
+/// Each takes time by its count and nothing waits. A loop that exceeds 2^32 - 1 turns ([Views.most]) faults, with what
+/// came before it already written: [copy] goes by 16 bytes and takes up to 64 GiB, [fill] goes by 32 and takes up to
+/// 128 GiB, [equals] goes by the longest view and takes any count, and [c_string_length] goes by one and takes less
+/// than 4 GiB.
+module Bytes
 import Views
 
 const most: u32 = greatest(u32)
@@ -29,7 +29,7 @@ const tried_bytes: u32 = before + longest_tried + most_down
 
 /// Copies [count] bytes from [from] to [to]. The two may overlap if [to] starts at or below [from]. If [to] starts
 /// further up within the bytes that are read, what it holds afterwards is not said.
-export fn copy(to: ptr, from: ptr, count: u64) {
+export unsafe fn copy(to: ptr, from: ptr, count: u64) {
   // Read the tail first because an earlier store can overwrite part of it.
   if count >= wide {
     let end = count - wide
@@ -54,21 +54,21 @@ export fn copy(to: ptr, from: ptr, count: u64) {
 }
 
 property(n: u32 in 0..=longest_tried) {
-  let some = stack(tried_bytes)
+  let some = unsafe { stack(tried_bytes) }
   // Each distance comes twice. The second time `flip` turns every bit, so that each is copied as 0 and as 1.
   for twice in 0..=2 * most_down + 1 {
     let down = twice / 2
     let flip = if twice % 2 == 0 then 0 else 255
-    for i in 0..tried_bytes { store(u8, some + i, u8(i) ^ flip) }
-    copy(to = some + before, from = some + before + down, count = n)
+    for i in 0..tried_bytes { unsafe { store(u8, some + i, u8(i) ^ flip) } }
+    unsafe { copy(to = some + before, from = some + before + down, count = n) }
     for i in 0..tried_bytes {
-      load(u8, some + i) == (u8(if i >= before and i < before + n then i + down else i) ^ flip)
+      unsafe { load(u8, some + i) == (u8(if i >= before and i < before + n then i + down else i) ^ flip) }
     }
   }
 }
 
 /// Writes [value] to each of the [count] bytes starting at [to].
-export fn fill(to: ptr, value: u8, count: u64) {
+export unsafe fn fill(to: ptr, value: u8, count: u64) {
   let eight = value * ones
   if count >= widest {
     let all: u64x4 = u64x4(eight)
@@ -87,13 +87,13 @@ export fn fill(to: ptr, value: u8, count: u64) {
 }
 
 property(n: u32 in 0..=longest_tried) {
-  let some = stack(longest_tried + 2)
-  fill(to = some + 1, value = 7, count = n)
-  for i in 0..longest_tried + 2 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
+  let some = unsafe { stack(longest_tried + 2) }
+  unsafe { fill(to = some + 1, value = 7, count = n) }
+  for i in 0..longest_tried + 2 { unsafe { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) } }
 }
 
 /// Returns `true` if the [count] bytes at [a] match those at [b].
-export fn equals(a: ptr, b: ptr, count: u64) -> bool {
+export unsafe fn equals(a: ptr, b: ptr, count: u64) -> bool {
   // The first word ahead of all else, and up to two words as two loads from each, which may lie over each other. So a
   // short row, and one that differs at its start, is done without the way through views.
   if count >= word {
@@ -106,7 +106,7 @@ export fn equals(a: ptr, b: ptr, count: u64) -> bool {
 }
 
 // As much at once as a view holds, compared as two views are.
-fn long_equals(a: ptr, b: ptr, count: u64) -> bool {
+unsafe fn long_equals(a: ptr, b: ptr, count: u64) -> bool {
   var at: u64 = 0
   while at < count bound most {
     let n = min(count - at, u64(Views.most))
@@ -119,56 +119,56 @@ fn long_equals(a: ptr, b: ptr, count: u64) -> bool {
 }
 
 property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
-  let a = stack(longest_tried)
-  let b = stack(longest_tried)
-  equals(a = a, b = b, count = n)
+  let a = unsafe { stack(longest_tried) }
+  let b = unsafe { stack(longest_tried) }
+  unsafe { equals(a = a, b = b, count = n) }
   for i in 0..longest_tried {
-    store(u8, b + i, 1 << bit)
-    equals(a = a, b = b, count = n) == (i >= n)
-    store(u8, b + i, 0)
+    unsafe { store(u8, b + i, 1 << bit) }
+    unsafe { equals(a = a, b = b, count = n) == (i >= n) }
+    unsafe { store(u8, b + i, 0) }
   }
 }
 
 // Against one byte after the other, of every short length, with the two sides at places of their own in a word, and one
 // byte that differs at each place up to one behind the end.
 property(n: u32 in 0..=70, from: u32 in 0..=8, other: u32 in 0..=8) {
-  let a = stack(80)
-  let b = stack(80)
+  let a = unsafe { stack(80) }
+  let b = unsafe { stack(80) }
   for i in 0..80 {
-    store(u8, a + i, u8(i))
-    store(u8, b + i, 0)
+    unsafe { store(u8, a + i, u8(i)) }
+    unsafe { store(u8, b + i, 0) }
   }
-  for i in 0..n { store(u8, b + other + i, u8(from + i)) }
+  for i in 0..n { unsafe { store(u8, b + other + i, u8(from + i)) } }
   for wrong in 0..=n {
-    store(u8, b + other + wrong, u8(from + wrong) ^ 1)
+    unsafe { store(u8, b + other + wrong, u8(from + wrong) ^ 1) }
     var same = true
-    for i in 0..n { if load(u8, a + from + i) != load(u8, b + other + i) { same = false } }
-    equals(a = a + from, b = b + other, count = n) == same
+    for i in 0..n { if unsafe { load(u8, a + from + i) != load(u8, b + other + i) } { same = false } }
+    unsafe { equals(a = a + from, b = b + other, count = n) == same }
     same == (wrong == n)
-    store(u8, b + other + wrong, u8(from + wrong))
+    unsafe { store(u8, b + other + wrong, u8(from + wrong)) }
   }
 }
 
 /// Returns the byte offset of the first NUL in [text], or [limit] if none occurs in the first [limit] bytes. It goes
 /// byte by byte, as it may read nothing behind the NUL.
-export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
+export unsafe fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
   for i in 0..limit bound most { if load(u8, text + i) == '\0' { return i } }
   return limit
 }
 
 property(n: u32 in 0..=longest_tried) {
-  let text = stack(longest_tried + 1)
-  for i in 0..longest_tried { store(u8, text + i, 255 - i) }
-  for limit in 0..=longest_tried { c_string_length(text = text, limit = limit) == limit }
-  store(u8, text + n, 0)
-  for limit in 0..=longest_tried + 1 { c_string_length(text = text, limit = limit) == min(limit, n) }
+  let text = unsafe { stack(longest_tried + 1) }
+  for i in 0..longest_tried { unsafe { store(u8, text + i, 255 - i) } }
+  for limit in 0..=longest_tried { unsafe { c_string_length(text = text, limit = limit) == limit } }
+  unsafe { store(u8, text + n, 0) }
+  for limit in 0..=longest_tried + 1 { unsafe { c_string_length(text = text, limit = limit) == min(limit, n) } }
 }
 
 /// Borrows a view of the text at [p] up to its first NUL, which is no part of it. Returns `none` for `null`, and for a
 /// text of more than 65,536 bytes, so that no view holds a part of a text. An empty text is an empty view. It reads
 /// byte by byte as far as the NUL, and 65,537 bytes at most, and nothing waits. The view shows the memory at [p] and
 /// lives no longer than that. For a longer text, ask [c_string_length] with a limit of your own.
-export fn borrow_c_string(p: ptr) -> [u8]? {
+export unsafe fn borrow_c_string(p: ptr) -> [u8]? {
   if p == null { return none }
   // One byte more than is taken, as the NUL of the longest text stands behind it.
   let n = c_string_length(text = p, limit = longest_c_string + 1)
@@ -177,20 +177,20 @@ export fn borrow_c_string(p: ptr) -> [u8]? {
 }
 
 example {
-  (borrow_c_string(p = "store") else "") == "store"
-  let empty = borrow_c_string(p = "") else { fault("an empty text is a text") }
+  unsafe { (borrow_c_string(p = "store") else "") == "store" }
+  let empty = unsafe { borrow_c_string(p = "") } else { fault("an empty text is a text") }
   length(empty) == 0
-  let _ = borrow_c_string(p = null) else { return }
+  let _ = unsafe { borrow_c_string(p = null) } else { return }
   fault("`null` is no text")
 }
 
 // The longest text comes whole, and one byte more is refused, not cut.
 example {
-  let long = stack(longest_c_string + 2)
-  fill(to = long, value = 'a', count = longest_c_string)
-  let whole = borrow_c_string(p = long) else { fault("the longest text is refused") }
+  let long = unsafe { stack(longest_c_string + 2) }
+  unsafe { fill(to = long, value = 'a', count = longest_c_string) }
+  let whole = unsafe { borrow_c_string(p = long) } else { fault("the longest text is refused") }
   length(whole) == longest_c_string
-  store(u8, long + longest_c_string, 'a')
-  let _ = borrow_c_string(p = long) else { return }
+  unsafe { store(u8, long + longest_c_string, 'a') }
+  let _ = unsafe { borrow_c_string(p = long) } else { return }
   fault("a text that is too long came cut")
 }

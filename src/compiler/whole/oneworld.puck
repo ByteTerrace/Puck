@@ -2,7 +2,7 @@
 /// after each tick whatever its code was made for, a save that another code goes on from, a world that is what it was
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Worldmaking.Through]).
-raw module OneWorld
+module OneWorld
 import Apart
 import Arenas
 import Blueprints
@@ -67,7 +67,7 @@ export enum Reach: u8 { these = 0 all = 1 }
 export struct Asked { reach: Reach = .these names: [Shell.Path] = [] }
 
 /// Returns whether the world [name] is among those of [asked].
-export positional fn is_asked(asked: Asked, name: [u8]) -> bool {
+positional fn is_asked(asked: Asked, name: [u8]) -> bool {
   return asked.reach == .all or any(for one in asked.names { one.text == name })
 }
 
@@ -82,6 +82,61 @@ example {
 /// differs, and returns whether nothing is. [holds] needs what this makes.
 export positional fn has_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], asked: Asked) -> bool {
   return same_plans(&m, &wrong, home, m.room.joined([home, "/out/one"]), asked)
+}
+
+/// Puts behind [to] the folders below `out/one` of the checkout at [home] that [has_plans] and [holds] take files away
+/// in for [asked]. Whoever adds such a folder adds it here, so that `puckc states` can look at it before it begins.
+export positional fn taken_from(m: &Shell.Shell, home: [u8], asked: Asked, to: &Lists.List(Shell.Path)) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list_all(m.room.joined([home, "/worlds"]), replay_end, &files) { return false }
+  let parts = stack(Lists.List(Shell.Path))
+  let _ = parts_of(&m, home, asked, files.used(), &parts, stack(Lists.List(u8)))
+  folders_of(&m, home, parts.used(), &to)
+  return true
+}
+
+// [taken_from] for the [parts] that are tried.
+positional fn folders_of(m: &Shell.Shell, home: [u8], parts: [Shell.Path], to: &Lists.List(Shell.Path)) {
+  let out = m.room.joined([home, "/out/one"])
+  for system in systems { m.room.push(&to, Shell.Path(text = m.room.joined([out, "/", system.word, "/w"]))) }
+  for one in parts {
+    let part = one.text
+    if part == table_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/afloat/made"])))
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/soundings"])))
+    } else if part == edits_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/edits/plans/w"])))
+    } else if part == wakes_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/asleep/run"])))
+    } else if part == undone_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/undone/run"])))
+    } else if Texts.ends_with(text = part, end = replay_end) {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/", part_name(&m, home, part)])))
+    } else if Texts.starts_with(text = part, front = worlds_below) {
+      let world = m.room.joined([out, "/", Paths.name_of(part)])
+      for k in 0..length(forms) {
+        let own = if k == 0 then "own" else forms[k].word
+        m.room.push(&to, Shell.Path(text = m.room.joined([world, "/", own, "/run"])))
+      }
+    }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let parts: [Shell.Path] = [
+    Shell.Path(text = "worlds/harbor"),
+    Shell.Path(text = "h/worlds/marks/night.replay"),
+    Shell.Path(text = undone_part)
+  ]
+  let to = stack(Lists.List(Shell.Path))
+  folders_of(&m, "h", parts, &to)
+  to.count == length(systems) + length(forms) + 2
+  (to.used()[length(systems)] else Shell.Path()).text == "h/out/one/harbor/own/run"
+  (to.used()[to.count - 2] else Shell.Path()).text == "h/out/one/tapes/marks/night.replay"
 }
 
 // The parts of what [holds] tries, of which none needs another. Each of the worlds that are [played] is one as
@@ -585,10 +640,10 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 
 // ---- What of a source counts
 
-// A world with something of each that a name can stand for, two modules that have the same functions, and a raw one
+// A world with something of each that a name can stand for, two modules that have the same functions, and one
 // that only a constant runs.
 const walk = """
-raw module Cast
+module Cast
 export fn reach() -> u32 { return 40 }
 module Walk
 import Cast
@@ -735,7 +790,7 @@ const edits: [Edit] = [
   ),
   Edit(what = "a number one greater", leaves = .nothing, was = "+ 16", now = "+ 17"),
   Edit(
-    what = "a number of a raw module that only a constant runs",
+    what = "a number of a module that only a constant runs",
     leaves = .nothing,
     was = "return 40",
     now = "return 41",

@@ -1,0 +1,10 @@
+module Desk
+struct Visit { at: u32 = 0 }
+state { last: Visit }
+fn mark(visit: &Visit) { visit.at = 1 }
+tick { mark(visit = &last) }
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.last.at == 1
+}

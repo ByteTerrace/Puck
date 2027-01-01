@@ -23,6 +23,7 @@ import Edges
 import Enrolling
 import Exhausting
 import Framing
+import Observing
 import Reaching
 import Reseeding
 import Arenas
@@ -78,7 +79,7 @@ export const no_input: u32 = greatest(u32)
 /// [Kept.what] of a block that failed for no input: too few were made,
 export const too_few: u32 = 1
 /// or too few met a condition of an `identity`.
-export const rarely_met: u32 = 2
+const rarely_met: u32 = 2
 
 /// A block of a program. The one at `N` of [blocks] has the function `'asks.N`.
 export struct Block { version: Workers.Version = Workers.Version() test: Modules.Test = Modules.Test() }
@@ -159,6 +160,7 @@ export positional fn put(
 ) -> bool {
   let all = stack(Lists.List(Block))
   blocks(&room, &p, &v, &all)
+  if all.count != 0 { put_reporter(&room, &text) }
   for k in 0..all.count {
     let one = all.get(k) else { break }
     let name: [u8] = room.joined(["'asks.", room.decimal(k)])
@@ -248,6 +250,20 @@ export positional fn told_narrowed(
 ) {
   spell(&room, &p, one, &n.now, &to)
   room.push_all(&to, unfinished_shrinking(&room, n.tries))
+}
+
+/// Puts behind [to] what the comparison of the block [one] saw that did not hold, as its [report] has it, or nothing
+/// ([Observing]).
+export positional fn observed(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  one: Block,
+  report: [u8],
+  to: &Lists.List(u8),
+) {
+  let t = &Sourcing.table(&p)[0] else { return }
+  let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return }
+  Observing.put(&room, &t, &m, one.version.function, report, &to)
 }
 
 // What stands behind an input that was made smaller by [tries] trials, where these were all that are tried.
@@ -921,8 +937,23 @@ positional fn put_picked(
   return name
 }
 
+// The function that copies a report. All blocks share it.
+const reporter: [u8] = "'asks'report"
+
+positional fn put_reporter(room: &Supplies.Supply, text: &Lists.List(u8)) {
+  let words = room.decimal(Domains.report_bytes / 8)
+  say(&room, &text, ["\nfn @", reporter, " (%from: ptr, %to: ptr) -> () effect node {\n"])
+  say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %count = const u64 ", words, "\n"])
+  say(&room, &text, ["  %copied = loop bound ", words, " carry(%k: u64 = %zero) -> (u64) {\n"])
+  say(&room, &text, ["    %here = index %from, %k, 8\n    %there = index %to, %k, 8\n"])
+  say(&room, &text, ["    %word = load u64, %here + 0\n    store %word, %there + 0\n"])
+  say(&room, &text, ["    %k2 = add %k, %one\n    %more = lt %k2, %count\n    next %k2 while %more\n  }\n"])
+  say(&room, &text, ["  return\n}\n"])
+}
+
 // Ends the function `'asks.N`: keeps %number and %what, and behind them the numbers that [counted] names, in the order
-// of [Kept], and returns whether %what is not 0.
+// of [Kept], and returns whether %what is not 0. Then the report in %frame goes to %start, where whoever ran the block
+// has it read ([observed]).
 positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8], counted: [[u8]]) {
   say(&room, &text, ["  %kept = address @", name, "'kept\n"])
   say(&room, &text, ["  store %number, %kept + 0\n  store %what, %kept + 4\n"])
@@ -931,6 +962,7 @@ positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [
     say(&room, &text, ["  store ", value, ", %kept + ", room.decimal(8 + 4 * k), "\n"])
   }
   say(&room, &text, ["  %wrong = ne %what, %none\n  %failure = const u32 1\n"])
+  say(&room, &text, ["  if %wrong {\n    call @", reporter, "(%frame, %start) -> ()\n    yield\n  }\n"])
   say(&room, &text, ["  %code = select %wrong, %failure, %none\n  return %code\n}\n"])
 }
 
@@ -1080,7 +1112,7 @@ positional fn never_met(m: &Modules.Module, function: u32) -> u32 {
   var all: u32 = 0
   for k in 0..wrap(u32(length(body.steps))) {
     let step = body.step(k)
-    let at = reported_at(&body, step) else { continue }
+    let at = Observing.reported_at(&body, step) else { continue }
     for nth in 0..most_conditions {
       if at != conditions_at + nth { continue }
       if (constant_of(&body, body.read(step, 1)) else .unknown) == .false_ { all = all | (1u32 << nth) }
@@ -1098,7 +1130,7 @@ positional fn condition_lines(m: &Modules.Module, function: u32, lines: &[u32]) 
   var line: u32 = 0
   for k in 0..wrap(u32(length(body.steps))) {
     let step = body.step(k)
-    let at = reported_at(&body, step) else { continue }
+    let at = Observing.reported_at(&body, step) else { continue }
     let value = body.value(body.read(step, 1))
     if at == 0 and value.is == .constant { line = wrap(u32((body.numbers[value.of] else Edges.End()).near())) }
     if at >= conditions_at and at < conditions_at + most_conditions {
@@ -1114,16 +1146,6 @@ positional fn has_condition(p: &Sourcing.Program, one: Block) -> bool {
   let lines = stack([u32; most_conditions])
   condition_lines(&m, one.version.function, lines)
   return any(for line in lines { line != 0 })
-}
-
-// How many bytes behind the beginning of the report the step [step] writes, if it writes there.
-positional fn reported_at(body: &Core.Body, step: Core.Step) -> u32? {
-  if step.op != .write { return none }
-  let place = body.maker(body.read(step, 0))
-  if place.op != .offset { return none }
-  let at = body.value(body.read(place, 1))
-  if at.is != .constant { return none }
-  return clamp((body.numbers[at.of] else Edges.End()).near())
 }
 
 // The conditions that every version of the block [test] of [m] leaves out, so that nobody ever tries them.

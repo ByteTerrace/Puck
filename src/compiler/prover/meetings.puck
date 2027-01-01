@@ -435,7 +435,7 @@ positional fn hands_on(k: &Proof.Knowledge, one: Proof.Open, step: u32, is_failu
 }
 
 // The most values of a construct that are looked at beside each other.
-export const most_paired: u32 = 4
+const most_paired: u32 = 4
 
 // Notes how the numbers are to each other that the step [step] hands on to the construct [one], by the values that this
 // gives: two that change together can stay beside each other where neither stays beside anything else.

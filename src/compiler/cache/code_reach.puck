@@ -57,7 +57,6 @@ const handing: [Handing] = [
   Handing(function = "Crews.try_run", parameter = "task"),
   Handing(function = "Faults.run", parameter = "target"),
   Handing(function = "Faults.run_trial", parameter = "target"),
-  Handing(function = "Faults.run_inside", parameter = "target"),
   Handing(function = "Faults.run_tick", parameter = "target")
 ]
 // Only this one of those outside the threads hands over what it got itself: a place in the image that was laid out, or

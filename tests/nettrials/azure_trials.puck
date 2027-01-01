@@ -1,5 +1,5 @@
 /// The ways into Azure against the stand-ins, and the services behind them.
-raw module AzureTrials
+module AzureTrials
 import AzureBlobs
 import AzureChains
 import BlobLinks
@@ -334,20 +334,20 @@ positional fn hosts(r: &TrialRuns.Run) {
 // ---- Users
 
 // Checks what there is to show, and prints nothing of it.
-fn show_code(prompt: ptr) -> u32 {
+unsafe fn show_code(prompt: ptr) -> u32 {
   let own = EntraDevice.prompt_at(prompt)
   return if own.address == "https://login.microsoft.com/device" and own.code == "MADEUP" and own.seconds == 900 then 1
       else 0
 }
 
-fn show_nothing(prompt: ptr) -> u32 { return 0 }
+unsafe fn show_nothing(prompt: ptr) -> u32 { return 0 }
 
 const by_code: [u8] = "urn:ietf:params:oauth:grant-type:device_code"
 
 positional fn users(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "users with a device code")
   let who = stack(Credentials.Credential)
-  let options = stack(Entra.Options(patience = 60, shows_code = u64(address(show_code))))
+  let options = unsafe { stack(Entra.Options(patience = 60, shows_code = u64(address(show_code)))) }
   let vault = stack(Credentials.Want(scope = vault_scope))
   let grant = stack(Admissions.Grant)
   let j = &TrialRuns.new_job(&r)[0] else { return }
@@ -413,7 +413,7 @@ positional fn users(r: &TrialRuns.Run) {
     gets_in(&r, &j, &other) and TrialRuns.count(&r, by_code) > polled,
   )
   TrialRuns.teach(&r, "user", "")
-  let hidden = stack(Entra.Options(shows_code = u64(address(show_nothing))))
+  let hidden = unsafe { stack(Entra.Options(shows_code = u64(address(show_nothing)))) }
   let is_shown = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &hidden)
       and gets_in(&r, &j, &who)
   TrialRuns.fails(&r, &j, "a program that does not show the code", is_shown, .signed_out, "did not show")
@@ -434,7 +434,7 @@ positional fn users(r: &TrialRuns.Run) {
 
 // A sign-in that the next start of the program goes on with, until the user signs out.
 positional fn kept_user(r: &TrialRuns.Run) {
-  let options = stack(Entra.Options(lasts = true, shows_code = u64(address(show_code))))
+  let options = unsafe { stack(Entra.Options(lasts = true, shows_code = u64(address(show_code)))) }
   let path = TrialRuns.side(&r)[0].base_of()[0].room.joined([r.folder, "/tokens.sealed"])
   let _ = Surroundings.remove_file(TrialRuns.side(&r)[0].room.joined([path, "\0"]))
   // A Linux without a keyring seals nothing. There the file is open, and only its user can read it.
@@ -620,11 +620,13 @@ positional fn chains(r: &TrialRuns.Run) {
   let is_told = Texts.find(text = told, part = "managed identity") != none
       and Texts.find(text = told, part = "device code") == none
   TrialRuns.hold(&r, "the reason names each and what it said", is_told, told)
-  let options = stack(AzureChains.Options(
-    device_client = EntraStand.public_client,
-    device_tenant = tenant,
-    entra = Entra.Options(shows_code = u64(address(show_code))),
-  ))
+  let options = unsafe {
+    stack(AzureChains.Options(
+      device_client = EntraStand.public_client,
+      device_tenant = tenant,
+      entra = Entra.Options(shows_code = u64(address(show_code))),
+    ))
+  }
   let is_shown = AzureChains.usual(&j, &who, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(
     &r,
@@ -1217,12 +1219,13 @@ positional fn vaults(r: &TrialRuns.Run) {
   let place = TrialRuns.origin(&r, .vault)
   make_app(&r, &j, &app)
   if not Entra.client_credentials(&j, &who, &app, &stack(Entra.Options)) { return }
+  let unasked = TrialRuns.count(&r, "vault asked")
   var is_set = true
   for name in stack(["first", "second", "third"]) {
     is_set = is_set and KeyVaults.put(&j, place, &who, name, Secrets.lying("a \"word\"\n"), "text/plain")
   }
   TrialRuns.works(&r, &j, "set, with the tenant and the scope of its challenge", is_set)
-  TrialRuns.hold(&r, "and asks for that once for all of them", TrialRuns.count(&r, "vault asked") == 1, "")
+  TrialRuns.hold(&r, "and asks for that once for all of them", TrialRuns.count(&r, "vault asked") == unasked + 1, "")
   let got = KeyVaults.get(&j, place, &who, "second", "")
   TrialRuns.works(&r, &j, "get", Secrets.disclosed(got) == "a \"word\"\n")
   let page = stack(KeyVaults.Page)

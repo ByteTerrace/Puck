@@ -119,8 +119,15 @@ on that size even for a seat without a connected device.
 
 ## 4. The GPU need and the driver's check
 
-For `P` bytes of present data, two frames in flight per program and two programs require
-`4 × roundUp(roundUp(P, 8) + P, 64)` bytes. This excludes slot headers
+Only the changing part of the [present fields](plan.md#6-present-fields) goes through
+the three CPU slots. Each slot holds two ticks so a reader can blend them while
+the writer publishes another slot. Fixed fields stay in the two state arenas above.
+
+On the card two programs can overlap during replacement. Each has two frames
+in flight so a writer can fill one while the card finishes the other. Each frame
+needs both ticks. For `P` changing bytes per tick and `K` fixed bytes rounded up
+to a word, charge `4 × roundUp(roundUp(P, 8) + P, 64) + K` bytes. At a switch
+add the predecessor's fixed bytes until its draws retire. This excludes slot headers
 and the swapchain. [Device limits](frame.md#4-the-frame-program) apply separately.
 
 ## 5. Node pools and admission

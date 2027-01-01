@@ -1,6 +1,6 @@
 /// Verifies a release channel head (`spec/release.md` §3): signer chain, monotonic sequence continuity from the
 /// installed manifest, and presence of all platform-required objects in the local store.
-raw module Heads
+module Heads
 import ChannelDownloads
 import FileAccess
 import Instants
@@ -18,7 +18,7 @@ const most_parents = 65536
 export const trial_channel = "test"
 
 fn root_key() -> [u8] where length(result) == P384.key_bytes {
-  return view_from_pointer([u8], Root.point(), P384.key_bytes)
+  return unsafe { view_from_pointer([u8], Root.point(), P384.key_bytes) }
 }
 
 /// Writes the federation identifier (SHA-256 of the embedded root public key) to [to].

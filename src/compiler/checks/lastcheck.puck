@@ -23,7 +23,7 @@ import Supplies
 /// other place of the stack is refused (`Why.far`). A state of the check has this many bytes for each block of the
 /// code, so it is no more than the frames of functions with secrets need.
 export const most_words: u32 = 4096
-export const words_above: u32 = 2 * most_slots
+const words_above: u32 = 2 * most_slots
 export const words_below: u32 = most_words - words_above
 /// The bytes of a word, and how many things a row of bits says.
 export const word_bytes: u32 = 8

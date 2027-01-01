@@ -1,8 +1,9 @@
 /// Runs the machine of `src/std/emulators/humblegamingdeck` against what others have published about the real one. No
 /// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
-raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
+module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
 import Console
 import DeckMachines
+import Decks
 import Environment
 import FileSystem
 import Json
@@ -16,9 +17,9 @@ import Texts
 import Time
 import WildCartridges
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 24) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(1) }
@@ -31,7 +32,7 @@ fn command(start: ptr) -> u32 {
     Console.write_error("decktrials lockstep <seed> <pictures> <cartridge>...\n")
     Console.write_error("decktrials speed <pictures> <cartridge>...\n")
     Console.write_error("decktrials speed-heard <pictures> <cartridge>...\n")
-    Console.write_error("decktrials hear <pictures> <cartridge>\n")
+    Console.write_error("decktrials hear <ticks> <cartridge>\n")
     Console.write_error("decktrials wild <first seed> <count> <pictures>\n")
     return p.end(2)
   }
@@ -509,19 +510,22 @@ positional fn speed(p: &Program.Program, words: [Environment.Argument], is_heard
   return true
 }
 
-// Writes the samples of so many pictures, 800 for each, behind each other.
+// The same clock and samples as the world that plays a cartridge.
+const rate: u32 = 60
+const heard: u32 = 48000 / rate
 positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
-  let pictures = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let ticks = Texts.parse_u64(text = words[0].text else "") else { return false }
   let image = read(&p, words[1].text else "") else { return false }
   let stand = stack(Stands.Stand)
   if stand.begin(image, 0) != none { return false }
   stand.tones.is_on = true
-  let samples = stack([i16; 800])
-  for i in 0..min(pictures, 100000) {
+  let samples = stack([i16; heard])
+  let clock = stack(Decks.Clock)
+  for i in 0..min(ticks, 100000) {
     stand.deck.press(0, if i % 120 < 8 then .start else .none)
-    stand.run(Stands.picture_ticks)
+    stand.run(Decks.ticks_for(&clock, rate))
     stand.tones.take(stand.deck.now, &samples)
-    Console.write(view_from_pointer([u8], address(samples), 1600))
+    unsafe { Console.write(view_from_pointer([u8], address(samples), heard * size(i16))) }
   }
   return true
 }

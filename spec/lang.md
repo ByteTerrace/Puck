@@ -21,11 +21,17 @@ no cycle (`N013`).
 Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
 expression that it can, such as `- x` below `let y = a`. There a line may not begin with `-` or `&` right in front of
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
-`//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
-Source and text are UTF-8. Escape direction marks.
+`//` ends at newline. Hex integers need `0x` and at least one hex digit, binary ones `0b` and at least one of `0` and `1`. The `x` and the
+`b` are lowercase. A `_` may stand among or behind the digits of a number, as in `1_000_000` and `0b1010_0000`.
+Source is UTF-8. Escape direction marks.
 
-- A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
+- A string gives a byte view `[u8]`, or a zero-terminated address where `unsafe` code expects `ptr`.
 - Single-line escapes: `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, and Unicode scalars such as `\u{1F41F}`.
+- In double quotes `\x` takes exactly two hexadecimal digits of either case and writes one byte.
+  `"\xC2\x81"` and `"\u{81}"` give the same UTF-8. A byte above `0x7F` can also leave the view
+  ill-formed. `"\x81ok"` holds three bytes, which a `for` visits as in any other `[u8]`.
+  `Utf8.valid(bytes = "\x81ok")` is false. A walk with `Utf8.decode` gets `valid = false` and
+  length 1 at the first byte. Single quotes do not take `\x` (`L004`).
 - A line ending in `"""` opens literal text. The closing `"""` starts a line after zero or more spaces; strip that many spaces from intervening lines and join with LF. Empty lines may stand bare.
 - A single-quoted character is a bare integer (`'0'` is 48). Allow one printable ASCII character or `\n`, `\r`, `\t`, `\0`, `\'`, `\\`, `\u{0}`–`\u{7F}`. Multi-byte UTF-8 characters are refused. Convert to specify a width: `u8('0')`.
 
@@ -186,7 +192,7 @@ An integer result's upper bound may be a parameter of the same type (`-> T in 0.
 - The checker proves that writes, arguments and returns lie within a declared range after [rounding](arithmetic.md#1-notation) (`R015`), and that an integer lies within its type (`R001`), unless code handles [failure](#failure).
 - A `fixed64` without a declared range stops at the ends of its type in every place, and nothing is said. So does a `unit64` where its type is written: at a typed name, a write such as `+=`, an argument, a member and a return.
 - A `let` or `var` without a type [is refused](../cases/refused/R001-unit64-names.puck) (`R001`) where it takes a formula of `unit64` that may pass an end of the type, a vector and [a lane of one](../cases/refused/R001-unit64-lanes.puck) as a number: `a * (w * 3)` goes on with the whole, and a name would not. `let s: unit64 = w * 3` and `let s = sat(w * 3)` mean the end, `clamp` a nearer one, and `let s = fixed64(w) * 3` [the whole number](../cases/unit64-names.puck). The same holds for what a `min`, a `max` or a `first` over a loop takes.
-- Read-only views accept narrower element ranges; writable views and references require identical ranges. Atomics, `load`, and `store` use unrestricted words. Raw/foreign code must preserve declared ranges.
+- Read-only views accept narrower element ranges; writable views and references require identical ranges. Atomics, `load`, and `store` use unrestricted words. `unsafe` and foreign code must preserve declared ranges.
 - See [fixed point](arithmetic.md#2-fixed-point) for roots and divisors and
   [integers](arithmetic.md#3-integers) for shifts and overflow.
 
@@ -260,7 +266,7 @@ For nonnegative `n`, comparing `n % k` with constant divisor `k` can narrow
 **Writes.** A write invalidates facts about its target. A repeated read of
 `v[y * 16 + x]` denotes the same value until a conflicting store, writable
 call or index change. Disjoint indices and distinct members keep their facts.
-Raw modules cannot assume this because other threads can write.
+A read from a shared place can give a different value each time. An unknown alias of a shared place also counts as shared.
 
 **Loops.** In `for i in a..b`, the counter spans `low(a)..high(b)`.
 Entry clears facts about assigned names except accumulators such as
@@ -421,7 +427,7 @@ and `&State` functions and after `&State` calls. Prove them before passing
 Exact integer updates shift known sums. `sat`, `wrap`, fixed-point writes
 and loops writing a referenced field drop the fact. Both branches must
 preserve it. Scripts update these fields through `&State` functions.
-Raw modules forbid state facts (`T047`).
+A state that other threads can write cannot declare a fact (`T047`).
 
 ### Functions that call themselves
 
@@ -613,9 +619,7 @@ number of lanes that the `where` allows, [also one that no call has](../cases/la
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
-Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions,
-also where only a type around `T` is a parameter, as in `&List(T)` (`T040`). A `raw` module
-exports [one that leaves something open](#a-type-left-open) to other raw modules.
+A caller can specialize an exported generic even when its [body stays in its own image](plan.md#1-products-and-their-keys).
 
 ### Behaviour handed to a function
 
@@ -645,8 +649,8 @@ Read structs with arrays in place and pass indices for views.
 
 Each final path supplies a value. Blocks exclude `return`, `break` and
 `continue` (`T044`). Callbacks cannot be stored or returned (`T045`).
-Calls specialize even in shaders and across modules whose
-[bodies travel](plan.md#1-products-and-their-keys). Raw exports exclude callbacks.
+Calls specialize even in shaders and across modules. A caller can use a specialization by a plain call when the
+[body stays in its image](plan.md#1-products-and-their-keys).
 
 #### A block that a call can leave out
 
@@ -769,7 +773,7 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   layers. Two values of the same size can have different patterns for `none`.
 - Generic structs and enums work as ordinary state, save and export types, as in
   `orders: Queues.Queue(Order, 8)` from [Queues](../src/std/collections/queues.puck).
-- Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
+- A call fixes the open types. A memory contract applies to every specialization.
 
 On a struct or an enum the list of parameters follows the closing brace. Each parameter must occur in a member or
 payload (`T040`). The type of a payload can say what fills a parameter. A variant with no payload needs the type
@@ -1138,6 +1142,11 @@ taken once, where the loop begins, with its address and its length: what the bod
 [into the place](../cases/views-that-a-loop-replaces.puck) where the view was changes nothing for the turns that follow.
 Use an index to write, obtain the position or visit structs with arrays (`T048`).
 
+A list written in the loop, as in `for n in [3, 5, 8]`, is evaluated once before the first turn.
+The loop variable can give the elements their type, as in `for n: u8 in []`. Otherwise, as in
+`stack([3, 5, 8])`, the first element with a type supplies it. Bare whole numbers default to
+`u32`, or `i32` with a leading minus on any element. An empty list needs a type (`T011`).
+
 Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
 A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
@@ -1274,6 +1283,8 @@ const largest: u32 = {
   list. One without names is refused (`T033`). `puckc check --fix` names what stands there in the order of the numbers.
   A value of the enum reads the table, `prices[item]`, and always finds an element. No number does (`T001`). The enum
   holds no payloads, and its numbers go from 0 on without a gap.
+- A struct or state field `of: [u32; Color]` has one element for each variant under the same rules.
+  A `Color` reads or writes it directly, as in `wrap(t.of[c] += 1)`. The elements lie in variant order.
 - A table of numbers or payload-free enums can be shown as a view. [One of structs](../cases/refused/T011-table-of-structs.puck)
   cannot (`T011`): the numbers of each member lie together, so that a read takes only the member that it names, and
   no element lies anywhere as a whole. Go over it with `for`, read `rails[i]`, or hand a function a block that does.
@@ -1293,11 +1304,10 @@ A floating-point overload immediately follows its fixed-point function with iden
 
 ### What makes a constant
 
-A constant can call functions of its module and of others, also of a `raw` one, and hand them tables as
+A constant can call functions of its module and of others, and hand them tables as
 views or blocks. The limit is 4,194,304 steps per call. All of it runs in the compiler, and only the value
 stays: none of these functions is in the image of a module for it. So a world keeps, as a constant, the
-[table of a pattern](../src/std/text/patterntables.puck) that [Patterns](../src/std/text/patterns.puck), which runs
-`raw` modules, made of its text, and matches by it in a tick.
+[table of a pattern](../src/std/text/patterntables.puck) that [Patterns](../src/std/text/patterns.puck) made of its text, and matches by it in a tick.
 
 The value is the same on every machine that compiles it. A run ends without one (`A004`) at
 [what would differ](../cases/refused/A004-not-everywhere.puck): `time_stamp()`, `core_cycles()`, a step that gives a
@@ -1342,15 +1352,51 @@ with `k in 0..4` share a Philox block, as do four aligned sequential draws. In e
 
 ## 5. Node and host code
 
-`ptr` expressions require a `raw module` (including implicit conversions from refs or `Host`, address math, derefs, `address`, `cell`, `view_from_pointer`, `foreign`, and `platform`).
-A node entry must list in `takes` each `raw` module whose code it runs, by any chain of calls, and each platform implementation. A world runs no code of a `raw` module (`W013`). What counts is what the image runs, not what a module imports: what only [makes a constant](#what-makes-a-constant) counts for neither.
+An `unsafe fn` asks the caller to keep a memory contract. A function taking or returning a bare
+`ptr` has such a contract. An ordinary function can use `unsafe { ... }` around an expression or
+statements where it can guarantee the contract itself. A caller of that function needs no permission.
+A nested scope grants nothing to the surrounding call or to the next statement. Checks on types,
+ranges and effects still apply. A missing scope is `E012`. Review the contract before applying a fix.
+
+```puck
+unsafe fn read(p: ptr) -> u32 { return load(u32, p) }
+
+fn first_word(words: [u32]) -> u32? {
+  if length(words) == 0 { return none }
+  return unsafe { read(p = address(words)) }
+}
+```
+
+Use a memory scope for pointers, `null`, taking addresses, `view_from_pointer`, foreign calls,
+cells, atomics, ordered accesses, `keep_stores` and making or changing a `Memory.Source`.
+Write declarations as `unsafe { cell context }` or enclose a foreign declaration the same way.
+The writer answers for the validity, lifetime, alignment, aliasing and secrecy of the memory
+accessed there. The ordinary rules apply again outside.
+
+A world reaches no function of effect `node` (`W013`). A node entry lists in `takes` each other
+module whose `node` functions it reaches. This includes calls through other functions. The check
+starts at image entries and follows the specialized code. What only [makes a constant](#what-makes-a-constant)
+leaves no call. The effect comes from operations such as foreign calls, converting an address to
+or from a number, cells, atomic accesses and clocks. A memory scope by itself has no effect.
+Clocks require no memory contract.
+
+An ordinary view requires that no other thread write the bytes during use. A cell, an atomic
+operation, memory reached from an external pointer or exposed to foreign code can have other
+writers. Repeated reads there need not agree. A state shared in this way cannot promise a state fact.
 
 ### Memory and processors
 
+- `view_as([u8], words)` views whole unrestricted integers as bytes without copying. To go back,
+  `view_as([u32], bytes)` requires proof that the address is aligned and the byte count covers
+  whole elements. Keep the original extent for that proof. A read-only view stays read-only.
+- `function_entry(f)` gives an opaque callable entry. Pass it to a callback parameter or to the
+  system. It gives no number to inspect or store. An ordinary callback type cannot hide an unsafe
+  contract. See [the examples](../cases/unsafe-scopes.puck).
+
 - `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer ([1 MiB max each](#access); entire x86-64 frame must fit signed 32-bit bytes).
-- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
+- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `unsafe { cell context }` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, `atomic_and(u64, p, x)`, `atomic_or(u64, p, x)`, `atomic_xor(u64, p, x)` and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` change a `u32` or a `u64` in one step for all threads and give what was there. See [PIR atomics](pir.md#34-words-that-threads-share).
-- `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). **Plain loads and stores have no order for another thread**, on any processor: two stores can be seen in either order, and two loads can be done in either order. An aligned word of up to 8 bytes is read and written as one, and that is all. Order comes from these two and from the atomic steps alone. A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: to write one word and then look at another that a second thread writes, take an atomic step and then `load_acquire`, on both sides. A plain load can come too early even behind an atomic step. Both are `raw` only and make the function `node`.
+- `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). **Plain loads and stores have no order for another thread**, on any processor: two stores can be seen in either order, and two loads can be done in either order. An aligned word of up to 8 bytes is read and written as one, and that is all. Order comes from these two and from the atomic steps alone. A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: to write one word and then look at another that a second thread writes, take an atomic step and then `load_acquire`, on both sides. A plain load can come too early even behind an atomic step. Both require `unsafe` and make the function `node`.
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
@@ -1391,7 +1437,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). What is read is what was there before the first write, also where two views of one array overlap. Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
 - `own = State()` (or `state = State(...)` in `tick`/`begin`/scripts) resets the whole state without re-running `begin`; scripts stop (a self-resetting script stops at its next `wait`) and populations empty.
-- Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.
+- Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`).
 - Across modules use `&Seat` for exported structs and `ptr` for private ones (including `&State`). See [worlds](#8-worlds) and [lifetimes](#proofs-and-lifetimes).
 
 ### Ids
@@ -1558,7 +1604,9 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
   A module does not know its rate, so seconds are checked at 50,400 ticks each: they go up to 85,217, less than
   a day (`R015`). Ticks go up to 4,294,967,295.
-  `wait until c` starts testing next tick.
+  `wait until c` starts testing next tick and tests once each tick until `c` holds.
+  If a block in a `wait until` or `until` condition writes a script variable, the next test sees the new value,
+  even when the condition was false.
 - `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if the turn of `knock` is over). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
 - `knock.running` works anywhere; `knock.ticks_left` works outside functions. Passes read `shown(knock.running)` and `shown(knock.ticks_left)`.
@@ -1626,6 +1674,8 @@ It counts against the [stack that a world has](budget.md) (`BUD07`). Only the mo
 Worlds mutate only their own state. `export` exposes an instance's state field or function; `port` binds it to another world's input.
 
 - **Read:** `export level = Tide.level` (requires `export state`) binds `input sea: fixed64?` (or `[fixed64; 4]?` read-only view, counting in reader `cpu` budget; no arrays inside exported structs). Yields `none` until the exporter completes a tick, or while it is [stopped](plan.md#a-tick-that-fails).
+  A path through structs exports only the last field. For example, `export text = Book.maker.text`
+  can supply `input text: [u8; 8]?` even though the surrounding struct holds an array.
 - **Ask:** `export cast = Tide.cast` exposes a fn taking `&State` and `asker in 0..160` (assigned per asking slot; plain `u32` for local callers).
 
 ```puck
@@ -1742,7 +1792,7 @@ with its backing integer. It supports `| & ^ ~` within the type.
   use module storage. Only `[]` can stand for a writable view. Shaders
   reject lists (`T011`).
 
-Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors and flag sets. Read an enum as its number, as in `Exit(load(u32, v))`.
+Inside `unsafe`, `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors and flag sets. Read an enum as its number, as in `Exit(load(u32, v))`.
 
 ### Memory from a source
 
@@ -1779,8 +1829,7 @@ Failure leaves `old` intact. A source that [gives its memory back](#functions-th
 ends every view of it.
 
 Only node code, and [what makes a constant](#what-makes-a-constant), can use `alloc` and `resize` (`E002`). An arena can use local
-storage with `Arenas.over(of = &arena, memory = stack([u8; 1024]))`. Only raw modules
-fill in a [Memory.Source](../src/std/memory/memory.puck). Any module can copy one, and can make one of
+storage with `Arenas.over(of = &arena, memory = stack([u8; 1024]))`. Use `unsafe` to make or change a [Memory.Source](../src/std/memory/memory.puck). Any module can copy one, and can make one of
 zeros, which has no functions: `alloc` and `resize` of that are a fault and not `none`.
 
 ### Failure
@@ -1806,6 +1855,8 @@ Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in
 `f(x = v[i] else 0)`. Parenthesize it elsewhere.
+Where no place says a type and `a` is a view that can be written, `b` can be one that is only read, and the two are met
+in a view that is only read, as the ways of an `if` are.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
@@ -1981,8 +2032,7 @@ looks for, leaves a run what lay there, and the caller what a block put there
 that is copied onto itself, or elsewhere and back, stays the same view. An
 element `all[k]` is known to be put back only by the reference that changed
 it: `let one = &all[k]`, then `one.text = new` and `one.text = was`
-([`E019`](../cases/refused/E019-put-back-by-number.puck)). A raw module answers
-for its numbers itself. In a
+([`E019`](../cases/refused/E019-put-back-by-number.puck)). An `unsafe` call answers for the element numbers that it uses. In a
 loop a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
 finds in a struct counts as what the other functions of the module put there,
@@ -2048,13 +2098,13 @@ another function made it, if both lie in one struct
 ([`E019`](../cases/refused/E019-opened-elsewhere.puck)) or the caller hands over
 the supply itself. Nothing is refused behind a copy of a source that is not
 known. An element that is put back into its list counts as
-the one that was there before. In a raw module, a reset to a number that is not
+the one that was there before. Inside `unsafe`, a reset to a number that is not
 known to be a mark ends nothing.
 
-Foreign and interface functions, raw functions taking addresses and
+Foreign and interface functions, functions taking pointers and
 handed blocks count as keeping everything passed to them. A view keeps
 its element type across a call, including inside another view or array.
-Raw code that reinterprets storage through `address` must ensure it lives
+`unsafe` code that reinterprets storage through `address` must ensure it lives
 long enough.
 
 `if let b = &brick[i]` / `match &key[k].at` bind struct payloads in place; any possible write to the enclosing enum/optional type, passing writable storage containing it, or calling/forwarding a handed block expires the ref (`E014`).
@@ -2164,7 +2214,7 @@ each input with a view or an array twice: these end where pages end that nothing
 where nothing lies in front of them. An access one byte outside is a fault there, also where it changes no
 answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
 block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
-[Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
+[An unsafe block](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
 
 A `property` or `identity` whose parameters have numbers of a `secret` type says what its functions may not tell. For
 its first four inputs that can have other secrets the machine code for x86-64 runs twice more, one instruction at a

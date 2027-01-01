@@ -8,7 +8,7 @@
 /// names no implementer.
 ///
 ///     let paths = Rooting.files(&m, "src/compiler/whole/commanding.puck", folders, none) else { return 1 }
-raw module Rooting
+module Rooting
 import Checkouts
 import Files
 import Lists
@@ -62,7 +62,7 @@ export positional fn files(
     let path = m.whole(one.text)
     let found = stack(Lists.List(Shell.Path))
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".puck", &found) { return none }
+      if not m.list_kept(path, ".puck", &found) { return none }
     } else if Shell.is_file(path) {
       m.room.push(&found, Shell.Path(text = path))
     } else {
@@ -274,9 +274,9 @@ positional fn is_capital(text: [u8]) -> bool {
 positional fn follow(m: &Shell.Shell, s: &Search, nth: u32) {
   let path = (s.files.get(nth) else Shell.Path()).text
   let text = m.read(path) else { return }
-  let place = Files.read(source = text, asked = .tree, by = &m.system)
-  if place == null { return }
-  let file = &view_from_pointer(&[Files.File], place, 1)[0]
+  let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
+  if unsafe { place == null } { return }
+  let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
   let tree = &file.tree
   let names = stack(Lists.List([u8]))
   let count = u32(min(length(tree.tokens.kinds), greatest(u32) - 1))

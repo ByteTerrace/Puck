@@ -11,7 +11,7 @@
 /// Only who asks a price runs this. A build runs no `workload`. What is counted hangs on the sources, the build of the
 /// compiler and the seed alone: the cases are drawn by the name of the block, run in the interpreter, and no clock is
 /// read. The code is that of the baseline target for Windows, whatever asks, so that a price is the same everywhere.
-raw module Pricing
+module Pricing
 import Arenas
 import Assembling
 import Binaries
@@ -46,11 +46,11 @@ const some_turns: u64 = 10
 const first_bytes: u64 = 1 << 24
 
 /// The cases of a `workload`, the function that its last line calls by its name in the steps, and why there are none.
-export struct Drawn { function: [u8] = "" cases: Workloading.Cases why: [u8] = "" }
+struct Drawn { function: [u8] = "" cases: Workloading.Cases why: [u8] = "" }
 
 /// Draws up to [most] cases of the `workload` [test] of the unit [k] of [h], whose steps are made and which no pass has
 /// seen. The cases are the same for the same name, [most] and [seed].
-export positional fn draw(
+positional fn draw(
   r: &Supplies.Supply,
   h: &Making.Making,
   k: u32,
@@ -199,7 +199,7 @@ positional fn ns(r: &Supplies.Supply, time: u64) -> [u8] {
 }
 
 /// [of] in words, such as "1.20 ns, longest 4.00 ns".
-export positional fn words(r: &Supplies.Supply, of: Price) -> [u8] {
+positional fn words(r: &Supplies.Supply, of: Price) -> [u8] {
   if of.mark == .no_time { return "no time that is known" }
   return r.joined([
     if of.mark == .depth then "depth not known" else ns(&r, of.usual),
@@ -256,7 +256,7 @@ positional fn block_name(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] 
 }
 
 /// The program that [said_of] prices of, for the function [plain], `Module.function`.
-export positional fn order_of(m: &Shell.Shell, plain: [u8]) -> Making.Order {
+positional fn order_of(m: &Shell.Shell, plain: [u8]) -> Making.Order {
   return Making.Order(
     target = .x64,
     system = .windows,

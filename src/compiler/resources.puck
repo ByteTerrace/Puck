@@ -55,7 +55,7 @@ positional fn is_plain(of: [u8]) -> bool {
 }
 
 /// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if [of] is not written as one.
-export fn numbers(of: [u8]) -> u64? {
+fn numbers(of: [u8]) -> u64? {
   let parts = stack(Texts.Cursor(rest = of))
   var all: u64 = 0
   for i in 0..4 {

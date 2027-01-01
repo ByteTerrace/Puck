@@ -3,8 +3,8 @@
 /// has neither. Previews of pictures come by themselves, and a file only when somebody wants it.
 ///
 /// What touches the disk or a cipher is in [work], which nobody waits for, and what touches the circle is in [step],
-/// under the lock of the engine. The module is raw because pixels lie at addresses.
-raw module Parcels
+/// under the lock of the engine.
+module Parcels
 import Circles
 import CircleWire
 import Durations
@@ -20,12 +20,12 @@ const piece: u32 = 32752
 const tag: u32 = 16
 const sealed: u32 = 32768
 /// The biggest file. Sealed it still fits what a host takes ([CircleWire.file_most]).
-export const size_most: u64 = 67000000
+const size_most: u64 = 67000000
 // After so long without an answer the host is asked again.
 const answer_patience: Durations.Duration = Durations.seconds(20)
 export const called_most: u32 = 120
 export const jobs_most: u32 = 8
-export const looks_most: u32 = 24
+const looks_most: u32 = 24
 export const files_most: u32 = 4
 
 /// What a message says of a file.
@@ -42,7 +42,7 @@ export struct About {
   high: u32 in 0..=Previews.high_most = 0
 }
 
-export positional fn put_about(w: &MlsWires.Writer, a: About) {
+positional fn put_about(w: &MlsWires.Writer, a: About) {
   w.put8(if a.is_picture then 1 else 0)
   w.put(a.name)
   w.put(a.key)
@@ -193,8 +193,8 @@ export struct Parcels {
   jobs: [Job; jobs_most]
   look_job: Job
   looks: [Look; looks_most]
-  pixels: ptr = null                   /// Of all previews, [Previews.pixels_most] for each.
-  packed: ptr = null                   // Room for a packed preview that comes, and one that goes out for each job.
+  pixels: ptr = unsafe { null }                   /// Of all previews, [Previews.pixels_most] for each.
+  packed: ptr = unsafe { null }                   // Room for a packed preview that comes, and one that goes out for each job.
   turn: u64 = 0
   news: u32 = 0                        /// Rises whenever something is to be seen.
   plain: [u8; sealed]
@@ -202,22 +202,22 @@ export struct Parcels {
 
 /// Gets the memory for pictures, which the system only gives once it is used.
 export positional fn begin(p: &Parcels) -> bool {
-  p.pixels = Os.reserve(bytes = (u64(looks_most) * Previews.pixels_most + watched_most) * 4)
-  p.packed = Os.reserve(bytes = (u64(jobs_most) + 1) * Previews.bytes_most)
-  return p.pixels != null and p.packed != null
+  unsafe { p.pixels = Os.reserve(bytes = (u64(looks_most) * Previews.pixels_most + watched_most) * 4) }
+  unsafe { p.packed = Os.reserve(bytes = (u64(jobs_most) + 1) * Previews.bytes_most) }
+  return unsafe { p.pixels != null and p.packed != null }
 }
 
 /// The pixels of all previews one behind the other.
 export positional fn all_pixels(p: Parcels) -> &[u32] {
-  return view_from_pointer(&[u32], p.pixels, u64(looks_most) * Previews.pixels_most + watched_most)
+  return unsafe { view_from_pointer(&[u32], p.pixels, u64(looks_most) * Previews.pixels_most + watched_most) }
 }
 
 /// Behind them lies the picture of a screen or a camera that is watched, so that all are painted from one place.
-export const watched_most: u32 = 1280 * 720
+const watched_most: u32 = 1280 * 720
 export const watched_at: u32 = looks_most * Previews.pixels_most
-export positional fn watched_pixels(p: Parcels) -> ptr { return p.pixels + u64(watched_at) * 4 }
+export positional unsafe fn watched_pixels(p: Parcels) -> ptr { return p.pixels + u64(watched_at) * 4 }
 positional fn packed(p: Parcels, i: u32 in 0..=jobs_most) -> &[u8] {
-  return view_from_pointer(&[u8], p.packed + u64(i) * Previews.bytes_most, Previews.bytes_most)
+  return unsafe { view_from_pointer(&[u8], p.packed + u64(i) * Previews.bytes_most, Previews.bytes_most) }
 }
 
 /// The place of the preview of [a] in `looks`. If it is not there yet it comes, in place of the one that nobody has
@@ -276,7 +276,7 @@ export positional fn send(
   j = Job()
   for k in 0..length(path) { j.path[k] = path[k] }
   j.path_count = u32(length(path))
-  let file = Os.open_read(path = address(j.path))
+  let file = unsafe { Os.open_read(path = address(j.path)) }
   if file == 0 { return false }
   let bytes = Os.file_size(file = file) else 0
   if bytes == 0 or bytes > size_most {
@@ -319,7 +319,7 @@ export positional fn bring(p: &Parcels, a: About, path: [u8]) -> bool {
   j = Job()
   for k in 0..length(path) { j.path[k] = path[k] }
   j.path_count = u32(length(path))
-  j.file = Os.open_new(path = address(j.path))
+  unsafe { j.file = Os.open_new(path = address(j.path)) }
   if j.file == 0 { return false }
   j.about = a
   j.way = .down
@@ -550,7 +550,7 @@ positional fn end_job(p: &Parcels, c: &Circles.Circle, j: &Job) -> bool {
   if j.file != 0 { Os.close(file = j.file) }
   j.file = 0
   if j.has_failed {
-    if j.way == .down { let _ = Os.remove(path = address(j.path)) }
+    if j.way == .down { let _ = unsafe { Os.remove(path = address(j.path)) } }
     j.way = .failed
   } else {
     if j.way == .up {

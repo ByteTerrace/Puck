@@ -1,0 +1,6 @@
+module Header
+fn other(text: [u8]) -> bool {
+  if text[0..4] else "" != "RARC" { return true }  // says S001
+  return false
+}
+// edits mend it

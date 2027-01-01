@@ -1,28 +1,31 @@
-// What runs a raw module is refused by the check and by `compose` alike.
+// Each image entry is a root, even when the tick does not call it.
 // puckc compose --out out/own fails "W013"
-raw module Peeks
+module Peeks
+export fn now() -> u64 { return time_stamp() }
 export fn one() -> u32 { return 1 }
 module Counts
 import Peeks
-export fn counted() -> u32 { return Peeks.one() }
+export fn counted() -> u64 { return Peeks.now() }
 state { n: u32 = 0 }
 tick { n = Peeks.one() }
 module Turns
 import Counts
 state { n: u32 = 0 }
-tick { n = Counts.counted() }
+export fn through() -> u64 { return Counts.counted() }
+tick { n = 1 }
 module Kept
 import Peeks
 const n_of_one: u32 = Peeks.one()
 state { n: u32 = 0 }
 tick { n = n_of_one }
-raw module Pokes
+module Pokes
+export fn stamp() -> u64 { return time_stamp() }
 state { n: u32 = 0 }
 tick { n = 1 }
 // What the instance calls,
 world Bay {
   rate 60
-  // says W013 no edit "`Counts.tick` calls `Peeks.one`."
+  // says W013 no edit
   count: Counts()
   budget { cpu 64 KiB, gpu 1 MiB }
 }
@@ -36,7 +39,7 @@ world Cove {
 // and what it calls by way of another function.
 world Dune {
   rate 60
-  // says W013 no edit "`Turns.tick` calls `Peeks.one` by way of `Counts.counted`."
+  // says W013 no edit
   Turns()
   budget { cpu 64 KiB, gpu 1 MiB }
 }

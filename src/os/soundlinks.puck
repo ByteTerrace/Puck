@@ -26,7 +26,7 @@ export struct Shared {
 }
 
 /// After so long without a word the one who mixes counts as gone.
-export const patience: Durations.Duration = Durations.milliseconds(100)
+const patience: Durations.Duration = Durations.milliseconds(100)
 
 /// Begins it for the one who mixes. What lay there of an earlier time is not played.
 export fn begin(s: &Shared, now: Timers.Reading) {
@@ -40,7 +40,7 @@ export fn begin(s: &Shared, now: Timers.Reading) {
 export fn leave(s: &Shared) { s.is_mixed = 0 }
 
 /// Whether somebody mixes what is given here.
-export fn is_taken(s: Shared, now: Timers.Reading) -> bool {
+fn is_taken(s: Shared, now: Timers.Reading) -> bool {
   return s.form == form_of_this and s.is_mixed == 1 and not now.has_passed(s.taken, patience)
 }
 

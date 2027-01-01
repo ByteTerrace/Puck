@@ -1,5 +1,5 @@
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
-// says E012, E012
+// says E012
 fn ring(p: ptr) -> u32 { return atomic_exchange(u32, p, 1) }
 fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

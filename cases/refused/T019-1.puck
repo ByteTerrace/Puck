@@ -1,5 +1,5 @@
 // edits mend it
-raw module Main
+module Main
 entry(start: ptr) -> u32 {
   var sum: u32 = 0
   // says T019 suggestion

@@ -3,19 +3,18 @@
 ///
 /// Whoever plays says in the left sample which one of a world it is and in the right one when it was made. So each one
 /// that is played tells how long it was on its way.
-// Raw: samples and functions lie at addresses.
-raw module Cards
+module Cards
 import SoundRings
 import Spectra
 
 const kept: u32 = 16384
 /// The slope of a world has so many steps, and then it begins again.
-export const steps: u32 = 30000
+const steps: u32 = 30000
 
 /// How long samples took, in microseconds.
 export struct Times { least: u64 most: u64 sum: u64 count: u64 }
 
-export positional fn note(t: &Times, one: u64) {
+positional fn note(t: &Times, one: u64) {
   t.least = if t.count == 0 then one else min(t.least, one)
   t.most = max(t.most, one)
   t.sum = sat(t.sum + one)
@@ -61,9 +60,9 @@ export struct Card {
   mic_at: u64
 }
 
-cell card
-export fn take(c: ptr) { store(ptr, address(card), c) }
-export fn own() -> ptr { return load(ptr, address(card)) }
+unsafe { cell card }
+export unsafe fn take(c: ptr) { store(ptr, address(card), c) }
+export unsafe fn own() -> ptr { return load(ptr, address(card)) }
 
 // The nanoseconds from one time that it takes samples to the next.
 positional fn step(c: Card) -> u64 { return u64(max(i64(c.asks) * (1000000 + c.drift) / 48, 1)) }

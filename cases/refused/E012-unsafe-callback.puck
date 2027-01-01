@@ -1,0 +1,9 @@
+module Contracts
+
+unsafe fn one() -> u32 { return 1 }
+fn use(work: fn() -> u32) -> u32 { return work() }
+
+fn run() -> u32 {
+  // says E012, T046
+  return use(work = one)
+}

@@ -128,7 +128,8 @@ export positional fn names(
   var own = found
   if own.is == .broken {
     // The value not fitting and the type not being the simulation's are two things to mend.
-    if c.plays and type != 0 and Operators.kind_of(&c, type).is_float() {
+    // A shader names the state as a tick does, and computes in floats.
+    if c.plays and not c.shades and type != 0 and Operators.kind_of(&c, type).is_float() {
       c.s.tell(
         .E001,
         c.s.first(node),
@@ -167,7 +168,8 @@ export positional fn names(
     return
   }
   // Something in memory goes by where it lies, if the source asks for that or if no value of it can be made.
-  let is_borrowed = c.s.kind(part) == .Unary and c.s.own(part) == "&"
+  let inner = c.s.inside_scope(part)
+  let is_borrowed = c.s.kind(inner) == .Unary and c.s.own(inner) == "&"
   let is_made = own.is == .place and own.is_made
   let stays = own.is == .place
       and c.s.row(own.type).is.form != .array
@@ -177,7 +179,7 @@ export positional fn names(
   // A `var` of a number that a shader shows is a copy of it, which it can change.
   let is_copied = changes and is_made and not is_borrowed and c.s.row(own.type).is.form == .plain
   // What lies in memory and is named there, `let seat = seats[0]`, is no value to give a name: the source says `&`.
-  let kind = c.s.kind(part)
+  let kind = c.s.kind(inner)
   // A member of a population that is found by its name is the exception: a name for it names that member.
   let is_named = any(for one in c.named.used() where one.there == own.value)
   let is_taken = stays

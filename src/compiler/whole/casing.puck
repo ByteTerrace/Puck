@@ -5,7 +5,7 @@
 /// Behind the check may stand that the edits of the messages mend the program (`// edits mend it`), that a command says
 /// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program,
 /// fail on it, print something of it or run a given instruction of it (`// puckc ..`, `NAME.after.puck`).
-raw module Casing
+module Casing
 import Assembling
 import Checkouts
 import CommandLine
@@ -173,7 +173,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     }
   }
   if can_go {
-    let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+    let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
     let crew = Commands.deep_crew(&m)
     if order.tests {
       let _ = Trapping.open_trials(&host)
@@ -342,7 +342,7 @@ positional fn put_more(m: &Shell.Shell, p: &Sourcing.Program, said: u32, from: &
 }
 
 /// How far an edit is trusted, as a case says it.
-export positional fn word_of(trust: Said.Trust) -> [u8] {
+positional fn word_of(trust: Said.Trust) -> [u8] {
   return if trust == .fix then "fix" else if trust == .suggestion then "suggestion" else "placeholder"
 }
 
@@ -513,7 +513,7 @@ export positional fn judge_file(m: &Shell.Shell, path: [u8], json: bool, tries: 
 struct Told { code: [u8] path: [u8] problem: [u8] severity: [u8] trust: [u8] fix: [u32] }
 
 /// Says what differs from the expectations of a case as one line of JSON.
-export positional fn say_line(m: &Shell.Shell, path: [u8], problem: [u8]) {
+positional fn say_line(m: &Shell.Shell, path: [u8], problem: [u8]) {
   let one = Told(
     code = "CASE",
     path = JsonSupplies.as_text(path, &m.room),
@@ -668,7 +668,7 @@ export positional fn together(
 // ---- Commands that a case asks for
 
 // Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
-// where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
+// where the copy differs then from the file `NAME.after.puck`, or without one from what was written to it. Each is made by a process, as it is for an author, so
 // that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process
 // caches of it would be of no use to anyone, so it caches nothing.
 positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked: [u8], to: &Lists.List(u8)) {
@@ -687,8 +687,11 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     m.room.push_all(&rest, line)
     if lines.rest != "" or Texts.ends_with(text = text, end = "\n") { m.room.push(&rest, '\n') }
   }
+  // `check --fix` leaves a case as it is, so its copy says nothing of what is wrong with it.
+  let fixes = any(for one in asked.used() { Texts.starts_with(text = one, front = "check --fix") })
+  let written: [u8] = if fixes then plain(&m, text, marked) else rest.used()
   Shell.make_folders(copy)
-  if not m.write(copy, rest.used(), false) {
+  if not m.write(copy, written, false) {
     m.room.push_all(&to, m.room.joined(["cannot write `", copy, "` for its edits: ", m.why(), "\n"]))
     return
   }
@@ -696,7 +699,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
   let own = m.room.joined([folder, "/o"])
   for one in asked.used() {
     Shell.remove(log)
-    let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+    let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
     let asks = Expectations.command_of(one)
     let line = with_folder(&m, asks.words, own)
     let held = m.held_besides(line)
@@ -706,12 +709,10 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     let front = typed[0..cut + 1] else ""
     let behind = typed[cut + 1..] else ""
     let words = m.room.joined([front, "--cache-read-only\0", held, behind, copy, "\0"])
-    let code: u32 = Os.run_program_into(
-      path = address(m.room.joined([m.own_path(), "\0"])),
-      arguments = words,
-      to = file,
-    )
-        else greatest(u32)
+    let code: u32 = unsafe {
+      Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
+          else greatest(u32)
+    }
     if file != 0 { Os.close(file = file) }
     let said = m.read(log) else ""
     // What counted nothing has neither passed nor failed. [Eaching] counts these lines and names them.
@@ -723,7 +724,8 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     let _ = Expectations.judged(&m, asks, code, said, &to)
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
-  let wanted = stack(Texts.Cursor(rest = m.read(after) else rest.used()))
+  let is_kept = Shell.is_file(after)
+  let wanted = stack(Texts.Cursor(rest = m.read(after) else written))
   let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
   var number: u32 = 0
   while wanted.rest != "" or made.rest != "" bound greatest(u32) {
@@ -734,9 +736,9 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     m.room.push_all(
       &to,
       m.room.joined([
-        "`",
+        if is_kept then "`" else "the commands change the program, which no `",
         m.shown(after),
-        "` says something else than the edits make, in ",
+        if is_kept then "` says something else than the edits make, in " else "` says they do, in ",
         copy,
         ":",
         m.room.decimal(number),
@@ -786,7 +788,7 @@ positional fn is_program(block: [u8]) -> bool {
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.trimmed(line) == "" or Texts.starts_with(text = Texts.trimmed(line), front = "//") { continue }
-    return Texts.starts_with(text = line, front = "module ") or Texts.starts_with(text = line, front = "raw module ")
+    return Texts.starts_with(text = line, front = "module ")
   }
   return false
 }
@@ -797,9 +799,9 @@ const opened: [[u8]] = ["", " state {", " fn page() {", " world page {"]
 positional fn reads(m: &Shell.Shell, part: [u8]) -> bool {
   for nth in 0..4 {
     let text = m.room.joined(["module Page", opened[nth], "\n", part, if nth > 0 then "}\n" else ""])
-    let place = Files.read(source = text, asked = .tree, by = &m.system)
-    if place == null { return false }
-    let file = &view_from_pointer(&[Files.File], place, 1)[0]
+    let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
+    if unsafe { place == null } { return false }
+    let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
     let is_right = length(file.mistakes) == 0
     file.arena.close()
     if is_right { return true }

@@ -1,0 +1,17 @@
+// The owner can still change the index through a call, but both passes keep the same picture.
+// puckc compose --out out/own prints "GPU memory 4352"
+module Tiles
+export state { pixels: [u32; 1024] at: u32 = 0 }
+begin { pixels[1] = 7 }
+export fn advance(own: &State) { wrap(own.at += 1) }
+
+module ViewTiles
+input tiles: Tiles
+tick { tiles.advance() }
+pass sample: compute(1) {
+  kernel(i: element_index) -> u32 { latest(tiles.pixels[latest(tiles.at) % 1024]) }
+}
+pass first: compute(1) {
+  kernel(i: element_index) -> u32 { latest(tiles.pixels[0]) }
+}
+world gallery { rate 60 t: Tiles() ViewTiles(tiles = t) budget { cpu 32 KiB, gpu 5 KiB } }

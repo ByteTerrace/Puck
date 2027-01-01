@@ -33,7 +33,7 @@ defaults:
 
 jobs:
   landing:
-    name: Verify the landing on vnext
+    name: Verify the landing on main
     outputs:
       number: ${{ steps.tag.outputs.number }}
     permissions:
@@ -60,12 +60,12 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: Require the seed commit for that number on vnext
+      - name: Require the seed commit for that number on main
         env:
           LANDING: ${{ steps.tag.outputs.number }}
         run: |
-          git rev-list --first-parent origin/vnext | grep -Fx "$GITHUB_SHA" || {
-            echo '::error::The tag is not on the first-parent history of vnext'
+          git rev-list --first-parent origin/main | grep -Fx "$GITHUB_SHA" || {
+            echo '::error::The tag is not on the first-parent history of main'
             exit 1
           }
           [[ $(git log -1 --format=%s) == "Rebuild the seed for landing $LANDING" &&

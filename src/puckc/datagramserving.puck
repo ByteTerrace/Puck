@@ -1,8 +1,7 @@
 /// Carries the datagrams of a page (`src/std/datagrams.puck`), which has no UDP: a WebSocket (RFC 6455) of the page is
 /// a UDP socket of this machine. Each message is one datagram: four bytes of an IPv4 address and two of a port, as the
-/// network orders them, which say where it goes to or comes from, and then its bytes. The module is raw because sockets
-/// take addresses.
-raw module DatagramServing
+/// network orders them, which say where it goes to or comes from, and then its bytes.
+module DatagramServing
 import Base64
 import HttpConnections
 import Datagrams
@@ -49,11 +48,11 @@ export positional fn serve(c: &HttpConnections.Connection, h: &HttpConnections.H
   let near = Texts.ends_with(text = query, end = "&near")
   let port = Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(query, '=', 1), '&', 0)) else 0
   if port == 0 or port > 65535 { return 400 }
-  let place = stack(16)
-  store(u16, place, 2)
-  store(u16, place + 2, bswap(u16(port)))
-  store(u32, place + 4, if near then bswap(0x7F000001u32) else 0)
-  let datagrams = Os.open_datagrams(at = place)
+  let place = unsafe { stack(16) }
+  unsafe { store(u16, place, 2) }
+  unsafe { store(u16, place + 2, bswap(u16(port))) }
+  unsafe { store(u32, place + 4, if near then bswap(0x7F000001u32) else 0) }
+  let datagrams = unsafe { Os.open_datagrams(at = place) }
   if datagrams == 0 { return 503 }
   let answer = stack([u8; 28])
   accepted(key, answer)
@@ -242,12 +241,12 @@ positional fn take(
   m.goes_on = not f.ends
   if m.goes_on { return 0 }
   if m.count < 6 { return no_datagram }
-  let to = stack(16)
-  store(u16, to, 2)
-  store(u16, to + 2, load(u16, m.bytes[4..6]))
-  store(u32, to + 4, load(u32, m.bytes[0..4]))
-  store(u64, to + 8, 0)
-  Os.send_datagram(s = datagrams, to = to, bytes = m.bytes[6..m.count] else "")
+  let to = unsafe { stack(16) }
+  unsafe { store(u16, to, 2) }
+  unsafe { store(u16, to + 2, load(u16, m.bytes[4..6])) }
+  unsafe { store(u32, to + 4, load(u32, m.bytes[0..4])) }
+  unsafe { store(u64, to + 8, 0) }
+  unsafe { Os.send_datagram(s = datagrams, to = to, bytes = m.bytes[6..m.count] else "") }
   return 0
 }
 
@@ -257,22 +256,22 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
   let early: [u8] = c.buffer[c.at..c.filled] else ""
   var count: u64 in 0..=most = min(length(early), most)
   Views.copy(to = room, from = early[0..count])
-  let from = stack(16)
+  let from = unsafe { stack(16) }
   // A front, the address and the port, and the datagram. One byte more than a datagram has shows that this is none.
   let out = stack([u8; 10 + most_message + 1])
   let front = stack([u8; 10])
   let m = stack(Message)
   while Os.times_asked() == 0 unbounded {
     for turn in 0..64 {
-      let got = Os.receive_datagram(s = datagrams, from = from, to = &out[16..])
+      let got = unsafe { Os.receive_datagram(s = datagrams, from = from, to = &out[16..]) }
       if got < 0 {
         if Os.unfinished() { break }
         continue
       }
       if got > Datagrams.bytes_most { continue }
       let long = u64(got) + 6
-      store(u32, out[10..14], load(u32, from + 4))
-      store(u16, out[14..16], load(u16, from + 2))
+      unsafe { store(u32, out[10..14], load(u32, from + 4)) }
+      unsafe { store(u16, out[14..16], load(u16, from + 2)) }
       let some = write_front(front, datagram_frame, long)
       Views.copy(to = &out[10 - some..10], from = front[0..some])
       if not c.send(out[10 - some..10 + long]) { return }

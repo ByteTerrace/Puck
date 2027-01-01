@@ -27,6 +27,52 @@ const most_deep: u32 = 2400
 // Set in the number of a member of [Contents] for what a variant holds.
 const held_mark: u32 = 1 << 31
 
+/// Find roots that can already have a writer on a later visit to the start of a loop. The contract of an ordinary view
+/// excludes concurrent writers. A pointer or a call that can publish it gives no such guarantee. No two allocations of
+/// the frame alias. Where the origin is lost, include every root that could escape.
+export positional fn sharing(k: &Proof.Knowledge) {
+  for step in k.body.steps {
+    match step.op {
+      cell { k.c.separate = true }
+      call_at, call_host { k.c.exposed = true }
+      exchange, read_acquire, write_release {
+        let root = k.body.maker(k.body.base(k.body.read(step, 0))).op
+        if root == .cell or root == .stack or root == .stack_many {
+          k.c.separate = true
+        } else {
+          k.c.exposed = true
+        }
+      }
+      place_at, read, write {
+        // Testing.write and Testing.there address the runner's private report. No program value can name it.
+        if (step.op == .write or step.op == .place_at) and step.flags & .made != .none { continue }
+        let v = k.body.base(k.body.read(step, 0))
+        let is = Proof.row(&k, k.body.value(v).type).is
+        if v == nowhere or (is.form == .plain and is.kind == .ptr) { k.c.exposed = true }
+      }
+      call {
+        // An ordinary call, even one that reads a clock or allocates, keeps the contract of its views.
+        let callee = k.heads.functions[step.number] else Modules.Function(role = .foreign)
+        if callee.role == .foreign or callee.marks & .unsafe_call != .none {
+          k.c.exposed = true
+        }
+      }
+      else { }
+    }
+    if k.c.exposed { break }
+  }
+  if not k.c.exposed and not k.c.separate { return }
+  for step in k.body.steps {
+    if Core.stays_here(step.op) { continue }
+    let from: u64 = if step.op == .store or step.op == .write then 1 else 0
+    for arg in (k.body.reads(step)[from..] else []) {
+      let at = k.body.base(arg)
+      let op = k.body.maker(at).op
+      if op == .stack or op == .stack_many { k.c.lend(spot_of(&k, at)) }
+    }
+  }
+}
+
 // Notes that somebody else is given the places among the operands of the step [own]. Of a store that is what it stores.
 // A check that fails gives the second region of its attempt what this begins with.
 export positional fn gives_away(k: &Proof.Knowledge, own: Core.Step) {
@@ -65,7 +111,7 @@ positional fn lends(k: &Proof.Knowledge, v: u32) {
 }
 
 // The most elements of a table among which the least and the greatest number are looked for.
-export const most_looked: u64 = 1024
+const most_looked: u64 = 1024
 
 // Learns between which numbers the value [v] lies that is an element of the table [number], one of those that [at]
 // says.
@@ -291,7 +337,9 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32, is_b
   let spot = spot_of(&k, a)
   // What the struct around says holds up to here, and is asked again behind the write.
   if not is_begun { facts_at(&k, spot) }
+  let before = k.c.over.count
   written(&k, spot, runs_on(&k, spot, type))
+  if before < k.c.over.count and not k.c.is_shared(spot) { after_store(&k, before, spot, v, type) }
   let of = k.body.value(v).type
   if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
     holds(&k, spot, v, type)
@@ -302,6 +350,31 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32, is_b
   for nth in 0..u32(min(length(atoms), Types.most_atoms)) {
     let atom = Proof.atom_of(&k, v, nth)
     if atom != nowhere { holds(&k, k.c.leaf(spot, type, nth), atom, atoms[nth]) }
+  }
+}
+
+// Even a caller that shows one memory as two types must keep both declared ranges. If a number fits in a byte,
+// its low byte says all of it. That byte either stayed or was one of the bytes just written, even for a partial
+// overlap. Only the range survives: keeping the old atom would also keep equalities that the write can break.
+positional fn after_store(k: &Proof.Knowledge, before: u32, spot: u32, v: u32, type: u32) {
+  let to = Proof.row(&k, type).is
+  if to.form != .plain or not to.kind.is_integer() or to.lanes > 1 or Proof.unit_of(&k, v) != Edges.of(1) { return }
+  let written = k.r.range(v)
+  let byte = Bounds.full(.u8)
+  if written.is_empty() or not written.within(byte) { return }
+  let bytes = Bounds.Range(high = written.high)
+  for nth in before..k.c.over.count {
+    let row = k.c.over.get(nth) else { break }
+    let had = k.c.held.get(row) else { break }
+    if had.spot == spot or k.c.is_shared(had.spot) { continue }
+    let own = k.c.show(had.spot)
+    if own.is != .member { continue }
+    let is = Proof.row(&k, own.type).is
+    if is.form != .plain or not is.kind.is_integer() or is.lanes > 1 { continue }
+    let limits = Proof.limits(&k, own.type)
+    if not limits.within(byte) { continue }
+    let now = k.r.range(had.atom).join(bytes)
+    if now.high.is_below(limits.high) { k.c.hold(had.spot, k.r.new_atom(now)) }
   }
 }
 
@@ -331,7 +404,7 @@ export positional fn puts(k: &Proof.Knowledge, own: Core.Step) -> u32 {
 }
 
 // Forgets what the spot [spot] can be, or all from there on if it is [open_ended], as a copy to a view is.
-export positional fn written(k: &Proof.Knowledge, spot: u32, open_ended: bool) {
+positional fn written(k: &Proof.Knowledge, spot: u32, open_ended: bool) {
   let own = k.c.show(spot)
   if not open_ended or own.is != .element {
     k.c.written(&k.r, spot)

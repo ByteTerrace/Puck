@@ -1,0 +1,13 @@
+// An assignment inside `wrap` or `sat` is written outside it. In a value it is no statement, and no `)` is put in front
+// of the `=`, since one closes the brackets already.
+module Inside
+struct S { low: u32 }
+positional fn f(s: &S, from: u32, by: u32) {
+  // says S002 fix "Write `s.low = wrap(from - by)`"
+  wrap(s.low = from - by)
+}
+fn g(s: S) -> u32 {
+  // says S001 no edit "Expected `)`"
+  let y = wrap(s.low = 1)
+  return y
+}

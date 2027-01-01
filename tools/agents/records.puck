@@ -73,9 +73,9 @@ export enum State: u8 {
 }
 
 /// How old a sign of life can be, and
-export const fresh: u64 = 90
+const fresh: u64 = 90
 /// how long a launch can take.
-export const launch: u64 = 120
+const launch: u64 = 120
 
 /// What is known of a turn beside its events.
 export struct Seen {
@@ -133,8 +133,8 @@ example {
 export const good: u32 = 0
 export const bad: u32 = 1
 export const refused: u32 = 2
-export const late: u32 = 3
-export const ended_by_stop: u32 = 6
+const late: u32 = 3
+const ended_by_stop: u32 = 6
 
 /// The exit code that tells [state].
 export positional fn code_of(state: State) -> u32 {

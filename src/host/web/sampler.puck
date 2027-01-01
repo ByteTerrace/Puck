@@ -1,6 +1,6 @@
 /// A page cannot look at other processes: this has the functions of the modules for Windows and Linux, and finds
 /// nothing.
-raw module Sampler
+module Sampler
 
 export const most_threads: u32 = 1
 export struct Thread { id: u64 looks: u64 in_system: u64 }
@@ -12,5 +12,5 @@ export fn close(t: &Target) { }
 export fn refusal(t: &Target) -> [u8] { return "a page has no other processes" }
 export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threads { return 0 }
 export fn read(t: &Target, at: u64, to: &[u8]) -> bool { return false }
-export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) { }
+export unsafe fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) { }
 export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; 64]) -> [u8] { return "" }

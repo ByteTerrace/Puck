@@ -1,7 +1,6 @@
 /// Updates the install record as a host on trial is promoted, and the index of worlds for their checkpoints
-/// (`spec/release.md` §4 and §5). This module is raw because save state and atomic handshake words are shared across
-/// threads.
-raw module Saves
+/// (`spec/release.md` §4 and §5).
+module Saves
 import ContentStore
 import FileAccess
 import Os
@@ -26,14 +25,14 @@ struct State {
   promotion: u32
   lock: u32
 }
-cell state
+unsafe { cell state }
 
 // The Installs.Round of the save under way.
-cell round
+unsafe { cell round }
 
 // The trial host and release digest observed at startup; no other trial may be promoted by this process.
 struct Trying { host: [u8; 32] release: [u8; 32] }
-cell trying
+unsafe { cell trying }
 
 // What a world needs in the index, and what it leaves behind there, until its save is done.
 struct Work {
@@ -67,7 +66,7 @@ example {
 
 /// Records the [boot] record pointer for the running node. A cancelled save can outlive that run, so only the next
 /// [set_boot] call replaces it.
-export fn set_boot(boot: ptr) {
+export unsafe fn set_boot(boot: ptr) {
   let s = &State(address(state))
   s.boot = boot
   // Here, as [save] and [recall] run beside each other.
@@ -78,17 +77,17 @@ export fn set_boot(boot: ptr) {
 /// however it came to run: nothing of it goes into the store, and nothing that the player saved comes out of it. This
 /// is the only door to both, so it holds for the worlds that others start too (`spec/release.md` §4).
 export fn is_watched() -> bool {
-  let boot = State(address(state)).boot
-  if boot == null { return false }
-  let flags = Boots.Boot(boot).flags
+  let boot = unsafe { State(address(state)).boot }
+  if unsafe { boot == null } { return false }
+  let flags = unsafe { Boots.Boot(boot).flags }
   return flags & Boots.apart != 0 and flags & Boots.following == 0
 }
 
 /// Marks this host as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only that
 /// pair can be promoted later.
 export fn mark_trial(record: &Installs.Record) {
-  State(address(state)).trial = true
-  let mine = &Trying(address(trying))
+  unsafe { State(address(state)).trial = true }
+  let mine = unsafe { &Trying(address(trying)) }
   mine.host = record.trial
   mine.release = record.tried
 }
@@ -96,11 +95,11 @@ export fn mark_trial(record: &Installs.Record) {
 /// Promotes a healthy trial host to active on a dedicated thread so the tick thread performs no file I/O. Runs at most
 /// once per process; if the thread fails to start, [settle] retries promotion at exit.
 export fn ready() {
-  let s = &State(address(state))
+  let s = unsafe { &State(address(state)) }
   if not s.trial or s.ready { return }
   s.ready = true
-  atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter))
-  let _ = Os.thread(start = address(promoter), given = address(state), stack = promoter_stack)
+  unsafe { atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter)) }
+  let _ = unsafe { Os.thread(start = address(promoter), given = address(state), stack = promoter_stack) }
 }
 
 // The stack of the thread that promotes, and the nanoseconds between its tries: the first wait and the longest.
@@ -110,7 +109,7 @@ const longest_wait = 8000000000
 
 // Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
 // roll back a healthy trial.
-fn promoter(given: ptr) -> u32 {
+unsafe fn promoter(given: ptr) -> u32 {
   let s = &State(given)
   var rest: u64 = first_wait
   while atomic_add(u32, address(s.promotion), 0) == 1 unbounded {
@@ -133,24 +132,24 @@ fn promoter(given: ptr) -> u32 {
 
 // Serializes in-process reads and replacements of the record and the index; [Installs] handles cross-process locking.
 fn lock_record() {
-  let lock = address(State(address(state)).lock)
-  while atomic_exchange(u32, lock, 1) != 0 unbounded {
-    let _ = Os.wait_u32(at = lock, expected = 1, timeout = greatest(u64))
+  let lock = unsafe { address(State(address(state)).lock) }
+  while unsafe { atomic_exchange(u32, lock, 1) != 0 } unbounded {
+    let _ = unsafe { Os.wait_u32(at = lock, expected = 1, timeout = greatest(u64)) }
   }
 }
 
 fn unlock_record() {
-  let lock = address(State(address(state)).lock)
-  atomic_exchange(u32, lock, 0)
-  Os.wake(at = lock, count = 1)
+  let lock = unsafe { address(State(address(state)).lock) }
+  unsafe { atomic_exchange(u32, lock, 0) }
+  unsafe { Os.wake(at = lock, count = 1) }
 }
 
 // Transfers any pending promotion from the promoter thread to settle as the node exits.
 fn stop_promoter() {
-  let promotion = address(State(address(state)).promotion)
-  if atomic_exchange(u32, promotion, 0) == 0 { return }
-  atomic_exchange(u32, promotion, u32(Promotion.settle))
-  Os.wake(at = promotion, count = greatest(u32))
+  let promotion = unsafe { address(State(address(state)).promotion) }
+  if unsafe { atomic_exchange(u32, promotion, 0) == 0 } { return }
+  unsafe { atomic_exchange(u32, promotion, u32(Promotion.settle)) }
+  unsafe { Os.wake(at = promotion, count = greatest(u32)) }
 }
 
 /// Runs the final trial promotion attempt after the node has returned permanently. Stops the promoter thread if active
@@ -158,7 +157,7 @@ fn stop_promoter() {
 export fn settle() {
   stop_promoter()
   lock_record()
-  if atomic_exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
+  if unsafe { atomic_exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() } {
     Installs.refuse_change(consequence = "; this host is still a trial, so the next launch runs the active host\n")
   }
   unlock_record()
@@ -169,7 +168,7 @@ const tries: u32 = 64
 
 // Returns true when no promotion remains pending.
 fn promote() -> bool {
-  let mine = &Trying(address(trying))
+  let mine = unsafe { &Trying(address(trying)) }
   let r = stack(Installs.Record)
   for attempt in 0..tries {
     if r.read() != .whole { return false }
@@ -219,9 +218,9 @@ example {
 // Returns true if head matches this run's boot entry for the world of, or if the boot record or the entry is absent. A
 // run may set aside only the head that it was given: a newer child of the same parent belongs to another process.
 fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
-  let boot = State(address(state)).boot
-  if boot == null { return true }
-  let worlds = Boots.entries(boot = &Boots.Boot(boot))
+  let boot = unsafe { State(address(state)).boot }
+  if unsafe { boot == null } { return true }
+  let worlds = unsafe { Boots.entries(boot = &Boots.Boot(boot)) }
   return first(for i in 0..length(worlds) where worlds[i].identity == of { worlds[i].newer == head }) else true
 }
 
@@ -233,7 +232,7 @@ fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
 /// While the node wants the save, [wanted] is 1. This function changes it from 1 to 2 before that move. If it is no
 /// longer 1, the worlds are [Identities.Kept.unwanted], and their files are deleted. With `null` it is the last save of
 /// the run: it cannot be withdrawn, and a checkpoint that no entry takes is in the store alone.
-export fn save(worlds: &[Identities.Save], wanted: ptr) {
+export unsafe fn save(worlds: &[Identities.Save], wanted: ptr) {
   let s = &State(address(state))
   let last = wanted == null
   if last {
@@ -262,7 +261,7 @@ export fn save(worlds: &[Identities.Save], wanted: ptr) {
 }
 
 // Saves all worlds that are `asked`, and answers those that the index takes. Returns the answer for the others.
-positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) -> Identities.Kept {
+positional unsafe fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) -> Identities.Kept {
   let r = &Installs.Round(address(round))
   let last = wanted == null
   // Another copy of the game can change an entry meanwhile. Then all are looked at again.
@@ -323,7 +322,7 @@ positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identit
   // No entry is that of a loose world, so none goes with it.
   if one.loose and one.state == 0 { return .kept }
   let w = &work.entry
-  let r = &Installs.Round(address(round))
+  let r = unsafe { &Installs.Round(address(round)) }
   work.locked = StoreLocks.can_save(id = work.name.id) and StoreLocks.can_save(id = work.name.maker)
   if one.state == 0 {      // It leaves the index.
     let found = work.name.read_world(&w)
@@ -376,7 +375,7 @@ positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identit
 // gives it an entry.
 positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept {
   let w = &work.entry
-  Views.clear(of = view_from_pointer(&[u8], address(w), size(Installs.World)))
+  unsafe { Views.clear(of = view_from_pointer(&[u8], address(w), size(Installs.World))) }
   let of = &one.body.identity
   let found = work.name.read_world(&w)
   if found == .missing and of.is_started() and Views.is_zero(of = one.from) {
@@ -390,7 +389,7 @@ positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept 
 
 // Writes the snapshot first, then the checkpoint that names it.
 positional fn write_files(one: &Identities.Save, work: &Work) -> bool {
-  let bytes = view_from_pointer([u8], ptr(one.state), one.bytes) else { return false }
+  let bytes = unsafe { view_from_pointer([u8], ptr(one.state), one.bytes) } else { return false }
   let head = stack([u8; Identities.snapshot_head_bytes])
   Identities.write_snapshot_head(to = head, of = &one.body)
   let files = &work.files
@@ -399,7 +398,7 @@ positional fn write_files(one: &Identities.Save, work: &Work) -> bool {
   files.id = work.name.id
   files.snapshot = one.body.snapshot
   files.snapshot_own = work.locked and first == .made
-  let body = view_from_pointer([u8], address(one.body), size(Identities.Checkpoint))
+  let body = unsafe { view_from_pointer([u8], address(one.body), size(Identities.Checkpoint)) }
   let second = ContentStore.put_save(head = "", bytes = body, name = &files.name, flush = .later)
   if second == .refused {
     files.snapshot_own = false      // The index can name a checkpoint that needs this snapshot, so it stays.
@@ -437,7 +436,7 @@ positional fn withdraw(list: &[Identities.Save], works: &[Work], answer: Identit
 // Says once, until a save succeeds again, that one failed: because of the index, or of a file. In the last save the node
 // tells the latter.
 positional fn refuse(last: bool, index: bool) {
-  let s = &State(address(state))
+  let s = unsafe { &State(address(state)) }
   if s.told or (last and not index) { return }
   s.told = true
   if index {
@@ -469,9 +468,9 @@ positional fn names(kept: &Installs.World, name: [u8; 32]) -> bool {
 // Returns what a place knows of the files of the world [id]. Those of a world that had the place before stay in the store,
 // where its entry names them.
 positional fn files_of(place: u32 in 0..Boots.worlds_most, id: [u8; 32]) -> &[Files] {
-  let s = &State(address(state))
-  let count = if s.files == null then 0 else per_world
-  let files = view_from_pointer(&[Files], s.files + place * per_world * size(Files), count)
+  let s = unsafe { &State(address(state)) }
+  let count = unsafe { if s.files == null then 0 else per_world }
+  let files = unsafe { view_from_pointer(&[Files], s.files + place * per_world * size(Files), count) }
   for k in 0..count {
     let one = &files[k]
     if one.stage == .free or one.id == id { continue }
@@ -551,7 +550,7 @@ positional fn snapshot_of(name: [u8; 32], world: [u8; 32], out: &[u8; 32]) -> bo
   let opened = stack(Texts.Cursor)
   if Views.is_zero(of = name) or open(name = name, to = &opened) != .good { return false }
   let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
-  if whole { out = Identities.Checkpoint(address(opened.rest)).snapshot }
+  if whole { unsafe { out = Identities.Checkpoint(address(opened.rest)).snapshot } }
   FileAccess.drop(file = opened.rest)
   return whole
 }

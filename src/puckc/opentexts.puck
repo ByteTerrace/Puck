@@ -1,15 +1,14 @@
 /// What `puckc language` works on: the texts that an editor has open, the programs that they belong to, and what the
 /// last whole check of each program said. Nobody but this module keeps a text.
 ///
-/// A program is checked as a whole ([Looks.hold]), with its worlds, once nobody has typed for a moment. That runs on a
-/// thread of its own, one check after the other. A newer text ends the check that runs, and only a check that came to
-/// its end and was not ended is shown or kept ([is_shown]). Until then what was said of the last one stays.
+/// A text is checked with its imports first, then the program as a whole ([Looks.hold]). Only this first whole check
+/// can run beside a check of a new text. After it a look ([Looks.look]) can borrow its modules. A newer text ends a
+/// look or a later whole check. Until a whole check of the current texts comes back the editor says what is pending.
 ///
 /// The thread that answers an editor calls [go_on] whenever it has no letter, and never checks anything itself. A check
 /// that is done rings the bell of [Desk.box].
 ///
-/// The module is raw because files, checks, shells and letters are reached by their addresses.
-raw module OpenTexts
+module OpenTexts
 import Arenas
 import BuildCaches
 import Checkouts
@@ -56,6 +55,9 @@ export struct Stored {
   version: u128 = 0      // What [Shell.version] said of the file that was read, or 0 for a text of an editor.
 }
 
+/// A new text needs a check on its own or, with a whole check to borrow, a look now and one after a pause.
+export enum Step: u8 { none_yet = 0 one = 1 changed = 2 rest = 3 all = 4 }
+
 /// A text that an editor has open, or a file that a check said something of.
 export struct Document {
   uri: [u8]
@@ -65,6 +67,9 @@ export struct Document {
   file: u64                         /// The text of the editor: the address of a [Files.File], or 0.
   is_open: bool
   program: u32                      /// In [Desk.programs].
+  next: Step                       // What still has to be looked at in this text.
+  pending: bool                     // Whether the program still owes an answer for this text.
+  early: Remarks.Facts             // What one text can say before the check of all.
   whole: Remarks.Facts              /// What the last whole check of its program said of it,
   trial: Remarks.Facts              /// and what a trial of its blocks found in this text.
   said_by: u32                      /// The program whose check [whole] is from, where it has remarks.
@@ -81,6 +86,13 @@ export struct Held {
   parts: [Looks.Part]             /// The modules of the program, once the check came out whole.
   entries: Lists.List(Entry)      /// The files that it was given, as they were.
   program: u32
+  desk: u64
+  step: Step
+  document: u32
+  path: [u8]
+  file: u64
+  borrows: u64                   // The whole check that has to stay open during a look.
+  uses_cache: bool               // Only one thread at a time may give the cache to a crew.
   watch: Crews.Watch              // Whoever ends this check does it here,
   is_cut: bool                    // and notes it here.
   came: Looks.Came                // How it came out, once [done] says so.
@@ -93,6 +105,8 @@ export struct Held {
 export struct Program {
   words: [Shell.Path] = []          /// As one names them for `puckc check`.
   held: u64 = 0                     /// The address of its last whole [Held], or 0.
+  preview: u64 = 0                 // The last answer for one text, until another or the whole check replaces it.
+  changed: u32? = none             // The only document that changed, if there is just one.
   is_stale: bool = true             /// Whether a file of it has another text since.
   has_failed: bool = false          /// Whether its last check could not come to its end.
   was_opened: bool = false          /// Whether an editor ever opened a text of it.
@@ -114,9 +128,10 @@ export struct Desk {
   documents: Lists.List(u64)        /// The address of each [Document].
   stored: Lists.List(Stored)
   programs: Lists.List(Program)
-  work: Letters.Box                 /// The checks for the thread that does them.
-  running: u64                      /// The [Held] that it checks, or 0.
-  has_checker: bool                 /// Whether that thread was started.
+  running: u64                      /// The whole check that runs, or 0.
+  reading: u64                      /// The check or look at one text that runs, or 0.
+  lost_text: bool                   /// Whether the editor gave a text that the server could not keep.
+  opened_cache: bool
   told_progress: bool               // Whether the editor knows of the check that runs.
   can_refresh: bool                 /// Whether the editor takes the colours again if it is told to.
   takes_snippets: bool              /// Whether what is offered may have places to fill in.
@@ -129,23 +144,22 @@ export struct Desk {
   is_done: bool                     /// Whether the editor said that it needs no more.
   answers: u32                      /// How many requests this side has sent.
   // The proofs that the checks keep, in a pack in [out] for the next server. It is opened with the shell of the server,
-  // whose memory it keeps views of and which outlives it, and then only the thread that checks uses it.
+  // whose memory it keeps views of and which outlives it, and used by at most one check at a time.
   cache: BuildCaches.Cache
 }
 
 /// The shell of [d].
 export positional fn shell(d: &Desk) -> &[Shell.Shell] where length(result) == 1 {
-  return view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1)
+  return unsafe { view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1) }
 }
 
 /// Opens [d]. Returns `false` if the system gives no memory.
 export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
-  d.shell_at = u64(address(m))
+  unsafe { d.shell_at = u64(address(m)) }
   if not d.arena.open(by = &m.system, first = 1 << 24) or not d.reply.open(&m.system) { return false }
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
   Letters.open(&d.parked, &m.system)
-  Letters.open(&d.work, &m.system)
 
   // Those that hold lists of others may not move while somebody goes over them.
   d.room.reserve(&d.programs, most_programs)
@@ -154,13 +168,15 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
 
 // ---- Texts
 
-/// The file at [at].
-export positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+/// Keep the file at [at] alive while the view is in use. Zero is no file.
+export positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-/// The text of the file at [at], or nothing for none.
-export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else file_at(at)[0].tree.tokens.source }
+/// Keep the file alive until the text is no longer in use. Zero gives empty text.
+export positional unsafe fn text_at(at: u64) -> [u8] {
+  return if at == 0 then "" else file_at(at)[0].tree.tokens.source
+}
 
 // Counts one more who needs the file at [at].
 positional fn use(d: &Desk, at: u64) {
@@ -175,7 +191,7 @@ positional fn leave(d: &Desk, at: u64) {
     if own.file != at { continue }
     sat(own.uses -= 1)
     if own.uses == 0 and own.is_old {
-      file_at(at)[0].arena.close()
+      unsafe { file_at(at)[0].arena.close() }
       let _ = d.stored.swap_remove(k)
     }
     return
@@ -201,7 +217,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
     if own.path == path and not own.is_old {
       own.is_old = true
       if own.uses == 0 {
-        file_at(own.file)[0].arena.close()
+        unsafe { file_at(own.file)[0].arena.close() }
         let _ = d.stored.swap_remove(k)
         continue
       }
@@ -213,7 +229,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
 /// The text of [path] as it is now: that of an open document, or else that of the disk, in memory of the shell. None if
 /// there is no such file.
 export positional fn text_now(d: &Desk, path: [u8]) -> [u8]? {
-  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return text_at(own.file) } }
+  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return unsafe { text_at(own.file) } } }
   return shell(&d)[0].read(path)
 }
 
@@ -238,15 +254,15 @@ export positional fn find_path(d: &Desk, path: [u8]) -> u32 {
 /// The document [at].
 export positional fn document(d: &Desk, at: u32) -> &[Document] where length(result) <= 1 {
   let there = d.documents.get(at) else 0
-  return view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1) }
 }
 
 // The document [uri], open or not. If there was none it is made, for the file [path]. Without memory it is [nowhere].
 positional fn made_document(d: &Desk, uri: [u8], path: [u8]) -> u32 {
   for k in 0..d.documents.count { if let one = &document(&d, k)[0] { if one.uri == uri { return k } } }
-  let there = d.arena.take(size(Document))
-  if there == null { return nowhere }
-  let at = d.room.put(&d.documents, u64(there))
+  let there = unsafe { d.arena.take(size(Document)) }
+  if unsafe { there == null } { return nowhere }
+  let at = unsafe { d.room.put(&d.documents, u64(there)) }
   if let one = &document(&d, at)[0] {
     one.uri = d.room.copy(uri)
     one.path = d.room.copy(path)
@@ -280,10 +296,11 @@ export positional fn open_document(d: &Desk, uri: [u8], path: [u8], version: [u8
   FileNames.learn(&d.disk, uri)
   let at = made_document(&d, uri, path)
   let own = &document(&d, at)[0] else { return nowhere }
-  own.is_open = true
   own.program = program_of(&d, own.path)
+  if own.program == nowhere { return nowhere }
   let is_there = open_facts(&d, &own.whole) and open_facts(&d, &own.trial)
-  if not is_there or not change(&d, at, version, text) { return nowhere }
+  own.is_open = true
+  if not is_there or not change(&d, at, version, text) { own.is_open = false return nowhere }
   // Whoever opens a text has not typed, so it waits for nobody.
   if let one = &d.programs.used()[own.program] {
     one.since = none
@@ -292,20 +309,30 @@ export positional fn open_document(d: &Desk, uri: [u8], path: [u8], version: [u8
   return at
 }
 
+/// Says why a new text could not be taken. The server must stop before it answers for the wrong text.
+export positional fn unread(d: &Desk) {
+  tell_failed(&d, Program(), "There is no room for this text or its program. Restart the server.")
+  d.lost_text = true
+}
+
 /// Has the document [at] hold [text], which ends a check that runs on the older one. Returns `false` if the system
 /// gives no memory.
 export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> bool {
   let own = &document(&d, at)[0] else { return false }
+  let same = own.file != 0 and unsafe { text_at(own.file) } == text
+  let made = unsafe {
+    if same then own.file else u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
+  }
+  if made == 0 { return false }
+  own.next = .one
   let count = min(length(version), length(own.version_room))
   Views.copy(to = &own.version_room[0..count], from = version[0..count])
   own.version = own.version_room[0..count]
   // The editor waits for what is said of this version even where the text is the same.
-  if own.file != 0 and text_at(own.file) == text {
+  if same {
     stale(&d, own.path)
     return true
   }
-  let made = u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
-  if made == 0 { return false }
   let was = own.file
   // What a trial found was of the text that it tried.
   clear_facts(&d, &own.trial)
@@ -321,6 +348,7 @@ export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> boo
 export positional fn close_document(d: &Desk, at: u32) {
   let own = &document(&d, at)[0] else { return }
   own.is_open = false
+  own.next = .none_yet
   clear_facts(&d, &own.trial)
   let was = own.file
   own.file = 0
@@ -404,21 +432,45 @@ positional fn program_of(d: &Desk, path: [u8]) -> u32 {
   return program_with(&d, words.used())
 }
 
-/// Notes that the file [path] has another text, which ends the check that runs on a program of it.
+positional fn cut(job: &Held) {
+  job.is_cut = true
+  Crews.end(&job.watch)
+}
+
+/// Marks every program that has [path] for a new check. A first check can still give the next look its modules.
 export positional fn stale(d: &Desk, path: [u8]) {
+  let changed = find_path(&d, path)
   for k in 0..d.programs.count {
     let one = &d.programs.used()[k] else { break }
-    let is_its = any(for word in one.words { is_under(path, word.text) }) or has_file(one, path)
-    if not is_its { continue }
+    var reads = false
+    var checking = false
+    if let job = &held_of(d.running)[0] {
+      checking = job.program == k
+      reads = checking and any(for entry in job.entries.used() { entry.path == path })
+    }
+    if not reads and not any(for word in one.words { is_under(path, word.text) }) and not has_file(one, path) {
+      continue
+    }
+    // A look borrows everything outside its text. If two files changed, read the imports anew.
+    let alone = (not one.is_stale and (not checking or one.held == 0)) or one.changed == changed
+    one.changed = none
     one.is_stale = true
     one.has_failed = false
     one.since = Os.timer()
-    if let own = &held_of(d.running)[0] {
-      if own.program == k {
-        own.is_cut = true
-        Crews.end(&own.watch)
-      }
+    for n in 0..d.documents.count {
+      let doc = &document(&d, n)[0] else { break }
+      if doc.program != k { continue }
+      doc.pending = true
+      doc.whole.is_right = false
+      clear_facts(&d, &doc.early)
+      clear_facts(&d, &doc.trial)
+      if not doc.is_open { continue }
+      if n == changed and alone { one.changed = n }
+      if doc.next == .rest { doc.next = .none_yet }
+      judging(&d, &doc, "The whole program has not been judged yet.")
     }
+    if let job = &held_of(d.reading)[0] { if job.program == k { cut(&job) } }
+    if let job = &held_of(d.running)[0] { if job.program == k and one.held != 0 { cut(&job) } }
   }
 }
 
@@ -430,12 +482,21 @@ positional fn has_file(p: Program, path: [u8]) -> bool {
 
 // The check that lies at [at], or nothing for 0.
 positional fn held_of(at: u64) -> &[Held] where length(result) <= 1 {
-  return view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1) }
 }
 
-/// The last whole check of the program [at], or nothing.
+/// The last whole check or first reading of the program [at], or nothing.
 export positional fn held(d: &Desk, at: u32) -> &[Held] where length(result) <= 1 {
-  return held_of((d.programs.get(at) else Program()).held)
+  let p = d.programs.get(at) else { return [] }
+  return held_of(if p.held != 0 then p.held else p.preview)
+}
+
+/// The last reading of [path] in program [at]. A look at another file cannot replace what the whole check knew.
+export positional fn reading_of(d: &Desk, at: u32, path: [u8]) -> &[Held] where length(result) <= 1 {
+  let p = d.programs.get(at) else { return [] }
+  let early = held_of(p.preview)
+  if let one = &early[0] { if one.path == path { return early } }
+  return held(&d, at)
 }
 
 positional fn is_wanted(d: &Desk, at: u32) -> bool {
@@ -499,7 +560,7 @@ positional fn put_listed(room: &Supplies.Supply, to: &Lists.List(Listed), path: 
 
 struct Unread { path: [u8] text: [u8] by: u64 version: u128 = 0 file: u64 = 0 }
 
-fn read_one(given: ptr) -> u32 {
+unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
   return 0
@@ -524,13 +585,13 @@ positional fn read_files(d: &Desk, files: [Listed]) -> bool {
       continue
     }
     one.path = path
-    one.by = u64(address(m.system))
+    unsafe { one.by = u64(address(m.system)) }
     one.version = version
-    m.room.push(&tasks, u64(address(one)))
+    unsafe { m.room.push(&tasks, u64(address(one))) }
     m.room.push(&which, k)
   }
   if m.room.short { return false }
-  Commands.together(&m, address(read_one), tasks.used())
+  unsafe { Commands.together(&m, address(read_one), tasks.used()) }
   for k in which.used() {
     let one = all[k] else { break }
     if one.file == 0 { return false }
@@ -577,45 +638,68 @@ positional fn tell_failed(d: &Desk, p: Program, why: [u8]) {
 // Gives back the check at [at].
 positional fn drop_held(d: &Desk, at: u64) {
   if at == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(at), 1)[0] }
   Looks.close(&own.looks)
   for one in own.entries.used() { leave(&d, one.file) }
-  if own.bell != 0 { Letters.drop(own.bell) }
+  if own.bell != 0 { unsafe { Letters.drop(own.bell) } }
   own.arena.close()
 }
 
 // Makes a check of the program [at] with the texts that are there now. Returns 0 once it said why it cannot.
-positional fn prepare(d: &Desk, at: u32) -> u64 {
+positional fn prepare(d: &Desk, at: u32, step: Step, of: u32) -> u64 {
   let m = &shell(&d)[0]
   let p = d.programs.get(at) else { return 0 }
   let listed = stack(Lists.List(Listed))
-  if not files_of(&d, p.words, &listed) or not read_files(&d, listed.used()) {
+  let borrows = step == .changed or step == .rest
+  if not borrows and (not files_of(&d, p.words, &listed) or not read_files(&d, listed.used())) {
     tell_failed(&d, p, "A file cannot be read, or there is no memory.")
     return 0
   }
-  let made = u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held)))
+  let made = unsafe { u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held))) }
   if made == 0 {
     tell_failed(&d, p, "There is no memory.")
     return 0
   }
-  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   own.room.open(&own.arena.source)
   own.watch = Crews.Watch()
   own.program = at
-  if not Looks.open(&own.looks, &m.system) {
+  unsafe { own.desk = u64(address(d)) }
+  own.step = step
+  own.document = of
+  own.uses_cache = d.running == 0 and d.cache.is_open
+  if let doc = &document(&d, of)[0] {
+    own.path = doc.path
+    own.file = doc.file
+    if borrows {
+      own.borrows = p.held
+      own.room.push(&own.entries, Entry(path = doc.path, file = doc.file))
+      if not own.room.short { use(&d, doc.file) }
+    }
+  }
+  if not borrows and not Looks.open(&own.looks, &m.system) {
     drop_held(&d, made)
     tell_failed(&d, p, "There is no memory.")
     return 0
   }
   for one in listed.used() {
     let file = newest(&d, one.path)
-    if file == 0 { continue }
+    // A partial checkout can lack a library file named by convention. Only a file on disk can fail to read.
+    if file == 0 and not one.is_asked and not Shell.is_file(one.path) { continue }
+    if file == 0 {
+      drop_held(&d, made)
+      tell_failed(&d, p, one.path)
+      return 0
+    }
     let path = own.room.copy(one.path)
-    use(&d, file)
+    if own.room.short { break }
     own.room.push(&own.entries, Entry(path = path, file = file))
-    Looks.add(&own.looks, path, file, one.is_asked)
+    if own.room.short { break }
+    use(&d, file)
+    Looks.add(&own.looks, path, file, if step == .all then one.is_asked else path == own.path)
   }
   for one in own.entries.used() {
+    if borrows { break }
     let names = stack(Lists.List([u8]))
     Looks.beside_names(&own.looks, one.path, &names)
     let folder = Paths.folder_of(one.path)
@@ -629,7 +713,7 @@ positional fn prepare(d: &Desk, at: u32) -> u64 {
     }
   }
   own.bell = Letters.draft(&d.box, .bell, 0)
-  if own.room.short or own.bell == 0 {
+  if m.room.short or d.room.short or own.room.short or own.bell == 0 {
     drop_held(&d, made)
     tell_failed(&d, p, "There is no memory.")
     return 0
@@ -637,80 +721,109 @@ positional fn prepare(d: &Desk, at: u32) -> u64 {
   return made
 }
 
-// Begins a check of the program [at] on the thread that does them.
-positional fn start(d: &Desk, at: u32) {
+// Only the first whole check can keep running beside the next check of one text. They share no readings or cache.
+positional fn start(d: &Desk, at: u32, step: Step, of: u32) {
   let m = &shell(&d)[0]
-  // In front of the mark, since the pack keeps its path.
-  if not d.has_checker and not d.cache.is_open {
+  if not d.opened_cache {
+    d.opened_cache = true
     Packs.open(&shell(&d)[0], &d.cache, m.cache_in(d.out), stack(["language"]))
   }
   let mark = m.arena.mark()
-  // What changes while the check runs makes it stale again.
-  if let one = &d.programs.used()[at] { one.is_stale = false }
-  if not d.has_checker {
-    d.has_checker = Os.thread(start = address(check_all), given = address(d), stack = Shell.stack_bytes)
-  }
-  var made: u64 = 0
-  if d.has_checker {
-    made = prepare(&d, at)
-  } else {
+  let made = prepare(&d, at, step, of)
+  if made != 0 {
+    let job = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
+    job.begun = Os.timer()
+    if unsafe { Os.thread(start = address(check_all), given = ptr(made), stack = Shell.stack_bytes) } {
+      if step == .all {
+        d.running = made
+        if let p = &d.programs.used()[at] { p.is_stale = false }
+      } else {
+        d.reading = made
+      }
+      trace(&d, step, "begins")
+      m.arena.reset(mark)
+      return
+    }
+    drop_held(&d, made)
     tell_failed(&d, d.programs.get(at) else Program(), "The system gives no thread.")
   }
-  if made != 0 {
-    let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
-    own.begun = Os.timer()
-    d.running = made
-    d.told_progress = false
-    if not Letters.post(&d.work, .message, m.room.decimal(made)) {
-      d.running = 0
-      drop_held(&d, made)
-      made = 0
-      tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
-    }
-  }
-  if made == 0 {
-    if let one = &d.programs.used()[at] { one.has_failed = true }
-  } else {
-    trace(&d, "begins")
-  }
+  if step == .all { if let p = &d.programs.used()[at] { p.has_failed = true } }
   m.arena.reset(mark)
 }
 
-// The thread that checks, one program after the other. It keeps the proofs for all of them.
-fn check_all(given: ptr) -> u32 {
-  let d = &view_from_pointer(&[Desk], given, 1)[0]
+// The job owns its inputs until it rings the bell. Only the watch can change under it.
+unsafe fn check_all(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Held], given, 1)[0]
+  let d = &view_from_pointer(&[Desk], ptr(own.desk), 1)[0]
   let m = stack(Shell.Shell)
-  let is_open = m.open(start = shell(&d)[0].start)
-  while true unbounded {
-    let letter = Letters.take(&d.work)
-    if letter == 0 {
-      Letters.wait(&d.work, greatest(u64))
+  if not m.open(start = shell(&d)[0].start) {
+    own.came = .failed
+  } else {
+    let store = view_from_pointer(&[BuildCaches.Cache], address(d.cache), if own.uses_cache then 1 else 0)
+    let crew = Commands.deep_crew(&m)
+    if let base = &held_of(own.borrows)[0] {
+      own.looks.program.skims = own.step == .changed
+      own.came = Looks.look(&own.looks, &base.looks, own.path, own.file, crew, store, &own.watch)
+    } else {
+      own.came = Looks.hold(&own.looks, crew, store, &own.watch)
+    }
+    if own.came == .whole {
+      own.parts = Looks.parts(&own.looks, &own.room)
+      if own.room.short { own.came = .failed }
+    }
+    if own.step == .all and own.uses_cache {
+      let bytes = d.cache.write(&m.room)
+      if bytes != "" { m.write_cached(d.cache.path, bytes) }
+    }
+    m.arena.close()
+  }
+  let bell = own.bell
+  own.bell = 0
+  let _ = atomic_exchange(u32, address(own.done), 1)
+  Letters.put(&d.box, bell)
+  return 0
+}
+
+// A partial answer is not a clean bill of health. Only the whole check can publish an empty list.
+positional fn show_one(d: &Desk, job: &Held, doc: &Document) {
+  let file = unsafe { &file_at(job.file)[0] }
+  let p = &job.looks.program
+  // In a cycle the order of the roots decides which declarations a reader can see. Leave that to the program.
+  let names = not p.goes_round
+      and not p.lacks_file
+      and not any(for unit in p.units.used() { unit.closes })
+      and not any(for one in p.told.used() { one.said.code == .N013 })
+  let change = TextChanges.change_of(unsafe { text_at(doc.whole.file) }, unsafe { text_at(job.file) })
+  if not open_facts(&d, &doc.early) {
+    tell_failed(&d, d.programs.get(job.program) else Program(), "There is no memory.")
+    return
+  }
+  clear_facts(&d, &doc.early)
+  for one in Looks.messages(&job.looks) {
+    if one.path != doc.path { continue }
+    if one.reason != "" {
+      judging(&d, &doc, one.reason)
       continue
     }
-    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
-    Letters.drop(letter)
-    if at == 0 { continue }
-    let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
-    if not is_open {
-      own.came = .failed
-    } else {
-      let mark = m.arena.mark()
-      let store = view_from_pointer(&[BuildCaches.Cache], address(d.cache), if d.cache.is_open then 1 else 0)
-      own.came = Looks.hold(&own.looks, Commands.deep_crew(&m), store, &own.watch)
-      // Behind each check, since the server can be ended at any time.
-      if d.cache.is_open {
-        let bytes = d.cache.write(&m.room)
-        if bytes != "" { m.write_cached(d.cache.path, bytes) }
+    if one.is_remark { continue }
+    let said = one.said
+    let grammar = any(for mistake in file.mistakes { mistake.code == said.code and mistake.start == said.start })
+    if not grammar {
+      // Names are resolved from the declared imports before proofs. Neither the callers' memory summaries nor
+      // the checking of a world can settle one. The program alone says which declarations occur twice.
+      if not names or (said.code != .N001 and said.code != .N010) or Remarks.is_in_world(&file.tree, said.start) {
+        continue
       }
-      m.arena.reset(mark)
+      if job.step == .changed and (said.end <= change.start or said.start >= change.now_end) { continue }
     }
-    let bell = own.bell
-    own.bell = 0
-    // Behind this the check is of the thread that answers.
-    let _ = atomic_exchange(u32, address(own.done), 1)
-    Letters.put(&d.box, bell)
+    Remarks.put_remark(&doc.early, .look, one)
   }
-  return 0
+  if doc.early.room.short {
+    clear_facts(&d, &doc.early)
+    tell_failed(&d, d.programs.get(job.program) else Program(), "There is no memory.")
+  } else if doc.early.remarks.count > 0 {
+    publish(&d, job.document)
+  }
 }
 
 // Takes the check that is done: it is shown if it may be, and else goes.
@@ -719,25 +832,46 @@ positional fn collect(d: &Desk) {
   let mark = m.arena.mark()
   let made = d.running
   d.running = 0
-  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   let at = own.program
   if d.told_progress { write_progress(&d, "end") }
   d.told_progress = false
   if is_shown(came = own.came, was_ended = own.is_cut) {
     let was = (d.programs.get(at) else Program()).held
+    let stale = (d.programs.get(at) else Program()).is_stale
     if let p = &d.programs.used()[at] {
+      // The first check can finish behind a newer reading. That reading borrowed nothing from it.
+      if not stale {
+        drop_held(&d, p.preview)
+        p.preview = 0
+        p.changed = none
+      }
       p.held = made
       p.has_failed = false
     }
     drop_held(&d, was)
-    own.parts = Looks.parts(&own.looks, &own.room)
-    trace(&d, "done")
-    let unplaced = Looks.unplaced(&own.looks)
-    if unplaced != "" { tell_log(&d, unplaced) }
-    show_whole(&d, at)
-    if d.can_refresh { refresh(&d) }
+    if not stale {
+      let unplaced = Looks.unplaced(&own.looks)
+      if unplaced != "" { tell_log(&d, unplaced) }
+      show_whole(&d, at)
+      if d.can_refresh { refresh(&d) }
+    }
+    trace(&d, .all, "done")
+    // The first look at an unchanged text has no new code to check. Read its names from the proof just made.
+    if was == 0 and not stale {
+      for k in 0..d.documents.count {
+        let doc = &document(&d, k)[0] else { break }
+        if not doc.is_open or doc.program != at { continue }
+        trace(&d, .rest, "begins")
+        let parts = own.parts
+        for n in 0..length(parts) {
+          if parts[n].path == doc.path { let _ = Looks.names(&own.looks, sat(u32(n))) }
+        }
+        trace(&d, .rest, "done")
+      }
+    }
   } else {
-    trace(&d, "given up")
+    trace(&d, .all, "given up")
     let is_dead = own.came != .whole and own.came != .gave_way and not own.is_cut
     if let p = &d.programs.used()[at] {
       // A check that gave way or was cut is begun anew. One that died waits for another text.
@@ -770,16 +904,38 @@ positional fn show_whole(d: &Desk, at: u32) {
     }
     let to = &document(&d, k)[0] else { continue }
     // Another program can have the same file of the library. Its own says what is shown.
-    if to.program != at and not is_said { continue }
+    if to.program != at and (to.is_open or not is_said) { continue }
     let had = to.whole.remarks.count > 0
-    if not open_facts(&d, &to.whole) { continue }
+    if not open_facts(&d, &to.whole) {
+      tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
+      continue
+    }
     clear_facts(&d, &to.whole)
     if not is_said and not had and not to.is_open { continue }
     use(&d, entry.file)
     to.whole.file = entry.file
     to.said_by = at
     Remarks.take_messages(&to.whole, .whole, all, entry.path)
-    to.whole.is_right = Looks.is_right(&from.looks, entry.path)
+    if to.whole.room.short {
+      tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
+      continue
+    }
+    if to.program == at {
+      clear_facts(&d, &to.early)
+      let left = Looks.unjudged(&from.looks, entry.path, &to.whole.room)
+      if to.whole.room.short {
+        tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
+        continue
+      }
+      to.pending = false
+      to.whole.is_right = left == "" and Looks.is_right(&from.looks, entry.path)
+      if to.is_open {
+        let reason = if left != "" then left
+            else if to.whole.is_right or any(for one in to.whole.remarks.used() { not one.is_remark }) then ""
+            else "Puck could not judge this text completely. See the program's other errors and the Puck log."
+        judging(&d, &to, reason)
+      }
+    }
     publish(&d, k)
   }
   take_back(&d, at)
@@ -836,21 +992,29 @@ positional fn take_back(d: &Desk, at: u32) {
 /// Returns for how long one can wait for the next letter: a length of zero if something was done, and `none` if nothing
 /// is due, so that one can wait until it comes.
 export positional fn go_on(d: &Desk) -> Durations.Duration? {
-  if d.running != 0 {
-    let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
-    if atomic_add(u32, address(own.done), 0) != 0 {
-      collect(&d)
+  if finished(&d) { return Durations.Duration() }
+  let now = Os.timer()
+  if d.reading == 0 {
+    for n in 0..d.documents.count {
+      let doc = &document(&d, n)[0] else { break }
+      if not doc.is_open or doc.next != .one { continue }
+      let p = d.programs.get(doc.program) else { continue }
+      doc.next = .none_yet
+      let step = if p.held != 0 and p.changed == n then Step.changed else Step.one
+      start(&d, doc.program, step, n)
       return Durations.Duration()
     }
+  }
+  if d.running != 0 {
+    let own = unsafe { &view_from_pointer(&[Held], ptr(d.running), 1)[0] }
     if not d.shows_progress or d.told_progress { return none }
     let due = own.begun.plus(slow)
-    let now = Os.timer()
     if now.is_before(due) { return due.since(now) }
     d.told_progress = true
     begin_progress(&d)
     return none
   }
-  let now = Os.timer()
+  if d.reading != 0 { return none }
   var least: Durations.Duration? = none
   for k in 0..d.programs.count {
     let p = d.programs.get(k) else { break }
@@ -861,7 +1025,14 @@ export positional fn go_on(d: &Desk) -> Durations.Duration? {
     var due = now
     if let typed = p.since { due = typed.plus(quiet) }
     if not now.is_before(due) {
-      start(&d, k)
+      for n in 0..d.documents.count {
+        let doc = &document(&d, n)[0] else { break }
+        if not doc.is_open or doc.program != k or doc.next != .rest { continue }
+        doc.next = .none_yet
+        start(&d, k, .rest, n)
+        return Durations.Duration()
+      }
+      start(&d, k, .all, nowhere)
       return Durations.Duration()
     }
     let rest = due.since(now)
@@ -870,31 +1041,72 @@ export positional fn go_on(d: &Desk) -> Durations.Duration? {
   return least
 }
 
-/// Takes a check of the document [at] that is done before somebody asks what is in it. It waits for none: what is asked
-/// meanwhile is answered from the last whole check, with its places moved into the newest text.
-export positional fn look_first(d: &Desk, at: u32) {
-  if at == nowhere or d.running == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
-  if atomic_add(u32, address(own.done), 0) != 0 { collect(&d) }
+// A look that needs the whole program leaves the text pending. Never retry it in a loop.
+positional fn collect_one(d: &Desk) {
+  let made = d.reading
+  d.reading = 0
+  let job = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
+  let doc = &document(&d, job.document)[0] else { drop_held(&d, made) return }
+  let p = &d.programs.used()[job.program] else { drop_held(&d, made) return }
+  if is_shown(came = job.came, was_ended = job.is_cut) and doc.is_open and doc.file == job.file and doc.pending {
+    show_one(&d, &job, &doc)
+    if job.step == .changed { doc.next = .rest }
+    drop_held(&d, p.preview)
+    p.preview = made
+    trace(&d, job.step, "done")
+    if d.can_refresh { refresh(&d) }
+    return
+  }
+  trace(&d, job.step, "given up")
+  if not job.is_cut and job.came == .failed { tell_failed(&d, p, Looks.unplaced(&job.looks)) }
+  drop_held(&d, made)
 }
 
-/// Ends the check that runs, which the server has no more use for, and waits for it to let go.
+positional fn finished(d: &Desk) -> bool {
+  if let job = &held_of(d.reading)[0] {
+    if unsafe { atomic_add(u32, address(job.done), 0) != 0 } { collect_one(&d) return true }
+  }
+  if let job = &held_of(d.running)[0] {
+    if unsafe { atomic_add(u32, address(job.done), 0) != 0 } { collect(&d) return true }
+  }
+  return false
+}
+
+/// Takes any finished reading before a question about the text [at]. It waits for none.
+export positional fn look_first(d: &Desk, at: u32) {
+  if at == nowhere { return }
+  let _ = finished(&d)
+}
+
+/// Ends both jobs when the server ends and waits for them to let go.
 export positional fn keep(d: &Desk) {
-  if d.running == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
-  own.is_cut = true
-  Crews.end(&own.watch)
+  if let job = &held_of(d.running)[0] { cut(&job) }
+  if let job = &held_of(d.reading)[0] { cut(&job) }
   for _ in 0..last_waited {
-    if atomic_add(u32, address(own.done), 0) != 0 {
-      collect(&d)
-      return
-    }
-    Os.sleep_ms(milliseconds = 1)
+    if d.running == 0 and d.reading == 0 { return }
+    if not finished(&d) { Os.sleep_ms(milliseconds = 1) }
   }
   Shell.warn("puckc: a check did not give way at the end\n")
 }
 
 // ---- What is said
+
+// The editor keeps this beside the text until the whole program answers for the same version.
+positional fn judging(d: &Desk, doc: &Document, why: [u8]) {
+  d.reply.begin()
+  d.reply.write("\"method\":\"puck/judging\",\"params\":{\"uri\":")
+  d.reply.write_text(doc.uri)
+  if doc.version != "" {
+    d.reply.write(",\"version\":")
+    d.reply.write(doc.version)
+  }
+  d.reply.write(",\"pending\":")
+  d.reply.write(if doc.pending then "true" else "false")
+  d.reply.write(",\"reason\":")
+  d.reply.write_text(why)
+  d.reply.write("}")
+  d.reply.send()
+}
 
 /// Has [from] be what the trial of the blocks of the document [at] found. The caller says that the text is still the
 /// one that was tried.
@@ -915,7 +1127,7 @@ export positional fn take_trial(d: &Desk, at: u32, from: &Remarks.Facts) {
     r.push(&own.trial.remarks, made)
   }
   // What the last check said of this text is shown with it. Before that check a publication would say too little.
-  if text_at(own.whole.file) == text_at(own.file) { publish(&d, at) }
+  if not own.pending and unsafe { text_at(own.whole.file) } == unsafe { text_at(own.file) } { publish(&d, at) }
 }
 
 /// The name that the editor uses for the file [path], if it has it open.
@@ -928,9 +1140,11 @@ export positional fn uri_known(d: &Desk, path: [u8]) -> [u8] {
 export positional fn remarks_of(d: &Desk, at: u32, room: &Supplies.Supply) -> [Remarks.Remark] {
   let own = &document(&d, at)[0] else { return [] }
   let all = stack(Lists.List(Remarks.Remark))
-  if own.whole.file != 0 {
-    let text = text_at(if own.file != 0 then own.file else own.whole.file)
-    let by = TextChanges.change_of(text_at(own.whole.file), text)
+  if own.pending and own.is_open {
+    room.push_all(&all, own.early.remarks.used())
+  } else if own.whole.file != 0 {
+    let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
+    let by = TextChanges.change_of(unsafe { text_at(own.whole.file) }, text)
     for one in own.whole.remarks.used() {
       // What was said of bytes that are gone is said of nothing.
       if not TextChanges.is_touched(by, one.start, one.end) { Remarks.put_moved(&room, &all, one, by) }
@@ -946,7 +1160,7 @@ export positional fn publish(d: &Desk, at: u32) {
   let m = &shell(&d)[0]
   let mark = m.arena.mark()
   let all = remarks_of(&d, at, &m.room)
-  let text = text_at(if own.file != 0 then own.file else own.whole.file)
+  let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
   d.reply.begin()
   d.reply.write("\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
   d.reply.write_text(own.uri)
@@ -981,10 +1195,13 @@ positional fn refresh(d: &Desk) {
 }
 
 // Tells an editor that follows the server how a check goes: that it begins, is done or was given up.
-positional fn trace(d: &Desk, how: [u8]) {
+positional fn trace(d: &Desk, step: Step, how: [u8]) {
   if not d.traces { return }
   d.reply.begin()
-  d.reply.write("\"method\":\"$/logTrace\",\"params\":{\"message\":\"check of all: ")
+  d.reply.write("\"method\":\"$/logTrace\",\"params\":{\"message\":\"")
+  d.reply.write(if step == .all then "check of all: "
+      else if step == .one then "check for one text: "
+      else "look at one text: ")
   d.reply.write(how)
   d.reply.write("\"}")
   d.reply.send()

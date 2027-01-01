@@ -1,6 +1,6 @@
 /// `puckc check --links`: whether each link of the documents leads somewhere, to a file or folder that is there and to
 /// a heading of it. It reads Markdown whole and of a source its comments, and looks at no address on the web.
-raw module LinkChecks
+module LinkChecks
 import Checkouts
 import CommandLine
 import Lists
@@ -31,7 +31,9 @@ export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in words {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".md", &files) or not m.list_all(path, ".puck", &files) { return CommandLine.failed }
+      if not m.list_kept(path, ".md", &files) or not m.list_kept(path, ".puck", &files) {
+        return CommandLine.failed
+      }
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
@@ -53,21 +55,10 @@ export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   return if j.broken == 0 then CommandLine.success else CommandLine.failed
 }
 
-/// Puts the files of the checkout at [home] whose names end in [end] behind [to]: all but what commands make in `out`,
-/// and of the hidden folders only the skills. Returns `false` once it said which folder cannot be read.
+/// Puts the files of the checkout at [home] whose names end in [end] behind [to]: all that Git does not ignore. Returns
+/// `false` once it said which folder cannot be read.
 export positional fn list_checkout(m: &Shell.Shell, home: [u8], end: [u8], to: &Lists.List(Shell.Path)) -> bool {
-  let here = stack(Lists.List(Shell.Path))
-  if not m.list(home, false, &here) { return false }
-  for one in here.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
-  let folders = stack(Lists.List(Shell.Path))
-  if not m.list(home, true, &folders) { return false }
-  m.room.push(&folders, Shell.Path(text = m.room.joined([home, "/.claude/skills"])))
-  for one in folders.used() {
-    let name = Paths.name_of(one.text)
-    if name == "out" or (name[0] else '.') == '.' { continue }
-    if not m.list_all(one.text, end, &to) { return false }
-  }
-  return true
+  return m.list_kept(home, end, &to)
 }
 
 // ---- Links

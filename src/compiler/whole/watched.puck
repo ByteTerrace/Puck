@@ -8,7 +8,7 @@
 /// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
 ///
 /// The host also plays the replay of worlds that begin others ([plays_bottles]), and ends with 0 only where that holds.
-raw module Watched
+module Watched
 import Apart
 import CacheDigests
 import Checkouts
@@ -403,7 +403,7 @@ positional fn counts_who_left(m: &Shell.Shell, home: [u8]) -> [u8] {
 positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8], ticks: [u8]) -> u32? {
   let program = m.room.joined([store, Stores.host_name, Systems.suffix_of(Systems.own), "\0"])
   let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", ticks, "\0"])
-  return Os.run_program(path = address(program), arguments = arguments)
+  return unsafe { Os.run_program(path = address(program), arguments = arguments) }
 }
 
 // The store of the run in [out].
@@ -507,9 +507,11 @@ positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told:
 positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
   let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
   Shell.remove(log)
-  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   let arguments = m.room.joined([words, m.held()])
-  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
+  let _ = unsafe {
+    Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
+  }
   if file != 0 { Os.close(file = file) }
   return m.read(log) else ""
 }

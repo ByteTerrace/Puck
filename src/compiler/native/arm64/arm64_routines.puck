@@ -463,7 +463,7 @@ positional fn direct(w: &Arm64Moves.Work, count: u32 in 2..=4) {
 
 /// Notes the code of the routine [name] into [w]. Returns the bytes of stack that it takes, or `none` if it is no
 /// routine of ARM64.
-export positional fn note(w: &Arm64Moves.Work, name: [u8]) -> u32? {
+positional fn note(w: &Arm64Moves.Work, name: [u8]) -> u32? {
   let lanes: u32 = if name == "wide direction2" then 2
       else if name == "wide direction3" then 3
       else if name == "wide direction4" then 4

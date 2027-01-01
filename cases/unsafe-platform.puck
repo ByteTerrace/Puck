@@ -1,0 +1,4 @@
+interface System platform { fn start() node }
+module Platform implements System
+export fn start() { }
+module Desk

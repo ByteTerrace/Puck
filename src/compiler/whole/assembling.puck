@@ -9,7 +9,7 @@
 ///
 /// Each world is read and made by itself ([Worldmaking]), so the cost is that of reading the program for each world.
 /// What the cache folder has of the proofs and the code of its functions is not made again ([Packs]).
-raw module Assembling
+module Assembling
 import Arenas
 import CommandLines
 import Composing
@@ -189,7 +189,7 @@ export positional fn gather_for(
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".puck", &files) { return false }
+      if not m.list_kept(path, ".puck", &files) { return false }
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
@@ -565,6 +565,12 @@ positional fn put_plan(
     m.room.push_number(&to, plan.cpu_need)
     m.room.push_all(&to, " of ")
     m.room.push_number(&to, plan.cpu)
+    if not one.is_node {
+      m.room.push_all(&to, " bytes, GPU memory ")
+      m.room.push_number(&to, plan.gpu_need)
+      m.room.push_all(&to, " of ")
+      m.room.push_number(&to, plan.gpu)
+    }
     m.room.push_all(&to, " bytes, stack ")
     m.room.push_number(&to, if has_table then table.stack else 0)
     m.room.push_all(&to, " bytes")
@@ -586,5 +592,11 @@ positional fn put_plan(
   let taken = stack(Blueprints.Plan)
   let pen_of = stack(Pens.Pen)
   pen_of.read(bytes, &m.room.from)
-  if Blueprints.pass(&pen_of, &taken) { Takers.put(&m, &taken, layouts.used(), &to) }
+  if Blueprints.pass(&pen_of, &taken) {
+    // Only the first group goes into the CPU snapshots.
+    if let at = first_position(for field in taken.shown where field.to & Composing.once_bit != 0) {
+      taken.shown = taken.shown[0..at] else { return }
+    }
+    Takers.put(&m, &taken, layouts.used(), &to)
+  }
 }
