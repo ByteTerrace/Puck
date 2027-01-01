@@ -10,6 +10,7 @@ import Commands
 import Edited
 import Evaluator
 import Grammar
+import Graphs
 import Growable
 import Maps
 import Examining
@@ -264,6 +265,29 @@ positional fn call_sites(m: &Shell.Shell, h: &Making.Making, uses: &[Uses], call
 
 struct Root { name: [u8] local: [u8] symbol: u32 positional: bool }
 
+// Order just the requested versions. A call around a cycle can use only a proof
+// that has already finished. A call that disappeared can still be walked in full.
+positional fn callees_first(side: &PassProofs.Side, roots: [Root], room: &Supplies.Supply) -> [u32]? {
+  let index: &[u32?] = room.zeros(side.code.symbols.count)
+  let edges = stack(Lists.List(Graphs.Edge))
+  let count: u32 = length(roots) else { return none }
+  for k in 0..count { index[roots[k].symbol] = k else { return none } }
+  for k in 0..count {
+    let row = side.rows[roots[k].symbol] else { continue }
+    let f = side.code.functions.get(i64(row) - 1) else { continue }
+    let steps = f.steps.view(side.code.steps.used()) else { return none }
+    for s in steps {
+      if s.op != .call { continue }
+      let place: u32? = index[s.symbol] else { continue }
+      let to = place else { continue }
+      room.push(&edges, Graphs.Edge(from = k, to = to))
+    }
+  }
+  let graph = stack(Graphs.Graph)
+  if room.short or not Graphs.build(to = &graph, edges = edges.used(), count = count, from = &room.from) { return none }
+  return Graphs.postorder(of = &graph, from = &room.from)
+}
+
 positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   let crew = Commands.deep_crew(&m)
   let order = Making.Order(is_library = true, crew = crew, all_functions = true, lines = true)
@@ -296,6 +320,11 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   Shell.warn(Swaps.kept_line(&h.room, h.kept_calls))
   Shell.warn(Polishing.untaken_words(&h.room, h.untaken))
   let after = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
+  let sequence = callees_first(&after, roots.used(), &h.room) else {
+    Shell.say("Could not order the calls.\n")
+    return false
+  }
+  let known: &[bool] = h.room.zeros(h.steps.symbols.count)
   let desk = BitProofs.desk_for(&h.room)
   let arena = stack(Arenas.Arena)
   if h.room.short or not arena.open(by = &m.system, first = 1 << 20) { Shell.say("Out of memory.\n") return false }
@@ -305,13 +334,26 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   var proved: u32 = 0
   var differs: u32 = 0
   var open: u32 = 0
-  for k in 0..roots.count {
+  for k in sequence {
     let root = roots.get(k) else { break }
     arena.reset(to = 0)
     let room = stack(Supplies.Supply)
     room.open(&arena.source)
-    let name = if folder == "" then "" else room.joined(["function-", room.decimal(k + 1)])
-    let answer = PassProofs.compare(&before, &after, root.symbol, &room, desk, name)
+    let name = if folder == "" then "" else room.joined(["function-", room.decimal(u64(k) + 1)])
+    var answer = PassProofs.compare(&before, &after, root.symbol, &room, desk, name)
+    if answer.why != "" and not room.short {
+      let row = after.rows[root.symbol] else 0
+      let f = after.code.functions.get(i64(row) - 1) else Pir.Function()
+      let steps = f.steps.view(after.code.steps.used()) else []
+      if any(for s in steps { s.op == .call and (known[s.symbol] else false) }) {
+        before.known = known
+        after.known = known
+        let attempt = PassProofs.compare(&before, &after, root.symbol, &room, desk, name)
+        if attempt.why == "" { answer = attempt }
+        before.known = []
+        after.known = []
+      }
+    }
     Shell.say(root.name)
     let why = if room.short then "out of memory" else answer.why
     if why != "" {
@@ -341,6 +383,7 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
       Shell.say(" PROVED")
       if name != "" { Shell.say(" in ") Shell.say(name) }
       Shell.say("\n")
+      known[root.symbol] = true else { failed = true break }
       proved += 1
     }
   }

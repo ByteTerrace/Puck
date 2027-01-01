@@ -26,7 +26,7 @@ const most_bytes: u32 = 1024
 const most_gates: u32 = 32768
 const search: u64 = 100000
 
-export struct Side { code: Pir.Module rows: [u32] }
+export struct Side { code: Pir.Module rows: [u32] known: [bool] = [] }
 
 export struct Answer {
   why: [u8] = ""
@@ -57,6 +57,7 @@ struct Turn {
 }
 
 struct Walk {
+  used_call: bool
   turns: Lists.List(Turn)
   done: u32
   in_turn: bool
@@ -128,8 +129,9 @@ positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> 
 // only the match, never the program. Include the size of a claimed readable extent.
 positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spans.Span, wide: u32) -> Spans.Span? {
   let c = &w.proof.c
+  let reads = s.op == .load or (s.op == .call and value.count == 0)
   if not w.behind {
-    let word = if s.op == .load then Circuits.inputs(&c, wide) else value
+    let word = if reads then Circuits.inputs(&c, wide) else value
     c.room.push(&w.touches, Touch(path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap))
     return word
   }
@@ -142,7 +144,7 @@ positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spa
   require(&w, prior.path, path)
   require(&w, path, prior.path)
   require(&w, path, Circuits.same(&c, prior.address_bits, at))
-  if s.op != .load { require(&w, path, Circuits.same(&c, prior.word, value)) }
+  if not reads { require(&w, path, Circuits.same(&c, prior.word, value)) }
   return prior.word
 }
 
@@ -539,6 +541,29 @@ positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32
   return true
 }
 
+// The callee already has a proof. Equal arguments on equal paths then give equal
+// results and effects. Keep the call in order with memory accesses. Each result
+// gets fresh bits, so no property of the returned value is silently assumed.
+positional fn reuse(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
+  let c = &w.proof.c
+  let symbol = Circuits.number(&c, s.symbol, 32)
+  if touch(&w, s, path, symbol, symbol, 32) == none { return false }
+  for a in args {
+    if not w.outside and kind(&f, a) == .ptr { return false }
+    let word = f.words[a] else { return false }
+    if touch(&w, s, path, symbol, word, word.count) == none { return false }
+  }
+  for k in 0..s.results.count {
+    let at = s.results.at + k else { return false }
+    let v = f.body.values[at] else { return false }
+    if v.type.lanes != 1 or (not w.outside and v.type.kind == .ptr) { return false }
+    let result = touch(&w, s, path, symbol, Spans.Span(), v.type.kind.width()) else { return false }
+    f.words[at] = result else { return false }
+  }
+  w.used_call = true
+  return true
+}
+
 positional fn step(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
   let op = s.op
   let a = args[0] else nowhere
@@ -548,6 +573,8 @@ positional fn step(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], p
   } else if op == .switch {
     if not switch(&w, &side, &f, s, x, path, depth) { return false }
   } else if op == .call and s.extra.count == 0 {
+    let proved = side.known[s.symbol] else false
+    if proved { return reuse(&w, &f, s, args, path) }
     let given = values(&w, &f, args) else { return false }
     let result = run(&w, &side, s.symbol, given, path, depth) else { return false }
     if not assign(&f, s.results, result) { return false }
@@ -631,6 +658,12 @@ positional fn unchanged(before: &Side, after: &Side, a: Pir.Function, b: Pir.Fun
   for k in 0..length(left.steps) {
     var x = left.steps[k]
     var y = right.steps[k] else { return false }
+    if x.op == .call and x.extra.count == 0 and (before.known[x.symbol] else false) {
+      x.mark = 0
+      y.mark = 0
+      if x != y { return false }
+      continue
+    }
     if x.symbol != 0
         or x.shape != 0
         or x.op == .call
@@ -756,6 +789,7 @@ export positional fn compare(
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
   let differs = Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
   let answer = settle(&p, &before.code, name, differs)
+  if answer.differs and w.used_call { return Answer(why = "unconfirmed difference with abstract call results") }
   if answer.differs and w.turns.count != 0 { return Answer(why = "loop induction did not hold") }
   if answer.differs and w.outside { return Answer(why = "unconfirmed difference with symbolic memory") }
   return answer

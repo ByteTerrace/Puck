@@ -863,7 +863,11 @@ truth values, direct calls, branches and local buffers with constant byte offset
 Loops within the step budget run turn by turn. For larger declared bounds or no declared bound, the walks
 must agree on entry and on one arbitrary turn including the decision to continue. They share an arbitrary
 exit state. This proves agreement by induction even for a loop that never returns. A difference on a state
-that may be unreachable leaves the proof open. For references and views the
+that may be unreachable leaves the proof open. The command visits callees before callers. Where walking
+through calls left a function open it can use the proofs already in hand. Calls must then agree in
+order, function, arguments and guard, and both walks get the same arbitrary results.
+
+For references and views the
 walks must touch the same addresses in the same order under the same conditions, store the same bits
 and agree on the claimed readable sizes. Each load gets arbitrary bits shared between the two walks.
 This covers aliases without assuming that references are disjoint. A sequence of such reads may be
