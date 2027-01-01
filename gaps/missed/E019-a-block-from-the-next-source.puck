@@ -1,0 +1,14 @@
+// What does not fit into a buffer lies in the source that it goes on in, so what that one gives back is over.
+module ABlockFromTheNextSource
+import Arenas
+import Buffers
+
+fn given_by_the_next() -> u32 {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 4096]))
+  let h = stack(Buffers.Buffer)
+  h.over(memory = stack([u8; 8]), next = &next.source)
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  next.reset(0)
+  return block[0]  // says E019
+}

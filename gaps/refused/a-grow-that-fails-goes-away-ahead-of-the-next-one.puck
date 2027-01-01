@@ -1,0 +1,36 @@
+// A function that gives a block back on the way where it fails, and frees nothing where it goes on, releases nothing
+// that a caller shows behind `not` of it.
+module Made
+import Arenas
+import Memory
+
+struct Table { slots: &[u64] }
+
+fn put(t: &Table, block: &[u64]) -> bool {
+  if length(block) == 0 { return false }
+  t.slots = block
+  return true
+}
+
+fn grow(t: &Table, from: &Memory.Source) -> bool {
+  let before = t.slots
+  let more = resize([u64; max(32, length(before))], &from, before) else { return false }
+  if not put(t = &t, block = more) {
+    let _ = resize([u64; 0], &from, more)
+    return false
+  }
+  return true
+}
+
+fn twice(t: &Table, from: &Memory.Source, ask: fn()) -> bool {
+  if length(t.slots) == 0 and not grow(t = &t, from = &from) { return false }
+  ask()
+  return grow(t = &t, from = &from)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let t = stack(Table)
+  twice(t = &t, from = &arena.source, ask = () {})
+}

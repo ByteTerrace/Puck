@@ -1,0 +1,40 @@
+// A callee that does not know that two views show one element moves through the one and reads through the other. It
+// reads behind the move and the write, so the caller that knows them for one finds there what was put.
+module Made
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] }
+fn grow(t: &[Table], h: &Heaps.Heap) {
+  let s = &t[0] else { return }
+  Growable.free_block(block = s.slots, from = &h.source)
+  s.slots = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 9
+    s.slots = more
+  }
+}
+fn add(c: &Both, h: &Heaps.Heap) -> u32 {
+  grow(t = c.b, h = &h)
+  let s = &c.a[0] else { return 0 }
+  return s.slots[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 0 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  return add(c = &c, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 9
+}

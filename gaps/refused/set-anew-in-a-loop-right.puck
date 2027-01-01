@@ -1,0 +1,136 @@
+module Was
+import Arenas
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn f(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..3 {
+    sum = was[0] else 0
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  return sum
+}
+fn once(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  sum = was[0] else 0
+  a.reset(0)
+  was = some(a = &a, n = 2)
+  sum = was[0] else 0
+  a.reset(0)
+  was = some(a = &a, n = 3)
+  return sum + (was[0] else 0) else 0
+}
+fn local() -> u32 {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..3 {
+    sum = was[0] else 0
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  return sum
+}
+fn runs(do: fn()) { do() do() }
+fn block(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  runs(do = () {
+    sum = was[0] else 0
+    a.reset(0)
+    was = some(a = &a, n = 7)
+  })
+  return sum
+}
+fn direct(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = alloc([u32; 2], &a.source) else []
+  for _ in 0..3 {
+    sum = was[0] else 0
+    a.reset(0)
+    was = alloc([u32; 2], &a.source) else []
+  }
+  return sum
+}
+example { local() == 1 }
+fn first_turn(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    if i == 2 { continue }
+    sum = was[0] else 0
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  return sum + (was[0] else 0) else 0
+}
+fn two(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  var late = was
+  for i in 0..n {
+    sum = (late[0] else 0) + (was[0] else 0) else 0
+    a.reset(0)
+    was = some(a = &a, n = i)
+    late = was
+  }
+  return sum
+}
+fn nested(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    for k in 0..n {
+      sum = was[0] else 0
+      a.reset(0)
+      was = some(a = &a, n = k)
+    }
+    sum = sat(sum + (was[0] else 0))
+  }
+  return sum
+}
+struct Desk { taken: [u32] n: u32 }
+fn member(a: &Arenas.Arena, n: u32) -> u32 {
+  var d = Desk(taken = some(a = &a, n = 1), n = 0)
+  for i in 0..n {
+    d.n = d.taken[0] else 0
+    a.reset(0)
+    d = Desk(taken = some(a = &a, n = i), n = d.n)
+  }
+  return d.n
+}
+fn once_or_not(do: fn()) { do() }
+fn blocks_in_a_loop(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    once_or_not(do = () {
+      sum = was[0] else 0
+      a.reset(0)
+      was = some(a = &a, n = i)
+    })
+  }
+  return sum + (was[0] else 0) else 0
+}
+fn two_blocks(first: fn(), second: fn()) { first() second() first() }
+fn beside(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  two_blocks(
+    first = () {
+      sum = was[0] else 0
+      a.reset(0)
+      was = some(a = &a, n = 7)
+    },
+    second = () { sum = sat(sum + (was[0] else 0)) },
+  )
+  return sum
+}

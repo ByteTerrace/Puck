@@ -1,0 +1,22 @@
+// A raw caller answers for an index parameter, so a callee's `is_kept` sentence for `s[i]` is dropped when `s[i]` is
+// overwritten.
+module RawKept
+import Arenas
+
+fn put_at(s: &[[u32]], i: u32, v: [u32]) { s[i] = v else { return } }
+
+fn overwrite_in_raw(a: &Arenas.Arena, s: &[[u32]]) -> u32 {
+  let dead = alloc([u32; 2], &a.source) else { return 0 }
+  s[0] = dead else { return 0 }
+  put_at(s = &s, i = 0, v = [])
+  a.reset(0)
+  return s[0][0] else 0
+}
+
+fn bad_other_slot(a: &Arenas.Arena, s: &[[u32]]) -> u32 {
+  let dead = alloc([u32; 2], &a.source) else { return 0 }
+  s[1] = dead else { return 0 }
+  put_at(s = &s, i = 0, v = [])
+  a.reset(0)
+  return s[1][0] else 0  // says E019
+}

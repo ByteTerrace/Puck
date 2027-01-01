@@ -1,0 +1,77 @@
+// What a function reads behind an end matters to a caller only if that end is one of what is read. The ways through the
+// function are told apart.
+module ReadBehindWhichEnd
+import Arenas
+struct Desk { v: [u32] w: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+// One way reads and then ends, the other one ends something else and reads.
+fn by_ways(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], c: bool) -> u32 {
+  if c {
+    let s = v[0] else 1
+    a.reset(0)
+    b.reset(0)
+    return s
+  }
+  b.reset(0)
+  return v[0] else 1
+}
+fn right(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &a)
+  return by_ways(a = &a, b = &b, v = v, c = c)
+}
+fn wrong(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &b)
+  return by_ways(a = &a, b = &b, v = v, c = c)  // says E019
+}
+// Over two calls.
+fn hands_on(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], c: bool) -> u32 {
+  return by_ways(a = &a, b = &b, v = v, c = c)
+}
+fn right_further(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &a)
+  return hands_on(a = &a, b = &b, v = v, c = c)
+}
+fn wrong_further(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &b)
+  return hands_on(a = &a, b = &b, v = v, c = c)  // says E019
+}
+// In a loop the way that reads comes behind the one that ends.
+fn in_a_loop(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], n: u32) -> u32 {
+  var sum: u32 = 0
+  for k in 0..n {
+    if k % 2 == 0 { sum = wrap(sum + (v[0] else 1)) } else { a.reset(0) }
+  }
+  b.reset(0)
+  return sum
+}
+fn wrong_loop(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let v = some(a = &a)
+  return in_a_loop(a = &a, b = &b, v = v, n = 4)  // says E019
+}
+fn right_loop(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let v = some(a = &b)
+  return in_a_loop(a = &a, b = &b, v = v, n = 4)
+}
+// A name that outlived one end is not there behind the next one.
+fn late_again(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], c: bool) -> u32 {
+  if c { a.reset(0) }
+  if c { return 0 }
+  b.reset(0)
+  return v[0] else 1
+}
+fn still_there(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &a)
+  return late_again(a = &a, b = &b, v = v, c = c)
+}
+fn not_there(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &b)
+  return late_again(a = &a, b = &b, v = v, c = c)  // says E019
+}
+// The arena ended before the call on one way, and the callee ends it again.
+fn ends_it(a: &Arenas.Arena, v: [u32]) -> u32 { a.reset(0) return v[0] else 1 }
+fn ended_before(a: &Arenas.Arena, c: bool) -> u32 {
+  let v = some(a = &a)
+  if c { a.reset(0) }
+  if c { return 0 }
+  return ends_it(a = &a, v = v)  // says E019
+}

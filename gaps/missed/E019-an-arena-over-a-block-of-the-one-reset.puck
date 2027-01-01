@@ -1,0 +1,39 @@
+/// One arena lies over a block of another: a function takes from the inner one and resets the outer one.
+module E019ArenaOverBlockOfTheOneReset
+import Arenas
+fn before(outer: &Arenas.Arena, inner: &Arenas.Arena) -> bool {
+  let x = alloc([u32; 1], &inner.source) else { return false }
+  outer.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &outer.source) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+fn door() -> bool {
+  let outer = stack(Arenas.Arena)
+  outer.over(stack([u8; 4]))
+  let part = alloc([u8; 4], &outer.source) else { return false }
+  let inner = stack(Arenas.Arena)
+  inner.over(part)
+  // says E019 no edit "`before` reads through `inner` after `before(outer = &outer, inner = &inner)` released the memory"
+  return before(outer = &outer, inner = &inner)
+}
+// The same with the caller first.
+fn other_door() -> bool {
+  let outer = stack(Arenas.Arena)
+  outer.over(stack([u8; 4]))
+  let part = alloc([u8; 4], &outer.source) else { return false }
+  let inner = stack(Arenas.Arena)
+  inner.over(part)
+  // says E019 no edit "`behind` reads through `inner` after `behind(outer = &outer, inner = &inner)` released the memory"
+  return behind(outer = &outer, inner = &inner)
+}
+fn behind(outer: &Arenas.Arena, inner: &Arenas.Arena) -> bool {
+  let x = alloc([u32; 1], &inner.source) else { return false }
+  outer.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &outer.source) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

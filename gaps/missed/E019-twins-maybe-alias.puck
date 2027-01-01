@@ -1,0 +1,27 @@
+// A call where two arguments may alias must not reuse the summary cached for an earlier call where they surely alias.
+module TwinsMaybeAlias
+import Arenas
+
+struct Holder { v: [u32] }
+
+fn overwrite_and_read(a: &Holder, b: &Holder, good: [u32]) -> u32 {
+  a.v = good
+  return b.v[0] else 0
+}
+
+fn wrong_after_sure_alias(arena: &Arenas.Arena, other: &Arenas.Arena, i: u32 in 0..2) -> u32 {
+  let good = alloc([u32; 4], &other.source) else { return 0 }
+  let bad = alloc([u32; 4], &arena.source) else { return 0 }
+  let hs = stack([Holder(v = good), Holder(v = bad)])
+  arena.reset(0)
+  let _ = overwrite_and_read(a = &hs[0], b = &hs[0], good = good)
+  return overwrite_and_read(a = &hs[0], b = &hs[i], good = good)  // says E019
+}
+
+fn right_sure_alias(arena: &Arenas.Arena, other: &Arenas.Arena) -> u32 {
+  let good = alloc([u32; 4], &other.source) else { return 0 }
+  let bad = alloc([u32; 4], &arena.source) else { return 0 }
+  let h = stack(Holder(v = bad))
+  arena.reset(0)
+  return overwrite_and_read(a = &h, b = &h, good = good)
+}

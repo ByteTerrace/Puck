@@ -1,0 +1,18 @@
+/// A supply outlives the arena that it was opened on: it calls the allocator with an address in a frame that has ended.
+module E15SupplyTooLong
+import Arenas
+import Supplies
+fn begin(s: &Supplies.Supply) {
+  let kept = stack(Arenas.Arena)
+  let pad = stack([u8; 8192])
+  kept.over(stack([u8; 64]))
+  s.open(&kept.source)
+  pad[kept.used] = 1 else { return }
+}
+fn door() -> bool {
+  let s = stack(Supplies.Supply)
+  begin(s = &s)
+  let words: &[u32] = s.zeros(4)
+  return length(words) == 4
+}
+example { door() }  // says X004 "it reached memory outside"

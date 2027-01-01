@@ -1,0 +1,117 @@
+// A source can grow a block where it lies, so the first block of a chain of growths can be the last one, and who gives one
+// of them back or shortens it ends them all.
+module GrownOverManySteps
+import Arenas
+import Growable
+import Memory
+
+fn grow(a: &Memory.Source, v: &[u32]) -> &[u32]? { return resize([u32; length(v) + 1], &a, v) else none }
+fn some(a: &Memory.Source) -> &[u32] { return alloc([u32; 1], &a) else [] }
+
+fn over_two_calls(a: &Memory.Source) -> u32 {
+  let x = alloc([u32; 1], &a) else { return 0 }
+  let y = grow(a = &a, v = x) else { return 0 }
+  let z = grow(a = &a, v = y) else { return 0 }
+  Growable.free_block(block = z, from = &a)
+  return x[0]  // says E019
+}
+fn over_four_calls(a: &Memory.Source) -> u32 {
+  let x = some(a = &a)
+  let y = grow(a = &a, v = x) else { return 0 }
+  let z = grow(a = &a, v = y) else { return 0 }
+  let v = grow(a = &a, v = z) else { return 0 }
+  let w = grow(a = &a, v = v) else { return 0 }
+  Growable.free_block(block = w, from = &a)
+  return x[0] else 1  // says E019
+}
+fn the_other_way(a: &Memory.Source) -> u32 {
+  let x = some(a = &a)
+  let y = grow(a = &a, v = x) else { return 0 }
+  let z = grow(a = &a, v = y) else { return 0 }
+  Growable.free_block(block = x, from = &a)
+  return z[0] else 1  // says E019
+}
+fn grow_twice(a: &Memory.Source, v: &[u32]) -> &[u32]? {
+  let more = grow(a = &a, v = v) else { return none }
+  return grow(a = &a, v = more)
+}
+fn within_a_call(a: &Memory.Source) -> u32 {
+  let x = some(a = &a)
+  let z = grow_twice(a = &a, v = x) else { return 0 }
+  Growable.free_block(block = z, from = &a)
+  return x[0] else 1  // says E019
+}
+fn in_a_loop(a: &Memory.Source, n: u32) -> u32 {
+  let x = some(a = &a)
+  var last = x
+  for _ in 0..n { last = grow(a = &a, v = last) else { return 0 } }
+  Growable.free_block(block = last, from = &a)
+  return x[0] else 1  // says E019
+}
+fn shortened(a: &Memory.Source) -> u32 {
+  let x = some(a = &a)
+  let y = grow(a = &a, v = x) else { return 0 }
+  let z = grow(a = &a, v = y) else { return 0 }
+  let few = Growable.shrink_block(block = z, count = 1, from = &a)
+  return wrap((few.block[0] else 0) + (x[0] else 1))  // says E019
+}
+
+struct Block { of: &[u32] }
+struct Desk { first: &[u32] second: &[u32] last: Block }
+
+fn over_a_struct(a: &Memory.Source, d: &Desk) -> u32 {
+  d.first = some(a = &a)
+  d.second = grow(a = &a, v = d.first) else []
+  d.last = Block(of = grow(a = &a, v = d.second) else [])
+  Growable.free_block(block = d.last.of, from = &a)
+  return d.first[0] else 1  // says E019
+}
+fn grows_a_member(a: &Memory.Source, d: &Desk) { d.first = grow(a = &a, v = d.first) else [] }
+fn a_member_by_calls(a: &Memory.Source, d: &Desk) -> u32 {
+  d.first = some(a = &a)
+  let x = d.first
+  grows_a_member(a = &a, d = &d)
+  grows_a_member(a = &a, d = &d)
+  grows_a_member(a = &a, d = &d)
+  Growable.free_block(block = d.first, from = &a)
+  return x[0] else 1  // says E019
+}
+
+// The same between the members of a struct that another function filled.
+struct Row { own: Arenas.Arena one: &[u32] two: &[u32] three: &[u32] }
+fn fill(r: &Row) {
+  r.one = some(a = &r.own.source)
+  r.two = grow(a = &r.own.source, v = r.one) else []
+  r.three = grow(a = &r.own.source, v = r.two) else []
+}
+fn of_a_filled_one(r: &Row) -> u32 {
+  Growable.free_block(block = r.three, from = &r.own.source)
+  return r.one[0] else 1  // says E019
+}
+struct Pair { own: Arenas.Arena one: &[u32] two: &[u32] }
+fn show_twice(r: &Pair) {
+  let v = some(a = &r.own.source)
+  r.one = v
+  r.two = v
+}
+fn of_one_shown_twice(r: &Pair) -> u32 {
+  Growable.free_block(block = r.one, from = &r.own.source)
+  return r.two[0] else 1  // says E019
+}
+
+// Blocks that did not grow from each other end each by itself.
+fn apart(a: &Memory.Source) -> u32 {
+  let x = some(a = &a)
+  let y = some(a = &a)
+  let z = grow(a = &a, v = y) else { return 0 }
+  Growable.free_block(block = z, from = &a)
+  return x[0] else 1
+}
+fn grown_and_read(a: &Memory.Source, n: u32) -> u32 {
+  let x = some(a = &a)
+  var last = x
+  for _ in 0..n { last = grow(a = &a, v = last) else { return 0 } }
+  let sum = wrap((x[0] else 1) + (last[0] else 1))
+  Growable.free_block(block = last, from = &a)
+  return sum
+}

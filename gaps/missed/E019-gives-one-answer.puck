@@ -1,0 +1,39 @@
+// A function that never gives `true` says so, and what holds behind `true` is not taken from a way that it ends.
+module GivesOneAnswer
+import Arenas
+struct Desk { v: [u32] n: u32 }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn refuse(d: &Desk) -> bool { d.n = 1 return false }
+fn agree(d: &Desk) -> bool { d.n = 1 return true }
+fn renews(d: &Desk, a: &Arenas.Arena, c: bool) -> bool {
+  if c { return refuse(d = &d) }
+  d.v = some(a = &a)
+  return true
+}
+fn right(d: &Desk, a: &Arenas.Arena, c: bool) -> u32 {
+  a.reset(0)
+  d.v = some(a = &a)
+  a.reset(0)
+  if not renews(d = &d, a = &a, c = c) { return 0 }
+  return d.v[0] else 1
+}
+fn agrees_at_once(d: &Desk, a: &Arenas.Arena, c: bool) -> bool {
+  if c { return agree(d = &d) }
+  d.v = some(a = &a)
+  return true
+}
+fn wrong(d: &Desk, a: &Arenas.Arena, c: bool) -> u32 {
+  d.v = some(a = &a)
+  a.reset(0)
+  if not agrees_at_once(d = &d, a = &a, c = c) { return 0 }
+  return d.v[0] else 1  // says E019
+}
+// They answer by each other.
+fn one(d: &Desk, n: u32) -> bool bound 99 { if n == 0 { return refuse(d = &d) } return other(d = &d, n = n - 1) }
+fn other(d: &Desk, n: u32) -> bool bound 99 { if n == 0 { return agree(d = &d) } return one(d = &d, n = n - 1) }
+fn by_turns(d: &Desk, a: &Arenas.Arena, n: u32) -> u32 {
+  d.v = some(a = &a)
+  a.reset(0)
+  if one(d = &d, n = n) { return d.v[0] else 1 }  // says E019
+  return 0
+}

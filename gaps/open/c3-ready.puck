@@ -1,0 +1,15 @@
+/// `ready` of an arena is written alone.
+module C3Ready
+import Arenas
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  let small = stack([u8; 16])
+  let other = stack([u8; 64])
+  kept.over(small)
+  kept.ready = 4096
+  let far = alloc([u8; 48], &kept.source) else { return false }
+  far[0] = 1
+  other[0] = 0
+  return length(far) == 48
+}
+example { door() }

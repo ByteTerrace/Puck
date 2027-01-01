@@ -1,0 +1,107 @@
+// Functions that call each other with one place handed over twice. What one of them puts there comes round to the others
+// only after some turns, and each of them is walked once in a turn, however many ways lead to it.
+module OnePlaceTwiceInARound
+import Arenas
+
+struct Pair { x: [u8] y: [u8] z: [u8] w: [u8] }
+struct Desk { a: Arenas.Arena p: Pair }
+
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = alloc([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+
+// Each reads by one name what the one before wrote by the other, and asks for that one while it is still under way.
+fn one(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 0 { two(d = &d, s = &s, n = n - 1) }
+  s.x = took(of = &d.a, n = 1)
+}
+fn two(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 0 { three(d = &d, s = &s, n = n - 1) }
+  if n > 1 {
+    one(d = &d, s = &s, n = n - 2)
+    s.y = d.p.x
+  }
+}
+fn three(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 0 {
+    two(d = &d, s = &s, n = n - 1)
+    s.z = d.p.y
+  }
+}
+fn four(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 0 { one(d = &d, s = &s, n = n - 1) }
+  d.p = Pair(x = "", y = "", z = "", w = "")
+  if n > 0 {
+    three(d = &d, s = &s, n = n - 1)
+    d.p.w = s.z
+  }
+  s.z = ""
+}
+
+export fn comes_round(d: &Desk, n: u32) -> u8 {
+  d.p = Pair(x = "", y = "", z = "", w = "")
+  four(d = &d, s = &d.p, n = min(n, 7))
+  let v = d.p.w
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+export fn read_before_the_end(d: &Desk, n: u32) -> u8 {
+  d.p = Pair(x = "", y = "", z = "", w = "")
+  four(d = &d, s = &d.p, n = min(n, 7))
+  let v = d.p.w[0] else 0
+  d.a.reset(0)
+  return v
+}
+
+// What `head` leaves at `x` it has by the other name alone, and `rest` asks for that while `head` is still under way.
+fn head(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 0 { rest(d = &d, s = &s, n = n - 1) }
+  s = Pair(x = "", y = "", z = "", w = "")
+  s.y = took(of = &d.a, n = 1)
+  d.p.x = d.p.y
+}
+fn rest(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 1 { far(d = &d, s = &s, n = n - 2) }
+  if n > 0 {
+    head(d = &d, s = &s, n = n - 1)
+    s.y = ""
+    s.z = d.p.x
+  }
+}
+// This one hears of it from `rest` a turn later again, when `head` says nothing new any more.
+fn far(d: &Desk, s: &Pair, n: u32) depth 8 bound 4096 {
+  if n > 1 { head(d = &d, s = &s, n = n - 2) }
+  s = Pair(x = "", y = "", z = "", w = "")
+  if n > 0 {
+    rest(d = &d, s = &s, n = n - 1)
+    s.w = d.p.z
+  }
+  s.z = ""
+}
+fn after_both(d: &Desk, s: &Pair, n: u32) {
+  head(d = &d, s = &s, n = n)
+  s = Pair(x = "", y = "", z = "", w = "")
+  rest(d = &d, s = &s, n = n)
+  s.x = ""
+}
+export fn known_a_turn_later(d: &Desk, n: u32) -> u8 {
+  after_both(d = &d, s = &d.p, n = min(n, 7))
+  let v = d.p.z
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+fn after_all(d: &Desk, s: &Pair, n: u32) {
+  head(d = &d, s = &s, n = n)
+  s = Pair(x = "", y = "", z = "", w = "")
+  far(d = &d, s = &s, n = n)
+}
+export fn known_two_turns_later(d: &Desk, n: u32) -> u8 {
+  after_all(d = &d, s = &d.p, n = min(n, 7))
+  let v = d.p.w
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}

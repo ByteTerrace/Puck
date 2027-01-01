@@ -1,0 +1,73 @@
+// Beside `cases/shown-before-the-call-no-more.puck`: here the struct still holds the aliased block or source at the
+// call, even if a later write changes it before returning.
+module ShownBeforeTheCallNoMoreRefused
+import Arenas
+import Growable
+import Heaps
+import Supplies
+
+struct DeskUnused { first: &[u32] second: &[u32] }
+fn go_unused(d: &DeskUnused, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.first, from = &h.source)
+  return d.second[0] else 0  // says E019
+}
+fn taken_late_unused(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  let d = stack(DeskUnused)
+  d.first = block
+  d.second = block
+  let more = alloc([u32; 4], &h.source) else { return 1 }
+  more[0] = 7
+  return go_unused(d = &d, h = &h)  // says E019
+}
+
+struct DeskOneWay { first: &[u32] second: &[u32] }
+fn go_one_way(d: &DeskOneWay, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.first, from = &h.source)
+  return d.second[0] else 0  // says E019
+}
+fn in_one_way(h: &Heaps.Heap, p: bool) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  let more = alloc([u32; 4], &h.source) else { return 1 }
+  more[0] = 7
+  let d = stack(DeskOneWay)
+  d.first = block
+  d.second = block
+  if p { d.second = more }
+  return go_one_way(d = &d, h = &h)  // says E019
+}
+
+struct DeskPutBack { first: &[u32] second: &[u32] }
+fn go_put_back(d: &DeskPutBack, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.first, from = &h.source)
+  return d.second[0] else 0  // says E019
+}
+fn put_back(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  let more = alloc([u32; 4], &h.source) else { return 1 }
+  more[0] = 7
+  let d = stack(DeskPutBack)
+  d.first = block
+  d.second = more
+  d.second = block
+  return go_put_back(d = &d, h = &h)  // says E019
+}
+
+struct SourceDesk { a: Arenas.Arena s: Supplies.Supply }
+fn go_source(d: &SourceDesk) -> u32 {
+  let x = alloc([u32; 4], &d.s.from) else { return 0 }
+  d.a.reset(0)
+  return x[0]  // says E019
+}
+fn source_overwritten_after_call() -> u32 {
+  let mem = stack([u8; 4096])
+  let mem2 = stack([u8; 4096])
+  let a2 = stack(Arenas.Arena)
+  a2.over(mem2)
+  let d = stack(SourceDesk)
+  d.a.over(mem)
+  d.s.open(&d.a.source)
+  let r = go_source(d = &d)
+  d.s.open(&a2.source)
+  return r
+}

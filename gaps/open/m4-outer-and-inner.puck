@@ -1,0 +1,21 @@
+/// An arena in a block of another one, each handed to a function.
+module M4OuterAndInner
+import Arenas
+struct Row { n: u32 in 0..=3 }
+fn work(outer: &Arenas.Arena, inner: &Arenas.Arena) -> bool {
+  let words = alloc([u32; 4], &inner.source) else { return false }
+  outer.reset(0)
+  let rows = alloc([Row; 4], &outer.source) else { return false }
+  words[0] = 100
+  let n = rows[0].n
+  return n > 3
+}
+fn door() -> bool {
+  let outer = stack(Arenas.Arena)
+  outer.over(stack([u8; 64]))
+  let part = alloc([u8; 32], &outer.source) else { return false }
+  let inner = stack(Arenas.Arena)
+  inner.over(part)
+  return work(outer = &outer, inner = &inner)
+}
+example { door() }

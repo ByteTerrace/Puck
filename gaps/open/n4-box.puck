@@ -1,0 +1,8 @@
+/// A box of a store calls a function whose address is a number.
+module N4Box
+import Storage
+fn door() -> bool {
+  let box = stack(Storage.Box(name = "a", does = 4096, own = 1))
+  return box.does == 4096
+}
+example { door() }

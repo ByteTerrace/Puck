@@ -1,0 +1,52 @@
+// A member is written between two runs of a block: the programs of these that are right.
+
+// Given by the block.
+module WrittenBetweenTwoRunsGivenByTheBlock
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) {
+  let _ = do()
+  d.taken = []
+  for _ in 0..2 {
+    let _ = do()
+  }
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, do = () {
+    d.other = d.taken
+    d.taken
+  })
+  sum = sum ^ first(v = d.other)
+  return sum
+}
+
+// Store only within.
+module WrittenBetweenTwoRunsStoreOnlyWithin
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn once(do: fn()) { do() }
+fn runs(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  once(do = () {
+    d.taken = d.other
+  })
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, q: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, do = () {
+    if q { d.other = d.taken }
+  })
+  return d.taken[0] else 1
+}

@@ -1,0 +1,18 @@
+/// A buffer goes on in an arena that has ended with its function.
+module E17BufferTooLong
+import Arenas
+import Buffers
+fn begin(b: &Buffers.Buffer, own: &[u8]) {
+  let next = stack(Arenas.Arena)
+  let pad = stack([u8; 8192])
+  next.over(stack([u8; 64]))
+  b.over(memory = own, next = &next.source)
+  pad[next.used] = 1 else { return }
+}
+fn door() -> bool {
+  let b = stack(Buffers.Buffer)
+  begin(b = &b, own = stack([u8; 16]))
+  let words = alloc([u32; 8], &b.source) else { return false }
+  return length(words) == 8
+}
+example { door() }  // says X004 "it reached memory outside"

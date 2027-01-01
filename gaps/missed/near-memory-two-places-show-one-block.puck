@@ -1,0 +1,398 @@
+// Two members, elements or parameters that show one block. Each module reads what is over.
+
+// Elements by the number of a loop: the first turn frees what the second reads.
+module TwoPlacesShowOneBlockElementsByALoop
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  var r: u32 = 0
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.rows[i][0] else 0
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Two elements by constant numbers.
+module TwoPlacesShowOneBlockElementsFreed
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.rows[0], from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.rows[1][0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Two elements of a list.
+module TwoPlacesShowOneBlockElementsOfAList
+import Arenas
+import Growable
+import Heaps
+import Lists
+struct Row { n: u32 text: &[u32] }
+struct Desk { list: Lists.List(Row) }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  let one = &d.list.used()[0] else { return 3 }
+  Growable.free_block(block = one.text, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let two = &d.list.used()[1] else { return 3 }
+  return two.text[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.list = Lists.List(memory = stack([Row(n = 0, text = block), Row(n = 0, text = block)]), count = 2)
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// A member and an element.
+module TwoPlacesShowOneBlockMemberAndElement
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] first: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.first, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.rows[1][0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.rows[1] = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// A member of two elements.
+module TwoPlacesShowOneBlockMemberOfAnElement
+import Arenas
+import Growable
+import Heaps
+struct Row { n: u32 text: &[u32] }
+struct Desk { rows: [Row; 2] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.rows[0].text, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.rows[1].text[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0].text = block
+  d.rows[1].text = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// One member is freed in a call, and the other one that shows the same block is read there.
+module TwoPlacesShowOneBlockMembersFreed
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = d.first, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.second[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// The same, where the block grows in a heap.
+module TwoPlacesShowOneBlockMembersGrown
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  d.first = resize([u32; 64], &h.source, d.first) else { return 2 }
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.second[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// The same, where the block shrinks.
+module TwoPlacesShowOneBlockMembersShrunk
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  d.first = resize([u32; 1], &h.source, d.first) else { return 2 }
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.second[1] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  block[1] = 7
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// The read stands above the release, and the second turn reads what the first freed.
+module TwoPlacesShowOneBlockReadAboveInALoop
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  var r: u32 = 0
+  for _ in 0..2 {
+    r = d.second[0] else 0
+    Growable.free_block(block = d.first, from = &h.source)
+    d.first = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// The callee frees, the caller reads: this one is refused.
+module TwoPlacesShowOneBlockReadByTheCaller
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn lets_go(d: &Desk, h: &Heaps.Heap) {
+  Growable.free_block(block = d.first, from = &h.source)
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  lets_go(d = &d, h = &h)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.second[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// The struct is handed on, one function frees and another reads.
+module TwoPlacesShowOneBlockThroughTwoCalls
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn lets_go(d: &Desk, h: &Heaps.Heap) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+}
+fn looks(d: &Desk) -> u32 { return d.second[0] else 0 }
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  lets_go(d = &d, h = &h)
+  // says E019 no edit
+  return looks(d = &d)
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Both are parameters by themselves: this one is refused.
+module TwoPlacesShowOneBlockTwoViewsHanded
+import Arenas
+import Growable
+import Heaps
+fn go(first: &[u32], second: &[u32], h: &Heaps.Heap) -> u32 {
+  Growable.free_block(block = first, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return second[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  // says E019 no edit
+  return go(first = block, second = block, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// The same in the function itself, without a call: this one is refused.
+module TwoPlacesShowOneBlockWithoutACall
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  Growable.free_block(block = d.first, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says T032 suggestion, E019 no edit
+  return d.second[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}

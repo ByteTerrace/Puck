@@ -1,0 +1,13 @@
+/// A member of a reserve that decides how long a range is.
+module C6LargeOfReserve
+import Reserves
+fn change(r: &Reserves.Reserve) {
+  r.long = 0
+  r.ranges = []
+}
+fn door() -> bool {
+  let r = stack(Reserves.Reserve)
+  change(r = &r)
+  return length(r.ranges) == 0
+}
+example { door() }

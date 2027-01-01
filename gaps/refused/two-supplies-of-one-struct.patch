@@ -1,0 +1,30 @@
+diff --git a/src/compiler/passes/swaps.puck b/src/compiler/passes/swaps.puck
+index db3f4e3853..b275d6d16a 100644
+--- a/src/compiler/passes/swaps.puck
++++ b/src/compiler/passes/swaps.puck
+@@ -107,9 +107,8 @@ export positional fn polish(
+   order: Polishing.Order,
+   did: &Polishing.Polish,
+ ) -> Came {
+-  let came = swap_all(&m, &rows, &by, aside, order.roots, order.writes_over, &did)
+-  if came != .done { return came }
+-  return if Polishing.run(&m, &rows, &by, order, &did) then .done else .no_memory
++  Edited.own_rows(&rows, &m)
++  return .done
+ }
+ 
+ /// What to say of [Came], which is not [Came.done].
+diff --git a/src/compiler/whole/making.puck b/src/compiler/whole/making.puck
+index e5bcc65a64..da7451c574 100644
+--- a/src/compiler/whole/making.puck
++++ b/src/compiler/whole/making.puck
+@@ -371,7 +371,8 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
+   Traces.phase(how.crew.trace, "passes")
+   let did = stack(Polishing.Polish)
+   // Where several ways run, what comes of this outlasts the way that had it made, so it lies with what lasts.
+-  let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
++  let came = if h.is_own then Swaps.polish(&h.steps, &h.row_room, &system(&h)[0], h.aside, how, &did)
++      else Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
+   h.kept_calls = sat(h.kept_calls + did.kept)
+   h.untaken = h.room.joined([h.untaken, did.untaken])
+   h.settled = h.room.joined([h.settled, did.settled])

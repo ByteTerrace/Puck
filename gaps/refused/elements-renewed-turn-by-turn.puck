@@ -1,0 +1,15 @@
+// A loop that gives back the block of an element it names by a value of the turn, and puts a new one there, has ended
+// nothing that the element of the next turn shows.
+module Made
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] }
+fn turns(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  for i in 0..2 {
+    let j = (i * k) & 1
+    let _ = d.rows[j][0] else 0
+    Growable.free_block(block = d.rows[j], from = &h.source)
+    d.rows[j] = []
+  }
+}

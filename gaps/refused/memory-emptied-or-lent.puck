@@ -1,0 +1,695 @@
+// A block that gives, takes or empties a member: the programs of these that are right.
+
+// Block copies to a name.
+module EmptiedOrLentBlockCopiesToAName
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(), more: fn()) -> [u32] {
+  if not p { return [] }
+  do()
+  d.taken = []
+  do()
+  a.reset(0)
+  return d.other
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  let d = stack(Desk)
+  d.taken = some(a = &b)
+  let r2 = g0(
+    a = &b,
+    d = &d,
+    n = 1,
+    p = p,
+    q = q,
+    k = k,
+    o = o,
+    do = () {
+    },
+    more = () {
+      was = d.taken
+    },
+  )
+  sum = sum ^ first(v = was)
+  return sum
+}
+
+// Block copies to another member lent.
+module EmptiedOrLentBlockCopiesToAnotherMemberLent
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32])) {
+  if p { return }
+  do(v = d.taken)
+  d.taken = []
+  do(v = [])
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = n, p = false, q = q, k = k, o = o, do = (w1) {
+    let h2 = d.taken
+    d.other = h2
+  })
+  sum = sum ^ first(v = d.other)
+  return sum
+}
+
+// Block copies to another member.
+module EmptiedOrLentBlockCopiesToAnotherMember
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let _ = do()
+  a.reset(0)
+  return d.other
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let e = stack(Desk)
+  d.taken = some(a = &a)
+  let r4 = g0(a = &a, d = &d, n = 0, p = p, q = q, k = k, o = o, do = () {
+    d.other = d.taken
+    e.taken
+  })
+  sum = sum ^ (r4[0] else 0)
+  return sum
+}
+
+// Early return gives a member.
+module EmptiedOrLentEarlyReturnGivesAMember
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) -> [u32] {
+  if not p { return d.other }
+  do()
+  d.other = d.taken
+  do()
+  a.reset(0)
+  return d.taken
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.other = some(a = &a)
+  d.taken = g0(a = &b, d = &d, n = n, p = p, q = q, k = k, o = o, do = () {
+  })
+  let r3 = g0(a = &a, d = &d, n = n, p = p, q = q, k = k, o = o, do = () {
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Early return gives another member.
+module EmptiedOrLentEarlyReturnGivesAnotherMember
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g1(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn() -> [u32]) -> [u32] {
+  if p { return d.other }
+  d.other = do()
+  let _ = do()
+  a.reset(0)
+  return d.taken
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.other = some(a = &a)
+  let r4 = g1(a = &a, d = &d, n = 2, p = p, q = q, k = k, o = o, do = () {
+    let h3 = d.taken
+    h3
+  })
+  sum = sum ^ (r4[0] else 0)
+  return sum
+}
+
+// Empty block out.
+module EmptiedOrLentEmptyBlockOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  if p { return }
+  let _ = do()
+  d.taken = []
+  a.reset(0)
+  let _ = do()
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    let h = d.taken
+    sum = sum ^ first(v = h)
+    d.other
+  })
+  return sum
+}
+
+// Empty block straight.
+module EmptiedOrLentEmptyBlockStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  let _ = do()
+  d.taken = []
+  a.reset(0)
+  let _ = do()
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    let h = d.taken
+    sum = sum ^ first(v = h)
+    d.other
+  })
+  return sum
+}
+
+// Empty caller out.
+module EmptiedOrLentEmptyCallerOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  if p { return }
+  let _ = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    d.other
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Empty caller straight.
+module EmptiedOrLentEmptyCallerStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  let _ = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    d.other
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Empty function out.
+module EmptiedOrLentEmptyFunctionOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  if p { return }
+  let _ = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+  sum = sum ^ first(v = d.taken)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    d.other
+  })
+  return sum
+}
+
+// Empty function straight.
+module EmptiedOrLentEmptyFunctionStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  let _ = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+  sum = sum ^ first(v = d.taken)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    d.other
+  })
+  return sum
+}
+
+// Gave block out.
+module EmptiedOrLentGaveBlockOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  if p { return }
+  d.taken = do()
+  a.reset(0)
+  let _ = do()
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    let h = d.taken
+    sum = sum ^ first(v = h)
+    d.other
+  })
+  return sum
+}
+
+// Gave block straight.
+module EmptiedOrLentGaveBlockStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  d.taken = do()
+  a.reset(0)
+  let _ = do()
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    let h = d.taken
+    sum = sum ^ first(v = h)
+    d.other
+  })
+  return sum
+}
+
+// Given back by a call in the block.
+module EmptiedOrLentGivenBackByACallInTheBlock
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  if p { return }
+  do()
+  clear(d = &d)
+  do()
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 2, p = p, q = q, k = k, o = o, do = () {
+    g0(a = &a, d = &d, n = 2, p = p, q = q, k = k, o = o, do = () {
+    })
+  })
+  sum = sum ^ (d.taken[0] else 0)
+  return sum
+}
+
+// Lent emptied kept out.
+module EmptiedOrLentLentEmptiedKeptOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  var sum: u32 = 0
+  if p { return }
+  d.taken = []
+  do(v = d.taken)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = (w) {
+    d.taken = w
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Lent emptied kept straight.
+module EmptiedOrLentLentEmptiedKeptStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  var sum: u32 = 0
+  d.taken = []
+  do(v = d.taken)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = (w) {
+    d.taken = w
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Lent empty kept out.
+module EmptiedOrLentLentEmptyKeptOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  var sum: u32 = 0
+  if p { return }
+  do(v = d.taken)
+  d.taken = []
+  do(v = [])
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = (w) {
+    d.taken = w
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Lent empty kept straight.
+module EmptiedOrLentLentEmptyKeptStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  var sum: u32 = 0
+  do(v = d.taken)
+  d.taken = []
+  do(v = [])
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = (w) {
+    d.taken = w
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Lent kept and given.
+module EmptiedOrLentLentKeptAndGiven
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(
+  a: &Arenas.Arena,
+  d: &Desk,
+  n: u32,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+  do: fn(v: [u32]) -> [u32],
+  more: fn(v: [u32]) -> [u32],
+) {
+  var sum: u32 = 0
+  sum = sum ^ first(v = do(v = d.taken))
+  d.taken = []
+  let _ = do(v = d.taken)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(
+    a = &a,
+    d = &d,
+    n = n,
+    p = p,
+    q = q,
+    k = k,
+    o = o,
+    do = (w8) {
+      let h9 = d.taken
+      d.taken = w8
+      h9
+    },
+    more = (w10) {
+      d.other
+    },
+  )
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Lent kept out.
+module EmptiedOrLentLentKeptOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  var sum: u32 = 0
+  if p { return }
+  do(v = d.taken)
+  d.taken = []
+  do(v = d.taken)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = (w) {
+    d.taken = w
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Lent kept straight.
+module EmptiedOrLentLentKeptStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  var sum: u32 = 0
+  do(v = d.taken)
+  d.taken = []
+  do(v = d.taken)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = (w) {
+    d.taken = w
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// Member block out.
+module EmptiedOrLentMemberBlockOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  if p { return }
+  let _ = do()
+  d.taken = d.other
+  a.reset(0)
+  let _ = do()
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    let h = d.taken
+    sum = sum ^ first(v = h)
+    d.other
+  })
+  return sum
+}
+
+// Member block straight.
+module EmptiedOrLentMemberBlockStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  let _ = do()
+  d.taken = d.other
+  a.reset(0)
+  let _ = do()
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    let h = d.taken
+    sum = sum ^ first(v = h)
+    d.other
+  })
+  return sum
+}
+
+// One run out.
+module EmptiedOrLentOneRunOut
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  if p { return }
+  let _ = do()
+  d.taken = []
+  a.reset(0)
+  sum = sum ^ first(v = d.taken)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    d.other
+  })
+  return sum
+}
+
+// One run straight.
+module EmptiedOrLentOneRunStraight
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn runs(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  let _ = do()
+  d.taken = []
+  a.reset(0)
+  sum = sum ^ first(v = d.taken)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, p: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  runs(a = &a, d = &d, p = p, do = () {
+    d.other
+  })
+  return sum
+}

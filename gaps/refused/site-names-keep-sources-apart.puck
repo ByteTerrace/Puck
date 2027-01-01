@@ -1,0 +1,48 @@
+/// Two blocks allocated from different sources are both stored in a scratch list, while only the longer-lived block is
+/// also stored in a kept list. Resetting the scratch arena must not taint the kept list. The other side is
+/// `cases/refused/E019-site-names-keep-sources-apart.puck`.
+module SiteNamesKeepSourcesApart
+import Arenas
+import Lists
+import Memory
+import Supplies
+
+struct Box {
+  kept: Lists.List([u32])
+  scratch: Lists.List([u32])
+}
+
+fn fill(b: &Box, keep: &Supplies.Supply, work: &Supplies.Supply) {
+  let w: [u32] = work.zeros(4)
+  let k: [u32] = keep.zeros(4)
+  work.push(&b.scratch, w)
+  work.push(&b.scratch, k)
+  keep.push(&b.kept, k)
+}
+
+fn use_it(keep: &Supplies.Supply, work: &Arenas.Arena) -> u32 {
+  let b = stack(Box)
+  let w = stack(Supplies.Supply)
+  w.open(&work.source)
+  let mark = work.mark()
+  var sum: u32 = 0
+  for _ in 0..3u32 {
+    b.scratch = Lists.List(memory = [])
+    fill(b = &b, keep = &keep, work = &w)
+    work.reset(mark)
+    for one in b.kept.used() { sum = wrap(sum + (one[0] else 0)) }
+  }
+  return sum
+}
+
+example {
+  let kmem = stack([u8; 4096])
+  let wmem = stack([u8; 4096])
+  let ka = stack(Arenas.Arena)
+  let wa = stack(Arenas.Arena)
+  ka.over(kmem)
+  wa.over(wmem)
+  let keep = stack(Supplies.Supply)
+  keep.open(&ka.source)
+  use_it(keep = &keep, work = &wa) == 0
+}

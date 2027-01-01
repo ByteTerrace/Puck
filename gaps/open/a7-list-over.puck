@@ -1,0 +1,15 @@
+/// A list keeps the memory that an arena lies over.
+module A7ListOver
+import Arenas
+import Lists
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let list = stack(Lists.List(memory = stack([u8; 64]), count = 0))
+  let a = stack(Arenas.Arena)
+  a.over(list.memory)
+  let rows = alloc([Row; 4], &a.source) else { return false }
+  for i in 0..64 { let _ = list.push(200) }
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }

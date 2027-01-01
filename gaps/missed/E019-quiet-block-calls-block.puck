@@ -1,0 +1,42 @@
+// A block that calls a function taking another function is not quiet: the nested function can release memory or keep a
+// local buffer.
+module QuietBlockCallsBlock
+import Arenas
+
+struct Holder { v: [u8] }
+
+fn my_reset(a: &Arenas.Arena) { a.reset(0) }
+fn noop(a: &Arenas.Arena) { let _ = a.mark() }
+fn run_fn(a: &Arenas.Arena, cb: fn(a: &Arenas.Arena)) { cb(a = &a) }
+
+fn use_after(v: [u32], do: fn()) -> u32 {
+  do()
+  return v[0] else 0
+}
+
+fn wrong_reset(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  v[0] = 42
+  return use_after(v = v, do = () { run_fn(a = &a, cb = my_reset) })  // says E019
+}
+
+fn right_noop(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  v[0] = 42
+  return use_after(v = v, do = () { run_fn(a = &a, cb = noop) })
+}
+
+fn give_buf(do: fn(v: [u8])) {
+  let b = stack([u8; 4])
+  b[0] = 42
+  do(v = b)
+}
+
+fn store_buf(h: &Holder, v: [u8]) { h.v = v }
+fn run_store(h: &Holder, v: [u8], cb: fn(h: &Holder, v: [u8])) { cb(h = &h, v = v) }
+
+fn wrong_escape() -> u8 {
+  let h = stack(Holder)
+  give_buf(do = (v) { run_store(h = &h, v = v, cb = store_buf) })  // says E011
+  return h.v[0] else 0
+}

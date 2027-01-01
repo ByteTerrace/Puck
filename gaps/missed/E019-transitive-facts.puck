@@ -1,0 +1,35 @@
+// `WhereFrom.copies` follows two-hop source copies, and `WhereFrom.kins` follows two-hop growth chains so `Auditing`
+// re-checks earlier functions when a later function extends the chain.
+module TransitiveFacts
+import Arenas
+import Heaps
+import Memory
+
+struct SourceChain {
+  a: Arenas.Arena
+  b: Memory.Source
+  c: Memory.Source
+  v: [u32]
+}
+
+fn copy_ab(s: &SourceChain) { s.b = s.a.source }
+fn copy_bc(s: &SourceChain) { s.c = s.b }
+fn make_v(s: &SourceChain) { s.v = alloc([u32; 2], &s.c) else [] }
+
+fn read_after_two_source_copies(s: &SourceChain) -> u32 {
+  s.a.reset(0)
+  return s.v[0] else 0  // says E019
+}
+
+struct KinChain { a: &[u32] b: &[u32] c: &[u32] }
+
+fn grow_ab(x: &KinChain, h: &Heaps.Heap) { x.b = resize([u32; 8], &h.source, x.a) else [] }
+fn shrink_a(x: &KinChain, h: &Heaps.Heap) { let _ = resize([u32; 1], &h.source, x.a) }
+
+// Checked before `grow_bc` adds the second hop (`b -> c`), so `Auditing` must see `kins(a)` grow to include `c`.
+fn read_after_two_kins(x: &KinChain, h: &Heaps.Heap) -> u32 {
+  shrink_a(x = &x, h = &h)
+  return x.c[0] else 0  // says E019
+}
+
+fn grow_bc(x: &KinChain, h: &Heaps.Heap) { x.c = resize([u32; 16], &h.source, x.b) else [] }

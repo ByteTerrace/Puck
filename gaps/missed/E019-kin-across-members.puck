@@ -1,0 +1,25 @@
+// Freeing a member that shows or grew from another member of the same struct ends the original member as well.
+module KinAcrossMembers
+import Arenas
+import Growable
+
+struct Pair { a: &[u32] b: &[u32] }
+
+fn alias_fields(p: &Pair) { p.b = p.a }
+
+fn wrong_shows_backward(p: &Pair, a: &Arenas.Arena) -> u32 {
+  Growable.free_block(block = p.b, from = &a.source)
+  return p.a[0] else 0  // says E019
+}
+
+struct GrownPair { a: &[u32] b: &[u32] }
+
+fn grow_into_b(p: &GrownPair, a: &Arenas.Arena) {
+  let grew = resize([u32; length(p.a) + 4], &a.source, p.a) else { return }
+  p.b = grew
+}
+
+fn wrong_kin_from_found(p: &GrownPair, a: &Arenas.Arena) -> u32 {
+  Growable.free_block(block = p.b, from = &a.source)
+  return p.a[0] else 0  // says E019
+}

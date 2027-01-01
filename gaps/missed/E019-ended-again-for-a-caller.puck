@@ -1,0 +1,53 @@
+// An end takes from a view that it outlived an earlier end of the same place, also where only a caller knows that the view
+// is of there.
+module EndedAgainForACaller
+import Arenas
+struct Desk { taken: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn twice(a: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  if p > 3 {
+    a.reset(0)
+    d.taken = []
+  }
+  let v = d.taken
+  a.reset(0)
+  return v[0] else 1
+}
+fn wrong(a: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  d.taken = some(a = &a)
+  return twice(a = &a, d = &d, p = p)  // says E019
+}
+fn right(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  d.taken = some(a = &b)
+  return twice(a = &a, d = &d, p = p)
+}
+fn first_alone(a: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  if p > 3 {
+    a.reset(0)
+    d.taken = []
+  }
+  return d.taken[0] else 1
+}
+fn right_too(a: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  d.taken = some(a = &a)
+  return first_alone(a = &a, d = &d, p = p)
+}
+
+// What outlived one end is not there behind another one, which only a caller knows as that of the view.
+fn ends_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  if p > 3 {
+    a.reset(0)
+    d.taken = []
+  }
+  let v = d.taken
+  b.reset(0)
+  return v[0] else 1
+}
+fn of_the_second(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  d.taken = some(a = &b)
+  return ends_another(a = &a, b = &b, d = &d, p = p)  // says E019
+}
+fn of_the_first(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, p: u32) -> u32 {
+  d.taken = some(a = &a)
+  return ends_another(a = &a, b = &b, d = &d, p = p)
+}

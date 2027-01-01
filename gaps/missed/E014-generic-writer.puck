@@ -1,0 +1,28 @@
+// Passing a generic struct by value that holds a writable view of `T` expires references into `T`.
+module GenericWriter
+struct Writer { buf: &[T] } where T in any
+
+fn clear_first(w: Writer(T), v: T) where T in any { w.buf[0] = v else { return } }
+
+fn wrong_expired_through_generic() -> u32 {
+  let arr = stack([u32?; 1])
+  arr[0] = 42
+  let w = Writer(buf = arr)
+  if let r = &arr[0] {
+    clear_first(w = w, v = none)
+    return r  // says E014
+  }
+  return 0
+}
+
+fn right_before_clear() -> u32 {
+  let arr = stack([u32?; 1])
+  arr[0] = 42
+  let w = Writer(buf = arr)
+  if let r = &arr[0] {
+    let v = r
+    clear_first(w = w, v = none)
+    return v
+  }
+  return 0
+}

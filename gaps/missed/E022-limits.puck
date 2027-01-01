@@ -1,0 +1,164 @@
+// The memory check refuses with E022 when any limit stops it: recursive block depth (`.again`), loop turns (`.turns`),
+// and work budget (`.work`).
+module E022Limits
+import Arenas
+
+// Rotating four block parameters exceeds `most_again` (3) distinct recursive block levels.
+fn rotate_blocks(n: u32, b1: fn(), b2: fn(), b3: fn(), b4: fn()) depth 8 {
+  if n > 0 { rotate_blocks(n = n - 1, b1 = b2, b2 = b3, b3 = b4, b4 = b1) }
+  b1()
+}
+
+fn too_many_again(a: &Arenas.Arena) -> u32 {  // says E022
+  var x: u32 = 0
+  rotate_blocks(
+    n = 4,
+    b1 = () { x = wrap(x + 1) },
+    b2 = () { x = wrap(x + 2) },
+    b3 = () { x = wrap(x + 3) },
+    b4 = () { a.reset(0) },
+  )
+  return x
+}
+
+// Rotates 26 views in a loop so convergence takes more than `memory_walks` (24) turns.
+fn too_many_turns(a: &Arenas.Arena, n: u32) -> u32 {  // says E022
+  var v0: [u32] = []
+  var v1: [u32] = []
+  var v2: [u32] = []
+  var v3: [u32] = []
+  var v4: [u32] = []
+  var v5: [u32] = []
+  var v6: [u32] = []
+  var v7: [u32] = []
+  var v8: [u32] = []
+  var v9: [u32] = []
+  var v10: [u32] = []
+  var v11: [u32] = []
+  var v12: [u32] = []
+  var v13: [u32] = []
+  var v14: [u32] = []
+  var v15: [u32] = []
+  var v16: [u32] = []
+  var v17: [u32] = []
+  var v18: [u32] = []
+  var v19: [u32] = []
+  var v20: [u32] = []
+  var v21: [u32] = []
+  var v22: [u32] = []
+  var v23: [u32] = []
+  var v24: [u32] = []
+  var v25: [u32] = []
+  for _ in 0..n {
+    v0 = v1
+    v1 = v2
+    v2 = v3
+    v3 = v4
+    v4 = v5
+    v5 = v6
+    v6 = v7
+    v7 = v8
+    v8 = v9
+    v9 = v10
+    v10 = v11
+    v11 = v12
+    v12 = v13
+    v13 = v14
+    v14 = v15
+    v15 = v16
+    v16 = v17
+    v17 = v18
+    v18 = v19
+    v19 = v20
+    v20 = v21
+    v21 = v22
+    v22 = v23
+    v23 = v24
+    v24 = v25
+    v25 = alloc([u32; 2], &a.source) else []
+  }
+  return v0[0] else 0
+}
+
+fn four(do: fn()) {
+  do()
+  do()
+  do()
+  do()
+}
+
+// Nested block expansion inside a rotating loop and parted branches exhausts `memory_work`.
+fn too_much_work(a: &Arenas.Arena, n: u32, c0: bool, c1: bool, c2: bool, c3: bool, c4: bool) -> u32 {  // says E022
+  var v0: [u32] = []
+  var v1: [u32] = []
+  var v2: [u32] = []
+  var v3: [u32] = []
+  var v4: [u32] = []
+  var v5: [u32] = []
+  var v6: [u32] = []
+  var v7: [u32] = []
+  var v8: [u32] = []
+  var v9: [u32] = []
+  var v10: [u32] = []
+  var v11: [u32] = []
+  var v12: [u32] = []
+  var v13: [u32] = []
+  var v14: [u32] = []
+  var v15: [u32] = []
+  var v16: [u32] = []
+  var v17: [u32] = []
+  var v18: [u32] = []
+  var v19: [u32] = []
+  var r: u32 = 0
+  if c0 { r = wrap(r + 1) }
+  if c1 { r = wrap(r + 1) }
+  if c2 { r = wrap(r + 1) }
+  if c3 { r = wrap(r + 1) }
+  if c4 { r = wrap(r + 1) }
+  for _ in 0..n {
+    four(do = () {
+      four(do = () {
+        four(do = () {
+          four(do = () {
+            four(do = () {
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+              r = wrap(r + 1)
+            })
+          })
+        })
+      })
+    })
+    v0 = v1
+    v1 = v2
+    v2 = v3
+    v3 = v4
+    v4 = v5
+    v5 = v6
+    v6 = v7
+    v7 = v8
+    v8 = v9
+    v9 = v10
+    v10 = v11
+    v11 = v12
+    v12 = v13
+    v13 = v14
+    v14 = v15
+    v15 = v16
+    v16 = v17
+    v17 = v18
+    v18 = v19
+    v19 = alloc([u32; 2], &a.source) else []
+  }
+  if c4 { r = wrap(r + 1) }
+  if c3 { r = wrap(r + 1) }
+  if c2 { r = wrap(r + 1) }
+  if c1 { r = wrap(r + 1) }
+  if c0 { r = wrap(r + 1) }
+  return wrap(r + (v0[0] else 0))
+}

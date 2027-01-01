@@ -1,0 +1,42 @@
+// Beside `cases/a-view-of-a-list-kept-to-the-next-turn.puck`: here the view from a turn before is read behind the push,
+// from two turns before, and behind the loop.
+module AViewOfAListKeptToTheNextTurnRefused
+import Growable
+import Heaps
+import Lists
+
+fn one_turn(h: &Heaps.Heap) -> u32 {
+  let list = stack(Lists.List(u32))
+  var before: [u32] = []
+  var n: u32 = 0
+  for x in 0..20u32 {
+    let _ = Growable.push(to = &list, item = x, from = &h.source)
+    n = wrap(n + (before[0] else 0))  // says E019
+    before = list.used()
+  }
+  return n
+}
+
+fn two_turns(h: &Heaps.Heap) -> u32 {
+  let list = stack(Lists.List(u32))
+  var before: [u32] = []
+  var earlier: [u32] = []
+  var n: u32 = 0
+  for x in 0..20u32 {
+    let _ = Growable.push(to = &list, item = x, from = &h.source)
+    n = wrap(n + (earlier[0] else 0))  // says E019
+    earlier = before
+    before = list.used()
+  }
+  return n
+}
+
+fn behind_the_loop(h: &Heaps.Heap) -> u32 {
+  let list = stack(Lists.List(u32))
+  var before: [u32] = []
+  for x in 0..20u32 {
+    before = list.used()
+    let _ = Growable.push(to = &list, item = x, from = &h.source)
+  }
+  return before[0] else 0  // says E019
+}

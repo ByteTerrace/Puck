@@ -1,0 +1,139 @@
+// A block gives back a view of what it was lent, and the function empties the member that it was in: the programs of these that are right.
+
+// Block gives nothing.
+module GivenBackThenEmptiedBlockGivesNothing
+import Arenas
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn wipe(d: &Desk) {
+  clear(d = &d)
+  d.third = []
+}
+fn g0(a: &Arenas.Arena, d: &Desk, p: bool, q: bool, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = [])
+}
+fn main_of(a: &Arenas.Arena, p: bool, q: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, p = p, q = q, do = (w1) {
+    let t: [u32] = []
+    t
+  })
+  a.reset(0)
+  sum = sum ^ (d.other[0] else 0)
+  return sum
+}
+
+// Nothing given back to.
+module GivenBackThenEmptiedNothingGivenBackTo
+import Arenas
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn wipe(d: &Desk) {
+  clear(d = &d)
+  d.third = []
+}
+fn g0(a: &Arenas.Arena, d: &Desk, p: bool, q: bool, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = [])
+}
+fn main_of(a: &Arenas.Arena, p: bool, q: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, p = p, q = q, do = (w1) {
+    w1
+  })
+
+  sum = sum ^ (d.other[0] else 0)
+  return sum
+}
+
+// Read ahead.
+module GivenBackThenEmptiedReadAhead
+import Arenas
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn wipe(d: &Desk) {
+  clear(d = &d)
+  d.third = []
+}
+fn g0(a: &Arenas.Arena, d: &Desk, p: bool, q: bool, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = [])
+  d.other = []
+}
+fn main_of(a: &Arenas.Arena, p: bool, q: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, p = p, q = q, do = (w1) {
+    w1
+  })
+
+  sum = sum ^ (d.other[0] else 0)
+  return sum
+}
+
+// The kept one emptied too.
+module GivenBackThenEmptiedTheKeptOneEmptiedToo
+import Arenas
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn wipe(d: &Desk) {
+  clear(d = &d)
+  d.third = []
+}
+fn g0(a: &Arenas.Arena, d: &Desk, p: bool, q: bool, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = [])
+  d.other = []
+}
+fn main_of(a: &Arenas.Arena, p: bool, q: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, p = p, q = q, do = (w1) {
+    w1
+  })
+  a.reset(0)
+  sum = sum ^ (d.other[0] else 0)
+  return sum
+}
+
+// The last run writes over.
+module GivenBackThenEmptiedTheLastRunWritesOver
+import Arenas
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn wipe(d: &Desk) {
+  clear(d = &d)
+  d.third = []
+}
+fn g0(a: &Arenas.Arena, d: &Desk, p: bool, q: bool, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  d.other = do(v = [])
+}
+fn main_of(a: &Arenas.Arena, p: bool, q: bool) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, p = p, q = q, do = (w1) {
+    w1
+  })
+  a.reset(0)
+  sum = sum ^ (d.other[0] else 0)
+  return sum
+}

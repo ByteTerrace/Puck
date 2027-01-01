@@ -1,0 +1,68 @@
+// A view that is loaded between two ends, of which each may come, is over behind the second one, though it was there still
+// behind the first.
+module LoadedBetweenTwoEnds
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn takes(d: &Desk) { d.taken = some(a = &d.arena) }
+
+fn may(d: &Desk, a: &Arenas.Arena, p: u32) {
+  if p > 3 {
+    a.reset(0)
+    d.taken = []
+  }
+}
+fn by_calls(d: &Desk, a: &Arenas.Arena, p: u32, q: u32) -> u32 {
+  d.taken = some(a = &a)
+  may(d = &d, a = &a, p = p)
+  let v = d.taken
+  may(d = &d, a = &a, p = q)
+  return v[0] else 0  // says E019
+}
+fn in_one_function(d: &Desk, a: &Arenas.Arena, p: u32, q: u32) -> u32 {
+  d.taken = some(a = &a)
+  if p > 3 {
+    a.reset(0)
+    d.taken = []
+  }
+  let v = d.taken
+  if q > 3 {
+    a.reset(0)
+    d.taken = []
+  }
+  return v[0] else 0  // says E019
+}
+
+// The same by a `bool`, which each function is walked for twice.
+fn may_by_a_bool(d: &Desk, p: bool) {
+  if p {
+    d.arena.reset(0)
+    d.taken = []
+  }
+}
+fn of_a_caller(d: &Desk, p: bool, q: bool) -> u32 {
+  may_by_a_bool(d = &d, p = p)
+  let v = d.taken
+  may_by_a_bool(d = &d, p = q)
+  return v[0] else 0  // says E019
+}
+fn of_a_caller_without_a_call(d: &Desk, p: bool, q: bool) -> u32 {
+  if p {
+    d.arena.reset(0)
+    d.taken = []
+  }
+  let v = d.taken
+  if q {
+    d.arena.reset(0)
+    d.taken = []
+  }
+  return v[0] else 0  // says E019
+}
+// Loaded anew it is right.
+fn loaded_anew(d: &Desk, p: bool, q: bool) -> u32 {
+  may_by_a_bool(d = &d, p = p)
+  may_by_a_bool(d = &d, p = q)
+  return d.taken[0] else 0
+}

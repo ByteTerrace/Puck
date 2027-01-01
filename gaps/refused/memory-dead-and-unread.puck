@@ -1,0 +1,113 @@
+// What is over and nobody reads: the programs of these that are right.
+
+// A dead member that nobody reads.
+module DeadAndUnreadADeadMemberThatNobodyReads
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  if p { return }
+  let _ = do(v = d.third)
+  d.third = some(a = &a)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g0(a = &b, d = &d, n = 1, p = p, q = q, k = k, o = o, do = (w1) {
+    w1
+  })
+  return sum
+}
+
+// A later run gets an empty one.
+module DeadAndUnreadALaterRunGetsAnEmptyOne
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  let _ = do(v = d.other)
+  a.reset(0)
+  let _ = do(v = [])
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.other = some(a = &a)
+  g0(a = &a, d = &d, n = 1, p = p, q = q, k = k, o = o, do = (w1) {
+    w1
+  })
+  return sum
+}
+
+// A member that nobody set lent.
+module DeadAndUnreadAMemberThatNobodySetLent
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn() -> [u32]) {
+  var sum: u32 = 0
+  d.taken = d.third
+  let _ = do()
+  a.reset(0)
+  sum = sum ^ (d.taken[0] else 0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = n, p = true, q = q, k = k, o = o, do = () {
+    d.taken
+  })
+  return sum
+}
+
+// Gives a member that nobody set.
+module DeadAndUnreadGivesAMemberThatNobodySet
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn() -> [u32]) {
+  d.taken = do()
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 2, p = p, q = q, k = k, o = o, do = () {
+    d.other
+  })
+  sum = sum ^ first(v = d.taken)
+  return sum
+}
+
+// The first run empties what the second gets.
+module DeadAndUnreadTheFirstRunEmptiesWhatTheSecondGets
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  var sum: u32 = 0
+  let _ = do(v = d.taken)
+  d.other = do(v = d.taken)
+  a.reset(0)
+  sum = sum ^ first(v = d.other)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 0, p = p, q = q, k = k, o = o, do = (w1) {
+    d.taken = []
+    w1
+  })
+  return sum
+}

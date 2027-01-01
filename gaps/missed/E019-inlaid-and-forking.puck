@@ -1,0 +1,49 @@
+// Inlaying must not skip functions with `takes` + `over`, must not confuse recursive block calls with different blocks,
+// and `Forkings` must lift loop-invariant conditions outside loops.
+module InlaidAndForking
+import Arenas
+import Heaps
+
+struct Box { v: [u32] }
+
+// `maybe_put_dead` puts a shrunk allocation into `b.v` only when `k != 0`, so its summary has `takes` with `over`;
+// inlaying with `k = 0` proves `b.v` stays live, whereas skipping inlaying would apply the summary and fail.
+fn maybe_put_dead(h: &Heaps.Heap, b: &Box, k: u32, do: fn()) {
+  if k != 0 {
+    let v = alloc([u32; 8], &h.source) else { return }
+    b.v = v
+    let _ = resize([u32; 1], &h.source, v)
+  }
+  do()
+}
+
+fn read_live_when_flag_false(h: &Heaps.Heap, a: &Arenas.Arena, b: &Box) -> u32 {
+  let u = alloc([u32; 2], &a.source) else { return 0 }
+  var got: u32 = 0
+  maybe_put_dead(h = &h, b = &b, k = 0, do = () { got = u[0] })
+  return wrap(got + (b.v[0] else 0))
+}
+
+// Recursive call swaps block parameters so the second call runs a different block that resets the arena.
+fn rec_diff_block(n: u32, do: fn(), other: fn()) depth 8 {
+  if n > 0 { rec_diff_block(n = n - 1, do = other, other = do) }
+  do()
+}
+
+fn call_rec_diff_block(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  var got: u32 = 0
+  rec_diff_block(n = 1, do = () { got = v[0] }, other = () { a.reset(0) })  // says E019
+  return got
+}
+
+// `k == 0` is known before the loop; lifting it outside the loop keeps the two ways apart across turns.
+fn loop_invariant_condition(a: &Arenas.Arena, k: u32, n: u32) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  var sum: u32 = 0
+  for _ in 0..n {
+    if k == 0 { a.reset(0) }
+    if k != 0 { sum = wrap(sum + v[0]) }
+  }
+  return sum
+}

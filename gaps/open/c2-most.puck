@@ -1,0 +1,13 @@
+/// The length of an arena is written: it gives out memory that lies behind its buffer.
+module C2Most
+import Arenas
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  let small = stack([u8; 16])
+  kept.over(small)
+  kept.most = 4096
+  kept.ready = 4096
+  let far = alloc([u8; 1024], &kept.source) else { return false }
+  return length(far) == 1024
+}
+example { door() }

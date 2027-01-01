@@ -1,0 +1,13 @@
+/// The same with a view as the element: its count is what the module wrote.
+module A2KeptBufferView
+import Arenas
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let kept = stack(Arenas.Arena)
+  kept.over(own)
+  let all = alloc([[u8]; 2], &kept.source) else { return false }
+  all[0] = "abc"
+  for i in 0..64 { if own[i] == 3 { own[i] = 200 } }
+  return length(all[0]) != 3
+}
+example { door() }

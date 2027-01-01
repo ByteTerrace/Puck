@@ -1,0 +1,65 @@
+// Paths past eight steps end in `anywhere`, and summary ways past twelve upgrade `inside` to `anywhere` behind a view.
+module DeepPaths
+import Arenas
+
+struct L9 { x: [u32] = [] y: [u32] = [] }
+struct L8 { a: L9 = L9() v: [u32] = [] }
+struct L7 { a: L8 = L8() }
+struct L6 { a: L7 = L7() }
+struct L5 { a: L6 = L6() }
+struct L4 { a: L5 = L5() }
+struct L3 { a: L4 = L4() }
+struct L2 { a: L3 = L3() }
+struct L1 { a: L2 = L2() }
+
+struct D13 { v: [u32] = [] }
+struct D12 { a: D13 = D13() }
+struct D11 { a: D12 = D12() }
+struct D10 { a: D11 = D11() }
+struct D9 { a: D10 = D10() }
+struct D8 { a: D9 = D9() }
+struct D7 { a: D8 = D8() }
+struct D6 { a: D7 = D7() }
+struct D5 { a: D6 = D6() }
+struct D4 { a: D5 = D5() }
+struct D3 { a: D4 = D4() }
+struct D2 { a: D3 = D3() }
+struct D1 { a: D2 = D2() }
+
+// Past eight steps, writing `.y` must not overwrite `.x`.
+fn deep_sibling(a: &Arenas.Arena) -> u32 {
+  let dead = alloc([u32; 2], &a.source) else { return 0 }
+  let s = stack(L1)
+  s.a.a.a.a.a.a.a.a.x = dead
+  s.a.a.a.a.a.a.a.a.y = []
+  a.reset(0)
+  return s.a.a.a.a.a.a.a.a.x[0]  // says E019
+}
+
+// A write at step 8 (`.v`, path `1..1.2`) and a read past step 8 (`.a.x`, path `1..1.anywhere`) share a shape and must
+// meet via `is_open` in `Abodes.along`.
+fn deep_whole_copy(a: &Arenas.Arena) -> u32 {
+  let dead = alloc([u32; 2], &a.source) else { return 0 }
+  let s = stack(L1)
+  s.a.a.a.a.a.a.a.v = dead
+  a.reset(0)
+  return s.a.a.a.a.a.a.a.a.x[0] else 0  // says E019
+}
+
+// Past twelve steps in a summary, dereferencing the view at step 13 upgrades `inside` to `anywhere` so `is_shown` holds.
+positional fn give_deep(d: &D1) -> [u32] { return d.a.a.a.a.a.a.a.a.a.a.a.a.v }
+
+fn overwrite_and_run(d: &D1, a: &Arenas.Arena, do: fn()) {
+  d.a.a.a.a.a.a.a.a.a.a.a.a.v = alloc([u32; 2], &a.source) else []
+  a.reset(0)
+  do()
+}
+
+fn call_deep_through_block(d: &D1, a: &Arenas.Arena) -> u32 {
+  var got: u32 = 0
+  overwrite_and_run(d = &d, a = &a, do = () {
+    let v = give_deep(&d)
+    got = v[0] else 0  // says E019
+  })
+  return got
+}

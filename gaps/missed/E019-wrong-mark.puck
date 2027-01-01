@@ -1,0 +1,31 @@
+// Only a mark taken from the same arena spares allocations made before it on reset.
+module WrongMark
+import Arenas
+
+fn zero() -> u64 { return 0 }
+
+fn wrong_call_as_mark(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  v[0] = 77
+  let m = zero()
+  a.reset(m)
+  return v[0]  // says E019
+}
+
+fn wrong_other_arena_mark(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  v[0] = 77
+  let m = b.mark()
+  a.reset(m)
+  return v[0]  // says E019
+}
+
+fn right_own_mark(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  v[0] = 77
+  let m = a.mark()
+  let w = alloc([u32; 4], &a.source) else { return 0 }
+  w[0] = 88
+  a.reset(m)
+  return v[0]
+}

@@ -1,0 +1,65 @@
+// A view that is kept to the next turn is the block of the element that had the name before.
+module Made
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] }
+fn kept(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) -> u32 {
+  var last: [u32] = []
+  var made: u32 = 0
+  for i in 0..2 {
+    made = last[0] else 0 // says E019
+    let j = (i * k) & 1
+    last = d.rows[j]
+    Growable.free_block(block = d.rows[j], from = &h.source) // says E019
+    d.rows[j] = []
+  }
+  return made
+}
+
+// A view from ahead of a call that renews its place is the block that the call gave back.
+struct Group { slots: &[u32] }
+struct Edition { groups: &[Group] }
+fn renew(g: &Group, h: &Heaps.Heap) {
+  Growable.free_block(block = g.slots, from = &h.source)
+  g.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.slots = more }
+}
+fn held(e: &Edition, h: &Heaps.Heap) -> u32 {
+  let g = &e.groups[0] else { return 0 }
+  let before = g.slots
+  renew(g = &g, h = &h)
+  return before[0] else 0 // says E019
+}
+
+// Where the call leaves the block given back on some way, nothing is there again.
+fn drops(g: &Group, h: &Heaps.Heap, keep: bool) {
+  Growable.free_block(block = g.slots, from = &h.source)
+  if keep { return }
+  g.slots = []
+}
+fn dropped(e: &Edition, h: &Heaps.Heap, keep: bool) -> u32 {
+  let g = &e.groups[0] else { return 0 }
+  drops(g = &g, h = &h, keep = keep)
+  return g.slots[0] else 0 // says E019
+}
+
+// Two elements that show one block: the turn renews the one and reads the other, and only the caller knows.
+struct Desk2 { rows: [&[u32]; 2] }
+fn other(d: &Desk2, h: &Heaps.Heap, k: u32 in 0..2) -> u32 {
+  var made: u32 = 0
+  for i in 0..2 {
+    let j = (i * k) & 1
+    Growable.free_block(block = d.rows[j], from = &h.source)
+    d.rows[j] = []
+    made = d.rows[j ^ 1][0] else 0
+  }
+  return made
+}
+fn shared(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 0 }
+  let d = stack(Desk2)
+  d.rows[0] = block
+  d.rows[1] = block
+  return other(d = &d, h = &h, k = 1) // says E019
+}

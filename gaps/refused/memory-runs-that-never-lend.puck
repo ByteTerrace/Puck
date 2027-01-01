@@ -1,0 +1,1692 @@
+// Runs of a block of which one never lends, by a condition or an argument that is constant: the programs of these that are right.
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe1Z132
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = if q then v else w)
+  do(v = w)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = (x) { do(v = x) })
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var late: [u32]? = none
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = p, q = q, do = (x1) {
+    late = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe1Z341
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    kept = x1
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 700
+  main_of(p = false, q = true, i = 1) == 700
+  main_of(p = true, q = false, i = 1) == 700
+  main_of(p = true, q = true, i = 1) == 700
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe1Z380
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v[0..1] else [])
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = p, q = q, do = (x1) {
+    kept = x1
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe1Z444
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn same(v: [u32]) -> [u32] { return v }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = same(v = v))
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var late: [u32]? = none
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x1) {
+    g0(d = &d, w = mine, p = false, q = q, do = (x2) {
+      late = x2[0..1] else []
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe1Z80
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    g1(d = &d, w = [], p = p, q = q, do = (x2) {
+      kept = if q then x1 else x2
+    })
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 700
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 700
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe2Z472
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    row[i] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe2Z680
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = false, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 70
+  main_of(p = false, q = true, i = 1) == 70
+  main_of(p = true, q = false, i = 1) == 70
+  main_of(p = true, q = true, i = 1) == 70
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe2Z965
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w[0..1] else [])
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = false, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe2Z983
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v[0..1] else [])
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var late: [u32]? = none
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x2) {
+    late = x2
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z106
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    d.taken = if p then x1 else x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 70
+  main_of(p = false, q = true, i = 1) == 70
+  main_of(p = true, q = false, i = 1) == 70
+  main_of(p = true, q = true, i = 1) == 70
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z186
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn same(v: [u32]) -> [u32] { return v }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = same(v = v))
+  do(v = w)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w[0..1] else [], p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = p, q = q, do = (x1) {
+    row[1] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z23
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 70
+  main_of(p = false, q = true, i = 1) == 70
+  main_of(p = true, q = false, i = 1) == 70
+  main_of(p = true, q = true, i = 1) == 70
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z287
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = true, q = q, do = (x1) {
+    row[1] = x1[0..1] else []
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z31
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn same(v: [u32]) -> [u32] { return v }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = same(v = v))
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    kept = same(v = x1)
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 700
+  main_of(p = false, q = true, i = 1) == 700
+  main_of(p = true, q = false, i = 1) == 700
+  main_of(p = true, q = true, i = 1) == 700
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z576
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v[0..1] else [])
+  do(v = w[0..1] else [])
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    row[i] = x1[0..1] else []
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z659
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v[0..1] else [])
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    kept = x1
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 700
+  main_of(p = false, q = true, i = 1) == 700
+  main_of(p = true, q = false, i = 1) == 700
+  main_of(p = true, q = true, i = 1) == 700
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z849
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  do(v = w)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  g0(d = &d, w = v, p = p, q = q, do = (x) { do(v = x) })
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = true, q = q, do = (x1) {
+    kept = x1
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 700
+  main_of(p = false, q = true, i = 1) == 700
+  main_of(p = true, q = false, i = 1) == 700
+  main_of(p = true, q = true, i = 1) == 700
+}
+
+// The function runs the block twice, and the last run writes a view that lives over the lent one. Taken and run right
+// at 111, E011 from 116 to 120.
+module RunsThatNeverLendALaterRunWritesLe3Z987
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+  do(v = w)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = true, q = q, do = (x1) {
+    row[1] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z104
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p { return }
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x1) {
+    row[i] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z155
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p { return }
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = false, q = q, do = (x1) {
+    g0(d = &d, w = [], p = p, q = q, do = (x2) {
+      if p {
+        d.other = x2
+      }
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z260
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if not p {
+    do(v = v)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z344
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn same(v: [u32]) -> [u32] { return v }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v)
+  }
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g1(d = &d, w = [], p = false, q = q, do = (x1) {
+    d.taken = same(v = x1)
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z382
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = false, q = q, do = (x1) {
+    row[0] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z392
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if not p { return }
+  let v = stack([5u32, 6])
+  g0(d = &d, w = v, p = p, q = q, do = (x) { do(v = x) })
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = false, q = q, do = (x1) {
+    row[0] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z40
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v)
+  }
+}
+fn g2(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  g0(d = &d, w = v, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g2(d = &d, w = mine, p = false, q = q, do = (x1) {
+    row[i] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe1Z413
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = false, q = q, do = (x1) {
+    g0(d = &d, w = x1, p = true, q = q, do = (x2) {
+      d.taken = x1
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z146
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = false, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z224
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p { return }
+  do(v = v[0..1] else [])
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x1) {
+    row[1] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z318
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if p {
+    g0(d = &d, w = w, p = p, q = q, do = do)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = [], p = false, q = q, do = (x1) {
+    g0(d = &d, w = mine, p = false, q = q, do = (x2) {
+      row[1] = x1
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z366
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if not p { return }
+  let v = stack([5u32, 6])
+  do(v = w)
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = false, q = q, do = (x1) {
+    kept = x1
+  })
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z704
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn same(v: [u32]) -> [u32] { return v }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if p { return }
+  let v = stack([5u32, 6])
+  g0(d = &d, w = v, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = true, q = q, do = (x1) {
+    d.taken = same(v = x1)
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z850
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if not p {
+    do(v = v)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = true, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe2Z99
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p { return }
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = true, q = q, do = (x1) {
+    row[i] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe3Z111
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if not p { return }
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = false, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe3Z142
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  do(v = w)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  g0(d = &d, w = if not p then v else [], p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  g1(d = &d, w = [], p = true, q = q, do = (x1) {
+    row[i] = x1[0..1] else []
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe3Z345
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if not p { return }
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = (x) { do(v = x) })
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = false, q = q, do = (x1) {
+    row[1] = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe3Z37
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p { return }
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = true, q = q, do = (x1) {
+    d.taken = x1[0..1] else []
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe3Z748
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if p {
+    g0(d = &d, w = w, p = p, q = q, do = do)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g1(d = &d, w = [], p = false, q = q, do = (x1) {
+    g1(d = &d, w = x1, p = p, q = q, do = (x2) {
+      d.taken = x1
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The run that lends hangs on an argument that is constant here, so it never comes. Taken and run right at 111, E011
+// from 116 to 120.
+module RunsThatNeverLendAnArgumentNeverLendsLe3Z916
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = if p then v else v)
+  do(v = w)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var late: [u32]? = none
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    g0(d = &d, w = [], p = false, q = q, do = (x3) {
+      late = x3
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe1Z2
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if not p {
+    do(v = v)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = p, q = q, do = (x1) {
+    g0(d = &d, w = [], p = p, q = q, do = (x2) {
+      if p {
+        row[0] = x1
+      }
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe1Z240
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn keep(d: &Desk, v: [u32]) { d.taken = v }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if p { return }
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn g2(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g1(d = &d, w = w, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  if p {
+    g2(d = &d, w = mine, p = p, q = q, do = (x1) {
+      keep(d = &d, v = x1)
+    })
+  }
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe1Z290
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if q { return }
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g0(d = &d, w = [], p = false, q = q, do = (x1) {
+    if q {
+      d.taken = x1
+    }
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe1Z372
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v[0..1] else [])
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+    if not p {
+      d.other = x1
+    }
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe2Z172
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  do(v = w[0..1] else [])
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if q { return }
+  let v = stack([5u32, 6])
+  g0(d = &d, w = v, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  if q {
+    g1(d = &d, w = mine, p = true, q = q, do = (x1) {
+      d.taken = x1
+    })
+  }
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe2Z262
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if q { return }
+  do(v = w)
+  do(v = if p then v else v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  var kept: [u32] = []
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  if q {
+    g0(d = &d, w = mine, p = p, q = q, do = (x1) {
+      kept = x1
+    })
+  }
+  sum = wrap(sum * 10 + (kept[0] else 0))
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe2Z438
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if p { return }
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = p, q = q, do = (x1) {
+    if p {
+      d.taken = if not p then x1 else x1
+    }
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe2Z562
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if q { return }
+  g0(d = &d, w = w, p = p, q = q, do = (x) { do(v = x) })
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = p, q = q, do = (x1) {
+    if q {
+      row[1] = x1
+    }
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe2Z816
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = v[0..1] else [])
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    g0(d = &d, w = v, p = p, q = q, do = do)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let row = stack([[u32]; 2])
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = p, q = q, do = (x1) {
+    if not p {
+      row[i] = x1
+    }
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe2Z991
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  do(v = if not q then v else v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if q {
+    g0(d = &d, w = v, p = p, q = q, do = (x) { do(v = x) })
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = true, q = q, do = (x1) {
+    d.taken = if not q then x1 else []
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// One condition is asked twice, so the run that lends and what keeps it never come together. Taken and run right at
+// 111, E011 from 116 to 120.
+module RunsThatNeverLendOneConditionAskedTwiceLe3Z945
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p { return }
+  do(v = if not p then v else v)
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn g2(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g1(d = &d, w = w, p = p, q = q, do = (x) { do(v = x) })
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  g2(d = &d, w = [], p = p, q = q, do = (x1) {
+    if p {
+      d.taken = x1
+    }
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The block never runs with the lent view, as a condition or an empty function in front of it has it. Taken and run
+// right at 111, E011 from 116 to 120.
+module RunsThatNeverLendOtherLe1Z122
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  do(v = if not p then w else [])
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    g0(d = &d, w = v[0..1] else [], p = p, q = q, do = (x) { do(v = x) })
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = p, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The block never runs with the lent view, as a condition or an empty function in front of it has it. Taken and run
+// right at 111, E011 from 116 to 120.
+module RunsThatNeverLendOtherLe1Z453
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if p {
+    do(v = v)
+  }
+}
+fn g2(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if not p {
+    g0(d = &d, w = w, p = p, q = q, do = do)
+  }
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g2(d = &d, w = mine, p = p, q = q, do = (x2) {
+    d.taken = x2
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The block never runs with the lent view, as a condition or an empty function in front of it has it. Taken and run
+// right at 111, E011 from 116 to 120.
+module RunsThatNeverLendOtherLe2Z329
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if q {
+    do(v = v)
+  }
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if q { return }
+  g0(d = &d, w = w, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = mine, p = false, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The block never runs with the lent view, as a condition or an empty function in front of it has it. Taken and run
+// right at 111, E011 from 116 to 120.
+module RunsThatNeverLendOtherLe2Z813
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  g0(d = &d, w = w, p = p, q = q, do = (x) { do(v = w) })
+}
+fn g2(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  g1(d = &d, w = v, p = p, q = q, do = do)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g2(d = &d, w = mine, p = false, q = q, do = (x1) {
+    d.taken = x1
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The block never runs with the lent view, as a condition or an empty function in front of it has it. Taken and run
+// right at 111, E011 from 116 to 120.
+module RunsThatNeverLendOtherLe3Z527
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  if q { return }
+  let v = stack([5u32, 6])
+  do(v = v)
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g0(d = &d, w = mine, p = p, q = q, do = (x3) {
+    d.taken = x3[0..1] else []
+    g0(d = &d, w = mine, p = true, q = q, do = (x4) {
+      d.taken = []
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}
+
+// The block never runs with the lent view, as a condition or an empty function in front of it has it. Taken and run
+// right at 111, E011 from 116 to 120.
+module RunsThatNeverLendOtherLe3Z843
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+fn g0(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  do(v = if q then w else [])
+}
+fn g1(d: &Desk, w: [u32], p: bool, q: bool, do: fn(v: [u32])) {
+  let v = stack([5u32, 6])
+  if q { return }
+  g0(d = &d, w = v, p = p, q = q, do = (x) { do(v = x) })
+}
+fn main_of(p: bool, q: bool, i: u32 in 0..=1) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  let mine = stack([7u32, 8])
+  g1(d = &d, w = [], p = true, q = q, do = (x1) {
+    g1(d = &d, w = mine, p = p, q = q, do = (x2) {
+      d.taken = x1[0..1] else []
+    })
+  })
+  sum = wrap(sum * 10 + (d.taken[0] else 0))
+  sum = wrap(sum * 10 + (d.other[0] else 0))
+  return sum
+}
+example {
+  main_of(p = false, q = false, i = 1) == 0
+  main_of(p = false, q = true, i = 1) == 0
+  main_of(p = true, q = false, i = 1) == 0
+  main_of(p = true, q = true, i = 1) == 0
+}

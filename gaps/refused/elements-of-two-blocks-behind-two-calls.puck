@@ -1,0 +1,34 @@
+// A call hands on which element it frees and which it reads. Only the caller that gave the numbers knows that the two
+// elements show two blocks.
+module Made
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] }
+fn go(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2, k: u32 in 0..2) -> u32 {
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return d.rows[k][0] else 0
+}
+fn on(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2, k: u32 in 0..2) -> u32 {
+  return go(d = &d, h = &h, i = i, k = k)
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let more = alloc([u32; 4], &h.source) else { return 1 }
+  more[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = more
+  return on(d = &d, h = &h, i = 0, k = 1)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}

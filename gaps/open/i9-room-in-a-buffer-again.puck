@@ -1,0 +1,21 @@
+/// A buffer in a loop is given to an arena outside of the loop, and written in the next turn.
+module I9RoomInABufferAgain
+import Arenas
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  let rows = stack([&[Row]; 1])
+  for n in 0..2 {
+    let own = stack([u8; 64])
+    if n == 0 {
+      a.over(own)
+      rows[0] = alloc([Row; 4], &a.source) else []
+    } else {
+      for i in 0..64 { own[i] = 200 }
+    }
+  }
+  let more = alloc([Row; 1], &a.source) else { return false }
+  let row = rows[0][0] else { return false }
+  return u32(row.n) > 3
+}
+example { door() }

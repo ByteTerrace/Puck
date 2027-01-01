@@ -1,0 +1,33 @@
+/// Two parameters are one arena: a view is taken through one, and the other one gives the arena back.
+module E019ArenaResetBySecondName
+import Arenas
+fn before(a: &Arenas.Arena, b: &Arenas.Arena) -> bool {
+  let x = alloc([u32; 1], &a.source) else { return false }
+  b.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &a.source) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4]))
+  // says E019 no edit "`before` reads through `b` after `before(a = &a, b = &a)` released the memory"
+  return before(a = &a, b = &a)
+}
+// The same with the caller first.
+fn other_door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4]))
+  // says E019 no edit "`behind` reads through `b` after `behind(a = &a, b = &a)` released the memory"
+  return behind(a = &a, b = &a)
+}
+fn behind(a: &Arenas.Arena, b: &Arenas.Arena) -> bool {
+  let x = alloc([u32; 1], &a.source) else { return false }
+  b.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &a.source) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

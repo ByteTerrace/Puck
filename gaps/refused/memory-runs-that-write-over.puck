@@ -1,0 +1,214 @@
+// A last run writes a view that lives over the one that was lent: the programs of these that are right.
+
+// 33 z686.
+module RunsThatWriteOver33Z686
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = [])
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 0, p = true, q = q, k = k, o = o, do = (w1) {
+    g0(a = &b, d = &d, n = 2, p = p, q = q, k = k, o = o, do = (w3) {
+      d.taken
+    })
+    w1
+  })
+  sum = sum ^ first(v = d.other)
+  return sum
+}
+
+// 36 z292.
+module RunsThatWriteOver36Z292
+import Arenas
+fn wipe(d: &Desk) {
+  clear(d = &d)
+}
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn clear(d: &Desk) { d.taken = [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  let _ = do(v = d.taken)
+  for _ in 0..1 {
+    wipe(d = &d)
+  }
+  d.other = do(v = d.taken)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &b)
+  g0(a = &b, d = &d, n = 2, p = false, q = q, k = k, o = o, do = (w2) {
+    w2
+  })
+  sum = sum ^ first(v = d.other)
+  return sum
+}
+
+// 41 z326.
+module RunsThatWriteOver41Z326
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  var sum: u32 = 0
+  var was: [u32] = []
+  let v2 = d.taken
+  d.taken = []
+  let _ = do(v = v2)
+  was = do(v = d.third)
+  a.reset(0)
+  sum = sum ^ first(v = was)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = n, p = p, q = q, k = k, o = o, do = (w3) {
+    w3
+  })
+  return sum
+}
+
+// 42 z606.
+module RunsThatWriteOver42Z606
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn first(v: [u32]) -> u32 { return v[0] else 0 }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  var sum: u32 = 0
+  let v2 = d.taken
+  d.taken = []
+  for _ in 0..2 {
+    d.other = do(v = d.third)
+  }
+  let _ = do(v = v2)
+  a.reset(0)
+  sum = sum ^ first(v = d.other)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 0, p = false, q = q, k = k, o = o, do = (w3) {
+    w3
+  })
+  return sum
+}
+
+// 42 z876.
+module RunsThatWriteOver42Z876
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  var sum: u32 = 0
+  let v1 = d.taken
+  d.taken = []
+  let _ = do(v = v1)
+  for _ in 0..1 {
+    d.other = do(v = d.taken)
+  }
+  a.reset(0)
+  sum = sum ^ (d.other[0] else 0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 1, p = p, q = q, k = k, o = o, do = (w2) {
+    w2
+  })
+  return sum
+}
+
+// 44 z426.
+module RunsThatWriteOver44Z426
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  let v1 = d.taken
+  clear(d = &d)
+  d.other = do(v = d.third)
+  let _ = do(v = v1)
+  a.reset(0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = 0, p = p, q = q, k = k, o = o, do = (w2) {
+    w2
+  })
+  sum = sum ^ (d.other[0] else 0)
+  return sum
+}
+
+// 52 z691.
+module RunsThatWriteOver52Z691
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  let v2 = d.taken
+  d.taken = []
+  let _ = do(v = v2)
+  a.reset(0)
+  let _ = do(v = [])
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = n, p = p, q = q, k = k, o = o, do = (w3) {
+    w3
+  })
+  return sum
+}
+
+// 54 z392.
+module RunsThatWriteOver54Z392
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn clear(d: &Desk) { d.taken = [] }
+fn g0(a: &Arenas.Arena, d: &Desk, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(v: [u32]) -> [u32]) {
+  var sum: u32 = 0
+  let v1 = d.taken
+  clear(d = &d)
+  let _ = do(v = v1)
+  d.third = do(v = d.taken)
+  a.reset(0)
+  sum = sum ^ (d.third[0] else 0)
+}
+fn main_of(a: &Arenas.Arena, b: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  g0(a = &a, d = &d, n = n, p = p, q = q, k = k, o = o, do = (w2) {
+    w2
+  })
+  return sum
+}

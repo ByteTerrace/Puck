@@ -1,0 +1,209 @@
+// Beside `cases/a-container-that-grows-behind-a-call.puck`: here the old block is used behind the call, or the block
+// that runs puts it back into the member, or gives back the slots that the callee goes on to read, or a second struct
+// shows the block that the callee gives back by the first one, as a second struct or a second element of a view. And
+// two elements of a view change places, of which a caller cannot tell by what the callee says that they did. And a view
+// is taken of what one call may have given back and another one then does.
+module AContainerThatGrowsBehindACallRefused
+import Arenas
+import Growable
+import Indexes
+import Memory
+
+struct Desk { taken: &[u32] }
+
+fn look(d: &Desk) -> u32 { return d.taken[0] else 1 }
+
+fn renew(d: &Desk, from: &Memory.Source, seen: fn()) -> u32 {
+  let made = alloc([u32; 2], &from) else { return 0 }
+  Growable.free_block(block = d.taken, from = &from)
+  d.taken = made
+  seen()
+  return look(d = &d)
+}
+
+fn kept_from_before(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let first = alloc([u32; 2], &a.source) else { return 0 }
+  d.taken = first
+  let before = d.taken
+  var n: u32 = 0
+  let _ = renew(d = &d, from = &a.source, seen = () { n = wrap(n + 1) })
+  return wrap(before[0] + n)  // says E019
+}
+
+fn put_back(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let first = alloc([u32; 2], &a.source) else { return 0 }
+  d.taken = first
+  let before = d.taken
+  return renew(d = &d, from = &a.source, seen = () { d.taken = before })  // says E019
+}
+
+fn freed_by_the_block(a: &Arenas.Arena) -> u64 {
+  let index = stack(Indexes.Index)
+  let _ = Growable.find_or_insert(  // says E019
+    into = &index,
+    hash = (seed) { hash(1u32, seed) },
+    number = 1,
+    same = (n) {
+      Growable.free_index(of = &index, from = &a.source)
+      n == 1
+    },
+    from = &a.source,
+  )
+  return index.capacity()  // says E019
+}
+
+fn reads_the_other(d: &Desk, e: &Desk, from: &Memory.Source) -> u32 {
+  Growable.free_block(block = d.taken, from = &from)
+  d.taken = []
+  return e.taken[0] else 1
+}
+
+fn two_hold_it(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let e = stack(Desk)
+  let first = alloc([u32; 2], &a.source) else { return 0 }
+  d.taken = first
+  e.taken = first
+  return reads_the_other(d = &d, e = &e, from = &a.source)  // says E019
+}
+
+// The same behind a run of a block.
+fn had_the_other(d: &Desk, e: &Desk, from: &Memory.Source, seen: fn()) -> u32 {
+  let had = e.taken
+  seen()
+  Growable.free_block(block = d.taken, from = &from)
+  d.taken = []
+  return had[0] else 1
+}
+
+fn two_hold_it_over_a_run(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let e = stack(Desk)
+  let first = alloc([u32; 2], &a.source) else { return 0 }
+  d.taken = first
+  e.taken = first
+  var n: u32 = 0
+  let it = had_the_other(d = &d, e = &e, from = &a.source, seen = () { n = wrap(n + 1) })  // says E019
+  return wrap(it + n)
+}
+
+struct Shelf { index: Indexes.Index }
+struct Holder { shelves: &[Shelf] }
+
+fn grows_one_reads_other(h: &Holder, from: &Memory.Source) -> u64 {
+  let one = &h.shelves[0] else { return 0 }
+  let two = &h.shelves[1] else { return 0 }
+  let _ = Growable.reserve_index(of = &one.index, least = 13, from = &from)
+  return two.index.capacity()
+}
+
+fn two_elements_hold_it(a: &Arenas.Arena) -> u64 {
+  let shelves = stack([Shelf; 2])
+  let h = stack(Holder)
+  h.shelves = shelves
+  let _ = Growable.reserve_index(of = &shelves[0].index, least = 1, from = &a.source)
+  shelves[1].index = shelves[0].index
+  return grows_one_reads_other(h = &h, from = &a.source)  // says E019
+}
+
+struct Twice { one: Indexes.Index other: Indexes.Index }
+
+fn grows_one_member(d: &Twice, from: &Memory.Source) -> u64 {
+  let _ = Growable.reserve_index(of = &d.one, least = 13, from = &from)
+  return d.other.capacity()
+}
+
+fn two_members_hold_it(a: &Arenas.Arena) -> u64 {
+  let d = stack(Twice)
+  let _ = Growable.reserve_index(of = &d.one, least = 1, from = &a.source)
+  d.other = d.one
+  return grows_one_member(d = &d, from = &a.source)  // says E019
+}
+
+fn grows_the_first(one: &Shelf, two: &Shelf, from: &Memory.Source) -> u64 {
+  let _ = Growable.reserve_index(of = &one.index, least = 13, from = &from)
+  return two.index.capacity()
+}
+
+fn two_shelves_hold_it(a: &Arenas.Arena) -> u64 {
+  let one = stack(Shelf)
+  let two = stack(Shelf)
+  let _ = Growable.reserve_index(of = &one.index, least = 1, from = &a.source)
+  two.index = one.index
+  return grows_the_first(one = &one, two = &two, from = &a.source)  // says E019
+}
+
+struct Cabinet { desk: Desk }
+
+fn look_held(h: &Cabinet) -> u32 { return h.desk.taken[0] else 1 }
+
+fn aside(h: &Cabinet) {
+  let was = h.desk
+  let own = stack(Desk)
+  h.desk = own
+  h.desk = was
+}
+
+fn set_aside(h: &Cabinet, from: &Memory.Source, seen: fn()) -> u32 {
+  let made = alloc([u32; 2], &from) else { return 0 }
+  Growable.free_block(block = h.desk.taken, from = &from)
+  h.desk.taken = made
+  seen()
+  aside(h = &h)
+  return look_held(h = &h)
+}
+
+fn put_back_and_set_aside(a: &Arenas.Arena) -> u32 {
+  let h = stack(Cabinet)
+  h.desk.taken = alloc([u32; 2], &a.source) else { return 0 }
+  let before = h.desk.taken
+  return set_aside(h = &h, from = &a.source, seen = () { h.desk.taken = before })  // says E019
+}
+
+struct Desks { all: &[Desk] }
+
+fn change_places(h: &Desks, i: u32, j: u32) {
+  let one = &h.all[i] else { return }
+  let other = &h.all[j] else { return }
+  let was = one.taken
+  one.taken = other.taken
+  other.taken = was
+}
+
+fn changed_places(a: &Arenas.Arena) -> u32 {
+  let desks = stack([Desk; 2])
+  let h = stack(Desks)
+  h.all = desks
+  desks[0].taken = alloc([u32; 2], &a.source) else { return 0 }
+  desks[1].taken = alloc([u32; 2], &a.source) else { return 0 }
+  change_places(h = &h, i = 0, j = 1)
+  Growable.free_block(block = desks[1].taken, from = &a.source)
+  desks[1].taken = []
+  return desks[0].taken[0] else 1  // says E019
+}
+
+fn maybe_dropped(d: &Desk, a: &Arenas.Arena, is_dropped: bool) {
+  if is_dropped {
+    Growable.free_block(block = d.taken, from = &a.source)
+    d.taken = []
+  }
+}
+
+fn anew(d: &Desk, a: &Arenas.Arena) {
+  let made = alloc([u32; 2], &a.source) else { return }
+  made[0] = 7
+  Growable.free_block(block = d.taken, from = &a.source)
+  d.taken = made
+}
+
+// The view leads to what is still there behind the first call, and the second one gives that back.
+fn view_between(a: &Arenas.Arena, is_dropped: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else { return 0 }
+  maybe_dropped(d = &d, a = &a, is_dropped = is_dropped)
+  let view = d.taken
+  anew(d = &d, a = &a)
+  return view[0] else 1  // says E019
+}

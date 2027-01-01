@@ -1,0 +1,34 @@
+// A buffer that a block makes ends with that run of it, so no view of it may lie in what is there behind the run.
+module ABufferOfABlock
+fn once(do: fn() -> [u8]) -> [u8] { return do() }
+fn given(n: u8) -> u8 {
+  let v = once(do = () {
+    let b = stack([n, n])  // says E011
+    b
+  })
+  return v[0] else 0
+}
+fn twice(do: fn()) {
+  do()
+  do()
+}
+fn left_in_a_variable(n: u8) -> u8 {
+  var v: [u8] = []
+  var sum: u8 = 0
+  twice(do = () {
+    if length(v) > 1 { sum = wrap(sum + v[0]) }
+    let b = stack([n, sum])  // says E011
+    v = b
+  })
+  return sum
+}
+// What it copies out stays, and so does a buffer of the function.
+fn copied(n: u8) -> u8 {
+  let all = stack([u8; 2])
+  twice(do = () {
+    let b = stack([n, n])
+    all[0] = b[1]
+  })
+  let v = once(do = () { all })
+  return v[0] else 0
+}

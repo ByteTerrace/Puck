@@ -1,0 +1,72 @@
+// Beside `cases/an-index-that-may-grow-on-many-ways.puck`: here the slots are taken into a name before the calls, and
+// read behind them.
+module AnIndexThatMayGrowOnManyWaysRefused
+import Arenas
+import Growable
+import Indexes
+import Lists
+import Memory
+
+struct Table {
+  index: Indexes.Index
+  arena: Arenas.Arena
+  room: Arenas.Arena
+  noted: Lists.List(u32)
+}
+
+struct Desk { table: Table }
+
+fn put(t: &Table) {
+  let _ = Growable.find_or_insert(
+    into = &t.index,
+    hash = (seed) { hash(1u32, seed) },
+    number = 1,
+    same = (n) { n == 1 },
+    from = &t.arena.source,
+  )
+}
+
+fn note(t: &Table) {
+  let _ = Growable.push(to = &t.noted, item = 1, from = &t.room.source)
+}
+
+fn enter(d: &Desk) {
+  put(t = &d.table)
+  note(t = &d.table)
+}
+
+fn held(d: &Desk) -> u64 { return d.table.index.capacity() }
+
+fn many(d: &Desk, c: u32 in 0..=4) {
+  for _ in 0..3 {
+    var k: u32 = 0
+    while k < c bound 9 {
+      if c > 3 { enter(d = &d) }
+      enter(d = &d)
+      k = wrap(k + 1)
+    }
+    if c > 2 {
+      for _ in 0..3 {
+        enter(d = &d)
+        enter(d = &d)
+      }
+      if c > 1 { } else { enter(d = &d) }
+    } else {
+      enter(d = &d)
+    }
+    if c > 1 { enter(d = &d) } else { enter(d = &d) }
+  }
+  if c > 3 { } else { }
+}
+
+fn either(d: &Desk, c: u32 in 0..=4) -> u64 {
+  if c > 3 { enter(d = &d) }
+  let had = d.table.index.slots
+  if c > 3 {
+    enter(d = &d)
+  } else {
+    many(d = &d, c = c)
+    enter(d = &d)
+  }
+  return had[0] else 1  // says E019
+}

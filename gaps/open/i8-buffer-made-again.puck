@@ -1,0 +1,15 @@
+/// A buffer in a loop is zeroed anew while an arena of an earlier turn lies over it.
+module I8BufferMadeAgain
+import Arenas
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let a = stack([Arenas.Arena; 2])
+  var most: u32 = 0
+  for n in 0..2 { a[n].over(stack([u8; 64])) }
+  let words = alloc([u32; 4], &a[0].source) else { return false }
+  let rows = alloc([Row; 4], &a[1].source) else { return false }
+  words[0] = 100
+  let k = rows[0].n
+  return k > 3
+}
+example { door() }

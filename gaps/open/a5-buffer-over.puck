@@ -1,0 +1,16 @@
+/// A `Buffers.Buffer` over bytes that the module still holds.
+module A5BufferOver
+import Arenas
+import Buffers
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let next = stack(Arenas.Arena)
+  let b = stack(Buffers.Buffer)
+  b.over(memory = own, next = &next.source)
+  let rows = alloc([Row; 4], &b.source) else { return false }
+  for i in 0..64 { own[i] = 200 }
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }

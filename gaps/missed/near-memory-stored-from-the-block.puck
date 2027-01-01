@@ -1,0 +1,1110 @@
+// A function stores what a block gives it, and then ends that. Each module reads what is over.
+
+// Break ahead one.
+module StoredFromTheBlockBreakAheadOne
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  var v: [u32] = []
+  for _ in 0..n {
+    if p { break }
+    v = do()
+  }
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Break ahead.
+module StoredFromTheBlockBreakAhead
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  var v: [u32] = []
+  for _ in 0..n {
+    if p { break }
+    d.taken = do()
+    v = do()
+  }
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Continue ahead.
+module StoredFromTheBlockContinueAhead
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  var v: [u32] = []
+  for _ in 0..n {
+    if p { continue }
+    d.taken = do()
+    v = do()
+  }
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Else return ahead.
+module StoredFromTheBlockElseReturnAhead
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  let y = d.other[0] else { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Give if.
+module StoredFromTheBlockGiveIf
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  d.taken = do()
+  var v: [u32] = []
+  if p { v = do() }
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Gives either.
+module StoredFromTheBlockGivesEither
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { if n > 2 then d.taken else d.other })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Gives name set from member.
+module StoredFromTheBlockGivesNameSetFromMember
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  var was: [u32] = []
+  let r = g(a = &a, d = &d, p = p, n = n, do = () {
+    was = d.taken
+    was
+  })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Gives name stored by block.
+module StoredFromTheBlockGivesNameStoredByBlock
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  let u = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  var was = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () {
+    was = was[0..] else []  // says T032
+    was
+  })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Gives new.
+module StoredFromTheBlockGivesNew
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { some(a = &a) })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Gives other.
+module StoredFromTheBlockGivesOther
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.other = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.other })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Gives part.
+module StoredFromTheBlockGivesPart
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken[1..] else [] })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// If around both.
+module StoredFromTheBlockIfAroundBoth
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  var v: [u32] = []
+  if not p {
+    d.taken = do()
+    v = do()
+  }
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Late run no return.
+module StoredFromTheBlockLateRunNoReturn
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  d.taken = do()
+  a.reset(0)
+  return do()
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })  // says E019
+  x = r[0] else 1
+  return x
+}
+
+// Late run no store.
+module StoredFromTheBlockLateRunNoStore
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  a.reset(0)
+  return do()
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })  // says E019
+  x = r[0] else 1
+  return x
+}
+
+// Late run read.
+module StoredFromTheBlockLateRunRead
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> u32 {
+  if p { return 0 }
+  d.taken = do()
+  a.reset(0)
+  let v = do()
+  return v[0] else 1
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  x = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })  // says E019
+  return x
+}
+
+// Late run.
+module StoredFromTheBlockLateRun
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  a.reset(0)
+  return do()
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })  // says E019
+  x = r[0] else 1
+  return x
+}
+
+// Lent and given.
+module StoredFromTheBlockLentAndGiven
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn(v: [u32]) -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do(v = d.taken)
+  let v = do(v = d.taken)
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = (v) { v })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Lent chain.
+module StoredFromTheBlockLentChain
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn(v: [u32]) -> [u32]) -> [u32] {
+  if p { return [] }
+  let u = do(v = d.taken)
+  let v = do(v = u)
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = (v) { v })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Match ahead.
+module StoredFromTheBlockMatchAhead
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  let y = if p then 1u32 else 2
+  if y == 1 { return [] } else { d.taken = do() }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Name through.
+module StoredFromTheBlockNameThrough
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  let t = do()
+  d.taken = t
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// No store.
+module StoredFromTheBlockNoStore
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Reads in function.
+module StoredFromTheBlockReadsInFunction
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  let x = v[0] else 1
+  return []
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })  // says E019
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1
+}
+
+// Reads member in caller.
+module StoredFromTheBlockReadsMemberInCaller
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  a.reset(0)
+  return []
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return d.taken[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Reset by caller.
+module StoredFromTheBlockResetByCaller
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  a.reset(0)
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Reset in block.
+module StoredFromTheBlockResetInBlock
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32], more: fn()) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  more()
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken }, more = () { a.reset(0) })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Return ahead inner.
+module StoredFromTheBlockReturnAheadInner
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn once(do: fn()) { do() }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  var v: [u32] = []
+  once(do = () {
+    d.taken = do()
+    v = do()
+  })
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return ahead one stored.
+module StoredFromTheBlockReturnAheadOneStored
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = d.taken
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return ahead one.
+module StoredFromTheBlockReturnAheadOne
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return ahead other read.
+module StoredFromTheBlockReturnAheadOtherRead
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.other = do()
+  let v = d.other
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return ahead other.
+module StoredFromTheBlockReturnAheadOther
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.other = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return ahead swap members.
+module StoredFromTheBlockReturnAheadSwapMembers
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  d.other = d.taken
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return ahead swap.
+module StoredFromTheBlockReturnAheadSwap
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  d.other = do()
+  let v = d.other
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return behind reset.
+module StoredFromTheBlockReturnBehindReset
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  if p { return [] }
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Return behind.
+module StoredFromTheBlockReturnBehind
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  d.taken = do()
+  let v = do()
+  if p { return [] }
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Return between.
+module StoredFromTheBlockReturnBetween
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  d.taken = do()
+  if p { return [] }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Return in callee.
+module StoredFromTheBlockReturnInCallee
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  var v: [u32] = []
+  unless(p = p, do = () {
+    d.taken = do()
+    v = do()
+  })
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Return in loop.
+module StoredFromTheBlockReturnInLoop
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  for _ in 0..n { if p { return [] } }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}
+
+// Returns member.
+module StoredFromTheBlockReturnsMember
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  a.reset(0)
+  return d.taken
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Set by another.
+module StoredFromTheBlockSetByAnother
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = d.other
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.other = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Store if.
+module StoredFromTheBlockStoreIf
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { d.taken = do() }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Store loop.
+module StoredFromTheBlockStoreLoop
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  for _ in 0..2 { d.taken = do() }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Store twice.
+module StoredFromTheBlockStoreTwice
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  d.taken = do()
+  a.reset(0)
+  return []
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = d.taken[0] else 1  // says E019
+  return x
+}
+
+// Stores lent.
+module StoredFromTheBlockStoresLent
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32]) -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do(v = d.taken)
+  let v = do(v = d.taken)
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = (w) { w })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1  // says E019
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}
+
+// Two returns.
+module StoredFromTheBlockTwoReturns
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn unless(p: bool, do: fn()) {
+  if p { return }
+  do()
+}
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, n: u32, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  if n > 3 { return [] }
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool, n: u32) -> u32 {
+  let d = stack(Desk)
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  let r = g(a = &a, d = &d, p = p, n = n, do = () { d.taken })
+  x = r[0] else 1  // says E019
+  return x
+}

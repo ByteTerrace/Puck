@@ -1,0 +1,28 @@
+// A struct passed by value whose two source fields both hold a local arena must still relate the two sources as copies
+// so ending one invalidates memory taken from the other.
+module ByValueLocalSourcesRefused
+import Arenas
+import Supplies
+
+struct Pair { first: Supplies.Supply second: Supplies.Supply }
+
+fn wipe(s: &Supplies.Supply) ends s { }
+
+fn go(p: Pair) -> u32 {
+  let q = stack(Pair)
+  q = p
+  let x = alloc([u32; 4], &q.first.from) else { return 0 }
+  wipe(s = &q.second)
+  return x[0]  // says E019
+}
+
+fn by_value_local_sources() -> u32 {
+  let mem = stack([u8; 4096])
+  let a = stack(Arenas.Arena)
+  a.over(mem)
+  let s1 = stack(Supplies.Supply)
+  let s2 = stack(Supplies.Supply)
+  s1.open(&a.source)
+  s2.open(&a.source)
+  return go(p = Pair(first = s1, second = s2))
+}

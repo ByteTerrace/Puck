@@ -1,0 +1,88 @@
+// A struct is reset and filled anew in a loop where a member says so: the programs of these that are right.
+
+// Refused.
+module MadeReadyInALoopRefused
+import Arenas
+
+export struct Size {
+  rows: &[u32]
+}
+
+export struct Run {
+  sizes: &[Size]
+  rows: &[u32]
+}
+
+export struct Machine {
+  run: Run
+  arena: Arenas.Arena
+  made: u32
+}
+
+export positional fn readies(m: &Machine, now: u32) -> bool {
+  if m.made == now { return true }
+  m.arena.reset(0)
+  m.run = Run(sizes = [], rows = [])
+  m.run.sizes = alloc([Size; 8], &m.arena.source) else { return false }
+  m.made = now
+  return true
+}
+
+export positional fn runs(m: &Machine, row: u32) -> bool {
+  let size = &m.run.sizes[row] else { return false }
+  if length(size.rows) == 0 { size.rows = alloc([u32; 4], &m.arena.source) else { return false } }
+  m.run.rows = size.rows
+  let is_done = any(for one in m.run.rows { one != 0 })
+  return is_done
+}
+
+export positional fn often(m: &Machine, now: u32) -> u32 {
+  var many: u32 = 0
+  for i in 0..5 {
+    if m.readies(wrap(now + i)) and m.runs(i) { many += 1 }
+  }
+  return many
+}
+
+// Taken.
+module MadeReadyInALoopTaken
+import Arenas
+
+export struct Size {
+  rows: &[u32]
+}
+
+export struct Run {
+  sizes: &[Size]
+  rows: &[u32]
+}
+
+export struct Machine {
+  run: Run
+  arena: Arenas.Arena
+  made: u32
+}
+
+export positional fn readies(m: &Machine, now: u32) -> bool {
+  m.arena.reset(0)
+  m.run = Run(sizes = [], rows = [])
+  m.run.sizes = alloc([Size; 8], &m.arena.source) else { return false }
+  m.made = now
+  return true
+}
+
+export positional fn runs(m: &Machine, row: u32) -> bool {
+  let size = &m.run.sizes[row] else { return false }
+  if length(size.rows) == 0 { size.rows = alloc([u32; 4], &m.arena.source) else { return false } }
+  m.run.rows = size.rows
+  let is_done = any(for one in m.run.rows { one != 0 })
+  return is_done
+}
+
+export positional fn often(m: &Machine, now: u32) -> u32 {
+  var many: u32 = 0
+  for i in 0..5 {
+    if m.readies(wrap(now + i)) and m.runs(i) { many += 1 }
+  }
+  return many
+}

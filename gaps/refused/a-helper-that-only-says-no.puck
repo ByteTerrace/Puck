@@ -1,0 +1,37 @@
+// A way that returns what a function gives which gives nothing but `false` is a way that returns `false`. So behind
+// `if not renewed(..) { return }` only the way that renewed the block is left.
+module Made
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] said: u32 }
+fn refuse(s: &Table) -> bool {
+  s.said = 1
+  return false
+}
+fn renewed(s: &Table, h: &Heaps.Heap, keep: bool) -> bool {
+  Growable.free_block(block = s.slots, from = &h.source)
+  if keep { return refuse(s = &s) }
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 9
+    s.slots = more
+    return true
+  }
+  return refuse(s = &s)
+}
+fn reads(s: &Table, h: &Heaps.Heap) -> u32 {
+  if not renewed(s = &s, h = &h, keep = false) { return 0 }
+  return s.slots[0] else 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let s = stack(Table)
+  return reads(s = &s, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 9
+}

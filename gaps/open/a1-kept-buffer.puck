@@ -1,0 +1,14 @@
+/// An arena over bytes that the module still holds: the module writes a number that `Row.n` excludes.
+module A1KeptBuffer
+import Arenas
+struct Row { n: u8 in 0..=3 }
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let kept = stack(Arenas.Arena)
+  kept.over(own)
+  let rows = alloc([Row; 32], &kept.source) else { return false }
+  for i in 0..64 { own[i] = 200 }
+  let n: u32 = rows[0].n
+  return n > 3
+}
+example { door() }

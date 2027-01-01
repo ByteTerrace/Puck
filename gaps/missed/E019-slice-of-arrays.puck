@@ -1,0 +1,56 @@
+// Writing the first two elements of a slice of 2-element arrays does not overwrite later elements of the slice.
+module SliceOfArrays
+import Arenas
+
+fn overwrite_two(s: &[[[u32]; 2]], a: &Arenas.Arena) -> u32 {
+  a.reset(0)
+  let blank = stack([[u32]; 2])
+  s[0] = blank else { return 0 }
+  s[1] = blank else { return 0 }
+  let row = &s[2] else { return 0 }
+  return row[0][0] else 0
+}
+
+fn wrong_slice_not_covered(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  v[0] = 88
+  let s = stack([[[u32]; 2]; 3])
+  s[2][0] = v
+  return overwrite_two(s = s, a = &a)  // says E019
+}
+
+fn right_fixed_array_covered(a: &Arenas.Arena, b: &Arenas.Arena, i: u32 in 0..2) -> u32 {
+  let dead = alloc([u32; 4], &a.source) else { return 0 }
+  let live = alloc([u32; 4], &b.source) else { return 0 }
+  let arr = stack([[u32]; 2])
+  arr[0] = dead
+  arr[1] = dead
+  a.reset(0)
+  arr[0] = live
+  arr[1] = live
+  return arr[i][0] else 0
+}
+
+fn read_00(s: &[[[u32]; 2]; 3], a: &Arenas.Arena) -> u32 {
+  a.reset(0)
+  return s[0][0][0] else 0
+}
+
+fn read_01(s: &[[[u32]; 2]; 3], a: &Arenas.Arena) -> u32 {
+  a.reset(0)
+  return s[0][1][0] else 0
+}
+
+fn wrong_2d_element_01(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  let s = stack([[[u32]; 2]; 3])
+  s[0][1] = v
+  return read_01(s = &s, a = &a)  // says E019
+}
+
+fn right_2d_disjoint_00(a: &Arenas.Arena) -> u32 {
+  let v = alloc([u32; 4], &a.source) else { return 0 }
+  let s = stack([[[u32]; 2]; 3])
+  s[0][1] = v
+  return read_00(s = &s, a = &a)
+}

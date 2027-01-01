@@ -1,0 +1,34 @@
+/// A function is handed an arena and the source that lies in it, takes from the source and resets the arena.
+module E019ArenaResetBesideSource
+import Arenas
+import Memory
+fn before(a: &Arenas.Arena, s: &Memory.Source) -> bool {
+  let x = alloc([u32; 1], &s) else { return false }
+  a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &s) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4]))
+  // says E019 no edit "`before` reads through `s` after `before(a = &a, s = &a.source)` released the memory"
+  return before(a = &a, s = &a.source)
+}
+// The same with the caller first.
+fn other_door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4]))
+  // says E019 no edit "`behind` reads through `s` after `behind(a = &a, s = &a.source)` released the memory"
+  return behind(a = &a, s = &a.source)
+}
+fn behind(a: &Arenas.Arena, s: &Memory.Source) -> bool {
+  let x = alloc([u32; 1], &s) else { return false }
+  a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &s) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

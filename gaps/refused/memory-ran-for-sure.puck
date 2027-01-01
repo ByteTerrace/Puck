@@ -1,0 +1,567 @@
+// What the runs of a block leave behind if each comes for sure, or may: the programs of these that are right.
+
+// Block reads later sure.
+module RanForSureBlockReadsLaterSure
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, p: bool, do: fn(), more: fn()) {
+  do()
+  a.reset(0)
+  more()
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, p = p, do = () { d.taken = [] }, more = () { x = d.taken[0] else 1 })
+  return x
+}
+
+// Else return.
+module RanForSureElseReturn
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  let y = o else {
+    do()
+    return
+  }
+  do()
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Empty fn.
+module RanForSureEmptyFn
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn empty(d: &Desk) { d.taken = [] }
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, do = () { empty(d = &d) })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Gives b.
+module RanForSureGivesB
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, p: bool, do: fn(v: [u32]) -> [u32]) -> [u32] {
+  let v = do(v = [])
+  a.reset(0)
+  return v
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  let r = g(a = &a, p = p, do = (v) { some(a = &b) })
+  x = r[0] else 1
+  return x
+}
+
+// Gives number.
+module RanForSureGivesNumber
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, do: fn() -> u32) -> u32 {
+  let v = do()
+  a.reset(0)
+  return v
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  x = g(a = &a, do = () { d.taken[0] else 1 })
+  return x
+}
+
+// Gives struct other.
+module RanForSureGivesStructOther
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, p: bool, do: fn() -> Desk) -> Desk {
+  let v = do()
+  a.reset(0)
+  return v
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  let r = g(a = &a, p = p, do = () { Desk(taken = some(a = &a), other = []) })
+  x = r.other[0] else 1
+  return x
+}
+
+// If and not.
+module RanForSureIfAndNot
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  if p { do() }
+  if not p { do() }
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// If else if else.
+module RanForSureIfElseIfElse
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  if p { do() } else if q { do() } else { do() }
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Kept in member twice.
+module RanForSureKeptInMemberTwice
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.taken = do(v = [])
+  a.reset(0)
+  d.other = do(v = d.taken)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  g(a = &a, d = &d, do = (v) { v })
+  x = d.other[0] else 1
+  return x
+}
+
+// Nested whole.
+module RanForSureNestedWhole
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+struct Room { desk: Desk more: Desk n: u32 }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let rows = stack([Desk; 2])
+  let h = stack(Room)
+  var x: u32 = 0
+  h.desk.taken = some(a = &a)
+  g(a = &a, do = () { h.desk = Desk(taken = [], other = []) })
+  x = h.desk.taken[0] else 1
+  return x
+}
+
+// One of two same.
+module RanForSureOneOfTwoSame
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(), more: fn()) {
+  if p { do() } else { more() }
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] }, more = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Param own.
+module RanForSureParamOwn
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g2(a: &Arenas.Arena, d: &Desk, e: &Desk, do: fn()) {
+  d.taken = some(a = &a)
+  do()
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let e = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  g2(a = &a, d = &d, e = &e, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Reset between.
+module RanForSureResetBetween
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  a.reset(0)
+  do()
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Row same.
+module RanForSureRowSame
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  rows[i].taken = some(a = &a)
+  g(a = &a, do = () { rows[i].taken = [] })
+  x = rows[i].taken[0] else 1
+  return x
+}
+
+// Takes ahead.
+module RanForSureTakesAhead
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn(), more: fn()) {
+  more()
+  do()
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] }, more = () { d.taken = some(a = &a) })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Through lent empty.
+module RanForSureThroughLentEmpty
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn g(a: &Arenas.Arena, p: bool, do: fn(v: [u32]) -> [u32]) -> [u32] {
+  let v = do(v = some(a = &a))
+  a.reset(0)
+  return v
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  let r = g(a = &a, p = p, do = (v) { [] })
+  x = r[0] else 1
+  return x
+}
+
+// Through once if true.
+module RanForSureThroughOnceIfTrue
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn once(do: fn()) { do() }
+fn once_if(p: bool, do: fn()) { if p { do() } }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  once_if(p = true, do = do)
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}
+
+// Through own block.
+module RanForSureThroughOwnBlock
+import Arenas
+enum Kind { one two(u32) }
+struct Desk { taken: [u32] other: [u32] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn once(do: fn()) { do() }
+fn g(a: &Arenas.Arena, n: u32, p: bool, q: bool, k: Kind, o: u32?, do: fn()) {
+  once(do = () { do() })
+  a.reset(0)
+}
+
+fn f(
+  a: &Arenas.Arena,
+  b: &Arenas.Arena,
+  n: u32,
+  i: u32 in 0..=1,
+  j: u32 in 0..=1,
+  p: bool,
+  q: bool,
+  k: Kind,
+  o: u32?,
+) -> u32 {
+  let d = stack(Desk)
+  let rows = stack([Desk; 2])
+  var x: u32 = 0
+  d.taken = some(a = &a)
+  g(a = &a, n = n, p = p, q = q, k = k, o = o, do = () { d.taken = [] })
+  x = d.taken[0] else 1
+  return x
+}

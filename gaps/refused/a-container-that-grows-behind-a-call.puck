@@ -1,0 +1,181 @@
+/// A function takes a new block, gives the old one back, puts the new one into a member, runs a block and hands the
+/// struct to a function that reads the member. That reads the new block: what the block that ran may have left there is
+/// judged where the block is known. The other side is
+/// `cases/refused/E019-a-container-that-grows-behind-a-call.puck`.
+module AContainerThatGrowsBehindACall
+import Arenas
+import Growable
+import Indexes
+import Lists
+import Memory
+
+struct Desk { taken: &[u32] }
+
+struct Names {
+  index: Indexes.Index
+  listed: Lists.List([u8])
+}
+
+fn look(d: &Desk) -> u32 { return d.taken[0] else 1 }
+
+fn renew(d: &Desk, from: &Memory.Source, seen: fn()) -> u32 {
+  let made = alloc([u32; 2], &from) else { return 0 }
+  made[0] = 5
+  Growable.free_block(block = d.taken, from = &from)
+  d.taken = made
+  seen()
+  return look(d = &d)
+}
+
+fn renewed(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let first = alloc([u32; 2], &a.source) else { return 0 }
+  d.taken = first
+  var n: u32 = 0
+  let found = renew(d = &d, from = &a.source, seen = () { n = wrap(n + 1) })
+  return wrap(found * 100 + n * 10 + (d.taken[0] else 1))
+}
+
+// The callee takes the first slots, reads them while its blocks run, and gives them back only when it has grown.
+fn found(a: &Arenas.Arena, key: u32) -> u64 {
+  let index = stack(Indexes.Index)
+  let _ = Growable.find_or_insert(
+    into = &index,
+    hash = (seed) { hash(key, seed) },
+    number = 0,
+    same = (n) { n == key },
+    from = &a.source,
+  )
+  return index.capacity()
+}
+
+// The callee looks its block up, gives another one back, and reads its own before it gives that back behind the run.
+fn hands_back(d: &Desk, spare: &Desk, from: &Memory.Source, seen: fn()) -> u32 {
+  let had = d.taken
+  Growable.free_block(block = spare.taken, from = &from)
+  spare.taken = []
+  seen()
+  let first = had[0] else 1
+  Growable.free_block(block = d.taken, from = &from)
+  d.taken = []
+  return first
+}
+
+fn handed_back(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let spare = stack(Desk)
+  let own = alloc([u32; 2], &a.source) else { return 0 }
+  own[0] = 5
+  d.taken = own
+  spare.taken = alloc([u32; 2], &a.source) else { return 0 }
+  var n: u32 = 0
+  let first = hands_back(d = &d, spare = &spare, from = &a.source, seen = () { n = wrap(n + 1) })
+  return wrap(first * 10 + n)
+}
+
+struct Cabinet { desk: Desk }
+
+fn look_held(h: &Cabinet) -> u32 { return h.desk.taken[0] else 1 }
+
+fn refill(h: &Cabinet, from: &Memory.Source) {
+  let made = alloc([u32; 2], &from) else { return }
+  made[0] = 7
+  Growable.free_block(block = h.desk.taken, from = &from)
+  h.desk.taken = made
+}
+
+// Sets the desk aside and puts it back, which writes nothing of what a block may have left in it.
+fn aside(h: &Cabinet) {
+  let was = h.desk
+  let own = stack(Desk)
+  h.desk = own
+  h.desk = was
+}
+
+fn set_aside(h: &Cabinet, from: &Memory.Source, seen: fn()) -> u32 {
+  refill(h = &h, from = &from)
+  seen()
+  aside(h = &h)
+  return look_held(h = &h)
+}
+
+fn put_aside(a: &Arenas.Arena) -> u32 {
+  let h = stack(Cabinet)
+  h.desk.taken = alloc([u32; 2], &a.source) else { return 0 }
+  var n: u32 = 0
+  let found = set_aside(h = &h, from = &a.source, seen = () { n = wrap(n + 1) })
+  return wrap(found * 10 + n)
+}
+
+struct Shelf {
+  work: Arenas.Arena
+  index: Indexes.Index
+}
+
+struct Holder { shelves: &[Shelf] }
+
+// The index lies in an element behind a view, and the callee gives back to an arena beside it first.
+fn shelve(h: &Holder, key: u32 in 0..=9, from: &Memory.Source) -> u32? {
+  let shelf = &h.shelves[0] else { return none }
+  shelf.work.reset(0)
+  return Growable.find_or_insert(
+    into = &shelf.index,
+    hash = (seed) { hash(key, seed) },
+    number = key,
+    same = (n) { n == key },
+    from = &from,
+  )
+}
+
+fn shelved(a: &Arenas.Arena) -> u64 {
+  let shelves = stack([Shelf; 1])
+  let h = stack(Holder)
+  h.shelves = shelves
+  let _ = shelve(h = &h, key = 1, from = &a.source)
+  let _ = shelve(h = &h, key = 2, from = &a.source)
+  return shelves[0].index.capacity()
+}
+
+positional fn is_name(names: &Names, number: u32, key: [u8]) -> bool {
+  return (names.listed.get(number) else "") == key
+}
+
+// Here the block that compares reads what the caller keeps beside the index.
+fn numbered(names: &Names, key: [u8], from: &Memory.Source) -> u32? {
+  let next = clamp(names.listed.count, 0, Indexes.most)
+  let number = Growable.find_or_insert_text(
+    into = &names.index,
+    text = key,
+    number = next,
+    same = (n) { names.is_name(n, key) },
+    from = &from,
+  ) else { return none }
+  if number == next { let _ = Growable.push(to = &names.listed, item = key, from = &from) }
+  return number
+}
+
+example {
+  let memory = stack([u8; 1024])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  found(a = &a, key = 3) == 12
+  a.reset(0)
+  let names = stack(Names)
+  numbered(names = &names, key = "one", from = &a.source) == 0
+  numbered(names = &names, key = "two", from = &a.source) == 1
+  numbered(names = &names, key = "one", from = &a.source) == 0
+  names.index.capacity() == 12
+}
+
+example {
+  let memory = stack([u8; 1024])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  renewed(a = &a) == 515
+  a.reset(0)
+  handed_back(a = &a) == 51
+  a.reset(0)
+  shelved(a = &a) == 12
+  a.reset(0)
+  put_aside(a = &a) == 71
+}

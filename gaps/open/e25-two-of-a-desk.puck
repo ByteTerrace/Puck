@@ -1,0 +1,22 @@
+/// A struct with an arena and the arena in it, each handed to a function.
+module E25TwoOfADesk
+import Arenas
+import Supplies
+struct Row { n: u32 in 0..=3 }
+struct Desk { arena: Arenas.Arena room: Supplies.Supply }
+positional fn begin(d: &Desk) { d.arena.reset(0) }
+fn work(d: &Desk, s: &Supplies.Supply) -> bool {
+  let words: &[u32] = s.zeros(4)
+  begin(&d)
+  let rows: &[Row] = s.zeros(4)
+  words[0] = 100 else { return false }
+  let row = rows[0] else { return false }
+  return u32(row.n) > 3
+}
+fn door() -> bool {
+  let d = stack(Desk)
+  d.arena.over(stack([u8; 64]))
+  d.room.open(&d.arena.source)
+  return work(d = &d, s = &d.room)
+}
+example { door() }

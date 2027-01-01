@@ -1,0 +1,39 @@
+/// A function is handed an arena and a supply opened on it, takes from the supply and resets the arena.
+module E019ArenaResetUnderSupply
+import Arenas
+import Supplies
+fn before(a: &Arenas.Arena, s: &Supplies.Supply) -> bool {
+  let x: &[u32] = s.zeros(1)
+  a.reset(0)
+  let y: &[u32 in 0..=3] = s.zeros(1)
+  x[0] = 100 else { return false }
+  let n: u32 = y[0] else { return false }
+  return n > 3
+}
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  let s = stack(Supplies.Supply)
+  s.open(&a.source)
+  // says E019 no edit "`before` reads through `s` after `before(a = &a, s = &s)` released the memory"
+  return before(a = &a, s = &s)
+}
+// The same with the caller first, and through a function that only hands the two on.
+fn other_door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  let s = stack(Supplies.Supply)
+  s.open(&a.source)
+  // says E019 no edit "`between` reads through `s` after `between(a = &a, s = &s)` released the memory"
+  return between(a = &a, s = &s)
+}
+fn between(a: &Arenas.Arena, s: &Supplies.Supply) -> bool { return behind(a = &a, s = &s) }
+fn behind(a: &Arenas.Arena, s: &Supplies.Supply) -> bool {
+  let x: &[u32] = s.zeros(1)
+  a.reset(0)
+  let y: &[u32 in 0..=3] = s.zeros(1)
+  x[0] = 100 else { return false }
+  let n: u32 = y[0] else { return false }
+  return n > 3
+}
+example { door() }

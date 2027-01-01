@@ -1,0 +1,183 @@
+// Still names, row overwrites, name collapsing, the 16-name cap and `fill_joined` on conditional ends.
+module StillNamesAndRows
+import Arenas
+
+struct Holder { v: [u32] }
+struct Ptr { h: &[Holder] }
+
+struct PoolU {
+  a: Arenas.Arena
+  r: &[&[Holder]]
+  u: [u32]
+}
+
+fn init_pool_u(w: &PoolU) {
+  let inner = alloc([Holder; 2], &w.a.source) else []
+  let outer = alloc([&[Holder]; 2], &w.a.source) else []
+  outer[0] = inner else { return }
+  w.r = outer
+  w.u = alloc([u32; 2], &w.a.source) else []
+}
+
+// Reading `w.u` stored via an aliased found memory (`w.r[i]`) through a `still` memory (`w.r[0]`) propagates `outlived`
+// in `lies_in` even when `fill_joined` did not rewrite `w.r[i]`.
+fn read_stored_in_still(w: &PoolU, other: &[Holder], box: &Ptr, i: u32, k: u32) -> u32 {
+  let h = w.r[0] else { return 0 }
+  let h2 = w.r[i] else { return 0 }
+  h2[0].v = w.u else { return 0 }
+  box.h = h
+  if k == 0 {
+    w.a.reset(0)
+    box.h = other
+  }
+  return box.h[0].v[0] else 0
+}
+
+// Overwriting every element of a fixed-size array by number clears an unnumbered write (`row_done`).
+fn overwrite_fixed_row(a: &Arenas.Arena, i: u32, j: u32) -> u32 {
+  let dead = alloc([u32; 2], &a.source) else { return 0 }
+  let arr = stack([[u32]; 2])
+  arr[i] = dead else { return 0 }
+  arr[0] = []
+  arr[1] = []
+  a.reset(0)
+  return arr[j][0] else 0
+}
+
+struct PoolOne {
+  a: Arenas.Arena
+  h: &[Holder]
+}
+
+fn init_pool_one(w: &PoolOne) { w.h = alloc([Holder; 2], &w.a.source) else [] }
+
+// Collapsing `{w.h, w.h_still({w.a})}` (`one_name`) keeps a single target so writing `box.h[0].v = fresh` clears `dead`
+// before `c.reset(0)` (leaving only the E019 on `box.h` itself, not a second E019 on `dead`).
+fn collapse_names_for_write(w: &PoolOne, c: &Arenas.Arena, box: &Ptr, fresh: [u32], k: u32) -> u32 {
+  let dead = alloc([u32; 2], &c.source) else { return 0 }
+  w.h[0].v = dead else { return 0 }
+  box.h = w.h
+  if k == 0 { w.a.reset(0) }
+  box.h[0].v = fresh else { return 0 }  // says E019
+  c.reset(0)
+  return box.h[0].v[0] else 0  // says E019
+}
+
+struct ManyPools {
+  a0: Arenas.Arena
+  a1: Arenas.Arena
+  a2: Arenas.Arena
+  a3: Arenas.Arena
+  a4: Arenas.Arena
+  a5: Arenas.Arena
+  a6: Arenas.Arena
+  a7: Arenas.Arena
+  a8: Arenas.Arena
+  a9: Arenas.Arena
+  a10: Arenas.Arena
+  a11: Arenas.Arena
+  a12: Arenas.Arena
+  a13: Arenas.Arena
+  a14: Arenas.Arena
+  a15: Arenas.Arena
+  v: [u32]
+}
+
+fn init_many_pools(w: &ManyPools, k: u32) {
+  if k == 0 { w.v = alloc([u32; 2], &w.a0.source) else [] }
+  if k == 1 { w.v = alloc([u32; 2], &w.a1.source) else [] }
+  if k == 2 { w.v = alloc([u32; 2], &w.a2.source) else [] }
+  if k == 3 { w.v = alloc([u32; 2], &w.a3.source) else [] }
+  if k == 4 { w.v = alloc([u32; 2], &w.a4.source) else [] }
+  if k == 5 { w.v = alloc([u32; 2], &w.a5.source) else [] }
+  if k == 6 { w.v = alloc([u32; 2], &w.a6.source) else [] }
+  if k == 7 { w.v = alloc([u32; 2], &w.a7.source) else [] }
+  if k == 8 { w.v = alloc([u32; 2], &w.a8.source) else [] }
+  if k == 9 { w.v = alloc([u32; 2], &w.a9.source) else [] }
+  if k == 10 { w.v = alloc([u32; 2], &w.a10.source) else [] }
+  if k == 11 { w.v = alloc([u32; 2], &w.a11.source) else [] }
+  if k == 12 { w.v = alloc([u32; 2], &w.a12.source) else [] }
+  if k == 13 { w.v = alloc([u32; 2], &w.a13.source) else [] }
+  if k == 14 { w.v = alloc([u32; 2], &w.a14.source) else [] }
+  if k == 15 { w.v = alloc([u32; 2], &w.a15.source) else [] }
+}
+
+// Over 16 distinct `still` names on `w.v`, `lesser_name` must pick only a subset of what it outlived.
+// First branch fills all 16 names with sets containing `a0`; second branch asks for `{a1}` alone, which must fall back
+// to `w.v` (refused) rather than picking `{a0, a1, ...}` which contains `a0`.
+fn cap_still_names(w: &ManyPools, branch: u32, k: u32, m: u32) -> u32 {
+  if branch == 0 {
+    var s = w.v
+    if k == 1 {
+      w.a1.reset(0)
+      s = []
+    } else if k == 2 {
+      w.a2.reset(0)
+      s = []
+    } else if k == 3 {
+      w.a3.reset(0)
+      s = []
+    } else if k == 4 {
+      w.a4.reset(0)
+      s = []
+    } else if k == 5 {
+      w.a5.reset(0)
+      s = []
+    } else if k == 6 {
+      w.a6.reset(0)
+      s = []
+    } else if k == 7 {
+      w.a7.reset(0)
+      s = []
+    } else if k == 8 {
+      w.a8.reset(0)
+      s = []
+    } else if k == 9 {
+      w.a9.reset(0)
+      s = []
+    } else if k == 10 {
+      w.a10.reset(0)
+      s = []
+    } else if k == 11 {
+      w.a11.reset(0)
+      s = []
+    } else if k == 12 {
+      w.a12.reset(0)
+      s = []
+    } else if k == 13 {
+      w.a13.reset(0)
+      s = []
+    } else if k == 14 {
+      w.a14.reset(0)
+      s = []
+    } else if k == 15 {
+      w.a15.reset(0)
+      s = []
+    } else if k == 0 {
+      w.a0.reset(0)
+      s = []
+    }
+    return s[0] else 0
+  }
+  var t = w.v
+  if m == 1 {
+    w.a1.reset(0)
+    t = []
+  }
+  return t[0] else 0  // says E019
+}
+
+// `fill_joined` drops what a dead branch wrote into `w.h` when `w.h` only survived on the other branch.
+fn drop_dead_branch_store(w: &PoolOne, b: &Arenas.Arena, other: &[Holder], box: &Ptr, k: u32) -> u32 {
+  box.h = w.h
+  if k == 0 {
+    let dead = alloc([u32; 2], &b.source) else { return 0 }
+    w.h[0].v = dead else { return 0 }
+    w.a.reset(0)
+    box.h = other
+  } else {
+    w.h[0].v = [] else { return 0 }
+  }
+  b.reset(0)
+  return box.h[0].v[0] else 0
+}

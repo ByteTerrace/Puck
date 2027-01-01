@@ -1,0 +1,21 @@
+/// An arena lies over a buffer of a block, and what it gave is used behind the block.
+module I5ArenaOfABlock
+import Arenas
+fn once(work: fn()) { work() }
+fn other() -> u32 {
+  let all = stack([u32; 16])
+  for i in 0..16 { all[i] = 100 }
+  return all[all[3] & 15]
+}
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  let last = stack([&[u32]; 1])
+  once(work = () {
+    kept.over(stack([u8; 64]))
+    last[0] = alloc([u32; 4], &kept.source) else []
+  })
+  let _ = other()
+  let n = last[0][0] else { return false }
+  return n == 0
+}
+example { door() }  // says X004 "it reached memory outside"

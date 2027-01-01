@@ -1,0 +1,17 @@
+/// Two arenas lie over the same buffer.
+module A3TwoOverOne
+import Arenas
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let a = stack(Arenas.Arena)
+  a.over(own)
+  let b = stack(Arenas.Arena)
+  b.over(own)
+  let words = alloc([u32; 4], &a.source) else { return false }
+  let rows = alloc([Row; 4], &b.source) else { return false }
+  words[0] = 100
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }

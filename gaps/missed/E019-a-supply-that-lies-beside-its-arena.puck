@@ -1,0 +1,37 @@
+/// A struct holds an arena and a supply opened on it, and a function is handed the struct and the supply by itself.
+module E019SupplyBesideArena
+import Arenas
+import Supplies
+struct Desk { arena: Arenas.Arena room: Supplies.Supply }
+fn before(d: &Desk, s: &Supplies.Supply) -> bool {
+  let x: &[u32] = s.zeros(1)
+  d.arena.reset(0)
+  let y: &[u32 in 0..=3] = s.zeros(1)
+  x[0] = 100 else { return false }
+  let n: u32 = y[0] else { return false }
+  return n > 3
+}
+fn door() -> bool {
+  let d = stack(Desk)
+  d.arena.over(stack([u8; 64]))
+  d.room.open(&d.arena.source)
+  // says E019 no edit "`before` reads through `s` after `before(d = &d, s = &d.room)` released the memory"
+  return before(d = &d, s = &d.room)
+}
+// The same with the caller first.
+fn other_door() -> bool {
+  let d = stack(Desk)
+  d.arena.over(stack([u8; 64]))
+  d.room.open(&d.arena.source)
+  // says E019 no edit "`behind` reads through `s` after `behind(d = &d, s = &d.room)` released the memory"
+  return behind(d = &d, s = &d.room)
+}
+fn behind(d: &Desk, s: &Supplies.Supply) -> bool {
+  let x: &[u32] = s.zeros(1)
+  d.arena.reset(0)
+  let y: &[u32 in 0..=3] = s.zeros(1)
+  x[0] = 100 else { return false }
+  let n: u32 = y[0] else { return false }
+  return n > 3
+}
+example { door() }

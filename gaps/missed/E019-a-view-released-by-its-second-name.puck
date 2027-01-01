@@ -1,0 +1,31 @@
+/// Two parameters are one struct: a view is read from it through one, and what the struct shows is released through the
+/// other.
+module E019ViewReleasedBySecondName
+struct Holder { words: &[u32] }
+fn release(of: &[u32]) ends of { }
+fn before(a: &Holder, b: &Holder) -> bool {
+  let kept = b.words
+  release(of = a.words)
+  return length(kept) > 0 and kept[0] == 0
+}
+fn door() -> bool {
+  let own = stack([u32; 4])
+  let h = stack(Holder)
+  h.words = own
+  // says E019 no edit "`before` reads through `b` after `before(a = &h, b = &h)` released the memory"
+  return before(a = &h, b = &h)
+}
+// The same with the caller first.
+fn other_door() -> bool {
+  let own = stack([u32; 4])
+  let h = stack(Holder)
+  h.words = own
+  // says E019 no edit "`behind` reads through `b` after `behind(a = &h, b = &h)` released the memory"
+  return behind(a = &h, b = &h)
+}
+fn behind(a: &Holder, b: &Holder) -> bool {
+  let kept = b.words
+  release(of = a.words)
+  return length(kept) > 0 and kept[0] == 0
+}
+example { door() }

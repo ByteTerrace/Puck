@@ -1,0 +1,21 @@
+/// A function is handed an arena and a supply that is open on it, and knows of no tie between them.
+module M1SupplyAndArena
+import Arenas
+import Supplies
+struct Row { n: u32 in 0..=3 }
+fn work(a: &Arenas.Arena, s: &Supplies.Supply) -> bool {
+  let words: &[u32] = s.zeros(4)
+  a.reset(0)
+  let rows: &[Row] = s.zeros(4)
+  words[0] = 100 else { return false }
+  let row = rows[0] else { return false }
+  return u32(row.n) > 3
+}
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 64]))
+  let s = stack(Supplies.Supply)
+  s.open(&kept.source)
+  return work(a = &kept, s = &s)
+}
+example { door() }

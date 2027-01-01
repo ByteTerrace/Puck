@@ -1,0 +1,115 @@
+// A call hands one source to two parameters: an arena and its own source, one arena twice, or a copy of the source in a
+// struct. The callee holds them apart, takes a block through the one, gives the arena's memory back through the other
+// and reads the block behind that. It says nothing of memory that it took and dropped, so the caller, which knows the two
+// for one, has the callee walked again with them as one.
+module OneSourceUnderTwoNames
+import Arenas
+import Buffers
+import Growable
+import Lists
+
+struct Desk { first: &[u32] }
+struct Keeper { source: Memory.Source }
+struct Store { list: Lists.List(u32) }
+
+fn taken(a: &Arenas.Arena, s: &Memory.Source) -> u32 {
+  let block = alloc([u32; 4], &s) else { return 1 }
+  block[0] = 7
+  a.reset(0)
+  return block[0]
+}
+
+fn source_beside_arena(a: &Arenas.Arena) -> u32 {
+  return taken(a = &a, s = &a.source)  // says E019
+}
+
+fn wipe(a: &Arenas.Arena) { a.reset(0) }
+
+fn taken_behind_a_call(a: &Arenas.Arena, s: &Memory.Source) -> u32 {
+  let block = alloc([u32; 4], &s) else { return 1 }
+  wipe(a = &a)
+  return block[0]
+}
+
+fn ended_by_a_call(a: &Arenas.Arena) -> u32 {
+  return taken_behind_a_call(a = &a, s = &a.source)  // says E019
+}
+
+fn grown(a: &Arenas.Arena, s: &Memory.Source, t: &Store) -> u32 {
+  if not Growable.push(to = &t.list, item = 7, from = &s) { return 1 }
+  let view = t.list.used()
+  a.reset(0)
+  return view[0] else 3
+}
+
+fn a_list_that_grew(a: &Arenas.Arena) -> u32 {
+  let t = stack(Store)
+  return grown(a = &a, s = &a.source, t = &t)  // says E019
+}
+
+fn twice(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let block = alloc([u32; 4], &b.source) else { return 1 }
+  a.reset(0)
+  return block[0]
+}
+
+fn one_arena_twice(a: &Arenas.Arena) -> u32 {
+  return twice(a = &a, b = &a)  // says E019
+}
+
+fn fill(b: &Arenas.Arena, d: &Desk) {
+  let block = alloc([u32; 4], &b.source) else { return }
+  d.first = block
+}
+
+fn kept_in_a_struct(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  fill(b = &b, d = &d)
+  a.reset(0)
+  return d.first[0] else 3
+}
+
+fn one_arena_twice_kept(a: &Arenas.Arena) -> u32 {
+  return kept_in_a_struct(a = &a, b = &a)  // says E019
+}
+
+fn taken_and_put(a: &Arenas.Arena, s: &Memory.Source, d: &Desk) -> u32 {
+  let block = alloc([u32; 4], &s) else { return 1 }
+  d.first = block
+  a.reset(0)
+  return d.first[0] else 3
+}
+
+fn put_in_a_parameter(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  return taken_and_put(a = &a, s = &a.source, d = &d)  // says E019
+}
+
+fn copy_beside(a: &Arenas.Arena, k: &Keeper) -> u32 {
+  let block = alloc([u32; 4], &k.source) else { return 1 }
+  a.reset(0)
+  return block[0]
+}
+
+// The caller opened the arena, so it knows what the copy takes from.
+fn a_copy_in_a_struct() -> u32 {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let k = stack(Keeper)
+  k.source = a.source
+  return copy_beside(a = &a, k = &k)  // says E019
+}
+
+fn wiped(h: &Buffers.Buffer, bytes: &[u8], next: &Arenas.Arena) ends h.source {
+  h.over(memory = bytes, next = &next.source)
+}
+
+fn beside_a_buffer(h: &Buffers.Buffer, s: &Memory.Source, bytes: &[u8], next: &Arenas.Arena) -> u32 {
+  let block = alloc([u32; 4], &s) else { return 1 }
+  wiped(h = &h, bytes = bytes, next = &next)
+  return block[0]
+}
+
+fn a_buffer_and_its_source(h: &Buffers.Buffer, bytes: &[u8], next: &Arenas.Arena) -> u32 {
+  return beside_a_buffer(h = &h, s = &h.source, bytes = bytes, next = &next)  // says E019
+}

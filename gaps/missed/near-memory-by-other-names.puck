@@ -1,0 +1,3298 @@
+// One block by several names: members, elements, copies and blocks that move. Each module reads what is over.
+
+// A01.
+module ToldApartA01
+import Arenas
+fn wipe(a: &Arenas.Arena, keep: bool) -> u32? {
+  if keep { return 5 }
+  a.reset(0)
+  return 0
+}
+fn whole(a: &Arenas.Arena) -> u32 {
+  let block = alloc([u32; 4], &a.source) else { return 1 }
+  block[0] = 7
+  if let _ = wipe(a = &a, keep = false) {
+    if let other = alloc([u32; 4], &a.source) { other[0] = 99 }
+    // says E019 no edit
+    return block[0]
+  }
+  return 7
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  whole(a = &a) == 7
+}
+
+// A02.
+module ToldApartA02
+import Arenas
+fn wipe(a: &Arenas.Arena, n: u32) -> u32? {
+  if n > 3 { return 5 }
+  a.reset(0)
+  return 0
+}
+fn whole(a: &Arenas.Arena) -> u32 {
+  let block = alloc([u32; 4], &a.source) else { return 1 }
+  block[0] = 7
+  if let _ = wipe(a = &a, n = 0) {
+    if let other = alloc([u32; 4], &a.source) { other[0] = 99 }
+    // says E019 no edit
+    return block[0]
+  }
+  return 7
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  whole(a = &a) == 7
+}
+
+// B01.
+module ToldApartB01
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, yes: bool) {
+  if not yes { return }
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  if let more = alloc([u32; 4], &h.source) { d.first = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  Growable.free_block(block = d.second, from = &h.source)
+  d.second = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  renew(d = &d, h = &h, yes = false)
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// B02.
+module ToldApartB02
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, s: &Arenas.Arena, yes: bool) {
+  s.reset(0)
+  if not yes { return }
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  if let more = alloc([u32; 4], &h.source) { d.first = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  Growable.free_block(block = d.second, from = &h.source)
+  d.second = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let s = stack(Arenas.Arena)
+  s.over(stack([u8; 64]))
+  // says E019 no edit
+  renew(d = &d, h = &h, s = &s, yes = false)
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// C0.
+module ToldApartC0
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct Edition { groups: &[L0] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.slots, from = &h.source)
+  g.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L0; 1])
+  e.groups = groups
+  e.groups[0].other = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// C1.
+module ToldApartC1
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct Edition { groups: &[L1] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.slots, from = &h.source)
+  g.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L1; 1])
+  e.groups = groups
+  e.groups[0].m.other = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// C2.
+module ToldApartC2
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct Edition { groups: &[L2] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.slots, from = &h.source)
+  g.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L2; 1])
+  e.groups = groups
+  e.groups[0].m.m.other = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// C3.
+module ToldApartC3
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct L3 { m: L2 }
+struct Edition { groups: &[L3] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.m.slots, from = &h.source)
+  g.m.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L3; 1])
+  e.groups = groups
+  e.groups[0].m.m.m.other = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// C4.
+module ToldApartC4
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct L3 { m: L2 }
+struct L4 { m: L3 }
+struct Edition { groups: &[L4] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.m.m.slots, from = &h.source)
+  g.m.m.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L4; 1])
+  e.groups = groups
+  e.groups[0].m.m.m.m.other = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// C5.
+module ToldApartC5
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct L3 { m: L2 }
+struct L4 { m: L3 }
+struct L5 { m: L4 }
+struct Edition { groups: &[L5] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.m.m.m.slots, from = &h.source)
+  g.m.m.m.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.m.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L5; 1])
+  e.groups = groups
+  e.groups[0].m.m.m.m.m.other = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.m.m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// D0.
+module ToldApartD0
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct Edition { groups: &[L0] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.slots, from = &h.source)
+  g.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L0; 1])
+  e.groups = groups
+  e.groups[0].other = block
+  e.spare = block
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// D1.
+module ToldApartD1
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct Edition { groups: &[L1] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.slots, from = &h.source)
+  g.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L1; 1])
+  e.groups = groups
+  e.groups[0].m.other = block
+  e.spare = block
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// D2.
+module ToldApartD2
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct Edition { groups: &[L2] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.slots, from = &h.source)
+  g.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L2; 1])
+  e.groups = groups
+  e.groups[0].m.m.other = block
+  e.spare = block
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// D3.
+module ToldApartD3
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct L3 { m: L2 }
+struct Edition { groups: &[L3] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.m.slots, from = &h.source)
+  g.m.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L3; 1])
+  e.groups = groups
+  e.groups[0].m.m.m.other = block
+  e.spare = block
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// D4.
+module ToldApartD4
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct L3 { m: L2 }
+struct L4 { m: L3 }
+struct Edition { groups: &[L4] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.m.m.slots, from = &h.source)
+  g.m.m.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L4; 1])
+  e.groups = groups
+  e.groups[0].m.m.m.m.other = block
+  e.spare = block
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// D5.
+module ToldApartD5
+import Arenas
+import Growable
+import Heaps
+struct L0 { slots: &[u32] other: &[u32] }
+struct L1 { m: L0 }
+struct L2 { m: L1 }
+struct L3 { m: L2 }
+struct L4 { m: L3 }
+struct L5 { m: L4 }
+struct Edition { groups: &[L5] spare: &[u32] }
+fn renew(e: &Edition, h: &Heaps.Heap) {
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let g = &e.groups[0] else { return }
+  Growable.free_block(block = g.m.m.m.m.m.slots, from = &h.source)
+  g.m.m.m.m.m.slots = []
+  if let more = alloc([u32; 4], &h.source) { g.m.m.m.m.m.slots = more }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let groups = stack([L5; 1])
+  e.groups = groups
+  e.groups[0].m.m.m.m.m.other = block
+  e.spare = block
+  renew(e = &e, h = &h)
+  // says E019 no edit
+  return e.groups[0].m.m.m.m.m.other[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// E01.
+module ToldApartE01
+import Arenas
+import Growable
+import Heaps
+struct Row { slots: &[u32] }
+struct Edition { rows: &[Row] spare: &[u32] }
+fn grow(e: &Edition, h: &Heaps.Heap) {
+  e.rows = resize([Row; 4], &h.source, e.rows) else { return }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let e = stack(Edition)
+  let rows = alloc([Row; 1], &h.source) else { return 1 }
+  e.rows = rows
+  e.rows[0].slots = block
+  e.spare = block
+  Growable.free_block(block = e.spare, from = &h.source)
+  e.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  grow(e = &e, h = &h)
+  // says E019 no edit
+  return e.rows[0].slots[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// F01.
+module ToldApartF01
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(d = &d, h = &h)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// F02.
+module ToldApartF02
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, fresh: bool) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+  if fresh {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(d = &d, h = &h, fresh = false)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// F03.
+module ToldApartF03
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, fresh: bool) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+  if fresh {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn whole(h: &Heaps.Heap, fresh: bool) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(d = &d, h = &h, fresh = fresh)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h, fresh = false) == 7
+}
+
+// F04.
+module ToldApartF04
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn whole(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(d = &d, h = &h, n = n)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h, n = 0) == 7
+}
+
+// F04b.
+module ToldApartF04b
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn whole(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  renew(d = &d, h = &h, n = n)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h, n = 0) == 99
+}
+
+// F05.
+module ToldApartF05
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+}
+fn whole(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  // says E019 no edit
+  renew(d = &d, h = &h, n = n)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h, n = 0) == 7
+}
+
+// F05b.
+module ToldApartF05b
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = d.second
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+}
+fn whole(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  // says E019 no edit
+  renew(d = &d, h = &h, n = n)
+  // says E019 no edit
+  return d.first[0] else 0
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h, n = 0) == 99
+}
+
+// F06.
+module ToldApartF06
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if n > 0 {
+    Growable.free_block(block = d.first, from = &h.source)
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.third = block
+  // says E019 no edit
+  renew(d = &d, h = &h, n = n)
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G01.
+module ToldApartG01
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var r: u32 = 0
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.rows[i][0] else 7
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    d.rows[i] = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G02.
+module ToldApartG02
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn share(d: &Desk, k: u32 in 0..2) { d.rows[k] = d.rows[0] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  var r: u32 = 0
+  for i in 0..2 {
+    share(d = &d, k = 1 - i)
+    // says E019 no edit
+    r = d.rows[i][0] else 7
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    d.rows[i] = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G03.
+module ToldApartG03
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let d = stack(Desk)
+  for i in 0..2 {
+    let block = alloc([u32; 4], &h.source) else { return 1 }
+    block[0] = 7
+    d.rows[i] = block
+  }
+  var r: u32 = 7
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.spare[0] else 7
+    d.spare = d.rows[i]
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    d.rows[i] = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G04.
+module ToldApartG04
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  Growable.free_block(block = d.rows[k], from = &h.source)
+  d.rows[k] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[k] = more
+  }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var r: u32 = 7
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.rows[i][0] else 7
+    // says E019 no edit
+    renew(d = &d, h = &h, k = i)
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G04b.
+module ToldApartG04b
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  Growable.free_block(block = d.rows[k], from = &h.source)
+  d.rows[k] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[k] = more
+  }
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var r: u32 = 7
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.rows[i][0] else 7
+    // says E019 no edit
+    renew(d = &d, h = &h, k = i)
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// G05.
+module ToldApartG05
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var r: u32 = 7
+  for i in 0..2 {
+    for _ in 0..1 {
+      // says E019 no edit
+      r = d.rows[i][0] else 7
+      // says E019 no edit
+      Growable.free_block(block = d.rows[i], from = &h.source)
+    }
+    d.rows[i] = []
+    if let more = alloc([u32; 4], &h.source) {
+      more[0] = 99
+      d.rows[i] = more
+    }
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G06.
+module ToldApartG06
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var r: u32 = 7
+  for i in 0..1 {
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    d.rows[i] = []
+    if let more = alloc([u32; 4], &h.source) { more[0] = 99 }
+    // says T032 suggestion, E019 no edit
+    r = d.rows[i + 1][0] else 7
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G07.
+module ToldApartG07
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  Growable.free_block(block = d.rows[k], from = &h.source)
+  d.rows[k] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[k] = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  let k = n & 1
+  renew(d = &d, h = &h, k = k)
+  // says E019 no edit
+  return d.rows[k ^ 1][0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G07b.
+module ToldApartG07b
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  Growable.free_block(block = d.rows[k], from = &h.source)
+  d.rows[k] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[k] = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  let k = n & 1
+  renew(d = &d, h = &h, k = k)
+  // says E019 no edit
+  return d.rows[k ^ 1][0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// G08.
+module ToldApartG08
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  Growable.free_block(block = d.rows[k], from = &h.source)
+  d.rows[k] = []
+  if let more = alloc([u32; 4], &h.source) { d.rows[k] = more }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = was
+  d.rows[1] = block
+  d.spare = block
+  Growable.free_block(block = d.spare, from = &h.source)
+  d.spare = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  renew(d = &d, h = &h, k = n & 1)
+  // says E019 no edit
+  return d.rows[1][0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G09.
+module ToldApartG09
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, k: u32 in 0..2) {
+  Growable.free_block(block = d.rows[0], from = &h.source)
+  Growable.free_block(block = d.rows[k], from = &h.source)
+  d.rows[k] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[k] = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = was
+  d.rows[1] = block
+  // says E019 no edit
+  renew(d = &d, h = &h, k = (n & 1) ^ 1)
+  // says E019 no edit
+  return d.rows[0][0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G10.
+module ToldApartG10
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+struct Kept { v: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let d = stack(Desk)
+  let k = stack(Kept)
+  for i in 0..2 {
+    let block = alloc([u32; 4], &h.source) else { return 1 }
+    block[0] = 7
+    d.rows[i] = block
+  }
+  var r: u32 = 7
+  for i in 0..2 {
+    // says E019 no edit
+    r = k.v[0] else 7
+    k.v = d.rows[i]
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    d.rows[i] = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G11.
+module ToldApartG11
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let d = stack(Desk)
+  for i in 0..2 {
+    let block = alloc([u32; 4], &h.source) else { return 1 }
+    block[0] = 7
+    d.rows[i] = block
+  }
+  var r: u32 = 7
+  var last: u32 = 0
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.rows[last & 1][0] else 7
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    last = u32(i)
+    if i == 0 { continue }
+    d.rows[i] = []
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G12.
+module ToldApartG12
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let d = stack(Desk)
+  for i in 0..2 {
+    let block = alloc([u32; 4], &h.source) else { return 1 }
+    block[0] = 7
+    d.rows[i] = block
+  }
+  for i in 0..2 {
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    if i == 0 { break }
+    d.rows[i] = []
+  }
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.rows[0][0] else 7
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G13.
+module ToldApartG13
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let d = stack(Desk)
+  for i in 0..2 {
+    let block = alloc([u32; 4], &h.source) else { return 1 }
+    block[0] = 7
+    d.rows[i] = block
+  }
+  for i in 0..2 {
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    if n > i { d.rows[i] = [] }
+  }
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.rows[n & 1][0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G14.
+module ToldApartG14
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Edition { groups: &[Table] }
+fn renew(e: &Edition, h: &Heaps.Heap, k: u32 in 0..2) {
+  let g = &e.groups[k] else { return }
+  Growable.free_block(block = g.slots, from = &h.source)
+  g.slots = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    g.slots = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let groups = stack([Table; 2])
+  let e = stack(Edition)
+  e.groups = groups
+  e.groups[0].slots = block
+  e.groups[1].slots = block
+  let k = n & 1
+  renew(e = &e, h = &h, k = k)
+  let other = &e.groups[k ^ 1] else { return 2 }
+  // says E019 no edit
+  return other.slots[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// G15.
+module ToldApartG15
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+fn renew(t: &[Table], h: &Heaps.Heap, k: u32 in 0..2) {
+  let g = &t[k] else { return }
+  Growable.free_block(block = g.slots, from = &h.source)
+  g.slots = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    g.slots = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 2])
+  t[0].slots = block
+  t[1].slots = block
+  renew(t = t, h = &h, k = n & 1)
+  // says E019 no edit
+  return t[1].slots[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// H01.
+module ToldApartH01
+import Arenas
+fn run(n: u32, do: fn(k: u32)) { do(k = n) }
+fn wipe(a: &Arenas.Arena) -> bool {
+  var ok = false
+  run(n = 1, do = (_) { ok = true })
+  if ok { a.reset(0) }
+  return ok
+}
+fn whole(a: &Arenas.Arena) -> u32 {
+  let block = alloc([u32; 4], &a.source) else { return 1 }
+  block[0] = 7
+  if wipe(a = &a) {
+    if let other = alloc([u32; 4], &a.source) { other[0] = 99 }
+    // says E019 no edit
+    return block[0]
+  }
+  return 7
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  whole(a = &a) == 7
+}
+
+// I01.
+module ToldApartI01
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn with(d: &Desk, do: fn(v: [u32])) { do(v = d.second) }
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.second = block
+  var kept: [u32] = []
+  with(d = &d, do = (v) { kept = v })
+  Growable.free_block(block = d.second, from = &h.source)
+  d.second = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return kept[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// I02.
+module ToldApartI02
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn with(d: &Desk, h: &Heaps.Heap, do: fn()) {
+  let v = d.second
+  do()
+  d.first = v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.second = block
+  with(d = &d, h = &h, do = () {
+    Growable.free_block(block = d.second, from = &h.source)
+    d.second = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  })
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// I03.
+module ToldApartI03
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, n: u32, do: fn()) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  if let more = alloc([u32; 4], &h.source) { d.first = more }
+  if n == 0 { do() }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  let d = stack(Desk)
+  d.first = was
+  d.second = block
+  d.third = block
+  renew(d = &d, h = &h, n = n, do = () {
+    d.first = d.second
+    Growable.free_block(block = d.third, from = &h.source)
+    d.third = []
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  })
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// I04.
+module ToldApartI04
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, v: &[u32], n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  if let more = alloc([u32; 4], &h.source) { d.first = more }
+  if n == 0 { d.first = v }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  let d = stack(Desk)
+  d.first = was
+  d.third = block
+  d.second = block
+  Growable.free_block(block = d.third, from = &h.source)
+  d.third = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  renew(d = &d, h = &h, v = d.second, n = n)
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J01.
+module ToldApartJ01
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  s.slots = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 9
+    s.slots = more
+  }
+  if n == 0 { c.a = c.x }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let u = stack([Table; 1])
+  u[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  c.x = u
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J02.
+module ToldApartJ02
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let r = &c.a[0] else { return 0 }
+  if n == 0 { c.b = c.x }
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  s.slots = []
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let u = stack([Table; 1])
+  u[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  c.x = u
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J03.
+module ToldApartJ03
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let u = stack([Table; 1])
+  u[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  c.x = u
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J04.
+module ToldApartJ04
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  var v: u32 = 7
+  let r = &c.a[0] else { return 0 }
+  for _ in 0..2 {
+    v = r.slots[0] else 7
+    let s = &c.b[0] else { return 0 }
+    Growable.free_block(block = s.slots, from = &h.source)
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+    s.slots = []
+  }
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let u = stack([Table; 1])
+  u[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  c.x = u
+  // Right: `a` and `b` are one table, so what a turn gave back is empty for the next one.
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J05.
+module ToldApartJ05
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  s.slots = []
+  let q = &c.x[0] else { return 0 }
+  let r = &c.a[0] else { return 0 }
+  let v = q.slots[0] else 7
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let u = stack([Table; 1])
+  u[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  c.x = u
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J06.
+module ToldApartJ06
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J06b.
+module ToldApartJ06b
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J07.
+module ToldApartJ07
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J08.
+module ToldApartJ08
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  let other = alloc([u32; 4], &h.source) else { return 0 }
+  other[0] = 99
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J09.
+module ToldApartJ09
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  s.slots = s.slots
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J09b.
+module ToldApartJ09b
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  s.slots = s.slots
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J10.
+module ToldApartJ10
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  if n > 0 { s.slots = [] }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J10b.
+module ToldApartJ10b
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  if n > 0 { s.slots = [] }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  let v = r.slots[0] else 7
+  s.slots = []
+  return v
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J11.
+module ToldApartJ11
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J11b.
+module ToldApartJ11b
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J11c.
+module ToldApartJ11c
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J12.
+module ToldApartJ12
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if n > 0 { s.slots = [] }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J13.
+module ToldApartJ13
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  s.slots = s.slots
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J13b.
+module ToldApartJ13b
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  s.slots = s.slots
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J14.
+module ToldApartJ14
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J15.
+module ToldApartJ15
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if let more = alloc([u32; 4], &h.source) { s.slots = more }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// J15b.
+module ToldApartJ15b
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if let more = alloc([u32; 4], &h.source) { s.slots = more }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// J16.
+module ToldApartJ16
+import Arenas
+import Growable
+import Heaps
+struct Table { slots: &[u32] }
+struct Both { a: &[Table] b: &[Table] x: &[Table] }
+fn read_it(c: &Both, h: &Heaps.Heap, n: u32) -> u32 {
+  let s = &c.b[0] else { return 0 }
+  Growable.free_block(block = s.slots, from = &h.source)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  if let more = alloc([u32; 100000], &h.source) { s.slots = more[0..4] }
+  let r = &c.a[0] else { return 0 }
+  return r.slots[0] else 7
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let t = stack([Table; 1])
+  t[0].slots = block
+  let c = stack(Both)
+  c.a = t
+  c.b = c.a
+  // says E019 no edit
+  return read_it(c = &c, h = &h, n = n)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// K01.
+module ToldApartK01
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 { d.first = [] }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K02.
+module ToldApartK02
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 { d.first = [] }
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K03.
+module ToldApartK03
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  d.first = d.first
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 { d.first = [] }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K04.
+module ToldApartK04
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  d.first = d.first
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K04b.
+module ToldApartK04b
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  d.first = d.first
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// K05.
+module ToldApartK05
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K05b.
+module ToldApartK05b
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 {
+    d.first = []
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// K06.
+module ToldApartK06
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 {
+    if let more = alloc([u32; 4], &h.source) { d.first = more }
+  }
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says T032 suggestion, E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K07.
+module ToldApartK07
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if let more = alloc([u32; 100000], &h.source) { d.first = more[0..4] }
+}
+fn go(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// K07b.
+module ToldApartK07b
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if let more = alloc([u32; 100000], &h.source) { d.first = more[0..4] }
+}
+fn go(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 99
+}
+
+// K08.
+module ToldApartK08
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] third: &[u32] }
+fn drop(d: &Desk, h: &Heaps.Heap, n: u32) {
+  Growable.free_block(block = d.first, from = &h.source)
+  if n > 0 { d.first = d.second }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  drop(d = &d, h = &h, n = n)
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  // says E019 no edit
+  return d.first[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// L01.
+module ToldApartL01
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var r: u32 = 7
+  for i in 0..2 {
+    // says E019 no edit
+    r = d.rows[i][0] else 7
+    d.rows[i] = d.rows[i]
+    // says E019 no edit
+    Growable.free_block(block = d.rows[i], from = &h.source)
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  }
+  return r
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// M01.
+module ToldApartM01
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2, k: u32 in 0..2) -> u32 {
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return d.rows[k][0] else 7
+}
+fn pick(n: u32) -> u32 in 0..2 { return n & 1 }
+fn start(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  // says E019 no edit
+  return go(d = &d, h = &h, i = pick(n = n), k = pick(n = n + 1 else 0))
+}
+fn whole(h: &Heaps.Heap) -> u32 { return start(h = &h, n = 2) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// M02.
+module ToldApartM02
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2, k: u32 in 0..2) -> u32 {
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return d.rows[k][0] else 7
+}
+fn pick(n: u32) -> u32 in 0..2 { return n & 1 }
+fn start(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  let i = pick(n = n)
+  let k = i ^ 1
+  // says E019 no edit
+  return go(d = &d, h = &h, i = i, k = k)
+}
+fn whole(h: &Heaps.Heap) -> u32 { return start(h = &h, n = 2) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// M03.
+module ToldApartM03
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2, k: u32 in 0..2) -> u32 {
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return d.rows[k][0] else 7
+}
+fn pick(n: u32) -> u32 in 0..2 { return n & 1 }
+fn start(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  var i: u32 in 0..2 = 0
+  var r: u32 = 7
+  for t in 0..2 {
+    let k = i
+    i = pick(n = t)
+    // says E019 no edit
+    r = go(d = &d, h = &h, i = i, k = k)
+  }
+  return r
+}
+fn whole(h: &Heaps.Heap) -> u32 { return start(h = &h, n = 2) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// M04.
+module ToldApartM04
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn go(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2, k: u32 in 0..2) -> u32 {
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return d.rows[k][0] else 7
+}
+fn pick(n: u32) -> u32 in 0..2 { return n & 1 }
+fn start(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.rows[1] = block
+  d.rows[0] = block
+  var r: u32 = 7
+  for t in 0..2 {
+    let i = pick(n = t)
+    // says E019 no edit
+    r = go(d = &d, h = &h, i = i, k = i)
+  }
+  return r
+}
+fn whole(h: &Heaps.Heap) -> u32 { return start(h = &h, n = 2) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// M05.
+module ToldApartM05
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2) {
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[i] = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = block
+  d.spare = block
+  renew(d = &d, h = &h, i = n & 1)
+  // says E019 no edit
+  return d.spare[0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// M06.
+module ToldApartM06
+import Arenas
+import Growable
+import Heaps
+struct Desk { rows: [&[u32]; 2] spare: &[u32] }
+fn renew(d: &Desk, h: &Heaps.Heap, i: u32 in 0..2) {
+  Growable.free_block(block = d.spare, from = &h.source)
+  d.spare = []
+  Growable.free_block(block = d.rows[i], from = &h.source)
+  d.rows[i] = []
+  if let more = alloc([u32; 4], &h.source) {
+    more[0] = 99
+    d.rows[i] = more
+  }
+}
+fn go(h: &Heaps.Heap, n: u32) -> u32 {
+  let was = alloc([u32; 4], &h.source) else { return 1 }
+  was[0] = 3
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.rows[0] = was
+  d.rows[1] = block
+  d.spare = block
+  // says E019 no edit
+  renew(d = &d, h = &h, i = n & 1)
+  // says E019 no edit
+  return d.rows[1][0] else 7
+}
+fn whole(h: &Heaps.Heap) -> u32 { return go(h = &h, n = 0) }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Z01.
+module ToldApartZ01
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn drops(d: &Desk, h: &Heaps.Heap) -> u32? {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return 0
+}
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  let view = d.second
+  if let _ = drops(d = &d, h = &h) {
+    return view[0] else 0
+  }
+  return 7
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Z02.
+module ToldApartZ02
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn drops(d: &Desk, h: &Heaps.Heap) -> u32? {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+  return 0
+}
+fn go(d: &Desk, h: &Heaps.Heap) -> u32 {
+  let view = d.second
+  if let _ = drops(d = &d, h = &h) {
+    return view[0] else 0
+  }
+  return 7
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  d.second = block
+  // says E019 no edit
+  return go(d = &d, h = &h)
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Z03.
+module ToldApartZ03
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn drops(d: &Desk, h: &Heaps.Heap) -> u32? {
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  return 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  if let _ = drops(d = &d, h = &h) {
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+    // says E019 no edit
+    return block[0]
+  }
+  return 7
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
+
+// Z04.
+module ToldApartZ04
+import Arenas
+import Growable
+import Heaps
+struct Desk { first: &[u32] second: &[u32] }
+fn drops(d: &Desk, h: &Heaps.Heap, keep: bool) -> u32? {
+  if keep { return 5 }
+  Growable.free_block(block = d.first, from = &h.source)
+  d.first = []
+  return 0
+}
+fn whole(h: &Heaps.Heap) -> u32 {
+  let block = alloc([u32; 4], &h.source) else { return 1 }
+  block[0] = 7
+  let d = stack(Desk)
+  d.first = block
+  if let _ = drops(d = &d, h = &h, keep = false) {
+    if let other = alloc([u32; 4], &h.source) { other[0] = 99 }
+    // says E019 no edit
+    return block[0]
+  }
+  return 7
+}
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let h = stack(Heaps.Heap)
+  h.source = a.source
+  whole(h = &h) == 7
+}
