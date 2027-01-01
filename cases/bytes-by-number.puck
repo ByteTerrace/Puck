@@ -1,0 +1,13 @@
+module Bytes
+import Utf8
+const mark: [u8] = "\x81ok"
+example {
+  length(mark) == 3 and (mark[0] else 0) == 129
+  not Utf8.valid(bytes = mark)
+  let one = Utf8.decode(bytes = mark, at = 0)
+  not one.valid and one.length == 1
+  "\xC2\x81" == "\u{81}"
+  "\x00\x4af" == "\0Jf"
+  "\xff" != "\u{FF}"
+  count(for c in mark where c == 'k') == 1
+}

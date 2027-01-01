@@ -295,10 +295,10 @@ positional fn pack_lines(e: &Engine, next: &[u32; 1]) -> u64 {
 }
 
 /// What [read_kept] found: that this device is new here, what was kept, or that it cannot be read.
-export enum Kept { nothing all refused }
+enum Kept { nothing all refused }
 
 /// Reads what [save] kept. If it is `refused`, `vault.trouble` says why, and nothing may be written there.
-export positional fn read_kept(e: &Engine) -> Kept {
+positional fn read_kept(e: &Engine) -> Kept {
   let c = &e.circle
   let got = Vaults.load(e.vault, "device", &e.file, &e.room)
   e.words_turn = 0
@@ -526,7 +526,7 @@ fn run_net(given: ptr) -> u32 {
 }
 
 /// One turn of the network.
-export positional fn net_step(e: &Engine) {
+positional fn net_step(e: &Engine) {
   let now = Surroundings.timer()
   if e.caller.link == 0 {
     if e.circle.way == .refused or not Callers.is_time(e.caller, now, e.is_awake) {
@@ -616,7 +616,7 @@ export positional fn talk(e: &Engine, g: u32 in 0..Circles.groups_most, room: u1
 }
 
 /// How many blocks of 10 ms the one here can say to hear them.
-export const try_blocks: u32 = 300
+const try_blocks: u32 = 300
 
 /// Has the microphone opened for three seconds and plays what it heard, cleaned as the others would get it. Nothing of
 /// it leaves this machine, and nothing is kept.
@@ -787,7 +787,7 @@ positional fn record(e: &Engine) {
 
 /// One turn of the sound: what came is taken in, the loudspeaker gets what it wants, and what the microphone has goes
 /// out.
-export positional fn sound_step(e: &Engine) {
+positional fn sound_step(e: &Engine) {
   if e.circle.talk_room == CircleWire.nowhere and e.try_step != 0 {
     try_turn(&e)
     return

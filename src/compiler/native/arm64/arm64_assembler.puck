@@ -27,7 +27,7 @@ export enum How: u8 {
 export struct Note { word: u32 = 0 how: How = .plain label: u32 = 0 symbol: u32 = 0 past: i32 = 0 }
 
 /// Where the code speaks of a symbol. The four bytes at [at] say by themselves what of the distance they hold
-/// ([Arm64Instructions.aimed]).
+/// (`Arm64Instructions.aimed`).
 export struct Fixup { at: u32 symbol: u32 past: i32 called: bool }
 
 /// The notes of a function.

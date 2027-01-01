@@ -1,0 +1,5 @@
+module BadBytes
+const short: [u8] = "\x8"  // says L004 "two hexadecimal digits"
+const empty: [u8] = "\x"  // says L004 "two hexadecimal digits"
+const wrong: [u8] = "\xAG"  // says L004 "two hexadecimal digits"
+const letter = '\x41'  // says L004

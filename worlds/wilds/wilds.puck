@@ -74,7 +74,8 @@ const past_blocks = 32
 const past_steps: u32 = UndoLogs.capacity(blocks = past_blocks)
 const most_stops = past_steps / stride
 
-/// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, by [Probes.names].
+/// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, in the order of
+/// [Probes.value].
 export enum View: u32 {
   land = 0
   water = 1      /// How much water lies in a cell, with fourth-root shading up to one hill.
@@ -1333,7 +1334,7 @@ pass probes_again: compute(most_probes) {
 }
 
 /// What a capture tells of all that, as `Wilds.verdict` (`spec/console.md` §4).
-export enum Verdict: u32 {
+enum Verdict: u32 {
   tick = 0
   cells = 1          /// How many comparisons the rows reported (expect 16,384),
   cells_off = 2      /// how many of them differ from the step of the tick,
@@ -1342,7 +1343,7 @@ export enum Verdict: u32 {
   first_exact = 5    /// First differing probe, or 4,294,967,295.
   land_off = 6       /// How far the land of the picture is from that of the tick, at most, in 1/65536 of a hill,
   land_cell = 7      /// and its map index (y * 128 + x), or 4,294,967,295 for zero error before rounding.
-  noise_off = 8      /// The same for each kind of noise, in the order of `Probes.names`: 8 numbers.
+  noise_off = 8      /// The same for each kind of noise, in the order of [Probes.value]: 8 numbers.
   fields_off = 16    /// Across all mismatches, bit 0 means ground and bit 1 means water.
 }
 pass verdict: compute(17) {
@@ -1350,29 +1351,34 @@ pass verdict: compute(17) {
     var count: u32 = 0
     var first = no_cell
     var worst: float32 = 0
-    if i == 0 { return latest(ticks) }
-    if i <= 3 or i == 16 {
+    if i == u32(Verdict.tick) { return latest(ticks) }
+    if i <= u32(Verdict.first_cell) or i == u32(Verdict.fields_off) {
       var all = Findings.unseen
       for y in 0..across { all = Findings.joined(all, rows[y]) }
-      return if i == 1 then all.x else if i == 2 then all.y else if i == 3 then all.z else all.w
+      return if i == u32(Verdict.cells) then all.x
+          else if i == u32(Verdict.cells_off) then all.y
+          else if i == u32(Verdict.first_cell) then all.z
+          else all.w
     }
-    if i <= 5 {
+    if i <= u32(Verdict.first_exact) {
       for k in 0..most_probes {
         if probes_again[k].y == 0 { continue }
         if first == no_cell { first = u32(k) }
         count = wrap(count + 1)
       }
-      return if i == 4 then count else first
+      return if i == u32(Verdict.exact_off) then count else first
     }
-    if i <= 7 {
+    if i <= u32(Verdict.land_cell) {
       for k in 0..rows_made * across {
         if land_again[k] <= worst { continue }
         worst = land_again[k]
         first = (latest(ticks) & 15) * rows_made * across + u32(k)
       }
-      return if i == 6 then u32(max(sat(round(worst)), 0)) else first
+      return if i == u32(Verdict.land_off) then u32(max(sat(round(worst)), 0)) else first
     }
-    for k in 0..most_probes { if k & 7 == i - 8 { worst = max(worst, probes_again[k].x) } }
+    for k in 0..most_probes {
+      if k & (Probes.kinds - 1) == i - u32(Verdict.noise_off) { worst = max(worst, probes_again[k].x) }
+    }
     return u32(max(sat(round(worst)), 0))
   }
 }

@@ -86,7 +86,7 @@ positional fn statements(c: &Writing.Writer, node: u32, last: u32) {
 }
 
 /// Does what the statement [node] says.
-export positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
+positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
   let sense = c.sense
   c.sense = Writing.Sense()
   c.draft.node = node
@@ -566,6 +566,27 @@ positional fn each(c: &Writing.Writer, node: u32) {
   c.fails = fails
 }
 
+// A written loop variable supplies the type before the list is read. An untyped list must say it itself.
+positional fn loop_view(c: &Writing.Writer, from: u32, type: u32) -> u32? {
+  if type != nowhere and c.s.kind(from) != .Name {
+    let of = Typing.said(&c.s, type, .local)
+    if not c.s.is_known(of) { return none }
+    return c.s.typed(Types.Type(form = .view, of = of))
+  }
+  let one = Typing.ungrouped(&c.s, from)
+  if c.s.kind(one) != .List { return 0 }
+  let view = Intrinsics.listed_type(&c, one, 0, false)
+  if view != 0 { return view }
+  c.s.tell(
+    .T011,
+    one,
+    "This list needs an element type\nhelp: Give the loop variable a type, as in `for n: u32 in ...`.",
+    "",
+    "",
+  )
+  return none
+}
+
 // What the `for` with the [parts] goes over.
 positional fn gone_over(c: &Writing.Writer, parts: Turnings.Each) -> Turnings.Range {
   if parts.until == nowhere {
@@ -575,12 +596,7 @@ positional fn gone_over(c: &Writing.Writer, parts: Turnings.Each) -> Turnings.Ra
       let form = c.s.row(Calling.hint(&c, c.s.first(from))).is.form
       if form == .view or form == .array { from = c.s.first(from) }
     }
-    // The type that the loop says for its elements is the one that a list written there has.
-    var want: u32 = 0
-    if parts.type != nowhere and c.s.kind(from) != .Name {
-      let of = Typing.said(&c.s, parts.type, .local)
-      if c.s.is_known(of) { want = c.s.typed(Types.Type(form = .view, of = of)) }
-    }
+    let want = loop_view(&c, from, parts.type) else { return Turnings.Range() }
     return Turnings.gone_over(&c, parts, expression(&c, from, want))
   }
   let said = if parts.type == nowhere then 0 else Typing.said(&c.s, parts.type, .local)
@@ -1477,7 +1493,7 @@ positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most
 }
 
 /// The value of the type [type] that [found] is as a place stores it, or [nowhere].
-export positional fn stored(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+positional fn stored(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
   return Settling.stored(&c, again(&c, found, type), type, node)
 }
 
@@ -1899,7 +1915,7 @@ positional fn side(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
 }
 
 // Also for `identity`, with the nodes that it compares.
-export positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Writing.Found {
+positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Writing.Found {
   // `x == none` asks whether something is there.
   let asked = Operating.asks_none(&c, node)
   if asked != nowhere {

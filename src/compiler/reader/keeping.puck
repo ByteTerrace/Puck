@@ -184,7 +184,7 @@ positional fn role(c: &Writing.Writer) -> Modules.Role {
 }
 
 /// The state that something of the type [type] leads to, if that says something of its fields, or 0.
-export positional fn state_behind(c: &Writing.Writer, type: u32) -> u32 {
+positional fn state_behind(c: &Writing.Writer, type: u32) -> u32 {
   let is = c.s.row(type).is
   if is.form != .reference { return 0 }
   let whole = c.s.row(is.of).is

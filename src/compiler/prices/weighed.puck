@@ -43,7 +43,7 @@ const nowhere: u32 = Pir.nowhere
 
 /// How much worse a right side may be is one part of so many, a quarter: that is how far a price of the model may be
 /// from what a Steam Deck measures.
-export const margin: u64 = 4
+const margin: u64 = 4
 
 // Less than a cycle of time or so many bytes never counts, since the model cannot tell such code apart. A function
 // begins at a multiple of 16 bytes, so fewer of them may move nothing.

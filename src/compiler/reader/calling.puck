@@ -31,7 +31,7 @@ export positional fn is_named_argument(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// The name that the argument [node] says, or nothing.
-export positional fn name_of(c: &Writing.Writer, node: u32) -> [u8] {
+positional fn name_of(c: &Writing.Writer, node: u32) -> [u8] {
   return if is_named_argument(&c, node) then c.s.word(node, 0) else ""
 }
 
@@ -354,7 +354,7 @@ positional fn crosses(c: &Writing.Writer, args: u32, places: [u32]) -> bool {
 
 /// Whether something in [node] calls a function or changes something. A block that is handed over runs where the call
 /// does.
-export positional fn acts(c: &Writing.Writer, node: u32) -> bool {
+positional fn acts(c: &Writing.Writer, node: u32) -> bool {
   let end = c.s.tree.node(node).next
   var at = node
   while at < end bound nowhere {
@@ -670,7 +670,7 @@ export positional fn unnamed_members(c: &Writing.Writer, node: u32, type: u32) {
 
 /// What is known of an argument where a version is chosen: its type, if it has one, or how many lanes a number without
 /// one has.
-export struct Heard {
+struct Heard {
   type: u32 = 0
   lanes: u32 = 0
   has_point: bool = false
@@ -680,7 +680,7 @@ export struct Heard {
 }
 
 /// What [found] says of the version.
-export positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
+positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
   if found.is == .value or found.is == .place {
     let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
     return Heard(type = found.type, is_sum = is_whole and c.draft.is_loose(found.value))
@@ -892,7 +892,7 @@ positional fn opened(c: &Writing.Writer, type: u32) -> u32 {
 }
 
 /// Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
-export positional fn is_exact_here(c: &Writing.Writer) -> bool {
+positional fn is_exact_here(c: &Writing.Writer) -> bool {
   if c.shades { return false }
   let f = c.s.m.functions.get(c.function) else { return true }
   return match f.role {
@@ -1170,7 +1170,7 @@ positional fn disagree(c: &Writing.Writer, node: u32, f: Modules.Function, t: &O
 }
 
 /// Whether the type [given] can stand for [open], as the `where` of that says. What is wrong is told at [node].
-export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: u32) -> bool {
+positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: u32) -> bool {
   let is = c.s.row(open).is
   let name = c.s.text(is.name)
   if Amounts.is_one(&c.s.desk, open) {

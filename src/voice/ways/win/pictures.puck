@@ -21,10 +21,8 @@ foreign c {
   fn set_id(of: ptr, key_: ptr, value: ptr) -> i32
   fn get_u64(of: ptr, key_: ptr, to: ptr) -> i32
   fn get_id(of: ptr, key_: ptr, to: ptr) -> i32
-  fn get_u32(of: ptr, key_: ptr, to: ptr) -> i32
   fn set_type(of: ptr, id: u32, type: ptr, flags: u32) -> i32
   fn get_type(of: ptr, id: u32, nth: u32, to: ptr) -> i32
-  fn now_type(of: ptr, id: u32, to: ptr) -> i32
   fn get_attributes(of: ptr, to: ptr) -> i32
   fn tell(of: ptr, message: u32, more: u64) -> i32
   fn give(of: ptr, id: u32, sample: ptr, flags: u32) -> i32

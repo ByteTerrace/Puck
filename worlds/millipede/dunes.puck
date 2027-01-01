@@ -12,7 +12,7 @@ import Perlin
 export const size = 2048
 // A boulder lies in a square of its own, and a crater too: so a place has to ask for one of each.
 /// How wide the square of a boulder is.
-export const stone_cell = 8
+const stone_cell = 8
 const pit_cell = 256
 
 positional fn grid(seed: u32, k: u32, cells: i32 in 1..=4096) -> Lattices.Lattice {
@@ -81,7 +81,7 @@ export positional fn stone_of(word: u32) -> Tx4 where T in fixed64, float32 {
   return (2 + parts.x * 4, 2 + parts.y * 4, T(7) / 10 + size_of * T(6) / 5, T(1) / 4 + size_of * T(3) / 5)
 }
 /// How high a boulder is at a part [far] of its radius from its middle, in parts of its height.
-export positional fn cap(far: T) -> T where T in fixed64, float32 {
+positional fn cap(far: T) -> T where T in fixed64, float32 {
   return clamp((1 - far * far) * T(8) / 5, 0, 1)
 }
 

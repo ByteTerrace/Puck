@@ -40,11 +40,11 @@ const most_calls: u32 = nowhere
 /// The numbers of elements at which a function is priced that takes as long as a view: what 100 more take says what
 /// each takes.
 export const few: u64 = 100
-export const many: u64 = 200
+const many: u64 = 200
 
 /// The picoseconds past which loops in each other say only that they multiply: a function that takes longer for [few]
 /// elements, with a loop of which nobody knows how often it runs, has no limit that anybody knows.
-export const unlimited: u64 = 1000000000000
+const unlimited: u64 = 1000000000000
 
 // More turns than this and nobody knows how many there are: a count up to all that a number of 32 bits holds, or the
 // most elements of 4 KiB that a view can have.

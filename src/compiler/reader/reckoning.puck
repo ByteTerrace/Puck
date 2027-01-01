@@ -192,7 +192,7 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
 }
 
 /// Tells that [doubt] is nothing that is known while a module is checked.
-export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
+positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
   let node = doubt.node
   if doubt.says != "" {
     c.s.tell(
@@ -789,21 +789,7 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
   if by == c.s.desk.unknown { return false }
   let of = Typing.said(&c.s, c.s.first(type), .element)
   if not c.s.is_known(of) or not can_hold(&c, of, c.s.first(type)) { return false }
-  let parts = c.s.parts(by)
-  let is = c.s.row(by).is
-  let counts = is.form == .choice
-      and is.marks & .set == .none
-      and all(for k in 0..length(parts) { parts[k].type == 0 and c.s.number_in_run(parts[k].number) == Edges.of(k) })
-  if not counts {
-    c.s.tell(
-      .T016,
-      size,
-      "Enum indices need numbers from zero and no payloads\nhelp: Specify the table length.\nplaceholder: 1",
-      "",
-      "",
-    )
-    return false
-  }
+  if Typing.index_count(&c.s, size, by, of) == none { return false }
   return by_variants(&c, &own, of, by, inner) else false
 }
 
@@ -877,7 +863,7 @@ positional fn by_variants(
   node: u32,
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let parts = c.s.parts(by)
-  let count = u32(min(length(parts), 1 << 16))
+  let count = u32(length(parts)) else { return false }
   let is_named = c.s.kind(node) == .List
       and c.s.count(node) > 0
       and all(for k in 0..c.s.count(node) { c.s.kind(c.s.part(node, k)) == .Argument })

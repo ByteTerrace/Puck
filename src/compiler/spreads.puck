@@ -40,7 +40,7 @@ const shares = 255
 const wrong_steps = 65534
 
 /// The shares of [below] in 255ths, of which the first one stands in the lowest byte.
-export fn share_of(below: u64, nth: u32 in 0..8) -> u32 in 0..=255 { return u32((below >> (8 * nth)) & 255) }
+fn share_of(below: u64, nth: u32 in 0..8) -> u32 in 0..=255 { return u32((below >> (8 * nth)) & 255) }
 
 /// Has [r] stand for the runs of the loop [step].
 export positional fn read(r: &Runs, step: Pir.Step) {

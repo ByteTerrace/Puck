@@ -35,7 +35,7 @@ const nowhere: u32 = Pir.nowhere
 const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
 
 /// How many places in memory are remembered at once.
-export const most_held: u32 = 48
+const most_held: u32 = 48
 // How many writes of a loop are told apart. One with more may write anywhere.
 const most_writes: u64 = 32
 // How many steps a loop has that is written out, over all of its turns, and how many turns.
@@ -87,7 +87,7 @@ export struct Held {
 export struct Ways { region: u32 = 0 writes: Spans.Span = Spans.Span() is_any: bool = false }
 
 /// A function while it is walked through.
-export struct Frame {
+struct Frame {
   body: Pir.Body
   now: &[u32]                  /// Of each value the node that it is,
   uses: &[u32]                 /// and how many operands are that value.
@@ -1576,7 +1576,7 @@ positional fn longer(p: &Pools.Pool, had: Spans.Span, more: [u32]) -> Spans.Span
 
 /// How a loop counts, up or down by [by]. With [inclusive] it tests the current number against [end], otherwise the
 /// next. With [is_exact] it goes on until it meets that number.
-export struct Count {
+struct Count {
   by: i128 in 1..=1 << 62 = 1
   end: u32 = nowhere
   is_up: bool = true
@@ -2529,7 +2529,7 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
 }
 
 /// How many steps of a called function are left where its arguments are what they are, and how many are gone.
-export struct Rest { left: u32 = 0 gone: u32 = 0 }
+struct Rest { left: u32 = 0 gone: u32 = 0 }
 
 positional fn rest_of(w: &Walker, g: &Frame, step: Pir.Step, one: Scouting.Callee) -> Rest {
   if length(one.shares) == 0 { return Rest(left = one.size) }

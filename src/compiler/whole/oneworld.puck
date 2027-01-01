@@ -67,7 +67,7 @@ export enum Reach: u8 { these = 0 all = 1 }
 export struct Asked { reach: Reach = .these names: [Shell.Path] = [] }
 
 /// Returns whether the world [name] is among those of [asked].
-export positional fn is_asked(asked: Asked, name: [u8]) -> bool {
+positional fn is_asked(asked: Asked, name: [u8]) -> bool {
   return asked.reach == .all or any(for one in asked.names { one.text == name })
 }
 

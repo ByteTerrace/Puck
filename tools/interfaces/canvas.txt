@@ -4,6 +4,7 @@
 raw module {Name}Canvas takes Arenas, {Name}Canvas, {Name}Steps
 import Arenas
 import Drawings
+import FontInks
 import Gestures
 import HtmlTexts
 import Memory
@@ -51,8 +52,9 @@ positional fn faces() -> Screens.Faces {
 }
 
 positional fn texel(n: u32) -> u32 {
-%bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
-%!bold_font:  return {Letters}.texel(n)
+%bold_font:  let word = if n < reg_texels then ({Letters}.ink[n >> 2] else 0) else ({BoldLetters}.ink[(n - reg_texels) >> 2] else 0)
+%!bold_font:  let word = {Letters}.ink[n >> 2] else 0
+  return FontInks.from_word(word, n)
 }
 // The start of the byte array can be unaligned.
 const screen_bytes: u64 = ScreenRooms.bytes_needed(parts, words, lanes) + Memory.aligned - 1

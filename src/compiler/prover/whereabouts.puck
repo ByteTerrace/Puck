@@ -65,7 +65,7 @@ positional fn lends(k: &Proof.Knowledge, v: u32) {
 }
 
 // The most elements of a table among which the least and the greatest number are looked for.
-export const most_looked: u64 = 1024
+const most_looked: u64 = 1024
 
 // Learns between which numbers the value [v] lies that is an element of the table [number], one of those that [at]
 // says.
@@ -358,7 +358,7 @@ export positional fn puts(k: &Proof.Knowledge, own: Core.Step) -> u32 {
 }
 
 // Forgets what the spot [spot] can be, or all from there on if it is [open_ended], as a copy to a view is.
-export positional fn written(k: &Proof.Knowledge, spot: u32, open_ended: bool) {
+positional fn written(k: &Proof.Knowledge, spot: u32, open_ended: bool) {
   let own = k.c.show(spot)
   if not open_ended or own.is != .element {
     k.c.written(&k.r, spot)

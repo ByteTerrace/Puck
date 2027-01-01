@@ -236,7 +236,7 @@ export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
 }
 
 // The spot from which the way to [at] begins.
-export positional fn root(c: &Contents, at: u32) -> u32 {
+positional fn root(c: &Contents, at: u32) -> u32 {
   var one = at
   while one != nowhere bound greatest(u32) {
     let own = c.show(one)
@@ -305,7 +305,7 @@ positional fn is_part(c: &Contents, above: Spot, at: u32, left: u32) -> bool {
 }
 
 /// Whether what lies at one of two spots can lie at the other as well.
-export positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32) -> bool {
+positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32) -> bool {
   if a == b { return true }
   let x = c.root(a)
   let y = c.root(b)

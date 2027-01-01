@@ -63,7 +63,7 @@ export positional fn keep(c: &Writing.Writer, type: u32, numbers: [Edges.End]) -
 }
 
 /// The number [number], whose digits lie in the module [home], with digits in this one.
-export positional fn own_number(c: &Writing.Writer, home: u32, number: Exacts.Number) -> Exacts.Number {
+positional fn own_number(c: &Writing.Writer, home: u32, number: Exacts.Number) -> Exacts.Number {
   if home == nowhere or home == c.s.here { return number }
   let m = &c.s.home_of(home)[0] else { return number }
   return c.s.m.exacts.copied(&m.exacts, number)
@@ -71,7 +71,7 @@ export positional fn own_number(c: &Writing.Writer, home: u32, number: Exacts.Nu
 
 /// The constant [at] of the module [home] among those that the code of this one can name: a row here says where it is.
 /// A row that itself says where its constant is goes on saying that.
-export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
+positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
   if home == nowhere or home == c.s.here { return at }
   let m = &c.s.home_of(home)[0] else { return at }
   var own = m.constants.get(at) else { return at }
@@ -90,7 +90,7 @@ export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
 }
 
 /// Whether each element of the type [type] is single numbers one behind the other, as it lies in memory.
-export positional fn is_flat(c: &Writing.Writer, type: u32) -> bool {
+positional fn is_flat(c: &Writing.Writer, type: u32) -> bool {
   var of = type
   while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
   let is = c.s.row(of).is
@@ -277,7 +277,7 @@ positional fn valued(c: &Writing.Writer, home: u32, span: Spans.Span, type: u32)
 }
 
 /// The value of the type [type] that the [numbers] are, one for each lane of each of its atoms.
-export positional fn value_in(c: &Writing.Writer, numbers: [Edges.End], type: u32) -> u32 {
+positional fn value_in(c: &Writing.Writer, numbers: [Edges.End], type: u32) -> u32 {
   return value_of_module(&c, nowhere, numbers, type)
 }
 

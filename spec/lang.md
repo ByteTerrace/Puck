@@ -23,10 +23,15 @@ expression that it can, such as `- x` below `let y = a`. There a line may not be
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
 `//` ends at newline. Hex integers need `0x` and at least one hex digit, binary ones `0b` and at least one of `0` and `1`. The `x` and the
 `b` are lowercase. A `_` may stand among or behind the digits of a number, as in `1_000_000` and `0b1010_0000`.
-Source and text are UTF-8. Escape direction marks.
+Source is UTF-8. Escape direction marks.
 
 - A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
 - Single-line escapes: `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, and Unicode scalars such as `\u{1F41F}`.
+- In double quotes `\x` takes exactly two hexadecimal digits of either case and writes one byte.
+  `"\xC2\x81"` and `"\u{81}"` give the same UTF-8. A byte above `0x7F` can also leave the view
+  ill-formed. `"\x81ok"` holds three bytes, which a `for` visits as in any other `[u8]`.
+  `Utf8.valid(bytes = "\x81ok")` is false. A walk with `Utf8.decode` gets `valid = false` and
+  length 1 at the first byte. Single quotes do not take `\x` (`L004`).
 - A line ending in `"""` opens literal text. The closing `"""` starts a line after zero or more spaces; strip that many spaces from intervening lines and join with LF. Empty lines may stand bare.
 - A single-quoted character is a bare integer (`'0'` is 48). Allow one printable ASCII character or `\n`, `\r`, `\t`, `\0`, `\'`, `\\`, `\u{0}`–`\u{7F}`. Multi-byte UTF-8 characters are refused. Convert to specify a width: `u8('0')`.
 
@@ -1139,6 +1144,11 @@ taken once, where the loop begins, with its address and its length: what the bod
 [into the place](../cases/views-that-a-loop-replaces.puck) where the view was changes nothing for the turns that follow.
 Use an index to write, obtain the position or visit structs with arrays (`T048`).
 
+A list written in the loop, as in `for n in [3, 5, 8]`, is evaluated once before the first turn.
+The loop variable can give the elements their type, as in `for n: u8 in []`. Otherwise, as in
+`stack([3, 5, 8])`, the first element with a type supplies it. Bare whole numbers default to
+`u32`, or `i32` with a leading minus on any element. An empty list needs a type (`T011`).
+
 Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
 A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
@@ -1275,6 +1285,8 @@ const largest: u32 = {
   list. One without names is refused (`T033`). `puckc check --fix` names what stands there in the order of the numbers.
   A value of the enum reads the table, `prices[item]`, and always finds an element. No number does (`T001`). The enum
   holds no payloads, and its numbers go from 0 on without a gap.
+- A struct or state field `of: [u32; Color]` has one element for each variant under the same rules.
+  A `Color` reads or writes it directly, as in `wrap(t.of[c] += 1)`. The elements lie in variant order.
 - A table of numbers or payload-free enums can be shown as a view. [One of structs](../cases/refused/T011-table-of-structs.puck)
   cannot (`T011`): the numbers of each member lie together, so that a read takes only the member that it names, and
   no element lies anywhere as a whole. Go over it with `for`, read `rails[i]`, or hand a function a block that does.
@@ -1627,6 +1639,8 @@ It counts against the [stack that a world has](budget.md) (`BUD07`). Only the mo
 Worlds mutate only their own state. `export` exposes an instance's state field or function; `port` binds it to another world's input.
 
 - **Read:** `export level = Tide.level` (requires `export state`) binds `input sea: fixed64?` (or `[fixed64; 4]?` read-only view, counting in reader `cpu` budget; no arrays inside exported structs). Yields `none` until the exporter completes a tick, or while it is [stopped](plan.md#a-tick-that-fails).
+  A path through structs exports only the last field. For example, `export text = Book.maker.text`
+  can supply `input text: [u8; 8]?` even though the surrounding struct holds an array.
 - **Ask:** `export cast = Tide.cast` exposes a fn taking `&State` and `asker in 0..160` (assigned per asking slot; plain `u32` for local callers).
 
 ```puck

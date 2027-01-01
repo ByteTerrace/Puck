@@ -10,7 +10,7 @@ import Vectors
 /// The radius of a disc.
 export const radius: fixed64 = 0.16
 /// How far the court reaches from its middle to the right and to the left, and up. Below it is open.
-export const wide: fixed64 = 16
+const wide: fixed64 = 16
 export const tall: fixed64 = 9
 /// A disc whose middle is further down than this is lost: nothing pushes it any more. The paddle ends above it.
 export const lost: fixed64 = 14
@@ -18,7 +18,7 @@ export const lost: fixed64 = 14
 export const reach: fixed64 = 32
 
 /// The paddle is the top of a disc this large, whose middle lies this far down.
-export const paddle_radius: fixed64 = 3
+const paddle_radius: fixed64 = 3
 export const paddle_y: fixed64 = 10.6
 
 /// How often the balls move in a tick. Speeds are those of one of these slices.

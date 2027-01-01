@@ -27,14 +27,7 @@ const nowhere: u32 = Core.nowhere
 
 /// Whether the loop [loop] has the parts that [way] goes by: where its `where` and its block stand, and whether it goes
 /// over a range. What is missing or too much is told.
-export positional fn has_parts(
-  c: &Writing.Writer,
-  node: u32,
-  way: Builtins.Way,
-  where_: u32,
-  body: u32,
-  loop: u32,
-) -> bool {
+positional fn has_parts(c: &Writing.Writer, node: u32, way: Builtins.Way, where_: u32, body: u32, loop: u32) -> bool {
   let name = c.s.word(node, 0)
   let has_block = body != nowhere
   if has_block and way == .count {
@@ -85,7 +78,7 @@ export positional fn has_parts(
 }
 
 /// Tells that `first_position` goes over a range, or over [people], which have no positions.
-export positional fn no_position(c: &Writing.Writer, loop: u32, people: bool, over: [u8]) {
+positional fn no_position(c: &Writing.Writer, loop: u32, people: bool, over: [u8]) {
   c.s.tell(
     .T018,
     loop,
@@ -114,7 +107,7 @@ export positional fn no_query(c: &Writing.Writer, node: u32) {
 }
 
 /// Tells that [one] stands where the query [node] needs a loop.
-export positional fn no_loop(c: &Writing.Writer, node: u32, one: u32) {
+positional fn no_loop(c: &Writing.Writer, node: u32, one: u32) {
   c.s.tell(
     .T018,
     one,
@@ -142,7 +135,7 @@ export positional fn due(c: &Writing.Writer, way: Builtins.Way, want: u32) -> u3
 
 /// The answer in front of the first turn. The ways that go by what a turn gives have one of its type once that is known
 /// ([Draft.begins_with]).
-export positional fn begins_as(c: &Writing.Writer, way: Builtins.Way) -> u32 {
+positional fn begins_as(c: &Writing.Writer, way: Builtins.Way) -> u32 {
   let d = &c.draft
   return match way {
     any { d.number(c.s.plain(.bool), 0) }
@@ -167,7 +160,7 @@ export positional fn set_type(c: &Writing.Writer, bits: u32) -> u32 {
 
 /// The answer after a turn in which the loop is at [i], for the ways that ask nothing but where that is, or [nowhere].
 /// [now] is the answer before.
-export positional fn counted(
+positional fn counted(
   c: &Writing.Writer,
   node: u32,
   way: Builtins.Way,
@@ -219,7 +212,7 @@ positional fn value_of(c: &Writing.Writer, node: u32, body: u32) -> u32 {
 
 /// The answer after a turn that gives [found], of the type that the place takes if [due] is one. [now] is the answer
 /// before, and [there] says whether there was one.
-export positional fn gathered(
+positional fn gathered(
   c: &Writing.Writer,
   node: u32,
   way: Builtins.Way,
@@ -325,7 +318,7 @@ positional fn first(c: &Writing.Writer, found: Writing.Found, due: u32, node: u3
 
 /// What the query [node] comes to, once its loop is over: the answer [result] of the type [type], and [there], whether
 /// there was one.
-export positional fn comes_to(
+positional fn comes_to(
   c: &Writing.Writer,
   node: u32,
   way: Builtins.Way,

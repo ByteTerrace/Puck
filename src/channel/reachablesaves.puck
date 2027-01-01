@@ -23,7 +23,7 @@ import Supplies
 import SystemErrors
 
 /// The most plans that [check] follows from one of a release.
-export const most_plans: u32 = 65536
+const most_plans: u32 = 65536
 
 // Where the way back from a plan ended: at one that the channel [met], at one that [began] with nothing before it, at one
 // that the channel lacks and nobody can read, at [most_plans], or at a question without an answer.

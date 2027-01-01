@@ -14,7 +14,7 @@ input beat: Orbit.Beat?
 input tape: [u8; Orbit.duration]?
 
 /// How many ticks it has for one of the lander.
-export const parts: u32 = 4
+const parts: u32 = 4
 // The most commands that it flies in a tick to come after the lander.
 const hurry: u32 = 64
 

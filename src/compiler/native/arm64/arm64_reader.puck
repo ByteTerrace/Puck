@@ -21,12 +21,12 @@ import Texts
 export const returned: u32 = 0
 export const program: u32 = 1      /// `udf #1`: a fault of the program, whose text [Call.message] is.
 export const memory: u32 = 2       /// A load or a store of [Call.address] that the call may not make.
-export const division: u32 = 3     /// `udf #2`: a fault of division.
-export const instruction: u32 = 4  /// An instruction that this reader does not know.
-export const astray: u32 = 5       /// It went on to [Call.address], where no code is.
-export const overflow: u32 = 7     /// The stack pointer went below [Call.low].
+const division: u32 = 3     /// `udf #2`: a fault of division.
+const instruction: u32 = 4  /// An instruction that this reader does not know.
+const astray: u32 = 5       /// It went on to [Call.address], where no code is.
+const overflow: u32 = 7     /// The stack pointer went below [Call.low].
 export const unreturned: u32 = 8      /// It ran [Call.most] instructions and had not returned.
-export const trapped: u32 = 9         /// `brk`, which no program goes on behind.
+const trapped: u32 = 9         /// `brk`, which no program goes on behind.
 
 /// Bytes that a call may read beside its code and its stack, and write too if [writes].
 export struct Stretch {

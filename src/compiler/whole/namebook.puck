@@ -970,7 +970,7 @@ positional fn word_before(text: [u8], at: u32) -> [u8] {
 }
 
 /// How the use of a [NameTable.Line] is told.
-export positional fn use_of(use: NameTable.Use) -> Symbols.Use {
+positional fn use_of(use: NameTable.Use) -> Symbols.Use {
   return match use {
     calls { .calls }
     addresses { .addresses }
@@ -1070,7 +1070,7 @@ positional fn list_open(b: &Book, page: u32, lines: [NameTable.Line]) {
 }
 
 /// Whether the token [k] is what the item [item], a member or a parameter of it is called.
-export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
+positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
   if tree.name_token(item) == k { return true }
   for at in item..max(item, tree.node(item).next) {
     let one = tree.node(at)
@@ -1081,7 +1081,7 @@ export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
 }
 
 /// Whether the token [k] says for which parameter or member a value is.
-export positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
+positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
   let before = if k == 0 then Grammar.nowhere else k - 1
   let front = tree.tokens.kinds[before] else .End
   return (tree.tokens.kinds[k + 1] else .End) == .Assign and (front == .OpenParen or front == .Comma)

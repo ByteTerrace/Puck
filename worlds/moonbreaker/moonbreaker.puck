@@ -35,7 +35,7 @@ export const moon_size: fixed64 = 3.7
 export const strong: u32 = 4
 /// When the eye opens, in ticks of a round, and how long the night is after it broke.
 export const opens: u32 = 540
-export const after: u32 = 480
+const after: u32 = 480
 const long: fixed64 = 6.2
 const short: fixed64 = 2.6
 

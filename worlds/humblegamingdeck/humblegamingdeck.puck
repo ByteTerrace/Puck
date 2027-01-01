@@ -20,8 +20,8 @@ input rate: u32 in 1..=Decks.fastest
 input even: bool = false
 
 /// The rate of the world below and the size of its sound buffer.
-export const ticks_per_second: u32 = 60
-export const heard: u32 = 48000 / ticks_per_second
+const ticks_per_second: u32 = 60
+const heard: u32 = 48000 / ticks_per_second
 
 /// What the battery of a cartridge kept that is not in the console now.
 export struct Shelf { of: u64 = 0 since: u64 = 0 bytes: [u8; Decks.kept_most] }
@@ -141,7 +141,7 @@ positional fn touches(d: PlayerDevices.State, some: Gamepads.Buttons) -> bool {
 
 /// The buttons of the old pad that somebody holds with these devices. Its cross could not be pressed on two sides at
 /// once, and some games do strange things if it seems so, so then neither of them counts.
-export positional fn buttons_of(d: PlayerDevices.State) -> DeckMachines.Buttons {
+positional fn buttons_of(d: PlayerDevices.State) -> DeckMachines.Buttons {
   let push = d.gamepad.push
   let up = holds(d, 103, 17) or push.y < -0.5
   let down = holds(d, 108, 31) or push.y > 0.5

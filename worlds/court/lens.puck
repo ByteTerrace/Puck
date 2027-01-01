@@ -30,7 +30,7 @@ export struct Pair { a: u32 = 0 b: u32 = 0 deep: fixed64 = 0 since: u32 = 0 }
 export struct Contact { at: fixed64x2 = (0, 0) out: fixed64x2 = (0, 0) deep: fixed64 = 0 }
 export struct Past { off: fixed64 = 0 pairs: u32 = 0 is_back: bool = false }
 
-export const most_drawn: u32 = 1024
+const most_drawn: u32 = 1024
 const past: u32 = 256
 const traced: u32 = 16
 const steps: u32 = 64

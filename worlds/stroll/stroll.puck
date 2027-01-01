@@ -59,12 +59,12 @@ input told: Bindings.Given
 
 /// How far the input goes back, and how many can follow. The node hashes the whole state after each tick, so all that
 /// is remembered costs time also where nothing happens.
-export const past_most: u32 = 256
-export const line_most: u32 = 128
+const past_most: u32 = 256
+const line_most: u32 = 128
 /// How often a tick can walk again.
-export const again_most: u32 = 65536
+const again_most: u32 = 65536
 const below: u32 = 12
-export const lamps: u32 = 13
+const lamps: u32 = 13
 const sites: [fixed64x2] = [
   (-3.6, -3.2), (-1.25, -3.2), (1.25, -3.2), (3.6, -3.2), (3.6, -1.1), (3.6, 1.1), (3.6, 3.2), (1.8, 3.2), (0, 3.2),
   (-3.6, 3.2), (-3.6, 1.1), (-3.6, -1.1), (0, 0)
