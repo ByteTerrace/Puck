@@ -1,7 +1,7 @@
 # Visits to a page
 
 [`visits.mjs`](visits.mjs) opens a page of `puckc page` as a player does and looks at what the [page](../../spec/web.md)
-asks, plays and keeps. It drives a Chrome that nobody sees, with an empty profile that is gone at the end, and needs
+asks, plays and keeps, that it has its style sheet, and that a link opens the world that it names. It drives a Chrome that nobody sees, with an empty profile that is gone at the end, and needs
 Node and Chrome. The visit creates the profile beside the page folder under `out`.
 
 ```
@@ -44,6 +44,8 @@ node tests/pagevisits/builds.mjs out/page
 node tests/pagevisits/builds.mjs <path of puckc> out/page [<path of Chrome>]
 ```
 
+[`visits.mjs`](visits.mjs), `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
+
 [`holds.mjs`](holds.mjs) holds what a page folder has of the compiler's sources. It has `puckc` make a page with
 `--compiler-sources` in the folder, which has to write `tree` for that page, and then one without it in the same folder,
 which has to leave none. It says nothing of its own if all holds and ends with 1 otherwise. Arguments after the folder
@@ -52,8 +54,6 @@ go to `puckc`.
 ```
 node tests/pagevisits/holds.mjs <path of puckc> out/holds
 ```
-
-[`visits.mjs`](visits.mjs) and `builds.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
 
 [`inputs.mjs`](inputs.mjs) takes the listeners out of the [page](../../src/host/web/page.js) and plays events to them
 that a browser sends: a gamepad that leaves while its motors run, and a composition whose last input is told twice. It
@@ -98,3 +98,27 @@ node tests/pagevisits/edits.mjs out/page
 ```
 
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
+
+[`doom.mjs`](doom.mjs) plays [Doom](../../src/temp/pc/000/README.md) in a page and has the page's compiler rebuild it
+while it plays. It needs a data file of the game, which is not in the repository, such as `freedoom1.wad` of
+[Freedoom](https://freedoom.github.io). Without one it says that it was not run and ends with 2.
+
+```
+puckc page src/temp/pc/000 --out out/doompage
+node tests/pagevisits/doom.mjs <path of puckc> out/doompage <data file> [<path of Chrome>]
+```
+
+It holds that:
+
+- the address `?play=doom` opens Doom
+- the page comes to the state of `puckc run` at each tic of the data file's first demo, read from the save that the
+  browser keeps, and shows the same report at its end, with the digest of all pictures
+- the picture is neither blank nor uniform while the demo plays and while a player walks through a level
+- two edits of `doom.puck` in the page's editor tint the running game, which goes on from where the player stood and takes
+  keys, without a reload
+- the console of the page has no error
+
+It says how long a tick, a frame and each rebuild took, and what memory the page has at its end. It leaves its pictures
+and the states of both runs in `doom-pictures` beside the folder of the page. With `--wide` behind the other words, but
+before the options of `puckc`, Chrome also has the wide arithmetic of 128 bits, and runs the other form of the code. What
+it and `puckc run` keep, the data file among it, is in the folder for passing files and is gone at the end.
