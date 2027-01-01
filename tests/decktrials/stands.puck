@@ -20,11 +20,12 @@ export struct Stand {
   tones: DeckTones.Tones
   chips: DeckBoards.Chips
   is_plain: bool
+  mapper4: DeckCartridges.Mapper4? = none
 }
 
 /// Puts [image] into the machine and switches it on. Returns why it does not take it, or `none`.
 export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..4) -> DeckCartridges.Refusal? {
-  if let why = DeckCartridges.read(image, &s.cartridge) { return why }
+  if let why = DeckCartridges.read(image, &s.cartridge, s.mapper4) { return why }
   let bytes = DeckCartridges.memory_of(cartridge = s.cartridge)
   let memory = &s.memory[0..bytes] else { return .memory }
   s.chips = DeckBoards.Chips(image = image, memory = memory)

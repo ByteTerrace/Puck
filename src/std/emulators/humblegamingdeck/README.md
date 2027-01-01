@@ -11,6 +11,11 @@ it. No game is here.
 
 The second command gives a page at `http://127.0.0.1:8080/?play=humblegamingdeck` that asks for the file.
 
+For mapper 4 the machine uses MMC6 with NES 2.0 submapper 1 and alternate MMC3 with submapper 4. When the
+file leaves the chip unspecified, the machine uses standard MMC3. Add `--text mapper4=mmc6` or
+`--text mapper4=mmc3-alt` to the first command to choose another chip for such a file. Each choice has its own
+place for saves. MMC6 has 1 KiB of memory in two separately protected halves, mirrored from `$7000` to `$7FFF`.
+
 | The old pad | Keys | A gamepad |
 |---|---|---|
 | the cross | the arrows, or W, A, S and D | the stick or the cross |
@@ -48,6 +53,10 @@ if not Decks.hear(&deck, &samples) { return }               // the interval over
 let save = Decks.kept(&deck)                                // the memory that the battery keeps
 ```
 
+To choose the chip in your own world, pass `DeckMachines.PowerOn(mapper4 = DeckCartridges.Mapper4.mmc6)`
+or use `DeckCartridges.Mapper4.alternate`. A choice that conflicts with the board or a named chip in the file
+returns `Refusal.board`.
+
 `DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses how the picture clock lies to the processor's (0 to 3) and the
 byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
 
@@ -78,7 +87,7 @@ are when boards, regions or channels are added. The fields within a machine are 
 | [`DeckProcessors`](deckprocessors.puck) | the processor: all 256 opcodes, each cycle with its address, also those that nobody wrote down |
 | [`DeckPictures`](deckpictures.puck) | the picture unit, dot by dot |
 | [`DeckSounds`](decksounds.puck), [`DeckTones`](decktones.puck) | the five channels, and the samples that are made of them |
-| [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | the boards NROM, MMC1, UxROM, CNROM, MMC3 and AxROM, and the file, as iNES or NES 2.0 |
+| [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | the boards NROM, MMC1, UxROM, CNROM, MMC3 (including alternate MMC3 and MMC6) and AxROM, and the file, as iNES or NES 2.0 |
 | [`DeckMachines`](deckmachines.puck) | all of it together, tick by tick: who has the bus, and when who sees what |
 | [`DeckRunners`](deckrunners.puck), [`DeckLines`](decklines.puck) | the same, fast |
 
@@ -98,29 +107,27 @@ two against each other, with cartridges that they make by chance and with real o
 ## How right it is
 
 The native trials compare the processor with the single-step vectors and the nestest log. AccuracyCoin and the
-28 cartridges of blargg run at each of the four alignments of the processor and picture clocks.
+30 cartridges of blargg run at each of the four alignments of the processor and picture clocks, both ways.
 
 | | |
 |---|---|
 | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) | 144 of 144 |
 | [the vectors for one step of a 6502](https://github.com/SingleStepTests/65x02), `nes6502` | 2,560,000 of 2,560,000, each cycle |
 | `nestest` against its log | all 8,991 lines |
-| `cpu_interrupts_v2`, `ppu_vbl_nmi`, `apu_test`, `mmc3_test_2` 1 to 5 of blargg | 28 of 28 |
+| `cpu_interrupts_v2`, `ppu_vbl_nmi`, `apu_test`, `mmc3_test_2` and `mmc3_test/6-MMC6` of blargg | 30 of 30 |
 
 It is an RP2A03G with an RP2C02G. Where revisions of the chips differ, that one decides. Where a real chip does something
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
 [The collection](https://github.com/christopherpow/nes-test-roms) that the last two rows come from has 290 cartridges.
-At phase zero, 112 report success at `$6000`, two report failure there, 15 are refused and 161 have no final verdict at
-that address. Some of those 161 show their result on the screen, others are demos or wait for a hand. The command
-`verdicts` prints what it can read of the screen and counts only the results at `$6000` as verdicts.
-These cartridges ask for hardware or file layouts outside the table above:
+At phase zero, 114 report success at `$6000`, none report failure there, 15 are refused and 161 have no final verdict at
+that address. This run selects MMC6 for `6-MMC6` and alternate MMC3 for `6-MMC3_alt` and `5.MMC3_rev_A`.
+The last of those displays a pass on screen. The command `verdicts` prints what it can read of the screen and counts
+only the results at `$6000` as verdicts. A refusal or a missing verdict fails the command.
 
 - 15 are refused. 13 want another board, such as MMC5 or Color Dreams, one does not begin as such a file does, and the
   header of one has 1 KiB of patterns.
 - Seven of `pal_apu_tests` want a PAL machine.
-- `6-MMC6`, `6-MMC3_alt` and `5.MMC3_rev_A` want another chip than the MMC3B that a file without a word on it gets. A file
-  of NES 2.0 with submapper 4 gets the older one, and with that the last two pass.
 
 [Holy Mapperel](https://github.com/pinobatch/holy-mapperel) (zlib) finds out on which board it is, and tries all of its
 banks and its memory. Of 320 cartridges made of it, in every size that the six boards take, 307 get a clean sheet. The other

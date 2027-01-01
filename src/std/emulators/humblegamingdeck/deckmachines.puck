@@ -70,6 +70,7 @@ export struct Machine {
 export struct PowerOn {
   phase: u32 in 0..4 = 0
   fill: u8 = 0                 /// The byte in the processor's work memory, outside the cartridge.
+  mapper4: DeckCartridges.Mapper4? = none   /// Which chip an ambiguous mapper 4 image uses.
 }
 
 /// Puts the cartridge that [cartridge] describes into [deck] and switches it on.

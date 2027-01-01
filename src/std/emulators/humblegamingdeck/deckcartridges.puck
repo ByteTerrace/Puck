@@ -13,6 +13,15 @@ export enum Board: u8 {
   axrom = 5            /// One latch for a bank of 32 KiB of programs and the page of picture memory.
 }
 
+/// Chips sharing mapper 4. The numbers are their NES 2.0 submappers. Legacy headers have no such number.
+export enum Mapper4: u8 {
+  standard = 0     /// A zero counter raises an interrupt on every clock.
+  mmc6 = 1         /// The alternate counter and two halves of internal RAM.
+  alternate = 4    /// A natural reload from zero to zero does not raise an interrupt.
+}
+
+const mmc6_ram: u32 = 1024
+
 /// How a board wires the two pages of picture memory to the four that the picture unit asks for.
 export enum Wiring: u8 {
   low = 0              /// One page, the first.
@@ -50,7 +59,7 @@ export struct Cartridge {
   board: Board = .plain
   wiring: Wiring = .horizontal
   region: Region = .ntsc
-  is_older: bool = false       /// whether its MMC3 is of the kind that an empty latch clocks once
+  chip: Mapper4 = .standard    /// The chip on a mapper 4 board.
   /// Whether a write to the latch of a board meets the byte that the program chip has there, and only the bits that
   /// both have are taken.
   conflicts: bool = false
@@ -61,7 +70,7 @@ export struct Cartridge {
   programs: u32 in 0..=chip_most = 0     /// its bytes
   patterns_at: u32 in 0..=file_most = 0  /// the first byte of the pattern chip
   patterns: u32 in 0..=chip_most = 0     /// its bytes, or 0 if the patterns are drawn into memory
-  work: u32 in 0..=ram_most = 0          /// bytes of memory at $6000 that forget
+  work: u32 in 0..=ram_most = 0          /// volatile processor memory ($7000 on MMC6, $6000 otherwise)
   kept: u32 in 0..=ram_most = 0          /// bytes behind those that a battery keeps
   drawn: u32 in 0..=2 * ram_most = 0     /// bytes of pattern memory
   drawn_kept: u32 in 0..=ram_most = 0    /// and how many of these, at the end, a battery keeps too
@@ -78,8 +87,9 @@ export positional fn kept_of(cartridge: Cartridge, memory: &[u8]) -> &[u8] {
   return &memory[cartridge.work..u64(cartridge.work) + cartridge.kept + cartridge.drawn_kept] else []
 }
 
-/// Reads the header of [image] into [to]. Returns `none`, or why it is refused.
-export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
+/// [chosen] can specify the chip for an ambiguous mapper 4 file. A conflicting choice is refused. Reads the header of
+/// [image] into [to]. Returns `none`, or why it is refused.
+export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refusal? {
   if length(image) < header_size { return .signature }
   let h = stack([u8; header_size])
   for i in 0..header_size { h[i] = image[i] }
@@ -108,14 +118,25 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   // What a submapper says hangs on the board. Of those with a latch, 1 has no conflicts and 2 has them. A file that does
   // not say gets none: a game that was made for them writes what the chip has there.
   let has_latch = to.board == .uxrom or to.board == .cnrom or to.board == .axrom
-  to.is_older = to.board == .mmc3 and submapper == 4
+  to.chip = .standard
+  if to.board == .mmc3 {
+    to.chip = match submapper {
+      0 { chosen else Mapper4.standard }
+      1 { .mmc6 }
+      4 { .alternate }
+      else { return .board }
+    }
+    if chosen != none and chosen != to.chip { return .board }
+  } else if chosen != none {
+    return .board
+  }
   to.conflicts = has_latch and submapper == 2
   // The numbers 1, 2 and 4 of an MMC1 only said what the sizes of its chips say.
   to.is_whole = to.board == .mmc1 and submapper == 5
   let is_known = match to.board {
     plain { submapper == 0 }
     mmc1 { submapper != 3 and submapper <= 5 }
-    mmc3 { submapper == 0 or to.is_older }
+    mmc3 { true }
     uxrom, cnrom, axrom { submapper <= 2 }
   }
   if not is_known { return .board }
@@ -136,8 +157,12 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   } else {
     // An older file that says nothing of work memory has 8 KiB, which most boards of its time could take.
     let size: u32 = if h[10] & 0x10 != 0 then 0 else max(u32(h[8]), 1) * 8192
-    to.work = if has_battery then 0 else size
-    to.kept = if has_battery then size else 0
+    // iNES cannot express the 1 KiB on the chip. Its unspecified size must not turn into external RAM.
+    if to.chip == .mmc6 and (h[8] != 0 or h[10] & 0x10 != 0) { return .memory }
+    let ram = if to.chip == .mmc6 then mmc6_ram else size
+    to.work = if has_battery then 0 else ram
+    to.kept = if has_battery then ram else 0
+    to.drawn_kept = 0
     to.drawn = if patterns == 0 then 8192 else 0
     to.region = match h[10] & 3 { 0 { if h[9] & 1 != 0 then .pal else .ntsc } 2 { .pal } else { .both } }
   }
@@ -160,6 +185,40 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   return none
 }
 
+example {
+  let image = stack([u8; 16 + 32768 + 8192])
+  let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 2, 1, 0x41]
+  Views.copy(to = &image, from = head)
+  let c = stack(Cartridge)
+  read(image, &c, none) == none and c.chip == .standard and c.work == 8192
+  read(image, &c, Mapper4.alternate) == none and c.chip == .alternate and c.work == 8192
+  read(image, &c, Mapper4.mmc6) == none and c.chip == .mmc6 and c.work == 1024
+  image[8] = 1
+  read(image, &c, Mapper4.mmc6) == Refusal.memory
+  image[8] = 0
+  image[6] = 0x4B
+  read(image, &c, Mapper4.mmc6) == Refusal.memory
+  image[6] = 0x43
+  // A stand reuses its header. The previous board's pattern battery must not enlarge the MMC6 save.
+  c.drawn_kept = 8192
+  read(image, &c, Mapper4.mmc6) == none and c.work == 0 and c.kept == 1024 and c.drawn_kept == 0
+  image[7] = 8
+  image[8] = 0x10
+  image[10] = 0x40
+  read(image, &c, none) == none and c.chip == .mmc6 and c.kept == 1024
+  read(image, &c, Mapper4.alternate) == Refusal.board
+  image[10] = 0x70
+  read(image, &c, none) == Refusal.memory
+  image[8] = 0x40
+  read(image, &c, none) == none and c.chip == .alternate and c.kept == 8192
+  read(image, &c, Mapper4.mmc6) == Refusal.board
+  image[8] = 0x20
+  read(image, &c, none) == Refusal.board
+  image[8] = 0
+  image[6] = 0
+  read(image, &c, Mapper4.alternate) == Refusal.board
+}
+
 // An MMC3 can address 256 KiB of patterns, all of which may be battery backed.
 export const drawn_kept_most: u32 = 1 << 18
 // The largest program chips that a board can choose from. Only the eight bits of a UxROM reach more.
@@ -172,6 +231,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   if c.programs == 0 { return false }
   let ram = u64(c.work) + c.kept
   if not is_power(ram) and ram != 0 { return false }
+  if c.chip == .mmc6 and (ram != mmc6_ram or c.wiring == .four) { return false }
   if has_trainer and ram < 8192 { return false }
   if (c.patterns != 0 and c.drawn != 0) or c.drawn_kept > drawn_kept_most { return false }
   let patterns = if c.patterns != 0 then c.patterns else c.drawn
@@ -199,16 +259,16 @@ example {
   let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 0, 1, 0x20, 8]
   Views.copy(to = &image, from = head)
   let c = stack(Cartridge)
-  read(image, &c) == Refusal.memory
+  read(image, &c, none) == Refusal.memory
   image[6] = 0x70
-  read(image, &c) == Refusal.memory
+  read(image, &c, none) == Refusal.memory
   // Three units of 8 KiB leave the second half of the last MMC1 bank in the pattern chip.
   image[6] = 0x10
   image[4] = (13 << 2) | 1
   image[9] = 15
-  read(image, &c) == Refusal.memory
+  read(image, &c, none) == Refusal.memory
   image[4] = 14 << 2
-  read(image, &c) == none
+  read(image, &c, none) == none
 }
 
 positional fn is_power(n: u64) -> bool { return n != 0 and popcount(n) == 1 }
@@ -237,31 +297,31 @@ example {
   plain[3] = 0x1A
   plain[4] = 1
   plain[5] = 1
-  read(plain[0..15], &c) == Refusal.signature
-  read(plain, &c) == none
+  read(plain[0..15], &c, none) == Refusal.signature
+  read(plain, &c, none) == none
   c.board == .plain and c.programs_at == 16 and c.patterns_at == 16400 and c.wiring == .horizontal
   memory_of(cartridge = c) == 8192 and length(kept_of(c, stack([u8; 8192]))) == 0
   // A battery takes the same memory.
   plain[6] = 3
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.wiring == .vertical and length(kept_of(c, stack([u8; 8192]))) == 8192
-  read(plain[0..24591], &c) == Refusal.length
+  read(plain[0..24591], &c, none) == Refusal.length
   // The name of an old tool hides the board that its letters would be.
   plain[7] = 'D'
   plain[12] = 'u'
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.mapper == 0
   // The same file as NES 2.0, with 2 KiB of memory.
   plain[12] = 0
   plain[7] = 8
   plain[10] = 5
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.work == 2048 and c.kept == 0
   // Half of each memory behind a battery. The two halves are one save.
   plain[5] = 0
   plain[10] = 0x66
   plain[11] = 0x66
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.work == 4096 and c.kept == 4096 and c.drawn == 8192 and c.drawn_kept == 4096
   memory_of(cartridge = c) == 16384 and length(kept_of(c, stack([u8; 16384]))) == 8192
   plain[5] = 1
@@ -269,24 +329,24 @@ example {
   plain[11] = 0
   // What is wrong with one board is right for another: conflicts are of those that have a latch.
   plain[6] = 0x20
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.board == .uxrom and not c.conflicts
   plain[8] = 0x20
-  read(plain, &c) == none
-  c.conflicts and not c.is_older
+  read(plain, &c, none) == none
+  c.conflicts and c.chip == .standard
   plain[8] = 0x40
-  read(plain, &c) == Refusal.board
+  read(plain, &c, none) == Refusal.board
   plain[8] = 0
   plain[7] = 0
   plain[10] = 0x20
   plain[6] = 0x30
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.board == .cnrom and c.conflicts
   plain[6] = 0x10
-  read(plain, &c) == Refusal.board
+  read(plain, &c, none) == Refusal.board
   plain[10] = 0
   plain[6] = 0x70
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.board == .axrom and not c.conflicts
   // An MMC1 with its memories in the sizes of an SNROM, and one that does not choose its programs.
   plain[6] = 0x10
@@ -294,27 +354,27 @@ example {
   plain[5] = 0
   plain[10] = 7
   plain[11] = 7
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.board == .mmc1 and c.guards and not c.is_whole
   plain[10] = 8
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   not c.guards
   plain[8] = 0x50
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.is_whole
   plain[8] = 0x30
-  read(plain, &c) == Refusal.board
+  read(plain, &c, none) == Refusal.board
   plain[7] = 0
   plain[8] = 0
   plain[10] = 0
-  read(plain, &c) == none
+  read(plain, &c, none) == none
   c.board == .mmc1 and not c.guards
   plain[11] = 0
   plain[5] = 1
   plain[6] = 0xB0
-  read(plain, &c) == Refusal.board
+  read(plain, &c, none) == Refusal.board
   plain[7] = 9
-  read(plain, &c) == Refusal.console
+  read(plain, &c, none) == Refusal.console
 }
 
 // No file makes the numbers point past its end.
@@ -325,6 +385,6 @@ property(header: [u8], size: u32 in 0..=50000) {
     image[i] = (if i < 3 then signature[i] else if i == 3 then 0x1A else header[i]) else 0
   }
   let c = stack(Cartridge)
-  if read(image, &c) != none { return true }
+  if read(image, &c, none) != none { return true }
   u64(c.patterns_at) + c.patterns <= length(image)
 }

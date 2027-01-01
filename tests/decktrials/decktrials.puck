@@ -2,6 +2,8 @@
 /// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
 module DeckTrials
 import Console
+import DeckBoards
+import DeckCartridges
 import DeckMachines
 import DeckPictures
 import Decks
@@ -16,6 +18,7 @@ import StepVectors
 import SystemErrors
 import Texts
 import Time
+import Views
 import WildCartridges
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
@@ -28,7 +31,7 @@ unsafe fn command(start: ptr) -> u32 {
   if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
   let first = words.get(0) else {
     Console.write_error("decktrials steps <file>...\ndecktrials log <nestest.nes> <nestest.log>\n")
-    Console.write_error("decktrials verdicts <phase> <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
+    Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
     Console.write_error("The same as verdicts-plain and coin-plain, tick by tick\n")
     Console.write_error("decktrials lockstep <seed> <pictures> <cartridge>...\n")
     Console.write_error("decktrials speed <pictures> <cartridge>...\n")
@@ -212,35 +215,48 @@ example {
 // Runs cartridges that write what they found to $6000, or else on the screen.
 positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
   let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
-  var are_right = length(words) > 1
+  if phase > 3 { Console.write_error("phase must be 0 to 3\n") return false }
+  var are_right = true
   let stand = stack(Stands.Stand)
   stand.is_plain = is_plain
-  let files = words[1..] else []
+  let option = words[1].text else ""
+  if option == "--mmc6" { stand.mapper4 = DeckCartridges.Mapper4.mmc6 }
+  if option == "--mmc3-alt" { stand.mapper4 = DeckCartridges.Mapper4.alternate }
+  let first: u32 = if stand.mapper4 == none then 1 else 2
+  let files = words[first..] else []
+  if length(files) == 0 { Console.write_error("expected a cartridge\n") return false }
+  let output = stack([u8; report_bytes])
   for file in files {
     let image = read(&p, file.text) else { return false }
     Console.write(Texts.last_part(file.text, '/'))
     Console.write(": ")
-    if stand.begin(image, u32(phase & 3)) != none {
+    if stand.begin(image, u32(phase)) != none {
       Console.write("refused\n")
       are_right = false
       continue
+    }
+    if stand.cartridge.chip == .mmc6 {
+      Views.fill(to = &output, value = 0xFF)
+      stand.chips.unclaimed = &output
     }
     var status: u8? = none
     var resets_at: u32 = 0
     for picture in 0..4000u32 {
       stand.go(Stands.picture_ticks)
-      let has_signature = stand.peek(0x6001) == 0xDE and stand.peek(0x6002) == 0xB0 and stand.peek(0x6003) == 0x61
+      let has_signature = reported(&stand, 0x6001) == 0xDE
+          and reported(&stand, 0x6002) == 0xB0
+          and reported(&stand, 0x6003) == 0x61
       if not has_signature {
         if picture >= 1800 { break }
         continue
       }
-      let value = stand.peek(0x6000)
+      let value = reported(&stand, 0x6000)
       if value < 0x80 { status = value break }
       if value == 0x81 {
         if resets_at == 0 { resets_at = picture + 10 }
         if resets_at == picture {
           // The button comes between two cycles, and the program has to come as far as to take its word back.
-          stand.go(sat(DeckMachines.cycle_ticks - stand.deck.now % DeckMachines.cycle_ticks) & 15)
+          stand.go((DeckMachines.cycle_ticks - stand.deck.now % DeckMachines.cycle_ticks) & 15)
           stand.deck.reset()
           stand.go(Stands.picture_ticks * 4)
           resets_at = 0
@@ -254,7 +270,7 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
       Console.write_number(failure)
       Console.write(": ")
       for i in 0..400u16 {
-        let c = stand.peek(0x6004 + i)
+        let c = reported(&stand, 0x6004 + i)
         if c == 0 { break }
         write_letter(c)
       }
@@ -273,6 +289,26 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
     Console.write("\n")
   }
   return are_right
+}
+
+// The test program writes its result, signature and text even on boards without RAM at $6000.
+// On MMC6 observe those writes outside the machine. A CPU read still sees the open bus.
+const report_bytes: u32 = 4 + 400
+positional fn reported(stand: &Stands.Stand, address: u16 in 0x6000..0x6000 + report_bytes) -> u8 {
+  return stand.chips.unclaimed[address - 0x6000] else stand.peek(address)
+}
+
+example {
+  let stand = stack(Stands.Stand)
+  let output = stack([u8; report_bytes])
+  Views.fill(to = &output, value = 0xFF)
+  stand.chips.unclaimed = &output
+  stand.deck.board = DeckBoards.Board(kind = .mmc3, chip = .mmc6, ram = 1024, protects = 0)
+  reported(&stand, 0x6000) == 0xFF
+  stand.deck.board.write(stand.chips, 0x6000, 3, 1)
+  reported(&stand, 0x6000) == 3 and stand.deck.board.read(stand.chips, 0x6000, 0xAB) == 0xAB
+  stand.deck.board.write(stand.chips, 0x6000, 0, 2)
+  reported(&stand, 0x6000) == 0
 }
 
 positional fn passed_verdict(status: u8?) -> bool { return status == 0 }

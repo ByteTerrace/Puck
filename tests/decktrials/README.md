@@ -37,7 +37,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 |---|---|---|
 | `steps <file>...` | takes each step and compares registers, memory and every cycle on the bus | the files in `nes6502/v1` of [SingleStepTests](https://github.com/SingleStepTests/65x02) (MIT) |
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
-| `verdicts <phase> <cartridge>...` | runs until the cartridge says how it went at `$6000` | those of blargg |
+| `verdicts <phase> [chip] <cartridge>...` | runs until the cartridge says how it went at `$6000` | those of blargg |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `coin-plain` | the same, tick by tick | |
 | `lockstep <seed> <pictures> <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
@@ -48,6 +48,16 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 The phase, from 0 to 3, is how the clocks of the chips lie to each other when the power comes on. A change of the machine
 has to pass `verdicts` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
 piece that has it, and tells the instructions in front of it.
+
+The iNES headers of `5-MMC3`, `6-MMC6` and `6-MMC3_alt` are identical. Give the chip after the phase for
+each group that needs it. The same flags work with `verdicts-plain`.
+
+    out/decktrials verdicts 0 mmc3_test_2/rom_singles/5-MMC3.nes
+    out/decktrials verdicts 0 --mmc6 mmc3_test/6-MMC6.nes
+    out/decktrials verdicts 0 --mmc3-alt mmc3_test_2/rom_singles/6-MMC3_alt.nes
+
+MMC6 has no RAM at `$6000`. The trials observe the program's writes there, including its signature and status.
+The processor still reads the open bus. A missing status cannot count as success.
 
 An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
 AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as

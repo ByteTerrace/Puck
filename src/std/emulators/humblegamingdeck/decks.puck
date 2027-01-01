@@ -59,11 +59,12 @@ export struct Deck {
 }
 
 /// Puts the cartridge file [image] in and switches the machine on. All that was in the deck before is lost. Returns why
-/// it does not take that file, or `none`. [power] chooses how the clocks align and what fills work memory.
+/// it does not take that file, or `none`. [power] chooses how the clocks align and what fills work memory, and can
+/// identify the chip for an ambiguous mapper 4 cartridge.
 export positional fn insert(deck: &Deck, image: [u8], power: DeckMachines.PowerOn) -> DeckCartridges.Refusal? {
   let hears = deck.tones.is_on
   deck = Deck()
-  if let why = DeckCartridges.read(image, &deck.cartridge) { return why }
+  if let why = DeckCartridges.read(image, &deck.cartridge, power.mapper4) { return why }
   let memory = memory_in(&deck) else { return .memory }
   deck.machine.begin(deck.cartridge, DeckBoards.Chips(image = image, memory = memory), power)
   deck.tones.is_on = hears

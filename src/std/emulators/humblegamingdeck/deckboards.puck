@@ -13,6 +13,8 @@ import DeckCartridges
 export struct Chips {
   image: [u8]          /// the file of the cartridge
   memory: &[u8]        /// the memory of its board, as long as [DeckCartridges.memory_of] says
+  /// Optional probe of writes the cartridge RAM did not take, indexed from $6000. It never answers a read.
+  unclaimed: &[u8] = []
 }
 
 /// Bytes of a window of the processor, and of one of the picture unit.
@@ -24,7 +26,7 @@ const window_most: u32 = DeckCartridges.file_most + DeckCartridges.chip_most
 /// What a board has in its registers, and what follows from them.
 export struct Board {
   kind: DeckCartridges.Board = .plain
-  is_older: bool = false
+  chip: DeckCartridges.Mapper4 = .standard
   conflicts: bool = false
   guards: bool = false
   is_whole: bool = false
@@ -73,7 +75,7 @@ export fn watches(of: Board) -> bool { return of.kind == .mmc3 or follows_line(o
 export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
   of = Board(
     kind = cartridge.board,
-    is_older = cartridge.is_older,
+    chip = cartridge.chip,
     conflicts = cartridge.conflicts,
     guards = cartridge.guards,
     is_whole = cartridge.is_whole,
@@ -90,6 +92,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
     plain, uxrom, cnrom, axrom { }
     mmc1 { of.registers[control] = 0x0C }
     mmc3 {
+      if of.chip == .mmc6 { of.protects = 0 }
       let first: [u8] = [0, 2, 4, 5, 6, 7, 0, 1]
       for i in 0..8 { of.registers[i] = first[i] else { break } }
     }
@@ -216,7 +219,14 @@ positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
       return ((bank << 13) | inside) & (of.ram - 1)
     }
     mmc3 {
-      if of.protects & 0x80 == 0 or (writes and of.protects & 0x40 != 0) { return none }
+      if of.chip == .mmc6 {
+        if address < 0x7000 { return none }
+        // Each half has its own read bit. Writing takes both bits of that pair.
+        let pair = if address & 0x0200 == 0 then of.protects >> 4 else of.protects >> 6
+        if pair & 2 == 0 or (writes and pair & 1 == 0) { return none }
+      } else if of.protects & 0x80 == 0 or (writes and of.protects & 0x40 != 0) {
+        return none
+      }
     }
   }
   return inside & (of.ram - 1)
@@ -251,7 +261,11 @@ export positional fn read(of: Board, chips: Chips, address: u16, open: u8) -> u8
   if address >= 0x8000 {
     return chips.image[u64(of.program_windows[(address >> 13) & 3]) + (address & 0x1FFF)] else open
   }
-  let at = ram_at(of, address, false) else { return open }
+  let at = ram_at(of, address, false) else {
+    // If either half drives the bus, the other one reads as zero when disabled.
+    if of.chip == .mmc6 and address >= 0x7000 and of.protects & 0xA0 != 0 { return 0 }
+    return open
+  }
   return chips.memory[at] else open
 }
 
@@ -259,7 +273,10 @@ export positional fn read(of: Board, chips: Chips, address: u16, open: u8) -> u8
 /// row.
 export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cycle: u64) {
   if address < 0x8000 {
-    let at = ram_at(of, address, true) else { return }
+    let at = ram_at(of, address, true) else {
+      if address >= 0x6000 { chips.unclaimed[address - 0x6000] = value else { return } }
+      return
+    }
     chips.memory[at] = value else { return }
     return
   }
@@ -297,12 +314,17 @@ positional fn write_lines(of: &Board, address: u16, value: u8) {
   let is_odd = address & 1 != 0
   match (address >> 13) & 3 {
     0 {
-      if is_odd { of.registers[of.select & 7] = value } else { of.select = value }
+      if is_odd {
+        of.registers[of.select & 7] = value
+      } else {
+        of.select = value
+        if of.chip == .mmc6 and value & 0x20 == 0 { of.protects = 0 }
+      }
       map(&of)
     }
     1 {
       if is_odd {
-        of.protects = value
+        if of.chip != .mmc6 or of.select & 0x20 != 0 { of.protects = value }
       } else if of.wiring != .four {
         of.wiring = if value & 1 != 0 then .horizontal else .vertical
         map(&of)
@@ -321,6 +343,34 @@ positional fn write_lines(of: &Board, address: u16, value: u8) {
       if not is_odd { of.irq = false }
     }
   }
+}
+
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = &stack([u8; 1024]))
+  b.begin(DeckCartridges.Cartridge(board = .mmc3, chip = .mmc6, kept = 1024))
+  plain_ram(b) == none
+  b.write(chips, 0xA001, 0xF0, 0)
+  b.write(chips, 0x8000, 0x20, 1)
+  b.read(chips, 0x7000, 0xAB) == 0xAB
+  b.write(chips, 0xA001, 0x30, 2)
+  b.write(chips, 0x7000, 42, 3)
+  b.write(chips, 0x7200, 99, 4)
+  b.read(chips, 0x7400, 0xAB) == 42 and b.read(chips, 0x7200, 0xAB) == 0
+  b.read(chips, 0x6000, 0xAB) == 0xAB
+  b.write(chips, 0xA001, 0xE0, 5)
+  b.write(chips, 0x7000, 11, 6)
+  b.read(chips, 0x7000, 0xAB) == 42 and b.read(chips, 0x7200, 0xAB) == 0
+  b.write(chips, 0x7E00, 77, 7)
+  b.write(chips, 0xA001, 0x90, 8)
+  b.write(chips, 0x7000, 15, 9)
+  b.write(chips, 0x7200, 16, 10)
+  b.read(chips, 0x7000, 0xAB) == 0 and b.read(chips, 0x7200, 0xAB) == 77
+  b.write(chips, 0x8000, 0, 11)
+  b.write(chips, 0x8000, 0x20, 12)
+  b.read(chips, 0x7200, 0xAB) == 0xAB
+  b.write(chips, 0xA001, 0xA0, 13)
+  b.read(chips, 0x7000, 0) == 42 and b.read(chips, 0x7200, 0) == 77
 }
 
 /// Where a byte of the patterns lies, in [Chips.memory] or in [Chips.image] as [Board.draws] says.
@@ -378,9 +428,40 @@ example {
 positional fn count_line(of: &Board) {
   let before = of.counter
   if before == 0 or of.reloads { of.counter = of.latch } else { of.counter = before - 1 }
-  // The older chip asks only where the counter came down to 0, or was told to load one.
-  if of.counter == 0 and of.counts and (not of.is_older or before != 0 or of.reloads) { of.irq = true }
+  // The alternate MMC3 or MMC6 asks only where the counter came down to 0, or was told to load one.
+  if of.counter == 0 and of.counts and (of.chip == .standard or before != 0 or of.reloads) { of.irq = true }
   of.reloads = false
+}
+
+// A qualified A12 rise after a forced reload can interrupt on every chip. A natural zero-to-zero reload differs.
+example {
+  for chip in stack([DeckCartridges.Mapper4.standard, DeckCartridges.Mapper4.alternate, DeckCartridges.Mapper4.mmc6]) {
+    let b = stack(Board)
+    b.begin(DeckCartridges.Cartridge(board = .mmc3, chip = chip))
+    write_lines(&b, 0xC000, 1)
+    write_lines(&b, 0xC001, 0)
+    write_lines(&b, 0xE001, 0)
+    b.see(0x1000, 48)
+    b.counter == 1 and not b.irq
+    write_lines(&b, 0xC000, 0)
+    b.see(0, 60)
+    b.see(0x1000, 108)
+    b.counter == 0 and b.irq
+    for i in 0..4u64 {
+      write_lines(&b, 0xE000, 0)
+      write_lines(&b, 0xE001, 0)
+      b.see(0, 120 + 60 * i)
+      b.see(0x1000, 168 + 60 * i)
+      b.irq == (chip == .standard)
+    }
+    write_lines(&b, 0xE000, 0)
+    write_lines(&b, 0xE001, 0)
+    write_lines(&b, 0xC001, 0)
+    not b.irq
+    b.see(0, 360)
+    b.see(0x1000, 408)
+    b.irq and not b.reloads
+  }
 }
 
 // What a board with a latch shows after a write, in a cartridge whose every 8 KiB begin with their own number.
