@@ -187,6 +187,12 @@ example {
   second.line == 7 and list.text(second.more) == "x"
   list.move(-2)
   list.text((list.chosen_row() else Row()).label) == "thread"
+  // It goes round at both ends, and the first row is one to stop at.
+  list.move(1)
+  list.chosen == 0
+  list.move(1)
+  list.move(-1)
+  list.chosen == 0
   list.filter("none")
   list.chosen_row() == none
 }

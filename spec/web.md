@@ -16,6 +16,7 @@ place, and nothing else is.
 |---|---|
 | `index.html` `panel.css` `panel.js` `panel.wasm` `interface.js` | what is on the page: an [interface](interfaces.md) written in [Puck](../src/host/web/panel/panel.puck), and what keeps it alive |
 | `page.js` `system.js` `card.js` | what the page does: the programs and their files, what a program finds (§5), and the picture (§6) |
+| `editor.js` `editor.css` `editor.wasm` `element.js` | for an author: the [editor](../src/editor/README.md), a web component (§13). A page with `?play=` loads none of them. |
 | `host.wasm` | the host for every game |
 | `plays` | a line for each folder of worlds: its name, the name of its store and those of its worlds. No two folders of a page have one name, and no two worlds. |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
@@ -282,8 +283,8 @@ its own that a browser on this machine shows.
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
 `running`, `log.txt` and `records.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were
 at one moment, and the [saves](release.md) hold as on a disk. The file `link` there has a line for what the player
-took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds` and what the
-compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files
+took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds`, the settings of
+the editor in `/settings/editor` (§13), and what the compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files
 at a time: a second one that is open plays, but keeps no saves and no edits, and says so.
 
 A program that asks for a [stored](system.md#writing-a-file) file waits until a transaction with the durability `strict`
@@ -304,3 +305,51 @@ is gone, and the path that somebody waits for, and resolves to 0 or to a number 
 | immediates in WebGPU, if there | 149 | no | no |
 
 Tried are Chrome and Edge 159 and Firefox 157, all on Windows. Safari was not.
+
+## 13. The editor
+
+An author edits the sources in `<puck-editor>` ([`src/editor`](../src/editor/README.md)). `page.js` connects three parts
+that do not know each other: the editor, the files of the page, and the language server. The server is the same
+`puckc.wasm`, run as [`puckc language`](../src/puckc/README.md#editing) in a worker of its own. It starts when the text
+first gets the focus, so a visitor who only looks does not wait for it.
+
+The element sends these events. `detail` has `file`, an absolute path, and `text`.
+
+| Event | Meaning |
+|---|---|
+| `starts` | The editor wants a language server. |
+| `server` | `text` is for the input of the server. |
+| `edited` | `file` has the content `text` now, 250 ms after the last key. |
+| `saved` | The user saved `file`. An `edited` event comes first if the page does not have the text yet. |
+| `wants` | The editor needs the content of `file`, for example to go to a definition or to rename in it. |
+| `shows` | The editor shows `file` now, because the user went there. |
+| `sets` | `text` has the settings, which the page stores. |
+
+The page calls `editor.tell(name, …)`:
+
+| Call | Meaning |
+|---|---|
+| `show` with file, text and whether it is read-only | shows the file |
+| `file` with the same, or `missing` with a file | answers `wants`, or brings a new text of an open file, which the user can undo |
+| `changed` with a file | the content of a file that is not open changed, so the server has to read it again |
+| `files` with paths, one on each line | the files that the user can open by name |
+| `up` | The server runs and has received nothing yet. |
+| `server` with bytes of its output | They may end anywhere, but not inside a character. |
+| `down` with a reason, or "" | The server ended. The user can start it again. |
+| `go` with file, line and column from 1 | goes to the place of a message |
+| `settings` with the stored text | gives the settings back |
+| `focus` | moves the focus into the text |
+
+**Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of
+the file, and each `program <path>` names a folder or file of the program to check, as the arguments of `puckc check` do.
+
+**What later versions keep.** These names and their meanings stay. New events, calls and settings can be added. The page
+ignores an event that it does not know, and the editor ignores a setting that it does not know, so a setting never
+changes its meaning: it gets a new name. Between the editor and the server there is only the Language Server Protocol
+with the [additions](../src/puckc/README.md#editing) of `puckc`. The editor works without those additions, and another
+editor can use the server.
+
+**The server in a page.** A page has no standard input. `Input` of [`system.js`](../src/host/web/system.js) queues what
+the page sends and ends the wait of the program that reads it. All threads of the server take turns in one worker (§3),
+so a check yields to the thread that reads, and typing never waits for the server. The browser limits the depth of calls:
+a source with more than about 100 nested blocks or parentheses can exceed it, which ends the server and not the editor.

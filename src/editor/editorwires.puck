@@ -369,3 +369,10 @@ example {
   (p.written() else "") == "{\"line\":1,\"character\":2}"
   byte_at(text, 1, 2) == 6 and byte_at(text, 1, 99) == 7 and byte_at(text, 9, 0) == 8
 }
+
+// A message that does not fit does not go out cut off.
+example {
+  let wire = stack(Wire)
+  wire.tell("a", (w) { raw(&w, stack([u8; most_written])) })
+  wire.sent() == "" and wire.is_torn
+}

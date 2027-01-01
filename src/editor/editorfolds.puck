@@ -175,6 +175,10 @@ example {
   // An outer fold takes the place of those inside.
   folds.close(2, 4) and folds.count == 1 and folds.rows(5) == 2
   folds.open_lines(4, 4) and folds.count == 0
+  // Only the folds that the lines reach open.
+  folds.close(1, 1) and folds.close(3, 3) and folds.close(5, 5)
+  not folds.open_lines(2, 2) and folds.count == 3
+  folds.open_lines(3, 4) and folds.count == 2 and folds.all[0].first == 1 and folds.all[1].first == 5
 }
 
 // What an edit does to a fold that hides the lines 5 to 7, whose head is line 4.

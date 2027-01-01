@@ -1221,9 +1221,10 @@ positional fn change_found(model: &Model, is_all: bool) {
     let it = of.found[(count - 1 - i) % most_found]
     model.desk.put(model.desk.now, it.from, sat(it.from + it.bytes), of.with.shown(), .other)
   }
-  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  let w = stack(Texts.Writer(to = stack([u8; 128])))
   w.write_number(count)
   w.write(if count == 1 then " place changed" else " places changed")
+  if of.is_more { w.write(". There are more: change all again") }
   model.aids.say(w.shortened())
   seek(&model, false)
 }
@@ -1991,6 +1992,7 @@ example {
   let model = stack(Model)
   let do = stack(Requests.Wants(Event))
   hear_show(model = &model, file = "/a.puck", text = "cat Cat cats\n", fixed = false, do = &do)
+  does(&model, .typed, "cat Cat cats!\n")
   does(&model, .act(.replace), "")
   does(&model, .seek, "cat")
   model.finder.count == 3
@@ -1999,9 +2001,9 @@ example {
   does(&model, .seek_word, "")
   model.finder.count == 1
   does(&model, .seek_word, "")
-  does(&model, .seek_with, "cow")
+  does(&model, .seek_with, "mouse")
   does(&model, .change_all, "")
-  model.desk.documents[0].text.shown() == "cow Cat cows\n"
+  model.desk.documents[0].text.shown() == "mouse Cat mouses!\n"
   does(&model, .act(.undo), "")
-  model.desk.documents[0].text.shown() == "cat Cat cats\n"
+  model.desk.documents[0].text.shown() == "cat Cat cats!\n"
 }

@@ -588,7 +588,9 @@ The messages are those of `puckc check` for the same texts, except that what onl
 among them, and that a mistake of a world can show beside a failed block. `puck/try` tries the block at a `line`, or
 all, in the interpreter, and with the option `triesOnSave` a save does: what failed is then shown, and `puck/tried` says
 what each block gave. A block counts as passed only where its module is right and all of it was tried. `puck/blocks`
-lists the blocks of a text. Rules and what only the making of code finds are not shown.
+lists the blocks of a text. Rules and what only the making of code finds are not shown. A client can ask for the colors
+of a range of lines alone (`textDocument/semanticTokens/range`), as the [editor of the web player](../editor/README.md)
+does for the lines in sight, and report files that changed on the disk (`workspace/didChangeWatchedFiles`).
 
 A rename answers with the edits. A variable or what a module keeps to itself is renamed in its own file at once, and a
 port, an instance or an export of a world in all files that use it. For all else a [thread of its own](errands.puck)

@@ -512,6 +512,11 @@ example {
   shown(&desk, &to) == "// <a\n\n//   b\n>c"
   comment(&desk)
   shown(&desk, &to) == "<a\n\n  b\n>c"
+  begin(&desk, "a\n  b|")
+  comment(&desk)
+  shown(&desk, &to) == "a\n  // b|"
+  comment(&desk)
+  shown(&desk, &to) == "a\n  b|"
   begin(&desk, "a|")
   tab(&desk, false)
   shown(&desk, &to) == "a |"

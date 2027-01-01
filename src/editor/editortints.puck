@@ -288,6 +288,8 @@ example {
   ) == "kkkkkk.kk.FFF....TTT.....TTTT...ffffff......nnnn.."
   letters("let a = Texts.find(x) // why", false, &to) == "kkk.v...SSSSS.FFFF....cccccc"
   letters("  state { left: fixed64x2 = 1.5 from old }", false, &to) == "..kkkkk.........TTTTTTTTT...nnn.ffff.fff.."
+  // A name that is a keyword elsewhere, as an argument and as a member.
+  letters("f(for = 1, in: u32) if a", false, &to) == "F.......n......TTT..ff.."
   letters("f(\"a\\n\", 'x')", false, &to) == "F.ssees..sss."
   letters("/// See [Texts.find] or `a b`.", false, &to) == "dddddddddllllllllllddddddllldd"
 }
