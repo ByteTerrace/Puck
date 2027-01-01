@@ -1,0 +1,429 @@
+/// Holds the text of a file in an editor: its bytes, where its lines begin, what is selected, and the edits that can be
+/// undone.
+///
+///     if not text.set(file) { ... }              // The file is too long.
+///     text.begin()                               // One undo takes back all edits up to the next `begin`.
+///     text.edit(start = 4, end = 7, with = "new", by = .other) else { ... }
+///     text.undo((change) { ... })
+///
+/// Each edit replaces a range of bytes. Whoever keeps places in the text moves them by the [Change] of each edit, in
+/// order ([moved]).
+module EditorTexts
+import Parts
+import Texts
+import Utf8
+import Views
+
+/// The capacity of a text, in bytes and in lines.
+export const most_bytes: u32 = 524288
+export const most_lines: u32 = 65536
+/// The capacity of its history: the number of edits, and the bytes that they removed and inserted. When either is full
+/// the oldest half of the edits is dropped.
+export const most_edits: u32 = 4096
+export const most_kept: u32 = 1048576
+
+/// Who makes an edit. Typed characters that follow each other are one edit until the next word begins.
+export enum By: u8 { typing = 0 other = 1 }
+
+/// An edit: the bytes from [start] to [end] of the text before became the bytes from [start] to [now_end].
+export struct Change { start: u32 = 0 end: u32 = 0 now_end: u32 = 0 }
+
+/// An edit in the history.
+export struct Edit {
+  change: Change
+  /// Edits with the same number are undone together.
+  group: u32 = 0
+  before: Parts.Selection
+  after: Parts.Selection
+  /// Where its removed bytes begin among [History.kept]. Its inserted bytes follow them.
+  from: u32 = 0
+}
+
+export struct History {
+  count: u32 in 0..=most_edits = 0
+  /// How many of them are in the text. The rest can be redone.
+  now: u32 in 0..=most_edits = 0
+  used: u32 in 0..=most_kept = 0
+  group: u32 = 0
+  edits: [Edit; most_edits]
+  kept: [u8; most_kept]
+}
+
+export struct Text {
+  count: u32 in 0..=most_bytes = 0
+  lines: u32 in 1..=most_lines = 1
+  selection: Parts.Selection
+  /// Increases with each edit.
+  version: u32 = 1
+  history: History
+  /// The index of the first byte of each line.
+  starts: [u32; most_lines]
+  bytes: [u8; most_bytes]
+}
+
+/// Returns the bytes of the text.
+export positional fn shown(of: &Text) -> [u8] { return of.bytes[0..of.count] }
+
+/// Replaces the whole text and forgets its history. Line breaks of Windows and of old Macs become `\n`, as in the text
+/// field of a browser. Returns `false` and leaves an empty text if [text] has too many bytes or lines.
+export positional fn set(of: &Text, text: [u8]) -> bool {
+  of.selection = Parts.Selection()
+  of.history.count = 0
+  of.history.now = 0
+  of.history.used = 0
+  of.version = wrap(of.version + 1)
+  of.count = 0
+  of.lines = 1
+  if length(text) > most_bytes { return false }
+  var n: u32 in 0..=most_bytes = 0
+  var lines: u32 in 1..=most_lines = 1
+  var was: u8 = 0
+  for c in text {
+    let is_half = c == '\n' and was == '\r'
+    was = c
+    if is_half { continue }
+    if n >= most_bytes { return false }
+    of.bytes[n] = if c == '\r' then '\n' else c
+    n += 1
+    if of.bytes[n - 1] == '\n' {
+      if lines >= most_lines { return false }
+      of.starts[lines] = n
+      lines += 1
+    }
+  }
+  of.count = n
+  of.lines = lines
+  return true
+}
+
+/// Returns the number of the line with the byte [at], counted from 0.
+export positional fn line_at(of: &Text, at: u32) -> u32 in 0..most_lines {
+  let starts: [u32] = of.starts[0..of.lines]
+  let past = Views.partition_point(items = starts, before = (it) { it <= at })
+  return clamp(past - 1)
+}
+
+/// Returns the range of a line without its line break, or an empty range at the end for a line that the text lacks.
+export positional fn line(of: &Text, nth: u32) -> Parts.Span {
+  if nth >= of.lines { return Parts.Span(from = of.count) }
+  let from = of.starts[nth]
+  let end = if nth + 1 < of.lines then sat(of.starts[nth + 1] - 1) else of.count
+  return Parts.Span(from = from, bytes = sat(end - from))
+}
+
+/// Returns the bytes of a [span] of the text.
+export positional fn bytes_of(of: &Text, span: Parts.Span) -> [u8] {
+  return of.shown()[span.from..sat(span.from + span.bytes)] else ""
+}
+
+/// Returns the bytes of a line without its line break.
+export positional fn line_text(of: &Text, nth: u32) -> [u8] { return of.bytes_of(of.line(nth)) }
+
+/// Returns the selected range, in the order of the text.
+export positional fn selected(of: &Text) -> Parts.Span {
+  let from = min(of.selection.anchor, of.selection.caret)
+  return Parts.Span(from = from, bytes = sat(max(of.selection.anchor, of.selection.caret) - from))
+}
+
+/// Selects the bytes from [anchor] to [caret], limited to the text and to whole characters.
+export positional fn select(of: &Text, anchor: u32, caret: u32) {
+  of.selection = Parts.Selection(anchor = of.whole_before(anchor), caret = of.whole_before(caret))
+}
+
+/// Returns the last place up to [at] that is not inside a character.
+export positional fn whole_before(of: &Text, at: u32) -> u32 {
+  var to = min(at, of.count)
+  while to > 0 and to < of.count bound Utf8.longest {
+    if not Utf8.is_tail(of.bytes[to % most_bytes]) { break }
+    to -= 1
+  }
+  return to
+}
+
+/// Returns where the byte [at] of the text before [by] is after it. A place inside the replaced bytes moves to their
+/// start, and one at their end stays at the end.
+export positional fn moved(by: Change, at: u32) -> u32 {
+  if at <= by.start and not (at == by.start and by.end == by.start) { return at }
+  return if at >= by.end then sat(sat(at - by.end) + by.now_end) else by.start
+}
+
+/// Begins a new group of edits, which one [undo] takes back.
+export positional fn begin(of: &Text) { of.history.group = wrap(of.history.group + 1) }
+
+/// Goes on with the group of the last edit, if [begin] was called since.
+export positional fn go_on(of: &Text) {
+  let now = of.history.now
+  if now > 0 { of.history.group = of.history.edits[now - 1].group }
+}
+
+/// Replaces the bytes from [start] to [end], and puts the caret behind [with]. Returns `none` and changes nothing if the
+/// range is not in the text or the result is too long. [with] must not view this text.
+export fn edit(of: &Text, start: u32, end: u32, with: [u8], by: By) -> Change? {
+  if start > end or end > of.count { return none }
+  let now_end = u32(start + length(with)) else { return none }
+  let change = Change(start = start, end = end, now_end = now_end)
+  if sat(of.count - (end - start)) + length(with) > most_bytes { return none }
+  let was = of.selection
+  let is_kept = of.keep(change, with, by)
+  if not of.replace(change, with) {
+    if is_kept { of.drop_last() }
+    return none
+  }
+  of.selection = Parts.Selection(anchor = change.now_end, caret = change.now_end)
+  if is_kept and of.history.now > 0 {
+    let last = &of.history.edits[of.history.now - 1]
+    if last.before == Parts.Selection(anchor = nowhere) { last.before = was }
+    last.after = of.selection
+  }
+  return change
+}
+// Marks an edit whose selection is not noted yet.
+const nowhere: u32 = greatest(u32)
+
+/// Notes the selection as that of the last edit, for a caller that moved it behind [edit].
+export positional fn note_selection(of: &Text) {
+  let now = of.history.now
+  if now > 0 { of.history.edits[now - 1].after = of.selection }
+}
+
+positional fn drop_last(of: &Text) {
+  let h = &of.history
+  if h.now == 0 { return }
+  h.now -= 1
+  h.count = h.now
+  h.used = min(h.edits[h.now].from, most_kept)
+}
+
+// Changes the bytes and the lines alone. Returns `false` and changes nothing if there would be too many lines.
+positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
+  let first = of.line_at(change.start)
+  let gone = sat(of.line_at(change.end) - first)
+  let come = u32(count(for c in with where c == '\n'))
+  let lines = sat(of.lines - gone) + u64(come)
+  if lines > most_lines or lines < 1 { return false }
+  let count = sat(of.count - sat(change.end - change.start)) + length(with)
+  if count > most_bytes { return false }
+  Views.copy_within(
+    items = of.bytes,
+    to = change.now_end,
+    from = change.end,
+    count = sat(of.count - change.end),
+  ) else { return false }
+  Views.copy(to = &of.bytes[change.start..change.now_end], from = with) else { return false }
+  let behind = first + 1 + gone
+  Views.copy_within(items = of.starts, to = first + 1 + come, from = behind, count = sat(of.lines - behind)) else {
+    return false
+  }
+  let past = min(first + 1 + come, most_lines)
+  let end: u32 in 1..=most_lines = clamp(lines)
+  for k in past..end { of.starts[k] = sat(sat(of.starts[k] - change.end) + change.now_end) }
+  var nth = first + 1
+  for k in 0..u32(min(length(with), most_bytes)) {
+    if with[k] != '\n' { continue }
+    if nth < most_lines { of.starts[nth] = sat(change.start + k + 1) }
+    sat(nth += 1)
+  }
+  of.count = clamp(count)
+  of.lines = end
+  of.version = wrap(of.version + 1)
+  return true
+}
+
+// Writes an edit into the history before it is made. Returns `false` if it is too large, and then nothing can be undone.
+positional fn keep(of: &Text, change: Change, with: [u8], by: By) -> bool {
+  let h = &of.history
+  h.count = h.now
+  h.used = if h.now == 0 then 0 else min(end_of(h.edits[h.now - 1]), most_kept)
+  let gone = sat(change.end - change.start)
+  if by == .typing and gone == 0 and h.now > 0 {
+    // Goes on with the word that was typed before.
+    let last = &h.edits[h.now - 1]
+    let before = h.kept[sat(h.used - 1)] else 0
+    let next = with[0] else ' '
+    let is_next = last.change.now_end == change.start and last.change.start < last.change.now_end
+    let is_word = not (Texts.is_blank(c = before) and not Texts.is_blank(c = next)) and next != '\n'
+    let is_same = last.change.end == last.change.start and last.after == of.selection
+    if is_next and is_word and is_same and h.used + length(with) <= most_kept {
+      Views.copy(to = &h.kept[h.used..h.used + length(with)], from = with) else { return false }
+      h.used = clamp(h.used + length(with))
+      last.change.now_end = change.now_end
+      h.group = last.group
+      return true
+    }
+  }
+  let needed = u64(gone) + length(with)
+  if needed > most_kept {
+    h.count = 0
+    h.now = 0
+    h.used = 0
+    return false
+  }
+  while (h.used + needed > most_kept or h.count >= most_edits) and h.count > 0 bound 64 { drop_half(&h) }
+  if h.used + needed > most_kept or h.count >= most_edits { return false }
+  let from = h.used
+  Views.copy(to = &h.kept[from..from + gone], from = of.bytes[change.start..change.end]) else { return false }
+  Views.copy(to = &h.kept[from + gone..from + needed], from = with) else { return false }
+  h.edits[h.count] = Edit(change = change, group = h.group, before = Parts.Selection(anchor = nowhere), from = from)
+  h.used = clamp(from + needed)
+  h.count += 1
+  h.now = h.count
+  return true
+}
+
+positional fn end_of(one: Edit) -> u32 {
+  return sat(sat(one.from + sat(one.change.end - one.change.start)) + sat(one.change.now_end - one.change.start))
+}
+
+// Drops the oldest half of the history, in whole groups.
+positional fn drop_half(h: &History) {
+  var k: u32 in 0..=most_edits = h.count / 2 + 1
+  while k < h.count and h.edits[k].group == h.edits[k - 1].group bound most_edits { k += 1 }
+  if k >= h.count {
+    h.count = 0
+    h.now = 0
+    h.used = 0
+    return
+  }
+  let from = h.edits[k].from
+  let left = h.count - k
+  for i in 0..left {
+    var one = h.edits[i + k]
+    one.from = sat(one.from - from)
+    h.edits[i] = one
+  }
+  Views.copy_within(items = h.kept, to = 0, from = from, count = sat(h.used - from)) else { }
+  h.used = sat(h.used - from)
+  h.count = left
+  h.now = left
+}
+
+/// Takes back the last group of edits and calls [tell] with the change that each of them makes. Returns `false` if there
+/// is none.
+export positional fn undo(of: &Text, tell: fn(change: Change)) -> bool {
+  let h = &of.history
+  if h.now == 0 { return false }
+  let group = h.edits[h.now - 1].group
+  while h.now > 0 bound most_edits {
+    let one = h.edits[h.now - 1]
+    if one.group != group { break }
+    let gone = sat(one.change.end - one.change.start)
+    let back = Change(start = one.change.start, end = one.change.now_end, now_end = one.change.end)
+    if not of.replace(back, h.kept[one.from..one.from + gone] else "") { return false }
+    h.now = sat(h.now - 1)
+    of.selection = one.before
+    tell(change = back)
+  }
+  return true
+}
+
+/// Makes the group of edits again that was taken back last, as [undo] does.
+export positional fn redo(of: &Text, tell: fn(change: Change)) -> bool {
+  let h = &of.history
+  if h.now >= h.count { return false }
+  let group = h.edits[h.now].group
+  while h.now < h.count bound most_edits {
+    let one = h.edits[h.now]
+    if one.group != group { break }
+    let from = sat(one.from + sat(one.change.end - one.change.start))
+    let many = sat(one.change.now_end - one.change.start)
+    if not of.replace(one.change, h.kept[from..from + many] else "") { return false }
+    h.now = min(h.now + 1, most_edits)
+    of.selection = one.after
+    tell(change = one.change)
+  }
+  return true
+}
+
+/// Returns the edit that makes [now] of [was]. Of several it takes the one that ends at [caret], where the user typed.
+export fn change_to(was: [u8], now: [u8], caret: u32) -> Change {
+  let least = min(length(was), length(now))
+  // What is behind the caret is the same unless the text was changed there too.
+  var back: u64 = 0
+  while back < least and back < sat(length(now) - caret) bound most_bytes {
+    if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
+    back += 1
+  }
+  let front = min(Texts.shared_prefix_length(a = was, b = now), least - back)
+  while back + front < least bound most_bytes {
+    if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
+    back += 1
+  }
+  return Change(
+    start = sat(u32(front)),
+    end = sat(u32(sat(length(was) - back))),
+    now_end = sat(u32(sat(length(now) - back))),
+  )
+}
+
+example {
+  change_to(was = "aaa", now = "aaaa", caret = 2) == Change(start = 1, end = 1, now_end = 2)
+  change_to(was = "one two", now = "one", caret = 3) == Change(start = 3, end = 7, now_end = 3)
+  change_to(was = "ab", now = "ab", caret = 1) == Change(start = 1, end = 1, now_end = 1)
+}
+
+property(was: [u8], now: [u8], caret: u32) {
+  let by = change_to(was = was, now = now, caret = caret)
+  by.start <= by.end and by.start <= by.now_end and by.end <= length(was) and by.now_end <= length(now)
+  was[0..by.start] == now[0..by.start] and was[by.end..] == now[by.now_end..]
+}
+
+// The lines are those that a count of all line breaks finds.
+positional fn is_sound(of: &Text) -> bool {
+  var nth: u32 = 0
+  if of.starts[0] != 0 { return false }
+  for i in 0..of.count {
+    if of.bytes[i] != '\n' { continue }
+    nth += 1
+    if nth >= of.lines or of.starts[nth % most_lines] != i + 1 { return false }
+  }
+  return nth + 1 == of.lines
+}
+
+example {
+  let text = stack(Text)
+  text.set("one\r\ntwo\rthree") and text.shown() == "one\ntwo\nthree" and text.lines == 3 and is_sound(&text)
+  text.line_text(1) == "two" and text.line_at(4) == 1 and text.line_at(3) == 0 and text.line_at(99) == 2
+  text.begin()
+  text.edit(start = 4, end = 7, with = "2\n2", by = .other) == Change(start = 4, end = 7, now_end = 7)
+  text.shown() == "one\n2\n2\nthree" and text.lines == 4 and is_sound(&text) and text.selection.caret == 7
+  text.undo((_) { }) and text.shown() == "one\ntwo\nthree" and is_sound(&text) and text.selection.caret == 0
+  text.redo((_) { }) and text.shown() == "one\n2\n2\nthree" and text.selection.caret == 7
+  not text.redo((_) { })
+  text.edit(start = 3, end = 99, with = "", by = .other) == none
+}
+
+// Typed characters are undone by words, and what follows an undo takes the place of what was undone.
+example {
+  let text = stack(Text)
+  for c in "let it be" {
+    text.begin()
+    let at = text.selection.caret
+    text.edit(start = at, end = at, with = [c], by = .typing) != none
+  }
+  text.shown() == "let it be" and text.history.count == 3
+  text.undo((_) { }) and text.shown() == "let it "
+  text.undo((_) { }) and text.shown() == "let "
+  text.begin()
+  text.edit(start = 4, end = 4, with = "x", by = .typing) != none
+  text.shown() == "let x" and not text.redo((_) { })
+  text.undo((_) { }) and text.undo((_) { }) and text.shown() == "" and not text.undo((_) { })
+}
+
+// Any edits are taken back to the text before them, and the lines stay those of the text.
+property(first: [u8], edits: [u32x2; 6], with: [u8]) {
+  let text = stack(Text)
+  text.set(first)
+  let was = stack([u8; 64])
+  let size = text.count
+  for i in 0..min(size, 64) { was[i] = text.bytes[i] }
+  for one in edits {
+    text.begin()
+    let start = one.x % (text.count + 1)
+    let end = start + one.y % (text.count - start + 1)
+    text.edit(start = start, end = end, with = with[0..length(with) / 2], by = if one.y % 2 == 0 then .typing else .other)
+        != none
+    is_sound(&text)
+  }
+  while text.undo((_) { }) bound 8 { is_sound(&text) }
+  text.count == size and text.bytes[0..min(size, 64)] == was[0..min(size, 64)]
+}
