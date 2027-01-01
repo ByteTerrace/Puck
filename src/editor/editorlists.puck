@@ -80,17 +80,17 @@ export positional fn add(
 }
 
 /// Returns the words of a [span] of the list.
-export positional fn text(list: &List(N, B), span: Parts.Span) -> [u8] where N in 1..=65536, B in 1..=1048576 {
+export positional fn text(list: List(N, B), span: Parts.Span) -> [u8] where N in 1..=65536, B in 1..=1048576 {
   return list.words[span.from..sat(span.from + span.bytes)] else ""
 }
 
 /// Returns the row that is chosen, or `none` if none matches.
-export positional fn chosen_row(list: &List(N, B)) -> Row? where N in 1..=65536, B in 1..=1048576 {
-  return shown_row(&list, list.chosen)
+export positional fn chosen_row(list: List(N, B)) -> Row? where N in 1..=65536, B in 1..=1048576 {
+  return shown_row(list, list.chosen)
 }
 
 /// Returns the row at a place of [List.shown].
-export positional fn shown_row(list: &List(N, B), at: u32) -> Row? where N in 1..=65536, B in 1..=1048576 {
+export positional fn shown_row(list: List(N, B), at: u32) -> Row? where N in 1..=65536, B in 1..=1048576 {
   if at >= list.shown_count { return none }
   let nth = list.shown[at]
   if nth >= list.count { return none }
@@ -144,7 +144,7 @@ export positional fn filter(list: &List(N, B), query: [u8]) where N in 1..=65536
   for k in 0..list.count {
     let row = list.rows[k]
     classes[k] = 127
-    let rank = rank_of(text(&list, row.label), query) else { continue }
+    let rank = rank_of(text(list, row.label), query) else { continue }
     classes[k] = clamp(rank * 16 + row.order, 0, 126)
     sat(counts[classes[k] & 127] += 1)
     sat(list.matches += 1)

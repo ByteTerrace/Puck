@@ -31,7 +31,7 @@ export const all: [Snippet] = [
 
 /// Replaces the bytes from [start] to [end] of the shown text by [code], and selects its first place. Each line behind
 /// the first one gets the indent of the line that it stands in.
-export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code: [u8]) -> bool {
+export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code: [u8]) -> bool extra {
   let n = desk.now
   if n >= EditorDesks.most_documents { return false }
   let one = &desk.documents[n]
@@ -88,7 +88,7 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
     }
     k += at
     if count < 16 {
-      places[count] = Parts.Span(from = sat(u32(start + from)), bytes = sat(u32(sat(w.used - from))))
+      places[count] = Parts.Span(from = sat(u32(start + from)), bytes = u32(sat(w.used - from)))
       orders[count] = if number == 0 then greatest(u32) else number
       count += 1
     }

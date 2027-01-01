@@ -153,7 +153,7 @@ export positional fn refresh(desk: &EditorDesks.Desk, first: u32, last: u32) {
   let end = one.text.line(last)
   desk.ask(.tokens, "textDocument/semanticTokens/range", 0, (w) {
     EditorWires.raw(&w, ",\"range\":")
-    EditorWires.range(&w, &one.text, Parts.Span(from = from, bytes = sat(sat(end.from + end.bytes) - from)))
+    EditorWires.range(&w, one.text, Parts.Span(from = from, bytes = sat(sat(end.from + end.bytes) - from)))
   })
 }
 
@@ -162,7 +162,7 @@ export positional fn ask_same(desk: &EditorDesks.Desk) {
   let one = &shown(&desk)[0] else { return }
   desk.same_count = 0
   let caret = one.text.selection.caret
-  if EditorKeys.word_at(&one.text, caret).bytes == 0 { return }
+  if EditorKeys.word_at(one.text, caret).bytes == 0 { return }
   desk.ask_at(.highlight, "textDocument/documentHighlight", caret, "")
 }
 
@@ -170,7 +170,7 @@ export positional fn ask_same(desk: &EditorDesks.Desk) {
 export positional fn ask_offers(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
-  aids.offer_from = EditorKeys.word_at(&one.text, caret).from
+  aids.offer_from = EditorKeys.word_at(one.text, caret).from
   desk.ask_at(.completion, "textDocument/completion", caret, "")
 }
 
@@ -186,7 +186,7 @@ export positional fn ask_fixes(desk: &EditorDesks.Desk, is_all: bool) {
   let span = if is_all then Parts.Span(from = 0, bytes = one.text.count) else one.text.selected()
   desk.ask(if is_all then .fix_all else .fixes, "textDocument/codeAction", 0, (w) {
     EditorWires.raw(&w, ",\"range\":")
-    EditorWires.range(&w, &one.text, span)
+    EditorWires.range(&w, one.text, span)
     EditorWires.raw(&w, ",\"context\":{\"diagnostics\":[]")
     if is_all { EditorWires.raw(&w, ",\"only\":[\"source.fixAll.puck\"]") }
     EditorWires.raw(&w, "}")
@@ -233,7 +233,7 @@ positional fn number_of(of: Json.Value, name: [u8]) -> u32 {
   return u32(clamp(of.member(name).whole() else 0, 0, greatest(u32)))
 }
 positional fn place_of(text: &EditorTexts.Text, at: Json.Value) -> u32 {
-  return EditorWires.byte_at(&text, number_of(at, "line"), number_of(at, "character"))
+  return EditorWires.byte_at(text, number_of(at, "line"), number_of(at, "character"))
 }
 positional fn span_of(text: &EditorTexts.Text, range: Json.Value) -> Parts.Span {
   let from = place_of(&text, range.member("start"))
@@ -314,7 +314,7 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
         let first = number_of(all.value, "startLine")
         let last = number_of(all.value, "endLine")
         if last <= first or desk.foldable_count >= EditorDesks.most_foldable { continue }
-        desk.foldable[desk.foldable_count] = EditorFolds.Fold(first = sat(first + 1), last = last)
+        desk.foldable[desk.foldable_count] = EditorFolds.Fold(first = first + 1, last = last)
         desk.foldable_count += 1
       }
     }
@@ -421,8 +421,8 @@ positional fn take_names(desk: &EditorDesks.Desk, result: Json.Value) {
     }
     if five[0] > 0 { sat(line += five[0]) unit = 0 }
     sat(unit += five[1])
-    let from = EditorWires.byte_at(&text, line, unit)
-    let end = EditorWires.byte_at(&text, line, sat(unit + five[2]))
+    let from = EditorWires.byte_at(text, line, unit)
+    let end = EditorWires.byte_at(text, line, sat(unit + five[2]))
     desk.names[desk.name_count % EditorDesks.most_names] = EditorDesks.Name(
       start = from,
       bytes = sat(u16(sat(end - from))),
@@ -469,7 +469,7 @@ positional fn take_trials(desk: &EditorDesks.Desk, aids: &Aids, result: Json.Val
   while all.next() bound Views.most {
     let line = number_of(all.value, "line")
     let is_good = all.value.member("passed").truth() else false
-    if is_good { sat(passed += 1) } else { sat(failed += 1) }
+    if is_good { passed += 1 } else { failed += 1 }
     for k in 0..desk.block_count {
       if text.line_at(desk.blocks[k].span.from) == line {
         desk.blocks[k].trial = if is_good then .passed else .failed
@@ -509,7 +509,7 @@ positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
       EditorLists.Row(sort = number_of(item, "kind"), order = clamp(i32(digit) - '0', 0, 15)),
     )
   }
-  let word = EditorKeys.word_at(&one.text, asked.at)
+  let word = EditorKeys.word_at(one.text, asked.at)
   // Behind a point there are only members.
   if (one.text.shown()[sat(word.from - 1)] else 0) != '.' or word.from == 0 {
     for it in EditorSnippets.all {
@@ -526,7 +526,7 @@ positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
 export positional fn filter_offers(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
-  let word = EditorKeys.word_at(&one.text, caret)
+  let word = EditorKeys.word_at(one.text, caret)
   if word.from != aids.offer_from or caret < word.from { aids.is_offering = false return }
   aids.offers.filter(one.text.shown()[word.from..caret] else "")
   if aids.offers.shown_count == 0 { aids.is_offering = false }
@@ -686,7 +686,10 @@ export positional fn take_offer(desk: &EditorDesks.Desk, aids: &Aids) {
   let caret = one.text.selection.caret
   let more = aids.offers.text(row.more)
   one.text.begin()
-  if row.sort == snippet_kind { EditorSnippets.insert(&desk, aids.offer_from, caret, more) return }
+  if row.sort == snippet_kind {
+    EditorSnippets.insert(&desk, aids.offer_from, caret, more)
+    return
+  }
   let item = Json.look(more)
   let code = item.member("insertText").text_of(&aids.room) else aids.offers.text(row.label)
   if item.member("insertTextFormat").whole() == 2 {
@@ -774,7 +777,7 @@ export positional fn step(desk: &EditorDesks.Desk, aids: &Aids, room: &[u8; Edit
   let all = stack(Json.look(of.changes.shown()).items())
   var nth: u32 = 0
   while all.next() bound Views.most {
-    sat(nth += 1)
+    nth += 1
     if nth <= of.done { continue }
     let path = EditorWires.path_of(all.name, &room)
     let n = desk.find(path)

@@ -109,10 +109,10 @@ export struct Desk {
 // ---- Texts
 
 /// Returns whether a text is shown.
-export positional fn has_text(desk: &Desk) -> bool { return desk.now < most_documents }
+export positional fn has_text(desk: Desk) -> bool { return desk.now < most_documents }
 
 /// Returns the number of the text of this file, or [nowhere] if it is not open.
-export positional fn find(desk: &Desk, path: [u8]) -> u32 {
+export positional fn find(desk: Desk, path: [u8]) -> u32 {
   for k in 0..most_documents {
     if desk.documents[k].used != 0 and desk.documents[k].path.shown() == path { return k }
   }
@@ -210,7 +210,7 @@ positional fn forget(desk: &Desk) {
 export positional fn visible(desk: &Desk) -> [u8] {
   if desk.now >= most_documents { return "" }
   let one = &desk.documents[desk.now]
-  return if one.folds.count == 0 then one.text.shown() else one.folds.write(&one.text, &desk.scratch)
+  return if one.folds.count == 0 then one.text.shown() else one.folds.write(one.text, &desk.scratch)
 }
 
 // ---- Edits
@@ -222,7 +222,7 @@ export positional fn put(desk: &Desk, n: u32, start: u32, end: u32, with: [u8], 
   if n >= most_documents { return false }
   let one = &desk.documents[n]
   if one.is_fixed or start > end or end > one.text.count { return false }
-  if sat(one.text.count - (end - start)) + length(with) > EditorTexts.most_bytes { return false }
+  if (one.text.count - (end - start)) + length(with) > EditorTexts.most_bytes { return false }
   let first = one.text.line_at(start)
   let last = one.text.line_at(end)
   let used = desk.changes_used
@@ -263,7 +263,7 @@ export positional fn redo(desk: &Desk) -> bool {
 positional fn count_lines(text: [u8]) -> u32 { return sat(u32(count(for c in text where c == '\n')) + 1) }
 
 positional fn carry(desk: &Desk, n: u32 in 0..most_documents, change: EditorTexts.Change, first: u32, last: u32) {
-  let now = sat(sat(desk.documents[n].text.line_at(change.now_end) - first) + 1)
+  let now = sat(desk.documents[n].text.line_at(change.now_end) - first) + 1
   desk.carry_lines(n, change, first, last, now)
 }
 
@@ -323,7 +323,7 @@ positional fn carry_lines(
 }
 positional fn moved_end(by: EditorTexts.Change, span: Parts.Span) -> u32 {
   let end = sat(span.from + span.bytes)
-  return if end >= by.end then sat(sat(end - by.end) + by.now_end) else end
+  return if end >= by.end then sat((end - by.end) + by.now_end) else end
 }
 
 // Returns where a range is after an edit. What is typed at its end does not become part of it.
@@ -373,7 +373,7 @@ positional fn note_change(desk: &Desk, n: u32 in 0..most_documents, start: u32, 
   let from = desk.changes_used
   let w = stack(Json.Writer(to = &desk.changes[from..]))
   EditorWires.raw(&w, if from == 0 then "{\"range\":" else ",{\"range\":")
-  EditorWires.range(&w, &one.text, Parts.Span(from = start, bytes = sat(end - start)))
+  EditorWires.range(&w, one.text, Parts.Span(from = start, bytes = sat(end - start)))
   EditorWires.raw(&w, ",\"text\":")
   EditorWires.quoted(&w, with)
   EditorWires.raw(&w, "}")
@@ -429,7 +429,7 @@ export positional fn ask(desk: &Desk, what: EditorWires.What, method: [u8], at: 
 export positional fn ask_at(desk: &Desk, what: EditorWires.What, method: [u8], at: u32, rest: [u8]) {
   desk.ask(what, method, at, (w) {
     EditorWires.raw(&w, ",\"position\":")
-    EditorWires.place(&w, &desk.documents[desk.now % most_documents].text, at)
+    EditorWires.place(&w, desk.documents[desk.now % most_documents].text, at)
     EditorWires.raw(&w, rest)
   })
 }
@@ -437,10 +437,10 @@ export positional fn ask_at(desk: &Desk, what: EditorWires.What, method: [u8], a
 // ---- Problems
 
 /// Returns the file of a problem.
-export positional fn path_of(desk: &Desk, one: Problem) -> [u8] { return desk.words_at(one.path) }
+export positional fn path_of(desk: Desk, one: Problem) -> [u8] { return desk.words_at(one.path) }
 /// Returns what a problem says.
-export positional fn words_of(desk: &Desk, one: Problem) -> [u8] { return desk.words_at(one.words) }
-positional fn words_at(desk: &Desk, span: Parts.Span) -> [u8] {
+export positional fn words_of(desk: Desk, one: Problem) -> [u8] { return desk.words_at(one.words) }
+positional fn words_at(desk: Desk, span: Parts.Span) -> [u8] {
   return desk.problem_words[span.from..sat(span.from + span.bytes)] else ""
 }
 
@@ -450,8 +450,8 @@ positional fn settle(desk: &Desk, k: u32 in 0..most_problems, document: u32) {
   it.document = document
   if document >= most_documents { return }
   let text = &desk.documents[document].text
-  let from = EditorWires.byte_at(&text, it.line, it.unit)
-  it.span = Parts.Span(from = from, bytes = sat(EditorWires.byte_at(&text, it.end_line, it.end_unit) - from))
+  let from = EditorWires.byte_at(text, it.line, it.unit)
+  it.span = Parts.Span(from = from, bytes = sat(EditorWires.byte_at(text, it.end_line, it.end_unit) - from))
 }
 
 /// Drops what the check, or with [is_trial] what the tests, said of a file.
@@ -466,7 +466,7 @@ export positional fn drop_problems(desk: &Desk, path: [u8], is_trial: bool) {
     Views.copy_within(items = desk.problem_words, to = used, from = it.path.from, count = size) else { continue }
     var next = it
     next.path.from = used
-    next.words.from = sat(used + it.path.bytes)
+    next.words.from = used + it.path.bytes
     desk.problems[left % most_problems] = next
     left = min(left + 1, most_problems)
     used = clamp(used + size)
@@ -485,8 +485,8 @@ export positional fn add_problem(desk: &Desk, path: [u8], words: [u8], at: Probl
   Views.copy(to = &desk.problem_words[from..middle], from = path) else { return }
   Views.copy(to = &desk.problem_words[middle..end], from = words) else { return }
   desk.problems[n] = at
-  desk.problems[n].path = Parts.Span(from = from, bytes = sat(u32(length(path))))
-  desk.problems[n].words = Parts.Span(from = sat(u32(middle)), bytes = sat(u32(length(words))))
+  desk.problems[n].path = Parts.Span(from = from, bytes = u32(length(path)))
+  desk.problems[n].words = Parts.Span(from = sat(u32(middle)), bytes = u32(length(words)))
   desk.problem_count = n + 1
   desk.problem_bytes = clamp(end)
   desk.settle(n, desk.find(path))

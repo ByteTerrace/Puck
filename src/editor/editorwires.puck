@@ -94,7 +94,7 @@ export positional fn quoted(w: &Json.Writer, text: [u8]) { if not Json.write(w =
 /// Writes a whole number.
 export positional fn number(w: &Json.Writer, value: u32) { w.used = w.put_whole(w.used, value) }
 /// Writes the place of a byte of a text.
-export positional fn place(w: &Json.Writer, text: &EditorTexts.Text, at: u32) {
+export positional fn place(w: &Json.Writer, text: EditorTexts.Text, at: u32) {
   let line = text.line_at(at)
   raw(&w, "{\"line\":")
   number(&w, line)
@@ -104,11 +104,11 @@ export positional fn place(w: &Json.Writer, text: &EditorTexts.Text, at: u32) {
   raw(&w, "}")
 }
 /// Writes the places of a range.
-export positional fn range(w: &Json.Writer, text: &EditorTexts.Text, span: Parts.Span) {
+export positional fn range(w: &Json.Writer, text: EditorTexts.Text, span: Parts.Span) {
   raw(&w, "{\"start\":")
-  place(&w, &text, span.from)
+  place(&w, text, span.from)
   raw(&w, ",\"end\":")
-  place(&w, &text, sat(span.from + span.bytes))
+  place(&w, text, sat(span.from + span.bytes))
   raw(&w, "}")
 }
 
@@ -266,8 +266,8 @@ export positional fn waits_for(wire: &Wire, what: What) -> bool {
 // ---- Places and files
 
 /// Returns the byte of a place in a text, limited to its line.
-export positional fn byte_at(text: &EditorTexts.Text, line: u32, unit: u32) -> u32 {
-  if line >= text.lines { return text.count }
+export positional fn byte_at(text: EditorTexts.Text, line: u32, unit: u32) -> u32 {
+  if line >= text.line_count() { return text.count }
   let own = text.line(line)
   return sat(own.from + sat(u32(Utf16.byte_of(text.bytes_of(own), unit))))
 }
@@ -361,7 +361,7 @@ example {
   let text = stack(EditorTexts.Text)
   text.set("a\n\u{1F41F}b\n")
   let p = stack(Json.Writer(to = stack([u8; 64])))
-  place(&p, &text, 6)
+  place(&p, text, 6)
   (p.written() else "") == "{\"line\":1,\"character\":2}"
-  byte_at(&text, 1, 2) == 6 and byte_at(&text, 1, 99) == 7 and byte_at(&text, 9, 0) == 8
+  byte_at(text, 1, 2) == 6 and byte_at(text, 1, 99) == 7 and byte_at(text, 9, 0) == 8
 }

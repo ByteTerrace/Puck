@@ -121,7 +121,7 @@ export positional fn tint(line: [u8], in_text: bool, to: &[Tint; most]) -> bool 
 const fence: [u8] = "\"\"\""
 
 positional fn tint_of(line: [u8], at: u32, past: u32, word: [u8], before: [u8], is_head: bool) -> Tint {
-  let is_member = at > 0 and (line[sat(at - 1)] else 0) == '.' and (at < 2 or (line[sat(at - 2)] else 0) != '.')
+  let is_member = at > 0 and (line[at - 1] else 0) == '.' and (at < 2 or (line[at - 2] else 0) != '.')
   var next = past
   while next < length(line) and line[next] == ' ' bound most { next += 1 }
   let follows = line[next] else 0
@@ -202,7 +202,7 @@ positional fn link(line: [u8], at: u32, to: &[Tint; most]) {
 }
 
 /// Returns whether [line] of [text] begins inside a text between lines with `"""`.
-export positional fn starts_in_text(of: &EditorTexts.Text, line: u32) -> bool {
+export positional fn starts_in_text(of: EditorTexts.Text, line: u32) -> bool {
   let end = of.line(line).from
   var at: u32 = 0
   var is_in = false
@@ -226,21 +226,21 @@ export positional fn starts_in_text(of: &EditorTexts.Text, line: u32) -> bool {
 
 /// Returns the place of the bracket that belongs to the one at [at], or `none` if that is no bracket or has no partner
 /// in the nearest 2,000 lines. Brackets in texts and comments do not count.
-export positional fn partner(of: &EditorTexts.Text, at: u32) -> u32? {
+export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
   let c = of.shown()[at] else { return none }
   let opens = c == '(' or c == '[' or c == '{'
   if not opens and c != ')' and c != ']' and c != '}' { return none }
   let first = of.line_at(at)
   var line = first
   var deep: i32 = 0
-  var is_in = starts_in_text(&of, first)
+  var is_in = starts_in_text(of, first)
   let to = stack([Tint; most])
   // Going back, each line asks from the top whether it is in a text, so then the partner has to be nearer.
   let has_texts = Texts.find(text = of.shown(), part = fence) != none
   for _ in 0..(if has_texts and not opens then 100 else 2000) {
     let own = of.line(line)
     let all = of.bytes_of(own)
-    if has_texts and not opens and line != first { is_in = starts_in_text(&of, line) }
+    if has_texts and not opens and line != first { is_in = starts_in_text(of, line) }
     let goes_on = tint(all, is_in, &to)
     let size = u32(min(own.bytes, most))
     for k in 0..size {
@@ -249,11 +249,11 @@ export positional fn partner(of: &EditorTexts.Text, at: u32) -> u32? {
       if line == first and (if opens then place < at else place > at) { continue }
       if nth >= most or to[nth] == .text or to[nth] == .comment or to[nth] == .doc or to[nth] == .link { continue }
       let b = all[nth] else 0
-      if b == '(' or b == '[' or b == '{' { deep = sat(deep + 1) }
-      if b == ')' or b == ']' or b == '}' { deep = sat(deep - 1) }
+      if b == '(' or b == '[' or b == '{' { deep = deep + 1 }
+      if b == ')' or b == ']' or b == '}' { deep = deep - 1 }
       if deep == 0 { return if is_pair(c, b) then place else none }
     }
-    if opens { is_in = goes_on if line + 1 >= of.lines { return none } line += 1 } else {
+    if opens { is_in = goes_on if line + 1 >= of.line_count() { return none } line += 1 } else {
       if line == 0 { return none }
       line -= 1
     }
@@ -291,6 +291,6 @@ example {
 example {
   let text = stack(EditorTexts.Text)
   text.set("fn a() {\n  // }\n  b(\"}\", [1, (2)])\n}\n")
-  partner(&text, 7) == 35 and partner(&text, 35) == 7 and partner(&text, 4) == 5 and partner(&text, 1) == none
-  partner(&text, 12) == none
+  partner(text, 7) == 35 and partner(text, 35) == 7 and partner(text, 4) == 5 and partner(text, 1) == none
+  partner(text, 12) == none
 }

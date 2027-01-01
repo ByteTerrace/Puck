@@ -50,18 +50,18 @@ positional fn lit(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.S
 positional fn waved(paint: Styles.Paint) -> Styles.Style { return Styles.Style(color = .clear, wave = paint) }
 
 const code_size: Styles.Length = .rem(1)
-const small: Styles.Length = .rem(0.8125)
+const small_size: Styles.Length = .rem(0.8125)
 const quiet_ink: Styles.Paint = .pair(Styles.Shade(0x6B6478, 0x9A92A8))
 const plain_button: Styles.Look = Styles.Look(background = .soft)
 
 export const styles: [Styles.Style; Class] = [
-  frame = Styles.Style(flow = .column, height = .percent(100), size = small, background = .surface, color = .text),
+  frame = Styles.Style(flow = .column, height = .percent(100), size = small_size, color = .text, background = .surface),
   bar = Styles.Style(
     flow = .row,
     wraps = true,
     align = .center,
-    is_rigid = true,
     gap = .rem(0.375),
+    is_rigid = true,
     padding = Styles.all(.rem(0.375)),
     background = .page,
   ),
@@ -80,21 +80,21 @@ export const styles: [Styles.Style; Class] = [
   area = Styles.Style(line = 1.5, face = .code, blanks = .whole, is_overlaid = true),
   row = Styles.Style(blanks = .whole),
   now = Styles.Style(background = .pair(Styles.Shade(0xF3EEE3, 0x272233))),
-  gutter = Styles.Style(own = .start, own_down = .start, sticks = true, background = .surface),
+  gutter = Styles.Style(flow = .layers, own = .start, own_down = .start, background = .surface, sticks = true),
   count = Styles.Style(lean = .end, color = quiet_ink),
   run = Styles.Style(lean = .center, color = .accent, hover = plain_button),
   fold = Styles.Style(lean = .center, color = quiet_ink, hover = plain_button),
   popup = Styles.Style(
     flow = .column,
-    size = small,
+    size = small_size,
+    color = .text,
     background = .raised,
     border = .line,
     border_width = 1,
     round = .px(4),
     shadow = .high,
-    color = .text,
   ),
-  offers = Styles.Style(flow = .column, overflow = .scrolled, most_height = .rem(15)),
+  offers = Styles.Style(flow = .column, most_height = .rem(13), overflow = .scrolled),
   offer = Styles.Style(
     flow = .row,
     gap = .rem(0.75),
@@ -105,31 +105,31 @@ export const styles: [Styles.Style; Class] = [
     hover = plain_button,
     chosen = Styles.Look(background = .soft),
   ),
-  offer_detail = Styles.Style(grows = 1, lean = .end, color = .quiet, overflow = .cut),
+  offer_detail = Styles.Style(grows = 1, overflow = .cut, lean = .end, color = .quiet),
   says = Styles.Style(
     flow = .column,
     gap = .rem(0.25),
-    padding = Styles.sides(.rem(0.375), .rem(0.5)),
     most_height = .rem(8),
+    padding = Styles.sides(.rem(0.375), .rem(0.5)),
     overflow = .scrolled,
-    color = .text,
     blanks = .kept,
+    color = .text,
   ),
   card = Styles.Style(
     flow = .column,
     gap = .rem(0.5),
-    padding = Styles.all(.rem(0.625)),
     width = .most,
     most_width = .rem(36),
     most_height = .rem(18),
+    padding = Styles.all(.rem(0.625)),
     overflow = .scrolled,
-    size = small,
+    size = small_size,
+    color = .text,
     background = .raised,
     border = .line,
     border_width = 1,
     round = .px(4),
     shadow = .high,
-    color = .text,
   ),
   card_code = Styles.Style(face = .code, blanks = .kept),
   card_text = Styles.Style(blanks = .kept),
@@ -137,15 +137,15 @@ export const styles: [Styles.Style; Class] = [
     flow = .row,
     wraps = true,
     align = .center,
-    is_rigid = true,
     gap = .rem(0.375),
+    is_rigid = true,
     padding = Styles.sides(.rem(0.1875), .rem(0.375)),
     background = .page,
   ),
   touch = Styles.Style(
     flow = .row,
-    is_rigid = true,
     gap = .rem(0.25),
+    is_rigid = true,
     padding = Styles.all(.rem(0.25)),
     background = .page,
     wide = Styles.Change(from = .rem(48), flow = .gone),
@@ -159,7 +159,7 @@ export const styles: [Styles.Style; Class] = [
     border_width = 1,
     round = .px(4),
     hover = plain_button,
-    chosen = Styles.Look(background = .accent, color = .on_accent),
+    chosen = Styles.Look(color = .on_accent, background = .accent),
     disabled = Styles.Look(opacity = 0.5),
   ),
   input = Styles.Style(
@@ -172,32 +172,32 @@ export const styles: [Styles.Style; Class] = [
     border = .line,
     border_width = 1,
     round = .px(4),
-    wide = Styles.Change(from = .rem(48), size = small),
+    wide = Styles.Change(from = .rem(48), size = small_size),
   ),
-  news = Styles.Style(grows = 1, width = .rem(8), color = .quiet, overflow = .cut, blanks = .whole),
+  news = Styles.Style(grows = 1, width = .rem(8), overflow = .cut, blanks = .whole, color = .quiet),
   dialog = Styles.Style(
     width = .rem(40),
     padding = Styles.all(.rem(0.75)),
-    size = small,
-    background = .surface,
+    size = small_size,
     color = .text,
+    background = .surface,
     border = .line,
     border_width = 1,
     round = .px(6),
     shadow = .high,
   ),
   form = Styles.Style(flow = .column, gap = .rem(0.5)),
-  rows = Styles.Style(flow = .column, overflow = .scrolled, height = .rem(20)),
+  rows = Styles.Style(flow = .column, height = .rem(20), overflow = .scrolled),
   note = Styles.Style(color = .quiet),
   wrong_button = Styles.Style(
     is_rigid = true,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
-    background = .raised,
     color = .danger,
+    background = .raised,
     border = .danger,
     border_width = 1,
     round = .px(4),
-    hover = Styles.Look(background = .danger, color = .on_danger),
+    hover = Styles.Look(color = .on_danger, background = .danger),
   ),
   passed = Styles.Style(lean = .center, color = .good, hover = plain_button),
   failed = Styles.Style(lean = .center, color = .danger, hover = plain_button),
@@ -205,7 +205,7 @@ export const styles: [Styles.Style; Class] = [
   empty = Styles.Style(padding = Styles.all(.rem(1)), color = .quiet),
   dots = Styles.Style(color = quiet_ink, background = .soft, round = .px(3)),
   title = Styles.Style(weight = .bold),
-  chord = Styles.Style(color = .quiet, face = .code),
+  chord = Styles.Style(face = .code, color = .quiet),
   comment = ink(0x6B6478, 0x9A92A8),
   doc = ink(0x4A6B4E, 0x93B79A),
   text = ink(0x8A4B08, 0xE8B27A),
@@ -263,73 +263,76 @@ export enum Command: u8 {
   save = 24 format = 25 comment = 26 tab = 27 untab = 28 move_up = 29 move_down = 30 copy_up = 31 copy_down = 32
   delete_lines = 33 open_below = 34 open_above = 35 select_lines = 36 partner = 37 fold = 38 unfold = 39
   fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
+  page_up = 45 page_down = 46 select_up = 47 select_down = 48
 }
 
-// Ctrl, and on a Mac ⌘.
-const command: Parts.Held = .command
-const shift: Parts.Held = .shift
-const alt: Parts.Held = .alt
 
-positional struct Way { command: Command title: [u8] shown: [u8] chord: Parts.Chord }
-
-positional fn by(character: u8, held: Parts.Held) -> Parts.Chord {
-  return Parts.Chord(character = character, held = held)
+positional struct Way {
+  command: Command
+  title: [u8]
+  shown: [u8]
+  key: Parts.Key
+  character: u8
+  held: Parts.Held
 }
-positional fn on(key: Parts.Key, held: Parts.Held) -> Parts.Chord { return Parts.Chord(key = key, held = held) }
 
 // The commands in the order of their list, and the keys for each. Further rows with an empty title are more keys for one.
 // A browser keeps Ctrl+T, Ctrl+N and Ctrl+W for itself, so what an editor elsewhere has on them is on others here.
 const ways: [Way] = [
-  (.commands, "Show all commands", "F1", on(.f1, .none)),
-  (.commands, "", "", by('p', .command | .shift)),
-  (.files, "Go to a file", "Ctrl+P", by('p', .command)),
-  (.symbols, "Go to a name in this file", "Ctrl+Shift+O", by('o', .command | .shift)),
-  (.all_symbols, "Go to a name in any file", "Ctrl+J", by('j', .command)),
-  (.line, "Go to a line", "Ctrl+G", by('g', .command)),
-  (.definition, "Go to where the name is declared", "F12", on(.f12, .none)),
-  (.references, "Show where the name is used", "Shift+F12", on(.f12, .shift)),
-  (.rename, "Rename everywhere", "F2", on(.f2, .none)),
-  (.explain, "Explain the name at the caret", "Ctrl+K", by('k', .command)),
-  (.offers, "Complete the word", "Ctrl+Space", by(' ', .command)),
-  (.offers, "", "", by(' ', .control)),
-  (.signature, "Show what the call takes", "Ctrl+Shift+Space", by(' ', .command | .shift)),
-  (.fix, "Show fixes for this place", "Ctrl+.", by('.', .command)),
-  (.fix_all, "Make all sure fixes", "", Parts.Chord()),
-  (.problems, "Show all problems", "Ctrl+Shift+M", by('m', .command | .shift)),
-  (.next_problem, "Go to the next problem", "F8", on(.f8, .none)),
-  (.last_problem, "Go to the problem before", "Shift+F8", on(.f8, .shift)),
-  (.try_here, "Run the test at the caret", "Ctrl+Alt+Enter", on(.enter, .command | .alt)),
-  (.try_all, "Run all tests of this file", "", Parts.Chord()),
-  (.save, "Save", "Ctrl+S", by('s', .command)),
-  (.format, "Bring the text into form", "Shift+Alt+F", by('f', .alt | .shift)),
-  (.find, "Find", "Ctrl+F", by('f', .command)),
-  (.replace, "Find and replace", "Ctrl+H", by('h', .command)),
-  (.replace, "", "", by('f', .command | .alt)),
-  (.next_found, "Go to the next match", "F3", on(.f3, .none)),
-  (.last_found, "Go to the match before", "Shift+F3", on(.f3, .shift)),
-  (.undo, "Undo", "Ctrl+Z", by('z', .command)),
-  (.redo, "Redo", "Ctrl+Y", by('y', .command)),
-  (.redo, "", "", by('z', .command | .shift)),
-  (.comment, "Make a comment of the lines, or undo that", "Ctrl+/", by('/', .command)),
-  (.tab, "Indent the lines", "Ctrl+]", by(']', .command)),
-  (.untab, "Take an indent away", "Shift+Tab", on(.tab, .shift)),
-  (.untab, "", "", by('[', .command)),
-  (.move_up, "Move the lines up", "Alt+Up", on(.up, .alt)),
-  (.move_down, "Move the lines down", "Alt+Down", on(.down, .alt)),
-  (.copy_up, "Copy the lines up", "Shift+Alt+Up", on(.up, .alt | .shift)),
-  (.copy_down, "Copy the lines down", "Shift+Alt+Down", on(.down, .alt | .shift)),
-  (.delete_lines, "Delete the lines", "Ctrl+Shift+K", by('k', .command | .shift)),
-  (.open_below, "Begin a line below", "Ctrl+Enter", on(.enter, .command)),
-  (.open_above, "Begin a line above", "Ctrl+Shift+Enter", on(.enter, .command | .shift)),
-  (.select_lines, "Select the line", "Ctrl+L", by('l', .command)),
-  (.partner, "Go to the other bracket", "Ctrl+M", by('m', .command)),
-  (.fold, "Fold here", "Ctrl+Alt+Left", on(.left, .command | .alt)),
-  (.unfold, "Unfold here", "Ctrl+Alt+Right", on(.right, .command | .alt)),
-  (.fold_all, "Fold everything", "", Parts.Chord()),
-  (.unfold_all, "Unfold everything", "", Parts.Chord()),
-  (.restart, "Start the language server again", "", Parts.Chord()),
-  (.home, "", "", on(.home, .none)),
-  (.select_home, "", "", on(.home, .shift)),
+  (.commands, "Show all commands", "F1", .f1, 0, .none),
+  (.commands, "", "", .none, 'p', .command | .shift),
+  (.files, "Go to a file", "Ctrl+P", .none, 'p', .command),
+  (.symbols, "Go to a name in this file", "Ctrl+Shift+O", .none, 'o', .command | .shift),
+  (.all_symbols, "Go to a name in any file", "Ctrl+J", .none, 'j', .command),
+  (.line, "Go to a line", "Ctrl+G", .none, 'g', .command),
+  (.definition, "Go to where the name is declared", "F12", .f12, 0, .none),
+  (.references, "Show where the name is used", "Shift+F12", .f12, 0, .shift),
+  (.rename, "Rename everywhere", "F2", .f2, 0, .none),
+  (.explain, "Explain the name at the caret", "Ctrl+K", .none, 'k', .command),
+  (.offers, "Complete the word", "Ctrl+Space", .none, ' ', .command),
+  (.offers, "", "", .none, ' ', .control),
+  (.signature, "Show what the call takes", "Ctrl+Shift+Space", .none, ' ', .command | .shift),
+  (.fix, "Show fixes for this place", "Ctrl+.", .none, '.', .command),
+  (.fix_all, "Make all sure fixes", "", .none, 0, .none),
+  (.problems, "Show all problems", "Ctrl+Shift+M", .none, 'm', .command | .shift),
+  (.next_problem, "Go to the next problem", "F8", .f8, 0, .none),
+  (.last_problem, "Go to the problem before", "Shift+F8", .f8, 0, .shift),
+  (.try_here, "Run the test at the caret", "Ctrl+Alt+Enter", .enter, 0, .command | .alt),
+  (.try_all, "Run all tests of this file", "", .none, 0, .none),
+  (.save, "Save", "Ctrl+S", .none, 's', .command),
+  (.format, "Bring the text into form", "Shift+Alt+F", .none, 'f', .alt | .shift),
+  (.find, "Find", "Ctrl+F", .none, 'f', .command),
+  (.replace, "Find and replace", "Ctrl+H", .none, 'h', .command),
+  (.replace, "", "", .none, 'f', .command | .alt),
+  (.next_found, "Go to the next match", "F3", .f3, 0, .none),
+  (.last_found, "Go to the match before", "Shift+F3", .f3, 0, .shift),
+  (.undo, "Undo", "Ctrl+Z", .none, 'z', .command),
+  (.redo, "Redo", "Ctrl+Y", .none, 'y', .command),
+  (.redo, "", "", .none, 'z', .command | .shift),
+  (.comment, "Make a comment of the lines, or undo that", "Ctrl+/", .none, '/', .command),
+  (.tab, "Indent the lines", "Ctrl+]", .none, ']', .command),
+  (.untab, "Take an indent away", "Shift+Tab", .tab, 0, .shift),
+  (.untab, "", "", .none, '[', .command),
+  (.move_up, "Move the lines up", "Alt+Up", .up, 0, .alt),
+  (.move_down, "Move the lines down", "Alt+Down", .down, 0, .alt),
+  (.copy_up, "Copy the lines up", "Shift+Alt+Up", .up, 0, .alt | .shift),
+  (.copy_down, "Copy the lines down", "Shift+Alt+Down", .down, 0, .alt | .shift),
+  (.delete_lines, "Delete the lines", "Ctrl+Shift+K", .none, 'k', .command | .shift),
+  (.open_below, "Begin a line below", "Ctrl+Enter", .enter, 0, .command),
+  (.open_above, "Begin a line above", "Ctrl+Shift+Enter", .enter, 0, .command | .shift),
+  (.select_lines, "Select the line", "Ctrl+L", .none, 'l', .command),
+  (.partner, "Go to the other bracket", "Ctrl+M", .none, 'm', .command),
+  (.fold, "Fold here", "Ctrl+Alt+Left", .left, 0, .command | .alt),
+  (.unfold, "Unfold here", "Ctrl+Alt+Right", .right, 0, .command | .alt),
+  (.fold_all, "Fold everything", "", .none, 0, .none),
+  (.unfold_all, "Unfold everything", "", .none, 0, .none),
+  (.restart, "Start the language server again", "", .none, 0, .none),
+  (.home, "", "", .home, 0, .none),
+  (.select_home, "", "", .home, 0, .shift),
+  (.page_up, "", "", .page_up, 0, .none),
+  (.page_down, "", "", .page_down, 0, .none),
+  (.select_up, "", "", .page_up, 0, .shift),
+  (.select_down, "", "", .page_down, 0, .shift),
 ]
 
 // ---- The model
@@ -378,6 +381,11 @@ export struct Model {
   has_focus: bool = false
   /// Whether the text is saved once it is in form.
   is_saving: bool = false
+  saves_asked: u32 = 0
+  /// Whether an event is on its way for what the page told.
+  goes_on: bool = false
+  /// Whether the pointer is on the card that explains a word.
+  is_on_card: bool = false
   // What the page hears after this event.
   is_said: bool = false                // whether the messages in [EditorWires.Wire.out] went
   starts: bool = false
@@ -388,7 +396,7 @@ export struct Model {
 }
 
 export enum Event {
-  nothing typed selected scrolled rested followed composed
+  go_on typed selected scrolled rested followed composed
   act(Command)
   offer(u32) offer_up offer_down offer_take offer_close
   stop_next stop_back
@@ -396,7 +404,7 @@ export enum Event {
   answer send
   seek seek_with seek_next seek_last seek_exact seek_word change_one change_all seek_close
   try_block(u32) fold_at(u32)
-  settle(u32) refresh(u32) moved(u32) go_on
+  settle(u32) refresh(u32) moved(u32) save_late(u32)
   card_rested
 }
 
@@ -413,15 +421,23 @@ export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
 
 // ---- What the page tells
 
-// Forgets what was said to the page before the next messages for the server are written.
+// Forgets what was said to the page. What the page tells is no event, so what follows from it is said with the next one.
 positional fn open_event(model: &Model) {
-  if model.is_said { model.desk.wire.clear_sent() }
+  if not model.is_said { return }
+  model.desk.wire.clear_sent()
   model.is_said = false
   model.starts = false
   model.saves = false
   model.shows_file = false
   model.wants.set("")
   model.tells = 0
+}
+
+// Has an event come for what the page told.
+positional fn go_on(model: &Model, do: &Requests.Wants(Event)) {
+  if model.goes_on { return }
+  model.goes_on = true
+  do.after(0, .go_on)
 }
 
 /// Shows a file with this text. One that is open takes the new text as an edit. [fixed] says that it can only be read.
@@ -433,10 +449,10 @@ export fn hear_show(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Req
     return
   }
   model.desk.documents[n].is_edited = false
-  if n != model.desk.now { show(&model, n) }
+  if n != model.desk.now or model.shows == 0 { show(&model, n) }
   seek(&model, false)
   model.aids.is_stale = true
-  do.after(0, .go_on)
+  go_on(&model, &do)
 }
 
 /// Brings a file that the editor [Saying.wants], without showing it.
@@ -447,7 +463,7 @@ export fn hear_file(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Req
     model.aids.say("A file is too long for the editor")
     drop_wants(&model)
   }
-  do.after(0, .go_on)
+  go_on(&model, &do)
 }
 
 /// Says that the page has no such file.
@@ -471,7 +487,7 @@ export fn hear_files(model: &Model, all: [u8]) { model.files.set(all) }
 export fn hear_up(model: &Model, do: &Requests.Wants(Event)) {
   open_event(&model)
   EditorAids.begin(&model.desk)
-  do.after(0, .go_on)
+  go_on(&model, &do)
 }
 
 /// Says that the language server ended.
@@ -484,12 +500,16 @@ export fn hear_down(model: &Model, why: [u8]) {
 }
 
 /// Takes bytes from the language server, cut anywhere.
-export fn hear_server(model: &Model, bytes: [u8], do: &Requests.Wants(Event)) {
+export fn hear_server(model: &Model, piece: [u8], do: &Requests.Wants(Event)) {
   open_event(&model)
-  let from = stack(Texts.Cursor(rest = bytes))
+  let was = version_of(model)
+  let at = model.desk.now
+  let from = stack(Texts.Cursor(rest = piece))
   while model.desk.wire.receive(&from) bound 65536 { EditorAids.take(&model.desk, &model.aids, model.desk.wire.body()) }
   if model.aids.is_offering { EditorAids.ask_offer_says(&model.desk, &model.aids) }
-  do.after(0, .go_on)
+  if at == model.desk.now and version_of(model) != was { edited(&model, &do) }
+  if model.is_saving and not EditorWires.waits_for(&model.desk.wire, .format) { save(&model) }
+  go_on(&model, &do)
 }
 
 /// Sets what the user chose: whether saving a file runs its tests, and the programs that the files belong to, one on a
@@ -503,7 +523,7 @@ export fn hear_settings(model: &Model, tries: bool, programs: [u8]) {
 export fn hear_go(model: &Model, file: [u8], line: u32, column: u32, do: &Requests.Wants(Event)) {
   open_event(&model)
   EditorAids.go_to(&model.aids, file, sat(line - 1), sat(column - 1))
-  do.after(0, .go_on)
+  go_on(&model, &do)
 }
 
 /// Gives the text the focus.
@@ -514,6 +534,10 @@ export fn hear_focus(model: &Model) { model.focuses = wrap(model.focuses + 1) }
 positional fn shown(model: &Model) -> &[EditorDesks.Document] {
   let now = model.desk.now
   return if now < EditorDesks.most_documents then model.desk.documents[now..now + 1] else model.desk.documents[0..0]
+}
+
+positional fn version_of(model: Model) -> u32 {
+  return if model.desk.now < EditorDesks.most_documents then model.desk.documents[model.desk.now].text.version else 0
 }
 
 positional fn show(model: &Model, n: u32) {
@@ -528,17 +552,17 @@ positional fn show(model: &Model, n: u32) {
 positional fn reveal(model: &Model, lines: u32) {
   let one = &shown(&model)[0] else { return }
   let span = one.text.selected()
-  one.folds.open_lines(one.text.line_at(span.from), one.text.line_at(sat(span.from + span.bytes)))
+  let _ = one.folds.open_lines(one.text.line_at(span.from), one.text.line_at(sat(span.from + span.bytes)))
   model.shows = if model.shows == greatest(u32) then 1 else model.shows + 1
   model.show_lines = lines
 }
 
 export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
   open_event(&model)
-  let was = if let one = &shown(&model)[0] then one.text.version else 0
+  let was = version_of(model)
   let at = model.desk.now
   match event {
-    nothing, go_on { }
+    go_on { model.goes_on = false }
     typed { typed(&model, value, &do) }
     selected { selected(&model, value, &do) }
     scrolled {
@@ -559,7 +583,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       model.is_composing = value == "on"
       if model.is_composing { model.aids.close_cards() }
     }
-    act(command) { act(&model, command, &do) }
+    act(what) { act(&model, what, &do) }
     offer(k) { model.aids.offers.chosen = k take_offer(&model) }
     offer_up { model.aids.offers.move(-1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
     offer_down { model.aids.offers.move(1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
@@ -599,12 +623,17 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       if nth == model.edits { refresh(&model) } else { model.aids.is_stale = true }
     }
     moved(nth) { if nth == model.moves { caret_rested(&model) } }
-    // The pointer is on the card, which stays then.
-    card_rested { if value == "" { model.aids.has_card = false } }
+    // The server did not bring the text into form for a while, so it is saved as it is.
+    save_late(nth) { if model.is_saving and nth == model.saves_asked { save(&model) } }
+    // The card stays while the pointer is on it.
+    card_rested {
+      if value != "" { model.is_on_card = true } else if model.is_on_card {
+        model.is_on_card = false
+        model.aids.has_card = false
+      }
+    }
   }
-  if let one = &shown(&model)[0] {
-    if at == model.desk.now and one.text.version != was { edited(&model, &do) }
-  }
+  if at == model.desk.now and version_of(model) != was { edited(&model, &do) }
   close_event(&model, &do)
 }
 
@@ -632,7 +661,7 @@ positional fn close_event(model: &Model, do: &Requests.Wants(Event)) {
         model.shows_file = true
       }
       let text = &desk.documents[n].text
-      let to = EditorWires.byte_at(&text, aids.jump.line, aids.jump.unit)
+      let to = EditorWires.byte_at(text, aids.jump.line, aids.jump.unit)
       text.select(to, to)
       model.focuses = wrap(model.focuses + 1)
       reveal(&model, 9)
@@ -679,7 +708,7 @@ positional fn refresh(model: &Model) {
   let one = &shown(&model)[0] else { return }
   let first = one.folds.line_of(sat(model.top - model.lines))
   let last = one.folds.line_of(sat(sat(model.top + model.lines) + model.lines))
-  EditorAids.refresh(&model.desk, first, min(last, one.text.lines - 1))
+  EditorAids.refresh(&model.desk, first, min(last, one.text.line_count() - 1))
   EditorAids.ask_same(&model.desk)
 }
 
@@ -696,7 +725,7 @@ positional fn typed(model: &Model, value: [u8], do: &Requests.Wants(Event)) {
   if model.is_composing { return }
   let c = was.character
   if c == '.' or (Texts.is_name_byte(c = c) and not model.aids.is_offering) {
-    let word = EditorKeys.word_at(&one.text, one.text.selection.caret)
+    let word = EditorKeys.word_at(one.text, one.text.selection.caret)
     let is_start = c == '.' or (word.bytes == 1 and Texts.is_name_start(c = c))
     if is_start and not is_in_words(&model) { EditorAids.ask_offers(&model.desk, &model.aids) }
   }
@@ -712,7 +741,7 @@ positional fn is_in_words(model: &Model) -> bool {
   let line = text.line_at(caret)
   let own = text.line(line)
   let tints = stack([EditorTints.Tint; EditorTints.most])
-  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(&text, line), &tints)
+  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(text, line), &tints)
   let tint = tints[sat(sat(caret - own.from) - 1)] else .plain
   return tint == .comment or tint == .doc or tint == .text or tint == .escape or tint == .number
 }
@@ -723,15 +752,18 @@ positional fn selected(model: &Model, value: [u8], do: &Requests.Wants(Event)) {
   if model.skips { model.skips = false return }
   let now = Parts.selection_of(value) else { return }
   let text = &one.text
-  let anchor = one.folds.text_at(&text, now.anchor, true)
-  let caret = one.folds.text_at(&text, now.caret, true)
+  let anchor = one.folds.text_at(text, now.anchor, true)
+  let caret = one.folds.text_at(text, now.caret, true)
   if text.selection == Parts.Selection(anchor = anchor, caret = caret) { return }
   text.select(anchor, caret)
   if anchor != caret {
     // Nobody can see what is hidden in a selection, so it opens.
     let span = text.selected()
-    one.folds.open_lines(text.line_at(span.from), text.line_at(sat(span.from + span.bytes)))
+    let _ = one.folds.open_lines(text.line_at(span.from), text.line_at(sat(span.from + span.bytes)))
   }
+  // A browser brings the caret into sight itself, but it does not know of what lies over the text at its left.
+  let row = one.folds.row_of(text.line_at(caret))
+  if anchor == caret and (row < model.top or row >= sat(model.top + model.lines)) { reveal(&model, 1) }
   if not EditorSnippets.is_at_stop(&model.desk) { model.desk.stop_count = 0 }
   if model.aids.is_offering { EditorAids.filter_offers(&model.desk, &model.aids) }
   model.aids.has_card = false
@@ -749,7 +781,7 @@ positional fn place_at(model: &Model, value: [u8]) -> u32? {
   let one = &shown(&model)[0] else { return none }
   let cells = Parts.cells_of(value) else { return none }
   let line = one.folds.line_of(sat(u32(cells.line)))
-  if cells.line < 0 or cells.column < 0 or line >= one.text.lines { return none }
+  if cells.line < 0 or cells.column < 0 or line >= one.text.line_count() { return none }
   let own = one.text.line(line)
   let at = EditorPictures.byte_at(one.text.bytes_of(own), sat(u32(cells.column)))
   return if at >= own.bytes then none else sat(own.from + at)
@@ -758,8 +790,12 @@ positional fn place_at(model: &Model, value: [u8]) -> u32? {
 // The pointer rests over a place or left the text.
 positional fn rested(model: &Model, value: [u8]) {
   let one = &shown(&model)[0] else { return }
-  let at = place_at(&model, value) else { model.aids.has_card = false return }
-  let word = EditorKeys.word_at(&one.text, at)
+  let at = place_at(&model, value) else {
+    if not model.is_on_card { model.aids.has_card = false }
+    return
+  }
+  model.is_on_card = false
+  let word = EditorKeys.word_at(one.text, at)
   if model.aids.has_card and model.aids.card_span == word { return }
   model.aids.has_card = false
   explain(&model, at)
@@ -776,7 +812,7 @@ positional fn explain(model: &Model, at: u32) {
     if w.used > 0 { w.write("\n\n") }
     w.write(model.desk.words_of(it))
   }
-  let word = EditorKeys.word_at(&one.text, at)
+  let word = EditorKeys.word_at(one.text, at)
   if w.used > 0 {
     model.aids.card.set(w.shortened())
     model.aids.card_span = if word.bytes > 0 then word else Parts.Span(from = at, bytes = 1)
@@ -810,11 +846,11 @@ positional fn ask_symbols(model: &Model) {
   })
 }
 
-positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
+positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
   let desk = &model.desk
   let aids = &model.aids
-  if command != .offers and command != .signature { aids.close_cards() }
-  if command == .commands {
+  if what != .offers and what != .signature { aids.close_cards() }
+  if what == .commands {
     aids.rows.clear()
     aids.query.set("")
     for way in ways {
@@ -825,7 +861,7 @@ positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
     aids.pick = .commands
     return
   }
-  if command == .files {
+  if what == .files {
     aids.rows.clear()
     aids.query.set("")
     var rest = model.files.shown()
@@ -838,7 +874,7 @@ positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
     aids.pick = .files
     return
   }
-  if command == .restart {
+  if what == .restart {
     desk.server = .starts
     model.starts = true
     return
@@ -848,7 +884,7 @@ positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
   let caret = text.selection.caret
   // What the keys do to the text or the caret comes into sight.
   var shows = true
-  match command {
+  match what {
     undo { if not desk.undo() { aids.say("There is nothing to undo") } }
     redo { if not desk.redo() { aids.say("There is nothing to redo") } }
     comment { EditorKeys.comment(&desk) }
@@ -864,6 +900,10 @@ positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
     select_lines { EditorKeys.select_lines(&desk) }
     home { EditorKeys.home(&desk, false) }
     select_home { EditorKeys.home(&desk, true) }
+    page_up { turn_page(&model, false, false) }
+    page_down { turn_page(&model, true, false) }
+    select_up { turn_page(&model, false, true) }
+    select_down { turn_page(&model, true, true) }
     partner { if not EditorKeys.to_partner(&desk) { aids.say("There is no bracket here") } }
     next_problem { go_to_problem(&model, true) }
     last_problem { go_to_problem(&model, false) }
@@ -871,14 +911,14 @@ positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
     last_found { go_to_found(&model, -1) }
     else { shows = false }
   }
-  if shows { reveal(&model, if command == .next_problem or command == .last_problem then 5 else 1) return }
-  match command {
+  if shows { reveal(&model, if what == .next_problem or what == .last_problem then 5 else 1) return }
+  match what {
     line { aids.question = .line aids.answer.set("") }
     symbols { desk.ask(.outline, "textDocument/documentSymbol", 0, (_) { }) }
     all_symbols { aids.query.set("") ask_symbols(&model) }
     find, replace {
       model.finder.is_on = true
-      model.finder.replaces = command == .replace
+      model.finder.replaces = what == .replace
       let span = text.selected()
       let chosen = text.bytes_of(span)
       if chosen != "" and length(chosen) <= 256 and not any(for c in chosen where c == '\n') {
@@ -900,15 +940,36 @@ positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
     try_all { EditorAids.ask_trial(&desk, &aids, EditorDesks.nowhere) }
     format { ask_form(&model) }
     save {
+      if one.is_fixed { aids.say("This file can only be read") return }
+      if desk.server != .ready { save(&model) return }
       model.is_saving = true
-      if desk.server == .ready and not one.is_fixed { ask_form(&model) } else { save(&model) }
+      model.saves_asked = wrap(model.saves_asked + 1)
+      ask_form(&model)
+      do.after(1500, .save_late(model.saves_asked))
     }
     fold { fold(&model, text.line_at(caret)) }
-    unfold { one.folds.open_lines(text.line_at(caret), sat(text.line_at(caret) + 1)) }
+    unfold { let _ = one.folds.open_lines(text.line_at(caret), text.line_at(caret) + 1) }
     fold_all { fold_all(&model) }
     unfold_all { one.folds.count = 0 }
     else { }
   }
+}
+
+// Moves the caret as many lines as are in sight, in its column. The field itself is as high as the whole text, so the
+// keys would go to an end of it.
+positional fn turn_page(model: &Model, is_down: bool, selects: bool) {
+  let one = &shown(&model)[0] else { return }
+  let was = one.text.selection
+  let line = one.text.line_at(was.caret)
+  let from = one.text.line(line).from
+  let column = EditorPictures.columns_of(one.text.shown()[from..was.caret] else "")
+  let row = one.folds.row_of(line)
+  let by = max(model.lines, 2) - 1
+  let last = sat(one.folds.rows(one.text.line_count()) - 1)
+  let to = one.folds.line_of(if is_down then min(sat(row + by), last) else sat(row - by))
+  let own = one.text.line(to)
+  let caret = sat(u32(own.from + EditorPictures.byte_at(one.text.bytes_of(own), column)))
+  one.text.select(if selects then was.anchor else caret, caret)
 }
 
 positional fn ask_form(model: &Model) {
@@ -923,6 +984,7 @@ positional fn save(model: &Model) {
   if n >= EditorDesks.most_documents { return }
   tell(&model, true)
   model.saves = true
+  model.aids.say("Saved")
   if model.desk.server != .ready or not model.desk.documents[n].is_told { return }
   model.desk.flush()
   if model.desk.tries_on_save {
@@ -964,8 +1026,8 @@ positional fn fold(model: &Model, line: u32) {
     if it.first > sat(line + 1) or it.last < line { continue }
     if it.last - i64(it.first) < best.last - i64(best.first) { best = it }
   }
-  if best.first == 0 or best.last >= one.text.lines { return }
-  one.folds.close(best.first, best.last)
+  if best.first == 0 or best.last >= one.text.line_count() { return }
+  let _ = one.folds.close(best.first, best.last)
   // The caret does not stay where nobody sees it.
   let caret = one.text.line_at(one.text.selection.caret)
   if caret >= best.first and caret <= best.last {
@@ -980,8 +1042,8 @@ positional fn fold_all(model: &Model) {
   for k in 0..model.desk.foldable_count {
     let it = model.desk.foldable[k]
     // The outer ones come first, and one inside another changes nothing.
-    if one.folds.at_line(it.first, false) != none or it.last >= one.text.lines { continue }
-    one.folds.close(it.first, it.last)
+    if one.folds.at_line(it.first, false) != none or it.last >= one.text.line_count() { continue }
+    let _ = one.folds.close(it.first, it.last)
   }
   one.text.select(0, 0)
   reveal(&model, 1)
@@ -1022,12 +1084,14 @@ positional fn send(model: &Model) {
   let words = Texts.trimmed(aids.answer.shown())
   if question == .line {
     let line = Texts.parse_u64(text = words) else { aids.say("This is no number of a line") return }
-    let own = one.text.line(sat(u32(min(max(line, 1), one.text.lines) - 1)))
+    let own = one.text.line(u32(min(max(line, 1), one.text.line_count()) - 1))
     one.text.select(own.from, own.from)
     reveal(&model, 9)
   } else if question == .rename {
     if words == "" { return }
-    model.desk.ask_at(.rename, "textDocument/rename", aids.question_at, "", (w) {
+    model.desk.ask(.rename, "textDocument/rename", aids.question_at, (w) {
+      EditorWires.raw(&w, ",\"position\":")
+      EditorWires.place(&w, model.desk.documents[model.desk.now % EditorDesks.most_documents].text, aids.question_at)
       EditorWires.raw(&w, ",\"newName\":")
       EditorWires.quoted(&w, words)
     })
@@ -1050,17 +1114,17 @@ positional fn seek(model: &Model, goes: bool) {
   var at: u64 = 0
   while at + length(query) <= length(all) bound EditorTexts.most_bytes + 1 {
     let rest = all[at..] else ""
-    let here = if of.is_exact then Texts.find(text = rest, part = query)
+    let here: u64? = if of.is_exact then (if let k = Texts.find(text = rest, part = query) then u64(k) else none)
         else first_position(for c in rest where c == small or c == large)
     at += here else { break }
     let piece = all[at..at + length(query)] else ""
     let is_it = piece == query or (not of.is_exact and Texts.is_same_word(a = piece, b = query))
     let is_apart = not of.is_word
-        or (not Texts.is_name_byte(c = all[sat(at - 1)] else ' ') or at == 0)
-        and not Texts.is_name_byte(c = all[at + length(query)] else ' ')
+        or ((not Texts.is_name_byte(c = all[sat(at - 1)] else ' ') or at == 0)
+        and not Texts.is_name_byte(c = all[at + length(query)] else ' '))
     if not is_it or not is_apart { at += 1 continue }
     if of.count >= most_found { of.is_more = true break }
-    of.found[of.count] = Parts.Span(from = sat(u32(at)), bytes = sat(u32(length(query))))
+    of.found[of.count] = Parts.Span(from = sat(u32(at)), bytes = u32(length(query)))
     of.count += 1
     at += length(query)
   }
@@ -1087,7 +1151,7 @@ positional fn go_to_found(model: &Model, by: i32 in -1..=1) {
   let is_there = of.now < of.count and one.text.selected() == of.found[of.now % most_found]
   // The first step goes to the match behind the caret, and each further one goes on from there.
   let to = if is_there or by < 0 then i64(of.now) + by else i64(of.now)
-  of.now = sat(u32(if to < 0 then i64(of.count) - 1 else if to >= of.count then 0 else to))
+  of.now = u32(if to < 0 then i64(of.count) - 1 else if to >= of.count then 0 else to)
   select_found(&model)
 }
 
@@ -1124,12 +1188,546 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   if sent != "" { say(said = Said(what = .server, text = sent)) }
   for k in 0..EditorDesks.most_documents {
     if model.tells & (1u32 << k) == 0 { continue }
-    let one = &model.desk.documents[k]
-    say(said = Said(what = .edited, file = one.path.shown(), text = one.text.bytes[0..one.text.count]))
+    let path = model.desk.documents[k].path.shown()
+    say(said = Said(what = .edited, file = path, text = model.desk.documents[k].text.shown()))
   }
   let now = model.desk.now % EditorDesks.most_documents
   let path = model.desk.documents[now].path.shown()
   if model.saves { say(said = Said(what = .saved, file = path)) }
   if model.shows_file { say(said = Said(what = .shows, file = path)) }
   if model.wants.count > 0 { say(said = Said(what = .wants, file = model.wants.shown())) }
+}
+
+// ---- What the user sees
+
+/// The parts and bytes of text that a tree of the interface has room for.
+export const nodes: u32 = 12288
+export const bytes: u32 = 1048576
+
+// Where the text stands on the grid of characters: how wide what is beside it is, and the visible lines that are there.
+struct Sheet {
+  n: u32 in 0..EditorDesks.most_documents = 0
+  marks: u32 = 0                   // the columns of the marks for tests
+  numbers: u32 = 0                 // and of the numbers of the lines
+  gutter: u32 = 0
+  rows: u32 = 0
+  from: u32 = 0
+  end: u32 = 0
+}
+
+positional fn sheet_of(model: Model) -> Sheet {
+  let n = model.desk.now % EditorDesks.most_documents
+  let lines = model.desk.documents[n].text.line_count()
+  let rows = model.desk.documents[n].folds.rows(lines)
+  var numbers: u32 = 3
+  for most in stack([u32(1000), 10000]) { if lines >= most { numbers += 1 } }
+  let marks: u32 = if model.desk.block_count > 0 then 3 else 1
+  return Sheet(
+    n = n,
+    marks = marks,
+    numbers = numbers,
+    gutter = marks + numbers + 3,
+    rows = rows,
+    // Some more than in sight, so that scrolling does not show empty lines before the program hears of it.
+    from = min(sat(model.top - model.lines / 2 - 2), rows),
+    end = min(sat(sat(model.top + model.lines) + model.lines / 2 + 2), rows),
+  )
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  ui.controls(.frame, "Editor", () {
+    if model.finder.is_on { show_finder(&ui, model) }
+    if model.desk.has_text() {
+      ui.group(.scroller, () {
+        let of = sheet_of(model)
+        ui.group(.sheet, () { show_sheet(&ui, model, of) })
+        let columns = sat(u32(u64(of.gutter) + widest(model, of.n) + 4))
+        ui.place_on(.large, Parts.Cells(columns = columns, lines = of.rows))
+      })
+      ui.on(.scroll, .scrolled)
+    } else {
+      ui.group(.scroller, () { ui.paragraph(.empty, "No file is open") })
+    }
+    ui.group(.touch, () {
+      touch_button(&ui, "Undo", .undo)
+      touch_button(&ui, "Redo", .redo)
+      touch_button(&ui, "Tab", .tab)
+      touch_button(&ui, "Complete", .offers)
+      touch_button(&ui, "Find", .find)
+      touch_button(&ui, "More", .commands)
+    })
+    ui.leave_focus()
+    show_foot(&ui, model)
+    if model.aids.pick != .none { show_pick(&ui, model) }
+    if model.aids.question != .none { show_question(&ui, model) }
+  })
+  for way in ways {
+    let is_none = way.key == .none and way.character == 0
+    if is_none or is_of_text(way.command) { continue }
+    ui.on_chord(Parts.Chord(key = way.key, character = way.character, held = way.held), .act(way.command))
+  }
+}
+
+// Whether the keys of a command count in the text only, and mean something else in the fields beside it.
+positional fn is_of_text(what: Command) -> bool {
+  return match what {
+    undo, redo, offers, signature, comment, tab, untab, move_up, move_down, copy_up, copy_down, delete_lines,
+        open_below, open_above, select_lines, partner, fold, unfold, home, select_home, page_up, page_down, select_up,
+        select_down {
+      true
+    }
+    else { false }
+  }
+}
+
+positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8], what: Command) { ui.button(.button, text, .act(what)) }
+
+// Returns a number of columns that every line of the text [n] fits in. A character has at least as many bytes as columns,
+// but for a tab.
+positional fn widest(model: Model, n: u32 in 0..EditorDesks.most_documents) -> u32 {
+  var most: u32 = 0
+  for k in 0..model.desk.documents[n].text.line_count() { most = max(most, model.desk.documents[n].text.line(k).bytes) }
+  if Texts.find(text = model.desk.documents[n].text.shown(), part = "\t") == none { return most }
+  for k in 0..model.desk.documents[n].text.line_count() {
+    most = max(most, EditorPictures.columns_of(model.desk.documents[n].text.line_text(k)))
+  }
+  return most
+}
+
+// The place of a byte of the text in the sheet.
+positional fn cell_of(model: Model, of: Sheet, at: u32) -> Parts.Cells {
+  let line = model.desk.documents[of.n].text.line_at(at)
+  let from = model.desk.documents[of.n].text.line(line).from
+  let front = model.desk.documents[of.n].text.shown()[from..at] else ""
+  let column = u64(of.gutter) + EditorPictures.columns_of(front)
+  return Parts.Cells(
+    column = sat(i32(column)),
+    line = sat(i32(model.desk.documents[of.n].folds.row_of(line))),
+    columns = 1,
+    lines = 1,
+  )
+}
+
+positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let caret = model.desk.documents[of.n].text.selection.caret
+  let here = cell_of(model, of, caret)
+  ui.decoration(.sheet, () {
+    ui.group(.now, () { })
+    ui.place_on(.at, Parts.Cells(line = here.line, columns = sat(u32(u64(of.gutter) + widest(model, of.n) + 4)), lines = 1))
+    // This comes into sight when the caret has to, with what lies over the text at its left.
+    ui.group(none, () { })
+    let around = i64(model.show_lines) / 2
+    let first = max(here.line - around, 0)
+    ui.place_on(.at, Parts.Cells(
+      column = sat(i32(here.column - i64(of.gutter))),
+      line = i32(first),
+      columns = sat(of.gutter + 2),
+      lines = sat(u32(here.line + around - first + 1)),
+    ))
+    ui.show_by(model.shows)
+    show_lines(&ui, model, of)
+  })
+  ui.place_on(.large, Parts.Cells(columns = 1, lines = of.rows))
+  show_area(&ui, model, of)
+  show_gutter(&ui, model, of)
+  show_popups(&ui, model, of, here)
+}
+
+positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let pair = EditorKeys.pair_at(model.desk) else u32x2(nowhere)
+  let found = model.finder.found[0..model.finder.count]
+  var next = nowhere
+  var in_text = false
+  for row in of.from..of.end {
+    // The text of the field is there in any case, but without these it has no color.
+    if ui.count > nodes - 2048 { ui.short = true return }
+    let line = min(model.desk.documents[of.n].folds.line_of(row), EditorTexts.most_lines)
+    if line != next { in_text = EditorTints.starts_in_text(model.desk.documents[of.n].text, line) }
+    next = line + 1
+    let at = Parts.Cells(column = sat(i32(of.gutter)), line = sat(i32(row)), lines = 1)
+    if model.desk.documents[of.n].text.line(line).bytes == 0 { continue }
+    var is_marked = false
+    EditorPictures.marks(model.desk, line, found, model.finder.now, pair, (text, mark) {
+      if not is_marked { is_marked = true }
+    })
+    if is_marked {
+      ui.passage_by(.row, line * 4 + 1, () {
+        EditorPictures.marks(model.desk, line, found, model.finder.now, pair, (text, mark) {
+          ui.text(match mark {
+            none { Class.ghost } same { .same } pair { .pair } stop { .stop } found { .found } found_now { .found_now }
+          }, text)
+        })
+      })
+      ui.place_on(.at, at)
+    }
+    ui.passage_by(.row, line * 4 + 2, () {
+      in_text = EditorPictures.colors(model.desk, line, in_text, (text, tint) {
+        if let class = tint_classes[tint] { ui.text(class, text) } else { ui.words(text) }
+      })
+      if row + 1 < of.end and model.desk.documents[of.n].folds.line_of(row + 1) != line + 1 { ui.text(.dots, "\u{2026}") }
+    })
+    ui.place_on(.at, at)
+    var is_wrong = false
+    EditorPictures.waves(model.desk, line, (text, wave) { is_wrong = true })
+    if is_wrong {
+      ui.passage_by(.row, line * 4 + 3, () {
+        EditorPictures.waves(model.desk, line, (text, wave) {
+          ui.text(match wave { none { Class.ghost } remark { .remark } warning { .warning } wrong { .wrong } }, text)
+        })
+      })
+      ui.place_on(.at, at)
+    }
+  }
+}
+const nowhere: u32 = greatest(u32)
+
+positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let n = of.n
+  let label = stack(Texts.Writer(to = stack([u8; 600])))
+  label.write("Text of ")
+  label.write(Texts.last_part(model.desk.documents[n].path.shown(), '/'))
+  if model.desk.documents[n].is_fixed { label.write(", which can only be read") }
+  let was = model.desk.documents[n].text.selection
+  let now = Parts.Selection(
+    anchor = EditorFolds.shown_at(model.desk.documents[n].folds, model.desk.documents[n].text, was.anchor),
+    caret = EditorFolds.shown_at(model.desk.documents[n].folds, model.desk.documents[n].text, was.caret),
+  )
+  if model.desk.documents[n].folds.count == 0 {
+    let all = model.desk.documents[n].text.shown()
+    ui.area(.area, .typed, Parts.Field(value = all, label = label.shortened(), selection = now))
+  } else { show_folded(&ui, model, n, label.shortened(), now) }
+  ui.place_on(.at, Parts.Cells(
+    column = sat(i32(of.gutter)),
+    columns = sat(u32(u64(widest(model, n)) + 4)),
+    lines = of.rows,
+  ))
+  ui.focus_by(model.focuses)
+  ui.on(.select, .selected)
+  ui.on(.point, .rested)
+  ui.on(.follow, .followed)
+  ui.on(.compose, .composed)
+  for way in ways {
+    if not is_of_text(way.command) { continue }
+    ui.on_chord(Parts.Chord(key = way.key, character = way.character, held = way.held), .act(way.command))
+  }
+  // The keys of an open list come first.
+  if model.aids.is_offering {
+    ui.on_key(.up, .offer_up)
+    ui.on_key(.down, .offer_down)
+    ui.on_key(.enter, .offer_take)
+    ui.on_key(.tab, .offer_take)
+  } else if model.desk.stop_count > 0 {
+    ui.on_key(.tab, .stop_next)
+    ui.on_chord(Parts.Chord(key = .tab, held = .shift), .stop_back)
+  } else {
+    ui.on_key(.tab, .act(.tab))
+  }
+  let is_open = model.aids.is_offering or model.aids.has_signature or model.aids.has_card
+  if is_open { ui.on_key(.escape, .offer_close) } else if model.finder.is_on { ui.on_key(.escape, .seek_close) }
+}
+
+positional fn show_folded(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, n: u32 in 0..EditorDesks.most_documents, label: [u8], now: Parts.Selection) {
+  let room = stack([u8; EditorTexts.most_bytes])
+  let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
+  ui.area(.area, .typed, Parts.Field(value = all, label = label, selection = now))
+}
+
+// The numbers of the lines, and the marks beside them to run a test and to fold.
+positional fn show_gutter(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let n = of.n
+  let here = model.desk.documents[n].text.line_at(model.desk.documents[n].text.selection.caret)
+  ui.group(.gutter, () {
+    ui.decoration(.sheet, () {
+      for row in of.from..of.end {
+        let line = min(model.desk.documents[n].folds.line_of(row), EditorTexts.most_lines)
+        ui.passage_by(if line == here then Class.current else Class.count, line + 1, () {
+          ui.words(Texts.decimal(u64(line) + 1, stack([u8; Texts.longest_number])))
+        })
+        ui.place_on(.at, Parts.Cells(
+          column = sat(i32(of.marks)),
+          line = sat(i32(row)),
+          columns = of.numbers,
+          lines = 1,
+        ))
+      }
+    })
+    ui.place_on(.large, Parts.Cells(columns = of.gutter, lines = of.rows))
+    for k in 0..model.desk.block_count {
+      let line = model.desk.documents[n].text.line_at(model.desk.blocks[k].span.from)
+      let row = model.desk.documents[n].folds.row_of(line)
+      if row < of.from or row >= of.end or model.desk.documents[n].folds.line_of(row) != line { continue }
+      let trial = model.desk.blocks[k].trial
+      let label = stack(Texts.Writer(to = stack([u8; 128])))
+      label.write(match trial {
+        unknown { "Run the test in line " }
+        runs { "This test runs now, in line " }
+        passed { "Passed. Run the test again in line " }
+        failed { "Failed. Run the test again in line " }
+      })
+      label.write_number(u64(line) + 1)
+      let sign = match trial { unknown { "\u{25B7}" } runs { "\u{2026}" } passed { "\u{2713}" } failed { "\u{2717}" } }
+      let class = match trial { unknown, runs { Class.run } passed { .passed } failed { .failed } }
+      ui.press_button(class, sign, .try_block(k), Parts.Press(label = label.shortened(), tip = label.shortened()))
+      ui.place_on(.at, Parts.Cells(line = sat(i32(row)), columns = of.marks, lines = 1))
+    }
+    var last = nowhere
+    for k in 0..model.desk.foldable_count {
+      let it = model.desk.foldable[k]
+      let line = sat(it.first - 1)
+      let row = model.desk.documents[n].folds.row_of(line)
+      // Several ranges can begin in one line, and a folded line has its button below.
+      if line == last or row < of.from or row >= of.end { continue }
+      if model.desk.documents[n].folds.line_of(row) != line { continue }
+      if model.desk.documents[n].folds.at_line(line, true) != none { continue }
+      last = line
+      fold_button(&ui, of, line, row, false)
+    }
+    for k in 0..model.desk.documents[n].folds.count {
+      let line = sat(model.desk.documents[n].folds.all[k].first - 1)
+      let row = model.desk.documents[n].folds.row_of(line)
+      if row < of.from or row >= of.end { continue }
+      fold_button(&ui, of, line, row, true)
+    }
+  })
+  ui.place_on(.large, Parts.Cells(columns = of.gutter, lines = of.rows))
+}
+
+positional fn fold_button(ui: &Parts.Ui(Class, Event, nodes, bytes), of: Sheet, line: u32, row: u32, is_folded: bool) {
+  let label = stack(Texts.Writer(to = stack([u8; 64])))
+  label.write(if is_folded then "Unfold line " else "Fold line ")
+  label.write_number(u64(line) + 1)
+  let sign = if is_folded then "\u{25B8}" else "\u{25BE}"
+  ui.press_button(.fold, sign, .fold_at(line), Parts.Press(label = label.shortened()))
+  let column = of.marks + of.numbers
+  ui.place_on(.at, Parts.Cells(column = sat(i32(column)), line = sat(i32(row)), columns = 3, lines = 1))
+}
+
+// Puts a box beside a cell: under it, or above it if there is more room, and never over the right edge of what is in
+// sight.
+positional fn beside(
+  ui: &Parts.Ui(Class, Event, nodes, bytes),
+  model: Model,
+  of: Sheet,
+  cell: Parts.Cells,
+  columns: u32,
+  lines: u32,
+  prefers_above: bool,
+  inside: fn(),
+) {
+  ui.group(none, inside)
+  let above = i64(cell.line) - model.top
+  let below = i64(model.top) + model.lines - cell.line - 1
+  let is_above = if prefers_above then above >= lines or above > below else below < lines and above > below
+  let wide = min(columns, max(model.columns, 12) - 2)
+  let edge = i64(model.left) + model.columns - wide - 1
+  let column = max(min(i64(cell.column), edge), i64(model.left) + 1)
+  ui.place_on(if is_above then .above else .at, Parts.Cells(
+    column = sat(i32(column)),
+    line = sat(i32(if is_above then i64(cell.line) else cell.line + 1)),
+    columns = wide,
+  ))
+}
+
+positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet, here: Parts.Cells) {
+  if model.aids.is_offering { show_offers(&ui, model, of) }
+  if model.aids.has_signature {
+    beside(&ui, model, of, here, 60, 4, true, () {
+      ui.group(.card, () {
+        let all = model.aids.signature.shown()
+        let part = model.aids.parameter
+        let end = sat(part.from + part.bytes)
+        ui.passage(.card_code, () {
+          let front = all[0..part.from] else all
+          let rest = all[end..] else ""
+          if front != "" { ui.words(front) }
+          if part.bytes > 0 { ui.strong(all[part.from..end] else "") }
+          if rest != "" { ui.words(rest) }
+        })
+        if model.aids.signature_says.count > 0 { show_says(&ui, model.aids.signature_says.shown()) }
+      })
+      ui.leave_focus()
+    })
+  } else if model.aids.has_card and not model.aids.is_offering {
+    beside(&ui, model, of, cell_of(model, of, model.aids.card_span.from), 72, 8, true, () {
+      ui.group(.card, () { show_says(&ui, model.aids.card.shown()) })
+      ui.on(.point, .card_rested)
+    })
+  }
+}
+
+positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  beside(&ui, model, of, cell_of(model, of, model.aids.offer_from), 56, 12, false, () {
+    ui.group(.popup, () {
+      ui.offers(.offers, "What fits here", () {
+        for k in 0..model.aids.offers.shown_count {
+          let row = model.aids.offers.shown_row(k) else { break }
+          ui.offer(.offer, model.aids.offers.shown[k] % EditorAids.most_offers + 1, .offer(k), k == model.aids.offers.chosen, () {
+            ui.text(.card_code, model.aids.offers.text(row.label))
+            ui.text(.offer_detail, model.aids.offers.text(row.detail))
+          })
+        }
+      })
+      if model.aids.offer_says.count > 0 {
+        ui.group(.says, () { show_says(&ui, model.aids.offer_says.shown()) })
+      }
+    })
+    ui.leave_focus()
+  })
+}
+
+// Shows what the server says in Markdown: code between fences, and words with code in them.
+positional fn show_says(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
+  var rest = text
+  var is_code = false
+  while rest != "" bound 4096 {
+    let end = Texts.find(text = rest, part = "```") else u32(min(length(rest), greatest(u32)))
+    let piece = Texts.trimmed(rest[0..end] else "")
+    rest = rest[u64(end) + 3..] else ""
+    if is_code {
+      // The first line names the language.
+      let line = Texts.end_of_part(piece, '\n')
+      let code = piece[line..] else ""
+      ui.paragraph(.card_code, Texts.trimmed(if code == "" then piece else code))
+    } else if piece != "" { show_words(&ui, piece) }
+    is_code = not is_code
+  }
+}
+positional fn show_words(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
+  ui.passage(.card_text, () {
+    var rest = text
+    var is_code = false
+    while rest != "" bound 4096 {
+      let end = Texts.end_of_part(rest, '`')
+      let piece = rest[0..end]
+      rest = rest[end + 1..] else ""
+      if piece != "" { if is_code { ui.code(piece) } else { ui.words(piece) } }
+      is_code = not is_code
+    }
+  })
+}
+
+positional fn show_finder(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  ui.controls(.bar, "Find", () {
+    ui.field(.input, .seek, Parts.Field(value = model.finder.query.shown(), hint = "Find", label = "Find"))
+    ui.focus_by(model.finder.focuses)
+    ui.on_key(.enter, .seek_next)
+    ui.on_key(.down, .seek_next)
+    ui.on_key(.up, .seek_last)
+    ui.on_chord(Parts.Chord(key = .enter, held = .shift), .seek_last)
+    let w = stack(Texts.Writer(to = stack([u8; 64])))
+    if model.finder.query.count > 0 {
+      if model.finder.count == 0 { w.write("Nothing") } else {
+        w.write_number(u64(model.finder.now) + 1)
+        w.write(" of ")
+        w.write_number(model.finder.count)
+        if model.finder.is_more { w.write("+") }
+      }
+    }
+    ui.status(.note, w.shortened())
+    ui.press_button(.button, "Aa", .seek_exact, Parts.Press(is_chosen = model.finder.is_exact, label = "Match case", tip = "Match case"))
+    ui.press_button(.button, "|ab|", .seek_word, Parts.Press(is_chosen = model.finder.is_word, label = "Whole words", tip = "Whole words"))
+    ui.press_button(.button, "\u{2191}", .seek_last, Parts.Press(label = "The match before", tip = "The match before"))
+    ui.press_button(.button, "\u{2193}", .seek_next, Parts.Press(label = "The next match", tip = "The next match"))
+    if model.finder.replaces {
+      ui.field(.input, .seek_with, Parts.Field(value = model.finder.with.shown(), hint = "Replace with", label = "Replace with"))
+      ui.on_key(.enter, .change_one)
+      ui.button(.button, "Replace", .change_one)
+      ui.button(.button, "All", .change_all)
+    }
+    ui.press_button(.button, "\u{00D7}", .seek_close, Parts.Press(label = "Close", tip = "Close"))
+  })
+  ui.on_key(.escape, .seek_close)
+}
+
+positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  ui.group(.foot, () {
+    let n = model.desk.now
+    let w = stack(Texts.Writer(to = stack([u8; 96])))
+    if n < EditorDesks.most_documents {
+      let was = model.desk.documents[n].text.selection
+      let line = model.desk.documents[n].text.line_at(was.caret)
+      let front = model.desk.documents[n].text.shown()[model.desk.documents[n].text.line(line).from..was.caret] else ""
+      w.write("Line ")
+      w.write_number(u64(line) + 1)
+      w.write(", column ")
+      w.write_number(sat(Utf16.units_of(front) + 1))
+      ui.press_button(.button, w.shortened(), .act(.line), Parts.Press(tip = "Go to a line"))
+    }
+    var wrong: u32 = 0
+    var others: u32 = 0
+    for k in 0..model.desk.problem_count {
+      if model.desk.problems[k].grade == .wrong { wrong += 1 } else { others += 1 }
+    }
+    w.clear()
+    if wrong > 0 { w.write_number(wrong) w.write(if wrong == 1 then " error" else " errors") }
+    if wrong > 0 and others > 0 { w.write(", ") }
+    if others > 0 { w.write_number(others) w.write(if others == 1 then " note" else " notes") }
+    if wrong > 0 or others > 0 {
+      let class: Class = if wrong > 0 then .wrong_button else .button
+      ui.press_button(class, w.shortened(), .act(.problems), Parts.Press(tip = "Show all problems"))
+    }
+    ui.status(.news, model.aids.note.shown())
+    match model.desk.server {
+      none { }
+      starts { ui.status(.note, "The language server starts") }
+      ready { ui.status(.note, if model.aids.work.count > 0 then model.aids.work.shown() else "Ready") }
+      ended { ui.button(.wrong_button, "Start the language server", .act(.restart)) }
+    }
+  })
+}
+
+const pick_titles: [[u8]; EditorAids.Pick] = [
+  none = "",
+  commands = "All commands",
+  symbols = "Names in this file",
+  places = "Where the name is used",
+  all_symbols = "Names in all files",
+  fixes = "Fixes",
+  problems = "Problems",
+  files = "Files",
+]
+
+positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  let title = pick_titles[model.aids.pick]
+  ui.dialog(.dialog, title, .close, () {
+    ui.group(.form, () {
+      ui.text(.title, title)
+      ui.field(.input, .query, Parts.Field(value = model.aids.query.shown(), hint = "Type to choose", label = title, is_first = true))
+      ui.on_key(.up, .pick_up)
+      ui.on_key(.down, .pick_down)
+      ui.on_key(.enter, .pick_take)
+      if model.aids.rows.shown_count == 0 { ui.paragraph(.note, "Nothing matches") } else {
+        ui.offers(.rows, title, () {
+          for k in 0..model.aids.rows.shown_count {
+            let row = model.aids.rows.shown_row(k) else { break }
+            ui.offer(.offer, model.aids.rows.shown[k] % EditorAids.most_rows + 1, .pick(k), k == model.aids.rows.chosen, () {
+              ui.text(none, model.aids.rows.text(row.label))
+              ui.text(.offer_detail, model.aids.rows.text(row.detail))
+            })
+          }
+        })
+        ui.leave_focus()
+      }
+      if model.aids.rows.matches > model.aids.rows.shown_count or model.aids.rows.is_short {
+        ui.paragraph(.note, "There are more. Type to find them")
+      }
+      if model.aids.pick == .commands { ui.paragraph(.note, "On a Mac, use the \u{2318} key for Ctrl.") }
+    })
+  })
+}
+
+positional fn show_question(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  let is_line = model.aids.question == .line
+  let title = if is_line then "Go to a line" else "Rename everywhere"
+  ui.dialog(.dialog, title, .close, () {
+    ui.form(.form, "", .send, () {
+      ui.text(.title, title)
+      ui.field(.input, .answer, Parts.Field(
+        value = model.aids.answer.shown(),
+        label = if is_line then "The number of the line" else "The new name",
+        is_first = true,
+      ))
+      ui.send(.button, if is_line then "Go" else "Rename")
+    })
+  })
 }

@@ -37,12 +37,12 @@ export positional fn typed(desk: &EditorDesks.Desk, value: [u8], is_composing: b
   let text = &one.text
   let was = text.selected()
   let end = sat(was.from + was.bytes)
-  let by = EditorTexts.change_to(was = desk.visible(), now = value, end = one.folds.shown_at(&text, end))
+  let by = EditorTexts.change_to(was = desk.visible(), now = value, end = one.folds.shown_at(text, end))
   if by.start == by.end and by.start == by.now_end { return Typed() }
   // What is typed at the end of a folded line stays in that line, and a line break that is removed there is the one
   // behind the hidden lines, which opens the fold.
-  let from = one.folds.text_at(&text, by.start, by.start == by.end)
-  let past = max(one.folds.text_at(&text, by.end, true), from)
+  let from = one.folds.text_at(text, by.start, by.start == by.end)
+  let past = max(one.folds.text_at(text, by.end, true), from)
   let with = value[by.start..by.now_end] else ""
   let c = if length(with) == 1 then with[0] else 0
   let gone = if with == "" and past == from + 1 then byte(&text, from) else 0
@@ -93,7 +93,7 @@ positional fn takes_closer(text: &EditorTexts.Text, caret: u32, c: u8) -> bool {
   let line = text.line_at(caret)
   let own = text.line(line)
   let tints = stack([EditorTints.Tint; EditorTints.most])
-  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(&text, line), &tints)
+  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(text, line), &tints)
   let at = sat(sat(caret - own.from) - 1)
   let now = tints[at] else .plain
   if now == .comment { return false }
@@ -101,7 +101,7 @@ positional fn takes_closer(text: &EditorTexts.Text, caret: u32, c: u8) -> bool {
   if c == '`' { return false }
   if not is_quote(c) { return now != .text and now != .escape }
   // A quote opens a text only where none goes on, and not behind a word.
-  let before = if at == 0 then ' ' else byte(&text, sat(caret - 2))
+  let before = if at == 0 then ' ' else byte(&text, caret - 2)
   let was = if at == 0 then EditorTints.Tint.plain else (tints[at - 1] else .plain)
   return was != .text and was != .escape and not Texts.is_name_byte(c = before)
 }
@@ -118,13 +118,13 @@ positional fn blanks_of(text: &EditorTexts.Text, line: u32, to: &[u8; 64]) -> [u
 positional fn opens(text: &EditorTexts.Text, line: u32) -> bool {
   let all = text.line_text(line)
   let tints = stack([EditorTints.Tint; EditorTints.most])
-  let _ = EditorTints.tint(all, EditorTints.starts_in_text(&text, line), &tints)
+  let _ = EditorTints.tint(all, EditorTints.starts_in_text(text, line), &tints)
   var deep: i32 = 0
   for k in 0..min(length(all), EditorTints.most) {
     if tints[k] == .text or tints[k] == .comment or tints[k] == .doc or tints[k] == .link { continue }
     let c = all[k]
-    if c == '{' or c == '(' or c == '[' { deep = sat(deep + 1) }
-    if (c == '}' or c == ')' or c == ']') and deep > 0 { deep = sat(deep - 1) }
+    if c == '{' or c == '(' or c == '[' { deep = deep + 1 }
+    if (c == '}' or c == ')' or c == ']') and deep > 0 { deep = deep - 1 }
   }
   return deep > 0
 }
@@ -133,7 +133,7 @@ positional fn opens(text: &EditorTexts.Text, line: u32) -> bool {
 positional fn indent_line(desk: &EditorDesks.Desk, n: u32 in 0..EditorDesks.most_documents, caret: u32) -> bool {
   let text = &desk.documents[n].text
   let line = text.line_at(caret)
-  if line == 0 or EditorTints.starts_in_text(&text, line) { return false }
+  if line == 0 or EditorTints.starts_in_text(text, line) { return false }
   let front = blanks_of(&text, line - 1, stack([u8; 64]))
   let before = Texts.trimmed(text.line_text(line - 1))
   let rest = Texts.trimmed(text.line_text(line))
@@ -166,7 +166,7 @@ positional fn align(desk: &EditorDesks.Desk, n: u32 in 0..EditorDesks.most_docum
   let own = text.line(text.line_at(at))
   let front = text.shown()[own.from..at] else ""
   if Texts.trimmed(front) != "" { return false }
-  let partner = EditorTints.partner(&text, at) else { return false }
+  let partner = EditorTints.partner(text, at) else { return false }
   let blanks = blanks_of(&text, text.line_at(partner), stack([u8; 64]))
   if front == blanks { return false }
   desk.put(n, own.from, at, blanks, .other)
@@ -240,7 +240,7 @@ export positional fn comment(desk: &EditorDesks.Desk) {
     if rest == "" { continue }
     is_any = true
     let front = first_position(for c in all where not Texts.is_blank(c = c)) else 0
-    column = min(column, sat(u32(front)))
+    column = min(column, u32(front))
     if not Texts.starts_with(text = rest, front = "//") { is_all = false }
   }
   if not is_any { column = 0 is_all = false }
@@ -261,7 +261,7 @@ export positional fn move_lines(desk: &EditorDesks.Desk, is_up: bool) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
-  if (is_up and lines.first == 0) or (not is_up and lines.last + 1 >= text.lines) { return }
+  if (is_up and lines.first == 0) or (not is_up and lines.last + 1 >= text.line_count()) { return }
   // The line beside them goes to their other side.
   let other = text.line(if is_up then sat(lines.first - 1) else sat(lines.last + 1))
   let w = stack(Texts.Writer(to = desk.scratch))
@@ -301,7 +301,7 @@ export positional fn copy_lines(desk: &EditorDesks.Desk, is_up: bool) {
   let was = text.selection
   text.begin()
   if not desk.put(desk.now, from, from, with, .other) { return }
-  let by: u32 = if is_up then 0 else sat(u32(length(with)))
+  let by: u32 = if is_up then 0 else u32(length(with))
   text.select(sat(was.anchor + by), sat(was.caret + by))
   text.note_selection()
 }
@@ -316,7 +316,7 @@ export positional fn delete_lines(desk: &EditorDesks.Desk) {
   let end = sat(last.from + last.bytes)
   text.begin()
   // The last line goes with the line break in front of it.
-  if end < text.count { desk.put(desk.now, from, sat(end + 1), "", .other) } else {
+  if end < text.count { desk.put(desk.now, from, end + 1, "", .other) } else {
     desk.put(desk.now, sat(from - 1), end, "", .other)
   }
 }
@@ -361,38 +361,38 @@ export positional fn select_lines(desk: &EditorDesks.Desk) {
   let text = &one.text
   let span = text.selected()
   let from = text.line(text.line_at(span.from)).from
-  let end = text.line(sat(text.line_at(sat(span.from + span.bytes)) + 1))
+  let end = text.line(text.line_at(sat(span.from + span.bytes)) + 1)
   text.select(from, if end.bytes == 0 and end.from == text.count then text.count else end.from)
 }
 
 /// Moves the caret to the partner of the bracket beside it. Returns `false` if there is none.
 export positional fn to_partner(desk: &EditorDesks.Desk) -> bool {
   let one = &text_of(&desk)[0] else { return false }
-  let pair = pair_at(&desk) else { return false }
+  let pair = pair_at(desk) else { return false }
   let to = pair.y
   one.text.select(to, to)
   return true
 }
 
 /// Returns the places of the bracket beside the caret and of its partner, or `none`.
-export positional fn pair_at(desk: &EditorDesks.Desk) -> u32x2? {
-  let one = &text_of(&desk)[0] else { return none }
-  if one.text.selected().bytes > 0 { return none }
-  let caret = one.text.selection.caret
-  if let other = EditorTints.partner(&one.text, caret) { return (caret, other) }
+export positional fn pair_at(desk: EditorDesks.Desk) -> u32x2? {
+  let n = desk.now
+  if n >= EditorDesks.most_documents or desk.documents[n].text.selected().bytes > 0 { return none }
+  let caret = desk.documents[n].text.selection.caret
+  if let other = EditorTints.partner(desk.documents[n].text, caret) { return (caret, other) }
   if caret == 0 { return none }
-  if let other = EditorTints.partner(&one.text, caret - 1) { return (caret - 1, other) }
+  if let other = EditorTints.partner(desk.documents[n].text, caret - 1) { return (caret - 1, other) }
   return none
 }
 
 /// Returns the word around a place, which can be empty.
-export positional fn word_at(text: &EditorTexts.Text, at: u32) -> Parts.Span {
+export positional fn word_at(text: EditorTexts.Text, at: u32) -> Parts.Span {
   let all = text.shown()
   var from = min(at, text.count)
-  while from > 0 and Texts.is_name_byte(c = all[sat(from - 1)] else 0) bound EditorTexts.most_bytes { from -= 1 }
+  while from > 0 and Texts.is_name_byte(c = all[from - 1] else 0) bound EditorTexts.most_bytes { from -= 1 }
   var end = min(at, text.count)
-  while Texts.is_name_byte(c = all[end] else 0) bound EditorTexts.most_bytes { end = sat(end + 1) }
-  return Parts.Span(from = from, bytes = sat(end - from))
+  while Texts.is_name_byte(c = all[end] else 0) bound EditorTexts.most_bytes { end = end + 1 }
+  return Parts.Span(from = from, bytes = end - from)
 }
 
 // ---- Examples

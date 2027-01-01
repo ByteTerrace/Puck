@@ -51,7 +51,8 @@ export struct History {
 
 export struct Text {
   count: u32 in 0..=most_bytes = 0
-  lines: u32 in 1..=most_lines = 1
+  /// One less than its lines, so that an empty text is all zeros.
+  breaks: u32 in 0..most_lines = 0
   selection: Parts.Selection
   /// Increases with each edit.
   version: u32 = 1
@@ -62,7 +63,7 @@ export struct Text {
 }
 
 /// Returns the bytes of the text.
-export positional fn shown(of: &Text) -> [u8] { return of.bytes[0..of.count] }
+export positional fn shown(of: Text) -> [u8] { return of.bytes[0..of.count] }
 
 /// Replaces the whole text and forgets its history. Line breaks of Windows and of old Macs become `\n`, as in the text
 /// field of a browser. Returns `false` and leaves an empty text if [text] has too many bytes or lines.
@@ -73,7 +74,7 @@ export positional fn set(of: &Text, text: [u8]) -> bool {
   of.history.used = 0
   of.version = wrap(of.version + 1)
   of.count = 0
-  of.lines = 1
+  of.breaks = 0
   if length(text) > most_bytes { return false }
   var n: u32 in 0..=most_bytes = 0
   var lines: u32 in 1..=most_lines = 1
@@ -92,37 +93,40 @@ export positional fn set(of: &Text, text: [u8]) -> bool {
     }
   }
   of.count = n
-  of.lines = lines
+  of.breaks = lines - 1
   return true
 }
 
+/// Returns how many lines the text has, which is never 0.
+export positional fn line_count(of: Text) -> u32 in 1..=most_lines { return of.breaks + 1 }
+
 /// Returns the number of the line with the byte [at], counted from 0.
-export positional fn line_at(of: &Text, at: u32) -> u32 in 0..most_lines {
-  let starts: [u32] = of.starts[0..of.lines]
+export positional fn line_at(of: Text, at: u32) -> u32 in 0..most_lines {
+  let starts: [u32] = of.starts[0..of.line_count()]
   let past = Views.partition_point(items = starts, before = (it) { it <= at })
   return clamp(past - 1)
 }
 
 /// Returns the range of a line without its line break, or an empty range at the end for a line that the text lacks.
-export positional fn line(of: &Text, nth: u32) -> Parts.Span {
-  if nth >= of.lines { return Parts.Span(from = of.count) }
+export positional fn line(of: Text, nth: u32) -> Parts.Span {
+  if nth >= of.line_count() { return Parts.Span(from = of.count) }
   let from = of.starts[nth]
-  let end = if nth + 1 < of.lines then sat(of.starts[nth + 1] - 1) else of.count
+  let end = if nth + 1 < of.line_count() then sat(of.starts[nth + 1] - 1) else of.count
   return Parts.Span(from = from, bytes = sat(end - from))
 }
 
 /// Returns the bytes of a [span] of the text.
-export positional fn bytes_of(of: &Text, span: Parts.Span) -> [u8] {
+export positional fn bytes_of(of: Text, span: Parts.Span) -> [u8] {
   return of.shown()[span.from..sat(span.from + span.bytes)] else ""
 }
 
 /// Returns the bytes of a line without its line break.
-export positional fn line_text(of: &Text, nth: u32) -> [u8] { return of.bytes_of(of.line(nth)) }
+export positional fn line_text(of: Text, nth: u32) -> [u8] { return of.bytes_of(of.line(nth)) }
 
 /// Returns the selected range, in the order of the text.
-export positional fn selected(of: &Text) -> Parts.Span {
+export positional fn selected(of: Text) -> Parts.Span {
   let from = min(of.selection.anchor, of.selection.caret)
-  return Parts.Span(from = from, bytes = sat(max(of.selection.anchor, of.selection.caret) - from))
+  return Parts.Span(from = from, bytes = max(of.selection.anchor, of.selection.caret) - from)
 }
 
 /// Selects the bytes from [anchor] to [caret], limited to the text and to whole characters.
@@ -131,7 +135,7 @@ export positional fn select(of: &Text, anchor: u32, caret: u32) {
 }
 
 /// Returns the last place up to [at] that is not inside a character.
-export positional fn whole_before(of: &Text, at: u32) -> u32 {
+export positional fn whole_before(of: Text, at: u32) -> u32 {
   var to = min(at, of.count)
   // A text that is no UTF-8 can have more of these in a row, and then any of them will do.
   for _ in 1..Utf8.longest {
@@ -145,7 +149,7 @@ export positional fn whole_before(of: &Text, at: u32) -> u32 {
 /// start, and one at their end stays at the end.
 export positional fn moved(by: Change, at: u32) -> u32 {
   if at <= by.start and not (at == by.start and by.end == by.start) { return at }
-  return if at >= by.end then sat(sat(at - by.end) + by.now_end) else by.start
+  return if at >= by.end then sat((at - by.end) + by.now_end) else by.start
 }
 
 /// Begins a new group of edits, which one [undo] takes back.
@@ -163,7 +167,7 @@ export fn edit(of: &Text, start: u32, end: u32, with: [u8], by: By) -> Change? {
   if start > end or end > of.count { return none }
   let now_end = u32(start + length(with)) else { return none }
   let change = Change(start = start, end = end, now_end = now_end)
-  if sat(of.count - (end - start)) + length(with) > most_bytes { return none }
+  if (of.count - (end - start)) + length(with) > most_bytes { return none }
   let was = of.selection
   let is_kept = of.keep(change, with, by)
   if not of.replace(change, with) {
@@ -200,7 +204,7 @@ positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
   let first = of.line_at(change.start)
   let gone = sat(of.line_at(change.end) - first)
   let come = u32(count(for c in with where c == '\n'))
-  let lines = sat(of.lines - gone) + u64(come)
+  let lines = sat(of.line_count() - gone) + u64(come)
   if lines > most_lines or lines < 1 { return false }
   let count = sat(of.count - sat(change.end - change.start)) + length(with)
   if count > most_bytes { return false }
@@ -212,7 +216,7 @@ positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
   ) else { return false }
   Views.copy(to = &of.bytes[change.start..change.now_end], from = with) else { return false }
   let behind = first + 1 + gone
-  Views.copy_within(items = of.starts, to = first + 1 + come, from = behind, count = sat(of.lines - behind)) else {
+  Views.copy_within(items = of.starts, to = first + 1 + come, from = behind, count = sat(of.line_count() - behind)) else {
     return false
   }
   let past = min(first + 1 + come, most_lines)
@@ -221,11 +225,11 @@ positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
   var nth = first + 1
   for k in 0..u32(min(length(with), most_bytes)) {
     if with[k] != '\n' { continue }
-    if nth < most_lines { of.starts[nth] = sat(change.start + k + 1) }
-    sat(nth += 1)
+    if nth < most_lines { of.starts[nth] = change.start + k + 1 }
+    nth += 1
   }
   of.count = clamp(count)
-  of.lines = end
+  of.breaks = end - 1
   of.version = wrap(of.version + 1)
   return true
 }
@@ -352,9 +356,9 @@ export fn change_to(was: [u8], now: [u8], end: u32) -> Change {
     back += 1
   }
   return Change(
-    start = sat(u32(front)),
-    end = sat(u32(sat(length(was) - back))),
-    now_end = sat(u32(sat(length(now) - back))),
+    start = u32(front),
+    end = u32(length(was) - back),
+    now_end = u32(length(now) - back),
   )
 }
 
@@ -378,18 +382,18 @@ positional fn is_sound(of: &Text) -> bool {
   for i in 0..of.count {
     if of.bytes[i] != '\n' { continue }
     nth += 1
-    if nth >= of.lines or of.starts[nth % most_lines] != i + 1 { return false }
+    if nth >= of.line_count() or of.starts[nth % most_lines] != i + 1 { return false }
   }
-  return nth + 1 == of.lines
+  return nth + 1 == of.line_count()
 }
 
 example {
   let text = stack(Text)
-  text.set("one\r\ntwo\rthree") and text.shown() == "one\ntwo\nthree" and text.lines == 3 and is_sound(&text)
+  text.set("one\r\ntwo\rthree") and text.shown() == "one\ntwo\nthree" and text.line_count() == 3 and is_sound(&text)
   text.line_text(1) == "two" and text.line_at(4) == 1 and text.line_at(3) == 0 and text.line_at(99) == 2
   text.begin()
   text.edit(start = 4, end = 7, with = "2\n2", by = .other) == Change(start = 4, end = 7, now_end = 7)
-  text.shown() == "one\n2\n2\nthree" and text.lines == 4 and is_sound(&text) and text.selection.caret == 7
+  text.shown() == "one\n2\n2\nthree" and text.line_count() == 4 and is_sound(&text) and text.selection.caret == 7
   text.undo((_, _) { }) and text.shown() == "one\ntwo\nthree" and is_sound(&text) and text.selection.caret == 0
   text.redo((_, _) { }) and text.shown() == "one\n2\n2\nthree" and text.selection.caret == 7
   not text.redo((_, _) { })

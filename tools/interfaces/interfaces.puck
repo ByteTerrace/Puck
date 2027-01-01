@@ -65,6 +65,7 @@ struct Work {
   has_heard: bool
   has_effects: bool
   images: Lists.List([u8])
+  others: Lists.List([u8])
   has_pictures: bool
   begins: bool
 }
@@ -90,6 +91,13 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
         kind = .text,
         multiple = true,
         says = "Include a later image. May repeat.",
+      ),
+      CommandLines.Option(
+        name = "--with",
+        value = "<path>",
+        kind = .text,
+        multiple = true,
+        says = "Include a file or a folder with modules that the interface imports. May repeat.",
       ),
       CommandLines.Option(
         name = "--tag",
@@ -125,6 +133,8 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
       w.source = it.value
     } else if it.name == "--image" {
       w.p.room.push(&w.images, it.value)
+    } else if it.name == "--with" {
+      w.p.room.push(&w.others, it.value)
     } else if it.name == "--out" {
       w.out = it.value
     } else if it.name == "--letters" {
@@ -155,6 +165,8 @@ example {
   read_command(&w, ["--help"], &text) == .help and text.written() != none
   read_command(&w, ["ui.puck", "--letters", "a.ttf", "--image", "a.png", "--image", "b.png"], &text) == .read
   w.images.count == 2 and (w.images.used()[1] else "") == "b.png"
+  read_command(&w, ["ui.puck", "--with", "a.puck", "--with", "more"], &text) == .read
+  w.others.count == 2 and (w.others.used()[1] else "") == "more"
   read_command(&w, ["ui.puck", "--image", "a.png"], &text) == .refused
   read_command(&w, ["ui.puck", "--bold-letters"], &text) == .refused
   read_command(&w, ["ui.puck", "--lettters", "a.ttf"], &text) == .refused
@@ -596,6 +608,7 @@ positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
   }
   if has(module, "_page.puck") or is_live or has(module, "_picture.puck") or has(module, "_canvas.puck") {
     room.push(&words, w.source)
+    for one in w.others.used() { room.push(&words, one) }
   }
   let platform: [u8] = if is_web then "web" else if Environment.is_windows() then "windows" else "linux"
   for one in stack(["--platform", platform, "--out-file", to]) { room.push(&words, one) }
@@ -837,9 +850,9 @@ positional fn heard_lines(w: &Work) -> [u8] {
     room.push_all(&to, room.joined([w.module_name, ".hear_", name, "(model = &live.model"]))
     var nth: u64 = 1
     members_of(takes, (member, type) {
-      if is_wants(type) { room.push_all(&to, room.joined([", ", member, " = &do"])) return }
-      room.push_all(&to, room.joined([", ", member, " = ", read_of(&room, type, nth)]))
-      sat(nth += 1)
+      let is_own = is_wants(type)
+      room.push_all(&to, room.joined([", ", member, " = ", if is_own then "&do" else read_of(&room, type, nth)]))
+      if not is_own { sat(nth += 1) }
     })
     room.push_all(&to, ")\n    }")
   })
