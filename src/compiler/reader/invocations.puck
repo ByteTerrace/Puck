@@ -175,7 +175,7 @@ positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {
 positional fn there(c: &Writing.Writer, callee: u32) -> Route {
   let base = c.s.first(callee)
   let at = c.s.module_named(c.s.name(base, 0))
-  if at == nowhere or Naming.interface_of(&c.s, c.s.word(base, 0)) != "" {
+  if at == nowhere {
     Naming.no_module(&c, base, c.s.word(base, 0))
     return Route()
   }

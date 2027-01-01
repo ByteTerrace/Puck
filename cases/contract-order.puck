@@ -1,0 +1,20 @@
+// puckc compose --out out/own
+module Door implements Way
+export fn helper() -> bool { return false }
+export fn closes() -> bool { return true }
+export fn opens(key: u32) -> bool { return key == 3 }
+interface Way {
+  fn opens(key: u32) -> bool pure
+  fn closes() -> bool pure
+}
+
+module Hall
+state { closed: bool = false }
+tick { closed = Way.closes() and Way.opens(key = 3) }
+
+world Gates {
+  rate 60
+  Door()
+  Hall()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

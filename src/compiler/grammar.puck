@@ -2954,13 +2954,19 @@ positional fn interface_block(p: &Parser) {
   while p.goes_on() and not p.starts_top() bound Views.most {
     let one = p.mark()
     p.resume(2)
-    if p.word == "fn" or p.word == "positional" {
+    if p.accept_word("import") {
+      p.name("the imported module", "Other")
+      p.close(one, .Import)
+    } else if Texts.has_word("struct enum flags const", p.word)
+        or (p.word == "positional" and p.text(wrap(p.at + 1)) == "struct") {
+      p.exportable()
+    } else if p.word == "fn" or p.word == "positional" {
       p.head("the function", "f")
       p.leaves()
       if p.word == "node" or p.word == "pure" { p.take() }
       p.close(one, .InterfaceFunction)
     } else {
-      p.stray_for("a function declaration (`fn name(...) -> type`)")
+      p.stray_for("a contract declaration")
       p.close(one, .Error)
     }
   }

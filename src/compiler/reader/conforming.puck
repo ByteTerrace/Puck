@@ -79,30 +79,23 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
   let there = interface_at(&s)
   if there == nowhere { return }
   let m = &s.home_of(there)[0] else { return }
-  let own = stack(Lists.List(u32))
-  let rows = stack(Lists.List(u32))
-  shown(&s, &own, &rows)
-  let asked = stack(Lists.List(u32))
-  let wants = stack(Lists.List(u32))
-  for k in 0..m.functions.count {
-    s.work.push(&asked, (m.functions.get(k) else Modules.Function()).name)
-    s.work.push(&wants, k)
-  }
-  if not are_named(&s, node, own.used(), asked.used()) { return }
-  // The functions stand in front of all else that is shown, so whatever has no row is something else by that name.
-  if rows.count < asked.count {
-    s.tell_at(
-      .N014,
-      header(&s, node, 1),
-      "Module `{a}` exports `{b}` as something other than a function, but the interface declares a function",
-      s.text(own_name(&s)),
-      s.text(own.get(rows.count) else 0),
-    )
-    return
-  }
-  for k in 0..rows.count {
-    let f = s.m.functions.get(rows.get(k) else nowhere) else { break }
-    let want = m.functions.get(wants.get(k) else nowhere) else { break }
+  // Imports used to declare types and constants are not slots. Keep a single projection for all image writers.
+  for want in m.functions.used() {
+    if want.role != .asked or want.marks & .imported != .none { continue }
+    let own = s.declared(want.name)
+    let f = s.m.functions.get(own.at) else Modules.Function()
+    if own.means != .function or not own.is_exported or f.role != .plain or f.opens != 0 or f.first != nowhere {
+      s.book.c = s.text(want.name)
+      s.tell_at(
+        .N014,
+        header(&s, node, 1),
+        "Module `{a}` does not match interface `{b}`: missing `{c}`",
+        s.text(own_name(&s)),
+        s.text(s.m.implements),
+      )
+      return
+    }
+    s.kept.push(&s.m.slots, own.at)
     if not is_alike(&s, f, &m, want) {
       let say = "Function `{a}` has signature `{b}`, but interface `{c}` declares `{d}`"
       s.book.c = s.text(s.m.implements)
@@ -120,78 +113,6 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
 }
 
 positional fn own_name(s: &Subjects.Subject) -> u32 { return (s.others[s.here] else Modules.Shown(name = 0)).own }
-
-// Puts the names of all that the module shows into [names], and of its functions which ones these are into [rows]. They
-// stand in the order of the source, functions first.
-positional fn shown(s: &Subjects.Subject, names: &Lists.List(u32), rows: &Lists.List(u32)) {
-  for k in 0..s.m.functions.count {
-    let f = s.m.functions.get(k) else { break }
-    if f.marks & .exported == .none or f.marks & .imported != .none or f.whole != nowhere or f.opens != 0 { continue }
-    if f.role != .plain or f.first != nowhere { continue }
-    s.work.push(&names, f.name)
-    s.work.push(&rows, k)
-  }
-  for one in s.m.scripts.used() {
-    let f = s.m.functions.get(one.function) else { continue }
-    if f.marks & .exported != .none { s.work.push(&names, one.name) }
-  }
-  for f in s.m.functions.used() {
-    let is_open = f.opens != 0 or f.first != nowhere
-    if is_open
-        and f.role == .plain
-        and f.whole == nowhere
-        and f.marks & .exported != .none
-        and f.marks & .imported == .none {
-      s.work.push(&names, f.name)
-    }
-  }
-  for one in s.m.declared.used() { if one.is_exported { s.work.push(&names, one.name) } }
-  for one in s.m.constants.used() { if one.is_exported and one.there == nowhere { s.work.push(&names, one.name) } }
-}
-
-// Whether the module shows the functions [asked] in their order and nothing else, by the names [own]. Tells what is
-// otherwise.
-positional fn are_named(s: &Subjects.Subject, node: u32, own: [u32], asked: [u32]) -> bool {
-  let words = stack(Lists.List(u8))
-  let is_short = put_others(&s, &words, "missing ", asked, own)
-  let is_long = put_others(&s, &words, if is_short then "; unexpected " else "unexpected ", own, asked)
-  if is_short or is_long {
-    s.book.c = words.used()
-    s.tell_at(
-      .N014,
-      header(&s, node, 1),
-      "Module `{a}` does not match interface `{b}`: {c}",
-      s.text(own_name(&s)),
-      s.text(s.m.implements),
-    )
-    return false
-  }
-  if own == asked { return true }
-  put_names(&s, &words, " exports ", own)
-  s.kept.push_all(&words, s.kept.joined([", but interface `", s.text(s.m.implements)]))
-  put_names(&s, &words, "` declares ", asked)
-  s.kept.push_all(&words, " in that order")
-  s.tell_at(.N014, header(&s, node, 1), "Module `{a}`{b}", s.text(own_name(&s)), words.used())
-  return false
-}
-
-// Puts those of [all] that are not among [others] behind [to], with [before] in front, and returns whether there are any.
-positional fn put_others(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8], all: [u32], others: [u32]) -> bool {
-  let left = stack(Lists.List(u32))
-  for one in all { if not any(for other in others { other == one }) { s.work.push(&left, one) } }
-  put_names(&s, &to, before, left.used())
-  return left.count > 0
-}
-
-positional fn put_names(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8], names: [u32]) {
-  if length(names) == 0 { return }
-  s.kept.push_all(&to, before)
-  for k in 0..length(names) {
-    s.kept.push_all(&to, if k == 0 then "`" else ", `")
-    s.kept.push_all(&to, s.text(names[k]))
-    s.kept.push(&to, '`')
-  }
-}
 
 // Whether the function [f] takes and gives the same as [want], which the interface [m] declares.
 positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {

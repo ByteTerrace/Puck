@@ -598,7 +598,7 @@ const rules: [[u8]; Code] = [
   N011 = "Use `var` for reassignment and a reference or writable view for changes to shared data.",
   N012 = "A graphics pass needs one `vertex`, one `fragment` and one `draw`.",
   N013 = "A module cannot depend on itself, even through other modules.",
-  N014 = "Export exactly the functions in the interface, in declaration order.",
+  N014 = "Export every function declared by the interface.",
   N015 = "Include the declaration of each interface the module implements.",
   R001 = """
   sum: An integer or `unit64` result cannot be proved to fit its type.

@@ -296,9 +296,7 @@ export positional fn exports(s: &Subjects.Subject) -> [u32] {
   for k in 0..s.m.functions.count {
     if (s.m.functions.get(k) else Modules.Function()).role == .tick { s.kept.push(&all, k) }
   }
-  for k in 0..s.m.functions.count {
-    if is_shown(&s, s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
-  }
+  s.kept.push_all(&all, shown(&s))
   // Those that answer other worlds stand behind what a module shows, in the order in which they were added.
   for k in 0..s.m.functions.count {
     if Modules.answers(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
@@ -536,15 +534,22 @@ positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [u256] {
 
 // ---- Functions
 
-// Whether others call [one] itself, and no instance of it.
-// Whether another image can call [one]. What only a card runs, what takes a block and what leaves something open has no
-// code of its own: whoever calls it makes that from its body. A module that implements an interface keeps what only a
-// card runs, so that it is refused: leaving it out would give its other functions other ordinals than the interface has.
+// An image that stands for an interface exposes only its slots, in the order callers were checked against.
+positional fn shown(s: &Subjects.Subject) -> [u32] {
+  if s.m.implements != 0 { return s.m.slots.used() }
+  let all = stack(Lists.List(u32))
+  for k in 0..s.m.functions.count {
+    if is_shown(&s, s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
+  }
+  return all.used()
+}
+
+// Only closed CPU functions have an address for other images.
 positional fn is_shown(s: &Subjects.Subject, one: Modules.Function) -> bool {
   return one.marks & .exported != .none
       and not Modules.answers(one)
       and one.marks & .imported == .none
-      and (one.marks & .shades == .none or s.m.implements != 0)
+      and one.marks & .shades == .none
       and one.opens == 0
       and one.whole == nowhere
       and one.first == nowhere
@@ -567,8 +572,8 @@ positional fn behind_tick(s: &Subjects.Subject) -> u32 in 0..=1 {
 /// The ordinal under which others call the function [name] of the module, or `none` if it shows none of that name.
 export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
   var at: u32 = behind_tick(&s)
-  for one in s.m.functions.used() {
-    if not is_shown(&s, one) { continue }
+  for index in shown(&s) {
+    let one = s.m.functions.get(index) else { return none }
     if s.text(one.name) == name { return at }
     wrap(at += 1)
   }
@@ -578,12 +583,13 @@ export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
 // The functions by their ordinals: the `tick` first.
 positional fn functions(s: &Subjects.Subject, f: &Face) {
   let ticks = behind_tick(&s)
-  let count = count(for one in s.m.functions.used() where is_shown(&s, one))
+  let rows = shown(&s)
+  let count = length(rows)
   let all: &[Interfaces.Function] = s.kept.zeros((count + ticks))
   if ticks > 0 { if let first = &all[0] { ticking(&s, &f, &first) } }
   var at = ticks
-  for one in s.m.functions.used() {
-    if not is_shown(&s, one) { continue }
+  for index in rows {
+    let one = s.m.functions.get(index) else { break }
     let row = &all[at] else { break }
     function(&s, &f, one, &row)
     wrap(at += 1)

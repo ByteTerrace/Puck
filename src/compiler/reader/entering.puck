@@ -236,7 +236,12 @@ positional fn name_token(c: &Writing.Writer, node: u32) -> u32 {
 }
 
 positional fn put(c: &Writing.Writer, name: u32, means: Modules.Means, at: u32, node: u32) {
-  c.s.mean(Modules.Meaning(name = name, means = means, at = at, is_exported = c.s.tree.is_exported(node)))
+  c.s.mean(Modules.Meaning(
+    name = name,
+    means = means,
+    at = at,
+    is_exported = c.s.m.is_interface or c.s.tree.is_exported(node),
+  ))
 }
 
 /// Whether [name], which [node] declares, stands for nothing else in the module. If it does, it is told.
@@ -334,20 +339,6 @@ positional fn reaches_system(c: &Writing.Writer) -> bool {
 positional fn imported(c: &Writing.Writer, node: u32) {
   let name = c.s.name(node, 1)
   let at = c.s.module_named(name)
-  if at != nowhere {
-    // Others call a module that implements an interface by that.
-    var asked: u32 = 0
-    if let other = &c.s.home_of(at)[0] { asked = other.implements }
-    if asked != 0 and asked != name {
-      c.s.tell_at(
-        .N004,
-        sat(c.s.tree.node(node).first + 1),
-        "Other modules use the interface of `{a}`\nhelp: Import `{b}`.\nsuggestion: {b}",
-        c.s.text(name),
-        c.s.text(asked),
-      )
-    }
-  }
   if any(for one in c.s.m.sees.used() { one.name == name and one.is_imported }) {
     c.s.tell(.N002, node, "Duplicate `import {a}`\nhelp: Remove one `import`.\nplaceholder: ", c.s.text(name), "")
     return
@@ -363,7 +354,7 @@ positional fn declared(c: &Writing.Writer, node: u32, sort: Modules.Sort) {
     name = name,
     node = node,
     sort = sort,
-    is_exported = c.s.tree.is_exported(node),
+    is_exported = c.s.m.is_interface or c.s.tree.is_exported(node),
     is_positional = c.s.tree.is_positional(node),
   )
   put(&c, name, .type, c.s.kept.put(&c.s.m.declared, row), node)
@@ -408,7 +399,7 @@ positional fn constant(c: &Writing.Writer, node: u32) {
   let row = Modules.Constant(
     name = name,
     node = node,
-    is_exported = c.s.tree.is_exported(node),
+    is_exported = c.s.m.is_interface or c.s.tree.is_exported(node),
     is_said = Typing.is_type(c.s.kind(c.s.first(node))),
     home = c.s.m.name,
   )

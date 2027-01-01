@@ -147,13 +147,18 @@ export positional fn enter(s: &Subjects.Subject, node: u32) {
         name = name,
         node = node,
         sort = if s.kind(node) == .Enum then .choice else .record,
-        is_exported = s.tree.is_exported(node),
+        is_exported = s.m.is_interface or s.tree.is_exported(node),
         is_positional = s.tree.is_positional(node),
         lanes = k,
       ),
     )
     if k > lanes.low { continue }
-    s.mean(Modules.Meaning(name = name, means = .type, at = at, is_exported = s.tree.is_exported(node)))
+    s.mean(Modules.Meaning(
+      name = name,
+      means = .type,
+      at = at,
+      is_exported = s.m.is_interface or s.tree.is_exported(node),
+    ))
   }
 }
 
