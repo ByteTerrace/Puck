@@ -212,7 +212,7 @@ positional fn unquoted(r: &Rules, from: &Texts.Cursor) -> [u8]? {
 }
 
 /// Returns whether [rule] is for [path], which goes from the top on.
-export positional fn is_for(r: &Rules, rule: &Rule, path: [u8], is_folder: bool) -> bool {
+positional fn is_for(r: &Rules, rule: &Rule, path: [u8], is_folder: bool) -> bool {
   if rule.is_for_folders and not is_folder { return false }
   let rest = path[length(rule.folder)..] else { return false }
   if not Texts.starts_with(text = path, front = rule.folder) { return false }

@@ -142,7 +142,7 @@ export struct Receiver {
 const slide: u64 = 1 << 20
 const at_once: u64 = 1 << 18
 /// The most objects that one pack may have.
-export const most_objects: u32 = 1 << 28
+const most_objects: u32 = 1 << 28
 
 /// Begins a pack for [store]. [system] gives the threads their memory, and [threads] says how many there may be. The
 /// commits [shallow] may lack their parents, as the server says of a history that was cut.
