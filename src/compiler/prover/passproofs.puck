@@ -183,8 +183,37 @@ positional fn address_of(w: &Walk, s: Pir.Step, x: Spans.Span, y: Spans.Span, pa
   return at
 }
 
-// In a walk without external memory a pointer names a buffer, never a numeric address. A choice of pointers can therefore go through the same
-// gates as any other choice. Reads and writes must name an allocated buffer large enough on every live path.
+// Slice the existing view of byte gates. Copying its entries would let a store through
+// the old view leave the new one unchanged. Claims of readable space count at the new base.
+positional fn slice(w: &Walk, s: Pir.Step, base: Spans.Span, by: Spans.Span, path: u32) -> Spans.Span? {
+  if s.extra.count != 0 or s.shape != 0 or s.number < 0 { return none }
+  let c = &w.proof.c
+  let id = Circuits.known(&c, base) else { w.why = "offset from a chosen buffer" return none }
+  let slot: u32 = id else { return none }
+  let bytes = w.buffers.get(slot) else { return none }
+  var offset = u64(s.number)
+  if s.op == .index {
+    let i = Circuits.known(&c, by) else { w.why = "variable stack index" return none }
+    offset = offset * u64(i) else { return none }
+  }
+  let rest = &bytes[offset..] else { return none }
+  if s.holds != 0 {
+    if by.count == 0 or s.op == .index {
+      if length(rest) < s.holds { return none }
+    } else {
+      if by.count != 64 { return none }
+      let limit = Circuits.number(&c, length(rest) / s.holds, by.count)
+      require(&w, path, Circuits.less(&c, limit, by, false) ^ 1)
+    }
+  }
+  if offset == 0 { return base }
+  let number = w.buffers.count
+  c.room.push(&w.buffers, &rest)
+  return Circuits.number(&c, number, local_bits)
+}
+
+// A choice of local buffer numbers goes through the same gates as any other choice.
+// Every live read and write must fit in its selected buffer.
 positional fn buffer(w: &Walk, s: Pir.Step, count: Spans.Span, path: u32) -> Spans.Span? {
   if s.extra.count != 0 or s.number < 0 or s.number > i64(sat(most_bytes - w.bytes)) { return none }
   let c = &w.proof.c
@@ -221,7 +250,14 @@ positional fn access(
   }
   var result = Circuits.number(&c, 0, wide)
   var fits = no
-  for k in 0..w.buffers.count {
+  var from: u32 = 0
+  var end = w.buffers.count
+  if let single = Circuits.known(&c, pointer) {
+    from = u32(single) else { return none }
+    if from >= end { return none }
+    end = from + 1
+  }
+  for k in from..end {
     let bytes = w.buffers.get(k) else { return none }
     if u64(s.number) + wide / 8 > length(bytes) { continue }
     let here = Circuits.same(&c, pointer, Circuits.number(&c, k, pointer.count))
@@ -312,6 +348,7 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   let by = kind(&f, b)
   if op == .address or op == .lookup { return table_word(&w, s, x, path, wide) }
   if w.in_turn and op == .stack { w.why = "stack in an inductive turn" return none }
+  if x.count == local_bits and (op == .offset or op == .index) { return slice(&w, s, x, y, path) }
   if w.outside and x.count == Kinds.Kind.ptr.width() and (op == .offset or op == .index) {
     return address_of(&w, s, x, y, path)
   }
