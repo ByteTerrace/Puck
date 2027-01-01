@@ -523,8 +523,11 @@ positional fn scan_program(m: &Shell.Shell, index: &Index, first: [u8], args: [S
   } else if Texts.starts_with(text = m.shown(arg.text), front = "worlds/") {
     m.room.push(&paths, arg)
   } else {
-    let system = Systems.program_named(arg.text) else { index.failed = true return }
-    Systems.program(&m, m.here, system, &paths)
+    if let why = Systems.put_program(&m, m.here, arg.text, &paths) {
+      Shell.warn(m.room.joined([why, "\n"]))
+      index.failed = true
+      return
+    }
   }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { index.failed = true return }
