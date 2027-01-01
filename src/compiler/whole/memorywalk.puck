@@ -146,8 +146,9 @@ export struct Said {
   epochs: [u32] = []
   /// For each of these a bit for each block that the function ran on every way to it.
   musts: [u32] = []
-  /// How many blocks the function takes.
+  /// How many blocks the function takes, and the type of each as the function has it.
   blocks: u32 = 0
+  hands: [u32] = []
   /// The type of what each version is, as the function has it, or 0; the types of its operands; and of what it gives.
   /// A caller that put types in for what the function leaves open counts the single values of these anew.
   types: [u32] = []
@@ -1926,6 +1927,16 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     }
     if not grew { break }
   }
+  // Of what type the blocks are that the function made, this function knows from now on.
+  for k in 0..length(said.versions) {
+    let one = said.versions[k]
+    let type = w.theirs[k] else 0
+    if one.sort != .block or type == 0 { continue }
+    for j in (w.starts[k] else 0)..(w.stops[k] else 0) {
+      let made = after.get(j) else { break }
+      w.know(made.version, type)
+    }
+  }
   // What lies in the slots of what it was handed, and what its result shows: read as things were before the frees,
   // and written behind them.
   let behind = stack(State)
@@ -1984,13 +1995,20 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
         let ordinal = w.ordinals[handed.number] else { continue }
         w.room.push(&targets, Wrote(place = sat(handed_at + ordinal * handed_each + nth), step = 0))
       } else if handed.is == .block {
+        // The values that the block begins with, counted as the function counts what it hands: one of a type that
+        // it leaves open is as many single values here as the caller's type for it has.
         let region = w.body.regions[handed.number] else { continue }
+        let takes = t.parts(t.row(said.hands[from / handed_each] else 0).is.parts)
         var left = nth
         for i in 0..region.params.count {
           let v = sat(region.params.at + i)
-          let atoms = u32(length(t.atoms(w.body.value(v).type)))
+          let mine = w.body.value(v).type
+          let theirs = (takes[i] else Types.Part()).type
+          let atoms = u32(length(t.atoms(if theirs != 0 then theirs else mine)))
           if left < atoms {
-            w.room.push(&targets, Wrote(place = w.place(v, left), step = 1))
+            let slot = moved(&t, theirs, mine, left)
+            run = run_of(&t, theirs, mine, left)
+            for j in 0..run { w.room.push(&targets, Wrote(place = w.place(v, sat(slot + j)), step = sat(1 + sat(2 * j)))) }
             break
           }
           left -= atoms
@@ -3015,6 +3033,12 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     w.dirty[from] = false else { break }
     let begun = &w.ins[from] else { break }
     copy_state(&w, &begun, &w.now)
+    if loud and walks % 64 == 0 {
+      w.tell([
+        "  at ", w.room.decimal(from), " turn ", w.room.decimal(walks), " facts ", w.room.decimal(w.now.facts.count),
+        " versions ", w.room.decimal(w.versions.count), " slots ", w.room.decimal(w.contents.count), "\n"
+      ])
+    }
     var at = from
     for _ in 0..count {
       let next = step(&t, &m, &w, book, own, at) else { break }
@@ -3427,6 +3451,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if by.holder != nowhere { by.holder = sat(first_inside + (to_slot[sat(by.holder - first_inside)] else 0)) }
     to_door[k] = w.room.put(&openings, by) else { break }
   }
+  let hands = stack(Lists.List(u32))
+  for one in params { if t.row(one.type).is.form == .behaviour { w.room.push(&hands, one.type) } }
   let kinds = stack(Lists.List(u32))
   for k in 0..w.versions.count {
     if not (keep[k] else false) { continue }
@@ -3493,6 +3519,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     epochs = room.copy(epochs.used()),
     musts = room.copy(musts.used()),
     blocks = u32(count(for p in params where t.row(p.type).is.form == .behaviour)),
+    hands = room.copy(hands.used()),
     types = room.copy(kinds.used()),
     params = room.copy(w.kinds),
     gives = f.gives,
@@ -3574,6 +3601,7 @@ export positional fn solve(
             w.tell(["core ", t.run(m.name), ".", t.run(f.name), "\n"])
             dump(&t, &w)
           }
+          if loud { w.tell(["begin ", t.run(m.name), ".", t.run(f.name), " steps ", w.room.decimal(length(w.body.steps)), "\n"]) }
           said = run(&t, &m, f, &w, book, own, &room)
           if arena.lacks or w.room.short or room.short { ok = false break }
           verdict = w.verdict
