@@ -106,7 +106,8 @@ positional fn put_near(
   token: u32,
 ) {
   let text = tree.tokens.text(token)
-  let whole: u32 = first_position(for c in text where c != '_' and not Texts.is_digit(c = c)) else wrap(u32(length(text)))
+  let whole: u32 = first_position(for c in text where c != '_' and not Texts.is_digit(c = c))
+      else wrap(u32(length(text)))
   let front = text[0..whole] else text
   let behind = text[whole..] else ""
   let sign = behind[0] else 'a'
