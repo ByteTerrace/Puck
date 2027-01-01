@@ -1533,6 +1533,17 @@ positional fn arrive(w: &Walk, to: u32) {
     let of = w.owner[it.place] else 0
     it.place < handed_at and (w.last[of] else nowhere) < to
   })
+  // A fact that holds where a truth value came out one way holds, for all that is asked from here on, on all ways
+  // once no step reads that value any more.
+  for k in 0..w.now.facts.count {
+    var f = w.now.facts.get(k) else { break }
+    if f.choice < 2 or f.choice - 1 >= handed_at { continue }
+    let of = w.owner[f.choice - 1] else 0
+    if (w.last[of] else nowhere) >= to { continue }
+    f.choice = 0
+    f.value = false
+    let _ = w.now.facts.set(index = k, item = f)
+  }
   let into = &w.ins[to] else { return }
   if not (w.has[to] else true) {
     w.has[to] = true else { return }
