@@ -9,8 +9,9 @@ import { dirname, join, resolve } from 'node:path';
 const sleep = time => new Promise(done => setTimeout(done, time));
 
 // Has [puckc] serve the page in [folder] and starts [chrome] with an empty profile beside it. No step, and no command
-// to the browser, waits for longer than [most] milliseconds.
-export function browse({ puckc, folder, chrome, options, most }) {
+// to the browser, waits for longer than [most] milliseconds. The profile lies in [under], beside the page unless a visit
+// says where, Chrome also gets [flags], and [heard] gets each event of the protocol that the driver takes no note of.
+export function browse({ puckc, folder, chrome, options, most, under = dirname(resolve(folder)), flags = [], heard }) {
   const port = 18600 + Math.floor(Math.random() * 400), home = `http://127.0.0.1:${port}/?world=`;
   let stopped;
   const until = async (what, look) => {
@@ -22,10 +23,10 @@ export function browse({ puckc, folder, chrome, options, most }) {
     throw new Error(`waited in vain for ${what}${cause ? ': ' + cause.message : ''}`);
   };
 
-  const profile = mkdtempSync(join(dirname(resolve(folder)), 'visits-profile-'));
+  const profile = mkdtempSync(join(under, 'visits-profile-'));
   const server = spawn(puckc, ['page', '--out', folder, '--serve-existing', '--port', `${port}`, ...options], { stdio: 'ignore' });
   const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
-    '--disable-background-networking', '--enable-unsafe-webgpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+    '--disable-background-networking', '--enable-unsafe-webgpu', ...flags, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   for (const child of [server, browser]) {
     child.once('error', error => { stopped = error; });
     child.once('exit', code => { stopped = new Error(`${child.spawnfile} ended with ${code}`); });
@@ -60,6 +61,7 @@ export function browse({ puckc, folder, chrome, options, most }) {
       if (id) answers.get(id)?.(result, error);
       else if (method === 'Network.webSocketCreated') sockets.push(params.url);
       else if (method === 'Inspector.targetCrashed') fail(new Error('the tab of Chrome crashed'));
+      else heard?.(method, params);
     };
     for (const part of ['Runtime', 'Page', 'Network', 'Inspector']) await command(`${part}.enable`);
     await until('the server', async () => (await fetch(home, { signal: AbortSignal.timeout(most) })).ok);
