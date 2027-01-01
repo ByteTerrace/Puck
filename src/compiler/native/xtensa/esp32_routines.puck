@@ -13,6 +13,8 @@ fn @chip_begun() -> () effect node {
   %u32.1356348065 = const u32 1356348065
   %u32.0 = const u32 0
   %n1073082368 = const u64 1073082368
+  %n1072693248 = const u64 1072693248
+  %u32.4294967255 = const u32 4294967255
   %clock = convert ptr, %n1072988160
   store.release %clock + 164, %u32.1356348065
   store.release %clock + 140, %u32.0
@@ -21,6 +23,10 @@ fn @chip_begun() -> () effect node {
   store.release %timers + 100, %u32.1356348065
   store.release %timers + 72, %u32.0
   store.release %timers + 100, %u32.0
+  %shared = convert ptr, %n1072693248
+  %windows = load.acquire u32, %shared + 68
+  %open = and %windows, %u32.4294967255
+  store.release %shared + 68, %open
   return
 }
 

@@ -15,10 +15,19 @@ export const code_end: u32 = 0x40400000
 export const first: u32 = 0x3FFAE000
 export const end: u32 = 0x40000000
 
-/// The cells of a program lie at its start, in at most so many bytes, and the stack at its end, which goes down.
+/// The memory of the board beside the chip, which it reaches through a cache and so more slowly. The start of a
+/// program opens it.
+export const outer: u32 = 0x3F800000
+export const outer_end: u32 = 0x3FC00000
+
+/// The cells of a program lie at the start of the memory for data, in at most so many bytes. The stack goes down from
+/// the end of that memory if it takes at most [most_stack], and from the end of the memory of the board if it takes more.
 export const most_cells: u32 = 16384
 export const most_stack: u32 = 65536
 
-/// What a program may hand out as it likes.
+/// Where the file of a program says to its start and to the program itself where the stack begins, and behind that how
+/// many bytes it takes at most, in four bytes each. It is the room that is left behind the heads of the file.
+export const stack_told_at: u32 = constants_at + 32
+
+/// What a program may hand out as it likes, up to the end or to a stack there.
 export const free_at: u32 = first + most_cells
-export const free_end: u32 = end - most_stack

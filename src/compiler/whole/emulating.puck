@@ -19,8 +19,10 @@ import Linked
 import Lists
 import Making
 import Os
+import Printing
 import Shell
 import Sourcing
+import Spans
 import Targets
 import Texts
 import Trying
@@ -39,16 +41,84 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], tries:
   return m.room.joined([tried(&m, sources, tries.arm64, arm64), tried(&m, sources, tries.odroid_go, odroid_go)])
 }
 
+// Puts into [deep] the numbers of the blocks of the program of [h] that take more stack than a chip has. An emulator for
+// another processor of the same system has as much as every program there.
+positional fn too_deep(m: &Shell.Shell, h: &Making.Making, other: Other, deep: &Lists.List(u32)) {
+  if other.system != .esp32 { return }
+  for k in 0..greatest(u32) {
+    let one = Making.entry_at(&h, Trying.function_of(&m.room, k)) else { return }
+    if one.stack > Printing.most_stack_of_chip { m.room.push(&deep, k) }
+  }
+}
+
+// What came of the program of some blocks.
+struct Came {
+  wrong: [u8] = ""            // What did not hold, or nothing.
+  is_too_large: bool = false  // Whether the chip has no room for so many blocks.
+  count: u32 = 0              // How many blocks there are in all.
+}
+
 positional fn tried(m: &Shell.Shell, sources: [Assembling.Source], words: [u8], other: Other) -> [u8] {
   if words == "" or not any(for one in sources { one.is_asked }) { return "" }
+  let deep = stack(Lists.List(u32))
+  let wrong = stack(Lists.List(u8))
+  // The blocks from one number up to another that one program runs. Whether it is too large for a chip, or one of them
+  // takes too much stack, is known once it is linked, and then it is made again of fewer.
+  let parts = stack(Lists.List(Spans.Span))
+  m.room.push(&parts, Spans.Span(at = 0, count = greatest(u32)))
+  while parts.count != 0 bound greatest(u32) {
+    let part = parts.pop() else { break }
+    let had = deep.count
+    let came = run(&m, sources, words, other, part, &deep)
+    if deep.count != had {
+      m.room.push(&parts, part)
+    } else if came.is_too_large {
+      let count = min(part.count, sat(came.count - part.at))
+      let half = count / 2
+      m.room.push(&parts, Spans.Span(at = part.at, count = count - half))
+      m.room.push(&parts, Spans.Span(at = sat(part.at + (count - half)), count = half))
+    } else {
+      m.room.push_all(&wrong, came.wrong)
+    }
+  }
+  if deep.count != 0 {
+    let count: [u8] = m.room.decimal(deep.count)
+    Shell.say(m.room.joined([count, " blocks take more stack than the ", other.named, " has and are not tried there\n"]))
+  }
+  return wrong.used()
+}
+
+// Makes the program of the blocks [part] without those of [deep] and runs it. Where there is none since others take
+// too much stack, it puts their numbers into [deep] too.
+positional fn run(
+  m: &Shell.Shell,
+  sources: [Assembling.Source],
+  words: [u8],
+  other: Other,
+  part: Spans.Span,
+  deep: &Lists.List(u32),
+) -> Came {
   let h = stack(Making.Making)
-  if not Making.open(&h, &m.system) { return "out of memory\n" }
+  if not Making.open(&h, &m.system) { return Came(wrong = "out of memory\n") }
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-  let order = Making.Order(target = other.target, system = other.system, examples = true, crew = Commands.deep_crew(&m))
+  let crew = Commands.deep_crew(&m)
+  let order = Making.Order(
+    target = other.target,
+    system = other.system,
+    examples = true,
+    tried = part,
+    left_out = deep.used(),
+    crew = crew,
+  )
   if not Making.make(&h, order) {
     let why = m.room.copy(h.program.messages.used())
+    too_deep(&m, &h, other, &deep)
+    let blocks = stack(Lists.List(Trying.Block))
+    Trying.blocks(&m.room, &h.program, &h.versions, &blocks)
     Making.close(&h)
-    return why
+    let is_one = part.count <= 1 or blocks.count <= 1
+    let is_too_large = not is_one and Texts.find(text = why, part = Making.too_large) != none
+    return Came(wrong = why, is_too_large = is_too_large, count = blocks.count)
   }
   // Several checks can run at a time, each with a program of its own.
   let name = m.room.decimal(Os.process_id())
@@ -64,16 +134,16 @@ positional fn tried(m: &Shell.Shell, sources: [Assembling.Source], words: [u8], 
     m.room.push(&places, m.room.copy(Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)))
   }
   Making.close(&h)
-  if not is_written { return m.room.joined(["cannot write `", path, "`: ", m.why(), "\n"]) }
+  if not is_written { return Came(wrong = m.room.joined(["cannot write `", path, "`: ", m.why(), "\n"])) }
   let rest = stack(Texts.Cursor(rest = words))
   let named = rest.read_part(' ')
   let program = found(&m, named)
   if program == "" {
     Shell.remove(path)
-    return m.room.joined([
+    return Came(wrong = m.room.joined([
       "cannot start `", named, "` for the ", other.named, " program: no folder of `PATH` has `", named, Os.suffix,
       "`. A program that lies elsewhere is named with its whole path\n"
-    ])
+    ]))
   }
   let arguments = stack(Lists.List(u8))
   while rest.rest != "" bound 256 { m.room.push_all(&arguments, m.room.joined([rest.read_part(' '), "\0"])) }
@@ -90,9 +160,9 @@ positional fn tried(m: &Shell.Shell, sources: [Assembling.Source], words: [u8], 
   Shell.remove(said)
   Shell.remove(path)
   if code == not_started {
-    return m.room.joined(["cannot start `", program, "` for the ", other.named, " program\n"])
+    return Came(wrong = m.room.joined(["cannot start `", program, "` for the ", other.named, " program\n"]))
   }
-  if code == 0 { return "" }
+  if code == 0 { return Came() }
   // A program for a chip says by number which blocks did not hold.
   let unheld = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
@@ -104,7 +174,9 @@ positional fn tried(m: &Shell.Shell, sources: [Assembling.Source], words: [u8], 
     m.room.push_all(&unheld, m.room.joined([place, " does not hold there\n"]))
   }
   let end = m.room.decimal(code)
-  return m.room.joined([text, unheld.used(), "The blocks do not hold as ", other.named, " code: their program ended with ", end, "\n"])
+  return Came(wrong = m.room.joined([
+    text, unheld.used(), "The blocks do not hold as ", other.named, " code: their program ended with ", end, "\n"
+  ]))
 }
 
 // The program that [word] names: a path as it stands, and a name alone as the first folder of `PATH` that has it, as a

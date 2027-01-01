@@ -516,13 +516,14 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, wide: bool) -> bool 
   let frames: &[Depths.Frame] = l.room.zeros(length(p.order))
   let symbols: &[u32] = l.room.zeros(length(frames))
   let calls = stack(Lists.List(Depths.Call))
+  let is_alone = Targets.is_alone(if wide then l.goal.wide else l.goal.which)
   for k in 0..length(frames) {
     let one = p.order[k] else { return false }
     symbols[k] = one.name else { return false }
     let from = wrap(u32(k))
     var own = Pir.Function()
     if one.row != 0 { own = m.functions.get(one.row - 1) else { return false } }
-    var unknown: u64 = if one.points then Linked.foreign_stack else 0
+    var unknown: u64 = if one.points and not is_alone then Linked.foreign_stack else 0
     for x in one.fixups {
       if x.sort == .function and x.called {
         let to = Linked.entry(&p.at, x.symbol)
@@ -556,7 +557,29 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, wide: bool) -> bool 
   if l.frames_only { return true }
   if not p.depths.begin(&l.room.from, frames, calls.used()) { return false }
   p.depths.measure(frames)
+  if is_alone { for _ in 1..pointers_deep { l.charge_pointers(&p, frames) } }
   return not p.depths.room.short
+}
+
+// How many functions that are called through a pointer call the next one so.
+const pointers_deep: u32 = 4
+
+// Has each call through a pointer take as much as the deepest function whose address is taken somewhere, by what is
+// known of those so far, and measures again. Where no system is, a pointer leads to one of them.
+positional fn charge_pointers(l: &Linker, p: &Plan, frames: &[Depths.Frame]) {
+  var most: u64 = 0
+  for one in p.order {
+    for x in one.fixups {
+      if x.sort != .function or x.called { continue }
+      let at = Linked.entry(&p.at, x.symbol)
+      if at != 0 { most = max(most, p.depths.stacks[at - 1] else 0) }
+    }
+  }
+  for k in 0..length(frames) {
+    let one = p.order[k] else { return }
+    if one.points { frames[k].unknown = most }
+  }
+  p.depths.measure(frames)
 }
 
 // A call by address cannot be discharged as a leaf. A direct call needs its target row.
@@ -691,7 +714,7 @@ positional fn put_veneer(
   l.room.push_all(&to.text, out.bytes)
   for x in out.references.used() {
     l.room.push(
-      &inside,
+      if Targets.is_absolute(x.kind) then &to.fixups else &inside,
       Linked.Fixup(
         at = wrap(offset + x.at),
         next = wrap(offset + x.next),
@@ -703,7 +726,7 @@ positional fn put_veneer(
       ),
     )
   }
-  return offset
+  return wrap(offset + out.lead)
 }
 
 // Writes the code of all functions into the text, one after the other. Where the text is longer than a call reaches,

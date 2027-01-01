@@ -15,7 +15,7 @@ import Unwinding
 const nowhere: u32 = Pir.nowhere
 
 /// How much stack a function of the system and a call through a pointer may take. Drivers compile pipelines on it, and
-/// Linux commonly allows 8 MiB in all.
+/// Linux commonly allows 8 MiB in all. Where no system is, a pointer leads to code of the program (`Placing.measure`).
 export const foreign_stack: u64 = 8 << 20
 
 /// How much stack the host takes under the steps of a loop that it runs for its caller.

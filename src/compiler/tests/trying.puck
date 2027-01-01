@@ -81,6 +81,11 @@ export const too_few: u32 = 1
 /// or too few met a condition of an `identity`.
 const rarely_met: u32 = 2
 
+/// The name of the function that runs the block [nth], counted from 0 on.
+export positional fn function_of(room: &Supplies.Supply, nth: u32) -> [u8] {
+  return room.joined(["'asks.", room.decimal(nth)])
+}
+
 /// A block of a program. The one at `N` of [blocks] has the function `'asks.N`.
 export struct Block { version: Workers.Version = Workers.Version() test: Modules.Test = Modules.Test() }
 
@@ -115,7 +120,7 @@ export positional fn blocks(
 
 /// Lists behind [to] the name of the cell that keeps what came of the block at [nth]: [read] takes its bytes.
 export positional fn cell_names(room: &Supplies.Supply, nth: u32, to: &Lists.List([u8])) {
-  let name: [u8] = room.joined(["'asks.", room.decimal(nth)])
+  let name = function_of(&room, nth)
   room.push(&to, room.joined([name, "'kept"]))
 }
 
@@ -166,7 +171,7 @@ export positional fn put(
   if all.count != 0 { put_reporter(&room, &text) }
   for k in 0..all.count {
     let one = all.get(k) else { break }
-    let name: [u8] = room.joined(["'asks.", room.decimal(k)])
+    let name = function_of(&room, k)
     say(&room, &text, ["\ncell @", name, "'kept\n"])
     if one.test.sort == .example {
       if not put_example(&room, &p, &v, &text, one, name) { return false }

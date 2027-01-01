@@ -61,9 +61,12 @@ positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), image: &Bina
   room.push(&to, '\n')
 }
 
-/// Makes the file of the program [image] in memory of [from], where it is what was taken last. Returns `none` for a
+/// How many bytes of stack a program for the chip can have at most.
+export const most_stack: u64 = EspMemory.outer_end - EspMemory.outer
+
+/// Makes the file of the program [image], which takes [stack_bytes] at most of its stack, in memory of [from], where it is what was taken last. Returns `none` for a
 /// program that has no such file, which it tells to [told], and if [from] has no room, which it does not tell.
-export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
+export fn write(image: &Binaries.Image, stack_bytes: u64, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
   if let first = image.imports[0] {
     told.write("EXE10 The program calls `")
     told.write(image.text(first.symbol))
@@ -113,6 +116,8 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
   put_part(&t, head_bytes + part_bytes, seen_at(EspMemory.constants_at, head_bytes + part_bytes), sat(
     code_at - part_bytes - head_bytes - part_bytes,
   ))
+  t.put_low(if stack_bytes <= EspMemory.most_stack then EspMemory.end else EspMemory.outer_end, 4)
+  t.put_low(min(stack_bytes, most_stack), 4)
   t.used = constants_at
   t.put(image.constants)
   put_part(&t, code_at, wrap(u32(places.code)), code)

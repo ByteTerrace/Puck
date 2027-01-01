@@ -1237,6 +1237,1030 @@ fn @wide_direction2(%a: u64, %b: u64) -> (u64, u64) effect pure {
   return %x, %y
 }
 
+# The products of eight bytes each in the field of AES (FIPS 197, §4.2).
+fn @wide_aes_times(%a0: secret u64, %a1: secret u64) -> (secret u64) effect pure {
+  %n72340172838076673 = const u64 72340172838076673
+  %n255 = const u64 255
+  %n9187201950435737471 = const u64 9187201950435737471
+  %n1 = const u64 1
+  %n7 = const u64 7
+  %n27 = const u64 27
+  %n2 = const u64 2
+  %n3 = const u64 3
+  %n4 = const u64 4
+  %n5 = const u64 5
+  %n6 = const u64 6
+  %v1 = and %a1, %n72340172838076673
+  %v2 = mul.wrap %v1, %n255
+  %v3 = and %v2, %a0
+  %v4 = and %a0, %n9187201950435737471
+  %v5 = shl.wrap %v4, %n1
+  %v6 = shr %a0, %n7
+  %v7 = and %v6, %n72340172838076673
+  %v8 = mul.wrap %v7, %n27
+  %v9 = xor %v5, %v8
+  %v10 = shr %a1, %n1
+  %v11 = and %v10, %n72340172838076673
+  %v12 = mul.wrap %v11, %n255
+  %v13 = and %v12, %v9
+  %v14 = xor %v13, %v3
+  %v15 = and %v9, %n9187201950435737471
+  %v16 = shl.wrap %v15, %n1
+  %v17 = shr %v9, %n7
+  %v18 = and %v17, %n72340172838076673
+  %v19 = mul.wrap %v18, %n27
+  %v20 = xor %v16, %v19
+  %v21 = shr %a1, %n2
+  %v22 = and %v21, %n72340172838076673
+  %v23 = mul.wrap %v22, %n255
+  %v24 = and %v23, %v20
+  %v25 = xor %v24, %v14
+  %v26 = and %v20, %n9187201950435737471
+  %v27 = shl.wrap %v26, %n1
+  %v28 = shr %v20, %n7
+  %v29 = and %v28, %n72340172838076673
+  %v30 = mul.wrap %v29, %n27
+  %v31 = xor %v27, %v30
+  %v32 = shr %a1, %n3
+  %v33 = and %v32, %n72340172838076673
+  %v34 = mul.wrap %v33, %n255
+  %v35 = and %v34, %v31
+  %v36 = xor %v35, %v25
+  %v37 = and %v31, %n9187201950435737471
+  %v38 = shl.wrap %v37, %n1
+  %v39 = shr %v31, %n7
+  %v40 = and %v39, %n72340172838076673
+  %v41 = mul.wrap %v40, %n27
+  %v42 = xor %v38, %v41
+  %v43 = shr %a1, %n4
+  %v44 = and %v43, %n72340172838076673
+  %v45 = mul.wrap %v44, %n255
+  %v46 = and %v45, %v42
+  %v47 = xor %v46, %v36
+  %v48 = and %v42, %n9187201950435737471
+  %v49 = shl.wrap %v48, %n1
+  %v50 = shr %v42, %n7
+  %v51 = and %v50, %n72340172838076673
+  %v52 = mul.wrap %v51, %n27
+  %v53 = xor %v49, %v52
+  %v54 = shr %a1, %n5
+  %v55 = and %v54, %n72340172838076673
+  %v56 = mul.wrap %v55, %n255
+  %v57 = and %v56, %v53
+  %v58 = xor %v57, %v47
+  %v59 = and %v53, %n9187201950435737471
+  %v60 = shl.wrap %v59, %n1
+  %v61 = shr %v53, %n7
+  %v62 = and %v61, %n72340172838076673
+  %v63 = mul.wrap %v62, %n27
+  %v64 = xor %v60, %v63
+  %v65 = shr %a1, %n6
+  %v66 = and %v65, %n72340172838076673
+  %v67 = mul.wrap %v66, %n255
+  %v68 = and %v67, %v64
+  %v69 = xor %v68, %v58
+  %v70 = and %v64, %n9187201950435737471
+  %v71 = shl.wrap %v70, %n1
+  %v72 = shr %v64, %n7
+  %v73 = and %v72, %n72340172838076673
+  %v74 = mul.wrap %v73, %n27
+  %v75 = xor %v71, %v74
+  %v76 = shr %a1, %n7
+  %v77 = and %v76, %n72340172838076673
+  %v78 = mul.wrap %v77, %n255
+  %v79 = and %v78, %v75
+  %v80 = xor %v79, %v69
+  return %v80
+}
+
+# The inverses of eight bytes there, which are their powers 254.
+fn @wide_aes_invert(%a0: secret u64) -> (secret u64) effect pure {
+  %v1 = call @wide_aes_times(%a0, %a0) -> (u64)
+  %v2 = call @wide_aes_times(%v1, %a0) -> (u64)
+  %v3 = call @wide_aes_times(%v2, %v2) -> (u64)
+  %v4 = call @wide_aes_times(%v3, %v3) -> (u64)
+  %v5 = call @wide_aes_times(%v4, %v2) -> (u64)
+  %v6 = call @wide_aes_times(%v5, %v5) -> (u64)
+  %v7 = call @wide_aes_times(%v6, %v6) -> (u64)
+  %v8 = call @wide_aes_times(%v7, %v7) -> (u64)
+  %v9 = call @wide_aes_times(%v8, %v8) -> (u64)
+  %v10 = call @wide_aes_times(%v9, %v4) -> (u64)
+  %v11 = call @wide_aes_times(%v10, %v1) -> (u64)
+  return %v11
+}
+
+# Eight bytes through the box of AES.
+fn @wide_aes_box(%a0: secret u64) -> (secret u64) effect pure {
+  %n9187201950435737471 = const u64 9187201950435737471
+  %n1 = const u64 1
+  %n7 = const u64 7
+  %n72340172838076673 = const u64 72340172838076673
+  %n7161677110969590627 = const u64 7161677110969590627
+  %v1 = call @wide_aes_invert(%a0) -> (u64)
+  %v2 = and %v1, %n9187201950435737471
+  %v3 = shl.wrap %v2, %n1
+  %v4 = shr %v1, %n7
+  %v5 = and %v4, %n72340172838076673
+  %v6 = or %v3, %v5
+  %v7 = xor %v1, %v6
+  %v8 = and %v6, %n9187201950435737471
+  %v9 = shl.wrap %v8, %n1
+  %v10 = shr %v6, %n7
+  %v11 = and %v10, %n72340172838076673
+  %v12 = or %v9, %v11
+  %v13 = xor %v7, %v12
+  %v14 = and %v12, %n9187201950435737471
+  %v15 = shl.wrap %v14, %n1
+  %v16 = shr %v12, %n7
+  %v17 = and %v16, %n72340172838076673
+  %v18 = or %v15, %v17
+  %v19 = xor %v13, %v18
+  %v20 = and %v18, %n9187201950435737471
+  %v21 = shl.wrap %v20, %n1
+  %v22 = shr %v18, %n7
+  %v23 = and %v22, %n72340172838076673
+  %v24 = or %v21, %v23
+  %v25 = xor %v19, %v24
+  %v26 = xor %v25, %n7161677110969590627
+  return %v26
+}
+
+# And back.
+fn @wide_aes_unbox(%a0: secret u64) -> (secret u64) effect pure {
+  %n9187201950435737471 = const u64 9187201950435737471
+  %n1 = const u64 1
+  %n7 = const u64 7
+  %n72340172838076673 = const u64 72340172838076673
+  %n361700864190383365 = const u64 361700864190383365
+  %v1 = and %a0, %n9187201950435737471
+  %v2 = shl.wrap %v1, %n1
+  %v3 = shr %a0, %n7
+  %v4 = and %v3, %n72340172838076673
+  %v5 = or %v2, %v4
+  %v6 = and %v5, %n9187201950435737471
+  %v7 = shl.wrap %v6, %n1
+  %v8 = shr %v5, %n7
+  %v9 = and %v8, %n72340172838076673
+  %v10 = or %v7, %v9
+  %v11 = and %v10, %n9187201950435737471
+  %v12 = shl.wrap %v11, %n1
+  %v13 = shr %v10, %n7
+  %v14 = and %v13, %n72340172838076673
+  %v15 = or %v12, %v14
+  %v16 = xor %v5, %v15
+  %v17 = and %v15, %n9187201950435737471
+  %v18 = shl.wrap %v17, %n1
+  %v19 = shr %v15, %n7
+  %v20 = and %v19, %n72340172838076673
+  %v21 = or %v18, %v20
+  %v22 = and %v21, %n9187201950435737471
+  %v23 = shl.wrap %v22, %n1
+  %v24 = shr %v21, %n7
+  %v25 = and %v24, %n72340172838076673
+  %v26 = or %v23, %v25
+  %v27 = and %v26, %n9187201950435737471
+  %v28 = shl.wrap %v27, %n1
+  %v29 = shr %v26, %n7
+  %v30 = and %v29, %n72340172838076673
+  %v31 = or %v28, %v30
+  %v32 = xor %v16, %v31
+  %v33 = xor %v32, %n361700864190383365
+  %v34 = call @wide_aes_invert(%v33) -> (u64)
+  return %v34
+}
+
+# A column mixed (FIPS 197, §5.1.3).
+fn @wide_aes_mix(%a0: secret u32) -> (secret u32) effect pure {
+  %u32.8 = const u32 8
+  %n9187201950435737471 = const u64 9187201950435737471
+  %n1 = const u64 1
+  %n7 = const u64 7
+  %n72340172838076673 = const u64 72340172838076673
+  %n27 = const u64 27
+  %u32.16 = const u32 16
+  %u32.24 = const u32 24
+  %v1 = rotr %a0, %u32.8
+  %v2 = xor %a0, %v1
+  %v3 = convert u64, %v2
+  %v4 = and %v3, %n9187201950435737471
+  %v5 = shl.wrap %v4, %n1
+  %v6 = shr %v3, %n7
+  %v7 = and %v6, %n72340172838076673
+  %v8 = mul.wrap %v7, %n27
+  %v9 = xor %v5, %v8
+  %v10 = wrap u32, %v9
+  %v11 = xor %v10, %v1
+  %v12 = rotr %a0, %u32.16
+  %v13 = xor %v11, %v12
+  %v14 = rotr %a0, %u32.24
+  %v15 = xor %v13, %v14
+  return %v15
+}
+
+# And back.
+fn @wide_aes_unmix(%a0: secret u32) -> (secret u32) effect pure {
+  %u32.16 = const u32 16
+  %n9187201950435737471 = const u64 9187201950435737471
+  %n1 = const u64 1
+  %n7 = const u64 7
+  %n72340172838076673 = const u64 72340172838076673
+  %n27 = const u64 27
+  %v1 = rotr %a0, %u32.16
+  %v2 = xor %a0, %v1
+  %v3 = convert u64, %v2
+  %v4 = and %v3, %n9187201950435737471
+  %v5 = shl.wrap %v4, %n1
+  %v6 = shr %v3, %n7
+  %v7 = and %v6, %n72340172838076673
+  %v8 = mul.wrap %v7, %n27
+  %v9 = xor %v5, %v8
+  %v10 = and %v9, %n9187201950435737471
+  %v11 = shl.wrap %v10, %n1
+  %v12 = shr %v9, %n7
+  %v13 = and %v12, %n72340172838076673
+  %v14 = mul.wrap %v13, %n27
+  %v15 = xor %v11, %v14
+  %v16 = wrap u32, %v15
+  %v17 = xor %a0, %v16
+  %v18 = call @wide_aes_mix(%v17) -> (u32)
+  return %v18
+}
+
+# The step `sha_rounds` of four lanes each, which lie at [a], [b] and [c], into [to].
+fn @wide_sha_rounds(%to: ptr, %a: ptr, %b: ptr, %c: ptr) -> () effect sim {
+  %u32.6 = const u32 6
+  %u32.11 = const u32 11
+  %u32.25 = const u32 25
+  %u32.4294967295 = const u32 4294967295
+  %u32.2 = const u32 2
+  %u32.13 = const u32 13
+  %u32.22 = const u32 22
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %c0 = load u32, %c + 0
+  %c1 = load u32, %c + 4
+  %v1 = rotr %b1, %u32.6
+  %v2 = rotr %b1, %u32.11
+  %v3 = xor %v1, %v2
+  %v4 = rotr %b1, %u32.25
+  %v5 = xor %v3, %v4
+  %v6 = and %b1, %b0
+  %v7 = xor %b1, %u32.4294967295
+  %v8 = and %v7, %a1
+  %v9 = xor %v6, %v8
+  %v10 = add.wrap %v5, %v9
+  %v11 = add.wrap %v10, %a0
+  %v12 = add.wrap %v11, %c0
+  %v13 = rotr %b3, %u32.2
+  %v14 = rotr %b3, %u32.13
+  %v15 = xor %v13, %v14
+  %v16 = rotr %b3, %u32.22
+  %v17 = xor %v15, %v16
+  %v18 = and %b3, %b2
+  %v19 = and %b3, %a3
+  %v20 = xor %v18, %v19
+  %v21 = and %b2, %a3
+  %v22 = xor %v20, %v21
+  %v23 = add.wrap %v17, %v22
+  %v24 = add.wrap %v23, %v12
+  %v25 = add.wrap %a2, %v12
+  %v26 = rotr %v25, %u32.6
+  %v27 = rotr %v25, %u32.11
+  %v28 = xor %v26, %v27
+  %v29 = rotr %v25, %u32.25
+  %v30 = xor %v28, %v29
+  %v31 = and %v25, %b1
+  %v32 = xor %v25, %u32.4294967295
+  %v33 = and %v32, %b0
+  %v34 = xor %v31, %v33
+  %v35 = add.wrap %v30, %v34
+  %v36 = add.wrap %v35, %a1
+  %v37 = add.wrap %v36, %c1
+  %v38 = rotr %v24, %u32.2
+  %v39 = rotr %v24, %u32.13
+  %v40 = xor %v38, %v39
+  %v41 = rotr %v24, %u32.22
+  %v42 = xor %v40, %v41
+  %v43 = and %v24, %b3
+  %v44 = and %v24, %b2
+  %v45 = xor %v43, %v44
+  %v46 = xor %v45, %v18
+  %v47 = add.wrap %v42, %v46
+  %v48 = add.wrap %v47, %v37
+  %v49 = add.wrap %a3, %v37
+  store %v25, %to + 0
+  store %v49, %to + 4
+  store %v24, %to + 8
+  store %v48, %to + 12
+  return
+}
+
+# The step `sha_first` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha_first(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.7 = const u32 7
+  %u32.18 = const u32 18
+  %u32.3 = const u32 3
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %v1 = rotr %a1, %u32.7
+  %v2 = rotr %a1, %u32.18
+  %v3 = xor %v1, %v2
+  %v4 = shr %a1, %u32.3
+  %v5 = xor %v3, %v4
+  %v6 = add.wrap %a0, %v5
+  %v7 = rotr %a2, %u32.7
+  %v8 = rotr %a2, %u32.18
+  %v9 = xor %v7, %v8
+  %v10 = shr %a2, %u32.3
+  %v11 = xor %v9, %v10
+  %v12 = add.wrap %a1, %v11
+  %v13 = rotr %a3, %u32.7
+  %v14 = rotr %a3, %u32.18
+  %v15 = xor %v13, %v14
+  %v16 = shr %a3, %u32.3
+  %v17 = xor %v15, %v16
+  %v18 = add.wrap %a2, %v17
+  %v19 = rotr %b0, %u32.7
+  %v20 = rotr %b0, %u32.18
+  %v21 = xor %v19, %v20
+  %v22 = shr %b0, %u32.3
+  %v23 = xor %v21, %v22
+  %v24 = add.wrap %a3, %v23
+  store %v6, %to + 0
+  store %v12, %to + 4
+  store %v18, %to + 8
+  store %v24, %to + 12
+  return
+}
+
+# The step `sha_second` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha_second(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.17 = const u32 17
+  %u32.19 = const u32 19
+  %u32.10 = const u32 10
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = rotr %b2, %u32.17
+  %v2 = rotr %b2, %u32.19
+  %v3 = xor %v1, %v2
+  %v4 = shr %b2, %u32.10
+  %v5 = xor %v3, %v4
+  %v6 = add.wrap %a0, %v5
+  %v7 = rotr %b3, %u32.17
+  %v8 = rotr %b3, %u32.19
+  %v9 = xor %v7, %v8
+  %v10 = shr %b3, %u32.10
+  %v11 = xor %v9, %v10
+  %v12 = add.wrap %a1, %v11
+  %v13 = rotr %v6, %u32.17
+  %v14 = rotr %v6, %u32.19
+  %v15 = xor %v13, %v14
+  %v16 = shr %v6, %u32.10
+  %v17 = xor %v15, %v16
+  %v18 = add.wrap %a2, %v17
+  %v19 = rotr %v12, %u32.17
+  %v20 = rotr %v12, %u32.19
+  %v21 = xor %v19, %v20
+  %v22 = shr %v12, %u32.10
+  %v23 = xor %v21, %v22
+  %v24 = add.wrap %a3, %v23
+  store %v6, %to + 0
+  store %v12, %to + 4
+  store %v18, %to + 8
+  store %v24, %to + 12
+  return
+}
+
+# The step `sha1_choose` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_choose(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.27 = const u32 27
+  %u32.0 = const u32 0
+  %u32.1518500249 = const u32 1518500249
+  %u32.2 = const u32 2
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = rotr %a3, %u32.27
+  %v2 = xor %a1, %a0
+  %v3 = and %a2, %v2
+  %v4 = xor %a0, %v3
+  %v12 = add.wrap %v1, %v4
+  %v13 = add.wrap %v12, %u32.0
+  %v14 = add.wrap %v13, %b3
+  %v15 = add.wrap %v14, %u32.1518500249
+  %v16 = rotr %a2, %u32.2
+  %v17 = rotr %v15, %u32.27
+  %v18 = xor %v16, %a1
+  %v19 = and %a3, %v18
+  %v20 = xor %a1, %v19
+  %v28 = add.wrap %v17, %v20
+  %v29 = add.wrap %v28, %a0
+  %v30 = add.wrap %v29, %b2
+  %v31 = add.wrap %v30, %u32.1518500249
+  %v32 = rotr %a3, %u32.2
+  %v33 = rotr %v31, %u32.27
+  %v34 = xor %v32, %v16
+  %v35 = and %v15, %v34
+  %v36 = xor %v16, %v35
+  %v44 = add.wrap %v33, %v36
+  %v45 = add.wrap %v44, %a1
+  %v46 = add.wrap %v45, %b1
+  %v47 = add.wrap %v46, %u32.1518500249
+  %v48 = rotr %v15, %u32.2
+  %v49 = rotr %v31, %u32.2
+  %v50 = rotr %v47, %u32.27
+  %v51 = xor %v48, %v32
+  %v52 = and %v31, %v51
+  %v53 = xor %v32, %v52
+  %v61 = add.wrap %v50, %v53
+  %v62 = add.wrap %v61, %v16
+  %v63 = add.wrap %v62, %b0
+  %v64 = add.wrap %v63, %u32.1518500249
+  store %v48, %to + 0
+  store %v49, %to + 4
+  store %v47, %to + 8
+  store %v64, %to + 12
+  return
+}
+
+# The step `sha1_parity` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_parity(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.27 = const u32 27
+  %u32.0 = const u32 0
+  %u32.1859775393 = const u32 1859775393
+  %u32.2 = const u32 2
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = rotr %a3, %u32.27
+  %v5 = xor %a2, %a1
+  %v6 = xor %v5, %a0
+  %v12 = add.wrap %v1, %v6
+  %v13 = add.wrap %v12, %u32.0
+  %v14 = add.wrap %v13, %b3
+  %v15 = add.wrap %v14, %u32.1859775393
+  %v16 = rotr %a2, %u32.2
+  %v17 = rotr %v15, %u32.27
+  %v21 = xor %a3, %v16
+  %v22 = xor %v21, %a1
+  %v28 = add.wrap %v17, %v22
+  %v29 = add.wrap %v28, %a0
+  %v30 = add.wrap %v29, %b2
+  %v31 = add.wrap %v30, %u32.1859775393
+  %v32 = rotr %a3, %u32.2
+  %v33 = rotr %v31, %u32.27
+  %v37 = xor %v15, %v32
+  %v38 = xor %v37, %v16
+  %v44 = add.wrap %v33, %v38
+  %v45 = add.wrap %v44, %a1
+  %v46 = add.wrap %v45, %b1
+  %v47 = add.wrap %v46, %u32.1859775393
+  %v48 = rotr %v15, %u32.2
+  %v49 = rotr %v31, %u32.2
+  %v50 = rotr %v47, %u32.27
+  %v54 = xor %v31, %v48
+  %v55 = xor %v54, %v32
+  %v61 = add.wrap %v50, %v55
+  %v62 = add.wrap %v61, %v16
+  %v63 = add.wrap %v62, %b0
+  %v64 = add.wrap %v63, %u32.1859775393
+  store %v48, %to + 0
+  store %v49, %to + 4
+  store %v47, %to + 8
+  store %v64, %to + 12
+  return
+}
+
+# The step `sha1_majority` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_majority(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.27 = const u32 27
+  %u32.0 = const u32 0
+  %u32.2400959708 = const u32 2400959708
+  %u32.2 = const u32 2
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = rotr %a3, %u32.27
+  %v7 = and %a2, %a1
+  %v8 = and %a2, %a0
+  %v9 = xor %v7, %v8
+  %v10 = and %a1, %a0
+  %v11 = xor %v9, %v10
+  %v12 = add.wrap %v1, %v11
+  %v13 = add.wrap %v12, %u32.0
+  %v14 = add.wrap %v13, %b3
+  %v15 = add.wrap %v14, %u32.2400959708
+  %v16 = rotr %a2, %u32.2
+  %v17 = rotr %v15, %u32.27
+  %v23 = and %a3, %v16
+  %v24 = and %a3, %a1
+  %v25 = xor %v23, %v24
+  %v26 = and %v16, %a1
+  %v27 = xor %v25, %v26
+  %v28 = add.wrap %v17, %v27
+  %v29 = add.wrap %v28, %a0
+  %v30 = add.wrap %v29, %b2
+  %v31 = add.wrap %v30, %u32.2400959708
+  %v32 = rotr %a3, %u32.2
+  %v33 = rotr %v31, %u32.27
+  %v39 = and %v15, %v32
+  %v40 = and %v15, %v16
+  %v41 = xor %v39, %v40
+  %v42 = and %v32, %v16
+  %v43 = xor %v41, %v42
+  %v44 = add.wrap %v33, %v43
+  %v45 = add.wrap %v44, %a1
+  %v46 = add.wrap %v45, %b1
+  %v47 = add.wrap %v46, %u32.2400959708
+  %v48 = rotr %v15, %u32.2
+  %v49 = rotr %v31, %u32.2
+  %v50 = rotr %v47, %u32.27
+  %v56 = and %v31, %v48
+  %v57 = and %v31, %v32
+  %v58 = xor %v56, %v57
+  %v59 = and %v48, %v32
+  %v60 = xor %v58, %v59
+  %v61 = add.wrap %v50, %v60
+  %v62 = add.wrap %v61, %v16
+  %v63 = add.wrap %v62, %b0
+  %v64 = add.wrap %v63, %u32.2400959708
+  store %v48, %to + 0
+  store %v49, %to + 4
+  store %v47, %to + 8
+  store %v64, %to + 12
+  return
+}
+
+# The step `sha1_parity_late` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_parity_late(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.27 = const u32 27
+  %u32.0 = const u32 0
+  %u32.3395469782 = const u32 3395469782
+  %u32.2 = const u32 2
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = rotr %a3, %u32.27
+  %v5 = xor %a2, %a1
+  %v6 = xor %v5, %a0
+  %v12 = add.wrap %v1, %v6
+  %v13 = add.wrap %v12, %u32.0
+  %v14 = add.wrap %v13, %b3
+  %v15 = add.wrap %v14, %u32.3395469782
+  %v16 = rotr %a2, %u32.2
+  %v17 = rotr %v15, %u32.27
+  %v21 = xor %a3, %v16
+  %v22 = xor %v21, %a1
+  %v28 = add.wrap %v17, %v22
+  %v29 = add.wrap %v28, %a0
+  %v30 = add.wrap %v29, %b2
+  %v31 = add.wrap %v30, %u32.3395469782
+  %v32 = rotr %a3, %u32.2
+  %v33 = rotr %v31, %u32.27
+  %v37 = xor %v15, %v32
+  %v38 = xor %v37, %v16
+  %v44 = add.wrap %v33, %v38
+  %v45 = add.wrap %v44, %a1
+  %v46 = add.wrap %v45, %b1
+  %v47 = add.wrap %v46, %u32.3395469782
+  %v48 = rotr %v15, %u32.2
+  %v49 = rotr %v31, %u32.2
+  %v50 = rotr %v47, %u32.27
+  %v54 = xor %v31, %v48
+  %v55 = xor %v54, %v32
+  %v61 = add.wrap %v50, %v55
+  %v62 = add.wrap %v61, %v16
+  %v63 = add.wrap %v62, %b0
+  %v64 = add.wrap %v63, %u32.3395469782
+  store %v48, %to + 0
+  store %v49, %to + 4
+  store %v47, %to + 8
+  store %v64, %to + 12
+  return
+}
+
+# The step `sha1_next_e` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_next_e(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.2 = const u32 2
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = rotr %a3, %u32.2
+  %v2 = add.wrap %b3, %v1
+  store %b0, %to + 0
+  store %b1, %to + 4
+  store %b2, %to + 8
+  store %v2, %to + 12
+  return
+}
+
+# The step `sha1_msg1` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_msg1(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = xor %a0, %b2
+  %v2 = xor %a1, %b3
+  %v3 = xor %a2, %a0
+  %v4 = xor %a3, %a1
+  store %v1, %to + 0
+  store %v2, %to + 4
+  store %v3, %to + 8
+  store %v4, %to + 12
+  return
+}
+
+# The step `sha1_msg2` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_sha1_msg2(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.31 = const u32 31
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %v1 = xor %a3, %b2
+  %v2 = rotr %v1, %u32.31
+  %v3 = xor %a0, %v2
+  %v4 = rotr %v3, %u32.31
+  %v5 = xor %a1, %b0
+  %v6 = rotr %v5, %u32.31
+  %v7 = xor %a2, %b1
+  %v8 = rotr %v7, %u32.31
+  store %v4, %to + 0
+  store %v6, %to + 4
+  store %v8, %to + 8
+  store %v2, %to + 12
+  return
+}
+
+# The step `aes_round` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_aes_round(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.255 = const u32 255
+  %u32.65280 = const u32 65280
+  %u32.16711680 = const u32 16711680
+  %u32.4278190080 = const u32 4278190080
+  %n32 = const u64 32
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = and %a0, %u32.255
+  %v2 = and %a1, %u32.65280
+  %v3 = or %v1, %v2
+  %v4 = and %a2, %u32.16711680
+  %v5 = or %v3, %v4
+  %v6 = and %a3, %u32.4278190080
+  %v7 = or %v5, %v6
+  %v8 = and %a1, %u32.255
+  %v9 = and %a2, %u32.65280
+  %v10 = or %v8, %v9
+  %v11 = and %a3, %u32.16711680
+  %v12 = or %v10, %v11
+  %v13 = and %a0, %u32.4278190080
+  %v14 = or %v12, %v13
+  %v15 = convert u64, %v7
+  %v16 = convert u64, %v14
+  %v17 = shl.wrap %v16, %n32
+  %v18 = or %v15, %v17
+  %v19 = call @wide_aes_box(%v18) -> (u64)
+  %v20 = wrap u32, %v19
+  %v21 = shr %v19, %n32
+  %v22 = wrap u32, %v21
+  %v23 = and %a2, %u32.255
+  %v24 = and %a3, %u32.65280
+  %v25 = or %v23, %v24
+  %v26 = and %a0, %u32.16711680
+  %v27 = or %v25, %v26
+  %v28 = and %a1, %u32.4278190080
+  %v29 = or %v27, %v28
+  %v30 = and %a3, %u32.255
+  %v31 = and %a0, %u32.65280
+  %v32 = or %v30, %v31
+  %v33 = and %a1, %u32.16711680
+  %v34 = or %v32, %v33
+  %v35 = and %a2, %u32.4278190080
+  %v36 = or %v34, %v35
+  %v37 = convert u64, %v29
+  %v38 = convert u64, %v36
+  %v39 = shl.wrap %v38, %n32
+  %v40 = or %v37, %v39
+  %v41 = call @wide_aes_box(%v40) -> (u64)
+  %v42 = wrap u32, %v41
+  %v43 = shr %v41, %n32
+  %v44 = wrap u32, %v43
+  %v45 = call @wide_aes_mix(%v20) -> (u32)
+  %v46 = xor %v45, %b0
+  %v47 = call @wide_aes_mix(%v22) -> (u32)
+  %v48 = xor %v47, %b1
+  %v49 = call @wide_aes_mix(%v42) -> (u32)
+  %v50 = xor %v49, %b2
+  %v51 = call @wide_aes_mix(%v44) -> (u32)
+  %v52 = xor %v51, %b3
+  store %v46, %to + 0
+  store %v48, %to + 4
+  store %v50, %to + 8
+  store %v52, %to + 12
+  return
+}
+
+# The step `aes_last_round` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_aes_last_round(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.255 = const u32 255
+  %u32.65280 = const u32 65280
+  %u32.16711680 = const u32 16711680
+  %u32.4278190080 = const u32 4278190080
+  %n32 = const u64 32
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = and %a0, %u32.255
+  %v2 = and %a1, %u32.65280
+  %v3 = or %v1, %v2
+  %v4 = and %a2, %u32.16711680
+  %v5 = or %v3, %v4
+  %v6 = and %a3, %u32.4278190080
+  %v7 = or %v5, %v6
+  %v8 = and %a1, %u32.255
+  %v9 = and %a2, %u32.65280
+  %v10 = or %v8, %v9
+  %v11 = and %a3, %u32.16711680
+  %v12 = or %v10, %v11
+  %v13 = and %a0, %u32.4278190080
+  %v14 = or %v12, %v13
+  %v15 = convert u64, %v7
+  %v16 = convert u64, %v14
+  %v17 = shl.wrap %v16, %n32
+  %v18 = or %v15, %v17
+  %v19 = call @wide_aes_box(%v18) -> (u64)
+  %v20 = wrap u32, %v19
+  %v21 = shr %v19, %n32
+  %v22 = wrap u32, %v21
+  %v23 = and %a2, %u32.255
+  %v24 = and %a3, %u32.65280
+  %v25 = or %v23, %v24
+  %v26 = and %a0, %u32.16711680
+  %v27 = or %v25, %v26
+  %v28 = and %a1, %u32.4278190080
+  %v29 = or %v27, %v28
+  %v30 = and %a3, %u32.255
+  %v31 = and %a0, %u32.65280
+  %v32 = or %v30, %v31
+  %v33 = and %a1, %u32.16711680
+  %v34 = or %v32, %v33
+  %v35 = and %a2, %u32.4278190080
+  %v36 = or %v34, %v35
+  %v37 = convert u64, %v29
+  %v38 = convert u64, %v36
+  %v39 = shl.wrap %v38, %n32
+  %v40 = or %v37, %v39
+  %v41 = call @wide_aes_box(%v40) -> (u64)
+  %v42 = wrap u32, %v41
+  %v43 = shr %v41, %n32
+  %v44 = wrap u32, %v43
+  %v45 = xor %v20, %b0
+  %v46 = xor %v22, %b1
+  %v47 = xor %v42, %b2
+  %v48 = xor %v44, %b3
+  store %v45, %to + 0
+  store %v46, %to + 4
+  store %v47, %to + 8
+  store %v48, %to + 12
+  return
+}
+
+# The step `aes_inverse_round` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_aes_inverse_round(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.255 = const u32 255
+  %u32.65280 = const u32 65280
+  %u32.16711680 = const u32 16711680
+  %u32.4278190080 = const u32 4278190080
+  %n32 = const u64 32
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = and %a0, %u32.255
+  %v2 = and %a3, %u32.65280
+  %v3 = or %v1, %v2
+  %v4 = and %a2, %u32.16711680
+  %v5 = or %v3, %v4
+  %v6 = and %a1, %u32.4278190080
+  %v7 = or %v5, %v6
+  %v8 = and %a1, %u32.255
+  %v9 = and %a0, %u32.65280
+  %v10 = or %v8, %v9
+  %v11 = and %a3, %u32.16711680
+  %v12 = or %v10, %v11
+  %v13 = and %a2, %u32.4278190080
+  %v14 = or %v12, %v13
+  %v15 = convert u64, %v7
+  %v16 = convert u64, %v14
+  %v17 = shl.wrap %v16, %n32
+  %v18 = or %v15, %v17
+  %v19 = call @wide_aes_unbox(%v18) -> (u64)
+  %v20 = wrap u32, %v19
+  %v21 = shr %v19, %n32
+  %v22 = wrap u32, %v21
+  %v23 = and %a2, %u32.255
+  %v24 = and %a1, %u32.65280
+  %v25 = or %v23, %v24
+  %v26 = and %a0, %u32.16711680
+  %v27 = or %v25, %v26
+  %v28 = and %a3, %u32.4278190080
+  %v29 = or %v27, %v28
+  %v30 = and %a3, %u32.255
+  %v31 = and %a2, %u32.65280
+  %v32 = or %v30, %v31
+  %v33 = and %a1, %u32.16711680
+  %v34 = or %v32, %v33
+  %v35 = and %a0, %u32.4278190080
+  %v36 = or %v34, %v35
+  %v37 = convert u64, %v29
+  %v38 = convert u64, %v36
+  %v39 = shl.wrap %v38, %n32
+  %v40 = or %v37, %v39
+  %v41 = call @wide_aes_unbox(%v40) -> (u64)
+  %v42 = wrap u32, %v41
+  %v43 = shr %v41, %n32
+  %v44 = wrap u32, %v43
+  %v45 = call @wide_aes_unmix(%v20) -> (u32)
+  %v46 = xor %v45, %b0
+  %v47 = call @wide_aes_unmix(%v22) -> (u32)
+  %v48 = xor %v47, %b1
+  %v49 = call @wide_aes_unmix(%v42) -> (u32)
+  %v50 = xor %v49, %b2
+  %v51 = call @wide_aes_unmix(%v44) -> (u32)
+  %v52 = xor %v51, %b3
+  store %v46, %to + 0
+  store %v48, %to + 4
+  store %v50, %to + 8
+  store %v52, %to + 12
+  return
+}
+
+# The step `aes_inverse_last_round` of four lanes each, which lie at [a], [b], into [to].
+fn @wide_aes_inverse_last_round(%to: ptr, %a: ptr, %b: ptr) -> () effect sim {
+  %u32.255 = const u32 255
+  %u32.65280 = const u32 65280
+  %u32.16711680 = const u32 16711680
+  %u32.4278190080 = const u32 4278190080
+  %n32 = const u64 32
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %b0 = load u32, %b + 0
+  %b1 = load u32, %b + 4
+  %b2 = load u32, %b + 8
+  %b3 = load u32, %b + 12
+  %v1 = and %a0, %u32.255
+  %v2 = and %a3, %u32.65280
+  %v3 = or %v1, %v2
+  %v4 = and %a2, %u32.16711680
+  %v5 = or %v3, %v4
+  %v6 = and %a1, %u32.4278190080
+  %v7 = or %v5, %v6
+  %v8 = and %a1, %u32.255
+  %v9 = and %a0, %u32.65280
+  %v10 = or %v8, %v9
+  %v11 = and %a3, %u32.16711680
+  %v12 = or %v10, %v11
+  %v13 = and %a2, %u32.4278190080
+  %v14 = or %v12, %v13
+  %v15 = convert u64, %v7
+  %v16 = convert u64, %v14
+  %v17 = shl.wrap %v16, %n32
+  %v18 = or %v15, %v17
+  %v19 = call @wide_aes_unbox(%v18) -> (u64)
+  %v20 = wrap u32, %v19
+  %v21 = shr %v19, %n32
+  %v22 = wrap u32, %v21
+  %v23 = and %a2, %u32.255
+  %v24 = and %a1, %u32.65280
+  %v25 = or %v23, %v24
+  %v26 = and %a0, %u32.16711680
+  %v27 = or %v25, %v26
+  %v28 = and %a3, %u32.4278190080
+  %v29 = or %v27, %v28
+  %v30 = and %a3, %u32.255
+  %v31 = and %a2, %u32.65280
+  %v32 = or %v30, %v31
+  %v33 = and %a1, %u32.16711680
+  %v34 = or %v32, %v33
+  %v35 = and %a0, %u32.4278190080
+  %v36 = or %v34, %v35
+  %v37 = convert u64, %v29
+  %v38 = convert u64, %v36
+  %v39 = shl.wrap %v38, %n32
+  %v40 = or %v37, %v39
+  %v41 = call @wide_aes_unbox(%v40) -> (u64)
+  %v42 = wrap u32, %v41
+  %v43 = shr %v41, %n32
+  %v44 = wrap u32, %v43
+  %v45 = xor %v20, %b0
+  %v46 = xor %v22, %b1
+  %v47 = xor %v42, %b2
+  %v48 = xor %v44, %b3
+  store %v45, %to + 0
+  store %v46, %to + 4
+  store %v47, %to + 8
+  store %v48, %to + 12
+  return
+}
+
+# The step `aes_key_words` of four lanes each, which lie at [a], into [to].
+fn @wide_aes_key_words(%to: ptr, %a: ptr) -> () effect sim {
+  %n32 = const u64 32
+  %u32.8 = const u32 8
+  %a1 = load u32, %a + 4
+  %a3 = load u32, %a + 12
+  %v1 = convert u64, %a1
+  %v2 = convert u64, %a3
+  %v3 = shl.wrap %v2, %n32
+  %v4 = or %v1, %v3
+  %v5 = call @wide_aes_box(%v4) -> (u64)
+  %v6 = wrap u32, %v5
+  %v7 = shr %v5, %n32
+  %v8 = wrap u32, %v7
+  %v9 = rotr %v6, %u32.8
+  %v10 = rotr %v8, %u32.8
+  store %v6, %to + 0
+  store %v9, %to + 4
+  store %v8, %to + 8
+  store %v10, %to + 12
+  return
+}
+
+# The step `aes_inverse_mix` of four lanes each, which lie at [a], into [to].
+fn @wide_aes_inverse_mix(%to: ptr, %a: ptr) -> () effect sim {
+  %a0 = load u32, %a + 0
+  %a1 = load u32, %a + 4
+  %a2 = load u32, %a + 8
+  %a3 = load u32, %a + 12
+  %v1 = call @wide_aes_unmix(%a0) -> (u32)
+  %v2 = call @wide_aes_unmix(%a1) -> (u32)
+  %v3 = call @wide_aes_unmix(%a2) -> (u32)
+  %v4 = call @wide_aes_unmix(%a3) -> (u32)
+  store %v1, %to + 0
+  store %v2, %to + 4
+  store %v3, %to + 8
+  store %v4, %to + 12
+  return
+}
+
 """
 
 const begins: [u8] = "fn @"

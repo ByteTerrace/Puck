@@ -190,6 +190,9 @@ export positional fn aim(kind: u8, own: &[u8], by: i64, at: u64) -> bool where l
   return true
 }
 
+/// Whether a program for [which] has no system below it, so that all it calls is code of its own.
+export positional fn is_alone(which: Which) -> bool { return Chips.row(row(which).chip).is_alone }
+
 /// Whether the processor of [which] works on the lanes of a vector at once.
 export positional fn has_vectors(which: Which) -> bool { return Chips.row(row(which).chip).vector_bytes >= 16 }
 
@@ -307,10 +310,14 @@ const br_x17: u32 = 0xD61F0220
 /// Makes the code through which a call reaches [symbol] where that lies beyond [reach], into [out]. x86-64 reaches all
 /// of an image, so it has none.
 export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out: &Emitted.Code) {
-  if row(which).chip != .arm64 {
-    out.fault = .frame
-    return
+  match row(which).chip {
+    arm64 { aarch64_veneer(symbol, &from, &out) }
+    xtensa { XtensaThunks.make_veneer(symbol, &from, &out) }
+    x64 { out.fault = .frame }
   }
+}
+
+positional fn aarch64_veneer(symbol: u32, from: &Memory.Source, out: &Emitted.Code) {
   let bytes = alloc([u8; 3 * instruction_bytes], &from) else {
     out.fault = .room
     return

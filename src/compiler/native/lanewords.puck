@@ -4,7 +4,6 @@
 ///
 /// A step takes a few instructions for each lane, and none of them asks or jumps by what a lane holds.
 module LaneWords
-import CodeNames
 import Kinds
 import Leaves
 import Lir
@@ -121,8 +120,39 @@ positional fn marks(s: &Leaves.Work, a: u32, each: u32 in 1..) -> Lir.Arg {
   return found
 }
 
-// What stands in place of an instruction that the processor lacks. Who asks the processor first never comes there.
-const lacking: [u8] = "has no instruction for a step of SHA or AES\0"
+// The routine that does the step [op] of SHA or AES, which takes the addresses of where it writes and reads four lanes.
+positional fn routine_for(op: Pir.Op) -> [u8] {
+  return match op {
+    sha_rounds { "wide sha rounds" }
+    sha_first { "wide sha first" }
+    sha_second { "wide sha second" }
+    sha1_choose { "wide sha1 choose" }
+    sha1_parity { "wide sha1 parity" }
+    sha1_majority { "wide sha1 majority" }
+    sha1_parity_late { "wide sha1 parity late" }
+    sha1_next_e { "wide sha1 next e" }
+    sha1_msg1 { "wide sha1 msg1" }
+    sha1_msg2 { "wide sha1 msg2" }
+    aes_round { "wide aes round" }
+    aes_last_round { "wide aes last round" }
+    aes_inverse_round { "wide aes inverse round" }
+    aes_inverse_last_round { "wide aes inverse last round" }
+    aes_key_words { "wide aes key words" }
+    aes_inverse_mix { "wide aes inverse mix" }
+    else { "" }
+  }
+}
+
+// The address of a buffer with the lanes of [value] in it.
+positional fn laid_down(s: &Leaves.Work, value: u32) -> Lir.Arg {
+  let width = width_of(s.type_of(value).kind)
+  let room = buffer(&s, hashed_bytes)
+  for k in 0..min(lanes_in(&s, value), hashed_bytes / width) { put(&s, room, .absent, width, k * width, s.leaf(value, k)) }
+  return s.make(Lir.Ins(op = .address), [room, .absent])
+}
+
+// The bytes of each number that a step of SHA or AES takes and gives.
+const hashed_bytes: u32 = 16
 
 /// Chooses the instructions of the step [op] on [a], [b] and [c], which gives [value]. Returns `false` for one that
 /// [IselLanes] says lane by lane itself.
@@ -202,11 +232,14 @@ export positional fn step(s: &Leaves.Work, op: Pir.Op, value: u32, a: u32, b: u3
     sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1,
         sha1_msg2, aes_round, aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words,
         aes_inverse_mix {
-      let before = s.symbols.count
-      let symbol = s.named(.table, lacking, 1)
-      if symbol == before { s.room.push(&s.pooled, CodeNames.Pooled(symbol = symbol, bytes = lacking)) }
-      s.put(Lir.Ins(op = .fault, scale = 1), [], [Leaves.address_of(symbol, 0), .absent])
-      for _ in 0..lanes_in(&s, value) { s.room.push(&out, Lir.number(0)) }
+      let room = buffer(&s, hashed_bytes)
+      let args = stack(Lists.List(Lir.Arg))
+      s.room.push(&args, s.make(Lir.Ins(op = .address), [room, .absent]))
+      let takes: u64 = if op == .sha_rounds then 3 else if op == .aes_key_words or op == .aes_inverse_mix then 1 else 2
+      for from in stack([a, b, c])[0..takes] { s.room.push(&args, laid_down(&s, from)) }
+      s.routine_of(routine_for(op), [.ptr, .ptr, .ptr, .ptr], args.used(), [])
+      let each = width_of(gives)
+      for k in 0..min(lanes_in(&s, value), hashed_bytes / each) { s.room.push(&out, get(&s, room, .absent, each, k * each)) }
     }
     else { return false }
   }

@@ -25,6 +25,7 @@ import ByBlock
 import CardTarget
 import Crews
 import Deepening
+import Domains
 import Depths
 import Edited
 import Effort
@@ -52,6 +53,7 @@ import Routines
 import Sha256
 import ShaderStages
 import Sourcing
+import Spans
 import StopWords
 import Supplies
 import Swaps
@@ -76,6 +78,9 @@ export struct Order {
   system: Linked.System = .windows  /// Which system starts a program (ignored for WebAssembly).
   window: bool = false              /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
+  /// The blocks that a program of examples runs, by their numbers ([Trying.blocks]), and which of those it does not.
+  tried: Spans.Span = Spans.Span(at = 0, count = greatest(u32))
+  left_out: [u32] = []
   is_library: bool = false       /// Whether the roots are all that the asked module exports.
   shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
   /// Whether what is wrong in one module leaves the others to be made, those that do not name it. [steps] alone asks
@@ -509,6 +514,16 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push_number(&all, length(order.also))
   h.room.push(&all, ' ')
   h.room.push_all(&all, order.also)
+  for k in stack([order.tried.at, order.tried.count]) {
+    h.room.push_number(&all, k)
+    h.room.push(&all, ' ')
+  }
+  for k in order.left_out {
+    h.room.push_number(&all, k)
+    h.room.push(&all, ' ')
+  }
+  // Nothing else that follows begins so.
+  h.room.push(&all, '.')
   let who = h.who
   // What is said of functions that were not judged whole hangs on it.
   for at in 0..Effort.marked { h.room.push_number(&all, u64(Effort.mark(h.program.effort, at))) }
@@ -614,7 +629,18 @@ positional fn made(h: &Making, order: Order) -> bool {
   roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
   // The page calls what a module exports too.
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-  let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
+  let apart = stack(Lists.List(u32))
+  h.room.push_all(&apart, h.own.reach.apart.used())
+  // How much stack a block takes is asked of its function, which so stays one.
+  if order.examples {
+    for k in 0..greatest(u32) {
+      let one = Pir.find(of = &h.steps, name = Trying.function_of(&h.room, k)) else { break }
+      if not is_run(order, k) { continue }
+      h.room.push(&apart, one)
+    }
+    if h.room.short { return refuse(&h, no_memory) }
+  }
+  let how = Polishing.Order(roots = asked_for, apart = apart.used(), writes_over = true, crew = order.crew)
   let before = census(&h.steps)
   if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
@@ -971,6 +997,9 @@ export const shader_math: [u8] = "ShaderMath"
 // How many words the table of one block gets where a whole program has 4 MiB for its constants.
 const few_words: u32 = 1 << 10
 
+/// What is told where a program is larger than what its chip shows at a time.
+export const too_large: [u8] = "EXE09"
+
 /// What a line begins with that tells of a block which did not hold on a chip ([put_runner]).
 export const unheld: [u8] = "unheld"
 // The same and the end of the line in front of it as one number, the first letter in the low byte.
@@ -1299,7 +1328,7 @@ positional fn merged_behind(
         room.push_all(&text, steps[head..] else "")
       }
     }
-    put_runner(&h, &room, tried.used(), &text, says)
+    put_runner(&h, &room, tried.used(), order, &text, says)
   }
   var first = begins(order)
   // In front of `entry` and behind all else, since it is made for the program's processor and not for every one.
@@ -1325,21 +1354,41 @@ positional fn merged_behind(
   return true
 }
 
-// Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
-// returns 0 if all of them held and else 1. In front of each block it calls another one that puts zeros into all cells
+// Whether a program of [order] runs the block with the number [nth].
+positional fn is_run(order: Order, nth: u32) -> bool {
+  return nth >= order.tried.at
+      and nth - order.tried.at < order.tried.count
+      and not any(for k in order.left_out { k == nth })
+}
+
+// Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, but
+// for those that [order] leaves out, and returns 0 if all of them held and else 1. In front of each block it calls another one that puts zeros into all cells
 // of the program, so that the two together grow with the blocks and the cells and not with one times the other.
 //
 // Where the program says nothing else of a block ([says]), a line of each that did not hold goes to the port of the
 // chip: [unheld], the number of the block counted from 1, that of its input, and what the block gave for it, each in
 // eight digits of base 16.
-positional fn put_runner(h: &Making, room: &Supplies.Supply, tried: [[u8]], text: &Lists.List(u8), says: bool) {
+positional fn put_runner(
+  h: &Making,
+  room: &Supplies.Supply,
+  tried: [[u8]],
+  order: Order,
+  text: &Lists.List(u8),
+  says: bool,
+) {
   put_clearing(&h, &room, &text)
-  room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
+  room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n"]))
+  room.push_all(&text, room.joined(["  %report = stack ", room.decimal(Domains.report_bytes), "\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n")
   if says { room.push_all(&text, room.joined(["  %unheld = const u64 ", room.decimal(unheld_letters), "\n"])) }
   var nth: u32 = 0
   for name in tried {
     nth = (nth + 1)
+    if not is_run(order, nth - 1) {
+      let now: [u8] = room.decimal(nth)
+      room.push_all(&text, room.joined(["  %all.", now, " = or %all.", room.decimal(nth - 1), ", %all.0\n"]))
+      continue
+    }
     let got: [u8] = room.decimal(nth)
     room.push_all(&text, room.joined(["  %new.", got, " = call @", clearer, "() -> (u32)\n"]))
     room.push_all(&text, room.joined(["  %got.", got, " = call @", name, "(%report) -> (u32)\n"]))

@@ -19,7 +19,6 @@ import Depths
 import Edited
 import Elffile
 import Espfile
-import EspMemory
 import FirmwareStack
 import Guarding
 import Inspecting
@@ -47,6 +46,11 @@ const nowhere: u32 = Pir.nowhere
 // Leave room for the system on the way into a program. The desktop limit is what the compiler gives its own
 // threads. The firmware entry allocates its own stack, independently of the system that ran the linker.
 const way_in: u64 = 1 << 16
+// On the chip nothing is below the program but the code that tells of a fault.
+const way_in_chip: u64 = 1024
+
+/// The most that a function can take of the stack of a chip with all that it calls.
+export const most_stack_of_chip: u64 = Espfile.most_stack - 2 * way_in_chip
 const most_stack: u64 = Os.deep_stack
 
 export struct Press {
@@ -247,7 +251,7 @@ positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bo
   let most = p.deepest()
   let room: u64 = match p.system {
     uefi { FirmwareStack.bytes - way_in }
-    esp32 { EspMemory.most_stack }
+    esp32 { most_stack_of_chip + way_in_chip }
     windows, linux { most_stack - way_in }
   }
   if most <= room { return true }
@@ -285,7 +289,7 @@ positional fn deepen(p: &Press, file: &[u8]) {
 positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
   let from = &p.linker.room.from
   if p.system == .linux { return Elffile.write(image = &image, from = &from, told = &told) }
-  if p.system == .esp32 { return Espfile.write(image = &image, from = &from, told = &told) }
+  if p.system == .esp32 { return Espfile.write(image = &image, stack_bytes = sat(p.deepest() + way_in_chip), from = &from, told = &told) }
   let file = Pefile.write(
     image = &image,
     subsystem = if p.system == .uefi then .efi_application else if window then .window else .console,
