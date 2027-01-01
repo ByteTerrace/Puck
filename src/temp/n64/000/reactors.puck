@@ -1,0 +1,318 @@
+/// The power generators of the Empire: a tower with eight plates that turn around it. Once all of them are shot off, it
+/// flies apart. The original has them in `power_gen.c`.
+module Reactors
+import Actors
+import Aims
+import Anchors
+import Blasts
+import Bolts
+import Commons
+import Crafts
+import Curves
+import Doubles
+import Frames
+import Minds
+import Scraps
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+const n14: Singles.Single = Singles.of("14")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n2: Singles.Single = Singles.of("2")
+const n4: Singles.Single = Singles.of("4")
+const n12_8: Singles.Single = Singles.of("12.8")
+const n12: Singles.Single = Singles.of("12")
+const n0_0078125: Singles.Single = Singles.of("0.0078125")
+const n320: Singles.Single = Singles.of("320")
+const n5: Singles.Single = Singles.of("5")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_0625: Singles.Single = Singles.of("0.0625")
+const n10: Singles.Single = Singles.of("10")
+const n15: Singles.Single = Singles.of("15")
+const n13: Singles.Single = Singles.of("13")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n360: Singles.Single = Singles.of("360")
+const n30: Singles.Single = Singles.of("30")
+const n6: Singles.Single = Singles.of("6")
+const n1_3: Singles.Single = Singles.of("1.3")
+const n1_9: Singles.Single = Singles.of("1.9")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n2_2: Singles.Single = Singles.of("2.2")
+const n0_45: Singles.Single = Singles.of("0.45")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n24: Singles.Single = Singles.of("24")
+const less0_5: Singles.Single = Singles.of("-0.5")
+const less2_8: Singles.Single = Singles.of("-2.8")
+const n2_4: Singles.Single = Singles.of("2.4")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n45: Singles.Single = Singles.of("45")
+const n3_4: Singles.Single = Singles.of("3.4")
+const n18: Singles.Single = Singles.of("18")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+
+// Where a record says what.
+const goes_far_at: u32 = 0x88
+const side_at: u32 = 0x8C
+const is_wanted_at: u32 = 0x90
+const spin_at: u32 = 0x94
+
+const plates_most: u32 = 8
+const plate_names: [[u8]; plates_most] = [
+  "cb_trns1",
+  "cb_trns2",
+  "cb_trns3",
+  "cb_trns4",
+  "cb_trns5",
+  "cb_trns6",
+  "cb_trns7",
+  "cb_trns8",
+]
+const mount_names: [[u8]; plates_most] = ["cb1", "cb2", "cb3", "cb4", "cb5", "cb6", "cb7", "cb8"]
+
+/// A large piece that has come off, and where it came down.
+export struct Piece without == { who: u16 = nothing is_down: bool = false at: Frames.Point }
+export struct Reactor without == {
+  size: Commons.Size
+  bottom: u32 in 0..Crafts.parts_most = 0
+  middle: u32 in 0..Crafts.parts_most = 0
+  top: u32 in 0..Crafts.parts_most = 0
+  plates: [u32 in 0..Crafts.parts_most; plates_most]
+  left: [i32; plates_most]                    // What each plate still stands,
+  aims: [u16; plates_most]                    // and the place on it that one aims at.
+  gone: u32 = 0
+  bottom_turn: Singles.Single
+  middle_turn: Singles.Single
+  plate_turn: Singles.Single
+  falls: bool = false
+  risen: Singles.Single                       // How far its top has risen, from 0 to 1,
+  lift: Singles.Single                        // and the same slowly at both ends.
+  pieces: [Piece; 2]
+  far: Commons.Away = Commons.Away(ticks = 0)
+  ranks: Commons.Ranks = Commons.Ranks()
+}
+export struct Plant { all: [Reactor; most] }
+
+export positional fn begin(s: &Stages.Stage, q: &Plant, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  let name = stack([u8; 64])
+  let long = Commons.copy_text(s, slot, Commons.model_at, &name)
+  let size = stack(Commons.set_down(&s, slot, name[0..long], true))
+  let none_yet = Piece(at = Commons.nowhere)
+  t = Reactor(
+    size = size,
+    plates = [0, 0, 0, 0, 0, 0, 0, 0],
+    left = [0, 0, 0, 0, 0, 0, 0, 0],
+    aims = [nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing],
+    bottom_turn = zero,
+    middle_turn = zero,
+    plate_turn = zero,
+    risen = zero,
+    lift = zero,
+    pieces = [none_yet, none_yet],
+  )
+  s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
+  t.bottom = Stages.part_of(s, slot, "base")
+  t.middle = Stages.part_of(s, slot, "maintrns")
+  t.top = Stages.part_of(s, slot, "top_top")
+  for i in 0..plates_most { t.plates[i] = Stages.part_of(s, slot, plate_names[i]) }
+  for i in 0..plates_most {
+    t.aims[i] = Anchors.fix(&s, slot, Stages.mount_of(s, slot, mount_names[i], 0), Commons.nowhere)
+  }
+  let side = Commons.word_of(s, slot, side_at)
+  let is_empire = side == 1
+  t.ranks = Commons.enlist_by_side(
+    &s,
+    slot,
+    if is_empire then .first_wanted else if side == 0 then .second_wanted else .third_wanted,
+    if is_empire then .enemies_on_ground else .friends_on_ground,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
+  )
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = 0x13,
+      loudest = 0x7F,
+      softest = 0x3C,
+      flags = 7,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = Commons.nowhere,
+      reach = n14,
+      bow = n0_6,
+    ),
+  )
+  Minds.make(&s, &c, slot, 0)
+  for i in 0..plates_most { t.left[i] = Commons.whole_of(s, slot, Commons.health_at + s.difficulty * 4) }
+  let _ = Minds.begin_health(&s, &c, slot)
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(side & 3)))
+  Stages.light_lamps(&s, slot)
+}
+
+// ---- Its end
+
+const up: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.one, z = Singles.zero)
+const six: Doubles.Double = Doubles.of("6")
+// One of the large pieces has come down.
+positional fn burst(s: &Stages.Stage, p: &Piece) {
+  for i in 0..12 {
+    let out = Stages.throw_way(&s, 0, 120, 0, 0)
+    let from = out.scaled(n1_5).sum(p.at)
+    let way = Stages.throw_length(&s, out, n2, n4)
+    let rate = Stages.farther(&s, n12_8, Doubles.of("12"), one)
+    let size = Doubles.longer(Stages.around(&s).times(n0_0078125).size_of()).plus(Doubles.one).times(Doubles.of("3")).plus(six).shorter()
+    let life = Stages.farther(&s, n320, Commons.long_of("0.6"), n1_5)
+    Blasts.debris(&s, from, way, rate, size, life)
+    if i & 1 == 0 { continue }
+    let to = Stages.throw_way(&s, 0, 120, 0, 0).scaled(n5)
+    let at = Stages.throw_length(&s, to, n0_25, n1_5).sum(p.at)
+    Blasts.explode(&s, at, Stages.around(&s).times(n0_0625).plus(n10))
+  }
+  Blasts.ring(&s, .wave, false, p.at, up, half, n15, n1_5, half)
+  Blasts.ring(&s, .wave, false, p.at, up, half, n14, n1_5, one)
+  Blasts.ring(&s, .wave, false, p.at, up, half, n13, n1_5, n1_5)
+  Blasts.ring(&s, .fire, false, p.at, up, half, n12, n0_75, n0_25)
+  Stages.destroy(&s, p.who)
+  p.who = nothing
+}
+/// One of its pieces is at the end of its way. True if it still needs that one.
+export positional fn land(q: &Plant, slot: u32 in 0..most, id: u16, at: Frames.Point) -> bool {
+  for i in 0..2 {
+    let p = &q.all[slot].pieces[i]
+    if p.who != id { continue }
+    p.is_down = true
+    p.at = at
+    return true
+  }
+  return false
+}
+
+positional fn turned(angle: &Singles.Single, by: Singles.Single) { angle = Frames.rest_of(angle.plus(by), n360) }
+export positional fn update(s: &Stages.Stage, q: &Plant, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  Blasts.erupt(&s)
+  var by = Commons.single_of(s, slot, spin_at).times(s.time).times(n30)
+  if t.falls {
+    t.risen = t.risen.plus(s.time.over(n1_5))
+    if t.risen.above(one) { t.risen = one }
+    t.lift = Curves.eased(t.risen)
+    by = by.times(one.minus(t.lift))
+  } else {
+    turned(&t.plate_turn, n2.times(by))
+  }
+  turned(&t.bottom_turn, by)
+  turned(&t.middle_turn, by.negated())
+  if t.falls {
+    var are_down = true
+    for i in 0..2 {
+      let p = &t.pieces[i]
+      if p.is_down and p.who != nothing {
+        if i == 0 { p.at.y = p.at.y.minus(n6) }
+        burst(&s, &p)
+      }
+      if p.who != nothing { are_down = false }
+    }
+    if are_down {
+      Stages.destroy(&s, s.pool.actors[slot].id)
+      return
+    }
+  }
+  if Commons.word_of(s, slot, goes_far_at) == 0 { t.far.ticks = 0 } else if Commons.leaves(&s, slot, &t.far) { return }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+
+export positional fn draw(s: &Stages.Stage, q: &Plant, y: Scraps.Yard, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  Stages.bend(&s, slot, t.bottom, none, t.bottom_turn, none, false)
+  Stages.bend(&s, slot, t.middle, none, t.middle_turn, none, false)
+  Stages.bend(&s, slot, t.top, none, none, Frames.Point(x = zero, y = n2.times(t.lift), z = zero), false)
+  for i in 0..plates_most { if t.left[i] > 0 { Stages.bend(&s, slot, t.plates[i], none, t.plate_turn, none, false) } }
+  Stages.stand(&s, slot, Commons.even(t.size.scale))
+  let _ = Stages.is_drawn(&s, slot, t.size.reach)
+  for i in 0..2 { if let of = Stages.slot_of(s, t.pieces[i].who) { Scraps.show(&s, y, of) } }
+  Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x7F)
+}
+
+// ---- What hits it
+
+// A plate comes off, and with the last one all the rest.
+positional fn lose_plate(
+  s: &Stages.Stage,
+  t: &Reactor,
+  y: &Scraps.Yard,
+  slot: u32 in 0..most,
+  i: u32 in 0..plates_most,
+) {
+  let scale = t.size.scale
+  var at = s.pool.actors[slot].on.at
+  if let mount = Stages.mount_of(s, slot, mount_names[i], 0) { at = Stages.mounted(s, slot, mount).at }
+  Blasts.ring(&s, .fire, false, at, none, scale.times(n1_3), scale.times(n1_9), n0_8, n0_6)
+  Blasts.ring(&s, .fire, false, at, none, scale.times(n1_1), scale.times(n2), n0_8, half)
+  Blasts.ring(&s, .flash, false, at, none, scale.times(n0_9), scale.times(n2_2), n0_8, n0_45)
+  Blasts.explode(&s, at, scale.times(n4))
+  Commons.hear(&s, slot, n24, n0_6, 0x22, 0x7D, 0x50)
+  Stages.destroy(&s, t.aims[i])
+  t.aims[i] = nothing
+  let plate = stack(Scraps.thrown(&s))
+  plate.life = zero
+  let _ = Scraps.throw_off(&s, &y, slot, t.plates[i], plate)
+  t.gone = min(t.gone + 1, plates_most)
+  if t.gone < plates_most { return }
+  t.falls = true
+  let o = stack(Scraps.thrown(&s))
+  o.offset = Commons.nowhere
+  o.way = Frames.Point(x = less0_5, y = less2_8, z = half)
+  o.gravity = n2_4
+  o.spin = n5
+  o.life = n2_5
+  t.pieces[0].who = Scraps.throw_off(&s, &y, slot, t.middle, o)
+  o.way = Frames.Point(x = n0_2, y = n0_2, z = n0_9)
+  o.gravity = n1_3
+  o.spin = n45
+  o.life = n3_4
+  t.pieces[1].who = Scraps.throw_off(&s, &y, slot, t.bottom, o)
+  for node in stack([t.ranks.target, t.ranks.side, t.ranks.wanted]) { Stages.leave(&s, slot, node) }
+  Stages.join(&s, slot, .others)
+  Commons.tell_end(&s, slot)
+  Commons.hush(&s, slot)
+}
+/// It is hit, which only counts where a plate is.
+export positional fn hit(
+  s: &Stages.Stage,
+  q: &Plant,
+  y: &Scraps.Yard,
+  c: Minds.Council,
+  slot: u32 in 0..most,
+  by: Stages.Blow,
+) {
+  let t = &q.all[slot]
+  if Minds.health_of(s, c, slot) > 0 {
+    Bolts.show_hit(&s, by)
+    var plate = plates_most
+    if by.has_place { for i in 0..plates_most { if Stages.is_part(s, slot, by.part, plate_names[i]) { plate = i } } }
+    if plate >= plates_most {
+      Commons.hear(&s, slot, n18, n0_4, 0x29, 0x78, 0x3C)
+    } else if t.left[plate] > 0 {
+      Commons.hear(&s, slot, n24, n0_4, 0x29, 0x78, 0x3C)
+      t.left[plate] = wrap(t.left[plate] - i32(by.harm))
+      if t.left[plate] <= 0 { lose_plate(&s, &t, &y, slot, plate) }
+    }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
+/// Has it go, and wait again where its record says unless it has fallen.
+export positional fn bury(s: &Stages.Stage, q: Plant, c: &Minds.Council, slot: u32 in 0..most) {
+  Minds.bury(&s, &c, slot, q.all[slot].falls, false, Commons.gains_at)
+}

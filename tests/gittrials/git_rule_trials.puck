@@ -20,6 +20,9 @@ import SystemErrors
 // What the links of these trials hold: the words of a rule, so that a link that is taken for a file shows.
 const rule: [u8] = "*.txt text eol=crlf\n"
 
+// Git reads this one to its first NUL where it is stored, and only that line so far where it lies on the disk.
+const cut: [u8] = "*.txt text eol=lf\n#\0\n*.txt eol=crlf\n"
+
 /// Runs them, in the folder `linked` of this round.
 export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
@@ -31,7 +34,7 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   let config = t.text_of("linked/.git/config")
   t.put("linked/.git/config", t.room.joined(stack([config, "[core]\n\tsymlinks = false\n"])))
   t.goes("no links on the disk", t.r.read_settings(&why), &why)
-  coming(&t, "as-link", ".gitattributes", "120000", &from)
+  coming(&t, "as-link", ".gitattributes", "120000", rule, &from)
   t.holds("a link of a commit to come says nothing", t.text_of("linked/c.txt") == "as-link\n")
   let link = t.entry_of(".gitattributes", &from)
   t.holds("the index has the link", link.mode == .link)
@@ -48,30 +51,33 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   marks(&t, link.id, .file, &from)
   t.holds("a file of the index does", stored(&t, "linked/index2.txt", "index2.txt", &from) == "x\n")
   marks(&t, link.id, .link, &from)
-  coming(&t, "as-file", ".gitattributes", "100644", &from)
+  coming(&t, "as-file", ".gitattributes", "100644", rule, &from)
   t.holds("a file of a commit to come does", t.text_of("linked/c.txt") == "as-file\r\n")
   let places = stack(GitPlaces.Places)
   GitPlaces.open(&places, t.path("linked"), "c.txt", "C.TXT", false, &from)
-  coming(&t, "capitals", ".GITATTRIBUTES", "100644", &from)
+  coming(&t, "capitals", ".GITATTRIBUTES", "100644", rule, &from)
   let ends = if places.folds then "capitals\r\n" else "capitals\n"
   t.holds("one in capitals does where the disk finds it", t.text_of("linked/c.txt") == ends)
   let is_text = stored(&t, "linked/caps.txt", "caps.txt", &from) == "x\n"
   t.holds("and it is read there by the same rules", is_text == places.folds)
   t.goes("back to the usual name", t.goes_to("as-file", &from, &why), &why)
   t.holds("with its rules", t.text_of("linked/c.txt") == "as-file\r\n")
+  coming(&t, "cut", ".gitattributes", "100644", cut, &from)
+  t.holds("a NUL ends the rules of a commit to come", t.text_of("linked/c.txt") == "cut\n")
   on_disk(&t, &from)
+  after_nul(&t, &from)
   t.refs.close()
   t.r.close()
 }
 
 // Goes to a new branch with a file `c.txt`, which has the name of the branch in it, and a file or link [name] of this
-// [mode], which holds [rule].
-positional fn coming(t: &GitRuns.Run, branch: [u8], name: [u8], mode: [u8], from: &Memory.Source) {
+// [mode], which holds [says].
+positional fn coming(t: &GitRuns.Run, branch: [u8], name: [u8], mode: [u8], says: [u8], from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let says = t.r.store.write(.blob, rule, &why) else GitIds.Id()
+  let rules = t.r.store.write(.blob, says, &why) else GitIds.Id()
   let text = t.r.store.write(.blob, t.room.joined(stack([branch, "\n"])), &why) else GitIds.Id()
   let bytes = stack([u8; 2 * GitIds.most_bytes])
-  GitIds.write(says, t.r.naming, bytes)
+  GitIds.write(rules, t.r.naming, bytes)
   GitIds.write(text, t.r.naming, bytes[GitIds.most_bytes..])
   let count = GitIds.bytes_of(t.r.naming)
   let first: [u8] = bytes[0..count]
@@ -106,6 +112,17 @@ positional fn on_disk(t: &GitRuns.Run, from: &Memory.Source) {
   marks(&t, link.id, .file, &from)
   t.put("linked/.gitattributes", "*.txt -text\n")
   t.holds("a file on the disk does", stored(&t, "linked/disk2.txt", "disk2.txt", &from) == "x\r\n")
+}
+
+// The same words in the index and on the disk, with a rule behind a NUL.
+positional fn after_nul(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let id = t.r.store.write(.blob, "a\0\n*.txt text\n", &why) else GitIds.Id()
+  marks(&t, id, .file, &from)
+  t.drop("linked/.gitattributes")
+  t.holds("a NUL ends the rules of the index", stored(&t, "linked/cut.txt", "cut.txt", &from) == "x\r\n")
+  t.put("linked/.gitattributes", "a\0\n*.txt text\n")
+  t.holds("and on the disk only its line", stored(&t, "linked/cut2.txt", "cut2.txt", &from) == "x\n")
 }
 
 positional fn marks(t: &GitRuns.Run, id: GitIds.Id, mode: GitObjects.Mode, from: &Memory.Source) {

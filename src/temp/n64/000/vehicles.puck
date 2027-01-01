@@ -10,22 +10,20 @@ import Frames
 import Levels
 import Minds
 import Moves
+import PathFiles
 import Poses
-import Routes
 import Shadows
 import Singles
 import Stages
 
 // Numbers that the original writes out.
 const n0_25: Singles.Single = Singles.of("0.25")
-const n0_92: Singles.Single = Singles.of("0.92")
 const n9: Singles.Single = Singles.of("9")
 const n0_6: Singles.Single = Singles.of("0.6")
 const n18: Singles.Single = Singles.of("18")
 const n0_8: Singles.Single = Singles.of("0.8")
 const n15: Singles.Single = Singles.of("15")
 const n1_2: Singles.Single = Singles.of("1.2")
-const n0_02: Singles.Single = Singles.of("0.02")
 const n2: Singles.Single = Singles.of("2")
 const long_12: Doubles.Double = Doubles.of("12")
 const n213_33333: Singles.Single = Singles.of("213.33333")
@@ -72,21 +70,15 @@ export struct Vehicle without == {
   far: Commons.Away = Commons.Away(ticks = 0)
   ranks: Commons.Ranks = Commons.Ranks()
 }
-export struct Convoy { all: [Vehicle; most] }
+export struct Convoy {
+  all: [Vehicle; most]
+  shades: [Shadows.Cast; 5]
+}
 
-positional fn throw_shadow(
-  s: &Stages.Stage,
-  slot: u32 in 0..most,
-  wide: Singles.Single,
-  long: Singles.Single,
-  ahead: Singles.Single,
-) {
-  let shadow = &s.shadows[slot]
-  Shadows.begin(&shadow, wide, long)
-  shadow.high = one
-  shadow.ahead = ahead
-  shadow.lean = n0_25
-  shadow.most = n0_92
+const shades_at: u32 = 0x800FCCC0
+/// Reads what the cartridge says of their shadows.
+export positional fn read(rom: [u8], q: &Convoy) {
+  for i in 0..5u32 { q.shades[i] = Shadows.read_cast(rom, shades_at, i) }
 }
 export positional fn begin(s: &Stages.Stage, q: &Convoy, c: &Minds.Council, slot: u32 in 0..most) {
   let t = &q.all[slot]
@@ -110,7 +102,7 @@ export positional fn begin(s: &Stages.Stage, q: &Convoy, c: &Minds.Council, slot
   Minds.set_side(&s, &c, slot, Aims.Side(u8(side & 3)))
   let path = Levels.text_of(s.things[..], s.records[slot], path_at)
   if (path[0] else 0) != '-' {
-    if let n = Routes.named(s.things[..], path) {
+    if let n = PathFiles.named(s.things[..], path) {
       Moves.attach(
         &s,
         &c,
@@ -138,10 +130,8 @@ export positional fn begin(s: &Stages.Stage, q: &Convoy, c: &Minds.Council, slot
       large { }
     }
   }
-  let scale = size.scale
-  if t.make == .light { throw_shadow(&s, slot, n0_6.times(scale), n1_2.times(scale), n0_02.times(scale)) }
-  if t.make == .hover { throw_shadow(&s, slot, n0_25.times(scale), scale, half.times(scale)) }
-  t.has_shadow = t.make == .light or t.make == .hover
+  t.has_shadow = not q.shades[u8(t.make)].high.same(zero)
+  if t.has_shadow { Shadows.begin_cast(&s.shadows[slot], q.shades[u8(t.make)], size.scale) }
 }
 positional fn start(
   s: &Stages.Stage,

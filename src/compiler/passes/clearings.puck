@@ -93,7 +93,8 @@ export positional fn run(p: &Pools.Pool) {
       let from = w.of[p.stand(kid)] else 0
       let had = w.of[n] else 0
       if from == 0 or from == had { continue }
-      if had != 0 { keep(&w, from) }
+      // Only the last buffer follows the node to its reads. Keep the zeros of each one it displaces.
+      if had != 0 { keep(&w, had) }
       Pools.note(&w.of, n, from)
     }
   }

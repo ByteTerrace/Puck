@@ -3,7 +3,6 @@
 module Halls
 import Emitters
 import Frames
-import Inflates
 import Instruments
 import Jukeboxes
 import Mixers
@@ -11,7 +10,9 @@ import Radios
 import Singles
 import Speeches
 import Sprays
+import Stages
 import Studios
+import Unzips
 
 // Numbers that the original writes out.
 const n0_016666667: Singles.Single = Singles.of("0.016666667")
@@ -36,7 +37,7 @@ const usual_group: u32 = 0x24                 // The effects that each level has
 const effects_loud: u32 = 122
 
 /// Gets all that the level's sound needs. [things] is the level's own file. False if something isn't there.
-export positional fn begin(h: &Hall, desk: &Inflates.Desk, rom: [u8], level: u32, things: [u8]) -> bool {
+export positional fn begin(h: &Hall, desk: &Unzips.Desk, rom: [u8], level: u32, things: [u8]) -> bool {
   var is_good = Studios.begin(&h.studio, &desk, rom, Studios.Size())
   is_good = Speeches.begin(&h.speaker, rom) and is_good
   is_good = Studios.push(&h.studio, usual_group) and is_good
@@ -50,24 +51,28 @@ export positional fn begin(h: &Hall, desk: &Inflates.Desk, rom: [u8], level: u32
   h.has_ear = false
   return is_good
 }
-/// Goes on by a 60th of a second, with the ear at the camera.
+/// Goes on by a 60th of a second, with the ear at the camera, which has moved for so long since the last time. 0 is
+/// that it hasn't yet.
 export positional fn advance(
   h: &Hall,
-  desk: &Inflates.Desk,
+  desk: &Unzips.Desk,
   rom: [u8],
   level: u32,
   camera: Frames.Frame,
+  moved: Singles.Single,
   signs: Jukeboxes.Signs,
   dice: &Sprays.Dice,
 ) {
   let by = n0_016666667
-  listen(&h, camera, by)
+  if not h.has_ear or moved.above(zero) { listen(&h, camera, moved) }
   Speeches.advance(&h.speaker, &h.studio, rom)
   Radios.advance(&h.radio, &h.speaker, &h.studio.band, &h.studio.board, rom, by)
   Jukeboxes.advance(&h.jukebox, &h.studio, &desk, rom, level, signs, &dice, by)
   Emitters.advance(&h.studio.space, &h.studio.band, h.studio.bank, &h.studio.board)
   Mixers.note_places(&h.studio.board)
 }
+/// Has the ear be somewhere else at once, so that nothing sounds as if it had raced there.
+export positional fn jump(h: &Hall, to: Frames.Point) { h.before = to }
 positional fn listen(h: &Hall, camera: Frames.Frame, by: Singles.Single) {
   let at = Frames.Point(x = camera.m[9], y = camera.m[10], z = camera.m[11])
   let ahead = Frames.Point(x = camera.m[2], y = camera.m[5], z = camera.m[8])
@@ -112,5 +117,53 @@ export positional fn play(h: &Hall, rom: [u8], to: &[i16x2]) {
     let n = min(h.used, Mixers.block - 1)
     to[i] = h.sound.frames[n]
     h.used = n + 1
+  }
+}
+
+// ---- What a level that is flown wants to be heard
+
+/// Has the hall sound as a tick of the level has asked for it, in the order that it was asked.
+export positional fn hear(h: &Hall, s: &Stages.Stage) {
+  let t = &h.studio
+  for i in 0..s.sound_count {
+    let o = &s.sounds[i]
+    let place = u32(o.place)
+    let order = stack(Emitters.Order(
+      at = o.at,
+      goes = o.way,
+      reach = o.reach,
+      bow = o.bow,
+      flags = o.flags,
+      effect = o.effect,
+      group = if o.group == 0 then Emitters.group_of(o.effect) else o.group,
+      loudest = o.loudest,
+      softest = o.softest,
+    ))
+    match o.does {
+      begins {
+        if place >= Emitters.most {
+          let _ = Emitters.sound_once(t.space, &t.band, t.bank, &t.board, order)
+          continue
+        }
+        if Emitters.is_there(t.space, place) { Emitters.remove(&t.space, &t.band, place) }
+        Emitters.add(&t.space, place, order)
+      }
+      moves {
+        if place < Emitters.most and Emitters.is_there(t.space, place) {
+          Emitters.move(&t.space, place, o.at, o.way, o.loudest)
+        }
+      }
+      stops {
+        if place < Emitters.most and Emitters.is_there(t.space, place) { Emitters.remove(&t.space, &t.band, place) }
+      }
+      rings { let _ = Instruments.start_effect(&t.band, t.bank, &t.board, o.effect, o.loudest, 64) }
+      says { Radios.queue(&h.radio, &h.speaker, o.effect, o.loudest, zero, Radios.way_of(o.flags), false) }
+      bends {
+        if place < Emitters.most {
+          let own = Emitters.sound_of(t.space, place)
+          if own != Instruments.no_note { Instruments.set_bend(&t.band, own, o.effect) }
+        }
+      }
+    }
   }
 }

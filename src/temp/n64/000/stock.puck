@@ -5,21 +5,21 @@
 /// that `--data loads=file` lists, one to a line: the path, some flags, rules for all meshes, whether they are tinted,
 /// and by how much of red, green and blue.
 module Stock
-import Blueprints
 import Cartridges
 import Crafts
 import Draws
 import Frames
 import Grounds
 import Hulls
-import Inflates
 import Levels
 import Lights
 import Looks
+import ModelFiles
 import Scenes
 import Singles
 import Texts
 import Textures
+import Unzips
 import Waters
 input rom: [u8]
 input words: [u8]
@@ -28,7 +28,7 @@ input loads: [u8]
 const room: u32 = 4194304
 
 export state {
-  desk: Inflates.Desk
+  desk: Unzips.Desk
   file: [u8; room]
   things: [u8; 262144]
   scene: Scenes.Scene
@@ -97,13 +97,13 @@ positional fn long_of(t: Textures.Data, level: u32 in 0..Textures.levels_most) -
 }
 positional fn note_texture(d: &Draws.Draw, b: [u8], at: u32) {
   let t = stack(Textures.Data)
-  if not Blueprints.texture_at(b, at, 0, &t) { return }
+  if not ModelFiles.texture_at(b, at, 0, &t) { return }
   Draws.note(&d, u32(u8(t.form)) | u32(t.marks))
   Draws.note(&d, t.wide | (t.deep << 16))
   Draws.note(&d, t.count | (t.grey_down << 8))
   Draws.note_bytes(&d, t.key[..])
   let name = stack([u8; 16])
-  Blueprints.letters(b, Cartridges.word_at(b, wrap(at + 0x24)), &name)
+  ModelFiles.letters(b, Cartridges.word_at(b, wrap(at + 0x24)), &name)
   Draws.note_bytes(&d, name[..])
   for i in 0..t.count { Draws.note_bytes(&d, b[t.pictures[i]..][0..long_of(t, i)] else "") }
   let one: u32 = if t.marks & .has_alpha != .none then 4 else 3
@@ -123,7 +123,7 @@ positional fn note_materials(d: &Draws.Draw, b: [u8], s: Scenes.Scene) {
   }
 }
 
-positional fn note_mesh(d: &Draws.Draw, s: Scenes.Scene, m: Crafts.Model, mesh: u16, shelf: Blueprints.Shelf) {
+positional fn note_mesh(d: &Draws.Draw, s: Scenes.Scene, m: Crafts.Model, mesh: u16, shelf: ModelFiles.Shelf) {
   if mesh >= Scenes.meshes_most { return }
   // The points and the normals of a mesh end where those of the next one begin.
   let is_last = mesh + 1 >= shelf.meshes
@@ -159,10 +159,10 @@ positional fn note_model(
   s: Scenes.Scene,
   m: Crafts.Model,
   body: Hulls.Body,
-  shelf: Blueprints.Shelf,
+  shelf: ModelFiles.Shelf,
 ) {
   let name = stack([u8; 16])
-  let own = Blueprints.name_of(b, n)
+  let own = ModelFiles.name_of(b, n)
   for i in 0..16 { name[i] = own[i] else 0 }
   Draws.note_bytes(&d, name[..])
   Draws.note_single(&d, m.radius)
@@ -296,8 +296,8 @@ tick {
       for i in 0..long { name[i] = line[i] else 0 }
       name[long - 2] = 'M'
       name[long - 1] = 'T'
-      let shelf = stack(Blueprints.Shelf)
-      let finish = stack(Blueprints.Finish)
+      let shelf = stack(ModelFiles.Shelf)
+      let finish = stack(ModelFiles.Finish)
       finish.rules = Looks.Rules(number_at(line, 2))
       finish.is_tinted = number_at(line, 3) != 0
       finish.tint = Frames.Point(
@@ -309,7 +309,7 @@ tick {
       if let f = Cartridges.find(rom, name[0..long]) {
         let is_read = Cartridges.read(&desk, rom, f, &file)
         let d = stack(Draws.Draw)
-        if is_read and Blueprints.read_materials(file[0..f.long] else "", &scene, &textures, &shelf) {
+        if is_read and ModelFiles.read_materials(file[0..f.long] else "", &scene, &textures, &shelf) {
           note_materials(&d, file[0..f.long] else "", scene)
         }
         write_line(&to, name[0..long], d.digest)
@@ -319,9 +319,9 @@ tick {
       if let f = Cartridges.find(rom, name[0..long]) {
         let _ = Cartridges.read(&desk, rom, f, &file)
         let b: [u8] = file[0..f.long] else ""
-        for i in 0..min(Blueprints.models_of(b), 256) {
+        for i in 0..min(ModelFiles.models_of(b), 256) {
           let d = stack(Draws.Draw)
-          if Blueprints.read_model(b, i, &scene, &shelf, 0, finish, &model, &body) {
+          if ModelFiles.read_model(b, i, &scene, &shelf, 0, finish, &model, &body) {
             note_model(&d, b, i, scene, model, body, shelf)
           }
           to.write(name[0..long])

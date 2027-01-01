@@ -1,0 +1,147 @@
+/// What improves the craft of the player for good: each hides in a level, turns, and is taken by flying into it. The
+/// original has them in `techitem.c`.
+module Items
+import Actors
+import Cartridges
+import Commons
+import Crafts
+import Frames
+import Minds
+import Rosters
+import Singles
+import Stages
+import Waves
+import Zones
+
+// Numbers that the original writes out.
+const n0_25: Singles.Single = Singles.of("0.25")
+const n2: Singles.Single = Singles.of("2")
+const n18: Singles.Single = Singles.of("18")
+const n90: Singles.Single = Singles.of("90")
+const n360: Singles.Single = Singles.of("360")
+
+const zero = Singles.zero
+const one = Singles.one
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const pi: Singles.Single = Singles.of("3.1415927")
+
+// Where a record says what.
+const what_at: u32 = 0x6C
+const rises_at: u32 = 0x70                    // How far it rises first, and how fast,
+const rise_rate_at: u32 = 0x74
+const bobs_at: u32 = 0x78                     // and how far it goes up and down then.
+const bob_rate_at: u32 = 0x7C
+const gains_at: u32 = 0x80
+
+export struct Item without == {
+  reach: Singles.Single
+  scale: Singles.Single
+  risen: Singles.Single
+  phase: Singles.Single
+  rate: Singles.Single
+  turned: Singles.Single                      // How far it has turned, in degrees,
+  floats: Singles.Single                      // and where it is with floating.
+  part: u32 in 0..Crafts.parts_most = 0
+  is_taken: bool = false
+  shrinks: Singles.Single
+  far: Commons.Away = Commons.Away(ticks = 0)
+}
+export struct Hoard { all: [Item; most] }
+
+export positional fn begin(s: &Stages.Stage, q: &Hoard, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  s.belongs[slot].waits = true
+  let _ = Stages.dress(&s, slot, "r_pow")
+  let n = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  let wide = Commons.point_of(s, slot, Commons.scale_at)
+  let a = &s.pool.actors[slot]
+  a.marks = a.marks | .dead | .hidden
+  a.has_pose = true
+  a.on.at = Commons.point_of(s, slot, Commons.place_at)
+  a.on.set_angles(Commons.point_of(s, slot, Commons.angles_at))
+  a.way = Commons.nowhere
+  let most_wide = if wide.y.above(wide.x) then (if wide.y.above(wide.z) then wide.y else wide.z)
+      else if wide.x.less(wide.z) then wide.z
+      else wide.x
+  t = Item(
+    reach = s.library.models[n].reach.times(most_wide),
+    scale = wide.x,
+    risen = zero,
+    phase = zero,
+    rate = zero,
+    turned = zero,
+    floats = zero,
+    part = Stages.part_of(s, slot, "rot_a"),
+    shrinks = zero,
+  )
+  Stages.stand(&s, slot, Commons.even(t.scale))
+  Stages.join(&s, slot, .others)
+}
+
+positional fn float(s: &Stages.Stage, t: &Item, slot: u32 in 0..most) {
+  var up = zero
+  let high = Commons.single_of(s, slot, rises_at).times(n0_25)
+  if not high.same(zero) {
+    t.risen = t.risen.plus(s.time.times(Commons.single_of(s, slot, rise_rate_at)))
+    if t.risen.above(one) {
+      t.risen = one
+      t.rate = Commons.single_of(s, slot, bob_rate_at)
+    }
+    up = one.minus(Waves.cosine(t.risen.times(pi).times(half))).times(high)
+  }
+  t.phase = t.phase.plus(s.time.times(t.rate))
+  if t.phase.above(one) { t.phase = t.phase.minus(n2) }
+  up = up.plus(Waves.sine(t.phase.times(pi)).times(Commons.single_of(s, slot, bobs_at).times(n0_25)))
+  s.pool.actors[slot].on.at.y = Commons.point_of(s, slot, Commons.place_at).y.minus(up)
+}
+// What the player gets, as the game notes it.
+const gifts: [u32; 8] = [0x200, 0x800, 0x2000, 0x4000, 0x10000, 0x400, 0x1000, 0x8000]
+positional fn take(s: &Stages.Stage, t: &Item, slot: u32 in 0..most) {
+  s.found_count = sat(s.found_count + 1)
+  Commons.hear(&s, slot, n18, half, 0x17, 0x50, 0x14)
+  let what = Commons.word_of(s, slot, what_at)
+  if what < 8 { s.finds = s.finds | gifts[what & 7] }
+  t.is_taken = true
+  s.belongs[slot].waits = false
+  t.shrinks = t.scale.times(half)
+  Zones.set(&s.mission, Commons.word_of(s, slot, gains_at + 8), wrap(u8(Commons.word_of(s, slot, gains_at + 12))))
+  Zones.count(&s.mission, Commons.word_of(s, slot, gains_at), Commons.whole_of(s, slot, gains_at + 4))
+}
+export positional fn update(s: &Stages.Stage, q: &Hoard, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  if not t.is_taken {
+    float(&s, &t, slot)
+    if let of = Stages.slot_of(s, s.player) {
+      let by = s.pool.actors[of].on.at.difference(s.pool.actors[slot].on.at)
+      if by.x.times(by.x).plus(by.y.times(by.y)).plus(by.z.times(by.z)).at_most(t.reach.times(t.reach)) {
+        take(&s, &t, slot)
+      }
+    }
+  } else {
+    t.scale = t.scale.minus(t.shrinks)
+    if t.scale.at_most(zero) {
+      Stages.destroy(&s, s.pool.actors[slot].id)
+      return
+    }
+  }
+  t.turned = t.turned.plus(s.time.times(n90))
+  if t.turned.at_least(n360) { t.turned = t.turned.minus(n360) }
+  t.floats = t.floats.plus(s.time)
+  if t.floats.at_least(one) { t.floats = zero }
+  let _ = Commons.leaves(&s, slot, &t.far)
+}
+export positional fn draw(s: &Stages.Stage, q: Hoard, slot: u32 in 0..most) {
+  let t = q.all[slot]
+  Stages.bend(
+    &s,
+    slot,
+    t.part,
+    none,
+    t.turned,
+    Frames.Point(x = zero, y = Waves.sine(n2.times(t.floats).times(pi)).times(half), z = zero),
+    false,
+  )
+  Stages.stand(&s, slot, Commons.even(t.scale))
+  let _ = Stages.is_drawn(&s, slot, t.reach)
+}

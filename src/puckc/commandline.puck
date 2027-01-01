@@ -514,7 +514,7 @@ export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
   value = "<name>",
   kind = .text,
-  says = "Take the files of this program of the checkout beside the paths. check checks them too, mutate only reads them: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
+  says = "Take the files of this program of the checkout beside the paths. check checks them too, mutate only reads them: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, deck, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
 )
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",

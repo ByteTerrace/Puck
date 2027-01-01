@@ -43,6 +43,7 @@ export flags Ways: u16 {
   any_side = 0x8                              // A grain can be mirrored, and turned by a quarter.
   stops = 0x10                                // The last picture of a grain stays.
   even = 0x20                                 // The pictures change at a speed of their own.
+  shards = 0x40                               // Its grains are pieces with a model, which somebody else draws.
 }
 
 export struct Force without == {
@@ -80,6 +81,7 @@ export struct Spray without == {
   first: u16
   forces: [Force; forces_most]
   force_count: u32 in 0..=forces_most
+  pulls: u8 = 0xFF                            // Where its forces stand if they change, for whoever keeps them.
   hangs: bool
   hangs_at: Frames.Point
   pushed: Frames.Point                        // What the thing that it hangs on gives to its grains.
@@ -143,6 +145,7 @@ export positional fn begin(s: &Spray) {
   s.time = zero
   s.first = nothing
   s.force_count = 0
+  s.pulls = 0xFF
   s.hangs = false
   s.hangs_at = Frames.Point(x = zero, y = zero, z = zero)
   s.pushed = s.hangs_at
@@ -162,9 +165,8 @@ export positional fn pass(s: &Spray, d: &Dice, time: Singles.Single) -> bool {
   return true
 }
 
-/// Sends out what is owed and moves all grains by the time since the last call. [on] is what it hangs on, if that is
-/// still there. Then what is to be drawn stands in the grains from [Spray.first] on.
-export positional fn move(s: &Spray, p: &Pool, d: &Dice, on: Poses.Pose, is_there: bool) {
+/// Moves it with what it hangs on, and answers how its grains fall behind by that.
+export positional fn hang(s: &Spray, on: Poses.Pose, is_there: bool) -> Frames.Point {
   var by = Frames.Point(x = zero, y = zero, z = zero)
   if s.hangs and s.time.above(zero) {
     if is_there {
@@ -182,26 +184,38 @@ export positional fn move(s: &Spray, p: &Pool, d: &Dice, on: Poses.Pose, is_ther
     }
   }
   let back: Singles.Single = n0_25
-  by = Frames.Point(x = by.x.negated().times(back), y = by.y.negated().times(back), z = by.z.negated().times(back))
+  return Frames.Point(x = by.x.negated().times(back), y = by.y.negated().times(back), z = by.z.negated().times(back))
+}
+/// Counts one that has been sent, or that there was no room for. False if that was the last one of all.
+export positional fn count_sent(s: &Spray) -> bool {
+  if s.most == 0 { return true }
+  s.most -= 1
+  if s.most != 0 { return true }
+  s.is_over = true
+  return false
+}
+/// Lets it get weaker with the time that has gone by.
+export positional fn weaken(s: &Spray) {
+  s.rate = s.rate.minus(s.rate_falls.times(s.time))
+  if s.rate.less(zero) { s.is_over = true }
+}
+
+/// Sends out what is owed and moves all grains by the time since the last call. [on] is what it hangs on, if that is
+/// still there. Then what is to be drawn stands in the grains from [Spray.first] on.
+export positional fn move(s: &Spray, p: &Pool, d: &Dice, on: Poses.Pose, is_there: bool) {
+  let by = hang(&s, on, is_there)
   if s.owed.at_least(one) {
     // Those of one step begin along the way that it went.
     var n = one
     while n.at_most(s.owed) bound 65536 {
       let t = n.over(s.owed).plus(one.negated())
-      send(&s, &p, &d, Frames.scaled(by, t))
-      if s.most != 0 {
-        s.most -= 1
-        if s.most == 0 {
-          s.is_over = true
-          break
-        }
-      }
+      let _ = send(&s, &p, &d, Frames.scaled(by, t))
+      if not count_sent(&s) { break }
       n = n.plus(one)
     }
     s.owed = s.owed.minus(n.minus(one))
   }
-  s.rate = s.rate.minus(s.rate_falls.times(s.time))
-  if s.rate.less(zero) { s.is_over = true }
+  weaken(&s)
   fly(&s, &p, by)
   s.time = zero
 }
@@ -243,9 +257,10 @@ positional fn spread(q: &Frames.Quat, d: &Dice, line: Frames.Point, by: i16) {
 
 positional fn low_word(x: Singles.Single) -> u16 { return u16(x.cut() & 0xFFFF) }
 
-positional fn send(s: &Spray, p: &Pool, d: &Dice, from: Frames.Point) {
+/// Sends one out, and gives its number if there was room.
+export positional fn send(s: &Spray, p: &Pool, d: &Dice, from: Frames.Point) -> u16 {
   let i = p.free
-  let g = &p.grains[i] else { return }
+  let g = &p.grains[i] else { return nothing }
   p.free = g.behind
   if let other = &p.grains[p.free] { other.before = nothing }
   g.behind = s.first
@@ -273,6 +288,7 @@ positional fn send(s: &Spray, p: &Pool, d: &Dice, from: Frames.Point) {
   let speed = Frames.quat_turned(both, s.speed)
   g.speed = (if s.speed_varies.same(zero) then speed else Frames.scaled(speed, scale)).sum(s.pushed)
   g.left = s.life.plus(part(&d, s.life_varies))
+  if s.ways & .shards != .none { return i }
 
   g.look = 0
   if s.ways & .any_side != .none { g.look = u16(next(&d) & 0x1C00) }
@@ -300,10 +316,11 @@ positional fn send(s: &Spray, p: &Pool, d: &Dice, from: Frames.Point) {
     g.size_speed = wrap(Singles.whole(i32(s.size_last) - i32(s.size_first)).over(g.left).cut())
   }
   if s.ways & .see_through != .none { g.look = g.look | 0x100 }
+  return i
 }
 
-// Takes a grain out of the list of the spray and puts it in front of the free ones.
-positional fn drop(s: &Spray, p: &Pool, i: u16) {
+/// Takes a grain out of the list of the spray and puts it in front of the free ones.
+export positional fn drop(s: &Spray, p: &Pool, i: u16) {
   let g = &p.grains[i] else { return }
   let before = g.before
   let behind = g.behind
@@ -315,14 +332,34 @@ positional fn drop(s: &Spray, p: &Pool, i: u16) {
   p.free = i
 }
 
-positional fn fly(s: &Spray, p: &Pool, by: Frames.Point) {
-  let time = s.time
+/// What pulls at all grains alike in the time that has gone by, and whether something pulls from a point.
+export struct Wind without == { even: Frames.Point has_points: bool }
+export positional fn wind_of(s: Spray) -> Wind {
   var even = Frames.Point(x = zero, y = zero, z = zero)
   var has_points = false
   for i in 0..s.force_count {
     if s.forces[i].is_point { has_points = true } else { even = even.sum(s.forces[i].pull) }
   }
-  even = Frames.scaled(even, time)
+  return Wind(even = Frames.scaled(even, s.time), has_points = has_points)
+}
+/// Carries a grain on.
+export positional fn carry(s: Spray, g: &Grain, w: Wind, by: Frames.Point) {
+  let time = s.time
+  var push = w.even
+  if w.has_points {
+    for k in 0..s.force_count {
+      if s.forces[k].is_point { push = pulled(push, s.forces[k], s.at, g.at, time) }
+    }
+  }
+  g.speed = g.speed.sum(push)
+  var way = Frames.scaled(g.speed, time)
+  if not s.drag.same(zero) { way = way.difference(Frames.scaled(way, s.drag)) }
+  g.at = g.at.sum(way.sum(by))
+}
+
+positional fn fly(s: &Spray, p: &Pool, by: Frames.Point) {
+  let time = s.time
+  let wind = stack(wind_of(s))
   var i = s.first
   for _ in 0..grains_most {
     let g = &p.grains[i] else { break }
@@ -334,16 +371,7 @@ positional fn fly(s: &Spray, p: &Pool, by: Frames.Point) {
       continue
     }
     i = next_one
-    var push = even
-    if has_points {
-      for k in 0..s.force_count {
-        if s.forces[k].is_point { push = pulled(push, s.forces[k], s.at, g.at, time) }
-      }
-    }
-    g.speed = g.speed.sum(push)
-    var way = Frames.scaled(g.speed, time)
-    if not s.drag.same(zero) { way = way.difference(Frames.scaled(way, s.drag)) }
-    g.at = g.at.sum(way.sum(by))
+    carry(s, &g, wind, by)
     g.place[0] = in_place(g.at.x)
     g.place[1] = in_place(g.at.y)
     g.place[2] = in_place(g.at.z)

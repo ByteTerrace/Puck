@@ -2,7 +2,7 @@
 /// touches something, and how it falls. The original has this in `craft_common.c` and `craft_collide.c`.
 ///
 /// Sounds, speech, sparks and the shaking of the pad are told in [Flyer.did] and [Flyer.force], for others to make.
-module Flights
+module CraftFlights
 import Doubles
 import Frames
 import Grounds
@@ -558,6 +558,7 @@ positional fn first_contact(
   by: Frames.Point,
   m: Grounds.Map,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   is_inside: bool,
   to: &Contact,
@@ -582,7 +583,7 @@ positional fn first_contact(
     for k in 0..length(which) {
       let n = which[k]
       if n >= length(bodies) { break }
-      Hulls.keep_ball(&bodies[n])
+      Hulls.keep_ball(&bodies[n], &balls)
       if not Hulls.meets(bodies[n], ways[i], by, &hit) { continue }
       if not is or to.part.above(hit.part) {
         to.spot = Spot(u8(i))
@@ -636,6 +637,7 @@ positional fn touch(
   spots: [Poses.Pose; 5],
   m: Grounds.Map,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   b: Bounds,
   is_inside: bool,
@@ -650,7 +652,7 @@ positional fn touch(
     let was = stack(Frames.Frame)
     let hit = stack(Contact)
     for _ in 0..5 {
-      if not first_contact(f, spots, by, m, &bodies, which, is_inside, &hit) { break }
+      if not first_contact(f, spots, by, m, &bodies, &balls, which, is_inside, &hit) { break }
       last = hit
       Frames.set_scale(&turned, one, one, one)
       match hit.spot {
@@ -773,6 +775,7 @@ export positional fn fly(
   spots: [Poses.Pose; 5],
   m: Grounds.Map,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   b: Bounds,
   time: Singles.Single,
@@ -784,7 +787,7 @@ export positional fn fly(
     if f.grace.less(zero) { f.grace = zero }
   }
   if f.state & .falls != .none {
-    go_down(&f, spots, m, &bodies, which, b, s.is_inside, time)
+    go_down(&f, spots, m, &bodies, &balls, which, b, s.is_inside, time)
     return
   }
   if f.state & .lies != .none {
@@ -890,7 +893,7 @@ export positional fn fly(
   knock_on(&f, time)
   let before = f.on.ahead
   let last = stack(Contact)
-  let met = touch(&f, &t, spots, m, &bodies, which, b, s.is_inside, time, &last)
+  let met = touch(&f, &t, spots, m, &bodies, &balls, which, b, s.is_inside, time, &last)
   if met != .nothing {
     f.met_on = f.on
     f.met_way = f.way
@@ -1033,6 +1036,7 @@ positional fn go_down(
   spots: [Poses.Pose; 5],
   m: Grounds.Map,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   b: Bounds,
   is_inside: bool,
@@ -1062,7 +1066,7 @@ positional fn go_down(
   // Here the game hands over the yaw for the pitch and the pitch for the yaw.
   let t = stack(Turning(yaw = f.pitch, pitch = f.yaw, roll = f.roll, levels = false))
   let last = stack(Contact)
-  let met = touch(&f, &t, spots, m, &bodies, which, b, is_inside, time, &last)
+  let met = touch(&f, &t, spots, m, &bodies, &balls, which, b, is_inside, time, &last)
   f.pitch = t.yaw
   f.yaw = t.pitch
   if met == .nothing {

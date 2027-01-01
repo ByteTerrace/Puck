@@ -425,7 +425,7 @@ positional fn enter_folder(w: &Worktree, r: &Git.Repository, folder: [u8]) {
   let trouble = stack(GitTroubles.Trouble)
   if place < length(given) and not is_ahead(own, coming.folder, folds) {
     if GitIds.is_nothing(coming.id) { return }
-    if r.store.read_as(coming.id, .blob, &text, &w.room, &trouble) { w.treats.add(text.used(), own, .treats) }
+    if r.store.read_as(coming.id, .blob, &text, &w.room, &trouble) { w.treats.add_stored(text.used(), own) }
     w.miss(path, &trouble)
     return
   }
@@ -436,7 +436,7 @@ positional fn enter_folder(w: &Worktree, r: &Git.Repository, folder: [u8]) {
   }
   let entry = w.index.find(path) else { return }
   if entry.mode != .file and entry.mode != .runnable { return }
-  if r.store.read_as(entry.id, .blob, &text, &w.room, &trouble) { w.treats.add(text.used(), own, .treats) }
+  if r.store.read_as(entry.id, .blob, &text, &w.room, &trouble) { w.treats.add_stored(text.used(), own) }
   w.miss(path, &trouble)
 }
 
