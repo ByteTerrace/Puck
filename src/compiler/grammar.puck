@@ -2026,10 +2026,42 @@ positional fn at_alternative(p: &Parser) -> bool {
 positional fn alternatives(p: &Parser, from: Mark) {
   while p.at_alternative() bound Views.most {
     if p.closed(0).kind == .Conditional { p.behind_if(from) }
+    let end = p.before
     p.take()
+    let second = p.at
     p.expression()
+    if p.closed(0).kind == .Binary { p.joined_behind_else(from, end, second) }
     p.close(from, .Instead)
   }
+}
+
+// Tells that an operator behind an `else` has `0` or `false` in front of it, as in `x else 0 / b`, where the value
+// since [from] ends at the byte [end] and the tokens from [second] on stand behind the `else`. That reads as if the
+// operator were for either value. Any other value there begins a computation, as in `else 1 << 16`: nobody computes
+// from the one that is written where there is nothing.
+positional fn joined_behind_else(p: &Parser, from: Mark, end: u32, second: u32) {
+  let at = wrap(second + 1)
+  if not p.is_nothing(second) or precedence(kind = p.kind_at(at), word = p.text(at)) == 0 { return }
+  let start = p.token(from.at).start
+  let value = p.token(second).start
+  p.book.c = p.slice(p.token(at).start, p.before)
+  p.tell(
+    .S010,
+    start,
+    p.before,
+    "`{}` can be read in two ways\nhelp: Write `{a} else ({b} {c})` for `{b} {c}` where `{a}` gives none, or `({a} else {b}) {c}` for `{c}` behind either value.",
+    p.slice(start, end),
+    p.text(second),
+  )
+  p.book.more(value, value, "\nfix: (")
+  p.book.more(p.before, p.before, "\nfix: )")
+}
+
+// Whether the token [i] writes nothing: `0`, in any of its forms, or `false`.
+positional fn is_nothing(p: &Parser, i: u32) -> bool {
+  let text = p.text(i)
+  if p.kind_at(i) == .Name { return text == "false" }
+  return p.kind_at(i) == .Number and all(for c in text { c == '0' or c == '.' or c == '_' or c == 'x' or c == 'b' })
 }
 
 // Tells that an `else` follows an `if` that is a value and has its own already: it is for both ways of that, and reads
@@ -3371,6 +3403,8 @@ example {
     93,
   )
   d1("module M\nfn f(a: u32) -> u32 { return a }\nfn g(x: u32) -> u32 { return f(a = f(a = x) }\n", .S001, 86)
+  d1("module M\nfn f(x: u32?) -> u32 {\n  return x else 0 / 2\n}\n", .S010, 41)
+  holds("module M\nfn f(x: u32?, a: u32) -> u32 { x else 1 << a else 8 * a else (0 / a) }\n", [.Instead])
   d1("module M\nfn f(a: u32) -> u32 {\n  return a +| 1\n}\n", .S002, 42)
   d1("module M\nfn f(a: u32) {\n  var x = a\n  wrap(x = a - 1)\n}\n", .S002, 38)
   d1("module M\nbench walk() { }\n", .S004, 9)
