@@ -20,10 +20,12 @@ fn written() -> bool {
   unsafe { store_release(u16, p + 12, 0xB2B3) }
   unsafe { store_release(u32, p + 16, 0xC4C5C6C7) }
   unsafe { store_release(u64, p + 24, 0xD8D9DADBDCDDDEDF) }
-  return unsafe { load(u64, p) == 0x5555555555555555
-      and load(u64, p + 8) == 0x5555B2B35555A155
-      and load(u64, p + 16) == 0x55555555C4C5C6C7
-      and load(u64, p + 24) == 0xD8D9DADBDCDDDEDF }
+  return unsafe {
+    load(u64, p) == 0x5555555555555555
+        and load(u64, p + 8) == 0x5555B2B35555A155
+        and load(u64, p + 16) == 0x55555555C4C5C6C7
+        and load(u64, p + 24) == 0xD8D9DADBDCDDDEDF
+  }
 }
 example { written() }
 
@@ -49,12 +51,14 @@ fn members() -> bool {
   unsafe { store_release(Asked, address(w.asked), .scene | .sound) }
   unsafe { store_release(u8, address(w.open), 1) }
   let count = unsafe { load_acquire(u64, address(w.count)) }
-  return unsafe { count == 41
-      and load_acquire(Turn, address(w.turn)) == .worker
-      and load_acquire(Asked, address(w.asked)) == .scene | .sound
-      and load_acquire(u8, address(w.open)) == 1
-      and w.turn == .worker
-      and w.last == 7 }
+  return unsafe {
+    count == 41
+        and load_acquire(Turn, address(w.turn)) == .worker
+        and load_acquire(Asked, address(w.asked)) == .scene | .sound
+        and load_acquire(u8, address(w.open)) == 1
+        and w.turn == .worker
+        and w.last == 7
+  }
 }
 example { members() }
 

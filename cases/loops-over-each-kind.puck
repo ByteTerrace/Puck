@@ -1365,14 +1365,18 @@ property(n: u32 in 0..=60, half: u32 in 0..=130, whole: u32 in 0..=66, seed: u64
   let two = stack([u64; 130])
   draw(to = one, seed = seed)
   draw(to = two, seed = seed)
-  unsafe { widen_row(
-    to = view_from_pointer(&[u64], address(one[0]) + 8 * whole, n),
-    a = view_from_pointer([u32], address(one[0]) + 4 * half, n),
-  ) }
-  unsafe { widen_slowly(
-    to = view_from_pointer(&[u64], address(two[0]) + 8 * whole, n),
-    a = view_from_pointer([u32], address(two[0]) + 4 * half, n),
-    no = stack([bool; 60]),
-  ) }
+  unsafe {
+    widen_row(
+      to = view_from_pointer(&[u64], address(one[0]) + 8 * whole, n),
+      a = view_from_pointer([u32], address(one[0]) + 4 * half, n),
+    )
+  }
+  unsafe {
+    widen_slowly(
+      to = view_from_pointer(&[u64], address(two[0]) + 8 * whole, n),
+      a = view_from_pointer([u32], address(two[0]) + 4 * half, n),
+      no = stack([bool; 60]),
+    )
+  }
   all(for i in 0..130 { one[i] == two[i] })
 }
