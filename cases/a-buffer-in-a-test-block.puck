@@ -11,5 +11,7 @@ example {
   elements[1999999] = 1
   words[249999] = 2
   unsafe { store(u8, bytes + 1999999, 3) }
-  unsafe { length(elements) == buffer_bytes() and length(words) == buffer_bytes() / 8 and load(u8, bytes + 1999999) == 3 }
+  unsafe {
+    length(elements) == buffer_bytes() and length(words) == buffer_bytes() / 8 and load(u8, bytes + 1999999) == 3
+  }
 }

@@ -378,7 +378,9 @@ property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32, turned: bool) {
   // Each from a drawn place of a table, so that nobody sees that both lie in one buffer.
   let places = unsafe { stack([p, p + back * 4, p, p + back * 4]) }
   let which: u32 = if turned then 2 else 0
-  unsafe { raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n)) }
+  unsafe {
+    raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n))
+  }
   all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
 }
 
