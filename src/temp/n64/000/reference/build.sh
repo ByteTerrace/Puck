@@ -52,6 +52,8 @@ $c -DObj_Get=Aiming_Obj -DObj_GetFrame=Aiming_Frame -DActor_Find=Following_Find 
   -DPlayer_GetFrame=Following_PlayerFrame -DPlayer_GetFrame2=Following_PlayerFrame "$from/decomp/src/ai/ai_flight_path.c" -o "$to/ai_flight_path.o"
 $c -DCockpit_HitShake=Real_HitShake "$from/decomp/src/craft/cockpit.c" -o "$to/cockpit.o"
 $c -Dcraft_contrail_disable=Real_contrail_disable "$from/decomp/src/craft/contrails.c" -o "$to/contrails.o"
+# The motor of the pad has names of its own there, since the flights have stand-ins for it.
+$c -I"$from/decomp/src" "$here/shaking.c" -o "$to/shaking.o"
 # The console has the high word of a long number first and this machine has it last, so the two words of each constant
 # change places. Nothing else of a file is changed.
 for f in sinf cosf; do
@@ -70,3 +72,10 @@ for f in xwing ywing awing vwing speeder interceptor koelsch; do within="$within
 for w in $within; do defs="$defs -Wl,--defsym=$w"; done
 # What no question calls may stay without what it needs. Without its other files a function of the original would end here.
 ${CC:-gcc} -no-pie $defs -Wl,--unresolved-symbols=ignore-in-object-files -Wl,--wrap=hal_ShadePolyVertsAsm -Wl,--gc-sections "$to"/*.o -lm -lpthread -o "$to/reference"
+# The main loop of the original, with stand-ins for the menus, the films and the flights.
+$c -I"$from/decomp/src" "$here/looping.c" -o "$to/loop.part"
+# What else it calls loads and releases things, and does nothing here.
+none=; for w in Demo_RestoreSettings Demo_UseHighRes Font_InitAll Rand_Seed __osMotorAccess drive_mount_cells_store drive_mount_load \
+  drive_mount_release level_config_apply_display level_load_core_dispatch level_load_init level_unload_cleanup overlay_load_by_id \
+  prof_set_enabled save_system_init; do none="$none -Wl,--defsym=$w=looping_none"; done
+${CC:-gcc} -no-pie $none "$to/loop.part" -o "$to/looping"

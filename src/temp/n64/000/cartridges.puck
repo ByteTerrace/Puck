@@ -17,6 +17,10 @@ const is_folder: u32 = 0x80
 
 /// Where in the cartridge something of the game's own tables lies, by where it is once the game runs.
 export positional fn table_at(address: u32) -> u32 { return wrap(address - 0x7FFFF400) }
+/// The same for a table of the part of the program that shows films, which the console loads over another part.
+export positional fn film_table_at(address: u32) -> u32 { return wrap(address - 0x7FF6FA80) }
+/// The same for what only the menus need.
+export positional fn menu_table_at(address: u32) -> u32 { return wrap(address - 0x7FF98220) }
 
 export positional fn byte_at(b: [u8], at: u32) -> u32 in 0..=255 { return b[at] else 0 }
 export positional fn signed_byte_at(b: [u8], at: u32) -> i32 in -128..=127 { return wrap(i8(byte_at(b, at))) }
@@ -46,7 +50,7 @@ export positional fn put_half(b: &[u8], at: u32, n: u16) {
 export positional fn name_at(b: [u8], at: u32, most: u32) -> [u8] {
   let from = b[at..] else { return "" }
   var count: u32 = 0
-  while count < most and (from[count] else 0) != 0 bound 256 { count += 1 }
+  while count < most and (from[count] else 0) != 0 bound 1025 { count += 1 }
   return from[0..count]
 }
 

@@ -1,0 +1,161 @@
+/// The trains of Kessel, one of which has prisoners in it.
+module MissionKessel
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_025: Singles.Single = Singles.of("0.025")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2: Singles.Single = Singles.of("2")
+const n5: Singles.Single = Singles.of("5")
+const n10: Singles.Single = Singles.of("10")
+const n15: Singles.Single = Singles.of("15")
+const n17: Singles.Single = Singles.of("17")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const train_spotted: u32 = 0
+const train_music_enabled: u32 = 1
+const transport_spotted: u32 = 2
+const mission_failed: u32 = 3
+const mission_won: u32 = 4
+const train_music_active: u32 = 5
+
+// What it measures.
+const train_music_timer: u32 = 0
+
+/// What happens once, when its time has come.
+export enum Cue: u8 { train_checkpoint1 = 0 train_checkpoint2 = 1 train_checkpoint3 = 2 rescued = 3 }
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[train_spotted] = 0
+  b.story.facts[transport_spotted] = 0
+  b.story.facts[mission_failed] = 0
+  b.story.facts[mission_won] = 0
+  b.story.facts[train_music_active] = 0
+  b.story.facts[train_music_enabled] = 0
+  b.story.times[train_music_timer] = zero
+  Scripts.when(&b, u8(Cue.train_checkpoint1), 0xA, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.train_checkpoint2), 0xC, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.train_checkpoint3), 0xE, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.rescued), 0, 0, 5, 2)
+  Scripts.set_goal(&b, 1, 1)
+  reset_train_music_state(&b)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle, time: Singles.Single) {
+  if Scripts.distance_to(b, "train_1_engine").at_most(n15) and b.story.facts[train_spotted] == 0 {
+    b.story.facts[train_spotted] = 1
+    Scripts.mark(&b, 8, 1)
+    Scripts.set_goal(&b, 0, 1)
+    Scripts.say_after(&b, 0x15A, zero)
+    Scripts.say_after(&b, 0x266, n2)
+    b.story.facts[train_music_enabled] = 1
+  }
+  if Scripts.distance_to(b, "imp_trans2").at_most(n10) and b.story.facts[transport_spotted] == 0 {
+    b.story.facts[transport_spotted] = 1
+    Scripts.mark(&b, 6, 1)
+    Scripts.say_after(&b, 0x158, zero)
+    Scripts.say_after(&b, 0x265, n2)
+    Scripts.say_after(&b, 0xE2, zero)
+  }
+  let escaped_flag = Scripts.mark_of(b, 5)
+  if escaped_flag == 1 and b.story.facts[mission_failed] == 0 {
+    b.story.facts[mission_failed] = escaped_flag
+    Scripts.fail(&b)
+    Scripts.show(&b, "camera1")
+    Scripts.say_after(&b, 0x267, zero)
+    Scripts.drive(&b, "train_1_engine", n0_05, 0, n5)
+    Scripts.play_short(&b, 6)
+  }
+  let lost_count = Scripts.counter(b, 3)
+  if lost_count == 1 and b.story.facts[mission_failed] == 0 {
+    b.story.facts[mission_failed] = lost_count
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x15F, zero)
+    Scripts.say_after(&b, 0xFD, n2)
+  }
+  if Scripts.counter(b, 5) == 7 and b.story.facts[mission_won] == 0 {
+    b.story.facts[mission_won] = 1
+    Scripts.win(&b)
+    Scripts.reward(&b, 1)
+    Scripts.reward(&b, 2)
+    Scripts.drive(&b, "train_1_engine", n0_025, 0, n5)
+    Scripts.say_after(&b, 0x11E, one)
+    Scripts.say_after(&b, 0x277, zero)
+  }
+  choose_song(&b, time)
+}
+
+/// The player begins again after a loss.
+export positional fn go_on(b: &Battles.Battle) {
+  b.story.times[train_music_timer] = zero
+  b.story.facts[train_music_active] = 0
+  Scripts.force_song(&b, "MUSICRNG_LevelSettings", 0)
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  Scripts.set_saved(&b, wrap(6 - Scripts.counter(b, 6)))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    train_checkpoint1 { train_checkpoint1(&b) }
+    train_checkpoint2 { train_checkpoint2(&b) }
+    train_checkpoint3 { train_checkpoint3(&b) }
+    rescued { rescued(&b) }
+  }
+}
+
+positional fn choose_song(b: &Battles.Battle, time: Singles.Single) {
+  var remaining = zero
+  if b.story.facts[train_music_enabled] != 0 {
+    if Scripts.distance_to(b, "train_4_cargo").less(n17) {
+      if b.story.facts[train_music_active] == 0 {
+        b.story.facts[train_music_active] = 1
+        Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+      }
+      b.story.times[train_music_timer] = n5
+      return
+    }
+    if b.story.facts[train_music_active] != 0 {
+      remaining = b.story.times[train_music_timer].minus(time)
+      b.story.times[train_music_timer] = remaining
+      if remaining.at_most(zero) {
+        b.story.facts[train_music_active] = 0
+        Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+      }
+    }
+  }
+}
+
+positional fn train_checkpoint1(b: &Battles.Battle) {
+  Scripts.say(&b, 0x107)
+}
+
+positional fn train_checkpoint2(b: &Battles.Battle) {
+  Scripts.say(&b, 0xCC)
+}
+
+positional fn train_checkpoint3(b: &Battles.Battle) {
+  Scripts.say(&b, 0xE4)
+}
+
+positional fn rescued(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x26C, zero)
+  Scripts.say_after(&b, 0x15C, zero)
+  Scripts.drive(&b, "train_1_engine", n0_5, 0, n5)
+}
+
+positional fn reset_train_music_state(b: &Battles.Battle) {
+  b.story.facts[train_music_active] = 0
+  b.story.facts[train_music_enabled] = 0
+}

@@ -85,12 +85,11 @@ positional fn add_picture(
   let own = Textures.add(&t, d, b)
   let m = &s.materials[shelf.materials] else { return Scenes.nothing }
   if own == Textures.nothing { return Scenes.nothing }
-  m = Looks.Material(texture = own, soft = picture_soft.bits, lit = Singles.one.bits, shine = 0, sharp = 0)
+  m = Looks.Material(texture = own, soft = Singles.one.bits, lit = Singles.one.bits, shine = 0, sharp = 0)
   let which = u16(shelf.materials)
   shelf.materials = min(shelf.materials + 1, Looks.materials_most)
   return which
 }
-const picture_soft: Singles.Single = Singles.of("0.2")
 /// Adds all textures of such a file and writes the numbers of their materials to [to]. Gives how many there are.
 export positional fn read_pictures(
   b: [u8],

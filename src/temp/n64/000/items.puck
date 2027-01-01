@@ -18,7 +18,6 @@ const n0_25: Singles.Single = Singles.of("0.25")
 const n2: Singles.Single = Singles.of("2")
 const n18: Singles.Single = Singles.of("18")
 const n90: Singles.Single = Singles.of("90")
-const n360: Singles.Single = Singles.of("360")
 
 const zero = Singles.zero
 const one = Singles.one
@@ -125,8 +124,7 @@ export positional fn update(s: &Stages.Stage, q: &Hoard, slot: u32 in 0..most) {
       return
     }
   }
-  t.turned = t.turned.plus(s.time.times(n90))
-  if t.turned.at_least(n360) { t.turned = t.turned.minus(n360) }
+  t.turned = Frames.rest_of(t.turned.plus(s.time.times(n90)), Frames.turn)
   t.floats = t.floats.plus(s.time)
   if t.floats.at_least(one) { t.floats = zero }
   let _ = Commons.leaves(&s, slot, &t.far)

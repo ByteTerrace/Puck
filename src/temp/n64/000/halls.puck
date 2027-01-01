@@ -1,13 +1,18 @@
 /// All that sounds in a level, put together as the game does it: its songs, what is said over the radio, effects, and
 /// the ear that hears them, which is where the camera is. It gives as many samples at a time as somebody wants.
 module Halls
+import Banks
+import Cartridges
 import Emitters
+import FilmScripts
 import Frames
 import Instruments
 import Jukeboxes
 import Mixers
 import Radios
 import Singles
+import SongPlaces
+import Songs
 import Speeches
 import Sprays
 import Stages
@@ -29,8 +34,13 @@ export struct Hall without == {
   speech: [Mixers.Speech; 1]
   sound: Mixers.Sound
   used: u32 in 0..=Mixers.block = Mixers.block
+  was: i16x2 = (0, 0)                         // The last samples, and how far the sound is between them.
+  next: i16x2 = (0, 0)
+  part: u32 in 0..=262143 = 0
   before: Frames.Point                        // Where the ear was the last time.
   has_ear: bool = false
+  songs: [u32; 4]                             // What a film plays in each of its places,
+  effects: [u32; 4]                           // and the effects that it ends itself.
 }
 const zero = Singles.zero
 const usual_group: u32 = 0x24                 // The effects that each level has.
@@ -50,6 +60,34 @@ export positional fn begin(h: &Hall, desk: &Unzips.Desk, rom: [u8], level: u32, 
   h.used = Mixers.block
   h.has_ear = false
   return is_good
+}
+/// The same for a film, which brings its own songs.
+export positional fn begin_film(h: &Hall, desk: &Unzips.Desk, rom: [u8], script: FilmScripts.Script) -> bool {
+  var is_good = Studios.begin(&h.studio, &desk, rom, Studios.Size(voices = 16, music = 14, effects = 7))
+  is_good = Speeches.begin(&h.speaker, rom) and is_good
+  is_good = Studios.push(&h.studio, usual_group) and is_good
+  for i in 0..script.event_count {
+    if script.events[i].does != .begins_song { continue }
+    let song = FilmScripts.song_of(rom, script.events[i].with[0])
+    // One that is there already is no fault.
+    let _ = Studios.push(&h.studio, FilmScripts.group_of(rom, song))
+    is_good = Banks.load_song(&h.studio.bank, &desk, rom, song) and is_good
+  }
+  Instruments.fade(&h.studio.band, 123, 250, Instruments.usual_effects, .nothing, 0)
+  Instruments.fade(&h.studio.band, 127, 250, Instruments.usual_music, .nothing, 0)
+  Radios.begin(&h.radio, 127)
+  Jukeboxes.begin(&h.jukebox)
+  for i in 0..4 {
+    h.songs[i] = Instruments.no_note
+    h.effects[i] = Instruments.no_note
+  }
+  h.used = Mixers.block
+  h.has_ear = false
+  return is_good
+}
+/// How loud the radio is, as a part of what it would be.
+export positional fn set_bright(h: &Hall, bright: Singles.Single) {
+  Radios.set_scale(&h.radio, &h.speaker, &h.studio.board, bright)
 }
 /// Goes on by a 60th of a second, with the ear at the camera, which has moved for so long since the last time. 0 is
 /// that it hasn't yet.
@@ -105,6 +143,25 @@ positional fn listen(h: &Hall, camera: Frames.Frame, by: Singles.Single) {
   h.before = at
   Emitters.move_listener(&h.studio.space, 0, Emitters.Ear(at = at, goes = goes, ahead = ahead, up = up, loud = 127))
 }
+/// The same, so that [to] has [rate] samples a second, whatever the mixer makes.
+export positional fn stream(h: &Hall, rom: [u8], rate: u32 in 8000..=48000, to: &[i16x2]) {
+  let one = stack([i16x2; 1])
+  for i in 0..length(to) {
+    h.part = min(h.part, rate) + h.studio.board.rate
+    while h.part >= rate bound 9 else { h.part = 0 } {
+      h.part = h.part - rate
+      h.was = h.next
+      play(&h, rom, &one[..])
+      h.next = one[0]
+    }
+    let far = i32(min(h.part, rate) * 256 / rate)
+    let to_next = clamp(far, 0, 256)
+    to[i] = (between(h.was.x, h.next.x, to_next), between(h.was.y, h.next.y, to_next))
+  }
+}
+positional fn between(a: i16, b: i16, far: i32 in 0..=256) -> i16 {
+  return wrap(i16(i32(a) + (i32(b) - i32(a)) * far / 256))
+}
 /// The next samples.
 export positional fn play(h: &Hall, rom: [u8], to: &[i16x2]) {
   for i in 0..length(to) {
@@ -122,8 +179,16 @@ export positional fn play(h: &Hall, rom: [u8], to: &[i16x2]) {
 
 // ---- What a level that is flown wants to be heard
 
+const menu_moves: u32 = 0x16
+const menu_chooses: u32 = 0x17
+const menu_part: u32 = 10
+const back_to_usual: u32 = 0xFE
+
+/// Whether nobody talks over the radio, and nobody waits to.
+export positional fn is_quiet(h: Hall) -> bool { return Radios.is_idle(h.radio, h.speaker) }
+
 /// Has the hall sound as a tick of the level has asked for it, in the order that it was asked.
-export positional fn hear(h: &Hall, s: &Stages.Stage) {
+export positional fn hear(h: &Hall, desk: &Unzips.Desk, rom: [u8], s: &Stages.Stage) {
   let t = &h.studio
   for i in 0..s.sound_count {
     let o = &s.sounds[i]
@@ -157,12 +222,81 @@ export positional fn hear(h: &Hall, s: &Stages.Stage) {
         if place < Emitters.most and Emitters.is_there(t.space, place) { Emitters.remove(&t.space, &t.band, place) }
       }
       rings { let _ = Instruments.start_effect(&t.band, t.bank, &t.board, o.effect, o.loudest, 64) }
-      says { Radios.queue(&h.radio, &h.speaker, o.effect, o.loudest, zero, Radios.way_of(o.flags), false) }
+      says { Radios.queue(&h.radio, &h.speaker, o.effect, o.loudest, o.reach, Radios.way_of(o.flags), false) }
       bends {
         if place < Emitters.most {
           let own = Emitters.sound_of(t.space, place)
           if own != Instruments.no_note { Instruments.set_bend(&t.band, own, o.effect) }
         }
+      }
+      hushes { Radios.fade_out(&h.radio) }
+      ends_talk { Radios.end(&h.radio, &h.speaker) }
+      talks_on { Radios.go_on(&h.radio) }
+      enters_place { Jukeboxes.enter(&h.jukebox, rom, SongPlaces.box_of(s.things[..], o.record, true, false)) }
+      leaves_place { Jukeboxes.enter(&h.jukebox, rom, SongPlaces.box_of(s.things[..], o.record, false, o.effect != 0)) }
+      queues_song, forces_song {
+        let into = Cartridges.single_at(s.things[..], wrap(o.record + 0x50))
+        let out = Cartridges.single_at(s.things[..], wrap(o.record + 0x54))
+        if o.does == .forces_song or s.is_played {
+          Jukeboxes.set_first(
+            &h.jukebox,
+            &t,
+            rom,
+            SongPlaces.song_of(s.things[..], o.record, o.effect),
+            out,
+            into,
+            o.does == .forces_song,
+          )
+        }
+      }
+      short_song { Jukeboxes.play_short(&h.jukebox, rom, o.effect) }
+      loss_song { Jukeboxes.play_other(&h.jukebox, 0x1D, 0x37) }
+      restarts_songs { Jukeboxes.restart(&h.jukebox, &t, &desk, rom) }
+      fades_songs { Jukeboxes.fade_out(&h.jukebox, &t, n0_75) }
+      says_first {
+        Radios.queue_first(&h.radio, &h.speaker, o.effect, o.loudest, o.reach, Radios.way_of(o.flags), false)
+      }
+      holds {
+        // Only the sounds of the menu are as loud as ever.
+        for effect in stack([menu_moves, menu_chooses]) { Instruments.set_part(&t.band, &t.bank, effect, menu_part) }
+        Instruments.fade(&t.band, 127, 0, menu_part, .nothing, 0)
+        Instruments.hold(&t.band, 50, 500, Instruments.usual_music)
+        Instruments.hold(&t.band, 0, 500, Instruments.usual_effects)
+        Radios.hold(&h.radio)
+        h.radio.has_room = false
+      }
+      lets_go {
+        for effect in stack([menu_moves, menu_chooses]) {
+          Instruments.set_part(&t.band, &t.bank, effect, back_to_usual)
+        }
+        Instruments.hold(&t.band, 127, 500, Instruments.usual_music)
+        Instruments.hold(&t.band, 127, 500, Instruments.usual_effects)
+        Radios.let_go(&h.radio)
+      }
+      sounds_again {
+        Instruments.fade(&t.band, o.loudest, 0, Instruments.music_part, .nothing, 0)
+        Instruments.fade(&t.band, o.softest, 0, Instruments.effects_part, .nothing, 0)
+        Radios.set_own(&h.radio, &h.speaker, &t.board, o.effect & 255)
+        t.band.is_mono = o.flags != 0
+      }
+      fades_all { Instruments.fade(&t.band, 0, 1000, Instruments.all_usual, .nothing, 0) }
+      plays {
+        let id = Songs.play(&t.songs, &t.band, t.bank, FilmScripts.group_of(rom, o.effect), o.effect, Songs.Opening())
+        h.songs[place & 3] = id
+        if id != Instruments.no_note { Songs.fade(&t.songs, &t.band, o.loudest, o.record & 0xFFFF, id, .nothing) }
+      }
+      ends_play {
+        let id = h.songs[place & 3]
+        if id != Instruments.no_note { Songs.fade(&t.songs, &t.band, 0, o.record & 0xFFFF, id, .stop) }
+        h.songs[place & 3] = Instruments.no_note
+      }
+      turns_to { Instruments.fade(&t.band, o.loudest, o.record & 0xFFFF, place, .nothing, 0) }
+      rings_on {
+        h.effects[place & 3] = Instruments.start_effect(&t.band, t.bank, &t.board, o.effect, o.loudest, o.softest)
+      }
+      ends_ring {
+        if h.effects[place & 3] != Instruments.no_note { Instruments.let_go(&t.band, h.effects[place & 3]) }
+        h.effects[place & 3] = Instruments.no_note
       }
     }
   }

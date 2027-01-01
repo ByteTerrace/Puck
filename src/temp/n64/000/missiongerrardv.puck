@@ -1,0 +1,232 @@
+/// The freeing of Gerrard V, whose yachts get away while interceptors wait.
+module MissionGerrardV
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n2: Singles.Single = Singles.of("2")
+const n5: Singles.Single = Singles.of("5")
+const n7: Singles.Single = Singles.of("7")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const yachts_escaped: u32 = 0
+const kasan_cue_said: u32 = 1
+const escort_cleared_said: u32 = 2
+const intro_warn_armed: u32 = 3
+const ywing1_damage_armed: u32 = 4
+const fail_triggered: u32 = 5
+const ywing2_damage_queued: u32 = 6
+const ywing3_damage_queued: u32 = 7
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  patrol_alert = 0 yacht_escaped = 1 kasan_moor_intro = 2 show_interceptors = 3 yacht1_lost = 4 yacht2_lost = 5
+  yacht3_lost = 6 escort_wave_cleared = 7 all_saved = 8 town_defense_cue = 9 arm_intro_warning = 10
+  arm_ywing1_damage = 11 damage_ywing1 = 12 damage_ywing2 = 13 damage_ywing3 = 14 y_wings_leave = 15
+  interceptors_fall = 16
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[yachts_escaped] = 0
+  b.story.facts[kasan_cue_said] = 0
+  b.story.facts[escort_cleared_said] = 0
+  b.story.facts[intro_warn_armed] = 0
+  b.story.facts[ywing1_damage_armed] = 0
+  b.story.facts[fail_triggered] = 0
+  b.story.facts[ywing2_damage_queued] = 0
+  b.story.facts[ywing3_damage_queued] = 0
+  Scripts.when(&b, u8(Cue.patrol_alert), 0xA, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.yacht_escaped), 0x1E, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.kasan_moor_intro), 2, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.show_interceptors), 0xC, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.yacht1_lost), 0, 0, 0xF, 1)
+  Scripts.when(&b, u8(Cue.yacht2_lost), 0, 0, 0xF, 2)
+  Scripts.when(&b, u8(Cue.yacht3_lost), 0, 0, 0xF, 3)
+  Scripts.when(&b, u8(Cue.escort_wave_cleared), 0, 0, 0x1D, 2)
+  Scripts.when(&b, u8(Cue.all_saved), 3, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.town_defense_cue), 4, 1, 0, 0)
+  Scripts.after(&b, u8(Cue.arm_intro_warning), n7)
+  Scripts.say_after(&b, 0x2A2, n2)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  var kasan_flag: i32 = 0
+  var wave_count: i32 = 0
+  if Scripts.counter(b, 0x10) >= 3 {
+    Scripts.fail(&b)
+  }
+  if Scripts.counter(b, 0xF) >= 3 {
+    Scripts.fail(&b)
+  }
+  if Scripts.counter(b, 0x1C) > 0 and b.story.facts[yachts_escaped] == 1 {
+    Scripts.win(&b)
+    Scripts.reward(&b, 1)
+    Scripts.reward(&b, 2)
+  }
+  let cutscene_flag = Scripts.mark_of(b, 0xC)
+  if cutscene_flag == 1 {
+    kasan_flag = Scripts.mark_of(b, 0x20)
+    if kasan_flag == cutscene_flag and b.story.facts[kasan_cue_said] == 0 {
+      b.story.facts[kasan_cue_said] = kasan_flag
+      Scripts.say_after(&b, 0x31, n2)
+      Scripts.say_after(&b, 0x143, n0_5)
+    }
+  }
+  if Scripts.counter(b, 0x1D) >= 3 and Scripts.counter(b, 0x1E) >= 3 and b.story.facts[escort_cleared_said] == 0 {
+    b.story.facts[escort_cleared_said] = 1
+    Scripts.say(&b, 7)
+  }
+  let fail_flag = Scripts.mark_of(b, 0x1A)
+  if fail_flag == 1 and b.story.facts[fail_triggered] == 0 {
+    b.story.facts[fail_triggered] = fail_flag
+    Scripts.fail(&b)
+    Scripts.say(&b, 0xC)
+  }
+  if Scripts.mark_of(b, 0xC) == 0 {
+    wave_count = Scripts.counter(b, 0x1F)
+    if wave_count == 1 and b.story.facts[intro_warn_armed] == wave_count {
+      Scripts.say_after(&b, 0xB, one)
+      Scripts.after(&b, u8(Cue.arm_ywing1_damage), n5)
+      b.story.facts[intro_warn_armed] = 0
+    }
+  }
+  if Scripts.mark_of(b, 0xC) == 0 and Scripts.counter(b, 0x1F) == 2 and b.story.facts[ywing1_damage_armed] == 1 {
+    b.story.facts[ywing1_damage_armed] = 0
+    Scripts.after(&b, u8(Cue.damage_ywing1), n2)
+  }
+  if Scripts.mark_of(b, 0xC) == 0 and Scripts.counter(b, 0x1F) == 3 and b.story.facts[ywing2_damage_queued] == 0 {
+    b.story.facts[ywing2_damage_queued] = 1
+    Scripts.after(&b, u8(Cue.damage_ywing2), n2)
+  }
+  if Scripts.mark_of(b, 0xC) == 0 and Scripts.counter(b, 0x1F) == 5 and b.story.facts[ywing3_damage_queued] == 0 {
+    b.story.facts[ywing3_damage_queued] = 1
+    Scripts.after(&b, u8(Cue.damage_ywing3), n2)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let lost_count = Scripts.counter(b, 0x28)
+  Scripts.set_saved(&b, wrap(6 - (lost_count + Scripts.counter(b, 0xF))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    patrol_alert { patrol_alert(&b) }
+    yacht_escaped { yacht_escaped(&b) }
+    kasan_moor_intro { kasan_moor_intro(&b) }
+    show_interceptors { show_interceptors(&b) }
+    yacht1_lost { yacht1_lost(&b) }
+    yacht2_lost { yacht2_lost(&b) }
+    yacht3_lost { yacht3_lost(&b) }
+    escort_wave_cleared { escort_wave_cleared(&b) }
+    all_saved { all_saved(&b) }
+    town_defense_cue { town_defense_cue(&b) }
+    arm_intro_warning { arm_intro_warning(&b) }
+    arm_ywing1_damage { arm_ywing1_damage(&b) }
+    damage_ywing1 { damage_ywing1(&b) }
+    damage_ywing2 { damage_ywing2(&b) }
+    damage_ywing3 { damage_ywing3(&b) }
+    y_wings_leave { y_wings_leave(&b) }
+    interceptors_fall { interceptors_fall(&b) }
+  }
+}
+
+positional fn patrol_alert(b: &Battles.Battle) {
+  Scripts.say(&b, 0xA)
+}
+
+positional fn yacht1_lost(b: &Battles.Battle) {
+  if Scripts.counter(b, 0x1E) >= 3 {
+    Scripts.say_after(&b, 0xB, one)
+  } else {
+    Scripts.say_after(&b, 0xB, one)
+    Scripts.say_after(&b, 0x2A1, zero)
+  }
+}
+
+positional fn yacht2_lost(b: &Battles.Battle) {
+  if Scripts.counter(b, 0x1E) >= 3 {
+    Scripts.say_after(&b, 0x33, n0_5)
+  } else {
+    Scripts.say_after(&b, 0x33, n0_5)
+    Scripts.say_after(&b, 0x2A1, zero)
+  }
+}
+
+positional fn yacht3_lost(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x34, one)
+}
+
+positional fn escort_wave_cleared(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x28, n0_75)
+}
+
+positional fn yacht_escaped(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x27, one)
+}
+
+positional fn show_interceptors(b: &Battles.Battle) {
+  Scripts.show(&b, "Cut_Camera")
+  Scripts.say_after(&b, 0x238, zero)
+  Scripts.say_after(&b, 0x30, zero)
+  Scripts.say_after(&b, 0x142, zero)
+  Scripts.after(&b, u8(Cue.y_wings_leave), n2)
+  Scripts.after(&b, u8(Cue.interceptors_fall), n7)
+  Scripts.play_short(&b, 3)
+  Scripts.mark(&b, 0x6F, 1)
+}
+
+positional fn y_wings_leave(b: &Battles.Battle) {
+  Scripts.send_along(&b, "Y_Wing_uno", "y_wing_intercity")
+  Scripts.send_along(&b, "Y_Wing_dos", "y_wing_intercity")
+  Scripts.send_along(&b, "Y_Wing_tres", "y_wing_intercity")
+}
+
+positional fn interceptors_fall(b: &Battles.Battle) {
+  Scripts.harm(&b, "cut_tie_int1", 2)
+  Scripts.harm(&b, "cut_tie_int2", 2)
+}
+
+positional fn all_saved(b: &Battles.Battle) {
+  b.story.facts[yachts_escaped] = 1
+  Scripts.say_after(&b, 0x27, n2)
+  Scripts.reward(&b, 3)
+}
+
+positional fn town_defense_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x32, n2)
+}
+
+positional fn kasan_moor_intro(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xFE, one)
+}
+
+positional fn arm_ywing1_damage(b: &Battles.Battle) {
+  b.story.facts[ywing1_damage_armed] = 1
+}
+
+positional fn arm_intro_warning(b: &Battles.Battle) {
+  b.story.facts[intro_warn_armed] = 1
+}
+
+positional fn damage_ywing1(b: &Battles.Battle) {
+  Scripts.harm(&b, "Y_Wing_uno", 0xD3)
+}
+
+positional fn damage_ywing2(b: &Battles.Battle) {
+  Scripts.harm(&b, "Y_Wing_dos", 0xD3)
+}
+
+positional fn damage_ywing3(b: &Battles.Battle) {
+  Scripts.harm(&b, "Y_Wing_tres", 0xD3)
+}

@@ -1,0 +1,83 @@
+/// What a mission keeps in mind while it is told: what is to happen once something has come about, what it has
+/// measured, and how the player has done.
+module Stories
+import Singles
+import Zones
+
+const zero = Singles.zero
+export const calls_most: u32 = 48
+
+/// Something that happens once: after a while, or when a mark and a counter of the mission are so and so.
+export struct Call without == {
+  is_set: bool = false
+  waits: bool = false                         // For its time, which is [left].
+  cue: u8 = 0                                 // What it is, by the mission's own numbers.
+  mark: u8 = 0                                // The mark, or 0,
+  to: u8 = 0                                  // and what it has to be.
+  counter: u8 = 0                             // The counter, or 0, and how far it has to be.
+  least: i32 = 0
+  left: Singles.Single
+}
+export struct Story without == {
+  is_told: bool = false                       // Or nothing happens in the level of its own.
+  calls: [Call; calls_most]
+  at: u32 = 0                                 // Which of them is looked at now.
+  facts: [i32; 24]                            // What the mission of a level has for itself,
+  times: [Singles.Single; 4]
+  timers: [Singles.Single; 8]                 // and what all of them have.
+  time: Singles.Single                        // How long the level has gone on.
+  goals_open: u8 = 0                          // The goals that aren't told to the player yet,
+  goals_done: u8 = 0                          // and those that have been met.
+  saved: u8 = 0                               // How many were saved.
+  is_again: bool = false                      // The level isn't played for the first time.
+}
+
+export positional fn begin(y: &Story, is_told: bool) {
+  y.is_told = is_told
+  y.at = 0
+  for i in 0..calls_most { y.calls[i].is_set = false }
+  for i in 0..24 { y.facts[i] = 0 }
+  for i in 0..4 { y.times[i] = zero }
+  for i in 0..8 { y.timers[i] = zero }
+  y.time = zero
+  y.goals_open = 0
+  y.goals_done = 0
+}
+positional fn room(y: Story) -> u32 in 0..calls_most? {
+  for i in 0..calls_most { if not y.calls[i].is_set { return i } }
+  return none
+}
+/// Has [cue] happen once [mark] is [to] and [counter] is at [least]. Either can be 0, for none.
+export positional fn when(y: &Story, cue: u8, mark: u8, to: u8, counter: u8, least: i32) {
+  let i = room(y) else { return }
+  y.calls[i] = Call(is_set = true, cue = cue, mark = mark, to = to, counter = counter, least = least, left = zero)
+}
+/// Has [cue] happen after so many seconds.
+export positional fn after(y: &Story, cue: u8, time: Singles.Single) {
+  let i = room(y) else { return }
+  y.calls[i] = Call(is_set = true, waits = true, cue = cue, left = time)
+}
+/// The next one whose time has come after another [time], which is then gone. They are asked one after another, since
+/// each one can change what the next one waits for. Once there is none, the next tick begins with the first again.
+export positional fn due(y: &Story, m: Zones.Memory, time: Singles.Single) -> u8? {
+  while y.at < calls_most bound calls_most else { } {
+    let c = &y.calls[y.at]
+    y.at = y.at + 1
+    if not c.is_set { continue }
+    if c.waits {
+      c.left = c.left.minus(time)
+      if c.left.above(zero) { continue }
+    } else {
+      if c.mark != 0 and Zones.mark_of(m, u32(c.mark)) != c.to { continue }
+      if c.counter != 0 and Zones.counter_of(m, u32(c.counter)) < c.least { continue }
+    }
+    c.is_set = false
+    return c.cue
+  }
+  y.at = 0
+  return none
+}
+export positional fn pass(y: &Story, time: Singles.Single) {
+  y.time = y.time.plus(time)
+  for i in 0..8 { y.timers[i] = y.timers[i].plus(time) }
+}

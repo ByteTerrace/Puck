@@ -1,0 +1,848 @@
+/// The command center, where a level is chosen: a table with beams of light stands in the middle, and over it floats a
+/// picture of the level. The original has this in `select_level.c`.
+module Bridges
+import Cartridges
+import Frames
+import Lobbies
+import Rosters
+import Saves
+import Sheets
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_1: Singles.Single = Singles.of("0.1")
+const less8: Singles.Single = Singles.of("-8")
+const n1_8: Singles.Single = Singles.of("1.8")
+const n55: Singles.Single = Singles.of("55")
+const n5: Singles.Single = Singles.of("5")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n250: Singles.Single = Singles.of("250")
+const n25: Singles.Single = Singles.of("25")
+const n1_35: Singles.Single = Singles.of("1.35")
+const n1_3: Singles.Single = Singles.of("1.3")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n32: Singles.Single = Singles.of("32")
+const n3: Singles.Single = Singles.of("3")
+const n512: Singles.Single = Singles.of("512")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n75: Singles.Single = Singles.of("75")
+const n340: Singles.Single = Singles.of("340")
+const n0_7: Singles.Single = Singles.of("0.7")
+const less10: Singles.Single = Singles.of("-10")
+const less1: Singles.Single = Singles.of("-1")
+const less5: Singles.Single = Singles.of("-5")
+const n24: Singles.Single = Singles.of("24")
+const n1_2717: Singles.Single = Singles.of("1.2717")
+const less300: Singles.Single = Singles.of("-300")
+const less1_6: Singles.Single = Singles.of("-1.6")
+const less6_1: Singles.Single = Singles.of("-6.1")
+const less3_6: Singles.Single = Singles.of("-3.6")
+const less43: Singles.Single = Singles.of("-43")
+const less36_5: Singles.Single = Singles.of("-36.5")
+const n360: Singles.Single = Singles.of("360")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n10: Singles.Single = Singles.of("10")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n200: Singles.Single = Singles.of("200")
+const n230: Singles.Single = Singles.of("230")
+const less0_4: Singles.Single = Singles.of("-0.4")
+const n8: Singles.Single = Singles.of("8")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n30: Singles.Single = Singles.of("30")
+const n0_85: Singles.Single = Singles.of("0.85")
+const n0_15: Singles.Single = Singles.of("0.15")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n13: Singles.Single = Singles.of("13")
+const n0_03: Singles.Single = Singles.of("0.03")
+const n19: Singles.Single = Singles.of("19")
+const less160: Singles.Single = Singles.of("-160")
+const less105: Singles.Single = Singles.of("-105")
+const n45: Singles.Single = Singles.of("45")
+const n4: Singles.Single = Singles.of("4")
+const n100: Singles.Single = Singles.of("100")
+const n15: Singles.Single = Singles.of("15")
+const n0_09: Singles.Single = Singles.of("0.09")
+const n210: Singles.Single = Singles.of("210")
+const n245: Singles.Single = Singles.of("245")
+const n64: Singles.Single = Singles.of("64")
+const n1_4084506: Singles.Single = Singles.of("1.4084506")
+const n1_4285715: Singles.Single = Singles.of("1.4285715")
+const n255: Singles.Single = Singles.of("255")
+const n254: Singles.Single = Singles.of("254")
+const n9: Singles.Single = Singles.of("9")
+const less67: Singles.Single = Singles.of("-67")
+const n9_37: Singles.Single = Singles.of("9.37")
+const n82_82: Singles.Single = Singles.of("82.82")
+const less11_31: Singles.Single = Singles.of("-11.31")
+const less1_47: Singles.Single = Singles.of("-1.47")
+const n12_27: Singles.Single = Singles.of("12.27")
+const n4_71: Singles.Single = Singles.of("4.71")
+const less12_15: Singles.Single = Singles.of("-12.15")
+const n1_59: Singles.Single = Singles.of("1.59")
+const n5_8: Singles.Single = Singles.of("5.8")
+const n11: Singles.Single = Singles.of("11")
+const n155: Singles.Single = Singles.of("155")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n3_39: Singles.Single = Singles.of("3.39")
+const n40: Singles.Single = Singles.of("40")
+const n95: Singles.Single = Singles.of("95")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+// The sets of letters, and the list of all the panes.
+const words = 0
+const plain = 2
+const glowing = 6
+const usual = 0
+
+const title_ink_at: u32 = 0x800BDA30
+const text_ink_at: u32 = 0x800BDA34
+const open_ink_at: u32 = 0x800BDA38
+const locked_ink_at: u32 = 0x800BDA3C
+const wide_at: u32 = 0x800BDA44
+const high_at: u32 = 0x800BDA68
+const places_at: u32 = 0x800BDA8C
+
+const ships_most: u32 = 9
+const ship_names: [[u8]; 9] = ["xwing", "ywing", "awing", "vwing", "speeder", "falcon", "interceptor", "t16", "xwing"]
+
+/// The song here, and its group.
+export const song: u32 = 5
+export const group: u32 = 3
+/// Which thing the room is, and its parts: the room, the console, the steps and the lamps.
+export const room: u32 = 3
+
+export enum Step: u8 { starts = 0 comes = 1 chooses = 2 asks = 3 leaves = 4 }
+export enum Turns: u8 { nothing = 0 closes = 1 waits = 2 opens = 3 }
+export struct Ship without == {
+  pane: u32 = panes_most
+  x: i16 = 0
+  y: i16 = 0
+  wide: Singles.Single
+  high: Singles.Single
+}
+export struct Bridge without == {
+  ink: u32 = 0                                // The colors of the texts and of the crafts.
+  open_ink: u32 = 0
+  locked_ink: u32 = 0
+  title: Sheets.Change                        // The name of the level,
+  asked: Sheets.Change                        // and what is asked.
+  glow: Sheets.Glow
+  glows: bool = false                         // The story is there.
+  writes: bool = false                        // It's heard how it's written.
+  glow_comes: bool = false
+  glow_goes: bool = false                     // The picture comes back once the story is gone.
+  glow_way: i32 in -1..=1 = 0
+  glow_part: Singles.Single
+  picture: Lobbies.Backdrop
+  other: u32 = panes_most                     // The picture once more, which flickers.
+  ships: [Ship; ships_most]
+  open: u32 = 0                               // Which levels can be flown, one bit for each.
+  level: u32 in 0..32 = 0
+  shown: u32 = 0
+  former: u32 in 0..32 = 0
+  step: Step = .starts
+  turns: Turns = .nothing
+  is_asked: bool = false                      // The level is chosen, and it asks once more.
+  is_chosen: bool = false
+  is_opening: bool = false
+  keeps_picture: bool = false
+  has_spoken: bool = false
+  speech_time: Singles.Single
+  clock: Singles.Single                       // In 30ths of a second.
+  beat: Singles.Single
+  yaw: Singles.Single
+  pitch: Singles.Single
+  y: Singles.Single
+  z: Singles.Single
+  sway: Singles.Single
+  lamp_y: Singles.Single
+  wait: Singles.Single
+  part: Singles.Single
+  open_part: Singles.Single                   // How far the beams are open.
+  flicker: Singles.Single
+  words_part: Singles.Single
+  near: Singles.Single
+  arrows: Singles.Single
+  arrows_speed: Singles.Single
+  lights: [Lobbies.Light; 4]
+  light_count: u32 in 0..=4 = 0
+  goes_back: bool = false                     // In the end: back to the title, or on with the level.
+}
+
+positional fn ink_at(rom: [u8], address: u32) -> u32 {
+  let at = Cartridges.menu_table_at(address)
+  return Cartridges.byte_at(rom, at)
+      | (Cartridges.byte_at(rom, wrap(at + 1)) << 8)
+      | (Cartridges.byte_at(rom, wrap(at + 2)) << 16)
+      | (Cartridges.byte_at(rom, wrap(at + 3)) << 24)
+}
+positional fn gray(a: Singles.Single) -> Frames.Point { return Frames.Point(x = a, y = a, z = a) }
+positional fn level_name(to: &Lobbies.Line, n: u32) {
+  Lobbies.add_text(&to, "level")
+  Lobbies.add_number(&to, n)
+}
+
+/// Begins here with [level], where that one is open. [open] has a bit for each level that is.
+export positional fn begin(
+  l: &Lobbies.Lobby,
+  b: &Bridge,
+  rom: [u8],
+  w: &Rosters.Works,
+  level: u32 in 0..32,
+  open: u32,
+) {
+  b.open = open
+  b.level = if (open >> level) & 1 != 0 then level else 0
+  b.shown = b.level
+  b.former = b.level
+  b.is_asked = false
+  b.glows = false
+  b.writes = false
+  b.glow_goes = false
+  b.glow_way = 0
+  b.arrows = zero
+  b.arrows_speed = zero
+  b.glow_part = one
+  b.speech_time = n2
+  l.speaker.is_there = false
+  b.has_spoken = false
+  Lobbies.ask(&l, .group, group, 0, 0, 0)
+  Lobbies.ask(&l, .volume, 0x74, 0, 0xFD, 0)
+  Lobbies.ask(&l, .volume, 0x7F, 0, 0xFE, 0)
+  Lobbies.ask(&l, .song, group, song, 0, 0)
+  Lobbies.sound(&l, 0x2A, 0x3C)
+  b.clock = zero
+  b.beat = zero
+  Lobbies.set_view(&l, 512, 340)
+  l.board.has_solid_marks = true
+  let ahead = Frames.Point(x = zero, y = one, z = zero)
+  let nowhere = gray(zero)
+  b.lights[0] = Lobbies.Light(kind = 1, at = nowhere, ahead = ahead, ink = gray(n0_3), far = zero, strong = one)
+  b.lights[1] = Lobbies.Light(kind = 0, at = nowhere, ahead = ahead, ink = gray(n0_1), far = zero, strong = one)
+  b.lights[2] = Lobbies.Light(
+    kind = 2,
+    at = Frames.Point(x = zero, y = less8, z = zero),
+    ahead = ahead,
+    ink = Frames.Point(x = one, y = one, z = n1_8),
+    far = n55,
+    strong = one,
+  )
+  b.lights[3] = Lobbies.Light(kind = 2, at = nowhere, ahead = ahead, ink = gray(n0_8), far = n250, strong = one)
+  b.light_count = 4
+  let d = &l.board
+  Sheets.load(&d, rom, words, usual, 10, 0x80)
+  Sheets.load(&d, rom, plain, usual, 2, 0x80)
+  Sheets.load(&d, rom, glowing, usual, 1, 0x200)
+  Sheets.lay_as(&d, .centred, 0x200, 0)
+  Sheets.add_hand(&d, words, 10)
+  Sheets.add_hand(&d, plain, 10)
+  Sheets.add_hand(&d, glowing, 0x14)
+  b.ink = ink_at(rom, text_ink_at)
+  b.open_ink = ink_at(rom, open_ink_at)
+  b.locked_ink = ink_at(rom, locked_ink_at)
+  let title_ink = ink_at(rom, title_ink_at)
+  for i in 0..4u32 { Sheets.tint(&d, words, i, if i < 2 then b.ink else title_ink) }
+  write_terms(&l, b, rom, 0)
+  Sheets.begin_change(&l.board, &b.title, words, Lobbies.words(l, b.level), 16, 0, -0x100, 0x75)
+  Sheets.begin_change(&l.board, &b.asked, words, Lobbies.words(l, 0x39), 16, 2, -0x100, -0xA3)
+  Sheets.tint(&l.board, plain, 0, b.ink)
+  Sheets.write(&l.board, plain, Lobbies.words(l, 0x36), 0, -0x100, 0x97)
+  Sheets.tint(&l.board, glowing, 0, b.open_ink)
+  Sheets.begin_glow(&l.board, &b.glow, glowing, 0x3C, 0, -0x94, -0x5F, 0x96, n1_35)
+  let name = stack(Lobbies.Line())
+  level_name(&name, b.level)
+  Lobbies.open(&l, rom, &w, &b.picture, Lobbies.line_of(name), 64, 20, true)
+  b.other = Sheets.add(&l.board)
+  let pane = b.picture.pane
+  let other = b.other
+  if pane < panes_most and other < panes_most {
+    l.board.panes[pane].look = l.board.panes[pane].look | Sheets.Look(0x09000003)
+    l.board.panes[other] = l.board.panes[pane]
+  }
+  make_ships(&l, &b, rom, &w)
+  make_arrows(&l, b)
+  Sheets.insert(&l.board, usual, pane, 10)
+  Sheets.insert(&l.board, usual, other, 10)
+  Sheets.show(&l.board, usual, pane, true)
+  Sheets.show(&l.board, usual, other, true)
+  show_ships(&l, &b, rom, b.level)
+  b.turns = .nothing
+  b.step = .starts
+}
+// What one has to do here, and what can be flown with.
+positional fn write_terms(l: &Lobbies.Lobby, b: Bridge, rom: [u8], level: u32) {
+  let count = count_of(Saves.crafts_shown(rom, l.keeper, level) & 0xFF)
+  let marks = l.keeper.player.marks
+  let t = stack(Lobbies.Line())
+  Lobbies.add_text(&t, Lobbies.words(l, 0x5C))
+  if (marks & 0x200) != 0 { Lobbies.add_text(&t, Lobbies.words(l, 0x5F)) }
+  Lobbies.add_text(&t, Lobbies.words(l, 0x61))
+  Lobbies.add_text(&t, "\n")
+  Lobbies.add_text(&t, Lobbies.words(l, 0x5E))
+  if (marks & 0x10000) != 0 { Lobbies.add_text(&t, Lobbies.words(l, 0x5F)) }
+  Lobbies.add_text(&t, Lobbies.words(l, 0x60))
+  Sheets.write(&l.board, plain, Lobbies.line_of(t), 1, -0x100, if count == 1 then -3 else -0x30)
+  Sheets.tint(&l.board, plain, 1, b.ink)
+}
+positional fn count_of(crafts: u32) -> u32 in 0..=9 {
+  var n: u32 in 0..=9 = 0
+  for i in 0..9 { if (crafts >> i) & 1 != 0 { n = min(n + 1, 9) } }
+  return n
+}
+// Drawings of all crafts.
+positional fn make_ships(l: &Lobbies.Lobby, b: &Bridge, rom: [u8], w: &Rosters.Works) {
+  for i in 0..ships_most {
+    let s = &b.ships[i]
+    s.wide = Cartridges.single_at(rom, wrap(Cartridges.menu_table_at(wide_at) + i * 4))
+    s.high = Cartridges.single_at(rom, wrap(Cartridges.menu_table_at(high_at) + i * 4))
+    s.pane = Sheets.add(&l.board)
+    let tile = Lobbies.make_drawing(&l, rom, &w, ship_names[i])
+    if s.pane < panes_most {
+      l.board.panes[s.pane] = Sheets.Pane(
+        across = 1,
+        down = 1,
+        look = Sheets.Look(3),
+        x = zero,
+        y = zero,
+        wide = s.wide,
+        high = s.high,
+        ink = 0xFF000000,
+        tiles = tile,
+      )
+    }
+    Sheets.insert(&l.board, usual, s.pane, 10)
+  }
+}
+positional fn show_ships(l: &Lobbies.Lobby, b: &Bridge, rom: [u8], level: u32) {
+  let open = Saves.crafts_of(rom, l.keeper, level) & 0xFF
+  let shown = Saves.crafts_shown(rom, l.keeper, level) & 0xFF
+  let count = count_of(shown)
+  var n: u32 = 0
+  for i in 0..ships_most {
+    let s = &b.ships[i]
+    let is_shown = (shown >> i) & 1 != 0
+    let pane = s.pane
+    if pane >= panes_most { continue }
+    if is_shown and count > 0 {
+      let at = wrap(Cartridges.menu_table_at(places_at) + (count - 1) * 32 + n * 4)
+      let x = Singles.whole(Cartridges.signed_half_at(rom, at)).over(n1_5).minus(n32).times(n512).over(n512)
+      let y = Singles.whole(Cartridges.signed_half_at(rom, wrap(at + 2))).over(n1_1).minus(n75).times(n340).over(n340)
+      l.board.panes[pane].x = x
+      l.board.panes[pane].y = y
+      s.x = wrap(i16(x.cut()))
+      s.y = wrap(i16(y.cut()))
+      wrap(n += 1)
+    }
+    l.board.panes[pane].ink = if (open >> i) & 1 != 0 then b.open_ink else b.locked_ink
+    Sheets.show(&l.board, usual, pane, is_shown)
+  }
+}
+positional fn make_arrows(l: &Lobbies.Lobby, b: Bridge) {
+  let d = &l.board
+  Sheets.write(&d, words, "XX", 6, -0x100, 0x72)
+  Sheets.write(&d, words, "XX", 9, -0x100, 0x72)
+  for i in 0..2u32 { let _ = Sheets.centre(&d, words, 6 + i * 3, one) }
+  for i in 0..2u32 {
+    let pane = Sheets.pane_of(d, words, 6 + i * 3)
+    Sheets.reorder(&d, usual, pane, 0x19)
+  }
+  Sheets.write(&d, words, "{", 4, -0x100, 0x76)
+  Sheets.write(&d, words, "{", 7, -0x100, 0x76)
+  Sheets.write(&d, words, "}", 5, -0x100, 0x76)
+  Sheets.write(&d, words, "}", 8, -0x100, 0x76)
+  for i in 4..10u32 {
+    Sheets.fade(&d, words, i, 0)
+    Sheets.tint(&d, words, i, b.ink)
+    let _ = Sheets.centre(&d, words, i, one)
+  }
+}
+
+// What is told of the level.
+
+positional fn tell(l: &Lobbies.Lobby, b: &Bridge) {
+  let said = stack([u16; 2])
+  said[0] = u16(b.level + 0x279)
+  said[1] = 0xFFFF
+  Lobbies.begin_speech(&l, said[..], n0_7, 0x6E)
+  b.has_spoken = true
+  b.speech_time = less10
+}
+positional fn update_story(l: &Lobbies.Lobby, b: &Bridge) {
+  match Sheets.update_glow(&l.board, &b.glow, l.time) {
+    begins {
+      if not l.speaker.is_there { tell(&l, &b) }
+      Lobbies.sound(&l, 0x42, 0x32)
+      b.writes = true
+    }
+    ends { end_writing(&l, &b) }
+    begins_to_go {
+      if l.speaker.is_there { Lobbies.stop_speech(&l) }
+      end_writing(&l, &b)
+      Lobbies.sound(&l, 0x41, 0x55)
+    }
+    goes { Lobbies.sound(&l, 0x41, 0x55) }
+    none, is_gone { }
+  }
+  if b.turns == .nothing {
+    b.speech_time = b.speech_time.minus(l.time)
+    if b.speech_time.above(less5)
+        and b.speech_time.less(zero)
+        and not b.has_spoken
+        and not l.speaker.is_there
+        and b.step != .leaves {
+      tell(&l, &b)
+    }
+  }
+}
+positional fn end_writing(l: &Lobbies.Lobby, b: &Bridge) {
+  if b.writes { Lobbies.ask(&l, .end_effect, 0x42, 0, 0, 0) }
+  b.writes = false
+}
+// The story goes, and the picture is to come back.
+positional fn end_story(l: &Lobbies.Lobby, b: &Bridge) {
+  Sheets.end_glow(&b.glow)
+  end_writing(&l, &b)
+  b.glow_goes = true
+}
+positional fn hum(l: &Lobbies.Lobby, pitch: u32) {
+  Lobbies.sound(&l, 0x2B, 0x51)
+  Lobbies.ask(&l, .bend, Lobbies.last_effect, pitch, 0, 0)
+}
+positional fn fade_music(l: &Lobbies.Lobby) {
+  Lobbies.song_to(&l, 0, 400, true)
+  Lobbies.ask(&l, .volume, 0, 400, 0xFE, 0)
+  if l.speaker.is_there { Lobbies.stop_speech(&l) }
+  Lobbies.begin_dark(&l, usual, n24)
+}
+
+// The beams close over the former picture, and open with the next one.
+positional fn turn(l: &Lobbies.Lobby, b: &Bridge, rom: [u8], w: &Rosters.Works) {
+  match b.turns {
+    nothing {
+      if b.shown != b.level {
+        hum(&l, 0)
+        b.part = zero
+        b.turns = .closes
+      }
+    }
+    closes {
+      b.part = b.part.plus(l.time.times(n1_2717))
+      if b.part.above(one) { b.part = one }
+      b.open_part = one.minus(Lobbies.ease(b.part))
+      if b.part.less(one) { return }
+      if b.is_chosen {
+        if not l.is_dark { fade_music(&l) }
+        b.step = .leaves
+        b.goes_back = false
+      } else {
+        b.turns = .waits
+        b.shown = b.level
+        if not b.keeps_picture {
+          let name = stack(Lobbies.Line())
+          level_name(&name, b.level)
+          let _ = Lobbies.send_for(&l, rom, &w, &b.picture, Lobbies.line_of(name))
+          show_ships(&l, &b, rom, b.level)
+        }
+      }
+    }
+    waits {
+      if Lobbies.has_come(&l) != 0 or b.keeps_picture {
+        hum(&l, 0x3000)
+        b.part = zero
+        b.keeps_picture = false
+        b.turns = .opens
+      }
+    }
+    opens {
+      b.part = b.part.plus(l.time.times(n1_2717))
+      if b.part.above(one) { b.part = one }
+      let eased = Lobbies.ease(b.part)
+      b.open_part = eased
+      if b.is_opening {
+        let rest = one.minus(eased)
+        b.lamp_y = eased.times(less300)
+        b.words_part = eased
+        b.pitch = rest.times(less8).plus(eased.times(less1_6))
+        b.y = rest.times(less6_1).plus(eased.times(less3_6))
+        b.z = rest.times(less43).plus(eased.times(less36_5))
+      }
+      if b.part.same(one) {
+        if b.is_opening {
+          b.light_count = 3
+          b.is_opening = false
+        }
+        b.part = zero
+        b.step = if b.is_asked then .asks else .chooses
+        b.has_spoken = false
+        b.turns = .nothing
+      }
+    }
+  }
+}
+positional fn can_act(b: Bridge) -> bool {
+  return (b.step == .chooses or b.step == .asks) and b.turns == .nothing and b.glow_way == 0
+}
+positional fn choose(l: &Lobbies.Lobby, b: &Bridge, rom: [u8]) {
+  let is_back = Lobbies.is_new(l, Lobbies.any_left)
+  if is_back or Lobbies.is_new(l, Lobbies.any_right) {
+    b.former = b.level
+    if is_back {
+      if b.level > 0 { b.level = b.level - 1 }
+    } else if b.level < 31 and (b.open >> (b.level + 1)) & 1 != 0 {
+      b.level = b.level + 1
+    }
+    if b.former == b.level { return }
+    Lobbies.sound(&l, 0x16, 0x64)
+    Sheets.change(&l.board, &b.title, Lobbies.words(l, b.level))
+    if l.speaker.is_there { Lobbies.stop_speech(&l) }
+    b.speech_time = one
+    if b.glows {
+      end_story(&l, &b)
+      b.glows = false
+      b.glow_comes = true
+    }
+    return
+  }
+  if Lobbies.is_new(l, Lobbies.goes) and not Sheets.is_changing(b.asked) and b.turns == .nothing {
+    if b.glows {
+      end_story(&l, &b)
+      b.glows = false
+    }
+    Lobbies.sound(&l, 0x17, 0x5F)
+    Sheets.change(&l.board, &b.asked, Lobbies.words(l, 0x3A))
+    write_terms(&l, b, rom, b.level)
+    show_ships(&l, &b, rom, b.level)
+    b.step = .asks
+    b.is_asked = true
+    b.arrows_speed = less1
+  }
+}
+positional fn step(l: &Lobbies.Lobby, b: &Bridge, rom: [u8], w: &Rosters.Works) {
+  b.yaw = b.yaw.plus(l.time.times(n5))
+  if b.yaw.at_least(n360) { b.yaw = b.yaw.minus(n360) }
+  turn(&l, &b, rom, &w)
+  if can_act(b) and (Lobbies.is_new(l, Lobbies.Keys(0xF)) or b.glow_comes) {
+    b.glow_comes = false
+    if not b.glows {
+      if Sheets.is_still(b.glow) {
+        b.glows = true
+        Sheets.lay_as(&l.board, Sheets.Laid(5), 0, 0x128)
+        Sheets.start_glow(&l.board, &b.glow, Lobbies.words(l, b.level + 0x21), 8)
+        Sheets.lay_as(&l.board, .centred, 0x200, 0)
+        b.glow_way = -1
+      }
+    } else {
+      end_story(&l, &b)
+      b.has_spoken = true
+      b.speech_time = less10
+    }
+  }
+  if b.step == .starts {
+    b.wait = zero
+    b.sway = zero
+    b.lamp_y = zero
+    b.is_opening = true
+    b.is_chosen = false
+    b.open_part = zero
+    b.words_part = zero
+    b.step = .comes
+    b.keeps_picture = false
+    b.glow_comes = false
+    b.flicker = n5
+    b.pitch = less8
+    b.y = less6_1
+    b.z = less43
+    b.near = n0_8
+  }
+  match b.step {
+    starts, leaves { }
+    comes {
+      b.wait = b.wait.plus(l.time)
+      if b.wait.at_least(n0_5) {
+        b.wait = zero
+        b.step = .chooses
+        b.part = zero
+        b.turns = .opens
+        hum(&l, 0x3000)
+        b.arrows_speed = one
+      }
+    }
+    chooses {
+      b.wait = b.wait.plus(l.time)
+      b.sway = b.wait.over(n5)
+      if b.sway.at_least(n0_3) { b.sway = n0_3 }
+      choose(&l, &b, rom)
+    }
+    asks {
+      if Lobbies.is_new(l, Lobbies.goes) and not Sheets.is_changing(b.asked) and not b.is_chosen {
+        if b.glows {
+          end_story(&l, &b)
+          b.glows = false
+        }
+        Lobbies.sound(&l, 0x17, 0x5F)
+        Lobbies.song_to(&l, 0, 1000, true)
+        Lobbies.ask(&l, .volume, 0, 1000, 0xFE, 0)
+        b.is_chosen = true
+        b.keeps_picture = true
+        b.shown = 0xFF
+        b.step = .leaves
+      }
+    }
+  }
+  let view = stack(Frames.Frame())
+  Frames.set_scale(&view, one, one, one)
+  Frames.turn_by(&view, .x, b.pitch)
+  let far = b.z.plus(Waves.sine(b.clock.over(n10)).times(b.sway).times(n0_1)).plus(n0_2)
+  move_by(&view, Frames.Point(x = zero, y = b.y, z = far))
+  Frames.turn_by(&view, .y, b.yaw)
+  Frames.inverse(view, &l.view.camera)
+}
+positional fn move_by(m: &Frames.Frame, by: Frames.Point) {
+  m.m[9] = m.m[9].plus(by.x)
+  m.m[10] = m.m[10].plus(by.y)
+  m.m[11] = m.m[11].plus(by.z)
+}
+// The picture steps back while the story is there.
+positional fn update_glow_part(l: Lobbies.Lobby, b: &Bridge) {
+  if b.glow_goes and Sheets.is_still(b.glow) {
+    b.glow_way = 1
+    b.glow_goes = false
+  }
+  if b.glow_way == -1 {
+    if b.glow_part.at_most(n0_3) {
+      b.glow_part = n0_3
+      b.glow_way = 0
+    } else {
+      b.glow_part = b.glow_part.minus(l.time)
+      if b.glow_part.at_most(zero) { b.glow_part = zero }
+    }
+  } else if b.glow_way == 1 {
+    if b.glow_part.at_least(one) {
+      b.glow_part = one
+      b.glow_way = 0
+      b.glows = false
+    } else {
+      b.glow_part = b.glow_part.plus(l.time)
+      if b.glow_part.at_least(one) { b.glow_part = one }
+    }
+  }
+}
+positional fn thrown(l: &Lobbies.Lobby, bits: i32) -> Singles.Single {
+  return Singles.whole(i32(Lobbies.throw(&l)) & bits)
+}
+// The colors of the picture, and a little gray more or less.
+positional fn light_ink(c: Singles.Single, clear: u32, is_other: bool) -> u32 {
+  let a = Sheets.byte_of(c.times(n24).plus(n200))
+  let b = Sheets.byte_of(c.times(n25).plus(n230))
+  return (if is_other then b | (a << 8) | (a << 16) else a | (a << 8) | (b << 16)) | (clear << 24)
+}
+positional fn update_picture(l: &Lobbies.Lobby, b: &Bridge, rom: [u8]) {
+  let time = l.time
+  var clear: u32 = 0x8C
+  if b.step == .chooses or b.step == .asks {
+    b.flicker = b.flicker.minus(time)
+    if b.flicker.less(zero) {
+      if b.flicker.plus(time).at_least(zero) { Lobbies.sound(&l, 0x2C, 0x50) }
+      clear = (u32(Lobbies.throw(&l)) % 63) + 0x50
+      if b.flicker.less(less0_4) { b.flicker = thrown(&l, 7).plus(n2) }
+    }
+  }
+  var pulse = Waves.sine(b.beat.over(n8)).times(n0_3).plus(n0_6)
+  if (b.turns == .closes or b.turns == .opens) and b.step != .leaves { pulse = pulse.times(b.open_part) }
+  b.lights[2].ink = Frames.Point(x = pulse.times(n0_25), y = pulse.times(n0_4), z = pulse)
+  b.lights[3].at.y = b.lamp_y
+  if b.turns != .waits and b.step != .leaves { b.beat = b.beat.plus(time.times(n30)) }
+  var c = Waves.sine(b.clock.over(n3))
+  let base = Lobbies.ease(b.open_part).times(n0_85).plus(n0_15).times(n0_9)
+  let first_ink = light_ink(c, 0, false)
+  var wide = Waves.sine(b.clock.over(n13)).times(n0_03).plus(base)
+  var high = Waves.sine(b.clock.over(n19)).times(n0_03).plus(base)
+  let pane = b.picture.pane
+  let other = b.other
+  if pane >= panes_most or other >= panes_most { return }
+  l.board.panes[pane].wide = wide
+  l.board.panes[pane].x = wide.times(less160)
+  l.board.panes[pane].high = high
+  l.board.panes[pane].y = high.times(less105).minus(n45)
+  if b.flicker.less(zero) {
+    wide = wide.plus(thrown(&l, 15).over(n100))
+    high = high.plus(thrown(&l, 15).over(n100))
+    c = thrown(&l, 15).over(n15)
+  }
+  let other_ink = light_ink(c, 0, true)
+  l.board.panes[other].x = wide.times(less160).plus(thrown(&l, 3))
+  l.board.panes[other].y = high.times(less105).minus(n45).plus(thrown(&l, 1))
+  l.board.panes[other].wide = wide
+  l.board.panes[other].high = high
+  if b.is_asked {
+    if b.near.above(n0_09) {
+      b.near = b.near.minus(time)
+      if b.near.less(n0_09) { b.near = n0_09 }
+    }
+  } else if b.near.less(n0_8) {
+    b.near = b.near.plus(time)
+    if b.near.above(n0_8) { b.near = n0_8 }
+  }
+  let glow = Lobbies.ease(b.glow_part)
+  l.board.panes[pane].ink = first_ink | (Sheets.byte_of(n210.times(b.open_part).times(glow).times(b.near)) << 24)
+  l.board.panes[other].ink = other_ink
+      | (Sheets.byte_of(Singles.whole(i32(clear)).times(b.open_part).times(glow).times(b.near)) << 24)
+  c = zero
+  if b.is_asked {
+    c = b.open_part.times(n245).times(b.glow_part)
+    if b.flicker.less(zero) { c = b.open_part.times(Singles.whole(i32(Lobbies.throw(&l)) % 63 + 0x50)) }
+  }
+  let crafts = Saves.crafts_shown(rom, l.keeper, b.level) & 0xFF
+  for i in 0..ships_most {
+    let s = &b.ships[i]
+    if (crafts >> i) & 1 == 0 or s.pane >= panes_most { continue }
+    let p = &l.board.panes[s.pane]
+    p.ink = (p.ink & 0xFFFFFF) | (Sheets.byte_of(c) << 24)
+    p.wide = wide.times(s.wide)
+    p.high = high.times(s.high)
+    p.x = Singles.whole(i32(s.x)).minus(p.wide.times(n64).minus(n64).times(n0_5))
+    p.y = Singles.whole(i32(s.y)).minus(p.high.times(n64).minus(n64).times(n0_5))
+    Sheets.show(&l.board, usual, s.pane, not c.same(zero))
+  }
+  var v = held(one.minus(b.near.minus(n0_09).times(n1_4084506)))
+  if b.step == .leaves { v = v.times(b.open_part) }
+  v = v.times(held(b.glow_part.minus(n0_3).times(n1_4285715)))
+  Sheets.fade(&l.board, plain, 1, Sheets.byte_of(v.times(n255)))
+}
+positional fn held(a: Singles.Single) -> Singles.Single {
+  return if a.less(zero) then zero else if a.above(one) then one else a
+}
+// Puts two arrows and the medal of the level beside its name.
+positional fn place_arrows(l: &Lobbies.Lobby, b: Bridge, text: u32, first: u32, level: u32) {
+  let d = &l.board
+  if text >= panes_most { return }
+  let p = d.panes[text]
+  let left = wrap(i16(i32(Sheets.place_at(d, p.places).x) - 0x22))
+  let right = wrap(i16(i32(Sheets.place_at(d, wrap(p.places + p.across - 1)).x) + 0x1C))
+  for i in 0..2u32 {
+    let pane = Sheets.pane_of(d, words, wrap(first + i))
+    if pane < panes_most { move_tile(&d, d.panes[pane].places, if i == 0 then wrap(left + 2) else wrap(right - 2)) }
+  }
+  let mark = Sheets.pane_of(d, words, wrap(first + 2))
+  if mark >= panes_most { return }
+  let medal = if level < Saves.levels_most then u32(l.keeper.career.medals[level]) else 0
+  let tile = if medal != 0 then Sheets.picture_of(d, medal % 6) else Sheets.no_tile
+  for i in 0..2u32 {
+    Sheets.set_tile(&d, wrap(d.panes[mark].tiles + i), tile)
+    move_tile(&d, wrap(d.panes[mark].places + i), if i == 0 then wrap(left - 2) else wrap(right - 7))
+  }
+  let clear = p.ink >> 24
+  let a = Sheets.byte_of(if clear < 255 then Singles.whole(i32(clear)).times(b.arrows) else b.arrows.times(n254))
+  Sheets.fade(&d, words, wrap(first + 2), a)
+  Sheets.show(&d, usual, mark, Sheets.tile_at(d, d.panes[mark].tiles) != Sheets.no_tile)
+  let beat = Sheets.byte_of(Singles.whole(i32(a)).times(Waves.sine(b.clock.over(n9)).times(n0_5).plus(n0_5)))
+  Sheets.fade(&d, words, first, if b.level != 0 then beat else 0)
+  Sheets.fade(&d, words, wrap(first + 1), if b.level < 31 and (b.open >> (b.level + 1)) & 1 != 0 then beat else 0)
+}
+positional fn move_tile(d: &Sheets.Board, at: u32, x: i16) {
+  Sheets.set_place(&d, at, Sheets.Place(x = x, y = Sheets.place_at(d, at).y))
+}
+
+const spot_angles: [Singles.Single; 3] = [less67, n9_37, n82_82]
+const spot_x: [Singles.Single; 3] = [less11_31, less1_47, n12_27]
+const spot_z: [Singles.Single; 3] = [n4_71, less12_15, n1_59]
+positional fn put_beam(l: &Lobbies.Lobby, n: u32, frame: Frames.Frame, clear: u32 in 0..256) {
+  Lobbies.put(&l.view, .beam, n, 0, frame)
+  let at = l.view.thing_count
+  if at > 0 { l.view.things[at - 1].clear = clear }
+}
+// The light between the table and the picture, and that of three lamps.
+positional fn put_beams(l: &Lobbies.Lobby, b: Bridge) {
+  let up = Frames.Point(x = zero, y = n5_8, z = zero)
+  let frame = stack(Frames.Frame())
+  let wave = Waves.sine(b.beat.over(n8))
+  Frames.set_scale(&frame, Lobbies.ease(b.open_part).times(n11).plus(one), n4, n8)
+  Frames.turn_by(&frame, .y, b.yaw)
+  move_by(&frame, up)
+  put_beam(&l, 0, frame, Sheets.byte_of(wave.times(n100).plus(n155)))
+  for i in 1..4u32 {
+    let high = one.minus(b.open_part).times(n4).plus(n2_5).plus(thrown(&l, 31).over(n64))
+    Frames.set_scale(&frame, n0_2, high, n8)
+    let lean = Singles.whole((i32(Lobbies.throw(&l)) & 127) - 64)
+    Frames.turn_by(&frame, .z, b.open_part.times(n0_9).plus(n0_1).times(lean).over(n1_3))
+    Frames.turn_by(&frame, .y, b.yaw)
+    move_by(&frame, up)
+    put_beam(&l, i, frame, 200)
+  }
+  for i in 0..3u32 {
+    let size = b.open_part.times(n8).plus(n0_1)
+    Frames.set_scale(&frame, size, size, size)
+    Frames.turn_by(&frame, .y, spot_angles[i])
+    let at = Frames.Point(x = spot_x[i], y = n3_39, z = spot_z[i])
+    let axis = Frames.cross(
+      Frames.Point(x = at.x.negated(), y = at.y.negated(), z = at.z.negated()),
+      Frames.Point(x = zero, y = one, z = zero),
+    )
+    let quat = stack(Frames.Quat())
+    Frames.quat_around(axis, n40, &quat)
+    Frames.turn_by_quat(&frame, quat)
+    move_by(&frame, at)
+    put_beam(&l, 4 + i, frame, Sheets.byte_of(wave.times(n40).plus(n95)))
+  }
+}
+positional fn check_back(l: &Lobbies.Lobby, b: &Bridge) {
+  if not can_act(b) or not Lobbies.is_new(l, .back) or Sheets.is_changing(b.asked) { return }
+  if b.glows {
+    end_story(&l, &b)
+    b.glows = false
+  }
+  if b.is_asked {
+    Sheets.change(&l.board, &b.asked, Lobbies.words(l, 0x39))
+    Lobbies.sound(&l, 0x18, 0x5F)
+    b.step = .chooses
+    b.is_asked = false
+    b.arrows_speed = one
+    return
+  }
+  if not l.is_dark {
+    fade_music(&l)
+    b.step = .leaves
+    b.turns = .nothing
+    b.goes_back = true
+  }
+}
+const parts: [u32; 4] = [3, 1, 2, 0]
+/// Goes through a tick here. False once a level is chosen, or none, which `goes_back` tells.
+export positional fn update(l: &Lobbies.Lobby, b: &Bridge, rom: [u8], w: &Rosters.Works) -> bool {
+  b.clock = b.clock.plus(l.time.times(n30))
+  update_story(&l, &b)
+  step(&l, &b, rom, &w)
+  update_glow_part(l, &b)
+  if l.speaker.is_there and Lobbies.update_speech(&l) { l.speaker.is_there = false }
+  Sheets.update_change(&l.board, &b.title, b.words_part, l.time)
+  Sheets.update_change(&l.board, &b.asked, b.words_part, l.time)
+  b.arrows = held(b.arrows.plus(b.arrows_speed.times(l.time)))
+  let text = Sheets.pane_of(l.board, words, b.title.front)
+  let other = Sheets.pane_of(l.board, words, 1 - b.title.front)
+  place_arrows(&l, b, text, 4, b.level)
+  place_arrows(&l, b, other, 7, b.former)
+  Sheets.fade(&l.board, plain, 0, Sheets.byte_of(b.words_part.times(n255)))
+  update_picture(&l, &b, rom)
+  l.view.thing_count = 0
+  put_beams(&l, b)
+  let still = stack(Frames.Frame())
+  Frames.set_scale(&still, one, one, one)
+  for i in 0..4u32 { Lobbies.put(&l.view, .model, room, parts[i], still) }
+  l.view.light_count = b.light_count
+  for i in 0..b.light_count { l.view.lights[i] = b.lights[i] }
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(usual))
+  check_back(&l, &b)
+  if Lobbies.update_dark(&l) {
+    Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+    Lobbies.end_dark(&l)
+    return false
+  }
+  return true
+}

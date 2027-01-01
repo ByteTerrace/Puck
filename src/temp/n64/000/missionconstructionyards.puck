@@ -1,0 +1,105 @@
+/// The yards of the Empire, which are to be shot to pieces.
+module MissionConstructionYards
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n1_600000023841858: Singles.Single = Singles.of("1.600000023841858")
+const n15: Singles.Single = Singles.of("15")
+const zero = Singles.zero
+const one = Singles.one
+
+/// What happens once, when its time has come.
+export enum Cue: u8 { depot1_destroyed = 0 depot2_destroyed = 1 walkers_destroyed = 2 music_reset = 3 }
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  Scripts.set_reach(&b, n15)
+  Scripts.when(&b, u8(Cue.depot1_destroyed), 0, 0, 0x14, 1)
+  Scripts.when(&b, u8(Cue.depot2_destroyed), 0, 0, 0x15, 1)
+  Scripts.when(&b, u8(Cue.walkers_destroyed), 0, 0, 0xD, 1)
+  Scripts.when(&b, u8(Cue.music_reset), 0x7F, 1, 0, 0)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.counter(b, 0x22) == 1 {
+    Scripts.fail(&b)
+    Scripts.say(&b, 0x65)
+    return
+  }
+  if Scripts.counter(b, 0x23) == 1 {
+    Scripts.fail(&b)
+    Scripts.say(&b, 0x65)
+    return
+  }
+  if Scripts.counter(b, 0x24) == 1 {
+    Scripts.fail(&b)
+    Scripts.say(&b, 0x65)
+    return
+  }
+  if Scripts.counter(b, 0x25) == 1 {
+    Scripts.fail(&b)
+    Scripts.say(&b, 0x65)
+    return
+  }
+  if Scripts.counter(b, 0x26) == 1 {
+    Scripts.fail(&b)
+    Scripts.say(&b, 0x65)
+    return
+  }
+  if Scripts.counter(b, 0x27) == 1 {
+    Scripts.fail(&b)
+    Scripts.say(&b, 0x65)
+    return
+  }
+  if Scripts.counter(b, 0x62) == 6 and Scripts.mark_of(b, 0x62) == 0 {
+    Scripts.mark(&b, 0x62, 1)
+    Scripts.count(&b, 0x63, 1)
+    Scripts.say_after(&b, 0x64, zero)
+    Scripts.reward(&b, 1)
+  }
+  if Scripts.counter(b, 0x32) == 4 and Scripts.mark_of(b, 0x63) == 0 {
+    Scripts.mark(&b, 0x63, 1)
+    Scripts.count(&b, 0x63, 1)
+  }
+  if Scripts.mark_of(b, 0x28) == 1 {
+    Scripts.reward(&b, 2)
+  }
+  if Scripts.mark_of(b, 0x7D) == 1 and Scripts.mark_of(b, 0x7C) == 1 and Scripts.mark_of(b, 0x79) == 1 {
+    Scripts.reward(&b, 3)
+  }
+  if Scripts.counter(b, 0x63) == 2 and Scripts.mark_of(b, 0xB) == 0 {
+    Scripts.mark(&b, 0xB, 1)
+    Scripts.win(&b)
+  }
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    depot1_destroyed { depot1_destroyed(&b) }
+    depot2_destroyed { depot2_destroyed(&b) }
+    walkers_destroyed { walkers_destroyed(&b) }
+    music_reset { music_reset(&b) }
+  }
+}
+
+positional fn depot1_destroyed(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x63, one)
+  Scripts.say_after(&b, 0x101, n1_600000023841858)
+}
+
+positional fn depot2_destroyed(b: &Battles.Battle) {
+  Scripts.say(&b, 0x150)
+}
+
+positional fn walkers_destroyed(b: &Battles.Battle) {
+  Scripts.say(&b, 0x296)
+}
+
+positional fn music_reset(b: &Battles.Battle) {
+  Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+}

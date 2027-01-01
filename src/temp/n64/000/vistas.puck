@@ -208,8 +208,8 @@ positional fn compare_models(own: &State, r: &Reader, to: &Texts.Writer) {
     // It is looked for in each other picture, so this may come from the camera of the one before.
     let c = &own.crafts[found]
     let a = &own.roster.actors[found]
-    c.turn = if how & 0x800000 != 0 then .even else .odd
-    let is_now = (own.tick_at & 1 != 0) != (c.turn == .even)
+    c.eye.turn = if how & 0x800000 != 0 then Crafts.Turn.even else Crafts.Turn.odd
+    let is_now = (own.tick_at & 1 != 0) != (c.eye.turn == .even)
     let turns = stack(Crafts.Turns(even = 0, odd = 0))
     let model = min(a.model, Rosters.models_most - 1)
     let level = c.level
@@ -225,7 +225,7 @@ positional fn compare_models(own: &State, r: &Reader, to: &Texts.Writer) {
         from,
         a.on.at,
         a.radius,
-        if c.turn == .even then 0 else 1,
+        if c.eye.turn == .even then 0 else 1,
         &turns,
       )
       is_right = is_seen and c.level == how & 255 and a.radius.bits == radius.bits
@@ -266,6 +266,7 @@ tick {
     let _ = Levels.load(
       rom,
       min(level, Levels.levels_most - 1),
+      .large,
       &works.desk,
       &works.room,
       &things,
@@ -273,11 +274,12 @@ tick {
       &night,
       &light,
       &sea,
+      false,
     )
     let of = min(level, Levels.levels_most - 1)
     Levels.read_album(rom, of, &works.desk, &works.room, Levels.pages_of(rom, of, &works.desk, &works.room), &album)
     failed = Rosters.stock(rom, min(level, Levels.levels_most - 1), things[..], light, &works, &library)
-    Rosters.read_distances(rom, &library)
+    Rosters.read_distances(rom, &library, false)
     Rosters.read_actors(things[..], level, library, &roster)
     for i in 0..roster.count {
       Crafts.begin(&crafts[i], library.models[min(roster.actors[i].model, Rosters.models_most - 1)])

@@ -1,0 +1,595 @@
+/// What a recording of the original says, tick by tick, held against what the port does: who is there, where everybody
+/// is, and what is heard. Levels that are flown again and films that are shown again both need it.
+module Recordings
+import Actors
+import Battles
+import Crafts
+import Frames
+import Shields
+import Singles
+import SongPlaces
+import Sprays
+import Stages
+import Texts
+
+const nothing = Actors.nothing
+const most = Actors.actors_most
+
+const heard_most: u32 = 512
+export struct Heard { kind: u32 words: [u32; 18] }
+
+/// How much of a recording has been compared, and what it says of the sounds of this tick.
+export struct Tally {
+  tick_count: u32 = 0
+  words_met: u32 = 0
+  words_wrong: u32 = 0
+  told: u32 = 0
+  heard: [Heard; heard_most]                  // What the original has asked its sound for in this tick.
+  heard_count: u32 in 0..=heard_most = 0
+  heard_at: u32 in 0..=heard_most = 0
+  buffers: [u32; Stages.places_most]          // Where the original keeps the sound that goes on in one of the port's places.
+  all_songs: bool = false                     // The recording also says what is asked of the songs and the radio.
+  all_heard: bool = false                     // The recording tells of moves and of pitches too.
+}
+
+export struct Reader { from: [u8] at: u32 }
+export positional fn next(r: &Reader) -> u32 {
+  let word = r.from[r.at..][0..4] else { return 0 }
+  r.at += 4
+  return load(u32, word)
+}
+export positional fn number(r: &Reader) -> Singles.Single { return Singles.Single(bits = next(&r)) }
+
+export positional fn write_word(to: &Texts.Writer, n: u32) {
+  to.write(Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+
+const tells_most: u32 = 60
+// Says that a word is another one. [what] is its name.
+export positional fn tell(own: &Tally, to: &Texts.Writer, phase: u32, id: u32, what: [u8], mine: u32, right: u32) {
+  own.words_wrong = sat(own.words_wrong + 1)
+  if own.told >= tells_most { return }
+  own.told += 1
+  to.write("tick ")
+  to.write_number(own.tick_count)
+  to.write(" phase ")
+  to.write_number(phase)
+  to.write(" of ")
+  to.write_number(id)
+  to.write(" ")
+  to.write(what)
+  to.write(": ")
+  write_word(&to, mine)
+  to.write(" but ")
+  write_word(&to, right)
+  to.write("\n")
+}
+export positional fn compare(own: &Tally, to: &Texts.Writer, phase: u32, id: u32, what: [u8], mine: u32, right: u32) {
+  own.words_met = sat(own.words_met + 1)
+  if mine != right { tell(&own, &to, phase, id, what, mine, right) }
+}
+
+const names: [[u8]; 12] = [
+  "x",
+  "y",
+  "z",
+  "ahead x",
+  "ahead y",
+  "ahead z",
+  "up x",
+  "up y",
+  "up z",
+  "way x",
+  "way y",
+  "way z",
+]
+
+// Everybody that is there, in the order of the list of all.
+export positional fn compare_things(own: &Tally, to: &Texts.Writer, b: &Battles.Battle, r: &Reader, phase: u32) {
+  let count = next(&r)
+  var node = Actors.behind(b.stage.pool, u16(Actors.List.all))
+  for _ in 0..count bound 256 {
+    let head = next(&r)
+    let kind = next(&r)
+    let marks = next(&r)
+    let health = next(&r)
+    let slot = Actors.slot_of(b.stage.pool, node) else {
+      tell(&own, &to, phase, head & 0xFFFF, "nobody, but the kind", 0, kind)
+      for _ in 0..12 { let _ = next(&r) }
+      continue
+    }
+    let a = &b.stage.pool.actors[slot]
+    let id = u32(a.id)
+    compare(&own, &to, phase, id, "head", id | (u32(a.first) << 16), head)
+    compare(&own, &to, phase, id, "kind", u32(u8(a.kind)), kind)
+    let mine = u32(u16(a.marks)) | (if a.has_pose then 0x10000 else 0)
+    compare(&own, &to, phase, id, "marks", mine, marks & 0x1FFFF)
+    compare(&own, &to, phase, id, "health", Battles.health_of(b, slot), health)
+    let has_pose = marks & 0x10000 != 0 and a.has_pose
+    let p = stack([Frames.Point; 4])
+    p[0] = a.on.at
+    p[1] = a.on.ahead
+    p[2] = a.on.up
+    p[3] = a.way
+    let is_bare = a.kind == .place or a.kind == .generator or (a.kind == .scenery and b.town.all[slot].is_simple)
+    for i in 0..4 {
+      let x = next(&r)
+      let y = next(&r)
+      let z = next(&r)
+      // Of a place for a song, and of the simplest things, the original only sets where they are.
+      if not has_pose or (i != 0 and is_bare) { continue }
+      compare(&own, &to, phase, id, names[i * 3], p[i].x.bits, x)
+      compare(&own, &to, phase, id, names[i * 3 + 1], p[i].y.bits, y)
+      compare(&own, &to, phase, id, names[i * 3 + 2], p[i].z.bits, z)
+    }
+    node = Actors.behind(b.stage.pool, node)
+  }
+  while node != nothing bound 256 else { } {
+    if let slot = Actors.slot_of(b.stage.pool, node) {
+      let a = &b.stage.pool.actors[slot]
+      tell(&own, &to, phase, u32(a.id), "one too many", u32(u8(a.kind)), 0)
+    }
+    node = Actors.behind(b.stage.pool, node)
+  }
+}
+
+// A word of the original's struct, by its place there.
+positional fn check(own: &Tally, to: &Texts.Writer, id: u32, name: [u8], x: u32, words: [u32], at: u32) {
+  compare(&own, &to, 8, id, name, x, words[at] else 0)
+}
+positional fn check_point(own: &Tally, to: &Texts.Writer, id: u32, name: [u8], p: Frames.Point, words: [u32], at: u32) {
+  check(&own, &to, id, name, p.x.bits, words, at)
+  check(&own, &to, id, name, p.y.bits, words, wrap(at + 1))
+  check(&own, &to, id, name, p.z.bits, words, wrap(at + 2))
+}
+/// Compares what blasts, smoke, rings, splashes, lamps and the like keep for themselves with the structs of the
+/// original.
+export positional fn compare_effects(own: &Tally, to: &Texts.Writer, s: &Stages.Stage, r: &Reader) {
+  let count = next(&r)
+  let words = stack([u32; 72])
+  for _ in 0..count bound 2048 {
+    let head = next(&r)
+    let long = min(next(&r), 72)
+    for i in 0..long { words[i] = next(&r) }
+    let id = head & 0xFFFF
+    let w = words[0..long]
+    let slot = Stages.slot_of(s, u16(id)) else { continue }
+    let kind = s.pool.actors[slot].kind
+    if u32(u8(kind)) != head >> 16 { continue }
+    match kind {
+      lamp {
+        let g = &s.night.glows[slot]
+        check_point(&own, &to, id, "lamp colour", g.lamp.colour, w, 0)
+        check_point(&own, &to, id, "lamp at", g.lamp.at, w, 4)
+        check(&own, &to, id, "lamp wide", g.lamp.wide.bits, w, 7)
+        if g.changes {
+          check(&own, &to, id, "lamp speed", g.speed.bits, w, 43)
+          check(&own, &to, id, "lamp now", g.now.bits, w, 44)
+        }
+      }
+      blast, flash, puff {
+        let k = &s.sparks[slot]
+        check_point(&own, &to, id, "spark at", k.at, w, 12)
+        check(&own, &to, id, "spark frame", k.frame.bits, w, 15)
+        check(&own, &to, id, "spark size", k.size.bits, w, 8)
+        compare(&own, &to, 8, id, "spark look", k.look, (w[4] else 0) & 0x1C00)
+        if kind != .blast {
+          check(&own, &to, id, "spark age", k.age.bits, w, 16)
+          check(&own, &to, id, "spark clear", k.clear.bits, w, 17)
+          check(&own, &to, id, "spark ink", k.ink, w, 11)
+        }
+        if kind == .flash { check(&own, &to, id, "spark growth", k.growth.bits, w, 19) }
+      }
+      chunk {
+        let k = &s.chunks[slot]
+        check_point(&own, &to, id, "chunk axis", k.axis, w, 13)
+        check(&own, &to, id, "chunk spin", k.spin.bits, w, 16)
+        check(&own, &to, id, "chunk age", k.age.bits, w, 17)
+        check(&own, &to, id, "chunk bounce", k.bounce.bits, w, 18)
+        check(&own, &to, id, "chunk gravity", k.gravity.bits, w, 19)
+        check(&own, &to, id, "chunk drag", k.drag.bits, w, 20)
+        check(&own, &to, id, "chunk life", k.life.bits, w, 21)
+        check(&own, &to, id, "chunk scale", k.scale.bits, w, 22)
+      }
+      ring {
+        let k = &s.rings[slot]
+        compare(&own, &to, 8, id, "ring ink", s.ring_inks[slot] & 0xFFFFFF, (w[13] else 0) & 0xFFFFFF)
+        compare(
+          &own,
+          &to,
+          8,
+          id,
+          "ring kind",
+          if k.comes_back then 0x8000 | u32(s.ring_kinds[slot]) else u32(s.ring_kinds[slot]),
+          w[14] else 0,
+        )
+        check(&own, &to, id, "ring size", k.size.bits, w, 15)
+        check(&own, &to, id, "ring growth", k.growth.bits, w, 16)
+        check(&own, &to, id, "ring left", k.left.bits, w, 17)
+        check(&own, &to, id, "ring rate", k.rate.bits, w, 18)
+        check(&own, &to, id, "ring spin", k.spin.bits, w, 20)
+      }
+      splash {
+        let k = &s.splashes[slot]
+        check_point(&own, &to, id, "splash size", k.size, w, 13)
+        if k.shape != .hangs { check(&own, &to, id, "splash ink", k.ink, w, 16) }
+        if k.shape != .ring {
+          check(&own, &to, id, "splash high", k.high.bits, w, 19)
+          check(&own, &to, id, "splash arc", k.arc.bits, w, 20)
+          check(&own, &to, id, "splash arc speed", k.arc_speed.bits, w, 21)
+          check(&own, &to, id, "splash strength", k.strength.bits, w, 22)
+        }
+        if k.shape != .hangs {
+          check(&own, &to, id, "splash age", k.age.bits, w, 18)
+          check(&own, &to, id, "splash growth", k.growth.bits, w, 23)
+          check(&own, &to, id, "splash rate", k.rate.bits, w, 24)
+        }
+      }
+      ember {
+        let k = &s.embers[slot]
+        check(&own, &to, id, "ember angle", k.angle.bits, w, 19)
+        check(&own, &to, id, "ember size", k.size.bits, w, 20)
+        check(&own, &to, id, "ember ink", k.ink, w, 23)
+        check(&own, &to, id, "ember splash ink", k.splash_ink, w, 24)
+        check(&own, &to, id, "ember age", k.age.bits, w, 26)
+      }
+      arc {
+        let k = &s.arcs[slot]
+        check(&own, &to, id, "arc phase", k.phase.bits, w, 58)
+        check(&own, &to, id, "arc clear", k.clear.bits, w, 59)
+        check(&own, &to, id, "arc base", k.base.bits, w, 60)
+        check(&own, &to, id, "arc size", k.size.bits, w, 61)
+        check(&own, &to, id, "arc growth", k.growth.bits, w, 62)
+        check(&own, &to, id, "arc spread", k.spread.bits, w, 63)
+        check_point(&own, &to, id, "arc place", k.place, w, 64)
+      }
+      pulse {
+        let k = &s.pulses[slot]
+        check_point(&own, &to, id, "pulse at", k.at, w, 12)
+        check(&own, &to, id, "pulse size", k.size.bits, w, 15)
+        check(&own, &to, id, "pulse rate", k.rate.bits, w, 16)
+        check(&own, &to, id, "pulse speed", k.speed.bits, w, 17)
+        check(&own, &to, id, "pulse wide by", k.wide_by.bits, w, 18)
+        check(&own, &to, id, "pulse high by", k.high_by.bits, w, 19)
+        check(&own, &to, id, "pulse pull", k.pull.bits, w, 20)
+        check(&own, &to, id, "pulse growth", k.growth.bits, w, 21)
+        check(&own, &to, id, "pulse wide", k.wide.bits, w, 22)
+        check(&own, &to, id, "pulse high", k.high.bits, w, 23)
+        check(&own, &to, id, "pulse age", k.age.bits, w, 24)
+        check(&own, &to, id, "pulse fades", k.fades.bits, w, 25)
+      }
+      wake {
+        let k = &s.wakes[slot]
+        check_point(&own, &to, id, "wake left", k.left.at, w, 0)
+        check_point(&own, &to, id, "wake right", k.right.at, w, 12)
+        check_point(&own, &to, id, "wake scale", k.scale, w, 32)
+        check_point(&own, &to, id, "wake growth", k.growth, w, 35)
+        check(&own, &to, id, "wake ink", k.ink, w, 38)
+        check(&own, &to, id, "wake rate", k.rate.bits, w, 40)
+        check(&own, &to, id, "wake age", k.age.bits, w, 41)
+      }
+      mark, scorch {
+        let k = &s.shadows[slot]
+        check(&own, &to, id, "mark wide", k.wide.bits, w, 0)
+        check(&own, &to, id, "mark long", k.long.bits, w, 1)
+        for i in 0..9 { check_point(&own, &to, id, "mark corner", k.spots[i], w, 2 + i * 3) }
+      }
+      else { }
+    }
+  }
+}
+
+positional fn mixed(h: u32, x: Singles.Single) -> u32 {
+  return wrap((h ^ (if x.bits == 0x80000000 then 0 else x.bits)) * 16777619)
+}
+positional fn mixed_point(h: u32, p: Frames.Point) -> u32 { return mixed(mixed(mixed(h, p.x), p.y), p.z) }
+const first_mix: u32 = 2166136261
+/// Compares every grain that flies, by its place in the pool and by one number for where it is and how it goes on.
+export positional fn compare_grains(own: &Tally, to: &Texts.Writer, s: Stages.Stage, r: &Reader) {
+  let count = next(&r)
+  for _ in 0..count bound 1024 {
+    let i = next(&r)
+    let right = next(&r)
+    if i >= Sprays.grains_most { continue }
+    let at = mixed_point(first_mix, s.grains.grains[i].at)
+    compare(&own, &to, 9, i, "grain", mixed(mixed_point(at, s.grains.grains[i].speed), s.grains.grains[i].left), right)
+  }
+}
+
+/// Compares how the parts of every model stand, each by one number that its frame gives.
+export positional fn compare_parts(own: &Tally, to: &Texts.Writer, s: Stages.Stage, r: &Reader) {
+  let count = next(&r)
+  for _ in 0..count bound 256 {
+    let head = next(&r)
+    let long = min(next(&r), 64)
+    let id = head & 0xFFFF
+    let slot = Stages.slot_of(s, u16(id)) else {
+      for _ in 0..long { let _ = next(&r) }
+      continue
+    }
+    for i in 0..long {
+      let right = next(&r)
+      if not s.pool.actors[slot].has_body or i >= Crafts.parts_most { continue }
+      var mine = first_mix
+      for k in 0..12 { mine = mixed(mine, s.crafts[slot].frames[i].m[k]) }
+      own.words_met = sat(own.words_met + 1)
+      if mine != right { tell(&own, &to, head >> 16, id, "part", i, long) }
+    }
+  }
+}
+
+/// Compares on which ticks the camera looks for every model, whether it sees it, and how coarse it is drawn.
+export positional fn compare_seen(own: &Tally, to: &Texts.Writer, s: Stages.Stage, r: &Reader) {
+  compare(&own, &to, 49, 0, "looked for on even ticks", s.turns.even & 0xFFFF, next(&r))
+  compare(&own, &to, 49, 0, "looked for on odd ticks", s.turns.odd & 0xFFFF, next(&r))
+  let count = next(&r)
+  for _ in 0..count bound 256 {
+    let head = next(&r)
+    let right = next(&r)
+    let id = head & 0xFFFF
+    let slot = Stages.slot_of(s, u16(id)) else { continue }
+    let turn: u32 = match s.crafts[slot].eye.turn { none { 0 } even { 0x80 } odd { 0x100 } }
+    let seen: u32 = if s.crafts[slot].eye.is_seen then 0x200 else 0
+    compare(&own, &to, head >> 16, id, "way it is seen", turn | seen | s.crafts[slot].level, right)
+  }
+}
+
+/// The light that goes over the domes of shields.
+export positional fn compare_domes(own: &Tally, to: &Texts.Writer, b: &Battles.Battle, r: &Reader, end: u32) {
+  while r.at < end bound 256 else { } {
+    let head = next(&r)
+    let count = next(&r) / 6
+    let id = head & 0xFFFF
+    let slot = Stages.slot_of(b.stage, u16(id)) else {
+      for _ in 0..count bound 4 { for _ in 0..6 { let _ = next(&r) } }
+      continue
+    }
+    let all = if head >> 16 == 41 then &b.domes.all[slot].ripples else &b.giants.lights[slot]
+    var mine: u32 = 0
+    for i in 0..Shields.ripples_most { if all[i].ways != .none { mine += 1 } }
+    compare(&own, &to, 50, id, "lights", mine, count)
+    for _ in 0..count bound 4 {
+      let which = next(&r)
+      let l = &all[which & 3]
+      compare(&own, &to, 50, id, "light's kind", u32(u8(l.ways)), which >> 8)
+      let sides = next(&r)
+      let ahead = next(&r)
+      // The original never sets two of the three sides of one that goes round by itself. Whatever its memory held counts.
+      if l.ways & .is_flat != .none and l.age.less(b.stage.time.times(Singles.of("2.5"))) {
+        l.way = [wrap(i16(sides & 0xFFFF)), wrap(i16(sides >> 16)), wrap(i16(ahead & 0xFFFF))]
+      }
+      compare(&own, &to, 50, id, "light's way", (u32(l.way[0] & 0xFFFF)) | (u32(l.way[1] & 0xFFFF) << 16), sides)
+      compare(&own, &to, 50, id, "light's way ahead", u32(l.way[2] & 0xFFFF), ahead)
+      compare(&own, &to, 50, id, "light's least", l.least.bits, next(&r))
+      compare(&own, &to, 50, id, "light's age", l.age.bits, next(&r))
+      compare(&own, &to, 50, id, "light's clearness", l.clear.bits, next(&r))
+    }
+  }
+}
+
+// ---- What is heard
+
+// The numbers of the notes that the original writes of its sound.
+const starts: u32 = 60
+const bends: u32 = 65
+const begins: u32 = 70
+const ends: u32 = 71
+const moves: u32 = 72
+const says: u32 = 123
+// And those of what has to do with the radio and the songs.
+const ends_talk: u32 = 126
+const hushes: u32 = 128
+const talks_on: u32 = 129
+const holds: u32 = 130
+const lets_go: u32 = 131
+const says_first: u32 = 124
+const sets_speech: u32 = 134
+const places: u32 = 153
+const sets_song: u32 = 154
+const fades_songs: u32 = 155
+const restarts_songs: u32 = 157
+const other_song: u32 = 158
+const short_song: u32 = 159
+const plays_song: u32 = 160
+const ends_song: u32 = 161
+const turns_to: u32 = 162
+const ends_effect: u32 = 163
+export positional fn hear(own: &Tally, r: &Reader, long: u32) {
+  let kind = next(&r)
+  if kind == bends or kind == moves { own.all_heard = true }
+  // How loud all is gets set before the level.
+  if kind == sets_speech and own.tick_count == 0 { return }
+  if own.heard_count >= heard_most { return }
+  let to = &own.heard[own.heard_count]
+  to.kind = kind
+  for i in 0..18u32 { to.words[i] = if i + 3 < long then next(&r) else 0 }
+  own.heard_count = min(own.heard_count + 1, heard_most)
+}
+positional fn kind_of(does: Stages.Does) -> u32 {
+  return match does {
+    begins { begins }
+    moves { moves }
+    stops { ends }
+    rings { starts }
+    says { says }
+    bends { bends }
+    hushes { hushes }
+    ends_talk { ends_talk }
+    talks_on { talks_on }
+    enters_place, leaves_place { places }
+    queues_song, forces_song { sets_song }
+    short_song { short_song }
+    loss_song { other_song }
+    restarts_songs { restarts_songs }
+    fades_songs { fades_songs }
+    fades_all { 0 }
+    says_first { says_first }
+    holds { holds }
+    lets_go { lets_go }
+    sounds_again { sets_speech }
+    plays { plays_song }
+    ends_play { ends_song }
+    turns_to { turns_to }
+    rings_on { starts }
+    ends_ring { ends_effect }
+  }
+}
+
+const heard_names: [[u8]; 13] = [
+  "sound place",
+  "sound x",
+  "sound y",
+  "sound z",
+  "sound way x",
+  "sound way y",
+  "sound way z",
+  "reach",
+  "bow",
+  "flags",
+  "effect",
+  "loudest",
+  "softest",
+]
+// Holds what the port asks for in a tick against what the original did, one after the other.
+export positional fn compare_sounds(own: &Tally, to: &Texts.Writer, s: &Stages.Stage, is_all: bool) {
+  // Whoever is hit from nowhere has asked for something before the tick begins.
+  var n: u32 in 0..=heard_most = own.heard_at
+  own.heard_at = heard_most
+  for i in 0..s.sound_count {
+    let o = &s.sounds[i]
+    let kind = kind_of(o.does)
+    if (kind == bends or kind == moves) and not own.all_heard { continue }
+    if kind == 0 or (kind > says and not own.all_songs) { continue }
+    if n >= own.heard_count {
+      tell(&own, &to, 4, kind, "a sound too many", o.effect, 0)
+      return
+    }
+    let right = &own.heard[n]
+    n += 1
+    compare(&own, &to, 4, n, "what the sound does", kind, right.kind)
+    if kind != right.kind { return }
+    let w = &right.words
+    match o.does {
+      begins {
+        compare(
+          &own,
+          &to,
+          4,
+          n,
+          heard_names[0],
+          if o.place == Stages.no_place then 0 else 1,
+          if w[0] == 0 then 0 else 1,
+        )
+        if o.place < Stages.places_most { own.buffers[o.place] = w[0] }
+        let mine = stack([u32; 13])
+        mine[1] = o.at.x.bits
+        mine[2] = o.at.y.bits
+        mine[3] = o.at.z.bits
+        mine[4] = o.way.x.bits
+        mine[5] = o.way.y.bits
+        mine[6] = o.way.z.bits
+        mine[7] = o.reach.bits
+        mine[8] = o.bow.bits
+        mine[9] = o.flags
+        mine[10] = o.effect
+        mine[11] = o.loudest
+        mine[12] = o.softest
+        // The original never sets how the hook of a cable goes that gets hold of a leg.
+        if o.effect == 0x69 { for k in 4..7 { mine[k] = w[k] } }
+        for k in 1..13u32 { compare(&own, &to, 4, o.effect, heard_names[k], mine[k], w[if k >= 11 then k + 1 else k]) }
+        if w[11] & 0x80000000 == 0 { compare(&own, &to, 4, o.effect, "group", o.group, w[11]) }
+      }
+      moves {
+        if o.place < Stages.places_most {
+          compare(&own, &to, 4, o.place, "place that moves", own.buffers[o.place], w[0])
+        }
+        compare(&own, &to, 4, o.place, "moves x", o.at.x.bits, w[1])
+        compare(&own, &to, 4, o.place, "moves z", o.at.z.bits, w[3])
+        compare(&own, &to, 4, o.place, "moves way x", o.way.x.bits, w[4])
+        compare(&own, &to, 4, o.place, "moves loudest", o.loudest, w[7])
+      }
+      stops {
+        if o.place < Stages.places_most {
+          compare(&own, &to, 4, o.place, "place that ends", own.buffers[o.place], w[0])
+        }
+      }
+      rings {
+        compare(&own, &to, 4, n, "effect that starts", o.effect, w[0])
+        compare(&own, &to, 4, n, "how loud it starts", o.loudest, w[1])
+      }
+      says, says_first {
+        compare(&own, &to, 4, n, "message", o.effect, w[0])
+        compare(&own, &to, 4, n, "how loud it is said", o.loudest, w[1])
+        compare(&own, &to, 4, n, "how it is said", o.flags, w[3])
+      }
+      bends { compare(&own, &to, 4, o.place, "pitch", o.effect, w[1]) }
+      enters_place, leaves_place {
+        let box = SongPlaces.box_of(s.things[..], o.record, o.does == .enters_place, o.effect == 1)
+        let mine = stack([u32; 18])
+        mine[1] = box.delay.bits
+        mine[2] = box.other_delay.bits
+        mine[3] = wrap(u32(box.rounds))
+        mine[4] = wrap(u32(box.rounds_most))
+        mine[5] = box.song
+        mine[6] = box.after
+        mine[7] = box.other
+        mine[8] = box.in_time
+        mine[9] = box.out_time
+        mine[10] = if box.is_entered then 1 else 0
+        mine[11] = if box.ends_former then 1 else 0
+        mine[12] = if box.breaks_off then 1 else 0
+        mine[14] = box.terms.flag
+        mine[15] = box.terms.value
+        mine[16] = box.terms.counter
+        mine[17] = wrap(u32(box.terms.count))
+        mine[0] = w[0]
+        for k in 0..18u32 { compare(&own, &to, 4, k, "place with songs", mine[k], w[k]) }
+      }
+      queues_song, forces_song {
+        compare(&own, &to, 4, 0, "song", SongPlaces.song_of(s.things[..], o.record, o.effect), w[2])
+        compare(&own, &to, 4, 0, "at once", if o.does == .forces_song then 1 else 0, w[1])
+      }
+      short_song { compare(&own, &to, 4, 0, "short song", o.effect, w[0]) }
+      sounds_again { compare(&own, &to, 4, 0, "how loud speech is", o.effect, w[0]) }
+      hushes, ends_talk, talks_on, loss_song, restarts_songs, fades_songs, fades_all, holds, lets_go { }
+      // Only films have these.
+      plays {
+        compare(&own, &to, 4, n, "song of the film", o.effect, w[0])
+        compare(&own, &to, 4, n, "its place", o.place, w[1])
+        compare(&own, &to, 4, n, "how loud it plays", o.loudest, if w[2] == 0 then 127 else w[2] & 255)
+      }
+      ends_play {
+        compare(&own, &to, 4, n, "place of the song that ends", o.place, w[0])
+        compare(&own, &to, 4, n, "how long it takes to end", o.record, w[1])
+      }
+      turns_to {
+        compare(&own, &to, 4, n, "how loud all gets", o.loudest, w[0])
+        compare(&own, &to, 4, n, "within how long", o.record, w[1])
+        compare(&own, &to, 4, n, "and what of it", o.place, w[2])
+      }
+      rings_on {
+        compare(&own, &to, 4, n, "effect of the film", o.effect, w[0])
+        compare(&own, &to, 4, n, "how loud it is", o.loudest, w[1])
+      }
+      ends_ring { compare(&own, &to, 4, n, "place of the effect that ends", o.place, w[0]) }
+    }
+  }
+  own.heard_at = n
+  if is_all and n < own.heard_count {
+    tell(
+      &own,
+      &to,
+      4,
+      own.heard[n].kind,
+      "a sound too few",
+      0,
+      own.heard[n].words[if own.heard[n].kind == begins then 10 else 0],
+    )
+  }
+}
+
+export positional fn point(r: &Reader) -> Frames.Point {
+  let x = number(&r)
+  let y = number(&r)
+  return Frames.Point(x = x, y = y, z = number(&r))
+}

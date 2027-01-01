@@ -1,0 +1,134 @@
+/// The shaking of the pad: something that happens to the craft has the motor go on and off for a quarter of a second,
+/// in pulses that grow while the rests between them shrink. The original has this in `pad_event_daemon.c` and
+/// `craft_common.c`.
+module Rumbles
+import Cartridges
+import Singles
+
+/// What shakes the pad. Of two at once the one with the higher number counts.
+export enum Shake: u8 {
+  hit = 0
+  hard_push = 1
+  push = 2
+  soft_push = 3
+  light_graze = 4
+  graze = 5
+  hard_graze = 6
+  bump = 7
+  wings = 8                                 // An X-wing opens or shuts its wings, a V-wing uses its boosters.
+  cable_on = 9
+  cable_off = 10
+  falls = 11
+  explodes = 12
+  nothing = 255
+}
+export const shakes_most: u32 = 13
+const steps_most: u32 = 64
+
+export struct Rumble without == {
+  shake: Shake = .hit                       // What has shaken last.
+  is_active: bool = false
+  is_fresh: bool = false                    // It has just begun, maybe while the motor still ran for another one.
+  is_called_off: bool = false
+  is_on: bool = false                       // The motor runs.
+  lasts: u16 = 0                            // In milliseconds.
+  steps: u32 in 0..=steps_most = 0
+  on: [u16; steps_most]                     // How long the motor runs in each step,
+  off: [u16; steps_most]                    // and how long it rests.
+  on_first: [u16; shakes_most]
+  off_first: [u16; shakes_most]
+  passed: Singles.Single
+  left: Singles.Single                      // How long it goes on running or resting.
+  on_time: Singles.Single
+  off_time: Singles.Single
+}
+
+const zero = Singles.zero
+const n1_1: Singles.Single = Singles.of("1.1")
+const n0_9: Singles.Single = Singles.of("0.9")
+const look_time: Singles.Single = Singles.of("16.666666")
+const lasts_at: u32 = 0x800FB2AC
+const steps_at: u32 = 0x800FB2C8
+const on_at: u32 = 0x800FB2E4
+const off_at: u32 = 0x800FB300
+
+/// The motor stops at once.
+export positional fn stop(r: &Rumble) {
+  r.is_active = false
+  r.is_on = false
+}
+/// Nothing shakes any more, and nothing has.
+export positional fn rest(r: &Rumble) {
+  r.shake = .hit
+  stop(&r)
+}
+/// Begins with a level. All shakes last as long as the first one, since the original asks for the player's number where
+/// it means that of the shake.
+export positional fn begin(rom: [u8], r: &Rumble) {
+  rest(&r)
+  r.lasts = half(rom, lasts_at, 0)
+  r.steps = min(u32(half(rom, steps_at, 0)), steps_most)
+  for i in 0..shakes_most {
+    r.on_first[i] = half(rom, on_at, i)
+    r.off_first[i] = half(rom, off_at, i)
+  }
+}
+positional fn half(rom: [u8], at: u32, i: u32 in 0..shakes_most) -> u16 {
+  return u16(Cartridges.half_at(rom, wrap(Cartridges.table_at(at) + i * 2)))
+}
+/// Begins with a shake, unless a stronger one is under way.
+export positional fn shake(r: &Rumble, what: Shake) {
+  if u32(what) >= shakes_most or (u8(what) < u8(r.shake) and r.is_active) { return }
+  r.shake = what
+  r.is_active = true
+  r.is_fresh = true
+  r.is_called_off = false
+  r.passed = zero
+  r.left = zero
+  var on = Singles.whole(i32(r.on_first[u8(what)]))
+  var off = Singles.whole(i32(r.off_first[u8(what)]))
+  for i in 0..steps_most {
+    if i >= r.steps { break }
+    r.on[i] = u16(on.cut() & 0xFFFF)
+    r.off[i] = u16(off.cut() & 0xFFFF)
+    on = on.times(n1_1)
+    off = off.times(n0_9)
+  }
+}
+// Between two steps.
+positional fn between(a: u16, b: u16, part: Singles.Single) -> Singles.Single {
+  return Singles.whole(i32(a)).times(Singles.one.minus(part)).plus(Singles.whole(i32(b)).times(part))
+}
+/// Looks after the motor, as the original does sixty times a second.
+export positional fn look(r: &Rumble) {
+  if not r.is_active { return }
+  let lasts = Singles.whole(i32(r.lasts))
+  if not r.passed.less(lasts) or r.is_called_off or r.steps == 0 {
+    r.is_active = false
+    r.is_on = false
+    return
+  }
+  let at = r.passed.over(lasts).times(Singles.whole(i32(r.steps)))
+  let step = at.cut()
+  let last = r.steps - 1
+  let i = min(u32(max(step, 0)), last)
+  let part = if i >= last then zero else at.minus(Singles.whole(step))
+  let next = min(i + 1, last)
+  r.on_time = if i >= last then Singles.whole(i32(r.on[i] else 0)) else between(r.on[i] else 0, r.on[next] else 0, part)
+  r.off_time = if i >= last then Singles.whole(i32(r.off[i] else 0))
+      else between(r.off[i] else 0, r.off[next] else 0, part)
+  r.passed = r.passed.plus(look_time)
+  if r.left.at_most(zero) {
+    // One that begins while the motor runs lets it run on.
+    let goes_on = r.is_fresh and r.is_on
+    r.is_fresh = false
+    if goes_on or not r.is_on {
+      r.is_on = true
+      r.left = r.on_time
+    } else {
+      r.is_on = false
+      r.left = r.off_time
+    }
+  }
+  r.left = r.left.minus(look_time)
+}

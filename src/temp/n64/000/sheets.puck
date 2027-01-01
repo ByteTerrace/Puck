@@ -1,0 +1,764 @@
+/// The sheets that the menus lay over each other: pictures made of tiles, and texts of which each letter is a tile with
+/// a place of its own. Lists say which of them are seen, and in which order. The original has this in `layer_pool.c`
+/// and `fonts.c`.
+module Sheets
+import Letters
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2: Singles.Single = Singles.of("2")
+const n255: Singles.Single = Singles.of("255")
+const n30: Singles.Single = Singles.of("30")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n1_8: Singles.Single = Singles.of("1.8")
+const n0_033333335: Singles.Single = Singles.of("0.033333335")
+
+const zero = Singles.zero
+const one = Singles.one
+
+export const panes_most: u32 = 160
+export const tiles_most: u32 = 82000
+export const lists_most: u32 = 3
+export const entries_most: u32 = 64
+export const layers_most: u32 = 20
+/// No picture in this cell.
+export const no_tile: u32 = 0xFFFF
+/// The tiles of a pane have no places of their own, but lie side by side.
+export const in_rows: u32 = 0xFFFFFFFF
+/// How tiles are named: what they belong to, which one they are, and how they are drawn.
+export const sheet_mark: u32 = 0x50000000
+export const spark_mark: u32 = 0x5A415F00
+export const gradient_mark: u32 = 0x47520000
+export const mark_mark: u32 = 0x58300000
+const solid: u32 = 0x5300
+const clear: u32 = 0x4100
+
+/// How a pane is drawn, as the original has it.
+export flags Look: u32 { none = 0 clear = 0x1 tinted = 0x2 texts = 0x10 shade = 0x20 all = 0xFFFFFFFF }
+/// A sheet. Its ink holds red, green, blue and how clear it is, red lowest.
+export struct Pane without == {
+  across: u32 in 0..65536 = 0
+  down: u32 in 0..65536 = 0
+  look: Look = .none
+  x: Singles.Single
+  y: Singles.Single
+  wide: Singles.Single
+  high: Singles.Single
+  ink: u32 = 0
+  tiles: u32 = 0                              // Where its tiles begin,
+  places: u32 = in_rows                       // and where their places.
+}
+export struct Place { x: i16 = 0 y: i16 = 0 }
+export struct Entry { pane: u32 = 0 order: u32 in 0..256 = 0 is_shown: bool = false }
+export struct List { entries: [Entry; entries_most] count: u32 in 0..=entries_most = 0 }
+
+/// A set of letters to write with, and a pane for each text of it that can be seen at the same time.
+export struct Hand without == {
+  letters: Letters.Set
+  list: u32 in 0..lists_most = 0
+  panes: [u32; layers_most]
+  count: u32 in 0..=layers_most = 0
+  used: u32 = 0                               // Which panes had a text yet, one bit for each,
+  is_solid: [bool; layers_most]               // and which of them are written without clear parts.
+  x: [i16; layers_most]
+  y: [i16; layers_most]
+  first: u32 = 0                              // Where the tiles of the first pane begin,
+  letters_most: u32 = 0                       // and how many each of them has.
+  stops: [i16; 16]                            // Where the columns of a table begin.
+  stop_count: u32 in 0..=16 = 0
+  writes_solid: bool = false
+}
+/// How the next texts are laid out.
+export flags Laid: u32 { none = 0 plain = 1 centred = 2 wrapped = 4 indented = 8 right = 0x10 }
+
+export struct Board without == {
+  panes: [Pane; panes_most]
+  pane_count: u32 in 0..=panes_most = 0
+  tiles: [u32; tiles_most]
+  places: [Place; tiles_most]
+  tile_count: u32 = 0
+  lists: [List; lists_most]
+  hands: [Hand; 12]
+  laid: Laid = .plain
+  align_wide: i32 in 0..65536 = 320
+  wrap_wide: i32 in -32768..32768 = 320
+  indent: i32 in 0..65536 = 0                 // How far the first lines begin to the right,
+  indent_below: i32 in 0..65536 = 0           // up to this height.
+  has_solid_marks: bool = false               // The pictures of buttons are there without clear parts too.
+}
+
+/// Takes everything off the board. How texts are laid out stays.
+export positional fn clear_all(b: &Board) {
+  b.pane_count = 0
+  b.tile_count = 0
+  for i in 0..lists_most { b.lists[i].count = 0 }
+  for i in 0..12u32 {
+    b.hands[i].count = 0
+    b.hands[i].used = 0
+  }
+  for i in 0..panes_most { b.panes[i] = Pane() }
+}
+/// Makes a new pane with no tiles.
+export positional fn add(b: &Board) -> u32 {
+  let n = b.pane_count
+  if n < panes_most {
+    b.panes[n] = Pane()
+    b.pane_count = n + 1
+  }
+  return n
+}
+/// Sets so many tiles aside, and gives where they begin.
+export positional fn room(b: &Board, count: u32) -> u32 {
+  let from = b.tile_count
+  b.tile_count = wrap(from + count)
+  return from
+}
+export positional fn tile_at(b: Board, n: u32) -> u32 { return b.tiles[n] else no_tile }
+export positional fn place_at(b: Board, n: u32) -> Place { return b.places[n] else Place() }
+positional fn put_tile(b: &Board, n: u32, to: u32) { if n < tiles_most { b.tiles[n] = to } }
+export positional fn set_tile(b: &Board, n: u32, to: u32) { put_tile(&b, n, to) }
+export positional fn set_place(b: &Board, n: u32, to: Place) { if n < tiles_most { b.places[n] = to } }
+
+export positional fn insert(b: &Board, list: u32 in 0..lists_most, pane: u32, order: u32 in 0..256) {
+  let l = &b.lists[list]
+  for i in 0..entries_most {
+    if i >= l.count { break }
+    if l.entries[i].pane == pane { return }
+  }
+  var at: u32 in 0..=entries_most = 0
+  while at < l.count bound entries_most else { } {
+    if at >= entries_most { break }
+    if l.entries[at].order >= order { break }
+    at = at + 1
+  }
+  if l.count >= entries_most { return }
+  var i = l.count
+  while i > at bound entries_most else { } {
+    if i > 0 and i < entries_most { l.entries[i] = l.entries[i - 1] }
+    i = if i > 0 then i - 1 else 0
+  }
+  if at < entries_most { l.entries[at] = Entry(pane = pane, order = order, is_shown = false) }
+  l.count = l.count + 1
+}
+export positional fn remove(b: &Board, list: u32 in 0..lists_most, pane: u32) {
+  let l = &b.lists[list]
+  if l.count == 0 { return }
+  var has_found = false
+  for i in 0..entries_most {
+    if i >= l.count { break }
+    if l.entries[i].pane == pane { has_found = true }
+    if has_found and i + 1 < entries_most and i + 1 < l.count { l.entries[i] = l.entries[i + 1] }
+  }
+  l.count = if l.count > 0 then l.count - 1 else 0
+}
+export positional fn show(b: &Board, list: u32 in 0..lists_most, pane: u32, is_shown: bool) {
+  let l = &b.lists[list]
+  for i in 0..entries_most {
+    if i >= l.count { break }
+    if l.entries[i].pane == pane {
+      l.entries[i].is_shown = is_shown
+      return
+    }
+  }
+}
+export positional fn is_shown(b: Board, list: u32 in 0..lists_most, pane: u32) -> bool {
+  for i in 0..entries_most {
+    if i >= b.lists[list].count { break }
+    if b.lists[list].entries[i].pane == pane { return b.lists[list].entries[i].is_shown }
+  }
+  return false
+}
+/// Gives a pane of a list another place in the order.
+export positional fn reorder(b: &Board, list: u32 in 0..lists_most, pane: u32, order: u32 in 0..256) {
+  let l = &b.lists[list]
+  for i in 0..entries_most {
+    if i >= l.count { break }
+    if l.entries[i].pane == pane {
+      let was_shown = l.entries[i].is_shown
+      remove(&b, list, pane)
+      insert(&b, list, pane, order)
+      show(&b, list, pane, was_shown)
+      return
+    }
+  }
+}
+/// Whether a pane that is shown has anything to see.
+export positional fn is_seen(p: Pane) -> bool {
+  return ((p.look & .clear) == .none or p.ink >> 24 != 0) and p.across != 0 and p.down != 0
+}
+
+/// The lowest eight bits of a number without its fraction.
+export positional fn byte_of(a: Singles.Single) -> u32 in 0..256 { return u32(a.cut() & 255) }
+export positional fn set_clear(b: &Board, pane: u32, to: u32 in 0..256) {
+  if pane < panes_most { b.panes[pane].ink = (b.panes[pane].ink & 0xFFFFFF) | (to << 24) }
+}
+export positional fn clear_of(b: Board, pane: u32) -> u32 in 0..256 {
+  return if pane < panes_most then b.panes[pane].ink >> 24 else 0
+}
+export positional fn set_ink(b: &Board, pane: u32, to: u32) { if pane < panes_most { b.panes[pane].ink = to } }
+
+// Writing.
+
+positional fn tile_of(h: Hand, letter: u32 in 0..Letters.letters_most, is_solid: bool) -> u32 {
+  if not (if is_solid then h.letters.is_solid else h.letters.is_clear) { return no_tile }
+  return ((65 + h.letters.n) << 24) | (u32(h.letters.codes[letter]) << 16) | (if is_solid then solid else clear)
+}
+positional fn mark_of(b: Board, n: u32 in 0..6, is_solid: bool) -> u32 {
+  return (mark_mark + (n << 16)) | (if is_solid and b.has_solid_marks then solid else clear)
+}
+/// The picture of a button, such as that of a medal.
+export positional fn picture_of(b: Board, n: u32 in 0..6) -> u32 { return mark_of(b, n, false) }
+// How wide the picture of a tile is, when the text was written with this hand.
+positional fn wide_of(b: Board, h: Hand, tile: u32) -> i32 in 0..256 {
+  for i in 0..Letters.letters_most {
+    if i >= h.letters.count { break }
+    if tile_of(h, i, false) == tile or tile_of(h, i, true) == tile { return Letters.wide_of(h.letters, u8(i)) }
+  }
+  if (tile & 0xFFF80000) == mark_mark and tile == mark_of(b, ((tile >> 16) & 7) % 6, true) {
+    return i32(h.letters.mark_widths[((tile >> 16) & 7) % 6])
+  }
+  return 0
+}
+
+/// Gets a set of letters ready for so many texts at a time, each with so many letters.
+export positional fn load(
+  b: &Board,
+  rom: [u8],
+  n: u32 in 0..Letters.sets,
+  list: u32 in 0..lists_most,
+  layers: u32 in 0..=layers_most,
+  letters_most: u32,
+) {
+  let h = &b.hands[n]
+  Letters.read(rom, n, &h.letters)
+  h.list = list
+  h.count = layers
+  h.used = 0
+  h.stop_count = 0
+  h.letters_most = letters_most
+  h.writes_solid = h.letters.is_solid
+  for i in 0..layers_most {
+    h.is_solid[i] = true
+    h.panes[i] = panes_most
+  }
+  for i in 0..layers_most {
+    if i >= layers { break }
+    let pane = add(&b)
+    b.hands[n].panes[i] = pane
+    if pane < panes_most {
+      b.panes[pane] = Pane(
+        across = 1,
+        down = 1,
+        look = Look(0x12),
+        x = zero,
+        y = zero,
+        wide = one,
+        high = one,
+        ink = 0xFFFFFFFF,
+      )
+    }
+  }
+  let first = room(&b, wrap(layers * letters_most))
+  b.hands[n].first = first
+  // A text that goes line by line looks at the place behind its last letter, where none is left of an earlier screen.
+  for i in 0..wrap(layers * letters_most) bound tiles_most else { } { set_place(&b, wrap(first + i), Place()) }
+}
+export positional fn add_hand(b: &Board, n: u32 in 0..Letters.sets, order: u32 in 0..256) {
+  let list = b.hands[n].list
+  for i in 0..layers_most {
+    if i >= b.hands[n].count { break }
+    let pane = b.hands[n].panes[i]
+    insert(&b, list, pane, order)
+  }
+}
+/// The pane of a text.
+export positional fn pane_of(b: Board, n: u32 in 0..Letters.sets, layer: u32) -> u32 {
+  return if layer < layers_most then b.hands[n].panes[layer] else panes_most
+}
+
+export positional fn lay_as(b: &Board, laid: Laid, align_wide: i32 in 0..65536, wrap_wide: i32 in -32768..32768) {
+  b.laid = laid
+  b.align_wide = align_wide
+  b.wrap_wide = wrap_wide
+}
+export positional fn set_stops(b: &Board, n: u32 in 0..Letters.sets, stops: [i16]) {
+  let h = &b.hands[n]
+  h.stop_count = 0
+  for s in stops {
+    if h.stop_count < 16 {
+      h.stops[h.stop_count] = s
+      h.stop_count = h.stop_count + 1
+    }
+  }
+}
+export positional fn clear_stops(b: &Board, n: u32 in 0..Letters.sets) { b.hands[n].stop_count = 0 }
+
+positional fn start_of_line(b: Board, y: i16) -> i16 {
+  if (b.laid & .indented) == .none { return 0 }
+  return if i32(y) < b.indent_below then wrap(i16(b.indent)) else 0
+}
+const text_most: u32 = 4096
+// Lays a text out and says how many letters it has.
+positional fn lay(b: &Board, n: u32 in 0..Letters.sets, from: u32, text: [u8]) -> u32 {
+  // Spaces in it become ends of lines.
+  let of = stack([u8; text_most])
+  let long = min(u32(length(text) & 0xFFFFFFFF), text_most - 1)
+  for i in 0..text_most { of[i] = text[i] else 0 }
+  let h = &b.hands[n]
+  let f = &h.letters
+  let wraps = (b.laid & .wrapped) != .none
+  var stop: u32 in 0..16 = 0
+  var y: i16 = 0
+  var x = start_of_line(b, 0)
+  var count: u32 = 0
+  var at: u32 = 0
+  while at < long bound text_most * 4 else { } {
+    let c = of[at] else 0
+    wrap(at += 1)
+    if c == 0 { break }
+    if c == ' ' {
+      wrap(x += i16(f.wide + f.between + f.space))
+      continue
+    }
+    if c == '\t' {
+      if h.stop_count != 0 {
+        x = h.stops[stop]
+        if stop + 1 < h.stop_count { stop = min(stop + 1, 15) }
+      }
+      continue
+    }
+    if c == '~' or c == '\n' {
+      wrap(y += i16(if c == '~' then 1 else f.high + f.between_lines))
+      x = start_of_line(b, y)
+      stop = 0
+      continue
+    }
+    if c < ' ' {
+      if c >= 7 {
+        wrap(x += i16(f.wide + f.between))
+        continue
+      }
+      let mark = (c - 1) % 6
+      put_tile(&b, wrap(from + count), mark_of(b, u32(mark), true))
+      set_place(&b, wrap(from + count), Place(x = wrap(x + f.mark_x[mark]), y = wrap(y + f.mark_y[mark])))
+      wrap(x += i16(i32(f.mark_widths[mark]) + f.between))
+    } else {
+      let what = f.letter_of[c]
+      if what == Letters.no_letter {
+        wrap(x += i16(f.wide + f.between))
+        continue
+      }
+      put_tile(&b, wrap(from + count), tile_of(h, u32(what) % Letters.letters_most, h.writes_solid))
+      set_place(&b, wrap(from + count), Place(x = x, y = y))
+      wrap(x += i16(Letters.wide_of(f, what) + f.between))
+    }
+    wrap(count += 1)
+    if wraps and i32(x) > b.wrap_wide {
+      while at > 0 bound text_most else { } {
+        wrap(at -= 1)
+        let back = of[at] else 0
+        if f.letter_of[back] != Letters.no_letter { wrap(count -= 1) }
+        if back == ' ' {
+          if at < text_most { of[at] = '\n' }
+          break
+        }
+      }
+    }
+  }
+  return count
+}
+/// Writes the text [layer] of a hand, and shows it if there is anything in it.
+export positional fn write(b: &Board, n: u32 in 0..Letters.sets, text: [u8], layer: u32, x: i32, y: i32) {
+  if layer >= layers_most { return }
+  let pane = b.hands[n].panes[layer]
+  let from = wrap(b.hands[n].first + b.hands[n].letters_most * layer)
+  let has_solid = b.hands[n].letters.is_solid
+  b.hands[n].used = b.hands[n].used | (1 << layer)
+  b.hands[n].is_solid[layer] = has_solid
+  let count = lay(&b, n, from, text)
+  if pane < panes_most {
+    let p = &b.panes[pane]
+    p.tiles = from
+    p.places = from
+    p.across = count & 0xFFFF
+    p.x = Singles.whole(i32(wrap(i16(x))))
+    p.y = Singles.whole(i32(wrap(i16(y))))
+    if not has_solid { p.look = p.look | .clear }
+  }
+  if (b.laid & Laid(0x12)) != .none {
+    var i: u32 = 0
+    while i < count bound text_most else { } {
+      var end = i
+      while end < count bound text_most else { } {
+        wrap(end += 1)
+        if end < count and place_at(b, wrap(from + end)).x <= place_at(b, wrap(from + end - 1)).x { break }
+      }
+      let last = wrap(from + end - 1)
+      let right: i16 = wrap(i16(i32(place_at(b, last).x) + wide_of(b, b.hands[n], tile_at(b, last))))
+      let left = b.align_wide - i32(right)
+      let by = if (b.laid & .centred) != .none then left / 2 else left
+      for k in i..end {
+        let was = place_at(b, wrap(from + k))
+        set_place(&b, wrap(from + k), Place(x = wrap(i16(i32(was.x) + by)), y = was.y))
+      }
+      i = end
+    }
+  }
+  show(&b, b.hands[n].list, pane, count != 0)
+  b.hands[n].x[layer] = wrap(i16(x))
+  b.hands[n].y[layer] = wrap(i16(y))
+}
+/// Gives a text a color. How clear it is stays.
+export positional fn tint(b: &Board, n: u32 in 0..Letters.sets, layer: u32, ink: u32) {
+  let pane = pane_of(b, n, layer)
+  if pane < panes_most { b.panes[pane].ink = (b.panes[pane].ink & 0xFF000000) | (ink & 0xFFFFFF) }
+}
+/// Makes a text so clear, 255 being not at all. Then it's drawn with the letters that have no clear parts, where there
+/// are any.
+export positional fn fade(b: &Board, n: u32 in 0..Letters.sets, layer: u32, to: u32 in 0..256) {
+  if layer >= layers_most { return }
+  if ((b.hands[n].used >> layer) & 1) == 0 { return }
+  let pane = b.hands[n].panes[layer]
+  let has_solid = b.hands[n].letters.is_solid
+  let clear_now = if to == 255 and not has_solid then 254 else to
+  if pane >= panes_most { return }
+  let is_now_solid = clear_now == 255
+  if b.hands[n].is_solid[layer] != is_now_solid {
+    let from = b.panes[pane].tiles
+    for i in 0..b.panes[pane].across {
+      let at = wrap(from + i)
+      let tile = tile_at(b, at)
+      if (tile & 0xFFF80000) == mark_mark {
+        put_tile(&b, at, mark_of(b, ((tile >> 16) & 7) % 6, is_now_solid))
+        continue
+      }
+      let h = &b.hands[n]
+      for k in 0..Letters.letters_most {
+        if k >= h.letters.count { break }
+        if tile_of(h, k, not is_now_solid) == tile {
+          put_tile(&b, at, tile_of(h, k, is_now_solid))
+          break
+        }
+      }
+    }
+    b.hands[n].is_solid[layer] = is_now_solid
+  }
+  b.panes[pane].look = if is_now_solid then b.panes[pane].look & ~Look.clear else b.panes[pane].look | .clear
+  b.panes[pane].ink = (b.panes[pane].ink & 0xFFFFFF) | (clear_now << 24)
+  show(&b, b.hands[n].list, pane, clear_now != 0 and b.panes[pane].across != 0)
+}
+/// Makes a text larger or smaller around its middle, and gives by how much its top moves.
+export positional fn centre(b: &Board, n: u32 in 0..Letters.sets, layer: u32, scale: Singles.Single) -> Singles.Single {
+  let pane = pane_of(b, n, layer)
+  if pane >= panes_most { return zero }
+  var least: i16 = 10000
+  var most: i16 = -10000
+  let from = b.panes[pane].places
+  let tiles = b.panes[pane].tiles
+  let count = b.panes[pane].across
+  for i in 0..count {
+    let wide = wide_of(b, b.hands[n], tile_at(b, wrap(tiles + i)))
+    let x = place_at(b, wrap(from + i)).x
+    let right: i16 = wrap(i16(i32(x) + wide))
+    if right > most { most = right }
+    if x < least { least = x }
+  }
+  let rest = one.minus(scale)
+  let high = i32(place_at(b, wrap(from + count - 1)).y) + i32(b.hands[n].letters.rows) - i32(place_at(b, from).y)
+  let down = rest.times(Singles.whole(high)).times(n0_5)
+  let middle = Singles.whole(i32(most) - i32(least)).times(n0_5).plus(Singles.whole(i32(least)))
+  let p = &b.panes[pane]
+  p.wide = scale
+  p.high = scale
+  if layer < layers_most {
+    p.x = Singles.whole(i32(b.hands[n].x[layer])).plus(rest.times(middle))
+    p.y = Singles.whole(i32(b.hands[n].y[layer])).plus(down)
+  }
+  return down
+}
+/// How high a letter is drawn, and how far it is from one line to the next.
+export positional fn rows_of(b: Board, n: u32 in 0..Letters.sets) -> i32 { return i32(b.hands[n].letters.rows) }
+export positional fn step_of(b: Board, n: u32 in 0..Letters.sets) -> i32 {
+  return b.hands[n].letters.high + b.hands[n].letters.between_lines
+}
+/// How high a text is from its top to the foot of its last line.
+export positional fn high_of(b: Board, n: u32 in 0..Letters.sets, layer: u32) -> i32 {
+  let pane = pane_of(b, n, layer)
+  if pane >= panes_most { return 0 }
+  let p = b.panes[pane]
+  let down: i32 = i32(place_at(b, wrap(p.places + p.across - 1)).y) - i32(place_at(b, p.places).y)
+  return Singles.whole(i32(wrap(i16(i32(b.hands[n].letters.rows) + down)))).times(p.high).cut()
+}
+
+// A text that gives way to another one.
+
+export struct Change without == {
+  front: u32 in 0..2 = 0
+  way: i32 in -1..=1 = 0
+  part: Singles.Single
+  hand: u32 in 0..Letters.sets = 0
+  layer: u32 in 0..layers_most = 0
+  x: i32 = 0
+  y: i32 = 0
+  rate: i32 in 0..256 = 0
+  text: [u8; 256]
+}
+positional fn keep(c: &Change, text: [u8]) { for i in 0..256 { c.text[i] = if i < 255 then (text[i] else 0) else 0 } }
+export positional fn begin_change(
+  b: &Board,
+  c: &Change,
+  hand: u32 in 0..Letters.sets,
+  text: [u8],
+  rate: i32 in 0..256,
+  layer: u32 in 0..layers_most,
+  x: i32,
+  y: i32,
+) {
+  write(&b, hand, text, layer, x, y)
+  write(&b, hand, text, layer + 1, x, y)
+  c.front = 0
+  c.way = 0
+  c.part = zero
+  c.hand = hand
+  c.layer = layer
+  c.x = x
+  c.y = y
+  c.rate = rate
+  keep(&c, text)
+  update_change(&b, &c, one, zero)
+}
+/// Lets another text come.
+export positional fn change(b: &Board, c: &Change, text: [u8]) {
+  c.front = 1 - c.front
+  write(&b, c.hand, text, c.layer + c.front, c.x, c.y)
+  write(&b, c.hand, c.text[..], c.layer + 1 - c.front, c.x, c.y)
+  if c.way != 0 { c.part = if c.way != -1 then n255 else zero }
+  c.way = if c.part.same(n255) then -1 else 1
+  keep(&c, text)
+}
+export positional fn is_changing(c: Change) -> bool { return c.way != 0 }
+export positional fn update_change(b: &Board, c: &Change, all: Singles.Single, time: Singles.Single) {
+  if c.way != 0 {
+    c.part = c.part.plus(Singles.whole(c.way * c.rate).times(time).times(n30))
+    if c.part.less(zero) or c.part.above(n255) {
+      c.way = 0
+      if c.part.less(zero) { c.part = zero }
+      if c.part.above(n255) { c.part = n255 }
+    }
+  }
+  fade(&b, c.hand, c.layer, byte_of(all.times(n255.minus(c.part))))
+  fade(&b, c.hand, c.layer + 1, byte_of(all.times(c.part)))
+}
+
+// A text that is written letter by letter, the newest of which glow.
+
+export const glows_most: u32 = 256
+export enum News: u8 { none = 0 begins = 1 ends = 2 begins_to_go = 3 goes = 4 is_gone = 5 }
+export struct Glow without == {
+  head: u32 = 0                               // The pane of the letters that glow,
+  spark: u32 = 0                              // and that of the spot of light behind them.
+  places: u32 = 0
+  time: Singles.Single
+  trail_time: Singles.Single
+  scale: Singles.Single
+  hand: u32 in 0..Letters.sets = 0
+  layer: u32 in 0..layers_most = 0
+  shown: u32 in 0..65536 = 0
+  all: u32 in 0..65536 = 0
+  x: i32 = 0
+  y: i32 = 0
+  rate: i32 in 0..256 = 0
+  trail: u32 in 0..256 = 0
+  bright: u32 in 0..256 = 0
+  goes: bool = false
+  has_ended: bool = false
+  is_on: bool = false
+}
+export positional fn begin_glow(
+  b: &Board,
+  g: &Glow,
+  hand: u32 in 0..Letters.sets,
+  rate: i32 in 0..256,
+  layer: u32 in 0..layers_most,
+  x: i32,
+  y: i32,
+  bright: u32 in 0..256,
+  scale: Singles.Single,
+) {
+  g.time = zero
+  g.trail_time = zero
+  g.shown = 0
+  g.all = 0
+  g.trail = 0
+  g.goes = false
+  g.has_ended = false
+  g.is_on = false
+  g.hand = hand
+  g.layer = layer
+  g.x = x
+  g.y = y
+  g.bright = bright
+  g.scale = scale
+  g.rate = rate
+  g.head = add(&b)
+  g.spark = add(&b)
+  let spot = room(&b, 1)
+  put_tile(&b, spot, spark_mark)
+  g.places = room(&b, glows_most)
+  let look = if b.hands[hand].letters.is_solid then Look(0x12) else Look(0x13)
+  if g.head < panes_most {
+    b.panes[g.head] = Pane(
+      across = 1,
+      down = 1,
+      look = look,
+      x = zero,
+      y = zero,
+      wide = one,
+      high = one,
+      places = g.places,
+    )
+  }
+  if g.spark < panes_most {
+    b.panes[g.spark] = Pane(
+      across = 1,
+      down = 1,
+      look = Look(3),
+      x = zero,
+      y = zero,
+      wide = one,
+      high = one,
+      ink = 0xFFFFFF,
+      tiles = spot,
+    )
+  }
+  let list = b.hands[hand].list
+  insert(&b, list, g.head, 10)
+  insert(&b, list, g.spark, 10)
+  write(&b, hand, "", layer, x, y)
+}
+/// Begins to write a text. So many letters glow.
+export positional fn start_glow(b: &Board, g: &Glow, text: [u8], trail: u32 in 0..256) {
+  if g.goes { return }
+  g.time = zero
+  g.trail_time = zero
+  g.trail = trail
+  g.has_ended = false
+  write(&b, g.hand, text, g.layer, g.x, g.y)
+  let pane = pane_of(b, g.hand, g.layer)
+  show(&b, b.hands[g.hand].list, pane, false)
+  g.all = if pane < panes_most then b.panes[pane].across else 0
+  g.is_on = true
+}
+/// Lets the text go again, line by line.
+export positional fn end_glow(g: &Glow) {
+  if not g.goes {
+    g.is_on = false
+    g.goes = true
+    g.time = zero
+  }
+}
+export positional fn is_still(g: Glow) -> bool { return not g.goes and not g.is_on }
+
+positional fn brighter(ink: u32, by: Singles.Single) -> u32 {
+  var out: u32 = 0
+  for i in 0..3u32 {
+    let to = Singles.whole(i32((ink >> (i * 8)) & 255)).times(by)
+    out = out | ((if to.above(n255) then 255 else byte_of(to)) << (i * 8))
+  }
+  return out
+}
+export positional fn update_glow(b: &Board, g: &Glow, time: Singles.Single) -> News {
+  let pane = pane_of(b, g.hand, g.layer)
+  let head = g.head
+  let spark = g.spark
+  if pane >= panes_most or head >= panes_most or spark >= panes_most { return .none }
+  let list = b.hands[g.hand].list
+  var news = News.none
+  var count: u32 = 0
+  if g.goes {
+    if g.time.same(zero) { news = .begins_to_go }
+    g.time = g.time.plus(time)
+    if not g.time.above(n0_05) { return news }
+    g.time = zero
+    if news != .begins_to_go { news = .goes }
+    var y = place_at(b, b.panes[pane].places).y
+    var i: u32 = 0
+    while place_at(b, wrap(b.panes[pane].places + i)).y == y bound text_most else { } {
+      wrap(i += 1)
+      if b.panes[pane].across == i {
+        g.goes = false
+        show(&b, list, pane, false)
+        show(&b, list, g.spark, false)
+        show(&b, list, g.head, false)
+        return .is_gone
+      }
+    }
+    let p = &b.panes[pane]
+    p.tiles = wrap(p.tiles + i)
+    p.places = wrap(p.places + i)
+    p.across = (if p.across > i then p.across - i else 0) & 0xFFFF
+    y = place_at(b, b.panes[pane].places).y
+    i = 0
+    while place_at(b, wrap(b.panes[pane].places + i)).y == y bound text_most else { } {
+      if b.panes[pane].across == i { return news }
+      wrap(i += 1)
+    }
+    count = i
+  } else {
+    if not g.is_on { return news }
+    if g.time.same(zero) { news = .begins }
+    g.time = g.time.plus(time)
+    g.shown = u32(g.time.times(Singles.whole(g.rate)).cut() & 0xFFFF)
+    if g.shown == 0 { g.shown = 1 }
+    if g.shown > g.all { g.shown = g.all }
+    b.panes[pane].across = g.shown
+    count = min(g.shown, g.trail)
+  }
+  let wide = Singles.whole(b.hands[g.hand].letters.wide).times(g.scale.minus(one)).over(n2.times(g.scale))
+  let high = Singles.whole(i32(b.hands[g.hand].letters.rows)).times(g.scale.minus(one)).over(n2.times(g.scale))
+  let all = b.panes[pane].across
+  let skips = if g.goes then 0 else wrap(all - count)
+  for i in 0..count {
+    let at = place_at(b, wrap(b.panes[pane].places + skips + i))
+    let x = Singles.whole(i32(at.x)).minus(wide).over(g.scale).plus(n0_5).cut()
+    let y = Singles.whole(i32(at.y)).minus(high).over(g.scale).plus(n0_5).cut()
+    if i < glows_most { set_place(&b, wrap(g.places + i), Place(x = wrap(i16(x)), y = wrap(i16(y)))) }
+  }
+  let of = b.panes[pane]
+  let h = &b.panes[head]
+  h.places = g.places
+  h.across = count & 0xFFFF
+  h.tiles = wrap(of.tiles + skips)
+  h.x = of.x
+  h.y = of.y
+  h.ink = brighter(of.ink, n1_2) | (g.bright << 24)
+  h.wide = g.scale
+  h.high = g.scale
+  let last = place_at(b, wrap(of.places + all - 1))
+  let s = &b.panes[spark]
+  s.x = of.x.plus(Singles.whole(i32(last.x)))
+  s.y = of.y.plus(Singles.whole(i32(last.y)))
+  s.ink = brighter(of.ink, n1_8) | (if g.goes then 0 else 0x80000000)
+  show(&b, list, g.spark, not g.goes)
+  show(&b, list, g.head, count != 0)
+  show(&b, list, pane, g.shown != 0)
+  if not g.goes and g.shown == g.all {
+    show(&b, list, g.spark, false)
+    if not g.has_ended {
+      g.has_ended = true
+      news = .ends
+    }
+    if g.trail > 0 {
+      g.trail_time = g.trail_time.plus(time)
+      if g.trail_time.above(n0_033333335) {
+        g.trail_time = zero
+        g.trail = g.trail - 1
+      }
+    } else {
+      g.is_on = false
+    }
+  }
+  return news
+}
