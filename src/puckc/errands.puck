@@ -182,25 +182,31 @@ export positional fn send(
   return true
 }
 
-// Puts the blocks of the text [file] that can be tried into [e]: all, or the one that begins where [only] does.
-positional fn put_blocks(e: &Errand, file: u64, only: Grammar.Span) {
-  let tree = &OpenTexts.file_at(file)[0].tree
-  let starts = e.room.line_starts(e.was)
+// Calls [each] with where each block of [tree] stands that can be tried.
+positional fn blocks_of(tree: &Grammar.Tree, each: fn(span: Grammar.Span)) {
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
     var item = if tree.kind(top) == .Module then Symbols.next_item(&tree, top, nowhere) else nowhere
     while item != nowhere bound nowhere {
       let kind = tree.kind(item)
-      let span = tree.span(item)
-      let is_one = (kind == .Example or kind == .Identity) and tree.own_name(item, 0) != "workload"
-      if is_one and (only.end == 0 or span.start == only.start) {
-        let line = sat(u32(Views.partition_point(items = starts, before = (it) { it <= span.start })) - 1)
-        e.room.push(&e.blocks, Block(line = line, start = span.start, end = span.end))
+      if (kind == .Example or kind == .Identity) and tree.own_name(item, 0) != "workload" {
+        each(span = tree.span(item))
       }
       item = Symbols.next_item(&tree, top, item)
     }
     top = tree.node(top).next
   }
+}
+
+// Puts the blocks of the text [file] that can be tried into [e]: all, or the one that begins where [only] does.
+positional fn put_blocks(e: &Errand, file: u64, only: Grammar.Span) {
+  let starts = e.room.line_starts(e.was)
+  blocks_of(&OpenTexts.file_at(file)[0].tree, (span) {
+    if only.end == 0 or span.start == only.start {
+      let line = sat(u32(Views.partition_point(items = starts, before = (it) { it <= span.start })) - 1)
+      e.room.push(&e.blocks, Block(line = line, start = span.start, end = span.end))
+    }
+  })
 }
 
 // ---- The thread
@@ -273,6 +279,7 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
       text = e.room.copy(file_at(left.file)[0].tree.tokens.source)
       file_at(left.file)[0].arena.close()
     }
+    if one.path == e.path and read != 0 { text = with_asked(&e, text, &file_at(read)[0].tree) }
     if read != 0 { file_at(read)[0].arena.close() }
     Examining.add(&m, &h, one.path, text, one.path == e.path)
   }
@@ -299,6 +306,21 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   }
   judge(&e, is_complete, is_tried, why)
   Making.close(&h)
+}
+
+// The text [text], whose tree is [tree], without the blocks that nobody asked to try: blanks stand where they stood, so
+// all else is where it was. Trying one block of a file of long tests then takes as long as that block.
+positional fn with_asked(e: &Errand, text: [u8], tree: &Grammar.Tree) -> [u8] {
+  let to = e.room.copy(text)
+  if length(to) != length(text) { return text }
+  blocks_of(&tree, (span) {
+    if not any(for block in e.blocks.used() { block.start == span.start }) {
+      for k in span.start..u32(min(span.end, length(to))) {
+        if let byte = &to[k] { if byte != '\n' and byte != '\r' { byte = ' ' } }
+      }
+    }
+  })
+  return to
 }
 
 positional fn one_is_remark(one: Sourcing.Told) -> bool { return Sourcing.is_remark(one.said) }

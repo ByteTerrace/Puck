@@ -84,12 +84,13 @@ export struct Chord { key: Key = .none character: u8 = 0 held: Held = .none }
 /// What a part can tell besides its own event ([on]). The value of each event is a text that a function here reads.
 export enum Telling: u8 {
   key = 0              /// A [Chord]. There is no value.
-  /// The user moved the caret or selected text in a field or an area: [selection_of].
+  /// The user moved the caret or selected text in a field or an area, or gave it the focus: [selection_of].
   select = 1
   /// The part shows another piece of its content: [cells_of] returns the piece, also when the part appears or changes
   /// its size.
   scroll = 2
   /// The pointer rests in one place, for which [cells_of] returns the cell, or left the part, and then there is none.
+  /// If it went to another part that tells of it, that part is the first to tell.
   point = 3
   /// The user clicked with the key for commands held, as on a link in a code editor: [cells_of].
   follow = 4

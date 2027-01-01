@@ -231,6 +231,15 @@ test('a block is tried where it stands', async () => {
   await counts.right();
 });
 
+test('a block is tried without the others of its text', async () => {
+  counts.put('example { twice(1) == 4 }', 'example { twice(1) == 5 }\n\nexample { twice(1) == 4 }');
+  const [wrong, right] = await counts.ask('puck/blocks');
+  const one = await counts.ask('puck/try', { line: right.range.start.line });
+  assert.deepEqual([one.passed, one.failures, one.blocks], [true, [], [{ line: right.range.start.line, passed: true }]]);
+  const both = await counts.ask('puck/try');
+  assert.deepEqual(both.blocks, [{ line: wrong.range.start.line, passed: false }, { line: right.range.start.line, passed: true }]);
+});
+
 test('a file that comes and goes changes the program', async () => {
   const more = new Text(editor, 'src/more.puck', 'module More\n\n/// Three.\nexport const three: u32 = 3\n');
   editor.tell('workspace/didChangeWatchedFiles', { changes: [{ uri: more.uri, type: 1 }] });

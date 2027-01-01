@@ -1,0 +1,272 @@
+// What somebody does in the editor of a page, step by step, with what has to come of it. It runs in the page itself, so
+// that a browser that no program drives can be held against it too ([editor.mjs] says how each is done).
+//
+// [writes] takes a `<puck-editor>` beside which a language server runs, the folder of a file that it may open there, and
+// returns what it held: `{ what, is_so, got }` for each step. It changes nothing but that file.
+
+const text = `module Trial
+
+/// Adds.
+export positional fn add(a: u32, b: u32) -> u64 {
+  return u64(a) + b
+}
+
+example {
+  add(1, 2) == 3
+}
+
+example {
+  add(1, 2) == 4
+}
+
+positional fn other() -> u64 {
+  return add(1, 3)
+}
+`;
+
+export async function writes(editor, { path = '/worlds/trial/trial.puck', most = 20000, tell = () => {} } = {}) {
+  const root = editor.shadowRoot, all = [], said = [];
+  const one = selector => root.querySelector(selector), every = selector => [...root.querySelectorAll(selector)];
+  const sleep = time => new Promise(done => setTimeout(done, time));
+  const area = () => one('textarea'), now = () => area().value, chosen = () => now().slice(area().selectionStart, area().selectionEnd);
+  const news = () => one('.news').textContent;
+  const holds = (what, got, wanted) => {
+    const is_so = typeof wanted === 'function' ? Boolean(wanted(got)) : JSON.stringify(got) === JSON.stringify(wanted);
+    all.push({ what, is_so, got: is_so ? undefined : got });
+    tell(all.at(-1));
+    return is_so;
+  };
+  // Waits until [look] finds something, and holds that it did.
+  const comes = async (what, look) => {
+    for (const end = performance.now() + most; performance.now() < end; await sleep(10)) if (look()) return holds(what, true, true);
+    return holds(what, { news: news(), text: now().slice(0, 400) }, () => false);
+  };
+  const key = (name, held = {}, at = area()) =>
+    !at.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, composed: true, cancelable: true, ...held }));
+  const is_mac = /^(Mac|iP)/.test(navigator.platform), command = is_mac ? { metaKey: true } : { ctrlKey: true };
+  const put = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+  };
+  const choose = async (from, to = from) => {
+    area().focus();
+    area().setSelectionRange(from, to);
+    document.dispatchEvent(new Event('selectionchange'));
+    await sleep(20);
+  };
+  const write = letters => {
+    for (const letter of letters) {
+      const field = area(), at = field.selectionStart;
+      field.setRangeText(letter, at, field.selectionEnd, 'end');
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: letter }));
+    }
+  };
+  const undo = what => {
+    for (let k = 0; k < 9 && now() !== text; k++) key('z', command);
+    holds(what, now(), text);
+  };
+  const press = button => button.click();
+  const send = () => one('dialog form').requestSubmit();
+
+  for (const name of ['edited', 'saved', 'shows', 'wants']) editor.addEventListener(name, event => said.push({ name, ...event.detail }));
+  editor.tell('show', path, text, false);
+  await comes('a file that the page shows is there', () => area() && now() === text);
+  await choose(0);
+  await comes('the language server answers, and both tests have their mark', () => every('.run').length === 2);
+  await comes('the names have the colors of what they are', () => every('.parameter').length > 0);
+
+  // ---- What the server offers
+  let at = text.indexOf('return add(1, 3)') + 7;
+  await choose(at, at + 9);
+  write('o');
+  await comes('a letter brings offers', () => one('.offers'));
+  write('th');
+  holds('the best offer stands first', one('.offer')?.textContent, words => words?.startsWith('other'));
+  holds('Tab takes it', key('Tab'), true);
+  holds('with what belongs to a call', now().slice(at, at + 7), 'other()');
+  holds('and the list is gone', one('.offers'), null);
+  undo('all of it is undone');
+
+  // ---- Saving and trying
+  await choose(0);
+  key('s', command);
+  await comes('the page hears that the file is saved', () => said.some(event => event.name === 'saved' && event.file === path));
+  await comes('saving runs the tests', () => one('.failed') && one('.passed'));
+  holds('and says what came of them', news(), '1 test passed, 1 failed');
+  holds('a test that failed has a wave where it did', every('.wrong').length, count => count > 0);
+
+  // ---- A new name
+  at = text.indexOf('other');
+  await choose(at + 2);
+  key('F2');
+  if (await comes('a name can be changed', () => one('dialog form'))) {
+    holds('from what it is', one('dialog input').value, 'other');
+    put(one('dialog input'), 'third');
+    send();
+    await comes('and is another everywhere', () => now().includes('fn third()'));
+    undo('which is undone');
+  }
+
+  // ---- Form, lines and brackets
+  await choose(text.indexOf('  return u64'));
+  write('     ');
+  key('F', { altKey: true, shiftKey: true });
+  await comes('the text comes into form', () => now() === text);
+  at = text.indexOf('return u64');
+  await choose(at);
+  key('ArrowUp', { altKey: true });
+  holds('a line moves up', now().indexOf('return u64') < now().indexOf('export'), true);
+  undo('and back');
+  await choose(at);
+  key('/', command);
+  holds('a line becomes a comment', now().includes('  // return u64(a) + b'), true);
+  key('/', command);
+  holds('and a line again', now(), text);
+  await choose(text.indexOf(' + b') + 4);
+  write('\n');
+  holds('a new line begins under the one before', now().includes(' + b\n  \n}'), true);
+  undo('which is undone');
+  await choose(text.indexOf('\n'));
+  write('(');
+  holds('a bracket brings its partner', now().split('\n')[0], 'module Trial()');
+  write(')');
+  holds('which is typed over', [now().split('\n')[0], area().selectionStart], ['module Trial()', 14]);
+  undo('and undone');
+
+  // ---- Finding
+  await choose(0);
+  key('f', command);
+  await sleep(20);
+  const field = one('input[aria-label=Find]');
+  holds('the field to find has the focus', root.activeElement === field, true);
+  put(field, 'ADD');
+  holds('it finds all, whatever their case', one('.bar .note').textContent, '1 of 5');
+  holds('and selects the first', chosen(), 'Add');
+  key('Enter', {}, field);
+  holds('Enter goes to the next', [chosen(), one('.bar .note').textContent], ['add', '2 of 5']);
+  press(one('[aria-label="Match case"]'));
+  key('h', command, field);
+  put(one('input[aria-label="Replace with"]'), 'plus');
+  press(every('.bar button').find(button => button.textContent === 'All'));
+  holds('all are replaced at once', now().split('plus').length, 5);
+  area().focus();
+  undo('and come back at once');
+  key('Escape');
+  holds('Escape closes the field', one('.bar'), null);
+
+  // ---- Folding
+  await sleep(600);
+  press(one('.fold'));
+  holds('a fold hides its lines', [now().includes('return u64'), every('.dots').length], [false, 1]);
+  await choose(now().indexOf('example'));
+  write('x');
+  holds('what is typed under it stays in its place', now().includes('xexample'), true);
+  await sleep(400);
+  holds('and the page gets the whole text', said.filter(event => event.name === 'edited').at(-1)?.text, text.replace('example', 'xexample'));
+  key('z', command);
+  press(one('.fold'));
+  holds('the lines come back', now(), text);
+
+  // ---- Going somewhere
+  await choose(0);
+  key('F1');
+  holds('a key shows all commands', every('dialog .offer').length, count => count > 35);
+  put(one('dialog input'), 'go to a line');
+  key('Enter', {}, one('dialog input'));
+  holds('one of them asks for a line', one('dialog .title')?.textContent, 'Go to a line');
+  put(one('dialog input'), '5');
+  send();
+  holds('and goes there', area().selectionStart, text.indexOf('  return u64'));
+  await choose(text.indexOf('add(1, 3)') + 1);
+  key('F12');
+  await comes('a name leads to where it is declared', () => area().selectionStart === text.indexOf('add(a'));
+  key('k', command);
+  await comes('and says what it is', () => one('.card')?.textContent.includes('Adds.'));
+  key('j', command);
+  await comes('names of all files are listed', () => one('dialog .offer'));
+  put(one('dialog input'), 'write_number');
+  await comes('and found', () => one('dialog .offer')?.textContent.startsWith('write_number'));
+  await sleep(200);
+  key('Enter', {}, one('dialog input'));
+  await comes('a file of the library opens', () => area().getAttribute('aria-label').endsWith('can only be read'));
+  const library = now();
+  write('x');
+  holds('and nobody writes in it', now(), library);
+  editor.tell('show', path, text, false);
+  await comes('the first file is as it was', () => now() === text);
+
+  // ---- An input method
+  await choose(0);
+  area().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, composed: true }));
+  write('に');
+  area().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, composed: true }));
+  await sleep(50);
+  holds('what an input method writes is there once', now(), 'に' + text);
+  undo('and is undone');
+  return all;
+}
+
+// How long the editor takes for what somebody does in the text [long], in milliseconds: until the program has changed the
+// page, and until the browser has drawn it. The middle one and the slowest of each.
+export async function paces(editor, long, { path = '/worlds/trial/long.puck', times = 30 } = {}) {
+  const root = editor.shadowRoot, area = () => root.querySelector('textarea');
+  const drawn = () => new Promise(done => requestAnimationFrame(() => { const port = new MessageChannel(); port.port1.onmessage = () => done(); port.port2.postMessage(0); }));
+  const of = async (work, count = times) => {
+    const own = [], whole = [];
+    for (let k = 0; k < count; k++) {
+      await drawn();
+      const from = performance.now();
+      work(k);
+      own.push(performance.now() - from);
+      await drawn();
+      whole.push(performance.now() - from);
+    }
+    const sorted = list => list.sort((a, b) => a - b), middle = list => list[list.length >> 1];
+    return { own: [middle(sorted(own)), own.at(-1)], drawn: [middle(sorted(whole)), whole.at(-1)] };
+  };
+  const choose = at => {
+    area().focus();
+    area().setSelectionRange(at, at);
+    document.dispatchEvent(new Event('selectionchange'));
+  };
+  const write = letter => {
+    const at = area().selectionStart;
+    area().setRangeText(letter, at, area().selectionEnd, 'end');
+    area().dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: letter }));
+  };
+  const is_mac = /^(Mac|iP)/.test(navigator.platform);
+  const back = () => area().dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: !is_mac, metaKey: is_mac, bubbles: true, composed: true, cancelable: true }));
+  const result = {}, lines = long.split('\n').length;
+  result.open = await of(k => editor.tell('show', path + k % 2, long, false), 4);
+  await drawn();
+  const middle = long.indexOf('\n', long.length >> 1);
+  choose(middle);
+  result.letter = await of(() => write('a'));
+  result.line = await of(() => write('\n'), 10);
+  result.undo = await of(back, 10);
+  result.caret = await of(k => choose(middle - k));
+  const scroller = root.querySelector('.scroller'), high = scroller.scrollHeight / lines;
+  result.step = await of(k => { scroller.scrollTop = 200 * high + 3 * k * high; });
+  result.jump = await of(k => { scroller.scrollTop = ((k * 7919) % lines) * high; });
+  return { lines, bytes: new TextEncoder().encode(long).length, ...result };
+}
+
+// Whether the letters that are colored lie where those of the field do, so that the caret stands where it seems to: the
+// field needs no room to scroll in itself, and a line of it is as high and as wide as one of the picture.
+export function lies_right(editor) {
+  const root = editor.shadowRoot, area = root.querySelector('textarea'), rows = [...root.querySelectorAll('.row')];
+  const style = getComputedStyle(area), wanted = ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'tabSize', 'fontKerning', 'fontVariantLigatures'];
+  const other = rows.length ? getComputedStyle(rows[0]) : style;
+  return {
+    scrolls: [area.scrollWidth - area.clientWidth, area.scrollHeight - area.clientHeight],
+    differs: wanted.filter(name => style[name] !== other[name]),
+    edges: [style.paddingLeft, style.paddingTop, style.borderLeftWidth, style.borderTopWidth],
+    lines: (() => {
+      const box = area.getBoundingClientRect(), count = area.value.split('\n').length;
+      return rows.slice(0, 40).filter(row => {
+        const top = (row.getBoundingClientRect().top - box.top) / (box.height / count);
+        return Math.abs(top - Math.round(top)) > 0.1;
+      }).length;
+    })(),
+  };
+}

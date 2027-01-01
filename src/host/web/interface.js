@@ -450,9 +450,9 @@ export async function open(module, root = document.body, blank = {}, how = null,
   };
   // A browser tells of a selection later than of a text, and at the document or at the field, so each is compared with
   // the last one told.
-  function hear_selection() {
+  function hear_selection(is_new = false) {
     const field = focused(root);
-    if (!tells(field, 'select') || field === composing || at_of(field) === told_at.get(field)) return;
+    if (!tells(field, 'select') || field === composing || (!is_new && at_of(field) === told_at.get(field))) return;
     told_at.set(field, at_of(field));
     tell_part(field, 'select', '', ends_of(field));
   }
@@ -502,14 +502,15 @@ export async function open(module, root = document.body, blank = {}, how = null,
   let cells = new WeakMap();
   globalThis.addEventListener?.('resize', () => { cells = new WeakMap(); });
   let resting = 0, pointed = null;
-  // A pointer on its way from one part to another that tells of it has not left.
+  // A part hears that the pointer left it behind what the next one hears, and so knows where the pointer went.
   function rest(event, element) {
     clearTimeout(resting);
     if (!element && !pointed) return;
     resting = setTimeout(() => {
-      if (pointed && pointed !== element && root.contains(pointed)) tell_part(pointed, 'point');
+      const last = pointed;
       pointed = element;
       if (element && root.contains(element)) tell_part(element, 'point', cell_at(element, event));
+      if (last && last !== element && root.contains(last)) tell_part(last, 'point');
     }, 350);
   }
 
@@ -590,8 +591,10 @@ export async function open(module, root = document.body, blank = {}, how = null,
     if (nth >= 0 && press(own_of(event), 256 * 122 + 65536 * (held.command + nth * held.shift))) event.preventDefault();
   });
   if (!how) {
-    document.addEventListener('selectionchange', hear_selection);
-    for (const name of ['selectionchange', 'select', 'keyup', 'pointerup', 'focusin']) root.addEventListener(name, hear_selection);
+    document.addEventListener('selectionchange', () => hear_selection());
+    for (const name of ['selectionchange', 'select', 'keyup', 'pointerup']) root.addEventListener(name, () => hear_selection());
+    // A field that gets the focus says where its caret is, also where the program put it.
+    root.addEventListener('focusin', () => hear_selection(true));
     root.addEventListener('pointerdown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
     root.addEventListener('mousedown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
     root.addEventListener('pointermove', event => {
