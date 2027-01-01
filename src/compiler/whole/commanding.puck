@@ -124,7 +124,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "explain" { return Expounding.explain(&m, &typed) }
   if word == "hand" { return Attacking.hand(&m, &typed) }
   if word == "replay" { return Replaying.replay(&m, &typed) }
-  if word == "package" { return WebPages.desktop(&m, &typed) }
+  if word == "package" { return WebPages.package(&m, &typed) }
   if word == "page" { return WebPages.page(&m, &typed) }
   if word == "why" { return Why.why(&m, &typed) }
   if word == "profile" { return Profiling.profile(&m, &typed) }

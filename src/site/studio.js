@@ -301,6 +301,41 @@ function menus(at, browserMenu, save_as, manageWorlds) {
   });
 }
 
+const sha256 = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+// Whether [bytes] is a PE program for x86-64. The firmware starts only one whose subsystem is that of an EFI application.
+const is_pe = (bytes, subsystem) => {
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const at = bytes.length >= 64 && header.getUint16(0) === 0x4d5a ? header.getUint32(60, true) : bytes.length;
+  return at + 94 <= bytes.length && header.getUint32(at, true) === 0x4550 && header.getUint16(at + 4, true) === 0x8664 &&
+    (!subsystem || header.getUint16(at + 92, true) === subsystem);
+};
+const efi_application = 10;
+// Files of a store that are of the machine that runs it.
+const of_machine = ['running', 'open', 'lock'];
+const is_store = store => store.get('install-a')?.length && [...store.keys()].some(path => path.startsWith('objects/')) &&
+  [...store.keys()].some(path => path.startsWith('code/x86-64/'));
+
+// The files of the boot folder, as they lie at the top of the medium. The firmware starts the host itself, and the host
+// plays only the store whose install record names it.
+async function boot_files(files) {
+  const program = '/EFI/BOOT/BOOTx64.EFI';
+  const root = files.find(([path]) => path.endsWith(program))?.[0].slice(0, -program.length);
+  if (!root) throw new Failed('The compiler did not produce a boot program.');
+  const medium = files.filter(([path]) => path.startsWith(root + '/EFI/') || path.startsWith(root + '/puck/'))
+    .map(([path, bytes]) => [path.slice(root.length + 1), bytes]);
+  const store = new Map(medium.filter(([path]) => path.startsWith('puck/')).map(([path, bytes]) => [path.slice(5), bytes]));
+  const all = new Map(medium), host = all.get(program.slice(1)), words = all.get('EFI/BOOT/arguments.txt');
+  if (!is_store(store) || !words || decode(words).split(' ').slice(0, 2).join(' ') !== 'run /puck') {
+    throw new Failed('The game store is incomplete.');
+  }
+  if (!is_pe(host, efi_application)) throw new Failed('Unexpected executable format for ' + program + '.');
+  const digest = await sha256(host), record = store.get('install-a');
+  if (!record.some((_, at) => digest.every((byte, n) => record[at + n] === byte))) {
+    throw new Failed('The host does not match the build.');
+  }
+  return medium.filter(([path]) => !of_machine.includes(path.replace(/^puck\//, ''))).map(([path, bytes]) => ['/pack/' + path, bytes]);
+}
+
 // A portable store is rooted at the launcher. Keep the install records and their relative
 // paths together. A compiler that stopped after writing only some of them has no game to ship.
 async function desktop_files(name, platform, files) {
@@ -311,22 +346,18 @@ async function desktop_files(name, platform, files) {
     .map(([path, bytes]) => [path.slice(root.length + 1), bytes]));
   const paths = [...store.keys()];
   const host = paths.find(path => path.startsWith('hosts/') && path.endsWith('/puck' + suffix));
-  if (!host || !store.get('install-a')?.length || !paths.some(path => path.startsWith('objects/')) ||
-      !paths.some(path => path.startsWith('code/x86-64/'))) throw new Failed('The game store is incomplete.');
+  if (!host || !is_store(store)) throw new Failed('The game store is incomplete.');
   for (const path of [host, 'launcher' + suffix]) {
     const bytes = store.get(path);
     const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    const pe = windows && bytes.length >= 64 && header.getUint16(0) === 0x4d5a ? header.getUint32(60, true) : -1;
-    const valid = windows ? pe >= 0 && pe + 6 <= bytes.length && header.getUint32(pe, true) === 0x4550 &&
-      header.getUint16(pe + 4, true) === 0x8664 : bytes.length >= 20 && header.getUint32(0) === 0x7f454c46 &&
+    const valid = windows ? is_pe(bytes) : bytes.length >= 20 && header.getUint32(0) === 0x7f454c46 &&
       bytes[4] === 2 && bytes[5] === 1 && header.getUint16(18, true) === 62;
     if (!valid) throw new Failed('Unexpected executable format for ' + path + '.');
   }
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', store.get(host)));
-  if (Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') !== host.split('/')[1]) {
+  if (Array.from(await sha256(store.get(host)), n => n.toString(16).padStart(2, '0')).join('') !== host.split('/')[1]) {
     throw new Failed('The host does not match the build.');
   }
-  return [...store].filter(([path]) => !['running', 'open', 'lock'].includes(path))
+  return [...store].filter(([path]) => !of_machine.includes(path))
     .map(([path, bytes]) => [`/pack/${name}/${path}`, bytes]);
 }
 
@@ -503,7 +534,8 @@ export async function studio(at) {
   hear('downloads', () => { if (download) save_as(download.name, download.bytes); });
   hear('forgets_export', () => { download = null; });
   hear('cancels_export', () => cancel_export?.());
-  const desktop = async platform => {
+  // A game for a system, or for UEFI, which the compiler makes in a worker of its own.
+  const native_game = async platform => {
     const name = at.picked(), folder = '/worlds/' + worlds.get(name).folder;
     const sources = at.list().filter(([path]) => path.startsWith(folder + '/'));
     const build = tools.active;
@@ -519,13 +551,13 @@ export async function studio(at) {
     let job, timer, transcript = '';
     const stopped = new Promise((_, reject) => {
       cancel_export = () => reject(new Failed('Build cancelled.'));
-      timer = setTimeout(() => reject(new Failed('The desktop build timed out.')), 10 * 60 * 1000);
+      timer = setTimeout(() => reject(new Failed('The build timed out.')), 10 * 60 * 1000);
     });
     const wait = task => Promise.race([task, stopped]);
     try {
-      status('Loading desktop sources…');
+      status('Loading runtime sources…');
       const [base, extra] = await wait(Promise.all([at.author_parts(), at.load('desktop').then(bytes => unpack(bytes))]))
-        .catch(error => { throw error instanceof Failed ? error : new Failed('Could not load desktop sources. Retry or reload the page.'); });
+        .catch(error => { throw error instanceof Failed ? error : new Failed('Could not load the runtime sources. Retry or reload the page.'); });
       if (decode(extra.get('/web/desktop-of')) !== at.version) throw new Failed('Sources changed. Reload this page.');
       const library = base.files.list().filter(([path]) => path.startsWith('/src/'));
       const output = new Files(), out = '/out/package';
@@ -543,11 +575,11 @@ export async function studio(at) {
         const first = lines.find(line => /: error\b|^error\b|^refused|^RuntimeError|memory/i.test(line)) ?? lines.at(-1);
         layout.showOutput();
         page.tell('console');
-        page.tell('tool_log', 2, transcript.slice(-4096) || 'Desktop build failed.\n');
+        page.tell('tool_log', 2, transcript.slice(-4096) || 'Build failed.\n');
         if (/could not allocate memory|too little memory/i.test(transcript)) {
           throw new Failed('The browser ran out of memory. Close unused tabs and reopen the workshop.');
         }
-        throw new Failed(first || 'Desktop build failed. See Console.');
+        throw new Failed(first || 'Build failed. See Console.');
       }
       for (const line of new Set(transcript.split('\n').filter(line => line.includes('not judged whole')))) {
         layout.showOutput();
@@ -555,7 +587,8 @@ export async function studio(at) {
         page.tell('tool_log', 2, line + '\n');
       }
       status('Checking the game files…');
-      const all = await wait(desktop_files(name, platform, output.list()));
+      const made = output.list();
+      const all = await wait(platform === 'uefi' ? boot_files(made) : desktop_files(name, platform, made));
       status('Packing the ZIP…');
       let bytes, problem = '';
       job = at.run_command(await wait(code()), ['site_files', 'pack'], all, changes => {
@@ -573,14 +606,14 @@ export async function studio(at) {
     }
   };
   does('exports', async ({ text }) => {
-    if (text) return desktop(text);
+    if (text) return native_game(text);
     page.tell('exporting', 'Building the web game…');
     const name = at.picked(), store = await at.store_of();
     if (!store) throw new Failed('The world has an error. Put it right first.');
     const made = await work(['game', name, last(store.path)], store.files.map(([path, bytes]) => ['/store' + path.slice(store.path.length), bytes]));
     const parts = await Promise.all(game_parts.map(async path => [`/pack/${path}`, await at.load(path)]));
     // Another export is another release, for whoever played the one before.
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', made.written.find(([path]) => path === `/pack/play/${name}`)[1]));
+    const digest = await sha256(made.written.find(([path]) => path === `/pack/play/${name}`)[1]);
     const release = [['/pack/version', encode([...digest].map(one => one.toString(16).padStart(2, '0')).join(''))]];
     const title = decode(await at.load('play.html')).replace(/<title>[^<]*/, () => `<title>${name}`).replace('<body', '<body data-alone');
     ready(`${name}_web.zip`, await packed([...made.written, ...parts, ...release, ['/pack/index.html', encode(title)]]));
