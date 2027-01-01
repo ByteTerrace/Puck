@@ -83,7 +83,7 @@ export struct Group {
   homes: Lists.List(Home)    // and by them who has each.
   ways: Lists.List(u32)      // The sources that others lead to,
   leads: &[Spans.Span]       // and by source which of these it does.
-  relied: Lists.List(u32)    // Those that the language calls by itself.
+  relied: Lists.List(u32)    // Implicit calls and files that set bindings.
   parts: &[u128]             // By source what a stamp has of it for others, or 0 before somebody asked.
 }
 
@@ -400,6 +400,12 @@ positional fn list_pages(e: &Edition) {
   }
 }
 
+// A provider has two names in this index. Only its own is a declaration.
+positional fn add_home(t: &Symbols.Table, g: &Group, text: [u8], at: u32, place: u32, own: bool) {
+  let name = g.names.intern(text, &t.room.from) else { t.room.mark_short() return }
+  t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = own))
+}
+
 // Finds by the facts which source of each program leads to which.
 positional fn connect(e: &Edition) {
   let t = &e.table
@@ -414,17 +420,8 @@ positional fn connect(e: &Edition) {
       let at = files[nth]
       for page in (e.facts[at] else SourceFacts.Facts()).pages {
         let place = sat(u32(nth))
-        if let name = g.names.intern(page.name, &t.room.from) {
-          t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
-        } else {
-          t.room.mark_short()
-        }
-        if page.implements == "" { continue }
-        if let name = g.names.intern(page.implements, &t.room.from) {
-          t.room.push(&g.homes, Home(name = name, source = at, nth = place))
-        } else {
-          t.room.mark_short()
-        }
+        add_home(&t, &g, page.name, at, place, true)
+        if page.implements != "" { add_home(&t, &g, page.implements, at, place, false) }
       }
     }
     t.room.sort(items = &g.homes.used(), less = (a, b) {
