@@ -238,6 +238,8 @@ positional fn is_early(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) -> b
   if not own.is_open or not (d.is_unknown(own.program) or d.is_behind()) { return false }
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte_of(&d, &j, at, given), &goal)
+  // A reading can already answer for a known name while the check looks for uses in other files.
+  if goal.is_there and length(d.held(own.program)) != 0 { return false }
   return not goal.is_local
 }
 

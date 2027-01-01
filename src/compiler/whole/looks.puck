@@ -383,6 +383,19 @@ export positional fn look(
   return settled(&to)
 }
 
+/// What the memory check of [path] left unjudged, to tell beside its messages in the editor.
+export positional fn unjudged(h: &Held, path: [u8], room: &Supplies.Supply) -> [u8] {
+  let p = &h.program
+  var count: u32 = 0
+  let names = stack(Lists.List(u8))
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    if one.path == path { count = sat(count + Sourcing.halves_of(&p, k, &room, &names)) }
+  }
+  if count == 0 { return "" }
+  return Sourcing.unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
+}
+
 // Takes what the program of [h] says of the file [path], or of all files for nothing.
 positional fn take_messages(h: &Held, path: [u8]) {
   for one in h.program.told.used() {

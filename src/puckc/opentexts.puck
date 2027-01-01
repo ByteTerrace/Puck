@@ -1,9 +1,9 @@
 /// What `puckc language` works on: the texts that an editor has open, the programs that they belong to, and what the
 /// last whole check of each program said. Nobody but this module keeps a text.
 ///
-/// A program is checked as a whole ([Looks.hold]), with its worlds, once nobody has typed for a moment. That runs on a
-/// thread of its own, one check after the other. A newer text ends the check that runs, and only a check that came to
-/// its end and was not ended is shown or kept ([is_shown]). Until then what was said of the last one stays.
+/// A text is checked with its imports first, then the program as a whole ([Looks.hold]). Only this first whole check
+/// can run beside a check of a new text. After it a look ([Looks.look]) can borrow its modules. A newer text ends a
+/// look or a later whole check. Until a whole check of the current texts comes back the editor says what is pending.
 ///
 /// The thread that answers an editor calls [go_on] whenever it has no letter, and never checks anything itself. A check
 /// that is done rings the bell of [Desk.box].
@@ -460,7 +460,8 @@ export positional fn stale(d: &Desk, path: [u8]) {
       doc.pending = true
       doc.whole.is_right = false
       clear_facts(&d, &doc.early)
-      if not doc.is_open or doc.program != k { continue }
+      clear_facts(&d, &doc.trial)
+      if not doc.is_open { continue }
       if n == changed and alone { one.changed = n }
       if doc.next == .rest { doc.next = .none_yet }
       judging(&d, &doc, "The whole program has not been judged yet.")
@@ -680,6 +681,8 @@ positional fn prepare(d: &Desk, at: u32, step: Step, of: u32) -> u64 {
   }
   for one in listed.used() {
     let file = newest(&d, one.path)
+    // A partial checkout can lack a library file named by convention. Only a file on disk can fail to read.
+    if file == 0 and not one.is_asked and not Shell.is_file(one.path) { continue }
     if file == 0 {
       drop_held(&d, made)
       tell_failed(&d, p, one.path)
@@ -782,8 +785,7 @@ fn check_all(given: ptr) -> u32 {
 positional fn show_one(d: &Desk, job: &Held, doc: &Document) {
   let file = &file_at(job.file)[0]
   let p = &job.looks.program
-  // In a cycle the order of the roots decides which declarations a reader can see. A torn test can end the
-  // whole check at syntax. Only the parser speaks in either case.
+  // In a cycle the order of the roots decides which declarations a reader can see. Leave that to the program.
   let names = not p.goes_round
       and not p.lacks_file
       and not any(for unit in p.units.used() { unit.closes })
@@ -795,7 +797,12 @@ positional fn show_one(d: &Desk, job: &Held, doc: &Document) {
   }
   clear_facts(&d, &doc.early)
   for one in Looks.messages(&job.looks) {
-    if one.path != doc.path or one.is_remark { continue }
+    if one.path != doc.path { continue }
+    if one.reason != "" {
+      judging(&d, &doc, one.reason)
+      continue
+    }
+    if one.is_remark { continue }
     let said = one.said
     let grammar = any(for mistake in file.mistakes { mistake.code == said.code and mistake.start == said.start })
     if not grammar {
@@ -830,8 +837,12 @@ positional fn collect(d: &Desk) {
     let was = (d.programs.get(at) else Program()).held
     let stale = (d.programs.get(at) else Program()).is_stale
     if let p = &d.programs.used()[at] {
-      drop_held(&d, p.preview)
-      p.preview = 0
+      // The first check can finish behind a newer reading. That reading borrowed nothing from it.
+      if not stale {
+        drop_held(&d, p.preview)
+        p.preview = 0
+        p.changed = none
+      }
       p.held = made
       p.has_failed = false
     }
@@ -890,7 +901,7 @@ positional fn show_whole(d: &Desk, at: u32) {
     }
     let to = &document(&d, k)[0] else { continue }
     // Another program can have the same file of the library. Its own says what is shown.
-    if to.program != at and not is_said { continue }
+    if to.program != at and (to.is_open or not is_said) { continue }
     let had = to.whole.remarks.count > 0
     if not open_facts(&d, &to.whole) {
       tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
@@ -908,10 +919,16 @@ positional fn show_whole(d: &Desk, at: u32) {
     }
     if to.program == at {
       clear_facts(&d, &to.early)
+      let left = Looks.unjudged(&from.looks, entry.path, &to.whole.room)
+      if to.whole.room.short {
+        tell_failed(&d, d.programs.get(at) else Program(), "There is no memory.")
+        continue
+      }
       to.pending = false
-      to.whole.is_right = Looks.is_right(&from.looks, entry.path)
+      to.whole.is_right = left == "" and Looks.is_right(&from.looks, entry.path)
       if to.is_open {
-        let reason = if to.whole.is_right or any(for one in to.whole.remarks.used() { not one.is_remark }) then ""
+        let reason = if left != "" then left
+            else if to.whole.is_right or any(for one in to.whole.remarks.used() { not one.is_remark }) then ""
             else "Puck could not judge this text completely. See the program's other errors and the Puck log."
         judging(&d, &to, reason)
       }
