@@ -439,7 +439,10 @@ positional fn function(c: &Writing.Writer, node: u32) {
   // An interface says of each function whether only a node may have it.
   if row.role == .asked {
     let last = c.s.tree.tokens.text(sat(c.s.tree.node(node).end - 1))
-    row.effect = if last == "pure" then .sim else .node
+    row.effect = if last == "pure" or last == "sim" then .sim
+        else if last == "floats" then .floats
+        else if last == "present" then .present
+        else .node
   }
   let had = c.s.declared(name)
   if had.means == .function and is_second(&c, had.at, node) {

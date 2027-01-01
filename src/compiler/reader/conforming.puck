@@ -9,7 +9,10 @@
 module Conforming
 import Bounds
 import Core
+import Growable
 import Lists
+import Maps
+import Relations
 import Modules
 import Spellings
 import Subjects
@@ -104,8 +107,7 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
       s.tell_at(.T025, header(&s, node, 1), say, s.kept.joined([s.text(own_name(&s)), ".", s.text(f.name)]), own_way)
       return
     }
-    if any(for claim in (f.claims.view(s.m.claims.used()) else []) { not claim.of_result }) {
-      let say = "`{a}` requires conditions on its arguments that interface `{b}` does not declare"
+    if let say = difference(&s, f, &m, want) {
       s.tell_at(.T025, header(&s, node, 1), say, s.text(f.name), s.text(s.m.implements))
       return
     }
@@ -118,8 +120,130 @@ positional fn own_name(s: &Subjects.Subject) -> u32 { return (s.others[s.here] e
 positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {
   let one = f.params.view(s.m.params.used()) else []
   let two = want.params.view(m.params.used()) else []
-  if length(one) != length(two) or f.gives != want.gives { return false }
-  for k in 0..min(length(one), length(two)) { if one[k].type != two[k].type { return false } }
+  if length(one) != length(two) or not fits(&s, f.gives, want.gives) { return false }
+  for k in 0..min(length(one), length(two)) { if not fits(&s, two[k].type, one[k].type) { return false } }
+  return true
+}
+
+// Only the range of a value may vary. A writable place would also carry values the other way.
+positional fn fits(s: &Subjects.Subject, given: u32, wanted: u32) -> bool {
+  if given == wanted { return true }
+  if given == 0 or wanted == 0 { return false }
+  var a = s.row(given).is
+  var b = s.row(wanted).is
+  if a.form != .plain or not a.kind.is_integer() or a.by != 0 { return false }
+  a.low = 0
+  a.high = 0
+  b.low = 0
+  b.high = 0
+  return a == b and s.limits(given).within(s.limits(wanted))
+}
+
+// Claims from two declarations use the same coordinates even where the authors chose different parameter names.
+struct Coordinate { of: u32 atom: u32 lane: u32 }
+struct Facts { r: Relations.Relations atoms: Maps.Map(Coordinate, u32) }
+
+positional fn holds(
+  s: &Subjects.Subject,
+  known: &Facts,
+  m: &Modules.Module,
+  claim: Modules.Claim,
+  params: [Modules.Param],
+  want: Modules.Function,
+  f: Modules.Function,
+  learns: bool,
+) -> bool {
+  let sum = stack(Relations.Sum)
+  sum.plus = claim.plus
+  let terms = claim.terms.view(m.terms.used()) else { return false }
+  for term in terms {
+    if term.of == Modules.amount { return false }
+    let key = Coordinate(of = term.of, atom = term.atom, lane = term.lane)
+    var atom = known.atoms.get(key) else nowhere
+    if atom == nowhere {
+      let param = want.params.get(params, term.of) else Modules.Param()
+      let type = if term.of == Modules.result then f.gives else param.type
+      let row = s.row(type).is
+      let range = if row.form == .plain then s.limits(type) else Bounds.any
+      atom = known.r.new_atom(range)
+      if not Growable.put(into = &known.atoms, key = key, value = atom, from = &s.work.from) { return false }
+    }
+    sum.put(atom, term.times)
+  }
+  if sum.is_far { return false }
+  if learns { known.r.learn(&sum) return not known.r.room.short }
+  return known.r.proves(&sum) and not known.r.room.short
+}
+
+// Repeated clauses count separately. There are usually zero or one, so compare the short lists without a table.
+positional fn same_ends(ends: [Modules.End], expected: [Modules.End]) -> bool {
+  if length(ends) != length(expected) { return false }
+  for one in ends {
+    let have = count(for other in ends where one.param == other.param
+        and one.path == other.path
+        and one.since == other.since)
+    let need = count(for other in expected where one.param == other.param
+        and one.path == other.path
+        and one.since == other.since)
+    if have != need { return false }
+  }
+  return true
+}
+
+positional fn difference(
+  s: &Subjects.Subject,
+  f: Modules.Function,
+  m: &Modules.Module,
+  want: Modules.Function,
+) -> [u8]? {
+  let invalid = "Cannot check the claims of `{a}` against interface `{b}`"
+  let ends = f.ends.view(s.m.ends.used()) else { return invalid }
+  let expected = want.ends.view(m.ends.used()) else { return invalid }
+  if not same_ends(ends, expected) { return "`{a}` ends different memory from interface `{b}`" }
+  if f.claims.count == 0 and want.claims.count == 0 { return none }
+  let asks = want.claims.view(m.claims.used()) else { return invalid }
+  let gives = f.claims.view(s.m.claims.used()) else { return invalid }
+  let known = stack(Facts)
+  let body = stack(Core.Body)
+  known.r.begin(s.work, &body, s.desk.types)
+  // No result may help prove an input obligation. The legitimate inputs remain known when checking the result.
+  if not implies(&s, &known, &m, want, f, asks, gives, false) {
+    return "`{a}` requires conditions on its arguments that interface `{b}` does not declare"
+  }
+  if not implies(&s, &known, &m, want, f, gives, asks, true) {
+    return "`{a}` does not promise the result required by interface `{b}`"
+  }
+  return none
+}
+
+// Arguments flow from the caller to the module. Results flow back.
+positional fn implies(
+  s: &Subjects.Subject,
+  known: &Facts,
+  m: &Modules.Module,
+  want: Modules.Function,
+  f: Modules.Function,
+  given: [Modules.Claim],
+  required: [Modules.Claim],
+  results: bool,
+) -> bool {
+  let params = m.params.used()
+  for one in given {
+    if one.of_result != results { continue }
+    if results {
+      if not holds(&s, &known, &s.m, one, params, want, f, true) { return false }
+    } else if not holds(&s, &known, &m, one, params, want, f, true) {
+      return false
+    }
+  }
+  for one in required {
+    if one.of_result != results { continue }
+    if results {
+      if not holds(&s, &known, &m, one, params, want, f, false) { return false }
+    } else if not holds(&s, &known, &s.m, one, params, want, f, false) {
+      return false
+    }
+  }
   return true
 }
 

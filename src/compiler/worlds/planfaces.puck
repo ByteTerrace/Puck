@@ -628,6 +628,11 @@ positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to:
   to.keeping = Interfaces.keeps_all
   to.asker = of.asker
   to.facts = claimed(&s, of.claims)
+  let ends = stack(Lists.List(Interfaces.End))
+  for one in (of.ends.view(s.m.ends.used()) else []) {
+    s.kept.push(&ends, Interfaces.End(param = one.param, path = s.types_in(one.path), since = one.since))
+  }
+  to.ends = ends.used()
   if too_long(to.signature) { note_long(&f, of.node, true) }
   if too_long(to.name) or any(for one in names { too_long(one) }) or any(for one in to.facts { too_long(one.said) }) {
     note_long(&f, of.node, false)

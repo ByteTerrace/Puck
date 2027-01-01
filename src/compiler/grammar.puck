@@ -2963,7 +2963,9 @@ positional fn interface_block(p: &Parser) {
     } else if p.word == "fn" or p.word == "positional" {
       p.head("the function", "f")
       p.leaves()
-      if p.word == "node" or p.word == "pure" { p.take() }
+      p.given_back()
+      p.holding()
+      if Texts.has_word("node pure sim floats present", p.word) { p.take() }
       p.close(one, .InterfaceFunction)
     } else {
       p.stray_for("a contract declaration")
