@@ -277,7 +277,7 @@ positional fn edge(w: &Walk, t: &Symbols.Table, from: u32, to: u32) {
 }
 
 // These functions have callers that the compiler supplies. Entry exports are visible to a page,
-// and the exports of a node entry are called by ordinal.
+// and the exports of node instances are called by ordinal.
 positional fn implicit(page: [u8], name: [u8]) -> bool {
   return page == Making.shader_math
       or (page == Guarding.asker and (name == Guarding.baseline or name == Guarding.upper))
@@ -365,9 +365,9 @@ positional fn plan(w: &Walk, e: &NameBook.Edition, program: u32, page: Symbols.P
       let index = &w.pages[k] else { return false }
       let span = index.items
       root(&w, span.at)
-      if page.kind != .World and tree.kind(tree.parent(id)) != .NodeEntry { continue }
+      // Worldmaking.roots_of publishes every function of every node instance.
       for at in span.at..span.end() {
-        let item = w.items.get(at) else { break }
+        let item = w.items.get(at) else { return false }
         if item.exported and (page.kind == .World or item.kind == .Function) { root(&w, at) }
       }
     }

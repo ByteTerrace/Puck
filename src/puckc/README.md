@@ -82,9 +82,10 @@ It skips `out` and other hidden directories in a checkout scan. Source options s
 `puckc check --unreached` follows each checkout program and world separately. Give it paths to
 check one program instead. It uses the same resolved names as `ask`. Calls, function addresses,
 types, constants and member references count. Imports alone, local names, strings and comments
-do not. An entry and its callable exports, the instances and exports of a world, the entry of
-a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
-start the search. Instance arguments can name a module even without an instance of it.
+do not. An entry and its callable exports, the instances and exports of a world, all exported
+functions of each node instance (including threads called by ordinal), and the arithmetic
+functions requested by the compiler start the search.
+Instance arguments can name a module even without an instance of it.
 Seats and data feed the inputs. State fields and world exports can be read by the host,
 the console, MCP, replays and `why`. Console arguments are compiled beside the world's
 sources. Since future commands are unknown, the check counts every export of those
