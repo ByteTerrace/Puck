@@ -685,7 +685,7 @@ positional fn try_taught(r: &Run) {
 }
 
 const lower: [u8] = """
-raw module Lower
+module Lower
 import Arenas
 export positional fn bit(n: u32) -> u32 { return u32("old"[1]) & n & 1 }
 export positional fn ended(own: &Arenas.Arena) -> u32 { return if own.lacks then 1 else 0 }
@@ -694,7 +694,7 @@ export fn width() -> u32 { return 4 }
 """
 
 const over_lower: [u8] = """
-raw module Upper
+module Upper
 import Lower
 import Shelf
 const names: [[u8]; 2] = ["one", "another"]
@@ -708,7 +708,7 @@ fn last(own: &Shelf.Rows) -> u32 {
 """
 
 const over_lower_in_a_test: [u8] = """
-raw module Upper
+module Upper
 import Shelf
 fn one() -> u32 { return 1 }
 example {
@@ -723,7 +723,7 @@ example {
 """
 
 const lower_of_either: [u8] = """
-raw module Lower
+module Lower
 import Arenas
 export positional fn ended(own: &Arenas.Arena, other: &Arenas.Arena) -> u32 {
   other.reset(0)
@@ -733,7 +733,7 @@ export positional fn ended(own: &Arenas.Arena, other: &Arenas.Arena) -> u32 {
 """
 
 const over_either: [u8] = """
-raw module Upper
+module Upper
 import Arenas
 import Lower
 import Shelf
@@ -746,7 +746,7 @@ fn last(own: &Shelf.Rows, spare: &Arenas.Arena) -> u32 {
 """
 
 const over_either_in_a_test: [u8] = """
-raw module Upper
+module Upper
 import Arenas
 import Shelf
 fn one() -> u32 { return 1 }
@@ -966,7 +966,7 @@ positional fn try_instances(r: &Run) {
 }
 
 const desks: [u8] = """
-raw module Desks
+module Desks
 import Shelf
 export struct Desk { rows: Shelf.Rows }
 export struct Room { all: &[Shelf.Rows] }
@@ -977,7 +977,7 @@ export positional fn ended(d: &Desk) { d.rows.arena.reset(0) }
 """
 
 const racks: [u8] = """
-raw module Desks
+module Desks
 import Shelf
 export struct Rack { rows: Shelf.Rows(T) } where T in any
 
@@ -985,7 +985,7 @@ export struct Rack { rows: Shelf.Rows(T) } where T in any
 
 // Readers of a view after its memory is gone, none of which names the struct that has both.
 const by_a_result: [u8] = """
-raw module Reader
+module Reader
 import Desks
 fn late(r: &Desks.Room) -> u32 {
   let own = &Desks.rows_of(&r)[0] else { return 0 }
@@ -997,7 +997,7 @@ fn late(r: &Desks.Room) -> u32 {
 """
 
 const by_an_element: [u8] = """
-raw module Reader
+module Reader
 import Desks
 fn late(desks: &[Desks.Desk]) -> u32 {
   let own = &desks[0] else { return 0 }
@@ -1009,7 +1009,7 @@ fn late(desks: &[Desks.Desk]) -> u32 {
 """
 
 const by_an_open_type: [u8] = """
-raw module Reader
+module Reader
 import Desks
 fn late(rack: &Desks.Rack(u32)) -> u32 {
   let all: &[u32] = rack.rows.room.zeros(2)
@@ -1020,7 +1020,7 @@ fn late(rack: &Desks.Rack(u32)) -> u32 {
 """
 
 const by_summaries: [u8] = """
-raw module Reader
+module Reader
 import Desks
 fn late(d: &Desks.Desk) -> u32 {
   let all = Desks.given(&d)
@@ -1050,7 +1050,7 @@ positional fn try_reaches(r: &Run) {
     write(&r, r.program.room.joined([near, "/shelf.puck"]), if way.is_open then shelf_of_any else shelf)
     write(&r, r.program.room.joined([near, "/desks.puck"]), if way.is_open then racks else desks)
     write(&r, r.program.room.joined([near, "/reader.puck"]), way.reader)
-    write(&r, filled, "raw module Filler\n")
+    write(&r, filled, "module Filler\n")
     says(&r, way.what, words, true, "All checks passed")
     write(&r, filled, if way.is_open then edited(&r, filler_of_one, "u8", "u32") else filler)
     let warm = said_of(&r, words)
