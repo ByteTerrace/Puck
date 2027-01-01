@@ -1,0 +1,23 @@
+// The seat has to name the type of the input. A private function and a module
+// without any public face are still unreachable.
+// puckc check --unreached fails "5 declarations, 3 unreached"
+// puckc check --unreached fails "unreached and untested: {..} Boat.idle"
+// puckc check --unreached fails "unreached and untested: {..} Shore"
+module Boat
+export struct Paddle { on: bool = false }
+input player: Paddle
+input file: [u8]
+export state { count: u32 = 0 }
+tick { if player.on { count = sat(u32(length(file))) } }
+fn idle() -> u32 { return 7 }
+
+world boats {
+  rate 60
+  seat sailors
+  data cargo
+  Boat(player = sailors, file = cargo)
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+module Shore
+fn paint() -> u32 { return 1 }
