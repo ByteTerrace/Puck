@@ -23,6 +23,7 @@ import Folds
 import Integers
 import KnownCalls
 import Lists
+import OwnCode
 import Pir
 import PirText
 import Pools
@@ -559,6 +560,7 @@ positional fn tabled(w: &Walker, symbol: u32, at: i64, type: Pir.Type) -> u32? {
   let m = &p.module[0] else { return none }
   if row == 0 or type.lanes != 1 or type.kind == .ptr or type.kind.is_float() { return none }
   let table = m.tables.get(i64(row) - 1) else { return none }
+  if OwnCode.is_unwritten(table, m.data.used()) { return none }
   let bytes = type.kind.bytes()
   if at < 0 or bytes == 0 or bytes > 16 or at + bytes > i64(table.count) * table.type.kind.bytes() { return none }
   var bits: u128 = 0
@@ -2519,6 +2521,8 @@ positional fn known_bits(w: &Walker, n: u32, to: &Lists.List(u128)) -> bool {
   let m = &p.module[0] else { return false }
   let nth: u32 = (w.callees[base.symbol] else Scouting.Callee()).table - 1 else { return false }
   let table = m.tables.get(nth) else { return false }
+  // [KnownCalls.finds] sees only the tables that a function names itself, and not one that it is handed.
+  if OwnCode.is_unwritten(table, m.data.used()) { return false }
   if place.at < 0 or u64(place.at) > Pir.table_bytes(of = table) { return false }
   let at: u32 = place.at else { return false }
   p.room.push(&to, KnownCalls.bits_of(KnownCalls.Place(table = nth, at = at)))

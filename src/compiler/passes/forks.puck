@@ -30,6 +30,7 @@ import Arenas
 import Evaluator
 import Kinds
 import Lists
+import OwnCode
 import Pir
 import PirText
 import Pools
@@ -782,6 +783,7 @@ positional fn elements(f: &Finder, m: &Pir.Module, of: Element) -> Source? {
   let table = first(for one in m.tables.used() where one.name == of.table { one }) else { return none }
   let bytes = table.type.kind.bytes()
   if table.type.lanes != 1 or bytes == 0 or bytes > 8 or table.count == 0 or table.count > largest { return none }
+  if OwnCode.is_unwritten(table, m.data.used()) { return none }
   var past: i128 = 0
   for k in 0..table.count {
     var bits: u128 = 0
@@ -1221,6 +1223,27 @@ example {
     "    yield %s\n  }\n  return %r\n}\n",
   ])
   hands_on(&room, &from, source, stack([10u128, 11, 12, 11, 13, 10, 12, 13]))
+}
+
+// A table that the linker still writes is asked where the program runs. The same one without a name behind its mark is
+// as it is, and gives a jump.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let body = room.joined([
+    "fn @f(%x: u32) -> (u32) effect pure {\n  %i = prove %x, 0, 7\n  %k = lookup u8, @kinds, %i\n",
+    "  %c0 = const u8 112\n  %c1 = const u8 117\n  %c2 = const u8 99\n  %a = eq %k, %c0\n",
+    "  %r = if %a -> (u32) {\n    %n = const u32 10\n    yield %n\n  } else {\n    %b = eq %k, %c1\n",
+    "    %s = if %b -> (u32) {\n      %o = const u32 11\n      yield %o\n    } else {\n",
+    "      %d = eq %k, %c2\n      %t = if %d -> (u32) {\n        %p = const u32 12\n        yield %p\n",
+    "      } else {\n        %q = const u32 13\n        yield %q\n      }\n      yield %t\n    }\n",
+    "    yield %s\n  }\n  return %r\n}\n",
+  ])
+  let wanted = stack([10u128, 11, 12, 13, 12, 13, 10, 11])
+  hands_on(&room, &from, room.joined(["module m\n", OwnCode.place_line(&room, "kinds", ""), body]), wanted)
+  not hands_on(&room, &from, room.joined(["module m\n", OwnCode.place_line(&room, "kinds", "x"), body]), wanted)
 }
 
 // Questions whose arms give constants in front of questions about these: one jump by the first number.

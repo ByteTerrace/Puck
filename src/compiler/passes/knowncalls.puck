@@ -4,10 +4,11 @@
 /// small.
 ///
 /// [finds] says beforehand which functions can be run so: those of which nothing hangs on the processor, on memory that
-/// others write, on a clock, on a system or on where something lies. A run that comes to no end within
-/// [Interpreter.patience], needs more room than [most_room], breaks a claim, ends at a fault or gives a `float32` that
-/// is no number has no answer, and then the call stays what it was. None of that is a mistake of the program: the call
-/// may never be reached. All of it hangs on the code alone, so each machine and each thread leaves the same calls.
+/// others write, on a table that the linker fills ([OwnCode.is_unwritten]), on a clock, on a system or on where
+/// something lies. A run that comes to no end within [Interpreter.patience], needs more room than [most_room], breaks a
+/// claim, ends at a fault or gives a `float32` that is no number has no answer, and then the call stays what it was.
+/// None of that is a mistake of the program: the call may never be reached. All of it hangs on the code alone, so each
+/// machine and each thread leaves the same calls.
 ///
 /// Too little memory is no such reason: a machine with less of it would make other code. [Runner.room] is short then,
 /// and whoever asked has to fail.
@@ -18,6 +19,7 @@ import Growable
 import Indexes
 import Interpreter
 import Lists
+import OwnCode
 import Pir
 import PirText
 import Scouting
@@ -141,6 +143,10 @@ export positional fn finds(
         let callee = callees[step.symbol] else Scouting.Callee()
         // What is no function of the module belongs to another one or to a system.
         if callee.row == 0 { is_bound = true } else { room.push(&calls, Graphs.Edge(from = k, to = callee.row - 1)) }
+      }
+      if step.op == .address or step.op == .lookup {
+        let table = m.tables.get(i64((callees[step.symbol] else Scouting.Callee()).table) - 1) else Pir.Table()
+        is_bound = is_bound or OwnCode.is_unwritten(table, m.data.used())
       }
       is_bound = is_bound or hangs_on_more(&body, step, callees)
     }
@@ -425,7 +431,10 @@ positional fn fitting(body: [u8]) -> bool? {
   from.over(stack([u8; 1 << 18]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let source = room.joined([around, "\nfn @main(%p: ptr 64, %n: u64) -> () effect node {\n", body, "  return\n}\n"])
+  let waits = OwnCode.place_line(&room, "waits", "x")
+  let source = room.joined([
+    around, waits, "\nfn @main(%p: ptr 64, %n: u64) -> () effect node {\n", body, "  return\n}\n"
+  ])
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
@@ -493,6 +502,8 @@ const hangs: [[u8]] = [
   "  %q = convert ptr, %n\n",
   "  %s = stack 16\n  store %p, %s + 0\n",
   "  %q = address @c\n",
+  "  %q = address @waits\n  %a = load u8, %q + 0\n",
+  "  %z = const u32 0\n  %a = lookup u8, @waits, %z\n",
   "  %z = const u32 0\n  %a = cpuid %z, %z\n",
   "  %a = xcr0\n",
   "  %z = const u64 0\n  %a = stamp u64, %p + 0, %z\n",

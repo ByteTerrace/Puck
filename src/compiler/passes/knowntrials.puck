@@ -1,9 +1,12 @@
 /// Trials of [KnownCalls]: calls that are worked out, and give what they gave, and calls that have to stay.
 module KnownTrials
+import Arenas
 import KnownCalls
+import OwnCode
 import Pir
 import Polishing
 import RunTrials
+import Supplies
 
 const stages: RunTrials.Stages = RunTrials.Stages(pairs = false, forks = false)
 // More steps than a function goes in with because it is short, so that only [KnownCalls] takes a call away.
@@ -35,6 +38,83 @@ example {
   (calls_stay(stays_apart) else 0) == 2
   (calls_stay(reads_a_cell) else 0) == 2
 }
+
+// A call that reads a table which the linker still writes, and a lookup in it by a number that is known. The same table
+// without a name behind its mark is as it is: nothing of either is left.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let waits = room.joined(["module m\n\n", OwnCode.place_line(&room, "t", "x"), reads_a_place])
+  let stays = room.joined(["module m\n\n", OwnCode.place_line(&room, "t", ""), reads_a_place])
+  // The address of it is handed to a function that names no table.
+  let hands = room.joined(["module m\n\n", OwnCode.place_line(&room, "t", "x"), is_handed_a_place])
+  let hands_one = room.joined(["module m\n\n", OwnCode.place_line(&room, "t", ""), is_handed_a_place])
+  (calls_stay(hands) else 0) == 2
+  (calls_stay(hands_one) else 9) == 0
+  (calls_stay(waits) else 0) == 2
+  (calls_stay(stays) else 9) == 0
+  (RunTrials.left_of(waits, .lookup, order, stages) else 0) == 1
+  (RunTrials.left_of(stays, .lookup, order, stages) else 9) == 0
+}
+
+const is_handed_a_place: [u8] = """
+
+fn @main() -> (u32, u32) effect sim {
+  %t = address @t
+  %n = const u32 7
+  %a = call @sum(%t, %n) -> (u32)
+  %i = const u32 3
+  %c = call @sum(%t, %i) -> (u32)
+  return %a, %c
+}
+
+fn @sum(%p: ptr, %n: u32) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %a, %i = loop bound 4294967295 ends carry(%s: u32 = %zero, %k: u32 = %zero) -> (u32, u32) {
+    %q = index %p, %k, 1
+    %v = load u8, %q + 0
+    %w = convert u32, %v
+    %t = add.wrap %s, %w
+    %l = add.wrap %k, %one
+    %more = lt %l, %n
+    next %t, %l while %more
+  }
+  return %a
+}
+
+"""
+
+const reads_a_place: [u8] = """
+
+fn @main() -> (u32, u32, u8) effect sim {
+  %n = const u32 7
+  %a = call @sum(%n) -> (u32)
+  %i = const u32 3
+  %c = call @sum(%i) -> (u32)
+  %b = lookup u8, @t, %i
+  return %a, %c, %b
+}
+
+fn @sum(%n: u32) -> (u32) effect sim {
+  %p = address @t
+  %zero = const u32 0
+  %one = const u32 1
+  %a, %i = loop bound 4294967295 ends carry(%s: u32 = %zero, %k: u32 = %zero) -> (u32, u32) {
+    %q = index %p, %k, 1
+    %v = load u8, %q + 0
+    %w = convert u32, %v
+    %t = add.wrap %s, %w
+    %l = add.wrap %k, %one
+    %more = lt %l, %n
+    next %t, %l while %more
+  }
+  return %a
+}
+
+"""
 
 // What ends the program still does, with the same words.
 example { calls_left(ends_the_program) != none }
