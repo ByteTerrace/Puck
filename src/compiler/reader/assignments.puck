@@ -49,6 +49,7 @@ export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8], nod
   if is.marks & (.id | .names) != .none { return Target() }
   if is.form == .record {
     if Naming.is_source_type(&c, base.type) {
+      c.s.needs_unsafe(node, "Changing a memory source")
       if not c.s.permits(node) { return Target() }
       Writing.reaches_node(&c)
     }

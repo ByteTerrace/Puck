@@ -1021,6 +1021,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
   // `stack(size(T))` is so many bytes too.
   let is_size = c.s.permits(node) and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
   if kind == .Number or bytes_said.is_there or is_size {
+    c.s.needs_unsafe(node, "An untyped stack buffer")
     let bytes = Typing.counted(&c.s, one, most_said(&c))
     let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u8), count = max(c.s.row(bytes).is.count, 1)))
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])

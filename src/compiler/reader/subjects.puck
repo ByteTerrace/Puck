@@ -97,7 +97,9 @@ export struct Subject {
 /// stands for, and of a call the function by its module and its name, and whether it can change its first parameter.
 /// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in a
 /// body for several types.
-export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false }
+export struct Noted {
+  type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false needs_scope: bool = false
+}
 
 /// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what
 /// knows no type leaves the one that was known.
@@ -166,6 +168,10 @@ export positional fn takes_pointer(s: &Subject, parts: [Types.Part], gives: u32)
 
 /// Tells where [what] needs a memory contract. Keep a binding outside the braces so its uses still see it.
 export positional fn needs_unsafe(s: &Subject, node: u32, what: [u8]) {
+  if s.m.is_raw {
+    if let one = &s.notes[node] { one.needs_scope = true }
+    return
+  }
   if s.permits(node) { return }
   s.tell(.E012, node, "{a} needs `unsafe`\nhelp: Check the memory contract before accepting this edit.", what, "")
   if not s.book.told { return }
@@ -175,22 +181,33 @@ export positional fn needs_unsafe(s: &Subject, node: u32, what: [u8]) {
     s.book.more(at, at, "\nfix: unsafe ")
     return
   }
+  let at = scope_of(&s.tree, node)
+  if at == nowhere { return }
+  let span = s.tree.span(at)
+  s.book.b = s.tree.text_of(at)
+  s.book.more(span.start, span.end, "\nfix: unsafe { {b} }")
+}
+
+/// The smallest complete operation around [node] that can carry its memory obligation.
+export positional fn scope_of(tree: &Grammar.Tree, node: u32) -> u32 {
   var at = node
   while at != nowhere bound nowhere {
-    let above = s.tree.parent(at)
-    let kind = s.kind(above)
-    if kind == .Block or kind == .Module or kind == .Let or kind == .Var or kind == .Return or kind == .Constant {
+    let above = tree.parent(at)
+    let kind = tree.kind(above)
+    if kind == .Block
+        or kind == .Value
+        or kind == .Module
+        or kind == .Let
+        or kind == .Var
+        or kind == .Return
+        or kind == .Constant {
       break
     }
     if kind == .If or kind == .While or kind == .For or kind == .Match or kind == .Arm { break }
     if kind == .Member or kind == .Field or kind == .Parameter or kind == .EnumValue { break }
     at = above
   }
-  if at == nowhere { return }
-  let span = s.tree.span(at)
-  // The diagnostic can name a single pointer deep inside the operation that needs permission.
-  s.book.b = s.tree.text_of(at)
-  s.book.more(span.start, span.end, "\nfix: unsafe { {b} }")
+  return at
 }
 
 /// The part of [node] at [nth], or [nowhere].

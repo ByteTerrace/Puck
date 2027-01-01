@@ -28,7 +28,11 @@ const most_deep: u32 = 1600
 /// Checks the scope of a pointer read at [node].
 export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
   let is_read = found.is == .value or found.is == .place
-  if not is_read or Operators.kind_of(&c, found.type) != .ptr or c.s.permits(node) { return found }
+  if not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
+  if c.s.permits(node) {
+    c.s.needs_unsafe(node, "Using a pointer")
+    return found
+  }
   if c.plays and c.s.kind(node) == .Name and c.s.word(node, 0) == "null" {
     c.s.tell(
       .E002,

@@ -95,7 +95,10 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
     let source = found.writes and Naming.is_source_type(&c, found.type)
     let writes = found.writes and (not source or c.s.permits(node))
-    if source and writes { Writing.reaches_node(&c) }
+    if source and writes {
+      c.s.needs_unsafe(node, "Opening a memory source for writing")
+      Writing.reaches_node(&c)
+    }
     let at = d.pure(Core.Step(op = .member, type = d.place_type(type, writes), number = nth), stack([found.value]))
     return Settling.place(&c, at, type, writes)
   }

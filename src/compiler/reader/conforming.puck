@@ -2,7 +2,7 @@
 /// the interface and prove what that says, so whatever the module asks beyond it nobody would prove.
 ///
 ///     interface Os platform { fn windows() -> bool }
-///     raw module Headless implements Os
+///     module Headless implements Os
 ///     export fn windows() -> bool { return false }
 ///
 /// One look for each function of the interface.
@@ -17,8 +17,7 @@ import Typing
 
 const nowhere: u32 = Core.nowhere
 
-/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name,
-/// or if that is one for a system and the module is not raw.
+/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name.
 export positional fn begin(s: &Subjects.Subject, node: u32) {
   if s.m.is_interface {
     s.m.is_platform = s.word(node, 2) == "platform"
@@ -26,22 +25,7 @@ export positional fn begin(s: &Subjects.Subject, node: u32) {
   }
   if s.tree.tokens.text(header(&s, node, 2)) != "implements" { return }
   s.m.implements = s.run(s.tree.tokens.text(header(&s, node, 3)))
-  let at = interface_at(&s)
-  if at == nowhere {
-    missing(&s, node)
-    return
-  }
-  let m = &s.home_of(at)[0] else { return }
-  if not m.is_platform or s.tree.tokens.text(s.tree.node(node).first) == "raw" { return }
-  s.tell_at(
-    .E012,
-    header(&s, node, 3),
-    "Only a `raw` module can implement a platform interface\nhelp: Import the interface if you only need to call it.",
-    "",
-    "",
-  )
-  let start = s.tree.span(node).start
-  s.book.more(start, start, "\nplaceholder: raw ")
+  if interface_at(&s) == nowhere { missing(&s, node) }
 }
 
 // The interface that the module implements among [Subjects.Subject.others], or [nowhere].
